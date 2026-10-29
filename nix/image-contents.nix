@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # What actually goes into an image: the base system splits, the extra guest
 # package set layered on top, and the host-side (Linux) tooling used to build
 # and run them.
@@ -8,15 +9,16 @@
 , exoBuild
 , fastfetchNoGLArm64Build
 , vmprobeArm64Build
+, panfrostprobeArm64Build ? null
+, sun50iGlRootArm64Bundle ? null
+, sun50iDhcpArm64Bundle ? null
 , foundationArm64Build
-, fbdoomExternalSrc
 , utilityAppBuilds ? [ ]
 , iosurfaceTestsBuild ? null
 , garconBuild
 , imageExtraPackagesArm64
 , imageExtraPackagesArm64Nox
-, imageExtraPackagesArm64Sg2002
-, splitBaseSystemArm64Sg2002
+, imageExtraPackagesArm64Configd
 , iographicsBuild
 , llvmCrossBuild
 , mesaVenusWaylandBuild
@@ -40,16 +42,14 @@
 , kernelArm64Sc8280xpDebugBuild
 , kernelArm64Sdm670Build
 , kernelArm64Virt4kDebugBuild
-, kernelArm32Bcm2835Build
-, kernelArm32Bcm2835DebugBuild
-, kernelArm32Bcm2835DevBuild
-, kextsArm32Bcm2835Build
 , compilerRtArmv6Build
 , kernelBuild
 , kernelDebugBuild
+, kernelDsymBuild
 , kernelSource
 , kextsArm64Build
 , drmMsmArm64Build ? null
+, drmPanfrostArm64Build ? null
 , drmNouveauArm64Build ? null
 , nouveauFirmwareGm20b ? null
 , tegra210XusbFirmware ? null
@@ -73,6 +73,7 @@
 , splitBaseSystemArm64VirtMinimal
 , splitBaseSystemArm64VirtMinimalRelease
 , splitBaseSystemArm64VirtWayland
+, splitBaseSystemArm64VirtUserland
 , system
 , toyboxArm64Build
 , thunarBuild
@@ -99,6 +100,8 @@
 }:
 
 let
+  # the kernel, libSystem and the userland: Apple's releases under the APSL, BSD code, PureDarwin's own
+  baseSystemLicences = with lib.licenses; [ apsl20 bsd2 bsd3 mpl20 mit ];
   fullBuild = mkPureDarwinBuild {
     pname = "puredarwin";
     # the whole tree for the one-shot CMake build, without the Nix files it never reads, so editing them doesn't
@@ -115,7 +118,7 @@ let
     installBaseSystem = true;
     enableIOGraphicsFamily = true;
   };
-  splitBaseSystem = pkgs.runCommand "puredarwin-basesystem-split-0.1" { } (''
+  splitBaseSystem = pkgs.runCommand "puredarwin-basesystem-split-0.1" { meta.license = baseSystemLicences; } (''
     mkdir -p "$out"
     cp -a ${kernelBuild}/. "$out/"
     chmod -R u+w "$out"
@@ -160,13 +163,9 @@ let
   # splitBaseSystem bakes Xvfb/xeyes/xkbcomp straight into the base, so the
   # Wayland-only image needs its own split. xkeyboard-config stays: libxkbcommon
   # reads that data directly and never shells out to xkbcomp.
-  splitBaseSystemWayland = pkgs.runCommand "puredarwin-basesystem-split-wayland-0.1" { } (''
+  mkSplitBaseSystemWayland = { name, withKernel, withCctools ? true }: pkgs.runCommand name { meta.license = baseSystemLicences; } (''
     mkdir -p "$out"
-    cp -a ${kernelBuild}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${kextsBuild}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${pd.libSystem}/. "$out/"
+    ${lib.optionalString withKernel "cp -a ${kernelBuild}/. \"$out/\"\nchmod -R u+w \"$out\"\ncp -a ${kextsBuild}/. \"$out/\"\nchmod -R u+w \"$out\"\n"}cp -a ${pd.libSystem}/. "$out/"
     chmod -R u+w "$out"
     cp -a ${pd.userlandNox}/. "$out/"
     chmod -R u+w "$out"
@@ -174,7 +173,9 @@ let
     chmod -R u+w "$out"
     cp -a ${pd.bluetooth}/. "$out/"
     chmod -R u+w "$out"
+  '' + lib.optionalString withCctools ''
     cp -a ${pd.cctools}/. "$out/"
+    chmod -R u+w "$out"
   '' + lib.optionalString (pd.launchd != null) ''
     chmod -R u+w "$out"
     cp -a ${pd.launchd}/. "$out/"
@@ -198,7 +199,10 @@ let
     # startx builds as part of the userland, but there is no X server here.
     rm -f "$out/bin/startx" "$out/usr/bin/startx"
   '');
-  splitBaseSystemStripped = pkgs.runCommand "puredarwin-basesystem-split-0.1" { } (''
+  splitBaseSystemWayland = mkSplitBaseSystemWayland { name = "puredarwin-basesystem-split-wayland-0.1"; withKernel = true; };
+  # the same base without the kernel and kexts, for pdlinux
+  splitBaseSystemWaylandUserland = mkSplitBaseSystemWayland { name = "puredarwin-basesystem-split-wayland-userland-0.1"; withKernel = false; withCctools = false; };
+  splitBaseSystemStripped = pkgs.runCommand "puredarwin-basesystem-split-0.1" { meta.license = baseSystemLicences; } (''
     mkdir -p "$out"
     cp -a ${kernelBuild}/. "$out/"
     chmod -R u+w "$out"
@@ -218,7 +222,7 @@ let
       rm -rf "$out/pd-sbin"
     fi
   '');
-  splitBaseSystemStrippedDebug = pkgs.runCommand "puredarwin-basesystem-split-0.1" { } (''
+  splitBaseSystemStrippedDebug = pkgs.runCommand "puredarwin-basesystem-split-0.1" { meta.license = baseSystemLicences; } (''
     mkdir -p "$out"
     cp -a ${kernelDebugBuild}/. "$out/"
     chmod -R u+w "$out"
@@ -245,7 +249,7 @@ let
   # Stripped base plus the CLI userland (sw_vers, mount, virgl-smoke,
   # etc.) - a lean image that still has usable tools, without the heavy
   # tcc/cctools/X of the full base.
-  splitBaseSystemMinimal = pkgs.runCommand "puredarwin-basesystem-split-0.1" { } ''
+  splitBaseSystemMinimal = pkgs.runCommand "puredarwin-basesystem-split-0.1" { meta.license = baseSystemLicences; } ''
     mkdir -p "$out"
     cp -a ${splitBaseSystemStripped}/. "$out/"
     chmod -R u+w "$out"
@@ -253,7 +257,7 @@ let
   '';
 
 
-  splitBaseSystemMinimalDebug = pkgs.runCommand "puredarwin-basesystem-split-0.1" { } ''
+  splitBaseSystemMinimalDebug = pkgs.runCommand "puredarwin-basesystem-split-0.1" { meta.license = baseSystemLicences; } ''
     mkdir -p "$out"
     cp -a ${splitBaseSystemStrippedDebug}/. "$out/"
     chmod -R u+w "$out"
@@ -307,6 +311,22 @@ let
     xmessage = pd.xmessage;
     dillo = pd.dillo;
     libz-dylib = pd.libzDylib;
+    libxar-dylib = pd.libxarDylib;
+    xar = pd.xarTool;
+    libedit-dylib = pd.libeditDylib;
+    libbz2-dylib = pd.libbz2Dylib;
+    libncurses-dylib = pd.libncursesDylib;
+    libxcselect = pd.libxcselect;
+    libpanel-dylib = pd.libpanelDylib;
+    libform-dylib = pd.libformDylib;
+    libutil-dylib = pd.libutilDylib;
+    liblzma-dylib = pd.liblzmaDylib;
+    libxml2-dylib = pd.libxml2Dylib;
+    libpcre-dylib = pd.libpcreDylib;
+    libcrypto-dylib = pd.libcryptoDylib;
+    libssl-dylib = pd.libsslDylib;
+    libffi-dylib = pd.libffiDylib;
+    libsqlite3-dylib = pd.libsqlite3Dylib;
     libcurl-dylib = pd.libcurl;
     dbus = pd.dbus;
     libxml2 = pd.libxml2;
@@ -331,19 +351,12 @@ let
     libtasn1 = pd.libtasn1;
     libjpeg = pd.libjpeg;
     libwebp = pd.libwebp;
-    libwapcaplet = pd.libwapcaplet;
-    libparserutils = pd.libparserutils;
-    libnsutils = pd.libnsutils;
-    libnsgif = pd.libnsgif;
-    libnsbmp = pd.libnsbmp;
     libutf8proc = pd.libutf8proc;
-    libhubbub = pd.libhubbub;
-    libcss = pd.libcss;
-    libdom = pd.libdom;
-    netsurf = pd.netsurf;
     xxd = xxdBuild;
     xz = pd.xz;
     unzip = pd.unzip;
+    # hdiutil, installer, pkgutil, open and the apps behind disk images, packages and archives
+    appinstall = pd.appinstall;
     bzip2 = pd.bzip2;
     xterm = pd.xterm;
     xkbcomp = pd.xkbcomp;
@@ -406,11 +419,27 @@ let
     foundation = pd.foundation;
     framework-compat = pd."framework-compat";
     swift-runtime = pd.swiftRuntime;
+    # libswiftFoundation, which framework-compat re-exports from Foundation, and what it links
+    swift-supplemental = pd.swiftSupplemental;
+    swift-foundation = pd.swiftFoundation;
+    swift-foundation-overlay = pd.swiftFoundationOverlay;
+    # libswiftCoreGraphics and libswiftAppKit, which Swift apps link
+    swift-frameworks = pd.swiftFrameworks;
+    # CryptoKit.framework, the hash functions the Xcode toolchain links
+    cryptokit = pd.cryptokit;
+    # libswiftSystem, FilePath and the like, which plutil links
+    swift-system = pd.swiftSystem;
+    tzdata = pd.tzdata;
+    tcl = pd.tcl;
     cocoa = pd.cocoa;
     app-frameworks = pd.appFrameworks;
+    javascriptcore = pd.javascriptcore;
     audiotoolbox = pd.audiotoolbox;
+    # the General MIDI bank the DLS synth plays, about 148 MB
+    fluid-soundfont = pd.fluidSoundfont;
     pcmplay = pd.pcmplay;
     coreaudiod = pd.coreaudiod;
+    crashreporterd = pd.crashreporterd;
     carbon = pd.carbon;
     iosurface = pd.iosurface;
     iokit = pd.iokit;
@@ -491,6 +520,11 @@ let
     darwin-toolchain = darwinCrossToolchain;
     launchd = pd.launchd;
     launchctl = pd.launchctl;
+    librosetta = pd.librosetta;
+    libmobilegestalt = pd.libmobilegestalt;
+    applesysteminfo = pd.applesysteminfo;
+    mobileasset = pd.mobileasset;
+    mobiledevice = pd.mobiledevice;
     corefoundation = pd.corefoundation;
     icucore = pd.icu;
     iokit = pd.iokit;
@@ -511,6 +545,7 @@ let
     xnu-debug = kernelDebugBuild;
     kernel = kernelBuild;
     kernel-debug = kernelDebugBuild;
+    kernel-dsym = kernelDsymBuild;
     kernel-arm64 = kernelArm64Build;
     kernel-arm64-virt = kernelArm64VirtBuild;
     kernel-arm64-virt-debug = kernelArm64VirtDebugBuild;
@@ -528,10 +563,6 @@ let
     kernel-arm64-sc8280xp-debug = kernelArm64Sc8280xpDebugBuild;
     kernel-arm64-virt4k-debug = kernelArm64Virt4kDebugBuild;
     kernel-arm64-virtamp = kernelArm64VirtAmpBuild;
-    kernel-arm32-bcm2835 = kernelArm32Bcm2835Build;
-    kernel-arm32-bcm2835-debug = kernelArm32Bcm2835DebugBuild;
-    kernel-arm32-bcm2835-dev = kernelArm32Bcm2835DevBuild;
-    kexts-arm32-bcm2835 = kextsArm32Bcm2835Build;
     compiler-rt-armv6 = compilerRtArmv6Build;
     kexts = kextsBuild;
     kexts-arm64 = kextsArm64Build;
@@ -539,12 +570,6 @@ let
     basesystem = fullBuild;
     basesystem-split = splitBaseSystem;
     default = fullBuild;
-    # fbdoom (GPL) builds from an external checkout supplied via
-    # PUREDARWIN_FBDOOM_SOURCE_ENV. Without it the source is null, so only
-    # publish the attribute when it is set; otherwise the whole package set
-    # fails to evaluate for everyone who has not opted in.
-  } // lib.optionalAttrs (fbdoomExternalSrc != null) {
-    fbdoom = pd.fbdoom;
   } // imageExtraPackageSet // {
     # The Wayland stack is built only on Linux hosts; on Darwin these
     # evaluate to something that is not a derivation.
@@ -661,6 +686,7 @@ let
         });
       xnuLoaderDefault = makeXnuLoaderHostBuild xnu-loader.packages.${system}.default pkgs.pkgsCross.gnu64;
       xnuLoaderArm64 = makeXnuLoaderHostBuild xnu-loader.packages.${system}.arm64-virt pkgs.pkgsCross.aarch64-multiplatform;
+      xnuLoaderArm64Virt4k = makeXnuLoaderHostBuild xnu-loader.packages.${system}.arm64-virt-4k pkgs.pkgsCross.aarch64-multiplatform;
       xnuLoaderArm64Sc8280xp = makeXnuLoaderHostBuild xnu-loader.packages.${system}.arm64-sc8280xp pkgs.pkgsCross.aarch64-multiplatform;
       # 32-bit UEFI on a 64-bit CPU: the firmware loads only IA32 PE images,
       # while the kernel it boots stays x86_64. Built from the i686 set so
@@ -706,7 +732,20 @@ let
       kcArm64Virt4kDebugBuild = boardKc "virt4k" kernelArm64Virt4kDebugBuild { };
       # Same collection as VIRT4K (classic geometry, kcBase = ARM64_KC_BASE); the
       # board differs from QEMU only in the platform expert's peripherals
-      kcArm64Sun50iReleaseBuild = boardKc "sun50i" kernelArm64Sun50iBuild { };
+      # the drm layer and the mali-g31 driver ride along, the mali attaches only with pdpanfrost=1
+      kcArm64Sun50iReleaseBuild = boardKc "sun50i" kernelArm64Sun50iBuild {
+        extraKexts = [
+          "${drmPanfrostArm64Build}/System/Library/Extensions/PDDRMDri.kext"
+          "${drmPanfrostArm64Build}/System/Library/Extensions/PDDRMpanfrost.kext"
+          # the emac, freebsd if_awg
+          "${kextsArm64Build}/System/Library/Extensions/PDFBSDawg.kext"
+        ];
+        # room for the drm layer and the emac: other boards' gpus and display, the pci nic
+        # and the qualcomm pin and i2c drivers
+        omitKexts = [ "PDPowerVR" "PDSun60iDisplay" "PDTegraDisplay" "IOVirtIOGPU" "PDFBSDem"
+          # the tegra sd and usb drivers too, the kext window ends where the kernel starts
+          "PDQcomTLMM" "PDQcomGeniI2C" "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" ];
+      };
       # the sun50i collection plus the drm layer and the adreno driver, for the msm8916 stick
       kcArm64Msm8916Build = boardKc "sun50i" kernelArm64Sun50iBuild {
         extraKexts = [
@@ -714,7 +753,18 @@ let
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
           # no display: neuswc draws into ram, pdfbd streams it out over usb
           "${kextsArm64Build}/System/Library/Extensions/PDVirtualFramebuffer.kext"
+        ] ++ map (k: "${kextsArm64Build}/System/Library/Extensions/${k}.kext") [
+          # the usb console and adb, the emmc, the leds, the adreno
+          "PDQcomUSB" "PDQcomSDHCI" "PDUZ801LED" "PDAdreno"
+          # wifi: pronto through wcnss, then wcn36xx on the 802.11 family
+          "IO80211Family" "PDQcomWCNSS" "PDFBSDwcn36xx"
         ];
+        # the kext window ends where the kernel starts: other boards' drivers, pci storage, the usb host,
+        # virtio and the filesystems the stick never mounts make room
+        omitKexts = [ "PDTegraSDMMC" "PDTegraUSB" "PDPowerVR" "PDSun60iDisplay" "PDSun50iSD" "PDTegraXUSB"
+          "PDTegraDisplay" "PDQcomGeniI2C" "PDI2CHID" "PDEcamPCI" "RavynAHCIPort" "IONVMEFamily"
+          "AppleUSBEHCI" "AppleUSBOHCI" "RavynXHCIPort" "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
+          "IOGOPFramebuffer" "PDFBSDem" "PDKeyStore" "apfs" "ApfsFileSystemDriver" "hfs" "HFSEncodings" ];
       };
       # the sun50i collection plus the drm layer and nouveau, for the jetson tx1's gm20b
       kcArm64Tegra210Build = boardKc "sun50i" kernelArm64Sun50iBuild {
@@ -725,7 +775,7 @@ let
         # nouveau needs about 6.7 MB, so drivers for other boards and unused filesystems make room
         omitKexts = [
           "hfs" "HFSEncodings" "apfs" "ApfsFileSystemDriver" "msdosfs" "IONVMEFamily" "RavynAHCIPort"
-          "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
+          "PDPowerVR" "PDSun60iDisplay" "PDSun50iSD"
           "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
           "PDQcomTLMM" "PDQcomGeniI2C" "PDI2CHID" "AppleUSBOHCI"
           # the usb host stays: PDTegraXUSB hands the xusb xhci to RavynXHCIPort for hid input
@@ -739,30 +789,18 @@ let
         extraKexts = [
           "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
         ];
       };
-      kcArm64Sc8280xpDebugBuild = boardKc "sc8280xp" kernelArm64Sc8280xpDebugBuild { };
+      kcArm64Sc8280xpDebugBuild = boardKc "sc8280xp" kernelArm64Sc8280xpDebugBuild {
+        extraKexts = [
+          "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
+        ];
+      };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
-      prelinkedArm32Bcm2835Build =
-        pkgs.callPackage ./pkgs/toolchain/prelinked-arm32-bcm2835.nix {
-          kernel = kernelArm32Bcm2835Build;
-          kexts = kextsArm32Bcm2835Build;
-          kcTools = kc-tools.packages.${system}.default;
-        };
-      prelinkedArm32Bcm2835DevBuild =
-        pkgs.callPackage ./pkgs/toolchain/prelinked-arm32-bcm2835.nix {
-          kernel = kernelArm32Bcm2835DevBuild;
-          kexts = kextsArm32Bcm2835Build;
-          kcTools = kc-tools.packages.${system}.default;
-        };
-      prelinkedArm32Bcm2835DebugBuild =
-        pkgs.callPackage ./pkgs/toolchain/prelinked-arm32-bcm2835.nix {
-          kernel = kernelArm32Bcm2835DebugBuild;
-          kexts = kextsArm32Bcm2835Build;
-          kcTools = kc-tools.packages.${system}.default;
-        };
-      imageExtraPackages = lib.attrValues imageExtraPackageSet
-        ++ lib.optional (fbdoomExternalSrc != null) pd.fbdoom;
+      imageExtraPackages = lib.attrValues imageExtraPackageSet;
       # image-store-minimal plus Nix and a toolchain, a PD guest that builds natively
       builderPackageSet = {
         inherit (imageExtraPackageSet)
@@ -771,11 +809,13 @@ let
           python migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
           corefoundation systemConfiguration icucore libobjc;
         cctools = pd.cctools;
+        sudo = pd.sudo;
       };
       imageBuilderBuild = imageStoreMinimalBuild.override {
         extraPackages = strippedExtraPackages ++ lib.attrValues builderPackageSet;
         imageFileName = "puredarwin-builder.img";
-        rootMB = 16384;
+        # a native stdenv bootstrap builds LLVM several times over
+        rootMB = 32768;
       };
       legacyBoot = xnu-loader.packages.${x86System}.legacy-boot.override {
         stage2Lba = 34;
@@ -842,6 +882,15 @@ let
         apfsprogs = pkgs.apfsprogs;
         efiBinary = "BOOTAA64.EFI";
         imageFileName = "puredarwin-wayland-arm64-virt.img";
+        # a vCPU the host deschedules, under TCG or on a busy host, holds a lock far past the 48 ms
+        # ticket lock limit, so both lock limits are 10 s
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress serial_video_mirror=1 vgpu_debug=1 slto_us=10000000 tlto_us=10000000";
+      };
+      # 4 KiB host pages, which Wine and FEX need for Windows page granularity
+      imageArm64Virt4kWaylandBuild = imageArm64VirtWaylandBuild.override {
+        kc = kcArm64Virt4kDebugBuild;
+        xnuLoader = xnuLoaderArm64Virt4k;
+        imageFileName = "puredarwin-wayland-arm64-virt4k.img";
       };
       # Apple M1 (t8103): the KC goes to the boot loader on its own, the disk is for Apple's NVMe and its 4 KiB blocks
       imageArm64T8103Build = imageArm64VirtWaylandBuild.override {
@@ -875,19 +924,6 @@ let
         # root it finds on the boot disk instead. The netboot target below is
         # the one that really boots from a ramdisk.
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1";
-      };
-      # licheerv nano root: the arm64 minimal system plus configd for en0 and dhcp
-      imageArm64Sg2002Build = pkgs.callPackage ../image.nix {
-        baseSystem = splitBaseSystemArm64Sg2002;
-        extraPackages = imageExtraPackagesArm64Sg2002;
-        kc = kcArm64Sun50iDebugBuild;
-        xnuLoader = xnuLoaderArm64;
-        apfsprogs = pkgs.apfsprogs;
-        efiBinary = "BOOTAA64.EFI";
-        espMB = 64;
-        rootMB = 1024;
-        imageFileName = "puredarwin-arm64-sg2002.img";
-        bootArgs = "-v debug=0x8 serial=3 keepsyms=1 -nogzalloc_mode";
       };
       netbootArm64VirtMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
@@ -940,6 +976,14 @@ let
       # same pruned ext4 root as T8010, for the Orange Pi Zero 3: xnu-loader carries it as ramdisk.img
       ramdiskArm64Sun50iBuild = ramdiskArm64T8010Build.override {
         kc = kcArm64Sun50iReleaseBuild;
+        # room for the panfrost gl stack
+        ramdiskMB = 320;
+        # panfrostprobe checks the mali's drm node from the console. the configd set names the
+        # emac en0 (InterfaceNamer) and runs dhcp on it (IPConfiguration, ipconfig)
+        extraPackages = lib.filter (p: p != fastfetchNoGLArm64Build) imageExtraPackagesArm64Configd
+          ++ lib.optional (panfrostprobeArm64Build != null) panfrostprobeArm64Build
+          ++ lib.optional (sun50iGlRootArm64Bundle != null) sun50iGlRootArm64Bundle
+          ++ lib.optional (sun50iDhcpArm64Bundle != null) sun50iDhcpArm64Bundle;
       };
       # the sun50i collection carries the tegra210 drivers too, plus adb over the jetson tx1's usb port
       ramdiskArm64Tegra210Build = ramdiskArm64T8010Build.override {
@@ -971,12 +1015,15 @@ let
       ramdiskArm64Sc8280xpBuild = ramdiskArm64T8010Build.override {
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
+        # PDQwx in the collection loads the wcn6855 board files for qwxvariant from here
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build qwxFirmwareBuild adrenoFirmwareBuild ];
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 rd=md0 hid-legacy-shim=1 qwxvariant=LE_X13S";
       };
       # the pixel 3a (sdm670): the sc8280xp kernel and collection, whose kernel hardcodes nothing past the arm
       # architecture's own timer interrupt, on the screen the bootloader leaves lit
       ramdiskArm64Sdm670Build = ramdiskArm64Sc8280xpBuild.override {
         kc = kcArm64Sdm670Build;
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build ];
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 rd=md0 hid-legacy-shim=1";
       };
       # the upstream pixel 3a device trees (sargo, and bonito-tianma for the 3a xl), built here from the devicetree-rebasing mirror and never kept in the tree
@@ -1012,21 +1059,21 @@ let
           --tags_offset 0x00000100 --cmdline "" -o $out/puredarwin-sdm670-${board}.img
       '';
       # X13s disk image: ESP + read-write root on the boot stick, no ramdisk
-      imageArm64Sc8280xpBuild = pkgs.callPackage ../image.nix {
+      imageArm64Sc8280xpBuild = let rootUUID = "5c8a1f3e-2b7d-4e91-a6c4-0d3f8e2b9a17"; in pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
-        # the licheerv nano's set, so configd runs: IONetworkStack holds a new interface unnamed
+        # the configd set, so configd runs: IONetworkStack holds a new interface unnamed
         # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
         # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
-        extraPackages = imageExtraPackagesArm64Sg2002 ++ [ qwxFirmwareBuild ];
+        extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild ];
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
         apfsprogs = pkgs.apfsprogs;
         efiBinary = "BOOTAA64.EFI";
         espMB = 256;
         rootMB = 2048;
-        rootUUID = "5c8a1f3e-2b7d-4e91-a6c4-0d3f8e2b9a17";
+        inherit rootUUID;
         imageFileName = "puredarwin-arm64-sc8280xp.img";
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=5C8A1F3E-2B7D-4E91-A6C4-0D3F8E2B9A17 qwxvariant=LE_X13S";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
@@ -1095,7 +1142,6 @@ let
           gtk-layer-shell = pd.gtkLayerShellNox;
           cairo = pd.cairoNox;
           pango = pd.pangoNox;
-          netsurf = pd.netsurfNox;
           libepoxy = pd.libepoxyNox;
           fastfetch = pd.fastfetchNox;
           harfbuzz = pd.harfbuzzNox;
@@ -1123,7 +1169,7 @@ let
           pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.neuswc
           pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.carbon pd.mpsNox
           pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
-          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
+          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
           # Inter and the other system faces the window chrome and menu bar are drawn in
@@ -1132,6 +1178,8 @@ let
           pd."shared-mime-info"
           # something full-screen to run in it
           pd.ncurses pd.nano pd.fastfetchNox
+          # sudo for the admin accounts, image.nix writes sudoers and sets the setuid bit
+          pd.sudo
           # vulkan on the host gpu with PUREDARWIN_VM_VENUS=1 (venus virtio-gpu)
           pd.vulkanLoaderNox mesaVenusWaylandBuild pd."pd-metal-surface" pd.libdrmVirtgpu pd.vulkanToolsNox pd.venusTestsNox
           # the Metal demos: pdmtl and Indium tests (metal-pd), Metal.framework (metal-objc), Apple's samples
@@ -1152,9 +1200,133 @@ let
         imageFileName = "puredarwin-wayland.img";
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 ahci_debug=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
       };
+      # the system tree without kernel, kexts, kernel collections, firmware and boot files, for pdlinux
+      # Mesa and the Vulkan loader are the ones with the X11 window system platforms next to Wayland, and the X client
+      # libraries they link, for the windows of a WindowServer that runs on a host X display
+      systemTreeUserland = (imageWaylandBuild.override {
+        baseSystem = splitBaseSystemWaylandUserland;
+        extraPackages = map (p: if p == mesaDefaultBuild then mesaGpuX11 else if p == pd.vulkanLoaderNox then vulkanLoaderX11 else p)
+          (lib.unique (lib.attrValues (removeAttrs waylandOnlyExtraPackageSet pdlinuxDroppedPackages) ++ lib.remove pd.nano waylandDesktopPackages))
+          ++ [ pd.libX11SharedBuild pd.libxcbSharedBuild pd.libXauSharedBuild pd.libXdmcpSharedBuild pd.libXextSharedBuild
+               pd.libXrenderSharedBuild pd.libXrandrSharedBuild pd.libXxf86vm pd.libxshmfence ];
+      }).systemTree;
+      # the tree pdlinux runs on: a copy without the files only a build needs (headers, static and libtool archives,
+      # pkg-config, cmake, *-config scripts), with the store paths left in the rest blanked, as the guest never opens
+      # them and they would hold the build tools in the closure. cli drops the GUI stack too
+      pdlinuxRuntimeTree = { name, cli ? false }: pkgs.runCommand name { nativeBuildInputs = [ pkgs.removeReferencesTo ]; } (''
+        cp -a ${systemTreeUserland} $out
+        chmod -R u+w $out
+        cd $out
+        rm -rf usr/include include lib/pkgconfig usr/lib/pkgconfig share/pkgconfig usr/share/pkgconfig lib/cmake usr/lib/cmake \
+          share/aclocal usr/share/aclocal share/gdb ninja.log usr/lib/python3.13/config-3.13-darwin
+        find . \( -name '*.a' -o -name '*.la' \) -type f -delete
+        # a default account for the apps that run as a user, UID 501 in staff, as the first account macOS makes
+        grep -q ':501:' etc/passwd || {
+          echo 'user:*:501:20:User:/Users/user:/bin/zsh' >> etc/passwd
+          echo 'user:*:501:20::0:0:User:/Users/user:/bin/zsh' >> etc/master.passwd
+          mkdir -p Users/user
+        }
+        # sudo, for a single-user runtime without passwords: root, the admin group and the default user run anything as
+        # anyone. The store keeps no setuid bit, so pdlinux reads the programs that run as root from /etc/pdlinux-setuid
+        cp -a ${pd.sudo}/usr/. usr/
+        chmod -R u+w usr
+        grep -q "^admin:" etc/group || echo 'admin:*:80:user' >> etc/group
+        mkdir -p etc/sudoers.d
+        printf '%s\n' 'Defaults !lecture, !mail_badpass, !use_pty' 'root ALL=(ALL) NOPASSWD: ALL' \
+          '%admin ALL=(ALL) NOPASSWD: ALL' 'user ALL=(ALL) NOPASSWD: ALL' > etc/sudoers
+        chmod 440 etc/sudoers
+        printf '%s\n' /usr/bin/sudo > etc/pdlinux-setuid
+        for f in bin/*-config usr/bin/*-config; do
+          [ ! -f "$f" ] || ! head -c 2 "$f" | grep -q '#!' || rm -f "$f"
+        done
+      '' + lib.optionalString cli ''
+        rm -rf Applications usr/lib/swift usr/lib/python3.13 usr/libexec/mslc* usr/libexec/argon-session usr/libexec/gui-session \
+          "System/Library/Desktop Pictures" "Library/User Pictures"
+        for f in AppKit Cocoa QuartzCore Quartz Metal MetalKit MetalPerformanceShaders OpenGL GLKit WebKit SafariServices \
+          AVFoundation AVFAudio MediaPlayer Photos QTKit QuickLookUI QuickLookThumbnailing ScreenCaptureKit Vision CoreML \
+          GameController GameKit ModelIO SecurityInterface OSAKit Carbon Tcl CoreImage VideoToolbox; do
+          rm -rf System/Library/Frameworks/$f.framework
+        done
+        rm -f usr/lib/libLLVM*.dylib usr/lib/libclang*.dylib usr/lib/libgallium-*.dylib usr/lib/libvulkan_*.dylib \
+          usr/lib/libpython3* usr/bin/python3* usr/bin/sway* usr/bin/vkcube* usr/bin/eglinfo usr/bin/peglgears \
+          lib/libgtk-3* lib/libgdk-3* lib/libwlroots* lib/librsvg* usr/lib/libfcft*
+      '' + ''
+        refs=$(grep -rhoa '/nix/store/[a-z0-9]\{32\}-' . | sort -u | sed 's|-$|-x|') || true
+        targets=()
+        for r in $refs; do targets+=(-t "$r"); done
+        if [ ''${#targets[@]} -gt 0 ]; then
+          grep -rlaZ /nix/store/ . | xargs -0 -r remove-references-to "''${targets[@]}"
+        fi
+      '');
+      pdlinuxTreeFull = pdlinuxRuntimeTree { name = "pdlinux-system-tree"; };
+      pdlinuxTreeCli = pdlinuxRuntimeTree { name = "pdlinux-system-tree-cli"; cli = true; };
+      # the command-line programs on libSystem alone: the cli tree without frameworks, fonts, icu and the desktop's
+      # data, then every Mach-O file that loads a library that is gone, until none is left
+      pdlinuxTreeBase = pkgs.runCommand "pdlinux-system-tree-base" { nativeBuildInputs = [ pkgs.llvmPackages.llvm pkgs.python3 ]; } ''
+        cp -a ${pdlinuxTreeCli} $out
+        chmod -R u+w $out
+        cd $out
+        rm -rf System/Library/Frameworks System/Library/PrivateFrameworks System/Library/Fonts Library/Fonts usr/lib/libicu* \
+          share/icons share/gtk-3.0 share/locale share/doc usr/share/mime usr/share/cmake-* usr/share/info share/fonts usr/share/fonts \
+          lib/*.dylib usr/lib/clang usr/lib/meson usr/lib/tcl8.6 usr/lib/libFoundation* usr/lib/libCoreFoundation* \
+          usr/lib/libWindowServer* usr/lib/libEGL* usr/lib/libGL* usr/lib/libIOKitCF* usr/lib/libPDSurface* usr/lib/libpd_virgl_shim* \
+          usr/lib/libfontconfig* usr/lib/libfreetype* usr/lib/libcroco* usr/lib/libspirv* usr/lib/libgbm* usr/lib/libwayland* usr/lib/libxkb*
+        python3 - <<'EOF'
+        import os, subprocess
+        deps = {}
+        for top, dirs, files in os.walk("."):
+            for n in files:
+                f = os.path.join(top, n)
+                if os.path.islink(f):
+                    continue
+                with open(f, "rb") as h:
+                    magic = h.read(4)
+                if magic not in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                    continue
+                out = subprocess.run(["llvm-objdump", "--macho", "--dylibs-used", f], capture_output=True, text=True).stdout
+                deps[f] = [l.strip().split(" (")[0] for l in out.splitlines()
+                           if l.startswith("\t") and l.strip().startswith("/") and "weak)" not in l]
+        def present(d):
+            # links with a guest path as their target are followed inside the tree
+            p = "." + d
+            for _ in range(40):
+                if not os.path.islink(p):
+                    return os.path.exists(p)
+                t = os.readlink(p)
+                p = "." + t if t.startswith("/") else os.path.join(os.path.dirname(p), t)
+            return False
+        gone = set()
+        changed = True
+        while changed:
+            changed = False
+            for f, ds in deps.items():
+                if f in gone:
+                    continue
+                if not all(present(d) for d in ds):
+                    gone.add(f)
+                    os.remove(f)
+                    changed = True
+        print(len(gone), "files dropped for missing libraries")
+        EOF
+        find . -depth -type d -empty -delete
+      '';
+      # a larger tree as the files a smaller one does not have, so each tier is its own store path
+      pdlinuxTreeExtra = name: big: small: pkgs.runCommand name { } ''
+        cp -a ${big} $out
+        chmod -R u+w $out
+        cd ${small}
+        find . \( -type f -o -type l \) -print0 | (cd $out && xargs -0 rm -f)
+        find $out -depth -type d -empty -delete
+        mkdir -p $out
+      '';
+      # payloads the pdlinux desktop does not use: wine and its helpers, dxvk, and the in-guest development tools
+      # (clang stays, mslc compiles Metal shaders through it)
+      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "nano" ];
+      # meta.license and the WHENCE licence files of a firmware package made from linux-firmware
+      linuxFirmwareLicence = pkgs.callPackage ./licences/linux-firmware.nix { };
       # wifi firmware the drivers load from /Library/Firmware/<driver>, kept out
       # of the kernel collection and the kext bundles
-      rtw89FirmwareBuild = pkgs.runCommand "puredarwin-rtw89-firmware" { } ''
+      rtw89FirmwareBuild = pkgs.runCommand "puredarwin-rtw89-firmware" (linuxFirmwareLicence [ "LICENCE.rtlwifi_firmware.txt" ]) ''
         fw=$out/Library/Firmware/rtw89
         mkdir -p $fw
         for f in rtw8852b_fw-1 rtw8852c_fw-2; do
@@ -1167,7 +1339,7 @@ let
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.rtlwifi_firmware.txt $fw/LICENCE.rtlwifi_firmware.txt
       '';
       # realtek usb wifi firmware for PDFBSDrtwn from linux-firmware, under the names rtwn asks for
-      rtwnFirmwareBuild = pkgs.runCommand "puredarwin-rtwn-firmware" { } ''
+      rtwnFirmwareBuild = pkgs.runCommand "puredarwin-rtwn-firmware" (linuxFirmwareLicence [ "LICENCE.rtlwifi_firmware.txt" ]) ''
         fw=$out/Library/Firmware
         mkdir -p $fw
         while read name src; do
@@ -1190,7 +1362,7 @@ let
       '';
       # rt2870.bin for PDFBSDrun, as the runfw image firmware(9) asks for: rt2870 in its first 4 KB, rt3071 in the rest
       # intel 1000 to 6000 series firmware for PDFBSDiwn from linux-firmware, under the names iwn asks for
-      iwnFirmwareBuild = pkgs.runCommand "puredarwin-iwn-firmware" { } ''
+      iwnFirmwareBuild = pkgs.runCommand "puredarwin-iwn-firmware" (linuxFirmwareLicence [ "LICENCE.iwlwifi_firmware" ]) ''
         fw=$out/Library/Firmware
         mkdir -p $fw
         while read name src; do
@@ -1216,7 +1388,7 @@ let
         EOF
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.iwlwifi_firmware $fw/LICENCE.iwn_firmware
       '';
-      runFirmwareBuild = pkgs.runCommand "puredarwin-run-firmware" { } ''
+      runFirmwareBuild = pkgs.runCommand "puredarwin-run-firmware" (linuxFirmwareLicence [ "LICENCE.ralink-firmware.txt" ]) ''
         fw=$out/Library/Firmware
         mkdir -p $fw
         from=${pkgs.linux-firmware}/lib/firmware/rt2870.bin
@@ -1228,7 +1400,7 @@ let
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.ralink-firmware.txt $fw/LICENCE.runfw.txt
       '';
       # WCN6855 firmware for PDQwx from linux-firmware, under the names qwx(4) asks for
-      qwxFirmwareBuild = pkgs.runCommand "puredarwin-qwx-firmware" { } ''
+      qwxFirmwareBuild = pkgs.runCommand "puredarwin-qwx-firmware" (linuxFirmwareLicence [ "LICENSE.QualcommAtheros_ath10k" "ath11k/WCN6855/hw2.0/Notice.txt" ]) ''
         fw=$out/Library/Firmware/qwx
         mkdir -p $fw
         dir=${pkgs.linux-firmware}/lib/firmware/ath11k/WCN6855
@@ -1249,6 +1421,21 @@ let
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENSE.QualcommAtheros_ath10k $fw/ 2>/dev/null || \
           cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
       '';
+      # adreno a690: a660 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
+      adrenoFirmwareBuild = pkgs.runCommand "puredarwin-adreno-firmware" { } ''
+        fw=$out/Library/Firmware/qcom
+        mkdir -p $fw/sc8280xp/LENOVO/21BX
+        for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn; do
+          src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
+          else cp -L "$src" $fw/$f
+          fi
+        done
+        for l in LICENSE.qcom NOTICE.qcom; do
+          cp ${pkgs.linux-firmware.src}/LICENSES/$l $fw/ 2>/dev/null || cp ${pkgs.linux-firmware.src}/$l $fw/
+        done
+      '';
       strippedExtraPackages = lib.filter lib.isDerivation (
         [
           rtw89FirmwareBuild
@@ -1256,6 +1443,7 @@ let
           iwnFirmwareBuild
           runFirmwareBuild
           qwxFirmwareBuild
+          adrenoFirmwareBuild
           pd.localeData
           pd.corefoundation
           pd.icu
@@ -1274,12 +1462,25 @@ let
           pd.foundation
           # x86 CoreFoundation.framework binary (Foundation + CF re-export) and Versions/C paths
           pd."framework-compat"
-          # /usr/lib/swift, which framework-compat's Foundation re-exports from
+          # Tcl.framework, which Hex Fiend links
+          pd.tcl
+          # /usr/lib/swift, for the Swift programs
           pd.swiftRuntime
+          pd.swiftSupplemental
+          pd.swiftFoundation
+          pd.swiftFoundationOverlay
+          pd.swiftFrameworks
+          pd.swiftui
+          pd.appintents
+          pd.cryptokit
+          pd.swiftSystem
+          pd.tzdata
           pd.audiotoolbox
           pd.openal
+          pd.javascriptcore
           pd.pcmplay
           pd.coreaudiod
+          pd.crashreporterd
           pd.carbon
           pd.iosurface
           pd.security
@@ -1291,7 +1492,8 @@ let
           pd.libzDylib
         ]
       );
-      minimalBootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 pdnouveau=1";
+      # csr-active-config and the kernel's own fbt symbols, as the full images have, so dtrace sees every provider
+      minimalBootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 pdnouveau=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1";
       imageMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemMinimal;
         extraPackages = strippedExtraPackages;
@@ -1326,7 +1528,8 @@ let
         extraPackages = lib.unique (strippedExtraPackages ++ [
           pd.openssh pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib pd.onyx2d pd.pdsurface
           pd.coregraphics pd.coretext pd.quartzcore pd.corevideo pd.applicationservices pd.openglFrameworkNox
-          pd.mesaNox pd.gluNox llvmCrossBuild pd.pdVirglShim pd.wayland pd.appFrameworks pd."frameworks-ff-tests"
+          pd.mesaNox pd.gluNox llvmCrossBuild pd.pdVirglShim pd.wayland pd.appFrameworks pd.javascriptcore pd."frameworks-ff-tests"
+          pd.fluidSoundfont
         ]);
         imageFileName = "puredarwin-frameworks-test.img";
         rootMB = 2048;
@@ -1363,12 +1566,12 @@ let
         bootArgs = minimalBootArgs;
       };
       # ps from PureDarwin's own userland, toybox's ps reads Linux /proc
-      psOnlyBuild = pkgs.runCommand "puredarwin-ps" { } ''
+      psOnlyBuild = pkgs.runCommand "puredarwin-ps" { meta.license = lib.licenses.bsd3; } ''
         mkdir -p $out/bin
         cp "$(find ${pd.userlandNox} -path '*/bin/ps' | head -n 1)" $out/bin/ps
       '';
       # the kernel log, the wifi tool with its autojoin job and the power daemon, for bringing drivers up in the minimal image
-      diagToolsBuild = pkgs.runCommand "puredarwin-diag-tools" { } ''
+      diagToolsBuild = pkgs.runCommand "puredarwin-diag-tools" { meta.license = with lib.licenses; [ bsd3 apsl20 mpl20 bsd2 ]; } ''
         mkdir -p $out/bin $out/usr/sbin $out/System/Library/LaunchDaemons
         cp "$(find ${pd.userlandNox} -path '*/bin/dmesg' | head -n 1)" $out/bin/dmesg
         cp "$(find ${pd.userlandNox} -path '*/usr/sbin/wifiutil' | head -n 1)" $out/usr/sbin/wifiutil
@@ -1383,14 +1586,14 @@ let
         cp "$(find ${pd.userlandNox} -name org.puredarwin.wifi-autojoin.plist | head -n 1)" $out/System/Library/LaunchDaemons/
       '';
       # the stripped base has zsh but no /bin/sh, which the session script and launchd jobs run under
-      binShBuild = pkgs.runCommand "puredarwin-bin-sh" { } ''
+      binShBuild = pkgs.runCommand "puredarwin-bin-sh" { meta.license = pkgs.zsh.meta.license; } ''
         mkdir -p $out/bin
         ln -s zsh $out/bin/sh
       '';
       # the Wayland counterpart of a minimal X11 session: neuswc with pdwm, and the
       # AppKit Terminal started by org.puredarwin.argon.
       # pdkext alone from the userland, it loads the aux KC at boot for PDFBSDix and the drm kexts
-      pdkextFiles = pkgs.runCommand "puredarwin-pdkext" { } ''
+      pdkextFiles = pkgs.runCommand "puredarwin-pdkext" { meta.license = [ lib.licenses.mpl20 lib.licenses.bsd2 ]; } ''
         mkdir -p $out/usr/sbin $out/System/Library/LaunchDaemons
         cp ${pd.userland}/usr/sbin/pdkext $out/usr/sbin/pdkext
         cp ${pd.userland}/System/Library/LaunchDaemons/org.puredarwin.pdkext.plist $out/System/Library/LaunchDaemons/
@@ -1669,6 +1872,92 @@ let
         cpuVar = "PUREDARWIN_KVM_CPU";
         cpuDefault = "host";
       };
+
+      # app compatibility: fetch the apps in tools/compat/apps.json, check their imports, run each in the desktop image
+      # the pdlinux backend runs when --pdlinux and --pdlinux-root are given, pdlinux is a flake of its own
+      compatTools = with pkgs; [ python3 qemu_kvm llvmPackages_21.bintools-unwrapped _7zz p7zip unzip cpio curl gnutar gzip mtools
+        git xorg-server xwd xwininfo imagemagick ];
+      runAppCompat = pkgs.writeShellApplication {
+        name = "puredarwin-app-compat";
+        runtimeInputs = compatTools;
+        text = ''
+          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          exec python3 ${../tools/compat}/compat.py --image ${imageWaylandBuild} --systree ${imageWaylandBuild.systemTree} "$@"
+        '';
+      };
+
+      # every GUI app on an image, one at a time: appsweep IMAGE OUTDIR [--size WxH] [--baseline DIR] [--grid 9|12],
+      # frames, labelled collages and report.md/report.json with what looks wrong (see tools/appsweep/appsweep.py)
+      appSweep = pkgs.writeShellApplication {
+        name = "appsweep";
+        runtimeInputs = with pkgs; [ (python3.withPackages (p: [ p.pillow ])) qemu_kvm mtools coreutils gnutar ];
+        text = ''
+          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          export APPSWEEP_FONT=${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf
+          export PD_COMPAT_DIR=${../tools/compat}
+          exec python3 ${../tools/appsweep}/appsweep.py "$@"
+        '';
+      };
+
+      # the whole suite for CI: compat-ci DB OUT [compat.py args]. Adds this run to the database DB, refreshes the
+      # framework inventory and writes the static site to OUT. PDLINUX (a pdlinux build) runs the pdlinux backend too,
+      # on PDLINUX_ROOT or the pdlinux system tree, and PD_COMMIT/PDLINUX_COMMIT name the revisions tested
+      runCompatCi = pkgs.writeShellApplication {
+        name = "puredarwin-compat-ci";
+        runtimeInputs = compatTools;
+        text = ''
+          db=''${1:?usage: compat-ci DB OUT [compat.py args]}
+          out=''${2:?usage: compat-ci DB OUT [compat.py args]}
+          shift 2
+          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          mkdir -p "$db"
+          extra=()
+          if [ -n "''${PDLINUX:-}" ]; then
+            extra+=(--pdlinux "$PDLINUX" --pdlinux-root "''${PDLINUX_ROOT:-${pdlinuxTreeFull}}")
+          fi
+          rc=0
+          python3 ${../tools/compat}/compat.py --image ${imageWaylandBuild} --systree ${imageWaylandBuild.systemTree} \
+            --db "$db" "''${extra[@]}" "$@" || rc=$?
+          python3 ${../tools/compat}/inventory.py --sdk ${pkgs.apple-sdk_26.src} --root ${imageWaylandBuild.systemTree} \
+            --json "$db/inventory.json" > "$db/framework-inventory.md"
+          python3 ${../tools/compat}/site.py --db "$db" --out "$out"
+          # 1 means a regression against the last run, the site is still written
+          exit "$rc"
+        '';
+      };
+
+      # Xcode from its .xip to a launch in pdlinux, with no hand-holding: xcode-acceptance XIP OUT [args], writes
+      # OUT/report.md with the furthest stage reached and which environment workarounds are still needed.
+      # PDLINUX_SHELL names the pdlinux-shell runner (pdlinux is a flake of its own), see tools/xcode-acceptance
+      runXcodeAcceptance = pkgs.writeShellApplication {
+        name = "xcode-acceptance";
+        runtimeInputs = with pkgs; [ python3 xorg-server xwininfo imagemagick time coreutils ];
+        text = ''
+          export PD_ACCEPTANCE_TREE=''${PD_ACCEPTANCE_TREE:-${pdlinuxTreeFull}}
+          exec python3 ${../tools/xcode-acceptance}/xcode-acceptance.py "$@"
+        '';
+      };
+
+      # the arm64 desktop tree for pdlinux on an arm64 Linux host, without the Windows compatibility layer and its
+      # mingw compilers, which pdlinux does not use
+      arm64DesktopTree = (imageArm64VirtWaylandBuild.override {
+        baseSystem = splitBaseSystemArm64VirtUserland;
+        extraPackages = lib.filter (p: !(lib.any (n: lib.hasInfix n (lib.getName p)) [ "wine" "dxvk" "mingw" "cabextract" "fex" "kc-tools-guest" ]))
+          imageExtraPackagesArm64Nox;
+      }).systemTree;
+      # the pdlinux root with the GPU Mesa built for X11 as well as Wayland: its Vulkan and GL carry the xcb and xlib
+      # window system platforms, with the loader and the X libraries they link, ahead of the Wayland-only tree
+      mesaGpuX11 = pd.mesaBuild.override {
+        withAmdgpuDrm = true;
+        libdrmAmdgpu = pd.libdrmAmdgpu;
+        libelf = pd.libelf;
+        withIntelDrm = true;
+        withNouveauDrm = true;
+        withVirgl = true;
+        virglDrm = true;
+        mesaClcTools = pkgs.mesa.cross_tools;
+      };
+      vulkanLoaderX11 = pd.vulkanLoader.override { wayland = pd.wayland; };
 
       # 32-bit UEFI firmware. edk2 removed OvmfPkgIa32.dsc in stable202511, so
       # the sources are pinned to stable202508 - the last release that has it.
@@ -2184,9 +2473,6 @@ EOF
       kc-arm64-sc8280xp-debug = kcArm64Sc8280xpDebugBuild;
       kc-arm64-bcm2837 = kcArm64Bcm2837ReleaseBuild;
       kc-arm64-bcm2837-debug = kcArm64Bcm2837DebugBuild;
-      prelinked-arm32-bcm2835 = prelinkedArm32Bcm2835Build;
-      prelinked-arm32-bcm2835-debug = prelinkedArm32Bcm2835DebugBuild;
-      prelinked-arm32-bcm2835-dev = prelinkedArm32Bcm2835DevBuild;
       corefoundation = pd.corefoundation;
       icucore = pd.icu;
       libcxxabi-dylib = pd.libcxxabiDylib;
@@ -2209,7 +2495,6 @@ EOF
       image-arm64-virt-debug = imageArm64VirtDebugBuild;
       image-arm64-bcm2837 = imageArm64Bcm2837Build;
       image-arm64-virt-minimal = imageArm64VirtMinimalBuild;
-      image-arm64-sg2002 = imageArm64Sg2002Build;
       netboot-arm64-virt-minimal = netbootArm64VirtMinimalBuild;
       image-arm64-virt-minimal-release = imageArm64VirtMinimalReleaseBuild;
       image-arm64-virt-wayland = imageArm64VirtWaylandBuild;
@@ -2236,7 +2521,19 @@ EOF
       # the Argon image with one local account, so it boots to the login screen
       image-login-test = imageWaylandBuild.override {
         defaultUser = { name = "tester"; realName = "Test Person"; password = "argon"; };
+        autoLogin = false;
       };
+      # image-wayland with drm's driver and kms debug output on and the firmware loads logged, to find why a gpu
+      # driver gives up
+      image-amdgpu-debug = imageWaylandBuild.override (old: {
+        bootArgs = old.bootArgs + " drm_debug=0x6 fbsdkpi_debug=1";
+        imageFileName = "puredarwin-amdgpu-debug.img";
+      });
+      # image-wayland plus AppKit's sources and recipe, so pd-rebuild can rebuild AppKit inside the VM, dev only
+      image-wayland-dev = imageWaylandBuild.override (old: {
+        extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle ];
+        imageFileName = "puredarwin-wayland-dev.img";
+      });
       image-wayland-minimal = imageWaylandMinimalBuild;
       image-installer = imageInstallerBuild;
       iso-installer = isoInstallerBuild;
@@ -2260,6 +2557,22 @@ EOF
       userland = pd.userland;
       vm-runner = runVm;
       kvm-runner = runKvm;
+      app-compat-runner = runAppCompat;
+      compat-ci-runner = runCompatCi;
+      xcode-acceptance-runner = runXcodeAcceptance;
+      # nix run .#pd.x86_64.appsweep -- IMAGE OUTDIR
+      appsweep = appSweep;
+      # the userland-only system trees pdlinux runs on: pd.x86_64.pdlinux-system-tree, pd.arm64.pdlinux-system-tree
+      pdlinux-system-tree = pdlinuxTreeFull;
+      pdlinux-system-tree-cli = pdlinuxTreeCli;
+      pdlinux-system-tree-base = pdlinuxTreeBase;
+      # the trees above as tiers that only add files, for images whose layers build on one another
+      pdlinux-tree-tiers = {
+        base = pdlinuxTreeBase;
+        cli = pdlinuxTreeExtra "pdlinux-tree-cli-extra" pdlinuxTreeCli pdlinuxTreeBase;
+        gui = pdlinuxTreeExtra "pdlinux-tree-gui-extra" pdlinuxTreeFull pdlinuxTreeCli;
+      };
+      pdlinux-system-tree-arm64 = arm64DesktopTree;
       vm-ia32-runner = runVmIa32;
       kvm-ia32-runner = runKvmIa32;
       vm-legacy-runner = runVmLegacy;
@@ -2273,6 +2586,10 @@ EOF
       arm64-virt-runner = runArm64Virt;
       arm64-uefi-runner = runArm64Uefi;
       arm64-uboot-runner = runArm64Uboot;
+    }
+    # the 4 KiB virt loader is only on xnu-loader's virt4k branch so far, the image exists once the pinned loader has it
+    // lib.optionalAttrs (xnu-loader.packages.${system} ? arm64-virt-4k) {
+      image-arm64-virt4k-wayland = imageArm64Virt4kWaylandBuild;
     };
 
   linuxApps =
@@ -2292,6 +2609,18 @@ EOF
       vm = {
         type = "app";
         program = "${runVm}/bin/puredarwin-vm";
+      };
+      app-compat = {
+        type = "app";
+        program = "${linuxPackages.app-compat-runner}/bin/puredarwin-app-compat";
+      };
+      compat-ci = {
+        type = "app";
+        program = "${linuxPackages.compat-ci-runner}/bin/puredarwin-compat-ci";
+      };
+      xcode-acceptance = {
+        type = "app";
+        program = "${linuxPackages.xcode-acceptance-runner}/bin/xcode-acceptance";
       };
       grub-linux-minimal = {
         type = "app";
