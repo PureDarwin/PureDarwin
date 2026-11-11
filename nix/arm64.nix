@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # arm64 cross-compiled package set.
 #
 # Every binding here targets arm64-apple-darwin20.4 via mkArm64Build, which
@@ -13,7 +14,6 @@
 , armv6CrossToolchain
 , coreFoundationBuild
 , darwinCrossToolchain
-, fbdoomSource
 , foundationSource
 , hostOtoolBuild
 , i3statusShimBuild
@@ -181,16 +181,14 @@ let
   i3Arm64Build = pdArm64.i3;
   ioregArm64Build = pdArm64.ioreg;
   libXftArm64Build = pdArm64.libXft;
-  libcssArm64Build = pdArm64.libcss;
   libcurlDylibArm64Build = mkArm64Build ./pkgs/base/libcurl-dylib.nix {
     zlib = xvfbZlibArm64Build;
-    openssl = opensslArm64Build;
+    openssl = opensslThreadsArm64Build;
     corefoundation = coreFoundationArm64Build;
     systemConfiguration = systemConfigurationArm64Build;
     inherit (pkgs) curl;
   };
   libcxxTestArm64Build = pdArm64.libcxxTest;
-  libdomArm64Build = pdArm64.libdom;
   libepoxyArm64Build = mkArm64Build ./pkgs/gtk/libepoxy.nix {
     nativeMesonTools = nativeMesonToolsDir;
     libX11 = xlibArm64Build;
@@ -198,13 +196,7 @@ let
     inherit (pkgs) libepoxy xorgproto meson ninja python3;
   };
   libfontencArm64Build = pdArm64.libfontenc;
-  libhubbubArm64Build = pdArm64.libhubbub;
-  libnsbmpArm64Build = pdArm64.libnsbmp;
-  libnsgifArm64Build = pdArm64.libnsgif;
-  libnsutilsArm64Build = pdArm64.libnsutils;
-  libparserutilsArm64Build = pdArm64.libparserutils;
   libutf8procArm64Build = pdArm64.libutf8proc;
-  libwapcapletArm64Build = pdArm64.libwapcaplet;
   libzDylibArm64Build = pdArm64.libzDylib;
   libgbmArm64Build = pdArm64.libgbm;
   libdrmPdpvrArm64Build = mkArm64Build ./pkgs/gpu/libdrm-pdpvr.nix {
@@ -328,6 +320,7 @@ let
     targetArch = "arm64";
   };
   vmprobeArm64Build = mkArm64Build ./pkgs/apple/vmprobe.nix { };
+  panfrostprobeArm64Build = mkArm64Build ./pkgs/gpu/panfrostprobe.nix { };
   compilerRtArm64Build = mkArm64Build ./pkgs/toolchain/compiler-rt.nix {
     nativeMesonTools = nativeMesonToolsDir;
     llvmSrc = pkgs.llvmPackages_21.libllvm.monorepoSrc;
@@ -402,6 +395,61 @@ let
     mesaClcTools = mesaAsahiNativeTools;
   };
   pdgltriMsmArm64Build = mkArm64Build ./pkgs/gpu/pdgltri.nix { mesa = mesaMsmArm64Build; };
+  # gallium panfrost for the h616/h618 mali-g31 on PDDRMpanfrost
+  mesaPanfrostNativeTools = pkgs.callPackage ./pkgs/mesa/mesa-pvr-native-tools.nix {
+    inherit (mesaArm64Build) src version;
+    driver = "panfrost";
+  };
+  mesaPanfrostArm64Build = mesaArm64Build.override {
+    withPanfrostDrm = true;
+    withX11 = false;
+    libdrmAmdgpu = libdrmDriArm64Build;
+    mesaClcTools = mesaPanfrostNativeTools;
+  };
+  pdgltriPanfrostArm64Build = mkArm64Build ./pkgs/gpu/pdgltri.nix { mesa = mesaPanfrostArm64Build; };
+  pdglspinPanfrostArm64Build = mkArm64Build ./pkgs/gpu/pdglspin.nix {
+    mesa = mesaPanfrostArm64Build;
+    iokit = iokitArm64Build;
+    corefoundation = coreFoundationArm64Build;
+  };
+  # dhcp on the sun50i emac at boot, as root, once the interface is named
+  sun50iDhcpArm64Bundle = pkgs.runCommand "puredarwin-sun50i-dhcp" {
+    meta.license = pkgs.lib.licenses.mit;
+  } ''
+    mkdir -p $out/System/Library/LaunchDaemons
+    cat > $out/System/Library/LaunchDaemons/org.puredarwin.sun50i-dhcp.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.puredarwin.sun50i-dhcp</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do /usr/sbin/ipconfig set en0 DHCP &amp;&amp; exit 0; sleep 3; done; exit 1</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+EOF
+  '';
+  # the sun50i ramdisk's gl stack: mesa's dylibs, libdrm, libLLVM and pdgltri
+  sun50iGlRootArm64Bundle = pkgs.runCommand "puredarwin-sun50i-gl-root-arm64" {
+    # mesa, libdrm, wayland, pdgltri and pdglspin are mit (pdglspin's pdfb.c also bsd 2-clause), llvm is apache 2.0 with the llvm exception
+    meta.license = with pkgs.lib.licenses; [ mit bsd2 asl20 llvm-exception ];
+  } ''
+    mkdir -p $out/usr/lib $out/usr/sbin $out/lib
+    cp -P ${mesaPanfrostArm64Build}/usr/lib/*.dylib $out/usr/lib/
+    cp -P ${libdrmDriArm64Build}/lib/*.dylib $out/usr/lib/
+    cp -P ${llvmCrossArm64Build}/usr/lib/libLLVM.dylib ${llvmCrossArm64Build}/usr/lib/libLLVM-21.dylib $out/usr/lib/
+    cp -r --no-preserve=mode ${mesaPanfrostArm64Build}/usr/share $out/usr/
+    cp ${pdgltriPanfrostArm64Build}/usr/sbin/pdgltri ${pdglspinPanfrostArm64Build}/usr/sbin/pdglspin $out/usr/sbin/
+    # libEGL asks for /lib/libwayland-client.0.dylib
+    cp -P ${waylandArm64Build}/lib/libwayland-client*.dylib $out/lib/
+  '';
   # argon on the msm8916 stick: neuswc over freedreno, drawing into PDVirtualFramebuffer
   neuwldMsmArm64Build = mkArm64Build ./pkgs/wayland/neuwld.nix {
     fontconfig = fontconfigArm64Build;
@@ -456,6 +504,7 @@ let
   };
   windowserverArm64Build = pdArm64.windowserver;
   appkitMsmArm64Build = mkArm64Build ./pkgs/apple/appkit.nix {
+    zlib = xvfbZlibArm64Build;
     libobjc = libobjcArm64Build;
     corefoundation = coreFoundationArm64Build;
     foundation = foundationArm64Build;
@@ -491,6 +540,7 @@ let
   } // argonAppDeps);
   dockMsmArm64Build = mkArm64Build ./pkgs/apps/dock.nix ({
     librsvg = pkgs.librsvg;
+    desktopPictures = pkgs.callPackage ./pkgs/apps/desktop-pictures.nix { };
     libjpeg = pkgs.libjpeg;
     src = ../src/Userspace/Dock;
   } // argonAppDeps);
@@ -626,6 +676,39 @@ let
       cp $src $out/usr/share/terminfo/$h/$t
     done
     rm -rf $out/nix-support $out/include $out/lib/pkgconfig
+  '';
+  # the a690's gles stack for the x13s ramdisk: freedreno, pdgltri + dylibs
+  a690GlArm64Bundle = pkgs.runCommand "puredarwin-a690-gl-arm64" { } ''
+    otool=${nativeMesonToolsDir}/bin/otool
+    place() {
+      for f in "$@"; do
+        id=$($otool -D "$f" | sed -n 2p)
+        case "$id" in
+          /*) [ -e "$out$id" ] || { mkdir -p "$out$(dirname "$id")"; cp -L "$f" "$out$id"; } ;;
+          *) echo "a690 gl: $f has install name '$id', not placed" ;;
+        esac
+      done
+    }
+    mkdir -p $out/usr/sbin
+    cp ${pdgltriMsmArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
+    place ${mesaMsmArm64Build}/usr/lib/*.dylib
+    place $(find -L ${libdrmDriArm64Build} ${llvmCrossArm64Build} ${waylandArm64Build} \
+      ${xvfbZlibArm64Build} ${expatArm64Build} \
+      \( -name 'libdrm*.dylib' -o -name 'libLLVM*.dylib' -o -name 'libwayland-client*.dylib' \
+         -o -name 'libz*.dylib' -o -name 'libexpat*.dylib' \) -print)
+    chmod -R u+w $out
+    ln -s libSystem.B.dylib $out/usr/lib/libm.dylib
+    missing=0
+    for f in $out/usr/sbin/pdgltri $(find $out -name '*.dylib'); do
+      for dep in $($otool -L "$f" | tail -n +2 | awk '{ print $1 }'); do
+        [ -e "$out$dep" ] || [ -e "${splitBaseSystemArm64VirtMinimal}$dep" ] && continue
+        [ -L "$out$dep" ] && [ -e "${splitBaseSystemArm64VirtMinimal}$(dirname "$dep")/$(readlink "$out$dep")" ] && continue
+        echo "a690 gl: $f loads $dep, which nothing provides"
+        missing=1
+      done
+    done
+    [ $missing = 0 ]
+    du -sh $out
   '';
   neuswcMsmArm64Build = mkArm64Build ./pkgs/wayland/neuswc.nix {
     pdwmSource = ../src/Userspace/pdwm/pdwm.c;
@@ -880,54 +963,6 @@ let
     inherit (pkgs) meson ninja pkg-config xorgproto xtrans;
   };
   migcomDarwinArm64Build = mkArm64Build ./pkgs/toolchain/migcom-darwin.nix {
-  };
-  netsurfArm64Build = mkArm64Build ./pkgs/apps/netsurf.nix {
-    hostOtool = hostOtoolArm64Build;
-    glibNative = pkgs.glib.dev;
-    gdkPixbufNative = pkgs.gdk-pixbuf.dev;
-    inherit (pkgs) inetutils;
-    gtk3 = gtk3Arm64Build;
-    glib = glibArm64Build;
-    cairo = cairoArm64Build;
-    cairoGobject = cairoGobjectArm64Build;
-    pango = pangoArm64Build;
-    gdkPixbuf = gdkPixbufArm64Build;
-    libepoxy = libepoxyArm64Build;
-    atspi2Core = atspi2CoreArm64Build;
-    dbus = dbusArm64Build;
-    libcurl = libcurlDylibArm64Build;
-    openssl = opensslArm64Build;
-    zlib = xvfbZlibArm64Build;
-    libpng = libpngArm64Build;
-    libiconv = libiconvArm64Build;
-    libwapcaplet = libwapcapletArm64Build;
-    libparserutils = libparserutilsArm64Build;
-    libhubbub = libhubbubArm64Build;
-    libcss = libcssArm64Build;
-    libdom = libdomArm64Build;
-    libnsgif = libnsgifArm64Build;
-    libnsbmp = libnsbmpArm64Build;
-    libnsutils = libnsutilsArm64Build;
-    libutf8proc = libutf8procArm64Build;
-    libX11 = xlibArm64Build;
-    libxcb = xcbArm64Build;
-    libXau = xvfbLibXauArm64Build;
-    libXdmcp = xvfbLibXdmcpArm64Build;
-    libXext = xvfbLibXextArm64Build;
-    libXi = xvfbLibXiArm64Build;
-    libXrender = xvfbLibXrenderArm64Build;
-    libXrandr = xvfbLibXrandrArm64Build;
-    libXfixes = xvfbLibXfixesArm64Build;
-    libXcursor = xvfbLibXcursorArm64Build;
-    xorgproto = pkgs.xorgproto;
-    expat = expatArm64Build;
-    pcre2 = pcre2Arm64Build;
-    libffi = libffiArm64Build;
-    fribidi = fribidiArm64Build;
-    harfbuzz = harfbuzzArm64Build;
-    freetype2 = freetype2Arm64Build;
-    fontconfig = fontconfigArm64Build;
-    inherit (pkgs) perl pkg-config nsgenbind;
   };
   openglFrameworkArm64Build = mkArm64Build ./pkgs/apple/opengl-framework.nix {
     mesa = mesaArm64Build;
@@ -1184,6 +1219,8 @@ let
     src = securitySource;
     openssl = opensslThreadsArm64Build;
     libz = libzDylibArm64Build;
+    libcxxDylib = libcxxDylibArm64Build;
+    perl = pkgs.perl;
   };
   symptomReporterArm64Build =
     if symptomReporterBuild == null then null
@@ -1697,7 +1734,6 @@ let
       libxshmfence = libxshmfenceSharedArm64Build;
       mesaBuild = mesaArm64Build;
       mesaDemos = mesaDemosArm64Build;
-      netsurf = netsurfArm64Build;
       nettle-shared = nettleSharedArm64Build;
       openglFrameworkBuild = openglFrameworkArm64Build;
       opensslThreads = opensslThreadsArm64Build;
@@ -1720,16 +1756,6 @@ let
   libiconvArm64Build = pdArm64.libiconv;
   ncursesArm64Build = pdArm64.ncurses;
   zshArm64Build = pdArm64.zsh;
-  userlandArm64Sg2002Build = userlandBuild.override {
-    pname = "puredarwin-userland-arm64-sg2002";
-    puredarwinArch = "arm64";
-    inherit arm64CrossToolchain;
-    prebuiltLibSystem = libSystemArm64Build;
-    xorgDriverIncludes = null;
-    buildTargets = [ "sw_vers" "doubleagentd" "ps" "killall" "pkill" "mkfile" "sync" "sysctl" "vm_stat" "hostinfo" "dmesg" "purge" "cpuctl" "mean" "reboot" "halt" "poweroff" "shutdown" "netsetup" "wslinit" "ping" "wifiutil" "startx" "mousemon" "mount" "umount" "ext4tool" "ext4_util" "mdnsd" "pdpowerd" "pd-dmesg-save" "pdkext" "sh" "gpt" ]
-      ++ [ "basename" "chown" "dirname" "echo" "false" "getopt" "hostname" "jot" "kill" "logname" "mktemp" "nice" "nohup" "passwd" "printenv" "pwd" "renice" "seq" "shlock" "sleep" "tee" "test_cmd" "true" "tsort" "uname" "yes" "uuencode" "uudecode" ]
-      ++ [ "banner" "cat" "colrm" "comm" "cut" "expand" "fold" "head" "lam" "look" "nl" "paste" "rev" "split" "tail" "tr" "unexpand" "uniq" "wc" ];
-  };
   userlandArm64Build = userlandBuild.override {
     puredarwinArch = "arm64";
     inherit arm64CrossToolchain;
@@ -1850,20 +1876,6 @@ let
     wlroots = wlrootsArm64NoxBuild;
     xcb = null; xcbWm = null;
   };
-  netsurfArm64NoxBuild = netsurfArm64Build.override {
-    withX11 = false;
-    gtk3 = gtk3Arm64NoxBuild;
-    cairo = cairoArm64NoxBuild;
-    cairoGobject = cairoGobjectArm64NoxBuild;
-    pango = pangoArm64NoxBuild;
-    harfbuzz = harfbuzzArm64NoxBuild;
-    libepoxy = libepoxyArm64NoxBuild;
-    dbus = dbusArm64NoxBuild;
-    atspi2Core = atspi2CoreArm64NoxBuild;
-    libX11 = null; libxcb = null; libXau = null; libXdmcp = null;
-    libXext = null; libXi = null; libXrender = null; libXrandr = null;
-    libXfixes = null; libXcursor = null; xorgproto = null;
-  };
   librsvgArm64NoxBuild = librsvgArm64Build.override {
     deps = [
       glibArm64Build gdkPixbufArm64Build cairoArm64NoxBuild
@@ -1903,16 +1915,15 @@ let
       librsvg = librsvgArm64NoxBuild;
       mesa = mesaArm64NoxBuild;
       mesa-demos = mesaDemosArm64NoxBuild;
-      netsurf = netsurfArm64NoxBuild;
       opengl-framework = openglFrameworkArm64NoxBuild;
       pango = pangoArm64NoxBuild;
       sway = swayArm64NoxBuild;
       wlroots = wlrootsArm64NoxBuild;
       xkbcommon = xkbcommonArm64NoxBuild;
     };
-  # licheerv nano (sg2002): the minimal root plus configd, whose InterfaceNamer and
-  # IPConfiguration plugins name en0 and run dhcp, and fastfetch without gl
-  imageExtraPackagesArm64Sg2002 = [
+  # the minimal root plus configd, whose InterfaceNamer and
+  # IPConfiguration plugins name en0 and run dhcp, and fastfetch without gl: the x13s
+  imageExtraPackagesArm64Configd = [
     zshArm64Build libiconvArm64Build toyboxArm64Build
     securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build
     fastfetchNoGLArm64Build
@@ -1923,11 +1934,11 @@ let
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
     localeData foundation freetype2 fontconfig libpng libjpeg zlib
-    xvfbFonts pdsurface iosurface audiotoolbox onyx2d coregraphics coretext
+    xvfbFonts pdsurface iosurface audiotoolbox fluidSoundfont onyx2d coregraphics coretext
     wayland xkbcommonNox xkeyboardConfig neuswc
     quartzcore corevideo applicationservices windowserver appkit coredata cocoa appFrameworks carbon
     openglFrameworkNox gluNox pdVirglShim
-    terminal menubar pddecor loginwindow dock finder system-information calculator settings argon-session
+    terminal menubar pddecor loginwindow libpdaccounts dock finder system-information calculator settings argon-session
     systemFonts shared-mime-info ncurses nano
     vulkanLoaderNox metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
@@ -1990,75 +2001,6 @@ let
   kernelArm64Sc8280xpBuild = boardKernels.sc8280xp.release;
   kernelArm64Sc8280xpDebugBuild = boardKernels.sc8280xp.debug;
   kernelArm64Sdm670Build = boardKernels.sdm670.release;
-  kernelArm32Bcm2835Build = mkPureDarwinBuild {
-    pname = "puredarwin-kernel-arm32-bcm2835";
-    src = kernelSource;
-    buildTargets = [ "xnu" ];
-    enableUserspace = false;
-    installUserland = false;
-    installKernel = true;
-    xnuKernelConfig = "RELEASE";
-    puredarwinArch = "armv6";
-    inherit arm64CrossToolchain;
-    extraCmakeFlags = [
-      "-DPUREDARWIN_ARM32_MACHINE_CONFIG=BCM2835"
-      "-DPUREDARWIN_KERNEL_COMPILER_RT=${compilerRtArmv6Build}/lib/libcompiler_rt.a"
-    ];
-  };
-  kernelArm32Bcm2835DevBuild = mkPureDarwinBuild {
-    pname = "puredarwin-kernel-arm32-bcm2835-dev";
-    src = kernelSource;
-    buildTargets = [ "xnu" ];
-    enableUserspace = false;
-    installUserland = false;
-    installKernel = true;
-    xnuKernelConfig = "DEVELOPMENT";
-    puredarwinArch = "armv6";
-    inherit arm64CrossToolchain;
-    extraCmakeFlags = [
-      "-DPUREDARWIN_ARM32_MACHINE_CONFIG=BCM2835"
-      "-DPUREDARWIN_KERNEL_COMPILER_RT=${compilerRtArmv6Build}/lib/libcompiler_rt.a"
-    ];
-  };
-  kernelArm32Bcm2835DebugBuild = mkPureDarwinBuild {
-    pname = "puredarwin-kernel-arm32-bcm2835-debug";
-    src = kernelSource;
-    buildTargets = [ "xnu" ];
-    enableUserspace = false;
-    installUserland = false;
-    installKernel = true;
-    xnuKernelConfig = "DEBUG";
-    puredarwinArch = "armv6";
-    inherit arm64CrossToolchain;
-    extraCmakeFlags = [
-      "-DPUREDARWIN_ARM32_MACHINE_CONFIG=BCM2835"
-      "-DPUREDARWIN_KERNEL_COMPILER_RT=${compilerRtArmv6Build}/lib/libcompiler_rt.a"
-    ];
-  };
-  kextsArm32Bcm2835Build = mkPureDarwinBuild {
-    pname = "puredarwin-kexts-arm32-bcm2835";
-    src = kextsSource;
-    buildTargets = [
-      "corecrypto.kext" "pthread.kext" "ext4.kext"
-      "IOStorageFamily" "Ext4FileSystemDriver.kext" "PDBcm2835SD.kext"
-      "PDArmPlatformExpert"
-    ];
-    enableUserspace = false;
-    installUserland = false;
-    installKernel = false;
-    installKexts = true;
-    installKextNames = [
-      "corecrypto.kext" "pthread.kext" "ext4.kext"
-      "IOStorageFamily.kext" "Ext4FileSystemDriver.kext" "PDBcm2835SD.kext"
-      "PDArmPlatformExpert.kext"
-    ];
-    puredarwinArch = "armv6";
-    inherit arm64CrossToolchain;
-    extraCmakeFlags = [
-      "-DPUREDARWIN_ARM32_MACHINE_CONFIG=BCM2835"
-      "-DPUREDARWIN_KERNEL_COMPILER_RT=${compilerRtArmv6Build}/lib/libcompiler_rt.a"
-    ];
-  };
   kextsArm64Build = mkPureDarwinBuild ({
     pname = "puredarwin-kexts-arm64";
     src = kextsOnlySource;
@@ -2081,10 +2023,11 @@ let
       "IOGraphicsFamily.kext" "IOGOPFramebuffer.kext" "PDVirtualFramebuffer.kext"
       "IONVMEFamily.kext"
       "RavynHDAudio.kext" "PDE1000.kext" "PDRealtek8111.kext"
-      "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext"
+      "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
-      "PDBcm2835SD.kext" "PDTegraSDMMC.kext" "PDSg2002SD.kext" "PDSg2002Eth.kext"
+      "PDTegraSDMMC.kext" "PDSun50iSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
+      "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       # the bundle ids Inferno's s8000 kernel patcher looks up
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
@@ -2095,8 +2038,9 @@ let
     installKexts = true;
     installKextNames = [
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
-      "PDBcm2835SD.kext" "PDTegraSDMMC.kext" "PDSg2002SD.kext" "PDSg2002Eth.kext"
+      "PDTegraSDMMC.kext" "PDSun50iSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
+      "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       "IOPCIFamily.kext" "IOStorageFamily.kext" "IOCDStorageFamily.kext"
       "IODVDStorageFamily.kext" "IOBDStorageFamily.kext" "IOVirtIOFamily.kext"
@@ -2114,7 +2058,7 @@ let
       "IOGraphicsFamily.kext" "IOGOPFramebuffer.kext" "PDVirtualFramebuffer.kext"
       "IONVMEFamily.kext"
       "RavynHDAudio.kext" "PDE1000.kext" "PDRealtek8111.kext"
-      "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext"
+      "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
     ];
     enableIOGraphicsFamily = true;
@@ -2126,7 +2070,12 @@ let
   # ARM64 kernel and kexts. Keep the kernel payload separate so this
   # composition cannot accidentally pull the x86 kernel into the ARM
   # image.
-  splitBaseSystemArm64VirtMinimal = pkgs.runCommand "puredarwin-basesystem-arm64-virt-minimal-0.1" { } ''
+  splitBaseSystemArm64VirtMinimal = pkgs.runCommand "puredarwin-basesystem-arm64-virt-minimal-0.1" {
+    # each part under its own licence
+    passthru.licenceComponents = [ libSystemArm64Build icuCoreArm64Build libcxxabiDylibArm64Build libcxxDylibArm64Build
+      libobjcArm64Build coreFoundationArm64Build foundationArm64Build iokitArm64Build launchdArm64Build launchctlArm64Build
+      userlandArm64Build kernelArm64VirtDebugBuild kextsArm64Build ];
+  } ''
     mkdir -p "$out"
     cp -a ${libSystemArm64Build}/. "$out/"
     chmod -R u+w "$out"
@@ -2196,45 +2145,6 @@ let
       rm -rf "$out/pd-sbin"
     fi
     cp -a ${userlandArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-  '';
-
-  # licheerv nano: the minimal base with a userland that skips the xorg drivers, so a kernel
-  # edit does not rebuild llvm, mesa and xorg, and the sun50i kernel the board actually runs
-  splitBaseSystemArm64Sg2002 = pkgs.runCommand "puredarwin-basesystem-arm64-sg2002-0.1" { } ''
-    mkdir -p "$out"
-    cp -a ${libSystemArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    # launchd links the native frameworks and runtime libraries dynamically,
-    # dyld has to resolve them before any job is submitted
-    cp -a ${icuCoreArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${libcxxabiDylibArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${libcxxDylibArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${libobjcArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${coreFoundationArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${foundationArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${iokitArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${launchdArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${launchctlArm64Build}/. "$out/"
-    chmod -R u+w "$out"
-    if [ -e "$out/pd-sbin/launchd" ]; then
-      mkdir -p "$out/sbin"
-      cp "$out/pd-sbin/launchd" "$out/sbin/launchd"
-      rm -rf "$out/pd-sbin"
-    fi
-    cp -a ${userlandArm64Sg2002Build}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${kernelArm64Sun50iDebugBuild}/. "$out/"
-    chmod -R u+w "$out"
-    cp -a ${kextsArm64Build}/. "$out/"
     chmod -R u+w "$out"
   '';
 
@@ -2345,16 +2255,7 @@ let
     libXrandr = xvfbLibXrandrArm64Build;
     gtk3 = gtk3Arm64Build;
     libpng = libpngArm64Build;
-    libwapcaplet = libwapcapletArm64Build;
-    libparserutils = libparserutilsArm64Build;
-    libnsutils = libnsutilsArm64Build;
-    libnsgif = libnsgifArm64Build;
-    libnsbmp = libnsbmpArm64Build;
     libutf8proc = libutf8procArm64Build;
-    libhubbub = libhubbubArm64Build;
-    libcss = libcssArm64Build;
-    libdom = libdomArm64Build;
-    netsurf = netsurfArm64Build;
     xxd = xxdArm64Build;
     xz = xzArm64Build;
     xterm = xtermArm64Build;
@@ -2473,6 +2374,7 @@ in
     fastfetchArm64Build
     fastfetchNoGLArm64Build
     vmprobeArm64Build
+    panfrostprobeArm64Build
     fltkArm64Build
     foundationArm64Build
     fribidiArm64Build
@@ -2483,24 +2385,15 @@ in
     i3Arm64Build
     ioregArm64Build
     libXftArm64Build
-    libcssArm64Build
     libcurlDylibArm64Build
     libcxxTestArm64Build
-    libdomArm64Build
     libepoxyArm64Build
     libfontencArm64Build
-    libhubbubArm64Build
-    libnsbmpArm64Build
-    libnsgifArm64Build
-    libnsutilsArm64Build
-    libparserutilsArm64Build
     libutf8procArm64Build
-    libwapcapletArm64Build
     libzDylibArm64Build
     mesaArm64Build
     mesaDemosArm64Build
     migcomDarwinArm64Build
-    netsurfArm64Build
     openglFrameworkArm64Build
     opensshArm64Build
     pangoArm64Build
@@ -2624,6 +2517,12 @@ in
     libdrmPdpvrArm64Build
     libdrmDriArm64Build
     mesaMsmArm64Build
+    mesaPanfrostNativeTools
+    mesaPanfrostArm64Build
+    pdgltriPanfrostArm64Build
+    pdglspinPanfrostArm64Build
+    sun50iGlRootArm64Bundle
+    sun50iDhcpArm64Bundle
     mesaAsahiArm64Build
     mesaNouveauArm64Build
     tx1GlRootArm64Bundle
@@ -2653,6 +2552,7 @@ in
     calculatorMsmArm64Build
     argonDesktopMsmArm64Bundle
     pdgltriMsmArm64Build
+    a690GlArm64Bundle
     mesaPvrNativeToolsBuild
     mesaPowervrArm64Build
     vulkanLoaderArm64Build
@@ -2713,10 +2613,6 @@ in
     kernelArm64Sc8280xpBuild
     kernelArm64Sc8280xpDebugBuild
     kernelArm64Sdm670Build
-    kernelArm32Bcm2835Build
-    kernelArm32Bcm2835DebugBuild
-    kernelArm32Bcm2835DevBuild
-    kextsArm32Bcm2835Build
     compilerRtArmv6Build
     libSystemArmv6Build
     libcxxabiDylibArmv6Build
@@ -2737,8 +2633,7 @@ in
     imageExtraPackagesArm64
     imageExtraPackageSetArm64Nox
     imageExtraPackagesArm64Nox
-    imageExtraPackagesArm64Sg2002
-    splitBaseSystemArm64Sg2002
+    imageExtraPackagesArm64Configd
     cairoArm64NoxBuild
     cairoGobjectArm64NoxBuild
     dbusArm64NoxBuild
@@ -2750,7 +2645,6 @@ in
     librsvgArm64NoxBuild
     mesaArm64NoxBuild
     mesaDemosArm64NoxBuild
-    netsurfArm64NoxBuild
     openglFrameworkArm64NoxBuild
     pangoArm64NoxBuild
     swayArm64NoxBuild

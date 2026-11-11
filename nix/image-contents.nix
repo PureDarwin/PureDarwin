@@ -56,6 +56,8 @@
 , tegra210Dtb ? null
 , tx1GlRootArm64Bundle ? null
 , tx1DesktopArm64Bundle ? null
+, a690GlArm64Bundle ? null
+, argonMsmArm64Bundle ? null
 , kextsBuild
 , lib
 , nixPortPackages
@@ -1016,7 +1018,9 @@ let
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
         # PDQwx in the collection loads the wcn6855 board files for qwxvariant from here
-        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build qwxFirmwareBuild adrenoFirmwareBuild ];
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build qwxFirmwareBuild adrenoFirmwareBuild ]
+          ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle;
+        ramdiskMB = 448;
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 rd=md0 hid-legacy-shim=1 qwxvariant=LE_X13S";
       };
       # the pixel 3a (sdm670): the sc8280xp kernel and collection, whose kernel hardcodes nothing past the arm
@@ -1064,7 +1068,9 @@ let
         # the configd set, so configd runs: IONetworkStack holds a new interface unnamed
         # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
         # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
-        extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild ];
+        extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
+          ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
+          ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle;
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
         apfsprogs = pkgs.apfsprogs;
@@ -1073,7 +1079,7 @@ let
         rootMB = 2048;
         inherit rootUUID;
         imageFileName = "puredarwin-arm64-sc8280xp.img";
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
