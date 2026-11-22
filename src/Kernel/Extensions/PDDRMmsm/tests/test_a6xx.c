@@ -541,7 +541,8 @@ TEST(submissions_wrap_the_ring)
     CHECK_EQ(bad, 0);
 }
 
-// a ring the cp stopped reading fills up, and submit says so instead of overwriting it
+// a ring the cp stopped reading fills up, and submit says so instead of overwriting it: -EAGAIN,
+// which pd_msm_gpu_submit sleeps on and turns into -EBUSY once its budget is spent
 TEST(full_ring_is_refused)
 {
     soc();
@@ -554,7 +555,7 @@ TEST(full_ring_is_refused)
 
     for (n = 0; n < RING_DWORDS && err == 0; n++)
         err = a6xx_submit(&F.mdev, NULL, &ib, &dw, 1, n + 1);
-    CHECK_EQ(err, -EBUSY);
+    CHECK_EQ(err, -EAGAIN);
     CHECK(n > 1);
 }
 
