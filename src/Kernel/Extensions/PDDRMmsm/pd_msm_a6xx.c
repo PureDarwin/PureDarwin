@@ -6,10 +6,12 @@
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/interrupt.h>
 
 #include "pd_fbsd_os.h"
 
 #include "pd_msm_a6xx.h"
+#include "pd_msm_a6xx_regs.h"
 
 #define RING_BYTES                      (32 * 1024)     // spec 4.3
 #define GMU_GX_SPTPRAC_CLOCK_CONTROL    0x1a880
@@ -170,6 +172,8 @@ a6xx_sip_c1b(void)
     return (out[0] == 0 ? 0 : -EIO);
 }
 
+#define RBBM_INT_0_MASK 0x0038
+
 static int
 a6xx_hw_init(struct pd_msm_dev *mdev, struct a6xx_state *st)
 {
@@ -242,7 +246,8 @@ a6xx_hw_init(struct pd_msm_dev *mdev, struct a6xx_state *st)
     gpu_write(mdev, 0x0011, 0);
     gpu_write(mdev, 0x0e3c, 0x00000090);
     gpu_write(mdev, 0x0844, 0x0000006e);
-    gpu_write(mdev, 0x0038, 0x03d0e242);
+    gpu_write(mdev, RBBM_INT_0_MASK, 0);
+//    gpu_write(mdev, 0x0038, 0x03d0e242);
     
     printf("pd msm: a6xx: gpu registers set, rbbm_status 0x%08x\n", gpu_read(mdev, 0x0210));
     return (a6xx_sip_c1b());
@@ -326,11 +331,13 @@ scm_call(u64 in[7], int *resumes)
 static void
 dcache_clean(const void *va, size_t size)
 {
+#ifndef PD_MSM_HOST_TEST
     uintptr_t p = (uintptr_t)va & ~63ul, end = (uintptr_t)va + size;
     
     for (; p < end; p += 64)
         __asm__ volatile("dc cvac, %0" : : "r"(p) : "memory");
     __asm__ volatile("dsb sy" : : : "memory");
+#endif
 }
 
 // the zap region is device memory to xnu: single-byte stores only
@@ -423,7 +430,7 @@ a6xx_zap(struct pd_msm_dev *mdev, struct a6xx_state *st, const struct firmware *
             continue;
         zap_copy(region + (ph[i].paddr - minpa), fw + ph[i].offset, ph[i].filesz, ph[i].memsz);
     }
-    __asm__ volatile("dsb sy" : : : "memory");
+    wmb();
     pdos_unmap_phys(region, st->zap_size);
     
     memset(in, 0, sizeof(in));
@@ -550,9 +557,17 @@ a6xx_selftest_ib(u32 *ib, u64 dst, u32 value)
     return 4;
 }
 
+#ifdef PD_MSM_HOST_TEST
+// the linux host tests stand in for secure firmware
+void pd_msm_test_smc(const u64 in[7], u64 out[4], u64 *out6);
+#endif
+
 void
 a6xx_smc(const u64 in[7], u64 out[4], u64 *out6)
 {
+#ifdef PD_MSM_HOST_TEST
+    pd_msm_test_smc(in, out, out6);
+#else
     register u64 x0 __asm__("x0") = in[0];
     register u64 x1 __asm__("x1") = in[1];
     register u64 x2 __asm__("x2") = in[2];
@@ -570,6 +585,7 @@ a6xx_smc(const u64 in[7], u64 out[4], u64 *out6)
     out[3] = x3;
     if (out6 != NULL)
         *out6 = x6;
+#endif
 }
 
 // probe: the generation's state, gmu node, kernel's buffers. gpu is still off so no reads here
@@ -590,6 +606,7 @@ a6xx_init(struct pd_msm_dev *mdev)
         return (error);
     // zap shader: the gpu's zap-shader child names a reserved-memory node
     zap_np = of_get_child_by_name(mdev->pdev->dev.of_node, "zap-shader");
+    // TODO: get ZAP firmware name via `of_property_read_string(zap_np, "firmware-name", &zap_fw);
     mem_np = zap_np != NULL ? of_parse_phandle(zap_np, "memory-region", 0) : NULL;
     if (mem_np != NULL && of_address_to_resource(mem_np, 0, &res) == 0) {
         st->zap_phys = res.start;
@@ -609,6 +626,34 @@ a6xx_init(struct pd_msm_dev *mdev)
     return (0);
 }
 
+// pdmsmregs=1: every register the bring-up programs, in tools/a690-capture's format, to diff
+// against linux. gx only while the oob holds the gpu on
+static void
+a6xx_regdump(struct pd_msm_dev *mdev, struct a6xx_state *st, bool gx)
+{
+    static const char *const names[] = { A6XX_REG_WINDOW_NAMES };
+    void __iomem *win[W_COUNT] = {
+        [W_GPU] = gx ? mdev->gpu.mmio : NULL, [W_GMU] = st->gmu, [W_RSCC] = st->rscc,
+        [W_PDC] = st->pdc,
+        [W_SMMU_GR0] = pd_msm_smmu500_window(mdev->gpu.iommu_priv, 0),
+        [W_SMMU_GR1] = pd_msm_smmu500_window(mdev->gpu.iommu_priv, 1),
+        [W_SMMU_CB0] = pd_msm_smmu500_window(mdev->gpu.iommu_priv, 2),
+        [W_SMMU_CB1] = pd_msm_smmu500_window(mdev->gpu.iommu_priv, 3),
+        [W_GPUCC] = pd_msm_gpucc8280_window(1), [W_GCC] = pd_msm_gpucc8280_window(0),
+    };
+    
+    if (pdos_bootarg_int("pdmsmregs", 0) == 0)
+        return;
+#define DUMP(w, off, name) \
+    if (win[w] != NULL) \
+        printf("pd msm: reg %s 0x%05x 0x%08x %s\n", names[w], (u32)(off), \
+               readl((u8 __iomem *)win[w] + (off)), name); \
+    else \
+        printf("pd msm: reg %s 0x%05x unread %s\n", names[w], (u32)(off), name);
+    A6XX_REGS(DUMP)
+#undef DUMP
+}
+
 static bool
 stop_at(int stage)
 {
@@ -618,6 +663,64 @@ stop_at(int stage)
     return (true);
 }
 
+static irqreturn_t
+a6xx_fence_irq(int irq, void *arg)
+{
+    struct pd_msm_dev *mdev = arg;
+    struct pd_msm_gpu *g = &mdev->gpu;
+    struct a6xx_state *st = g->gen;
+    u32 pending;
+    int state;
+    
+    (void)irq;
+    
+    gmu_write(st, GMU_PWR_COL_KEEPALIVE, 1);
+    
+    pending = gpu_read(mdev, RBBM_INT_0_STATUS);
+    pending &= INT0_CACHE_FLUSH_TS;
+    
+    if (pending != 0) {
+        // ack
+        gpu_write(mdev, RBBM_INT_CLEAR_CMD, pending);
+        
+        // read before dropping keepalive
+        (void)gpu_read(mdev, RBBM_INT_0_STATUS);
+    }
+    
+    gmu_write(st, GMU_PWR_COL_KEEPALIVE, 0);
+    
+    if (pending == 0)
+        return IRQ_NONE;
+    
+    state = pdos_wait_lock();
+    pdos_wakeup(&g->fence_event, 1); // wake all fence waiters
+    pdos_wait_unlock(state);
+    
+    return IRQ_HANDLED;
+}
+
+static int
+a6xx_irq_remove_oob_held(struct pd_msm_dev *mdev)
+{
+    struct a6xx_state *st = mdev->gpu.gen;
+    
+    if (!st->fence_irq_registered)
+        return 0;
+    
+    gpu_write(mdev, RBBM_INT_0_MASK, 0);
+    (void)gpu_read(mdev, RBBM_INT_0_MASK);
+    
+    int error = pd_platform_free_irq_checked(st->fence_irq, mdev);
+    if (error != 0)
+        return error;
+    
+    st->fence_irq_registered = false;
+    
+    gpu_write(mdev, RBBM_INT_CLEAR_CMD, INT0_CACHE_FLUSH_TS);
+    (void)gpu_read(mdev, RBBM_INT_0_STATUS);
+    return 0;
+}
+
 // the first open: firmware from /Library/Firmware, then the bring-up in spec 9.1's order
 static int
 a6xx_start(struct pd_msm_dev *mdev)
@@ -625,18 +728,37 @@ a6xx_start(struct pd_msm_dev *mdev)
     struct device *dev = &mdev->pdev->dev;
     struct a6xx_state *st = mdev->gpu.gen;
     const struct firmware *sqe = NULL, *gmu = NULL, *zap = NULL;
+    bool oob = false;
     int error;
     
+    // TODO: a6xx firmware _besides_ a660 (mdev->info->???)
     if ((error = request_firmware(&sqe, "qcom/a660_sqe.fw", dev)) != 0 ||
         (error = request_firmware(&gmu, "qcom/a660_gmu.bin", dev)) != 0 ||
         (error = request_firmware(&zap, "qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn", dev)) != 0) {
         dev_err(dev, "a6xx: firmware: %d\n", error);
         goto out;
     }
-    st->sqe = pd_msm_bo_new(&mdev->drm, sqe->size - 4, PD_MSM_BO_KERNEL);
-    if (IS_ERR(st->sqe) || (error = pd_msm_bo_iova(mdev, st->sqe)) != 0) {
-        error = -ENOMEM;
+    if (sqe->size <= 4) {
+        error = -EINVAL;
         goto out;
+    }
+    // a retried start reuses the sqe buffer, it only grows if the file did
+    if (st->sqe != NULL && st->sqe->base.size < sqe->size - 4) {
+        drm_gem_object_put(&st->sqe->base);
+        st->sqe = NULL;
+    }
+    if (st->sqe == NULL) {
+        struct pd_msm_bo *bo = pd_msm_bo_new(&mdev->drm, sqe->size - 4, PD_MSM_BO_KERNEL);
+        
+        if (IS_ERR(bo)) {
+            error = PTR_ERR(bo);
+            goto out;
+        }
+        if ((error = pd_msm_bo_iova(mdev, bo)) != 0) {
+            drm_gem_object_put(&bo->base);
+            goto out;
+        }
+        st->sqe = bo;
     }
     // spec 4.2: the gpu is given the file from byte 4
     memcpy(st->sqe->cpu, sqe->data + 4, sqe->size - 4);
@@ -644,38 +766,90 @@ a6xx_start(struct pd_msm_dev *mdev)
     
     if ((error = a6xx_gmu_power(mdev, st)) != 0)
         goto out;
-    if (stop_at(1)) {
-        error = -EAGAIN;
-        goto out;
-    }
+    
     if ((error = a6xx_gmu_load(mdev, st, gmu)) != 0 || (error = a6xx_gmu_start(mdev, st)) != 0)
         goto out;
-    if (stop_at(2)) {
-        error = -EAGAIN;
+    
+    if ((error = a6xx_gmu_oob_gpu(st, true)) != 0)
         goto out;
-    }
-    if ((error = a6xx_gmu_oob_gpu(st, true)) != 0 || (error = a6xx_hw_init(mdev, st)) != 0 ||
-        (error = a6xx_cp_start(mdev, st)) != 0)
+    
+    oob = true;
+    
+    if ((error = a6xx_hw_init(mdev, st)) != 0 || (error = a6xx_cp_start(mdev, st)) != 0)
         goto out;
-    if (stop_at(3)) {
-        error = -EAGAIN;
-        goto out;
-    }
+    
     if (!st->zap_done) {
         if ((error = a6xx_zap(mdev, st, zap)) != 0)
             goto out;
         st->zap_done = true;
     }
+    
     if ((error = a6xx_secure_exit(mdev, st)) != 0)
         goto out;
-    if (stop_at(4)) {
-        error = -EAGAIN;
-        goto out;
+    
+    // clear stale completion status before enabling delivery
+    gpu_write(mdev, RBBM_INT_CLEAR_CMD, INT0_CACHE_FLUSH_TS);
+    (void)gpu_read(mdev, RBBM_INT_0_STATUS);
+    
+    // a warm start keeps the line it already holds: requesting it again fails, and the failure
+    // path would then remove the registration that is still in use
+    if (!st->fence_irq_registered) {
+        int irq = platform_get_irq(mdev->pdev, 0);
+
+        if (irq < 0) {
+            error = irq;
+            goto out;
+        }
+        error = request_irq(irq, a6xx_fence_irq, 0, "pd-msm", mdev);
+        if (error != 0)
+            goto out;
+
+        // Record registration for failure cleanup/teardown
+        st->fence_irq = irq;
+st->fence_irq_registered = true;
     }
-    error = a6xx_gmu_oob_gpu(st, false);
-    if (error == 0)
-        dev_info(dev, "a6xx: cp running\n");
+    
+    gpu_write(mdev, RBBM_INT_0_MASK, INT0_CACHE_FLUSH_TS);
+    (void)gpu_read(mdev, RBBM_INT_0_MASK);
+    
+    mdev->gpu.irq_fences = true;
+    
+    dev_info(dev, "a6xx: cp running\n");
 out:
+    // registration occurs only after obtaining OOB. On startup failure, detach before returning
+    // that grant
+    if (error != 0 && oob && st->fence_irq_registered) {
+        int cleanup_status = a6xx_irq_remove_oob_held(mdev);
+        
+        if (cleanup_status != 0) {
+            struct pd_msm_gpu *g = &mdev->gpu;
+            
+            // keep hardware accessible to the retained handler
+            st->oob_retained = true;
+            
+            // start_lock is already held by pd_msm_gpu_start
+            mutex_lock(&g->lock);
+            g->stopping = true;
+            
+            int state = pdos_wait_lock();
+            g->fence_error = cleanup_status;
+            pdos_wakeup(&g->fence_event, 1);
+            pdos_wait_unlock(state);
+            
+            mutex_unlock(&g->lock);
+            
+            dev_err(dev,
+                    "a6xx: startup failed: %d. IRQ cleanup failed: %d. Device disabled\n",
+                    error, cleanup_status);
+            
+            error = cleanup_status;
+        }
+    }
+    
+    a6xx_regdump(mdev, st, oob);
+    // the gpu oob is handed back on every path once granted
+    if (oob && !st->oob_retained)
+        a6xx_gmu_oob_gpu(st, false);
     if (sqe != NULL)
         release_firmware(sqe);
     if (gmu != NULL)
@@ -705,6 +879,40 @@ a6xx_dump(struct pd_msm_dev *mdev)
     g->iommu->dump_fault(g->iommu_priv);
 }
 
+// caller holds start_lock, has closed submission admission,
+// and is not running on the interrupt's work-loop thread
+// terminal shutdown: reject new work, wake waiters, detach interrupt and keep GPU resources allocated
+// TODO: Resource reclamation once a hardware stop/reset sequence is verified.
+static int
+a6xx_irq_stop(struct pd_msm_dev *mdev)
+{
+    struct a6xx_state *st = mdev->gpu.gen;
+    int error;
+    
+    if (!st->fence_irq_registered && !st->oob_retained)
+        return 0;
+    
+    if (!st->oob_retained) {
+        // Hold GPU accessibility across register writes and callback drain
+        // This must precede clocks/power removal
+        error = a6xx_gmu_oob_gpu(st, true);
+        if (error != 0)
+            return error; // report failure and retain device/resources
+        
+        st->oob_retained = true;
+    }
+    
+    error = a6xx_irq_remove_oob_held(mdev);
+    if (error != 0)
+        return error;
+    
+    error = a6xx_gmu_oob_gpu(st, false);
+    if (error == 0)
+        st->oob_retained = false;
+    
+    return error;
+}
+
 const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs = {
     .init = a6xx_init,
     .start = a6xx_start,
@@ -713,4 +921,5 @@ const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs = {
     .fence_ack = a6xx_fence_ack,
     .dump = a6xx_dump,
     .selftest_ib = a6xx_selftest_ib,
+    .irq_stop = a6xx_irq_stop,
 };

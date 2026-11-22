@@ -40,6 +40,15 @@ struct pd_fbsd_platform {
 // probes the linux platform drivers of this kext against the node, returns the
 // attached struct device or NULL
 void *pd_fbsd_attach_platform_device(const struct pd_fbsd_platform *pd);
+// a linux wifi driver on a device-tree node, with its vap, returns the ifnet or NULL
+void *pd_fbsd_attach_platform_wlan(const struct pd_fbsd_platform *pd);
+
+void pd_fbsd_shutdown_platform_device(void *cookie);
+
+// a plain FreeBSD network driver on a device-tree node, returns the ifnet or NULL
+void *pd_fbsd_attach_platform_net(const struct pd_fbsd_platform *pd);
+// the node pending in that attach, for the driver's own bus glue
+const struct pd_fbsd_platform *pd_fbsd_pending_platform(void);
 
 // ties an ifnet to its iokit controller for receive and link callbacks
 void pd_fbsd_set_cookie(void *ifp, void *cookie);
