@@ -5,6 +5,11 @@
 # Copyright (c) 2026 The PureDarwin Project
 # SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+# the session runs in the user's gui domain, where launchd keeps its LaunchAgents
+if [ -z "$ARGON_IN_GUI_DOMAIN" ] && [ -x /usr/libexec/gui-session ]; then
+    ARGON_IN_GUI_DOMAIN=1 exec /usr/libexec/gui-session "$0" "$@"
+fi
+export ARGON_IN_GUI_DOMAIN
 : "${XDG_RUNTIME_DIR:=/var/run/user/0}"
 export XDG_RUNTIME_DIR
 # launchd empties /var/run at boot, so the runtime directory is made here
@@ -12,7 +17,7 @@ mkdir -p -m 0700 "$XDG_RUNTIME_DIR" || exit 1
 
 # an image can give the compositor its own environment and log, its GL drivers or ARGON_GFX
 NEUSWC_ENV=
-NEUSWC_LOG=/dev/stderr
+NEUSWC_LOG=
 [ -r /etc/neuswc.env ] && . /etc/neuswc.env
 # the user's choice of render GPU and compositing, GPU=... and GFX=... lines a Settings pane can write,
 # after the image's defaults so it wins
@@ -25,7 +30,11 @@ argon_gpu=$(argon_key GPU)
 argon_gfx=$(argon_key GFX)
 [ -n "$argon_gpu" ] && NEUSWC_ENV="$NEUSWC_ENV ARGON_GPU=$argon_gpu"
 [ -n "$argon_gfx" ] && NEUSWC_ENV="$NEUSWC_ENV ARGON_GFX=$argon_gfx"
-env $NEUSWC_ENV /bin/neuswc 2>>"$NEUSWC_LOG" &
+if [ -n "$NEUSWC_LOG" ]; then
+    env $NEUSWC_ENV /bin/neuswc 2>>"$NEUSWC_LOG" &
+else
+    env $NEUSWC_ENV /bin/neuswc &
+fi
 compositor=$!
 
 # how toolkits and tools such as fastfetch tell which desktop they run in
@@ -37,14 +46,14 @@ export XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
 WAYLAND_DISPLAY=wayland-0
 export WAYLAND_DISPLAY
 
-# GL and framebuffer setup can take longer than the first client launch.
+# a busy host can take many seconds to start the compositor, the wait ends early if it exits
 attempt=0
 while [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     if ! kill -0 "$compositor" 2>/dev/null; then
         wait "$compositor"
         exit 1
     fi
-    if [ "$attempt" -ge 15 ]; then
+    if [ "$attempt" -ge 60 ]; then
         echo "argon-session: timed out waiting for $WAYLAND_DISPLAY" >&2
         kill "$compositor" 2>/dev/null
         wait "$compositor"
@@ -82,6 +91,9 @@ keep /System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor 2>/dev/cons
 pddecor=$!
 keep /System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar &
 menubar=$!
+# Finder draws the desktop's icons over the picture, with no window of its own until asked
+keep /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder -desktop &
+finder=$!
 
 if [ $# -eq 0 ]; then
     set -- /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
@@ -96,4 +108,4 @@ if [ -f /.pd-install-media ] && [ -x "$installer" ]; then
 fi
 
 wait $compositor
-kill $menubar $dock $pddecor 2>/dev/null
+kill $menubar $dock $pddecor $finder 2>/dev/null

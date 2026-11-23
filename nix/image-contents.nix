@@ -58,6 +58,7 @@
 , tx1DesktopArm64Bundle ? null
 , a690GlArm64Bundle ? null
 , argonMsmArm64Bundle ? null
+, argonDesktopMsmArm64Bundle
 , kextsBuild
 , lib
 , nixPortPackages
@@ -74,6 +75,7 @@
 , pkgs
 , splitBaseSystemArm64VirtMinimal
 , splitBaseSystemArm64VirtMinimalRelease
+, splitBaseSystemArm64Sc8280xp
 , splitBaseSystemArm64VirtWayland
 , splitBaseSystemArm64VirtUserland
 , system
@@ -794,6 +796,16 @@ let
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
         ];
+        # with msm the kexts ran 1.5 MB past the 16 MB below the kernel: drivers for other boards,
+        # qemu and usb 1/2 hosts go. the x13s keeps i2c hid, xhci, gop, nvme and the filesystems
+        omitKexts = [
+          "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
+          "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
+          "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
+          "AppleUSBEHCI" "AppleUSBOHCI"
+          # the e1000 nic is pci only, the x13s has none
+          "PDFBSDem"
+        ];
       };
       kcArm64Sc8280xpDebugBuild = boardKc "sc8280xp" kernelArm64Sc8280xpDebugBuild {
         extraKexts = [
@@ -1064,13 +1076,14 @@ let
       '';
       # X13s disk image: ESP + read-write root on the boot stick, no ramdisk
       imageArm64Sc8280xpBuild = let rootUUID = "5c8a1f3e-2b7d-4e91-a6c4-0d3f8e2b9a17"; in pkgs.callPackage ../image.nix {
-        baseSystem = splitBaseSystemArm64VirtMinimal;
+        baseSystem = splitBaseSystemArm64Sc8280xp;
         # the configd set, so configd runs: IONetworkStack holds a new interface unnamed
         # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
         # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
         extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
-          ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle;
+          ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle
+          ++ [ argonDesktopMsmArm64Bundle ];
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
         apfsprogs = pkgs.apfsprogs;
