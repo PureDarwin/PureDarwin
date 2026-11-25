@@ -1092,7 +1092,7 @@ let
         rootMB = 2048;
         inherit rootUUID;
         imageFileName = "puredarwin-arm64-sc8280xp.img";
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
