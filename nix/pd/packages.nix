@@ -2373,6 +2373,20 @@
               installKernel = false;
               prebuiltLibSystem = self.libSystem;
             };
+  # Apache NimBLE (Apache-2.0), the Bluetooth LE host pdbluetoothd runs, unchanged
+  nimbleSrc = pkgs.fetchFromGitHub {
+    owner = "apache";
+    repo = "mynewt-nimble";
+    rev = "3a0c45411138c852bfc80f20ee54947e369b89b2";
+    sha256 = "1dlya5yjs256s2a7kvx45znb6zr1ykyy63c3p24w0r73nrqb7q3v";
+  };
+  # Mbed TLS, used under Apache-2.0 (it is Apache-2.0 OR GPL-2.0-or-later): AES-CMAC and P-256 for pairing
+  mbedtlsSrc = pkgs.fetchFromGitHub {
+    owner = "Mbed-TLS";
+    repo = "mbedtls";
+    rev = "v3.6.2";
+    sha256 = "1vgrf99nag96lvs21457islbiplyqfx6gyim959bz4zixh0hwa0a";
+  };
   text-editor = self.utilityApp { appName = "Text Editor"; appDir = "TextEditor"; iconSvg = "texteditor.svg"; description = "PureDarwin Text Editor: plain text documents"; };
   userland = (self.mkPureDarwin {
               pname = "puredarwin-userland";
