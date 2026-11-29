@@ -66,6 +66,7 @@
     "PDQwx.kext"
     "PDUSBNCM.kext"
     "PDUSBBluetooth.kext"
+    "PDBluetoothHID.kext"
     "IOAudioFamily.kext"
     "RavynHDAudio.kext"
     "PDEventFD.kext"
