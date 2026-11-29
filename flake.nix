@@ -231,9 +231,7 @@
           ];
           mkPureDarwinBuild = args: pkgs.callPackage ./build.nix ({
             inherit appleSdk darwinCrossToolchain nativeLd nativeUnifdef nativeMigcom iig;
-            # the kernel proper never builds corecrypto, keep its hash independent of it
-            corecryptoSrc = if lib.hasPrefix "puredarwin-kernel" (args.pname or "") || lib.hasPrefix "puredarwin-xnu-headers" (args.pname or "")
-              then null else corecryptoSrc;
+            inherit corecryptoSrc;
             compilerRt = compilerRtBuild;
             compilerRtArm64 = arm64.compilerRtArm64Build or null;
             compilerRtRiscv64 = compilerRtRiscv64Build;

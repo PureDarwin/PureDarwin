@@ -148,6 +148,14 @@ if(NOT PUREDARWIN_XNU_KERNEL_CONFIG MATCHES "^(RELEASE|DEVELOPMENT|DEBUG|KASAN)$
 endif()
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/xnu_header_install)
+# the built-in corecrypto headers come from the external corecrypto tree, pd_corecrypto fills its gaps
+if(NOT PD_CORECRYPTO_DIR)
+    message(FATAL_ERROR "xnu needs PD_CORECRYPTO_DIR, the external corecrypto tree")
+endif()
+set(_xnu_corecrypto_incflags "-I${CMAKE_CURRENT_SOURCE_DIR}/pd_corecrypto/include")
+foreach(_dir IN LISTS PD_CORECRYPTO_INCLUDE_DIRS)
+    string(APPEND _xnu_corecrypto_incflags " -I${_dir}")
+endforeach()
 # a prebuilt header install goes where the in-tree one would, so kexts see the same paths
 set(PUREDARWIN_PREBUILT_XNU_HEADERS "" CACHE PATH "Prebuilt xnu header install to use instead of building it")
 if(PUREDARWIN_PREBUILT_XNU_HEADERS)
@@ -178,6 +186,8 @@ externalproject_add(xnu_headers.extproj
             -D LIBTOOL_PATH=${_xnu_path_host_libtool}
             -D UNIFDEF_PATH=$<TARGET_FILE:unifdef>
             -D DSYMUTIL_PATH=${dsymutil_path}
+            "-DPD_CORECRYPTO_INCFLAGS=${_xnu_corecrypto_incflags}"
+            -D PD_CORECRYPTO_DIR=${PD_CORECRYPTO_DIR}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/preprocess_files.cmake
     COMMAND
         # installhdrs builds XNU's SETUP helpers as native Linux host tools.
@@ -229,6 +239,11 @@ target_include_directories(xnu_kernel_private_headers INTERFACE
     ${CMAKE_CURRENT_BINARY_DIR}/xnu_header_install/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders
 )
 
+# libkern/crypto's installed headers include <corecrypto/*.h>, which only the external tree has
+foreach(_target xnu_kernel_headers xnu_kernel_private_headers)
+    target_include_directories(${_target} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/pd_corecrypto/include ${PD_CORECRYPTO_INCLUDE_DIRS})
+endforeach()
+
 # a kexts-only build has no kernel to build or install
 if(PUREDARWIN_KEXTS_ONLY)
     return()
@@ -260,6 +275,8 @@ externalproject_add(xnu
             -D FIREHOSE_KERNEL_LIBRARY_PATH=$<TARGET_FILE:libfirehose_kernel>
             -D FIREHOSE_KERNEL_HEADER_PATH=$<TARGET_PROPERTY:libfirehose_kernel,INTERFACE_INCLUDE_DIRECTORIES>
             -D PTHREAD_HEADER_PATH=$<TARGET_PROPERTY:pthread_common_headers,INTERFACE_INCLUDE_DIRECTORIES>
+            "-DPD_CORECRYPTO_INCFLAGS=${_xnu_corecrypto_incflags}"
+            -D PD_CORECRYPTO_DIR=${PD_CORECRYPTO_DIR}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/preprocess_files.cmake
     COMMAND
         # kern.version names the source tag like Apple's builds, xnu-12377.121.6~1/RELEASE_X86_64

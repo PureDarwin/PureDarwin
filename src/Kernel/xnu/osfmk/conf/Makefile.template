@@ -122,11 +122,15 @@ else
 	vm_sanitize_error_compat.o_VERIFIER = VERIFIER_NO_UBSAN_CHECKS
 endif
 
-cccbc.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
-ccdrbg.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
-ccgcm.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
-ccmode_gcm_gf_mult.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
-ccmode_gcm_mult_h.o_INCFLAGS += -I${SRCROOT}/EXTERNAL_HEADERS/corecrypto
+# the built-in corecrypto wrappers include the external tree's sources
+pd_cc.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_ccdigest.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_cchmac.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_ccsha2.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_ccsha256_compress.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_ccsha512_compress.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_cccbc.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
+pd_ccdrbg.o_INCFLAGS += -I${PD_CORECRYPTO_DIR}
 
 #
 # Enforce semantic types

@@ -373,38 +373,16 @@ osfmk/kern/telemetry.c			optional config_telemetry
 osfmk/kern/trap_telemetry.c		optional config_telemetry
 osfmk/kern/bootprofile.c		optional config_telemetry
 
-# Built-in corecrypto for early_random():
-osfmk/corecrypto/cc_clear.c	standard
-osfmk/corecrypto/cc_cmp_safe.c	standard
-osfmk/corecrypto/cc_abort.c	standard
-osfmk/corecrypto/cc_try_abort.c	standard
-osfmk/corecrypto/cc_dit.c	standard
-osfmk/corecrypto/cccbc.c	standard
-osfmk/corecrypto/ccdrbg.c	standard
-osfmk/corecrypto/ccdrbg_nisthmac.c	standard
-osfmk/corecrypto/ccdigest_init.c	standard
-osfmk/corecrypto/ccdigest_update.c	standard
-osfmk/corecrypto/ccgcm.c	standard
-osfmk/corecrypto/ccmode_gcm_gf_mult.c	standard
-osfmk/corecrypto/ccmode_gcm_mult_h.c	standard
-osfmk/corecrypto/cchkdf.c	standard
-osfmk/corecrypto/cchmac.c	standard
-osfmk/corecrypto/cchmac_init.c	standard
-osfmk/corecrypto/cchmac_update.c	standard
-osfmk/corecrypto/cchmac_final.c	standard
-osfmk/corecrypto/ccdigest_final_64be.c	standard
-
-osfmk/corecrypto/ccsha256_di.c	standard
-osfmk/corecrypto/ccsha256_initial_state.c	standard
-osfmk/corecrypto/ccsha256_K.c	standard
-osfmk/corecrypto/ccsha256_ltc_compress.c	standard
-osfmk/corecrypto/ccsha256_ltc_di.c	standard
-
-osfmk/corecrypto/ccsha512_di.c	standard
-osfmk/corecrypto/ccsha512_initial_state.c	standard
-osfmk/corecrypto/ccsha512_K.c	standard
-osfmk/corecrypto/ccsha512_ltc_compress.c	standard
-osfmk/corecrypto/ccsha512_ltc_di.c	standard
+# Built-in corecrypto for early_random(), from the external corecrypto tree:
+pd_corecrypto/pd_cc.c	standard
+pd_corecrypto/pd_ccdigest.c	standard
+pd_corecrypto/pd_cchmac.c	standard
+pd_corecrypto/pd_ccsha2.c	standard
+pd_corecrypto/pd_ccsha256_compress.c	standard
+pd_corecrypto/pd_ccsha512_compress.c	standard
+pd_corecrypto/pd_cccbc.c	standard
+pd_corecrypto/pd_ccdrbg.c	standard
+pd_corecrypto/pd_ccdrbg_nisthmac.c	standard
 
 osfmk/prng/prng_random.c	standard
 osfmk/prng/entropy.c   standard
