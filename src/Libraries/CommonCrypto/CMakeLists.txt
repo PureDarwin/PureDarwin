@@ -17,23 +17,3 @@ target_link_libraries(commoncrypto_static PRIVATE
     xnu_headers
     corecrypto_static
 )
-
-#[[
-add_darwin_circular_library(commoncrypto
-    INSTALL_NAME "/usr/lib/system/libcommonCrypto.dylib"
-    OBJECT_LIBRARIES commoncrypto_shared
-    SIBLINGS
-        libsystem_dyld
-        libcompiler_rt
-        libplatform
-        libsystem_malloc
-        libsystem_c
-        libsystem_blocks
-        libsystem_pthread
-        macho
-        libdispatch_shared
-        corecrypto_shared
-    STRONG_DEPENDENCIES
-        libsystem_kernel
-)
-]]
