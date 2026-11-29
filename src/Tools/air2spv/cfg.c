@@ -1,3 +1,5 @@
+// cfg.c - structured control flow, dominators and phi variables
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

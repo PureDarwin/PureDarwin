@@ -1,3 +1,5 @@
+// a2s.h - the translator's shared state, pointer model and helpers
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #ifndef AIR2SPV_A2S_H
 #define AIR2SPV_A2S_H
 

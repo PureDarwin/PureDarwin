@@ -1,3 +1,5 @@
+// vkreplay.c - a captured airjitd job replayed on the Vulkan executor
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 // vkreplay CAPTURE.bin REF.bin: a captured job (airjitdcap=) on airjitd's Vulkan (glreplay: OpenGL) executor, each output region
 // compared with REF (ajreplay's CPU output) on one line; exit 0 within tolerance
 #include <math.h>

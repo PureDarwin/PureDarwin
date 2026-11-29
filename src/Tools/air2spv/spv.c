@@ -1,3 +1,5 @@
+// spv.c - the SPIR-V module writer
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #include "spv.h"
 
 #include <stdarg.h>

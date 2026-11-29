@@ -1,3 +1,5 @@
+// main.c - the air2spv command line tool
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 // air2spv [-q] [-Q] [-n] [-D] [-s SET] [-p PCBASE] [-U BINDING] IN.metallib -o OUT.spv [-r OUT.json]: one AIR function to SPIR-V
 #include <stdio.h>
 #include <stdlib.h>

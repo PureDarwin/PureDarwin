@@ -1,3 +1,5 @@
+// spv.h - the SPIR-V module writer's interface
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #ifndef AIR2SPV_SPV_H
 #define AIR2SPV_SPV_H
 

@@ -1,3 +1,5 @@
+// iface.c - entry point interface: bindings, push constants and varyings
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #include <spirv/unified1/GLSL.std.450.h>
 #include <stdio.h>
 #include <stdlib.h>

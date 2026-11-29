@@ -1,3 +1,5 @@
+// air2spv.h - the AIR to Vulkan SPIR-V interface and its reflection data
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #ifndef AIR2SPV_H
 #define AIR2SPV_H
 

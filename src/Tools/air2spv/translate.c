@@ -1,3 +1,5 @@
+// translate.c - LLVM instructions translated to SPIR-V
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-3-Clause
 #include <spirv/unified1/GLSL.std.450.h>
 #include <stdarg.h>
 #include <stdio.h>

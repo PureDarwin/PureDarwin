@@ -38,6 +38,8 @@ This includes, among others:
   CoreFoundation, CoreGraphics, CoreText, QuartzCore, OpenGL/CGL, Metal and
   the others under src/Frameworks, as far as their files carry PureDarwin's
   notice (see section 2 for Cocotron, ravynOS and NeoDarwin).
+- air2spv, the AIR to SPIR-V translator under src/Tools/air2spv, which is
+  under "MPL-2.0 OR BSD-3-Clause".
 - The desktop: the Argon session, the Wayland compositor work on neuswc and
   neuwld, and the applications under src/Userspace.
 - Running unmodified Mach-O applications built for macOS (for example the
