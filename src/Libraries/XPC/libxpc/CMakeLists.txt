@@ -23,7 +23,7 @@ target_sources(XPC_libxpc_static PRIVATE
     xpc_connection.c
     xpc_debug.c
     xpc_dictionary.c
-    xpc_error.c
+    xpc_errors.c
     xpc_misc.c
     xpc_pipe.c
     xpc_private.c
