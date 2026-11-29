@@ -23,7 +23,8 @@ Project") were written for PureDarwin. As a rule, new PureDarwin code is under
 licence takes that component's licence. This is a description of the project's
 practice, not a grant: the SPDX line and notice in each file are what decide
 its licence, and where they differ from this paragraph, the file wins. The
-project's BSD-style licence text is PUREDARWIN_LICENSE.txt.
+project's BSD-style licence text is PUREDARWIN_LICENSE.txt, and LICENSES/ holds the
+full text of every licence an SPDX line in this tree names.
 
 This includes, among others:
 
