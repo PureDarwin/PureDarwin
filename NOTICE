@@ -87,6 +87,9 @@ removed.
   tree. Security.framework links them privately, for TLS, CMS and PKCS#12, and
   the corecrypto fork's elliptic-curve operations use libcrypto. Apache-2.0.
 - xxHash (Yann Collet): in src/Tools/airjitd/vulkan/vk.c. BSD-2-Clause.
+- PowerVR Rogue firmware (Imagination Technologies), from linux-firmware:
+  src/Kernel/Extensions/PDPowerVR/firmware/rogue_36.56.104.183_v1.fw, under
+  its own redistribution licence in LICENSE.powervr beside it.
 - uACPI (Daniil Tatianin): the ACPI implementation PDACPIPlatform is built on,
   under src/Kernel/Extensions/PDACPIPlatform/uacpi. MIT.
 - Cocotron (Christopher J. W. Lloyd, Dan Knapp, Johannes Fortmann and
