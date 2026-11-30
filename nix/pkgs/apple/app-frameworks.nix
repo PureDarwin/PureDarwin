@@ -7,6 +7,7 @@
 , libobjc
 , corefoundation
 , foundation
+, security
 , coregraphics
 , onyx2d
 , coretext
@@ -174,6 +175,10 @@ stdenv.mkDerivation {
       ${coreservices}/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \
       -lCoreFoundation -lobjc -lSystem -o ApplicationServices
 
+    $CC $CFLAGS -F${security}/System/Library/Frameworks -c ${srcs.Network}/Network.m -o Network.o
+    $CC $LDFLAGS $(fw Network) Network.o -F${security}/System/Library/Frameworks \
+      -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem -o Network
+
     # frameworks Chromium-based apps link: vDSP in C, and services with no backend here (speech, Bluetooth LE, Wi-Fi,
     # smart cards, directory nodes, the store, ML models), CoreImage over QuartzCore's CIImage
     $CC $CFLAGS -O3 -c ${srcs.Accelerate}/Accelerate.c -o Accelerate.o
@@ -181,7 +186,7 @@ stdenv.mkDerivation {
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "Network" "OpenDirectory" "SafariServices" "QuickLookUI" "StoreKit" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    '') [ "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "StoreKit" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
