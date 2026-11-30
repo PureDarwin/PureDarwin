@@ -960,6 +960,7 @@ _ctime_r
 _daemon$1050
 _gmtime_r
 _mktemp
+__mktemp
 _vsprintf
 _freelocale
 _duplocale
