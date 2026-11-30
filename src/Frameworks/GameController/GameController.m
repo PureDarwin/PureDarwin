@@ -10,6 +10,14 @@ NSString * const GCControllerDidConnectNotification = @"GCControllerDidConnectNo
 NSString * const GCControllerDidDisconnectNotification = @"GCControllerDidDisconnectNotification";
 NSString * const GCControllerDidBecomeCurrentNotification = @"GCControllerDidBecomeCurrentNotification";
 NSString * const GCControllerDidStopBeingCurrentNotification = @"GCControllerDidStopBeingCurrentNotification";
+NSString * const GCMouseDidConnectNotification = @"GCMouseDidConnectNotification";
+NSString * const GCMouseDidDisconnectNotification = @"GCMouseDidDisconnectNotification";
+
+// Mouse events are delivered through AppKit. GameController has no mouse provider.
+@implementation GCMouse
++ (NSArray<GCMouse *> *)mice { return @[]; }
++ (GCMouse *)current { return nil; }
+@end
 
 NSString * const GCInputButtonA = @"Button A";
 NSString * const GCInputButtonB = @"Button B";

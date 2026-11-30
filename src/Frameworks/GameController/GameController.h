@@ -7,6 +7,13 @@ FOUNDATION_EXPORT NSString * const GCControllerDidConnectNotification;
 FOUNDATION_EXPORT NSString * const GCControllerDidDisconnectNotification;
 FOUNDATION_EXPORT NSString * const GCControllerDidBecomeCurrentNotification;
 FOUNDATION_EXPORT NSString * const GCControllerDidStopBeingCurrentNotification;
+FOUNDATION_EXPORT NSString * const GCMouseDidConnectNotification;
+FOUNDATION_EXPORT NSString * const GCMouseDidDisconnectNotification;
+
+@interface GCMouse : NSObject
++ (NSArray<GCMouse *> *)mice;
++ (GCMouse *)current;
+@end
 
 // the names the physical input profile files its elements under
 FOUNDATION_EXPORT NSString * const GCInputButtonA;
