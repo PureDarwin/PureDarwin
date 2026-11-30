@@ -230,6 +230,11 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
     return CGColorSpaceCreateDeviceRGB();
 }
 
+size_t CGDisplayBitsPerPixel(CGDirectDisplayID display) {
+    // The same 32-bit BGRA scanout as CGDisplayModeCopyPixelEncoding.
+    return display == PUREDARWIN_MAIN_DISPLAY_ID ? 32 : 0;
+}
+
 static CGDisplayModeRef newMode(size_t width, size_t height, double refresh, int32_t modeID) {
     struct CGDisplayMode *mode = (struct CGDisplayMode *)_CFRuntimeCreateInstance(kCFAllocatorDefault,
         CGDisplayModeGetTypeID(), sizeof(struct CGDisplayMode) - sizeof(CFRuntimeBase), NULL);

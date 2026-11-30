@@ -231,6 +231,7 @@ COREGRAPHICS_EXPORT CGRect CGDisplayBounds(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT size_t CGDisplayPixelsHigh(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT size_t CGDisplayPixelsWide(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID display);
+COREGRAPHICS_EXPORT size_t CGDisplayBitsPerPixel(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID display, CFDictionaryRef options);
 COREGRAPHICS_EXPORT CGError CGDisplaySetDisplayMode(CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options);
 COREGRAPHICS_EXPORT CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef mode);
