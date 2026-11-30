@@ -407,6 +407,7 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/ldiv.c         # _ldiv
     stdlib/FreeBSD/lldiv.c        # _lldiv (libarchive)
     compat-43/FreeBSD/gethostid.c # _gethostid
+    gen/getttyent.c               # _getttyent/_getttynam/_setttyent/_endttyent
     # POSIX.1e ACLs over the kernel's kauth filesec syscalls (GNU coreutils
     # ls/cp/mv link these unconditionally).
     posix1e/acl.c

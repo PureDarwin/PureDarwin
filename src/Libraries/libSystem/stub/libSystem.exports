@@ -1229,6 +1229,10 @@ _difftime
 _time
 _times
 _ttyname_r
+_getttyent
+_getttynam
+_setttyent
+_endttyent
 _umask
 _unlink
 _unsetenv
