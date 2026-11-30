@@ -35,7 +35,7 @@ let
     "VideoToolbox" "AVFoundation" "MediaPlayer" "CoreMIDI" "AuthenticationServices" "LocalAuthentication" "CoreLocation"
     "Vision" "ServiceManagement" "IOBluetooth" "Accessibility" "AddressBook" "CFNetwork" "GSS" "ColorSync" "WebKit"
     "GameController" "ForceFeedback" "CoreHaptics" "Accelerate" "AVFAudio" "CoreBluetooth" "CoreImage" "CoreMediaIO" "CoreML"
-    "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
+    "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "ImageCaptureCore" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
     "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" ];
 in
 stdenv.mkDerivation {
@@ -186,7 +186,7 @@ stdenv.mkDerivation {
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "StoreKit" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    '') [ "ImageCaptureCore" "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "StoreKit" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
