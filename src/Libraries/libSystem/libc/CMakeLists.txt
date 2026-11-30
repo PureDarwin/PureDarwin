@@ -393,6 +393,7 @@ target_sources(libc_static PRIVATE
     gen/crypt_sha512.c           # the $6$ SHA-512 scheme crypt() hands off to, over corecrypto
     gen/FreeBSD/readpassphrase.c # _readpassphrase/_getpass (passwd(1) prompts with it)
     string/FreeBSD/strnstr.c     # _strnstr
+    string/FreeBSD/timingsafe_bcmp.c # _timingsafe_bcmp
     os/pd_assumes.c               # os_assumes/os_assert real-contract impl (see file comment: real os/assumes.c needs firehose/os_log private ABI logd doesn't back here)
     emulated/lchflags.c           # _lchflags (real launchctl.c)
     emulated/brk.c                # _sbrk/_brk (e2fsck resource tracking)
@@ -406,6 +407,7 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/ldiv.c         # _ldiv
     stdlib/FreeBSD/lldiv.c        # _lldiv (libarchive)
     compat-43/FreeBSD/gethostid.c # _gethostid
+    gen/getttyent.c               # _getttyent/_getttynam/_setttyent/_endttyent
     # POSIX.1e ACLs over the kernel's kauth filesec syscalls (GNU coreutils
     # ls/cp/mv link these unconditionally).
     posix1e/acl.c
@@ -761,6 +763,7 @@ target_sources(libc_internal_static PRIVATE
     stdio/FreeBSD/vsprintf.c       # _vsprintf_l (sprintf.c's engine)
     stdio/FreeBSD/ftell.c          # _ftello (fseek.c's fseeko)
     gen/FreeBSD/vis.c              # _strvisx (xprintf_vis.c's %V renderer)
+    gen/FreeBSD/unvis.c            # _unvis, _strunvis and the rest of unvis(3)
     darwin/pd_fpclassify.c         # __fpclassify{f,d,l} (real; see file comment)
     locale/iswctype.c              # externs iswgraph/iswspace/iswalnum/iswcntrl & co (wctype.h inlines, same pattern as isctype.c)
     string/FreeBSD/wcschr.c        # _wcschr (vis.c's multi-byte extra-chars-to-encode scan)

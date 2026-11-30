@@ -1237,6 +1237,10 @@ _difftime
 _time
 _times
 _ttyname_r
+_getttyent
+_getttynam
+_setttyent
+_endttyent
 _umask
 _unlink
 _unsetenv
@@ -1678,6 +1682,12 @@ _host_info
 _proc_kmsgbuf
 _strvis
 _strvisx
+_vis
+_unvis
+_strunvis
+_strunvisx
+_strnunvis
+_strnunvisx
 _vm_kernel_page_size
 _getpagesize
 _slot_name
@@ -2063,6 +2073,7 @@ _mach_get_times
 _mach_port_names
 _mach_port_get_refs
 _bcmp
+_timingsafe_bcmp
 _gethostbyname2
 _cosh
 _coshf
