@@ -224,8 +224,6 @@ let
   };
   ninjaArm64Build = pdArm64.ninja;
   clangCrossArm64Build = mkArm64Build ./pkgs/toolchain/clang-cross.nix {
-    libcxxDylib = libcxxDylibArm64Build;
-    libcxxabiDylib = libcxxabiDylibArm64Build;
     nativeMesonTools = nativeMesonToolsDir;
     llvm = llvmCrossArm64Build;
     llvmSrc = pkgs.llvmPackages_21.libllvm.monorepoSrc;
@@ -243,6 +241,7 @@ let
     mingwArm64ecCc = mingwArm64ecCc;
     wineTools = wineToolsBuild;
     fexWow64 = fexWow64Build;
+    ldid = pkgs.ldid;
     mingwGcc = pkgs.pkgsCross.mingwW64.buildPackages.gcc;
     mingwBintools = pkgs.pkgsCross.mingwW64.buildPackages.bintools;
     mingwGcc32 = pkgs.pkgsCross.mingw32.buildPackages.gcc;
@@ -347,8 +346,6 @@ let
     llvmTargetArch = "AArch64";
     llvmTargets = "AArch64";
     cmakeSystemProcessor = "arm64";
-    libcxxDylib = libcxxDylibArm64Build;
-    libcxxabiDylib = libcxxabiDylibArm64Build;
     nativeMesonTools = nativeMesonToolsDir;
     llvmSrc = pkgs.llvmPackages_21.libllvm.monorepoSrc;
     llvmVersion = pkgs.llvmPackages_21.llvm.version;
@@ -411,6 +408,7 @@ let
     freetype = freetype2Arm64Build;
     pixman = xvfbPixmanArm64Build;
     mesaNox = mesaMsmArm64Build;
+    libdrm = libdrmDriArm64Build;
     src = ../src/ThirdParty/neuwld;
   };
   # argon's desktop on the stick: the AppKit stack over the freedreno mesa, from the x86 wiring
@@ -636,6 +634,7 @@ let
     freetype = freetype2Arm64Build;
     iokit = iokitArm64Build;
     neuwld = neuwldMsmArm64Build;
+    libdrm = null;
     mesaNox = mesaMsmArm64Build;
     pdsurface = pdsurfaceArm64Build;
     pixman = xvfbPixmanArm64Build;
@@ -1635,27 +1634,27 @@ let
     inherit nativeLd;
     # the arm64 builds of the packages not yet in nix/pd/packages.nix, by their scope names
     bridge = {
-      atspi2CoreNoxBuild = throw "nix/pd: no arm64 build of atspi2CoreNoxBuild";
-      cairoGobjectNoxBuild = throw "nix/pd: no arm64 build of cairoGobjectNoxBuild";
+      atspi2CoreNoxBuild = atspi2CoreArm64NoxBuild;
+      cairoGobjectNoxBuild = cairoGobjectArm64NoxBuild;
       clang = clangCrossArm64Build;
       compilerRt = compilerRtArm64Build;
       darwinCrossToolchain = darwinCrossToolchain;
-      glu = throw "nix/pd: no arm64 build of glu";
-      gtk3NoxBuild = throw "nix/pd: no arm64 build of gtk3NoxBuild";
-      harfbuzzNoxBuild = throw "nix/pd: no arm64 build of harfbuzzNoxBuild";
+      glu = gluArm64Build;
+      gtk3NoxBuild = gtk3Arm64NoxBuild;
+      harfbuzzNoxBuild = harfbuzzArm64NoxBuild;
       hostOtool = hostOtoolArm64Build;
-      libepoxyNoxBuild = throw "nix/pd: no arm64 build of libepoxyNoxBuild";
+      libepoxyNoxBuild = libepoxyArm64NoxBuild;
       llvm = llvmCrossArm64Build;
-      mesa = throw "nix/pd: no arm64 build of mesa";
-      mesaDefaultBuild = throw "nix/pd: no arm64 build of mesaDefaultBuild";
-      metalObjcPdNoxBuild = throw "nix/pd: no arm64 build of metalObjcPdNoxBuild";
-      metalPd = throw "nix/pd: no arm64 build of metalPd";
+      mesa = mesaArm64NoxBuild;
+      mesaDefaultBuild = mesaArm64NoxBuild;
+      metalObjcPdNoxBuild = pdArm64.metalObjcPdNox;
+      metalPd = pdArm64.metal-pd;
       nativeLd = nativeLd;
-      openglFramework = throw "nix/pd: no arm64 build of openglFramework";
+      openglFramework = openglFrameworkArm64NoxBuild;
       opensslThreadsBuild = opensslThreadsArm64Build;
-      pangoNoxBuild = throw "nix/pd: no arm64 build of pangoNoxBuild";
+      pangoNoxBuild = pangoArm64NoxBuild;
       utilityApp = throw "nix/pd: no arm64 build of utilityApp";
-      xkbcommonNoxBuild = throw "nix/pd: no arm64 build of xkbcommonNoxBuild";
+      xkbcommonNoxBuild = xkbcommonArm64NoxBuild;
     };
     # what arm64 builds differently from the shared definitions
     overrides = {
@@ -1920,7 +1919,19 @@ let
   ];
   imageExtraPackagesArm64Nox = [
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
-  ] ++ lib.attrValues imageExtraPackageSetArm64Nox;
+  ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages;
+  # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
+  argonDesktopArm64Packages = with pdArm64; [
+    localeData foundation freetype2 fontconfig libpng libjpeg zlib
+    xvfbFonts pdsurface iosurface audiotoolbox onyx2d coregraphics coretext
+    wayland xkbcommonNox xkeyboardConfig neuswc
+    quartzcore corevideo applicationservices windowserver appkit coredata cocoa appFrameworks carbon
+    openglFrameworkNox gluNox pdVirglShim
+    terminal menubar pddecor loginwindow dock finder system-information calculator settings argon-session
+    systemFonts shared-mime-info ncurses nano
+    vulkanLoaderNox metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
+    framework-compat swiftRuntime coreaudiod crashreporterd
+  ];
   userlandArm32Bcm2835Build = userlandBuild.override {
     pname = "puredarwin-userland-arm32-bcm2835";
     puredarwinArch = "armv6";
@@ -2073,7 +2084,7 @@ let
       "IO80211Family.kext" "PDQwx.kext"
       "PDBcm2835SD.kext" "PDTegraSDMMC.kext" "PDSg2002SD.kext" "PDSg2002Eth.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
-      "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext"
+      "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       # the bundle ids Inferno's s8000 kernel patcher looks up
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
     ];
@@ -2085,7 +2096,7 @@ let
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
       "PDBcm2835SD.kext" "PDTegraSDMMC.kext" "PDSg2002SD.kext" "PDSg2002Eth.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
-      "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext"
+      "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       "IOPCIFamily.kext" "IOStorageFamily.kext" "IOCDStorageFamily.kext"
       "IODVDStorageFamily.kext" "IOBDStorageFamily.kext" "IOVirtIOFamily.kext"
       "IOVirtIONet.kext" "IONetworkingFamily.kext" "IOHIDFamily.kext"
@@ -2149,6 +2160,41 @@ let
     cp -a ${kernelArm64VirtDebugBuild}/. "$out/"
     chmod -R u+w "$out"
     cp -a ${kextsArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+  '';
+
+  # the same base without the kernel and kexts, for pdlinux
+  splitBaseSystemArm64VirtUserland = pkgs.runCommand "puredarwin-basesystem-arm64-virt-userland-0.1" { } ''
+    mkdir -p "$out"
+    cp -a ${libSystemArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    # launchd is dynamically linked against the native framework and
+    # runtime libraries. Keep these in the minimal image so dyld can
+    # resolve launchd before any service jobs are submitted.
+    cp -a ${icuCoreArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${libcxxabiDylibArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${libcxxDylibArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${libobjcArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${coreFoundationArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${foundationArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${iokitArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${launchdArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${launchctlArm64Build}/. "$out/"
+    chmod -R u+w "$out"
+    if [ -e "$out/pd-sbin/launchd" ]; then
+      mkdir -p "$out/sbin"
+      cp "$out/pd-sbin/launchd" "$out/sbin/launchd"
+      rm -rf "$out/pd-sbin"
+    fi
+    cp -a ${userlandArm64Build}/. "$out/"
     chmod -R u+w "$out"
   '';
 
@@ -2683,6 +2729,7 @@ in
     kextsArm64Build
     splitBaseSystemArm64VirtMinimal
     splitBaseSystemArm64VirtMinimalRelease
+    splitBaseSystemArm64VirtUserland
     splitBaseSystemArm64VirtWayland
     imageExtraPackageSetArm64
     imageExtraPackagesArm64

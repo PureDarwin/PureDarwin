@@ -12,6 +12,8 @@
 , freetype
 , pixman
 , mesaNox
+  # the libdrm dumb buffer backend, for neuswc on a kms node
+, libdrm ? null
 , src
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
@@ -19,7 +21,7 @@
 
 let
   targetInfo = import ../../lib/target-info.nix targetTriple;
-  deps = [ fontconfig freetype pixman mesaNox ];
+  deps = [ fontconfig freetype pixman mesaNox ] ++ lib.optional (libdrm != null) libdrm;
 in
 stdenv.mkDerivation {
   pname = "puredarwin-neuwld";
@@ -65,7 +67,7 @@ EOF
       -Ddefault_library=static \
       -Dauto_features=disabled \
       -Dwayland=disabled \
-      -Ddrm=disabled \
+      -Ddrm=${if libdrm != null then "enabled" else "disabled"} \
       -Dgpu=enabled \
       -Ddoxygen=disabled
     runHook postConfigure
@@ -82,6 +84,8 @@ EOF
     ninja -C build install
     runHook postInstall
   '';
+
+  passthru = { inherit libdrm; };
 
   dontFixup = true;
   dontStrip = true;

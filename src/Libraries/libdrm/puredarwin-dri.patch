@@ -205,3 +205,15 @@
                  return true;
          }
      }
+@@ -4715,2 +4863,11 @@ drm_public int drmGetDeviceFromDevId(dev_t find_rdev, uint32_t flags, drmDevicePtr *device)
++#ifdef __APPLE__
++    /*
++     * A Linux Wayland compositor advertises DRM device IDs in Linux dev_t
++     * format. Accept those IDs when the guest exposes Linux DRM major 226.
++     */
++    if (((uint32_t)find_rdev >> 8) == 226 && pd_dri_major() == 226)
++        find_rdev = makedev(226, (uint32_t)find_rdev & 0xff);
++#endif
++
+     maj = major(find_rdev);
+     min = minor(find_rdev);
