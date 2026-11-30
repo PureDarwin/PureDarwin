@@ -2550,6 +2550,7 @@
                 '';
               });
   libSystemLink = callPackage ../pkgs/toolchain/libsystem-link.nix { };
+  libpmenergy = callPackage ../pkgs/apple/libpmenergy.nix { };
   frameworkLinkStubs = callPackage ../pkgs/toolchain/framework-link-stubs.nix {
     appleSdk = pkgs.appleSdk;
   };
