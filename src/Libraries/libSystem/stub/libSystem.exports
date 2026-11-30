@@ -1651,6 +1651,12 @@ _host_info
 _proc_kmsgbuf
 _strvis
 _strvisx
+_vis
+_unvis
+_strunvis
+_strunvisx
+_strnunvis
+_strnunvisx
 _vm_kernel_page_size
 _getpagesize
 _slot_name
