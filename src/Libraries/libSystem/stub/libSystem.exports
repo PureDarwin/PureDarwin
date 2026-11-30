@@ -1032,6 +1032,7 @@ _CC_MD5
 _CC_MD5_Init
 _CC_MD5_Update
 _CC_MD5_Final
+_MD5Final
 _CC_SHA1
 _CC_SHA1_Init
 _CC_SHA1_Update
