@@ -31,11 +31,18 @@ extern const CFStringRef kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfacePixelForma
 KEY(kCVBufferPropagatedAttachmentsKey, "PropagatedAttachments")
 KEY(kCVBufferNonPropagatedAttachmentsKey, "NonPropagatedAttachments")
 KEY(kCVImageBufferCGColorSpaceKey, "CGColorSpace")
+KEY(kCVImageBufferICCProfileKey, "ICCProfile")
+KEY(kCVImageBufferPixelAspectRatioKey, "CVImageBufferPixelAspectRatio")
+KEY(kCVImageBufferPixelAspectRatioHorizontalSpacingKey, "HorizontalSpacing")
+KEY(kCVImageBufferPixelAspectRatioVerticalSpacingKey, "VerticalSpacing")
 KEY(kCVImageBufferChromaLocationTopFieldKey, "CVImageBufferChromaLocationTopField")
 KEY(kCVImageBufferChromaLocationBottomFieldKey, "CVImageBufferChromaLocationBottomField")
 KEY(kCVImageBufferChromaLocation_Left, "Left")
 KEY(kCVImageBufferChromaLocation_Center, "Center")
 KEY(kCVImageBufferChromaLocation_TopLeft, "TopLeft")
+KEY(kCVImageBufferChromaLocation_Top, "Top")
+KEY(kCVImageBufferChromaLocation_BottomLeft, "BottomLeft")
+KEY(kCVImageBufferChromaLocation_Bottom, "Bottom")
 KEY(kCVImageBufferColorPrimariesKey, "CVImageBufferColorPrimaries")
 KEY(kCVImageBufferColorPrimaries_ITU_R_709_2, "ITU_R_709_2")
 KEY(kCVImageBufferColorPrimaries_EBU_3213, "EBU_3213")
@@ -65,7 +72,9 @@ KEY(kCVPixelBufferWidthKey, "Width")
 KEY(kCVPixelBufferHeightKey, "Height")
 KEY(kCVPixelBufferBytesPerRowAlignmentKey, "BytesPerRowAlignment")
 KEY(kCVPixelBufferIOSurfacePropertiesKey, "IOSurfaceProperties")
+KEY(kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey, "IOSurfaceOpenGLTextureCompatibility")
 KEY(kCVPixelBufferOpenGLCompatibilityKey, "OpenGLCompatibility")
+KEY(kCVPixelFormatOpenGLCompatibility, "OpenGLCompatibility")
 KEY(kCVPixelBufferMetalCompatibilityKey, "MetalCompatibility")
 KEY(kCVPixelBufferCGImageCompatibilityKey, "CGImageCompatibility")
 KEY(kCVPixelBufferCGBitmapContextCompatibilityKey, "CGBitmapContextCompatibility")
@@ -588,4 +597,211 @@ CGSize CVImageBufferGetEncodedSize(CVImageBufferRef buffer)
 CGSize CVImageBufferGetDisplaySize(CVImageBufferRef buffer)
 {
     return CVImageBufferGetEncodedSize(buffer);
+}
+
+KEY(kCVImageBufferCleanApertureKey, "CVCleanAperture")
+KEY(kCVImageBufferCleanApertureWidthKey, "Width")
+KEY(kCVImageBufferCleanApertureHeightKey, "Height")
+KEY(kCVImageBufferCleanApertureHorizontalOffsetKey, "HorizontalOffset")
+KEY(kCVImageBufferCleanApertureVerticalOffsetKey, "VerticalOffset")
+KEY(kCVImageBufferGammaLevelKey, "CVImageBufferGammaLevel")
+KEY(kCVImageBufferAmbientViewingEnvironmentKey, "AmbientViewingEnvironment")
+KEY(kCVImageBufferTransferFunction_SMPTE_ST_428_1, "SMPTE_ST_428_1")
+
+/* Color description code points from ITU-T H.273. */
+CFStringRef CVColorPrimariesGetStringForIntegerCodePoint(int32_t codePoint)
+{
+    switch (codePoint) {
+    case 1: return kCVImageBufferColorPrimaries_ITU_R_709_2;
+    case 6: return kCVImageBufferColorPrimaries_SMPTE_C;
+    case 9: return kCVImageBufferColorPrimaries_ITU_R_2020;
+    case 11: return kCVImageBufferColorPrimaries_DCI_P3;
+    case 12: return kCVImageBufferColorPrimaries_P3_D65;
+    case 22: return kCVImageBufferColorPrimaries_EBU_3213;
+    default: return NULL;
+    }
+}
+
+CFStringRef CVTransferFunctionGetStringForIntegerCodePoint(int32_t codePoint)
+{
+    switch (codePoint) {
+    case 1: return kCVImageBufferTransferFunction_ITU_R_709_2;
+    case 7: return kCVImageBufferTransferFunction_SMPTE_240M_1995;
+    case 8: return kCVImageBufferTransferFunction_Linear;
+    case 13: return kCVImageBufferTransferFunction_sRGB;
+    case 14:
+    case 15: return kCVImageBufferTransferFunction_ITU_R_2020;
+    case 16: return kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ;
+    case 17: return kCVImageBufferTransferFunction_SMPTE_ST_428_1;
+    case 18: return kCVImageBufferTransferFunction_ITU_R_2100_HLG;
+    default: return NULL;
+    }
+}
+
+CFStringRef CVYCbCrMatrixGetStringForIntegerCodePoint(int32_t codePoint)
+{
+    switch (codePoint) {
+    case 1: return kCVImageBufferYCbCrMatrix_ITU_R_709_2;
+    case 5:
+    case 6: return kCVImageBufferYCbCrMatrix_ITU_R_601_4;
+    case 7: return kCVImageBufferYCbCrMatrix_SMPTE_240M_1995;
+    case 9: return kCVImageBufferYCbCrMatrix_ITU_R_2020;
+    default: return NULL;
+    }
+}
+KEY(kCVPixelBufferPoolAllocationThresholdKey, "AllocationThreshold")
+KEY(kCVPixelFormatComponentRange, "ComponentRange")
+KEY(kCVPixelFormatComponentRange_FullRange, "FullRange")
+
+Boolean CVBufferHasAttachment(CVBufferRef buffer, CFStringRef key)
+{
+    return CVBufferGetAttachment(buffer, key, NULL) != NULL;
+}
+
+// the whole picture, no clean aperture cropping is tracked; laid out as CGRect
+typedef struct { double x, y, width, height; } CleanRect;
+
+CleanRect CVImageBufferGetCleanRect(CVImageBufferRef buffer)
+{
+    return (CleanRect){ 0, 0, CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer) };
+}
+
+Boolean CVIsCompressedPixelFormatAvailable(OSType pixelFormatType)
+{
+    return false;
+}
+
+CFDictionaryRef CVPixelFormatDescriptionCreateWithPixelFormatType(CFAllocatorRef allocator, OSType pixelFormat)
+{
+    return NULL;
+}
+
+// no format carries a description here, so the list of described formats is empty
+CFArrayRef CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes(CFAllocatorRef allocator)
+{
+    return CFArrayCreate(allocator, NULL, 0, &kCFTypeArrayCallBacks);
+}
+
+// a pool is its buffer attributes, each buffer it hands out is a fresh one made from them
+typedef CFDictionaryRef CVPixelBufferPoolRef;
+
+static long numberIn(CFDictionaryRef d, CFStringRef key)
+{
+    CFNumberRef n = d ? CFDictionaryGetValue(d, key) : NULL;
+    long v = 0;
+    if (n && CFGetTypeID(n) == CFNumberGetTypeID())
+        CFNumberGetValue(n, kCFNumberLongType, &v);
+    return v;
+}
+
+CVReturn CVPixelBufferPoolCreate(CFAllocatorRef allocator, CFDictionaryRef poolAttributes, CFDictionaryRef pixelBufferAttributes,
+                                 CVPixelBufferPoolRef *poolOut)
+{
+    if (poolOut == NULL)
+        return kCVReturnInvalidArgument;
+    if (pixelBufferAttributes == NULL || numberIn(pixelBufferAttributes, kCVPixelBufferWidthKey) <= 0 ||
+        numberIn(pixelBufferAttributes, kCVPixelBufferHeightKey) <= 0)
+        return kCVReturnInvalidPixelBufferAttributes;
+    *poolOut = CFDictionaryCreateCopy(allocator, pixelBufferAttributes);
+    return kCVReturnSuccess;
+}
+
+CVReturn CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef allocator, CVPixelBufferPoolRef pool, CVPixelBufferRef *bufferOut)
+{
+    if (pool == NULL || bufferOut == NULL)
+        return kCVReturnInvalidArgument;
+    return CVPixelBufferCreate(allocator, numberIn(pool, kCVPixelBufferWidthKey), numberIn(pool, kCVPixelBufferHeightKey),
+                               (OSType)numberIn(pool, kCVPixelBufferPixelFormatTypeKey), pool, bufferOut);
+}
+
+CVReturn CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(CFAllocatorRef allocator, CVPixelBufferPoolRef pool,
+                                                             CFDictionaryRef auxAttributes, CVPixelBufferRef *bufferOut)
+{
+    return CVPixelBufferPoolCreatePixelBuffer(allocator, pool, bufferOut);
+}
+
+void CVPixelBufferPoolFlush(CVPixelBufferPoolRef pool, uint64_t options)
+{
+}
+
+CVPixelBufferPoolRef CVPixelBufferPoolRetain(CVPixelBufferPoolRef pool)
+{
+    if (pool) CFRetain(pool);
+    return pool;
+}
+
+void CVPixelBufferPoolRelease(CVPixelBufferPoolRef pool)
+{
+    if (pool) CFRelease(pool);
+}
+
+CFDictionaryRef CVPixelBufferPoolGetPixelBufferAttributes(CVPixelBufferPoolRef pool)
+{
+    return pool;
+}
+
+CFDictionaryRef CVPixelBufferPoolGetAttributes(CVPixelBufferPoolRef pool)
+{
+    return NULL;
+}
+
+// no Metal device shares memory with pixel buffers here, so a texture cache cannot be made
+#define kCVReturnUnsupported (-6684)
+
+CVReturn CVMetalTextureCacheCreate(CFAllocatorRef allocator, CFDictionaryRef cacheAttributes, void *metalDevice,
+                                   CFDictionaryRef textureAttributes, void **cacheOut)
+{
+    if (cacheOut) *cacheOut = NULL;
+    return kCVReturnUnsupported;
+}
+
+CVReturn CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef allocator, void *cache, CVImageBufferRef image,
+                                                   CFDictionaryRef textureAttributes, uint32_t pixelFormat, size_t width,
+                                                   size_t height, size_t planeIndex, void **textureOut)
+{
+    if (textureOut) *textureOut = NULL;
+    return kCVReturnUnsupported;
+}
+
+void *CVMetalTextureGetTexture(void *texture)
+{
+    return NULL;
+}
+
+extern CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data);
+
+CGColorSpaceRef CVImageBufferCreateColorSpaceFromAttachments(CFDictionaryRef attachments)
+{
+    if (!attachments)
+        return NULL;
+
+    CGColorSpaceRef profile = CGColorSpaceCreateWithICCData(
+        CFDictionaryGetValue(attachments, kCVImageBufferICCProfileKey));
+    if (profile)
+        return profile;
+
+    CFTypeRef primaries = CFDictionaryGetValue(attachments, kCVImageBufferColorPrimariesKey);
+    CFTypeRef transfer = CFDictionaryGetValue(attachments, kCVImageBufferTransferFunctionKey);
+    CFTypeRef matrix = CFDictionaryGetValue(attachments, kCVImageBufferYCbCrMatrixKey);
+    if (!primaries || !transfer || !matrix)
+        return NULL;
+
+    if (CFEqual(primaries, kCVImageBufferColorPrimaries_ITU_R_709_2) &&
+        CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)) {
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_ITU_R_709_2))
+            return CGColorSpaceCreateWithName(kCGColorSpaceITUR_709);
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_sRGB))
+            return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    }
+    if (CFEqual(primaries, kCVImageBufferColorPrimaries_ITU_R_2020) &&
+        CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_2020)) {
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2020))
+            return CGColorSpaceCreateWithName(kCGColorSpaceITUR_2020);
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ))
+            return CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ);
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2100_HLG))
+            return CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_HLG);
+    }
+
+    return NULL;
 }

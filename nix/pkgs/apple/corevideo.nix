@@ -49,6 +49,7 @@ stdenv.mkDerivation {
       -I${corefoundation}/include
       -I${foundation}/usr/include
       -F${openglFramework}/System/Library/Frameworks
+      -F${coregraphics}/System/Library/Frameworks
     "
 
     echo "  CC CVDisplayLink.m"

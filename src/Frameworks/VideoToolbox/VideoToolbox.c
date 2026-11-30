@@ -39,6 +39,37 @@ KEY(kVTEncodeFrameOptionKey_ForceKeyFrame)
 KEY(kVTProfileLevel_H264_Baseline_AutoLevel)
 KEY(kVTProfileLevel_H264_Main_AutoLevel)
 KEY(kVTProfileLevel_H264_High_AutoLevel)
+KEY(kVTCompressionPropertyKey_DataRateLimits)
+KEY(kVTProfileLevel_H264_Baseline_3_0)
+KEY(kVTProfileLevel_H264_Baseline_3_1)
+KEY(kVTProfileLevel_H264_Baseline_3_2)
+KEY(kVTProfileLevel_H264_Baseline_4_0)
+KEY(kVTProfileLevel_H264_Baseline_4_1)
+KEY(kVTProfileLevel_H264_Baseline_4_2)
+KEY(kVTProfileLevel_H264_Baseline_5_0)
+KEY(kVTProfileLevel_H264_Baseline_5_1)
+KEY(kVTProfileLevel_H264_Baseline_5_2)
+KEY(kVTProfileLevel_H264_Main_3_0)
+KEY(kVTProfileLevel_H264_Main_3_1)
+KEY(kVTProfileLevel_H264_Main_3_2)
+KEY(kVTProfileLevel_H264_Main_4_0)
+KEY(kVTProfileLevel_H264_Main_4_1)
+KEY(kVTProfileLevel_H264_Main_4_2)
+KEY(kVTProfileLevel_H264_Main_5_0)
+KEY(kVTProfileLevel_H264_Main_5_1)
+KEY(kVTProfileLevel_H264_Main_5_2)
+KEY(kVTProfileLevel_H264_High_3_0)
+KEY(kVTProfileLevel_H264_High_3_1)
+KEY(kVTProfileLevel_H264_High_3_2)
+KEY(kVTProfileLevel_H264_High_4_0)
+KEY(kVTProfileLevel_H264_High_4_1)
+KEY(kVTProfileLevel_H264_High_4_2)
+KEY(kVTProfileLevel_H264_High_5_0)
+KEY(kVTProfileLevel_H264_High_5_1)
+KEY(kVTProfileLevel_H264_High_5_2)
+KEY(kVTVideoEncoderList_EncoderName)
+KEY(kVTVideoEncoderList_EncoderID)
+KEY(kVTVideoEncoderList_CodecType)
 KEY(kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder)
@@ -52,6 +83,11 @@ Boolean VTIsHardwareDecodeSupported(CMVideoCodecType codecType)
 }
 
 // there are no supplemental decoders to register, VP9 and AV1 included
+void VTRegisterProfessionalVideoWorkflowVideoDecoders(void)
+{
+    // This system has no professional codec providers to register.
+}
+
 void VTRegisterSupplementalVideoDecoderIfAvailable(CMVideoCodecType codecType)
 {
     (void)codecType;
@@ -127,6 +163,18 @@ OSStatus VTCompressionSessionEncodeFrame(VTCompressionSessionRef session, CVImag
     return kVTInvalidSessionErr;
 }
 
+typedef void (^VTCompressionOutputHandler)(OSStatus status, VTEncodeInfoFlags infoFlags, CMSampleBufferRef sampleBuffer);
+
+OSStatus VTCompressionSessionEncodeFrameWithOutputHandler(VTCompressionSessionRef session, CVImageBufferRef imageBuffer,
+                                                          CMTime presentationTimeStamp, CMTime duration,
+                                                          CFDictionaryRef frameProperties, VTEncodeInfoFlags *infoFlagsOut,
+                                                          VTCompressionOutputHandler outputHandler)
+{
+    (void)outputHandler;
+    return VTCompressionSessionEncodeFrame(session, imageBuffer, presentationTimeStamp, duration, frameProperties,
+                                           NULL, infoFlagsOut);
+}
+
 OSStatus VTCompressionSessionCompleteFrames(VTCompressionSessionRef session, CMTime completeUntilPresentationTimeStamp)
 {
     (void)completeUntilPresentationTimeStamp;
@@ -159,4 +207,74 @@ OSStatus VTSessionCopySupportedPropertyDictionary(VTSessionRef session, CFDictio
     if (supportedPropertyDictionaryOut)
         *supportedPropertyDictionaryOut = NULL;
     return session ? kVTInvalidSessionErr : kVTParameterErr;
+}
+
+KEY(kVTCompressionPropertyKey_CalculateMeanSquaredError)
+KEY(kVTCompressionPropertyKey_ContentLightLevelInfo)
+KEY(kVTCompressionPropertyKey_EncoderID)
+KEY(kVTCompressionPropertyKey_HDRMetadataInsertionMode)
+KEY(kVTCompressionPropertyKey_MasteringDisplayColorVolume)
+KEY(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration)
+KEY(kVTCompressionPropertyKey_OutputBitDepth)
+KEY(kVTCompressionPropertyKey_PixelTransferProperties)
+KEY(kVTCompressionPropertyKey_ReferenceBufferCount)
+KEY(kVTEncodeFrameOptionKey_BaseFrameQP)
+KEY(kVTHDRMetadataInsertionMode_Auto)
+KEY(kVTPixelTransferPropertyKey_ScalingMode)
+KEY(kVTProfileLevel_HEVC_Main_AutoLevel)
+KEY(kVTProfileLevel_HEVC_Main10_AutoLevel)
+KEY(kVTProfileLevel_HEVC_Main42210_AutoLevel)
+KEY(kVTSampleAttachmentKey_QualityMetrics)
+KEY(kVTSampleAttachmentQualityMetricsKey_LumaMeanSquaredError)
+KEY(kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError)
+KEY(kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError)
+KEY(kVTScalingMode_CropSourceToCleanAperture)
+
+Boolean VTDecompressionSessionCanAcceptFormatDescription(VTDecompressionSessionRef session, CMFormatDescriptionRef newFormatDesc)
+{
+    return false;
+}
+
+// no pixel transfer either: callers convert and scale images themselves
+typedef struct OpaqueVTPixelTransferSession *VTPixelTransferSessionRef;
+
+OSStatus VTPixelTransferSessionCreate(CFAllocatorRef allocator, VTPixelTransferSessionRef *sessionOut)
+{
+    if (sessionOut == NULL)
+        return kVTParameterErr;
+    *sessionOut = NULL;
+    return kVTPropertyNotSupportedErr;
+}
+
+OSStatus VTPixelTransferSessionTransferImage(VTPixelTransferSessionRef session, CVPixelBufferRef source, CVPixelBufferRef destination)
+{
+    return kVTInvalidSessionErr;
+}
+
+void VTPixelTransferSessionInvalidate(VTPixelTransferSessionRef session)
+{
+}
+
+// no encoder is installed, so the list is empty
+OSStatus VTCopyVideoEncoderList(CFDictionaryRef options, CFArrayRef *listOfVideoEncodersOut)
+{
+    if (listOfVideoEncodersOut == NULL)
+        return kVTParameterErr;
+    *listOfVideoEncodersOut = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+    return 0;
+}
+
+// no compression session is ever made, so none has a pool
+CFTypeRef VTCompressionSessionGetPixelBufferPool(VTCompressionSessionRef session)
+{
+    return NULL;
+}
+
+OSStatus VTDecompressionSessionDecodeFrameWithOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                                            VTDecodeFrameFlags decodeFlags, VTDecodeInfoFlags *infoFlagsOut,
+                                                            void *outputHandler)
+{
+    if (infoFlagsOut)
+        *infoFlagsOut = 0;
+    return kVTInvalidSessionErr;
 }

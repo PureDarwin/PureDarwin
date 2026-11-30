@@ -6,6 +6,7 @@
 #include <CoreVideo/CVBase.h>
 #include <CoreVideo/CVReturn.h>
 #include <CoreFoundation/CFCGTypes.h>
+#include <CoreGraphics/CGColorSpace.h>
 
 CF_EXTERN_C_BEGIN
 
@@ -57,11 +58,19 @@ COREVIDEO_EXPORT const CFStringRef kCVBufferPropagatedAttachmentsKey;
 COREVIDEO_EXPORT const CFStringRef kCVBufferNonPropagatedAttachmentsKey;
 
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferCGColorSpaceKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferICCProfileKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferPixelAspectRatioKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferPixelAspectRatioHorizontalSpacingKey;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferPixelAspectRatioVerticalSpacingKey;
+COREVIDEO_EXPORT CGColorSpaceRef CVImageBufferCreateColorSpaceFromAttachments(CFDictionaryRef attachments);
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocationTopFieldKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocationBottomFieldKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_Left;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_Center;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_TopLeft;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_Top;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_BottomLeft;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferChromaLocation_Bottom;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimariesKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_ITU_R_709_2;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_EBU_3213;
@@ -84,6 +93,10 @@ COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_709_2;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_601_4;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_SMPTE_240M_1995;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_2020;
+
+COREVIDEO_EXPORT CFStringRef CVColorPrimariesGetStringForIntegerCodePoint(int32_t codePoint);
+COREVIDEO_EXPORT CFStringRef CVTransferFunctionGetStringForIntegerCodePoint(int32_t codePoint);
+COREVIDEO_EXPORT CFStringRef CVYCbCrMatrixGetStringForIntegerCodePoint(int32_t codePoint);
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferMasteringDisplayColorVolumeKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferContentLightLevelInfoKey;
 
@@ -93,6 +106,7 @@ COREVIDEO_EXPORT const CFStringRef kCVPixelBufferHeightKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferBytesPerRowAlignmentKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferIOSurfacePropertiesKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferOpenGLCompatibilityKey;
+COREVIDEO_EXPORT const CFStringRef kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferMetalCompatibilityKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferCGImageCompatibilityKey;
 COREVIDEO_EXPORT const CFStringRef kCVPixelBufferCGBitmapContextCompatibilityKey;
