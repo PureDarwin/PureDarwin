@@ -1,3 +1,7 @@
 # libSystem symbols CoreServices hands on, binaries linked against macOS bind them here
 # (CarbonCore exports the fp.h math set, nixpkgs clang binds exp2 to CoreServices)
 _exp2
+# NSUserActivity is bound to CoreServices by apps built against macOS, the class is Foundation's
+_OBJC_CLASS_$_NSUserActivity
+_log2
+_nan

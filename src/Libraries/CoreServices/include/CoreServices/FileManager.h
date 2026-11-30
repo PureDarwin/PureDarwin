@@ -16,6 +16,12 @@ typedef struct FSRef {
     UInt8 hidden[80];
 } FSRef;
 typedef FSRef *FSRefPtr;
+typedef struct HFSUniStr255 {
+    UInt16 length;
+    UniChar unicode[255];
+} HFSUniStr255;
+
+CF_EXPORT CFStringRef FSCreateStringFromHFSUniStr(CFAllocatorRef allocator, const HFSUniStr255 *name);
 
 enum {
     ioErr = -36,

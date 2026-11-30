@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <mach-o/dyld.h>
 
 typedef struct FSRef { UInt8 hidden[80]; } FSRef;
@@ -187,6 +188,16 @@ OSErr GetCurrentProcess(ProcessSerialNumber *psn)
     return noErr;
 }
 
+OSStatus GetProcessPID(const ProcessSerialNumber *psn, pid_t *pid)
+{
+    if (psn == NULL || pid == NULL)
+        return paramErr;
+    if (!isCurrent(psn))
+        return procNotFound;
+    *pid = getpid();
+    return noErr;
+}
+
 OSErr SameProcess(const ProcessSerialNumber *a, const ProcessSerialNumber *b, Boolean *result)
 {
     if (a == NULL || b == NULL || result == NULL)
@@ -250,6 +261,17 @@ static id sharedApp(void)
     id *app = (id *)dlsym(RTLD_DEFAULT, "NSApp");
 
     return app != NULL ? *app : nil;
+}
+
+OSErr GetFrontProcess(ProcessSerialNumber *psn)
+{
+    if (psn == NULL)
+        return paramErr;
+    *psn = (ProcessSerialNumber){0};
+    id app = sharedApp();
+    if (app == nil || !((BOOL (*)(id, SEL))objc_msgSend)(app, sel_registerName("isActive")))
+        return procNotFound;
+    return GetCurrentProcess(psn);
 }
 
 // TransformProcessType's activation policy, asked for before the application object exists: NSApplication's init

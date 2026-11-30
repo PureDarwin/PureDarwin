@@ -19,7 +19,16 @@
 #include <CoreServices/FileManager.h>
 #include <CoreServices/UTType.h>
 #include <spawn.h>
+#include <sys/wait.h>
 #include <dirent.h>
+#include <fcntl.h>
+// the browser build has no Mach-O executables or process table, see executableRunsHere
+#ifndef __EMSCRIPTEN__
+#include <libkern/OSByteOrder.h>
+#include <mach-o/fat.h>
+#include <mach-o/loader.h>
+#include <sys/sysctl.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/param.h>
@@ -28,6 +37,13 @@
 #include <string.h>
 
 extern char **environ;
+
+// libnotify is in libSystem, its header is not in this SDK
+extern uint32_t notify_register_check(const char *name, int *out_token);
+extern uint32_t notify_set_state(int token, uint64_t state);
+extern uint32_t notify_post(const char *name);
+extern uint32_t notify_cancel(int token);
+#define NOTIFY_STATUS_OK 0
 
 static const char * const kApplicationFolders[] = {
     "/Applications",
@@ -185,7 +201,7 @@ static void registerApplication(CFStringRef path)
     CFRelease(appURL);
 }
 
-static void scanFolder(const char *folder)
+static void scanFolder(const char *folder, int depth)
 {
     CFStringRef folderPath = CFStringCreateWithCString(kCFAllocatorDefault, folder,
                                                         kCFStringEncodingUTF8);
@@ -213,12 +229,16 @@ static void scanFolder(const char *folder)
         const char *name = entry->d_name;
         size_t length = strlen(name);
 
-        if (length < 5 || strcmp(name + length - 4, ".app") != 0) {
-            continue;
-        }
-
         char full[PATH_MAX];
         snprintf(full, sizeof(full), "%s/%s", folder, name);
+
+        // apps sort into plain folders such as Utilities, one level down
+        if (length < 5 || strcmp(name + length - 4, ".app") != 0) {
+            struct stat st;
+            if (depth > 0 && name[0] != '.' && stat(full, &st) == 0 && S_ISDIR(st.st_mode))
+                scanFolder(full, depth - 1);
+            continue;
+        }
 
         CFStringRef path = CFStringCreateWithCString(kCFAllocatorDefault, full,
                                                       kCFStringEncodingUTF8);
@@ -250,7 +270,7 @@ static void buildRegistryIfNeeded(void)
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 
     for (int i = 0; kApplicationFolders[i] != NULL; i++) {
-        scanFolder(kApplicationFolders[i]);
+        scanFolder(kApplicationFolders[i], 1);
     }
 
     /* ~/Applications last, so a user copy does not silently shadow the system. */
@@ -258,7 +278,7 @@ static void buildRegistryIfNeeded(void)
     if (home != NULL) {
         char path[PATH_MAX];
         snprintf(path, sizeof(path), "%s/Applications", home);
-        scanFolder(path);
+        scanFolder(path, 1);
     }
 }
 
@@ -417,7 +437,17 @@ static CFURLRef copyHandlerForURL(CFURLRef inURL)
         CFRelease(scheme);
     }
 
+    // a plain folder opens in Finder, a bundle folder goes by its extension like a file
+    char path[PATH_MAX];
+    struct stat st;
     CFStringRef extension = CFURLCopyPathExtension(inURL);
+    if (CFURLGetFileSystemRepresentation(inURL, true, (UInt8 *)path, sizeof(path)) && stat(path, &st) == 0 &&
+        S_ISDIR(st.st_mode) && (extension == NULL || !CFDictionaryContainsKey(sExtensionMap, extension))) {
+        CFURLRef finder = CFDictionaryGetValue(sIdentifierMap, CFSTR("com.apple.finder"));
+        if (extension)
+            CFRelease(extension);
+        return finder ? (CFURLRef)CFRetain(finder) : NULL;
+    }
     if (extension == NULL) {
         return NULL;
     }
@@ -429,6 +459,18 @@ static CFURLRef copyHandlerForURL(CFURLRef inURL)
     }
 
     CFURLRef handler = CFDictionaryGetValue(sExtensionMap, key);
+
+    // apps that claim only LSItemContentTypes are found through the extension's UTI
+    if (handler == NULL) {
+        CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, key, NULL);
+        CFStringRef lower = copyLowercase(uti);
+        if (lower != NULL)
+            handler = CFDictionaryGetValue(sContentTypeMap, lower);
+        if (lower)
+            CFRelease(lower);
+        if (uti)
+            CFRelease(uti);
+    }
     CFRelease(key);
 
     return handler ? (CFURLRef)CFRetain(handler) : NULL;
@@ -506,8 +548,119 @@ CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef inBundleIdentifi
     return CFArrayCreate(kCFAllocatorDefault, values, 1, &kCFTypeArrayCallBacks);
 }
 
+// compares dotted versions number by number
+static int compareVersions(const char *a, const char *b)
+{
+    while (*a || *b) {
+        long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y)
+            return x < y ? -1 : 1;
+        if (*a == '.')
+            a++;
+        if (*b == '.')
+            b++;
+        if ((*a && (*a < '0' || *a > '9')) || (*b && (*b < '0' || *b > '9')))
+            break;
+    }
+    return 0;
+}
+
+static void systemVersion(char *out, size_t len)
+{
+    CFURLRef url = CFURLCreateWithFileSystemPath(kCFAllocatorDefault,
+        CFSTR("/System/Library/CoreServices/SystemVersion.plist"), kCFURLPOSIXPathStyle, false);
+    CFReadStreamRef stream = url ? CFReadStreamCreateWithFile(kCFAllocatorDefault, url) : NULL;
+    CFPropertyListRef plist = NULL;
+
+    snprintf(out, len, "26.0");
+    if (stream != NULL && CFReadStreamOpen(stream)) {
+        plist = CFPropertyListCreateWithStream(kCFAllocatorDefault, stream, 0, kCFPropertyListImmutable, NULL, NULL);
+        CFReadStreamClose(stream);
+    }
+    if (plist != NULL && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+        CFStringRef v = CFDictionaryGetValue(plist, CFSTR("ProductVersion"));
+        if (v != NULL && CFGetTypeID(v) == CFStringGetTypeID())
+            CFStringGetCString(v, out, len, kCFStringEncodingUTF8);
+    }
+    if (plist)
+        CFRelease(plist);
+    if (stream)
+        CFRelease(stream);
+    if (url)
+        CFRelease(url);
+}
+
+#ifdef __EMSCRIPTEN__
+static Boolean executableRunsHere(const char *path) { return true; }
+static pid_t runningInstance(const char *executable) { return 0; }
+#else
+// does the executable carry code for this machine, fat or thin
+static Boolean executableRunsHere(const char *path)
+{
+#if defined(__x86_64__)
+    const uint32_t want = CPU_TYPE_X86_64;
+#else
+    const uint32_t want = CPU_TYPE_ARM64;
+#endif
+    uint32_t head[2 + 20 * 5];
+    int fd = open(path, O_RDONLY);
+    ssize_t n = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
+
+    if (fd >= 0)
+        close(fd);
+    if (n < 8)
+        return false;
+    if (head[0] == MH_MAGIC_64 || head[0] == MH_MAGIC)
+        return head[1] == want;
+    if (head[0] == OSSwapHostToBigInt32(FAT_MAGIC)) {
+        uint32_t count = OSSwapBigToHostInt32(head[1]);
+        for (uint32_t i = 0; i < count && i < 20 && (ssize_t)((2 + i * 5 + 1) * 4) <= n; i++)
+            if (OSSwapBigToHostInt32(head[2 + i * 5]) == want)
+                return true;
+        return false;
+    }
+    // a script or anything else the kernel knows how to start
+    return true;
+}
+
+// a live process running this executable, matched by its name as the kernel keeps it
+static pid_t runningInstance(const char *executable)
+{
+    int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
+    struct kinfo_proc *procs;
+    size_t len = 0;
+    const char *base = strrchr(executable, '/') ? strrchr(executable, '/') + 1 : executable;
+    pid_t found = 0;
+
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || (procs = malloc(len + 16 * sizeof(*procs))) == NULL)
+        return 0;
+    len += 16 * sizeof(*procs);
+    if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
+        for (size_t i = 0; i < len / sizeof(*procs) && found == 0; i++) {
+            if (procs[i].kp_proc.p_stat != SZOMB && procs[i].kp_proc.p_pid != getpid() &&
+                strncmp(procs[i].kp_proc.p_comm, base, MAXCOMLEN) == 0)
+                found = procs[i].kp_proc.p_pid;
+        }
+    }
+    free(procs);
+    return found;
+}
+#endif
+
+// what the Dock sends, AppKit activates the app and brings back a window
+static void reopenInstance(pid_t pid)
+{
+    int token;
+
+    if (notify_register_check("org.puredarwin.appkit.reopen", &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, (uint64_t)pid);
+    notify_post("org.puredarwin.appkit.reopen");
+    notify_cancel(token);
+}
+
 /* Spawn the bundle's executable with the item paths as arguments. */
-static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs)
+static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags)
 {
     CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, appURL);
     if (bundle == NULL) {
@@ -515,9 +668,22 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs)
     }
 
     CFURLRef executableURL = CFBundleCopyExecutableURL(bundle);
+    CFStringRef minimum = CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("LSMinimumSystemVersion"));
+    char need[32] = "";
+    if (minimum != NULL && CFGetTypeID(minimum) == CFStringGetTypeID())
+        CFStringGetCString(minimum, need, sizeof(need), kCFStringEncodingUTF8);
     CFRelease(bundle);
     if (executableURL == NULL) {
         return kLSApplicationNotFoundErr;
+    }
+    if (need[0]) {
+        char have[32];
+        systemVersion(have, sizeof(have));
+        if (compareVersions(have, need) < 0) {
+            CFRelease(executableURL);
+            fprintf(stderr, "LaunchServices: the app needs version %s, this system is %s\n", need, have);
+            return kLSIncompatibleSystemVersionErr;
+        }
     }
 
     // CFBundle hands back the executable relative to the bundle's MacOS folder, so resolve it against that base
@@ -527,8 +693,20 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs)
     if (!ok) {
         return kLSDataErr;
     }
+    // no translation layer, so LSRequiresNativeExecution holds for every app
+    if (!executableRunsHere(executable)) {
+        fprintf(stderr, "LaunchServices: %s has no code for this machine\n", executable);
+        return kLSNoExecutableErr;
+    }
 
     CFIndex itemCount = itemURLs ? CFArrayGetCount(itemURLs) : 0;
+    // one instance per app, a second launch without documents activates the first
+    pid_t running = (flags & kLSLaunchNewInstance) ? 0 : runningInstance(executable);
+    if (running > 0 && itemCount == 0) {
+        reopenInstance(running);
+        return noErr;
+    }
+
     char **argv = calloc((size_t)itemCount + 2, sizeof(*argv));
     if (argv == NULL) {
         return kLSUnknownErr;
@@ -557,7 +735,24 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs)
     argv[argc] = NULL;
 
     pid_t pid = 0;
-    int status = posix_spawn(&pid, executable, NULL, NULL, argv, environ);
+    // an app's output goes to its own log where PD_APP_LOG_DIR names a directory, not to the launcher's terminal
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_t *actionsPtr = NULL;
+    const char *logDir = getenv("PD_APP_LOG_DIR");
+
+    if (logDir != NULL && logDir[0] != 0 && posix_spawn_file_actions_init(&actions) == 0) {
+        char logPath[PATH_MAX];
+        const char *base = strrchr(executable, '/');
+
+        snprintf(logPath, sizeof(logPath), "%s/%s.log", logDir, base ? base + 1 : executable);
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        posix_spawn_file_actions_adddup2(&actions, 1, 2);
+        actionsPtr = &actions;
+    }
+    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv, environ);
+    if (actionsPtr != NULL)
+        posix_spawn_file_actions_destroy(&actions);
 
     for (int i = 1; i < argc; i++) {
         free(argv[i]);
@@ -567,19 +762,50 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs)
     return (status == 0) ? noErr : kLSUnknownErr;
 }
 
-OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemURLs,
-                                CFURLRef *outLaunchedURL)
+static OSStatus launchApplication(CFURLRef inAppURL, CFArrayRef inItemURLs, LSLaunchFlags flags,
+                                  CFURLRef *outLaunchedURL)
 {
     if (inAppURL == NULL) {
         return kLSApplicationNotFoundErr;
     }
 
-    OSStatus status = spawnApplication(inAppURL, inItemURLs);
+    OSStatus status = spawnApplication(inAppURL, inItemURLs, flags);
 
     if (status == noErr && outLaunchedURL != NULL) {
         *outLaunchedURL = (CFURLRef)CFRetain(inAppURL);
     }
     return status;
+}
+
+OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemURLs,
+                                CFURLRef *outLaunchedURL)
+{
+    return launchApplication(inAppURL, inItemURLs, 0, outLaunchedURL);
+}
+
+// a web link with no browser app in the system: under pdlinux the loader's stand-in hands it to the host's browser
+static OSStatus openLinkOnHost(CFURLRef inURL)
+{
+    char url[2048];
+    CFStringRef scheme = CFURLCopyScheme(inURL);
+    Boolean web = scheme != NULL && (CFStringCompare(scheme, CFSTR("http"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+                                     CFStringCompare(scheme, CFSTR("https"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+                                     CFStringCompare(scheme, CFSTR("mailto"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+    if (scheme != NULL) {
+        CFRelease(scheme);
+    }
+    if (!web || !CFStringGetCString(CFURLGetString(inURL), url, sizeof(url), kCFStringEncodingUTF8)) {
+        return kLSApplicationNotFoundErr;
+    }
+
+    char *argv[] = { "pdlinux-open-url", url, NULL };
+    pid_t pid;
+    int status = 0;
+    if (posix_spawn(&pid, "/usr/libexec/pdlinux-open-url", NULL, NULL, argv, environ) != 0 ||
+        waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return kLSApplicationNotFoundErr;
+    }
+    return noErr;
 }
 
 OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL)
@@ -595,7 +821,7 @@ OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL)
 
     CFURLRef handler = copyHandlerForURL(inURL);
     if (handler == NULL) {
-        return kLSApplicationNotFoundErr;
+        return openLinkOnHost(inURL);
     }
 
     const void *items[1] = { inURL };
@@ -678,6 +904,27 @@ const CFStringRef kLSQuarantineAgentBundleIdentifierKey = CFSTR("LSQuarantineAge
 const CFStringRef kLSQuarantineTimeStampKey = CFSTR("LSQuarantineTimeStamp");
 const CFStringRef kLSQuarantineTypeWebDownload = CFSTR("LSQuarantineTypeWebDownload");
 const CFStringRef kLSQuarantineTypeOtherDownload = CFSTR("LSQuarantineTypeOtherDownload");
+
+
+OSStatus LSCopyKindStringForRef(const FSRef *inFSRef, CFStringRef *outKindString)
+{
+    if (outKindString == NULL)
+        return paramErr;
+    *outKindString = NULL;
+
+    UInt8 path[PATH_MAX];
+    OSStatus status = FSRefMakePath(inFSRef, path, sizeof(path));
+    if (status != noErr)
+        return status;
+
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path,
+                                                             (CFIndex)strlen((char *)path), false);
+    if (url == NULL)
+        return memFullErr;
+    *outKindString = LSCopyKindStringForURL(url);
+    CFRelease(url);
+    return *outKindString != NULL ? noErr : memFullErr;
+}
 
 static CFURLRef copyURLForFSRef(const FSRef *ref)
 {
@@ -810,6 +1057,46 @@ OSStatus LSGetApplicationForItem(const FSRef *inItemRef, LSRolesMask inRoleMask,
     return noErr;
 }
 
+// an application by bundle identifier, else by its name in the registry; creator codes are not recorded
+OSStatus LSFindApplicationForInfo(OSType inCreator, CFStringRef inBundleID, CFStringRef inName, FSRef *outAppRef,
+                                  CFURLRef *outAppURL)
+{
+    CFURLRef app = NULL;
+
+    (void)inCreator;
+    (void)outAppRef;
+    buildRegistryIfNeeded();
+    if (inBundleID)
+        app = CFDictionaryGetValue(sIdentifierMap, inBundleID);
+    if (app == NULL && inName) {
+        CFArrayRef all = LSCopyAllApplicationURLs();
+        for (CFIndex i = 0; all && i < CFArrayGetCount(all) && app == NULL; i++) {
+            CFURLRef url = CFArrayGetValueAtIndex(all, i);
+            CFStringRef last = CFURLCopyLastPathComponent(url);
+            if (last) {
+                if (CFStringCompare(last, inName, kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+                    (CFStringHasSuffix(last, CFSTR(".app")) && CFStringGetLength(last) == CFStringGetLength(inName) + 4 &&
+                     CFStringFindWithOptions(last, inName, CFRangeMake(0, CFStringGetLength(inName)),
+                                             kCFCompareCaseInsensitive | kCFCompareAnchored, NULL)))
+                    app = url;
+                CFRelease(last);
+            }
+        }
+        if (app)
+            CFRetain(app);
+        if (all)
+            CFRelease(all);
+    } else if (app)
+        CFRetain(app);
+    if (app == NULL)
+        return kLSApplicationNotFoundErr;
+    if (outAppURL)
+        *outAppURL = app;
+    else
+        CFRelease(app);
+    return noErr;
+}
+
 OSStatus LSGetApplicationForInfo(OSType inType, OSType inCreator, CFStringRef inExtension, LSRolesMask inRoleMask,
                                  FSRef *outAppRef, CFURLRef *outAppURL)
 {
@@ -874,6 +1161,16 @@ OSStatus LSCopyItemAttribute(const FSRef *inItem, LSRolesMask inRoles, CFStringR
     return *outValue != NULL ? noErr : kLSAttributeNotFoundErr;
 }
 
+OSStatus LSRegisterFSRef(const FSRef *inRef, Boolean inUpdate)
+{
+    CFURLRef url = copyURLForFSRef(inRef);
+    if (url == NULL)
+        return paramErr;
+    OSStatus status = LSRegisterURL(url, inUpdate);
+    CFRelease(url);
+    return status;
+}
+
 OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate)
 {
     CFStringRef path;
@@ -897,9 +1194,8 @@ static OSStatus openItems(CFArrayRef itemURLs, CFURLRef appURL, LSLaunchFlags fl
 {
     CFIndex count = itemURLs ? CFArrayGetCount(itemURLs) : 0;
 
-    (void)flags;
     if (appURL != NULL)
-        return LSOpenApplicationAtURL(appURL, itemURLs, outLaunched);
+        return launchApplication(appURL, itemURLs, flags, outLaunched);
     if (count == 0)
         return paramErr;
     OSStatus status = noErr;
@@ -947,4 +1243,69 @@ OSStatus LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaun
     if (launched)
         CFRelease(launched);
     return status;
+}
+
+// opens each URL in the application that handles it, process serial numbers are not returned
+OSStatus LSOpenURLsWithRole(CFArrayRef inURLs, LSRolesMask inRole, const void *inAEParam, const void *inAppParams,
+                            void *outPSNs, CFIndex inMaxPSNCount)
+{
+    if (inURLs == NULL)
+        return paramErr;
+    return openItems(inURLs, NULL, 0, NULL);
+}
+
+typedef struct LSItemInfoRecord {
+    UInt32 flags;
+    OSType filetype;
+    OSType creator;
+    CFStringRef extension;
+    CFStringRef iconFileName;
+    CFStringRef kindID;
+} LSItemInfoRecord;
+
+enum {
+    kLSItemInfoIsPlainFile = 1, kLSItemInfoIsPackage = 2, kLSItemInfoIsApplication = 4, kLSItemInfoIsContainer = 8,
+    kLSItemInfoIsAliasFile = 16, kLSItemInfoIsSymlink = 32, kLSItemInfoIsInvisible = 64, kLSItemInfoIsNativeApp = 128,
+};
+
+// read from the file itself: type, whether it is a bundle or an application, a link, hidden. No type or creator codes
+OSStatus LSCopyItemInfoForURL(CFURLRef inURL, UInt32 inWhichInfo, LSItemInfoRecord *outItemInfo)
+{
+    char path[1024];
+    struct stat st;
+    CFStringRef ext;
+
+    if (inURL == NULL || outItemInfo == NULL)
+        return paramErr;
+    if (!CFURLGetFileSystemRepresentation(inURL, true, (UInt8 *)path, sizeof path))
+        return paramErr;
+    memset(outItemInfo, 0, sizeof *outItemInfo);
+    if (lstat(path, &st) != 0)
+        return -43;
+    if (S_ISLNK(st.st_mode)) {
+        outItemInfo->flags |= kLSItemInfoIsSymlink;
+        if (stat(path, &st) != 0)
+            return noErr;
+    }
+    ext = CFURLCopyPathExtension(inURL);
+    if (S_ISDIR(st.st_mode)) {
+        Boolean app = ext && CFStringCompare(ext, CFSTR("app"), kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+        Boolean pkg = app || (ext && CFStringGetLength(ext) > 0 && (CFStringCompare(ext, CFSTR("framework"), 1) == 0 ||
+                                                                      CFStringCompare(ext, CFSTR("bundle"), 1) == 0 ||
+                                                                      CFStringCompare(ext, CFSTR("plugin"), 1) == 0));
+        outItemInfo->flags |= pkg ? kLSItemInfoIsPackage : kLSItemInfoIsContainer;
+        if (app)
+            outItemInfo->flags |= kLSItemInfoIsApplication | kLSItemInfoIsNativeApp;
+    } else {
+        outItemInfo->flags |= kLSItemInfoIsPlainFile;
+        if (st.st_mode & S_IXUSR)
+            outItemInfo->flags |= kLSItemInfoIsApplication;
+    }
+    {
+        const char *base = strrchr(path, '/');
+        if (base && base[1] == '.')
+            outItemInfo->flags |= kLSItemInfoIsInvisible;
+    }
+    outItemInfo->extension = ext;
+    return noErr;
 }

@@ -252,3 +252,90 @@ OSErr FSFindFolder(FSVolumeRefNum vRefNum, OSType folderType, Boolean createFold
     }
     return FSPathMakeRef((const UInt8 *)path, foundRef, NULL);
 }
+
+// Carbon lays out FSVolumeInfo on two-byte boundaries.
+#pragma pack(push, 2)
+typedef struct {
+    UInt16 dates[16];
+    UInt32 fileCount, folderCount;
+    UInt64 totalBytes, freeBytes;
+    UInt32 hfsBlockInfo[7];
+    UInt8 finderInfo[32];
+    UInt16 flags, filesystemID, signature, driveNumber;
+#if __LP64__
+    int driverRefNum;
+#else
+    SInt16 driverRefNum;
+#endif
+} FSVolumeInfo;
+#pragma pack(pop)
+
+OSErr FSGetVolumeInfo(FSVolumeRefNum volume, ItemCount volumeIndex, FSVolumeRefNum *actualVolume,
+                     UInt32 whichInfo, FSVolumeInfo *info, HFSUniStr255 *volumeName, FSRef *rootDirectory)
+{
+    enum { nsvErr = -35, kFSVolInfoSizes = 0x0040 };
+    if (volumeIndex == 0)
+        volumeIndex = volume > 0 ? volume : -(int)volume;
+    if (volumeIndex == 0)
+        volumeIndex = 1;
+    if (volumeIndex > INT16_MAX)
+        return nsvErr;
+
+    struct statfs fs;
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (count > 0) {
+        if (volumeIndex > (ItemCount)count)
+            return nsvErr;
+        struct statfs *mounts = calloc(volumeIndex, sizeof(*mounts));
+        if (!mounts)
+            return memFullErr;
+        count = getfsstat(mounts, volumeIndex * sizeof(*mounts), MNT_NOWAIT);
+        if (count >= (int)volumeIndex)
+            fs = mounts[volumeIndex - 1];
+        free(mounts);
+    }
+    if (count < (int)volumeIndex) {
+        if (volumeIndex != 1)
+            return nsvErr;
+        if (statfs("/", &fs) != 0)
+            return ioErr;
+        strlcpy(fs.f_mntonname, "/", sizeof(fs.f_mntonname));
+    }
+
+    if (rootDirectory) {
+        OSStatus err = FSPathMakeRef((const UInt8 *)fs.f_mntonname, rootDirectory, NULL);
+        if (err)
+            return err;
+    }
+    if (actualVolume)
+        *actualVolume = -(FSVolumeRefNum)volumeIndex;
+    if (info && whichInfo) {
+        *info = (FSVolumeInfo){0};
+        if (whichInfo & kFSVolInfoSizes) {
+            info->totalBytes = fs.f_blocks * (UInt64)fs.f_bsize;
+            info->freeBytes = fs.f_bfree * (UInt64)fs.f_bsize;
+        }
+    }
+    if (volumeName) {
+        const char *name = strrchr(fs.f_mntonname, '/');
+        name = name && name[1] ? name + 1 : fs.f_mntonname;
+        CFStringRef str = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+        volumeName->length = 0;
+        if (str) {
+            CFIndex length = CFStringGetLength(str);
+            if (length > 255)
+                length = 255;
+            CFStringGetCharacters(str, CFRangeMake(0, length), volumeName->unicode);
+            volumeName->length = length;
+            CFRelease(str);
+        }
+    }
+    return noErr;
+}
+
+CFStringRef FSCreateStringFromHFSUniStr(CFAllocatorRef allocator, const HFSUniStr255 *name)
+{
+    if (name == NULL || name->length > sizeof(name->unicode) / sizeof(name->unicode[0]))
+        return NULL;
+    return CFStringCreateWithCharacters(allocator, name->unicode, name->length);
+}

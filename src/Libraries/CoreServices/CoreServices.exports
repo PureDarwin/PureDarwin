@@ -2,6 +2,7 @@
 # Generated from the built framework; see
 # src/Libraries/Security/Security.exports for the regeneration command.
 _FSCompareFSRefs
+_FSCreateStringFromHFSUniStr
 _FSEventStreamCopyDescription
 _FSEventStreamCopyPathsBeingWatched
 _FSEventStreamCreate
@@ -28,6 +29,8 @@ _FSFindFolder
 _FSPathMakeRef
 _FSPathMakeRefWithOptions
 _FSRefMakePath
+_Fix2X
+_Long2Fix
 _GetIconRef
 _LSCopyAllApplicationURLs
 _LSCopyApplicationForMIMEType
@@ -38,7 +41,9 @@ _LSCopyDefaultApplicationURLForURL
 _LSCopyDefaultHandlerForURLScheme
 _LSCopyDisplayNameForURL
 _LSCopyItemAttribute
+_LSCopyKindStringForRef
 _LSCopyKindStringForURL
+_LSFindApplicationForInfo
 _LSGetApplicationForInfo
 _LSGetApplicationForItem
 _LSOpenApplicationAtURL
@@ -46,17 +51,22 @@ _LSOpenCFURLRef
 _LSOpenFromRefSpec
 _LSOpenFromURLSpec
 _LSRefreshApplicationRegistry
+_LSRegisterFSRef
 _LSRegisterURL
 _LSSetDefaultHandlerForURLScheme
 _LSSetDefaultRoleHandlerForContentType
 _LSSharedFileListCopySnapshot
 _LSSharedFileListCreate
 _LSSharedFileListInsertItemURL
+_LSSharedFileListInsertItemFSRef
 _LSSharedFileListItemCopyDisplayName
 _LSSharedFileListItemCopyResolvedURL
+_LSSharedFileListItemResolve
 _LSSharedFileListItemRemove
 _LocaleRefFromLocaleString
 _MDItemCopyAttribute
+_MDItemCopyAttributeNames
+_MDItemCopyAttributes
 _MDItemCreate
 _MPCurrentTaskID
 _MPTaskIsPreemptive
@@ -96,8 +106,21 @@ _kLSSharedFileListItemLast
 _kLSSharedFileListRecentApplicationItems
 _kLSSharedFileListRecentDocumentItems
 _kLSSharedFileListSessionLoginItems
+_kMDItemContentCreationDate
+_kMDItemContentModificationDate
+_kMDItemContentType
 _kMDItemDisplayName
+_kMDItemFSContentChangeDate
+_kMDItemFSCreationDate
+_kMDItemFSInvisible
+_kMDItemFSName
+_kMDItemFSNodeCount
+_kMDItemFSOwnerGroupID
+_kMDItemFSOwnerUserID
+_kMDItemFSSize
+_kMDItemLogicalSize
 _kMDItemPath
+_kMDItemPhysicalSize
 _kMDItemWhereFroms
 _kUTTagClassFilenameExtension
 _kUTTagClassMIMEType
@@ -112,6 +135,8 @@ _kUTTypeFileURL
 _kUTTypeFolder
 _kUTTypeGIF
 _kUTTypeHTML
+_kUTTypeInternetLocation
+_kUTTypeScalableVectorGraphics
 _kUTTypeImage
 _kUTTypeItem
 _kUTTypeJPEG
@@ -125,3 +150,4 @@ _kUTTypeText
 _kUTTypeURL
 _kUTTypeUTF8PlainText
 _kUTTypeXML
+_pi

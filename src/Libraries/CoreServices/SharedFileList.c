@@ -4,7 +4,13 @@
 // one array per list in com.apple.LSSharedFileList, and the MDItem handle Spotlight callers create
 // session login items are stored for a session launcher, nothing on PureDarwin starts them yet
 #include <CoreServices/SharedFileList.h>
+#include <CoreServices/UTType.h>
+#include <dirent.h>
+#include <limits.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
 const CFStringRef kLSSharedFileListSessionLoginItems = CFSTR("com.apple.LSSharedFileList.SessionLoginItems");
 const CFStringRef kLSSharedFileListGlobalLoginItems = CFSTR("com.apple.LSSharedFileList.GlobalLoginItems");
@@ -144,6 +150,21 @@ LSSharedFileListItemRef LSSharedFileListInsertItemURL(LSSharedFileListRef inList
     return (LSSharedFileListItemRef)item;
 }
 
+LSSharedFileListItemRef LSSharedFileListInsertItemFSRef(LSSharedFileListRef inList, LSSharedFileListItemRef insertAfterThisItem,
+                                                        CFStringRef inDisplayName, IconRef inIconRef, const FSRef *inFSRef,
+                                                        CFDictionaryRef inPropertiesToSet, CFArrayRef inPropertiesToClear)
+{
+    if (inList == NULL || inFSRef == NULL)
+        return NULL;
+    CFURLRef url = CFURLCreateFromFSRef(NULL, inFSRef);
+    if (url == NULL)
+        return NULL;
+    LSSharedFileListItemRef item = LSSharedFileListInsertItemURL(inList, insertAfterThisItem, inDisplayName, inIconRef, url,
+                                                                 inPropertiesToSet, inPropertiesToClear);
+    CFRelease(url);
+    return item;
+}
+
 OSStatus LSSharedFileListItemRemove(LSSharedFileListRef inList, LSSharedFileListItemRef inItem)
 {
     if (inList == NULL || inItem == NULL)
@@ -179,6 +200,25 @@ CFURLRef LSSharedFileListItemCopyResolvedURL(LSSharedFileListItemRef inItem, LSS
     return CFRetain(url);
 }
 
+OSStatus LSSharedFileListItemResolve(LSSharedFileListItemRef inItem, LSSharedFileListResolutionFlags inFlags,
+                                      CFURLRef *outURL, FSRef *outRef)
+{
+    if (outURL)
+        *outURL = NULL;
+    CFURLRef url = LSSharedFileListItemCopyResolvedURL(inItem, inFlags, NULL);
+    if (url == NULL)
+        return fnfErr;
+    if (outRef && !CFURLGetFSRef(url, outRef)) {
+        CFRelease(url);
+        return fnfErr;
+    }
+    if (outURL)
+        *outURL = url;
+    else
+        CFRelease(url);
+    return noErr;
+}
+
 CFStringRef LSSharedFileListItemCopyDisplayName(LSSharedFileListItemRef inItem)
 {
     CFStringRef name = inItem ? CFDictionaryGetValue((CFDictionaryRef)inItem, CFSTR("Name")) : NULL;
@@ -189,15 +229,117 @@ CFStringRef LSSharedFileListItemCopyDisplayName(LSSharedFileListItemRef inItem)
     return url ? CFURLCopyLastPathComponent(url) : NULL;
 }
 
-// a metadata item for a path, the attributes come from the file itself through MDItemCopyAttribute
+// a metadata item for a path: the file system's attributes, read once when the item is made. There is no
+// Spotlight index, so the attributes a content importer would add are absent
+const CFStringRef kMDItemFSName = CFSTR("kMDItemFSName");
+const CFStringRef kMDItemFSSize = CFSTR("kMDItemFSSize");
+const CFStringRef kMDItemFSCreationDate = CFSTR("kMDItemFSCreationDate");
+const CFStringRef kMDItemFSContentChangeDate = CFSTR("kMDItemFSContentChangeDate");
+const CFStringRef kMDItemFSOwnerUserID = CFSTR("kMDItemFSOwnerUserID");
+const CFStringRef kMDItemFSOwnerGroupID = CFSTR("kMDItemFSOwnerGroupID");
+const CFStringRef kMDItemFSNodeCount = CFSTR("kMDItemFSNodeCount");
+const CFStringRef kMDItemFSInvisible = CFSTR("kMDItemFSInvisible");
+const CFStringRef kMDItemContentCreationDate = CFSTR("kMDItemContentCreationDate");
+const CFStringRef kMDItemContentModificationDate = CFSTR("kMDItemContentModificationDate");
+const CFStringRef kMDItemContentType = CFSTR("kMDItemContentType");
+const CFStringRef kMDItemLogicalSize = CFSTR("kMDItemLogicalSize");
+const CFStringRef kMDItemPhysicalSize = CFSTR("kMDItemPhysicalSize");
+
+static void setNumber(CFMutableDictionaryRef d, CFStringRef key, CFNumberType type, const void *v)
+{
+    CFNumberRef n = CFNumberCreate(NULL, type, v);
+    CFDictionarySetValue(d, key, n);
+    CFRelease(n);
+}
+
+static void setDate(CFMutableDictionaryRef d, CFStringRef key, struct timespec ts)
+{
+    CFDateRef date = CFDateCreate(NULL, (CFAbsoluteTime)ts.tv_sec - kCFAbsoluteTimeIntervalSince1970 + ts.tv_nsec / 1e9);
+    CFDictionarySetValue(d, key, date);
+    CFRelease(date);
+}
+
 MDItemRef MDItemCreate(CFAllocatorRef allocator, CFStringRef path)
 {
-    if (path == NULL)
+    char cpath[PATH_MAX];
+    struct stat st;
+
+    if (path == NULL || !CFStringGetFileSystemRepresentation(path, cpath, sizeof(cpath)) || lstat(cpath, &st) != 0)
         return NULL;
     CFMutableDictionaryRef item = CFDictionaryCreateMutable(allocator, 0, &kCFTypeDictionaryKeyCallBacks,
                                                             &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(item, kMDItemPath, path);
+    const char *base = strrchr(cpath, '/');
+    base = base && base[1] ? base + 1 : cpath;
+    CFStringRef name = CFStringCreateWithFileSystemRepresentation(NULL, base);
+    if (name) {
+        CFDictionarySetValue(item, kMDItemFSName, name);
+        CFDictionarySetValue(item, kMDItemDisplayName, name);
+        CFDictionarySetValue(item, kMDItemFSInvisible, base[0] == '.' ? kCFBooleanTrue : kCFBooleanFalse);
+        CFRelease(name);
+    }
+    long long size = st.st_size, physical = (long long)st.st_blocks * 512;
+    int uid = (int)st.st_uid, gid = (int)st.st_gid;
+    setNumber(item, kMDItemFSOwnerUserID, kCFNumberIntType, &uid);
+    setNumber(item, kMDItemFSOwnerGroupID, kCFNumberIntType, &gid);
+    setDate(item, kMDItemFSContentChangeDate, st.st_mtimespec);
+    setDate(item, kMDItemContentModificationDate, st.st_mtimespec);
+    setDate(item, kMDItemFSCreationDate, st.st_birthtimespec);
+    setDate(item, kMDItemContentCreationDate, st.st_birthtimespec);
+    if (S_ISDIR(st.st_mode)) {
+        DIR *dir = opendir(cpath);
+        int count = 0;
+        struct dirent *e;
+        while (dir && (e = readdir(dir)))
+            if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+                count++;
+        if (dir)
+            closedir(dir);
+        setNumber(item, kMDItemFSNodeCount, kCFNumberIntType, &count);
+        CFDictionarySetValue(item, kMDItemContentType, CFSTR("public.folder"));
+    } else {
+        setNumber(item, kMDItemFSSize, kCFNumberLongLongType, &size);
+        setNumber(item, kMDItemLogicalSize, kCFNumberLongLongType, &size);
+        setNumber(item, kMDItemPhysicalSize, kCFNumberLongLongType, &physical);
+        const char *dot = strrchr(base, '.');
+        CFStringRef ext = dot && dot != base ? CFStringCreateWithCString(NULL, dot + 1, kCFStringEncodingUTF8) : NULL;
+        CFStringRef uti = ext ? UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, ext, NULL) : NULL;
+        CFDictionarySetValue(item, kMDItemContentType, uti ? uti : CFSTR("public.data"));
+        if (uti)
+            CFRelease(uti);
+        if (ext)
+            CFRelease(ext);
+    }
     return (MDItemRef)item;
+}
+
+CFArrayRef MDItemCopyAttributeNames(MDItemRef item)
+{
+    if (item == NULL)
+        return NULL;
+    CFIndex n = CFDictionaryGetCount((CFDictionaryRef)item);
+    const void **keys = malloc(sizeof(void *) * (n ? n : 1));
+    CFDictionaryGetKeysAndValues((CFDictionaryRef)item, keys, NULL);
+    CFArrayRef names = CFArrayCreate(NULL, keys, n, &kCFTypeArrayCallBacks);
+    free(keys);
+    return names;
+}
+
+CFDictionaryRef MDItemCopyAttributes(MDItemRef item, CFArrayRef names)
+{
+    if (item == NULL || names == NULL)
+        return NULL;
+    CFMutableDictionaryRef out = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                           &kCFTypeDictionaryValueCallBacks);
+    for (CFIndex i = 0; i < CFArrayGetCount(names); i++) {
+        CFStringRef name = CFArrayGetValueAtIndex(names, i);
+        CFTypeRef value = MDItemCopyAttribute(item, name);
+        if (value) {
+            CFDictionarySetValue(out, name, value);
+            CFRelease(value);
+        }
+    }
+    return out;
 }
 
 CFTypeRef MDItemCopyAttribute(MDItemRef item, CFStringRef name)

@@ -25,6 +25,8 @@ enum {
     kLSApplicationNotFoundErr    = -10814,
     kLSUnknownTypeErr            = -10815,
     kLSDataErr                   = -10817,
+    kLSIncompatibleSystemVersionErr = -10825,
+    kLSNoExecutableErr           = -10827,
 };
 
 typedef CF_OPTIONS(OptionBits, LSLaunchFlags) {
@@ -90,6 +92,8 @@ CF_EXPORT CFURLRef LSCopyDefaultApplicationURLForContentType(CFStringRef inConte
                                                              LSRolesMask inRoleMask,
                                                              CFErrorRef *outError);
 
+CF_EXPORT OSStatus LSFindApplicationForInfo(OSType inCreator, CFStringRef inBundleID, CFStringRef inName,
+                                           FSRef *outAppRef, CFURLRef *outAppURL);
 CF_EXPORT CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef inBundleIdentifier,
                                                               CFErrorRef *outError);
 
@@ -103,6 +107,7 @@ CF_EXPORT OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemUR
 /* Display name and kind, from the bundle's Info.plist where available. */
 CF_EXPORT CFStringRef LSCopyDisplayNameForURL(CFURLRef inURL);
 CF_EXPORT CFStringRef LSCopyKindStringForURL(CFURLRef inURL);
+CF_EXPORT OSStatus LSCopyKindStringForRef(const FSRef *inFSRef, CFStringRef *outKindString);
 
 /* Every registered application bundle. PureDarwin extension: the search is
  * a directory scan, so there is no separate registration database to query. */
@@ -119,6 +124,7 @@ CF_EXPORT OSStatus LSGetApplicationForItem(const FSRef *inItemRef, LSRolesMask i
 CF_EXPORT OSStatus LSGetApplicationForInfo(OSType inType, OSType inCreator, CFStringRef inExtension, LSRolesMask inRoleMask,
                                            FSRef *outAppRef, CFURLRef *outAppURL);
 CF_EXPORT OSStatus LSCopyItemAttribute(const FSRef *inItem, LSRolesMask inRoles, CFStringRef inAttributeName, CFTypeRef *outValue);
+CF_EXPORT OSStatus LSRegisterFSRef(const FSRef *inRef, Boolean inUpdate);
 CF_EXPORT OSStatus LSRegisterURL(CFURLRef inURL, Boolean inUpdate);
 CF_EXPORT OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef *outLaunchedURL);
 CF_EXPORT OSStatus LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaunchedRef);

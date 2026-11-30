@@ -24,6 +24,8 @@ CF_EXPORT const CFStringRef kUTTypePlainText;
 CF_EXPORT const CFStringRef kUTTypeUTF8PlainText;
 CF_EXPORT const CFStringRef kUTTypeRTF;
 CF_EXPORT const CFStringRef kUTTypeHTML;
+CF_EXPORT const CFStringRef kUTTypeInternetLocation;
+CF_EXPORT const CFStringRef kUTTypeScalableVectorGraphics;
 CF_EXPORT const CFStringRef kUTTypeXML;
 CF_EXPORT const CFStringRef kUTTypeURL;
 CF_EXPORT const CFStringRef kUTTypeFileURL;
@@ -36,6 +38,8 @@ CF_EXPORT const CFStringRef kUTTypePDF;
 CF_EXPORT const CFStringRef kUTTypeApplicationBundle;
 CF_EXPORT const CFStringRef kUTTypeAudio;
 CF_EXPORT const CFStringRef kUTTypeMovie;
+CF_EXPORT const CFStringRef kUTTypeMPEG4;
+CF_EXPORT const CFStringRef kUTTypeMPEG4Audio;
 
 CF_EXPORT CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass, CFStringRef inTag, CFStringRef inConformingToUTI);
 CF_EXPORT CFArrayRef UTTypeCreateAllIdentifiersForTag(CFStringRef inTagClass, CFStringRef inTag, CFStringRef inConformingToUTI);

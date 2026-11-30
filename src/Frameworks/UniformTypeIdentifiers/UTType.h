@@ -3,29 +3,36 @@
 
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+FOUNDATION_EXPORT NSString *const UTTagClassFilenameExtension;
+FOUNDATION_EXPORT NSString *const UTTagClassMIMEType;
+
 @interface UTType : NSObject <NSCopying, NSCoding>
 
-+ (instancetype)typeWithIdentifier:(NSString *)identifier;
-+ (instancetype)typeWithFilenameExtension:(NSString *)filenameExtension;
-+ (instancetype)typeWithFilenameExtension:(NSString *)filenameExtension conformingToType:(UTType *)supertype;
-+ (instancetype)typeWithMIMEType:(NSString *)mimeType;
-+ (instancetype)typeWithMIMEType:(NSString *)mimeType conformingToType:(UTType *)supertype;
++ (nullable instancetype)typeWithIdentifier:(NSString *)identifier NS_SWIFT_NAME(init(_:));
++ (nullable instancetype)typeWithFilenameExtension:(NSString *)filenameExtension NS_SWIFT_NAME(init(filenameExtension:));
++ (nullable instancetype)typeWithFilenameExtension:(NSString *)filenameExtension conformingToType:(UTType *)supertype NS_SWIFT_NAME(init(filenameExtension:conformingTo:));
++ (nullable instancetype)typeWithMIMEType:(NSString *)mimeType NS_SWIFT_NAME(init(mimeType:));
++ (nullable instancetype)typeWithMIMEType:(NSString *)mimeType conformingToType:(UTType *)supertype NS_SWIFT_NAME(init(mimeType:conformingTo:));
 
 @property (readonly, copy) NSString *identifier;
-@property (readonly, copy) NSString *preferredFilenameExtension;
-@property (readonly, copy) NSString *preferredMIMEType;
-@property (readonly, copy) NSString *localizedDescription;
+@property (readonly, copy, nullable) NSString *preferredFilenameExtension;
+@property (readonly, copy, nullable) NSString *preferredMIMEType;
+@property (readonly, copy, nullable) NSString *localizedDescription;
 @property (readonly, copy) NSDictionary *tags;
 @property (readonly, copy) NSSet *supertypes;
 @property (readonly, getter=isDeclared) BOOL declared;
 @property (readonly, getter=isDynamic) BOOL dynamic;
 @property (readonly, getter=isPublicType) BOOL publicType;
 
-- (BOOL)conformsToType:(UTType *)type;
-- (BOOL)isSubtypeOfType:(UTType *)type;
-- (BOOL)isSupertypeOfType:(UTType *)type;
+- (BOOL)conformsToType:(UTType *)type NS_SWIFT_NAME(conforms(to:));
+- (BOOL)isSubtypeOfType:(UTType *)type NS_SWIFT_NAME(isSubtype(of:));
+- (BOOL)isSupertypeOfType:(UTType *)type NS_SWIFT_NAME(isSupertype(of:));
 
 @end
+
+NS_ASSUME_NONNULL_END
 
 #define UT_TYPES(X) \
     X(Item, "public.item") X(Content, "public.content") X(CompositeContent, "public.composite-content") \
@@ -33,9 +40,10 @@
     X(Volume, "public.volume") X(Package, "com.apple.package") X(Bundle, "com.apple.bundle") \
     X(ApplicationBundle, "com.apple.application-bundle") X(Executable, "public.executable") \
     X(Text, "public.text") X(PlainText, "public.plain-text") X(UTF8PlainText, "public.utf8-plain-text") \
-    X(RTF, "public.rtf") X(HTML, "public.html") X(XML, "public.xml") X(SourceCode, "public.source-code") \
-    X(JSON, "public.json") X(VCard, "public.vcard") X(PropertyList, "com.apple.property-list") X(XMLPropertyList, "com.apple.xml-property-list") \
-    X(BinaryPropertyList, "com.apple.binary-property-list") X(PDF, "com.adobe.pdf") X(URL, "public.url") \
+    X(RTF, "public.rtf") X(RTFD, "com.apple.rtfd") X(FlatRTFD, "com.apple.flat-rtfd") X(WebArchive, "com.apple.webarchive") X(HTML, "public.html") X(XML, "public.xml") X(SourceCode, "public.source-code") \
+    X(JSON, "public.json") X(VCard, "public.vcard") X(Contact, "public.contact") X(PropertyList, "com.apple.property-list") X(XMLPropertyList, "com.apple.xml-property-list") \
+    X(BinaryPropertyList, "com.apple.binary-property-list") X(PDF, "com.adobe.pdf") X(URL, "public.url") X(InternetLocation, "com.apple.internet-location") \
+    X(InternetShortcut, "com.microsoft.internet-shortcut") \
     X(FileURL, "public.file-url") X(Image, "public.image") X(PNG, "public.png") X(JPEG, "public.jpeg") \
     X(GIF, "com.compuserve.gif") X(TIFF, "public.tiff") X(BMP, "com.microsoft.bmp") X(ICNS, "com.apple.icns") \
     X(SVG, "public.svg-image") X(HEIC, "public.heic") X(AudiovisualContent, "public.audiovisual-content") \

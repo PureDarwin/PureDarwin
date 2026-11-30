@@ -27,9 +27,14 @@ CF_EXPORT CFArrayRef LSSharedFileListCopySnapshot(LSSharedFileListRef inList, UI
 CF_EXPORT LSSharedFileListItemRef LSSharedFileListInsertItemURL(LSSharedFileListRef inList, LSSharedFileListItemRef insertAfterThisItem,
                                                                 CFStringRef inDisplayName, IconRef inIconRef, CFURLRef inURL,
                                                                 CFDictionaryRef inPropertiesToSet, CFArrayRef inPropertiesToClear);
+CF_EXPORT LSSharedFileListItemRef LSSharedFileListInsertItemFSRef(LSSharedFileListRef inList, LSSharedFileListItemRef insertAfterThisItem,
+                                                                  CFStringRef inDisplayName, IconRef inIconRef, const FSRef *inFSRef,
+                                                                  CFDictionaryRef inPropertiesToSet, CFArrayRef inPropertiesToClear);
 CF_EXPORT OSStatus LSSharedFileListItemRemove(LSSharedFileListRef inList, LSSharedFileListItemRef inItem);
 CF_EXPORT CFURLRef LSSharedFileListItemCopyResolvedURL(LSSharedFileListItemRef inItem, LSSharedFileListResolutionFlags inFlags,
                                                        CFErrorRef *outError);
+CF_EXPORT OSStatus LSSharedFileListItemResolve(LSSharedFileListItemRef inItem, LSSharedFileListResolutionFlags inFlags,
+                                                CFURLRef *outURL, FSRef *outRef);
 CF_EXPORT CFStringRef LSSharedFileListItemCopyDisplayName(LSSharedFileListItemRef inItem);
 
 typedef struct __MDItem *MDItemRef;
@@ -38,6 +43,8 @@ CF_EXPORT const CFStringRef kMDItemPath;
 CF_EXPORT const CFStringRef kMDItemDisplayName;
 CF_EXPORT MDItemRef MDItemCreate(CFAllocatorRef allocator, CFStringRef path);
 CF_EXPORT CFTypeRef MDItemCopyAttribute(MDItemRef item, CFStringRef name);
+CF_EXPORT CFArrayRef MDItemCopyAttributeNames(MDItemRef item);
+CF_EXPORT CFDictionaryRef MDItemCopyAttributes(MDItemRef item, CFArrayRef names);
 
 // keyboard layout translation over 'uchr' data
 typedef struct UCKeyboardLayout UCKeyboardLayout;
