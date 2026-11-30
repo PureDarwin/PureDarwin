@@ -1235,6 +1235,7 @@ _tcsetattr
 _difftime
 _time
 _times
+_timingsafe_bcmp
 _ttyname_r
 _umask
 _unlink
@@ -2584,6 +2585,12 @@ _ctanhl
 _ctanl
 _wcsncasecmp_l
 _bootstrap_register
+_bootstrap_create_server
+_bootstrap_create_service
+_bootstrap_subset
+_exc_server
+_exception_raise
+_swap_dylib_command
 _fegetround
 _getiopolicy_np
 _kevent64
@@ -2638,6 +2645,7 @@ _swap_linkedit_data_command
 _swap_load_command
 _swap_mach_header
 _swap_mach_header_64
+_swap_section
 _swap_segment_command
 _swap_segment_command_64
 _swap_symtab_command
