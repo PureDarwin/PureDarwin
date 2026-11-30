@@ -102,8 +102,11 @@ PLIST
     mkdir -p "$frameworkDir/Versions/A/Libraries"
     ln -s /usr/lib/libGL.1.dylib "$frameworkDir/Versions/A/Libraries/libGL.dylib"
     ln -s /usr/lib/libGLU.1.dylib "$frameworkDir/Versions/A/Libraries/libGLU.dylib"
-    ln -s Versions/Current/Libraries "$frameworkDir/Libraries"
-    ln -s Versions/Current/Resources "$frameworkDir/Resources"
+    # The system tree can merge multiple providers into Libraries. Use
+    # per-library links so the merged directory retains these entry points.
+    mkdir -p "$frameworkDir/Libraries"
+    ln -s ../Versions/A/Libraries/libGL.dylib "$frameworkDir/Libraries/libGL.dylib"
+    ln -s ../Versions/A/Libraries/libGLU.dylib "$frameworkDir/Libraries/libGLU.dylib"
 
     # Flat dylib alias under /usr/lib, as Security.framework does, for callers
     # that link -lOpenGL instead of -framework OpenGL.
