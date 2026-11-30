@@ -2555,6 +2555,10 @@
     src = ../../src/Libraries/libsandbox;
     appleSdk = pkgs.appleSdk;
   };
+  kerberos = callPackage ../pkgs/apple/kerberos.nix {
+    src = ../../src/Frameworks/Kerberos;
+    appleSdk = pkgs.appleSdk;
+  };
   frameworkLinkStubs = callPackage ../pkgs/toolchain/framework-link-stubs.nix {
     appleSdk = pkgs.appleSdk;
   };
