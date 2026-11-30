@@ -138,6 +138,20 @@ NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(
 
 @implementation NSString (NSPathUtilities)
 
+// the inverse of pathComponents: a leading "/" element makes it absolute, empty elements are dropped
++ (NSString *)pathWithComponents:(NSArray<NSString *> *)components {
+    NSMutableString *path = [NSMutableString string];
+
+    for (NSString *component in components) {
+        if ([component length] == 0)
+            continue;
+        if ([path length] > 0 && ![path hasSuffix:@"/"])
+            [path appendString:@"/"];
+        [path appendString:component];
+    }
+    return path;
+}
+
 - (NSString *)lastPathComponent {
     NSArray<NSString *> *components = [self pathComponents];
     NSUInteger count = [components count];
@@ -301,7 +315,11 @@ NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(
         [result appendString:part];
     }
     if ([result length] == 0) {
-        return absolute ? @"/" : @"";
+        if (absolute)
+            return @"/";
+        // A relative path that normalizes to the working directory is
+        // still a usable path. Preserve an originally empty input.
+        return [expanded length] > 0 ? @"." : expanded;
     }
     return result;
 }

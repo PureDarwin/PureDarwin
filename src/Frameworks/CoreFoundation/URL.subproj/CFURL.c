@@ -5453,8 +5453,12 @@ CONST_STRING_DECL(NSURLIsAliasFileKey, "NSURLIsAliasFileKey");
 CONST_STRING_DECL(NSURLIsDirectoryKey, "NSURLIsDirectoryKey");
 CONST_STRING_DECL(NSURLIsReadableKey, "NSURLIsReadableKey");
 CONST_STRING_DECL(NSURLIsSymbolicLinkKey, "NSURLIsSymbolicLinkKey");
+CONST_STRING_DECL(NSURLIsWritableKey, "NSURLIsWritableKey");
 CONST_STRING_DECL(NSURLTagNamesKey, "NSURLTagNamesKey");
 CONST_STRING_DECL(NSURLVolumeIdentifierKey, "NSURLVolumeIdentifierKey");
+CONST_STRING_DECL(NSURLVolumeIsRemovableKey, "NSURLVolumeIsRemovableKey");
+CONST_STRING_DECL(NSURLVolumeAvailableCapacityForImportantUsageKey, "NSURLVolumeAvailableCapacityForImportantUsageKey");
+CONST_STRING_DECL(NSURLVolumeAvailableCapacityForOpportunisticUsageKey, "NSURLVolumeAvailableCapacityForOpportunisticUsageKey");
 
 CONST_STRING_DECL(kCFURLKeysOfUnsetValuesKey, "NSURLKeysOfUnsetValuesKey");
 CONST_STRING_DECL(kCFURLNameKey, "NSURLNameKey");

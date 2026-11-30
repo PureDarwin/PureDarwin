@@ -7,6 +7,10 @@
 
 @class NSURL, NSData, NSError, NSString, NSDictionary, NSOperationQueue, NSURLResponse;
 
+FOUNDATION_EXPORT const float NSURLSessionTaskPriorityLow;
+FOUNDATION_EXPORT const float NSURLSessionTaskPriorityDefault;
+FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
+
 FOUNDATION_EXPORT NSErrorDomain const NSURLErrorDomain;
 FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLErrorKey;
 FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLStringErrorKey;
@@ -81,6 +85,7 @@ FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
     NSURLResponse *_response;
     NSError *_error;
     NSURLSessionTaskState _state;
+    float _priority;
     NSString *_taskDescription;
     id _session;
     id _completion;
@@ -93,6 +98,7 @@ FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
 @property (readonly, copy) NSURLResponse *response;
 @property (readonly, copy) NSError *error;
 @property (readonly) NSURLSessionTaskState state;
+@property float priority;
 @property (copy) NSString *taskDescription;
 @property (readonly) int64_t countOfBytesReceived;
 @property (readonly) int64_t countOfBytesSent;

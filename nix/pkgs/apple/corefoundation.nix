@@ -68,6 +68,9 @@ stdenv.mkDerivation {
     # the locale keys are __attribute__((alias)) on linux and windows, mach-o takes them as linker aliases
     sed -n 's/^CF_EXPORT CFStringRef const \([A-Za-z0-9_]*\) __attribute__((alias ("\([A-Za-z0-9_]*\)")));/_\2 _\1/p' \
       Locale.subproj/CFLocaleKeys.c > cf-aliases.txt
+    for key in VolumeAvailableCapacity VolumeSupportsCaseSensitiveNames; do
+      printf '_kCFURL%sKey _NSURL%sKey\n' "$key" "$key" >> cf-aliases.txt
+    done
     {
       echo '--- !tapi-tbd'
       echo 'tbd-version: 4'

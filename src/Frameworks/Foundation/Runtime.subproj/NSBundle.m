@@ -7,6 +7,7 @@
  */
 
 #import <Foundation/NSBundle.h>
+#import <Foundation/NSFileManager.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
@@ -144,6 +145,10 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return (NSURL *)__NSAutoreleaseCF(CFBundleCopyExecutableURL(_bundle));
 }
 
+- (NSArray *)executableArchitectures {
+    return (NSArray *)__NSAutoreleaseCF(CFBundleCopyExecutableArchitectures(_bundle));
+}
+
 - (NSString *)executablePath {
     CFURLRef url = CFBundleCopyExecutableURL(_bundle);
     if (url == NULL) {
@@ -167,6 +172,43 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     CFRelease(absolute);
     CFRelease(url);
     return path;
+}
+
+// the bundle's other standard directories, the paths CFBundle names for them made absolute
+static NSString *bundleDirectoryPath(CFURLRef url) {
+    if (url == NULL)
+        return nil;
+    CFURLRef absolute = CFURLCopyAbsoluteURL(url);
+    NSString *path = (NSString *)CFURLCopyFileSystemPath(absolute, kCFURLPOSIXPathStyle);
+    CFRelease(absolute);
+    CFRelease(url);
+    return [path autorelease];
+}
+
+// helper programs sit beside the main executable
+- (NSString *)pathForAuxiliaryExecutable:(NSString *)executableName {
+    NSString *main = [self executablePath];
+    NSString *path = [[main stringByDeletingLastPathComponent] stringByAppendingPathComponent:executableName];
+
+    if (main == nil || executableName == nil)
+        return nil;
+    return [[NSFileManager defaultManager] isExecutableFileAtPath:path] ? path : nil;
+}
+
+- (NSString *)builtInPlugInsPath {
+    return bundleDirectoryPath(CFBundleCopyBuiltInPlugInsURL(_bundle));
+}
+
+- (NSString *)privateFrameworksPath {
+    return bundleDirectoryPath(CFBundleCopyPrivateFrameworksURL(_bundle));
+}
+
+- (NSString *)sharedFrameworksPath {
+    return bundleDirectoryPath(CFBundleCopySharedFrameworksURL(_bundle));
+}
+
+- (NSString *)sharedSupportPath {
+    return bundleDirectoryPath(CFBundleCopySharedSupportURL(_bundle));
 }
 
 // the InfoPlist.strings values over the Info.plist ones
@@ -278,6 +320,12 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     NSString *path = (NSString *)CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
     CFRelease(url);
     return [path autorelease];
+}
+
+- (NSArray *)URLsForResourcesWithExtension:(NSString *)extension subdirectory:(NSString *)subpath {
+    CFArrayRef urls = CFBundleCopyResourceURLsOfType(_bundle, (CFStringRef)extension, (CFStringRef)subpath);
+
+    return urls != NULL ? (NSArray *)CFAutorelease(urls) : nil;
 }
 
 - (NSArray *)pathsForResourcesOfType:(NSString *)extension

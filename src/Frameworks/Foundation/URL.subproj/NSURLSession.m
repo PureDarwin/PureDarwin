@@ -21,6 +21,9 @@
 #include <stdatomic.h>
 
 const int64_t NSURLSessionTransferSizeUnknown = -1LL;
+const float NSURLSessionTaskPriorityLow = 0.25f;
+const float NSURLSessionTaskPriorityDefault = 0.5f;
+const float NSURLSessionTaskPriorityHigh = 0.75f;
 
 NSErrorDomain const NSURLErrorDomain = @"NSURLErrorDomain";
 NSString *const NSURLErrorFailingURLErrorKey = @"NSErrorFailingURLKey";
@@ -119,6 +122,7 @@ NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKe
 @end
 
 @implementation NSURLSessionTask
+@synthesize priority = _priority;
 
 - (instancetype)_initWithSession:(NSURLSession *)session request:(NSURLRequest *)request completion:(id)completion {
     static atomic_uint nextIdentifier;
@@ -129,6 +133,7 @@ NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKe
         _originalRequest = [request copy];
         _completion = [completion copy];
         _state = NSURLSessionTaskStateSuspended;
+        _priority = NSURLSessionTaskPriorityDefault;
     }
     return self;
 }

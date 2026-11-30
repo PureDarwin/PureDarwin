@@ -10,6 +10,8 @@
 #import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CFString.h>
@@ -17,6 +19,7 @@
 #import <Foundation/NSThread.h>
 #import <Foundation/NSValue.h>
 #include <CoreFoundation/CFRunLoop.h>
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -73,6 +76,22 @@ static NSFileHandle *_openURL(Class cls, NSURL *url, int flags, NSError **error)
 
 + (NSFileHandle *)fileHandleForUpdatingAtPath:(NSString *)path {
     return _open(self, path, O_RDWR);
+}
+
++ (NSFileHandle *)standardInput {
+    return [self fileHandleWithStandardInput];
+}
+
++ (NSFileHandle *)standardOutput {
+    return [self fileHandleWithStandardOutput];
+}
+
++ (NSFileHandle *)standardError {
+    return [self fileHandleWithStandardError];
+}
+
++ (NSFileHandle *)nullDevice {
+    return [self fileHandleWithNullDevice];
 }
 
 + (NSFileHandle *)fileHandleWithStandardInput {
@@ -223,10 +242,57 @@ NSString *const NSFileHandleDataAvailableNotification =
                            withObject:nil];
 }
 
+- (void)readInBackgroundAndNotify {
+    [self readInBackgroundAndNotifyForModes:nil];
+}
+
+- (void)readInBackgroundAndNotifyForModes:(NSArray *)modes {
+    CFRunLoopRef runLoop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
+    NSArray *requestedModes = [modes copy];
+    int descriptor;
+    int openError;
+    @synchronized (self) {
+        descriptor = fcntl(_fd, F_DUPFD_CLOEXEC, 0);
+        openError = descriptor < 0 ? errno : 0;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ @autoreleasepool {
+        unsigned char bytes[65536];
+        ssize_t count = -1;
+        int readError = openError;
+        if (descriptor >= 0) {
+            do {
+                count = read(descriptor, bytes, sizeof(bytes));
+            } while (count < 0 && errno == EINTR);
+            if (count < 0)
+                readError = errno;
+            close(descriptor);
+        }
+        NSDictionary *userInfo;
+        if (count < 0) {
+            userInfo = [NSDictionary dictionaryWithObject:[NSNumber numberWithInt:readError]
+                                                   forKey:@"NSFileHandleError"];
+        } else {
+            NSData *data = [NSData dataWithBytes:bytes length:(NSUInteger)count];
+            userInfo = [NSDictionary dictionaryWithObject:data forKey:NSFileHandleNotificationDataItem];
+        }
+        CFTypeRef deliveryModes = [requestedModes count] ? (CFTypeRef)requestedModes : kCFRunLoopDefaultMode;
+        CFRunLoopPerformBlock(runLoop, deliveryModes, ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSFileHandleReadCompletionNotification
+                                                                object:self
+                                                              userInfo:userInfo];
+        });
+        CFRunLoopWakeUp(runLoop);
+        CFRelease(runLoop);
+    } });
+    [requestedModes release];
+}
+
 - (void)closeFile {
-    if (_fd >= 0) {
-        close(_fd);
-        _fd = -1;
+    @synchronized (self) {
+        if (_fd >= 0) {
+            close(_fd);
+            _fd = -1;
+        }
     }
 }
 

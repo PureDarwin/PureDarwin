@@ -14,52 +14,62 @@
 
 @class NSArray, NSDictionary, NSString, NSURL, NSError;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSBundle : NSObject
 
 + (NSBundle *)mainBundle;
-+ (NSBundle *)bundleWithPath:(NSString *)path;
++ (nullable NSBundle *)bundleWithPath:(NSString *)path;
 + (NSBundle *)bundleWithURL:(NSURL *)url;
 + (NSBundle *)bundleForClass:(Class)aClass;
 
-- (instancetype)initWithPath:(NSString *)path;
+- (nullable instancetype)initWithPath:(NSString *)path;
 - (instancetype)initWithURL:(NSURL *)url;
 
 - (NSString *)bundlePath;
 - (NSURL *)bundleURL;
-- (NSString *)bundleIdentifier;
-- (NSString *)executablePath;
+- (nullable NSString *)bundleIdentifier;
+- (nullable NSString *)executablePath;
 - (NSURL *)executableURL;
-- (NSString *)resourcePath;
+- (nullable NSArray *)executableArchitectures;
+- (nullable NSString *)resourcePath;
+- (NSString *)builtInPlugInsPath;
+- (NSString *)pathForAuxiliaryExecutable:(NSString *)executableName;
+- (NSString *)privateFrameworksPath;
+- (NSString *)sharedFrameworksPath;
+- (NSString *)sharedSupportPath;
 - (NSURL *)resourceURL;
-- (NSDictionary *)infoDictionary;
-- (id)objectForInfoDictionaryKey:(NSString *)key;
+- (nullable NSDictionary *)infoDictionary;
+- (nullable id)objectForInfoDictionaryKey:(NSString *)key;
 - (NSDictionary *)localizedInfoDictionary;
-+ (NSBundle *)bundleWithIdentifier:(NSString *)identifier;
++ (nullable NSBundle *)bundleWithIdentifier:(NSString *)identifier;
 
-- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)extension subdirectory:(NSString *)subpath
+- (nullable NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)extension subdirectory:(NSString *)subpath
              localization:(NSString *)localizationName;
 @property (readonly, copy) NSArray *localizations;
 @property (readonly, copy) NSArray *preferredLocalizations;
 + (NSArray *)preferredLocalizationsFromArray:(NSArray *)localizationsArray;
 + (NSArray *)preferredLocalizationsFromArray:(NSArray *)localizationsArray
                                           forPreferences:(NSArray *)preferencesArray;
-- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)extension;
-- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)extension;
-- (NSURL *)URLForResource:(NSString *)name
+- (nullable NSString *)pathForResource:(NSString *)name ofType:(NSString *)extension;
+- (nullable NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)extension;
+- (nullable NSURL *)URLForResource:(NSString *)name
             withExtension:(NSString *)extension
              subdirectory:(NSString *)subpath;
 
 - (NSString *)localizedStringForKey:(NSString *)key
                               value:(NSString *)value
-                              table:(NSString *)tableName;
-- (NSString *)pathForResource:(NSString *)name
+                              table:(nullable NSString *)tableName;
+- (nullable NSString *)pathForResource:(NSString *)name
                        ofType:(NSString *)extension
                   inDirectory:(NSString *)subpath;
-- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)extension inDirectory:(NSString *)subpath forLocalization:(NSString *)localizationName;
+- (nullable NSString *)pathForResource:(NSString *)name ofType:(NSString *)extension inDirectory:(NSString *)subpath forLocalization:(NSString *)localizationName;
 - (NSArray *)pathsForResourcesOfType:(NSString *)extension
                          inDirectory:(NSString *)subpath;
+- (nullable NSArray *)URLsForResourcesWithExtension:(nullable NSString *)extension subdirectory:(nullable NSString *)subpath;
 - (BOOL)load;
-- (BOOL)loadAndReturnError:(NSError **)error;
+- (BOOL)loadAndReturnError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)isLoaded;
 - (Class)principalClass;
 
@@ -82,5 +92,8 @@
 
 #define NSLocalizedStringWithDefaultValue(key, tbl, bundle, val, comment) \
     [(bundle) localizedStringForKey:(key) value:(val) table:(tbl)]
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSBundle_h */

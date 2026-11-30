@@ -12,22 +12,30 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>
 
-@class NSData, NSString;
+@class NSArray, NSData, NSString;
 
 @class NSURL, NSError;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSFileHandle : NSObject
 
 + (NSFileHandle *)fileHandleForReadingAtPath:(NSString *)path;
 + (NSFileHandle *)fileHandleForWritingAtPath:(NSString *)path;
 + (NSFileHandle *)fileHandleForUpdatingAtPath:(NSString *)path;
-+ (NSFileHandle *)fileHandleForReadingFromURL:(NSURL *)url error:(NSError **)error;
-+ (NSFileHandle *)fileHandleForWritingToURL:(NSURL *)url error:(NSError **)error;
-+ (NSFileHandle *)fileHandleForUpdatingURL:(NSURL *)url error:(NSError **)error;
++ (nullable NSFileHandle *)fileHandleForReadingFromURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSFileHandle *)fileHandleForWritingToURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSFileHandle *)fileHandleForUpdatingURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
 + (NSFileHandle *)fileHandleWithStandardInput;
 + (NSFileHandle *)fileHandleWithStandardOutput;
 + (NSFileHandle *)fileHandleWithStandardError;
 + (NSFileHandle *)fileHandleWithNullDevice;
+
+@property (class, readonly, strong) NSFileHandle *standardInput;
+@property (class, readonly, strong) NSFileHandle *standardOutput;
+@property (class, readonly, strong) NSFileHandle *standardError;
+@property (class, readonly, strong) NSFileHandle *nullDevice;
 
 - (instancetype)initWithFileDescriptor:(int)fd;
 - (instancetype)initWithFileDescriptor:(int)fd closeOnDealloc:(BOOL)closeOnDealloc;
@@ -50,9 +58,16 @@
 /* Posts NSFileHandleDataAvailableNotification on the run loop that registered
  * the wait, once the descriptor has something to read. */
 - (void)waitForDataInBackgroundAndNotify;
+- (void)readInBackgroundAndNotify;
+- (void)readInBackgroundAndNotifyForModes:(nullable NSArray *)modes;
 
 @end
 
 FOUNDATION_EXPORT NSString *const NSFileHandleDataAvailableNotification;
+FOUNDATION_EXPORT NSString *const NSFileHandleReadCompletionNotification;
+FOUNDATION_EXPORT NSString *const NSFileHandleNotificationDataItem;
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSFileHandle_h */

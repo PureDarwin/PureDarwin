@@ -20,6 +20,9 @@
 
 @class NSData, NSDictionary, NSError, NSMutableArray, NSString, NSURL;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 FOUNDATION_EXPORT NSString *const NSFileSize;
 FOUNDATION_EXPORT NSString *const NSFileType;
 FOUNDATION_EXPORT NSString *const NSFileTypeRegular;
@@ -35,6 +38,7 @@ FOUNDATION_EXPORT NSString *const NSFileCreationDate;
 FOUNDATION_EXPORT NSString *const NSFileOwnerAccountName;
 FOUNDATION_EXPORT NSString *const NSFileGroupOwnerAccountName;
 FOUNDATION_EXPORT NSString *const NSFilePosixPermissions;
+FOUNDATION_EXPORT NSString *const NSFileProtectionComplete;
 FOUNDATION_EXPORT NSString *const NSFileSystemFileNumber;
 FOUNDATION_EXPORT NSString *const NSFileOwnerAccountID;
 FOUNDATION_EXPORT NSString *const NSFileGroupOwnerAccountID;
@@ -68,6 +72,23 @@ FOUNDATION_EXPORT NSString *const NSFileSystemFreeNodes;
 
 @end
 
+typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
+    NSDirectoryEnumerationSkipsSubdirectoryDescendants = 1UL << 0,
+    NSDirectoryEnumerationSkipsPackageDescendants = 1UL << 1,
+    NSDirectoryEnumerationSkipsHiddenFiles = 1UL << 2,
+};
+
+typedef NS_OPTIONS(NSUInteger, NSVolumeEnumerationOptions) {
+    NSVolumeEnumerationSkipHiddenVolumes = 1UL << 1,
+    NSVolumeEnumerationProduceFileReferenceURLs = 1UL << 2,
+};
+
+typedef NS_ENUM(NSInteger, NSURLRelationship) {
+    NSURLRelationshipContains,
+    NSURLRelationshipSame,
+    NSURLRelationshipOther,
+};
+
 typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
     NSFileManagerItemReplacementUsingNewMetadataOnly = 1UL << 0,
     NSFileManagerItemReplacementWithoutDeletingBackupItem = 1UL << 1,
@@ -83,33 +104,34 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 - (BOOL)isWritableFileAtPath:(NSString *)path;
 - (BOOL)isExecutableFileAtPath:(NSString *)path;
 
-- (NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error;
-- (NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error;
+- (nullable NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
 - (NSDirectoryEnumerator *)enumeratorAtPath:(NSString *)path;
-- (NSArray<NSString *> *)subpathsOfDirectoryAtPath:(NSString *)path error:(NSError **)error;
+- (nullable NSDirectoryEnumerator *)enumeratorAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray *)keys options:(NSDirectoryEnumerationOptions)mask errorHandler:(nullable BOOL (^)(NSURL *url, NSError *error))handler;
+- (nullable NSArray<NSString *> *)subpathsOfDirectoryAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
 - (NSArray<NSString *> *)subpathsAtPath:(NSString *)path;
 - (BOOL)replaceItemAtURL:(NSURL *)originalItemURL
            withItemAtURL:(NSURL *)newItemURL
           backupItemName:(NSString *)backupItemName
                  options:(NSFileManagerItemReplacementOptions)options
         resultingItemURL:(NSURL **)resultingURL
-                   error:(NSError **)error;
+                   error:(NSError * _Nullable * _Nullable)error;
 
-- (NSData *)contentsAtPath:(NSString *)path;
+- (nullable NSData *)contentsAtPath:(NSString *)path;
 - (BOOL)createFileAtPath:(NSString *)path
-                contents:(NSData *)contents
+                contents:(nullable NSData *)contents
               attributes:(NSDictionary *)attributes;
 - (BOOL)createDirectoryAtPath:(NSString *)path
   withIntermediateDirectories:(BOOL)createIntermediates
                    attributes:(NSDictionary *)attributes
-                        error:(NSError **)error;
-- (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error;
-- (BOOL)copyItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error;
-- (BOOL)moveItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error;
-- (BOOL)linkItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError **)error;
-- (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destination error:(NSError **)error;
-- (NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error;
-- (NSDictionary *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)error;
+                        error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)removeItemAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)copyItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)moveItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)linkItemAtPath:(NSString *)source toPath:(NSString *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destination error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSDictionary *)attributesOfFileSystemForPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
 
 /* Pre-10.5 spellings, still used by GNUstep-era sources. */
 - (BOOL)createDirectoryAtPath:(NSString *)path attributes:(NSDictionary *)attributes;
@@ -123,11 +145,26 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 - (BOOL)createSymbolicLinkAtPath:(NSString *)path pathContent:(NSString *)destination;
 
 - (NSArray<NSURL *> *)URLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domainMask;
-- (NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
-         appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError **)error;
-- (BOOL)moveItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError **)error;
+- (nullable NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
+         appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)moveItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)copyItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)linkItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)removeItemAtURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)trashItemAtURL:(NSURL *)url resultingItemURL:(NSURL **)outResultingURL error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)createSymbolicLinkAtURL:(NSURL *)url withDestinationURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys
+                                       options:(NSDirectoryEnumerationOptions)mask error:(NSError * _Nullable * _Nullable)error;
+- (NSArray<NSURL *> *)mountedVolumeURLsIncludingResourceValuesForKeys:(NSArray *)keys options:(NSVolumeEnumerationOptions)options;
+- (BOOL)getRelationship:(NSURLRelationship *)outRelationship ofDirectoryAtURL:(NSURL *)directoryURL toItemAtURL:(NSURL *)otherURL
+                  error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)getRelationship:(NSURLRelationship *)outRelationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
+            toItemAtURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
+- (NSString *)displayNameAtPath:(NSString *)path;
+@property (readonly, copy) NSURL *homeDirectoryForCurrentUser;
+@property (readonly, copy) NSURL *temporaryDirectory;
 - (BOOL)createDirectoryAtURL:(NSURL *)url withIntermediateDirectories:(BOOL)createIntermediates
-                  attributes:(NSDictionary *)attributes error:(NSError **)error;
+                  attributes:(NSDictionary *)attributes error:(NSError * _Nullable * _Nullable)error;
 - (NSString *)currentDirectoryPath;
 - (BOOL)changeCurrentDirectoryPath:(NSString *)path;
 
@@ -138,10 +175,13 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 - (NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)traverse;
 - (BOOL)isDeletableFileAtPath:(NSString *)path;
 - (BOOL)setAttributes:(NSDictionary *)attributes ofItemAtPath:(NSString *)path
-                error:(NSError **)error;
+                error:(NSError * _Nullable * _Nullable)error;
 - (NSArray *)directoryContentsAtPath:(NSString *)path;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSFileManager_h */
 
