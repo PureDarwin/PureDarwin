@@ -10,15 +10,21 @@
 #include <IOKit/IOMessage.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <mach/mach_vm.h>
+#include <mach/memory_object_types.h>
 #include <mach/semaphore.h>
 #include <pthread.h>
+#include <fcntl.h>
 #include <servers/bootstrap.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "PDAudioServer.h"
 
@@ -60,12 +66,16 @@ typedef struct {
 #define FIRST_DEVICE_ID 0x100
 #define PREFS_DIR "/Library/Preferences"
 #define PREFS_PATH PREFS_DIR "/org.puredarwin.audio.plist"
+#define HOST_AUDIO_SOCKET "/var/run/user/%u/audio-brackish"
 
 struct engine {
     bool used;
     bool gone;
     // a capture engine, its stream is an input one and its clients read
     bool input;
+    bool hostOutput;
+    int hostSocket;
+    uint64_t hostStart;
     io_object_t interest;
     struct pd_audio_device_info info;
     io_service_t service;
@@ -526,15 +536,20 @@ static void setEngineRunning(struct engine *e, bool run)
 
     if (run == e->running)
         return;
-    if (run && (kr = registerMixBuffer(e)) != KERN_SUCCESS) {
-        fprintf(stderr, "coreaudiod: registering the mix buffer failed: 0x%x\n", kr);
-        return;
-    }
-    e->registered = true;
-    kr = IOConnectCallScalarMethod(e->connect, run ? kIOAudioEngineCallStart : kIOAudioEngineCallStop, NULL, 0, NULL, NULL);
-    if (kr != KERN_SUCCESS) {
-        fprintf(stderr, "coreaudiod: engine %s failed: 0x%x\n", run ? "start" : "stop", kr);
-        return;
+    if (e->hostOutput) {
+        if (run)
+            e->hostStart = mach_absolute_time();
+    } else {
+        if (run && (kr = registerMixBuffer(e)) != KERN_SUCCESS) {
+            fprintf(stderr, "coreaudiod: registering the mix buffer failed: 0x%x\n", kr);
+            return;
+        }
+        e->registered = true;
+        kr = IOConnectCallScalarMethod(e->connect, run ? kIOAudioEngineCallStart : kIOAudioEngineCallStop, NULL, 0, NULL, NULL);
+        if (kr != KERN_SUCCESS) {
+            fprintf(stderr, "coreaudiod: engine %s failed: 0x%x\n", run ? "start" : "stop", kr);
+            return;
+        }
     }
     e->running = run;
     fprintf(stderr, "coreaudiod: %s %s\n", e->info.name, run ? "started" : "stopped");
@@ -548,6 +563,11 @@ static void setEngineRunning(struct engine *e, bool run)
 // the engine's position: whole frames since it started, and the host time of the last wrap
 static void enginePosition(struct engine *e, uint64_t *loopStartFrame, uint64_t *loopTime)
 {
+    if (e->hostOutput) {
+        *loopStartFrame = 0;
+        *loopTime = e->hostStart;
+        return;
+    }
     uint32_t loop;
     uint64_t t;
 
@@ -716,6 +736,21 @@ static void *ioThread(void *arg)
         setEngineRunning(e, true);
         pthread_mutex_unlock(&sLock);
 
+        if (e->hostOutput) {
+            uint64_t now = frameNow(e);
+            if (next + PERIOD_FRAMES < now)
+                next = now;
+            pthread_mutex_lock(&sLock);
+            mixClients(e, next);
+            pthread_mutex_unlock(&sLock);
+            // One datagram is one period of interleaved stereo float PCM.
+            // Drop it when the receiver is busy rather than blocking the mixer.
+            (void)send(e->hostSocket, e->mix->fData, PERIOD_FRAMES * e->channels * sizeof(float), 0);
+            next += PERIOD_FRAMES;
+            mach_wait_until(hostTimeOfFrame(e, next));
+            continue;
+        }
+
         // the family takes no output before the engine has stamped its first wrap
         if (!e->status->fCurrentLoopCount && !e->status->fLastLoopTime) {
             mach_wait_until(mach_absolute_time() + (uint64_t)(e->ticksPerFrame * PERIOD_FRAMES));
@@ -794,6 +829,8 @@ static void startIOThread(struct engine *e)
 
 static void closeEngine(struct engine *e)
 {
+    if (e->hostOutput)
+        close(e->hostSocket);
     if (e->interest)
         IOObjectRelease(e->interest);
     if (e->connect)
@@ -807,6 +844,56 @@ static void closeEngine(struct engine *e)
     if (e->service)
         IOObjectRelease(e->service);
     memset(e, 0, sizeof(*e));
+}
+
+static void addHostOutput(void)
+{
+    struct sockaddr_un address = { .sun_len = sizeof(struct sockaddr_un), .sun_family = AF_UNIX, .sun_path = {0} };
+    struct engine *e = NULL;
+    mach_timebase_info_data_t timebase;
+    snprintf(address.sun_path, sizeof(address.sun_path), HOST_AUDIO_SOCKET, (unsigned)geteuid());
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return;
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        fcntl(fd, F_SETFL, O_NONBLOCK) < 0 || mach_timebase_info(&timebase) != KERN_SUCCESS) {
+        close(fd);
+        return;
+    }
+    for (int i = 0; i < kPDAudioMaxDevices && !e; i++)
+        if (!sEngines[i].used)
+            e = &sEngines[i];
+    if (!e) {
+        close(fd);
+        return;
+    }
+    e->hostOutput = true;
+    e->hostSocket = fd;
+    e->channels = 2;
+    e->rate = 48000;
+    e->ticksPerFrame = 1e9 / e->rate * timebase.denom / timebase.numer;
+    e->mixSize = sizeof(*e->mix) + PERIOD_FRAMES * e->channels * sizeof(float);
+    vm_address_t mix = 0;
+    if (vm_allocate(mach_task_self(), &mix, e->mixSize, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+        closeEngine(e);
+        return;
+    }
+    e->mix = (buffer_descriptor *)mix;
+    e->info = (struct pd_audio_device_info){
+        .flags = kPDAudioDeviceHasOutput, .volume = 1.0f, .latencyFrames = 2 * PERIOD_FRAMES,
+        .name = "Brackish Output", .manufacturer = "Brackish", .uid = "BrackishHostOutput",
+    };
+    e->info.id = idForUID(e->info.uid);
+    e->info.outputChannels = e->channels;
+    e->info.sampleRate = e->rate;
+    e->used = true;
+    startIOThread(e);
+    if (!e->threadUp) {
+        closeEngine(e);
+        return;
+    }
+    chooseDefaultsLocked();
+    fprintf(stderr, "coreaudiod: registered %s\n", e->info.name);
 }
 
 static void engineInterest(void *refcon, io_service_t service, natural_t type, void *argument);
@@ -945,7 +1032,7 @@ static void handleConnect(mach_msg_header_t *in)
     uint32_t frames = PERIOD_FRAMES * CLIENT_RING_PERIODS;
     mach_port_t entry = MACH_PORT_NULL, previous;
     memory_object_size_t entrySize;
-    vm_address_t ring = 0;
+    mach_vm_address_t ring = 0;
     int slot = -1;
     uint32_t channels, rate, latency;
 
@@ -968,13 +1055,19 @@ static void handleConnect(mach_msg_header_t *in)
 
     c.ringSize = round_page(pd_audio_ring_size(channels, frames));
     entrySize = c.ringSize;
-    if (vm_allocate(mach_task_self(), &ring, c.ringSize, VM_FLAGS_ANYWHERE) != KERN_SUCCESS ||
-        mach_make_memory_entry_64(mach_task_self(), &entrySize, ring, VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL) !=
-            KERN_SUCCESS ||
+    const vm_prot_t protection = VM_PROT_READ | VM_PROT_WRITE;
+    if (mach_make_memory_entry_64(mach_task_self(), &entrySize, 0, MAP_MEM_NAMED_CREATE | protection, &entry,
+                                  MACH_PORT_NULL) != KERN_SUCCESS ||
+        mach_vm_map(mach_task_self(), &ring, c.ringSize, 0, VM_FLAGS_ANYWHERE, entry, 0, FALSE, protection, protection,
+                    VM_INHERIT_NONE) != KERN_SUCCESS ||
         semaphore_create(mach_task_self(), &c.wake, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS ||
         mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &c.session) != KERN_SUCCESS) {
+        if (c.wake != MACH_PORT_NULL)
+            semaphore_destroy(mach_task_self(), c.wake);
         if (ring)
-            vm_deallocate(mach_task_self(), ring, c.ringSize);
+            mach_vm_deallocate(mach_task_self(), ring, c.ringSize);
+        if (entry != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), entry);
         return replyStatus(in, kPDAudioServerConnectReply, KERN_RESOURCE_SHORTAGE);
     }
     c.ring = (struct pd_audio_ring *)ring;
@@ -1007,6 +1100,7 @@ static void handleConnect(mach_msg_header_t *in)
     reply.latencyFrames = latency;
     if (mach_msg(&reply.header, MACH_SEND_MSG, sizeof(reply), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) !=
         MACH_MSG_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), entry);
         dropClient(&c);
         return;
     }
@@ -1161,6 +1255,11 @@ int main(void)
     IOServiceAddMatchingNotification(ioPort, kIOFirstMatchNotification, IOServiceMatching("IOAudioEngine"), enginesMatched,
                                      (void *)1, &arrived);
     enginesMatched((void *)1, arrived);
+    if (!sDefaultOutput) {
+        pthread_mutex_lock(&sLock);
+        addHostOutput();
+        pthread_mutex_unlock(&sLock);
+    }
     if (!sDefaultOutput)
         fprintf(stderr, "coreaudiod: no IOAudioEngine yet, waiting for one\n");
 

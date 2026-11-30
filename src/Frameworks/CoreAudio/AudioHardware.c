@@ -18,6 +18,7 @@ struct listener {
     AudioObjectID object;
     AudioObjectPropertyAddress address;
     AudioObjectPropertyListenerProc proc;
+    AudioHardwarePropertyListenerProc hardwareProc;
     void *data;
     struct listener *next;
 };
@@ -458,6 +459,11 @@ static OSStatus deviceProperty(AudioObjectID device, const struct pd_audio_devic
         VALUE(AudioObjectID, kAudioObjectSystemObject);
     case kAudioObjectPropertyName:
         return copyCString(info->name, out, size);
+    case kAudioDevicePropertyDeviceName:
+        *size = (UInt32)strlen(info->name) + 1;
+        if (out)
+            memcpy(out, info->name, *size);
+        return noErr;
     case kAudioObjectPropertyManufacturer:
         return copyCString(info->manufacturer, out, size);
     case kAudioDevicePropertyDeviceUID:
@@ -703,8 +709,12 @@ static void notify(AudioObjectID object, AudioObjectPropertySelector selector, A
             copies[n++] = *l;
     }
     pthread_mutex_unlock(&sLock);
-    for (int i = 0; i < n; i++)
-        copies[i].proc(object, 1, &changed, copies[i].data);
+    for (int i = 0; i < n; i++) {
+        if (copies[i].hardwareProc)
+            copies[i].hardwareProc(selector, copies[i].data);
+        else
+            copies[i].proc(object, 1, &changed, copies[i].data);
+    }
 }
 
 OSStatus AudioObjectSetPropertyData(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32 qualifierSize,
@@ -753,6 +763,21 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID object, const AudioObjectPrope
     return kAudioHardwareIllegalOperationError;
 }
 
+static OSStatus addListener(struct listener entry)
+{
+    struct listener *l = malloc(sizeof(*l));
+    if (l == NULL)
+        return kAudioHardwareUnspecifiedError;
+    *l = entry;
+    pthread_mutex_lock(&sLock);
+    l->next = sListeners;
+    sListeners = l;
+    pthread_mutex_unlock(&sLock);
+    // a listener is only heard once coreaudiod knows to tell this process
+    currentState(NULL);
+    return noErr;
+}
+
 OSStatus AudioObjectAddPropertyListener(AudioObjectID object, const AudioObjectPropertyAddress *address,
                                         AudioObjectPropertyListenerProc listener, void *clientData)
 {
@@ -761,17 +786,38 @@ OSStatus AudioObjectAddPropertyListener(AudioObjectID object, const AudioObjectP
     // listeners on a device that comes later are fine, its id is stable
     if (object == kAudioObjectUnknown)
         return kAudioHardwareBadObjectError;
-    struct listener *l = calloc(1, sizeof(*l));
-    if (l == NULL)
-        return kAudioHardwareUnspecifiedError;
-    *l = (struct listener){ object, *address, listener, clientData, NULL };
+    return addListener((struct listener){ .object = object, .address = *address, .proc = listener, .data = clientData });
+}
+
+OSStatus AudioHardwareAddPropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener,
+                                          void *clientData)
+{
+    if (listener == NULL)
+        return kAudioHardwareIllegalOperationError;
+    return addListener((struct listener){
+        .object = kAudioObjectSystemObject,
+        .address = { property, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        .hardwareProc = listener,
+        .data = clientData,
+    });
+}
+
+OSStatus AudioHardwareRemovePropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener)
+{
+    if (listener == NULL)
+        return kAudioHardwareIllegalOperationError;
     pthread_mutex_lock(&sLock);
-    l->next = sListeners;
-    sListeners = l;
+    for (struct listener **p = &sListeners; *p; p = &(*p)->next) {
+        struct listener *l = *p;
+        if (l->hardwareProc == listener && l->address.mSelector == property) {
+            *p = l->next;
+            free(l);
+            pthread_mutex_unlock(&sLock);
+            return noErr;
+        }
+    }
     pthread_mutex_unlock(&sLock);
-    // a listener is only heard once coreaudiod knows to tell this process
-    currentState(NULL);
-    return noErr;
+    return kAudioHardwareUnknownPropertyError;
 }
 
 OSStatus AudioObjectRemovePropertyListener(AudioObjectID object, const AudioObjectPropertyAddress *address,
@@ -806,4 +852,125 @@ OSStatus AudioDeviceDuck(AudioDeviceID device, Float32 duckedLevel, const AudioT
     if (!isDevice(device) || !PDAudioOutputDeviceIsPresent())
         return kAudioHardwareBadDeviceError;
     return kAudioHardwareUnsupportedOperationError;
+}
+
+// block listeners ride on the function ones: each block gets a record that the trampoline calls through on its queue
+#include <Block.h>
+#include <dispatch/dispatch.h>
+
+typedef void (^ListenerBlock)(UInt32 count, const AudioObjectPropertyAddress *addresses);
+
+struct blockListener {
+    struct blockListener *next;
+    AudioObjectID object;
+    AudioObjectPropertyAddress address;
+    dispatch_queue_t queue;
+    ListenerBlock block;
+};
+
+static struct blockListener *sBlockListeners;
+
+static OSStatus blockTrampoline(AudioObjectID object, UInt32 count, const AudioObjectPropertyAddress *addresses, void *data)
+{
+    struct blockListener *b = data;
+    AudioObjectPropertyAddress *copy = malloc(count * sizeof(*copy));
+
+    if (copy == NULL)
+        return kAudioHardwareUnspecifiedError;
+    memcpy(copy, addresses, count * sizeof(*copy));
+    ListenerBlock block = Block_copy(b->block);
+    void (^run)(void) = ^{
+        block(count, copy);
+        free(copy);
+        Block_release(block);
+    };
+    if (b->queue)
+        dispatch_async(b->queue, run);
+    else
+        run();
+    return noErr;
+}
+
+OSStatus AudioObjectAddPropertyListenerBlock(AudioObjectID object, const AudioObjectPropertyAddress *address, dispatch_queue_t queue,
+                                             ListenerBlock listener)
+{
+    if (address == NULL || listener == NULL)
+        return kAudioHardwareIllegalOperationError;
+    struct blockListener *b = calloc(1, sizeof(*b));
+    if (b == NULL)
+        return kAudioHardwareUnspecifiedError;
+    b->object = object;
+    b->address = *address;
+    b->queue = queue;
+    if (queue)
+        dispatch_retain(queue);
+    b->block = Block_copy(listener);
+    OSStatus err = AudioObjectAddPropertyListener(object, address, blockTrampoline, b);
+    if (err != noErr) {
+        if (queue)
+            dispatch_release(queue);
+        Block_release(b->block);
+        free(b);
+        return err;
+    }
+    pthread_mutex_lock(&sLock);
+    b->next = sBlockListeners;
+    sBlockListeners = b;
+    pthread_mutex_unlock(&sLock);
+    return noErr;
+}
+
+// the record stays allocated, a callback already queued may still reach it
+OSStatus AudioObjectRemovePropertyListenerBlock(AudioObjectID object, const AudioObjectPropertyAddress *address,
+                                                dispatch_queue_t queue, ListenerBlock listener)
+{
+    struct blockListener *found = NULL;
+
+    if (address == NULL || listener == NULL)
+        return kAudioHardwareIllegalOperationError;
+    pthread_mutex_lock(&sLock);
+    for (struct blockListener **p = &sBlockListeners; *p; p = &(*p)->next) {
+        struct blockListener *b = *p;
+        if (b->object == object && b->address.mSelector == address->mSelector && b->address.mScope == address->mScope &&
+            b->queue == queue && b->block == listener) {
+            *p = b->next;
+            found = b;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&sLock);
+    if (found == NULL)
+        return kAudioHardwareUnknownPropertyError;
+    return AudioObjectRemovePropertyListener(object, address, blockTrampoline, found);
+}
+
+// one output device and no process taps: aggregates and taps can not be made
+OSStatus AudioHardwareCreateAggregateDevice(CFDictionaryRef description, AudioObjectID *deviceOut)
+{
+    if (deviceOut)
+        *deviceOut = kAudioObjectUnknown;
+    return kAudioHardwareUnsupportedOperationError;
+}
+
+OSStatus AudioHardwareDestroyAggregateDevice(AudioObjectID device)
+{
+    return kAudioHardwareBadDeviceError;
+}
+
+OSStatus AudioHardwareCreateProcessTap(void *description, AudioObjectID *tapOut)
+{
+    if (tapOut)
+        *tapOut = kAudioObjectUnknown;
+    return kAudioHardwareUnsupportedOperationError;
+}
+
+OSStatus AudioHardwareDestroyProcessTap(AudioObjectID tap)
+{
+    return kAudioHardwareBadObjectError;
+}
+
+// the HAL holds no plug-ins to unload
+OSStatus AudioHardwareUnload(void)
+{
+    return noErr;
 }

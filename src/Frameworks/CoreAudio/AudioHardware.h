@@ -14,6 +14,9 @@ typedef UInt32 AudioObjectID;
 typedef AudioObjectID AudioDeviceID;
 typedef AudioObjectID AudioStreamID;
 typedef UInt32 AudioObjectPropertySelector;
+typedef AudioObjectPropertySelector AudioHardwarePropertyID;
+typedef OSStatus (*AudioHardwarePropertyListenerProc)(AudioHardwarePropertyID inPropertyID, void *inClientData);
+typedef AudioObjectPropertySelector AudioDevicePropertyID;
 typedef UInt32 AudioObjectPropertyScope;
 typedef UInt32 AudioObjectPropertyElement;
 
@@ -28,6 +31,7 @@ typedef OSStatus (*AudioObjectPropertyListenerProc)(AudioObjectID inObjectID, UI
 
 enum {
     kAudioObjectUnknown = 0,
+    kAudioDeviceUnknown = kAudioObjectUnknown,
     kAudioObjectSystemObject = 1,
 };
 
@@ -78,6 +82,8 @@ enum {
     kAudioHardwarePropertyTranslateUIDToDevice = 'uidd',
 
     kAudioDevicePropertyDeviceUID = 'uid ',
+    kAudioDevicePropertyDeviceName = 'name',
+    kAudioDevicePropertyDeviceNameCFString = kAudioObjectPropertyName,
     kAudioDevicePropertyModelUID = 'muid',
     kAudioDevicePropertyTransportType = 'tran',
     kAudioDevicePropertyDeviceIsAlive = 'livn',
@@ -121,6 +127,8 @@ OSStatus AudioObjectGetPropertyData(AudioObjectID inObjectID, const AudioObjectP
                                     UInt32 inQualifierDataSize, const void *inQualifierData, UInt32 *ioDataSize, void *outData);
 OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress,
                                     UInt32 inQualifierDataSize, const void *inQualifierData, UInt32 inDataSize, const void *inData);
+OSStatus AudioHardwareAddPropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener, void *clientData);
+OSStatus AudioHardwareRemovePropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener);
 OSStatus AudioObjectAddPropertyListener(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress,
                                         AudioObjectPropertyListenerProc inListener, void *inClientData);
 OSStatus AudioObjectRemovePropertyListener(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress,

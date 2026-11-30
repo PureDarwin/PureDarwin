@@ -189,6 +189,58 @@ OSStatus AUGraphIsInitialized(AUGraph inGraph, Boolean *outIsInitialized);
 OSStatus AUGraphIsRunning(AUGraph inGraph, Boolean *outIsRunning);
 OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated);
 
+// MIDI sequences and a player over them: files load and measure, but with no software synth installed
+// the player only keeps time and plays nothing
+typedef struct OpaqueMusicSequence *MusicSequence;
+typedef struct OpaqueMusicTrack *MusicTrack;
+typedef struct OpaqueMusicPlayer *MusicPlayer;
+typedef Float64 MusicTimeStamp;
+typedef UInt32 MusicSequenceFileTypeID;
+typedef UInt32 MusicSequenceLoadFlags;
+
+enum {
+    kMusicSequenceFile_AnyType = 0,
+    kMusicSequenceFile_MIDIType = 'mid ',
+    kMusicSequenceFile_iMelodyType = 'imel',
+    kMusicSequenceLoadSMF_PreserveTracks = 0,
+    kMusicSequenceLoadSMF_ChannelsToTracks = 1U << 0,
+    kSequenceTrackProperty_LoopInfo = 0,
+    kSequenceTrackProperty_OffsetTime = 1,
+    kSequenceTrackProperty_MuteStatus = 2,
+    kSequenceTrackProperty_SoloStatus = 3,
+    kSequenceTrackProperty_AutomatedParameters = 4,
+    kSequenceTrackProperty_TrackLength = 5,
+    kSequenceTrackProperty_TimeResolution = 6,
+    kAudioToolboxErr_InvalidSequenceType = -10846,
+    kAudioToolboxErr_TrackIndexError = -10859,
+    kAudioToolboxErr_NoSequence = -10854,
+    kAudioToolboxErr_InvalidEventType = -10853,
+    kAudioToolboxErr_InvalidPlayerState = -10852,
+    kAudioToolboxErr_InvalidTrackProperty = -10851,
+};
+
+OSStatus NewMusicSequence(MusicSequence *outSequence);
+OSStatus DisposeMusicSequence(MusicSequence inSequence);
+OSStatus MusicSequenceFileLoad(MusicSequence inSequence, CFURLRef inFileRef, MusicSequenceFileTypeID inFileTypeHint,
+                               MusicSequenceLoadFlags inFlags);
+OSStatus MusicSequenceFileLoadData(MusicSequence inSequence, CFDataRef inData, MusicSequenceFileTypeID inFileTypeHint,
+                                   MusicSequenceLoadFlags inFlags);
+OSStatus MusicSequenceGetTrackCount(MusicSequence inSequence, UInt32 *outNumberOfTracks);
+OSStatus MusicSequenceGetIndTrack(MusicSequence inSequence, UInt32 inTrackIndex, MusicTrack *outTrack);
+OSStatus MusicSequenceGetTempoTrack(MusicSequence inSequence, MusicTrack *outTrack);
+OSStatus MusicSequenceGetAUGraph(MusicSequence inSequence, AUGraph *outGraph);
+OSStatus MusicTrackGetProperty(MusicTrack inTrack, UInt32 inPropertyID, void *outData, UInt32 *ioLength);
+OSStatus NewMusicPlayer(MusicPlayer *outPlayer);
+OSStatus DisposeMusicPlayer(MusicPlayer inPlayer);
+OSStatus MusicPlayerSetSequence(MusicPlayer inPlayer, MusicSequence inSequence);
+OSStatus MusicPlayerGetSequence(MusicPlayer inPlayer, MusicSequence *outSequence);
+OSStatus MusicPlayerPreroll(MusicPlayer inPlayer);
+OSStatus MusicPlayerStart(MusicPlayer inPlayer);
+OSStatus MusicPlayerStop(MusicPlayer inPlayer);
+OSStatus MusicPlayerIsPlaying(MusicPlayer inPlayer, Boolean *outIsPlaying);
+OSStatus MusicPlayerSetTime(MusicPlayer inPlayer, MusicTimeStamp inTime);
+OSStatus MusicPlayerGetTime(MusicPlayer inPlayer, MusicTimeStamp *outTime);
+
 typedef struct OpaqueAudioConverter *AudioConverterRef;
 typedef UInt32 AudioConverterPropertyID;
 typedef OSStatus (*AudioConverterComplexInputDataProc)(AudioConverterRef inAudioConverter, UInt32 *ioNumberDataPackets,
@@ -376,6 +428,16 @@ OSStatus AudioFileStreamGetPropertyInfo(AudioFileStreamID inAudioFileStream, Aud
 OSStatus AudioFileStreamGetProperty(AudioFileStreamID inAudioFileStream, AudioFileStreamPropertyID inPropertyID,
                                     UInt32 *ioPropertyDataSize, void *outPropertyData);
 OSStatus AudioFileStreamClose(AudioFileStreamID inAudioFileStream);
+
+typedef UInt32 SystemSoundID;
+typedef void (*AudioServicesSystemSoundCompletionProc)(SystemSoundID sound, void *clientData);
+OSStatus AudioServicesCreateSystemSoundID(CFURLRef url, SystemSoundID *sound);
+OSStatus AudioServicesDisposeSystemSoundID(SystemSoundID sound);
+void AudioServicesPlaySystemSound(SystemSoundID sound);
+void AudioServicesPlayAlertSound(SystemSoundID sound);
+OSStatus AudioServicesAddSystemSoundCompletion(SystemSoundID sound, CFRunLoopRef runLoop, CFStringRef mode,
+                                               AudioServicesSystemSoundCompletionProc completion, void *clientData);
+void AudioServicesRemoveSystemSoundCompletion(SystemSoundID sound);
 
 // PureDarwin: the PCM formats the converter and the output unit accept
 Boolean PDAudioPCMFormatIsSupported(const AudioStreamBasicDescription *format);

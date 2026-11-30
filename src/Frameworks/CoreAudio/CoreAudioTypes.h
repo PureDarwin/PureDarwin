@@ -118,7 +118,12 @@ enum {
     kLinearPCMFormatFlagIsSignedInteger = kAudioFormatFlagIsSignedInteger,
     kLinearPCMFormatFlagIsPacked = kAudioFormatFlagIsPacked,
     kLinearPCMFormatFlagIsNonInterleaved = kAudioFormatFlagIsNonInterleaved,
-    kAudioFormatFlagsNativeFloatPacked = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    kAudioFormatFlagsNativeEndian = kAudioFormatFlagIsBigEndian,
+#else
+    kAudioFormatFlagsNativeEndian = 0,
+#endif
+    kAudioFormatFlagsNativeFloatPacked = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagsNativeEndian,
 };
 
 enum {
@@ -157,6 +162,8 @@ enum {
     kAudioChannelLabel_TopBackLeft = 16,
     kAudioChannelLabel_TopBackCenter = 17,
     kAudioChannelLabel_TopBackRight = 18,
+    kAudioChannelLabel_RearSurroundLeft = 33,
+    kAudioChannelLabel_RearSurroundRight = 34,
     kAudioChannelLabel_Mono = 42,
 };
 
