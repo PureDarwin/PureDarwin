@@ -38,3 +38,30 @@ uint32_t CGDisplayGetDisplayIDFromUUID(CFUUIDRef uuid)
     }
     return 0;
 }
+
+const CFStringRef kColorSyncCustomProfiles = CFSTR("kColorSyncCustomProfiles");
+const CFStringRef kColorSyncFactoryProfiles = CFSTR("kColorSyncFactoryProfiles");
+const CFStringRef kColorSyncDeviceDefaultProfileID = CFSTR("kColorSyncDeviceDefaultProfileID");
+const CFStringRef kColorSyncDeviceProfileURL = CFSTR("kColorSyncDeviceProfileURL");
+const CFStringRef kColorSyncDisplayDeviceClass = CFSTR("kColorSyncDisplayDeviceClass");
+
+CFDictionaryRef ColorSyncDeviceCopyDeviceInfo(CFStringRef deviceClass, CFUUIDRef deviceID)
+{
+    if (!deviceClass || !CFEqual(deviceClass, kColorSyncDisplayDeviceClass) ||
+        !CGDisplayGetDisplayIDFromUUID(deviceID))
+        return NULL;
+
+    // Display discovery currently supplies no ICC profiles.
+    CFDictionaryRef profiles = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
+                                                   &kCFTypeDictionaryKeyCallBacks,
+                                                   &kCFTypeDictionaryValueCallBacks);
+    if (!profiles)
+        return NULL;
+    const void *keys[] = { kColorSyncFactoryProfiles, kColorSyncCustomProfiles };
+    const void *values[] = { profiles, profiles };
+    CFDictionaryRef info = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 2,
+                                               &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CFRelease(profiles);
+    return info;
+}
