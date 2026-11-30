@@ -14,10 +14,18 @@
     .globl ___chkstk_darwin
     .globl ____chkstk_darwin
 ___chkstk_darwin:
-____chkstk_darwin:
 #if defined(__arm__)
     bx lr
 #else
     /* arm64 and x86 both return with ret; only arm32 uses bx lr. */
+    ret
+#endif
+
+    /* Keep separate atoms so the pthread implementation can replace the
+     * four-underscore symbol without dropping the other entry's body. */
+____chkstk_darwin:
+#if defined(__arm__)
+    bx lr
+#else
     ret
 #endif
