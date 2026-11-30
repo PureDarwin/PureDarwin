@@ -1240,6 +1240,7 @@
             libdrmPdpvrArm64Build
             libdrmDriArm64Build
             mesaMsmArm64Build
+            mesaAsahiArm64Build
             neuwldMsmArm64Build
             neuswcMsmArm64Build
             argonMsmArm64Bundle
@@ -2210,6 +2211,7 @@
             mesa-pvr-native-tools = mesaPvrNativeToolsBuild;
             mesa-powervr-arm64 = mesaPowervrArm64Build;
             mesa-msm-arm64 = mesaMsmArm64Build;
+            mesa-asahi-arm64 = mesaAsahiArm64Build;
             neuswc-msm-arm64 = neuswcMsmArm64Build;
             argon-msm-arm64 = argonMsmArm64Bundle;
             foot-arm64 = footArm64Build;

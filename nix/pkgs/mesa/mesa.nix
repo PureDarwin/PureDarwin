@@ -46,6 +46,8 @@
 , withIntelDrm ? false
 # freedreno on the msm kernel driver through /dev/dri (adreno), the same drm platform as amdgpu
 , withMsmDrm ? false
+# Gallium Asahi on a passed-through Linux render node.
+, withAsahiDrm ? false
 # gallium nouveau on the nouveau kernel driver through /dev/dri, next to the amdgpu and intel drivers
 , withNouveauDrm ? false
 # virgl on PD's IOVirtIOGPU winsys next to the drm drivers, the sw driver list tries it before llvmpipe
@@ -64,7 +66,7 @@ let
   pythonEnv = python3.withPackages (ps: [ ps.mako ps.pyyaml ps.setuptools ]);
 
   # /dev/dri drivers: Darwin is a drm system, libdrm comes from PD's /dev/dri build
-  drm = withAmdgpuDrm || withMsmDrm || withNouveauDrm;
+  drm = withAmdgpuDrm || withMsmDrm || withNouveauDrm || withAsahiDrm;
   virgl = withVirgl || !drm;
 
   depIncludes = lib.optionals withAmdgpuDrm [
@@ -102,7 +104,7 @@ let
     + lib.optionalString withAmdgpuDrm ":${libelf}/usr/lib/pkgconfig";
 in
 stdenv.mkDerivation rec {
-  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString (withVirgl && drm) "-virgl"}";
+  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString withAsahiDrm "-asahi"}${lib.optionalString (withVirgl && drm) "-virgl"}";
   version = "26.1.6";
 
   # archive.mesa3d.org and the rest of freedesktop have been unreachable, so
@@ -118,11 +120,21 @@ stdenv.mkDerivation rec {
   };
 
   nativeBuildInputs = [ meson ninja pkg-config pythonEnv bison flex glslang spirv-tools waylandScanner ]
-    ++ lib.optional withIntelDrm mesaClcTools;
+    ++ lib.optional (withIntelDrm || withAsahiDrm) mesaClcTools;
   buildInputs = [ zlib expat ];
 
   postPatch = ''
     patchShebangs .
+  '' + lib.optionalString withAsahiDrm ''
+    mkdir -p compat/sys
+    printf '#include <sys/types.h>\n' > compat/sys/sysmacros.h
+    cat > compat/asahi-darwin.h <<'EOF'
+    #undef _GNU_SOURCE
+    #ifndef _IOC_SIZE
+    #define _IOC_SIZE(command) (((command) >> 16) & 0x1fff)
+    #endif
+    EOF
+  '' + ''
 
     patch -p1 < ${./mesa-virgl-darwin.patch}
 
@@ -371,7 +383,7 @@ install_name_tool = '${darwinCrossToolchain}/bin/${targetTriple}-install_name_to
 llvm-config = '${llvm}/usr/bin/llvm-config'
 
 [built-in options]
-c_args = ['-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-Qunused-arguments', '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-fno-stack-protector', '-I${libSystem}/usr/include', ${lib.concatMapStringsSep ", " (s: "'${s}'") depIncludes}]
+c_args = [${lib.optionalString withAsahiDrm "'-I$PWD/compat', '-include', '$PWD/compat/asahi-darwin.h', "}'-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-Qunused-arguments', '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-fno-stack-protector', '-I${libSystem}/usr/include', ${lib.concatMapStringsSep ", " (s: "'${s}'") depIncludes}]
 objc_args = ['-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-Qunused-arguments', '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-fno-stack-protector', '-I${libSystem}/usr/include', ${lib.concatMapStringsSep ", " (s: "'${s}'") depIncludes}]
 cpp_args = ['-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-Qunused-arguments', '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-fno-stack-protector', '-nostdinc++', '-I${libcxxDylib}/usr/include/c++/v1', '-I${libSystem}/usr/include', ${lib.concatMapStringsSep ", " (s: "'${s}'") depIncludes}]
 c_link_args = ['-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-fuse-ld=${nativeLd}/bin/ld', '-nostdlib', '-L${libSystem}/usr/lib', ${lib.concatMapStringsSep ", " (s: "'${s}'") depLibs}, '-Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib', '-Wl,-platform_version,macos,26.5,26.5', '-Wl,-fixup_chains', '-lSystem']
@@ -399,11 +411,12 @@ EOF
       --libdir=lib \
       --buildtype=release \
       -Ddefault_library=shared \
-      -Dgallium-drivers=${if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
+      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
       -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
-      ${lib.optionalString withIntelDrm "-Dmesa-clc=system"} \
+      ${lib.optionalString (withIntelDrm || withAsahiDrm) "-Dmesa-clc=system"} \
+      ${lib.optionalString withAsahiDrm "-Dprecomp-compiler=system --wrap-mode=nodownload"} \
       -Dplatforms=${if withX11 then "x11,wayland" else "wayland"} \
       -Dopengl=true \
       -Dgles1=disabled \

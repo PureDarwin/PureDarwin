@@ -2,6 +2,7 @@
 , lib
 , src
 , version
+, driver ? "imagination"
 , meson
 , ninja
 , pkg-config
@@ -17,14 +18,14 @@
 , expat
 }:
 
-# the powervr driver's internal shaders are built by mesa_clc, vtn_bindgen2 and pco_clc, which
-# must run on the build machine: a native build of the same source supplies them
+# The shader tools must run on the build machine and use the same Mesa source.
 let
   pythonEnv = python3.withPackages (ps: [ ps.mako ps.pyyaml ps.packaging ]);
   clangLib = lib.getLib llvmPackages.clang-unwrapped;
+  precompiler = if driver == "asahi" then "asahi_clc" else "pco_clc";
 in
 stdenv.mkDerivation {
-  pname = "mesa-pvr-native-tools";
+  pname = if driver == "asahi" then "mesa-asahi-native-tools" else "mesa-pvr-native-tools";
   inherit version src;
 
   nativeBuildInputs = [
@@ -54,7 +55,7 @@ stdenv.mkDerivation {
 
   mesonFlags = [
     "-Dauto_features=auto"
-    "-Dvulkan-drivers=imagination"
+    "-Dvulkan-drivers=${driver}"
     "-Dgallium-drivers="
     "-Dplatforms="
     "-Dopengl=false"
@@ -81,11 +82,11 @@ stdenv.mkDerivation {
   # only the build-time tools are wanted, the native driver is a by-product
   postInstall = ''
     find $out -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +
-    find $out/bin -type f ! -name mesa_clc ! -name vtn_bindgen2 ! -name pco_clc -delete
+    find $out/bin -type f ! -name mesa_clc ! -name vtn_bindgen2 ! -name ${precompiler} -delete
   '';
 
   meta = with lib; {
-    description = "mesa_clc, vtn_bindgen2 and pco_clc from Mesa, for cross-building the PowerVR Vulkan driver";
+    description = "Mesa shader compilation tools for cross-building the ${driver} driver";
     license = licenses.mit;
     platforms = platforms.unix;
   };

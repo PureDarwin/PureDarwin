@@ -394,6 +394,16 @@ let
     withX11 = false;
     libdrmAmdgpu = libdrmDriArm64Build;
   };
+  mesaAsahiNativeTools = pkgs.callPackage ./pkgs/mesa/mesa-pvr-native-tools.nix {
+    inherit (mesaArm64Build) src version;
+    driver = "asahi";
+  };
+  mesaAsahiArm64Build = mesaArm64Build.override {
+    withAsahiDrm = true;
+    withX11 = false;
+    libdrmAmdgpu = libdrmDriArm64Build;
+    mesaClcTools = mesaAsahiNativeTools;
+  };
   pdgltriMsmArm64Build = mkArm64Build ./pkgs/gpu/pdgltri.nix { mesa = mesaMsmArm64Build; };
   # argon on the msm8916 stick: neuswc over freedreno, drawing into PDVirtualFramebuffer
   neuwldMsmArm64Build = mkArm64Build ./pkgs/wayland/neuwld.nix {
@@ -2566,6 +2576,7 @@ in
     libdrmPdpvrArm64Build
     libdrmDriArm64Build
     mesaMsmArm64Build
+    mesaAsahiArm64Build
     mesaNouveauArm64Build
     tx1GlRootArm64Bundle
     pdgltriNouveauArm64Build
