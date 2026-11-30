@@ -91,6 +91,12 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
           editable=NO;
           isPlaceholder=YES;
         }
+      else if(newValue==NSNotApplicableMarker && [_options objectForKey:NSNotApplicablePlaceholderBindingOption])
+        {
+          newValue=[_options objectForKey:NSNotApplicablePlaceholderBindingOption];
+          editable=NO;
+          isPlaceholder=YES;
+        }
       else if(!newValue || newValue==[NSNull null])
         {
           newValue=[self nullPlaceholder];
