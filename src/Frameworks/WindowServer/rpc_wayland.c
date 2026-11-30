@@ -23,11 +23,14 @@
 #include <CoreGraphics/CGWindowLevel.h>
 #include <CoreFoundation/CFBundle.h>
 #include <stdlib.h>
+#include <sys/socket.h>
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
-#include <fcntl.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <stdbool.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <pthread.h>
 #include <poll.h>
@@ -67,9 +70,23 @@ struct wsWindow {
     int shmFd;
     struct wsFrame frames[WS_FRAMES];
     struct wsFrame *front;
+    // a GPU buffer the window shows instead of the frames above, made once from the window's dma-buf
+    struct {
+        struct wl_buffer *buffer;
+        uint64_t id;
+        // set when presented, cleared by the compositor's release
+        int busy;
+        unsigned long used;
+    } dma[3];
+    int dmaCurrent;
+    int dmaActive;
     double x, y, w, h;
     int state;
     int configured;
+    // the role's first configure was acknowledged, before that a buffer on the surface is a protocol error
+    int acked;
+    int layerMapped;
+    int layerNeedsConfigure;
     char title[64];
     /* Last anchor/margins actually sent, so an unchanged layout does not
      * re-issue the requests. */
@@ -438,6 +455,64 @@ static const struct CGDirectDisplayPointerProvider pointerProvider = {
     .hide = pointerProviderHide,
 };
 
+// the (format, modifier) pairs the compositor takes as dma-buf, as it announced them: a buffer of any other kind is refused with a protocol
+// error that ends this client, so only these are ever made
+#define WS_DMA_FORMATS 256
+#define WS_MOD_INVALID 0x00ffffffffffffffull
+static struct {
+    uint32_t format[WS_DMA_FORMATS];
+    uint64_t modifier[WS_DMA_FORMATS];
+    int count;
+} dmaFormats;
+
+static void dmabufFormat(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format) {
+    // version 1 and 2 compositors name the format alone: the driver picks the layout, the implicit modifier
+    if (dmaFormats.count < WS_DMA_FORMATS) {
+        dmaFormats.format[dmaFormats.count] = format;
+        dmaFormats.modifier[dmaFormats.count++] = WS_MOD_INVALID;
+    }
+}
+
+static void dmabufModifier(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format, uint32_t modifierHi, uint32_t modifierLo) {
+    if (dmaFormats.count < WS_DMA_FORMATS) {
+        dmaFormats.format[dmaFormats.count] = format;
+        dmaFormats.modifier[dmaFormats.count++] = (uint64_t)modifierHi << 32 | modifierLo;
+    }
+}
+
+static const struct zwp_linux_dmabuf_v1_listener dmabufListener = { dmabufFormat, dmabufModifier };
+
+// a descriptor of a kind the kernel will not send over a socket ends the whole Wayland connection when it is sent (EINVAL on Darwin for a dma-buf
+// before the kernel allowed it), so one is tried over a socketpair first
+static int descriptorTravels(int fd) {
+    int pair[2];
+    char byte = 0, control[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = { &byte, 1 };
+    struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof(control) };
+    struct cmsghdr *header;
+    int ok;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0)
+        return 0;
+    memset(control, 0, sizeof(control));
+    header = CMSG_FIRSTHDR(&msg);
+    header->cmsg_level = SOL_SOCKET;
+    header->cmsg_type = SCM_RIGHTS;
+    header->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(header), &fd, sizeof(int));
+    ok = sendmsg(pair[0], &msg, 0) == 1;
+    close(pair[0]);
+    close(pair[1]);
+    return ok;
+}
+
+static int dmabufSupported(uint32_t format, uint64_t modifier) {
+    for (int i = 0; i < dmaFormats.count; i++)
+        if (dmaFormats.format[i] == format && dmaFormats.modifier[i] == modifier)
+            return 1;
+    return 0;
+}
+
 static void registryGlobal(void *data, struct wl_registry *registry, uint32_t name,
                            const char *interface, uint32_t version) {
     if (strcmp(interface, wl_compositor_interface.name) == 0) {
@@ -466,6 +541,7 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
         uint32_t bind = (version < 3) ? version : 3;
 
         ws.dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, bind);
+        zwp_linux_dmabuf_v1_add_listener(ws.dmabuf, &dmabufListener, NULL);
     } else if (strcmp(interface, wl_seat_interface.name) == 0) {
         ws.seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
         /* wl_seat sends capabilities as soon as the bind is processed. Attach
@@ -517,10 +593,19 @@ static int ensureConnected(void) {
      * argon-session exports to its clients), such as a headless run from a
      * shell, has no compositor coming: it tries for a second, not a minute. */
     unsigned attempts = getenv("WAYLAND_DISPLAY") != NULL ? 1200 : 20;
+    bool (*denied)(void) = (bool (*)(void))dlsym(RTLD_DEFAULT, "_CGSWindowServerConnectionsDenied");
 
+    /* CGSSetDenyWindowServerConnections(true) was called: this process has no window server, as on macOS */
+    if (denied != NULL && denied()) {
+        return 0;
+    }
     for (unsigned attempt = 0; attempt < attempts; ++attempt) {
         ws.display = wl_display_connect(NULL);
         if (ws.display != NULL) {
+            break;
+        }
+        /* a sandbox refused the socket: that answer will not change, unlike a compositor still starting */
+        if (errno == EPERM || errno == EACCES) {
             break;
         }
         usleep(50000);
@@ -573,6 +658,7 @@ static void xdgSurfaceConfigure(void *data, struct xdg_surface *surface, uint32_
     struct wsWindow *window = data;
 
     xdg_surface_ack_configure(surface, serial);
+    window->acked = 1;
     // a rebuilt role starts unmapped: put the last finished frame back, or wait for the first flush
     windowShowFront(window);
     wl_surface_commit(window->surface);
@@ -592,11 +678,15 @@ static void layerSurfaceConfigure(void *data, struct zwlr_layer_surface_v1 *surf
     struct wsWindow *window = data;
 
     zwlr_layer_surface_v1_ack_configure(surface, serial);
+    window->acked = 1;
 
     /* The compositor sizes background layers to the output; take what it
-     * gives us so the backing store matches the surface. */
+     * gives us at the start so the backing store matches the surface. Later
+     * configures follow an output change that AppKit hears about too, and it
+     * resizes the window itself: replacing the buffer here as well would race
+     * with that and leave the app drawing into an object of the wrong size. */
     pthread_mutex_lock(&ws.pixelsLock);
-    if (width > 0 && height > 0 &&
+    if (!window->configured && !window->layerNeedsConfigure && width > 0 && height > 0 &&
         ((double)width != window->w || (double)height != window->h)) {
         window->w = width;
         window->h = height;
@@ -610,6 +700,7 @@ static void layerSurfaceConfigure(void *data, struct zwlr_layer_surface_v1 *surf
     wl_surface_commit(window->surface);
 
     pthread_mutex_lock(&ws.queueLock);
+    window->layerNeedsConfigure = 0;
     window->configured = 1;
     pthread_cond_broadcast(&ws.queueReady);
     pthread_mutex_unlock(&ws.queueLock);
@@ -660,6 +751,11 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
     return 0;
 }
 
+// a layer surface of size zero on an axis it is not anchored on is a protocol error that ends the connection, so a window that has no size yet asks for one point
+static uint32_t layerExtent(double v) {
+    return v >= 1 ? (uint32_t)v : 1;
+}
+
 static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
     /* Background surfaces cover the output; nothing to derive. */
     if (layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
@@ -667,11 +763,13 @@ static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
             ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
             ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
         zwlr_layer_surface_v1_set_exclusive_zone(window->layerSurface, -1);
+        // size zero is "the whole output", the compositor centres a stated size by what it was when stated
+        zwlr_layer_surface_v1_set_size(window->layerSurface, 0, 0);
         return;
     }
 
     zwlr_layer_surface_v1_set_size(window->layerSurface,
-                                   (uint32_t)window->w, (uint32_t)window->h);
+                                   layerExtent(window->w), layerExtent(window->h));
 
     if (ws.screenW <= 0 || ws.screenH <= 0) {
         if (getenv("PD_WS_TRACE") != NULL) {
@@ -979,11 +1077,20 @@ static void gfxStatsAdd(size_t copied, size_t damaged, size_t area, const struct
     gfxStats.since = now;
 }
 
+static void windowAttachBuffer(struct wsWindow *window, struct wl_buffer *buffer) {
+    wl_surface_attach(window->surface, buffer, 0, 0);
+    if (window->layerSurface != NULL)
+        window->layerMapped = 1;
+}
+
 // copies what AppKit changed into a free frame and puts it on the surface, the caller commits. The
 // frame gets the new damage plus whatever it missed while the other frames were on screen.
 static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, int dh) {
     struct timespec start;
 
+    // the compositor ends the connection for a buffer on a surface that was never configured
+    if ((window->layerSurface != NULL || window->toplevel != NULL) && !window->acked)
+        return 0;
     clock_gettime(CLOCK_MONOTONIC, &start);
     pthread_mutex_lock(&ws.pixelsLock);
     if (window->pixels == NULL || window->pixelsW <= 0 || window->pixelsH <= 0) {
@@ -1096,7 +1203,8 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, 
     pthread_mutex_unlock(&ws.pixelsLock);
 
     window->front = frame;
-    wl_surface_attach(window->surface, frame->buffer, 0, 0);
+    window->dmaActive = 0;
+    windowAttachBuffer(window, frame->buffer);
     if (x0 < x1)
         wl_surface_damage_buffer(window->surface, x0, y0, x1 - x0, y1 - y0);
     gfxStatsAdd(copied, (size_t)(x1 - x0) * (size_t)(y1 - y0), (size_t)w * (size_t)h, &start);
@@ -1109,18 +1217,30 @@ static int windowPresent(struct wsWindow *window) {
 
 // puts the last presented frame back on the surface, unless the window is meant to be unmapped
 static int windowShowFront(struct wsWindow *window) {
-    if (window->front == NULL || window->state == MINIMIZED || window->state == HIDDEN)
+    if (window->dmaActive && window->dma[window->dmaCurrent].buffer != NULL && window->state != MINIMIZED && window->state != HIDDEN && window->acked) {
+        windowAttachBuffer(window, window->dma[window->dmaCurrent].buffer);
+        wl_surface_damage_buffer(window->surface, 0, 0, INT32_MAX, INT32_MAX);
+        return 1;
+    }
+    if (window->front == NULL || window->state == MINIMIZED || window->state == HIDDEN || !window->acked)
         return 0;
 
     pthread_mutex_lock(&ws.queueLock);
     window->front->busy = 1;
     pthread_mutex_unlock(&ws.queueLock);
-    wl_surface_attach(window->surface, window->front->buffer, 0, 0);
+    windowAttachBuffer(window, window->front->buffer);
     wl_surface_damage(window->surface, 0, 0, window->front->w, window->front->h);
     return 1;
 }
 
 static void windowReleaseFrames(struct wsWindow *window) {
+    for (int i = 0; i < 3; i++)
+        if (window->dma[i].buffer != NULL) {
+            wl_buffer_destroy(window->dma[i].buffer);
+            window->dma[i].buffer = NULL;
+            window->dma[i].busy = 0;
+        }
+    window->dmaActive = 0;
     for (int i = 0; i < WS_FRAMES; i++)
         frameDestroy(&window->frames[i]);
     window->front = NULL;
@@ -2310,6 +2430,19 @@ static void windowSetPanelParent(struct wsWindow *window) {
         xdg_toplevel_set_parent(window->toplevel, parent->toplevel);
 }
 
+static void windowSetLayerProperties(struct wsWindow *window, uint32_t layer) {
+    if (ws.layerShellVersion >= 4) {
+        uint32_t keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+
+        if (window->level == kWSModalPanelLevel || window->level >= kWSScreenSaverLevel)
+            keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+        else if (window->level <= kWSPopUpMenuLevel)
+            keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(window->layerSurface, keys);
+    }
+    windowApplyLayerGeometry(window, layer);
+}
+
 /* Gives the surface its shell role. A window whose level maps to a layer gets
  * a layer-shell surface; everything else gets an xdg_toplevel. The role cannot
  * be changed in place, so a level change tears this down and rebuilds it. */
@@ -2329,23 +2462,9 @@ static void windowCreateRole(struct wsWindow *window, const char *title) {
         window->layerSurface = zwlr_layer_shell_v1_get_layer_surface(
             ws.layerShell, window->surface, NULL, layer,
             title != NULL && title[0] != '\0' ? title : "puredarwin");
-        // the desktop, dock, bars and menus never take the keyboard from the active app
-        // a modal panel takes it when shown, anything else when clicked
-        if (ws.layerShellVersion >= 4) {
-            uint32_t keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
-
-            // a modal panel and a login or lock screen hold the keyboard as soon as they show
-            if (window->level == kWSModalPanelLevel || window->level >= kWSScreenSaverLevel)
-                keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
-            else if (window->level <= kWSPopUpMenuLevel)
-                keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
-            zwlr_layer_surface_v1_set_keyboard_interactivity(window->layerSurface, keys);
-        }
         zwlr_layer_surface_v1_add_listener(window->layerSurface,
                                            &layerSurfaceListener, window);
-        zwlr_layer_surface_v1_set_size(window->layerSurface,
-                                       (uint32_t)window->w, (uint32_t)window->h);
-        windowApplyLayerGeometry(window, layer);
+        windowSetLayerProperties(window, layer);
         return;
     }
 
@@ -2392,6 +2511,9 @@ static void windowDestroyRole(struct wsWindow *window) {
      * record of what was sent must not outlive the surface it described - or
      * the new one would be skipped as "unchanged" and never anchored. */
     window->haveSentAnchor = 0;
+    window->acked = 0;
+    window->layerMapped = 0;
+    window->layerNeedsConfigure = 0;
 
     if (window->layerSurface != NULL) {
         zwlr_layer_surface_v1_destroy(window->layerSurface);
@@ -2489,6 +2611,23 @@ static int windowEnsureRole(struct wsWindow *window) {
     return window->configured;
 }
 
+static void windowUnmap(struct wsWindow *window) {
+    if (window->layerSurface != NULL) {
+        if (!window->layerMapped)
+            return;
+        pthread_mutex_lock(&ws.queueLock);
+        window->acked = 0;
+        window->configured = 0;
+        window->layerMapped = 0;
+        window->layerNeedsConfigure = 1;
+        pthread_mutex_unlock(&ws.queueLock);
+    } else if (window->toplevel != NULL && !window->acked) {
+        return;
+    }
+    wl_surface_attach(window->surface, NULL, 0, 0);
+    wl_surface_commit(window->surface);
+}
+
 static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
     struct wsWindow *window = windowForID(msg->windowID);
 
@@ -2509,8 +2648,10 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
         }
     }
 
+    // a buffer that does not match the frame is replaced too, the app maps it by what it sees here
     if (msg->w > 0 && msg->h > 0 &&
-        (msg->w != window->w || msg->h != window->h)) {
+        (msg->w != window->w || msg->h != window->h ||
+         window->pixelsW != (int)msg->w || window->pixelsH != (int)msg->h)) {
         window->w = msg->w;
         window->h = msg->h;
 
@@ -2584,8 +2725,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                  * through a taskbar protocol - and a window minimized that way
                  * can never be restored. Unmapping looks the same and is
                  * reversible, which is what -deminiaturize: needs. */
-                wl_surface_attach(window->surface, NULL, 0, 0);
-                wl_surface_commit(window->surface);
+                windowUnmap(window);
                 break;
             case MAXIMIZED:
                 if (window->toplevel != NULL && window->state == FULLSCREEN)
@@ -2608,8 +2748,15 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                 if (window->state == MINIMIZED || window->state == HIDDEN) {
                     // a surface without its role yet is mapped by the first flush instead
                     window->state = NORMAL;
-                    if ((window->toplevel != NULL || window->layerSurface != NULL) &&
-                        (windowShowFront(window) || windowPresent(window))) {
+                    if (window->layerNeedsConfigure) {
+                        /* Start a fresh layer role on the detached surface.
+                         * Its configure listener will restore the frame. */
+                        windowDestroyRole(window);
+                        window->layerNeedsConfigure = 1;
+                        windowCreateRole(window, window->title);
+                        wl_surface_commit(window->surface);
+                    } else if ((window->toplevel != NULL || window->layerSurface != NULL) &&
+                               (windowShowFront(window) || windowPresent(window))) {
                         wl_surface_commit(window->surface);
                     }
                 }
@@ -2620,8 +2767,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                     xdg_toplevel_unset_maximized(window->toplevel);
                 /* Wayland has no hide; the surface is unmapped by attaching a
                  * null buffer. */
-                wl_surface_attach(window->surface, NULL, 0, 0);
-                wl_surface_commit(window->surface);
+                windowUnmap(window);
                 break;
             default:
                 break;
@@ -2971,6 +3117,10 @@ int _windowServerActivateWindow(int windowID) {
     return 1;
 }
 
+void *_windowServerX11Connection(void) { return NULL; }
+unsigned long _windowServerX11CreateChild(int windowID, int x, int y, int width, int height) { return 0; }
+void _windowServerX11ResizeChild(unsigned long child, int width, int height) {}
+
 void *_windowServerWaylandDisplay(void) {
     return ensureConnected() ? ws.display : NULL;
 }
@@ -3060,6 +3210,10 @@ void *_windowServerCreateSubsurface(int windowID, int x, int y, void **subsurfac
     struct wl_surface *surface;
 
     if (!ensureConnected() || ws.subcompositor == NULL || windowForID(windowID) == NULL) {
+        if (getenv("PD_WS_TRACE") != NULL) {
+            fprintf(stderr, "PD-WS subsurface for window %d refused: connected %d subcompositor %d window %d\n", windowID,
+                    ws.display != NULL, ws.subcompositor != NULL, windowForID(windowID) != NULL);
+        }
         return NULL;
     }
     surface = _windowServerCreateSurface();
@@ -3124,6 +3278,18 @@ int _windowServerCommitFrame(void *handle, void *pixels, int width, int height) 
     struct wsWindow *presenter = handle;
     struct wsFrame *frame = presenterFrame(handle, pixels, width, height);
     if (!frame || !ws.display || !ws.dispatchRunning) return -1;
+    if (getenv("PD_WS_TRACE") != NULL) {
+        static int commits;
+
+        if (commits++ < 6 || commits % 100 == 0) {
+            size_t lit = 0, total = (size_t)width * height;
+
+            for (size_t i = 0; i < total; i += 97)
+                lit += ((uint32_t *)pixels)[i] != 0;
+            fprintf(stderr, "PD-WS commit %d surface %p %dx%d nonzero %zu of %zu sampled\n", commits, (void *)presenter->surface, width, height, lit,
+                    (total + 96) / 97);
+        }
+    }
     wl_surface_attach(presenter->surface, frame->buffer, 0, 0);
     wl_surface_damage(presenter->surface, 0, 0, width, height);
     wl_surface_commit(presenter->surface);
@@ -3145,6 +3311,152 @@ void _windowServerCancelFrame(void *handle, void *pixels) {
     }
 }
 
+static void dmaBufferRelease(void *data, struct wl_buffer *buffer) {
+    __atomic_store_n((int *)data, 0, __ATOMIC_RELEASE);
+}
+
+static const struct wl_buffer_listener dmaBufferListener = { dmaBufferRelease };
+
+// whether the compositor is done with a buffer, one it has not been given is free
+int _windowServerDMABufIdle(int windowID, uint64_t bufferID) {
+    struct wsWindow *window = windowForID(windowID);
+
+    if (window == NULL)
+        return 1;
+    for (int i = 0; i < 3; i++)
+        if (window->dma[i].buffer != NULL && window->dma[i].id == bufferID)
+            return !__atomic_load_n(&window->dma[i].busy, __ATOMIC_ACQUIRE);
+    return 1;
+}
+
+// the buffer made a wl_buffer of the surface's window once, then attached for each frame: the pixels never pass through this process. The
+// compositor may read it while the next frame is drawn, the caller draws in a released one
+static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier,
+                             uint64_t bufferID, int dx, int dy, int dw, int dh, int commit) {
+    static unsigned long useClock;
+    int slot = -1;
+
+    for (int i = 0; i < 3; i++)
+        if (window->dma[i].buffer != NULL && window->dma[i].id == bufferID)
+            slot = i;
+    if (slot < 0) {
+        struct zwp_linux_buffer_params_v1 *params;
+
+        // a kind the compositor did not announce would be a protocol error, the caller presents memory instead
+        if (!dmabufSupported(fourcc, modifier)) {
+            if (getenv("PD_WS_STATS") != NULL)
+                fprintf(stderr, "WindowServer: the compositor lists no dma-buf %.4s modifier %llx, windows use shm\n", (char *)&fourcc, (unsigned long long)modifier);
+            return 0;
+        }
+        if (!descriptorTravels(fd)) {
+            if (getenv("PD_WS_STATS") != NULL)
+                fprintf(stderr, "WindowServer: this kernel will not send a dma-buf over a socket, windows use shm\n");
+            return 0;
+        }
+        params = zwp_linux_dmabuf_v1_create_params(ws.dmabuf);
+        struct wl_buffer *buffer;
+
+        zwp_linux_buffer_params_v1_add(params, fd, 0, 0, (uint32_t)stride, (uint32_t)(modifier >> 32), (uint32_t)(modifier & 0xffffffffu));
+        buffer = zwp_linux_buffer_params_v1_create_immed(params, width, height, fourcc, 0);
+        zwp_linux_buffer_params_v1_destroy(params);
+        if (buffer == NULL)
+            return 0;
+        // a free slot, else the least recently used one
+        for (int i = 0; i < 3; i++)
+            if (window->dma[i].buffer == NULL) {
+                slot = i;
+                break;
+            }
+        if (slot < 0) {
+            slot = 0;
+            for (int i = 1; i < 3; i++)
+                if (window->dma[i].used < window->dma[slot].used)
+                    slot = i;
+            wl_buffer_destroy(window->dma[slot].buffer);
+        }
+        window->dma[slot].buffer = buffer;
+        window->dma[slot].id = bufferID;
+        window->dma[slot].busy = 0;
+        wl_buffer_add_listener(buffer, &dmaBufferListener, &window->dma[slot].busy);
+    }
+    window->dma[slot].used = ++useClock;
+    window->dmaCurrent = slot;
+    if (dw <= 0 || dh <= 0) {
+        if (window->dmaActive)
+            return 1;
+        dx = dy = 0, dw = width, dh = height;
+    }
+    window->dmaActive = 1;
+    if (getenv("PD_WS_STATS") != NULL) {
+        static int count;
+
+        if (++count == 1 || count % 100 == 0)
+            fprintf(stderr, "WindowServer: wayland dma-buf presents: %d, buffer %llu, %dx%d stride %d fourcc %.4s\n", count, (unsigned long long)bufferID, width, height, stride, (char *)&fourcc);
+    }
+    __atomic_store_n(&window->dma[slot].busy, 1, __ATOMIC_RELEASE);
+    windowAttachBuffer(window, window->dma[slot].buffer);
+    wl_surface_damage_buffer(window->surface, dx, dy, dw, dh);
+    if (commit) {
+        wl_surface_commit(window->surface);
+        int flushed = wl_display_flush(ws.display);
+
+        if (getenv("PD_WS_STATS") != NULL) {
+            static int said;
+
+            if (said++ < 4)
+                fprintf(stderr, "WindowServer: wayland dma-buf flush %d errno %d, display error %d\n", flushed, errno, wl_display_get_error(ws.display));
+        }
+    }
+    return 1;
+}
+
+// the window's GPU buffer as a wl_buffer of the compositor, made once and then attached for each frame: the pixels never pass through this
+// process. The compositor may read it while the next frame is drawn, a frame can tear
+int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID,
+                               int dx, int dy, int dw, int dh) {
+    struct wsWindow *window;
+
+    if (ws.dmabuf == NULL || fd < 0 || width <= 0 || height <= 0 || getenv("PD_WL_NODMABUF") != NULL) {
+        static int said;
+
+        if (!said++ && getenv("PD_WS_STATS") != NULL)
+            fprintf(stderr, "WindowServer: no dma-buf present: compositor global %p, fd %d, %dx%d, formats announced %d\n", (void *)ws.dmabuf, fd, width, height,
+                    dmaFormats.count);
+        return 0;
+    }
+    window = windowForID(windowID);
+    if (window == NULL || !windowEnsureRole(window) || window->surface == NULL)
+        return 0;
+    // blur and input state go out with an ordinary flush
+    if (window->blurDirty || window->inputDirty)
+        return 0;
+    if (window->state == MINIMIZED || window->state == HIDDEN)
+        return 1;
+    if ((window->layerSurface != NULL || window->toplevel != NULL) && !window->acked)
+        return 0;
+    return wsPresentDMABufOn(window, fd, width, height, stride, fourcc, modifier, bufferID, dx, dy, dw, dh, 1);
+}
+
+int _windowServerPresentFrameDMABuf(void *handle, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID) {
+    struct wsWindow *presenter = handle;
+
+    if (presenter == NULL || presenter->surface == NULL || ws.dmabuf == NULL || fd < 0 || width <= 0 || height <= 0 || !ws.display ||
+        getenv("PD_WL_NODMABUF") != NULL)
+        return 0;
+    return wsPresentDMABufOn(presenter, fd, width, height, stride, fourcc, modifier, bufferID, 0, 0, width, height, 1);
+}
+
+int _windowServerFrameDMABufIdle(void *handle, uint64_t bufferID) {
+    struct wsWindow *presenter = handle;
+
+    if (presenter == NULL)
+        return 1;
+    for (int i = 0; i < 3; i++)
+        if (presenter->dma[i].buffer != NULL && presenter->dma[i].id == bufferID)
+            return !__atomic_load_n(&presenter->dma[i].busy, __ATOMIC_ACQUIRE);
+    return 1;
+}
+
 int _windowServerPresentFrame(void *handle, const void *pixels, int width, int height, int pitch) {
     if (!pixels || pitch < (int64_t)width * 4) return -1;
     int dst_pitch;
@@ -3161,6 +3473,9 @@ void _windowServerDestroyFramePresenter(void *handle) {
     struct wsWindow *presenter = handle;
     if (!presenter) return;
     for (int i = 0; i < WS_FRAMES; i++) frameDestroy(&presenter->frames[i]);
+    for (int i = 0; i < 3; i++)
+        if (presenter->dma[i].buffer != NULL)
+            wl_buffer_destroy(presenter->dma[i].buffer);
     free(presenter);
 }
 
