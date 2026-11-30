@@ -1082,3 +1082,10 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
     }
 }
 @end
+
+// Legacy clients can subclass this entry point and inherit the existing text layout.
+@interface NSATSTypesetter : NSTypesetter_concrete
+@end
+
+@implementation NSATSTypesetter
+@end
