@@ -56,6 +56,8 @@ struct pd_drm_fb_ops {
 	// called for each display after a connector change was handled, set by its framebuffer
 	void (*changed)(void *context);
 	void *changed_context[PD_DRM_FB_MAX_DISPLAYS];
+	void *(*buffer_memory)(int display, int index); // optional retained IOMemoryDescriptor
+	int (*restore_console)(int display); // when the console is separate from the flip pair
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

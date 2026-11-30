@@ -109,8 +109,12 @@ PDDRMFramebuffer::start(IOService *provider)
 	fMode = 1;
 	pd_drm_fb->changed = displayChanged;
 	pd_drm_fb->changed_context[fDisplay] = this;
-	if (!IOFramebuffer::start(provider))
+	if (!IOFramebuffer::start(provider)) {
+		pd_drm_fb->changed_context[fDisplay] = NULL;
+		if (fDisplay == 0)
+			pd_drm_fb->release();
 		return false;
+	}
 	PDDRM_FB_LOG("PDDRMFramebuffer: display %d %ux%u@%u pitch %u at phys 0x%llx, %d modes\n", fDisplay,
 		fInfo.width, fInfo.height, fInfo.refresh, fInfo.pitch, fInfo.phys, pd_drm_fb->mode_count(fDisplay));
 	registerService();
@@ -415,10 +419,13 @@ PDDRMPresenter::clientClose(void)
 {
 	uint64_t sequence, ns;
 
-	if (pd_drm_fb != NULL)
+	int error = 0;
+	if (pd_drm_fb && pd_drm_fb->restore_console)
+		error = pd_drm_fb->restore_console(fFramebuffer->display());
+	else if (pd_drm_fb != NULL)
 		pd_drm_fb->flip(fFramebuffer->display(), 0, &sequence, &ns);
 	terminate();
-	return kIOReturnSuccess;
+	return error ? kIOReturnIOError : kIOReturnSuccess;
 }
 
 IOReturn
@@ -428,6 +435,11 @@ PDDRMPresenter::clientMemoryForType(UInt32 type, IOOptionBits *options,
 	struct pd_drm_fb_info info;
 	uint64_t phys;
 
+	if (pd_drm_fb && type <= 1 && pd_drm_fb->buffer_memory) {
+		*options = kIOMapWriteCombineCache;
+		*memory = static_cast<IOMemoryDescriptor *>(pd_drm_fb->buffer_memory(fFramebuffer->display(), type));
+		return *memory ? kIOReturnSuccess : kIOReturnNoMemory;
+	}
 	if (pd_drm_fb == NULL || type > 1 || pd_drm_fb->on_screen(fFramebuffer->display(), &info) != 0 ||
 	    pd_drm_fb->buffer(fFramebuffer->display(), (int)type, &phys) != 0)
 		return kIOReturnBadArgument;

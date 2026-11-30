@@ -13,12 +13,7 @@
 #include <drm/drm_gem.h>
 #include <drm/drm_file.h>
 
-// a physically contiguous piece of a bo, the smmu joins the pieces
-struct pd_msm_chunk {
-	void			*alloc;		// the allocator's own cacheable view, never used after setup
-	u64			phys;
-	size_t			size;
-};
+#include "pd_msm_display.h"
 
 struct pd_msm_bo {
 	struct drm_gem_object	base;
@@ -140,6 +135,7 @@ extern const struct drm_gem_object_funcs pd_msm_bo_funcs;
 extern u64 pd_msm_dma_max;
 
 // pd_msm_fb.c: the boot framebuffer as PDDRMFramebuffer's display client (pdmsmfb=1)
+void pd_msm_fb_shutdown(void);
 void pd_msm_fb_register(struct pd_msm_dev *mdev);
 // its gem object, NULL when there is no client
 struct pd_msm_bo *pd_msm_fb_bo(u32 *width, u32 *height, u32 *pitch);

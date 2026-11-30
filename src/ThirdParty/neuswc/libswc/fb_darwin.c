@@ -89,6 +89,7 @@ static struct {
 	uint32_t *previous_buffer[2];
 	bool previous_buffer_valid[2];
 	bool fileport_presenter;
+	bool clean_cpu_scanout;
 	int front;
 } darwin_fb;
 
@@ -182,7 +183,6 @@ present_flipped(struct swc_fb *fb)
 	int back = 1 - darwin_fb.front;
 	uint32_t *previous = darwin_fb.previous_buffer[back];
 	uint8_t *base = (uint8_t *)(uintptr_t)darwin_fb.buffers[back];
-	bool changed = false;
 	uint32_t y;
 	uint32_t first_row = 0, end_row = fb->height;
 	bool damaged = fb->damage_y1 < fb->damage_y2;
@@ -213,15 +213,26 @@ present_flipped(struct swc_fb *fb)
 			while (first < end && row_previous[first] == src[first]) first++;
 			while (end > first && row_previous[end - 1] == src[end - 1]) end--;
 		}
-		memcpy(base + (size_t)y * darwin_fb.pitch + (size_t)first * 4, src + first,
-		       (size_t)(end - first) * 4);
+		uint8_t *dst = base + (size_t)y * darwin_fb.pitch + (size_t)first * 4;
+		size_t bytes = (size_t)(end - first) * 4;
+		memcpy(dst, src + first, bytes);
+#if defined(__aarch64__) || defined(__arm64__)
+		// The SC8280XP DPU fetches from DRAM without snooping CPU caches.
+		if (darwin_fb.clean_cpu_scanout) {
+			uintptr_t limit = (uintptr_t)dst + bytes;
+			for (uintptr_t line = (uintptr_t)dst & ~(uintptr_t)63; line < limit; line += 64)
+				__asm__ volatile("dc cvac, %0" :: "r"(line) : "memory");
+		}
+#endif
 		memcpy(row_previous + first, src + first, (size_t)(end - first) * 4);
-		changed = true;
 	}
 	darwin_fb.previous_buffer_valid[back] = true;
-	if (!changed) return true;
+	// A back buffer can already contain the requested frame while the
+	// visible buffer still contains the preceding frame (A -> B -> A).
 #if defined(__i386__) || defined(__x86_64__)
 	__asm__ volatile("sfence" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm64__)
+	__asm__ volatile("dsb sy" ::: "memory");
 #else
 	__sync_synchronize();
 #endif
@@ -466,6 +477,7 @@ framebuffer_initialize(struct swc_fb *fb)
 	if (darwin_fb.service != IO_OBJECT_NULL) {
 		io_name_t name = "";
 		IOObjectGetClass(darwin_fb.service, name);
+		darwin_fb.clean_cpu_scanout = !strcmp(name, "PDDRMFramebufferMsm");
 		fb_note("neuswc: drawing to %s\n", name);
 	}
 	if (darwin_fb.service == IO_OBJECT_NULL) {
@@ -650,7 +662,8 @@ framebuffer_present(struct swc_fb *fb)
 		changed = true;
 	}
 	darwin_fb.previous_valid = true;
-	if (!changed) return true;
+	// A back buffer can already contain the requested frame while the
+	// visible buffer still contains the preceding frame (A -> B -> A).
 	// drain WC stores before publishing damage or returning to the event loop.
 #if defined(__i386__) || defined(__x86_64__)
 	__asm__ volatile("sfence" ::: "memory");
@@ -790,6 +803,25 @@ const char *
 framebuffer_name(void)
 {
 	return "ioframebuffer-0";
+}
+
+// a driver whose link cannot carry subpixel text (a 4:2:2 usb display) says so with
+// PDSubpixelLayout = "none": 1 is WL_OUTPUT_SUBPIXEL_NONE, 0 unknown
+int
+framebuffer_subpixel(void)
+{
+	int subpixel = 0;
+
+	if (darwin_fb.service == IO_OBJECT_NULL)
+		return 0;
+	CFTypeRef value = IORegistryEntryCreateCFProperty(darwin_fb.service, CFSTR("PDSubpixelLayout"),
+	                                                  kCFAllocatorDefault, 0);
+	if (value && CFGetTypeID(value) == CFStringGetTypeID() &&
+	    CFStringCompare(value, CFSTR("none"), 0) == kCFCompareEqualTo)
+		subpixel = 1;
+	if (value)
+		CFRelease(value);
+	return subpixel;
 }
 
 // whether this framebuffer is a virtio-gpu with a 3D client, whose resources it can scan out

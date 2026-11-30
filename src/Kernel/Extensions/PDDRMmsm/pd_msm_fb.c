@@ -1,10 +1,8 @@
-// pd_msm_fb.c - the firmware's framebuffer as PDDRMFramebuffer's display client, so the gpu draws
-// straight into what the display scans out. one buffer: the display engine isn't driven, so both
-// halves of the flip pair are the buffer on screen and frames tear
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause OR MIT
 
 #include <linux/kernel.h>
 #include <linux/fs.h>
+#include <linux/of.h>
 #include <linux/file.h>
 #include <linux/dma-buf.h>
 #include <linux/ktime.h>
@@ -28,12 +26,61 @@ static struct {
     struct mutex            lock;
     struct pd_msm_bo        *bo;        // the framebuffer as a gem object, made on first use
     struct dma_buf          *dmabuf;    // its one dma-buf
-    u64                     flips;
+    struct pd_msm_bo *pair[2];
+    struct dma_buf *exports[2];
+    const struct pd_msm_display_device *display;
+    bool active;
+    bool shutting_down;
+    u64 flips;
 } sfb;
+
+// The selected descriptor has static lifetime and is published before setup
+// can install either callback.
+void pd_msm_display_interrupt(void)
+{
+    if (sfb.display && sfb.display->interrupt)
+        sfb.display->interrupt();
+}
+
+void pd_msm_display_panic(void)
+{
+    if (sfb.display && sfb.display->panic)
+        sfb.display->panic();
+}
 
 static int
 fb_setup(struct pd_drm_fb_info *info)
 {
+    mutex_lock(&sfb.lock);
+    if (sfb.shutting_down) {
+        mutex_unlock(&sfb.lock);
+        return -ENODEV;
+    }
+    int err = 0;
+    if (sfb.display && !sfb.active) {
+        for (unsigned i = 0; i < 2; i++) {
+            struct pd_msm_bo *bo = pd_msm_bo_new(&sfb.mdev->drm,
+                (size_t)sfb.info.pitch * sfb.info.height, 0);
+            if (IS_ERR(bo)) {
+                err = PTR_ERR(bo);
+                break;
+            }
+            sfb.pair[i] = bo;
+        }
+        if (!err)
+            err = sfb.display->start(sfb.pair);
+        if (err) {
+            for (unsigned i = 0; i < 2; i++) {
+                if (sfb.pair[i])
+                    drm_gem_object_put(&sfb.pair[i]->base);
+                sfb.pair[i] = NULL;
+            }
+        } else
+            sfb.active = true;
+    }
+    mutex_unlock(&sfb.lock);
+    if (err)
+        return err;
     *info = sfb.info;
     return 0;
 }
@@ -83,25 +130,69 @@ fb_set_mode(int display, int index, struct pd_drm_fb_info *info)
 static void
 fb_release(void)
 {
+    mutex_lock(&sfb.lock);
+    if (sfb.active && sfb.display->stop() == 0) {
+        sfb.active = false;
+        for (unsigned i = 0; i < 2; i++) {
+            if (sfb.exports[i])
+                dma_buf_put(sfb.exports[i]);
+            sfb.exports[i] = NULL;
+            drm_gem_object_put(&sfb.pair[i]->base);
+            sfb.pair[i] = NULL;
+        }
+    } else if (sfb.active)
+        printf("pd msm: display teardown incomplete, scanout remains pinned\n");
+    mutex_unlock(&sfb.lock);
 }
 
-// no second buffer the display could scan. both halves are the one on screen
+static int
+fb_console(int display)
+{
+    u64 seq, ns;
+    if (display)
+        return -EINVAL;
+    mutex_lock(&sfb.lock);
+    int err = sfb.active ? sfb.display->flip(2, &seq, &ns) : 0;
+    mutex_unlock(&sfb.lock);
+    return err;
+}
+
 static int
 fb_buffer(int display, int index, uint64_t *phys)
 {
     if (display != 0 || index < 0 || index > 1)
         return -EINVAL;
+    mutex_lock(&sfb.lock);
+    if (sfb.display) {
+        mutex_unlock(&sfb.lock);
+        return -ENODEV;
+    }
     *phys = sfb.info.phys;
+    mutex_unlock(&sfb.lock);
     return 0;
 }
 
-// nothing to flip and no vblank to wait for. frames land as the gpu writes them
 static int
 fb_flip(int display, int index, uint64_t *sequence, uint64_t *ns)
 {
     if (display != 0 || index < 0 || index > 1)
         return -EINVAL;
+    mutex_lock(&sfb.lock);
+    if (sfb.display) {
+        int err = -ENODEV;
+        if (sfb.active) {
+            mutex_lock(&sfb.mdev->gpu.lock);
+            u32 fence = sfb.pair[index]->last_fence;
+            mutex_unlock(&sfb.mdev->gpu.lock);
+            err = fence ? pd_msm_gpu_wait(sfb.mdev, fence, 1000000000ll) : 0;
+            if (!err)
+                err = sfb.display->flip(index, sequence, ns);
+        }
+        mutex_unlock(&sfb.lock);
+        return err;
+    }
     *sequence = ++sfb.flips;
+    mutex_unlock(&sfb.lock);
     *ns = ktime_get_ns();
     return 0;
 }
@@ -141,18 +232,27 @@ fb_export_fd(int display, int index, int *fd)
     
     if (display != 0 || index < 0 || index > 1)
         return -EINVAL;
-    if ((bo = pd_msm_fb_bo(&width, &height, &pitch)) == NULL)
+    if (!sfb.display && (bo = pd_msm_fb_bo(&width, &height, &pitch)) == NULL)
         return -ENOMEM;
     mutex_lock(&sfb.lock);
-    if (sfb.dmabuf == NULL) {
+    struct dma_buf **cached = &sfb.dmabuf;
+    if (sfb.display) {
+        if (!sfb.active) {
+            mutex_unlock(&sfb.lock);
+            return -ENODEV;
+        }
+        bo = sfb.pair[index];
+        cached = &sfb.exports[index];
+    }
+    if (*cached == NULL) {
         db = drm_gem_prime_export(&bo->base, O_RDWR);
         if (IS_ERR(db)) {
             mutex_unlock(&sfb.lock);
             return PTR_ERR(db);
         }
-        sfb.dmabuf = db;
+        *cached = db;
     }
-    db = sfb.dmabuf;
+    db = *cached;
     get_dma_buf(db);
     mutex_unlock(&sfb.lock);
     // descriptor takes over the reference just taken
@@ -163,6 +263,31 @@ fb_export_fd(int display, int index, int *fd)
     }
     *fd = ret;
     return 0;
+}
+
+void
+pd_msm_display_put(struct pd_msm_bo *owner)
+{
+    drm_gem_object_put(&owner->base);
+}
+
+static void *
+fb_memory(int display, int index)
+{
+    if (display || index < 0 || index > 1)
+        return NULL;
+    void *memory = NULL;
+    mutex_lock(&sfb.lock);
+    if (sfb.active) {
+        struct pd_msm_bo *bo = sfb.pair[index];
+        drm_gem_object_get(&bo->base);
+        memory = pd_msm_display_memory(bo->chunks, bo->nchunks,
+            (size_t)sfb.info.pitch * sfb.info.height, bo);
+        if (!memory)
+            pd_msm_display_put(bo);
+    }
+    mutex_unlock(&sfb.lock);
+    return memory;
 }
 
 static struct pd_drm_fb_ops pd_msm_fb_ops = {
@@ -176,9 +301,10 @@ static struct pd_drm_fb_ops pd_msm_fb_ops = {
     .buffer = fb_buffer,
     .flip = fb_flip,
     .export_fd = fb_export_fd,
+    .restore_console = fb_console,
 };
 
-// probe time, before PDDRMmsm registers and PDDRMFramebufferMsm matches on it
+// Probe finishes before PDDRMFramebufferMsm matches the platform service.
 void
 pd_msm_fb_register(struct pd_msm_dev *mdev)
 {
@@ -199,12 +325,28 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
         printf("pd msm: fb: not drawable by the gpu, left to the cpu\n");
         return;
     }
+    struct device_node *gpu = mdev->pdev->dev.of_node;
+    sfb.display = pd_msm_display_match(gpu, phys, width, height, pitch);
+    // Preserve the existing A306 single-buffer provider.
+    if (!sfb.display && !of_device_is_compatible(gpu, "qcom,adreno-306.0"))
+        return;
     mutex_init(&sfb.lock);
     sfb.mdev = mdev;
     sfb.info.phys = phys;
     sfb.info.width = width;
     sfb.info.height = height;
     sfb.info.pitch = pitch;
-    sfb.info.refresh = 60;
+    sfb.info.refresh = sfb.display ? sfb.display->refresh : 60;
+    pd_msm_fb_ops.buffer_memory = sfb.display ? fb_memory : NULL;
     pd_drm_fb = &pd_msm_fb_ops;
+}
+
+void pd_msm_fb_shutdown(void)
+{
+    if (pd_drm_fb) {
+        mutex_lock(&sfb.lock);
+        sfb.shutting_down = true;
+        mutex_unlock(&sfb.lock);
+        fb_release();
+    }
 }

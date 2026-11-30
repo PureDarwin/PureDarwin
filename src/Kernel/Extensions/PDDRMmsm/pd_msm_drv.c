@@ -505,11 +505,11 @@ pd_msm_probe(struct platform_device *pdev)
 		return (error);
 	}
 	pd_msm_mmap_register();
-    pd_msm_fb_register(mdev);
 	if ((error = drm_dev_register(&mdev->drm, 0)) != 0) {
 		dev_err(&pdev->dev, "drm_dev_register: %d\n", error);
 		return (error);
 	}
+	pd_msm_fb_register(mdev);
 	dev_info(&pdev->dev, "%s registered, the cp starts on first open\n", mdev->info->name);
 	return (0);
 }
@@ -528,6 +528,7 @@ pd_msm_shutdown(struct platform_device *pdev)
     if (mdev == NULL)
         return;
     
+    pd_msm_fb_shutdown();
     int error = pd_msm_gpu_shutdown(mdev);
     if (error != 0)
         dev_err(&pdev->dev, "shutdown failed: %d\n", error);
