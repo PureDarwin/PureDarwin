@@ -368,7 +368,7 @@ makecontext(ucontext_t *uctx, void (*func)(void), int argc, ...)
 
 	bzero(uctx->uc_stack.ss_sp, uctx->uc_stack.ss_size);
 
-	uintptr_t fp = (char *) uctx->uc_stack.ss_sp + uctx->uc_stack.ss_size;
+	uintptr_t fp = (uintptr_t)uctx->uc_stack.ss_sp + uctx->uc_stack.ss_size;
 	fp = ALIGN_TO_16_BYTES(fp);
 
 	// All args are set up on the stack. We also make sure that we also have at
@@ -406,7 +406,7 @@ makecontext(ucontext_t *uctx, void (*func)(void), int argc, ...)
 	arm_thread_state64_set_sp(mctx->__ss, sp);
 	arm_thread_state64_set_lr_fptr(mctx->__ss, (void *) _ctx_start);
 
-	mctx->__ss.__x[19] = uctx;
+	mctx->__ss.__x[19] = (uintptr_t)uctx;
 	mctx->__ss.__x[20] = _OS_PTR_MUNGE(func);
 	return;
 error:
