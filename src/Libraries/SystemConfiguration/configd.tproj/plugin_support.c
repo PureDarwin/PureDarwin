@@ -742,7 +742,7 @@ __private_extern__
 Boolean
 plugin_term(int *status)
 {
-	if (CFArrayGetCount(allBundles) == 0) {
+	if (allBundles == NULL || CFArrayGetCount(allBundles) == 0) {
 		// if no plugins
 		*status = EX_OK;
 		return FALSE;	// don't delay shutdown
