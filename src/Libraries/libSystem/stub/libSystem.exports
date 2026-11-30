@@ -2054,6 +2054,8 @@ _os_variant_has_internal_ui
 _os_variant_is_darwinos
 _os_variant_uses_ephemeral_storage
 _bootstrap_look_up2
+_bootstrap_get_root
+_bootstrap_look_up_per_user
 _bootstrap_strerror
 _if_indextoname
 _mach_get_times
