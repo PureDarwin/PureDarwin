@@ -13,12 +13,14 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/proc.h>
+#include <sys/proc_private.h>
 #include <sys/kauth.h>
 #include <sys/vnode.h>
 #include <sys/fcntl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/socket.h>
+#include <sys/socketvar.h>
 #include <sys/un.h>
 #include <netinet/in.h>
 #include <kern/locks.h>
@@ -38,6 +40,7 @@ kern_return_t sandbox_kext_stop(kmod_info_t *ki, void *data);
 
 struct sb_kprofile {
 	SInt32 refs;
+	uint32_t version;
 	uint32_t default_action;
 	uint32_t rule_count;
 	uint32_t strings_size;
@@ -129,7 +132,9 @@ sb_profile_load(user_addr_t addr, uint64_t size, struct sb_kprofile **out)
 
 	error = EINVAL;
 	header = (const struct sb_profile_header *)kp->blob;
-	if (header->magic != SB_PROFILE_MAGIC || header->version != SB_PROFILE_VERSION ||
+	if (header->magic != SB_PROFILE_MAGIC ||
+	    (header->version != SB_PROFILE_VERSION && header->version != SB_PROFILE_VERSION_SIGNAL &&
+	    header->version != SB_PROFILE_VERSION_MACH && header->version != SB_PROFILE_VERSION_TRANSPORT) ||
 	    header->default_action > SB_ACTION_DENY) {
 		goto fail;
 	}
@@ -137,6 +142,7 @@ sb_profile_load(user_addr_t addr, uint64_t size, struct sb_kprofile **out)
 	if (sizeof(*header) + rules_size + header->strings_size != size) {
 		goto fail;
 	}
+	kp->version = header->version;
 	kp->default_action = header->default_action;
 	kp->rule_count = header->rule_count;
 	kp->strings_size = header->strings_size;
@@ -146,8 +152,27 @@ sb_profile_load(user_addr_t addr, uint64_t size, struct sb_kprofile **out)
 	for (uint32_t i = 0; i < kp->rule_count; i++) {
 		const struct sb_rule *r = &kp->rules[i];
 
-		if (r->action > SB_ACTION_DENY || r->filter > SB_FILTER_MAX) {
+		if (r->action > SB_ACTION_DENY || r->filter > SB_FILTER_MAX ||
+		    ((r->ops & SB_OP_SIGNAL) != 0 && kp->version < SB_PROFILE_VERSION_SIGNAL) ||
+		    ((r->ops & SB_OP_MACH_LOOKUP) != 0 && kp->version < SB_PROFILE_VERSION_MACH)) {
 			goto fail;
+		}
+		if (r->filter == SB_FILTER_SIGNAL_SELF || r->filter == SB_FILTER_SIGNAL_SAME_SANDBOX) {
+			if (kp->version < SB_PROFILE_VERSION_SIGNAL || r->ops != SB_OP_SIGNAL) {
+				goto fail;
+			}
+			continue;
+		}
+		if ((r->filter == SB_FILTER_MACH_GLOBAL_NAME || r->filter == SB_FILTER_MACH_LOCAL_NAME) &&
+		    (kp->version < SB_PROFILE_VERSION_MACH || r->ops != SB_OP_MACH_LOOKUP)) {
+			goto fail;
+		}
+		if (r->filter >= SB_FILTER_TCP) {
+			if (kp->version < SB_PROFILE_VERSION_TRANSPORT || r->ops == 0 ||
+			    (r->ops & ~SB_OP_NETWORK_ALL) != 0) {
+				goto fail;
+			}
+			continue;
 		}
 		if (r->filter == SB_FILTER_ANY || r->filter == SB_FILTER_IP ||
 		    r->filter == SB_FILTER_IP_LOCALHOST) {
@@ -312,7 +337,7 @@ sb_regex_match(const char *re, const char *text)
 
 static bool
 sb_rule_matches(const struct sb_kprofile *kp, const struct sb_rule *r, enum sb_context ctx,
-    const char *path, size_t length, bool loopback)
+    const char *path, size_t length, bool loopback, int protocol)
 {
 	const char *s = kp->strings + r->str_offset;
 	size_t n = r->str_length;
@@ -338,6 +363,14 @@ sb_rule_matches(const struct sb_kprofile *kp, const struct sb_rule *r, enum sb_c
 		return ctx == SB_CTX_INET;
 	case SB_FILTER_IP_LOCALHOST:
 		return ctx == SB_CTX_INET && loopback;
+	case SB_FILTER_TCP:
+		return ctx == SB_CTX_INET && protocol == IPPROTO_TCP;
+	case SB_FILTER_TCP_LOCALHOST:
+		return ctx == SB_CTX_INET && protocol == IPPROTO_TCP && loopback;
+	case SB_FILTER_UDP:
+		return ctx == SB_CTX_INET && protocol == IPPROTO_UDP;
+	case SB_FILTER_UDP_LOCALHOST:
+		return ctx == SB_CTX_INET && protocol == IPPROTO_UDP && loopback;
 	default:
 		return false;
 	}
@@ -363,7 +396,7 @@ sb_op_name(uint32_t op)
 
 static int
 sb_decide(kauth_cred_t cred, uint32_t op, enum sb_context ctx, const char *path,
-    size_t length, bool loopback)
+    size_t length, bool loopback, int protocol)
 {
 	const struct sb_kprofile *kp = sb_cred_profile(cred);
 	uint32_t action;
@@ -375,7 +408,7 @@ sb_decide(kauth_cred_t cred, uint32_t op, enum sb_context ctx, const char *path,
 	for (uint32_t i = 0; i < kp->rule_count; i++) {
 		const struct sb_rule *r = &kp->rules[i];
 
-		if ((r->ops & op) != 0 && sb_rule_matches(kp, r, ctx, path, length, loopback)) {
+		if ((r->ops & op) != 0 && sb_rule_matches(kp, r, ctx, path, length, loopback, protocol)) {
 			action = r->action;
 		}
 	}
@@ -397,7 +430,7 @@ sb_decide_ops(kauth_cred_t cred, uint32_t ops, const char *path, size_t length)
 {
 	for (uint32_t bit = 1; bit <= SB_OP_ALL; bit <<= 1) {
 		if ((ops & bit) != 0) {
-			int error = sb_decide(cred, bit, SB_CTX_PATH, path, length, false);
+			int error = sb_decide(cred, bit, SB_CTX_PATH, path, length, false, 0);
 
 			if (error != 0) {
 				return error;
@@ -455,7 +488,7 @@ sb_check_name(kauth_cred_t cred, struct vnode *dvp, struct componentname *cnp, u
 }
 
 static int
-sb_check_sockaddr(kauth_cred_t cred, struct sockaddr *sa, uint32_t op)
+sb_check_sockaddr(kauth_cred_t cred, socket_t so, struct sockaddr *sa, uint32_t op)
 {
 	if (sa == NULL || !sb_cred_enforced(cred)) {
 		return 0;
@@ -477,20 +510,20 @@ sb_check_sockaddr(kauth_cred_t cred, struct sockaddr *sa, uint32_t op)
 			n++;
 		}
 		path[n] = '\0';
-		return sb_decide(cred, op, SB_CTX_UNIX, path, n, false);
+		return sb_decide(cred, op, SB_CTX_UNIX, path, n, false, 0);
 	}
 	case AF_INET: {
 		struct sockaddr_in *sin = (struct sockaddr_in *)sa;
 		bool loopback = (ntohl(sin->sin_addr.s_addr) >> 24) == IN_LOOPBACKNET;
 
-		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback);
+		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback, SOCK_PROTO(so));
 	}
 	case AF_INET6: {
 		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)sa;
 		bool loopback = IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr) ||
 		    (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr) && sin6->sin6_addr.s6_addr[12] == IN_LOOPBACKNET);
 
-		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback);
+		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback, SOCK_PROTO(so));
 	}
 	default:
 		return 0;
@@ -589,6 +622,32 @@ sb_extension_consume(struct proc *p, user_addr_t arg)
 	return error;
 }
 
+static bool
+sb_mach_lookup_denied(kauth_cred_t cred, uint32_t type, const char *service, size_t len)
+{
+	const struct sb_kprofile *kp = sb_cred_profile(cred);
+	uint32_t action;
+
+	if (kp == NULL || kp->version < SB_PROFILE_VERSION_MACH) {
+		return false;
+	}
+	action = kp->default_action;
+	for (uint32_t i = 0; i < kp->rule_count; i++) {
+		const struct sb_rule *r = &kp->rules[i];
+
+		if ((r->ops & SB_OP_MACH_LOOKUP) == 0) {
+			continue;
+		}
+		if (r->filter == SB_FILTER_ANY ||
+		    (((type == 2 && r->filter == SB_FILTER_MACH_GLOBAL_NAME) ||
+		    (type == 3 && r->filter == SB_FILTER_MACH_LOCAL_NAME)) &&
+		    r->str_length == len && memcmp(kp->strings + r->str_offset, service, len) == 0)) {
+			action = r->action;
+		}
+	}
+	return action == SB_ACTION_DENY;
+}
+
 // sandbox_check(): args { int64 *result, pid, operation or 0, filter type, filter arg, u32 flags },
 // the answer goes to *result (1 = sandboxed / denied); 0x40000000 no-report, 0x80000000 by reference
 static int
@@ -609,14 +668,21 @@ sb_apple_check(struct proc *p, user_addr_t arg)
 
 	flags = (uint32_t)w[5];
 	pid = (int)w[1];
-	if (w[2] != 0)
-		(void)copyinstr(w[2], op, sizeof(op), &len);
-	// only "is this process sandboxed" is answered from state; every operation is allowed
-	if (w[2] == 0 && !(flags & 0x80000000u)) {
+	if (w[2] != 0 && !(flags & 0x80000000u) &&
+	    copyinstr(w[2], op, sizeof(op), &len) != 0)
+		return EINVAL;
+	bool mach_lookup = strcmp(op, "mach-lookup") == 0 && (w[3] == 2 || w[3] == 3);
+	char service[128]; // BOOTSTRAP_MAX_NAME_LEN, including the terminator.
+	size_t service_len = 0;
+	if (!(flags & 0x80000000u) && mach_lookup &&
+	    copyinstr(w[4], service, sizeof(service), &service_len) != 0)
+		return EINVAL;
+	if (!(flags & 0x80000000u) && (w[2] == 0 || mach_lookup)) {
 		target = pid == 0 || pid == proc_pid(p) ? p : proc_find(pid);
 		if (target != NULL) {
 			cred = kauth_cred_proc_ref(target);
-			answer = sb_cred_profile(cred) != NULL;
+			answer = mach_lookup ? sb_mach_lookup_denied(cred, (uint32_t)w[3], service, service_len - 1) :
+			    sb_cred_profile(cred) != NULL;
 			kauth_cred_unref(&cred);
 			if (target != p)
 				proc_rele(target);
@@ -768,6 +834,10 @@ static int
 sb_vnode_check_truncate(kauth_cred_t active_cred, kauth_cred_t file_cred,
     struct vnode *vp, struct label *label)
 {
+	// ftruncate on a descriptor already open for writing is not checked again by path, as on macOS:
+	// Chrome hands its sandboxed GPU process the shader cache that way. truncate(path) passes NOCRED
+	if (file_cred != NOCRED)
+		return 0;
 	return sb_check_vnode(active_cred, vp, SB_OP_FILE_WRITE_DATA);
 }
 
@@ -874,14 +944,51 @@ static int
 sb_socket_check_connect(kauth_cred_t cred, socket_t so, struct label *socklabel,
     struct sockaddr *addr)
 {
-	return sb_check_sockaddr(cred, addr, SB_OP_NETWORK_OUTBOUND);
+	return sb_check_sockaddr(cred, so, addr, SB_OP_NETWORK_OUTBOUND);
 }
 
 static int
 sb_socket_check_bind(kauth_cred_t cred, socket_t so, struct label *socklabel,
     struct sockaddr *addr)
 {
-	return sb_check_sockaddr(cred, addr, SB_OP_NETWORK_INBOUND);
+	return sb_check_sockaddr(cred, so, addr, SB_OP_NETWORK_INBOUND);
+}
+
+static int
+sb_proc_check_signal(kauth_cred_t cred, proc_ident_t instigator,
+    proc_ident_t target, int signum)
+{
+	const struct sb_kprofile *kp = sb_cred_profile(cred);
+	bool self, same_sandbox;
+	uint32_t action;
+	proc_t proc;
+
+	if (kp == NULL || kp->version < SB_PROFILE_VERSION_SIGNAL) {
+		return 0;
+	}
+	proc = proc_find_ident(target);
+	if (proc == NULL) {
+		return ESRCH;
+	}
+	self = instigator != NULL ? proc_ident_equal(instigator, target) :
+	    proc == current_proc();
+	kauth_cred_t target_cred = kauth_cred_proc_ref(proc);
+	same_sandbox = sb_cred_profile(target_cred) == kp;
+	kauth_cred_unref(&target_cred);
+	proc_rele(proc);
+
+	action = kp->default_action;
+	for (uint32_t i = 0; i < kp->rule_count; i++) {
+		const struct sb_rule *r = &kp->rules[i];
+
+		if ((r->ops & SB_OP_SIGNAL) != 0 &&
+		    (r->filter == SB_FILTER_ANY ||
+		    (r->filter == SB_FILTER_SIGNAL_SELF && self) ||
+		    (r->filter == SB_FILTER_SIGNAL_SAME_SANDBOX && same_sandbox))) {
+			action = r->action;
+		}
+	}
+	return action == SB_ACTION_ALLOW ? 0 : EPERM;
 }
 
 static struct mac_policy_ops sb_ops = {
@@ -889,6 +996,7 @@ static struct mac_policy_ops sb_ops = {
 	.mpo_cred_label_destroy = sb_cred_label_destroy,
 	.mpo_cred_label_update = sb_cred_label_update,
 	.mpo_policy_syscall = sb_policy_syscall,
+	.mpo_proc_check_signal = sb_proc_check_signal,
 	.mpo_socket_check_bind = sb_socket_check_bind,
 	.mpo_socket_check_connect = sb_socket_check_connect,
 	.mpo_vnode_check_access = sb_vnode_check_access,

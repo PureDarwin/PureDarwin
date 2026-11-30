@@ -36,13 +36,15 @@ struct node {
 };
 
 // an operation is a value too: profiles pass (deny default) and the like into their own functions
-enum value_kind { VALUE_NONE, VALUE_STRING, VALUE_BOOL, VALUE_OPERATION, VALUE_NUMBER };
+enum value_kind { VALUE_NONE, VALUE_STRING, VALUE_BOOL, VALUE_OPERATION, VALUE_NUMBER, VALUE_FILTER };
 
 struct value {
 	enum value_kind kind;
 	const char *string;
 	bool boolean;
 	long number;
+	// a filter bound to a name, (let ((dir (subpath ...))) ...): compiled where the name is used
+	const struct node *node;
 };
 
 struct binding {
@@ -57,6 +59,9 @@ struct function {
 };
 
 struct compiler {
+	// the compositor socket a window server lookup allowed, emitted after every other rule so no later deny undoes it
+	const char *window_server_socket;
+	int window_server_line;
 	const char *source;
 	const char *file;
 	const char *import_dir;
@@ -64,6 +69,9 @@ struct compiler {
 	size_t pos;
 	int line;
 	bool failed;
+	bool has_signal;
+	bool has_mach_lookup;
+	bool has_transport;
 	char *error;
 	const char *const *parameters;
 	struct binding *bindings;
@@ -95,6 +103,8 @@ struct operation {
 
 static const struct operation operations[] = {
 	{ "default", SB_OP_ALL },
+	{ "signal", SB_OP_SIGNAL },
+	{ "mach-lookup", SB_OP_MACH_LOOKUP },
 	{ "file*", SB_OP_FILE_ALL },
 	{ "file-read*", SB_OP_FILE_READ_ALL },
 	{ "file-read-data", SB_OP_FILE_READ_DATA },
@@ -125,7 +135,7 @@ static const struct operation operations[] = {
 
 /* Recognised but not enforced by the kernel policy: rules for these are dropped. */
 static const char *const unenforced_prefixes[] = {
-	"process-fork", "process-info", "process-codesigning", "signal", "sysctl",
+	"process-fork", "process-info", "process-codesigning", "sysctl",
 	"ipc", "system", "mach", "iokit", "user-preference", "darwin-notification",
 	"distributed-notification", "job-creation", "lsopen", "nvram", "pseudo-tty",
 	"hid-control", "file-ioctl", "file-revoke", "file-search", "file-clone",
@@ -408,6 +418,10 @@ lookup_param(struct compiler *c, const char *name)
 
 static bool lookup_operation(const char *name, uint32_t *ops);
 static bool truthy(struct value v);
+static bool is_filter_head(const char *name);
+static bool is_statement_head(const char *name);
+static void compile_form(struct compiler *c, const struct node *form, unsigned depth);
+static bool named_let(struct compiler *c, const struct node *n, bool statement, unsigned depth, struct value *out);
 static const struct function *lookup_function(struct compiler *c, const char *name);
 static bool push_binding(struct compiler *c, int line, const char *name, struct value v);
 
@@ -476,6 +490,145 @@ eval_string_form(struct compiler *c, const struct node *n, struct value *out)
 	if (strcmp(head, "string?") == 0 && n->count == 2) {
 		out->kind = VALUE_BOOL;
 		out->boolean = eval(c, n->items[1]).kind == VALUE_STRING;
+		return true;
+	}
+	if ((strcmp(head, "+") == 0 || strcmp(head, "-") == 0) && n->count >= 2) {
+		long total = 0;
+
+		for (size_t i = 1; i < n->count && !c->failed; i++) {
+			struct value v = eval(c, n->items[i]);
+
+			if (v.kind != VALUE_NUMBER) {
+				fail(c, n->line, "%s expects numbers", head);
+				return true;
+			}
+			// (- x) negates, (- x y ...) subtracts from the first
+			if (head[0] == '-' && i > 1)
+				total -= v.number;
+			else if (head[0] == '-' && n->count == 2)
+				total = -v.number;
+			else
+				total += v.number;
+		}
+		out->kind = VALUE_NUMBER;
+		out->number = total;
+		return true;
+	}
+	if (strcmp(head, "number->string") == 0 && n->count == 2) {
+		struct value v = eval(c, n->items[1]);
+		char *text;
+
+		if (v.kind != VALUE_NUMBER) {
+			fail(c, n->line, "number->string expects a number");
+			return true;
+		}
+		if (asprintf(&text, "%ld", v.number) < 0) {
+			fail(c, n->line, "out of memory");
+			return true;
+		}
+		out->kind = VALUE_STRING;
+		out->string = keep_made(c, text);
+		return true;
+	}
+	// if as an expression: the value of whichever branch the condition picks, #f with no else branch
+	if (strcmp(head, "if") == 0 && (n->count == 3 || n->count == 4)) {
+		struct value test = eval(c, n->items[1]);
+
+		if (c->failed) {
+			return true;
+		}
+		if (truthy(test)) {
+			*out = eval(c, n->items[2]);
+		} else if (n->count == 4) {
+			*out = eval(c, n->items[3]);
+		} else {
+			out->kind = VALUE_BOOL;
+			out->boolean = false;
+		}
+		return true;
+	}
+	if (strcmp(head, "string-length") == 0 && n->count == 2) {
+		struct value v = eval(c, n->items[1]);
+
+		if (v.kind != VALUE_STRING) {
+			fail(c, n->line, "string-length expects a string");
+			return true;
+		}
+		out->kind = VALUE_NUMBER;
+		out->number = (long)strlen(v.string);
+		return true;
+	}
+	if (strcmp(head, "substring") == 0 && (n->count == 3 || n->count == 4)) {
+		struct value v = eval(c, n->items[1]), from = eval(c, n->items[2]);
+		struct value to = n->count == 4 ? eval(c, n->items[3]) : (struct value){ VALUE_NONE, NULL, false, 0 };
+		long length, start, end;
+		char *copy;
+
+		if (v.kind != VALUE_STRING || from.kind != VALUE_NUMBER || (n->count == 4 && to.kind != VALUE_NUMBER)) {
+			fail(c, n->line, "substring expects a string and numbers");
+			return true;
+		}
+		length = (long)strlen(v.string);
+		start = from.number;
+		end = n->count == 4 ? to.number : length;
+		if (start < 0 || end < start || end > length) {
+			fail(c, n->line, "substring range out of bounds");
+			return true;
+		}
+		copy = strndup(v.string + start, (size_t)(end - start));
+		if (copy == NULL) {
+			fail(c, n->line, "out of memory");
+			return true;
+		}
+		out->kind = VALUE_STRING;
+		out->string = keep_made(c, copy);
+		return true;
+	}
+	// equal? over the kinds of values this language has
+	if (strcmp(head, "equal?") == 0 && n->count == 3) {
+		struct value a = eval(c, n->items[1]), b = eval(c, n->items[2]);
+
+		out->kind = VALUE_BOOL;
+		out->boolean = a.kind == b.kind &&
+		    ((a.kind == VALUE_STRING && strcmp(a.string, b.string) == 0) ||
+		     (a.kind == VALUE_NUMBER && a.number == b.number) ||
+		     (a.kind == VALUE_BOOL && a.boolean == b.boolean) ||
+		     (a.kind == VALUE_OPERATION && strcmp(a.string, b.string) == 0) ||
+		     a.kind == VALUE_NONE);
+		return true;
+	}
+	// (let ((name value)...) body...): the names bound for the body, whose last form is the result
+	if (strcmp(head, "let") == 0 && n->count >= 4 && n->items[1]->type == NODE_SYMBOL) {
+		named_let(c, n, false, 0, out);
+		return true;
+	}
+	if (strcmp(head, "let") == 0 && n->count >= 3 && n->items[1]->type == NODE_LIST) {
+		const struct node *bindings = n->items[1];
+		size_t saved = c->binding_count;
+		struct value values[32];
+		size_t count = bindings->count;
+
+		if (count > 32) {
+			fail(c, n->line, "let binds too many names");
+			return true;
+		}
+		// every value is evaluated before any name is bound, as let (not let*) does
+		for (size_t i = 0; i < count && !c->failed; i++) {
+			const struct node *pair = bindings->items[i];
+
+			if (pair->type != NODE_LIST || pair->count != 2 || pair->items[0]->type != NODE_SYMBOL) {
+				fail(c, pair->line, "let expects (name value) pairs");
+				return true;
+			}
+			values[i] = eval(c, pair->items[1]);
+		}
+		for (size_t i = 0; i < count && !c->failed; i++) {
+			push_binding(c, n->line, bindings->items[i]->items[0]->text, values[i]);
+		}
+		for (size_t i = 2; i < n->count && !c->failed; i++) {
+			*out = eval(c, n->items[i]);
+		}
+		c->binding_count = saved;
 		return true;
 	}
 	if (strcmp(head, "not") == 0 && n->count == 2) {
@@ -632,6 +785,40 @@ eval(struct compiler *c, const struct node *n)
 		if (n->count >= 1 && n->items[0]->type == NODE_SYMBOL && eval_string_form(c, n, &v)) {
 			return v;
 		}
+		// a profile's own function used as a value, as Chrome's (param-true? x): its last form is the result
+		if (n->count >= 1 && n->items[0]->type == NODE_SYMBOL && lookup_function(c, n->items[0]->text) != NULL) {
+			const struct function *fn = lookup_function(c, n->items[0]->text);
+			const struct node *signature = fn->form->items[1];
+			size_t saved = c->binding_count;
+
+			if (n->count != signature->count || fn->form->count < 3) {
+				fail(c, n->line, "%s expects %zu arguments", fn->name, signature->count - 1);
+				return v;
+			}
+			for (size_t i = 1; i < n->count && !c->failed; i++) {
+				struct value arg = eval(c, n->items[i]);
+
+				if (!c->failed) {
+					push_binding(c, n->line, signature->items[i]->text, arg);
+				}
+			}
+			if (!c->failed) {
+				v = eval(c, fn->form->items[fn->form->count - 1]);
+			}
+			c->binding_count = saved;
+			return v;
+		}
+		// a filter as a value, to be compiled where it is used
+		if (n->count >= 1 && n->items[0]->type == NODE_SYMBOL && is_filter_head(n->items[0]->text)) {
+			v.kind = VALUE_FILTER;
+			v.node = n;
+			return v;
+		}
+		// a rule inside an expression runs as a statement, as in Chrome's (let (...) (deny ...) #t)
+		if (n->count >= 1 && n->items[0]->type == NODE_SYMBOL && is_statement_head(n->items[0]->text)) {
+			compile_form(c, n, 1);
+			return v;
+		}
 		fail(c, n->line, "unsupported expression");
 		return v;
 	}
@@ -749,18 +936,36 @@ compile_address(struct compiler *c, const struct node *f, uint32_t ops, uint8_t 
 	kind = f->items[1]->text;
 
 	if (strcmp(kind, "ip") == 0 || strcmp(kind, "tcp") == 0 || strcmp(kind, "udp") == 0) {
-		/* Hosts and ports other than localhost are not told apart. */
 		uint8_t filter = SB_FILTER_IP;
 
-		if (f->count >= 3) {
+		if (f->count > 3) {
+			fail(c, f->line, "%s %s expects at most one endpoint", f->items[0]->text, kind);
+			return;
+		}
+		if (f->count == 3) {
 			struct value v = eval(c, f->items[2]);
 
 			if (c->failed) {
 				return;
 			}
-			if (v.kind == VALUE_STRING && strncmp(v.string, "localhost:", 10) == 0) {
-				filter = SB_FILTER_IP_LOCALHOST;
+			if (v.kind != VALUE_STRING) {
+				fail(c, f->items[2]->line, "expected a network endpoint string");
+				return;
 			}
+			if (strcmp(v.string, "localhost:*") == 0) {
+				filter = SB_FILTER_IP_LOCALHOST;
+			} else if (strcmp(v.string, "*:*") != 0) {
+				fail(c, f->items[2]->line, "network endpoint requires host or port matching");
+				return;
+			}
+		}
+		bool localhost = filter == SB_FILTER_IP_LOCALHOST;
+		if (strcmp(kind, "tcp") == 0) {
+			filter = localhost ? SB_FILTER_TCP_LOCALHOST : SB_FILTER_TCP;
+			c->has_transport = true;
+		} else if (strcmp(kind, "udp") == 0) {
+			filter = localhost ? SB_FILTER_UDP_LOCALHOST : SB_FILTER_UDP;
+			c->has_transport = true;
 		}
 		emit_rule(c, f->line, ops, action, filter, NULL);
 		return;
@@ -796,6 +1001,8 @@ static const char *const non_path_filters[] = {
 	"global-name-prefix", "global-name-regex", "socket-domain", "socket-type",
 	"socket-protocol", "nvram-variable", "right-name", "signing-identifier", "control-name",
 	"kext-bundle-id", "appleevent-destination", "iokit-user-client-class-prefix", "sysctl-name-regex", "iokit-connection",
+	// file types are not checked, a rule narrowed to one stands for every type
+	"vnode-type", "xpc-service-name-regex", "system-attribute",
 	// the file mode bits are not checked, a rule that needs them stands for any mode
 	"file-mode",
 };
@@ -827,15 +1034,55 @@ emit_path_rule(struct compiler *c, int line, uint32_t ops, uint8_t action,
 	}
 }
 
+static void compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t action, unsigned depth);
+
+static bool
+compile_filter_function(struct compiler *c, const struct node *f, uint32_t ops, uint8_t action, unsigned depth)
+{
+	const struct function *fn = lookup_function(c, f->items[0]->text);
+
+	if (fn == NULL) {
+		return false;
+	}
+	const struct node *signature = fn->form->items[1];
+	size_t saved = c->binding_count;
+
+	if (f->count != signature->count || fn->form->count < 3) {
+		fail(c, f->line, "%s expects %zu arguments", fn->name, signature->count - 1);
+		return true;
+	}
+	for (size_t i = 1; i < f->count && !c->failed; i++) {
+		struct value v = eval(c, f->items[i]);
+
+		if (!c->failed) {
+			push_binding(c, f->line, signature->items[i]->text, v);
+		}
+	}
+	if (!c->failed) {
+		compile_filter(c, fn->form->items[fn->form->count - 1], ops, action, depth + 1);
+	}
+	c->binding_count = saved;
+	return true;
+}
+
 static void
 compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t action, unsigned depth)
 {
 	const char *name;
 	uint8_t filter;
+	bool prefix = false;
 
 	if (depth > MAX_DEPTH) {
 		fail(c, f->line, "nesting too deep");
 		return;
+	}
+	if (f->type == NODE_SYMBOL) {
+		for (size_t i = c->binding_count; i-- > 0;) {
+			if (strcmp(c->bindings[i].name, f->text) == 0 && c->bindings[i].value.kind == VALUE_FILTER) {
+				compile_filter(c, c->bindings[i].value.node, ops, action, depth + 1);
+				return;
+			}
+		}
 	}
 	if (f->type != NODE_LIST || f->count == 0 || f->items[0]->type != NODE_SYMBOL) {
 		fail(c, f->line, "expected a filter");
@@ -843,10 +1090,65 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 	}
 	name = f->items[0]->text;
 
+	// Filtered default rules do not match signals or Mach service lookups.
+	if (ops == SB_OP_ALL) {
+		ops &= ~(SB_OP_SIGNAL | SB_OP_MACH_LOOKUP);
+	}
 	if (strcmp(name, "require-any") == 0) {
 		for (size_t i = 1; i < f->count && !c->failed; i++) {
 			compile_filter(c, f->items[i], ops, action, depth + 1);
 		}
+		return;
+	}
+	if (ops & SB_OP_MACH_LOOKUP) {
+		if (strcmp(name, "global-name") == 0) {
+			filter = SB_FILTER_MACH_GLOBAL_NAME;
+		} else if (strcmp(name, "local-name") == 0) {
+			filter = SB_FILTER_MACH_LOCAL_NAME;
+		} else if (strcmp(name, "xpc-service-name") == 0) {
+			filter = SB_FILTER_XPC_SERVICE_NAME;
+		} else if (strcmp(name, "xpc-service-name-regex") == 0) {
+			filter = SB_FILTER_XPC_SERVICE_REGEX;
+		} else if (compile_filter_function(c, f, ops, action, depth)) {
+			return;
+		} else {
+			fail(c, f->line, "unsupported Mach lookup filter '%s'", name);
+			return;
+		}
+		if (f->count < 2) {
+			fail(c, f->line, "%s expects a service name", name);
+			return;
+		}
+		for (size_t i = 1; i < f->count && !c->failed; i++) {
+			struct value service = eval(c, f->items[i]);
+
+			if (service.kind != VALUE_STRING || service.string[0] == '\0') {
+				fail(c, f->items[i]->line, "expected a Mach service name");
+				return;
+			}
+			emit_rule(c, f->line, SB_OP_MACH_LOOKUP, action, filter, service.string);
+		}
+		return;
+	}
+	if (strcmp(name, "target") == 0 && (ops & SB_OP_SIGNAL) != 0) {
+		if (f->count != 2 || f->items[1]->type != NODE_SYMBOL) {
+			fail(c, f->line, "signal target expects self or same-sandbox");
+			return;
+		}
+		const char *target = f->items[1]->text;
+		if (strcmp(target, "self") == 0) {
+			filter = SB_FILTER_SIGNAL_SELF;
+		} else if (strcmp(target, "same-sandbox") == 0) {
+			filter = SB_FILTER_SIGNAL_SAME_SANDBOX;
+		} else {
+			fail(c, f->line, "unsupported signal target '%s'", target);
+			return;
+		}
+		emit_rule(c, f->line, SB_OP_SIGNAL, action, filter, NULL);
+		return;
+	}
+	if ((ops & SB_OP_SIGNAL) != 0) {
+		fail(c, f->line, "unsupported signal filter '%s'", name);
 		return;
 	}
 	// no sandbox extension is ever issued here, so a filter that needs one matches nothing
@@ -895,34 +1197,17 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 		}
 		return;
 	}
-	if (strcmp(name, "literal") == 0 || strcmp(name, "path-literal") == 0) {
+	if (strcmp(name, "literal") == 0 || strcmp(name, "path-literal") == 0 || strcmp(name, "path") == 0) {
 		filter = SB_FILTER_LITERAL;
+	} else if (strcmp(name, "prefix") == 0 || strcmp(name, "path-prefix") == 0) {
+		// any path that starts with the string, no directory boundary: an anchored regex of it
+		filter = SB_FILTER_REGEX;
+		prefix = true;
 	} else if (strcmp(name, "subpath") == 0) {
 		filter = SB_FILTER_SUBPATH;
 	} else if (strcmp(name, "regex") == 0 || strcmp(name, "path-regex") == 0) {
 		filter = SB_FILTER_REGEX;
-	} else if (lookup_function(c, name) != NULL) {
-		// a profile's own function that makes a filter, as Firefox's (home-subpath "/Library") makes a subpath:
-		// its arguments are bound and its last form is the filter
-		const struct function *fn = lookup_function(c, name);
-		const struct node *signature = fn->form->items[1];
-		size_t saved = c->binding_count;
-
-		if (f->count != signature->count || fn->form->count < 3) {
-			fail(c, f->line, "%s expects %zu arguments", fn->name, signature->count - 1);
-			return;
-		}
-		for (size_t i = 1; i < f->count && !c->failed; i++) {
-			struct value v = eval(c, f->items[i]);
-
-			if (!c->failed) {
-				push_binding(c, f->line, signature->items[i]->text, v);
-			}
-		}
-		if (!c->failed) {
-			compile_filter(c, fn->form->items[fn->form->count - 1], ops, action, depth + 1);
-		}
-		c->binding_count = saved;
+	} else if (compile_filter_function(c, f, ops, action, depth)) {
 		return;
 	} else {
 		fail(c, f->line, "unsupported filter '%s'", name);
@@ -943,7 +1228,29 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 			fail(c, f->items[i]->line, "%s expects a string", name);
 			return;
 		}
+		if (prefix) {
+			const char *special = "\\^$.|?*+()[]{}";
+			char *quoted = malloc(strlen(v.string) * 2 + 2), *d = quoted;
+
+			if (quoted == NULL) {
+				fail(c, f->line, "out of memory");
+				return;
+			}
+			*d++ = '^';
+			for (const char *q = v.string; *q; q++) {
+				if (strchr(special, *q) != NULL) {
+					*d++ = '\\';
+				}
+				*d++ = *q;
+			}
+			*d = '\0';
+			v.string = keep_made(c, quoted);
+		}
 		if (filter == SB_FILTER_REGEX && ops != 0 && !regex_supported(v.string)) {
+			// an allow the kernel cannot match is left out, which only denies more. A deny cannot be, it would allow more
+			if (action == SB_ACTION_ALLOW) {
+				continue;
+			}
 			fail(c, f->items[i]->line, "unsupported regular expression \"%s\"", v.string);
 			return;
 		}
@@ -962,7 +1269,12 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 			emit_path_rule(c, f->line, ops, action, filter, path);
 			free(path);
 		} else if (filter == SB_FILTER_LITERAL) {
-			emit_path_rule(c, f->line, ops, action, filter, v.string);
+			uint32_t network = ops & SB_OP_NETWORK_ALL;
+
+			if (network != 0) {
+				emit_path_rule(c, f->line, network, action, SB_FILTER_UNIX_LITERAL, v.string);
+			}
+			emit_path_rule(c, f->line, ops & ~SB_OP_NETWORK_ALL, action, filter, v.string);
 		} else {
 			emit_rule(c, f->line, ops, action, filter, v.string);
 		}
@@ -1003,22 +1315,77 @@ resolve_operation(struct compiler *c, const char *name, uint32_t *ops)
 	return false;
 }
 
+
+/* The window server on macOS is a Mach service, here it is the compositor's Wayland socket. A profile that lets a
+ * process look up the window server (Chrome's GPU and renderer helpers) lets it connect to that socket, which the
+ * same profile's network rules would otherwise deny. Mach names are not enforced here, the socket is. */
+static void
+allow_window_server_socket(struct compiler *c, const struct node *f)
+{
+	static const char *const services[] = { "com.apple.windowserver.active", "com.apple.CARenderServer" };
+	const char *runtime = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
+	char path[512];
+	bool named = false;
+
+	if (f->type != NODE_LIST || f->count < 2 || f->items[0]->type != NODE_SYMBOL ||
+	    strcmp(f->items[0]->text, "global-name") != 0 || f->items[1]->type != NODE_STRING) {
+		return;
+	}
+	for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); i++) {
+		named |= strcmp(f->items[1]->text, services[i]) == 0;
+	}
+	if (!named) {
+		return;
+	}
+	if (display == NULL) {
+		display = "wayland-0";
+	}
+	if (display[0] == '/') {
+		snprintf(path, sizeof(path), "%s", display);
+	} else if (runtime != NULL) {
+		snprintf(path, sizeof(path), "%s/%s", runtime, display);
+	} else {
+		return;
+	}
+	c->window_server_socket = keep_made(c, strdup(path));
+	c->window_server_line = f->line;
+}
+
 static void
 compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 {
 	uint32_t ops = 0;
-	bool had_operation = false, had_filter = false;
+	bool had_operation = false, had_filter = false, mach_lookup = false;
 	size_t i = 1;
 
 	for (; i < form->count && form->items[i]->type == NODE_SYMBOL; i++) {
 		uint32_t bits;
+		bool bound_filter = false;
 
+		// a name bound to a filter ends the operations, the filters start there
+		for (size_t b = c->binding_count; b-- > 0;) {
+			if (strcmp(c->bindings[b].name, form->items[i]->text) == 0) {
+				bound_filter = c->bindings[b].value.kind == VALUE_FILTER;
+				break;
+			}
+		}
+		if (bound_filter) {
+			break;
+		}
 		if (!resolve_operation(c, form->items[i]->text, &bits)) {
 			fail(c, form->items[i]->line, "unknown operation '%s'", form->items[i]->text);
 			return;
 		}
+		if (bits == SB_OP_SIGNAL) {
+			c->has_signal = true;
+		} else if (bits == SB_OP_MACH_LOOKUP) {
+			c->has_mach_lookup = true;
+		}
 		ops |= bits;
 		had_operation = true;
+		if (strncmp(form->items[i]->text, "mach-lookup", 11) == 0 || strcmp(form->items[i]->text, "mach*") == 0) {
+			mach_lookup = true;
+		}
 	}
 	if (!had_operation) {
 		fail(c, form->line, "%s needs an operation", form->items[0]->text);
@@ -1035,6 +1402,9 @@ compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 			continue;
 		}
 		had_filter = true;
+		if (mach_lookup && action == SB_ACTION_ALLOW) {
+			allow_window_server_socket(c, f);
+		}
 		compile_filter(c, f, ops, action, 0);
 	}
 	if (!had_filter) {
@@ -1241,7 +1611,11 @@ compile_form(struct compiler *c, const struct node *form, unsigned depth)
 		fail(c, form->line, "nesting too deep");
 		return;
 	}
-	if (form->type != NODE_LIST || form->count == 0 || form->items[0]->type != NODE_SYMBOL) {
+	// a value in statement position, as the #t a function body returns, does nothing
+	if (form->type != NODE_LIST) {
+		return;
+	}
+	if (form->count == 0 || form->items[0]->type != NODE_SYMBOL) {
 		fail(c, form->line, "expected a form");
 		return;
 	}
@@ -1310,6 +1684,40 @@ compile_form(struct compiler *c, const struct node *form, unsigned depth)
 		}
 		return;
 	}
+	if (strcmp(head, "let") == 0 && form->count >= 4 && form->items[1]->type == NODE_SYMBOL) {
+		struct value ignored;
+
+		named_let(c, form, true, depth, &ignored);
+		return;
+	}
+	// (let ((name value)...) forms...): the names bound while the forms compile
+	if (strcmp(head, "let") == 0 && form->count >= 3 && form->items[1]->type == NODE_LIST) {
+		const struct node *bindings = form->items[1];
+		size_t saved = c->binding_count;
+		struct value values[32];
+
+		if (bindings->count > 32) {
+			fail(c, form->line, "let binds too many names");
+			return;
+		}
+		for (size_t i = 0; i < bindings->count && !c->failed; i++) {
+			const struct node *pair = bindings->items[i];
+
+			if (pair->type != NODE_LIST || pair->count != 2 || pair->items[0]->type != NODE_SYMBOL) {
+				fail(c, pair->line, "let expects (name value) pairs");
+				return;
+			}
+			values[i] = eval(c, pair->items[1]);
+		}
+		for (size_t i = 0; i < bindings->count && !c->failed; i++) {
+			push_binding(c, form->line, bindings->items[i]->items[0]->text, values[i]);
+		}
+		for (size_t i = 2; i < form->count && !c->failed; i++) {
+			compile_form(c, form->items[i], depth + 1);
+		}
+		c->binding_count = saved;
+		return;
+	}
 	if (strcmp(head, "begin") == 0) {
 		for (size_t i = 1; i < form->count; i++) {
 			compile_form(c, form->items[i], depth + 1);
@@ -1334,7 +1742,107 @@ compile_form(struct compiler *c, const struct node *form, unsigned depth)
 		call_function(c, lookup_function(c, head), form, depth);
 		return;
 	}
+	// an expression in statement position runs for what it does, as an if or a function call in a function body
+	if (!is_statement_head(head)) {
+		(void)eval(c, form);
+		return;
+	}
 	fail(c, form->line, "unsupported form '%s'", head);
+}
+
+static bool
+is_statement_head(const char *name)
+{
+	static const char *const heads[] = { "allow", "deny", "begin", "define", "import", "version", "debug", "trace",
+	    "when", "unless", "with-filter" };
+
+	for (size_t i = 0; i < sizeof(heads) / sizeof(heads[0]); i++) {
+		if (strcmp(heads[i], name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool
+is_filter_head(const char *name)
+{
+	static const char *const heads[] = { "literal", "path", "path-literal", "subpath", "regex", "path-regex", "prefix",
+	    "path-prefix", "require-any", "require-all", "extension", "extension-class", "remote", "local" };
+
+	for (size_t i = 0; i < sizeof(heads) / sizeof(heads[0]); i++) {
+		if (strcmp(heads[i], name) == 0) {
+			return true;
+		}
+	}
+	return is_non_path_filter(name);
+}
+
+// (let name ((var init)...) body...): name becomes a function of the vars for the body, called once with the inits.
+// The body recurses through it, (loop (+ i 1)), up to the nesting limit
+static bool
+named_let(struct compiler *c, const struct node *n, bool statement, unsigned depth, struct value *out)
+{
+	const struct node *bindings = n->items[2];
+	struct node *define, *signature, *name;
+	size_t saved = c->binding_count;
+
+	out->kind = VALUE_NONE;
+	if (bindings->type != NODE_LIST) {
+		fail(c, n->line, "let expects (name value) pairs");
+		return false;
+	}
+	// the function form, (define (name vars...) body...), shares the body nodes with the let it came from.
+	// It stays defined after the let and is not freed: a few nodes per named let per compile
+	define = node_new(c, NODE_LIST);
+	signature = node_new(c, NODE_LIST);
+	name = node_new(c, NODE_SYMBOL);
+	if (define == NULL || signature == NULL || name == NULL) {
+		return false;
+	}
+	name->text = n->items[1]->text;
+	signature->items = calloc(bindings->count + 1, sizeof(struct node *));
+	define->items = calloc(n->count - 1, sizeof(struct node *));
+	if (signature->items == NULL || define->items == NULL) {
+		fail(c, n->line, "out of memory");
+		return false;
+	}
+	signature->items[signature->count++] = name;
+	for (size_t i = 0; i < bindings->count; i++) {
+		const struct node *pair = bindings->items[i];
+
+		if (pair->type != NODE_LIST || pair->count != 2 || pair->items[0]->type != NODE_SYMBOL) {
+			fail(c, pair->line, "let expects (name value) pairs");
+			return false;
+		}
+		signature->items[signature->count++] = pair->items[0];
+	}
+	define->items[define->count++] = n->items[0];
+	define->items[define->count++] = signature;
+	for (size_t i = 3; i < n->count; i++) {
+		define->items[define->count++] = n->items[i];
+	}
+	define_function(c, define);
+	if (c->failed) {
+		return false;
+	}
+	// the first pass: the inits bound, the body run as statements or for its value
+	for (size_t i = 0; i < bindings->count && !c->failed; i++) {
+		struct value v = eval(c, bindings->items[i]->items[1]);
+
+		if (!c->failed) {
+			push_binding(c, n->line, bindings->items[i]->items[0]->text, v);
+		}
+	}
+	for (size_t i = 3; i < n->count && !c->failed; i++) {
+		if (statement) {
+			compile_form(c, n->items[i], depth + 1);
+		} else {
+			*out = eval(c, n->items[i]);
+		}
+	}
+	c->binding_count = saved;
+	return !c->failed;
 }
 
 // parses and compiles one profile text, keeping its nodes alive until sbpl_compile returns
@@ -1400,12 +1908,25 @@ sbpl_compile(const char *source, const char *const parameters[], const char *imp
 	*error = NULL;
 
 	compile_source(&c, source, NULL, 0);
+	if (!c.failed && c.window_server_socket != NULL) {
+		emit_rule(&c, c.window_server_line, SB_OP_NETWORK_OUTBOUND, SB_ACTION_ALLOW, SB_FILTER_UNIX_LITERAL,
+		    c.window_server_socket);
+	}
 
 	if (!c.failed) {
+		uint32_t supported_ops = c.has_signal ? SB_OP_ALL : SB_OP_ALL & ~SB_OP_SIGNAL;
+		if (!c.has_mach_lookup) {
+			supported_ops &= ~SB_OP_MACH_LOOKUP;
+		}
+		for (size_t i = 0; i < c.rule_count; i++) {
+			c.rules[i].ops &= supported_ops;
+		}
 		size_t rules_size = c.rule_count * sizeof(struct sb_rule);
 		struct sb_profile_header header = {
 			.magic = SB_PROFILE_MAGIC,
-			.version = SB_PROFILE_VERSION,
+			.version = c.has_transport ? SB_PROFILE_VERSION_TRANSPORT :
+			    (c.has_mach_lookup ? SB_PROFILE_VERSION_MACH :
+			    (c.has_signal ? SB_PROFILE_VERSION_SIGNAL : SB_PROFILE_VERSION)),
 			.default_action = SB_ACTION_ALLOW,
 			.rule_count = (uint32_t)c.rule_count,
 			.strings_size = (uint32_t)c.strings_size,

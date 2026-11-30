@@ -25,6 +25,9 @@
 
 #define SB_PROFILE_MAGIC      0x42535044 /* "PDSB" */
 #define SB_PROFILE_VERSION    1
+#define SB_PROFILE_VERSION_SIGNAL 2
+#define SB_PROFILE_VERSION_MACH   3
+#define SB_PROFILE_VERSION_TRANSPORT 4
 #define SB_PROFILE_MAX_SIZE   (4 * 1024 * 1024)
 
 /* Operations a rule covers. */
@@ -38,6 +41,8 @@
 #define SB_OP_PROCESS_EXEC        0x0080
 #define SB_OP_NETWORK_OUTBOUND    0x0100
 #define SB_OP_NETWORK_INBOUND     0x0200
+#define SB_OP_SIGNAL              0x0400 /* version 2 */
+#define SB_OP_MACH_LOOKUP         0x0800 /* version 3 */
 
 #define SB_OP_FILE_READ_ALL   (SB_OP_FILE_READ_DATA | SB_OP_FILE_READ_METADATA)
 #define SB_OP_FILE_WRITE_ALL  (SB_OP_FILE_WRITE_DATA | SB_OP_FILE_WRITE_CREATE | \
@@ -45,7 +50,7 @@
                                SB_OP_FILE_WRITE_ATTR)
 #define SB_OP_FILE_ALL        (SB_OP_FILE_READ_ALL | SB_OP_FILE_WRITE_ALL)
 #define SB_OP_NETWORK_ALL     (SB_OP_NETWORK_OUTBOUND | SB_OP_NETWORK_INBOUND)
-#define SB_OP_ALL             (SB_OP_FILE_ALL | SB_OP_PROCESS_EXEC | SB_OP_NETWORK_ALL)
+#define SB_OP_ALL             (SB_OP_FILE_ALL | SB_OP_PROCESS_EXEC | SB_OP_NETWORK_ALL | SB_OP_SIGNAL | SB_OP_MACH_LOOKUP)
 
 /* What a rule matches. Path filters also match AF_UNIX socket paths. */
 #define SB_FILTER_ANY          0
@@ -55,7 +60,19 @@
 #define SB_FILTER_IP           4 /* any AF_INET or AF_INET6 address */
 #define SB_FILTER_IP_LOCALHOST 5 /* a loopback address */
 #define SB_FILTER_UNIX_LITERAL 6 /* AF_UNIX socket path is exactly the string */
-#define SB_FILTER_MAX          SB_FILTER_UNIX_LITERAL
+#define SB_FILTER_SIGNAL_SELF         7 /* version 2 */
+#define SB_FILTER_SIGNAL_SAME_SANDBOX 8 /* version 2 */
+#define SB_FILTER_MACH_GLOBAL_NAME    9 /* version 3 */
+#define SB_FILTER_MACH_LOCAL_NAME     10 /* version 3 */
+#define SB_FILTER_TCP                 11
+#define SB_FILTER_TCP_LOCALHOST       12
+#define SB_FILTER_UDP                 13
+#define SB_FILTER_UDP_LOCALHOST       14
+#define SB_FILTER_MAX          SB_FILTER_UDP_LOCALHOST
+/* Compiled for consumers with separate XPC lookup handling. The native kext
+ * rejects this filter until it mediates XPC-domain lookups. */
+#define SB_FILTER_XPC_SERVICE_NAME   15
+#define SB_FILTER_XPC_SERVICE_REGEX  16
 
 #define SB_ACTION_ALLOW 0
 #define SB_ACTION_DENY  1
