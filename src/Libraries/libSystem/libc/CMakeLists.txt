@@ -393,6 +393,7 @@ target_sources(libc_static PRIVATE
     gen/crypt_sha512.c           # the $6$ SHA-512 scheme crypt() hands off to, over corecrypto
     gen/FreeBSD/readpassphrase.c # _readpassphrase/_getpass (passwd(1) prompts with it)
     string/FreeBSD/strnstr.c     # _strnstr
+    string/FreeBSD/timingsafe_bcmp.c # _timingsafe_bcmp
     os/pd_assumes.c               # os_assumes/os_assert real-contract impl (see file comment: real os/assumes.c needs firehose/os_log private ABI logd doesn't back here)
     emulated/lchflags.c           # _lchflags (real launchctl.c)
     emulated/brk.c                # _sbrk/_brk (e2fsck resource tracking)

@@ -2034,6 +2034,7 @@ _mach_get_times
 _mach_port_names
 _mach_port_get_refs
 _bcmp
+_timingsafe_bcmp
 _gethostbyname2
 _cosh
 _coshf
