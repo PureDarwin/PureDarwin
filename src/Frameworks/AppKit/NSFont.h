@@ -12,6 +12,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFontDescriptor;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 // Provides an extendable translation scheme for apps that use non-standard fonts in UI elements
 @interface NSNibFontNameTranslator : NSObject {
 }
@@ -20,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)translateFromNibFontName:(NSString *)fontName;
 
 @end
+
+APPKIT_EXPORT const CGFloat *NSFontIdentityMatrix;
 
 typedef NSUInteger NSGlyph;
 
@@ -74,10 +79,10 @@ typedef enum {
 + (void)setUserFont:(NSFont *)value;
 + (void)setUserFixedPitchFont:(NSFont *)value;
 
-+ (NSFont *)fontWithName:(NSString *)name size:(CGFloat)size;
-+ (NSFont *)fontWithName:(NSString *)name matrix:(const CGFloat *)matrix;
-+ (NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size;
-+ (NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size textTransform:(NSAffineTransform *)transform;
++ (nullable NSFont *)fontWithName:(NSString *)name size:(CGFloat)size;
++ (nullable NSFont *)fontWithName:(NSString *)name matrix:(const CGFloat *)matrix;
++ (nullable NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size;
++ (nullable NSFont *)fontWithDescriptor:(NSFontDescriptor *)descriptor size:(CGFloat)size textTransform:(NSAffineTransform *)transform;
 
 + (NSArray *)preferredFontNames;
 + (void)setPreferredFontNames:(NSArray *)fontNames;
@@ -89,8 +94,8 @@ typedef enum {
 - (NSFontRenderingMode)renderingMode;
 - (NSCharacterSet *)coveredCharacterSet;
 - (NSStringEncoding)mostCompatibleStringEncoding;
-- (NSString *)familyName;
-- (NSString *)displayName;
+- (nullable NSString *)familyName;
+- (nullable NSString *)displayName;
 - (NSFontDescriptor *)fontDescriptor;
 
 - (NSFont *)printerFont;
@@ -144,3 +149,6 @@ typedef enum {
 @end
 
 int NSConvertGlyphsToPackedGlyphs(NSGlyph *glyphs, int length, NSMultibyteGlyphPacking packing, char *output);
+
+
+NS_ASSUME_NONNULL_END

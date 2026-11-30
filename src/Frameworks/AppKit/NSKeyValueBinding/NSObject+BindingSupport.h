@@ -74,6 +74,8 @@ APPKIT_EXPORT NSString *const NSConditionallySetsEnabledBindingOption;
 APPKIT_EXPORT NSString *const NSConditionallySetsEditableBindingOption;
 APPKIT_EXPORT NSString *const NSContinuouslyUpdatesValueBindingOption;
 APPKIT_EXPORT NSString *const NSDisplayPatternBindingOption;
+APPKIT_EXPORT NSString *const NSDisplayNameBindingOption;
+APPKIT_EXPORT NSString *const NSNotApplicablePlaceholderBindingOption;
 
 enum {
     kNSBindingDebugLogLevel1 = 1,

@@ -252,6 +252,7 @@ CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxes(CTFontRef font);
 CORETEXT_EXPORT CFDictionaryRef CTFontCopyVariation(CTFontRef font);
 CORETEXT_EXPORT CFArrayRef CTFontCopyFeatures(CTFontRef font);
 CORETEXT_EXPORT CFArrayRef CTFontCopyFeatureSettings(CTFontRef font);
+CORETEXT_EXPORT uint32_t CTFontGetPlatformFont(CTFontRef font, CTFontDescriptorRef *attributes);
 CORETEXT_EXPORT CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef *attributes);
 CORETEXT_EXPORT CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options);
 CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table, CTFontTableOptions options);

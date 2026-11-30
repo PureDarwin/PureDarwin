@@ -27,6 +27,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned length,
   BOOL lossy,unsigned *resultLength,NSZone *zone);
 
+static const CGFloat identityMatrix[6] = { 1, 0, 0, 1, 0, 0 };
+const CGFloat *NSFontIdentityMatrix = identityMatrix;
+
 @implementation NSNibFontNameTranslator
 // It seems the default mapping should really go to some platform specific place
 -(NSString *)translateToNibFontName:(NSString *)name {
@@ -372,7 +375,7 @@ static NSLock *_cacheLock=nil;
     CGFloat              size=[keyed decodeFloatForKey:@"NSSize"];
     // int                flags=[keyed decodeIntForKey:@"NSfFlags"]; // ?
 
-    [self dealloc];
+    [self release];
 
     NSFont *realFont = [[NSFont fontWithName:name size:size] retain];
        O2FontLog(@"coded font name: %@ translated font name: %@ rendered font: %@", fontName, name, realFont);
@@ -567,7 +570,8 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
         if (familyName == nil) {
                 familyName = _name;
         }
-   return familyName;
+   // the caller may outlive this font, which owns _name
+   return [[familyName retain] autorelease];
 }
 
 -(NSString *)displayName {

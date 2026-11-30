@@ -14,6 +14,13 @@ APPKIT_EXPORT NSString *const NSWorkspaceActiveSpaceDidChangeNotification;
 
 @class NSImage, NSView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_OPTIONS(NSUInteger, NSWorkspaceIconCreationOptions) {
+    NSExcludeQuickDrawElementsIconCreationOption = 1 << 1,
+    NSExclude10_4ElementsIconCreationOption = 1 << 2
+};
+
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidMountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceWillUnmountNotification;
@@ -49,14 +56,15 @@ APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 - (NSNotificationCenter *)notificationCenter;
 
 - (NSImage *)iconForFile:(NSString *)path;
+- (BOOL)setIcon:(nullable NSImage *)icon forFile:(NSString *)path options:(NSWorkspaceIconCreationOptions)options;
 - (NSImage *)iconForFiles:(NSArray *)array;
 - (NSImage *)iconForFileType:(NSString *)type;
 - (NSString *)localizedDescriptionForType:(NSString *)type;
 - (BOOL)filenameExtension:(NSString *)extension isValidForType:(NSString *)type;
 - (NSString *)preferredFilenameExtensionForType:(NSString *)type;
 - (BOOL)type:(NSString *)type conformsToType:(NSString *)conformsToType;
-- (NSString *)typeOfFile:(NSString *)path error:(NSError **)error;
-- (NSString *)fullPathForApplication:(NSString *)appName;
+- (nullable NSString *)typeOfFile:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSString *)fullPathForApplication:(NSString *)appName;
 
 - (BOOL)openFile:(NSString *)path;
 - (BOOL)openFile:(NSString *)path withApplication:(NSString *)application;
@@ -65,8 +73,8 @@ APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 - (BOOL)openFile:(NSString *)path withApplication:(NSString *)application andDeactivate:(BOOL)deactivate;
 - (BOOL)openURL:(NSURL *)url;
 
-- (BOOL)selectFile:(NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath;
-- (void)activateFileViewerSelectingURLs:(NSArray *)fileURLs;
+- (BOOL)selectFile:(nullable NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath;
+- (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs NS_SWIFT_NAME(activateFileViewerSelecting(_:));
 - (void)slideImage:(NSImage *)image from:(NSPoint)from to:(NSPoint)to;
 - (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag;
 
@@ -111,3 +119,6 @@ APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 - (BOOL)isFileHiddenAtPath:(NSString *)path;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

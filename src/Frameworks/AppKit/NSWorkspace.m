@@ -210,6 +210,11 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
    return [self iconForFileType:extension];
 }
 
+- (BOOL)setIcon:(NSImage *)icon forFile:(NSString *)path options:(NSWorkspaceIconCreationOptions)options {
+    // Custom file icons require filesystem metadata that NSWorkspace does not store yet.
+    return NO;
+}
+
 -(NSImage *)iconForFiles:(NSArray *)array {
    if([array count]==1)
     return [self iconForFile:[array objectAtIndex:0]];

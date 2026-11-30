@@ -38,6 +38,8 @@ NSString * const NSConditionallySetsEnabledBindingOption=@"NSConditionallySetsEn
 NSString * const NSConditionallySetsEditableBindingOption=@"NSConditionallySetsEditable"; // Do not change.
 NSString * const NSContinuouslyUpdatesValueBindingOption=@"NSContinuouslyUpdatesValue"; // Do not change.
 NSString * const NSDisplayPatternBindingOption=@"NSDisplayPattern"; // Do not change.
+NSString * const NSDisplayNameBindingOption=@"NSDisplayName";
+NSString * const NSNotApplicablePlaceholderBindingOption=@"NSNotApplicablePlaceholder";
 
 
 

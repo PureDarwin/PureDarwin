@@ -605,10 +605,12 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font,CTFontOrientation orientat
 }
 
 CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font,const CGGlyph *glyphs,CGRect *rects,CFIndex count,CFOptionFlags options) {
-   CGSize advances[count>0 ? count : 1];
+   CGSize *advances=count>0 ? malloc(sizeof(CGSize)*count) : NULL;
    CGFloat ascent=CTFontGetAscent(font),descent=CTFontGetDescent(font);
    CGRect total=CGRectZero;
 
+   if(advances==NULL)
+    return total;
    // without an 'opbd' table the optical bounds are the advance boxes
    CTFontGetAdvancesForGlyphs(font,kCTFontOrientationHorizontal,glyphs,advances,count);
    for(CFIndex i=0;i<count;i++){
@@ -618,36 +620,66 @@ CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font,const CGGlyph *glyphs,CGRe
      rects[i]=r;
     total=i==0 ? r : CGRectUnion(total,r);
    }
+   free(advances);
    return total;
 }
 
 double CTFontGetAdvancesForGlyphs(CTFontRef font,CTFontOrientation orientation,const CGGlyph *glyphs,CGSize *advances,CFIndex count) {
-   CGSize local[count>0 ? count : 1];
-   CGSize *out=advances ? advances : local;
+   // a whole font's glyphs can be asked at once, too many for the stack
+   CGSize *scratch=NULL;
+   CGSize *out=advances;
    double total=0;
 
-   [font getAdvancements:out forGlyphs:glyphs count:(unsigned)count];
+   if(count<=0)
+    return 0;
+   if(out==NULL){
+    scratch=malloc(sizeof(CGSize)*count);
+    if(scratch==NULL)
+     return 0;
+    out=scratch;
+   }
+   CTFace *face=[font _ctFace];
+
+   if(face!=NULL){
+    // under the face's lock like the other glyph measures, strikes of one font are asked from several threads
+    CGFloat s=CTFontGetSize(font)/face->unitsPerEm;
+
+    pthread_mutex_lock(&face->lock);
+    for(CFIndex i=0;i<count;i++){
+     CGFloat advance=0;
+
+     if(FT_Load_Glyph(face->ft,glyphs[i],FT_LOAD_NO_SCALE|FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP)==0)
+      advance=face->ft->glyph->metrics.horiAdvance*s;
+     out[i]=CGSizeMake(advance,0);
+    }
+    pthread_mutex_unlock(&face->lock);
+   }
+   else
+    [font _ctGetAdvancements:out forGlyphs:glyphs count:(unsigned)count];
    for(CFIndex i=0;i<count;i++)
     total+=out[i].width;
+   free(scratch);
    return total;
 }
 
 void CTFontGetVerticalTranslationsForGlyphs(CTFontRef font,const CGGlyph *glyphs,CGSize *translations,CFIndex count) {
    CGFloat ascent=CTFontGetAscent(font);
-   CGSize advances[count>0 ? count : 1];
+   CGSize *advances=count>0 ? malloc(sizeof(CGSize)*count) : NULL;
 
+   if(advances==NULL)
+    return;
    // the translation that centers a glyph on the vertical baseline
    CTFontGetAdvancesForGlyphs(font,kCTFontOrientationHorizontal,glyphs,advances,count);
    for(CFIndex i=0;i<count;i++)
     translations[i]=CGSizeMake(-advances[i].width/2,-ascent);
+   free(advances);
 }
 
 CGPathRef CTFontCreatePathForGlyph(CTFontRef self,CGGlyph glyph,const CGAffineTransform *xform) {
    return (CGPathRef)[self createPathForGlyph:glyph transform:(CGAffineTransform *)xform];
 }
 
-// CTFontDrawGlyphs positions are absolute user-space origins. Onyx2D only has a
-// current-text-position glyph call, so set each origin explicitly.
+// Onyx2D only has a current-text-position glyph call, so each origin is mapped through the text matrix and set explicitly.
 void CTFontDrawGlyphs(CTFontRef font,const CGGlyph *glyphs,const CGPoint *positions,size_t count,CGContextRef context) {
    CGFontRef graphics=[font graphicsFont];
 
@@ -684,11 +716,18 @@ void CTFontDrawGlyphs(CTFontRef font,const CGGlyph *glyphs,const CGPoint *positi
     for(size_t i=0;i<size;i++)
      before+=data[i];
    }
+   // positions are in text space: the text matrix, its translation being the current text position, maps them to user space
+   CGAffineTransform matrix=CGContextGetTextMatrix(context);
+
    CGContextSaveGState(context);
    CGContextSetFont(context,graphics);
    CGContextSetFontSize(context,CTFontGetSize(font));
-   for(size_t i=0;i<count;i++)
-    CGContextShowGlyphsAtPoint(context,positions[i].x,positions[i].y,glyphs+i,1);
+   for(size_t i=0;i<count;i++){
+    CGPoint origin=CGPointApplyAffineTransform(positions[i],matrix);
+
+    CGContextShowGlyphsAtPoint(context,origin.x,origin.y,glyphs+i,1);
+   }
+   CGContextSetTextMatrix(context,matrix);
    CGContextRestoreGState(context);
    if(trace){
     uint64_t after=0;
@@ -828,6 +867,13 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font) {
    return settings ? settings : CFArrayCreate(NULL,NULL,0,&kCFTypeArrayCallBacks);
 }
 
+uint32_t CTFontGetPlatformFont(CTFontRef font, CTFontDescriptorRef *attributes) {
+   // The font backend provides CGFont references but has no ATS font handles.
+   if(attributes)
+    *attributes=NULL;
+   return 0;
+}
+
 CGFontRef CTFontCopyGraphicsFont(CTFontRef font,CTFontDescriptorRef *attributes) {
    CGFontRef graphics=[font graphicsFont];
 
@@ -869,4 +915,9 @@ CFDataRef CTFontCopyTable(CTFontRef font,CTFontTableTag table,CTFontTableOptions
    }
    pthread_mutex_unlock(&face->lock);
    return data;
+}
+
+// the axes with no localized names resolved, which these are not anyway
+CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font) {
+   return CTFontCopyVariationAxes(font);
 }
