@@ -9,6 +9,7 @@
 , zlib
 , freetype
 , nativeMesonTools
+, ldid
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:
@@ -71,6 +72,7 @@ stdenv.mkDerivation {
       for dylib in "$out"/lib/*.dylib; do
         [ -L "$dylib" ] && continue
         "$INT" -id "/usr/lib/$(basename "$dylib")" "$dylib"
+        ${ldid}/bin/ldid -S "$dylib"
       done
 
       mkdir -p "$out/usr/lib"

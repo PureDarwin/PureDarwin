@@ -6,6 +6,7 @@
 , pkg-config
 , nativeMesonTools
 , darwinCrossToolchain
+, ldid
 , nativeLd
 , libSystem
 , libcxxDylib
@@ -92,6 +93,7 @@ EOF
     # framework re-exports it, so it has to answer to its runtime name.
     ${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool \
       -id /usr/lib/libGLU.1.dylib "$out/usr/lib/libGLU.1.dylib"
+    ${ldid}/bin/ldid -S "$(readlink -f "$out/usr/lib/libGLU.1.dylib")"
     runHook postInstall
   '';
 

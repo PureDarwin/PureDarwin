@@ -3,6 +3,7 @@
 , darwinCrossToolchain
 , targetTriple ? "x86_64-apple-darwin20.4"
 , nativeLd
+, ldid
 , libSystem
 ,  # armv6 is 32-bit: no chained fixups, and -mmacosx-version-min does not
    # apply to a plain darwin triple.
@@ -97,6 +98,7 @@ stdenv.mkDerivation {
         ${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool \
           -change "$dep" "/usr/lib/$dep" "$f" 2>/dev/null || true
       done
+      ${ldid}/bin/ldid -S "$f"
     done
     ln -s libicuuc.76.1.dylib $out/usr/lib/libicuuc.76.dylib
     ln -s libicudata.76.1.dylib $out/usr/lib/libicudata.76.dylib

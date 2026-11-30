@@ -13,6 +13,7 @@
 , freetype
 , expat
 , nativeMesonTools
+, ldid
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:
@@ -134,6 +135,11 @@ EOF
     patch_string "$fclib" "$out/etc/fonts" "/etc/fonts"
     patch_string "$fclib" "$out/share/fontconfig/conf.avail" "/usr/share/fontconfig/conf.avail"
     patch_string "$fclib" "$out/var/cache/fontconfig" "/var/cache/fontconfig"
+
+    for dylib in "$out"/lib/*.dylib; do
+      [ -L "$dylib" ] && continue
+      ${ldid}/bin/ldid -S "$dylib"
+    done
 
     runHook postInstall
   '';

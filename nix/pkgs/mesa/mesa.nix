@@ -10,6 +10,7 @@
 , bison
 , flex
 , nativeMesonTools
+, ldid
 , darwinCrossToolchain
 , nativeLd
 , libSystem
@@ -491,6 +492,10 @@ EOF
       [ -e "$icd" ] || continue
       sed -i "s|\"library_path\": \".*/\([^/]*\.dylib\)\"|\"library_path\": \"/usr/lib/\1\"|" "$icd"
     done
+
+    while IFS= read -r -d "" dylib; do
+      ${ldid}/bin/ldid -S "$dylib"
+    done < <(find "$out/usr/lib" -type f -name '*.dylib' -print0)
 
     runHook postInstall
   '';

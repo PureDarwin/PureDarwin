@@ -9,6 +9,7 @@
 , libcxxDylib
 , libcxxabiDylib
 , nativeMesonTools
+, ldid
 , llvmSrc
 , llvmVersion
 , nativeTblgen
@@ -161,6 +162,11 @@ LLVMCONFIG
         [ -e "$other" ] || continue
         "$INT" -change "@rpath/$base" "/usr/lib/$base" "$other" 2>/dev/null || true
       done
+    done
+
+    for dylib in "$out"/usr/lib/*.dylib; do
+      [ -f "$dylib" ] && [ ! -L "$dylib" ] || continue
+      ${ldid}/bin/ldid -S "$dylib"
     done
 
     runHook postInstall

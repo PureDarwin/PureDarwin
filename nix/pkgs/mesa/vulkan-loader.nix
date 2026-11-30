@@ -7,6 +7,7 @@
 , nativeLd
 , libSystem
 , nativeMesonTools
+, ldid
 , pkg-config
 , libX11 ? null
 , libxcb ? null
@@ -102,6 +103,7 @@ stdenv.mkDerivation {
       [ -L "$dylib" ] && continue
       [ -e "$dylib" ] || continue
       "$INT" -id "/usr/lib/$(basename "$dylib")" "$dylib" 2>/dev/null || true
+      ${ldid}/bin/ldid -S "$dylib"
     done
 
     runHook postInstall
