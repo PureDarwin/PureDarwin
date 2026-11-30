@@ -41,6 +41,12 @@ __isfinite(double d)
 }
 
 OLM_DLLEXPORT int
+__isfinited(double d)
+{
+	return (__isfinite(d));
+}
+
+OLM_DLLEXPORT int
 __isfinitef(float f)
 {
 	union IEEEf2bits u;

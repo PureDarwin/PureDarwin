@@ -1374,6 +1374,10 @@ _feholdexcept
 _fesetexceptflag
 _fegetenv
 _fesetenv
+___isfinited
+___isfinitef
+___isinfd
+___isnand
 _hypot
 _hypotf
 _log

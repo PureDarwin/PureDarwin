@@ -44,6 +44,12 @@ OLM_DLLEXPORT int
 #endif
 
 OLM_DLLEXPORT int
+__isnand(double d)
+{
+	return ((isnan)(d));
+}
+
+OLM_DLLEXPORT int
 __isnanf(float f)
 {
 	union IEEEf2bits u;
@@ -64,4 +70,12 @@ __isnanl(long double e)
 }
 #endif
 
+#ifdef __APPLE__
+OLM_DLLEXPORT int
+(isnanf)(float f)
+{
+	return (__isnanf(f));
+}
+#else
 __weak_reference(__isnanf, isnanf);
+#endif

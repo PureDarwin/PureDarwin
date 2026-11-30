@@ -43,6 +43,12 @@ OLM_DLLEXPORT int
 #endif
 
 OLM_DLLEXPORT int
+__isinfd(double d)
+{
+	return ((isinf)(d));
+}
+
+OLM_DLLEXPORT int
 __isinff(float f)
 {
 	union IEEEf2bits u;
@@ -63,4 +69,12 @@ __isinfl(long double e)
 }
 #endif
 
+#ifdef __APPLE__
+OLM_DLLEXPORT int
+(isinff)(float f)
+{
+	return (__isinff(f));
+}
+#else
 __weak_reference(__isinff, isinff);
+#endif
