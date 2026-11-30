@@ -323,6 +323,7 @@ target_sources(libsystem_kernel_static PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/clock_reply.c
     ${CMAKE_CURRENT_BINARY_DIR}/clock.c
     ${CMAKE_CURRENT_BINARY_DIR}/exc_user.c
+    ${CMAKE_CURRENT_BINARY_DIR}/exc_server.c
     ${CMAKE_CURRENT_BINARY_DIR}/host_priv.c
     ${CMAKE_CURRENT_BINARY_DIR}/host_security.c
     ${CMAKE_CURRENT_BINARY_DIR}/lock_set.c

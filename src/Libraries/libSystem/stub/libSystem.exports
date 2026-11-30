@@ -534,6 +534,11 @@ _mach_port_set_context
 _mach_port_set_mscount
 _mach_msg_send
 _mach_msg_server_once
+_exc_server
+_exc_server_routine
+_exception_raise
+_exception_raise_state
+_exception_raise_state_identity
 _host_reboot
 _kext_request
 _host_set_exception_ports
