@@ -40,10 +40,9 @@ let
     "objc-sel-set" "objc-sync" "objc-typeencoding" "objc-weak" "objc-zalloc"
     "Object" "Protocol"
   ];
-  # x86_64 assembly.
+  # Assembly linked into libobjc itself.
   asmSrcs = if targetTriple == "arm64-apple-darwin20.4" then [
     "Messengers.subproj/objc-msg-arm64"
-    "objc-blocktramps-arm64"
     "objc-sel-table"
   ] else if targetTriple == "riscv64-apple-darwin20.4" then [
     # the block trampolines go in their own dylib, see trampSrcs
@@ -56,13 +55,16 @@ let
     "objc-sel-table"
   ] else [
     "Messengers.subproj/objc-msg-x86_64"
-    "objc-blocktramps-x86_64"
     "objc-sel-table"
   ];
   # objc-block-trampolines.mm dlopens these from /usr/lib/libobjc-trampolines.dylib
   # and remaps its __TEXT, so they need a dylib of their own like Apple's
-  trampSrcs = lib.optionals (targetTriple == "riscv64-apple-darwin20.4") [
+  trampSrcs = if targetTriple == "arm64-apple-darwin20.4" then [
+    "objc-blocktramps-arm64"
+  ] else if targetTriple == "riscv64-apple-darwin20.4" then [
     "objc-blocktramps-riscv64"
+  ] else lib.optionals (lib.hasPrefix "x86_64-" targetTriple) [
+    "objc-blocktramps-x86_64"
   ];
 in
 stdenv.mkDerivation {
