@@ -222,6 +222,32 @@ CMVideoDimensions CMVideoFormatDescriptionGetDimensions(CMVideoFormatDescription
     return isA(desc, FormatID()) ? desc->dimensions : (CMVideoDimensions){ 0, 0 };
 }
 
+static Boolean apertureNumber(CFDictionaryRef aperture, CFStringRef key, double *value)
+{
+    CFTypeRef number = CFDictionaryGetValue(aperture, key);
+    return number && CFGetTypeID(number) == CFNumberGetTypeID() &&
+           CFNumberGetValue(number, kCFNumberDoubleType, value);
+}
+
+CGRect CMVideoFormatDescriptionGetCleanAperture(CMVideoFormatDescriptionRef desc, Boolean originIsAtTopLeft)
+{
+    CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(desc);
+    CGRect full = { { 0, 0 }, { dimensions.width, dimensions.height } };
+    CFDictionaryRef aperture = CMFormatDescriptionGetExtension(desc, CFSTR("CleanAperture"));
+    if (!aperture)
+        aperture = CMFormatDescriptionGetExtension(desc, CFSTR("CVCleanAperture"));
+    double width, height, horizontal = 0, vertical = 0;
+    if (!aperture || CFGetTypeID(aperture) != CFDictionaryGetTypeID() ||
+        !apertureNumber(aperture, CFSTR("Width"), &width) ||
+        !apertureNumber(aperture, CFSTR("Height"), &height) || !(width > 0 && height > 0))
+        return full;
+    apertureNumber(aperture, CFSTR("HorizontalOffset"), &horizontal);
+    apertureNumber(aperture, CFSTR("VerticalOffset"), &vertical);
+    return (CGRect){ { (dimensions.width - width) / 2 + horizontal,
+                       (dimensions.height - height) / 2 + (originIsAtTopLeft ? vertical : -vertical) },
+                     { width, height } };
+}
+
 // the avcC record: version, profile, compat, level, length size, then counted SPS and PPS arrays
 OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(CMFormatDescriptionRef desc, size_t index, const uint8_t **pointerOut,
                                                             size_t *sizeOut, size_t *countOut, int *headerLengthOut)
@@ -363,6 +389,16 @@ OSStatus CMSampleBufferCreate(CFAllocatorRef allocator, CMBlockBufferRef dataBuf
     return noErr;
 }
 
+OSStatus CMSampleBufferCreateReady(CFAllocatorRef allocator, CMBlockBufferRef dataBuffer,
+                                   CMFormatDescriptionRef formatDescription, CMItemCount numSamples,
+                                   CMItemCount numSampleTimingEntries, const CMSampleTimingInfo *sampleTimingArray,
+                                   CMItemCount numSampleSizeEntries, const size_t *sampleSizeArray,
+                                   CMSampleBufferRef *sampleBufferOut)
+{
+    return CMSampleBufferCreate(allocator, dataBuffer, true, NULL, NULL, formatDescription, numSamples,
+                                numSampleTimingEntries, sampleTimingArray, numSampleSizeEntries, sampleSizeArray, sampleBufferOut);
+}
+
 OSStatus CMSampleBufferCreateForImageBuffer(CFAllocatorRef allocator, CVImageBufferRef imageBuffer, Boolean dataReady,
                                             CMSampleBufferMakeDataReadyCallback makeDataReadyCallback, void *makeDataReadyRefcon,
                                             CMVideoFormatDescriptionRef formatDescription, const CMSampleTimingInfo *sampleTiming,
@@ -370,10 +406,12 @@ OSStatus CMSampleBufferCreateForImageBuffer(CFAllocatorRef allocator, CVImageBuf
 {
     if (sampleBufferOut == NULL || imageBuffer == NULL || formatDescription == NULL || sampleTiming == NULL)
         return kCMSampleBufferError_RequiredParameterMissing;
-    OSStatus err = CMSampleBufferCreate(allocator, NULL, dataReady, makeDataReadyCallback, makeDataReadyRefcon, formatDescription,
+    OSStatus err = CMSampleBufferCreate(allocator, NULL, false, makeDataReadyCallback, makeDataReadyRefcon, formatDescription,
                                         1, 1, sampleTiming, 0, NULL, sampleBufferOut);
-    if (err == noErr)
+    if (err == noErr) {
         (*sampleBufferOut)->image = (CVImageBufferRef)CFRetain(imageBuffer);
+        (*sampleBufferOut)->dataReady = dataReady;
+    }
     return err;
 }
 

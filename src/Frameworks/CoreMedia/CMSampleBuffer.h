@@ -114,6 +114,7 @@ OSStatus CMVideoFormatDescriptionCreate(CFAllocatorRef allocator, CMVideoCodecTy
 OSStatus CMVideoFormatDescriptionCreateForImageBuffer(CFAllocatorRef allocator, CVImageBufferRef imageBuffer,
                                                       CMVideoFormatDescriptionRef *formatDescriptionOut);
 CMVideoDimensions CMVideoFormatDescriptionGetDimensions(CMVideoFormatDescriptionRef videoDesc);
+CGRect CMVideoFormatDescriptionGetCleanAperture(CMVideoFormatDescriptionRef videoDesc, Boolean originIsAtTopLeft);
 OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(CMFormatDescriptionRef videoDesc, size_t parameterSetIndex,
                                                             const uint8_t **parameterSetPointerOut, size_t *parameterSetSizeOut,
                                                             size_t *parameterSetCountOut, int *NALUnitHeaderLengthOut);
@@ -124,6 +125,11 @@ OSStatus CMSampleBufferCreate(CFAllocatorRef allocator, CMBlockBufferRef dataBuf
                               CMFormatDescriptionRef formatDescription, CMItemCount numSamples, CMItemCount numSampleTimingEntries,
                               const CMSampleTimingInfo *sampleTimingArray, CMItemCount numSampleSizeEntries,
                               const size_t *sampleSizeArray, CMSampleBufferRef *sampleBufferOut);
+OSStatus CMSampleBufferCreateReady(CFAllocatorRef allocator, CMBlockBufferRef dataBuffer,
+                                   CMFormatDescriptionRef formatDescription, CMItemCount numSamples,
+                                   CMItemCount numSampleTimingEntries, const CMSampleTimingInfo *sampleTimingArray,
+                                   CMItemCount numSampleSizeEntries, const size_t *sampleSizeArray,
+                                   CMSampleBufferRef *sampleBufferOut);
 OSStatus CMSampleBufferCreateReadyWithImageBuffer(CFAllocatorRef allocator, CVImageBufferRef imageBuffer,
                                                   CMVideoFormatDescriptionRef formatDescription, const CMSampleTimingInfo *sampleTiming,
                                                   CMSampleBufferRef *sampleBufferOut);

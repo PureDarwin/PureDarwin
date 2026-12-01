@@ -115,7 +115,7 @@ stdenv.mkDerivation {
 
     # VideoToolbox finds no codecs, AVFoundation no cameras, voices or demuxers, its microphones are the HAL input devices
     $CC $CFLAGS -c ${srcs.VideoToolbox}/VideoToolbox.c -o VideoToolbox.o
-    $CC $LDFLAGS $(fw VideoToolbox) VideoToolbox.o -lCoreMedia -lCoreVideo -lCoreFoundation -lSystem -o VideoToolbox
+    $CC $LDFLAGS $(fw VideoToolbox) VideoToolbox.o -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreFoundation -lSystem -o VideoToolbox
     $CC $CFLAGS -x objective-c -c ${srcs.AVFoundation}/AVFoundation.m -o AVFoundation.o
     # linked to VideoToolbox as on macOS, modules look its symbols up by name once AVFoundation is loaded
     $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o VideoToolbox -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \

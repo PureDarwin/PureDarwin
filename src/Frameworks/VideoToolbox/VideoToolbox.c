@@ -5,6 +5,9 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreMedia/CMSampleBuffer.h>
+#include <CoreGraphics/CGImage.h>
+#include <CoreGraphics/CGDataProvider.h>
+#include <limits.h>
 
 typedef CFTypeRef VTSessionRef;
 typedef struct OpaqueVTDecompressionSession *VTDecompressionSessionRef;
@@ -277,4 +280,47 @@ OSStatus VTDecompressionSessionDecodeFrameWithOutputHandler(VTDecompressionSessi
     if (infoFlagsOut)
         *infoFlagsOut = 0;
     return kVTInvalidSessionErr;
+}
+
+OSStatus VTCreateCGImageFromCVPixelBuffer(CVPixelBufferRef buffer, CFDictionaryRef options, CGImageRef *imageOut)
+{
+    if (!imageOut)
+        return kVTParameterErr;
+    *imageOut = NULL;
+    if (!buffer || options || CFGetTypeID(buffer) != CVPixelBufferGetTypeID())
+        return kVTParameterErr;
+
+    OSType format = CVPixelBufferGetPixelFormatType(buffer);
+    CGBitmapInfo bitmap;
+    if (format == kCVPixelFormatType_32BGRA)
+        bitmap = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+    else if (format == kCVPixelFormatType_32ARGB)
+        bitmap = kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedFirst;
+    else
+        return -12905; // kVTPixelTransferNotSupportedErr
+
+    size_t width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer);
+    size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+    if (!width || !height || width > stride / 4 || height > (size_t)LONG_MAX / stride)
+        return kVTParameterErr;
+
+    CVReturn result = CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    if (result != kCVReturnSuccess)
+        return result;
+    const UInt8 *base = CVPixelBufferGetBaseAddress(buffer);
+    CFDataRef data = base ? CFDataCreate(NULL, base, (CFIndex)(stride * height)) : NULL;
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    if (!data)
+        return -12904; // kVTAllocationFailedErr
+
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    if (provider && space)
+        *imageOut = CGImageCreate(width, height, 8, 32, stride, space, bitmap, provider, NULL, false, kCGRenderingIntentDefault);
+    if (provider)
+        CGDataProviderRelease(provider);
+    if (space)
+        CGColorSpaceRelease(space);
+    return *imageOut ? noErr : -12904;
 }
