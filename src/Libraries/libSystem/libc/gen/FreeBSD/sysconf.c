@@ -677,7 +677,7 @@ yesno:
 #ifdef __APPLE__
 		{
 			long memsize;
-			long pagesize;
+			int pagesize;
 
 			len = sizeof(memsize);
 			if (sysctlbyname("hw.memsize", &memsize, &len, NULL, 0) == -1)
