@@ -7,6 +7,7 @@ SRCS= \
 	CABase.m \
 	CABasicAnimation.m \
 	CALayer.m \
+	CAGradientLayer.m \
 	CALayerContext.m \
 	CAMediaTimingFunction.m \
 	CAPropertyAnimation.m \
@@ -34,6 +35,7 @@ INCS= \
 	CABase.h \
 	CABasicAnimation.h \
 	CALayer.h \
+	CAGradientLayer.h \
 	CALayerContext.h \
 	CAMediaTiming.h \
 	CAMediaTimingFunction.h \

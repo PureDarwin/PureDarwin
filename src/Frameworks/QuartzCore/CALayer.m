@@ -320,6 +320,14 @@ static id lockedRead(id *slot) {
    _contentsScale=value;
 }
 
+-(CGFloat)contentsHeadroom {
+   return _contentsHeadroom;
+}
+
+-(void)setContentsHeadroom:(CGFloat)value {
+   _contentsHeadroom=value;
+}
+
 -(NSString *)magnificationFilter {
    return _magnificationFilter;
 }
@@ -520,6 +528,7 @@ static id lockedRead(id *slot) {
    _minificationFilter=kCAFilterLinear;
    _magnificationFilter=kCAFilterLinear;
    _contentsScale=1.0;
+   _contentsHeadroom=1.0;
    _animations=[[NSMutableDictionary alloc] init];
    _doubleSided=YES;
    _edgeAntialiasingMask=kCALayerLeftEdge|kCALayerRightEdge|kCALayerBottomEdge|kCALayerTopEdge;

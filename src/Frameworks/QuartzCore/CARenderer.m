@@ -323,7 +323,7 @@ static struct {
 } surfaceAPI;
 
 static void loadSurfaceAPI(void) {
-   void *lib=dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface",RTLD_LAZY|RTLD_GLOBAL);
+   void *lib=dlopen("/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface",RTLD_LAZY|RTLD_GLOBAL);
 
    if(lib==NULL)
     return;
@@ -888,6 +888,9 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
     return;
 
    id contents=layer.contents;
+   BOOL surface=contentsIsSurface(contents);
+   if(contents!=nil && !surface && ![contents isKindOfClass:[O2Image class]])
+    contents=nil;
    NSNumber *textureId=[layer _textureId];
    GLuint    texture=[textureId unsignedIntValue];
    GLboolean loadPixelData=GL_FALSE;
@@ -900,7 +903,6 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
      glBindTexture(GL_TEXTURE_2D,texture);
    }
 
-    BOOL surface=contentsIsSurface(contents);
     uint32_t seed=surface ? surfaceAPI.seed((CFTypeRef)contents) : [layer _contentsSeed];
 
     // a surface's pixels change under the same object, an image is replaced, either seed asks for a new upload

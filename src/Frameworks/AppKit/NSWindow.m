@@ -1759,6 +1759,15 @@ static char mouseConfinementRectKey;
     return _isMiniaturized;
 }
 
+-(void)setIsMiniaturized:(BOOL)miniaturized {
+    if (miniaturized == _isMiniaturized)
+        return;
+    if (miniaturized)
+        [self miniaturize:nil];
+    else
+        [self deminiaturize:nil];
+}
+
 -(BOOL)isMovable {
    return _isMovable;
 }

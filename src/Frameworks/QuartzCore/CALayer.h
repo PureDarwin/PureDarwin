@@ -76,6 +76,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
     // bumped on each contents change, so the renderer uploads a new image
     uint32_t _contentsSeed;
     CGFloat _contentsScale;
+    CGFloat _contentsHeadroom;
     BOOL _shouldRasterize;
     CGFloat _rasterizationScale;
     NSString *_contentsGravity;
@@ -122,6 +123,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 @property(copy) NSString *magnificationFilter;
 // backing pixels per point, stored only, the renderer draws at 1
 @property CGFloat contentsScale;
+@property CGFloat contentsHeadroom;
 // rasterizing is a caching hint, PD's renderer draws the layer tree every frame either way
 @property BOOL shouldRasterize;
 @property CGFloat rasterizationScale;

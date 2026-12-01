@@ -1662,7 +1662,7 @@ static CGFloat backingScale(NSView *self){
 }
 
 -(void)_createLayerContextIfNeeded {
-   if([_superview layer]==nil){
+   if(_layerContext==nil && [_superview layer]==nil){
     _layerContext=[[CALayerContext alloc] initWithFrame:[self frame]];
     [_layerContext setDelegate:self];
     [_layerContext setLayer:_layer];
@@ -1825,9 +1825,17 @@ static CGFloat backingScale(NSView *self){
      _layer=nil;
     }
     else {
-     [[_superview layer] replaceSublayer:_layer with:value];
+     CALayer *superlayer=[_superview layer];
+
+     if(superlayer!=nil)
+      [superlayer replaceSublayer:_layer with:value];
      [_layer release];
       _layer=value;
+     configureLayerGeometry(self);
+     if(superlayer==nil){
+      [self _createLayerContextIfNeeded];
+      [_layerContext setLayer:_layer];
+     }
     }
 
     [_subviews makeObjectsPerformSelector:@selector(_addLayerToSuperlayer)];
