@@ -20,6 +20,7 @@
 #include <rs_access.h>
 
 #include "pdnv_port.h"
+#include "pdnv_pci.h"
 
 extern int cpu_number(void);
 extern boolean_t ml_at_interrupt_context(void);
@@ -731,6 +732,20 @@ NvU64 NV_API_CALL
 os_get_max_user_va(void)
 {
 	return 0x00007ffffffff000ull;
+}
+
+// the interface has 32 bits for the address, an RSDP above 4 GiB is reported as missing
+NV_STATUS NV_API_CALL
+os_get_acpi_rsdp_from_uefi(NvU32 *addr)
+{
+	uint64_t phys = pdnv_efi_rsdp();
+
+	if (addr == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+	if (phys == 0 || phys > 0xffffffffull)
+		return NV_ERR_NOT_SUPPORTED;
+	*addr = (NvU32)phys;
+	return NV_OK;
 }
 
 void NV_API_CALL

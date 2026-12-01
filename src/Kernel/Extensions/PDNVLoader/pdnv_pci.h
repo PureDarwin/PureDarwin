@@ -65,6 +65,9 @@ uint32_t pdnv_alloc_cache(void *at);                  // the deferred work threa
 int pdnv_dev_init(void);
 int pdnv_dev_add_gpu(void *nv);
 
+// the ACPI RSDP physical address from the EFI configuration table, 0 when there is none
+uint64_t pdnv_efi_rsdp(void);
+
 // where the object is linked, for offsets in logs that would otherwise be redacted
 extern uintptr_t pdnv_image_base;
 

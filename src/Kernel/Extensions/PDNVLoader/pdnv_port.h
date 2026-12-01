@@ -43,7 +43,7 @@ extern "C" {
 	X(nv_is_chassis_notebook) X(nv_acpi_is_battery_present) X(nv_platform_supports_s0ix) \
 	X(os_is_efi_enabled) X(os_is_init_ns) X(os_is_grid_supported) X(os_get_grid_csp_support) \
 	X(os_is_vgx_hyper) X(os_is_nvswitch_present) X(os_device_vm_present) X(os_get_is_openrm) \
-	X(os_get_max_user_va) X(os_flush_cpu_write_combine_buffer) \
+	X(os_get_max_user_va) X(os_get_acpi_rsdp_from_uefi) X(os_flush_cpu_write_combine_buffer) \
 	X(os_registry_init)
 
 // the resource manager's own functions the port calls back, filled from the linked object's exports

@@ -1,6 +1,7 @@
 // pdnv_pcidev.cpp - the GPU's PCI side: config space, physical mappings, and the driver that hands a device to the resource manager
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <IOKit/IOService.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -12,6 +13,39 @@
 #include "pdnv_pci.h"
 
 #define PDNV_RM_WAIT_NS     (180ull * 1000 * 1000 * 1000)
+
+// the EFI configuration table, as the bootloader puts it in the device tree, preferring the ACPI 2.0 entry
+
+extern "C" uint64_t
+pdnv_efi_rsdp(void)
+{
+	IORegistryEntry *cfg = IORegistryEntry::fromPath("/efi/configuration-table", gIODTPlane);
+	uint64_t phys = 0;
+	bool haveV2 = false;
+
+	if (cfg == NULL)
+		return 0;
+	OSIterator *children = cfg->getChildIterator(gIODTPlane);
+	if (children != NULL) {
+		while (OSObject *next = children->getNextObject()) {
+			IORegistryEntry *child = OSDynamicCast(IORegistryEntry, next);
+			OSData *alias = child ? OSDynamicCast(OSData, child->getProperty("alias")) : NULL;
+			OSData *table = child ? OSDynamicCast(OSData, child->getProperty("table")) : NULL;
+
+			if (alias == NULL || table == NULL || table->getLength() < sizeof(uint64_t))
+				continue;
+			const char *a = (const char *)alias->getBytesNoCopy();
+			bool isV2 = strncmp(a, "ACPI_20", 7) == 0;
+			if ((!isV2 && strncmp(a, "ACPI", 4) != 0) || (haveV2 && !isV2))
+				continue;
+			phys = *(const uint64_t *)table->getBytesNoCopy();
+			haveV2 = isV2;
+		}
+		children->release();
+	}
+	cfg->release();
+	return phys;
+}
 
 // config space
 
