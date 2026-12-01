@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <pwd.h>
+#include <unistd.h>
 #if __has_include(<mach/port.h>)
 #include <mach/port.h>
 #else
@@ -19,6 +21,7 @@
 #include <mach/mach.h>
 #endif
 #include <dlfcn.h>
+#import <CoreFoundation/CFNumber.h>
 #import <CoreFoundation/CFRuntime.h>
 #include <dispatch/dispatch.h>
 #import <CoreGraphics/CGDirectDisplayMetal.h>
@@ -64,19 +67,23 @@ static bool guessedSizeHandedOut;
 static void (*discoverer)(void);
 static bool discovering;
 
-static CGRect currentBounds(void) {
-    if (mainDisplayBounds.size.width > 0 && mainDisplayBounds.size.height > 0) {
-        return mainDisplayBounds;
-    }
+static bool hasDisplayBounds(void) {
+    return mainDisplayBounds.size.width > 0 && mainDisplayBounds.size.height > 0;
+}
 
+static void discoverDisplayBounds(void) {
     // the window server finds it, a process that sizes its screens first (Qt) would keep a guess
-    if (discoverer != NULL && !discovering) {
+    if (!hasDisplayBounds() && discoverer != NULL && !discovering) {
         discovering = true;
         discoverer();
         discovering = false;
-        if (mainDisplayBounds.size.width > 0 && mainDisplayBounds.size.height > 0)
-            return mainDisplayBounds;
     }
+}
+
+static CGRect currentBounds(void) {
+    discoverDisplayBounds();
+    if (hasDisplayBounds())
+        return mainDisplayBounds;
 
     /* Nothing has told us the real size yet. PUREDARWIN_DISPLAY_SIZE lets a
      * headless run pick one; otherwise assume a common desktop mode so
@@ -92,6 +99,35 @@ static CGRect currentBounds(void) {
     guessedSizeHandedOut = true;
     return CGRectMake(0, 0, 1920, 1080);
 }
+
+#if !defined(__wasm__)
+CFDictionaryRef CGSessionCopyCurrentDictionary(void) {
+    discoverDisplayBounds();
+    if (!hasDisplayBounds())
+        return NULL;
+
+    uid_t uid = getuid();
+    int64_t userID = uid;
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &userID);
+    if (number == NULL)
+        return NULL;
+
+    struct passwd entry, *result = NULL;
+    char buffer[4096];
+    CFStringRef name = NULL;
+    if (getpwuid_r(uid, &entry, buffer, sizeof(buffer), &result) == 0 && result != NULL)
+        name = CFStringCreateWithCString(NULL, entry.pw_name, kCFStringEncodingUTF8);
+
+    const void *keys[] = { kCGSessionUserIDKey, kCGSessionUserNameKey };
+    const void *values[] = { number, name };
+    CFDictionaryRef session = CFDictionaryCreate(NULL, keys, values, name ? 2 : 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (name != NULL)
+        CFRelease(name);
+    CFRelease(number);
+    return session;
+}
+#endif
 
 static void notifyReconfiguration(CGDisplayChangeSummaryFlags flags) {
     // copied so a callback can remove itself while we walk the list
