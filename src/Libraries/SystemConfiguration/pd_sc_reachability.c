@@ -257,11 +257,18 @@ SCNetworkReachabilityGetFlags(SCNetworkReachabilityRef target,
 	/* Scoped resolvers must be judged on their own interface, not the default route. */
 	if (if_index != 0) {
 #if defined(IP_BOUND_IF) && defined(IPV6_BOUND_IF)
-		if (ss.ss_family == AF_INET) {
-			(void)setsockopt(sock, IPPROTO_IP, IP_BOUND_IF, &if_index, sizeof(if_index));
-		} else {
-			(void)setsockopt(sock, IPPROTO_IPV6, IPV6_BOUND_IF, &if_index, sizeof(if_index));
+		int level = ss.ss_family == AF_INET ? IPPROTO_IP : IPPROTO_IPV6;
+		int option = ss.ss_family == AF_INET ? IP_BOUND_IF : IPV6_BOUND_IF;
+
+		if (setsockopt(sock, level, option, &if_index, sizeof(if_index)) != 0) {
+			int error = errno;
+
+			(void)close(sock);
+			return error == ENXIO; // The interface disappeared after target creation.
 		}
+#else
+		(void)close(sock);
+		return FALSE;
 #endif
 	}
 
