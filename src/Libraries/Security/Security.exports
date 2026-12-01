@@ -1099,6 +1099,7 @@ _SecKeychainGetUserInteractionAllowed
 _SecKeychainItemCopyAttributesAndData
 _SecKeychainItemDelete
 _SecKeychainItemFreeAttributesAndData
+_SecKeychainItemGetTypeID
 _SecKeychainItemModifyAttributesAndData
 _SecKeychainSearchCopyNext
 _SecKeychainSearchCreateFromAttributes
@@ -1804,6 +1805,7 @@ _kSecAttrKeyClassSymmetric
 _kSecAttrKeyCreator
 _kSecAttrKeySizeInBits
 _kSecAttrKeyType
+_kSecAttrKeyTypeAES
 _kSecAttrKeyTypeEC
 _kSecAttrKeyTypeECSECPrimeRandom
 _kSecAttrKeyTypeECSECPrimeRandomPKA
@@ -2051,6 +2053,7 @@ _kSecMatchLimitOne
 _kSecMatchPolicy
 _kSecMatchSearchList
 _kSecMatchSubjectContains
+_kSecMatchSubjectWholeString
 _kSecMatchTrustedOnly
 _kSecMatchValidOnDate
 _kSecNetworkExtensionAccessGroupSuffix
@@ -2353,6 +2356,7 @@ _kSecUseCertificatesWithMatchIssuers
 _kSecUseCredentialReference
 _kSecUseDataProtectionKeychain
 _kSecUseItemList
+_kSecUseKeychain
 _kSecUseNoAuthenticationUI
 _kSecUseOperationPrompt
 _kSecUseSyncBubbleKeychain

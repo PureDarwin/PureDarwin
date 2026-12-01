@@ -137,6 +137,7 @@ SEC_CONST_DECL (kSecMatchSearchList, "m_SearchList");
 SEC_CONST_DECL (kSecMatchIssuers, "m_Issuers");
 SEC_CONST_DECL (kSecMatchEmailAddressIfPresent, "m_EmailAddressIfPresent");
 SEC_CONST_DECL (kSecMatchSubjectContains, "m_SubjectContains");
+SEC_CONST_DECL (kSecMatchSubjectWholeString, "m_SubjectWholeString");
 SEC_CONST_DECL (kSecMatchCaseInsensitive, "m_CaseInsensitive");
 SEC_CONST_DECL (kSecMatchTrustedOnly, "m_TrustedOnly");
 SEC_CONST_DECL (kSecMatchValidOnDate, "m_ValidOnDate");
@@ -158,6 +159,7 @@ SEC_CONST_DECL (kSecValuePersistentRef, "v_PersistentRef");
 
 /* kSecUse Constants */
 SEC_CONST_DECL (kSecUseItemList, "u_ItemList");
+SEC_CONST_DECL (kSecUseKeychain, "u_Keychain");
 SEC_CONST_DECL (kSecUseTombstones, "u_Tomb");
 SEC_CONST_DECL (kSecUseCredentialReference, "u_CredRef");
 SEC_CONST_DECL (kSecUseOperationPrompt, "u_OpPrompt");
@@ -237,6 +239,7 @@ SEC_CONST_DECL (kSecAttrKeyClassPrivate, "1");
 SEC_CONST_DECL (kSecAttrKeyClassSymmetric, "2");
 
 /* kSecAttrKeyType Value Constants.  Based on CSSM_ALGORITHMS. */
+SEC_CONST_DECL (kSecAttrKeyTypeAES, "2147483649");  /* CSSM_ALGID_AES */
 SEC_CONST_DECL (kSecAttrKeyTypeRSA, "42");
 SEC_CONST_DECL (kSecAttrKeyTypeEC, "73");  /* rdar://10755886 */
 SEC_CONST_DECL (kSecAttrKeyTypeECSECPrimeRandom, "73");

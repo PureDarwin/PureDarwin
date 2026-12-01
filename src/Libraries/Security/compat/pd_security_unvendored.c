@@ -1,6 +1,8 @@
+#include <CoreFoundation/CFRuntime.h>
 #include <Security/Security.h>
 #include <Security/SecTask.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +18,21 @@ typedef uint32_t SecItemImportExportFlags;
 
 struct AuthorizationOpaqueRef { int unused; };
 static const struct AuthorizationOpaqueRef _pd_authorization_token;
+
+static CFTypeID keychainItemTypeID;
+static const CFRuntimeClass keychainItemClass = { .className = "SecKeychainItem" };
+
+static void registerKeychainItem(void)
+{
+    keychainItemTypeID = _CFRuntimeRegisterClass(&keychainItemClass);
+}
+
+CFTypeID SecKeychainItemGetTypeID(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, registerKeychainItem);
+    return keychainItemTypeID;
+}
 
 OSStatus
 AuthorizationCreate(const AuthorizationRights *rights,
@@ -98,37 +115,6 @@ AuthorizationCreateFromExternalForm(const AuthorizationExternalForm *extForm,
 }
 
 OSStatus
-SecKeychainAddGenericPassword(SecKeychainRef keychain,
-                              UInt32 serviceNameLength, const char *serviceName,
-                              UInt32 accountNameLength, const char *accountName,
-                              UInt32 passwordLength, const void *passwordData,
-                              SecKeychainItemRef *itemRef)
-{
-    (void) keychain;
-    (void) serviceNameLength; (void) serviceName;
-    (void) accountNameLength; (void) accountName;
-    (void) passwordLength; (void) passwordData;
-    if ( itemRef )  *itemRef = NULL;
-    return errSecNotAvailable;
-}
-
-OSStatus
-SecKeychainFindGenericPassword(CFTypeRef keychainOrArray,
-                               UInt32 serviceNameLength, const char *serviceName,
-                               UInt32 accountNameLength, const char *accountName,
-                               UInt32 *passwordLength, void **passwordData,
-                               SecKeychainItemRef *itemRef)
-{
-    (void) keychainOrArray;
-    (void) serviceNameLength; (void) serviceName;
-    (void) accountNameLength; (void) accountName;
-    if ( passwordLength )  *passwordLength = 0;
-    if ( passwordData )    *passwordData = NULL;
-    if ( itemRef )         *itemRef = NULL;
-    return errSecItemNotFound;
-}
-
-OSStatus
 SecKeychainGetUserInteractionAllowed(Boolean *state)
 {
     if ( state )  *state = false;
@@ -140,50 +126,6 @@ SecKeychainSetUserInteractionAllowed(Boolean state)
 {
     (void) state;
     return errSecSuccess;
-}
-
-OSStatus
-SecKeychainItemCopyAttributesAndData(SecKeychainItemRef itemRef,
-                                     SecKeychainAttributeInfo *info,
-                                     SecItemClass *itemClass,
-                                     SecKeychainAttributeList **attrList,
-                                     UInt32 *length, void **outData)
-{
-    (void) itemRef;
-    (void) info;
-    if ( itemClass )  *itemClass = 0;
-    if ( attrList )   *attrList = NULL;
-    if ( length )     *length = 0;
-    if ( outData )    *outData = NULL;
-    return errSecItemNotFound;
-}
-
-OSStatus
-SecKeychainItemDelete(SecKeychainItemRef itemRef)
-{
-    (void) itemRef;
-    return errSecItemNotFound;
-}
-
-OSStatus
-SecKeychainItemFreeAttributesAndData(SecKeychainAttributeList *attrList,
-                                     void *data)
-{
-    (void) attrList;
-    (void) data;
-    return errSecSuccess;
-}
-
-OSStatus
-SecKeychainItemModifyAttributesAndData(SecKeychainItemRef itemRef,
-                                       const SecKeychainAttributeList *attrList,
-                                       UInt32 length, const void *data)
-{
-    (void) itemRef;
-    (void) attrList;
-    (void) length;
-    (void) data;
-    return errSecItemNotFound;
 }
 
 OSStatus
@@ -375,3 +317,17 @@ OSStatus SecCertificateCopyPublicKey(SecCertificateRef certificate, SecKeyRef *k
 const CFStringRef kSecDigestTypeAttribute = CFSTR("DigestType");
 const CFStringRef kSecDigestLengthAttribute = CFSTR("DigestLength");
 const CFStringRef kSecDigestSHA2 = CFSTR("SHA2");
+
+// item sets are only ever the caller's, nothing was allocated by the call that filled them
+OSStatus AuthorizationFreeItemSet(AuthorizationItemSet *set)
+{
+    return set ? errAuthorizationSuccess : errAuthorizationInvalidSet;
+}
+
+// no rights database is kept, so there is no right to remove
+OSStatus AuthorizationRightRemove(AuthorizationRef authorization, const char *rightName)
+{
+    (void) authorization;
+    (void) rightName;
+    return errAuthorizationDenied;
+}
