@@ -225,6 +225,11 @@ static void _setPOSIXError(NSError **error) {
     return shared;
 }
 
+- (id<NSObject, NSCopying, NSCoding>)ubiquityIdentityToken {
+    // There is no iCloud Drive account service in this environment.
+    return nil;
+}
+
 - (NSString *)stringWithFileSystemRepresentation:(const char *)string
                                            length:(NSUInteger)length {
     if (string == NULL) {

@@ -97,6 +97,7 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 @interface NSFileManager : NSObject
 
 + (NSFileManager *)defaultManager;
+@property (readonly, nullable) id<NSObject, NSCopying, NSCoding> ubiquityIdentityToken;
 
 - (BOOL)fileExistsAtPath:(NSString *)path;
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDirectory;
