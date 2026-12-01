@@ -12,6 +12,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSValue.h>
 #include <CoreFoundation/CFBundle.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFURL.h>
@@ -30,17 +31,38 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     CFBundleRef _bundle;
 }
 
-+ (NSBundle *)mainBundle {
-    static NSBundle *shared = nil;
-    if (shared == nil) {
-        CFBundleRef main = CFBundleGetMainBundle();
-        if (main == NULL) {
-            return nil;
-        }
-        shared = [[self alloc] init];
-        shared->_bundle = (CFBundleRef)CFRetain(main);
+// CFBundle resolves repeated lookups to the same underlying bundle.
+- (instancetype)_initWithOwnedCFBundle:(CFBundleRef)bundle {
+    static NSMutableDictionary *instances;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (bundle == NULL) {
+        [self release];
+        return nil;
     }
-    return shared;
+
+    _bundle = bundle;
+    NSValue *key = [[NSValue alloc] initWithBytes:&bundle objCType:@encode(void *)];
+    pthread_mutex_lock(&lock);
+    if (instances == nil)
+        instances = [[NSMutableDictionary alloc] init];
+    NSBundle *existing = [[instances objectForKey:key] retain];
+    if (existing == nil)
+        [instances setObject:self forKey:key];
+    pthread_mutex_unlock(&lock);
+    [key release];
+
+    if (existing != nil) {
+        [self release];
+        return existing;
+    }
+    return self;
+}
+
++ (NSBundle *)mainBundle {
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    if (bundle == NULL)
+        return nil;
+    return [[[[self alloc] init] _initWithOwnedCFBundle:(CFBundleRef)CFRetain(bundle)] autorelease];
 }
 
 + (NSBundle *)bundleWithPath:(NSString *)path {
@@ -48,7 +70,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 + (NSBundle *)bundleWithURL:(NSURL *)url {
-    return [[self alloc] initWithURL:url];
+    return [[[self alloc] initWithURL:url] autorelease];
 }
 
 // only file URLs name bundles
@@ -61,8 +83,6 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 
 // the bundle of the binary the class was loaded from: its .framework, or the app it is part of
 + (NSBundle *)bundleForClass:(Class)aClass {
-    static NSMutableDictionary *byPath;
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     const char *image = aClass != Nil ? class_getImageName(aClass) : NULL;
     NSString *path, *bundlePath = nil;
     NSRange framework;
@@ -80,16 +100,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     if (bundlePath == nil)
         return [self mainBundle];
 
-    pthread_mutex_lock(&lock);
-    if (byPath == nil)
-        byPath = [[NSMutableDictionary alloc] init];
-    bundle = [byPath objectForKey:bundlePath];
-    if (bundle == nil) {
-        bundle = [[[NSBundle alloc] initWithPath:bundlePath] autorelease];
-        if (bundle != nil)
-            [byPath setObject:bundle forKey:bundlePath];
-    }
-    pthread_mutex_unlock(&lock);
+    bundle = [self bundleWithPath:bundlePath];
     return bundle ?: [self mainBundle];
 }
 
@@ -112,14 +123,9 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
         return nil;
     }
 
-    _bundle = CFBundleCreate(kCFAllocatorDefault, url);
+    CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, url);
     CFRelease(url);
-
-    if (_bundle == NULL) {
-        [self release];
-        return nil;
-    }
-    return self;
+    return [self _initWithOwnedCFBundle:bundle];
 }
 
 - (void)dealloc {
@@ -160,21 +166,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return [path autorelease];
 }
 
-// the resources URL from CFBundle is relative to the bundle, so resolve it or the path is "Contents/Resources".
-- (NSString *)resourcePath {
-    CFURLRef url = CFBundleCopyResourcesDirectoryURL(_bundle);
-    if (url == NULL) {
-        return nil;
-    }
-
-    CFURLRef absolute = CFURLCopyAbsoluteURL(url);
-    NSString *path = (NSString *)CFURLCopyFileSystemPath(absolute, kCFURLPOSIXPathStyle);
-    CFRelease(absolute);
-    CFRelease(url);
-    return path;
-}
-
-// the bundle's other standard directories, the paths CFBundle names for them made absolute
+// CFBundle can return directory URLs relative to the bundle.
 static NSString *bundleDirectoryPath(CFURLRef url) {
     if (url == NULL)
         return nil;
@@ -183,6 +175,10 @@ static NSString *bundleDirectoryPath(CFURLRef url) {
     CFRelease(absolute);
     CFRelease(url);
     return [path autorelease];
+}
+
+- (NSString *)resourcePath {
+    return bundleDirectoryPath(CFBundleCopyResourcesDirectoryURL(_bundle));
 }
 
 // helper programs sit beside the main executable
@@ -301,7 +297,7 @@ static NSString *bundleDirectoryPath(CFURLRef url) {
 
     NSString *path = (NSString *)CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
     CFRelease(url);
-    return path;
+    return [path autorelease];
 }
 
 // the resource from one localization's .lproj, CFBundle looks in the plain resources too

@@ -5254,7 +5254,16 @@ CFURLRef CFURLCreateFilePathURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *
 #endif
 
 
-CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *error) { return NULL; }
+CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *error) {
+#if TARGET_OS_MAC
+    // PureDarwin has no persistent file-ID URL resolver. Preserve the
+    // current path so callers can still round-trip a reachable file URL.
+    if (!CFURLResourceIsReachable(url, error)) return NULL;
+    return CFURLCreateFilePathURL(alloc, url, error);
+#else
+    return NULL;
+#endif
+}
 
 #if DEPLOYMENT_RUNTIME_SWIFT
 
