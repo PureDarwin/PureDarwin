@@ -80,6 +80,7 @@ _UCKeyTranslate
 _UTTypeConformsTo
 _UTTypeCopyDeclaration
 _UTTypeCopyDescription
+_UTTypeCopyAllTagsWithClass
 _UTTypeCopyPreferredTagWithClass
 _UTTypeCreateAllIdentifiersForTag
 _UTTypeCreatePreferredIdentifierForTag

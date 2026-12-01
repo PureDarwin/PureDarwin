@@ -43,6 +43,7 @@ CF_EXPORT const CFStringRef kUTTypeMPEG4Audio;
 
 CF_EXPORT CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass, CFStringRef inTag, CFStringRef inConformingToUTI);
 CF_EXPORT CFArrayRef UTTypeCreateAllIdentifiersForTag(CFStringRef inTagClass, CFStringRef inTag, CFStringRef inConformingToUTI);
+CF_EXPORT CFArrayRef UTTypeCopyAllTagsWithClass(CFStringRef inUTI, CFStringRef inTagClass);
 CF_EXPORT CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef inUTI, CFStringRef inTagClass);
 CF_EXPORT Boolean UTTypeEqual(CFStringRef inUTI1, CFStringRef inUTI2);
 CF_EXPORT Boolean UTTypeConformsTo(CFStringRef inUTI, CFStringRef inConformsToUTI);

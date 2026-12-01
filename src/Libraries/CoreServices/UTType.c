@@ -297,6 +297,20 @@ CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef inUTI, CFStringRef inTag
     return copyString(first);
 }
 
+CFArrayRef UTTypeCopyAllTagsWithClass(CFStringRef inUTI, CFStringRef inTagClass)
+{
+    const declaration *d = findIdentifier(inUTI);
+    const char *list = d && inTagClass ? tagList(d, inTagClass) : NULL;
+    if (!list || !*list)
+        return NULL;
+    CFStringRef tags = copyString(list);
+    if (!tags)
+        return NULL;
+    CFArrayRef result = CFStringCreateArrayBySeparatingStrings(kCFAllocatorDefault, tags, CFSTR(" "));
+    CFRelease(tags);
+    return result;
+}
+
 CFStringRef UTTypeCopyDescription(CFStringRef inUTI)
 {
     const declaration *d = findIdentifier(inUTI);
