@@ -3342,6 +3342,16 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
     if (slot < 0) {
         struct zwp_linux_buffer_params_v1 *params;
 
+        // Reject a plane that cannot fit before create_immed can disconnect Wayland.
+        if (stride <= 0 || (uint64_t)stride * height > UINT32_MAX)
+            return 0;
+        off_t size = lseek(fd, 0, SEEK_END);
+        if (size >= 0) {
+            (void)lseek(fd, 0, SEEK_SET);
+            if ((uint64_t)size < (uint64_t)stride * height)
+                return 0;
+        }
+
         // a kind the compositor did not announce would be a protocol error, the caller presents memory instead
         if (!dmabufSupported(fourcc, modifier)) {
             if (getenv("PD_WS_STATS") != NULL)
