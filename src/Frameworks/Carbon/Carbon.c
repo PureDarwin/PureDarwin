@@ -4,12 +4,16 @@
 #include "Carbon.h"
 #include "KeyLayouts.h"
 #include <stdint.h>
+#include <stddef.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 const CFStringRef kTISPropertyInputSourceCategory = CFSTR("TISPropertyInputSourceCategory");
 const CFStringRef kTISPropertyInputSourceType = CFSTR("TISPropertyInputSourceType");
@@ -668,21 +672,415 @@ OSStatus HIThemeDrawButton(const HIRect *inBounds, const HIThemeButtonDrawInfo *
     return noErr;
 }
 
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
+
+_Static_assert(sizeof(HIThemeButtonDrawInfo) == 30 && offsetof(HIThemeButtonDrawInfo, animation) == 14, "button info layout");
+_Static_assert(sizeof(HIThemeGrowBoxDrawInfo) == 18 && offsetof(HIThemeGrowBoxDrawInfo, size) == 14, "grow box info layout");
+_Static_assert(sizeof(HIThemeFrameDrawInfo) == 14 && offsetof(HIThemeFrameDrawInfo, isFocused) == 12, "frame info layout");
+_Static_assert(sizeof(HIThemeGroupBoxDrawInfo) == 12 && offsetof(HIThemeGroupBoxDrawInfo, kind) == 8, "group box info layout");
+_Static_assert(sizeof(HIThemeSeparatorDrawInfo) == 8, "separator info layout");
+_Static_assert(sizeof(HIThemeTabDrawInfo) == 24 && offsetof(HIThemeTabDrawInfo, position) == 20 &&
+               offsetof(HIThemeTabDrawInfo, adornment) == 12, "tab info layout");
+_Static_assert(sizeof(HIThemeTabPaneDrawInfo) == 22 && offsetof(HIThemeTabPaneDrawInfo, adornment) == 18, "tab pane info layout");
+_Static_assert(sizeof(HIThemeTrackDrawInfo) == 64 && offsetof(HIThemeTrackDrawInfo, bounds) == 6 &&
+               offsetof(HIThemeTrackDrawInfo, min) == 38 && offsetof(HIThemeTrackDrawInfo, attributes) == 54 &&
+               offsetof(HIThemeTrackDrawInfo, enableState) == 56 && offsetof(HIThemeTrackDrawInfo, trackInfo) == 58, "track info layout");
+_Static_assert(sizeof(HIThemeMenuItemDrawInfo) == 8 && offsetof(HIThemeMenuItemDrawInfo, state) == 6, "menu item info layout");
+
+// shared look: flat Aqua-style greys and the accent blue
+static void ThemeColors(ThemeDrawState state, CGFloat *border, CGFloat *face)
+{
+    Boolean off = state == kThemeStateUnavailable || state == kThemeStateUnavailableInactive || state == kThemeStateInactive;
+
+    border[0] = border[1] = border[2] = off ? 0.80 : 0.70;
+    border[3] = 1;
+    face[0] = face[1] = face[2] = 1;
+    face[3] = off ? 0.6 : 1;
+}
+
+static OSStatus FillStrokeRounded(CGContextRef ctx, CGRect rect, CGFloat radius, const CGFloat *face, const CGFloat *border)
+{
+    AddRoundedRect(ctx, rect, radius);
+    CGContextSetRGBFillColor(ctx, face[0], face[1], face[2], face[3]);
+    CGContextFillPath(ctx);
+    AddRoundedRect(ctx, rect, radius);
+    CGContextSetRGBStrokeColor(ctx, border[0], border[1], border[2], border[3]);
+    CGContextSetLineWidth(ctx, 1);
+    CGContextStrokePath(ctx);
+    return noErr;
+}
+
+OSStatus HIThemeDrawFrame(const HIRect *inRect, const HIThemeFrameDrawInfo *inDrawInfo, CGContextRef inContext,
+                          HIThemeOrientation inOrientation)
+{
+    CGFloat border[4], face[4];
+
+    if (inRect == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    ThemeColors(inDrawInfo->state, border, face);
+    CGRect r = CGRectInset(*inRect, 0.5, 0.5);
+    CGContextSaveGState(inContext);
+    if (inDrawInfo->kind == kHIThemeFrameTextFieldSquare) {
+        CGContextSetRGBFillColor(inContext, 1, 1, 1, face[3]);
+        CGContextFillRect(inContext, r);
+    }
+    CGContextSetRGBStrokeColor(inContext, border[0], border[1], border[2], border[3]);
+    CGContextSetLineWidth(inContext, 1);
+    CGContextStrokeRect(inContext, r);
+    if (inDrawInfo->isFocused) {
+        CGContextSetRGBStrokeColor(inContext, 0.0, 0.48, 1.0, 0.5);
+        CGContextSetLineWidth(inContext, 3);
+        CGContextStrokeRect(inContext, CGRectInset(*inRect, -1, -1));
+    }
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+OSStatus HIThemeDrawGroupBox(const HIRect *inRect, const HIThemeGroupBoxDrawInfo *inDrawInfo, CGContextRef inContext,
+                             HIThemeOrientation inOrientation)
+{
+    CGFloat border[4], face[4];
+    Boolean secondary = inDrawInfo != NULL && (inDrawInfo->kind == kHIThemeGroupBoxKindSecondary ||
+                                               inDrawInfo->kind == kHIThemeGroupBoxKindSecondaryOpaque);
+
+    if (inRect == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    ThemeColors(inDrawInfo->state, border, face);
+    face[0] = face[1] = face[2] = secondary ? 0.97 : 0.93;
+    CGContextSaveGState(inContext);
+    FillStrokeRounded(inContext, CGRectInset(*inRect, 0.5, 0.5), 5, face, border);
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+OSStatus HIThemeDrawGrowBox(const HIPoint *inOrigin, const HIThemeGrowBoxDrawInfo *inDrawInfo, CGContextRef inContext,
+                            HIThemeOrientation inOrientation)
+{
+    HIRect box;
+
+    if (inOrigin == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    if (inDrawInfo->kind == kHIThemeGrowBoxKindNone)
+        return noErr;
+    HIThemeGetGrowBoxBounds(inOrigin, inDrawInfo, &box);
+    CGContextSaveGState(inContext);
+    CGContextSetRGBStrokeColor(inContext, 0.55, 0.55, 0.55, 1);
+    CGContextSetLineWidth(inContext, 1);
+    for (int i = 1; i <= 3; i++) {
+        CGFloat d = box.size.width * i / 4;
+
+        CGContextMoveToPoint(inContext, CGRectGetMaxX(box) - d, CGRectGetMaxY(box) - 1);
+        CGContextAddLineToPoint(inContext, CGRectGetMaxX(box) - 1, CGRectGetMaxY(box) - d);
+    }
+    CGContextStrokePath(inContext);
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+OSStatus HIThemeDrawSeparator(const HIRect *inRect, const HIThemeSeparatorDrawInfo *inDrawInfo, CGContextRef inContext,
+                              HIThemeOrientation inOrientation)
+{
+    if (inRect == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    CGContextSaveGState(inContext);
+    CGContextSetRGBStrokeColor(inContext, 0.75, 0.75, 0.75, 1);
+    CGContextSetLineWidth(inContext, 1);
+    if (inRect->size.width >= inRect->size.height) {
+        CGContextMoveToPoint(inContext, CGRectGetMinX(*inRect), CGRectGetMidY(*inRect));
+        CGContextAddLineToPoint(inContext, CGRectGetMaxX(*inRect), CGRectGetMidY(*inRect));
+    } else {
+        CGContextMoveToPoint(inContext, CGRectGetMidX(*inRect), CGRectGetMinY(*inRect));
+        CGContextAddLineToPoint(inContext, CGRectGetMidX(*inRect), CGRectGetMaxY(*inRect));
+    }
+    CGContextStrokePath(inContext);
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+OSStatus HIThemeDrawTab(const HIRect *inRect, const HIThemeTabDrawInfo *inDrawInfo, CGContextRef inContext,
+                        HIThemeOrientation inOrientation, HIRect *outLabelRect)
+{
+    CGFloat border[4] = { 0.70, 0.70, 0.70, 1 }, face[4] = { 0.93, 0.93, 0.93, 1 };
+    ThemeTabStyle style;
+
+    if (inRect == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    style = inDrawInfo->style;
+    if (style == kThemeTabFront || style == kThemeTabFrontInactive || style == kThemeTabFrontUnavailable) {
+        face[0] = face[1] = face[2] = 1;
+        if (style == kThemeTabFront) {
+            border[0] = 0.0, border[1] = 0.40, border[2] = 0.85;
+        }
+    }
+    if (style == kThemeTabNonFrontPressed)
+        face[0] = face[1] = face[2] = 0.85;
+    if (style == kThemeTabNonFrontUnavailable || style == kThemeTabFrontUnavailable)
+        face[3] = border[3] = 0.5;
+    CGContextSaveGState(inContext);
+    FillStrokeRounded(inContext, CGRectInset(*inRect, 0.5, 0.5), 4, face, border);
+    CGContextRestoreGState(inContext);
+    if (outLabelRect != NULL)
+        *outLabelRect = CGRectInset(*inRect, 8, 2);
+    return noErr;
+}
+
+OSStatus HIThemeDrawTabPane(const HIRect *inRect, const HIThemeTabPaneDrawInfo *inDrawInfo, CGContextRef inContext,
+                            HIThemeOrientation inOrientation)
+{
+    CGFloat border[4], face[4];
+
+    if (inRect == NULL || inDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    ThemeColors(inDrawInfo->state, border, face);
+    CGContextSaveGState(inContext);
+    FillStrokeRounded(inContext, CGRectInset(*inRect, 0.5, 0.5), 4, face, border);
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+// scroll bars, sliders and progress bars: a groove and the part of it that is a thumb, knob or fill
+OSStatus HIThemeDrawTrack(const HIThemeTrackDrawInfo *inDrawInfo, const HIRect *inGhostRect, CGContextRef inContext,
+                          HIThemeOrientation inOrientation)
+{
+    const HIThemeTrackDrawInfo *t = inDrawInfo;
+    Boolean horizontal, disabled;
+    CGRect b, thumb;
+    CGFloat span, range, pos = 0, len;
+
+    if (t == NULL || inContext == NULL)
+        return paramErr;
+    b = t->bounds;
+    horizontal = (t->attributes & kThemeTrackHorizontal) != 0 || t->kind == kThemeProgressBarMedium ||
+                 t->kind == kThemeIndeterminateBarMedium || t->kind == kThemeRelevanceBar;
+    disabled = t->enableState == kThemeTrackDisabled || t->enableState == kThemeTrackNothingToScroll;
+    span = horizontal ? b.size.width : b.size.height;
+    range = (CGFloat)t->max - (CGFloat)t->min;
+    if (range > 0)
+        pos = ((CGFloat)t->value - t->min) / range;
+    if (pos < 0)
+        pos = 0;
+    if (pos > 1)
+        pos = 1;
+
+    CGContextSaveGState(inContext);
+    if (t->kind == kThemeScrollBarMedium || t->kind == kThemeScrollBarSmall) {
+        CGContextSetRGBFillColor(inContext, 0.96, 0.96, 0.96, 1);
+        CGContextFillRect(inContext, b);
+        if (!disabled && (t->attributes & kThemeTrackShowThumb)) {
+            CGFloat view = t->trackInfo.scrollbar.viewsize;
+
+            len = range + view > 0 ? span * view / (range + view) : span;
+            if (len < 20)
+                len = 20;
+            if (len > span)
+                len = span;
+            thumb = horizontal ? CGRectMake(b.origin.x + pos * (span - len), b.origin.y, len, b.size.height)
+                               : CGRectMake(b.origin.x, b.origin.y + pos * (span - len), b.size.width, len);
+            AddRoundedRect(inContext, CGRectInset(thumb, 2, 2), 4);
+            CGContextSetRGBFillColor(inContext, 0.60, 0.60, 0.60, 1);
+            CGContextFillPath(inContext);
+        }
+    } else if (t->kind == kThemeSliderMedium || t->kind == kThemeSliderSmall) {
+        CGRect groove = horizontal ? CGRectMake(b.origin.x, CGRectGetMidY(b) - 2, b.size.width, 4)
+                                   : CGRectMake(CGRectGetMidX(b) - 2, b.origin.y, 4, b.size.height);
+        CGFloat knob = 14;
+
+        AddRoundedRect(inContext, groove, 2);
+        CGContextSetRGBFillColor(inContext, 0.80, 0.80, 0.80, 1);
+        CGContextFillPath(inContext);
+        thumb = horizontal ? CGRectMake(b.origin.x + pos * (span - knob), CGRectGetMidY(b) - knob / 2, knob, knob)
+                           : CGRectMake(CGRectGetMidX(b) - knob / 2, b.origin.y + pos * (span - knob), knob, knob);
+        CGContextAddEllipseInRect(inContext, CGRectInset(thumb, 0.5, 0.5));
+        CGContextSetRGBFillColor(inContext, 1, 1, 1, disabled ? 0.6 : 1);
+        CGContextFillPath(inContext);
+        CGContextAddEllipseInRect(inContext, CGRectInset(thumb, 0.5, 0.5));
+        CGContextSetRGBStrokeColor(inContext, 0.60, 0.60, 0.60, 1);
+        CGContextStrokePath(inContext);
+    } else {
+        CGRect groove = CGRectInset(b, 0, MAX(0, (b.size.height - 6) / 2));
+        CGFloat fill = t->kind == kThemeProgressBarMedium ? pos : 0.3;
+        CGFloat start = t->kind == kThemeProgressBarMedium ? 0 : ((CGFloat)(t->trackInfo.progress.phase % 8) / 8) * (1 - fill);
+
+        AddRoundedRect(inContext, groove, 3);
+        CGContextSetRGBFillColor(inContext, 0.88, 0.88, 0.88, 1);
+        CGContextFillPath(inContext);
+        if (fill > 0) {
+            AddRoundedRect(inContext, CGRectMake(groove.origin.x + start * groove.size.width, groove.origin.y,
+                                                 fill * groove.size.width, groove.size.height), 3);
+            CGContextSetRGBFillColor(inContext, 0.0, 0.48, 1.0, disabled ? 0.5 : 1);
+            CGContextFillPath(inContext);
+        }
+    }
+    CGContextRestoreGState(inContext);
+    return noErr;
+}
+
+// the visible bezel is the bounds, a focus ring reaches 3 points past it
+OSStatus HIThemeGetButtonBackgroundBounds(const HIRect *inBounds, const HIThemeButtonDrawInfo *inDrawInfo, HIRect *outBounds)
+{
+    if (inBounds == NULL || inDrawInfo == NULL || outBounds == NULL)
+        return paramErr;
+    *outBounds = (inDrawInfo->adornment & kThemeAdornmentFocus) ? CGRectInset(*inBounds, -3, -3) : *inBounds;
+    return noErr;
+}
+
+OSStatus HIThemeGetButtonContentBounds(const HIRect *inBounds, const HIThemeButtonDrawInfo *inDrawInfo, HIRect *outBounds)
+{
+    if (inBounds == NULL || inDrawInfo == NULL || outBounds == NULL)
+        return paramErr;
+    *outBounds = CGRectInset(*inBounds, 8, 2);
+    return noErr;
+}
+
+// the window and list backgrounds and the two fixed colors, other brushes are not known
+OSStatus HIThemeBrushCreateCGColor(ThemeBrush inBrush, CGColorRef *outColor)
+{
+    CGFloat c[4] = { 0, 0, 0, 1 };
+
+    if (outColor == NULL)
+        return paramErr;
+    switch ((SInt16)inBrush) {
+    case -1: break;                                  /* kThemeBrushBlack */
+    case -2: c[0] = c[1] = c[2] = 1; break;          /* kThemeBrushWhite */
+    case 1: case 3: case 5: case 7:                  /* dialog, alert, modeless and utility backgrounds, active */
+        c[0] = c[1] = c[2] = 0.93; break;
+    case 2: case 4: case 6: case 8:                  /* the same, inactive */
+        c[0] = c[1] = c[2] = 0.96; break;
+    case 10: c[0] = c[1] = c[2] = 1; break;          /* kThemeBrushListViewBackground */
+    case 11: c[0] = c[1] = c[2] = 0.96; break;       /* kThemeBrushListViewStripe */
+    default:
+        *outColor = NULL;
+        return paramErr;
+    }
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    *outColor = CGColorCreate(rgb, c);
+    CGColorSpaceRelease(rgb);
+    return noErr;
+}
+
+OSStatus HIThemeSetFill(ThemeBrush inBrush, void *inInfo, CGContextRef inContext, HIThemeOrientation inOrientation)
+{
+    CGColorRef color;
+    OSStatus err;
+
+    if (inContext == NULL)
+        return paramErr;
+    err = HIThemeBrushCreateCGColor(inBrush, &color);
+    if (err == noErr) {
+        CGContextSetFillColorWithColor(inContext, color);
+        CGColorRelease(color);
+    }
+    return err;
+}
+
+OSStatus HIThemeSetStroke(ThemeBrush inBrush, void *inInfo, CGContextRef inContext, HIThemeOrientation inOrientation)
+{
+    CGColorRef color;
+    OSStatus err;
+
+    if (inContext == NULL)
+        return paramErr;
+    err = HIThemeBrushCreateCGColor(inBrush, &color);
+    if (err == noErr) {
+        CGContextSetStrokeColorWithColor(inContext, color);
+        CGColorRelease(color);
+    }
+    return err;
+}
+
+// theme font ids to CTFontUIFontType values, the ones controls use: the type comes back as the result, -1 (kCTFontNoFontType)
+// for an id with no UI font
+UInt32 HIThemeGetUIFontType(ThemeFontID inFontID)
+{
+    switch (inFontID) {
+    case 0: return 2;       /* kThemeSystemFont: kCTFontUIFontSystem */
+    case 1: return 4;       /* kThemeSmallSystemFont */
+    case 2: return 5;       /* kThemeSmallEmphasizedSystemFont */
+    case 3: return 9;       /* kThemeApplicationFont */
+    case 4: return 10;      /* kThemeLabelFont */
+    case 100: return 11;    /* kThemeMenuTitleFont */
+    case 101: return 12;    /* kThemeMenuItemFont */
+    case 102: return 13;    /* kThemeMenuItemMarkFont */
+    case 103: return 14;    /* kThemeMenuItemCmdKeyFont */
+    case 104: return 15;    /* kThemeWindowTitleFont */
+    case 105: return 16;    /* kThemePushButtonFont */
+    }
+    return (UInt32)-1;
+}
+
+// extra room a menu item needs: a submenu arrow is 17 wide, the scroll arrows are 15 high
+OSStatus GetThemeMenuItemExtra(ThemeMenuItemType inItemType, SInt16 *outHeight, SInt16 *outWidth)
+{
+    if (outHeight == NULL || outWidth == NULL)
+        return paramErr;
+    *outHeight = 0;
+    *outWidth = 0;
+    switch (inItemType) {
+    case 1: case 4:             /* hierarchical, hierarchical-only */
+        *outWidth = 17;
+        break;
+    case 2: case 3:             /* scroll up, scroll down */
+        *outHeight = 15;
+        break;
+    }
+    return noErr;
+}
+
+OSStatus GetThemeMenuSeparatorHeight(SInt16 *outHeight)
+{
+    if (outHeight == NULL)
+        return paramErr;
+    *outHeight = 12;
+    return noErr;
+}
+
 // the Carbon Event Manager covers application handlers and hot keys. A hot key fires when the
 // application itself receives the key, through a local NSEvent monitor, PD has no global hot keys yet
+struct EventParameter {
+    struct EventParameter *next;
+    EventParamName name;
+    EventParamType type;
+    ByteCount size;
+    unsigned char data[];
+};
+
 struct OpaqueEventRef {
+    CFAllocatorRef allocator;
+    _Atomic UInt32 refs;
     OSType eventClass;
     UInt32 eventKind;
     EventTime time;
-    EventHotKeyID hotKeyID;
+    EventAttributes attributes;
+    struct EventParameter *parameters;
+    EventRef nextQueued;
+    EventPriority priority;
+    Boolean queued;
+};
+
+struct OpaqueEventQueueRef {
+    EventRef head;
 };
 
 struct OpaqueEventHandlerRef {
     struct OpaqueEventHandlerRef *next;
+    uint64_t serial;
+    EventTargetRef target;
     EventHandlerUPP handler;
     void *userData;
     ItemCount count;
     EventTypeSpec *types;
+};
+
+struct OpaqueEventTargetRef {
+    EventTargetRef parent;
+};
+
+struct OpaqueEventHandlerCallRef {
+    EventTargetRef target;
+    uint64_t before;
+    OptionBits options;
 };
 
 struct OpaqueEventHotKeyRef {
@@ -694,13 +1092,33 @@ struct OpaqueEventHotKeyRef {
 
 static pthread_mutex_t gEventLock = PTHREAD_MUTEX_INITIALIZER;
 static struct OpaqueEventHandlerRef *gHandlers;
+static uint64_t gHandlerSerial;
 static struct OpaqueEventHotKeyRef *gHotKeys;
 static id gHotKeyMonitor;
+static _Thread_local EventRef gCurrentEvent;
+
+static struct OpaqueEventTargetRef gApplicationTarget;
+static struct OpaqueEventTargetRef gDispatcherTarget = { &gApplicationTarget };
+static struct OpaqueEventTargetRef gMonitorTarget;
 
 EventTargetRef GetApplicationEventTarget(void)
 {
-    static int target;
-    return (EventTargetRef)&target;
+    return &gApplicationTarget;
+}
+
+EventTargetRef GetEventDispatcherTarget(void)
+{
+    return &gDispatcherTarget;
+}
+
+EventTargetRef GetEventMonitorTarget(void)
+{
+    return &gMonitorTarget;
+}
+
+static Boolean isEventTarget(EventTargetRef target)
+{
+    return target == &gApplicationTarget || target == &gDispatcherTarget || target == &gMonitorTarget;
 }
 
 EventHandlerUPP NewEventHandlerUPP(EventHandlerProcPtr userRoutine)
@@ -716,7 +1134,7 @@ void DisposeEventHandlerUPP(EventHandlerUPP userUPP)
 OSStatus InstallEventHandler(EventTargetRef inTarget, EventHandlerUPP inHandler, ItemCount inNumTypes,
                              const EventTypeSpec *inList, void *inUserData, EventHandlerRef *outRef)
 {
-    if (inTarget != GetApplicationEventTarget() || !inHandler || (inNumTypes && !inList)) return paramErr;
+    if (!isEventTarget(inTarget) || !inHandler || (inNumTypes && !inList)) return paramErr;
 
     struct OpaqueEventHandlerRef *h = calloc(1, sizeof(*h));
     if (!h) return memFullErr;
@@ -725,16 +1143,72 @@ OSStatus InstallEventHandler(EventTargetRef inTarget, EventHandlerUPP inHandler,
         free(h);
         return memFullErr;
     }
-    memcpy(h->types, inList, inNumTypes * sizeof(EventTypeSpec));
+    if (inNumTypes) memcpy(h->types, inList, inNumTypes * sizeof(EventTypeSpec));
     h->count = inNumTypes;
+    h->target = inTarget;
     h->handler = inHandler;
     h->userData = inUserData;
     pthread_mutex_lock(&gEventLock);
+    h->serial = ++gHandlerSerial;
     h->next = gHandlers;
     gHandlers = h;
     pthread_mutex_unlock(&gEventLock);
     if (outRef) *outRef = h;
     return noErr;
+}
+
+static Boolean hasEventType(const EventTypeSpec *types, ItemCount count, EventTypeSpec type)
+{
+    for (ItemCount i = 0; i < count; i++) {
+        if (types[i].eventClass == type.eventClass && types[i].eventKind == type.eventKind)
+            return 1;
+    }
+    return 0;
+}
+
+static OSStatus changeEventTypes(EventHandlerRef ref, ItemCount count, const EventTypeSpec *list, Boolean add)
+{
+    if (!ref || (count && !list)) return paramErr;
+    OSStatus result = paramErr;
+    pthread_mutex_lock(&gEventLock);
+    for (EventHandlerRef h = gHandlers; h; h = h->next) {
+        if (h != ref) continue;
+        if (add && count) {
+            size_t limit = SIZE_MAX / sizeof(*h->types);
+            EventTypeSpec *types = count <= limit - h->count ?
+                realloc(h->types, (h->count + count) * sizeof(*types)) : NULL;
+            if (!types) {
+                result = memFullErr;
+                break;
+            }
+            h->types = types;
+            for (ItemCount i = 0; i < count; i++) {
+                if (!hasEventType(h->types, h->count, list[i]))
+                    h->types[h->count++] = list[i];
+            }
+        } else if (!add) {
+            ItemCount kept = 0;
+            for (ItemCount i = 0; i < h->count; i++) {
+                if (!hasEventType(list, count, h->types[i]))
+                    h->types[kept++] = h->types[i];
+            }
+            h->count = kept;
+        }
+        result = noErr;
+        break;
+    }
+    pthread_mutex_unlock(&gEventLock);
+    return result;
+}
+
+OSStatus AddEventTypesToHandler(EventHandlerRef ref, ItemCount count, const EventTypeSpec *list)
+{
+    return changeEventTypes(ref, count, list, 1);
+}
+
+OSStatus RemoveEventTypesFromHandler(EventHandlerRef ref, ItemCount count, const EventTypeSpec *list)
+{
+    return changeEventTypes(ref, count, list, 0);
 }
 
 OSStatus RemoveEventHandler(EventHandlerRef inHandlerRef)
@@ -767,44 +1241,191 @@ UInt32 GetEventKind(EventRef inEvent)
 
 EventTime GetEventTime(EventRef inEvent)
 {
-    return inEvent ? inEvent->time : 0;
+    pthread_mutex_lock(&gEventLock);
+    EventTime time = inEvent ? inEvent->time : 0;
+    pthread_mutex_unlock(&gEventLock);
+    return time;
+}
+
+void SetEventTime(EventRef inEvent, EventTime inTime)
+{
+    if (!inEvent) return;
+    pthread_mutex_lock(&gEventLock);
+    inEvent->time = inTime;
+    pthread_mutex_unlock(&gEventLock);
+}
+
+OSStatus CreateEvent(CFAllocatorRef inAllocator, UInt32 inClass, UInt32 inKind,
+                     EventTime inTime, EventAttributes inAttributes, EventRef *outEvent)
+{
+    if (!outEvent) return paramErr;
+    *outEvent = NULL;
+    CFAllocatorRef allocator = inAllocator ? inAllocator : CFAllocatorGetDefault();
+    EventRef event = CFAllocatorAllocate(allocator, sizeof(*event), 0);
+    if (!event) return memFullErr;
+    memset(event, 0, sizeof(*event));
+    event->allocator = CFRetain(allocator);
+    atomic_init(&event->refs, 1);
+    event->eventClass = inClass;
+    event->eventKind = inKind;
+    event->time = inTime;
+    event->attributes = inAttributes;
+    *outEvent = event;
+    return noErr;
+}
+
+EventRef RetainEvent(EventRef inEvent)
+{
+    if (inEvent) atomic_fetch_add(&inEvent->refs, 1);
+    return inEvent;
+}
+
+void ReleaseEvent(EventRef inEvent)
+{
+    if (!inEvent || atomic_fetch_sub(&inEvent->refs, 1) != 1)
+        return;
+    struct EventParameter *parameter = inEvent->parameters;
+    while (parameter) {
+        struct EventParameter *next = parameter->next;
+        free(parameter);
+        parameter = next;
+    }
+    CFAllocatorRef allocator = inEvent->allocator;
+    CFAllocatorDeallocate(allocator, inEvent);
+    CFRelease(allocator);
+}
+
+static struct EventParameter *createEventParameter(EventParamName name, EventParamType type,
+                                                   ByteCount size, const void *data)
+{
+    if (size > SIZE_MAX - sizeof(struct EventParameter)) return NULL;
+    struct EventParameter *parameter = malloc(sizeof(*parameter) + size);
+    if (!parameter) return NULL;
+    parameter->next = NULL;
+    parameter->name = name;
+    parameter->type = type;
+    parameter->size = size;
+    if (size) memcpy(parameter->data, data, size);
+    return parameter;
+}
+
+EventRef CopyEvent(EventRef inEvent)
+{
+    if (!inEvent) return NULL;
+    EventRef copy;
+    OSStatus result = CreateEvent(inEvent->allocator, inEvent->eventClass, inEvent->eventKind,
+                                  GetEventTime(inEvent), inEvent->attributes, &copy);
+    if (result != noErr) return NULL;
+    pthread_mutex_lock(&gEventLock);
+    struct EventParameter **slot = &copy->parameters;
+    for (const struct EventParameter *p = inEvent->parameters; p; p = p->next) {
+        *slot = createEventParameter(p->name, p->type, p->size, p->data);
+        if (!*slot) {
+            pthread_mutex_unlock(&gEventLock);
+            ReleaseEvent(copy);
+            return NULL;
+        }
+        slot = &(*slot)->next;
+    }
+    pthread_mutex_unlock(&gEventLock);
+    return copy;
+}
+
+EventRef GetCurrentEvent(void)
+{
+    return gCurrentEvent;
+}
+
+OSStatus SetEventParameter(EventRef inEvent, EventParamName inName, EventParamType inType,
+                           ByteCount inSize, const void *inData)
+{
+    if (!inEvent || (inSize && !inData)) return paramErr;
+    struct EventParameter *parameter = createEventParameter(inName, inType, inSize, inData);
+    if (!parameter) return memFullErr;
+    pthread_mutex_lock(&gEventLock);
+    struct EventParameter **slot = &inEvent->parameters;
+    while (*slot && (*slot)->name != inName)
+        slot = &(*slot)->next;
+    struct EventParameter *previous = *slot;
+    if (previous) parameter->next = previous->next;
+    *slot = parameter;
+    pthread_mutex_unlock(&gEventLock);
+    free(previous);
+    return noErr;
 }
 
 OSStatus GetEventParameter(EventRef inEvent, EventParamName inName, EventParamType inDesiredType,
                            EventParamType *outActualType, ByteCount inBufferSize, ByteCount *outActualSize, void *outData)
 {
     if (!inEvent) return paramErr;
-    if (inEvent->eventClass != kEventClassKeyboard || inName != kEventParamDirectObject ||
-        inDesiredType != typeEventHotKeyID)
-        return eventParameterNotFoundErr;
-    if (outActualType) *outActualType = typeEventHotKeyID;
-    if (outActualSize) *outActualSize = sizeof(EventHotKeyID);
-    if (outData) {
-        if (inBufferSize < sizeof(EventHotKeyID)) return paramErr;
-        memcpy(outData, &inEvent->hotKeyID, sizeof(EventHotKeyID));
-    }
-    return noErr;
-}
-
-// runs every application handler registered for the event, the first one that doesn't pass it on wins
-static OSStatus dispatchApplicationEvent(EventRef event)
-{
-    OSStatus ret = eventNotHandledErr;
-
+    OSStatus result = eventParameterNotFoundErr;
     pthread_mutex_lock(&gEventLock);
-    for (struct OpaqueEventHandlerRef *h = gHandlers; h && ret == eventNotHandledErr; h = h->next) {
-        for (ItemCount i = 0; i < h->count; i++) {
-            if (h->types[i].eventClass != event->eventClass || h->types[i].eventKind != event->eventKind) continue;
-            EventHandlerUPP handler = h->handler;
-            void *userData = h->userData;
-            pthread_mutex_unlock(&gEventLock);
-            ret = handler(NULL, event, userData);
-            pthread_mutex_lock(&gEventLock);
-            break;
-        }
+    for (const struct EventParameter *p = inEvent->parameters; p; p = p->next) {
+        if (p->name != inName) continue;
+        if (inDesiredType != '****' && inDesiredType != p->type) break;
+        if (outActualType) *outActualType = p->type;
+        if (outActualSize) *outActualSize = p->size;
+        result = noErr;
+        if (outData && inBufferSize < p->size)
+            result = paramErr;
+        else if (outData && p->size)
+            memcpy(outData, p->data, p->size);
+        break;
     }
     pthread_mutex_unlock(&gEventLock);
-    return ret;
+    return result;
+}
+
+static OSStatus dispatchEventHandlers(EventHandlerCallRef call, EventRef event)
+{
+    OSStatus result = eventNotHandledErr;
+    EventTypeSpec type = { event->eventClass, event->eventKind };
+    while (call->target) {
+        EventHandlerUPP handler = NULL;
+        void *data = NULL;
+        // The cursor holds a serial number so a callback can remove itself or
+        // other handlers while dispatch is unlocked.
+        pthread_mutex_lock(&gEventLock);
+        for (EventHandlerRef h = gHandlers; h; h = h->next) {
+            if (h->target != call->target || h->serial >= call->before ||
+                !hasEventType(h->types, h->count, type))
+                continue;
+            call->before = h->serial;
+            handler = h->handler;
+            data = h->userData;
+            break;
+        }
+        pthread_mutex_unlock(&gEventLock);
+        if (!handler) {
+            call->target = call->options & kEventTargetDontPropagate ? NULL : call->target->parent;
+            call->before = UINT64_MAX;
+            continue;
+        }
+        EventRef previous = gCurrentEvent;
+        gCurrentEvent = event;
+        OSStatus status = handler(call, event, data);
+        gCurrentEvent = previous;
+        if (status != eventNotHandledErr) {
+            if (!(call->options & kEventTargetSendToAllHandlers))
+                return status;
+            if (result == eventNotHandledErr)
+                result = status;
+        }
+    }
+    return result;
+}
+
+OSStatus SendEventToEventTargetWithOptions(EventRef event, EventTargetRef target, OptionBits options)
+{
+    if (!event || !isEventTarget(target)) return paramErr;
+    struct OpaqueEventHandlerCallRef call = { target, UINT64_MAX, options };
+    return dispatchEventHandlers(&call, event);
+}
+
+OSStatus CallNextEventHandler(EventHandlerCallRef inCallRef, EventRef inEvent)
+{
+    if (!inCallRef || !inEvent) return paramErr;
+    return dispatchEventHandlers(inCallRef, inEvent);
 }
 
 // NSEvent modifier flags to the Carbon modifier bits hot keys are registered with
@@ -832,13 +1453,13 @@ static void installHotKeyMonitor(void)
         unsigned long type = ((unsigned long (*)(id, SEL))objc_msgSend)(nsevent, sel_registerName("type"));
         double time = ((double (*)(id, SEL))objc_msgSend)(nsevent, sel_registerName("timestamp"));
         UInt32 mods = carbonModifiers(flags);
-        struct OpaqueEventRef event = { 0 };
+        EventHotKeyID hotKeyID;
         BOOL found = NO;
 
         pthread_mutex_lock(&gEventLock);
         for (struct OpaqueEventHotKeyRef *k = gHotKeys; k; k = k->next) {
             if (k->keyCode == keyCode && k->modifiers == mods) {
-                event.hotKeyID = k->hotKeyID;
+                hotKeyID = k->hotKeyID;
                 found = YES;
                 break;
             }
@@ -846,10 +1467,16 @@ static void installHotKeyMonitor(void)
         pthread_mutex_unlock(&gEventLock);
         if (!found) return nsevent;
 
-        event.eventClass = kEventClassKeyboard;
-        event.eventKind = type == 10 ? kEventHotKeyPressed : kEventHotKeyReleased;
-        event.time = time;
-        return dispatchApplicationEvent(&event) == noErr ? nil : nsevent;
+        EventRef event;
+        if (CreateEvent(NULL, kEventClassKeyboard, type == 10 ? kEventHotKeyPressed : kEventHotKeyReleased,
+                        time, 0, &event) != noErr)
+            return nsevent;
+        OSStatus result = SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID,
+                                            sizeof(hotKeyID), &hotKeyID);
+        if (result == noErr)
+            result = SendEventToEventTargetWithOptions(event, GetApplicationEventTarget(), 0);
+        ReleaseEvent(event);
+        return result == noErr ? nil : nsevent;
     };
     gHotKeyMonitor = ((id (*)(id, SEL, unsigned long long, id))objc_msgSend)(
         (id)eventClass, sel_registerName("addLocalMonitorForEventsMatchingMask:handler:"), mask, (id)block);
@@ -914,5 +1541,171 @@ OSStatus HIThemeGetGrowBoxBounds(const HIPoint *inOrigin, const HIThemeGrowBoxDr
     CGFloat y = (inDrawInfo->direction & kThemeGrowUp) ? inOrigin->y - side : inOrigin->y;
 
     *outBounds = CGRectMake(x, y, side, side);
+    return noErr;
+}
+
+// Carbon queues carry explicitly posted events. Window-server input is delivered by AppKit.
+static struct OpaqueEventQueueRef gMainEventQueue;
+static pthread_mutex_t gEventQueueLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gEventQueueChanged = PTHREAD_COND_INITIALIZER;
+static pthread_key_t gEventQueueKey;
+static pthread_once_t gEventQueueOnce = PTHREAD_ONCE_INIT;
+static int gEventQueueKeyError;
+
+static void destroyEventQueue(void *value)
+{
+    EventQueueRef queue = value;
+    pthread_mutex_lock(&gEventQueueLock);
+    while (queue->head) {
+        EventRef event = queue->head;
+        queue->head = event->nextQueued;
+        event->nextQueued = NULL;
+        event->queued = 0;
+        pthread_mutex_unlock(&gEventQueueLock);
+        ReleaseEvent(event);
+        pthread_mutex_lock(&gEventQueueLock);
+    }
+    pthread_mutex_unlock(&gEventQueueLock);
+    free(queue);
+}
+
+static void createEventQueueKey(void)
+{
+    gEventQueueKeyError = pthread_key_create(&gEventQueueKey, destroyEventQueue);
+}
+
+EventQueueRef GetMainEventQueue(void)
+{
+    return &gMainEventQueue;
+}
+
+EventQueueRef GetCurrentEventQueue(void)
+{
+    if (pthread_main_np()) return GetMainEventQueue();
+    pthread_once(&gEventQueueOnce, createEventQueueKey);
+    if (gEventQueueKeyError) return NULL;
+    EventQueueRef queue = pthread_getspecific(gEventQueueKey);
+    if (queue) return queue;
+    queue = calloc(1, sizeof(*queue));
+    if (queue && pthread_setspecific(gEventQueueKey, queue) != 0) {
+        free(queue);
+        return NULL;
+    }
+    return queue;
+}
+
+OSStatus PostEventToQueue(EventQueueRef inQueue, EventRef inEvent, EventPriority inPriority)
+{
+    if (!inQueue || !inEvent || inPriority < kEventPriorityLow || inPriority > kEventPriorityHigh)
+        return paramErr;
+    pthread_mutex_lock(&gEventQueueLock);
+    if (inEvent->queued) {
+        pthread_mutex_unlock(&gEventQueueLock);
+        return eventAlreadyPostedErr;
+    }
+    EventRef *slot = &inQueue->head;
+    while (*slot && (*slot)->priority >= inPriority)
+        slot = &(*slot)->nextQueued;
+    inEvent->priority = inPriority;
+    inEvent->queued = 1;
+    inEvent->nextQueued = *slot;
+    *slot = RetainEvent(inEvent);
+    pthread_cond_broadcast(&gEventQueueChanged);
+    pthread_mutex_unlock(&gEventQueueLock);
+    return noErr;
+}
+
+static void unlockEventQueue(void *mutex)
+{
+    pthread_mutex_unlock(mutex);
+}
+
+OSStatus ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList,
+                          EventTimeout inTimeout, Boolean inPullEvent, EventRef *outEvent)
+{
+    if (!outEvent) return paramErr;
+    *outEvent = NULL;
+    if ((inNumTypes && !inList) || !isfinite(inTimeout)) return paramErr;
+    EventQueueRef queue = GetCurrentEventQueue();
+    if (!queue) return memFullErr;
+    struct timespec deadline = { 0 };
+    if (inTimeout > 0) {
+        if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return paramErr;
+        // Bound the conversion so very large finite timeouts cannot overflow time_t.
+        EventTimeout duration = fmin(inTimeout, (EventTimeout)INT32_MAX);
+        time_t seconds = (time_t)duration;
+        deadline.tv_sec += seconds;
+        deadline.tv_nsec += (long)((duration - seconds) * 1000000000);
+        if (deadline.tv_nsec >= 1000000000) {
+            deadline.tv_sec++;
+            deadline.tv_nsec -= 1000000000;
+        }
+    }
+
+    OSStatus status = eventLoopTimedOutErr;
+    pthread_mutex_lock(&gEventQueueLock);
+    pthread_cleanup_push(unlockEventQueue, &gEventQueueLock);
+    for (;;) {
+        EventRef *slot = &queue->head;
+        while (*slot && inNumTypes &&
+               !hasEventType(inList, inNumTypes, (EventTypeSpec){ (*slot)->eventClass, (*slot)->eventKind }))
+            slot = &(*slot)->nextQueued;
+        EventRef event = *slot;
+        if (event) {
+            if (inPullEvent) {
+                *slot = event->nextQueued;
+                event->nextQueued = NULL;
+                event->queued = 0;
+            }
+            *outEvent = event;
+            status = noErr;
+            break;
+        }
+        if (inTimeout == 0) break;
+        int error = inTimeout < 0 ? pthread_cond_wait(&gEventQueueChanged, &gEventQueueLock) :
+            pthread_cond_timedwait(&gEventQueueChanged, &gEventQueueLock, &deadline);
+        if (error) break;
+    }
+    pthread_cleanup_pop(1);
+    return status;
+}
+
+enum { errAEEventNotHandled = -1708 };
+
+OSErr AEProcessEvent(const void *theEventRecord)
+{
+    return errAEEventNotHandled;
+}
+
+// the virtual key code of the last key pressed, none tracked
+UInt8 LMGetKbdLast(void)
+{
+    return 0;
+}
+
+// there are no global hot keys to suspend, so the mode stack has no effect, the token only pairs the calls
+void *PushSymbolicHotKeyMode(OptionBits inOptions)
+{
+    return (void *)1;
+}
+
+void PopSymbolicHotKeyMode(void *inToken)
+{
+}
+
+// the focus ring is drawn by the controls themselves here, so the begin and end calls only bracket the graphics state
+OSStatus HIThemeBeginFocus(CGContextRef inContext, UInt32 inRing, void *inReserved)
+{
+    if (inContext == NULL)
+        return paramErr;
+    CGContextSaveGState(inContext);
+    return noErr;
+}
+
+OSStatus HIThemeEndFocus(CGContextRef inContext)
+{
+    if (inContext == NULL)
+        return paramErr;
+    CGContextRestoreGState(inContext);
     return noErr;
 }

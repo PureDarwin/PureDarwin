@@ -155,6 +155,7 @@ enum {
 
 // the Carbon Event Manager, as far as application handlers and hot keys go
 typedef struct OpaqueEventRef *EventRef;
+typedef struct OpaqueEventQueueRef *EventQueueRef;
 typedef struct OpaqueEventTargetRef *EventTargetRef;
 typedef struct OpaqueEventHandlerRef *EventHandlerRef;
 typedef struct OpaqueEventHandlerCallRef *EventHandlerCallRef;
@@ -162,6 +163,9 @@ typedef struct OpaqueEventHotKeyRef *EventHotKeyRef;
 typedef OSStatus (*EventHandlerProcPtr)(EventHandlerCallRef inHandlerCallRef, EventRef inEvent, void *inUserData);
 typedef EventHandlerProcPtr EventHandlerUPP;
 typedef double EventTime;
+typedef double EventTimeout;
+typedef SInt16 EventPriority;
+typedef UInt32 EventAttributes;
 typedef OSType EventParamName;
 typedef OSType EventParamType;
 
@@ -189,16 +193,42 @@ enum {
     kEventHotKeyExclusive = 1 << 0,
 };
 enum {
+    kEventTargetDontPropagate = 1 << 0,
+    kEventTargetSendToAllHandlers = 1 << 1,
+};
+enum {
     eventNotHandledErr = -9874,
+    eventLoopTimedOutErr = -9875,
+    eventAlreadyPostedErr = -9860,
     eventParameterNotFoundErr = -9870,
     eventHotKeyExistsErr = -9878,
     eventHotKeyInvalidErr = -9879,
 };
 
+enum {
+    kEventPriorityLow = 0,
+    kEventPriorityStandard = 1,
+    kEventPriorityHigh = 2,
+};
+
+CARBON_EXPORT EventQueueRef GetMainEventQueue(void);
+CARBON_EXPORT EventQueueRef GetCurrentEventQueue(void);
+CARBON_EXPORT OSStatus PostEventToQueue(EventQueueRef inQueue, EventRef inEvent, EventPriority inPriority);
+CARBON_EXPORT OSStatus ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList,
+                                        EventTimeout inTimeout, Boolean inPullEvent, EventRef *outEvent);
 CARBON_EXPORT EventTargetRef GetApplicationEventTarget(void);
+CARBON_EXPORT EventTargetRef GetEventDispatcherTarget(void);
+CARBON_EXPORT EventTargetRef GetEventMonitorTarget(void);
+CARBON_EXPORT OSStatus SendEventToEventTargetWithOptions(EventRef inEvent, EventTargetRef inTarget,
+                                                        OptionBits inOptions);
+CARBON_EXPORT OSStatus CallNextEventHandler(EventHandlerCallRef inCallRef, EventRef inEvent);
 CARBON_EXPORT OSStatus InstallEventHandler(EventTargetRef inTarget, EventHandlerUPP inHandler, ItemCount inNumTypes,
                                            const EventTypeSpec *inList, void *inUserData, EventHandlerRef *outRef);
 CARBON_EXPORT OSStatus RemoveEventHandler(EventHandlerRef inHandlerRef);
+CARBON_EXPORT OSStatus AddEventTypesToHandler(EventHandlerRef inHandlerRef, ItemCount inNumTypes,
+                                             const EventTypeSpec *inList);
+CARBON_EXPORT OSStatus RemoveEventTypesFromHandler(EventHandlerRef inHandlerRef, ItemCount inNumTypes,
+                                                  const EventTypeSpec *inList);
 CARBON_EXPORT OSStatus RegisterEventHotKey(UInt32 inHotKeyCode, UInt32 inHotKeyModifiers, EventHotKeyID inHotKeyID,
                                            EventTargetRef inTarget, OptionBits inOptions, EventHotKeyRef *outRef);
 CARBON_EXPORT OSStatus UnregisterEventHotKey(EventHotKeyRef inHotKey);
@@ -208,6 +238,15 @@ CARBON_EXPORT OSStatus GetEventParameter(EventRef inEvent, EventParamName inName
 CARBON_EXPORT OSType GetEventClass(EventRef inEvent);
 CARBON_EXPORT UInt32 GetEventKind(EventRef inEvent);
 CARBON_EXPORT EventTime GetEventTime(EventRef inEvent);
+CARBON_EXPORT void SetEventTime(EventRef inEvent, EventTime inTime);
+CARBON_EXPORT OSStatus CreateEvent(CFAllocatorRef inAllocator, UInt32 inClass, UInt32 inKind,
+                                   EventTime inTime, EventAttributes inAttributes, EventRef *outEvent);
+CARBON_EXPORT EventRef CopyEvent(EventRef inEvent);
+CARBON_EXPORT EventRef RetainEvent(EventRef inEvent);
+CARBON_EXPORT void ReleaseEvent(EventRef inEvent);
+CARBON_EXPORT EventRef GetCurrentEvent(void);
+CARBON_EXPORT OSStatus SetEventParameter(EventRef inEvent, EventParamName inName, EventParamType inType,
+                                         ByteCount inSize, const void *inData);
 CARBON_EXPORT EventHandlerUPP NewEventHandlerUPP(EventHandlerProcPtr userRoutine);
 CARBON_EXPORT void DisposeEventHandlerUPP(EventHandlerUPP userUPP);
 #define InstallApplicationEventHandler(handler, numTypes, list, userData, outHandlerRef) \
@@ -350,6 +389,7 @@ typedef union HIThemeAnimationInfo {
     HIThemeAnimationFrameInfo frame;
 } HIThemeAnimationInfo;
 
+#pragma pack(push, 2)
 typedef struct HIThemeButtonDrawInfo {
     UInt32 version;
     ThemeDrawState state;
@@ -358,6 +398,7 @@ typedef struct HIThemeButtonDrawInfo {
     ThemeButtonAdornment adornment;
     HIThemeAnimationInfo animation;
 } HIThemeButtonDrawInfo;
+#pragma pack(pop)
 
 CARBON_EXPORT OSStatus GetThemeMetric(ThemeMetric metric, SInt32 *outMetric);
 
@@ -379,6 +420,7 @@ enum {
     kHIThemeGrowBoxSizeNormal = 0,
     kHIThemeGrowBoxSizeSmall = 1,
 };
+#pragma pack(push, 2)
 typedef struct HIThemeGrowBoxDrawInfo {
     UInt32 version;
     ThemeDrawState state;
@@ -386,10 +428,144 @@ typedef struct HIThemeGrowBoxDrawInfo {
     ThemeGrowDirection direction;
     HIThemeGrowBoxSize size;
 } HIThemeGrowBoxDrawInfo;
+#pragma pack(pop)
 CARBON_EXPORT OSStatus HIThemeGetGrowBoxBounds(const HIPoint *inOrigin, const HIThemeGrowBoxDrawInfo *inDrawInfo,
                                                HIRect *outBounds);
 CARBON_EXPORT OSStatus HIThemeDrawButton(const HIRect *inBounds, const HIThemeButtonDrawInfo *inDrawInfo, CGContextRef inContext,
                                          HIThemeOrientation inOrientation, HIRect *outLabelRect);
+
+// HITheme draw-info structs, laid out with 2 byte packing like the ones apps are built with. The sizes and offsets
+// asserted below were measured on a Mac by a probe program, they are not taken from any header.
+typedef UInt16 ThemeTrackKind;
+typedef UInt16 ThemeTrackAttributes;
+typedef UInt8 ThemeTrackEnableState;
+typedef UInt16 ThemeTabStyle;
+typedef UInt16 ThemeTabDirection;
+typedef UInt32 HIThemeTabSize;
+typedef UInt32 HIThemeTabAdornment;
+typedef UInt32 HIThemeTabKind;
+typedef UInt32 HIThemeFrameKind;
+typedef UInt32 HIThemeGroupBoxKind;
+typedef UInt16 ThemeBrush;
+typedef UInt16 ThemeFontID;
+typedef UInt16 ThemeMenuItemType;
+
+enum {
+    kThemeStateRollover = 6,
+    kThemeScrollBarMedium = 0, kThemeScrollBarSmall = 1, kThemeSliderMedium = 2, kThemeSliderSmall = 6,
+    kThemeProgressBarMedium = 3, kThemeIndeterminateBarMedium = 4, kThemeRelevanceBar = 5,
+    kThemeTrackHorizontal = 1 << 0, kThemeTrackRightToLeft = 1 << 1, kThemeTrackShowThumb = 1 << 2,
+    kThemeTrackThumbRgnIsNotGhost = 1 << 3, kThemeTrackNoScrollBarArrows = 1 << 4,
+    kThemeTrackActive = 0, kThemeTrackDisabled = 1, kThemeTrackNothingToScroll = 2, kThemeTrackInactive = 3,
+    kHIThemeFrameTextFieldSquare = 0, kHIThemeFrameListBox = 1,
+    kHIThemeGroupBoxKindPrimary = 0, kHIThemeGroupBoxKindSecondary = 1, kHIThemeGroupBoxKindPrimaryOpaque = 3,
+    kHIThemeGroupBoxKindSecondaryOpaque = 4,
+    kThemeTabNonFront = 0, kThemeTabNonFrontPressed = 1, kThemeTabNonFrontInactive = 2, kThemeTabFront = 3,
+    kThemeTabFrontInactive = 4, kThemeTabNonFrontUnavailable = 5, kThemeTabFrontUnavailable = 6,
+    kThemeTabNorth = 0, kThemeTabSouth = 1, kThemeTabEast = 2, kThemeTabWest = 3,
+};
+
+#pragma pack(push, 2)
+typedef struct HIThemeFrameDrawInfo {
+    UInt32 version;
+    HIThemeFrameKind kind;
+    ThemeDrawState state;
+    Boolean isFocused;
+} HIThemeFrameDrawInfo;
+
+typedef struct HIThemeGroupBoxDrawInfo {
+    UInt32 version;
+    ThemeDrawState state;
+    HIThemeGroupBoxKind kind;
+} HIThemeGroupBoxDrawInfo;
+
+typedef struct HIThemeSeparatorDrawInfo {
+    UInt32 version;
+    ThemeDrawState state;
+} HIThemeSeparatorDrawInfo;
+
+typedef struct HIThemeTabDrawInfo {
+    UInt32 version;
+    ThemeTabStyle style;
+    ThemeTabDirection direction;
+    HIThemeTabSize size;
+    HIThemeTabAdornment adornment;
+    HIThemeTabKind kind;
+    UInt32 position;
+} HIThemeTabDrawInfo;
+
+typedef struct HIThemeTabPaneDrawInfo {
+    UInt32 version;
+    ThemeDrawState state;
+    ThemeTabDirection direction;
+    HIThemeTabSize size;
+    HIThemeTabKind kind;
+    HIThemeTabAdornment adornment;
+} HIThemeTabPaneDrawInfo;
+
+typedef struct ScrollBarTrackInfo {
+    SInt32 viewsize;
+    UInt8 pressState;
+} ScrollBarTrackInfo;
+
+typedef struct SliderTrackInfo {
+    UInt8 thumbDir;
+    UInt8 pressState;
+} SliderTrackInfo;
+
+typedef struct ProgressTrackInfo {
+    UInt8 phase;
+} ProgressTrackInfo;
+
+typedef struct HIThemeTrackDrawInfo {
+    UInt32 version;
+    ThemeTrackKind kind;
+    HIRect bounds;
+    SInt32 min;
+    SInt32 max;
+    SInt32 value;
+    UInt32 reserved;
+    ThemeTrackAttributes attributes;
+    ThemeTrackEnableState enableState;
+    UInt8 filler1;
+    union {
+        ScrollBarTrackInfo scrollbar;
+        SliderTrackInfo slider;
+        ProgressTrackInfo progress;
+    } trackInfo;
+} HIThemeTrackDrawInfo;
+
+typedef struct HIThemeMenuItemDrawInfo {
+    UInt32 version;
+    ThemeMenuItemType itemType;
+    UInt16 state;   /* ThemeMenuState */
+} HIThemeMenuItemDrawInfo;
+#pragma pack(pop)
+
+CARBON_EXPORT OSStatus HIThemeDrawFrame(const HIRect *inRect, const HIThemeFrameDrawInfo *inDrawInfo, CGContextRef inContext,
+                                        HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeDrawGroupBox(const HIRect *inRect, const HIThemeGroupBoxDrawInfo *inDrawInfo, CGContextRef inContext,
+                                           HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeDrawGrowBox(const HIPoint *inOrigin, const HIThemeGrowBoxDrawInfo *inDrawInfo, CGContextRef inContext,
+                                          HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeDrawSeparator(const HIRect *inRect, const HIThemeSeparatorDrawInfo *inDrawInfo, CGContextRef inContext,
+                                            HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeDrawTab(const HIRect *inRect, const HIThemeTabDrawInfo *inDrawInfo, CGContextRef inContext,
+                                      HIThemeOrientation inOrientation, HIRect *outLabelRect);
+CARBON_EXPORT OSStatus HIThemeDrawTabPane(const HIRect *inRect, const HIThemeTabPaneDrawInfo *inDrawInfo, CGContextRef inContext,
+                                          HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeDrawTrack(const HIThemeTrackDrawInfo *inDrawInfo, const HIRect *inGhostRect, CGContextRef inContext,
+                                        HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeGetButtonBackgroundBounds(const HIRect *inBounds, const HIThemeButtonDrawInfo *inDrawInfo, HIRect *outBounds);
+CARBON_EXPORT OSStatus HIThemeGetButtonContentBounds(const HIRect *inBounds, const HIThemeButtonDrawInfo *inDrawInfo, HIRect *outBounds);
+CARBON_EXPORT OSStatus HIThemeBrushCreateCGColor(ThemeBrush inBrush, CGColorRef *outColor);
+CARBON_EXPORT OSStatus HIThemeSetFill(ThemeBrush inBrush, void *inInfo, CGContextRef inContext, HIThemeOrientation inOrientation);
+CARBON_EXPORT OSStatus HIThemeSetStroke(ThemeBrush inBrush, void *inInfo, CGContextRef inContext, HIThemeOrientation inOrientation);
+CARBON_EXPORT UInt32 HIThemeGetUIFontType(ThemeFontID inFontID);
+CARBON_EXPORT OSStatus GetThemeMenuItemExtra(ThemeMenuItemType inItemType, SInt16 *outHeight, SInt16 *outWidth);
+CARBON_EXPORT OSStatus GetThemeMenuSeparatorHeight(SInt16 *outHeight);
+CARBON_EXPORT OSStatus HIThemeBeginFocus(CGContextRef inContext, UInt32 inRing, void *inReserved);
+CARBON_EXPORT OSStatus HIThemeEndFocus(CGContextRef inContext);
 
 #ifdef __cplusplus
 }
