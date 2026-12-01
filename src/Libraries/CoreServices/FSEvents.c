@@ -109,6 +109,7 @@ struct __FSEventStream {
 	dispatch_queue_t q;
 	dispatch_queue_t userq;
 	CFRunLoopRef rl;
+	CFRunLoopSourceRef runloop_source;
 	CFMutableArrayRef modes;
 	_Atomic int running;
 	int invalidated;
@@ -1037,6 +1038,26 @@ FSEventStreamRelease(FSEventStreamRef s)
 	dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), s, destroy);
 }
 
+static void
+runloop_source_perform(void *info)
+{
+	(void)info;
+}
+
+static void
+clear_runloop(FSEventStreamRef s)
+{
+	if (!s->rl)
+		return;
+	CFRunLoopSourceInvalidate(s->runloop_source);
+	CFRelease(s->runloop_source);
+	CFRelease(s->modes);
+	CFRelease(s->rl);
+	s->runloop_source = NULL;
+	s->modes = NULL;
+	s->rl = NULL;
+}
+
 void
 FSEventStreamScheduleWithRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop, CFStringRef runLoopMode)
 {
@@ -1044,12 +1065,25 @@ FSEventStreamScheduleWithRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop, CFStr
 		return;
 	dispatch_sync(s->q, ^{
 		if (s->rl == NULL) {
-			s->rl = (CFRunLoopRef)CFRetain(runLoop);
+			// Delivery uses run-loop blocks. A source keeps the scheduled
+			// mode alive while there are no blocks waiting to run.
+			CFRunLoopSourceContext context = { .perform = runloop_source_perform };
+			CFRunLoopSourceRef source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
+			if (!source)
+				return;
 			s->modes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+			if (!s->modes) {
+				CFRelease(source);
+				return;
+			}
+			s->runloop_source = source;
+			s->rl = (CFRunLoopRef)CFRetain(runLoop);
 		}
 		if (s->rl == runLoop &&
-		    !CFArrayContainsValue(s->modes, CFRangeMake(0, CFArrayGetCount(s->modes)), runLoopMode))
+		    !CFArrayContainsValue(s->modes, CFRangeMake(0, CFArrayGetCount(s->modes)), runLoopMode)) {
 			CFArrayAppendValue(s->modes, runLoopMode);
+			CFRunLoopAddSource(runLoop, s->runloop_source, runLoopMode);
+		}
 	});
 }
 
@@ -1064,14 +1098,12 @@ FSEventStreamUnscheduleFromRunLoop(FSEventStreamRef s, CFRunLoopRef runLoop, CFS
 		if (s->rl != runLoop || s->modes == NULL)
 			return;
 		i = CFArrayGetFirstIndexOfValue(s->modes, CFRangeMake(0, CFArrayGetCount(s->modes)), runLoopMode);
-		if (i != kCFNotFound)
+		if (i != kCFNotFound) {
+			CFRunLoopRemoveSource(runLoop, s->runloop_source, runLoopMode);
 			CFArrayRemoveValueAtIndex(s->modes, i);
-		if (CFArrayGetCount(s->modes) == 0) {
-			CFRelease(s->modes);
-			CFRelease(s->rl);
-			s->modes = NULL;
-			s->rl = NULL;
 		}
+		if (CFArrayGetCount(s->modes) == 0)
+			clear_runloop(s);
 	});
 }
 
@@ -1136,12 +1168,7 @@ FSEventStreamInvalidate(FSEventStreamRef s)
 		if (s->userq)
 			dispatch_release(s->userq);
 		s->userq = NULL;
-		if (s->rl) {
-			CFRelease(s->modes);
-			CFRelease(s->rl);
-		}
-		s->modes = NULL;
-		s->rl = NULL;
+		clear_runloop(s);
 		s->invalidated = 1;
 	});
 }
