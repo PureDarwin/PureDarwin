@@ -135,6 +135,8 @@ _dns_resolver_free		(dns_create_resolver_t	*_resolver)		API_AVAILABLE(macos(10.4
 void
 _dnsinfo_flatfile_add_resolvers	(dns_create_config_t	*config)		API_AVAILABLE(macos(10.6)) SPI_AVAILABLE(ios(10.15), tvos(13.0), watchos(6.0), bridgeos(6.0));
 
+void _dnsinfo_flatfile_add_default_resolver(dns_create_config_t *config);
+
 void
 _dnsinfo_flatfile_set_flags	(uint32_t		flags)			API_AVAILABLE(macos(10.9)) SPI_AVAILABLE(ios(10.15), tvos(13.0), watchos(6.0), bridgeos(6.0));
 

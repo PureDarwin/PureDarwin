@@ -55,6 +55,7 @@
 #include "configd_server.h"
 #include "plugin_support.h"
 #include "SCDynamicStoreInternal.h"
+#include "../../libSystemConfiguration/dnsinfo/dnsinfo_server.h"
 
 #if	TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR && !defined(DO_NOT_INFORM)
 #include <CoreFoundation/CFUserNotification.h>
@@ -475,6 +476,15 @@ main(int argc, char * const argv[])
 	if ((testBundle != NULL) || loadBundles) {
 		/* load/initialize/start [specified] plug-ins */
 		plugin_exec((void *)testBundle);
+	} else {
+		/* A plugin-free session can still publish its resolver file. */
+		load_DNSConfiguration(NULL, NULL);
+		dns_create_config_t dns = _dns_configuration_create();
+		if (dns != NULL) {
+			_dnsinfo_flatfile_add_default_resolver(&dns);
+			_dns_configuration_store(&dns);
+			_dns_configuration_free(&dns);
+		}
 	}
 
 	SC_log(LOG_DEBUG, "starting main/plugin CFRunLoop");

@@ -568,6 +568,16 @@ _dnsinfo_flatfile_add_resolvers(dns_create_config_t *config)
 }
 
 
+void
+_dnsinfo_flatfile_add_default_resolver(dns_create_config_t *config)
+{
+	dns_create_resolver_t resolver = _dnsinfo_flatfile_create_resolver(NULL, _PATH_RESCONF);
+	if (resolver != NULL) {
+		_dns_configuration_add_resolver(config, resolver);
+		_dns_resolver_free(&resolver);
+	}
+}
+
 #ifdef	MAIN
 #undef	MAIN
 
