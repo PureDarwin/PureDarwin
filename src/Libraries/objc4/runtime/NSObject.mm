@@ -2260,6 +2260,10 @@ __attribute__((objc_nonlazy_class))
 __attribute__((objc_nonlazy_class))
 @implementation NSObject
 
+// A subclass or category can explicitly invoke the root +load hook.
++ (void)load {
+}
+
 + (void)initialize {
 }
 
