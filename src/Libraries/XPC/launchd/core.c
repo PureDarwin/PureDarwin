@@ -504,6 +504,11 @@ struct suspended_peruser {
 struct job_s {
 	// MUST be first element of this structure.
 	kq_callback kqjob_callback;
+	// why the next start happens, and why the running instance started
+	const char *start_reason;
+	const char *last_start_reason;
+	// an app's XPC service goes away with the app
+	pid_t owner_pid;
 	LIST_ENTRY(job_s) sle;
 	LIST_ENTRY(job_s) subjob_sle;
 	LIST_ENTRY(job_s) needing_session_sle;
@@ -789,6 +794,7 @@ static bool job_useless(job_t j);
 static bool job_keepalive(job_t j);
 static void job_dispatch_curious_jobs(job_t j);
 static void job_start(job_t j);
+static void jobmgr_release_owned_jobs(jobmgr_t jm, pid_t owner);
 static void job_start_child(job_t j) __attribute__((noreturn));
 static void job_setup_attributes(job_t j);
 static bool job_setup_machport(job_t j);
@@ -815,7 +821,6 @@ static void job_logv(job_t j, int pri, int err, const char *msg, va_list ap) __a
 static void job_log_error(job_t j, int pri, const char *msg, ...) __attribute__((format(printf, 3, 4)));
 static bool job_log_bug(_SIMPLE_STRING asl_message, void *ctx, const char *message);
 static void job_log_perf_statistics(job_t j, struct rusage_info_v1 *ri, int64_t exit_status);
-static void pd_core_phase(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #if HAVE_SYSTEMSTATS
 static void job_log_systemstats(pid_t pid, uint64_t uniqueid, uint64_t parent_uniqueid, pid_t req_pid, uint64_t req_uniqueid, const char *name, struct rusage_info_v1 *ri, int64_t exit_status);
 #endif
@@ -1085,6 +1090,9 @@ job_export(job_t j)
 	}
 	if ((tmp = launch_data_new_integer(status))) {
 		launch_data_dict_insert(r, tmp, LAUNCH_JOBKEY_LASTEXITSTATUS);
+	}
+	if (j->p && j->last_start_reason && (tmp = launch_data_new_string(j->last_start_reason))) {
+		launch_data_dict_insert(r, tmp, LAUNCH_JOBKEY_PRIVATE_START_REASON);
 	}
 
 	if (j->p && (tmp = launch_data_new_integer(j->p))) {
@@ -2770,6 +2778,11 @@ void
 job_import_integer(job_t j, const char *key, long long value)
 {
 	switch (key[0]) {
+	case '_':
+		if (strcasecmp(key, LAUNCH_JOBKEY_PRIVATE_OWNER_PID) == 0) {
+			j->owner_pid = (pid_t)value;
+		}
+		break;
 	case 'a':
 	case 'A':
 #if TARGET_OS_EMBEDDED
@@ -3437,11 +3450,9 @@ job_mig_intran(mach_port_t p)
 	jr = job_mig_intran2(root_jobmgr, p, ldc->pid);
 
 	if (!jr) {
-		pd_core_phase("job_mig_intran miss port=0x%x pid=%d uid=%u euid=%u", p, ldc->pid, ldc->uid, ldc->euid);
 		struct proc_bsdshortinfo proc;
 		if (proc_pidinfo(ldc->pid, PROC_PIDT_SHORTBSDINFO, 1, &proc, PROC_PIDT_SHORTBSDINFO_SIZE) > 0) {
 			jr = jobmgr_find_by_pid_deep(root_jobmgr, ldc->pid, true);
-			pd_core_phase("job_mig_intran pid fallback pid=%d job=%s", ldc->pid, jr ? jr->label : "(null)");
 		} else {
 			if (errno != ESRCH) {
 				(void)jobmgr_assumes_zero(root_jobmgr, errno);
@@ -3600,6 +3611,10 @@ job_reap(job_t j)
 	bool is_system_bootstrapper = ((j->is_bootstrapper && pid1_magic) && !j->mgr->parentmgr);
 
 	job_log(j, LOG_DEBUG, "Reaping");
+
+	if (j->anonymous && j->p) {
+		jobmgr_release_owned_jobs(root_jobmgr, j->p);
+	}
 
 	if (unlikely(j->weird_bootstrap)) {
 		int64_t junk = 0;
@@ -4016,6 +4031,11 @@ job_dispatch(job_t j, bool kickstart)
 
 		if (kickstart || job_keepalive(j)) {
 			job_log(j, LOG_DEBUG, "%starting job", kickstart ? "Kicks" : "S");
+			if (j->start_reason == NULL) {
+				j->start_reason = kickstart ? "kickstart" : "speculative";
+			}
+			j->last_start_reason = j->start_reason;
+			j->start_reason = NULL;
 			job_start(j);
 		} else {
 			job_log(j, LOG_DEBUG, "Watching job.");
@@ -4187,9 +4207,31 @@ job_callback_proc(job_t j, struct kevent *kev)
 	}
 }
 
+// Jobs another process submitted for itself, removed off the reap path
+static void
+jobmgr_release_owned_jobs(jobmgr_t jm, pid_t owner)
+{
+	jobmgr_t jmi;
+	job_t ji;
+	SLIST_FOREACH(jmi, &jm->submgrs, sle) {
+		jobmgr_release_owned_jobs(jmi, owner);
+	}
+	LIST_FOREACH(ji, &jm->jobs, sle) {
+		if (ji->owner_pid == owner) {
+			ji->owner_pid = 0;
+			(void)job_assumes_zero_p(ji, kevent_mod((uintptr_t)&ji->owner_pid, EVFILT_TIMER, EV_ADD|EV_ONESHOT, NOTE_SECONDS, 1, ji));
+		}
+	}
+}
+
 void
 job_callback_timer(job_t j, void *ident)
 {
+	if (&j->owner_pid == ident) {
+		job_log(j, LOG_DEBUG, "Owner exited, removing.");
+		job_remove(j);
+		return;
+	}
 	if (j == ident) {
 		job_log(j, LOG_DEBUG, "j == ident (%p)", ident);
 		job_dispatch(j, true);
@@ -4198,6 +4240,7 @@ job_callback_timer(job_t j, void *ident)
 		job_dispatch(j, false);
 	} else if (&j->start_interval == ident) {
 		job_log(j, LOG_DEBUG, "&j->start_interval == ident (%p)", ident);
+		j->start_reason = "interval";
 		j->start_pending = true;
 		job_dispatch(j, false);
 	} else if (&j->exit_timeout == ident) {
@@ -4403,6 +4446,7 @@ job_callback(void *obj, struct kevent *kev)
 	case EVFILT_READ:
 		return job_callback_read(j, (int) kev->ident);
 	case EVFILT_MACHPORT:
+		j->start_reason = "ipc (mach)";
 		return (void)job_dispatch(j, true);
 	default:
 		job_log(j, LOG_ERR, "Unrecognized job callback filter: %hd", kev->filter);
@@ -4428,7 +4472,6 @@ job_start(job_t j)
 		job_log(j, LOG_DEBUG, "Already started");
 		return;
 	}
-	pd_core_phase("job_start(%s): begin", j->label);
 
 	if (!LIST_EMPTY(&j->mgr->attaches)) {
 		job_log(j, LOG_DEBUG, "Looking for attachments for job: %s", j->label);
@@ -4464,10 +4507,8 @@ job_start(job_t j)
 
 	(void)job_assumes_zero_p(j, socketpair(AF_UNIX, SOCK_STREAM, 0, execspair));
 
-	pd_core_phase("job_start(%s): before runtime_fork", j->label);
 	switch (c = runtime_fork(j->weird_bootstrap ? j->j_port : j->mgr->jm_port)) {
 	case -1:
-		pd_core_phase("job_start(%s): runtime_fork failed errno=%d", j->label, errno);
 		job_log_error(j, LOG_ERR, "fork() failed, will try again in one second");
 		(void)job_assumes_zero_p(j, kevent_mod((uintptr_t)j, EVFILT_TIMER, EV_ADD|EV_ONESHOT, NOTE_SECONDS, 1, j));
 		job_ignore(j);
@@ -4480,21 +4521,15 @@ job_start(job_t j)
 		}
 		break;
 	case 0:
-		pd_core_phase("job_start(%s): child after runtime_fork", j->label);
-		if (!bootstrap_port) {
-			pd_core_phase("job_start(%s): child bootstrap_init", j->label);
-			bootstrap_init();
-		}
+		// runtime_fork installed the job manager's bootstrap port.
+		bootstrap_init();
 		if (unlikely(_vproc_post_fork_ping())) {
-			pd_core_phase("job_start(%s): child _vproc_post_fork_ping failed", j->label);
 			_exit(EXIT_FAILURE);
 		}
 
 		(void)job_assumes_zero(j, runtime_close(execspair[0]));
 		// wait for our parent to say they've attached a kevent to us
-		pd_core_phase("job_start(%s): child waiting for uncork", j->label);
 		read(_fd(execspair[1]), &c, sizeof(c));
-		pd_core_phase("job_start(%s): child uncorked", j->label);
 
 		if (sipc) {
 			(void)job_assumes_zero(j, runtime_close(spair[0]));
@@ -4504,7 +4539,6 @@ job_start(job_t j)
 		job_start_child(j);
 		break;
 	default:
-		pd_core_phase("job_start(%s): parent forked pid=%d", j->label, c);
 		j->start_time = runtime_get_opaque_time();
 
 		job_log(j, LOG_DEBUG, "Started as PID: %u", c);
@@ -4614,6 +4648,8 @@ job_start_child(job_t j)
 
 	(void)job_assumes_zero(j, posix_spawnattr_init(&spattr));
 
+	// every service learns its label, as on macOS, unless its plist sets one
+	(void)setenv("XPC_SERVICE_NAME", j->label, 1);
 	job_setup_attributes(j);
 
 	bool use_xpcproxy = false;
@@ -4798,9 +4834,7 @@ job_start_child(job_t j)
 		file2exec = j->prog ? j->prog : argv[0];
 	}
 
-	pd_core_phase("job_start_child(%s): exec %s", j->label, file2exec);
 	errno = psf(NULL, file2exec, NULL, &spattr, (char *const *)argv, environ);
-	pd_core_phase("job_start_child(%s): exec failed errno=%d", j->label, errno);
 	
 #if HAVE_SANDBOX && !TARGET_OS_EMBEDDED
 out_bad:
@@ -4808,65 +4842,6 @@ out_bad:
 	_exit(errno);
 }
 
-/* Boot-arg gate for the verbose PD-CORE tracing. It is OFF by default because
- * these traces are BLOCKING writes to the slow serial /dev/console from PID 1;
- * emitting them on every job-start phase creates console back-pressure that can
- * intermittently wedge boot in the window where freshly-exec'd children are
- * demand-paging their images (same class as the pd-realhw-hang-post-ext4
- * console back-pressure hang). Add "pdtrace" to boot-args to turn it back on. */
-static int
-pd_core_trace_enabled(void)
-{
-	static int state = -1;
-	if (state == -1) {
-		char args[2048];
-		size_t len = sizeof(args) - 1;
-		state = 0;
-		if (sysctlbyname("kern.bootargs", args, &len, NULL, 0) == 0) {
-			args[len < sizeof(args) ? len : sizeof(args) - 1] = '\0';
-			if (strstr(args, "pdtrace") != NULL) {
-				state = 1;
-			}
-		}
-	}
-	return state;
-}
-
-void
-pd_core_phase(const char *fmt, ...)
-{
-	if (!pd_core_trace_enabled()) {
-		return;
-	}
-
-	static int console_fd = -2; /* -2 = not tried yet, -1 = failed */
-	if (console_fd == -2) {
-		console_fd = open("/dev/console", O_WRONLY | O_NOCTTY);
-		if (console_fd >= 0) {
-			(void)fcntl(console_fd, F_SETFD, FD_CLOEXEC);
-		}
-	}
-	int out_fd = (console_fd >= 0) ? console_fd : 2;
-
-	char buf[512];
-	int off = snprintf(buf, sizeof(buf), "PD-CORE: ");
-	if (off < 0) {
-		return;
-	}
-	va_list ap;
-	va_start(ap, fmt);
-	int n = vsnprintf(buf + off, sizeof(buf) - off - 1, fmt, ap);
-	va_end(ap);
-	if (n < 0) {
-		return;
-	}
-	off += n;
-	if (off > (int)sizeof(buf) - 1) {
-		off = (int)sizeof(buf) - 1;
-	}
-	buf[off++] = '\n';
-	write(out_fd, buf, (size_t)off);
-}
 
 void
 jobmgr_export_env_from_other_jobs(jobmgr_t jm, launch_data_t dict)
@@ -5928,6 +5903,7 @@ calendarinterval_callback(void)
 		LIST_REMOVE(ci, global_sle);
 		calendarinterval_setalarm(j, ci);
 
+		j->start_reason = "calendar interval";
 		j->start_pending = true;
 		job_dispatch(j, false);
 	}
@@ -6027,6 +6003,7 @@ socketgroup_watch(job_t j, struct socketgroup *sg)
 void
 socketgroup_callback(job_t j)
 {
+	j->start_reason = "ipc (socket)";
 	job_dispatch(j, true);
 }
 
@@ -6938,7 +6915,6 @@ job_uncork_fork(job_t j)
 	pid_t c = j->p;
 
 	job_log(j, LOG_DEBUG, "Uncorking the fork().");
-	pd_core_phase("job_uncork_fork(%s): writing to fd %d", j->label, j->fork_fd);
 	/* this unblocks the child and avoids a race
 	 * between the above fork() and the kevent_mod() */
 	(void)job_assumes(j, write(j->fork_fd, &c, sizeof(c)) == sizeof(c));
@@ -7031,10 +7007,7 @@ jobmgr_new(jobmgr_t jm, mach_port_t requestorport, mach_port_t transfer_port, bo
 	}
 
 	if (name && !skip_init) {
-		pd_core_phase("jobmgr_new(%s): before init_session", name);
 		bootstrapper = jobmgr_init_session(jmr, name, sflag);
-		pd_core_phase("jobmgr_new(%s): after init_session bootstrapper=%s",
-				name, bootstrapper ? bootstrapper->label : "(null)");
 	}
 
 	if (!bootstrapper || !bootstrapper->weird_bootstrap) {
@@ -7049,11 +7022,7 @@ jobmgr_new(jobmgr_t jm, mach_port_t requestorport, mach_port_t transfer_port, bo
 		bootstrapper->asport = asport;
 
 		jobmgr_log(jmr, LOG_DEBUG, "Bootstrapping new job manager with audit session %u", asport);
-		pd_core_phase("jobmgr_new(%s): before dispatch %s", jmr->name, bootstrapper->label);
 		(void)jobmgr_assumes(jmr, job_dispatch(bootstrapper, true) != NULL);
-		pd_core_phase("jobmgr_new(%s): after dispatch %s pid=%d active=%s",
-				jmr->name, bootstrapper->label, bootstrapper->p,
-				job_active(bootstrapper) ? job_active(bootstrapper) : "(inactive)");
 	} else {
 		jmr->req_asport = asport;
 	}
@@ -8633,10 +8602,8 @@ kern_return_t
 job_mig_post_fork_ping(job_t j, task_t child_task, mach_port_t *asport)
 {
 	if (!j) {
-		pd_core_phase("job_mig_post_fork_ping missing job child_task=0x%x", child_task);
 		return BOOTSTRAP_NO_MEMORY;
 	}
-	pd_core_phase("job_mig_post_fork_ping job=%s pid=%d child_task=0x%x", j->label, j->p, child_task);
 
 	job_log(j, LOG_DEBUG, "Post fork ping.");
 
@@ -9091,12 +9058,6 @@ job_mig_check_in2(job_t j, name_t servicename, mach_port_t *serviceportp, uuid_t
 				goto owner_checkin;
 			}
 
-			if (strcmp(servicename, "com.apple.logd") == 0) {
-				launchd_syslog(LOG_NOTICE | LOG_CONSOLE,
-						"PureDarwin launchd: check_in(%s) denied caller_job=%s owner_job=%s pid=%d",
-						servicename, j ? j->label : "(null)", jo ? jo->label : "(null)", ldc ? ldc->pid : -1);
-			}
-
 			if (last_warned_pid != ldc->pid) {
 				job_log(jo, LOG_WARNING, "The following job tried to hijack the service \"%s\" from this job: %s", servicename, j->label);
 				last_warned_pid = ldc->pid;
@@ -9106,11 +9067,6 @@ job_mig_check_in2(job_t j, name_t servicename, mach_port_t *serviceportp, uuid_t
 		}
 owner_checkin:
 		if (unlikely(machservice_active(ms))) {
-			if (strcmp(servicename, "com.apple.logd") == 0) {
-				launchd_syslog(LOG_NOTICE | LOG_CONSOLE,
-						"PureDarwin launchd: check_in(%s) active caller_job=%s pid=%d",
-						servicename, j ? j->label : "(null)", ldc ? ldc->pid : -1);
-			}
 			job_log(j, LOG_WARNING, "Check-in of Mach service failed. Already active: %s", servicename);
 			return BOOTSTRAP_SERVICE_ACTIVE;
 		}
