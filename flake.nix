@@ -2440,6 +2440,9 @@
             granite-ridge = [ "gc_10_3_6" "psp_13_0_5" "sdma_5_2_6" "dcn_3_1_5" "vcn_3_1_2" ];
             mendocino = [ "gc_10_3_7" "psp_13_0_8" "sdma_5_2_7" "dcn_3_1_6" "vcn_3_1_2" ];
             # navi 2x and renoir predate ip discovery, their firmware files carry the codename
+            navi10 = [ "navi10_" ];
+            navi12 = [ "navi12_" ];
+            navi14 = [ "navi14_" ];
             navi21 = [ "sienna_cichlid" ];
             navi22 = [ "navy_flounder" ];
             navi23 = [ "dimgrey_cavefish" ];
@@ -2607,7 +2610,7 @@
             auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDFBSDiwlwifi.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDSerialHID.kext" ];
           };
           # what every desktop image carries for the drm drivers: the combined aux KC and firmware
-          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware ];
+          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware ];
           gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" { } ''
             mkdir -p $out/Library/KernelCollections
             cp ${kcGpuBuild}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc
@@ -2620,7 +2623,7 @@
           imageGpuBuild = linuxPackages.image-wayland-minimal.override (old: {
             kc = kcGpuBuild;
             extraPackages = dropGpuDefaults old.extraPackages ++ [ userlandBuild gpuAuxFiles
-              (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
+              (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
               radvFiles libdrmAmdgpuBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
               radeonFirmware iwlwifiFirmwareBuild ];
             imageFileName = "puredarwin.img";
@@ -2732,7 +2735,7 @@
             nvidia-580 = nvidia580;
             pdnvvk = pdnvvkBuild;
             kc-nvidia = kcNvidiaBuild;
-            amdgpu-firmware-default = mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi21" "navi22" "navi23" "navi24" "renoir" "rembrandt" ];
+            amdgpu-firmware-default = mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "renoir" "rembrandt" ];
             amdgpu-firmware-all = mkAmdgpuFirmware "all";
           } // commonPackages // arm64Packages // probePackages // removeAttrs linuxPackages (lib.attrValues testImageNames) // {
             # the one x86 image: every gpu and wifi driver, BIOS, 64-bit and 32-bit UEFI on the same disk
