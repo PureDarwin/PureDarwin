@@ -9,6 +9,7 @@
 , libcxxDylib
 , libcxxabiDylib
 , nativeMesonTools
+, ldid
 , llvm
 , llvmSrc
 , llvmVersion
@@ -137,6 +138,13 @@ stdenv.mkDerivation {
         base=$(basename "$dylib")
         "$INSTALL_NAME_TOOL" -change "@rpath/$base" "/usr/lib/$base" "$f" 2>/dev/null || true
       done
+    done
+
+    # Install-name edits invalidate the link-time signature. Sign the installed Mach-O files.
+    for f in "$out"/usr/bin/* "$out"/usr/lib/*.dylib; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      [ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" = cffaedfe ] || continue
+      ${ldid}/bin/ldid -S "$f"
     done
 
     runHook postInstall
