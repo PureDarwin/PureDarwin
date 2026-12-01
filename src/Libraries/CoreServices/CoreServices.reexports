@@ -5,3 +5,6 @@ _exp2
 _OBJC_CLASS_$_NSUserActivity
 _log2
 _nan
+_modff
+_nanf
+_nextafterf
