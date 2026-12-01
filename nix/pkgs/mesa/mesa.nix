@@ -127,6 +127,24 @@ stdenv.mkDerivation rec {
   postPatch = ''
     patchShebangs .
   '' + lib.optionalString withAsahiDrm ''
+    # Honeykrisp uses DRM image modifiers through the guest's DRM compatibility layer.
+    substituteInPlace src/vulkan/runtime/vk_image.h src/vulkan/runtime/vk_image.c \
+      --replace-fail '#if DETECT_OS_LINUX || DETECT_OS_BSD' '#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE'
+    # As with RADV, Honeykrisp dispatch tables use optional weak entrypoints.
+    substituteInPlace src/asahi/vulkan/meson.build \
+      --replace-fail 'link_args: [ld_args_build_id],' "link_args: [ld_args_build_id, '-Wl,-undefined,dynamic_lookup'],"
+    # Mesa reads LC_UUID as the build ID on Mach-O and pads it for the cache key.
+    substituteInPlace src/asahi/vulkan/hk_instance.c \
+      --replace-fail 'if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)' \
+                     'if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))'
+    # Prefer GL over Honeykrisp for Asahi render nodes after user and driconf overrides.
+    substituteInPlace src/loader/loader.c \
+      --replace-fail '      driver = loader_get_kernel_driver_name(fd);' \
+                     '      driver = loader_get_kernel_driver_name(fd);
+      if (driver && strcmp(driver, "asahi") == 0) {
+         free(driver);
+         return strdup("zink");
+      }'
     mkdir -p compat/sys
     printf '#include <sys/types.h>\n' > compat/sys/sysmacros.h
     cat > compat/asahi-darwin.h <<'EOF'
@@ -412,8 +430,8 @@ EOF
       --libdir=lib \
       --buildtype=release \
       -Ddefault_library=shared \
-      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
-      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else "swrast"} \
+      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
+      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
       ${lib.optionalString (withIntelDrm || withAsahiDrm) "-Dmesa-clc=system"} \
