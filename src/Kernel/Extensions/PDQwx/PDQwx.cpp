@@ -32,6 +32,10 @@ class PDQwx;
 
 struct pd_qwx_dma {
 	IOPCIDevice	*pci;
+    const OSSymbol *allocSym;
+    const OSSymbol *freeSym;
+    UInt64          inUse;
+    UInt64          peak;
 };
 
 struct pd_qwx_intr {
@@ -131,6 +135,29 @@ static bool waitForRoot()
 	return rootMounted();
 }
 
+// if we can take and give back a granule then the host has dma32 to lend
+static void probeDMA32(struct pd_qwx_dma *t)
+{
+    const OSSymbol *alloc = OSSymbol::withCStringNoCopy("PDAllocateDMA32");
+    const OSSymbol *release = OSSymbol::withCStringNoCopy("PDFreeDMA32");
+    UInt64 physical = 0;
+    void *address = NULL;
+    
+    if (alloc != NULL && release != NULL &&
+        t->pci->callPlatformFunction(alloc, false, (void *)(uintptr_t)2048, NULL, &physical,
+                &address) == kIOReturnSuccess) {
+        t->pci->callPlatformFunction(release, false, (void *)(uintptr_t)physical,
+                (void *)(uintptr_t)2048, NULL, NULL);
+        t->allocSym = alloc;
+        t->freeSym = release;
+        IOLog("PDQwx: dma32 from the pci host, first block at 0x%llx\n", (unsigned long long)physical);
+        return;
+    }
+    OSSafeReleaseNULL(alloc);
+    OSSafeReleaseNULL(release);
+    IOLog("PDQwx: the pci host has no dma32, bus_dma through IODMACommand\n");
+}
+
 bool PDQwx::start(IOService *provider)
 {
 	struct pci_attach_args pa;
@@ -151,6 +178,7 @@ bool PDQwx::start(IOService *provider)
 	setOwner(fPCI, this);
 
 	fDma.pci = fPCI;
+    probeDMA32(&fDma);
 	bzero(&pa, sizeof(pa));
 	pa.pa_pc = fPCI;
 	pa.pa_tag = fPCI;
@@ -176,6 +204,9 @@ bool PDQwx::start(IOService *provider)
 		teardown();
 		return false;
 	}
+    if (fDma.allocSym != NULL)
+        IOLog("PDQwx: firmware up, dma32 %llu KiB in use, peak %llu KiB\n",
+              fDma.inUse / 1024, fDma.peak / 1024);
 	if (!attach80211(pd_qwx_ic(fDev))) {
 		teardown();
 		return false;
@@ -192,6 +223,11 @@ void PDQwx::teardown()
 	if (fDev != NULL)
 		pd_qwx_free(fDev);
 	fDev = NULL;
+    if (fDma.allocSym != NULL)
+        IOLog("PDQwx: dma32 %llu KiB still in use at teardown, peak %llu KiB\n",
+              fDma.inUse / 1024, fDma.peak / 1024);
+    OSSafeReleaseNULL(fDma.allocSym);
+    OSSafeReleaseNULL(fDma.freeSym);
 	for (int i = 0; i < QWX_MAX_INTRS; i++) {
 		if (fIntrs[i].source == NULL)
 			continue;
@@ -499,6 +535,121 @@ void pci_intr_disestablish(pci_chipset_tag_t pc, void *cookie)
 
 #define QWX_DMA_BITS	32
 
+// dma32. Coherent memory (rings, firmware) comes mapped uncached from the host's block
+// everything else bounces: the device sees a buffer in the block and the map copies in and out of it
+#define QWX_DMA32_KEEP      (16 * 1024)
+// a read is in flight: unload copies the bounce buffer back
+#define QWX_DMA_COPYBACK    0x1
+#define QWX_DMA32_LOG_MAX   8
+
+static volatile SInt32 sDMA32Failures;
+
+static int getDMA32(bus_dma_tag_t t, bus_size_t size, bus_size_t align, bus_addr_t *pa, void **va)
+{
+    UInt64 physical = 0, used, peak;
+    void *address = NULL;
+    IOReturn ret;
+    
+    // the host takes a power of two. Rounding up is always a valid alignment
+    if (align > 1 && (align & (align - 1)))
+        align = 1ULL << (64 - __builtin_clzll(align));
+    ret = t->pci->callPlatformFunction(t->allocSym, false, (void *)(uintptr_t)size,
+                                       (void *)(uintptr_t)(align > 1 ? align : 0), &physical, &address);
+    if (ret != kIOReturnSuccess) {
+        if (OSIncrementAtomic(&sDMA32Failures) < QWX_DMA32_LOG_MAX)
+            IOLog("PDQwx: dma32 has no 0x%llx bytes aligned 0x%llx, %llu KiB in use (0x%x)\n",
+                  (unsigned long long)size, (unsigned long long)align, t->inUse / 1024, ret);
+        return ENOMEM;
+    }
+    used = __atomic_add_fetch(&t->inUse, size, __ATOMIC_RELAXED);
+    peak = __atomic_load_n(&t->peak, __ATOMIC_RELAXED);
+    while (peak < used &&
+           !__atomic_compare_exchange_n(&t->peak, &peak, used, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        ;
+    *pa = physical;
+    *va = address;
+    return 0;
+}
+
+static void putDMA32(bus_dma_tag_t t, bus_addr_t pa, bus_size_t size)
+{
+    t->pci->callPlatformFunction(t->freeSym, false, (void *)(uintptr_t)pa, (void *)(uintptr_t)size,
+                                 NULL, NULL);
+    __atomic_sub_fetch(&t->inUse, size, __ATOMIC_RELAXED);
+}
+
+// copies [off, off + len) of what the map was loaded with into its bounce buffer (or back out)
+static void bounceCopy(bus_dmamap_t map, bus_size_t off, bus_size_t len, bool toDevice)
+{
+    UInt8 *bounce = (UInt8 *)map->_dm_bounce;
+    mbuf_t m = (mbuf_t)map->_dm_mbuf;
+    bus_size_t at = 0;
+    
+    if (off >= map->dm_mapsize)
+        return;
+    if (len > map->dm_mapsize - off)
+        len = map->dm_mapsize - off;
+    if (m == NULL) {
+        UInt8 *buf = (UInt8 *)map->_dm_buf + off;
+        
+        if (toDevice)
+            memcpy(bounce + off, buf, len);
+        else
+            memcpy(buf, bounce + off, len);
+        return;
+    }
+    // at is where m's data starts in the map
+    for (; m != NULL && len > 0; m = mbuf_next(m)) {
+        bus_size_t mlen = mbuf_len(m);
+        
+        if (off < at + mlen) {
+            bus_size_t skip = off - at;
+            bus_size_t n = mlen - skip < len ? mlen - skip : len;
+            UInt8 *data = (UInt8 *)mbuf_data(m) + skip;
+            
+            if (toDevice)
+                memcpy(bounce + off, data, n);
+            else
+                memcpy(data, bounce + off, n);
+            off += n;
+            len -= n;
+        }
+        at += mlen;
+    }
+}
+
+// buf or the chain m, len bytes in all, one segment in the bounce buffer
+static int loadBounce(bus_dma_tag_t t, bus_dmamap_t map, void *buf, mbuf_t m, bus_size_t len,
+                      int flags)
+{
+    if (len > map->_dm_size)
+        return EFBIG;
+    if (map->_dm_bounce != NULL && map->_dm_bounce_len < len) {
+        putDMA32(t, map->_dm_bounce_pa, map->_dm_bounce_len);
+        map->_dm_bounce = NULL;
+    }
+    if (map->_dm_bounce == NULL) {
+        bus_size_t size = map->_dm_size > QWX_DMA32_KEEP ? (len ? len : 1) : map->_dm_size;
+        
+        if (getDMA32(t, size, 0, &map->_dm_bounce_pa, &map->_dm_bounce) != 0)
+            return ENOMEM;
+        map->_dm_bounce_len = size;
+    }
+    map->_dm_buf = buf;
+    map->_dm_mbuf = m;
+    map->dm_segs[0].ds_addr = map->_dm_bounce_pa;
+    map->dm_segs[0].ds_len = len;
+    map->dm_nsegs = 1;
+    map->dm_mapsize = len;
+    // qwx doesn't always sync before it posts a tx buffer, nor before it reads an rx
+    if (flags & BUS_DMA_READ)
+        map->_dm_flags |= QWX_DMA_COPYBACK;
+    else
+        bounceCopy(map, 0, len, true);
+    OSSynchronizeIO();
+    return 0;
+}
+
 int bus_dmamap_create(bus_dma_tag_t t, bus_size_t size, int nsegs, bus_size_t maxsegsz,
     bus_size_t boundary, int flags, bus_dmamap_t *mapp)
 {
@@ -524,8 +675,22 @@ void bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
 	}
 	if (md != NULL)
 		md->release();
+    if (map->_dm_bounce != NULL) {
+        // most of qwx's rx paths unload and read the mbuf without a POSTREAD
+        if (map->_dm_flags & QWX_DMA_COPYBACK) {
+            OSSynchronizeIO();
+            bounceCopy(map, 0, map->dm_mapsize, false);
+        }
+        if (map->_dm_size > QWX_DMA32_KEEP) {
+            putDMA32(t, map->_dm_bounce_pa, map->_dm_bounce_len);
+            map->_dm_bounce = NULL;
+        }
+    }
 	map->_dm_cmd = NULL;
 	map->_dm_md = NULL;
+    map->_dm_buf = NULL;
+    map->_dm_mbuf = NULL;
+    map->_dm_flags = 0;
 	map->dm_nsegs = 0;
 	map->dm_mapsize = 0;
 }
@@ -533,6 +698,8 @@ void bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
 void bus_dmamap_destroy(bus_dma_tag_t t, bus_dmamap_t map)
 {
 	bus_dmamap_unload(t, map);
+    if (map->_dm_bounce != NULL)
+        putDMA32(t, map->_dm_bounce_pa, map->_dm_bounce_len);
 	IOFree(map, sizeof(struct bus_dmamap) + (map->_dm_maxsegs - 1) * sizeof(bus_dma_segment_t));
 }
 
@@ -576,9 +743,12 @@ static int loadDescriptor(bus_dmamap_t map, IOMemoryDescriptor *md, bus_size_t l
 
 int bus_dmamap_load(bus_dma_tag_t t, bus_dmamap_t map, void *buf, bus_size_t len, void *p, int flags)
 {
-	IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange((mach_vm_address_t)buf, len,
-	    kIODirectionInOut, kernel_task);
-
+    IOMemoryDescriptor *md;
+    
+    if (t->allocSym != NULL)
+        return loadBounce(t, map, buf, NULL, len, flags);
+    md = IOMemoryDescriptor::withAddressRange((mach_vm_address_t)buf, len, kIODirectionInOut,
+                                              kernel_task);
 	if (md == NULL)
 		return ENOMEM;
 	return loadDescriptor(map, md, len);
@@ -588,6 +758,15 @@ int bus_dmamap_load_mbuf(bus_dma_tag_t t, bus_dmamap_t map, struct mbuf *m, int 
 {
 	mbuf_t mb = (mbuf_t)m;
 	IOMemoryDescriptor *md;
+    
+    // the bounce buffer is one segment whatever the mbufs are
+    if (t->allocSym != NULL) {
+        bus_size_t len = 0;
+        
+        for (mbuf_t n = mb; n != NULL; n = mbuf_next(n))
+            len += mbuf_len(n);
+        return loadBounce(t, map, NULL, mb, len, flags);
+    }
 
 	if (mbuf_next(mb) != NULL)
 		return EFBIG;
@@ -605,6 +784,14 @@ int bus_dmamap_load_raw(bus_dma_tag_t t, bus_dmamap_t map, bus_dma_segment_t *se
 
 	if (md == NULL || nsegs != 1)
 		return EINVAL;
+    // dma32 memory is the device's already
+    if (t->allocSym != NULL) {
+        map->dm_segs[0].ds_addr = segs[0].ds_addr;
+        map->dm_segs[0].ds_len = size;
+        map->dm_nsegs = 1;
+        map->dm_mapsize = size;
+        return 0;
+    }
 	md->retain();
 	return loadDescriptor(map, md, size);
 }
@@ -612,13 +799,26 @@ int bus_dmamap_load_raw(bus_dma_tag_t t, bus_dmamap_t map, bus_dma_segment_t *se
 void bus_dmamap_sync(bus_dma_tag_t t, bus_dmamap_t map, bus_addr_t off, bus_size_t len, int ops)
 {
 	IODMACommand *cmd = (IODMACommand *)map->_dm_cmd;
-
-	if (cmd == NULL)
-		return;
-	if (ops & (BUS_DMASYNC_PREWRITE | BUS_DMASYNC_PREREAD))
-		cmd->synchronize(kIODirectionOut);
-	if (ops & BUS_DMASYNC_POSTREAD)
-		cmd->synchronize(kIODirectionIn);
+    
+    if (map->_dm_bounce != NULL) {
+        if (ops & BUS_DMASYNC_PREWRITE)
+            bounceCopy(map, off, len, true);
+        if (ops & BUS_DMASYNC_PREREAD)
+            map->_dm_flags |= QWX_DMA_COPYBACK;
+        if (ops & BUS_DMASYNC_POSTREAD) {
+            OSSynchronizeIO();
+            bounceCopy(map, off, len, false);
+            // all of it is in the mbuf now, unload has nothing left to copy
+            if (off == 0 && len >= map->dm_mapsize)
+                map->_dm_flags &= ~QWX_DMA_COPYBACK;
+        }
+    } else if (cmd != NULL) {
+        if (ops & (BUS_DMASYNC_PREWRITE | BUS_DMASYNC_PREREAD))
+            cmd->synchronize(kIODirectionOut);
+        if (ops & BUS_DMASYNC_POSTREAD)
+            cmd->synchronize(kIODirectionIn);
+    }
+	// dma32 is mapped uncached: this orders the cpu's ring writes before the doorbell
 	OSSynchronizeIO();
 }
 
@@ -627,6 +827,24 @@ int bus_dmamem_alloc_range(bus_dma_tag_t t, bus_size_t size, bus_size_t align, b
 {
 	IOBufferMemoryDescriptor *bmd;
 	mach_vm_address_t mask = high;
+    
+    if (t->allocSym != NULL) {
+        bus_addr_t pa;
+        void *va;
+        
+        if (getDMA32(t, size, align, &pa, &va) != 0)
+            return ENOMEM;
+        if (pa < low || pa + size - 1 > high) {
+            putDMA32(t, pa, size);
+            return ENOMEM;
+        }
+        bzero(va, size);
+        segs[0].ds_addr = pa;
+        segs[0].ds_len = size;
+        segs[0]._ds_mem = va;
+        *rsegs = 1;
+        return 0;
+    }
 
 	// an aligned physical mask is how iokit asks for alignment
 	if (align > 1)
@@ -660,8 +878,12 @@ void bus_dmamem_free(bus_dma_tag_t t, bus_dma_segment_t *segs, int nsegs)
 
 	if (bmd == NULL)
 		return;
-	bmd->complete();
-	bmd->release();
+    if (t->allocSym != NULL) {
+        putDMA32(t, segs[0].ds_addr, segs[0].ds_len);
+    } else {
+        bmd->complete();
+        bmd->release();
+    }
 	segs[0]._ds_mem = NULL;
 }
 
@@ -671,7 +893,8 @@ int bus_dmamem_map(bus_dma_tag_t t, bus_dma_segment_t *segs, int nsegs, size_t s
 
 	if (bmd == NULL)
 		return EINVAL;
-	*kvap = (caddr_t)bmd->getBytesNoCopy();
+    // dma32 memory is mapped already, _ds_mem is its address
+	*kvap = t->allocSym != NULL ? (caddr_t)segs[0]._ds_mem : (caddr_t)bmd->getBytesNoCopy();
 	return 0;
 }
 

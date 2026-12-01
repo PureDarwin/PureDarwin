@@ -76,6 +76,13 @@ struct bus_dmamap {
 	bus_size_t	_dm_size;
 	void		*_dm_cmd;
 	void		*_dm_md;
+    // dma32: the buffer below 4GiB the device sees and what was loaded into it
+    void        *_dm_bounce;
+    bus_addr_t  _dm_bounce_pa;
+    bus_size_t  _dm_bounce_len;
+    void        *_dm_buf;
+    void        *_dm_mbuf;
+    int         _dm_flags;
 	bus_dma_segment_t dm_segs[1];
 };
 typedef struct bus_dmamap *bus_dmamap_t;
