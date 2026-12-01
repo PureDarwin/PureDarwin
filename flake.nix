@@ -1349,6 +1349,9 @@
             garconArm64 exoArm64 xfwm4Arm64 xfdesktopArm64 thunarArm64
             # /usr/lib/swift and the Foundation path Xcode-built apps link
             swiftRuntimeArm64Build frameworkCompatArm64Build
+            arm64.pdArm64.swiftSupplemental
+            arm64.pdArm64.swiftFoundation
+            arm64.pdArm64.swiftFoundationOverlay
           ];
           certificatesBundleBuild = pd.x86_64.certificates-bundle;
           opensslThreadsBuild = pd.x86_64.opensslThreads;

@@ -1930,7 +1930,8 @@ let
     terminal menubar pddecor loginwindow dock finder system-information calculator settings argon-session
     systemFonts shared-mime-info ncurses nano
     vulkanLoaderNox metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
-    framework-compat swiftRuntime coreaudiod crashreporterd
+    framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
+    coreaudiod crashreporterd
   ];
   userlandArm32Bcm2835Build = userlandBuild.override {
     pname = "puredarwin-userland-arm32-bcm2835";
@@ -2396,6 +2397,7 @@ let
     foundation = foundationArm64Build;
     iokit = iokitArm64Build;
     security = securityArm64Build;
+    certificates-bundle = pdArm64.certificates-bundle;
     # configd links against SymptomReporter, so it has to ship wherever
     # systemConfiguration does - x86 gets it via the same pairing.
     symptomReporter = symptomReporterArm64Build;
