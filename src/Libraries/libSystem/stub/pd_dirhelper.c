@@ -40,6 +40,14 @@ static bool makeDirectory(const char *path, mode_t mode)
 {
     struct stat st;
 
+    if (stat(path, &st) == 0) {
+        if (S_ISDIR(st.st_mode))
+            return true;
+        errno = ENOTDIR;
+        return false;
+    }
+    if (errno != ENOENT)
+        return false;
     if (mkdir(path, mode) == 0)
         return chmod(path, mode) == 0 || errno == EPERM;
     return errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
