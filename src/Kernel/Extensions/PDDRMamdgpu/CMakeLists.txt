@@ -61,6 +61,10 @@ foreach(src IN LISTS PD_DRM_AMDGPU_PD_SOURCES)
 endforeach()
 set(amddefs FBSD_DRIVER=1 _XOPEN_SOURCE ${drmdefs}
     KBUILD_MODNAME=\"amdgpu\" LINUXKPI_PARAM_PREFIX=amdgpu_)
+# x86 maps the vram aperture write-combined through ioremap_wc, so amdgpu may ask for write-combined gtt too
+if(NOT PUREDARWIN_ARM64)
+    list(APPEND amddefs CONFIG_X86_PAT)
+endif()
 _fbsdkpi_objects(PDDRMamdgpu_amd SOURCES ${amd}
     INCLUDES ${lkpiinc} ${coreinc} ${amdinc}
     DEFINITIONS ${amddefs}

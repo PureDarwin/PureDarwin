@@ -558,6 +558,10 @@ arch_io_reserve_memtype_wc(resource_size_t start, resource_size_t size)
 #if defined(__amd64__)
 	void *va;
 
+#ifdef PD_LKPI_DRM
+	// PureDarwin has no direct map, ioremap_wc maps the range write-combined itself
+	return (0);
+#endif
 	if (!PHYS_IN_DMAP(start) || !PHYS_IN_DMAP(start + size))
 		return (-EINVAL);
 
