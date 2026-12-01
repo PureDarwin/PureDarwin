@@ -19,6 +19,7 @@
 int pd_vk_enabled(void);
 // brings the device up: nonzero when it is ready
 int pd_vk_available(void);
+int pd_vk_hardware(void);
 // a submit returned VK_ERROR_DEVICE_LOST: no later job can run on this device
 int pd_vk_device_lost(void);
 

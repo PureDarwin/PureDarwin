@@ -85,6 +85,7 @@ static PFN_vkCmdSetScissor cmd_set_scissor;
 struct pd_vk_stats pd_vk_last;
 
 static int state;  // 0 not tried, 1 ready, -1 unavailable
+static int software_device;
 static char reason[256];
 static jmp_buf job_fail;
 
@@ -290,6 +291,10 @@ int pd_vk_available(void) {
   return probe();
 }
 
+int pd_vk_hardware(void) {
+  return probe() && !software_device;
+}
+
 // the libdrm shim of PDPowerVR maps the buffers made while this is on cacheable, cleaned by the kext around submits
 // and waits, since the driver's only memory type is write-combined, which the CPU reads back at tens of MB/s
 static void (*drm_cpu_cached)(int);
@@ -417,7 +422,7 @@ static void find_drm_hint(void) {
 #endif
 }
 
-// prefers physical GPUs and uses CPU or layered devices only when forced
+// prefers physical GPUs, then Mesa's lavapipe, and uses other CPU or layered devices only when forced
 static int device_rank(VkPhysicalDevice p) {
   VkPhysicalDeviceDriverProperties drv = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
   VkPhysicalDeviceProperties2 pp = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
@@ -437,7 +442,7 @@ static int device_rank(VkPhysicalDevice p) {
   case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
     return 3;
   case VK_PHYSICAL_DEVICE_TYPE_CPU:
-    return forced ? 2 : 0;
+    return forced || drv.driverID == VK_DRIVER_ID_MESA_LLVMPIPE ? 2 : 0;
   default:
     return forced ? 1 : 0;
   }
@@ -459,7 +464,7 @@ static int pick_device(VkPhysicalDevice *out) {
       best = r, *out = all[i];
   }
   if (!best) {
-    snprintf(reason, sizeof(reason), "no Vulkan GPU (only CPU or layered devices, AIRJITD_BACKEND=vk uses them)");
+    snprintf(reason, sizeof(reason), "no Vulkan GPU or lavapipe (other CPU or layered devices, AIRJITD_BACKEND=vk uses them)");
     return -1;
   }
   return 0;
@@ -645,6 +650,42 @@ static void time_device_calls(void) {
   real_vkFreeMemory = vkFreeMemory, vkFreeMemory = timed_vkFreeMemory;
 }
 
+// the Vulkan drivers to use when the process names none, from the driver files that exist: under pdlinux the host's
+// GPU drivers first (a venus driver there has no virtio GPU to talk to and fails, and an enumeration with it
+// listed first gives no device at all), in a PureDarwin VM venus first, whose frames then take Mesa's software window
+// system path, lavapipe last either way
+static void choose_drivers(void) {
+  static const char *const hardware[] = { "radeon_icd.x86_64.json", "intel_icd.x86_64.json", "nouveau_icd.x86_64.json" };
+  static const char dir[] = "/usr/share/vulkan/icd.d/";
+  char list[1024] = "", path[256], version[256] = "";
+  size_t len = sizeof(version), n = 0;
+  int under_pdlinux, venus = 0;
+
+  if (getenv("VK_DRIVER_FILES") || getenv("VK_ICD_FILENAMES") || getenv("VK_ADD_DRIVER_FILES") || getenv("AIRJITD_VK_ICD"))
+    return;
+  under_pdlinux = sysctlbyname("kern.version", version, &len, 0, 0) == 0 && strstr(version, "pdlinux") != 0;
+#define ADD(name) do { \
+    snprintf(path, sizeof path, "%s%s", dir, name); \
+    if (access(path, R_OK) == 0 && n + strlen(path) + 2 < sizeof list) \
+      n += (size_t)snprintf(list + n, sizeof list - n, "%s%s", n ? ":" : "", path); \
+  } while (0)
+  if (!under_pdlinux) {
+    snprintf(path, sizeof path, "%svirtio_icd.x86_64.json", dir);
+    venus = access(path, R_OK) == 0;
+    if (venus)
+      ADD("virtio_icd.x86_64.json");
+  }
+  for (unsigned i = 0; i < sizeof hardware / sizeof hardware[0]; i++)
+    ADD(hardware[i]);
+  ADD("lvp_icd.x86_64.json");
+#undef ADD
+  if (n)
+    setenv("VK_DRIVER_FILES", list, 1);
+  // venus has no DRI3 or dma-buf: its frames go through the window system's software path
+  if (venus && !getenv("MESA_VK_WSI_DEBUG"))
+    setenv("MESA_VK_WSI_DEBUG", "sw", 1);
+}
+
 static int load_loader(void) {
   // the system loader by path first: a bare name finds a libvulkan an app brought along (MoltenVK apps)
   static const char *const libs[] = { "libvulkan.so.1", "libvulkan.so", "/usr/lib/libvulkan.1.dylib", "libvulkan.1.dylib", "libMoltenVK.dylib" };
@@ -652,6 +693,18 @@ static int load_loader(void) {
 
   if (gipa)
     return 0;
+  // Venus presents on a thread of its own that submits to the queue without our lock, racing the executor's
+  // submits (a fault in vn_queue_submit): present on the calling thread, which holds the lock
+  {
+    const char *pf = getenv("VN_PERF");
+    char buf[256];
+
+    if (!pf || !*pf)
+      setenv("VN_PERF", "no_async_present", 1);
+    else if (!strstr(pf, "no_async_present") && snprintf(buf, sizeof buf, "%s,no_async_present", pf) < (int)sizeof buf)
+      setenv("VN_PERF", buf, 1);
+  }
+  choose_drivers();
   // AIRJITD_VK_ICD names a driver to use without a loader (the stock macOS userland has none)
   if (getenv("AIRJITD_VK_ICD")) {
     typedef VkResult (*negotiate_fn)(uint32_t *);
@@ -787,6 +840,7 @@ static int vk_init(void) {
 
   p2.pNext = &sg;
   vkGetPhysicalDeviceProperties2(phys, &p2);
+  software_device = p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
   gpu_remote = strstr(p2.properties.deviceName, "Venus") != 0 || strstr(p2.properties.deviceName, "Virtio") != 0;
   f2.pNext = &f11, f11.pNext = &f12, f12.pNext = &f13;
   f13.pNext = lim.bresenham ? &lr : 0;
@@ -5787,6 +5841,16 @@ static struct pipe *draw_pipe(struct PDDrawRequest *q, const struct PDDrawExt *x
   }
   // the extension's fixed-function state and the attributes the vertex function reads
   if (x) {
+    // signed 8 and 16 bit formats load as unsigned, the vertex function sign extends them
+    for (k = 0; k < vs->refl->nvin; k++) {
+      unsigned loc = vs->refl->vin[k].location, f = loc < PD_VERTEX_ATTRS ? x->attr[loc].format : 0;
+      if (vs->refl->vin[k].elem != 'u')
+        continue;
+      if ((f >= 4 && f <= 6) || f == 46)
+        spec_add(vsp, A2S_SPEC_VIN_SIGNED + loc, 8);
+      else if ((f >= 16 && f <= 18) || f == 50)
+        spec_add(vsp, A2S_SPEC_VIN_SIGNED + loc, 16);
+    }
     keyw[nk++] = zimg ? zimg->t.fmt + 1 : 0;
     keyw[nk++] = x->depthState, keyw[nk++] = x->stencil[0], keyw[nk++] = x->stencil[1], keyw[nk++] = x->stencilRef;
     keyw[nk++] = x->raster;

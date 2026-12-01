@@ -713,12 +713,19 @@ extern "C" int pd_vk_enabled(void) __attribute__((weak_import));
 - (uint64_t)maxTransferRate {
   return 0;
 }
-// the registry entry of the PCI display device the window server draws through, so callers can
-// match the Metal device to the IOKit GPU and to CGDirectDisplayCopyCurrentMetalDevice
+// Use the accelerator registry entry when the runtime exposes one. On PCI systems,
+// fall back to the display controller so callers can resolve the device through IOKit.
 - (uint64_t)registryID {
   static uint64_t cached;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    io_service_t accelerator = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching("IOAccelerator"));
+    if (accelerator != IO_OBJECT_NULL) {
+      IORegistryEntryGetRegistryEntryID(accelerator, &cached);
+      IOObjectRelease(accelerator);
+      if (cached != 0)
+        return;
+    }
     io_iterator_t iterator = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(MACH_PORT_NULL, IOServiceMatching("IOPCIDevice"), &iterator) != KERN_SUCCESS)
       return;
@@ -879,6 +886,14 @@ extern "C" int pd_vk_enabled(void) __attribute__((weak_import));
   PDFence *f = [[PDFence alloc] init];
   f.device = self;
   return f;
+}
+@end
+
+// a compiled library by path, the old spelling of newLibraryWithURL:. A path that is not a readable file fails with
+// the library error a missing file gives
+@implementation MTLDeviceInternal (PDLibraryFile)
+- (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)error {
+  return [self newLibraryWithURL:[NSURL fileURLWithPath:path] error:error];
 }
 @end
 
@@ -1454,5 +1469,60 @@ static char pdFunctionConstantsKey;
 
   handler(f, e);
   [f release];
+}
+@end
+
+// queue, log state and indirect command buffer descriptors: plain property holders, the device ignores log states
+@interface MTLCommandQueueDescriptor : NSObject <NSCopying>
+@property(nonatomic) NSUInteger maxCommandBufferCount;
+@property(nonatomic, retain) id logState;
+@end
+
+@implementation MTLCommandQueueDescriptor
+- (instancetype)init {
+  if ((self = [super init]))
+    _maxCommandBufferCount = 64;
+  return self;
+}
+- (void)dealloc {
+  [_logState release];
+  [super dealloc];
+}
+- (id)copyWithZone:(NSZone *)zone {
+  MTLCommandQueueDescriptor *c = [[[self class] allocWithZone:zone] init];
+  c.maxCommandBufferCount = _maxCommandBufferCount, c.logState = _logState;
+  return c;
+}
+@end
+
+@interface MTLLogStateDescriptor : NSObject <NSCopying>
+@property(nonatomic) NSInteger level;
+@property(nonatomic) NSInteger bufferSize;
+@end
+
+@implementation MTLLogStateDescriptor
+- (id)copyWithZone:(NSZone *)zone {
+  MTLLogStateDescriptor *c = [[[self class] allocWithZone:zone] init];
+  c.level = _level, c.bufferSize = _bufferSize;
+  return c;
+}
+@end
+
+@interface MTLIndirectCommandBufferDescriptor : NSObject <NSCopying>
+@property(nonatomic) NSUInteger commandTypes;
+@property(nonatomic) BOOL inheritPipelineState;
+@property(nonatomic) BOOL inheritBuffers;
+@property(nonatomic) NSUInteger maxVertexBufferBindCount;
+@property(nonatomic) NSUInteger maxFragmentBufferBindCount;
+@property(nonatomic) NSUInteger maxKernelBufferBindCount;
+@end
+
+@implementation MTLIndirectCommandBufferDescriptor
+- (id)copyWithZone:(NSZone *)zone {
+  MTLIndirectCommandBufferDescriptor *c = [[[self class] allocWithZone:zone] init];
+  c.commandTypes = _commandTypes, c.inheritPipelineState = _inheritPipelineState, c.inheritBuffers = _inheritBuffers;
+  c.maxVertexBufferBindCount = _maxVertexBufferBindCount, c.maxFragmentBufferBindCount = _maxFragmentBufferBindCount;
+  c.maxKernelBufferBindCount = _maxKernelBufferBindCount;
+  return c;
 }
 @end
