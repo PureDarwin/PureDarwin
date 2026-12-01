@@ -217,7 +217,10 @@ WARNFLAGS_STD := $(WARNFLAGS_STD) \
 	-Wno-anon-enum-enum-conversion \
 	-Wno-error=enum-enum-conversion \
 	-Wno-error=c99-designator \
-	-Wno-error=reorder-init-list
+	-Wno-error=reorder-init-list \
+	-Wno-reserved-identifier \
+	-Wno-pre-c11-compat \
+	-Wno-ms-bitfield-padding
 
 # Hand-written sign conversion diagnostics are resolved, but the
 # auto-generated ones need mig and iig to be updated to fix.  Disable the
