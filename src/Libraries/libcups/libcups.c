@@ -4,6 +4,7 @@
 // there are no destinations, connections fail and requests get no response
 // options and IPP attribute lists are real, since callers build them before asking the server
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -25,6 +26,10 @@ typedef struct _http_s http_t;
 typedef union _http_addr_u http_addr_t;
 typedef struct _cups_dinfo_s cups_dinfo_t;
 typedef struct cups_size_s cups_size_t;
+typedef struct ppd_file_s ppd_file_t;
+typedef struct ppd_attr_s ppd_attr_t;
+typedef struct ppd_choice_s ppd_choice_t;
+typedef struct ppd_option_s ppd_option_t;
 typedef int (*cups_dest_cb_t)(void *user_data, unsigned flags, cups_dest_t *dest);
 typedef int ipp_op_t, ipp_tag_t;
 
@@ -120,6 +125,41 @@ void cupsFreeDests(int num_dests, cups_dest_t *dests)
         cupsFreeOptions(dests[i].num_options, dests[i].options);
     }
     free(dests);
+}
+
+static int matchesDestination(const cups_dest_t *dest, const char *name, const char *instance)
+{
+    if (!name)
+        return dest->is_default;
+    if (!dest->name || strcasecmp(dest->name, name))
+        return 0;
+    if (instance && dest->instance)
+        return strcasecmp(dest->instance, instance) == 0;
+    return instance == dest->instance;
+}
+
+cups_dest_t *cupsGetDest(const char *name, const char *instance, int num_dests, cups_dest_t *dests)
+{
+    for (int i = 0; dests && i < num_dests; i++) {
+        if (matchesDestination(&dests[i], name, instance))
+            return &dests[i];
+    }
+    return NULL;
+}
+
+int cupsRemoveDest(const char *name, const char *instance, int num_dests, cups_dest_t **dests)
+{
+    if (name == NULL || dests == NULL)
+        return num_dests;
+    cups_dest_t *dest = cupsGetDest(name, instance, num_dests, *dests);
+    if (dest == NULL)
+        return num_dests;
+    free(dest->name);
+    free(dest->instance);
+    cupsFreeOptions(dest->num_options, dest->options);
+    size_t remaining = (size_t)(num_dests - (dest - *dests) - 1);
+    memmove(dest, dest + 1, remaining * sizeof(*dest));
+    return num_dests - 1;
 }
 
 const char *cupsGetOption(const char *name, int num_options, cups_option_t *options)
@@ -341,4 +381,318 @@ ipp_t *cupsDoRequest(http_t *http, ipp_t *request, const char *resource)
     ippDelete(request);
     sLastError = IPP_STATUS_ERROR_SERVICE_UNAVAILABLE;
     return NULL;
+}
+
+// the rest of the client calls Chromium's printing makes: integer, range and boolean values are kept as their text,
+// collections as empty placeholders
+#include <stdio.h>
+
+enum { IPP_TAG_INTEGER = 0x21, IPP_TAG_BOOLEAN = 0x22, IPP_TAG_RANGE = 0x33, IPP_TAG_BEGIN_COLLECTION = 0x34 };
+enum { HTTP_STATUS_ERROR = -1 };
+
+static __thread ipp_attribute_t *sCursor;
+
+const char *cupsUser(void)
+{
+    const char *user = getenv("USER");
+    return user ? user : "root";
+}
+
+const char *cupsUserAgent(void)
+{
+    return "CUPS/2.3";
+}
+
+const char *cupsLastErrorString(void)
+{
+    return "no print server";
+}
+
+http_t *httpConnect2(const char *host, int port, void *addrlist, int family, int encryption, int blocking, int msec, int *cancel)
+{
+    errno = ECONNREFUSED;
+    return NULL;
+}
+
+http_t *httpConnectEncrypt(const char *host, int port, int encryption)
+{
+    return httpConnect2(host, port, NULL, 0, encryption, 1, 0, NULL);
+}
+
+// This client has no live HTTP connection to configure.
+void httpBlocking(http_t *http, int blocking)
+{
+}
+
+int httpError(http_t *http)
+{
+    return http ? ENOTCONN : EINVAL;
+}
+
+const char *cupsGetPPD2(http_t *http, const char *name)
+{
+    sLastError = IPP_STATUS_ERROR_SERVICE_UNAVAILABLE;
+    return NULL;
+}
+
+const char *cupsGetPPD(const char *name)
+{
+    return cupsGetPPD2(NULL, name);
+}
+
+// The no-server client has no PPD parser or PPD objects.
+enum { PPD_OK = 0, PPD_FILE_OPEN_ERROR = 1 };
+static __thread int sPPDError;
+
+ppd_file_t *ppdOpenFd(int fd)
+{
+    if (fd >= 0)
+        close(fd);
+    sPPDError = PPD_FILE_OPEN_ERROR;
+    errno = ENOTSUP;
+    return NULL;
+}
+
+int ppdLastError(int *line)
+{
+    if (line)
+        *line = 0;
+    return sPPDError;
+}
+
+const char *ppdErrorString(int status)
+{
+    if (status == PPD_OK)
+        return "OK";
+    return status == PPD_FILE_OPEN_ERROR ? "Unable to open PPD file" : "Unknown PPD error";
+}
+
+void ppdClose(ppd_file_t *ppd)
+{
+}
+
+ppd_attr_t *ppdFindAttr(ppd_file_t *ppd, const char *name, const char *specifier)
+{
+    return NULL;
+}
+
+ppd_choice_t *ppdFindChoice(ppd_option_t *option, const char *choice)
+{
+    return NULL;
+}
+
+ppd_choice_t *ppdFindMarkedChoice(ppd_file_t *ppd, const char *keyword)
+{
+    return NULL;
+}
+
+ppd_option_t *ppdFindOption(ppd_file_t *ppd, const char *keyword)
+{
+    return NULL;
+}
+
+void ppdMarkDefaults(ppd_file_t *ppd)
+{
+}
+
+int cupsMarkOptions(ppd_file_t *ppd, int num_options, cups_option_t *options)
+{
+    return 0;
+}
+
+int cupsSendRequest(http_t *http, ipp_t *request, const char *resource, size_t length)
+{
+    sLastError = IPP_STATUS_ERROR_SERVICE_UNAVAILABLE;
+    return HTTP_STATUS_ERROR;
+}
+
+int cupsWriteRequestData(http_t *http, const char *buffer, size_t length)
+{
+    return HTTP_STATUS_ERROR;
+}
+
+ipp_t *cupsGetResponse(http_t *http, const char *resource)
+{
+    sLastError = IPP_STATUS_ERROR_SERVICE_UNAVAILABLE;
+    return NULL;
+}
+
+int cupsCancelJob2(http_t *http, const char *name, int job_id, int purge)
+{
+    sLastError = IPP_STATUS_ERROR_NOT_FOUND;
+    return IPP_STATUS_ERROR_NOT_FOUND;
+}
+
+ipp_attribute_t *cupsFindDestDefault(http_t *http, cups_dest_t *dest, cups_dinfo_t *dinfo, const char *option)
+{
+    return NULL;
+}
+
+ipp_attribute_t *cupsFindDestSupported(http_t *http, cups_dest_t *dest, cups_dinfo_t *dinfo, const char *option)
+{
+    return NULL;
+}
+
+const char *cupsLocalizeDestValue(http_t *http, cups_dest_t *dest, cups_dinfo_t *dinfo, const char *option, const char *value)
+{
+    return value;
+}
+
+void *pwgMediaForSize(int width, int length)
+{
+    return NULL;
+}
+
+ipp_t *ippNew(void)
+{
+    return ippNewRequest(0);
+}
+
+int ippSetVersion(ipp_t *ipp, int major, int minor)
+{
+    return ipp != NULL;
+}
+
+int ippGetStatusCode(ipp_t *ipp)
+{
+    return ipp ? ipp->op : IPP_STATUS_ERROR_SERVICE_UNAVAILABLE;
+}
+
+int ippValidateAttributes(ipp_t *ipp)
+{
+    return 1;
+}
+
+static ipp_attribute_t *addFormatted(ipp_t *ipp, ipp_tag_t group, ipp_tag_t tag, const char *name, int num_values,
+                                     const int *values, const int *uppers)
+{
+    char **text = calloc(num_values > 0 ? (size_t)num_values : 1, sizeof(char *));
+    ipp_attribute_t *a = NULL;
+
+    if (text == NULL)
+        return NULL;
+    for (int i = 0; i < num_values; i++) {
+        char buf[32];
+        if (uppers)
+            snprintf(buf, sizeof(buf), "%d-%d", values[i], uppers[i]);
+        else
+            snprintf(buf, sizeof(buf), "%d", values ? values[i] : 0);
+        text[i] = strdup(buf);
+    }
+    a = ippAddStrings(ipp, group, tag, name, num_values, NULL, (const char *const *)text);
+    for (int i = 0; i < num_values; i++)
+        free(text[i]);
+    free(text);
+    return a;
+}
+
+ipp_attribute_t *ippAddInteger(ipp_t *ipp, ipp_tag_t group, ipp_tag_t value_tag, const char *name, int value)
+{
+    return addFormatted(ipp, group, value_tag, name, 1, &value, NULL);
+}
+
+ipp_attribute_t *ippAddBoolean(ipp_t *ipp, ipp_tag_t group, const char *name, char value)
+{
+    int v = value != 0;
+    return addFormatted(ipp, group, IPP_TAG_BOOLEAN, name, 1, &v, NULL);
+}
+
+ipp_attribute_t *ippAddRange(ipp_t *ipp, ipp_tag_t group, const char *name, int lower, int upper)
+{
+    return addFormatted(ipp, group, IPP_TAG_RANGE, name, 1, &lower, &upper);
+}
+
+ipp_attribute_t *ippAddCollection(ipp_t *ipp, ipp_tag_t group, const char *name, ipp_t *value)
+{
+    return addFormatted(ipp, group, IPP_TAG_BEGIN_COLLECTION, name, 1, NULL, NULL);
+}
+
+ipp_attribute_t *ippAddCollections(ipp_t *ipp, ipp_tag_t group, const char *name, int num_values, const ipp_t **values)
+{
+    return addFormatted(ipp, group, IPP_TAG_BEGIN_COLLECTION, name, num_values, NULL, NULL);
+}
+
+ipp_t *ippGetCollection(ipp_attribute_t *attr, int element)
+{
+    return NULL;
+}
+
+int ippGetInteger(ipp_attribute_t *attr, int element)
+{
+    const char *s = ippGetString(attr, element, NULL);
+    return s ? atoi(s) : 0;
+}
+
+int ippGetRange(ipp_attribute_t *attr, int element, int *upper)
+{
+    const char *s = ippGetString(attr, element, NULL);
+    const char *dash = s ? strchr(s + 1, '-') : NULL;
+    if (upper)
+        *upper = dash ? atoi(dash + 1) : 0;
+    return s ? atoi(s) : 0;
+}
+
+int ippGetResolution(ipp_attribute_t *attr, int element, int *yres, int *units)
+{
+    if (yres)
+        *yres = 0;
+    if (units)
+        *units = 0;
+    return 0;
+}
+
+const char *ippGetName(ipp_attribute_t *attr)
+{
+    return attr ? attr->name : NULL;
+}
+
+ipp_tag_t ippGetGroupTag(ipp_attribute_t *attr)
+{
+    return attr ? attr->group_tag : 0;
+}
+
+ipp_attribute_t *ippFirstAttribute(ipp_t *ipp)
+{
+    sCursor = ipp ? ipp->attrs : NULL;
+    return sCursor;
+}
+
+ipp_attribute_t *ippNextAttribute(ipp_t *ipp)
+{
+    sCursor = sCursor ? sCursor->next : NULL;
+    return sCursor;
+}
+
+ipp_attribute_t *ippCopyAttribute(ipp_t *dst, ipp_attribute_t *src, int quickcopy)
+{
+    if (dst == NULL || src == NULL)
+        return NULL;
+    return ippAddStrings(dst, src->group_tag, src->value_tag, src->name, src->num_values, NULL, (const char *const *)src->values);
+}
+
+int ippDeleteAttribute(ipp_t *ipp, ipp_attribute_t *attr)
+{
+    ipp_attribute_t *prev = NULL;
+
+    if (ipp == NULL || attr == NULL)
+        return 0;
+    for (ipp_attribute_t *a = ipp->attrs; a; prev = a, a = a->next) {
+        if (a != attr)
+            continue;
+        if (prev)
+            prev->next = a->next;
+        else
+            ipp->attrs = a->next;
+        if (ipp->last == a)
+            ipp->last = prev;
+        if (sCursor == a)
+            sCursor = prev;
+        for (int i = 0; i < a->num_values; i++)
+            free(a->values[i]);
+        free(a->values);
+        free(a->name);
+        free(a);
+        return 1;
+    }
+    return 0;
 }
