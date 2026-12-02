@@ -100,7 +100,7 @@ PDSun50i_isPlatform(void)
 	return sun50i;
 }
 
-// same order as linux ehci-platform, bus clocks then resets then phy then vbus
+// bus clocks, then resets, then phy and vbus, the order of FreeBSD's generic_ehci_fdt.c and aw_usbphy.c
 bool
 PDSun50iUSB_init(void)
 {
