@@ -594,6 +594,7 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemColors[] 
     {"systemCyanColor",       0.00, 1.00, 1.00, 1.0},
     {"systemMagentaColor",    1.00, 0.00, 1.00, 1.0},
     /* Interface colours, a light-grey appearance. */
+    {"controlAccentBlueColor",         0x00 / 255.0, 0x7a / 255.0, 1.00, 1.0},
     {"controlColor",                  0.85, 0.85, 0.85, 1.0},
     {"controlBackgroundColor",        1.00, 1.00, 1.00, 1.0},
     {"controlAlternatingRowColor",    0.96, 0.96, 0.96, 1.0},
