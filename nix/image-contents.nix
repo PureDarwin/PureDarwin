@@ -735,7 +735,12 @@ let
         ];
       };
       kcArm64Sun50iDebugBuild = boardKc "sun50i" kernelArm64Sun50iDebugBuild { };
-      kcArm64Sc8280xpReleaseBuild = boardKc "sc8280xp" kernelArm64Sc8280xpBuild { };
+      kcArm64Sc8280xpReleaseBuild = boardKc "sc8280xp" kernelArm64Sc8280xpBuild {
+        extraKexts = [
+          "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
+        ];
+      };
       kcArm64Sc8280xpDebugBuild = boardKc "sc8280xp" kernelArm64Sc8280xpDebugBuild { };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
       prelinkedArm32Bcm2835Build =
@@ -966,7 +971,7 @@ let
       ramdiskArm64Sc8280xpBuild = ramdiskArm64T8010Build.override {
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 rd=md0 hid-legacy-shim=1";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 rd=md0 hid-legacy-shim=1 qwxvariant=LE_X13S";
       };
       # the pixel 3a (sdm670): the sc8280xp kernel and collection, whose kernel hardcodes nothing past the arm
       # architecture's own timer interrupt, on the screen the bootloader leaves lit
