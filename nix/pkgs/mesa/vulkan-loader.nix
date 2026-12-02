@@ -48,6 +48,11 @@ stdenv.mkDerivation {
       -e 's/CMAKE_SYSTEM_NAME MATCHES "Linux|BSD|DragonFly|GNU|CYGWIN"/CMAKE_SYSTEM_NAME MATCHES "Linux|BSD|DragonFly|GNU|CYGWIN|Darwin"/' \
       -e '/CMAKE_SYSTEM_NAME MATCHES "Linux|BSD|DragonFly|GNU|CYGWIN|Darwin"/a\    if(APPLE)\n        target_compile_definitions(platform_wsi INTERFACE VK_USE_PLATFORM_METAL_EXT VK_USE_PLATFORM_MACOS_MVK)\n    endif()' \
       CMakeLists.txt
+    # Preserve the OS error and process when the manifest cannot be opened.
+    sed -i -e '/^#include <assert.h>/a #include <errno.h>' \
+      -e '/^#include <fcntl.h>/a #include <unistd.h>' \
+      -e '/file = fopen(filename, "rb");/,+3 s/Failed to open JSON file %s", filename/Failed to open JSON file %s: %s (pid %ld)", filename, strerror(errno), (long)getpid()/' \
+      loader/loader_json.c
   '';
 
   configurePhase = ''
