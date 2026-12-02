@@ -1,6 +1,6 @@
 // PDSun60iDVFS.cpp - allwinner A733 cluster clocks, rails and thermal throttling
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
-// the A733's cluster clocks, CPU rails and thermal sensors. pddvfs=1 reads them back and throttles on Linux's trips,
+// the A733's cluster clocks, CPU rails and thermal sensors. pddvfs=1 reads them back and throttles on its own generic trips,
 // pddvfs=2 also writes today's settings back once, and pda76mhz=/pda55mhz=MHZ then raise a cluster to an OPP
 
 #include <IOKit/IOLib.h>
@@ -41,8 +41,8 @@ extern "C" int pd_sync_bounded(void);
 #define AXP_DCDC3       0x14
 #define AXP_DCDC5       0x16
 
-// sensors: 0 CPUB, 1 DDR, 2 NPU, 3 CPUL, 4 GPU. raw counts fall as it warms: T = 165 C - 57 mC * raw,
-// fitted on this board against Linux's readings (within 1.5 C)
+// sensors: 0 CPUB, 1 DDR, 2 NPU, 3 CPUL, 4 GPU. raw counts fall as it warms, converted with the H6 formula
+// of FreeBSD's aw_thermal.c (mC = 194744 - 67.2 * raw), not yet checked against this chip's manual
 #define CCU_BASE        0x02002000ULL
 #define CCU_THS0_BGR    0x0FE4
 #define THS_BASE        0x02522000ULL
@@ -52,10 +52,10 @@ extern "C" int pd_sync_bounded(void);
 #define THS_CDATA0      0xA0
 #define THS_DATA0       0xC0
 
-// the trips Linux uses: 90 C passive (OPP steps down, back up below 80 C), 110 C critical
-#define TRIP_THROTTLE_MC  90000
-#define TRIP_RELEASE_MC   80000
-#define TRIP_CRITICAL_MC  110000
+// our own generic trips: 85 C passive (OPP steps down, back up below 75 C), 105 C critical
+#define TRIP_THROTTLE_MC  85000
+#define TRIP_RELEASE_MC   75000
+#define TRIP_CRITICAL_MC  105000
 
 static volatile uint8_t *sPll, *sTwi, *sThs;
 static thread_call_t sThermalCall;
@@ -191,7 +191,7 @@ ths_mc(int sensor)
 
 	if (raw == 0)
 		return THS_NONE;
-	return 165000 - 57 * (int32_t)raw;
+	return 194744 - (int32_t)(raw * 672 / 10);
 }
 
 static void
@@ -233,13 +233,13 @@ pd_dvfs_nochange_write(void)
 
 struct pd_opp { uint32_t mhz, mv; };
 
-// this chip's operating points (Linux's OPP tables for its bin), lowest first. 1014 MHz is U-Boot's clock and the floor
+// conservative operating points we chose, unmeasured, to be replaced by on-board measurement. 1014 MHz at 800 mV
+// is the firmware's boot clock and rail and the top, the lower points keep the same rail. multiples of 26 MHz
 static const struct pd_opp kA55Opp[] = {
-	{ 1014, 800 }, { 1196, 800 }, { 1404, 840 }, { 1508, 880 }, { 1612, 920 }, { 1716, 960 }, { 1794, 1000 },
+	{ 598, 800 }, { 806, 800 }, { 1014, 800 },
 };
 static const struct pd_opp kA76Opp[] = {
-	{ 1014, 800 }, { 1404, 800 }, { 1508, 820 }, { 1612, 840 }, { 1716, 870 },
-	{ 1794, 920 }, { 1898, 970 }, { 1950, 1000 }, { 2002, 1050 },
+	{ 598, 800 }, { 806, 800 }, { 1014, 800 },
 };
 
 // one cluster: its PLL, its rail, its OPPs, and the cluster type whose cores relock it (never its own)
@@ -453,8 +453,8 @@ cluster_boot_raise(struct pd_cluster *c, const char *arg)
 	IOLog("PDSun60iDVFS: %s raise to %u MHz refused (not an OPP above today's)\n", c->name, mhz);
 }
 
-// thermal emergency: one log line, a sync capped at sync_timeout_seconds, then psci SYSTEM_OFF (what
-// Linux uses here). the AXP8191 off control is a fallback only when pdaxpoff=0xRRVV names it
+// thermal emergency: one log line, a sync capped at sync_timeout_seconds, then psci SYSTEM_OFF (the usual
+// way off here). the AXP8191 off control is a fallback only when pdaxpoff=0xRRVV names it
 static void
 pd_thermal_poweroff(int32_t t)
 {
@@ -477,8 +477,8 @@ pd_thermal_poweroff(int32_t t)
 	panic("PDSun60iDVFS: CPU at %d C for 10 s and power-off returned", t / 1000);
 }
 
-// step_wise as Linux runs it, both clusters bound to the hotter CPU sensor: at 90 C and above each cluster drops one
-// OPP per second while the temperature still rises (every 5 s if it holds), below 80 C each climbs one OPP every 3 s
+// step-down policy, both clusters bound to the hotter CPU sensor: at the passive trip and above each cluster drops one
+// OPP per second while the temperature still rises (every 5 s if it holds), below the release each climbs one OPP every 3 s
 #define STEP_UP_TICKS   3
 #define STEP_HOLD_TICKS 5
 
