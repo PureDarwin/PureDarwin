@@ -799,8 +799,9 @@ __private_extern__
 void
 prime_KernelEventMonitor()
 {
-	dispatch_async(S_kev_queue, ^{ prime(); });
-	return;
+	if (S_kev_queue != NULL) {
+		dispatch_async(S_kev_queue, ^{ prime(); });
+	}
 }
 
 static Boolean
