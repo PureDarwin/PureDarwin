@@ -22,11 +22,145 @@
 #include "../airjitd.h"
 #include "../select.h"
 
+// Resolve Mesa through private handles so eager dyld binding and ANGLE work independently.
+#define PD_MESA_EGL_FUNCTIONS(X) \
+  X(eglBindAPI) \
+  X(eglChooseConfig) \
+  X(eglCreateContext) \
+  X(eglCreatePbufferSurface) \
+  X(eglGetDisplay) \
+  X(eglGetPlatformDisplay) \
+  X(eglInitialize) \
+  X(eglMakeCurrent)
+
+#define PD_MESA_GL_FUNCTIONS(X) \
+  X(glActiveTexture) \
+  X(glAttachShader) \
+  X(glBindAttribLocation) \
+  X(glBindBuffer) \
+  X(glBindBufferBase) \
+  X(glBindFragDataLocation) \
+  X(glBindFramebuffer) \
+  X(glBindSampler) \
+  X(glBindTexture) \
+  X(glBindVertexArray) \
+  X(glBlendColor) \
+  X(glBlendEquationSeparate) \
+  X(glBlendFuncSeparate) \
+  X(glBufferData) \
+  X(glBufferSubData) \
+  X(glCheckFramebufferStatus) \
+  X(glClearBufferfv) \
+  X(glColorMask) \
+  X(glCompileShader) \
+  X(glCreateProgram) \
+  X(glCreateShader) \
+  X(glCullFace) \
+  X(glDeleteBuffers) \
+  X(glDeleteFramebuffers) \
+  X(glDeleteProgram) \
+  X(glDeleteSamplers) \
+  X(glDeleteShader) \
+  X(glDeleteTextures) \
+  X(glDeleteVertexArrays) \
+  X(glDepthFunc) \
+  X(glDepthMask) \
+  X(glDepthRange) \
+  X(glDetachShader) \
+  X(glDisable) \
+  X(glDispatchCompute) \
+  X(glDrawArraysInstanced) \
+  X(glDrawElementsInstancedBaseVertex) \
+  X(glEnable) \
+  X(glEnableVertexAttribArray) \
+  X(glFinish) \
+  X(glFramebufferTexture2D) \
+  X(glFrontFace) \
+  X(glGenBuffers) \
+  X(glGenFramebuffers) \
+  X(glGenSamplers) \
+  X(glGenTextures) \
+  X(glGenVertexArrays) \
+  X(glGetBufferSubData) \
+  X(glGetError) \
+  X(glGetInteger64v) \
+  X(glGetIntegeri_v) \
+  X(glGetIntegerv) \
+  X(glGetProgramInfoLog) \
+  X(glGetProgramResourceIndex) \
+  X(glGetProgramiv) \
+  X(glGetShaderInfoLog) \
+  X(glGetShaderiv) \
+  X(glGetString) \
+  X(glGetUniformBlockIndex) \
+  X(glGetUniformLocation) \
+  X(glLinkProgram) \
+  X(glMapBufferRange) \
+  X(glMemoryBarrier) \
+  X(glPixelStorei) \
+  X(glPolygonMode) \
+  X(glPolygonOffset) \
+  X(glProvokingVertex) \
+  X(glReadPixels) \
+  X(glSamplerParameteri) \
+  X(glScissor) \
+  X(glShaderSource) \
+  X(glShaderStorageBlockBinding) \
+  X(glStencilFuncSeparate) \
+  X(glStencilMaskSeparate) \
+  X(glStencilOpSeparate) \
+  X(glTexImage2D) \
+  X(glTexImage3D) \
+  X(glTexParameteri) \
+  X(glUniform1i) \
+  X(glUniform1ui) \
+  X(glUniformBlockBinding) \
+  X(glUnmapBuffer) \
+  X(glUseProgram) \
+  X(glVertexAttribDivisor) \
+  X(glVertexAttribIPointer) \
+  X(glVertexAttribPointer) \
+  X(glViewport)
+
+static struct {
+#define PD_MESA_DECLARE(name) __typeof__(&name) name;
+  PD_MESA_EGL_FUNCTIONS(PD_MESA_DECLARE)
+  PD_MESA_GL_FUNCTIONS(PD_MESA_DECLARE)
+#undef PD_MESA_DECLARE
+} mesa;
+
+static int load_mesa(void) {
+  void *egl = dlopen("/usr/lib/libEGL.1.dylib", RTLD_NOW | RTLD_LOCAL);
+  void *gl = dlopen("/usr/lib/libGL.1.dylib", RTLD_NOW | RTLD_LOCAL);
+
+  if (!egl || !gl)
+    goto failed;
+
+#define PD_MESA_LOOKUP(handle, name) \
+  mesa.name = (__typeof__(mesa.name))dlsym(handle, #name); \
+  if (!mesa.name) goto failed;
+#define PD_MESA_EGL_LOOKUP(name) PD_MESA_LOOKUP(egl, name)
+#define PD_MESA_GL_LOOKUP(name) PD_MESA_LOOKUP(gl, name)
+  PD_MESA_EGL_FUNCTIONS(PD_MESA_EGL_LOOKUP)
+  PD_MESA_GL_FUNCTIONS(PD_MESA_GL_LOOKUP)
+#undef PD_MESA_GL_LOOKUP
+#undef PD_MESA_EGL_LOOKUP
+#undef PD_MESA_LOOKUP
+  return 1;
+
+failed:
+  if (gl)
+    dlclose(gl);
+  if (egl)
+    dlclose(egl);
+  return 0;
+}
+
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static EGLDisplay display = EGL_NO_DISPLAY;
 static EGLContext context = EGL_NO_CONTEXT;
 static EGLSurface surface = EGL_NO_SURFACE;
-static int state, hardware, compute_supported;
+static int state, hardware, compute_supported, software_allowed;
 static GLint max_block, max_bindings, max_texture, max_units;
 // GL 4.3: Metal buffers are shader storage blocks at a byte offset (push word), in buffers kept across draws
 static int storage_mode;
@@ -126,12 +260,12 @@ static int sync_target(void) {
   if (!p)
     return -1;
 
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadPixels(0, 0, last_w, last_h, f.format, f.type, p);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
+  mesa.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  mesa.glReadPixels(0, 0, last_w, last_h, f.format, f.type, p);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
-  if (glGetError() != GL_NO_ERROR) {
+  if (mesa.glGetError() != GL_NO_ERROR) {
     free(p);
     return -1;
   }
@@ -178,6 +312,10 @@ int pd_gl_hardware(void) {
   return hardware;
 }
 
+void pd_gl_allow_software(void) {
+  software_allowed = 1;
+}
+
 static int start(void);
 
 int pd_gl_enabled(void) {
@@ -216,50 +354,53 @@ static int start(void) {
 
   state = -1;
 
-  // pick an offscreen display without changing the platform glfw or appkit use for windows
-  display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
-  if (display == EGL_NO_DISPLAY)
-    display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (!load_mesa())
+    return decline("cannot load Mesa EGL and OpenGL");
 
-  if (display == EGL_NO_DISPLAY || !eglInitialize(display, 0, 0) || !eglBindAPI(EGL_OPENGL_API) ||
-      !eglChooseConfig(display, attrs, &config, 1, &count) || !count)
+  // pick an offscreen display without changing the platform glfw or appkit use for windows
+  display = mesa.eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0);
+  if (display == EGL_NO_DISPLAY)
+    display = mesa.eglGetDisplay(EGL_DEFAULT_DISPLAY);
+
+  if (display == EGL_NO_DISPLAY || !mesa.eglInitialize(display, 0, 0) || !mesa.eglBindAPI(EGL_OPENGL_API) ||
+      !mesa.eglChooseConfig(display, attrs, &config, 1, &count) || !count)
     return decline("no native EGL OpenGL configuration");
 
-  context = eglCreateContext(display, config, EGL_NO_CONTEXT, compute_attrs);
+  context = mesa.eglCreateContext(display, config, EGL_NO_CONTEXT, compute_attrs);
   if (context == EGL_NO_CONTEXT)
-    context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attrs);
+    context = mesa.eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attrs);
 
-  surface = eglCreatePbufferSurface(display, config, surf_attrs);
-  if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !eglMakeCurrent(display, surface, surface, context))
+  surface = mesa.eglCreatePbufferSurface(display, config, surf_attrs);
+  if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !mesa.eglMakeCurrent(display, surface, surface, context))
     return decline("cannot create OpenGL 3.2 context");
 
-  name = (const char *)glGetString(GL_RENDERER);
+  name = (const char *)mesa.glGetString(GL_RENDERER);
   snprintf(renderer, sizeof(renderer), "%s", name ? name : "unknown");
   hardware = name && !strstr(name, "llvmpipe") && !strstr(name, "softpipe") && !strstr(name, "Software") &&
              !strstr(name, "SwiftShader");
   fprintf(stderr, "AIRJITD: OpenGL renderer %s (%s)\n", renderer, hardware ? "hardware" : "software");
 
   allow = getenv("AIRJITD_GL_ALLOW_SOFTWARE");
-  if (!hardware && (!allow || strcmp(allow, "1")))
+  if (!hardware && !software_allowed && (!allow || strcmp(allow, "1")))
     return decline("software OpenGL renderer refused (validation only: AIRJITD_GL_ALLOW_SOFTWARE=1)");
 
-  glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &max_block);
-  glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &max_bindings);
-  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
-  glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
+  mesa.glGetIntegerv(GL_MAX_UNIFORM_BLOCK_SIZE, &max_block);
+  mesa.glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &max_bindings);
+  mesa.glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
+  mesa.glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
   if (max_block < 16 || max_bindings < 1 || max_texture < 1)
     return decline("invalid OpenGL resource limits");
 
-  glGetIntegerv(GL_MAJOR_VERSION, &major);
-  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  mesa.glGetIntegerv(GL_MAJOR_VERSION, &major);
+  mesa.glGetIntegerv(GL_MINOR_VERSION, &minor);
   compute_supported = major > 4 || (major == 4 && minor >= 3);
   pd_glsl_draw_version = major > 3 || (major == 3 && minor >= 3) ? 330 : 150;
   if (compute_supported && !getenv("AIRJITD_GL_UNIFORM_BUFFERS")) {
     GLint vs = 0, fs = 0;
 
-    glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &max_storage_size);
-    glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vs);
-    glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &fs);
+    mesa.glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &max_storage_size);
+    mesa.glGetIntegerv(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, &vs);
+    mesa.glGetIntegerv(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS, &fs);
     max_storage_bindings = vs < fs ? vs : fs;
     storage_mode = max_storage_bindings >= 4 && max_storage_size >= (1 << 24);
     if (storage_mode)
@@ -267,7 +408,7 @@ static int start(void) {
   }
   state = 1;
   // jobs bind the context on whichever thread runs them, so it is left current on none
-  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   return 0;
 }
 
@@ -291,14 +432,14 @@ static int blend_state(uint32_t b, const float *constant) {
   unsigned sr, dr, sa, da, ro, ao;
 
   if (!(b & PD_BLEND_KNOWN)) {
-    glEnable(GL_BLEND);
-    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    mesa.glEnable(GL_BLEND);
+    mesa.glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    mesa.glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     return 0;
   }
 
   if (!(b & PD_BLEND_ENABLED)) {
-    glDisable(GL_BLEND);
+    mesa.glDisable(GL_BLEND);
     return 0;
   }
 
@@ -310,10 +451,10 @@ static int blend_state(uint32_t b, const float *constant) {
       da == PD_BF_SRC_ALPHA_SATURATED)
     return decline("unsupported blend factors");
 
-  glEnable(GL_BLEND);
-  glBlendColor(constant[0], constant[1], constant[2], constant[3]);
-  glBlendFuncSeparate(factors[sr], factors[dr], factors[sa], factors[da]);
-  glBlendEquationSeparate(ops[ro], ops[ao]);
+  mesa.glEnable(GL_BLEND);
+  mesa.glBlendColor(constant[0], constant[1], constant[2], constant[3]);
+  mesa.glBlendFuncSeparate(factors[sr], factors[dr], factors[sa], factors[da]);
+  mesa.glBlendEquationSeparate(ops[ro], ops[ao]);
   return 0;
 }
 
@@ -352,7 +493,7 @@ static void gltex_written(uint32_t off, uint32_t len);
 static void glres_drop(struct glres *g) {
   if (!g->obj)
     return;
-  glDeleteBuffers(1, &g->obj);
+  mesa.glDeleteBuffers(1, &g->obj);
   free(g->gens);
   glres_bytes -= g->size;
   memset(g, 0, sizeof(*g));
@@ -375,7 +516,7 @@ static void glres_refresh(struct glres *g) {
   if (g->scanned == gl_epoch)
     return;
   pages = pagemod_fresh(glres_base, glres_bsize, g->off, g->size) == 0;
-  glBindBuffer(GL_COPY_WRITE_BUFFER, g->obj);
+  mesa.glBindBuffer(GL_COPY_WRITE_BUFFER, g->obj);
   for (uint32_t c = first; c <= last + 1; c++) {
     int stale = 0;
 
@@ -396,13 +537,13 @@ static void glres_refresh(struct glres *g) {
 
       uint64_t t0 = gl_now_us();
 
-      glBufferSubData(GL_COPY_WRITE_BUFFER, at, end - at, glres_base + g->off + at);
+      mesa.glBufferSubData(GL_COPY_WRITE_BUFFER, at, end - at, glres_base + g->off + at);
       glres_stats.upload_us += gl_now_us() - t0;
       glres_stats.uploads++, glres_stats.upload_bytes += end - at;
       run = UINT32_MAX;
     }
   }
-  glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+  mesa.glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
   g->scanned = pages ? gl_epoch : 0;
 }
 
@@ -447,10 +588,10 @@ static struct glres *glres_use(uint32_t off, uint32_t len, uint32_t *inner) {
     g->gens = calloc((n + GLRES_CHUNK - 1) / GLRES_CHUNK, sizeof(*g->gens));
     if (!g->gens)
       return 0;
-    glGenBuffers(1, &g->obj);
-    glBindBuffer(GL_COPY_WRITE_BUFFER, g->obj);
-    glBufferData(GL_COPY_WRITE_BUFFER, n, NULL, GL_DYNAMIC_DRAW);
-    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    mesa.glGenBuffers(1, &g->obj);
+    mesa.glBindBuffer(GL_COPY_WRITE_BUFFER, g->obj);
+    mesa.glBufferData(GL_COPY_WRITE_BUFFER, n, NULL, GL_DYNAMIC_DRAW);
+    mesa.glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
     glres_bytes += n, glres_stats.created++;
   }
   g->used = ++glres_clock;
@@ -481,9 +622,9 @@ static void glres_read_back(struct glres *g, uint32_t off, uint32_t len) {
   int pages = pagemod_fresh(glres_base, glres_bsize, off, len) == 0;
 
   gltex_written(off, len);
-  glBindBuffer(GL_COPY_READ_BUFFER, g->obj);
-  glGetBufferSubData(GL_COPY_READ_BUFFER, at, len, glres_base + off);
-  glBindBuffer(GL_COPY_READ_BUFFER, 0);
+  mesa.glBindBuffer(GL_COPY_READ_BUFFER, g->obj);
+  mesa.glGetBufferSubData(GL_COPY_READ_BUFFER, at, len, glres_base + off);
+  mesa.glBindBuffer(GL_COPY_READ_BUFFER, 0);
   // the copy dirtied those pages: settled, chunks the copy covers whole are what the GPU holds
   if (pages && !pagemod_settle(off, len)) {
     for (uint32_t c = (at + GLRES_CHUNK - 1) / GLRES_CHUNK; (uint64_t)(c + 1) * GLRES_CHUNK <= at + (uint64_t)len; c++)
@@ -601,7 +742,7 @@ static int keep_program(GLuint program, const struct stage *s, const struct PDDr
 
   c = &programs[slot];
   if (c->program)
-    glDeleteProgram(c->program);
+    mesa.glDeleteProgram(c->program);
 
   free(c->vertex);
   free(c->fragment);
@@ -679,7 +820,9 @@ static int compile(struct stage *s, const struct a2s_reflect *fragment, unsigned
     char path[1024];
     FILE *file;
 
-    snprintf(path, sizeof(path), "%s/stage%u.glsl", dump, index);
+    static unsigned shown;
+
+    snprintf(path, sizeof(path), "%s/stage%u-%03u.glsl", dump, index, shown++);
     file = fopen(path, "w");
     if (file) {
       fputs(s->source, file);
@@ -687,15 +830,15 @@ static int compile(struct stage *s, const struct a2s_reflect *fragment, unsigned
     }
   }
 
-  s->shader = glCreateShader(index ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+  s->shader = mesa.glCreateShader(index ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
   if (!s->shader)
     return decline("cannot allocate OpenGL shader");
 
-  glShaderSource(s->shader, 1, (const GLchar *const *)&s->source, 0);
-  glCompileShader(s->shader);
-  glGetShaderiv(s->shader, GL_COMPILE_STATUS, &ok);
+  mesa.glShaderSource(s->shader, 1, (const GLchar *const *)&s->source, 0);
+  mesa.glCompileShader(s->shader);
+  mesa.glGetShaderiv(s->shader, GL_COMPILE_STATUS, &ok);
   if (!ok) {
-    glGetShaderInfoLog(s->shader, sizeof(reason), 0, reason);
+    mesa.glGetShaderInfoLog(s->shader, sizeof(reason), 0, reason);
     return PD_GL_FALLBACK;
   }
 
@@ -718,7 +861,7 @@ static int bind_buffers(GLuint program, struct stage *s, unsigned stage, const s
         continue;
       b = &buffers[r->metal];
       snprintf(name, sizeof(name), "PDStage%uBuffer%u", stage, r->binding);
-      index = glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name);
+      index = mesa.glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name);
       if (index == GL_INVALID_INDEX)
         continue;
       if (*nobjects >= (unsigned)max_storage_bindings || *nobjects >= 2 * PD_DRAW_BUFS)
@@ -727,14 +870,14 @@ static int bind_buffers(GLuint program, struct stage *s, unsigned stage, const s
         return decline("no room for a resident buffer");
       binding = *nobjects;
       objects[binding] = 0, ++*nobjects;
-      glShaderStorageBlockBinding(program, index, binding);
-      glBindBufferBase(GL_SHADER_STORAGE_BUFFER, binding, g->obj);
+      mesa.glShaderStorageBlockBinding(program, index, binding);
+      mesa.glBindBufferBase(GL_SHADER_STORAGE_BUFFER, binding, g->obj);
     }
     for (unsigned i = 0; i < s->reflect.npc; i++) {
       if (s->reflect.pc[i].kind != A2S_PC_BUFFER_OFFSET)
         return decline("unexpected draw push constant");
       snprintf(name, sizeof(name), "pd_stage%u_push.word%u", stage, i);
-      glUniform1ui(glGetUniformLocation(program, name),
+      mesa.glUniform1ui(mesa.glGetUniformLocation(program, name),
                    s->reflect.pc[i].metal < PD_DRAW_BUFS ? offsets[s->reflect.pc[i].metal] : 0);
     }
     return 0;
@@ -752,7 +895,7 @@ static int bind_buffers(GLuint program, struct stage *s, unsigned stage, const s
 
     b = &buffers[r->metal];
     snprintf(name, sizeof(name), "PDStage%uBuffer%u", stage, r->binding);
-    block = glGetUniformBlockIndex(program, name);
+    block = mesa.glGetUniformBlockIndex(program, name);
     if (block == GL_INVALID_INDEX)
       continue;
 
@@ -771,13 +914,13 @@ static int bind_buffers(GLuint program, struct stage *s, unsigned stage, const s
     }
 
     binding = *nobjects;
-    glGenBuffers(1, &objects[binding]);
+    mesa.glGenBuffers(1, &objects[binding]);
     ++*nobjects;
-    glBindBuffer(GL_UNIFORM_BUFFER, objects[binding]);
-    glBufferData(GL_UNIFORM_BUFFER, bytes, padded, GL_STREAM_DRAW);
+    mesa.glBindBuffer(GL_UNIFORM_BUFFER, objects[binding]);
+    mesa.glBufferData(GL_UNIFORM_BUFFER, bytes, padded, GL_STREAM_DRAW);
     free(padded);
-    glUniformBlockBinding(program, block, binding);
-    glBindBufferBase(GL_UNIFORM_BUFFER, binding, objects[binding]);
+    mesa.glUniformBlockBinding(program, block, binding);
+    mesa.glBindBufferBase(GL_UNIFORM_BUFFER, binding, objects[binding]);
   }
 
   for (unsigned i = 0; i < s->reflect.npc; i++) {
@@ -787,7 +930,7 @@ static int bind_buffers(GLuint program, struct stage *s, unsigned stage, const s
     snprintf(name, sizeof(name), "pd_stage%u_push.word%u", stage, i);
 
     // each upload starts at its metal buffer's own base
-    glUniform1ui(glGetUniformLocation(program, name), 0);
+    mesa.glUniform1ui(mesa.glGetUniformLocation(program, name), 0);
   }
 
   return 0;
@@ -818,6 +961,13 @@ static uint64_t gltex_clock;
 static struct { uint64_t hits, misses, upload_us; } gltex_stats;
 
 static struct gltex *gltex_find(const struct PDDrawTex *t, const struct PDTexLayout *l, int layout) {
+  static int uncached = -1;
+
+  // AIRJITD_GL_NO_TEXCACHE=1: every draw uploads its textures again, to tell a stale copy from a wrong draw
+  if (uncached < 0)
+    uncached = getenv("AIRJITD_GL_NO_TEXCACHE") != NULL;
+  if (uncached)
+    return 0;
   for (unsigned i = 0; i < GLTEX; i++) {
     struct gltex *e = &gltex[i];
 
@@ -930,7 +1080,7 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
       return decline("unsupported compressed texture format");
 
     unit = (*count)++;
-    glActiveTexture(GL_TEXTURE0 + unit);
+    mesa.glActiveTexture(GL_TEXTURE0 + unit);
     {
       struct gltex *hit = gltex_find(t, l, layout);
 
@@ -938,7 +1088,7 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
       if (hit && !(gpu_newer && overlaps_target(hit->off, hit->len))) {
         hit->used = ++gltex_clock, gltex_stats.hits++;
         objects[unit] = 0;
-        glBindTexture(target, hit->obj);
+        mesa.glBindTexture(target, hit->obj);
         goto sampler;
       }
     }
@@ -946,11 +1096,11 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
     uint32_t tex_end = t->off;
 
     gltex_stats.misses++;
-    glGenTextures(1, &objects[unit]);
-    glBindTexture(target, objects[unit]);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
-    glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, levels - 1);
+    mesa.glGenTextures(1, &objects[unit]);
+    mesa.glBindTexture(target, objects[unit]);
+    mesa.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    mesa.glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+    mesa.glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, levels - 1);
 
     for (unsigned level = 0; level < levels; level++) {
       unsigned w, h, depth, bpp, rows;
@@ -1019,14 +1169,14 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
       }
 
       if (target == GL_TEXTURE_2D) {
-        glTexImage2D(target, level, internal, w, h, 0, format, scalar, pixels);
+        mesa.glTexImage2D(target, level, internal, w, h, 0, format, scalar, pixels);
       } else if (target == GL_TEXTURE_CUBE_MAP) {
         for (unsigned face = 0; face < 6; face++) {
-          glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, internal, w, h, 0, format, scalar,
+          mesa.glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, internal, w, h, 0, format, scalar,
                        pixels + (size_t)face * w * h * out_bpp);
         }
       } else {
-        glTexImage3D(target, level, internal, w, h, depth, 0, format, scalar, pixels);
+        mesa.glTexImage3D(target, level, internal, w, h, depth, 0, format, scalar, pixels);
       }
 
       free(pixels);
@@ -1038,7 +1188,7 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
 
       if (e) {
         if (e->obj)
-          glDeleteTextures(1, &e->obj);
+          mesa.glDeleteTextures(1, &e->obj);
         e->t = *t, e->layout = layout, e->stale = 0;
         if (layout)
           e->l = *l;
@@ -1052,16 +1202,16 @@ static int bind_textures(GLuint program, const struct stage *stage, const struct
   sampler:
     flags = pair->flags ? pair->flags : 0xc0000000u;
     mip = PD_SAMP_MIP(flags);
-    glGenSamplers(1, &samplers[unit]);
-    glSamplerParameteri(samplers[unit], GL_TEXTURE_MIN_FILTER, filters[!!(flags & 1)][mip < 3 ? mip : 0]);
-    glSamplerParameteri(samplers[unit], GL_TEXTURE_MAG_FILTER, flags & 4 ? GL_LINEAR : GL_NEAREST);
-    glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_S, address_mode((flags >> 8) & 15));
-    glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_T, address_mode((flags >> 12) & 15));
-    glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_R, address_mode((flags >> 16) & 15));
-    glBindSampler(unit, samplers[unit]);
-    glUniform1i(glGetUniformLocation(program, pair->name), unit);
+    mesa.glGenSamplers(1, &samplers[unit]);
+    mesa.glSamplerParameteri(samplers[unit], GL_TEXTURE_MIN_FILTER, filters[!!(flags & 1)][mip < 3 ? mip : 0]);
+    mesa.glSamplerParameteri(samplers[unit], GL_TEXTURE_MAG_FILTER, flags & 4 ? GL_LINEAR : GL_NEAREST);
+    mesa.glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_S, address_mode((flags >> 8) & 15));
+    mesa.glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_T, address_mode((flags >> 12) & 15));
+    mesa.glSamplerParameteri(samplers[unit], GL_TEXTURE_WRAP_R, address_mode((flags >> 16) & 15));
+    mesa.glBindSampler(unit, samplers[unit]);
+    mesa.glUniform1i(mesa.glGetUniformLocation(program, pair->name), unit);
 
-    error = glGetError();
+    error = mesa.glGetError();
     if (error != GL_NO_ERROR) {
       snprintf(reason, sizeof(reason), "texture upload failed: 0x%04x", error);
       return PD_GL_FALLBACK;
@@ -1106,51 +1256,51 @@ static int depth_upload(const struct PDDrawTex *t, uint8_t *base, uint32_t size,
     }
   }
 
-  glGenTextures(1, object);
-  glBindTexture(GL_TEXTURE_2D, *object);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, t->w, t->h, 0, GL_DEPTH_STENCIL,
+  mesa.glGenTextures(1, object);
+  mesa.glBindTexture(GL_TEXTURE_2D, *object);
+  mesa.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, t->w, t->h, 0, GL_DEPTH_STENCIL,
                GL_FLOAT_32_UNSIGNED_INT_24_8_REV, *pixels);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, *object, 0);
+  mesa.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, *object, 0);
   return 0;
 }
 
 static int raster_state(const struct PDDrawRequest *r, const struct PDDrawExt *ext) {
   unsigned cull;
 
-  glDisable(GL_DEPTH_TEST);
-  glDepthMask(GL_FALSE);
-  glDisable(GL_STENCIL_TEST);
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_DEPTH_CLAMP);
-  glDisable(GL_POLYGON_OFFSET_FILL);
-  glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-  glFrontFace(GL_CW);
+  mesa.glDisable(GL_DEPTH_TEST);
+  mesa.glDepthMask(GL_FALSE);
+  mesa.glDisable(GL_STENCIL_TEST);
+  mesa.glDisable(GL_CULL_FACE);
+  mesa.glDisable(GL_SCISSOR_TEST);
+  mesa.glDisable(GL_DEPTH_CLAMP);
+  mesa.glDisable(GL_POLYGON_OFFSET_FILL);
+  mesa.glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+  mesa.glFrontFace(GL_CW);
   if (!ext)
     return 0;
 
-  glFrontFace(ext->raster & PD_RASTER_CCW ? GL_CCW : GL_CW);
+  mesa.glFrontFace(ext->raster & PD_RASTER_CCW ? GL_CCW : GL_CW);
   cull = ext->raster & 3;
   if (cull > 2)
     return decline("invalid cull mode");
 
   if (cull) {
-    glEnable(GL_CULL_FACE);
-    glCullFace(cull == 1 ? GL_FRONT : GL_BACK);
+    mesa.glEnable(GL_CULL_FACE);
+    mesa.glCullFace(cull == 1 ? GL_FRONT : GL_BACK);
   }
 
   if (ext->raster & PD_RASTER_LINES)
-    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    mesa.glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
   if (ext->raster & PD_RASTER_CLAMP)
-    glEnable(GL_DEPTH_CLAMP);
+    mesa.glEnable(GL_DEPTH_CLAMP);
 
   if (ext->raster & PD_RASTER_SCISSOR) {
     if (ext->scissor[2] > INT32_MAX || ext->scissor[3] > INT32_MAX)
       return decline("invalid scissor size");
 
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(ext->scissor[0], (GLint)((int64_t)r->th - ext->scissor[1] - ext->scissor[3]), ext->scissor[2],
+    mesa.glEnable(GL_SCISSOR_TEST);
+    mesa.glScissor(ext->scissor[0], (GLint)((int64_t)r->th - ext->scissor[1] - ext->scissor[3]), ext->scissor[2],
               ext->scissor[3]);
   }
 
@@ -1158,26 +1308,26 @@ static int raster_state(const struct PDDrawRequest *r, const struct PDDrawExt *e
     return decline("depth bias clamping needs a newer OpenGL extension");
 
   if (ext->depthBias || ext->depthSlope) {
-    glEnable(GL_POLYGON_OFFSET_FILL);
-    glPolygonOffset(ext->depthSlope, ext->depthBias);
+    mesa.glEnable(GL_POLYGON_OFFSET_FILL);
+    mesa.glPolygonOffset(ext->depthSlope, ext->depthBias);
   }
 
   if (ext->depth.w && (ext->depthState & PD_DEPTH_SET)) {
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(compare_functions[ext->depthState & 7]);
-    glDepthMask(!!(ext->depthState & PD_DEPTH_WRITE));
+    mesa.glEnable(GL_DEPTH_TEST);
+    mesa.glDepthFunc(compare_functions[ext->depthState & 7]);
+    mesa.glDepthMask(!!(ext->depthState & PD_DEPTH_WRITE));
   }
 
   if (ext->depth.w && ((ext->stencil[0] | ext->stencil[1]) & PD_STENCIL_ON)) {
-    glEnable(GL_STENCIL_TEST);
+    mesa.glEnable(GL_STENCIL_TEST);
     for (unsigned side = 0; side < 2; side++) {
       uint32_t st = ext->stencil[side];
       GLenum face = side ? GL_BACK : GL_FRONT;
 
-      glStencilFuncSeparate(face, st & PD_STENCIL_ON ? compare_functions[st & 7] : GL_ALWAYS,
+      mesa.glStencilFuncSeparate(face, st & PD_STENCIL_ON ? compare_functions[st & 7] : GL_ALWAYS,
                             (ext->stencilRef >> (side * 8)) & 255, (st >> 12) & 255);
-      glStencilMaskSeparate(face, (st >> 20) & 255);
-      glStencilOpSeparate(face, stencil_operations[(st >> 3) & 7], stencil_operations[(st >> 6) & 7],
+      mesa.glStencilMaskSeparate(face, (st >> 20) & 255);
+      mesa.glStencilOpSeparate(face, stencil_operations[(st >> 3) & 7], stencil_operations[(st >> 6) & 7],
                           stencil_operations[(st >> 9) & 7]);
     }
   }
@@ -1215,7 +1365,7 @@ static int bind_attributes(const struct PDDrawRequest *r, const struct PDDrawExt
   if (!ext)
     return decline("stage-in shader has no vertex descriptor");
 
-  glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max);
+  mesa.glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max);
   vertex_max = r->count ? (uint64_t)ext->firstVertex + r->count - 1 : 0;
   if (r->indexed) {
     vertex_max = 0;
@@ -1270,7 +1420,7 @@ static int bind_attributes(const struct PDDrawRequest *r, const struct PDDrawExt
       if (!g)
         return decline("no room for a resident vertex buffer");
       object = g->obj;
-      glBindBuffer(GL_ARRAY_BUFFER, object);
+      mesa.glBindBuffer(GL_ARRAY_BUFFER, object);
       buffer_start = inner;
     }
 
@@ -1283,15 +1433,15 @@ static int bind_attributes(const struct PDDrawRequest *r, const struct PDDrawExt
     offset = buffer_start + at->offset + (layout->step == 2 ? (uint64_t)ext->baseInstance * layout->stride : 0);
 
     if (reflect->vin[i].elem != 'f') {
-      glVertexAttribIPointer(loc, n, type, layout->stride, (void *)(uintptr_t)offset);
+      mesa.glVertexAttribIPointer(loc, n, type, layout->stride, (void *)(uintptr_t)offset);
     } else {
-      glVertexAttribPointer(loc, kind == 'C' ? GL_BGRA : n, type,
+      mesa.glVertexAttribPointer(loc, kind == 'C' ? GL_BGRA : n, type,
                             kind == 'U' || kind == 'S' || kind == 'A' || kind == 'B' || kind == 'C', layout->stride,
                             (void *)(uintptr_t)offset);
     }
 
-    glVertexAttribDivisor(loc, layout->step == 0 ? UINT32_MAX : layout->step == 2 ? (layout->rate ? layout->rate : 1) : 0);
-    glEnableVertexAttribArray(loc);
+    mesa.glVertexAttribDivisor(loc, layout->step == 0 ? UINT32_MAX : layout->step == 2 ? (layout->rate ? layout->rate : 1) : 0);
+    mesa.glEnableVertexAttribArray(loc);
   }
 
   return 0;
@@ -1326,17 +1476,17 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
     goto done;
 
   reason[0] = 0;
-  if (!eglMakeCurrent(display, surface, surface, context)) {
+  if (!mesa.eglMakeCurrent(display, surface, surface, context)) {
     decline("cannot bind OpenGL executor context");
     goto done;
   }
 
-  while (glGetError() != GL_NO_ERROR) {
+  while (mesa.glGetError() != GL_NO_ERROR) {
   }
 
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+  mesa.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  mesa.glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  mesa.glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 
   if (!base || !r->tw || !r->th || r->tw > (unsigned)max_texture || r->th > (unsigned)max_texture ||
       r->tbpr < (uint64_t)r->tw * tex_bpp(r->tfmt) || !span(r->targetOff, (uint64_t)r->tbpr * r->th, size) ||
@@ -1408,14 +1558,14 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
     if (compile(&stages[0], &stages[1].reflect, 0, ext ? ext->vsamp : 0) || compile(&stages[1], 0, 1, r->samp))
       goto done;
 
-    program = glCreateProgram();
-    glAttachShader(program, stages[0].shader);
-    glAttachShader(program, stages[1].shader);
+    program = mesa.glCreateProgram();
+    mesa.glAttachShader(program, stages[0].shader);
+    mesa.glAttachShader(program, stages[1].shader);
     for (unsigned i = 0; i < 4; i++) {
       char output[32];
 
       snprintf(output, sizeof(output), "pd_color%u", i);
-      glBindFragDataLocation(program, i, output);
+      mesa.glBindFragDataLocation(program, i, output);
     }
 
     for (unsigned i = 0; i < stages[0].reflect.nvin; i++) {
@@ -1423,25 +1573,25 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
       unsigned loc = stages[0].reflect.vin[i].location;
 
       snprintf(name, sizeof(name), "pd_attribute%u", loc);
-      glBindAttribLocation(program, loc, name);
+      mesa.glBindAttribLocation(program, loc, name);
     }
 
-    glLinkProgram(program);
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    mesa.glLinkProgram(program);
+    mesa.glGetProgramiv(program, GL_LINK_STATUS, &linked);
     if (!linked) {
-      glGetProgramInfoLog(program, sizeof(reason), 0, reason);
+      mesa.glGetProgramInfoLog(program, sizeof(reason), 0, reason);
       goto done;
     }
 
-    glDetachShader(program, stages[0].shader);
-    glDetachShader(program, stages[1].shader);
+    mesa.glDetachShader(program, stages[0].shader);
+    mesa.glDetachShader(program, stages[1].shader);
     cached = keep_program(program, stages, r, base);
   }
 
   glprof.program += gl_now_us() - tp, tp = gl_now_us();
-  glUseProgram(program);
-  glUniform1i(glGetUniformLocation(program, "SPIRV_Cross_BaseInstance"), ext ? ext->baseInstance : 0);
-  glUniform1i(glGetUniformLocation(program, "SPIRV_Cross_BaseVertex"), ext ? ext->baseVertex : 0);
+  mesa.glUseProgram(program);
+  mesa.glUniform1i(mesa.glGetUniformLocation(program, "SPIRV_Cross_BaseInstance"), ext ? ext->baseInstance : 0);
+  mesa.glUniform1i(mesa.glGetUniformLocation(program, "SPIRV_Cross_BaseVertex"), ext ? ext->baseVertex : 0);
   if (bind_buffers(program, &stages[0], 0, r->vbuf, base, buffers, &nbuf) ||
       bind_buffers(program, &stages[1], 1, r->fbuf, base, buffers, &nbuf))
     goto done;
@@ -1457,7 +1607,7 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
 
   glprof.textures += gl_now_us() - tp, tp = gl_now_us();
   rc = PD_GL_FALLBACK;
-  glActiveTexture(GL_TEXTURE0 + ntex);
+  mesa.glActiveTexture(GL_TEXTURE0 + ntex);
   target_format = color_format(r->tfmt);
   row = (size_t)r->tw * tex_bpp(r->tfmt), bytes = row * r->th;
   if (r->tbpr < row) {
@@ -1471,7 +1621,7 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
              last_w == r->tw && last_h == r->th && last_pitch == r->tbpr && last_format == r->tfmt;
   if (borrowed) {
     fbo = last_fbo, texture = last_texture;
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    mesa.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
   } else {
     if (sync_target()) {
       rc = PD_ERR_BUFFER;
@@ -1488,12 +1638,12 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
       memcpy(pixels + (size_t)y * row, base + r->targetOff + (size_t)(r->th - 1 - y) * r->tbpr, row);
     }
 
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, target_format.internal, r->tw, r->th, 0, format, pixel_type, pixels);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    mesa.glGenTextures(1, &texture);
+    mesa.glBindTexture(GL_TEXTURE_2D, texture);
+    mesa.glTexImage2D(GL_TEXTURE_2D, 0, target_format.internal, r->tw, r->th, 0, format, pixel_type, pixels);
+    mesa.glGenFramebuffers(1, &fbo);
+    mesa.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    mesa.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
   }
 
   if (ext && ext->depth.w) {
@@ -1509,14 +1659,14 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
     rc = PD_GL_FALLBACK;
   }
 
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+  if (mesa.glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
     decline("incomplete OpenGL render target");
     goto done;
   }
 
   glprof.target += gl_now_us() - tp, tp = gl_now_us();
-  glGenVertexArrays(1, &vao);
-  glBindVertexArray(vao);
+  mesa.glGenVertexArrays(1, &vao);
+  mesa.glBindVertexArray(vao);
   if (bind_attributes(r, ext, &stages[0].reflect, base, attribute_objects, &nattrs))
     goto done;
 
@@ -1527,7 +1677,7 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
       decline("no room for a resident index buffer");
       goto done;
     }
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->obj);
+    mesa.glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g->obj);
   }
 
   glprof.attrs += gl_now_us() - tp, tp = gl_now_us();
@@ -1538,36 +1688,36 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
     vw = r->tw, vh = r->th;
   }
 
-  glViewport((GLint)vx, (GLint)(r->th - vy - vh), (GLsizei)vw, (GLsizei)vh);
-  glDepthRange(r->viewport[4], r->viewport[5]);
-  glDisable(GL_DEPTH_TEST);
-  glDisable(GL_STENCIL_TEST);
-  glDisable(GL_CULL_FACE);
-  glDisable(GL_BLEND);
-  glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_DITHER);
+  mesa.glViewport((GLint)vx, (GLint)(r->th - vy - vh), (GLsizei)vw, (GLsizei)vh);
+  mesa.glDepthRange(r->viewport[4], r->viewport[5]);
+  mesa.glDisable(GL_DEPTH_TEST);
+  mesa.glDisable(GL_STENCIL_TEST);
+  mesa.glDisable(GL_CULL_FACE);
+  mesa.glDisable(GL_BLEND);
+  mesa.glDisable(GL_SCISSOR_TEST);
+  mesa.glDisable(GL_DITHER);
   if (r->tfmt == PD_FMT_BGRA8_SRGB || r->tfmt == PD_FMT_RGBA8_SRGB)
-    glEnable(GL_FRAMEBUFFER_SRGB);
+    mesa.glEnable(GL_FRAMEBUFFER_SRGB);
   else
-    glDisable(GL_FRAMEBUFFER_SRGB);
+    mesa.glDisable(GL_FRAMEBUFFER_SRGB);
 
   if (raster_state(r, ext))
     goto done;
 
-  glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
+  mesa.glProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
   if (blend_state(r->blend, ext ? ext->blendColor : pd_blend_constant))
     goto done;
 
   mask = r->blend & PD_BLEND_KNOWN ? PD_BLEND_MASK(r->blend) : PD_MASK_ALL;
-  glColorMask(!!(mask & PD_MASK_RED), !!(mask & PD_MASK_GREEN), !!(mask & PD_MASK_BLUE), !!(mask & PD_MASK_ALPHA));
+  mesa.glColorMask(!!(mask & PD_MASK_RED), !!(mask & PD_MASK_GREEN), !!(mask & PD_MASK_BLUE), !!(mask & PD_MASK_ALPHA));
   instances = r->instances ? r->instances : 1;
   if (r->indexed)
-    glDrawElementsInstancedBaseVertex(primitive[r->prim], r->count, r->indexBytes == 4 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
+    mesa.glDrawElementsInstancedBaseVertex(primitive[r->prim], r->count, r->indexBytes == 4 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
                                       (void *)(uintptr_t)index_start, instances, ext ? ext->baseVertex : 0);
   else
-    glDrawArraysInstanced(primitive[r->prim], ext ? ext->firstVertex : 0, r->count, instances);
+    mesa.glDrawArraysInstanced(primitive[r->prim], ext ? ext->firstVertex : 0, r->count, instances);
 
-  error = glGetError();
+  error = mesa.glGetError();
   if (error != GL_NO_ERROR) {
     snprintf(reason, sizeof(reason), "OpenGL draw failed: 0x%04x", error);
     if (resident_mode)
@@ -1577,15 +1727,15 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
 
   glprof.draw += gl_now_us() - tp, tp = gl_now_us();
   if (depth_object)
-    glReadPixels(0, 0, r->tw, r->th, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, depth_pixels);
+    mesa.glReadPixels(0, 0, r->tw, r->th, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, depth_pixels);
 
   if (!resident_mode)
-    glReadPixels(0, 0, r->tw, r->th, format, pixel_type, pixels);
+    mesa.glReadPixels(0, 0, r->tw, r->th, format, pixel_type, pixels);
 
   // only a readback needs the GPU done: glReadPixels into client memory waits for it already
   if (depth_object || !resident_mode)
-    glFinish();
-  error = glGetError();
+    mesa.glFinish();
+  error = mesa.glGetError();
   if (error != GL_NO_ERROR) {
     snprintf(reason, sizeof(reason), "OpenGL readback failed: 0x%04x", error);
     if (resident_mode)
@@ -1609,7 +1759,7 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
       }
     }
 
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    mesa.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
   }
 
   for (unsigned y = 0; !resident_mode && y < r->th; y++) {
@@ -1617,9 +1767,9 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
   }
 
   if (!borrowed && last_fbo)
-    glDeleteFramebuffers(1, &last_fbo);
+    mesa.glDeleteFramebuffers(1, &last_fbo);
   if (!borrowed && last_texture)
-    glDeleteTextures(1, &last_texture);
+    mesa.glDeleteTextures(1, &last_texture);
 
   last_fbo = fbo, last_texture = texture;
   last_target = r->targetOff, last_pitch = r->tbpr;
@@ -1637,43 +1787,43 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
 
 done:
   if (state > 0) {
-    glBindVertexArray(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glUseProgram(0);
+    mesa.glBindVertexArray(0);
+    mesa.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    mesa.glUseProgram(0);
     if (depth_object)
-      glDeleteTextures(1, &depth_object);
+      mesa.glDeleteTextures(1, &depth_object);
     if (nattrs)
-      glDeleteBuffers(nattrs, attribute_objects);
+      mesa.glDeleteBuffers(nattrs, attribute_objects);
     if (indices)
-      glDeleteBuffers(1, &indices);
+      mesa.glDeleteBuffers(1, &indices);
 
     for (unsigned i = 0; i < ntex; i++)
-      glBindSampler(i, 0);
+      mesa.glBindSampler(i, 0);
 
     if (ntex) {
-      glDeleteTextures(ntex, tex_objects);
-      glDeleteSamplers(ntex, sampler_objects);
+      mesa.glDeleteTextures(ntex, tex_objects);
+      mesa.glDeleteSamplers(ntex, sampler_objects);
     }
 
     if (nbuf)
-      glDeleteBuffers(nbuf, buffers);
+      mesa.glDeleteBuffers(nbuf, buffers);
     if (vao)
-      glDeleteVertexArrays(1, &vao);
+      mesa.glDeleteVertexArrays(1, &vao);
     if (fbo && !borrowed)
-      glDeleteFramebuffers(1, &fbo);
+      mesa.glDeleteFramebuffers(1, &fbo);
     if (texture && !borrowed)
-      glDeleteTextures(1, &texture);
+      mesa.glDeleteTextures(1, &texture);
     if (program && !cached)
-      glDeleteProgram(program);
+      mesa.glDeleteProgram(program);
 
     for (unsigned i = 0; i < 2; i++) {
       if (stages[i].shader)
-        glDeleteShader(stages[i].shader);
+        mesa.glDeleteShader(stages[i].shader);
     }
   }
 
   if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT)
-    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
   free(depth_pixels);
   free(pixels);
@@ -1695,13 +1845,13 @@ int pd_gl_present(uint32_t target) {
     goto done;
 
   present = (int (*)(void))dlsym(RTLD_DEFAULT, "pd_radeon_present");
-  if (!present || !eglMakeCurrent(display, surface, surface, context))
+  if (!present || !mesa.eglMakeCurrent(display, surface, surface, context))
     goto done;
 
-  glBindFramebuffer(GL_FRAMEBUFFER, last_fbo);
+  mesa.glBindFramebuffer(GL_FRAMEBUFFER, last_fbo);
   rc = present();
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  mesa.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
 done:
   pthread_mutex_unlock(&mutex);
@@ -1721,8 +1871,8 @@ static int read_present_target(void *destination, uint32_t pitch) {
 
   read565 = getenv("AIRJITD_GL_READBACK_565");
   packed565 = read565 && !strcmp(read565, "1");
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
+  mesa.glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
   // a gpu copy straight into the destination avoids cpu reads over the vram aperture
   if (!gpu_readback_checked) {
@@ -1746,9 +1896,9 @@ static int read_present_target(void *destination, uint32_t pitch) {
     if (!packed)
       return -1;
 
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glReadPixels(0, 0, last_w, last_h, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, packed);
-    ok = glGetError() == GL_NO_ERROR;
+    mesa.glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    mesa.glReadPixels(0, 0, last_w, last_h, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, packed);
+    ok = mesa.glGetError() == GL_NO_ERROR;
     if (ok) {
       for (unsigned y = 0; y < last_h; y++) {
         uint8_t *dst = (uint8_t *)destination + (size_t)y * pitch;
@@ -1769,10 +1919,10 @@ static int read_present_target(void *destination, uint32_t pitch) {
     return ok ? 0 : -1;
   }
 
-  glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(pitch / 4));
-  glReadPixels(0, 0, last_w, last_h, GL_BGRA, GL_UNSIGNED_BYTE, destination);
-  glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-  if (glGetError() != GL_NO_ERROR)
+  mesa.glPixelStorei(GL_PACK_ROW_LENGTH, (GLint)(pitch / 4));
+  mesa.glReadPixels(0, 0, last_w, last_h, GL_BGRA, GL_UNSIGNED_BYTE, destination);
+  mesa.glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+  if (mesa.glGetError() != GL_NO_ERROR)
     return -1;
 
   // gl rows start at the bottom, so flip in place with one row of scratch
@@ -1811,14 +1961,14 @@ int pd_gl_present_copy(uint32_t off, void *destination, uint32_t pitch) {
   if (!supported)
     goto done;
 
-  if (!eglMakeCurrent(display, surface, surface, context)) {
+  if (!mesa.eglMakeCurrent(display, surface, surface, context)) {
     rc = -1;
     goto done;
   }
 
   rc = read_present_target(destination, pitch) ? -1 : 0;
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
 done:
   pthread_mutex_unlock(&mutex);
@@ -1889,7 +2039,7 @@ int pd_gl_present_copy_async(uint32_t off, void *destination, uint32_t pitch, vo
   if (!supported && present_pending_pbo < 0)
     goto done;
 
-  if (!eglMakeCurrent(display, surface, surface, context)) {
+  if (!mesa.eglMakeCurrent(display, surface, surface, context)) {
     rc = -1;
     goto done;
   }
@@ -1900,15 +2050,15 @@ int pd_gl_present_copy_async(uint32_t off, void *destination, uint32_t pitch, vo
     int ok;
 
     index = present_pending_pbo;
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, present_pbo[index]);
+    mesa.glBindBuffer(GL_PIXEL_PACK_BUFFER, present_pbo[index]);
     pending_bytes = (size_t)present_pending_w * present_pending_h * (present_pending_565 ? 2 : 4);
-    mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)pending_bytes, GL_MAP_READ_BIT);
+    mapped = mesa.glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)pending_bytes, GL_MAP_READ_BIT);
     ok = mapped && decode_present_pixels(mapped, present_pending_pixels, present_pending_pitch, present_pending_w,
                                          present_pending_h, present_pending_565);
-    if (mapped && glUnmapBuffer(GL_PIXEL_PACK_BUFFER) != GL_TRUE)
+    if (mapped && mesa.glUnmapBuffer(GL_PIXEL_PACK_BUFFER) != GL_TRUE)
       ok = 0;
 
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    mesa.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     if (ready)
       *ready = present_pending_pixels;
     if (ready_w)
@@ -1934,28 +2084,28 @@ int pd_gl_present_copy_async(uint32_t off, void *destination, uint32_t pitch, vo
   bytes = (size_t)last_w * last_h * (packed565 ? 2 : 4);
   index = present_next_pbo;
   if (!present_pbo[index])
-    glGenBuffers(1, &present_pbo[index]);
+    mesa.glGenBuffers(1, &present_pbo[index]);
 
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, present_pbo[index]);
+  mesa.glBindBuffer(GL_PIXEL_PACK_BUFFER, present_pbo[index]);
   if (present_pbo_size[index] < bytes) {
-    glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ);
+    mesa.glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ);
     present_pbo_size[index] = bytes;
   }
 
-  while (glGetError() != GL_NO_ERROR) {
+  while (mesa.glGetError() != GL_NO_ERROR) {
   }
 
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, last_fbo);
+  mesa.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  mesa.glPixelStorei(GL_PACK_ROW_LENGTH, 0);
   if (packed565)
-    glReadPixels(0, 0, last_w, last_h, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, (void *)0);
+    mesa.glReadPixels(0, 0, last_w, last_h, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, (void *)0);
   else
-    glReadPixels(0, 0, last_w, last_h, GL_BGRA, GL_UNSIGNED_BYTE, (void *)0);
+    mesa.glReadPixels(0, 0, last_w, last_h, GL_BGRA, GL_UNSIGNED_BYTE, (void *)0);
 
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-  if (glGetError() != GL_NO_ERROR) {
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  mesa.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  if (mesa.glGetError() != GL_NO_ERROR) {
     rc = -1;
     goto detach;
   }
@@ -1970,8 +2120,8 @@ int pd_gl_present_copy_async(uint32_t off, void *destination, uint32_t pitch, vo
   rc = 2;
 
 detach:
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  mesa.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
 done:
   pthread_mutex_unlock(&mutex);
@@ -1983,12 +2133,12 @@ int pd_gl_sync(uint32_t off, uint32_t len) {
 
   pthread_mutex_lock(&mutex);
   if (gpu_newer && overlaps_target(off, len)) {
-    if (!eglMakeCurrent(display, surface, surface, context)) {
+    if (!mesa.eglMakeCurrent(display, surface, surface, context)) {
       rc = -1;
     } else {
       rc = sync_target();
-      glBindFramebuffer(GL_FRAMEBUFFER, 0);
-      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      mesa.glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
   }
 
@@ -2073,12 +2223,12 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
     goto done;
   }
 
-  if (!eglMakeCurrent(display, surface, surface, context)) {
+  if (!mesa.eglMakeCurrent(display, surface, surface, context)) {
     decline("cannot bind OpenGL executor context");
     goto done;
   }
 
-  while (glGetError() != GL_NO_ERROR) {
+  while (mesa.glGetError() != GL_NO_ERROR) {
   }
 
   if (!span(r->mOff, r->mSize, size)) {
@@ -2086,13 +2236,13 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
     goto done;
   }
 
-  glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &limit);
+  mesa.glGetIntegerv(GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &limit);
   for (unsigned i = 0; i < 3; i++) {
     GLint axis, maxgroups;
     uint64_t g;
 
-    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_SIZE, i, &axis);
-    glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, i, &maxgroups);
+    mesa.glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_SIZE, i, &axis);
+    mesa.glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, i, &maxgroups);
     if (!r->tpg[i] || r->tpg[i] > (unsigned)axis || !r->grid[i] || r->grid[i] > UINT32_MAX) {
       decline("invalid compute dimensions");
       goto done;
@@ -2147,7 +2297,7 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
 
   // buffers over shared bytes share one resident buffer, so a write through one is seen through the other
   length = hi - lo;
-  glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &max_storage);
+  mesa.glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &max_storage);
   for (unsigned i = 0; i < reflect.nres && !shared; i++) {
     for (unsigned j = i + 1; j < reflect.nres; j++) {
       const struct PDDrawBuffer *a = &r->buf[reflect.res[i].metal], *b = &r->buf[reflect.res[j].metal];
@@ -2182,27 +2332,27 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
     }
   }
 
-  shader = glCreateShader(GL_COMPUTE_SHADER);
-  glShaderSource(shader, 1, (const GLchar *const *)&source, 0);
-  glCompileShader(shader);
-  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  shader = mesa.glCreateShader(GL_COMPUTE_SHADER);
+  mesa.glShaderSource(shader, 1, (const GLchar *const *)&source, 0);
+  mesa.glCompileShader(shader);
+  mesa.glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
   if (!ok) {
-    glGetShaderInfoLog(shader, sizeof(reason), 0, reason);
+    mesa.glGetShaderInfoLog(shader, sizeof(reason), 0, reason);
     goto done;
   }
 
-  program = glCreateProgram();
-  glAttachShader(program, shader);
-  glLinkProgram(program);
-  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  program = mesa.glCreateProgram();
+  mesa.glAttachShader(program, shader);
+  mesa.glLinkProgram(program);
+  mesa.glGetProgramiv(program, GL_LINK_STATUS, &ok);
   if (!ok) {
-    glGetProgramInfoLog(program, sizeof(reason), 0, reason);
+    mesa.glGetProgramInfoLog(program, sizeof(reason), 0, reason);
     goto done;
   }
 
-  glUseProgram(program);
+  mesa.glUseProgram(program);
   glres_arena(base, size);
-  glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &max_ssbo);
+  mesa.glGetIntegerv(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, &max_ssbo);
   if (shared && !(span_res = glres_use(lo, length, &inner[PD_CS_BUFS]))) {
     decline("no room for a resident compute buffer");
     goto done;
@@ -2223,7 +2373,7 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
     GLuint index;
 
     snprintf(name, sizeof(name), "PDStage2Buffer%u", reflect.res[i].binding);
-    index = glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name);
+    index = mesa.glGetProgramResourceIndex(program, GL_SHADER_STORAGE_BLOCK, name);
     if (index == GL_INVALID_INDEX)
       continue;
 
@@ -2232,8 +2382,8 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
       goto done;
     }
 
-    glShaderStorageBlockBinding(program, index, i);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, res_of[reflect.res[i].metal]->obj);
+    mesa.glShaderStorageBlockBinding(program, index, i);
+    mesa.glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, res_of[reflect.res[i].metal]->obj);
   }
 
   for (unsigned i = 0; i < reflect.npc; i++) {
@@ -2256,16 +2406,16 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
     }
 
     snprintf(name, sizeof(name), "pd_stage2_push.word%u", i);
-    glUniform1ui(glGetUniformLocation(program, name), value);
+    mesa.glUniform1ui(mesa.glGetUniformLocation(program, name), value);
   }
 
-  if (glGetError() != GL_NO_ERROR) {
+  if (mesa.glGetError() != GL_NO_ERROR) {
     decline("compute binding failed");
     goto done;
   }
 
-  glDispatchCompute(groups[0], groups[1], groups[2]);
-  glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+  mesa.glDispatchCompute(groups[0], groups[1], groups[2]);
+  mesa.glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
 
   // what it wrote comes back (glGetBufferSubData waits for the dispatch), nothing else does
   for (unsigned i = 0; i < reflect.nres; i++) {
@@ -2273,7 +2423,7 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
       const struct PDDrawBuffer *b = &r->buf[reflect.res[i].metal];
 
       glres_read_back(res_of[reflect.res[i].metal], b->off, b->size);
-      if (glGetError() != GL_NO_ERROR) {
+      if (mesa.glGetError() != GL_NO_ERROR) {
         decline("compute execution/readback failed");
         goto done;
       }
@@ -2288,17 +2438,17 @@ int pd_gl_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size) {
 
 done:
   if (state > 0) {
-    glUseProgram(0);
+    mesa.glUseProgram(0);
     if (buffer)
-      glDeleteBuffers(1, &buffer);
+      mesa.glDeleteBuffers(1, &buffer);
     if (program)
-      glDeleteProgram(program);
+      mesa.glDeleteProgram(program);
     if (shader)
-      glDeleteShader(shader);
+      mesa.glDeleteShader(shader);
   }
 
   if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT)
-    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
   free(source);
   free(words);
@@ -2320,10 +2470,10 @@ int pd_gl_clear(const struct PDDrawTex *t, const float color[4], uint8_t *base, 
     goto done;
 
   format = color_format(t->fmt);
-  if (!format.internal || !eglMakeCurrent(display, surface, surface, context))
+  if (!format.internal || !mesa.eglMakeCurrent(display, surface, surface, context))
     goto done;
 
-  while (glGetError() != GL_NO_ERROR) {
+  while (mesa.glGetError() != GL_NO_ERROR) {
   }
 
   borrowed = last_fbo && last_target == t->off && last_w == t->w && last_h == t->h && last_pitch == t->bpr &&
@@ -2334,35 +2484,35 @@ int pd_gl_clear(const struct PDDrawTex *t, const float color[4], uint8_t *base, 
     if (sync_target())
       goto done;
 
-    glActiveTexture(GL_TEXTURE0);
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, format.internal, t->w, t->h, 0, format.format, format.type, 0);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    mesa.glActiveTexture(GL_TEXTURE0);
+    mesa.glGenTextures(1, &texture);
+    mesa.glBindTexture(GL_TEXTURE_2D, texture);
+    mesa.glTexImage2D(GL_TEXTURE_2D, 0, format.internal, t->w, t->h, 0, format.format, format.type, 0);
+    mesa.glGenFramebuffers(1, &fbo);
+    mesa.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    mesa.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
   }
 
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+  mesa.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  if (mesa.glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     goto done;
 
-  glDisable(GL_SCISSOR_TEST);
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  mesa.glDisable(GL_SCISSOR_TEST);
+  mesa.glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   if (t->fmt == PD_FMT_BGRA8_SRGB || t->fmt == PD_FMT_RGBA8_SRGB)
-    glEnable(GL_FRAMEBUFFER_SRGB);
+    mesa.glEnable(GL_FRAMEBUFFER_SRGB);
   else
-    glDisable(GL_FRAMEBUFFER_SRGB);
+    mesa.glDisable(GL_FRAMEBUFFER_SRGB);
 
-  glClearBufferfv(GL_COLOR, 0, color);
-  glFinish();
-  if (glGetError() != GL_NO_ERROR)
+  mesa.glClearBufferfv(GL_COLOR, 0, color);
+  mesa.glFinish();
+  if (mesa.glGetError() != GL_NO_ERROR)
     goto done;
 
   if (!borrowed && last_fbo)
-    glDeleteFramebuffers(1, &last_fbo);
+    mesa.glDeleteFramebuffers(1, &last_fbo);
   if (!borrowed && last_texture)
-    glDeleteTextures(1, &last_texture);
+    mesa.glDeleteTextures(1, &last_texture);
 
   last_fbo = fbo, last_texture = texture;
   last_target = t->off, last_pitch = t->bpr;
@@ -2374,15 +2524,15 @@ int pd_gl_clear(const struct PDDrawTex *t, const float color[4], uint8_t *base, 
 
 done:
   if (state > 0) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    mesa.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (fbo && !borrowed)
-      glDeleteFramebuffers(1, &fbo);
+      mesa.glDeleteFramebuffers(1, &fbo);
     if (texture && !borrowed)
-      glDeleteTextures(1, &texture);
+      mesa.glDeleteTextures(1, &texture);
   }
 
   if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT)
-    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    mesa.eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 
   pthread_mutex_unlock(&mutex);
   return rc;

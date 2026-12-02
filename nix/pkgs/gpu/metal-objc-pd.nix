@@ -115,7 +115,7 @@ stdenv.mkDerivation {
     # indium-pd first: its C++ statics have to exist before Metal.mm's constructor runs Indium::init
     $CXX $LINK -dynamiclib -install_name ${fw}/Metal.framework/Versions/A/Metal \
       -Wl,-force_load,${metalPd}/lib/libmetal-pd.a $objs \
-      -lEGL -lGL -lspirv-cross-c-shared -lglfw -lLLVM-21 -lvulkan -framework IOKit -lFoundation -lCoreFoundation -lobjc -lc++ -lc++abi -lSystem -o Metal
+      -lspirv-cross-c-shared -lglfw -lLLVM-21 -lvulkan -framework IOKit -lFoundation -lCoreFoundation -lobjc -lc++ -lc++abi -lSystem -o Metal
 
     $CXX $OBJCXX $APPKIT -c $O/PDMetalKit.mm -o PDMetalKit.o
     # the MTKTextureLoader takes images through CoreGraphics' CGImageSource (Onyx2D) and reads KTX directly
@@ -190,14 +190,14 @@ stdenv.mkDerivation {
     install -Dm755 metal-iosurface-test $out/usr/local/bin/metal-iosurface-test
     cat > $out/usr/local/bin/metal-objc-triangle <<'EOF'
     #!/bin/sh
-    # apple's AAPLRenderer triangle through PD's ObjC Metal, on venus, Wayland when WAYLAND_DISPLAY is set
+    # apple's AAPLRenderer triangle through PD's ObjC Metal, on the GPU there is (airjitd picks the Vulkan driver), Wayland when WAYLAND_DISPLAY is set
     if [ -n "$WAYLAND_DISPLAY" ]; then
       export XDG_SESSION_TYPE=wayland
     else
       : ''${DISPLAY:=:0}
       export DISPLAY XDG_SESSION_TYPE=x11
     fi
-    export AIRJITD_VULKAN=1 MESA_VK_WSI_DEBUG=sw
+    export AIRJITD_VULKAN=1
     if [ "$1" = --opengl ]; then
       export AIRJITD_OPENGL=1
       unset AIRJITD_VULKAN
@@ -205,8 +205,6 @@ stdenv.mkDerivation {
     fi
     export AIRJITD_CACHE=''${AIRJITD_CACHE:-/var/tmp/metal-pd-cache}
     mkdir -p "$AIRJITD_CACHE"
-    icd=/usr/share/vulkan/icd.d
-    [ -z "$VK_DRIVER_FILES" ] && [ -f $icd/virtio_icd.x86_64.json ] && export VK_DRIVER_FILES=$icd/virtio_icd.x86_64.json
     exec /usr/local/share/metal-pd/Triangle.app/Contents/MacOS/triangle "$@"
     EOF
     chmod +x $out/usr/local/bin/metal-objc-triangle
