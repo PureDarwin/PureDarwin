@@ -68,6 +68,14 @@ private:
         
         struct {
             OSArray *           elements;
+            thread_call_t       call;       // sets the elements from the kernel's lock state
+            IOLock *            lock;       // stopped, inCall and the deferred didTerminate
+            IOService *         deferProvider;
+            IOOptionBits        deferOptions;
+            UInt8               state;
+            bool                registered;
+            bool                stopped;
+            bool                inCall;
         } led;
         
         struct {
@@ -256,6 +264,10 @@ private:
     
     static void             calibrateJustifiedPreferredStateElement(IOHIDElement * element, SInt32 removalPercentage);
     static void             calibrateCenteredPreferredStateElement(IOHIDElement * element, SInt32 removalPercentage);
+    static void             lockLEDsChanged(void * target, UInt8 leds);
+    static void             setLockLEDs(thread_call_param_t driver, thread_call_param_t);
+    bool                    stopLockLEDs(IOService * provider, IOOptionBits options);
+    void                    postLockLEDs(UInt8 leds);
 
     void                    handleBootPointingReport(AbsoluteTime timeStamp, IOMemoryDescriptor * report, UInt32 reportID);
     void                    handleRelativeReport(AbsoluteTime timeStamp, UInt32 reportID);
@@ -335,6 +347,8 @@ public:
 
 
     virtual bool            init( OSDictionary * dictionary = 0 ) APPLE_KEXT_OVERRIDE;
+
+    virtual bool            start( IOService * provider ) APPLE_KEXT_OVERRIDE;
 
     virtual bool            didTerminate(
                                 IOService *                 provider,

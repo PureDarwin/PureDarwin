@@ -66,13 +66,15 @@ UInt8 PDHIDUsageToADB(UInt8 usage);
 #define kPDHIDLEDCapsLock   0x02
 #define kPDHIDLEDScrollLock 0x04
 
-// called from a thread call with the current lock LED bits, so it may block
+// called with the current lock LED bits on the kernel's console thread call, with the handler lock held. It
+// must not wait for a HID work loop: a driver unregisters under its work loop gate (didTerminate, stop), and
+// unregistering takes that lock, so a handler hands an output report to a thread call of its own.
 typedef void (*PDHIDLEDHandler)(void *target, UInt8 leds);
 
 // a keyboard driver registers to have its LEDs follow the kernel's lock state
 bool PDHIDRegisterLEDHandler(PDHIDLEDHandler handler, void *target);
 
-// waits for a running handler call to finish before returning
+// waits for a running handler call to finish before returning (it takes the handler lock)
 void PDHIDUnregisterLEDHandler(PDHIDLEDHandler handler, void *target);
 
 UInt8 PDHIDKeyboardLEDState(void);
