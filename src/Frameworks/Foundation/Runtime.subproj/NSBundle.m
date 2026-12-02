@@ -11,6 +11,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSValue.h>
 #include <CoreFoundation/CFBundle.h>
@@ -78,7 +79,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     if (![url isFileURL]) {
         return nil;
     }
-    return [self initWithPath:[url path]];
+    return [self initWithPath:[[url path] stringByResolvingSymlinksInPath]];
 }
 
 // the bundle of the binary the class was loaded from: its .framework, or the app it is part of
