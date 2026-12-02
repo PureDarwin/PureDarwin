@@ -8,3 +8,5 @@ _nan
 _modff
 _nanf
 _nextafterf
+_feclearexcept
+_fetestexcept
