@@ -507,6 +507,10 @@ pid1_magic_init(void)
 	};
 
 	if (setaudit_addr(&auinfo, sizeof(auinfo)) == -1) {
+		/* XNU built without CONFIG_AUDIT has no system audit session. */
+		if (errno == ENOSYS) {
+			return;
+		}
 		launchd_syslog(LOG_WARNING | LOG_CONSOLE, "Could not set audit session: %d: %s.", errno, strerror(errno));
 		_exit(EXIT_FAILURE);
 	}

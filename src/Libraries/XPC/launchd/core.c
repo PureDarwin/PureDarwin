@@ -8948,7 +8948,6 @@ kern_return_t
 job_mig_lookup_per_user_context(job_t j, uid_t which_user, mach_port_t *up_cont)
 {
 	struct ldcred *ldc = runtime_get_caller_creds();
-	job_t jpu;
 
 	if (!j) {
 		return BOOTSTRAP_NO_MEMORY;
@@ -8983,9 +8982,12 @@ job_mig_lookup_per_user_context(job_t j, uid_t which_user, mach_port_t *up_cont)
 
 	*up_cont = MACH_PORT_NULL;
 
-	jpu = jobmgr_lookup_per_user_context_internal(j, which_user, up_cont);
+	if (!jobmgr_lookup_per_user_context_internal(j, which_user, up_cont) ||
+	    !MACH_PORT_VALID(*up_cont)) {
+		return BOOTSTRAP_UNKNOWN_SERVICE;
+	}
 
-	return 0;
+	return BOOTSTRAP_SUCCESS;
 }
 
 kern_return_t
@@ -9169,7 +9171,9 @@ job_mig_look_up2(job_t j, mach_port_t srp, name_t servicename, mach_port_t *serv
 
 	// 5641783 for the embedded hack
 #if !TARGET_OS_EMBEDDED
-	if (unlikely(pid1_magic && j->anonymous && j->mgr->parentmgr == NULL && ldc->uid != 0 && ldc->euid != 0)) {
+	/* A rootless PID 1 already serves callers running as its own user. */
+	if (unlikely(pid1_magic && j->anonymous && j->mgr->parentmgr == NULL && ldc->uid != 0 && ldc->euid != 0 &&
+	    (ldc->uid != getuid() || ldc->euid != geteuid()))) {
 		return VPROC_ERR_TRY_PER_USER;
 	}
 #endif
