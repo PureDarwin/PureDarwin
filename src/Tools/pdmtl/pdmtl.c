@@ -2,6 +2,7 @@
 // AIRJITD_VULKAN=1 and the executor takes the job, otherwise the CPU JIT)
 #include "pdmtl.h"
 
+#include <sys/mman.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -41,6 +42,7 @@ struct pdmtl_lib {
 
 static uint8_t *arena;
 static size_t arena_size, arena_top;
+static pthread_mutex_t arena_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t next_id = 1;
 
 // the daemon's fault guard, minus the bridge reporting
@@ -51,37 +53,48 @@ struct guard {
 
 static pthread_key_t gkey;
 static pthread_once_t gonce = PTHREAD_ONCE_INIT;
-static sigjmp_buf job_jb;
 
 static void gkey_init(void) {
   pthread_key_create(&gkey, 0);
 }
 
+#define GUARDED_JOB(expr) do { \
+  struct guard job; \
+  pthread_once(&gonce, gkey_init); \
+  struct guard *previous = pthread_getspecific(gkey); \
+  if (sigsetjmp(job.jmp, 1)) { \
+    pthread_setspecific(gkey, previous); \
+    return PD_ERR_FAULT; \
+  } \
+  pthread_setspecific(gkey, &job); \
+  int result = (expr); \
+  pthread_setspecific(gkey, previous); \
+  return result; \
+} while (0)
+
 int pd_guarded(void (*fn)(void *), void *arg) {
   struct guard g;
 
   pthread_once(&gonce, gkey_init);
+  struct guard *previous = pthread_getspecific(gkey);
   g.sig = 0;
   if (sigsetjmp(g.jmp, 1)) {
-    pthread_setspecific(gkey, 0);
+    pthread_setspecific(gkey, previous);
     return g.sig;
   }
   pthread_setspecific(gkey, &g);
   fn(arg);
-  pthread_setspecific(gkey, 0);
+  pthread_setspecific(gkey, previous);
   return 0;
 }
 
 void pd_job_abort(int sig, const char *why) {
   fprintf(stderr, "pdmtl: job aborted (signal %d): %s\n", sig, why ? why : "");
-  if (sig > 0) {
-    sigset_t s;
-
-    sigemptyset(&s);
-    sigaddset(&s, sig);
-    sigprocmask(SIG_UNBLOCK, &s, 0);
-  }
-  siglongjmp(job_jb, 1);
+  pthread_once(&gonce, gkey_init);
+  struct guard *g = pthread_getspecific(gkey);
+  if (!g) abort();
+  g->sig = sig;
+  siglongjmp(g->jmp, 1);
 }
 
 void pd_job_blame(uint32_t id) {
@@ -102,19 +115,6 @@ static void print_frame(void *pc) {
 
 static struct sigaction prev_sa[NSIG];
 
-// a fault outside this library and JIT code belongs to the host process, which may handle it itself (Wine does)
-static int foreign_fault(void *uc) {
-#if defined(__APPLE__) && defined(__x86_64__)
-  Dl_info here, at;
-  void *pc = (void *)((ucontext_t *)uc)->uc_mcontext->__ss.__rip;
-
-  return dladdr((void *)foreign_fault, &here) && dladdr(pc, &at) && at.dli_fbase && at.dli_fbase != here.dli_fbase;
-#else
-  (void)uc;
-  return 0;
-#endif
-}
-
 // hand the signal to whoever had it before pdmtl_init, or fault again with the default action
 static void chain_signal(int sig, siginfo_t *si, void *uc) {
   struct sigaction *prev = &prev_sa[sig];
@@ -133,7 +133,7 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
   pthread_once(&gonce, gkey_init);
   g = pthread_getspecific(gkey);
   // an abort is the app's own crash
-  if (sig == SIGABRT || (!g && foreign_fault(uc))) {
+  if (sig == SIGABRT || !g) {
     chain_signal(sig, si, uc);
     return;
   }
@@ -185,30 +185,30 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
 #else
   (void)uc;
 #endif
-  if (g) {
-    g->sig = sig;
-    siglongjmp(g->jmp, 1);
-  }
-  // the jobs' jump point saves no signal mask (two syscalls a draw): this signal is unblocked by hand
-  {
-    sigset_t s;
-
-    sigemptyset(&s);
-    sigaddset(&s, sig);
-    sigprocmask(SIG_UNBLOCK, &s, 0);
-  }
-  siglongjmp(job_jb, 1);
+  g->sig = sig;
+  siglongjmp(g->jmp, 1);
 }
 
-static uint32_t alloc(size_t len) {
+uint32_t pdmtl_try_alloc(size_t len) {
+  pthread_mutex_lock(&arena_lock);
   size_t off = (arena_top + 255) & ~(size_t)255;
 
-  if (off + len > arena_size) {
-    fprintf(stderr, "pdmtl: arena full\n");
+  if (arena && off <= arena_size && len <= arena_size - off && off <= UINT32_MAX)
+    arena_top = off + len;
+  else
+    off = 0;
+  pthread_mutex_unlock(&arena_lock);
+  return (uint32_t)off;
+}
+
+static uint32_t alloc(size_t len, const char *operation) {
+  uint32_t off = pdmtl_try_alloc(len);
+  if (!off) {
+    pthread_mutex_lock(&arena_lock);
+    fprintf(stderr, "pdmtl: %s needs %zu bytes at %zu in a %zu-byte arena\n", operation, len, arena_top, arena_size);
     abort();
   }
-  arena_top = off + len;
-  return (uint32_t)off;
+  return off;
 }
 
 int pdmtl_init(size_t bytes) {
@@ -217,9 +217,12 @@ int pdmtl_init(size_t bytes) {
   unsigned k;
 
   arena_size = bytes ? bytes : PD_BRIDGE_BYTES;
-  arena = calloc(1, arena_size);
-  if (!arena)
+  // mapped, not from the heap: a host can replace malloc (Chrome's allocator refuses a 128 MB block)
+  arena = mmap(NULL, arena_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (arena == MAP_FAILED) {
+    arena = NULL;
     return -1;
+  }
   // the request block sits where the kext puts it
   arena_top = PD_BRIDGE_REQ + 0x10000;
   // AIRJITD_VERBOSE: the executor's per-draw lines, as airjitd -v gives the daemon
@@ -245,7 +248,7 @@ int pdmtl_init(size_t bytes) {
 struct pdmtl_buf pdmtl_new_buffer(const void *bytes, size_t len) {
   struct pdmtl_buf b;
 
-  b.off = alloc(len);
+  b.off = alloc(len, "buffer creation");
   b.size = (uint32_t)len;
   b.contents = arena + b.off;
   if (bytes)
@@ -254,12 +257,16 @@ struct pdmtl_buf pdmtl_new_buffer(const void *bytes, size_t len) {
 }
 
 struct pdmtl_tex pdmtl_new_texture(uint32_t w, uint32_t h, uint32_t fmt) {
-  struct pdmtl_tex t;
+  struct pdmtl_tex t = { 0 };
+  unsigned bpp = tex_bpp(fmt);
 
+  if (!w || !h || !bpp || w > UINT32_MAX / bpp || h > UINT32_MAX / (w * bpp))
+    return t;
   t.w = w, t.h = h, t.fmt = fmt;
-  t.bpr = w * tex_bpp(fmt);
-  t.off = alloc((size_t)t.bpr * h);
-  t.contents = arena + t.off;
+  t.bpr = w * bpp;
+  t.off = pdmtl_try_alloc((size_t)t.bpr * h);
+  if (t.off)
+    t.contents = arena + t.off;
   return t;
 }
 
@@ -334,7 +341,7 @@ struct pdmtl_lib *pdmtl_lib_load_data(const void *data, size_t size) {
     snprintf(fn->name, sizeof(fn->name), "%s", name);
     fn->id = next_id++;
     fn->size = (uint32_t)(6 + nl + bclen);
-    fn->off = alloc(fn->size);
+    fn->off = alloc(fn->size, "library load");
     memcpy(arena + fn->off, "NAME", 4);
     arena[fn->off + 4] = (uint8_t)nl, arena[fn->off + 5] = (uint8_t)(nl >> 8);
     memcpy(arena + fn->off + 6, name, nl);
@@ -430,6 +437,65 @@ static LLVMValueRef strip_casts(LLVMValueRef v) {
   return v;
 }
 
+// a 4-vector constant whose last lane is undefined, as a 3-vector: how a float3 is stored with its padding
+static LLVMValueRef drop_undef_lane(LLVMValueRef v) {
+  LLVMValueRef e[3], last;
+
+  if (LLVMGetTypeKind(LLVMTypeOf(v)) != LLVMVectorTypeKind || LLVMGetVectorSize(LLVMTypeOf(v)) != 4 ||
+      !(last = LLVMGetAggregateElement(v, 3)) || !LLVMIsUndef(last))
+    return 0;
+  for (unsigned k = 0; k < 3; k++) {
+    if (!(e[k] = LLVMGetAggregateElement(v, k)))
+      return 0;
+  }
+  return LLVMConstVector(e, 3);
+}
+
+// a static initialiser stores into a constant-space global through a cast to device space, and float3 elements
+// with an undefined fourth lane, neither of which globalopt evaluates: point those stores at the global itself,
+// at the same byte offset, and store three lanes
+static void uncast_init_stores(LLVMModuleRef mod) {
+  LLVMContextRef ctx = LLVMGetModuleContext(mod);
+  LLVMTypeRef i8 = LLVMInt8TypeInContext(ctx), i64 = LLVMInt64TypeInContext(ctx);
+
+  for (LLVMValueRef f = LLVMGetFirstFunction(mod); f; f = LLVMGetNextFunction(f)) {
+    const char *sec = LLVMGetSection(f);
+
+    if (!sec || strcmp(sec, "air.static_init"))
+      continue;
+    for (LLVMBasicBlockRef b = LLVMGetFirstBasicBlock(f); b; b = LLVMGetNextBasicBlock(b)) {
+      for (LLVMValueRef i = LLVMGetFirstInstruction(b); i; i = LLVMGetNextInstruction(i)) {
+        LLVMValueRef p, g, v3;
+        long long off = 0;
+
+        if (LLVMGetInstructionOpcode(i) != LLVMStore)
+          continue;
+        if ((v3 = drop_undef_lane(LLVMGetOperand(i, 0))))
+          LLVMSetOperand(i, 0, v3);
+        if (!LLVMIsAConstantExpr(p = LLVMGetOperand(i, 1)))
+          continue;
+        if (LLVMGetConstOpcode(p) == LLVMGetElementPtr) {
+          LLVMValueRef idx = LLVMGetNumOperands(p) == 2 ? LLVMGetOperand(p, 1) : 0;
+
+          if (LLVMGetGEPSourceElementType(p) != i8 || !idx || !LLVMIsAConstantInt(idx))
+            continue;
+          off = LLVMConstIntGetSExtValue(idx);
+          p = LLVMGetOperand(p, 0);
+        }
+        if (!LLVMIsAConstantExpr(p) || LLVMGetConstOpcode(p) != LLVMAddrSpaceCast ||
+            !LLVMIsAGlobalVariable(g = LLVMGetOperand(p, 0)))
+          continue;
+        if (off) {
+          LLVMValueRef o = LLVMConstInt(i64, (unsigned long long)off, 1);
+
+          g = LLVMConstInBoundsGEP2(i8, g, &o, 1);
+        }
+        LLVMSetOperand(i, 1, g);
+      }
+    }
+  }
+}
+
 struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_constant *c, unsigned nc) {
   size_t nl = strlen(fn->name) + 1;
   const uint8_t *bc = arena + fn->off + 6 + nl;
@@ -497,6 +563,7 @@ struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_con
   free(md);
 
   // globalopt runs the static initialisers (air.static_init) at compile time and folds what they computed
+  uncast_init_stores(mod);
   LLVMPassBuilderOptionsRef o = LLVMCreatePassBuilderOptions();
   LLVMErrorRef err = LLVMRunPasses(mod, "globalopt", 0, o);
 
@@ -514,7 +581,7 @@ struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_con
   snprintf(out->name, sizeof(out->name), "%s", fn->name);
   out->id = next_id++;
   out->size = (uint32_t)(6 + nl + wl);
-  out->off = alloc(out->size);
+  out->off = alloc(out->size, "function specialization");
   memcpy(arena + out->off, arena + fn->off, 6 + nl);
   memcpy(arena + out->off + 6 + nl, LLVMGetBufferStart(w), wl);
   LLVMDisposeMemoryBuffer(w);
@@ -589,9 +656,7 @@ int pdmtl_dispatch_threads(struct pdmtl_fn *fn, const struct pdmtl_buf *bufs, un
     r->buf[i].off = bufs[i].off;
     r->buf[i].size = bufs[i].size;
   }
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_compute(r, arena, (uint32_t)arena_size, ready);
+  GUARDED_JOB(pd_exec_compute(r, arena, (uint32_t)arena_size, ready));
 }
 
 int pdmtl_draw(struct pdmtl_fn *vfn, struct pdmtl_fn *ffn, uint32_t prim, uint32_t count, const struct pdmtl_buf *vbufs,
@@ -609,9 +674,7 @@ int pdmtl_draw(struct pdmtl_fn *vfn, struct pdmtl_fn *ffn, uint32_t prim, uint32
   }
   r->targetOff = t->off, r->tw = t->w, r->th = t->h, r->tbpr = t->bpr, r->tfmt = t->fmt;
   r->viewport[2] = t->w, r->viewport[3] = t->h, r->viewport[5] = 1;
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready);
+  GUARDED_JOB(pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready));
 }
 
 int pdmtl_present_native(const struct pdmtl_tex *target) {
@@ -630,9 +693,7 @@ int pdmtl_last_on_vulkan(void) {
 }
 
 int pdmtl_fn_compile(struct pdmtl_fn *fn) {
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return ready(fn->id, arena + fn->off, fn->size, fn->name);
+  GUARDED_JOB(ready(fn->id, arena + fn->off, fn->size, fn->name));
 }
 
 uint8_t *pdmtl_arena(void) {
@@ -644,7 +705,7 @@ uint32_t pdmtl_arena_size(void) {
 }
 
 uint32_t pdmtl_alloc(size_t len) {
-  return alloc(len);
+  return alloc(len, "raw allocation");
 }
 
 void pdmtl_fn_ref(const struct pdmtl_fn *fn, uint32_t *id, uint32_t *off, uint32_t *size) {
@@ -655,27 +716,21 @@ int pdmtl_exec_compute(void *req) {
   struct PDComputeRequest *r = (struct PDComputeRequest *)(arena + PD_BRIDGE_REQ);
 
   memcpy(r, req, sizeof(*r));
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_compute(r, arena, (uint32_t)arena_size, ready);
+  GUARDED_JOB(pd_exec_compute(r, arena, (uint32_t)arena_size, ready));
 }
 
 int pdmtl_exec_draw(void *req) {
   struct PDDrawRequest *r = (struct PDDrawRequest *)(arena + PD_BRIDGE_REQ);
 
   memcpy(r, req, sizeof(*r));
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready);
+  GUARDED_JOB(pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready));
 }
 
 int pdmtl_exec_tile(void *req) {
   struct PDTileRequest *r = (struct PDTileRequest *)(arena + PD_BRIDGE_REQ);
 
   memcpy(r, req, sizeof(*r));
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_tile(r, arena, (uint32_t)arena_size, ready);
+  GUARDED_JOB(pd_exec_tile(r, arena, (uint32_t)arena_size, ready));
 }
 
 int pdmtl_draw_ex(const struct pdmtl_draw_desc *d, struct pdmtl_tex *t) {
@@ -697,9 +752,7 @@ int pdmtl_draw_ex(const struct pdmtl_draw_desc *d, struct pdmtl_tex *t) {
   if (d->blend)
     r->blend |= 2u | 4u << 2 | 5u << 7 | 1u << 12 | 5u << 17;
   r->viewport[2] = t->w, r->viewport[3] = t->h, r->viewport[5] = 1;
-  if (sigsetjmp(job_jb, 0))
-    return PD_ERR_FAULT;
-  return pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready);
+  GUARDED_JOB(pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready));
 }
 
 void pdmtl_resident(int on) {
