@@ -654,6 +654,7 @@ bool RavynXHCIPort::start(IOService *provider)
     fInterruptsEnabled = false;
     fPlatformInterrupt = false;
     fEventWaitLock = NULL;
+    fDeliverLock = NULL;
     fMSCLock = NULL;
     fMSCDMA = NULL;
     fEventWaitChannel = 0;
@@ -757,6 +758,7 @@ bool RavynXHCIPort::start(IOService *provider)
     // an msi vector when the pci nub offers one (sources after intx at 0, as in IOVirtIOGPU), else intx.
     // waiters poll serviceEventRing() anyway, so a failure just leaves fInterruptsEnabled false
     fEventWaitLock = IOLockAlloc();
+    fDeliverLock = IORecursiveLockAlloc();
     fMSCLock = IOLockAlloc();
     fBOTCBWMem = fBOTCSWMem = fBOTDataMem = NULL;
     fBOTCommands = fBOTBytes = 0;
@@ -798,7 +800,6 @@ bool RavynXHCIPort::start(IOService *provider)
 
     bzero(fMSC, sizeof(fMSC));
     bzero(fDiskNubs, sizeof(fDiskNubs));
-    bzero(fIntrIn, sizeof(fIntrIn));
     bzero(fBulk, sizeof(fBulk));
     bzero(fSlots, sizeof(fSlots));
     bzero(fSlotRootPort, sizeof(fSlotRootPort));
@@ -894,25 +895,14 @@ void RavynXHCIPort::free()
     for (int i = 0; i < 16; i++) {
         if (fDiskNubs[i]) { fDiskNubs[i]->release(); fDiskNubs[i] = NULL; }
     }
-    for (int slot = 0; slot < 64; slot++) {
-        for (int ep = 0; ep < 16; ep++) {
-            if (fIntrIn[slot][ep].reportMem) {
-                fIntrIn[slot][ep].reportMem->release();
-                fIntrIn[slot][ep].reportMem = NULL;
-            }
-            OSSafeReleaseNULL(fIntrIn[slot][ep].ringMem);
-            if (fIntrIn[slot][ep].lock) {
-                IOLockFree(fIntrIn[slot][ep].lock);
-                fIntrIn[slot][ep].lock = NULL;
-            }
-        }
+    for (int slot = 0; slot < 64; slot++)
         OSSafeReleaseNULL(fUSBDeviceNubs[slot]);
-    }
     if (fWorkLoop && fInterruptSource)
         fWorkLoop->removeEventSource(fInterruptSource);
     if (fInterruptSource) { fInterruptSource->release(); fInterruptSource = NULL; }
     if (fWorkLoop) { fWorkLoop->release(); fWorkLoop = NULL; }
     if (fEventWaitLock) { IOLockFree(fEventWaitLock); fEventWaitLock = NULL; }
+    if (fDeliverLock) { IORecursiveLockFree(fDeliverLock); fDeliverLock = NULL; }
     if (fMSCLock) { IOLockFree(fMSCLock); fMSCLock = NULL; }
     OSSafeReleaseNULL(fBOTCBWMem);
     OSSafeReleaseNULL(fBOTCSWMem);
@@ -1648,16 +1638,6 @@ void RavynXHCIPort::disconnectUSBDevices(UInt32 rootPort, UInt32 route, UInt32 m
             disk->terminate(kIOServiceRequired);
             disk->release();
         }
-        for (UInt32 ep = 1; ep < 16; ++ep) {
-            InterruptInEndpoint &intr = fIntrIn[slot][ep];
-            if (!intr.lock) continue;
-            IOLockLock(intr.lock);
-            if (intr.valid) {
-                matched = true;
-                intr.valid = false; // retain controller-owned DMA until Disable Slot succeeds
-            }
-            IOLockUnlock(intr.lock);
-        }
         if (!matched) continue;
         fHubs[slot].valid = false;
         IOUSBDevice *dev = fUSBDeviceNubs[slot];
@@ -1838,22 +1818,11 @@ void RavynXHCIPort::freeSlotResources(UInt32 slotId)
         deliverBulkCompletions();
         IOLockLock(fEventLock);
         fBulk[slotId][dci] = NULL;
+        waitEndpointIdle(be);
         IOLockUnlock(fEventLock);
         releaseEndpoint(be);
     }
 
-    for (UInt32 ep = 1; ep < 16; ++ep) {
-        InterruptInEndpoint &intr = fIntrIn[slotId][ep];
-        if (intr.lock) IOLockLock(intr.lock);
-        intr.valid = false;
-        intr.tdOutstanding = false;
-        OSSafeReleaseNULL(intr.reportMem);
-        OSSafeReleaseNULL(intr.ringMem);
-        intr.reportVirt = NULL;
-        intr.reportPhys = 0;
-        intr.ring = NULL;
-        if (intr.lock) IOLockUnlock(intr.lock);
-    }
     SlotResources &sr = fSlots[slotId];
     if (sr.deviceCtxMem) { sr.deviceCtxMem->release(); sr.deviceCtxMem = NULL; }
     if (sr.inputCtxMem)  { sr.inputCtxMem->release();  sr.inputCtxMem = NULL; }
@@ -2117,204 +2086,6 @@ bool RavynXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inM
         return false;
     }
     return true;
-}
-
-bool RavynXHCIPort::configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum,
-                                                 UInt16 maxPkt, UInt8 interval)
-{
-    if (!slotId || slotId >= 64 || !epNum || epNum >= 16)
-        return false;
-    SlotResources &sr = fSlots[slotId];
-    if (!sr.inputCtxMem || !sr.deviceCtxMem)
-        return false;
-    InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
-    if (!intr.lock) {
-        IOLock *lock = IOLockAlloc();
-        if (!lock) return false;
-        if (!OSCompareAndSwapPtr(NULL, lock, (void * volatile *)&intr.lock))
-            IOLockFree(lock);
-    }
-    IOLockLock(intr.lock);
-    if (intr.valid) {
-        IOLockUnlock(intr.lock);
-        return true;
-    }
-    UInt16 packet = maxPkt & 0x7ff;
-    UInt32 transactions = 1 + ((maxPkt >> 11) & 3);
-    if (!packet || packet > 1024 || transactions > 3) {
-        IOLockUnlock(intr.lock);
-        return false;
-    }
-    UInt32 reportLen = packet * transactions;
-    if (!intr.ringMem && !allocRing(&intr.ringMem, &intr.ring, kRingTRBs)) {
-        IOLockUnlock(intr.lock);
-        return false;
-    }
-    if (!intr.reportMem) {
-        intr.reportMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
-            reportLen < 8 ? 8 : reportLen, fDMAMask);
-    }
-    if (!intr.reportMem || intr.reportMem->getLength() < reportLen) {
-        IOLockUnlock(intr.lock);
-        return false;
-    }
-    intr.enqueue = 0;
-    intr.cycle = 1;
-    bzero((void *)intr.ring, kRingTRBs * sizeof(XHCITRB));
-    intr.ring[kRingTRBs - 1].param = intr.ringMem->getPhysicalAddress();
-    intr.ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
-    dmaFlush(intr.ring, kRingTRBs * sizeof(XHCITRB));
-
-    void *ic = sr.inputCtxMem->getBytesNoCopy();
-    bzero(ic, inputCtxBytes());
-    UInt32 dci = epNum * 2 + 1;
-    inputCtl(ic)->addFlags = (1U << 0) | (1U << dci);
-    *inputSlot(ic) = *deviceSlot(sr.deviceCtxMem->getBytesNoCopy());
-    UInt32 oldEntries = (inputSlot(ic)->dword0 >> SLOT_CTX_ENTRIES_SHIFT) & 0x1f;
-    UInt32 entries = oldEntries > dci ? oldEntries : dci;
-    UInt32 speed = (inputSlot(ic)->dword0 >> SLOT_CTX_SPEED_SHIFT) & 0xf;
-    inputSlot(ic)->dword0 = (inputSlot(ic)->dword0 & ~(0x1fU << SLOT_CTX_ENTRIES_SHIFT)) |
-                           (entries << SLOT_CTX_ENTRIES_SHIFT);
-    UInt8 xhciInterval = pdUSBInterruptInterval(speed, interval);
-    inputEp(ic, dci)->dword0 = (UInt32)xhciInterval << 16;
-    inputEp(ic, dci)->dword1 = EP_CTX_CERR(3) | (EP_TYPE_INTERRUPT_IN << EP_CTX_TYPE_SHIFT) |
-                             ((transactions - 1) << 8) | ((UInt32)packet << EP_CTX_MAXPKT_SHIFT);
-    inputEp(ic, dci)->trDequeuePtr = intr.ringMem->getPhysicalAddress() | 1;
-    inputEp(ic, dci)->avgTrbLen_maxEsitLo = (reportLen << 16) | reportLen;
-    UInt8 cc = 0;
-    UInt32 slotOut = 0;
-    bool ok = doCommand(sr.inputCtxMem->getPhysicalAddress(), 0,
-        TRB_SET_TYPE(TRB_TYPE_CONFIGURE_EP) | TRB_SET_SLOT(slotId), &cc, &slotOut, 1000);
-    if (!ok || cc != TRB_CC_SUCCESS) {
-        XHCI_Log("Configure interrupt EP failed slot=%u ep=%u cc=%u", slotId, epNum, cc);
-        IOLockUnlock(intr.lock);
-        return false;
-    }
-    intr.slotId = slotId;
-    intr.rootPort = fSlotRootPort[slotId];
-    intr.intrEp = epNum;
-    intr.intrMaxPkt = (UInt16)reportLen;
-    intr.reportVirt = (volatile UInt8 *)intr.reportMem->getBytesNoCopy();
-    intr.reportPhys = intr.reportMem->getPhysicalAddress();
-    intr.tdOutstanding = false;
-    intr.loggedPollArm = false;
-    intr.loggedFirstCompletion = false;
-    intr.transactionErrors = 0;
-    IOLockLock(fEventLock);
-    fXferDone[slotId][dci].pending = false;
-    IOLockUnlock(fEventLock);
-    intr.valid = true;
-    XHCI_Log("intr-in: configured slot=%u ep=%u packet=%u interval=%u->%u ring=%016llx",
-        slotId, epNum, packet, interval, xhciInterval,
-        (unsigned long long)intr.ringMem->getPhysicalAddress());
-    IOLockUnlock(intr.lock);
-    return true;
-}
-
-IOReturn RavynXHCIPort::interruptTransfer(UInt32 slotId, UInt8 epNum,
-                                          IOMemoryDescriptor *buffer,
-                                          UInt32 len, UInt32 timeoutMs, UInt32 *done)
-{
-    if (done) *done = 0;
-    if (!slotId || slotId >= 64 || !epNum || epNum >= 16 || !buffer || !len || len > buffer->getLength())
-        return kIOReturnBadArgument;
-    InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
-    if (!intr.lock) return kIOReturnNotReady;
-    IOLockLock(intr.lock);
-    if (!intr.valid || !intr.reportMem) {
-        IOLockUnlock(intr.lock);
-        return kIOReturnNotAttached;
-    }
-    UInt32 dci = epNum * 2 + 1;
-    if (!intr.tdOutstanding) {
-        bzero((void *)intr.reportVirt, intr.intrMaxPkt);
-        dmaFlush(intr.reportVirt, intr.intrMaxPkt);
-        pushTRB(intr.ring, intr.enqueue, intr.cycle, kRingTRBs,
-                intr.reportPhys, intr.intrMaxPkt, TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_IOC | TRB_ISP);
-        ringDoorbell(slotId, dci);
-        intr.tdOutstanding = true;
-        if (!intr.loggedPollArm) {
-            XHCI_Log("intr-in: armed slot=%u dci=%u ep=%u report=%016llx",
-                    slotId, dci, epNum, (unsigned long long)intr.reportPhys);
-            intr.loggedPollArm = true;
-        }
-    }
-    UInt8 cc = 0;
-    UInt32 residual = 0;
-    if (!waitTransferEvent(slotId, dci, &cc, timeoutMs, &residual)) {
-        IOLockUnlock(intr.lock);
-        return kIOUSBTransactionTimeout; // TD and DMA storage remain owned until completion/abort
-    }
-    intr.tdOutstanding = false;
-    dmaFlush(intr.reportVirt, intr.intrMaxPkt);
-    UInt32 count = pdUSBTransferredLength(intr.intrMaxPkt, residual);
-    if (!intr.loggedFirstCompletion) {
-        XHCI_Log("intr-in: first completion slot=%u ep=%u cc=%u bytes=%u report=%02x %02x %02x %02x",
-            slotId, epNum, cc, count, intr.reportVirt[0], intr.reportVirt[1], intr.reportVirt[2], intr.reportVirt[3]);
-        intr.loggedFirstCompletion = true;
-    }
-    IOReturn ret = kIOReturnSuccess;
-    if (cc == TRB_CC_TRANSACTION) {
-        // a transaction error halts only the xhc side of the endpoint, so retry
-        // after a soft reset, a stall report would send the device CLEAR_FEATURE, which it can refuse
-        UInt8 cc1 = 0, cc2 = 0;
-        UInt64 deq = intr.ringMem->getPhysicalAddress() + (UInt64)intr.enqueue * sizeof(XHCITRB);
-
-        resetHaltedRing(slotId, dci, deq, intr.cycle, &cc1, &cc2);
-        IOLockLock(fEventLock);
-        fXferDone[slotId][dci].pending = false;
-        IOLockUnlock(fEventLock);
-        // log the 1st, 2nd, 4th, 8th... error
-        intr.transactionErrors++;
-        if ((intr.transactionErrors & (intr.transactionErrors - 1)) == 0)
-            XHCI_Log("intr-in: transaction error %u slot=%u ep=%u, soft reset cc=%u/%u",
-                intr.transactionErrors, slotId, epNum, cc1, cc2);
-        IOLockUnlock(intr.lock);
-        return cc1 == TRB_CC_SUCCESS && cc2 == TRB_CC_SUCCESS ? kIOUSBTransactionTimeout : kIOReturnIOError;
-    }
-    if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)
-        ret = cc == TRB_CC_STALL ? kIOUSBPipeStalled : kIOReturnIOError;
-    else if (residual > intr.intrMaxPkt || count > len)
-        ret = kIOReturnOverrun;
-    else if (buffer->writeBytes(0, (void *)intr.reportVirt, count) != count)
-        ret = kIOReturnIOError;
-    else if (done)
-        *done = count;
-    IOLockUnlock(intr.lock);
-    return ret;
-}
-
-IOReturn RavynXHCIPort::abortInterruptEndpoint(UInt32 slotId, UInt8 epNum, bool reset)
-{
-    if (!slotId || slotId >= 64 || !epNum || epNum >= 16)
-        return kIOReturnBadArgument;
-    InterruptInEndpoint &intr = fIntrIn[slotId][epNum];
-    if (!intr.lock) return kIOReturnSuccess;
-    IOLockLock(intr.lock);
-    if (!intr.valid || (!intr.tdOutstanding && !reset)) {
-        IOLockUnlock(intr.lock);
-        return kIOReturnSuccess;
-    }
-    UInt32 dci = epNum * 2 + 1, slotOut = 0;
-    UInt8 cc = 0;
-    bool stopped = doCommand(0, 0, TRB_SET_TYPE(reset ? TRB_TYPE_RESET_EP : TRB_TYPE_STOP_EP) | TRB_SET_SLOT(slotId) |
-        TRB_SET_EP(dci), &cc, &slotOut, 1000) && cc == TRB_CC_SUCCESS;
-    if (stopped) {
-        UInt64 next = intr.ringMem->getPhysicalAddress() + intr.enqueue * sizeof(XHCITRB);
-        stopped = doCommand(next | intr.cycle, 0,
-            TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQUEUE) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
-            &cc, &slotOut, 1000) && cc == TRB_CC_SUCCESS;
-    }
-    if (stopped) {
-        serviceEventRing();
-        IOLockLock(fEventLock);
-        fXferDone[slotId][dci].pending = false;
-        IOLockUnlock(fEventLock);
-        intr.tdOutstanding = false;
-    }
-    IOLockUnlock(intr.lock);
-    return stopped ? kIOReturnSuccess : kIOReturnIOError;
 }
 
 // a normal TRB's length field is 17 bits, so chain TRBs (TRB_CH on all but the last, IOC on the last)
@@ -3408,18 +3179,37 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
 
 // generic bulk endpoints: one ring per endpoint, transfers queue and complete
 // on the bulk thread, which also polls the event ring when msi is missing
-#define kBulkMaxTRB  0x10000U
-
 bool RavynXHCIPort::openBulkEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt)
 {
+    return openTransferEndpoint(slotId, epNum, in, maxPkt, false, 0);
+}
+
+bool RavynXHCIPort::openInterruptEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 bInterval)
+{
+    return openTransferEndpoint(slotId, epNum, true, maxPkt, true, bInterval);
+}
+
+bool RavynXHCIPort::openTransferEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, bool interrupt,
+                                         UInt8 bInterval)
+{
     if (!slotId || slotId >= 64 || !epNum || epNum >= 16)
+        return false;
+    // an interrupt endpoint's wMaxPacketSize carries the transactions per microframe in bits 11-12
+    UInt16 packet = maxPkt & 0x7ff;
+    UInt32 transactions = interrupt ? 1 + ((maxPkt >> 11) & 3) : 1;
+    if (interrupt && (!packet || packet > 1024 || transactions > 3))
         return false;
     SlotResources &sr = fSlots[slotId];
     if (!sr.inputCtxMem || !sr.deviceCtxMem)
         return false;
     UInt32 dci = epNum * 2 + (in ? 1 : 0);
-    if (fBulk[slotId][dci] && fBulk[slotId][dci]->valid)
-        return true;
+    // one open already is kept; one going away with its slot is not replaced here
+    IOLockLock(fEventLock);
+    BulkEndpoint *open = fBulk[slotId][dci];
+    bool openValid = open && open->valid;
+    IOLockUnlock(fEventLock);
+    if (open)
+        return openValid;
 
     BulkEndpoint *be = IONew(BulkEndpoint, 1);
     if (!be) return false;
@@ -3431,7 +3221,8 @@ bool RavynXHCIPort::openBulkEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16
     be->in = in;
     be->slotId = slotId;
     be->dci = dci;
-    be->maxPkt = maxPkt & 0x7ff;
+    be->interrupt = interrupt;
+    be->maxPkt = packet;
     be->cycle = 1;
     be->ring[kRingTRBs - 1].param = be->ringMem->getPhysicalAddress();
     be->ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -3445,18 +3236,28 @@ bool RavynXHCIPort::openBulkEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16
     if (dci > entries) entries = dci;
     inputSlot(ic)->dword0 = (inputSlot(ic)->dword0 & ~(0x1fU << SLOT_CTX_ENTRIES_SHIFT)) |
                            (entries << SLOT_CTX_ENTRIES_SHIFT);
-    inputEp(ic, dci)->dword1 = EP_CTX_CERR(3) |
-        ((in ? EP_TYPE_BULK_IN : EP_TYPE_BULK_OUT) << EP_CTX_TYPE_SHIFT) |
-        ((UInt32)be->maxPkt << EP_CTX_MAXPKT_SHIFT);
+    if (interrupt) {
+        UInt32 speed = (inputSlot(ic)->dword0 >> SLOT_CTX_SPEED_SHIFT) & 0xf;
+        UInt32 esit = packet * transactions;
+        inputEp(ic, dci)->dword0 = (UInt32)pdUSBInterruptInterval(speed, bInterval) << 16;
+        inputEp(ic, dci)->dword1 = EP_CTX_CERR(3) | (EP_TYPE_INTERRUPT_IN << EP_CTX_TYPE_SHIFT) |
+            ((transactions - 1) << 8) | ((UInt32)packet << EP_CTX_MAXPKT_SHIFT);
+        inputEp(ic, dci)->avgTrbLen_maxEsitLo = (esit << 16) | esit;
+    } else {
+        inputEp(ic, dci)->dword1 = EP_CTX_CERR(3) |
+            ((in ? EP_TYPE_BULK_IN : EP_TYPE_BULK_OUT) << EP_CTX_TYPE_SHIFT) |
+            ((UInt32)packet << EP_CTX_MAXPKT_SHIFT);
+        inputEp(ic, dci)->avgTrbLen_maxEsitLo = 1024;
+    }
     inputEp(ic, dci)->trDequeuePtr = be->ringMem->getPhysicalAddress() | 1;
-    inputEp(ic, dci)->avgTrbLen_maxEsitLo = 1024;
 
     UInt8 cc = 0;
     UInt32 slotOut = 0;
     bool ok = doCommand(sr.inputCtxMem->getPhysicalAddress(), 0,
         TRB_SET_TYPE(TRB_TYPE_CONFIGURE_EP) | TRB_SET_SLOT(slotId), &cc, &slotOut, 1000);
     if (!ok || cc != TRB_CC_SUCCESS) {
-        XHCI_Log("bulk: configure slot=%u ep=%u in=%d failed cc=%u", slotId, epNum, in, cc);
+        XHCI_Log("%s: configure slot=%u ep=%u in=%d failed cc=%u", interrupt ? "intr" : "bulk", slotId, epNum,
+            in, cc);
         be->ringMem->release();
         IODelete(be, BulkEndpoint, 1);
         return false;
@@ -3465,7 +3266,8 @@ bool RavynXHCIPort::openBulkEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16
     IOLockLock(fEventLock);
     fBulk[slotId][dci] = be;
     IOLockUnlock(fEventLock);
-    XHCI_Log("bulk: slot=%u ep=%u in=%d maxPkt=%u ready", slotId, epNum, in, be->maxPkt);
+    XHCI_Log("%s: slot=%u ep=%u in=%d maxPkt=%u ready", interrupt ? "intr" : "bulk", slotId, epNum, in,
+        be->maxPkt);
 
     if (!fBulkThreadStarted) {
         thread_t t;
@@ -3483,42 +3285,63 @@ IOReturn RavynXHCIPort::submitBulk(UInt32 slotId, UInt8 epNum, bool in, IOMemory
 {
     if (!slotId || slotId >= 64 || !epNum || epNum >= 16 || !buffer || !completion)
         return kIOReturnBadArgument;
-    if (!len || len > kBulkMaxTRB || len > buffer->getLength())
+    // len 0 is a zero length packet, OUT only
+    if ((!len && in) || len > kMaxTRBTransferBytes || len > buffer->getLength())
         return kIOReturnBadArgument;
     UInt32 dci = epNum * 2 + (in ? 1 : 0);
 
-    // 64KB aligned so the single trb below never crosses a 64KB boundary
+    // Reserve room for a full last packet from an interrupt IN endpoint. The caller gets at most len.
+    IOLockLock(fEventLock);
+    BulkEndpoint *peek = fBulk[slotId][dci];
+    UInt32 packet = in && peek && peek->valid && peek->interrupt ? peek->maxPkt : 0;
+    IOLockUnlock(fEventLock);
+    UInt32 xfer = packet ? ((len + packet - 1) / packet) * packet : len;
+    if (xfer > kMaxTRBTransferBytes)
+        return kIOReturnBadArgument;
+
+    // 64 KiB aligned so the transfer fits in one TRB without crossing a boundary.
     IOBufferMemoryDescriptor *bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, len, fDMAMask & ~0xFFFFULL);
+        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, xfer ? xfer : 1, fDMAMask & ~0xFFFFULL);
     if (!bounce) return kIOReturnNoMemory;
     if (!in && buffer->readBytes(0, bounce->getBytesNoCopy(), len) != len) {
         bounce->release();
         return kIOReturnIOError;
     }
-    dmaFlush(bounce->getBytesNoCopy(), len);
+    dmaFlush(bounce->getBytesNoCopy(), xfer);
 
     IOLockLock(fEventLock);
     BulkEndpoint *be = fBulk[slotId][dci];
-    if (!be || !be->valid || be->count == kBulkMaxTDs) {
+    IOReturn rc = kIOReturnSuccess;
+    if (!be || !be->valid || be->isoch || (in && be->interrupt ? be->maxPkt : 0) != packet)
+        rc = kIOReturnNotOpen;
+    else if (be->broken)
+        rc = kIOReturnNotResponding;
+    else if (be->closing || be->count == kBulkMaxTDs)
+        rc = kIOReturnNoResources;
+    if (rc != kIOReturnSuccess) {
         IOLockUnlock(fEventLock);
         bounce->release();
-        return be && be->valid ? kIOReturnNoResources : kIOReturnNotOpen;
+        return rc;
     }
     BulkTD &td = be->td[(be->head + be->count) % kBulkMaxTDs];
     td.completion = *completion;
     td.client = buffer;
     buffer->retain();
     td.bounce = bounce;
-    td.len = len;
+    td.len = xfer;
+    td.want = len;
     td.done = false;
     td.cc = 0;
     td.residual = 0;
     td.trbPhys = be->ringMem->getPhysicalAddress() + (UInt64)be->enqueue * sizeof(XHCITRB);
-    pushTRB(be->ring, be->enqueue, be->cycle, kRingTRBs, bounce->getPhysicalAddress(), len,
+    pushTRB(be->ring, be->enqueue, be->cycle, kRingTRBs, bounce->getPhysicalAddress(), xfer,
             TRB_SET_TYPE(TRB_TYPE_NORMAL) | TRB_IOC | (in ? TRB_ISP : 0));
     be->count++;
+    // an abort in progress rings it after its Set TR Dequeue, the stopped ring must not restart before;
+    // under the lock, so an abort that starts now can't have its Stop Endpoint overtaken by this doorbell
+    if (!be->busy)
+        ringDoorbell(slotId, dci);
     IOLockUnlock(fEventLock);
-    ringDoorbell(slotId, dci);
     return kIOReturnSuccess;
 }
 
@@ -3561,6 +3384,7 @@ bool RavynXHCIPort::recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt3
 
 void RavynXHCIPort::deliverBulkCompletions()
 {
+    IORecursiveLockLock(fDeliverLock);
     for (UInt32 slot = 1; slot < 64; slot++) {
         for (UInt32 dci = 2; dci < 32; dci++) {
             IOLockLock(fEventLock);
@@ -3582,12 +3406,22 @@ void RavynXHCIPort::deliverBulkCompletions()
                 be->count--;
                 bool in = be->in;
                 UInt8 epNum = (UInt8)(dci / 2);
+                // errors in a row on this endpoint: the 1st, 2nd, 4th, 8th... are logged
+                bool failed = td.cc != TRB_CC_SUCCESS && td.cc != TRB_CC_SHORT_PACKET && td.cc != kBulkAborted &&
+                    td.cc != TRB_CC_STOPPED && td.cc != TRB_CC_STOPPED_LENGTH;
+                UInt32 errors = failed ? ++be->errors : 0;
+                if (!failed && td.cc != kBulkAborted)
+                    be->errors = 0;
                 IOLockUnlock(fEventLock);
 
                 UInt32 actual = td.residual > td.len ? 0 : td.len - td.residual;
                 IOReturn ret;
                 if (td.cc == TRB_CC_SUCCESS || td.cc == TRB_CC_SHORT_PACKET) {
                     ret = kIOReturnSuccess;
+                    if (actual > td.want) {
+                        actual = td.want;
+                        ret = kIOReturnOverrun;
+                    }
                     if (in && actual) {
                         dmaFlush(td.bounce->getBytesNoCopy(), actual);
                         td.client->writeBytes(0, td.bounce->getBytesNoCopy(), actual);
@@ -3595,21 +3429,25 @@ void RavynXHCIPort::deliverBulkCompletions()
                 } else {
                     actual = 0;
                     // 26 and 27 are the controller's stopped codes, a deliberate stop
-                    ret = (td.cc == kBulkAborted || td.cc == 26 || td.cc == 27) ? kIOReturnAborted :
+                    ret = (td.cc == kBulkAborted || td.cc == TRB_CC_STOPPED || td.cc == TRB_CC_STOPPED_LENGTH) ? kIOReturnAborted :
                           td.cc == TRB_CC_STALL ? kIOUSBPipeStalled : kIOReturnIOError;
                 }
                 td.bounce->release();
                 td.client->release();
-                // a halted ring holds every later transfer, so flush it and let the driver resubmit
-                if (ret != kIOReturnSuccess && ret != kIOReturnAborted) {
-                    XHCI_Log("bulk: slot=%u ep=%u in=%d cc=%u, resetting", slot, epNum, in, td.cc);
+                // a halted ring holds every later transfer, so flush it and let the driver resubmit (an
+                // overrun completed on the controller, its ring runs on)
+                if (ret != kIOReturnSuccess && ret != kIOReturnAborted && ret != kIOReturnOverrun) {
+                    if ((errors & (errors - 1)) == 0)
+                        XHCI_Log("bulk: slot=%u ep=%u in=%d cc=%u, resetting (error %u in a row)", slot, epNum, in,
+                                 td.cc, errors);
                     abortBulk(slot, epNum, in, true);
                 }
                 if (td.completion.action)
-                    (*td.completion.action)(td.completion.target, td.completion.parameter, ret, td.len - actual);
+                    (*td.completion.action)(td.completion.target, td.completion.parameter, ret, td.want - actual);
             }
         }
     }
+    IORecursiveLockUnlock(fDeliverLock);
 }
 
 IOReturn RavynXHCIPort::abortBulk(UInt32 slotId, UInt8 epNum, bool in, bool reset)
@@ -3617,19 +3455,50 @@ IOReturn RavynXHCIPort::abortBulk(UInt32 slotId, UInt8 epNum, bool in, bool rese
     if (!slotId || slotId >= 64 || !epNum || epNum >= 16)
         return kIOReturnBadArgument;
     UInt32 dci = epNum * 2 + (in ? 1 : 0);
+    // busy keeps the endpoint from being freed under us, and its doorbell quiet until the ring is moved
+    IOLockLock(fEventLock);
     BulkEndpoint *be = fBulk[slotId][dci];
-    if (!be || !be->valid)
+    if (!be || !be->valid) {
+        IOLockUnlock(fEventLock);
         return kIOReturnSuccess;
+    }
+    be->busy++;
+    // one at a time: an earlier abort's Set TR Dequeue must not land after ours and rewind the ring
+    while (be->aborting)
+        IOLockSleep(fEventLock, &be->aborting, THREAD_UNINT);
+    be->aborting = true;
+    bool live = be->valid;
+    IOLockUnlock(fEventLock);
 
     UInt8 cc = 0;
     UInt32 slotOut = 0;
     // a halted endpoint refuses stop, a running one refuses reset
-    if (!doCommand(0, 0, TRB_SET_TYPE(reset ? TRB_TYPE_RESET_EP : TRB_TYPE_STOP_EP) |
-                   TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), &cc, &slotOut, 1000) || cc != TRB_CC_SUCCESS)
+    if (live && (!doCommand(0, 0, TRB_SET_TYPE(reset ? TRB_TYPE_RESET_EP : TRB_TYPE_STOP_EP) |
+                   TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), &cc, &slotOut, 1000) || cc != TRB_CC_SUCCESS))
         doCommand(0, 0, TRB_SET_TYPE(reset ? TRB_TYPE_STOP_EP : TRB_TYPE_RESET_EP) |
                   TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), &cc, &slotOut, 1000);
     serviceEventRing();
 
+    // the ring is the controller's while the endpoint runs: if neither command stopped it, its tds and
+    // their bounce buffers stay queued and complete as the controller runs them
+    bool running = false;
+    if (live && fSlots[slotId].deviceCtxMem) {
+        dmaFlushContexts();
+        running = (deviceEp(fSlots[slotId].deviceCtxMem->getBytesNoCopy(), dci)->dword0 & 0x7) == 1;
+    }
+    if (running) {
+        XHCI_Log("abort slot=%u ep=%u in=%d: the endpoint still runs (cc=%u), its transfers stay queued", slotId,
+                 epNum, in, cc);
+        IOLockLock(fEventLock);
+        be->aborting = false;
+        IOLockWakeup(fEventLock, &be->aborting, false);
+        if (--be->busy == 0)
+            IOLockWakeup(fEventLock, &be->busy, false);
+        IOLockUnlock(fEventLock);
+        return kIOReturnNotResponding;
+    }
+
+    // the ring resumes just past the tds aborted here, a td queued after this lands right there
     IOLockLock(fEventLock);
     UInt64 next = be->ringMem->getPhysicalAddress() + (UInt64)be->enqueue * sizeof(XHCITRB);
     UInt8 cycle = be->cycle;
@@ -3644,39 +3513,123 @@ IOReturn RavynXHCIPort::abortBulk(UInt32 slotId, UInt8 epNum, bool in, bool rese
         td.cc = kBulkAborted;
         td.done = true;
     }
+    bool valid = be->valid;
     IOLockUnlock(fEventLock);
-    bool ok = doCommand(next | cycle, 0, TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQUEUE) |
-                        TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), &cc, &slotOut, 1000) && cc == TRB_CC_SUCCESS;
+    bool ok = !valid || (doCommand(next | cycle, 0, TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQUEUE) |
+                         TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), &cc, &slotOut, 1000) && cc == TRB_CC_SUCCESS);
+
+    // a td its client queued meanwhile waits for this doorbell; not if the stopped ring was not moved past
+    // the aborted tds, the doorbell would run them again, into bounce buffers freed by now: the endpoint
+    // then takes nothing until an abort moves its ring, and what was queued meanwhile ends aborted
+    IOLockLock(fEventLock);
+    be->broken = !ok;
+    if (!ok) {
+        XHCI_Log("abort slot=%u ep=%u in=%d: set dequeue failed cc=%u, no transfers until it succeeds", slotId,
+                 epNum, in, cc);
+        for (UInt32 i = 0; i < be->count; i++) {
+            if (be->isoch) {
+                IsocTD &itd = be->itd[(be->head + i) % kIsocMaxTDs];
+                if (!itd.done) itd.aborted = itd.done = true;
+                continue;
+            }
+            BulkTD &td = be->td[(be->head + i) % kBulkMaxTDs];
+            if (!td.done) { td.cc = kBulkAborted; td.done = true; }
+        }
+    }
+    bool kick = false;
+    for (UInt32 i = 0; i < be->count && !kick; i++)
+        kick = be->isoch ? !be->itd[(be->head + i) % kIsocMaxTDs].done : !be->td[(be->head + i) % kBulkMaxTDs].done;
+    kick = kick && ok && be->valid && !be->closing && be->busy == 1;
+    be->aborting = false;
+    IOLockWakeup(fEventLock, &be->aborting, false);
+    if (--be->busy == 0)
+        IOLockWakeup(fEventLock, &be->busy, false);
+    // under the lock, as in submitBulk: no other abort's Stop Endpoint can come between
+    if (kick)
+        ringDoorbell(slotId, dci);
+    IOLockUnlock(fEventLock);
+    // the aborted tds are done: the bulk thread delivers them now, not at its next poll
+    wakeBulkThread();
     return ok ? kIOReturnSuccess : kIOReturnIOError;
+}
+
+void RavynXHCIPort::wakeBulkThread()
+{
+    if (!fEventWaitLock)
+        return;
+    IOLockLock(fEventWaitLock);
+    fEventGeneration++;
+    IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+    IOLockUnlock(fEventWaitLock);
+}
+
+// with fEventLock held: an abort still using the endpoint finishes before it is freed
+void RavynXHCIPort::waitEndpointIdle(BulkEndpoint *be)
+{
+    while (be->busy)
+        IOLockSleep(fEventLock, &be->busy, THREAD_UNINT);
+}
+
+void RavynXHCIPort::bulkSyncDone(volatile UInt32 *result, IOReturn status, UInt32 remaining)
+{
+    IOLockLock(fEventWaitLock);
+    result[0] = (UInt32)status;
+    result[1] = remaining;
+    result[2] = 1;
+    IOLockWakeup(fEventWaitLock, (event_t)result, false);
+    IOLockUnlock(fEventWaitLock);
 }
 
 static void pdBulkSyncDone(void *target, void *parameter, IOReturn status, UInt32 remaining)
 {
-    UInt32 *out = (UInt32 *)parameter;
-    out[0] = (UInt32)status;
-    out[1] = remaining;
-    out[2] = 1;
+    ((RavynXHCIPort *)target)->bulkSyncDone((volatile UInt32 *)parameter, status, remaining);
 }
 
+// the bulk thread delivers the completion and wakes the caller, which sleeps until then; only on that
+// thread itself, or once it has stopped, does the caller drain the event ring
 IOReturn RavynXHCIPort::bulkSync(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDescriptor *buffer,
                                  UInt32 len, UInt32 timeoutMs, UInt32 *done)
 {
     volatile UInt32 result[3] = { 0, 0, 0 };
-    IOUSBCompletion c = { NULL, &pdBulkSyncDone, (void *)result };
+    IOUSBCompletion c = { this, &pdBulkSyncDone, (void *)result };
     if (done) *done = 0;
     IOReturn ret = submitBulk(slotId, epNum, in, buffer, len, &c);
     if (ret != kIOReturnSuccess)
         return ret;
-    for (UInt32 waited = 0; !result[2]; waited++) {
-        serviceEventRing();
-        deliverBulkCompletions();
-        if (result[2]) break;
-        if (timeoutMs && waited == timeoutMs)
+    uint64_t deadline = 0;
+    if (timeoutMs)
+        clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+    bool aborted = false;
+    for (;;) {
+        // the bulk thread, or a completion being delivered on another thread, can't wait for the bulk
+        // thread; after the timeout's abort the caller doesn't either, the bulk thread may be stuck
+        bool self = fBulkStop || current_thread() == fBulkThread || IORecursiveLockHaveLock(fDeliverLock);
+        if (self) {
+            serviceEventRing();
+            deliverBulkCompletions();
+        } else if (aborted && IORecursiveLockTryLock(fDeliverLock)) {
+            serviceEventRing();
+            deliverBulkCompletions();
+            IORecursiveLockUnlock(fDeliverLock);
+        }
+        uint64_t until;
+        clock_interval_to_deadline(self ? 1 : 100, kMillisecondScale, &until);
+        if (deadline && !aborted && deadline < until)
+            until = deadline;
+        IOLockLock(fEventWaitLock);
+        if (!result[2])
+            IOLockSleepDeadline(fEventWaitLock, (event_t)result, until, THREAD_UNINT);
+        bool finished = result[2];
+        IOLockUnlock(fEventWaitLock);
+        if (finished)
+            break;
+        if (deadline && !aborted && mach_absolute_time() >= deadline) {
             abortBulk(slotId, epNum, in, false);
-        IOSleep(1);
+            aborted = true;
+        }
     }
     if (done) *done = len - result[1];
-    return (IOReturn)result[0] == kIOReturnAborted && timeoutMs ? kIOUSBTransactionTimeout : (IOReturn)result[0];
+    return (IOReturn)result[0] == kIOReturnAborted && aborted ? kIOUSBTransactionTimeout : (IOReturn)result[0];
 }
 
 void RavynXHCIPort::releaseEndpoint(BulkEndpoint *be)
@@ -3709,12 +3662,21 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     // a new alternate setting reopens the pipe, the old ring and its transfers go first
     IOLockLock(fEventLock);
     BulkEndpoint *old = fBulk[slotId][dci];
+    if (old)
+        old->closing = true;
     IOLockUnlock(fEventLock);
     if (old) {
-        abortBulk(slotId, epNum, in, false);
+        if (abortBulk(slotId, epNum, in, false) == kIOReturnNotResponding) {
+            // the controller still runs the old ring: it stays, and so does the old setting
+            IOLockLock(fEventLock);
+            old->closing = false;
+            IOLockUnlock(fEventLock);
+            return false;
+        }
         deliverBulkCompletions();
         IOLockLock(fEventLock);
         fBulk[slotId][dci] = NULL;
+        waitEndpointIdle(old);
         IOLockUnlock(fEventLock);
         releaseEndpoint(old);
     }
@@ -3800,7 +3762,7 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
     UInt32 dci = epNum * 2 + (in ? 1 : 0), len = 0;
     for (UInt32 f = 0; f < numFrames; f++)
         len += frames[f].frReqCount;
-    if (!len || len > kBulkMaxTRB || len > buffer->getLength())
+    if (!len || len > kMaxTRBTransferBytes || len > buffer->getLength())
         return kIOReturnBadArgument;
 
     IOBufferMemoryDescriptor *bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
@@ -3818,10 +3780,11 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
     UInt32 queued = 0;
     for (UInt32 i = 0; be && i < be->count; i++)
         queued += be->itd[(be->head + i) % kIsocMaxTDs].numFrames;
-    if (!be || !be->valid || !be->isoch || be->count == kIsocMaxTDs || queued + numFrames >= kRingTRBs - 1) {
+    if (!be || !be->valid || be->closing || be->broken || !be->isoch || be->count == kIsocMaxTDs ||
+        queued + numFrames >= kRingTRBs - 1) {
         IOLockUnlock(fEventLock);
         bounce->release();
-        return be && be->valid ? kIOReturnNoResources : kIOReturnNotOpen;
+        return !be || !be->valid ? kIOReturnNotOpen : be->broken ? kIOReturnNotResponding : kIOReturnNoResources;
     }
     IsocTD &td = be->itd[(be->head + be->count) % kIsocMaxTDs];
     td.completion = *completion;
@@ -3844,8 +3807,11 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
         phys += n;
     }
     be->count++;
+    // an abort in progress rings it after its Set TR Dequeue, the stopped ring must not restart before;
+    // under the lock, so an abort that starts now can't have its Stop Endpoint overtaken by this doorbell
+    if (!be->busy)
+        ringDoorbell(slotId, dci);
     IOLockUnlock(fEventLock);
-    ringDoorbell(slotId, dci);
     return kIOReturnSuccess;
 }
 
@@ -3888,6 +3854,7 @@ void RavynXHCIPort::deliverIsochCompletions(UInt32 slot, UInt32 dci)
 void RavynXHCIPort::bulkThread(void *arg, wait_result_t)
 {
     RavynXHCIPort *self = (RavynXHCIPort *)arg;
+    self->fBulkThread = current_thread();
     while (!self->fBulkStop) {
         // an event filed while this thread delivered would wake nobody, so it only sleeps on an unchanged generation
         UInt32 generation = self->eventGeneration();

@@ -33,10 +33,8 @@ IOReturn RavynXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, End
         case kUSBInterrupt:
             if (endpoint->direction != kUSBIn)
                 return kIOReturnUnsupported; // no interrupt-OUT support in the UIM
-            if (!fPort->configureInterruptInEndpoint(slotId, endpoint->number,
-                                                       endpoint->maxPacketSize, endpoint->interval))
-                return kIOReturnError;
-            return kIOReturnSuccess;
+            return fPort->openInterruptEndpoint(slotId, endpoint->number, endpoint->maxPacketSize,
+                                                endpoint->interval) ? kIOReturnSuccess : kIOReturnError;
 
         case kUSBIsoc:
             return fPort->openIsochEndpoint(slotId, endpoint->number, endpoint->direction == kUSBIn,
@@ -85,18 +83,16 @@ IOReturn RavynXHCIUSBBus::UIMAbortPipe(USBDeviceAddress address, Endpoint *endpo
 {
     if (endpoint && endpoint->transferType == kUSBIsoc)
         return fPort->abortBulk(address, endpoint->number, endpoint->direction == kUSBIn, false);
-    if (endpoint && endpoint->transferType == kUSBInterrupt && endpoint->direction == kUSBIn)
-        return fPort->abortInterruptEndpoint(address, endpoint->number);
-    if (endpoint && endpoint->transferType == kUSBBulk)
+    if (endpoint && (endpoint->transferType == kUSBBulk ||
+                     (endpoint->transferType == kUSBInterrupt && endpoint->direction == kUSBIn)))
         return fPort->abortBulk(address, endpoint->number, endpoint->direction == kUSBIn, false);
     return kIOReturnSuccess;
 }
 
 IOReturn RavynXHCIUSBBus::UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint)
 {
-    if (endpoint && endpoint->transferType == kUSBInterrupt && endpoint->direction == kUSBIn)
-        return fPort->abortInterruptEndpoint(address, endpoint->number, true);
-    if (endpoint && endpoint->transferType == kUSBBulk)
+    if (endpoint && (endpoint->transferType == kUSBBulk ||
+                     (endpoint->transferType == kUSBInterrupt && endpoint->direction == kUSBIn)))
         return fPort->abortBulk(address, endpoint->number, endpoint->direction == kUSBIn, true);
     return kIOReturnSuccess;
 }
@@ -130,13 +126,12 @@ IOReturn RavynXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddr
     UInt32 len = (UInt32)buffer->getLength();
     if (!len) return kIOReturnSuccess;
 
-    if (endpoint->transferType == kUSBInterrupt) {
-        if (isWrite)
-            return kIOReturnUnsupported;
-        return fPort->interruptTransfer(slotId, endpoint->number, buffer, len, 20);
-    }
+    if (endpoint->transferType == kUSBInterrupt && isWrite)
+        return kIOReturnUnsupported;
 
-    return fPort->bulkSync(slotId, endpoint->number, !isWrite, buffer, len, 5000, NULL);
+    // an interrupt IN read waits for its data as long as it takes (until an abort), a bulk one 5 s
+    return fPort->bulkSync(slotId, endpoint->number, !isWrite, buffer, len,
+                           endpoint->transferType == kUSBInterrupt ? 0 : 5000, NULL);
 }
 
 IOReturn RavynXHCIUSBBus::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
@@ -149,24 +144,9 @@ IOReturn RavynXHCIUSBBus::Read(IOMemoryDescriptor *buffer, USBDeviceAddress addr
                               Endpoint *endpoint, IOUSBCompletion *completion,
                               UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount)
 {
-    if (endpoint && endpoint->transferType == kUSBBulk)
+    if (endpoint && (endpoint->transferType == kUSBBulk || endpoint->transferType == kUSBInterrupt))
         return bulkIO(buffer, address, endpoint, completion, completionTimeout, reqCount, true);
-    if (!endpoint || endpoint->transferType != kUSBInterrupt)
-        return super::Read(buffer, address, endpoint, completion, noDataTimeout, completionTimeout, reqCount);
-    UInt32 done = 0;
-    IOReturn ret = !buffer || reqCount > buffer->getLength() || reqCount > 0xffffffffULL
-        ? kIOReturnBadArgument
-        : fPort->interruptTransfer(address, endpoint->number, buffer, (UInt32)reqCount, 20, &done);
-    if (completion && completion->action == &IOUSBSyncCompletion) {
-        // the reconstructed base family's synchronous completion is a marker
-        // IOUSBPipe set this IOByteCount to reqCount, so report the real length
-        if (completion->parameter)
-            *(IOByteCount *)completion->parameter = done;
-    } else if (completion && completion->action) {
-        (*completion->action)(completion->target, completion->parameter, ret,
-            (UInt32)(reqCount - done));
-    }
-    return ret;
+    return super::Read(buffer, address, endpoint, completion, noDataTimeout, completionTimeout, reqCount);
 }
 
 IOReturn RavynXHCIUSBBus::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
@@ -188,14 +168,18 @@ IOReturn RavynXHCIUSBBus::Write(IOMemoryDescriptor *buffer, USBDeviceAddress add
 IOReturn RavynXHCIUSBBus::bulkIO(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
                                 IOUSBCompletion *completion, UInt32 timeoutMs, IOByteCount reqCount, bool in)
 {
-    if (!buffer || !reqCount || reqCount > buffer->getLength() || reqCount > 0xffffffffULL)
+    // a zero length write is a zero length packet, which ends a transfer of whole packets
+    if (!buffer || (!reqCount && in) || reqCount > buffer->getLength() || reqCount > 0xffffffffULL)
         return kIOReturnBadArgument;
     if (completion && completion->action && completion->action != &IOUSBSyncCompletion)
         return fPort->submitBulk(address, endpoint->number, in, buffer, (UInt32)reqCount, completion);
 
+    // no completion timeout: an interrupt IN read waits for its data as long as it takes (until an
+    // abort), as on macOS; a bulk one 5 s
+    if (!timeoutMs && !(endpoint->transferType == kUSBInterrupt && in))
+        timeoutMs = 5000;
     UInt32 done = 0;
-    IOReturn ret = fPort->bulkSync(address, endpoint->number, in, buffer, (UInt32)reqCount,
-                                   timeoutMs ? timeoutMs : 5000, &done);
+    IOReturn ret = fPort->bulkSync(address, endpoint->number, in, buffer, (UInt32)reqCount, timeoutMs, &done);
     if (completion && completion->parameter)
         *(IOByteCount *)completion->parameter = done;
     return ret;
