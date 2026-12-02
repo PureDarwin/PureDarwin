@@ -270,7 +270,8 @@ struct qwx_xfer_data {
 	struct mbuf	*m;
 };
 
-#define QWX_PCI_XFER_MAX_DATA_SIZE	0xffff
+// openbsd's 0xffff is no xnu cluster size. 16 KiB, the largest, holds any QMI message
+#define QWX_PCI_XFER_MAX_DATA_SIZE	(16 * 1024)
 #define QWX_PCI_XFER_RING_MAX_ELEMENTS	64
 
 struct qwx_pci_xfer_ring {
