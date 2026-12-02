@@ -23,6 +23,7 @@
 
 @end
 
+APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationEnvironment;
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageScalingKey;
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageAllowClippingKey;
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageFillColorKey;

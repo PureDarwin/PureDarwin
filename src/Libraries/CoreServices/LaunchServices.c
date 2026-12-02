@@ -660,7 +660,8 @@ static void reopenInstance(pid_t pid)
 }
 
 /* Spawn the bundle's executable with the item paths as arguments. */
-static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags)
+static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags,
+                                 char *const environment[])
 {
     CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, appURL);
     if (bundle == NULL) {
@@ -750,7 +751,7 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
         posix_spawn_file_actions_adddup2(&actions, 1, 2);
         actionsPtr = &actions;
     }
-    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv, environ);
+    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv, environment ? environment : environ);
     if (actionsPtr != NULL)
         posix_spawn_file_actions_destroy(&actions);
 
@@ -763,13 +764,13 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
 }
 
 static OSStatus launchApplication(CFURLRef inAppURL, CFArrayRef inItemURLs, LSLaunchFlags flags,
-                                  CFURLRef *outLaunchedURL)
+                                  CFURLRef *outLaunchedURL, char *const environment[])
 {
     if (inAppURL == NULL) {
         return kLSApplicationNotFoundErr;
     }
 
-    OSStatus status = spawnApplication(inAppURL, inItemURLs, flags);
+    OSStatus status = spawnApplication(inAppURL, inItemURLs, flags, environment);
 
     if (status == noErr && outLaunchedURL != NULL) {
         *outLaunchedURL = (CFURLRef)CFRetain(inAppURL);
@@ -780,7 +781,12 @@ static OSStatus launchApplication(CFURLRef inAppURL, CFArrayRef inItemURLs, LSLa
 OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemURLs,
                                 CFURLRef *outLaunchedURL)
 {
-    return launchApplication(inAppURL, inItemURLs, 0, outLaunchedURL);
+    return launchApplication(inAppURL, inItemURLs, 0, outLaunchedURL, NULL);
+}
+
+OSStatus _LSOpenApplicationAtURLWithEnvironment(CFURLRef appURL, CFArrayRef itemURLs, char *const environment[])
+{
+    return launchApplication(appURL, itemURLs, 0, NULL, environment);
 }
 
 // a web link with no browser app in the system: under pdlinux the loader's stand-in hands it to the host's browser
@@ -1195,7 +1201,7 @@ static OSStatus openItems(CFArrayRef itemURLs, CFURLRef appURL, LSLaunchFlags fl
     CFIndex count = itemURLs ? CFArrayGetCount(itemURLs) : 0;
 
     if (appURL != NULL)
-        return launchApplication(appURL, itemURLs, flags, outLaunched);
+        return launchApplication(appURL, itemURLs, flags, outLaunched, NULL);
     if (count == 0)
         return paramErr;
     OSStatus status = noErr;

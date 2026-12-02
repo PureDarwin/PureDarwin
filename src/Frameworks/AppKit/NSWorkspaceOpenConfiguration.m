@@ -8,7 +8,12 @@
 #import <Foundation/Foundation.h>
 #include <CoreServices/LaunchServices.h>
 #include <libproc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
+
+extern char **environ;
 
 // cocoa error codes this Foundation does not declare
 enum {
@@ -78,6 +83,65 @@ static NSString *const PDDesktopPictures = @"/System/Library/Desktop Pictures";
 static NSError *PDWorkspaceError(NSInteger code, NSString *what)
 {
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{ NSLocalizedDescriptionKey: what }];
+}
+
+static OSStatus PDLaunchWithEnvironment(NSURL *url, NSArray *items, NSDictionary *overrides)
+{
+    if (overrides == nil)
+        return LSOpenApplicationAtURL((CFURLRef)url, (CFArrayRef)items, NULL);
+    if (![overrides isKindOfClass:[NSDictionary class]])
+        return kLSDataErr;
+    if ([overrides count] == 0)
+        return LSOpenApplicationAtURL((CFURLRef)url, (CFArrayRef)items, NULL);
+
+    size_t inheritedCount = 0;
+    while (environ != NULL && environ[inheritedCount] != NULL)
+        inheritedCount++;
+    char **entries = calloc(inheritedCount + [overrides count] + 1, sizeof(*entries));
+    if (entries == NULL)
+        return kLSUnknownErr;
+
+    NSUInteger count = 0;
+    OSStatus status = noErr;
+    for (id key in overrides) {
+        id value = [overrides objectForKey:key];
+        if (![key isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSString class]]) {
+            status = kLSDataErr;
+            break;
+        }
+        const char *name = [key UTF8String];
+        const char *contents = [value UTF8String];
+        if (name == NULL || *name == '\0' || strchr(name, '=') != NULL || contents == NULL ||
+            strlen(name) != [key lengthOfBytesUsingEncoding:NSUTF8StringEncoding] ||
+            strlen(contents) != [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) {
+            status = kLSDataErr;
+            break;
+        }
+        if (asprintf(&entries[count], "%s=%s", name, contents) < 0) {
+            status = kLSUnknownErr;
+            break;
+        }
+        count++;
+    }
+    if (status == noErr) {
+        size_t total = count;
+        for (size_t i = 0; i < inheritedCount; i++) {
+            const char *equals = strchr(environ[i], '=');
+            BOOL replaced = NO;
+            if (equals != NULL) {
+                size_t length = (size_t)(equals - environ[i]) + 1;
+                for (NSUInteger j = 0; j < count && !replaced; j++)
+                    replaced = strncmp(entries[j], environ[i], length) == 0;
+            }
+            if (!replaced)
+                entries[total++] = environ[i];
+        }
+        status = _LSOpenApplicationAtURLWithEnvironment((CFURLRef)url, (CFArrayRef)items, entries);
+    }
+    for (NSUInteger i = 0; i < count; i++)
+        free(entries[i]);
+    free(entries);
+    return status;
 }
 
 // the newest process running this bundle, the one an open request just started or reused
@@ -179,7 +243,7 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
     if (applicationURL == nil) {
         error = PDWorkspaceError(PDFileReadNoSuchFileError, @"No application was given.");
     } else {
-        status = LSOpenApplicationAtURL((CFURLRef)applicationURL, (CFArrayRef)urls, NULL);
+        status = PDLaunchWithEnvironment(applicationURL, urls, [configuration environment]);
         if (status != noErr)
             error = PDWorkspaceError(PDFileReadUnknownError, [NSString stringWithFormat:@"The application could not be opened (%d).", (int)status]);
         else
@@ -212,7 +276,7 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
 
 - (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error
 {
-    OSStatus status = LSOpenApplicationAtURL((CFURLRef)url, NULL, NULL);
+    OSStatus status = PDLaunchWithEnvironment(url, nil, [configuration objectForKey:NSWorkspaceLaunchConfigurationEnvironment]);
 
     if (status != noErr) {
         if (error)

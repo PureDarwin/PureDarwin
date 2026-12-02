@@ -104,6 +104,10 @@ CF_EXPORT OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL);
 CF_EXPORT OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemURLs,
                                           CFURLRef *outLaunchedURL);
 
+/* PureDarwin AppKit entry point. The caller owns the null-terminated envp. */
+CF_EXPORT OSStatus _LSOpenApplicationAtURLWithEnvironment(CFURLRef appURL, CFArrayRef itemURLs,
+                                                        char *const environment[]);
+
 /* Display name and kind, from the bundle's Info.plist where available. */
 CF_EXPORT CFStringRef LSCopyDisplayNameForURL(CFURLRef inURL);
 CF_EXPORT CFStringRef LSCopyKindStringForURL(CFURLRef inURL);
