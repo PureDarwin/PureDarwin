@@ -59,6 +59,8 @@ public:
 	IOWorkLoop *fIntrLoop;
 	IOMemoryMap *fBar;
 	struct pd_qwx_intr fIntrs[QWX_MAX_INTRS];
+    // msis the work loop has taken
+    UInt32 fIntrCount;
 
 private:
 	void teardown();
@@ -207,6 +209,7 @@ bool PDQwx::start(IOService *provider)
     if (fDma.allocSym != NULL)
         IOLog("PDQwx: firmware up, dma32 %llu KiB in use, peak %llu KiB\n",
               fDma.inUse / 1024, fDma.peak / 1024);
+    IOLog("PDQwx: %u interrupts by firmware up\n", fIntrCount);
 	if (!attach80211(pd_qwx_ic(fDev))) {
 		teardown();
 		return false;
@@ -480,8 +483,13 @@ const char *pci_intr_string(pci_chipset_tag_t pc, pci_intr_handle_t ih)
 // openbsd runs the handler at IPL_NET, here it runs on the work loop under the stack lock
 static void intrAction(OSObject *target, IOInterruptEventSource *src, int count)
 {
+    PDQwx *owner = (PDQwx *)target;
+    
+    // the first one proves the msi path: the chip's write reached the host's iMSI and the GIC
+    if (owner->fIntrCount == 0)
+        IOLog("PDQwx: first interrupt\n");
+    owner->fIntrCount += count;
 	for (int i = 0; i < QWX_MAX_INTRS; i++) {
-		PDQwx *owner = (PDQwx *)target;
 		struct pd_qwx_intr *in = &owner->fIntrs[i];
 
 		if (in->source != src)
