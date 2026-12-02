@@ -1,3 +1,6 @@
+// PDSun50iUSB.h - allwinner h616/h618 usb1 host bring-up declarations
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #ifndef _PD_SUN50I_USB_H
 #define _PD_SUN50I_USB_H
 

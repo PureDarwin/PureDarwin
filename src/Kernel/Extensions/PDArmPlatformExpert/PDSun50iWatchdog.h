@@ -1,3 +1,6 @@
+// PDSun50iWatchdog.h - allwinner h616 watchdog test harness declarations
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #ifndef _PD_SUN50I_WATCHDOG_H
 #define _PD_SUN50I_WATCHDOG_H
 

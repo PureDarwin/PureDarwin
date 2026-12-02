@@ -1,3 +1,5 @@
+// PDSun60iDVFS.cpp - allwinner A733 cluster clocks, rails and thermal throttling
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 // the A733's cluster clocks, CPU rails and thermal sensors. pddvfs=1 reads them back and throttles on Linux's trips,
 // pddvfs=2 also writes today's settings back once, and pda76mhz=/pda55mhz=MHZ then raise a cluster to an OPP
 

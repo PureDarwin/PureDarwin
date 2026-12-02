@@ -1,3 +1,5 @@
+// PDSun50iWatchdog.cpp - allwinner h616 watchdog test harness
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 // allwinner watchdog as a test harness, pdwdt=<seconds> keeps feeding it until the deadline
 // then lets the soc reset, a hang or panic stops the feeding early
 
