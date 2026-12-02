@@ -65,6 +65,7 @@
     "PDFBSDrtw89.kext"
     "PDQwx.kext"
     "PDUSBNCM.kext"
+    "PDUSBBluetooth.kext"
     "IOAudioFamily.kext"
     "RavynHDAudio.kext"
     "PDEventFD.kext"
