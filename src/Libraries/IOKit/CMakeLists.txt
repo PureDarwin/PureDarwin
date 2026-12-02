@@ -75,6 +75,7 @@ target_sources(IOKitCF PRIVATE
     iokituser/hid.subproj/IOHIDValue.c
     iokituser/hid.subproj/IOHIDLibPrivate.c
     iokituser/hid.subproj/IOHIDPreferences.c
+    iokituser/hid.subproj/IOHIDUserDevice.c
     iokituser/hid.subproj/pd_hid_reconstructed.c
     # IOHIDDevice/IOHIDElement are CF-bridged ObjC objects upstream: their
     # structs start with objc_object and the constructors alloc a real class.
