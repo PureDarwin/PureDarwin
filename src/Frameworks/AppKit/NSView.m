@@ -543,10 +543,24 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return _isHidden || [_superview isHiddenOrHasHiddenAncestor];
 }
 
+-(void)_notifyHiddenStateChanged:(BOOL)hidden {
+   NSArray *children=[_subviews copy];
+   if(hidden)
+    [self viewDidHide];
+   else
+    [self viewDidUnhide];
+
+   for(NSView *child in children)
+    if([child superview]==self && ![child isHidden])
+     [child _notifyHiddenStateChanged:hidden];
+   [children release];
+}
+
 -(void)setHidden:(BOOL)flag {
     flag=flag?YES:NO;
 
     if (_isHidden != flag) {
+        BOOL wasHidden=[self isHiddenOrHasHiddenAncestor];
         invalidateTransform(self);
         if ((_isHidden = flag)) {
             id view=[_window firstResponder];
@@ -562,10 +576,9 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
         [[self superview] setNeedsDisplay:YES];
 
-        if(_isHidden)
-            [self viewDidHide];
-        else
-            [self viewDidUnhide];
+        BOOL hidden=[self isHiddenOrHasHiddenAncestor];
+        if(wasHidden!=hidden)
+            [self _notifyHiddenStateChanged:hidden];
    }
 }
 
@@ -996,10 +1009,12 @@ static void updateMetalLayer(NSView *self){
 -(void)_insertSubview:(NSView *)view atIndex:(NSUInteger)index {
 
    [view retain];
+   BOOL wasHidden=[view isHiddenOrHasHiddenAncestor];
    if([view superview]==self)
     [_subviews removeObjectIdenticalTo:view];
    else{
     [view removeFromSuperview];
+    wasHidden=[view isHiddenOrHasHiddenAncestor];
 
     [view _setWindow:_window];
 
@@ -1013,7 +1028,6 @@ static void updateMetalLayer(NSView *self){
     [_subviews addObject:view];
    else
     [_subviews insertObject:view atIndex:index];
-   [view release];
 
    invalidateTransform(view);
 
@@ -1024,6 +1038,11 @@ static void updateMetalLayer(NSView *self){
 
    if(_wantsLayer)
     [view setWantsLayer:YES];
+
+   BOOL hidden=[view isHiddenOrHasHiddenAncestor];
+   if(wasHidden!=hidden)
+    [view _notifyHiddenStateChanged:hidden];
+   [view release];
 }
 
 -(void)addSubview:(NSView *)view {
@@ -1342,7 +1361,9 @@ static void updateMetalLayer(NSView *self){
 -(void)removeFromSuperviewWithoutNeedingDisplay {
    NSView *removeFrom=_superview;
    NSWindow *window=[self window];
+   BOOL wasHidden=[self isHiddenOrHasHiddenAncestor];
 
+   [self retain];
    [removeFrom willRemoveSubview:self];
    [self _deepResignFirstResponder];
    [self _setSuperview:nil];
@@ -1350,6 +1371,10 @@ static void updateMetalLayer(NSView *self){
 
    [removeFrom _removeViewWithoutDisplay:self];
    [window _invalidateTrackingAreas];
+   BOOL hidden=[self isHiddenOrHasHiddenAncestor];
+   if(wasHidden!=hidden)
+    [self _notifyHiddenStateChanged:hidden];
+   [self release];
 }
 
 -(void)viewWillMoveToSuperview:(NSView *)view {
