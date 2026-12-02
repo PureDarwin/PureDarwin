@@ -37,6 +37,10 @@ target_sources(IOHIDFamily.kext PRIVATE
     IOHIDFamily/IOHIDProviderPropertyMerger.cpp
     IOHIDFamily/IOHIDEventSource.cpp
     IOHIDFamily/IOHIDEventServiceFastPathUserClient.cpp
+    # IOHIDUserDevice: a HID device whose driver is a user-space process (IOHIDUserDeviceCreate)
+    IOHIDFamily/IOHIDResource.cpp
+    IOHIDFamily/IOHIDResourceUserClient.cpp
+    IOHIDFamily/IOHIDUserDevice.cpp
     IOHIDFamily/IOHIDKeyboard.cpp
     IOHIDFamily/IOHIDPointing.cpp
     IOHIDFamily/IOHIDConsumer.cpp
