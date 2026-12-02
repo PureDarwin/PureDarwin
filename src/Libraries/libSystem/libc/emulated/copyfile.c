@@ -241,6 +241,11 @@ fcopyfile(int from_fd, int to_fd, copyfile_state_t state, copyfile_flags_t flags
 		return 0;
 
 	if ((flags & COPYFILE_DATA) || (flags & COPYFILE_CLONE)) {
+		struct stat dst;
+		if (fstat(to_fd, &dst) < 0)
+			return -1;
+		if (S_ISREG(sb.st_mode) && sb.st_dev == dst.st_dev && sb.st_ino == dst.st_ino)
+			return 0;
 		if (lseek(from_fd, 0, SEEK_SET) < 0 && errno != ESPIPE)
 			return -1;
 		if (copy_data(from_fd, to_fd, copied) < 0)
@@ -256,8 +261,10 @@ int
 copyfile(const char *from, const char *to, copyfile_state_t state,
     copyfile_flags_t flags)
 {
-	struct stat sb;
+	struct stat sb, dst;
 	int from_fd = -1, to_fd = -1, oflags, nofollow;
+	int created = 0;
+	int data = (flags & (COPYFILE_DATA | COPYFILE_CLONE)) != 0;
 	off_t *copied = (state != NULL) ? &state->copied : NULL;
 
 	if (from == NULL || to == NULL) {
@@ -278,6 +285,16 @@ copyfile(const char *from, const char *to, copyfile_state_t state,
 	if (flags & COPYFILE_CHECK)
 		return 0;
 
+	/* A self-copy is a no-op unless the caller requires a new destination. */
+	if (((flags & COPYFILE_NOFOLLOW_DST) ? lstat(to, &dst) : stat(to, &dst)) == 0 &&
+	    sb.st_dev == dst.st_dev && sb.st_ino == dst.st_ino) {
+		if (flags & COPYFILE_EXCL) {
+			errno = EEXIST;
+			return -1;
+		}
+		return 0;
+	}
+
 	if (S_ISLNK(sb.st_mode))
 		return copy_symlink(from, to, flags);
 	if (!S_ISREG(sb.st_mode)) {
@@ -291,15 +308,29 @@ copyfile(const char *from, const char *to, copyfile_state_t state,
 	if (flags & COPYFILE_UNLINK)
 		(void)unlink(to);
 
-	oflags = O_WRONLY | O_CREAT | O_TRUNC;
-	if (flags & (COPYFILE_EXCL | COPYFILE_CLONE))
-		oflags |= O_EXCL;
+	oflags = O_WRONLY;
 	if (flags & COPYFILE_NOFOLLOW_DST)
 		oflags |= O_NOFOLLOW;
-	if ((to_fd = open(to, oflags, sb.st_mode & ALLPERMS)) < 0)
+	to_fd = open(to, oflags | O_CREAT | O_EXCL, sb.st_mode & ALLPERMS);
+	if (to_fd >= 0) {
+		created = 1;
+	} else if (errno == EEXIST && !(flags & (COPYFILE_EXCL | COPYFILE_CLONE))) {
+		to_fd = open(to, oflags | O_CREAT, sb.st_mode & ALLPERMS);
+	}
+	if (to_fd < 0)
 		goto fail;
 
-	if ((flags & COPYFILE_DATA) || (flags & COPYFILE_CLONE)) {
+	/* Check the opened descriptors before truncating in case a path changed. */
+	if (fstat(from_fd, &sb) < 0 || fstat(to_fd, &dst) < 0)
+		goto fail;
+	if (sb.st_dev == dst.st_dev && sb.st_ino == dst.st_ino) {
+		close(from_fd);
+		close(to_fd);
+		return 0;
+	}
+	if (data) {
+		if (S_ISREG(dst.st_mode) && ftruncate(to_fd, 0) < 0)
+			goto fail;
 		if (copy_data(from_fd, to_fd, copied) < 0)
 			goto fail;
 	}
@@ -324,10 +355,10 @@ fail:
 
 		if (from_fd >= 0)
 			close(from_fd);
-		if (to_fd >= 0) {
+		if (to_fd >= 0)
 			close(to_fd);
+		if (created)
 			(void)unlink(to);
-		}
 		errno = saved;
 	}
 	return -1;
