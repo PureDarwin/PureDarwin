@@ -90,7 +90,6 @@
                     SkyLight = ../../src/Frameworks/SkyLight;
                     CoreAnalytics = ../../src/Frameworks/CoreAnalytics;
                     RecapPerformanceTesting = ../../src/Frameworks/RecapPerformanceTesting;
-                    libsandbox1 = ../../src/Libraries/libsandbox1;
                   };
   };
   appkit = callPackage ../pkgs/apple/appkit.nix {

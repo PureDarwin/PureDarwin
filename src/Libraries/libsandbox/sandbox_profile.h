@@ -28,6 +28,7 @@
 #define SB_PROFILE_VERSION_SIGNAL 2
 #define SB_PROFILE_VERSION_MACH   3
 #define SB_PROFILE_VERSION_TRANSPORT 4
+#define SB_PROFILE_VERSION_IOKIT_OPEN 5
 #define SB_PROFILE_MAX_SIZE   (4 * 1024 * 1024)
 
 /* Operations a rule covers. */
@@ -43,6 +44,8 @@
 #define SB_OP_NETWORK_INBOUND     0x0200
 #define SB_OP_SIGNAL              0x0400 /* version 2 */
 #define SB_OP_MACH_LOOKUP         0x0800 /* version 3 */
+
+#define SB_OP_IOKIT_OPEN          0x1000 /* Brackish version 5 */
 
 #define SB_OP_FILE_READ_ALL   (SB_OP_FILE_READ_DATA | SB_OP_FILE_READ_METADATA)
 #define SB_OP_FILE_WRITE_ALL  (SB_OP_FILE_WRITE_DATA | SB_OP_FILE_WRITE_CREATE | \
@@ -73,6 +76,8 @@
  * rejects this filter until it mediates XPC-domain lookups. */
 #define SB_FILTER_XPC_SERVICE_NAME   15
 #define SB_FILTER_XPC_SERVICE_REGEX  16
+
+#define SB_FILTER_IOKIT_CONNECTION 17
 
 #define SB_ACTION_ALLOW 0
 #define SB_ACTION_DENY  1

@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/sysctl.h>
 
 #include "sandbox_profile.h"
 #include "sbpl.h"
@@ -72,6 +73,8 @@ struct compiler {
 	bool has_signal;
 	bool has_mach_lookup;
 	bool has_transport;
+	bool supports_iokit_open;
+	bool has_iokit_open;
 	char *error;
 	const char *const *parameters;
 	struct binding *bindings;
@@ -102,7 +105,8 @@ struct operation {
 };
 
 static const struct operation operations[] = {
-	{ "default", SB_OP_ALL },
+	{ "default", SB_OP_ALL | SB_OP_IOKIT_OPEN },
+	{ "iokit-open", SB_OP_IOKIT_OPEN },
 	{ "signal", SB_OP_SIGNAL },
 	{ "mach-lookup", SB_OP_MACH_LOOKUP },
 	{ "file*", SB_OP_FILE_ALL },
@@ -1091,8 +1095,8 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 	name = f->items[0]->text;
 
 	// Filtered default rules do not match signals or Mach service lookups.
-	if (ops == SB_OP_ALL) {
-		ops &= ~(SB_OP_SIGNAL | SB_OP_MACH_LOOKUP);
+	if ((ops & SB_OP_ALL) == SB_OP_ALL) {
+		ops &= ~(SB_OP_SIGNAL | SB_OP_MACH_LOOKUP | SB_OP_IOKIT_OPEN);
 	}
 	if (strcmp(name, "require-any") == 0) {
 		for (size_t i = 1; i < f->count && !c->failed; i++) {
@@ -1100,6 +1104,24 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 		}
 		return;
 	}
+	if ((ops & SB_OP_IOKIT_OPEN) && strcmp(name, "iokit-connection") == 0) {
+		if (f->count < 2) {
+			fail(c, f->line, "iokit-connection expects a connection name");
+			return;
+		}
+		for (size_t i = 1; i < f->count && !c->failed; i++) {
+			struct value connection = eval(c, f->items[i]);
+
+			if (connection.kind != VALUE_STRING || connection.string[0] == '\0') {
+				fail(c, f->items[i]->line, "expected an IOKit connection name");
+				return;
+			}
+			emit_rule(c, f->line, SB_OP_IOKIT_OPEN, action, SB_FILTER_IOKIT_CONNECTION, connection.string);
+		}
+		return;
+	}
+	// Other IOKit selectors refer to different subjects, such as user client classes.
+	ops &= ~SB_OP_IOKIT_OPEN;
 	if (ops & SB_OP_MACH_LOOKUP) {
 		if (strcmp(name, "global-name") == 0) {
 			filter = SB_FILTER_MACH_GLOBAL_NAME;
@@ -1376,6 +1398,10 @@ compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 			fail(c, form->items[i]->line, "unknown operation '%s'", form->items[i]->text);
 			return;
 		}
+		if (!c->supports_iokit_open)
+			bits &= ~SB_OP_IOKIT_OPEN;
+		if (bits == SB_OP_IOKIT_OPEN)
+			c->has_iokit_open = true;
 		if (bits == SB_OP_SIGNAL) {
 			c->has_signal = true;
 		} else if (bits == SB_OP_MACH_LOOKUP) {
@@ -1907,6 +1933,12 @@ sbpl_compile(const char *source, const char *const parameters[], const char *imp
 	*size = 0;
 	*error = NULL;
 
+	int version = 0;
+	size_t version_size = sizeof(version);
+	c.supports_iokit_open =
+	    sysctlbyname("kern.brackish.sandbox_profile_version", &version, &version_size, NULL, 0) == 0 &&
+	    version >= SB_PROFILE_VERSION_IOKIT_OPEN;
+
 	compile_source(&c, source, NULL, 0);
 	if (!c.failed && c.window_server_socket != NULL) {
 		emit_rule(&c, c.window_server_line, SB_OP_NETWORK_OUTBOUND, SB_ACTION_ALLOW, SB_FILTER_UNIX_LITERAL,
@@ -1918,15 +1950,18 @@ sbpl_compile(const char *source, const char *const parameters[], const char *imp
 		if (!c.has_mach_lookup) {
 			supported_ops &= ~SB_OP_MACH_LOOKUP;
 		}
+		if (c.has_iokit_open)
+			supported_ops |= SB_OP_IOKIT_OPEN;
 		for (size_t i = 0; i < c.rule_count; i++) {
 			c.rules[i].ops &= supported_ops;
 		}
 		size_t rules_size = c.rule_count * sizeof(struct sb_rule);
 		struct sb_profile_header header = {
 			.magic = SB_PROFILE_MAGIC,
-			.version = c.has_transport ? SB_PROFILE_VERSION_TRANSPORT :
+			.version = c.has_iokit_open ? SB_PROFILE_VERSION_IOKIT_OPEN :
+			    (c.has_transport ? SB_PROFILE_VERSION_TRANSPORT :
 			    (c.has_mach_lookup ? SB_PROFILE_VERSION_MACH :
-			    (c.has_signal ? SB_PROFILE_VERSION_SIGNAL : SB_PROFILE_VERSION)),
+			    (c.has_signal ? SB_PROFILE_VERSION_SIGNAL : SB_PROFILE_VERSION))),
 			.default_action = SB_ACTION_ALLOW,
 			.rule_count = (uint32_t)c.rule_count,
 			.strings_size = (uint32_t)c.strings_size,

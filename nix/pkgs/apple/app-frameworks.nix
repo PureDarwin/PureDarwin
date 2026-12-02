@@ -4,6 +4,7 @@
 , nativeLd
 , appleSdk
 , libSystem
+, libsandbox
 , libobjc
 , corefoundation
 , foundation
@@ -215,9 +216,7 @@ stdenv.mkDerivation {
     $CC $LDFLAGS -install_name /System/Library/PrivateFrameworks/RecapPerformanceTesting.framework/Versions/A/RecapPerformanceTesting RecapPerformanceTesting.o -lFoundation -lobjc -lSystem -o RecapPerformanceTesting
     # TrustEvaluationAgent: linked by openssl, which calls nothing in it
     $CC $LDFLAGS -install_name /System/Library/PrivateFrameworks/TrustEvaluationAgent.framework/Versions/A/TrustEvaluationAgent empty.o -lSystem -o TrustEvaluationAgent
-    # libsandbox's compile-then-apply calls over libSystem's sandbox_init, power metrics with no samples, bzip2
-    $CC $CFLAGS -c ${srcs.libsandbox1}/libsandbox1.c -o libsandbox1.o
-    $CC $LDFLAGS -install_name /usr/lib/libsandbox.1.dylib libsandbox1.o -lSystem -o libsandbox.1.dylib
+    # Power metrics with no samples, and bzip2.
     $CC $LDFLAGS -install_name /usr/lib/libpmenergy.dylib empty.o -lSystem -o libpmenergy.dylib
     $CC $LDFLAGS -install_name /usr/lib/libpmsample.dylib empty.o -lSystem -o libpmsample.dylib
     $CC $LDFLAGS -install_name /usr/lib/libbz2.1.0.dylib -compatibility_version 1 -current_version 1.0.8 \
@@ -286,7 +285,8 @@ EOF
       ln -s A $out/System/Library/Frameworks/$f.framework/Versions/Current
       ln -s Versions/Current/$f $out/System/Library/Frameworks/$f.framework/$f
     done
-    for l in libsandbox.1 libpmenergy libpmsample libbz2.1.0; do install -Dm755 $l.dylib $out/usr/lib/$l.dylib; done
+    install -Dm755 ${libsandbox}/usr/lib/libsandbox.1.dylib "$out/usr/lib/libsandbox.1.dylib"
+    for l in libpmenergy libpmsample libbz2.1.0; do install -Dm755 $l.dylib $out/usr/lib/$l.dylib; done
     ln -s libbz2.1.0.dylib $out/usr/lib/libbz2.dylib
     install -Dm755 libbsm.0.dylib $out/usr/lib/libbsm.0.dylib
     ln -s libbsm.0.dylib $out/usr/lib/libbsm.dylib
