@@ -19,29 +19,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen, NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext, NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar, NSWindowAnimationContext, NSTrackingArea, NSThemeFrame, NSWindowController, NSMenuItem, CARenderer;
 
-enum {
-    NSBorderlessWindowMask = 0x00,
-    NSTitledWindowMask = 0x01,
-    NSClosableWindowMask = 0x02,
-    NSMiniaturizableWindowMask = 0x04,
-    NSResizableWindowMask = 0x08,
-    NSTexturedBackgroundWindowMask = 0x100,
-    NSFullScreenWindowMask = 1 << 14,
-    NSFullSizeContentViewWindowMask = 1 << 15,
-};
+NS_ASSUME_NONNULL_BEGIN
 
-// the 10.12 spellings of the same masks, so current Apple sample code compiles.
-typedef NSUInteger NSWindowStyleMask;
-enum {
-    NSWindowStyleMaskBorderless = NSBorderlessWindowMask,
-    NSWindowStyleMaskTitled = NSTitledWindowMask,
-    NSWindowStyleMaskClosable = NSClosableWindowMask,
-    NSWindowStyleMaskMiniaturizable = NSMiniaturizableWindowMask,
-    NSWindowStyleMaskResizable = NSResizableWindowMask,
-    NSWindowStyleMaskTexturedBackground = NSTexturedBackgroundWindowMask,
-    NSWindowStyleMaskFullScreen = NSFullScreenWindowMask,
-    NSWindowStyleMaskFullSizeContentView = NSFullSizeContentViewWindowMask,
-};
+
+typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
+    NSWindowStyleMaskBorderless = 0,
+    NSWindowStyleMaskTitled = 1 << 0,
+    NSWindowStyleMaskClosable = 1 << 1,
+    NSWindowStyleMaskMiniaturizable = 1 << 2,
+    NSWindowStyleMaskResizable = 1 << 3,
+    NSWindowStyleMaskUtilityWindow = 1 << 4,
+    NSWindowStyleMaskDocModalWindow = 1 << 6,
+    NSWindowStyleMaskNonactivatingPanel = 1 << 7,
+    NSWindowStyleMaskTexturedBackground = 1 << 8,
+    NSWindowStyleMaskUnifiedTitleAndToolbar = 1 << 12,
+    NSWindowStyleMaskHUDWindow = 1 << 13,
+    NSWindowStyleMaskFullScreen = 1 << 14,
+    NSWindowStyleMaskFullSizeContentView = 1 << 15,
+} NS_SWIFT_NAME(NSWindow.StyleMask);
+
+// the spellings from before 10.12
+#define NSBorderlessWindowMask NSWindowStyleMaskBorderless
+#define NSTitledWindowMask NSWindowStyleMaskTitled
+#define NSClosableWindowMask NSWindowStyleMaskClosable
+#define NSMiniaturizableWindowMask NSWindowStyleMaskMiniaturizable
+#define NSResizableWindowMask NSWindowStyleMaskResizable
+#define NSTexturedBackgroundWindowMask NSWindowStyleMaskTexturedBackground
+#define NSFullScreenWindowMask NSWindowStyleMaskFullScreen
+#define NSFullSizeContentViewWindowMask NSWindowStyleMaskFullSizeContentView
 
 typedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {
     NSWindowToolbarStyleAutomatic = 0,
@@ -56,13 +61,13 @@ typedef NS_ENUM(NSInteger, NSWindowTitleVisibility) {
     NSWindowTitleHidden = 1,
 };
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
     NSBackingStoreRetained = 0,
     NSBackingStoreNonretained = 1,
     NSBackingStoreBuffered = 2,
-} NSBackingStoreType;
+} NS_SWIFT_NAME(NSWindow.BackingStoreType);
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSWindowButton) {
     NSWindowCloseButton,
     NSWindowMiniaturizeButton,
     NSWindowZoomButton,
@@ -70,7 +75,7 @@ typedef enum {
     NSWindowDocumentIconButton,
     NSWindowDocumentVersionsButton = 6,
     NSWindowFullScreenButton = 7,
-} NSWindowButton;
+} NS_SWIFT_NAME(NSWindow.ButtonType);
 
 // whether any part of a window can be seen
 typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) {
@@ -91,20 +96,19 @@ enum {
 typedef NSUInteger NSWindowBackingLocation;
 
 // the levels themselves, what CGWindowLevelForKey returns, so apps built against Apple's SDK agree with ours
-enum {
-    NSDesktopWindowLevel = INT32_MIN + 25,
-    NSBackstopMenuLevel = -20,
-    NSNormalWindowLevel = 0,
-    NSDockWindowLevel = 20,
-    NSFloatingWindowLevel = 3,
-    NSSubmenuWindowLevel = 3,
-    NSTornOffMenuWindowLevel = 3,
-    NSMainMenuWindowLevel = 24,
-    NSStatusWindowLevel = 25,
-    NSModalPanelWindowLevel = 8,
-    NSPopUpMenuWindowLevel = 101,
-    NSScreenSaverWindowLevel = 1000,
-};
+typedef NSInteger NSWindowLevel NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSWindow.Level);
+static const NSWindowLevel NSDesktopWindowLevel NS_SWIFT_NAME(NSWindow.Level.desktop) = INT32_MIN + 25;
+static const NSWindowLevel NSBackstopMenuLevel NS_SWIFT_NAME(NSWindow.Level.backstopMenu) = -20;
+static const NSWindowLevel NSNormalWindowLevel NS_SWIFT_NAME(NSWindow.Level.normal) = 0;
+static const NSWindowLevel NSDockWindowLevel NS_SWIFT_NAME(NSWindow.Level.dock) = 20;
+static const NSWindowLevel NSFloatingWindowLevel NS_SWIFT_NAME(NSWindow.Level.floating) = 3;
+static const NSWindowLevel NSSubmenuWindowLevel NS_SWIFT_NAME(NSWindow.Level.submenu) = 3;
+static const NSWindowLevel NSTornOffMenuWindowLevel NS_SWIFT_NAME(NSWindow.Level.tornOffMenu) = 3;
+static const NSWindowLevel NSMainMenuWindowLevel NS_SWIFT_NAME(NSWindow.Level.mainMenu) = 24;
+static const NSWindowLevel NSStatusWindowLevel NS_SWIFT_NAME(NSWindow.Level.statusBar) = 25;
+static const NSWindowLevel NSModalPanelWindowLevel NS_SWIFT_NAME(NSWindow.Level.modalPanel) = 8;
+static const NSWindowLevel NSPopUpMenuWindowLevel NS_SWIFT_NAME(NSWindow.Level.popUpMenu) = 101;
+static const NSWindowLevel NSScreenSaverWindowLevel NS_SWIFT_NAME(NSWindow.Level.screenSaver) = 1000;
 
 enum {
     NSWindowCollectionBehaviorDefault = 0x00,
@@ -134,6 +138,11 @@ enum {
 typedef NSUInteger NSWindowSharingType;
 
 typedef int NSSelectionDirection;
+enum {
+    NSDirectSelection = 0,
+    NSSelectingNext = 1,
+    NSSelectingPrevious = 2
+};
 
 APPKIT_EXPORT NSString *const NSWindowDidBecomeKeyNotification;
 APPKIT_EXPORT NSString *const NSWindowDidChangeBackingPropertiesNotification;
@@ -230,6 +239,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
     BOOL _isOpaque;
     BOOL _isVisible;
+    BOOL _lastOcclusionVisible;
     BOOL _isDocumentEdited;
     BOOL _makeSureIsOnAScreen;
 
@@ -306,18 +316,18 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 + (NSWindowDepth)defaultDepthLimit;
 @property(class) BOOL allowsAutomaticWindowTabbing;
 
-+ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask;
-+ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(unsigned)styleMask;
-+ (CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(unsigned)styleMask;
++ (NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask;
++ (NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask;
++ (CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask;
 + (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)window;
 + (NSArray *)windowNumbersWithOptions:(NSWindowNumberListOptions)options;
 + (void)removeFrameUsingName:(NSString *)name;
 
-+ (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask;
++ (NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(NSWindowStyleMask)styleMask;
 + (void)menuChanged:(NSMenu *)menu;
 
-- initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer;
-- initWithContentRect:(NSRect)contentRect styleMask:(unsigned)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen;
+- (instancetype)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(nullable NSScreen *)screen NS_DESIGNATED_INITIALIZER;
 - (NSWindow *)initWithWindowRef:(void *)carbonRef;
 
 - (NSGraphicsContext *)graphicsContext;
@@ -326,16 +336,16 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (BOOL)allowsConcurrentViewDrawing;
 - (void)setAllowsConcurrentViewDrawing:(BOOL)allows;
 
-- (NSView *)contentView;
-- (id)delegate;
+- (nullable NSView *)contentView;
+- (nullable id)delegate;
 
 - (NSString *)title;
 - (NSString *)representedFilename;
-- (NSURL *)representedURL;
+- (nullable NSURL *)representedURL;
 
-- (NSInteger)level;
+- (NSWindowLevel)level;
 - (NSRect)frame;
-- (unsigned)styleMask;
+- (NSWindowStyleMask)styleMask;
 - (NSBackingStoreType)backingType;
 - (NSWindowBackingLocation)preferredBackingLocation;
 - (void)setPreferredBackingLocation:(NSWindowBackingLocation)location;
@@ -379,7 +389,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (BOOL)autorecalculatesContentBorderThicknessForEdge:(NSRectEdge)edge;
 - (CGFloat)contentBorderThicknessForEdge:(NSRectEdge)edge;
 
-- (NSImage *)miniwindowImage;
+- (nullable NSImage *)miniwindowImage;
 - (NSString *)miniwindowTitle;
 - (NSDockTile *)dockTile;
 - (NSColor *)backgroundColor;
@@ -388,16 +398,16 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (NSSize)resizeIncrements;
 - (NSSize)contentResizeIncrements;
 - (BOOL)preservesContentDuringLiveResize;
-- (NSToolbar *)toolbar;
-- (NSView *)initialFirstResponder;
+- (nullable NSToolbar *)toolbar;
+- (nullable NSView *)initialFirstResponder;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)setFrame:(NSRect)frame display:(BOOL)display;
 - (void)setFrame:(NSRect)frame display:(BOOL)display animate:(BOOL)flag;
 - (void)setContentSize:(NSSize)contentSize;
 - (void)setFrameOrigin:(NSPoint)point;
 - (void)setFrameTopLeftPoint:(NSPoint)point;
-- (void)setStyleMask:(NSUInteger)styleMask;
+- (void)setStyleMask:(NSWindowStyleMask)styleMask;
 - (void)setMinSize:(NSSize)size;
 - (void)setMaxSize:(NSSize)size;
 - (void)setContentMinSize:(NSSize)value;
@@ -438,7 +448,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)setCanHide:(BOOL)value;
 - (void)setCanBecomeVisibleWithoutLogin:(BOOL)flag;
 - (void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior;
-- (void)setLevel:(NSInteger)value;
+- (void)setLevel:(NSWindowLevel)value;
 - (void)setOpaque:(BOOL)value;
 - (void)setParentWindow:(NSWindow *)value;
 - (void)setPreservesContentDuringLiveResize:(BOOL)value;
@@ -467,19 +477,19 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (int)resizeFlags;
 - (CGFloat)userSpaceScaleFactor;
 - (CGFloat)backingScaleFactor;
-- (NSResponder *)firstResponder;
+- (nullable NSResponder *)firstResponder;
 
-- (NSButton *)standardWindowButton:(NSWindowButton)value;
-- (NSButtonCell *)defaultButtonCell;
-- (NSWindow *)attachedSheet;
+- (nullable NSButton *)standardWindowButton:(NSWindowButton)value;
+- (nullable NSButtonCell *)defaultButtonCell;
+- (nullable NSWindow *)attachedSheet;
 
-- (id)windowController;
+- (nullable id)windowController;
 - (NSArray *)drawers;
 
 - (NSInteger)windowNumber;
 - (int)gState;
-- (NSScreen *)screen;
-- (NSScreen *)deepestScreen;
+- (nullable NSScreen *)screen;
+- (nullable NSScreen *)deepestScreen;
 - (NSColorSpace *)colorSpace;
 - (void)setColorSpace:(NSColorSpace *)newColorSpace;
 - (BOOL)isOnActiveSpace;
@@ -511,25 +521,25 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (NSRect)contentRectForFrameRect:(NSRect)rect;
 - (NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen;
 
-- (NSWindow *)parentWindow;
-- (NSArray *)childWindows;
+- (nullable NSWindow *)parentWindow;
+- (nullable NSArray *)childWindows;
 - (void)addChildWindow:(NSWindow *)child ordered:(NSWindowOrderingMode)ordered;
 - (void)removeChildWindow:(NSWindow *)child;
 
-- (BOOL)makeFirstResponder:(NSResponder *)responder;
+- (BOOL)makeFirstResponder:(nullable NSResponder *)responder;
 
-- (void)makeKeyWindow;
+- (void)makeKeyWindow NS_SWIFT_NAME(makeKey());
 - (void)makeMainWindow;
 
-- (void)becomeKeyWindow;
+- (void)becomeKeyWindow NS_SWIFT_NAME(becomeKey());
 - (void)resignKeyWindow;
 - (void)becomeMainWindow;
 - (void)resignMainWindow;
 
 - (NSTimeInterval)animationResizeTime:(NSRect)frame;
 
-- (void)selectNextKeyView:sender;
-- (void)selectPreviousKeyView:sender;
+- (void)selectNextKeyView:(id)sender;
+- (void)selectPreviousKeyView:(id)sender;
 - (void)selectKeyViewFollowingView:(NSView *)view;
 - (void)selectKeyViewPrecedingView:(NSView *)view;
 - (void)recalculateKeyViewLoop;
@@ -538,8 +548,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)disableKeyEquivalentForDefaultButtonCell;
 - (void)enableKeyEquivalentForDefaultButtonCell;
 
-- (NSText *)fieldEditor:(BOOL)create forObject:object;
-- (void)endEditingFor:object;
+- (nullable NSText *)fieldEditor:(BOOL)create forObject:(id)object;
+- (void)endEditingFor:(id)object;
 
 - (void)disableScreenUpdatesUntilFlush;
 - (void)useOptimizedDrawing:(BOOL)flag;
@@ -569,18 +579,20 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)center;
 - (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo;
 - (void)orderFrontRegardless;
+- (NSInteger)orderedIndex;
+- (void)setOrderedIndex:(NSInteger)index;
 
 - (NSPoint)mouseLocationOutsideOfEventStream;
 
-- (NSEvent *)currentEvent;
-- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
-- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
+- (nullable NSEvent *)currentEvent;
+- (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask;
+- (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
 - (void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)event;
 
 - (void)sendEvent:(NSEvent *)event;
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;
 
-- (BOOL)tryToPerform:(SEL)selector with:object;
+- (BOOL)tryToPerform:(SEL)selector with:(id)object;
 - (void)keyDown:(NSEvent *)event;
 
 - (NSPoint)cascadeTopLeftFromPoint:(NSPoint)topLeftPoint;
@@ -591,29 +603,29 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)registerForDraggedTypes:(NSArray *)types;
 - (void)unregisterDraggedTypes;
 
-- (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:source slideBack:(BOOL)slideBack;
+- (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:(id)source slideBack:(BOOL)slideBack;
 
 - validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
 
 - (void)update;
 
-- (void)makeKeyAndOrderFront:sender;
-- (void)orderFront:sender;
-- (void)orderBack:sender;
-- (void)orderOut:sender;
+- (void)makeKeyAndOrderFront:(nullable id)sender;
+- (void)orderFront:(nullable id)sender;
+- (void)orderBack:(id)sender;
+- (void)orderOut:(id)sender;
 
-- (void)performClose:sender;
-- (void)performMiniaturize:sender;
-- (void)performZoom:sender;
+- (void)performClose:(id)sender;
+- (void)performMiniaturize:(id)sender;
+- (void)performZoom:(id)sender;
 
-- (void)zoom:sender;
-- (void)toggleFullScreen:sender;
-- (void)miniaturize:sender;
-- (void)deminiaturize:sender;
-- (void)print:sender;
+- (void)zoom:(id)sender;
+- (void)toggleFullScreen:(id)sender;
+- (void)miniaturize:(id)sender;
+- (void)deminiaturize:(id)sender;
+- (void)print:(id)sender;
 
-- (void)toggleToolbarShown:sender;
-- (void)runToolbarCustomizationPalette:sender;
+- (void)toggleToolbarShown:(id)sender;
+- (void)runToolbarCustomizationPalette:(id)sender;
 
 
 /* PureDarwin: the window server's view of a window; windowNumber 0 asks for
@@ -633,7 +645,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)windowDidExpose:(NSNotification *)note;
 - (BOOL)windowShouldZoom:(NSWindow *)sender toFrame:(NSRect)frame;
 
-- windowWillReturnFieldEditor:(NSWindow *)sender toObject:object;
+- windowWillReturnFieldEditor:(NSWindow *)sender toObject:(id)object;
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)sender defaultFrame:(NSRect)frame;
 
@@ -650,7 +662,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (NSSize)windowWillResize:(NSWindow *)sender toSize:(NSSize)size;
 - (void)windowDidResize:(NSNotification *)note;
 - (void)windowDidUpdate:(NSNotification *)note;
-- (BOOL)windowShouldClose:sender;
+- (BOOL)windowShouldClose:(id)sender;
 - (void)windowWillClose:(NSNotification *)note;
 
 - (id)platformWindow;
@@ -659,7 +671,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
 // the look this window and what it contains draw with, inherited when unset
 @interface NSWindow (NSAppearance) <NSAppearanceCustomization>
-@property(strong) NSAppearance *appearance;
+@property(strong, nullable) NSAppearance *appearance;
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @end
 
@@ -668,3 +680,6 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 APPKIT_EXPORT NSString *const NSWindowWillAnimateNotification;
 APPKIT_EXPORT NSString *const NSWindowAnimatingNotification;
 APPKIT_EXPORT NSString *const NSWindowDidAnimateNotification;
+
+
+NS_ASSUME_NONNULL_END

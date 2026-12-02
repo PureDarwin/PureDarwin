@@ -4,15 +4,16 @@
 @implementation NSWindow(scripting)
 
 -(NSInteger)orderedIndex {
-   NSInteger result=[[NSApp orderedWindows] indexOfObjectIdenticalTo:self];
-   
-   /* Documentation says orderedIndex is zero based, but tests say it is 1 based
-      Possible there is a window at 0 which is not in -[NSApp windows] ? Either way, available windows are 1 based.
-    */
-   if(result!=NSNotFound)
-    result+=1;
+    return [[NSApp _orderedWindowNumbers] indexOfObject:@([self windowNumber])];
+}
 
-   return result;
+-(void)setOrderedIndex:(NSInteger)index {
+    NSMutableArray *ordered = [NSApp _orderedWindowNumbers];
+    NSNumber *number = @([self windowNumber]);
+    if (![ordered containsObject:number])
+        return;
+    [ordered removeObject:number];
+    [ordered insertObject:number atIndex:MIN((NSUInteger)MAX(index, 0), [ordered count])];
 }
 
 @end

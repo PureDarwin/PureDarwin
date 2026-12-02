@@ -16,11 +16,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSSelectInputSource.h>
 #import <Foundation/NSConnection.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTextView.h>
+#import <AppKit/NSLayoutConstraint.h>
+#include <stdarg.h>
+#import <QuartzCore/CALayer.h>
+static void launchTrace(const char *format,...);
 #include <dlfcn.h>
 #include <errno.h>
 #import <AppKit/NSWindow-Private.h>
+#import "NSWindowMenuBar.h"
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSMenu.h>
+
+// in NSMenuView.m
+@interface NSMenu (PDCancelTracking)
++ (void)_pdCancelTracking;
+@end
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSModalSessionX.h>
@@ -116,10 +130,15 @@ NSString * const NSApplicationDidChangeScreenParametersNotification=@"NSApplicat
 
 #import "PDMenuServer.h"
 
+extern NSImage *PDMissingApplicationIcon(void);
+
 static NSConnection *pdMenuClientConnection;
 static id pdMenuServerProxy;
 static NSString *pdMenuClientName;
 static BOOL pdMenuNeedsPublish = YES;
+// what the menu bar last got, so an item refreshed to the same state is not sent again
+static NSDictionary *pdMenuLastPublished;
+static NSUInteger pdMenuLastWindowCount;
 static NSTimeInterval pdMenuNextAttempt;
 static NSTimeInterval pdMenuNextValidate;
 static BOOL pdMenuLoggedWaitingForMenu;
@@ -180,7 +199,7 @@ static void _NSApplicationWebPump(void) {
 
 @implementation NSApplication
 
-id NSApp=nil;
+NSApplication *NSApp=nil;
 
 +(NSApplication *)sharedApplication {
 
@@ -230,17 +249,18 @@ id NSApp=nil;
    }
 }
 
-static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
+// the menu bar names items by their place in a walk of the menu, the order _numberMenuCopy numbers them in,
+// so the app's own tags are left as it set them
+static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
     NSArray *items = [root itemArray];
-    NSMenuItem *item = nil;
     for(int i = 0; i < [items count]; ++i) {
-        item = [items objectAtIndex:i];
-        if([item tag] == tag)
+        NSMenuItem *item = [items objectAtIndex:i];
+        if((*next)++ == number)
             return item;
         if([item hasSubmenu]) {
-            item = itemWithTag([item submenu], tag);
-            if(item)
-                return item;
+            NSMenuItem *found = itemWithMenuNumber([item submenu], number, next);
+            if(found)
+                return found;
         }
     }
     return nil;
@@ -348,6 +368,10 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                         [window performSelectorOnMainThread:@selector(_serverDidMoveTo:)
                                                                  withObject:[NSValue valueWithPoint:NSMakePoint(me.x, me.y)]
                                                               waitUntilDone:NO];
+                                    break;
+                                // the compositor dismissed a menu, the tracking loop sees the flag on its next wait
+                                case WS_EVENT_POPUP_DONE:
+                                    [NSMenu _pdCancelTracking];
                                     break;
                                 // visibleFrame follows the compositor's usable area, as macOS follows the dock
                                 case WS_EVENT_USABLE_AREA:
@@ -577,11 +601,12 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                 break;
                             }
                             memcpy(&itemID, msg.data, sizeof(itemID));
-                            NSMenuItem *item = itemWithTag(_mainMenu, itemID);
+                            int next = 1;
+                            NSMenuItem *item = itemWithMenuNumber(_mainMenu, itemID, &next);
                             if(item != nil)
                                 [self sendAction:[item action] to:[item target] from:item];
                             else
-                                NSLog(@"Error: cannot find menu item with tag %d!", itemID);
+                                NSLog(@"Error: cannot find menu item number %d!", itemID);
                             break;
                         }
                         case CODE_ACTIVATION_STATE:
@@ -707,6 +732,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
    _display=[[NSDisplay currentDisplay] retain];
 
    _windows=[[NSMutableArray new] retain];
+   _orderedWindows=[NSMutableArray new];
    _mainMenu=nil;
 
     NSBundle *mainBundle = [NSBundle mainBundle];
@@ -747,6 +773,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 
 -(void)dealloc {
     objc_storeWeak(&_delegate, nil);
+    [_orderedWindows release];
     mach_port_deallocate(mach_task_self(),_wsReplyPort);
     [super dealloc];
 }
@@ -811,7 +838,8 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 }
 
 -(NSImage *)applicationIconImage {
-   return _applicationIconImage;
+   // an application with no icon, or whose icon file is not there, gets the generic one
+   return (_applicationIconImage!=nil)?_applicationIconImage:PDMissingApplicationIcon();
 }
 
 -(BOOL)isActiveExcludingWindow:(NSWindow *)exclude {
@@ -873,11 +901,13 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
    return result;
 }
 
--(NSArray *)orderedWindows {
-  extern NSArray *CGSOrderedWindowNumbers();
+-(NSMutableArray *)_orderedWindowNumbers {
+    return _orderedWindows;
+}
 
+-(NSArray *)orderedWindows {
   NSMutableArray *result=[NSMutableArray array];
-  NSArray *numbers=CGSOrderedWindowNumbers();
+  NSArray *numbers=[[_orderedWindows copy] autorelease];
 
   for(NSNumber *number in numbers){
    NSWindow *window=[self windowWithWindowNumber:[number integerValue]];
@@ -952,13 +982,14 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
     }
 }
 
-static int _tagAllMenus(NSMenu *menu, int tag) {
+// numbers the copy sent to the menu bar through its tags, the app's menu keeps its own
+static int _numberMenuCopy(NSMenu *menu, int tag) {
     NSArray *items = [menu itemArray];
     for(int i = 0; i < [items count]; ++i) {
         NSMenuItem *item = [items objectAtIndex:i];
         [item setTag:tag++];
         if([item hasSubmenu])
-            tag = _tagAllMenus([item submenu], tag);
+            tag = _numberMenuCopy([item submenu], tag);
     }
 
     return tag;
@@ -982,6 +1013,15 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
      NSMenu *appleMenu = [[[NSMenu alloc] initApplicationMenu:appName] retain];
      [appleMenuItem setSubmenu:appleMenu];
      [_mainMenu insertItem:appleMenuItem atIndex:0];
+   }
+   // macOS shows the app menu under the application's name whatever the nib calls it, some nibs store a placeholder
+   if([_mainMenu numberOfItems]>0) {
+     NSString *appName=[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
+
+     if(![appName isKindOfClass:[NSString class]] || [appName length]==0)
+       appName=[[NSProcessInfo processInfo] processName];
+     [[_mainMenu itemAtIndex:0] setTitle:appName];
+     [[[_mainMenu itemAtIndex:0] submenu] setTitle:appName];
    }
 
    for(i=0;i<count;i++){
@@ -1081,6 +1121,17 @@ static NSWindow *serverFocusWindow;
     NS_ENDHANDLER
 }
 
+// without a menu bar service the main menu is a strip inside each ordinary window
+- (void)_pdSetInWindowMenus:(BOOL)on
+{
+#if defined(__EMSCRIPTEN__)
+    // a browser page keeps the window as it is, the strip and its resize stall the page loop
+    on = NO;
+#endif
+    for (NSWindow *window in [[_windows copy] autorelease])
+        [window _pdSetMenuStrip:on && [window _pdWantsMenuStrip]];
+}
+
 - (void)_publishMainMenu
 {
     if (pdIsMenuAgent())
@@ -1097,8 +1148,10 @@ static NSWindow *serverFocusWindow;
             NSLog(@"NSApplication: waiting for the menu bar server");
             pdMenuLoggedWaitingForServer = YES;
         }
+        [self _pdSetInWindowMenus:YES];
         return;
     }
+    [self _pdSetInWindowMenus:NO];
 
     NSDictionary *menuData = pdSerializeMenu(_mainMenu);
     BOOL published = NO;
@@ -1115,6 +1168,11 @@ static NSWindow *serverFocusWindow;
         [first setObject:name forKey:@"title"];
         [items replaceObjectAtIndex:0 withObject:first];
         menuData = [NSDictionary dictionaryWithObjectsAndKeys:[menuData objectForKey:@"title"], @"title", items, @"items", nil];
+    }
+
+    if (pdMenuLastPublished != nil && [_windows count] == pdMenuLastWindowCount && [menuData isEqual:pdMenuLastPublished]) {
+        pdMenuNeedsPublish = NO;
+        return;
     }
 
     NS_DURING
@@ -1139,6 +1197,9 @@ static NSWindow *serverFocusWindow;
               (unsigned long)[_mainMenu numberOfItems],
               (unsigned long)[_windows count]);
 
+        [pdMenuLastPublished release];
+        pdMenuLastPublished = [menuData copy];
+        pdMenuLastWindowCount = [_windows count];
         pdMenuNeedsPublish = NO;
     }
 }
@@ -1156,6 +1217,8 @@ static NSWindow *serverFocusWindow;
     [pdMenuServerProxy release];
     pdMenuServerProxy = nil;
     pdMenuNeedsPublish = YES;
+    [pdMenuLastPublished release];
+    pdMenuLastPublished = nil;
     [self _publishMainMenu];
     if (key != nil)
         [self _menuBarActivateWindow:key];
@@ -1278,9 +1341,9 @@ static void pdRunOnMain(void (^work)(void))
     if(_mainMenu == nil)
         return;
 
-    _tagAllMenus(_mainMenu, 1);
     NSMenu *menuCopy = [_mainMenu copy];
     [self _menuEnumerateAndChange:menuCopy];
+    _numberMenuCopy(menuCopy, 1);
 
     NSDictionary *dict = [NSDictionary
         dictionaryWithObjects:@[menuCopy]
@@ -1487,8 +1550,13 @@ static void pdRunOnMain(void (^work)(void))
       } else if ([nsOpen isKindOfClass:[NSArray class]]) {
          openFiles = nsOpen;
       }
+      if(getenv("PD_LAUNCH_TRACE"))
+         launchTrace("PD-LAUNCH open files %lu delegate %s openFile %d openFiles %d\n",(unsigned long)[openFiles count],object_getClassName(_delegate),
+          [_delegate respondsToSelector:@selector(application:openFile:)],[_delegate respondsToSelector:@selector(application:openFiles:)]);
       if ([openFiles count] > 0) {
-         if ([openFiles count] == 1 && [_delegate respondsToSelector: @selector(application:openFile:)]) {
+         // a delegate that takes a list gets it for one file too, application:openFile: is for those that only take one
+         if ([openFiles count] == 1 && ![_delegate respondsToSelector: @selector(application:openFiles:)] &&
+             [_delegate respondsToSelector: @selector(application:openFile:)]) {
 
             if([_delegate application: self openFile: [openFiles lastObject]]) {
                opened = YES;
@@ -1504,10 +1572,101 @@ static void pdRunOnMain(void (^work)(void))
                }
             }
          }
+         // files the delegate does not take go to the document controller, as on macOS
+         if (!opened && [[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"] count] > 0) {
+            NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+            for (NSString *aFile in openFiles) {
+               NSError *error = nil;
+               id doc = [controller openDocumentWithContentsOfURL:[NSURL fileURLWithPath:aFile] display:YES error:&error];
+               if(getenv("PD_LAUNCH_TRACE"))
+                  launchTrace("PD-LAUNCH document controller opened %s: %s\n",[aFile fileSystemRepresentation],doc ? object_getClassName(doc) : [[error description] UTF8String] ?: "nil");
+               opened |= doc != nil;
+            }
+         }
       }
       [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
    }
    return opened;
+}
+
+// PD_LAUNCH_TRACE: how launch opens files, to stderr and to /tmp/pd-launch.log for apps that redirect stderr
+static void launchTrace(const char *format,...){
+   va_list args;
+   FILE   *file=fopen("/tmp/pd-launch.log","a");
+
+   va_start(args,format);
+   if(file!=NULL){
+    vfprintf(file,format,args);
+    fclose(file);
+   }
+   va_end(args);
+   va_start(args,format);
+   vfprintf(stderr,format,args);
+   va_end(args);
+}
+
+// PD_VIEW_DUMP=1: every window view tree on stderr, PD_VIEW_DELAY (25) seconds after launch and 35 s later
+static void dumpLayerTree(CALayer *layer,int depth){
+   if(layer==nil)
+    return;
+   CGRect f=[layer frame];
+
+   fprintf(stderr,"PD-VIEWS %*s layer %s frame %g,%g %gx%g hidden %d sublayers %lu\n",depth*2,"",object_getClassName(layer),f.origin.x,f.origin.y,f.size.width,f.size.height,
+    [layer isHidden],(unsigned long)[[layer sublayers] count]);
+   for(CALayer *sub in [layer sublayers])
+    dumpLayerTree(sub,depth+1);
+}
+
+static void dumpViewTree(NSView *view,int depth){
+   NSRect f=[view frame];
+
+   fprintf(stderr,"PD-VIEWS %*s%s frame %g,%g %gx%g hidden %d subviews %lu constraints %lu needsDisplay %d\n",depth*2,"",object_getClassName(view),
+    f.origin.x,f.origin.y,f.size.width,f.size.height,[view isHidden],(unsigned long)[[view subviews] count],
+    (unsigned long)[[view constraints] count],[view needsDisplay]);
+   if([view isKindOfClass:[NSTextView class]]){
+    NSTextView *text=(NSTextView *)view;
+    NSLayoutManager *layout=[text layoutManager];
+
+    fprintf(stderr,"PD-VIEWS %*s  storage %p length %lu layout manager %p glyphs %lu container %gx%g\n",depth*2,"",[text textStorage],
+     (unsigned long)[[text textStorage] length],layout,(unsigned long)[layout numberOfGlyphs],[[text textContainer] containerSize].width,[[text textContainer] containerSize].height);
+    NSTextStorage *storage=[text textStorage];
+    NSUInteger at=0;
+    while(at<[storage length]){
+     NSRange run;
+     NSDictionary *attributes=[storage attributesAtIndex:at effectiveRange:&run];
+     fprintf(stderr,"PD-VIEWS %*s  run %lu+%lu font %s %g %p keys %s\n",depth*2,"",(unsigned long)run.location,(unsigned long)run.length,
+      [[[attributes objectForKey:NSFontAttributeName] fontName] UTF8String],[[attributes objectForKey:NSFontAttributeName] pointSize],
+      [attributes objectForKey:NSFontAttributeName],[[[attributes allKeys] componentsJoinedByString:@","] UTF8String]);
+     at=NSMaxRange(run);
+    }
+   }
+   dumpLayerTree([view layer],depth+1);
+   if(getenv("PD_VIEW_DUMP")[0]>='2')
+    for(NSLayoutConstraint *c in [view constraints])
+     fprintf(stderr,"PD-VIEWS %*s  constraint %s.%d %d %s.%d x%g +%g prio %g active %d\n",depth*2,"",c.firstItem?object_getClassName(c.firstItem):"-",(int)c.firstAttribute,
+      (int)c.relation,c.secondItem?object_getClassName(c.secondItem):"-",(int)c.secondAttribute,c.multiplier,c.constant,c.priority,c.isActive);
+   for(NSView *sub in [view subviews])
+    dumpViewTree(sub,depth+1);
+}
+
+-(void)_pdDumpViews {
+   static int calls;
+
+   for(NSWindow *window in [self windows]){
+    NSRect f=[window frame];
+
+    fprintf(stderr,"PD-VIEWS window %s %s visible %d frame %g,%g %gx%g level %d\n",object_getClassName(window),[[window title] UTF8String],[window isVisible],
+     f.origin.x,f.origin.y,f.size.width,f.size.height,(int)[window level]);
+    if([window isVisible])
+     dumpViewTree([window contentView],1);
+   }
+   // PD_VIEW_DUMP=3 also hides the windows of a document-less editor, to see what sits behind them
+   if(calls==1 && getenv("PD_VIEW_DUMP")[0]=='3')
+    for(NSWindow *window in [[[self windows] copy] autorelease])
+     if([window isVisible] && [[window title] rangeOfString:@"no documents"].length>0)
+      [window orderOut:nil];
+   if(++calls<2)
+    [self performSelector:@selector(_pdDumpViews) withObject:nil afterDelay:35.0];
 }
 
 -(void)finishLaunching {
@@ -1515,6 +1674,8 @@ static void pdRunOnMain(void (^work)(void))
    BOOL               needsUntitled=YES;
 
    [self _listenForOtherApplications];
+   if(getenv("PD_VIEW_DUMP"))
+    [self performSelector:@selector(_pdDumpViews) withObject:nil afterDelay:getenv("PD_VIEW_DELAY")?atof(getenv("PD_VIEW_DELAY")):25.0];
 
    // a menu bar that restarts starts empty, so publish to it again
    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(_menuServerStarted:)
@@ -1557,6 +1718,8 @@ static void pdRunOnMain(void (^work)(void))
    if ([self openFiles]) {
       needsUntitled = NO;
    }
+   if(getenv("PD_LAUNCH_TRACE"))
+    launchTrace("PD-LAUNCH launch needsUntitled %d\n",needsUntitled);
 
    if(needsUntitled)
     [self _openUntitledFile:controller];
@@ -1574,22 +1737,34 @@ static void pdRunOnMain(void (^work)(void))
 -(void)_openUntitledFile:(NSDocumentController *)controller {
    BOOL needsUntitled=YES;
 
+   if(getenv("PD_LAUNCH_TRACE"))
+    launchTrace("PD-LAUNCH untitled file asked, delegate %s\n",object_getClassName(_delegate));
    if(needsUntitled && _delegate &&
       [_delegate respondsToSelector: @selector(applicationShouldOpenUntitledFile:)]) {
        needsUntitled = [_delegate applicationShouldOpenUntitledFile: self];
+       if(getenv("PD_LAUNCH_TRACE"))
+        launchTrace("PD-LAUNCH applicationShouldOpenUntitledFile %d\n",needsUntitled);
    }
 
    if(needsUntitled && _delegate && [_delegate respondsToSelector: @selector(applicationOpenUntitledFile:)]) {
      needsUntitled = ![_delegate applicationOpenUntitledFile: self];
+     if(getenv("PD_LAUNCH_TRACE"))
+      launchTrace("PD-LAUNCH applicationOpenUntitledFile opened %d\n",!needsUntitled);
    }
 
    if(needsUntitled && controller && ![controller documentClassForType:[controller defaultType]]) {
+       if(getenv("PD_LAUNCH_TRACE"))
+        launchTrace("PD-LAUNCH no document class for default type %s (controller %s)\n",[[controller defaultType] UTF8String] ?: "nil",object_getClassName(controller));
        needsUntitled = NO;
    }
 
    if(needsUntitled && controller) {
        [controller _updateRecentDocumentsMenu];
        [controller newDocument: self];
+       if(getenv("PD_LAUNCH_TRACE"))
+        launchTrace("PD-LAUNCH untitled: %lu documents, first %s with %lu window controllers\n",(unsigned long)[[controller documents] count],
+         [[controller documents] count] ? object_getClassName([[controller documents] objectAtIndex:0]) : "none",
+         [[controller documents] count] ? (unsigned long)[[[[controller documents] objectAtIndex:0] windowControllers] count] : 0UL);
    }
 }
 
@@ -1776,9 +1951,11 @@ static void pdRunOnMain(void (^work)(void))
    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
    // the menu bar never asks, so enabled states are revalidated here a few times a second
    // and a change goes out with the next publish
+   // a big menu can take seconds to validate, the wait grows with it so drawing and events still get their share
    if (_mainMenu != nil && now >= pdMenuNextValidate) {
-    pdMenuNextValidate = now + 0.25;
     [_mainMenu update];
+    NSTimeInterval spent = [NSDate timeIntervalSinceReferenceDate] - now;
+    pdMenuNextValidate = now + MIN(MAX(0.25, spent * 8), 30.0);
    }
    if (pdMenuNeedsPublish && now >= pdMenuNextAttempt) {
     pdMenuNextAttempt = now + 0.5;
@@ -2057,7 +2234,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
    return session;
 }
 
--(int)runModalSession:(NSModalSession)session {
+-(NSModalResponse)runModalSession:(NSModalSession)session {
     // an ended session reports aborted, as on macOS
     if([_modalStack indexOfObjectIdenticalTo:session]==NSNotFound)
         return NSRunAbortedResponse;
@@ -2129,7 +2306,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
     [_modalStack removeObjectIdenticalTo:session];
 }
 
--(void)stopModalWithCode:(int)code {
+-(void)stopModalWithCode:(NSModalResponse)code {
     // This should silently ignore any attempt to end a session when there is none.
    [[_modalStack lastObject] stopModalWithCode:code];
 }
@@ -2140,17 +2317,18 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
    NSModalSession session=[self beginModalSessionForWindow:window];
    int result;
 
-   while((result=[NSApp runModalSession:session])==NSRunContinuesResponse){
-    //NSDate *date = [NSDate dateWithTimeIntervalSinceNow:0.1];
-    [[NSRunLoop currentRunLoop] runMode:NSModalPanelRunLoopMode beforeDate:[NSDate distantFuture]];
-   }
+   /* waits for the next event with the window server's input in the mode too, a bare run of the
+      mode would sleep until some timer fired, forever in a panel with no blinking caret. The bound
+      lets a stop that came without an event (a timer, another thread) end the session */
+   while((result=[NSApp runModalSession:session])==NSRunContinuesResponse)
+    [self nextEventMatchingMask:NSAnyEventMask untilDate:[NSDate dateWithTimeIntervalSinceNow:0.5] inMode:NSModalPanelRunLoopMode dequeue:NO];
 
    [self endModalSession:session];
 
    [values setObject:[NSNumber numberWithInteger:result] forKey:@"result"];
 }
 
--(int)runModalForWindow:(NSWindow *)window {
+-(NSModalResponse)runModalForWindow:(NSWindow *)window {
    NSMutableDictionary *values=[NSMutableDictionary dictionary];
 
    [values setObject:window forKey:@"NSWindow"];
@@ -2577,6 +2755,7 @@ standardAboutPanel] retain];
 
 -(void)_removeWindow:(NSWindow *)window {
    pdMenuNeedsPublish=YES;
+    [_orderedWindows removeObject:@([window windowNumber])];
     [_windows removeObject:window];
 }
 

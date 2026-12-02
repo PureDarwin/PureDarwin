@@ -10,6 +10,7 @@
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include "xdg-shell-client-protocol.h"
+#include "alpha-modifier-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "ext-background-effect-v1-client-protocol.h"
 #include <math.h>
@@ -19,6 +20,7 @@
 #include "pd-surface-host-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include <CoreGraphics/CGDirectDisplay_puredarwin.h>
 #include <CoreGraphics/CGWindowLevel.h>
 #include <CoreFoundation/CFBundle.h>
@@ -57,6 +59,14 @@ struct wsWindow {
     struct wl_surface *surface;
     struct xdg_surface *xdgSurface;
     struct xdg_toplevel *toplevel;
+    // a menu or tooltip on a compositor that does not place windows for us, shown next to its parent
+    struct xdg_popup *popup;
+    int popupParentID;
+    int popupGrab;          // a menu popup holding the seat grab
+    struct zxdg_toplevel_decoration_v1 *decoration;
+    // rows at the top AppKit leaves clear for the compositor's title bar, outside the window geometry
+    int titleTop;
+    unsigned int style;
     // where the compositor placed this window, NULL without pd_window_position
     struct pd_window_position_v1 *position;
     // the size of the last configure, until the app has resized to it
@@ -83,6 +93,7 @@ struct wsWindow {
     double x, y, w, h;
     int state;
     int configured;
+    int deferredOffscreenRole;
     // the role's first configure was acknowledged, before that a buffer on the surface is a protocol error
     int acked;
     int layerMapped;
@@ -95,6 +106,7 @@ struct wsWindow {
     int haveSentAnchor;
     // the compositor blurs what is behind the window inside its edges minus blurInset, rounded by blurRadius
     struct ext_background_effect_surface_v1 *blurEffect;
+    struct wp_alpha_modifier_surface_v1 *alphaModifier;
     int blurOn, blurInset, blurRadius, blurDirty;
     int ignoresMouse, inputDirty;
     // -[NSWindow setMouseConfinementRect:] in surface coordinates, confineW 0 for none
@@ -106,6 +118,7 @@ static struct {
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
+    struct wp_alpha_modifier_v1 *alphaManager;
     struct xdg_wm_base *wmBase;
     struct zwlr_layer_shell_v1 *layerShell;
     uint32_t layerShellVersion;
@@ -140,6 +153,8 @@ static struct {
     uint32_t pointerButtonSerial;
     // the newest key, button or focus serial, what wl_data_device.set_selection must quote
     uint32_t inputSerial;
+    // menu popups holding the grab, while there are any keyboard focus moves to them without AppKit hearing of it
+    int popupGrabs;
     struct wl_data_device_manager *dataDeviceManager;
     struct wl_data_device *dataDevice;
     struct wsWindow *windows;
@@ -152,6 +167,11 @@ static struct {
     struct zwlr_output_manager_v1 *outputManager;
     struct pd_window_position_manager_v1 *positionManager;
     uint32_t positionVersion;
+    // an ordinary desktop compositor, not Argon: no window placement, menus become popups of their window
+    int rootless;
+    // the compositor draws title bars, set when it offers xdg-decoration and PD_WS_DECORATIONS is not client
+    int serverDecorations;
+    struct zxdg_decoration_manager_v1 *decorationManager;
     struct pd_surface_host_manager_v1 *surfaceHost;
     struct zwlr_output_head_v1 *head;
     uint32_t outputSerial;
@@ -517,6 +537,8 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
                            const char *interface, uint32_t version) {
     if (strcmp(interface, wl_compositor_interface.name) == 0) {
         ws.compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+    } else if (strcmp(interface, wp_alpha_modifier_v1_interface.name) == 0) {
+        ws.alphaManager = wl_registry_bind(registry, name, &wp_alpha_modifier_v1_interface, 1);
     } else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
         ws.wmBase = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(ws.wmBase, &wmBaseListener, NULL);
@@ -553,6 +575,8 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, pd_window_position_manager_v1_interface.name) == 0) {
         ws.positionVersion = version < 2 ? version : 2;
         ws.positionManager = wl_registry_bind(registry, name, &pd_window_position_manager_v1_interface, ws.positionVersion);
+    } else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0) {
+        ws.decorationManager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(interface, pd_surface_host_manager_v1_interface.name) == 0) {
         ws.surfaceHost = wl_registry_bind(registry, name, &pd_surface_host_manager_v1_interface, 1);
     } else if (strcmp(interface, zwlr_output_manager_v1_interface.name) == 0) {
@@ -626,6 +650,19 @@ static int ensureConnected(void) {
     if (ws.compositor == NULL || ws.wmBase == NULL || ws.shm == NULL) {
         fprintf(stderr, "WindowServer: compositor lacks wl_compositor, xdg_wm_base or wl_shm\n");
         return 0;
+    }
+    // Argon tells each window where it is, any other compositor keeps that to itself
+    {
+        const char *mode = getenv("PD_WS_ROOTLESS");
+
+        ws.rootless = mode != NULL ? atoi(mode) != 0 : ws.positionManager == NULL;
+        mode = getenv("PD_WS_DECORATIONS");
+        ws.serverDecorations = ws.rootless && ws.decorationManager != NULL && (mode == NULL || strcmp(mode, "client") != 0);
+        // AppKit's theme frame reads this to leave the title band to the compositor
+        if (ws.serverDecorations)
+            setenv("PD_WS_SERVER_DECORATIONS", "1", 1);
+        else
+            unsetenv("PD_WS_SERVER_DECORATIONS");
     }
 
     pthread_mutex_init(&ws.queueLock, NULL);
@@ -732,6 +769,9 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
     if (ws.layerShell == NULL) {
         return 0;
     }
+    // without Argon a menu goes next to its window, the screen position AppKit chose means nothing there
+    if (ws.rootless && level >= kWSDockLevel)
+        return 0;
     if (level <= kWSDesktopIconLevel) {
         *layerOut = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
         return 1;
@@ -749,6 +789,14 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
         return 1;
     }
     return 0;
+}
+
+static int windowWantsPopup(int level) {
+    return ws.rootless && level >= kWSDockLevel;
+}
+
+static int windowHasRole(struct wsWindow *window) {
+    return window->layerSurface != NULL || window->toplevel != NULL || window->popup != NULL;
 }
 
 // a layer surface of size zero on an axis it is not anchored on is a protocol error that ends the connection, so a window that has no size yet asks for one point
@@ -1089,7 +1137,7 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, 
     struct timespec start;
 
     // the compositor ends the connection for a buffer on a surface that was never configured
-    if ((window->layerSurface != NULL || window->toplevel != NULL) && !window->acked)
+    if ((windowHasRole(window)) && !window->acked)
         return 0;
     clock_gettime(CLOCK_MONOTONIC, &start);
     pthread_mutex_lock(&ws.pixelsLock);
@@ -1980,6 +2028,9 @@ static void keyboardEnter(void *data, struct wl_keyboard *keyboard, uint32_t ser
         if (w->surface == surface) {
             struct mach_event event = {0};
 
+            // a grabbing menu takes the keyboard, keys still go to the window AppKit has as key
+            if (w->popupGrab)
+                break;
             ws.focusWindowID = w->windowID;
             if (w->toplevel != NULL) {
                 ws.activeAppWindowID = w->windowID;
@@ -2006,6 +2057,10 @@ static void keyboardLeave(void *data, struct wl_keyboard *keyboard, uint32_t ser
     for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
         if (w->surface == surface) {
             struct mach_event event = {0};
+
+            // the keyboard going to (or coming back from) a grabbing menu of this application
+            if (w->popup != NULL || ws.popupGrabs > 0)
+                break;
 
             event.windowID = w->windowID;
             event.code = WS_EVENT_FOCUS_LOST;
@@ -2352,6 +2407,8 @@ static void toplevelConfigure(void *data, struct xdg_toplevel *toplevel,
     if (getenv("PD_WS_TRACE") != NULL)
         fprintf(stderr, "WindowServer: toplevel %d configure %dx%d (now %gx%g)\n",
                 window->windowID, width, height, window->w, window->h);
+    if (height > 0)
+        height += window->titleTop;
     if (width <= 0 || height <= 0 || (width == (int32_t)window->w && height == (int32_t)window->h))
         return;
 
@@ -2430,6 +2487,113 @@ static void windowSetPanelParent(struct wsWindow *window) {
         xdg_toplevel_set_parent(window->toplevel, parent->toplevel);
 }
 
+// a window that cannot be resized asks for its own size as both limits, which also floats it on a tiling compositor
+static void windowApplySizeLimits(struct wsWindow *window) {
+    int top = window->titleTop;
+
+    if (window->toplevel == NULL)
+        return;
+    // under a server title bar the window is what is below AppKit's title band, and only that takes the pointer
+    if (top > 0 && window->h > top) {
+        xdg_surface_set_window_geometry(window->xdgSurface, 0, top, (int32_t)window->w, (int32_t)window->h - top);
+        window->inputDirty = 1;
+    }
+    if (!(window->style & 8) && window->w >= 1 && window->h > top) {
+        xdg_toplevel_set_min_size(window->toplevel, (int32_t)window->w, (int32_t)window->h - top);
+        xdg_toplevel_set_max_size(window->toplevel, (int32_t)window->w, (int32_t)window->h - top);
+    } else {
+        xdg_toplevel_set_min_size(window->toplevel, 0, 0);
+        xdg_toplevel_set_max_size(window->toplevel, 0, 0);
+    }
+}
+
+static void popupConfigure(void *data, struct xdg_popup *popup, int32_t x, int32_t y, int32_t width, int32_t height) {
+}
+
+static void popupGrabEnd(struct wsWindow *window) {
+    if (window->popupGrab) {
+        window->popupGrab = 0;
+        ws.popupGrabs--;
+    }
+}
+
+/* The compositor dismissed a grabbing menu, a click outside the application. AppKit
+ * ends the menu tracking, which orders the menu windows out and destroys the popups */
+static void popupDone(void *data, struct xdg_popup *popup) {
+    struct wsWindow *window = data;
+    struct mach_event event = {0};
+
+    if (getenv("PD_WS_TRACE") != NULL)
+        fprintf(stderr, "WindowServer: popup %d done\n", window->windowID);
+    popupGrabEnd(window);
+    event.windowID = window->windowID;
+    event.code = WS_EVENT_POPUP_DONE;
+    queuePush(&event);
+}
+
+static const struct xdg_popup_listener popupListener = {
+    .configure = popupConfigure,
+    .popup_done = popupDone,
+};
+
+static int popupParentUsable(struct wsWindow *parent, struct wsWindow *window) {
+    return parent != NULL && parent != window && parent->xdgSurface != NULL && parent->acked &&
+           parent->state != MINIMIZED && parent->state != HIDDEN;
+}
+
+/* A menu, tooltip or other window above the dock level as an xdg_popup. Its place
+ * is its AppKit frame less its parent's, the parent being the window under the
+ * pointer (the menu a submenu opens from), else the key window, else any shown
+ * toplevel. Pointer events stay surface-local, so the offsets only have to agree
+ * with each other, not with where the compositor put the toplevel. */
+static int windowCreatePopup(struct wsWindow *window) {
+    struct wsWindow *parent = windowForID(ws.pointerWindowID);
+
+    if (!popupParentUsable(parent, window))
+        parent = windowForID(ws.keyWindowID);
+    if (!popupParentUsable(parent, window))
+        parent = windowForID(ws.activeAppWindowID);
+    if (!popupParentUsable(parent, window)) {
+        parent = NULL;
+        for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
+            if (w->toplevel != NULL && popupParentUsable(w, window)) {
+                parent = w;
+                break;
+            }
+        }
+    }
+    if (parent == NULL)
+        return 0;
+
+    struct xdg_positioner *positioner = xdg_wm_base_create_positioner(ws.wmBase);
+    int32_t dx = (int32_t)(window->x - parent->x);
+    // offsets count from the parent's window geometry, which starts below a server-drawn title band
+    int32_t dy = (int32_t)((parent->y + parent->h) - (window->y + window->h)) - parent->titleTop;
+
+    xdg_positioner_set_size(positioner, (int32_t)layerExtent(window->w), (int32_t)layerExtent(window->h));
+    xdg_positioner_set_anchor_rect(positioner, dx, dy, 1, 1);
+    xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_NONE);
+
+    window->xdgSurface = xdg_wm_base_get_xdg_surface(ws.wmBase, window->surface);
+    xdg_surface_add_listener(window->xdgSurface, &xdgSurfaceListener, window);
+    window->popup = xdg_surface_get_popup(window->xdgSurface, parent->xdgSurface, positioner);
+    xdg_popup_add_listener(window->popup, &popupListener, window);
+    xdg_positioner_destroy(positioner);
+    window->popupParentID = parent->windowID;
+    /* a menu takes the grab with the serial of the click or key that opened it, so a click
+     * outside the application dismisses it as on macOS. A submenu grabs on top of its menu */
+    if (window->level == kWSPopUpMenuLevel && ws.seat != NULL && ws.inputSerial != 0) {
+        xdg_popup_grab(window->popup, ws.seat, ws.inputSerial);
+        window->popupGrab = 1;
+        ws.popupGrabs++;
+    }
+    if (getenv("PD_WS_TRACE") != NULL)
+        fprintf(stderr, "WindowServer: window %d popup of %d at %d,%d\n", window->windowID, parent->windowID, dx, dy);
+    return 1;
+}
+
 static void windowSetLayerProperties(struct wsWindow *window, uint32_t layer) {
     if (ws.layerShellVersion >= 4) {
         uint32_t keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
@@ -2468,9 +2632,25 @@ static void windowCreateRole(struct wsWindow *window, const char *title) {
         return;
     }
 
+    if (windowWantsPopup(window->level) && windowCreatePopup(window))
+        return;
+
     window->xdgSurface = xdg_wm_base_get_xdg_surface(ws.wmBase, window->surface);
     xdg_surface_add_listener(window->xdgSurface, &xdgSurfaceListener, window);
     window->toplevel = xdg_surface_get_toplevel(window->xdgSurface);
+    // a titled window (not full-size content, not full screen) takes the compositor's frame when it offers one,
+    // anything else keeps AppKit's and asks the compositor to leave it alone
+    window->titleTop = 0;
+    if (ws.decorationManager != NULL) {
+        int server = ws.serverDecorations && (window->style & 1) && !(window->style & (3u << 14));
+
+        window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(ws.decorationManager, window->toplevel);
+        zxdg_toplevel_decoration_v1_set_mode(window->decoration, server ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                                                        : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        if (server)
+            window->titleTop = 32;
+    }
+    windowApplySizeLimits(window);
     xdg_toplevel_add_listener(window->toplevel, &toplevelListener, window);
     if (ws.positionManager != NULL) {
         window->position = pd_window_position_manager_v1_get_window_position(ws.positionManager, window->surface);
@@ -2506,6 +2686,20 @@ static void windowTraceSurface(struct wsWindow *window, const char *what) {
             window->h, ws.screenW, ws.screenH);
 }
 
+static void windowDestroyRole(struct wsWindow *window);
+
+// takes a popup off the screen, the next flush that shows it makes a new one in its new place
+static void windowDropPopup(struct wsWindow *window) {
+    if (window->popup == NULL)
+        return;
+    wl_surface_attach(window->surface, NULL, 0, 0);
+    wl_surface_commit(window->surface);
+    windowDestroyRole(window);
+    pthread_mutex_lock(&ws.queueLock);
+    window->configured = 0;
+    pthread_mutex_unlock(&ws.queueLock);
+}
+
 static void windowDestroyRole(struct wsWindow *window) {
     /* A replacement layer surface starts with no anchor or margins, so the
      * record of what was sent must not outlive the surface it described - or
@@ -2515,6 +2709,12 @@ static void windowDestroyRole(struct wsWindow *window) {
     window->layerMapped = 0;
     window->layerNeedsConfigure = 0;
 
+    // popups opened from this window go first, the protocol wants the topmost destroyed first
+    for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
+        if (w != window && w->popup != NULL && w->popupParentID == window->windowID)
+            windowDropPopup(w);
+    }
+
     if (window->layerSurface != NULL) {
         zwlr_layer_surface_v1_destroy(window->layerSurface);
         window->layerSurface = NULL;
@@ -2523,9 +2723,18 @@ static void windowDestroyRole(struct wsWindow *window) {
         pd_window_position_v1_destroy(window->position);
         window->position = NULL;
     }
+    if (window->decoration != NULL) {
+        zxdg_toplevel_decoration_v1_destroy(window->decoration);
+        window->decoration = NULL;
+    }
     if (window->toplevel != NULL) {
         xdg_toplevel_destroy(window->toplevel);
         window->toplevel = NULL;
+    }
+    if (window->popup != NULL) {
+        popupGrabEnd(window);
+        xdg_popup_destroy(window->popup);
+        window->popup = NULL;
     }
     if (window->xdgSurface != NULL) {
         xdg_surface_destroy(window->xdgSurface);
@@ -2551,6 +2760,7 @@ static kern_return_t windowCreate(struct wsRPCWindow *msg) {
     window->h = msg->h;
 
     window->level = msg->level;
+    window->style = msg->style;
     window->surface = wl_compositor_create_surface(ws.compositor);
     strncpy(window->title, msg->title, sizeof(window->title) - 1);
 
@@ -2580,6 +2790,7 @@ static kern_return_t windowDestroy(struct wsRPCWindow *msg) {
             windowReleaseBuffer(window);
             windowDestroyRole(window);
             if (window->blurEffect != NULL) { ext_background_effect_surface_v1_destroy(window->blurEffect); }
+            if (window->alphaModifier != NULL) { wp_alpha_modifier_surface_v1_destroy(window->alphaModifier); }
             if (window->surface != NULL)    { wl_surface_destroy(window->surface); }
             windowReleaseFrames(window);
             free(window);
@@ -2594,10 +2805,26 @@ static kern_return_t windowDestroy(struct wsRPCWindow *msg) {
 }
 
 static int windowEnsureRole(struct wsWindow *window) {
-    if (window->layerSurface != NULL || window->toplevel != NULL) {
+    uint32_t layer;
+
+    if (windowHasRole(window)) {
         return 1;
     }
+    // a popup is made when it shows, never for a hidden menu's flush
+    if (windowWantsPopup(window->level) && (window->state == HIDDEN || window->state == MINIMIZED))
+        return 0;
 
+    // Without the position protocol an xdg-toplevel would appear on screen
+    // even when the guest placed it wholly outside its desktop.
+    if (ws.positionManager == NULL && ws.screenW > 0 && ws.screenH > 0 &&
+        !windowWantsPopup(window->level) && !layerForWindowLevel(window->level, &layer) &&
+        (window->x + window->w <= 0 || window->y + window->h <= 0 ||
+         window->x >= ws.screenW || window->y >= ws.screenH)) {
+        window->deferredOffscreenRole = 1;
+        return 0;
+    }
+
+    window->deferredOffscreenRole = 0;
     windowCreateRole(window, window->title);
     wl_surface_commit(window->surface);
     wl_display_flush(ws.display);
@@ -2621,8 +2848,13 @@ static void windowUnmap(struct wsWindow *window) {
         window->layerMapped = 0;
         window->layerNeedsConfigure = 1;
         pthread_mutex_unlock(&ws.queueLock);
-    } else if (window->toplevel != NULL && !window->acked) {
+    } else if (windowHasRole(window) && !window->acked) {
         return;
+    } else if (window->toplevel != NULL) {
+        pthread_mutex_lock(&ws.queueLock);
+        window->acked = 0;
+        window->configured = 0;
+        pthread_mutex_unlock(&ws.queueLock);
     }
     wl_surface_attach(window->surface, NULL, 0, 0);
     wl_surface_commit(window->surface);
@@ -2665,8 +2897,9 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
     if (msg->title[0] != '\0') {
         strncpy(window->title, msg->title, sizeof(window->title) - 1);
     }
+    window->style = msg->style;
 
-    if (window->layerSurface == NULL && window->toplevel == NULL) {
+    if (!windowHasRole(window)) {
         window->level = msg->level;
     }
 
@@ -2676,6 +2909,12 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
         uint32_t wasLayer, nowLayer;
         int wasLayered = layerForWindowLevel(window->level, &wasLayer);
         int nowLayered = layerForWindowLevel(msg->level, &nowLayer);
+
+        // toplevel and popup are different roles too
+        if (!wasLayered && windowWantsPopup(window->level) != windowWantsPopup(msg->level)) {
+            wasLayered = windowWantsPopup(window->level) ? 2 : 3;
+            nowLayered = windowWantsPopup(msg->level) ? 2 : 3;
+        }
 
         window->level = msg->level;
 
@@ -2726,6 +2965,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                  * can never be restored. Unmapping looks the same and is
                  * reversible, which is what -deminiaturize: needs. */
                 windowUnmap(window);
+                windowDropPopup(window);
                 break;
             case MAXIMIZED:
                 if (window->toplevel != NULL && window->state == FULLSCREEN)
@@ -2748,6 +2988,10 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                 if (window->state == MINIMIZED || window->state == HIDDEN) {
                     // a surface without its role yet is mapped by the first flush instead
                     window->state = NORMAL;
+                    // a menu drawn while hidden has no flush coming, its popup is made as it shows
+                    if (!windowHasRole(window) && windowWantsPopup(window->level) && window->pixels != NULL)
+                        windowEnsureRole(window);
+                    pthread_mutex_lock(&ws.pixelsLock);
                     if (window->layerNeedsConfigure) {
                         /* Start a fresh layer role on the detached surface.
                          * Its configure listener will restore the frame. */
@@ -2755,10 +2999,14 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                         window->layerNeedsConfigure = 1;
                         windowCreateRole(window, window->title);
                         wl_surface_commit(window->surface);
-                    } else if ((window->toplevel != NULL || window->layerSurface != NULL) &&
+                    } else if (window->toplevel != NULL && !window->acked) {
+                        // Unmapping an xdg-toplevel requires a fresh configure before its next buffer.
+                        wl_surface_commit(window->surface);
+                    } else if (windowHasRole(window) &&
                                (windowShowFront(window) || windowPresent(window))) {
                         wl_surface_commit(window->surface);
                     }
+                    pthread_mutex_unlock(&ws.pixelsLock);
                 }
                 break;
             case HIDDEN:
@@ -2768,6 +3016,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                 /* Wayland has no hide; the surface is unmapped by attaching a
                  * null buffer. */
                 windowUnmap(window);
+                windowDropPopup(window);
                 break;
             default:
                 break;
@@ -2796,7 +3045,16 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
     } else if (moved && !answersConfigure && window->toplevel != NULL) {
         // the app moved its own window, the compositor's moves come back as WS_EVENT_MOVED and never get here
         windowSendPosition(window);
+    } else if (moved && window->popup != NULL && window->state != HIDDEN && window->state != MINIMIZED) {
+        // a popup keeps the place it was made with, a moved one is made again there
+        windowDropPopup(window);
+        windowEnsureRole(window);
+    } else if (window->deferredOffscreenRole && window->state != HIDDEN && window->state != MINIMIZED &&
+               windowEnsureRole(window) && windowPresent(window)) {
+        wl_surface_commit(window->surface);
     }
+    if (window->toplevel != NULL)
+        windowApplySizeLimits(window);
 
     wl_display_flush(ws.display);
     return KERN_SUCCESS;
@@ -2891,8 +3149,10 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLe
             }
             // an empty input region keeps the compositor from ever giving this surface the pointer
             if (window->inputDirty) {
-                struct wl_region *empty = window->ignoresMouse ? wl_compositor_create_region(ws.compositor) : NULL;
+                struct wl_region *empty = window->ignoresMouse || window->titleTop > 0 ? wl_compositor_create_region(ws.compositor) : NULL;
 
+                if (!window->ignoresMouse && empty != NULL)
+                    wl_region_add(empty, 0, window->titleTop, (int32_t)window->w, (int32_t)window->h - window->titleTop);
                 wl_surface_set_input_region(window->surface, empty);
                 if (empty != NULL)
                     wl_region_destroy(empty);
@@ -2917,6 +3177,30 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLe
                     wl_surface_commit(window->surface);
                     wl_display_flush(ws.display);
                 }
+            }
+            return KERN_SUCCESS;
+        }
+
+        case kWSWindowSetAlpha: {
+            if (len < sizeof(struct wsRPCWindowAlpha))
+                return KERN_INVALID_ARGUMENT;
+            const struct wsRPCWindowAlpha *msg = data;
+            struct wsWindow *window = windowForID(msg->windowID);
+            if (window == NULL)
+                return KERN_FAILURE;
+            if (ws.alphaManager == NULL || window->surface == NULL)
+                return KERN_SUCCESS;
+            if (window->alphaModifier == NULL) {
+                if (msg->multiplier == UINT32_MAX)
+                    return KERN_SUCCESS;
+                window->alphaModifier = wp_alpha_modifier_v1_get_surface(ws.alphaManager, window->surface);
+                if (window->alphaModifier == NULL)
+                    return KERN_RESOURCE_SHORTAGE;
+            }
+            wp_alpha_modifier_surface_v1_set_multiplier(window->alphaModifier, msg->multiplier);
+            if (window->acked && window->state != HIDDEN && window->state != MINIMIZED) {
+                wl_surface_commit(window->surface);
+                wl_display_flush(ws.display);
             }
             return KERN_SUCCESS;
         }
@@ -3442,7 +3726,7 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
         return 0;
     if (window->state == MINIMIZED || window->state == HIDDEN)
         return 1;
-    if ((window->layerSurface != NULL || window->toplevel != NULL) && !window->acked)
+    if ((windowHasRole(window)) && !window->acked)
         return 0;
     return wsPresentDMABufOn(window, fd, width, height, stride, fourcc, modifier, bufferID, dx, dy, dw, dh, 1);
 }

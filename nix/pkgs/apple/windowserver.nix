@@ -8,6 +8,9 @@
 , corefoundation
 , wayland
 , xkbcommon
+, libxcb
+, libXau
+, libXdmcp
 , waylandProtocols
 , waylandScanner
 , src
@@ -34,6 +37,10 @@ stdenv.mkDerivation {
     protocol=${waylandProtocols}/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
     wayland-scanner client-header "$protocol" xdg-shell-client-protocol.h
     wayland-scanner private-code "$protocol" xdg-shell-protocol.c
+
+    alpha=${waylandProtocols}/share/wayland-protocols/staging/alpha-modifier/alpha-modifier-v1.xml
+    wayland-scanner client-header "$alpha" alpha-modifier-v1-client-protocol.h
+    wayland-scanner private-code "$alpha" alpha-modifier-v1-protocol.c
 
     # linux-dmabuf lets a window hand the compositor a GPU buffer instead of
     # copying a full surface through wl_shm every frame. Optional at runtime:
@@ -77,6 +84,11 @@ stdenv.mkDerivation {
     wayland-scanner client-header "$relative" relative-pointer-unstable-v1-client-protocol.h
     wayland-scanner private-code "$relative" relative-pointer-protocol.c
 
+    # on a desktop compositor other than Argon, AppKit's own title bar asks for no server frame
+    decoration=${waylandProtocols}/share/wayland-protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+    wayland-scanner client-header "$decoration" xdg-decoration-unstable-v1-client-protocol.h
+    wayland-scanner private-code "$decoration" xdg-decoration-protocol.c
+
     cc="${darwinCrossToolchain}/bin/${targetTriple}-clang"
     cflags="
       -isysroot $DARWIN_SDK_ROOT
@@ -90,10 +102,15 @@ stdenv.mkDerivation {
       -I${corefoundation}/include
       -I${wayland}/include
       -I${xkbcommon}/include
+      -I${libxcb}/include
     "
 
-    $cc $cflags -c rpc_wayland.c -o rpc_wayland.o
+    # the Wayland and X11 backends define the same entry points, rpc_select.c exports them and picks one at run time
+    $cc $cflags -DWS_BACKEND_WAYLAND -include rpc_backend.h -c rpc_wayland.c -o rpc_wayland.o
+    $cc $cflags -DWS_BACKEND_X11 -include rpc_backend.h -c rpc_x11.c -o rpc_x11.o
+    $cc $cflags -c rpc_select.c -o rpc_select.o
     $cc $cflags -c xdg-shell-protocol.c -o xdg-shell-protocol.o
+    $cc $cflags -c alpha-modifier-v1-protocol.c -o alpha-modifier-v1-protocol.o
     $cc $cflags -c wlr-layer-shell-protocol.c -o wlr-layer-shell-protocol.o
     $cc $cflags -c linux-dmabuf-protocol.c -o linux-dmabuf-protocol.o
     $cc $cflags -c ext-background-effect-protocol.c -o ext-background-effect-protocol.o
@@ -102,6 +119,7 @@ stdenv.mkDerivation {
     $cc $cflags -c pd-surface-host-protocol.c -o pd-surface-host-protocol.o
     $cc $cflags -c pointer-constraints-protocol.c -o pointer-constraints-protocol.o
     $cc $cflags -c relative-pointer-protocol.c -o relative-pointer-protocol.o
+    $cc $cflags -c xdg-decoration-protocol.c -o xdg-decoration-protocol.o
 
     $cc \
       -isysroot "$DARWIN_SDK_ROOT" -dynamiclib \
@@ -114,13 +132,16 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libWindowServer.dylib \
-      rpc_wayland.o xdg-shell-protocol.o wlr-layer-shell-protocol.o \
-      linux-dmabuf-protocol.o \
+      -Wl,-rpath,/lib \
+      rpc_select.o rpc_x11.o rpc_wayland.o xdg-shell-protocol.o wlr-layer-shell-protocol.o \
+      linux-dmabuf-protocol.o alpha-modifier-v1-protocol.o \
       ext-background-effect-protocol.o \
       wlr-output-management-protocol.o \
       pd-window-position-protocol.o \
       pd-surface-host-protocol.o \
-      pointer-constraints-protocol.o relative-pointer-protocol.o \
+      pointer-constraints-protocol.o relative-pointer-protocol.o xdg-decoration-protocol.o \
+      ${libxcb}/lib/libxcb-dri3.a ${libxcb}/lib/libxcb-present.a ${libxcb}/lib/libxcb-xkb.a ${libxcb}/lib/libxcb-xfixes.a ${libxcb}/lib/libxcb-render.a ${libxcb}/lib/libxcb-shm.a ${libxcb}/lib/libxcb-randr.a ${libxcb}/lib/libxcb-xinerama.a ${libxcb}/lib/libxcb.a \
+      ${xkbcommon}/lib/libxkbcommon-x11.a ${libXau}/lib/libXau.a ${libXdmcp}/lib/libXdmcp.a \
       -lwayland-client -lwayland-cursor -lxkbcommon -lCoreGraphics -lCoreFoundation -lSystem \
       -o libWindowServer.dylib
 
@@ -141,7 +162,7 @@ stdenv.mkDerivation {
   dontStrip = true;
 
   meta = with lib; {
-    description = "PureDarwin window-server RPC, serviced in process against Wayland";
+    description = "PureDarwin window-server RPC, serviced in process against Wayland or X11";
     platforms = platforms.unix;
   };
 }

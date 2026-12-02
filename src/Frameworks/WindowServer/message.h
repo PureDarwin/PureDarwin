@@ -34,6 +34,7 @@ enum {
     kWSWindowSetIgnoresMouse = 11,
     // wsRPCWindow: window, confinement rect in window coordinates, zero size to clear
     kWSWindowSetConfinement = 12,
+    kWSWindowSetAlpha = 13,
     kCGGetLastMouseDelta = 100,
     kCGGetMouseLocation = 101,
     /* windowID 0 asks for the active application window. */
@@ -128,6 +129,12 @@ struct wsRPCSimple {
     int val4;
 };
 
+struct wsRPCWindowAlpha {
+    struct wsRPCBase base;
+    int windowID;
+    uint32_t multiplier;
+};
+
 /* Not NSEventType values: the compositor reporting which surface holds
  * keyboard focus, so AppKit can follow it with the key window. Chosen above
  * every NSEventType so they cannot collide with a real event code. */
@@ -145,6 +152,8 @@ struct wsRPCSimple {
 #define WS_EVENT_DRAG_DROP    1008
 // the usable screen area changed, a panel such as the dock came, went or resized
 #define WS_EVENT_USABLE_AREA  1009
+// the compositor closed a menu's popup, a click outside the application or its grab ending
+#define WS_EVENT_POPUP_DONE   1010
 
 struct mach_event {
     int windowID;

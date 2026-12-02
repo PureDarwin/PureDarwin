@@ -22,11 +22,15 @@
  */
 
 #import <AppKit/NSAppearance.h>
+#import <AppKit/NSModalResponse.h>
 #import <AppKit/NSResponder.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSGraphics.h>
 
 @class NSWindow, NSImage, NSMenu, NSPasteboard, NSDisplay, NSDockTile, DKConnection, DKMenu;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 APPKIT_EXPORT NSString *const NSModalPanelRunLoopMode;
 
@@ -66,7 +70,8 @@ APPKIT_EXPORT NSString *const NSApplicationWillTerminateNotification;
 
 APPKIT_EXPORT NSString *const NSApplicationDidChangeScreenParametersNotification;
 
-APPKIT_EXPORT id NSApp;
+@class NSApplication;
+APPKIT_EXPORT NSApplication *NSApp;
 
 typedef id NSModalSession;
 
@@ -76,15 +81,6 @@ enum {
     NSRunContinuesResponse = -1002
 };
 
-typedef NSInteger NSModalResponse;
-
-enum {
-    NSModalResponseStop = -1000,
-    NSModalResponseAbort = -1001,
-    NSModalResponseContinue = -1002,
-    NSModalResponseOK = 1,
-    NSModalResponseCancel = 0
-};
 
 typedef enum {
     NSTerminateCancel,
@@ -142,44 +138,44 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 
     NSMutableArray *_modalStack;
     void *_lock;
-    NSMutableArray *_orderedWindows; // get rid of
+    NSMutableArray *_orderedWindows; // Window numbers, front to back.
     NSTimer *_attentionTimer;
 
     int _machEventPipe[2];
     NSSelectInputSource *_inputSource;
 }
 
-@property(strong) NSMenu *helpMenu;
+@property(strong, nullable) NSMenu *helpMenu;
 
 + (NSApplication *)sharedApplication;
 
-+ (void)detachDrawingThread:(SEL)selector toTarget:target withObject:object;
++ (void)detachDrawingThread:(SEL)selector toTarget:(id)target withObject:(id)object;
 
-- init;
+- (instancetype)init;
 
 - (NSGraphicsContext *)context;
 
 - delegate;
-- (NSArray *)windows;
-- (NSWindow *)windowWithWindowNumber:(NSInteger)number;
+- (NSArray<NSWindow *> *)windows;
+- (nullable NSWindow *)windowWithWindowNumber:(NSInteger)number;
 
-- (NSMenu *)mainMenu;
-- (NSMenu *)windowsMenu;
-- (NSWindow *)mainWindow;
-- (NSWindow *)keyWindow;
+- (nullable NSMenu *)mainMenu;
+- (nullable NSMenu *)windowsMenu;
+- (nullable NSWindow *)mainWindow;
+- (nullable NSWindow *)keyWindow;
 - (NSImage *)applicationIconImage;
 - (BOOL)isActive;
 - (BOOL)isHidden;
 - (BOOL)isRunning;
 
 - (NSWindow *)makeWindowsPerform:(SEL)selector inOrder:(BOOL)inOrder;
-- (void)miniaturizeAll:sender;
+- (void)miniaturizeAll:(id)sender;
 
 - (NSArray *)orderedDocuments;
-- (NSArray *)orderedWindows;
+- (NSArray<NSWindow *> *)orderedWindows;
 - (void)preventWindowOrdering;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)setMainMenu:(NSMenu *)menu;
 - (void)setApplicationIconImage:(NSImage *)image;
 
@@ -194,37 +190,37 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 
 - (void)sendEvent:(NSEvent *)event;
 
-- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
-- (NSEvent *)currentEvent;
+- (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue;
+- (nullable NSEvent *)currentEvent;
 - (void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)event;
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;
 
 - targetForAction:(SEL)action;
-- targetForAction:(SEL)action to:target from:sender;
-- (BOOL)sendAction:(SEL)action to:target from:sender;
-- (BOOL)tryToPerform:(SEL)selector with:object;
+- targetForAction:(SEL)action to:(id)target from:(id)sender;
+- (BOOL)sendAction:(SEL)action to:(nullable id)target from:(nullable id)sender;
+- (BOOL)tryToPerform:(SEL)selector with:(id)object;
 
 - (void)setWindowsNeedUpdate:(BOOL)value;
 - (void)updateWindows;
 
-- (void)activateIgnoringOtherApps:(BOOL)flag;
+- (void)activateIgnoringOtherApps:(BOOL)flag NS_SWIFT_NAME(activate(ignoringOtherApps:));
 // recorded only: the compositor decides what a Dock or menu bar shows.
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy;
 - (NSApplicationActivationPolicy)activationPolicy;
 - (void)deactivate;
 
-- (NSWindow *)modalWindow;
+- (nullable NSWindow *)modalWindow;
 - (NSModalSession)beginModalSessionForWindow:(NSWindow *)window;
-- (int)runModalSession:(NSModalSession)session;
+- (NSModalResponse)runModalSession:(NSModalSession)session;
 - (void)endModalSession:(NSModalSession)session;
-- (void)stopModalWithCode:(int)code;
+- (void)stopModalWithCode:(NSModalResponse)code;
 
-- (int)runModalForWindow:(NSWindow *)window;
+- (NSModalResponse)runModalForWindow:(NSWindow *)window;
 - (void)stopModal;
 - (void)abortModal;
 
-- (void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo;
-- (void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode;
+- (void)beginSheet:(NSWindow *)sheet modalForWindow:(NSWindow *)window modalDelegate:(id)modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo;
+- (void)endSheet:(NSWindow *)sheet returnCode:(NSModalResponse)returnCode;
 - (void)endSheet:(NSWindow *)sheet;
 
 - (void)reportException:(NSException *)exception;
@@ -232,34 +228,34 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (int)requestUserAttention:(NSRequestUserAttentionType)attentionType;
 - (void)cancelUserAttentionRequest:(int)requestNumber;
 
-- (void)runPageLayout:sender;
-- (void)orderFrontColorPanel:sender;
-- (void)orderFrontCharacterPalette:sender;
+- (void)runPageLayout:(id)sender;
+- (void)orderFrontColorPanel:(id)sender;
+- (void)orderFrontCharacterPalette:(id)sender;
 
-- (void)hide:sender;
-- (void)hideOtherApplications:sender;
-- (void)unhide:sender;
-- (void)unhideAllApplications:sender;
+- (void)hide:(id)sender;
+- (void)hideOtherApplications:(id)sender;
+- (void)unhide:(id)sender;
+- (void)unhideAllApplications:(id)sender;
 - (void)unhideWithoutActivation;
-- (void)stop:sender;
-- (void)terminate:sender;
+- (void)stop:(nullable id)sender;
+- (void)terminate:(nullable id)sender;
 
 - (void)replyToApplicationShouldTerminate:(BOOL)terminate;
 - (void)replyToOpenOrPrint:(NSApplicationDelegateReply)reply;
 
-- (void)arrangeInFront:sender;
+- (void)arrangeInFront:(id)sender;
 
-- (NSMenu *)servicesMenu;
+- (nullable NSMenu *)servicesMenu;
 - (void)setServicesMenu:(NSMenu *)menu;
 - servicesProvider;
-- (void)setServicesProvider:provider;
+- (void)setServicesProvider:(id)provider;
 - (void)registerServicesMenuSendTypes:(NSArray *)sendTypes returnTypes:(NSArray *)returnTypes;
 - validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
 
-- (void)orderFrontStandardAboutPanel:sender;
+- (void)orderFrontStandardAboutPanel:(id)sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options;
-- (void)activateContextHelpMode:sender;
-- (void)showHelp:sender;
+- (void)activateContextHelpMode:(id)sender;
+- (void)showHelp:(id)sender;
 
 - (NSDockTile *)dockTile;
 
@@ -267,6 +263,7 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 
 // private
 - (void)_addWindow:(NSWindow *)window;
+- (NSMutableArray *)_orderedWindowNumbers;
 
 - (void)_windowWillBecomeActive:(NSWindow *)window;
 - (void)_windowDidBecomeActive:(NSWindow *)window;
@@ -283,54 +280,9 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)pasteboard types:(NSArray *)types;
 @end
 
-@interface NSObject (NSApplication_notifications)
-- (void)applicationWillFinishLaunching:(NSNotification *)note;
-- (void)applicationDidFinishLaunching:(NSNotification *)note;
-
-- (void)applicationWillBecomeActive:(NSNotification *)note;
-- (void)applicationDidBecomeActive:(NSNotification *)note;
-- (void)applicationWillResignActive:(NSNotification *)note;
-- (void)applicationDidResignActive:(NSNotification *)note;
-
-- (void)applicationWillUpdate:(NSNotification *)note;
-- (void)applicationDidUpdate:(NSNotification *)note;
-
-- (void)applicationWillHide:(NSNotification *)note;
-- (void)applicationDidHide:(NSNotification *)note;
-- (void)applicationWillUnhide:(NSNotification *)note;
-- (void)applicationDidUnhide:(NSNotification *)note;
-
-- (void)applicationWillTerminate:(NSNotification *)note;
-
-- (void)applicationDidChangeScreenParameters:(NSNotification *)note;
-@end
-
-@interface NSObject (NSApplication_delegate)
-- (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)application;
-- (BOOL)applicationOpenUntitledFile:(NSApplication *)application;
-- (BOOL)application:(NSApplication *)application openFile:(NSString *)path;
-- (void)application:(NSApplication *)application openFiles:(NSArray *)pathArray;
-- (BOOL)application:(NSApplication *)application openFileWithoutUI:(NSString *)path;
-- (BOOL)application:(NSApplication *)applicationsender openTempFile:(NSString *)path;
-- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)visible;
-
-- (BOOL)application:(NSApplication *)application printFile:(NSString *)path;
-- (NSApplicationPrintReply)application:(NSApplication *)application printFiles:(NSArray *)pathArray withSettings:(NSDictionary *)settings showPrintPanels:(BOOL)showPanel;
-
-- (NSMenu *)applicationDockMenu:(NSApplication *)application;
-- (BOOL)application:(NSApplication *)application delegateHandlesKey:(NSString *)key;
-
-- (NSError *)application:(NSApplication *)application willPresentError:(NSError *)error;
-
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)application;
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application;
-
-@end
-
 @protocol NSApplicationDelegate
 
-// FIXME: @optional is broken in compiler
-//@optional
+@optional
 
 - (BOOL)application:(NSApplication *)theApplication openFile:(NSString *)filename;
 - (void)application:(NSApplication *)sender openFiles:(NSArray *)filenames;
@@ -351,7 +303,7 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)theApplication hasVisibleWindows:(BOOL)flag;
 - (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)sender;
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)theApplication;
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)theApplication NS_SWIFT_NAME(applicationShouldTerminateAfterLastWindowClosed(_:));
 - (void)applicationWillBecomeActive:(NSNotification *)aNotification;
 - (void)applicationWillFinishLaunching:(NSNotification *)aNotification;
 - (void)applicationWillHide:(NSNotification *)aNotification;
@@ -360,11 +312,12 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (void)applicationWillUnhide:(NSNotification *)aNotification;
 - (void)applicationWillUpdate:(NSNotification *)aNotification;
 
+- (BOOL)application:(NSApplication *)application delegateHandlesKey:(NSString *)key;
 @end
 
 // the look this app and what it contains draw with, inherited when unset
 @interface NSApplication (NSAppearance) <NSAppearanceCustomization>
-@property(strong) NSAppearance *appearance;
+@property(strong, nullable) NSAppearance *appearance;
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @end
 
@@ -374,3 +327,6 @@ APPKIT_EXPORT BOOL NSApplicationLoad(void);
 
 APPKIT_EXPORT void NSUpdateDynamicServices(void);
 APPKIT_EXPORT BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard);
+
+
+NS_ASSUME_NONNULL_END
