@@ -41,6 +41,11 @@ static void *ws(const char *name) {
     return [self remoteContextWithOptions:nil];
 }
 
++ (instancetype)contextWithCGSConnection:(int)connection options:(NSDictionary *)options {
+    // The compatibility WindowServer connection is implicit.
+    return [self remoteContextWithOptions:options];
+}
+
 - (void)dealloc {
     [_layer release];
     [super dealloc];
@@ -102,6 +107,7 @@ static void *ws(const char *name) {
 // a new id is a new subsurface, at the same place in the same window
 - (void)setContextId:(CAContextID)contextId {
     NSInteger window = _window;
+    CGPoint origin = _origin;
     BOOL attached = _subsurface != NULL;
 
     if (traceOn())
@@ -109,10 +115,10 @@ static void *ws(const char *name) {
     if (contextId == _contextId)
         return;
     _contextId = contextId;
-    if (attached) {
+    if (attached)
         [self _pdDetach];
-        [self _pdAttachToWindowNumber:window origin:_origin size:CGSizeZero];
-    }
+    if (window)
+        [self _pdAttachToWindowNumber:window origin:origin size:CGSizeZero];
 }
 
 - (BOOL)_pdAttachToWindowNumber:(NSInteger)window origin:(CGPoint)origin size:(CGSize)size {
@@ -134,6 +140,7 @@ static void *ws(const char *name) {
     if (_subsurface && destroy)
         destroy(NULL, _subsurface);
     _subsurface = NULL;
+    _window = 0;
 }
 
 - (BOOL)_pdIsAttached {

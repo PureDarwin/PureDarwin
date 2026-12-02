@@ -9,6 +9,7 @@ typedef uint32_t CAContextID;
 
 + (instancetype)remoteContextWithOptions:(NSDictionary *)options;
 + (instancetype)remoteContext;
++ (instancetype)contextWithCGSConnection:(int)connection options:(NSDictionary *)options;
 
 @property(retain) CALayer *layer;
 // 0 until a hostable layer is set, or where the compositor cannot host across processes
