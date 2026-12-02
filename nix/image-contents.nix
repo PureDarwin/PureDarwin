@@ -1255,6 +1255,7 @@ let
           # /usr/lib/swift, which framework-compat's Foundation re-exports from
           pd.swiftRuntime
           pd.audiotoolbox
+          pd.openal
           pd.pcmplay
           pd.coreaudiod
           pd.carbon

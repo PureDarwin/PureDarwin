@@ -115,6 +115,13 @@
     src = ../../src/Frameworks/AudioToolbox;
     coreAudioSrc = ../../src/Frameworks/CoreAudio;
   };
+  openal = callPackage ../pkgs/apple/openal.nix {
+    openal = pkgs.openal;
+    ioAudioTypes = ../../src/Kernel/Extensions/IOAudioFamily/IOAudioTypes.h;
+    cmake = pkgs.cmake;
+    ninja = pkgs.ninja;
+    appleSdk = pkgs.appleSdk;
+  };
   autoconf = callPackage ../pkgs/base/autoconf.nix {
     autoconf = pkgs.autoconf;
     perl = pkgs.perl;
