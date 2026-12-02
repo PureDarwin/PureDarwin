@@ -217,3 +217,85 @@
 +
      maj = major(find_rdev);
      min = minor(find_rdev);
+@@ -4826,0 +4984,33 @@
++#ifdef __APPLE__
++static int pd_dri_render_devices(drmDevicePtr devices[], bool fetch_info,
++                                 uint32_t flags)
++{
++    size_t len = 0;
++    int count = 0;
++    char *text, *line, *next;
++
++    if (pd_dri_major() != 226 ||
++        sysctlbyname("kern.pd_dri.devices", NULL, &len, NULL, 0) != 0 || len == 0)
++        return 0;
++    text = malloc(len + 1);
++    if (!text)
++        return 0;
++    if (sysctlbyname("kern.pd_dri.devices", text, &len, NULL, 0) == 0) {
++        text[len] = '\0';
++        for (line = strtok_r(text, "\n", &next); line && count < MAX_DRM_NODES;
++             line = strtok_r(NULL, "\n", &next)) {
++            unsigned int min;
++            char name[32];
++
++            if (sscanf(line, "%u ", &min) != 1 || min < 128 || min > 255)
++                continue;
++            snprintf(name, sizeof(name), "renderD%u", min);
++            if (process_device(&devices[count], name, -1, fetch_info, flags) == 0)
++                count++;
++        }
++    }
++    free(text);
++    return count;
++}
++#endif
++
+@@ -4856,14 +5046,26 @@
+-    if (!sysdir)
+-        return -errno;
+-
+-    i = 0;
+-    while ((dent = readdir(sysdir))) {
+-        ret = process_device(&device, dent->d_name, -1, devices != NULL, flags);
+-        if (ret)
+-            continue;
+-
+-        if (i >= MAX_DRM_NODES) {
+-            fprintf(stderr, "More than %d drm nodes detected. "
+-                    "Please report a bug - that should not happen.\n"
+-                    "Skipping extra nodes\n", MAX_DRM_NODES);
+-            break;
++    if (!sysdir) {
++        int error = errno;
++#ifdef __APPLE__
++        if (error != EACCES && error != EPERM)
++            return -error;
++        i = pd_dri_render_devices(local_devices, devices != NULL, flags);
++        if (!i)
++            return -error;
++#else
++        return -error;
++#endif
++    } else {
++        i = 0;
++        while ((dent = readdir(sysdir))) {
++            ret = process_device(&device, dent->d_name, -1, devices != NULL, flags);
++            if (ret)
++                continue;
++
++            if (i >= MAX_DRM_NODES) {
++                fprintf(stderr, "More than %d drm nodes detected. "
++                        "Please report a bug - that should not happen.\n"
++                        "Skipping extra nodes\n", MAX_DRM_NODES);
++                break;
++            }
++            local_devices[i] = device;
++            i++;
+@@ -4871,2 +5073 @@
+-        local_devices[i] = device;
+-        i++;
++        closedir(sysdir);
+@@ -4890,2 +5090,0 @@
+-
+-    closedir(sysdir);

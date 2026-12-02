@@ -51,8 +51,11 @@
 , withAsahiDrm ? false
 # gallium nouveau on the nouveau kernel driver through /dev/dri, next to the amdgpu and intel drivers
 , withNouveauDrm ? false
-# virgl on PD's IOVirtIOGPU winsys next to the drm drivers, the sw driver list tries it before llvmpipe
+# virgl next to the drm drivers
 , withVirgl ? false
+# virgl through the upstream drm winsys on the virtio_gpu drm node (PDDRMvirtio), as Linux does,
+# in place of PD's IOKit winsys and its shim
+, virglDrm ? false
 # host mesa_clc and vtn_bindgen2, crocus precompiles its CL kernels with them
 , mesaClcTools ? null
 , libdrmAmdgpu ? null
@@ -137,6 +140,18 @@ stdenv.mkDerivation rec {
     substituteInPlace src/asahi/vulkan/hk_instance.c \
       --replace-fail 'if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)' \
                      'if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))'
+    substituteInPlace src/asahi/vulkan/hk_physical_device.c \
+      --replace-fail '#include "hk_private.h"' '#include "hk_private.h"
+    #include <errno.h>
+    #include <xf86drmPuredarwin.h>' \
+      --replace-fail 'int fd = open(path, O_RDWR | O_CLOEXEC);' 'int fd = open(path, O_RDWR | O_CLOEXEC);
+       bool opened_by_iokit = false;
+       if (fd < 0 && (errno == EACCES || errno == EPERM)) {
+          fd = drmPuredarwinOpenRenderNode(path);
+          opened_by_iokit = fd >= 0;
+       }' \
+      --replace-fail 'if (stat(drm_device->nodes[DRM_NODE_RENDER], &st))' \
+                     'if (opened_by_iokit ? fstat(fd, &st) : stat(path, &st))'
     # Prefer GL over Honeykrisp for Asahi render nodes after user and driconf overrides.
     substituteInPlace src/loader/loader.c \
       --replace-fail '      driver = loader_get_kernel_driver_name(fd);' \
@@ -272,7 +287,61 @@ stdenv.mkDerivation rec {
                 break;
              }
           }'
-  '' + lib.optionalString virgl ''
+  '' + lib.optionalString (virgl && virglDrm) ''
+    # upstream's drm and vtest winsys build as they are, libdrm is already a dependency here
+
+    # virgl hands neuswc the host resource id to scan out, as the IOKit winsys did
+    # the drm winsys hands out its host resource id, the driver cannot see its hw_res layout
+    cat >> src/gallium/winsys/virgl/drm/virgl_drm_winsys.c <<'EOF'
+
+uint32_t virgl_pd_res_handle(struct virgl_hw_res *res);
+
+uint32_t
+virgl_pd_res_handle(struct virgl_hw_res *res)
+{
+   return res ? res->res_handle : 0;
+}
+EOF
+    cat >> src/gallium/drivers/virgl/virgl_resource.c <<'EOF'
+
+uint32_t virgl_pd_res_handle(struct virgl_hw_res *res);
+void virgl_pd_init_interop(struct pipe_screen *screen);
+
+static uint32_t
+virgl_pd_interop_export_object(struct pipe_screen *screen, struct pipe_resource *res,
+                               uint32_t size, void *data, bool *need_export_dmabuf)
+{
+   uint32_t id = virgl_pd_res_handle(virgl_resource(res)->hw_res);
+
+   *need_export_dmabuf = false;
+   if (size < sizeof(id) || !id)
+      return 0;
+   memcpy(data, &id, sizeof(id));
+   return sizeof(id);
+}
+
+void
+virgl_pd_init_interop(struct pipe_screen *screen)
+{
+   screen->interop_export_object = virgl_pd_interop_export_object;
+}
+EOF
+    substituteInPlace src/gallium/drivers/virgl/virgl_resource.c \
+      --replace-fail '    screen->resource_get_handle = virgl_resource_get_handle;' \
+                     '    screen->resource_get_handle = virgl_resource_get_handle;
+    { void virgl_pd_init_interop(struct pipe_screen *); virgl_pd_init_interop(screen); }'
+  '' + lib.optionalString (virgl && !virglDrm) ''
+    substituteInPlace src/gallium/drivers/virgl/meson.build \
+      --replace-fail "dependencies : [dep_libdrm, idep_mesautil" "dependencies : [idep_mesautil" \
+      --replace-fail "if not with_platform_windows" "if not with_platform_windows and host_machine.system() != 'darwin'"
+    substituteInPlace src/gallium/meson.build \
+      --replace-fail "  if not with_platform_windows
+    subdir('winsys/virgl/drm')" "  if not with_platform_windows and host_machine.system() != 'darwin'
+    subdir('winsys/virgl/drm')"
+    substituteInPlace src/gallium/drivers/virgl/virgl_context.c \
+      --replace-fail '#ifndef _WIN32
+#include <libsync.h>' '#if !defined(_WIN32) && !defined(__APPLE__)
+#include <libsync.h>'
     mkdir -p src/gallium/winsys/virgl/puredarwin
     cp ${virglWinsysSrc}/virgl_puredarwin_winsys.c src/gallium/winsys/virgl/puredarwin/
     cp ${virglWinsysSrc}/virgl_puredarwin_public.h src/gallium/winsys/virgl/puredarwin/
@@ -503,12 +572,26 @@ EOF
       done
     done
 
+    # libdrm and its amdgpu and nouveau parts are @rpath-named too and sit at /lib on the image,
+    # libgallium would not load without them
+    ${lib.optionalString (libdrmAmdgpu != null) ''
+    for f in $allfiles; do
+      for dylib in ${libdrmAmdgpu}/lib/*.dylib; do
+        [ -e "$dylib" ] || continue
+        base=$(basename "$dylib")
+        "$INSTALL_NAME_TOOL" -change "@rpath/$base" "/lib/$base" "$f" 2>/dev/null || true
+      done
+    done
+    ''}
+
     # The generated ICD manifest points library_path at the store path, which
     # does not exist on the guest. The loader accepts a bare filename and then
     # resolves it the way dlopen would, i.e. from /usr/lib.
     for icd in "$out"/usr/share/vulkan/icd.d/*.json; do
       [ -e "$icd" ] || continue
       sed -i "s|\"library_path\": \".*/\([^/]*\.dylib\)\"|\"library_path\": \"/usr/lib/\1\"|" "$icd"
+      # Keep system driver metadata alongside the libraries for Darwin clients.
+      install -Dm644 "$icd" "$out/usr/lib/vulkan/icd.d/''${icd##*/}"
     done
 
     while IFS= read -r -d "" dylib; do

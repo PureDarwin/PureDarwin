@@ -23,6 +23,8 @@ int drmPuredarwinGetDevices(drmPuredarwinDevice devices[], int max_devices);
 int drmPuredarwinOpen(const char *class_name, uint32_t user_client_type,
                       uint32_t *connection);
 int drmPuredarwinClose(uint32_t connection);
+/* Open a render descriptor through the authorized IOKit connection. */
+int drmPuredarwinOpenRenderNode(const char *path);
 
 #ifdef __cplusplus
 }
