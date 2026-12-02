@@ -273,7 +273,7 @@ on_cluster(cluster_type_t type)
 }
 
 // relock with interrupts off on a core of the other cluster, the cluster parked on the 26 MHz crystal meanwhile
-// as Linux's sunxi mux notifier does
+// so the core never runs from a PLL that is relocking
 static bool
 pll_relock_here(const struct pd_cluster *c, uint32_t ctrl)
 {
@@ -582,7 +582,7 @@ PDSun60iDVFS_start(void)
 		IOLog("PDSun60iDVFS: register mapping failed\n");
 		return;
 	}
-	// the sensors as Linux runs them, when firmware left them off. calibration: this board's fused values
+	// sensors brought up when firmware left them off, H6-style block as in FreeBSD's aw_thermal.c. calibration: this board's fused values
 	if ((rd(sThs, THS_EN) & 0x1f) != 0x1f) {
 		wr(ccu, CCU_THS0_BGR & 0xfff, rd(ccu, CCU_THS0_BGR & 0xfff) | (1U << 16) | 1U);
 		IODelay(10);
