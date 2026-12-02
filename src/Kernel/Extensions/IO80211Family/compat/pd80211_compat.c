@@ -473,10 +473,14 @@ m_clget(struct mbuf *m, int how, u_int len)
 			return NULL;
 		return mm;
 	}
+    // xnu has clusters of 2, 4 and 16KiB only and mbuf_getcluster takes no other size, so a
+    // length between them gets the next one up. Past 16KiB there is none, the mbuf stays bare
 	if (len <= MCLBYTES)
 		mbuf_mclget(how, mbuf_type(m), &mm);
-	else
-		mbuf_getcluster(how, mbuf_type(m), len, &mm);
+	else if (len <= 4096)
+        mbuf_getcluster(how, mbuf_type(m), 4096, &mm);
+    else if (len <= 16384)
+		mbuf_getcluster(how, mbuf_type(m), 16384, &mm);
 	return mm;
 }
 
