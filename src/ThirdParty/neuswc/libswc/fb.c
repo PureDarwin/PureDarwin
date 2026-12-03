@@ -1,5 +1,6 @@
 #include "fb.h"
 #include "compositor.h"
+#include "dmabuf.h"
 #include "mode.h"
 #include "internal.h"
 #include "output.h"
@@ -327,8 +328,13 @@ fb_initialize(void)
 	gpu.mode = gpu_mode();
 	if (gpu.mode != GPU_OFF) {
 		swc_fb.backend.renderer = gpu_renderer();
-		if (swc_fb.backend.renderer)
+		if (swc_fb.backend.renderer) {
 			gpu.active = true;
+			// a GPU client's buffers then go to the screen with no copy through memory
+			// linux-dmabuf imported by this renderer (checked in a PD VM on virgl: AppKit windows reach the compositor without a read back), ARGON_DMABUF=0 turns it off
+			if (!getenv("ARGON_DMABUF") || strcmp(getenv("ARGON_DMABUF"), "0") != 0)
+				swc_dmabuf_create_gl(swc.display, swc_fb.backend.renderer);
+		}
 	}
 	if (!swc_fb.backend.renderer) {
 		// the GL attempt already said why it fell back
@@ -632,14 +638,26 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 		fb_stats_add(0, start);
 		return true;
 	}
+	int acquired = framebuffer_acquire_back(back);
+	if (acquired <= 0) {
+		pixman_region32_fini(&both);
+		if (acquired == 0) {
+			compositor_damage_all();
+			return true;
+		}
+		return false;
+	}
 	result = wld_gl_present_scanout(swc_fb.backend.renderer, buffer, cursor, cursor_x, cursor_y,
 	                                all ? NULL : &both, back);
 	const pixman_box32_t *e = pixman_region32_extents(&both);
 	unsigned long long pixels = (unsigned long long)(e->x2 - e->x1) * (e->y2 - e->y1);
 	pixman_region32_fini(&both);
-	if (result == WLD_GL_PRESENT_FAILED)
+	if (result == WLD_GL_PRESENT_FAILED) {
+		framebuffer_cancel_back(back);
 		return false;
+	}
 	if (!framebuffer_flip(back)) {
+		framebuffer_cancel_back(back);
 		fprintf(stderr, "neuswc: the presenter refused a flip to buffer %d\n", back);
 		return false;
 	}

@@ -97,6 +97,7 @@ struct wsWindow {
     // the role's first configure was acknowledged, before that a buffer on the surface is a protocol error
     int acked;
     int layerMapped;
+    int hasAttachedBuffer;
     int layerNeedsConfigure;
     char title[64];
     /* Last anchor/margins actually sent, so an unchanged layout does not
@@ -169,7 +170,7 @@ static struct {
     uint32_t positionVersion;
     // an ordinary desktop compositor, not Argon: no window placement, menus become popups of their window
     int rootless;
-    // the compositor draws title bars, set when it offers xdg-decoration and PD_WS_DECORATIONS is not client
+    // the compositor draws title bars when a rootless session opts in
     int serverDecorations;
     struct zxdg_decoration_manager_v1 *decorationManager;
     struct pd_surface_host_manager_v1 *surfaceHost;
@@ -657,7 +658,7 @@ static int ensureConnected(void) {
 
         ws.rootless = mode != NULL ? atoi(mode) != 0 : ws.positionManager == NULL;
         mode = getenv("PD_WS_DECORATIONS");
-        ws.serverDecorations = ws.rootless && ws.decorationManager != NULL && (mode == NULL || strcmp(mode, "client") != 0);
+        ws.serverDecorations = ws.rootless && ws.decorationManager != NULL && mode != NULL && strcmp(mode, "server") == 0;
         // AppKit's theme frame reads this to leave the title band to the compositor
         if (ws.serverDecorations)
             setenv("PD_WS_SERVER_DECORATIONS", "1", 1);
@@ -1127,6 +1128,7 @@ static void gfxStatsAdd(size_t copied, size_t damaged, size_t area, const struct
 
 static void windowAttachBuffer(struct wsWindow *window, struct wl_buffer *buffer) {
     wl_surface_attach(window->surface, buffer, 0, 0);
+    window->hasAttachedBuffer = buffer != NULL;
     if (window->layerSurface != NULL)
         window->layerMapped = 1;
 }
@@ -2537,7 +2539,7 @@ static const struct xdg_popup_listener popupListener = {
 };
 
 static int popupParentUsable(struct wsWindow *parent, struct wsWindow *window) {
-    return parent != NULL && parent != window && parent->xdgSurface != NULL && parent->acked &&
+    return parent != NULL && parent != window && parent->xdgSurface != NULL && parent->acked && parent->hasAttachedBuffer &&
            parent->state != MINIMIZED && parent->state != HIDDEN;
 }
 
@@ -2638,17 +2640,12 @@ static void windowCreateRole(struct wsWindow *window, const char *title) {
     window->xdgSurface = xdg_wm_base_get_xdg_surface(ws.wmBase, window->surface);
     xdg_surface_add_listener(window->xdgSurface, &xdgSurfaceListener, window);
     window->toplevel = xdg_surface_get_toplevel(window->xdgSurface);
-    // a titled window (not full-size content, not full screen) takes the compositor's frame when it offers one,
-    // anything else keeps AppKit's and asks the compositor to leave it alone
+    // With no decoration object, xdg-toplevel leaves AppKit's frame in place.
     window->titleTop = 0;
-    if (ws.decorationManager != NULL) {
-        int server = ws.serverDecorations && (window->style & 1) && !(window->style & (3u << 14));
-
+    if (ws.serverDecorations && (window->style & 1) && !(window->style & (3u << 14))) {
         window->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(ws.decorationManager, window->toplevel);
-        zxdg_toplevel_decoration_v1_set_mode(window->decoration, server ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-                                                                        : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
-        if (server)
-            window->titleTop = 32;
+        zxdg_toplevel_decoration_v1_set_mode(window->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        window->titleTop = 28;
     }
     windowApplySizeLimits(window);
     xdg_toplevel_add_listener(window->toplevel, &toplevelListener, window);
@@ -2693,6 +2690,7 @@ static void windowDropPopup(struct wsWindow *window) {
     if (window->popup == NULL)
         return;
     wl_surface_attach(window->surface, NULL, 0, 0);
+    window->hasAttachedBuffer = 0;
     wl_surface_commit(window->surface);
     windowDestroyRole(window);
     pthread_mutex_lock(&ws.queueLock);
@@ -2839,6 +2837,10 @@ static int windowEnsureRole(struct wsWindow *window) {
 }
 
 static void windowUnmap(struct wsWindow *window) {
+    for (struct wsWindow *child = ws.windows; child != NULL; child = child->next) {
+        if (child != window && child->popup != NULL && child->popupParentID == window->windowID)
+            windowDropPopup(child);
+    }
     if (window->layerSurface != NULL) {
         if (!window->layerMapped)
             return;
@@ -2857,6 +2859,7 @@ static void windowUnmap(struct wsWindow *window) {
         pthread_mutex_unlock(&ws.queueLock);
     }
     wl_surface_attach(window->surface, NULL, 0, 0);
+    window->hasAttachedBuffer = 0;
     wl_surface_commit(window->surface);
 }
 
@@ -2925,6 +2928,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
              * a wl_surface a new role while a buffer is attached is a protocol
              * error, so detach first and re-attach once reconfigured. */
             wl_surface_attach(window->surface, NULL, 0, 0);
+            window->hasAttachedBuffer = 0;
             wl_surface_commit(window->surface);
             windowDestroyRole(window);
             window->configured = 0;
@@ -3613,8 +3617,57 @@ int _windowServerDMABufIdle(int windowID, uint64_t bufferID) {
     return 1;
 }
 
-// the buffer made a wl_buffer of the surface's window once, then attached for each frame: the pixels never pass through this process. The
-// compositor may read it while the next frame is drawn, the caller draws in a released one
+struct dmabufImport {
+    struct wl_buffer *buffer;
+    int done;
+};
+
+static void dmabufImportCreated(void *data, struct zwp_linux_buffer_params_v1 *params, struct wl_buffer *buffer) {
+    (void)params;
+    struct dmabufImport *result = data;
+    result->buffer = buffer;
+    result->done = 1;
+}
+
+static void dmabufImportFailed(void *data, struct zwp_linux_buffer_params_v1 *params) {
+    (void)params;
+    ((struct dmabufImport *)data)->done = 1;
+}
+
+static const struct zwp_linux_buffer_params_v1_listener dmabufImportListener = {
+    .created = dmabufImportCreated,
+    .failed = dmabufImportFailed,
+};
+
+static struct wl_buffer *importDMABuf(int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier) {
+    // A failed asynchronous import lets the caller present through shared memory.
+    // Dispatch only the import events while waiting for the compositor's reply.
+    struct wl_event_queue *queue = wl_display_create_queue(ws.display);
+    if (queue == NULL)
+        return NULL;
+    struct zwp_linux_dmabuf_v1 *factory = wl_proxy_create_wrapper(ws.dmabuf);
+    if (factory == NULL) {
+        wl_event_queue_destroy(queue);
+        return NULL;
+    }
+    wl_proxy_set_queue((struct wl_proxy *)factory, queue);
+    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(factory);
+    wl_proxy_wrapper_destroy(factory);
+    struct dmabufImport result = {0};
+    if (params != NULL) {
+        zwp_linux_buffer_params_v1_add_listener(params, &dmabufImportListener, &result);
+        zwp_linux_buffer_params_v1_add(params, fd, 0, 0, (uint32_t)stride, (uint32_t)(modifier >> 32), (uint32_t)modifier);
+        zwp_linux_buffer_params_v1_create(params, width, height, fourcc, 0);
+        while (!result.done && wl_display_roundtrip_queue(ws.display, queue) >= 0) {}
+        zwp_linux_buffer_params_v1_destroy(params);
+    }
+    if (result.buffer != NULL)
+        wl_proxy_set_queue((struct wl_proxy *)result.buffer, NULL);
+    wl_event_queue_destroy(queue);
+    return result.buffer;
+}
+
+// Import each buffer once and attach it again when the compositor releases it.
 static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier,
                              uint64_t bufferID, int dx, int dy, int dw, int dh, int commit) {
     static unsigned long useClock;
@@ -3624,9 +3677,7 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
         if (window->dma[i].buffer != NULL && window->dma[i].id == bufferID)
             slot = i;
     if (slot < 0) {
-        struct zwp_linux_buffer_params_v1 *params;
-
-        // Reject a plane that cannot fit before create_immed can disconnect Wayland.
+        // Reject invalid plane lengths before sending the request.
         if (stride <= 0 || (uint64_t)stride * height > UINT32_MAX)
             return 0;
         off_t size = lseek(fd, 0, SEEK_END);
@@ -3647,12 +3698,7 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
                 fprintf(stderr, "WindowServer: this kernel will not send a dma-buf over a socket, windows use shm\n");
             return 0;
         }
-        params = zwp_linux_dmabuf_v1_create_params(ws.dmabuf);
-        struct wl_buffer *buffer;
-
-        zwp_linux_buffer_params_v1_add(params, fd, 0, 0, (uint32_t)stride, (uint32_t)(modifier >> 32), (uint32_t)(modifier & 0xffffffffu));
-        buffer = zwp_linux_buffer_params_v1_create_immed(params, width, height, fourcc, 0);
-        zwp_linux_buffer_params_v1_destroy(params);
+        struct wl_buffer *buffer = importDMABuf(fd, width, height, stride, fourcc, modifier);
         if (buffer == NULL)
             return 0;
         // a free slot, else the least recently used one

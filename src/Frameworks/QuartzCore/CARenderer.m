@@ -11,9 +11,12 @@
 #import <Onyx2D/O2Surface.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <math.h>
 #include <pthread.h>
+#import "CAGLOps-Redirect.h"
+#import "CAGLES.h"
 
 @interface CALayer(private)
 -(void)_setContext:(CALayerContext *)context;
@@ -21,6 +24,8 @@
 -(NSNumber *)_textureId;
 -(uint32_t)_contentsSeed;
 @end
+
+static void forgetImportedTextures(const unsigned *names,int count);
 
 @implementation CARenderer
 
@@ -43,6 +48,88 @@
 
 +(CARenderer *)rendererWithCGLContext:(void *)cglContext options:(NSDictionary *)options {
    return [[[self alloc] initWithCGLContext:cglContext options:options] autorelease];
+}
+
++(CARenderer *)rendererWithGLESSize:(CGSize)size {
+   CAGLESTarget *target=CAGLESTargetCreate((int)size.width,(int)size.height);
+   CARenderer *renderer;
+
+   if(target==NULL)
+    return nil;
+   renderer=[[[self alloc] initWithCGLContext:NULL options:nil] autorelease];
+   renderer->_gles=target;
+   renderer->_glesSize=size;
+   renderer->_bounds=CGRectMake(0,0,size.width,size.height);
+   return renderer;
+}
+
+-(void)dealloc {
+   CAGLESTargetDestroy(_gles);
+   CAGLESTargetDestroy(_glesSpare[0]);
+   CAGLESTargetDestroy(_glesSpare[1]);
+   [_rootLayer release];
+   [super dealloc];
+}
+
+-(unsigned)GLESTexture {
+   return _gles!=NULL ? CAGLESTargetTexture(_gles) : 0;
+}
+
+-(void)deleteGLESTextures:(const unsigned *)names count:(int)count {
+   if(_gles==NULL || count<=0 || !CAGLESBegin(_gles))
+    return;
+   forgetImportedTextures(names,count);
+   CAGLCurrent=CAGLESOps();
+   glDeleteTextures(count,names);
+   CAGLESEnd();
+   CAGLCurrent=&CAGLDesktopOps;
+}
+
+-(void)setGLESFlipped:(BOOL)flipped {
+   _glesFlipped=flipped;
+   if(_gles!=NULL)
+    CAGLESTargetSetFlipped(_gles,flipped);
+}
+
+-(BOOL)exportGLESFrameFD:(int *)fd stride:(int *)stride fourcc:(unsigned *)fourcc modifier:(unsigned long long *)modifier bufferID:(unsigned long long *)bufferID {
+   struct O2GLESDMABuf buf;
+
+   if(_gles==NULL || !CAGLESBegin(_gles) || !CAGLESTargetExport(_gles,&buf,bufferID))
+    return NO;
+   *fd=buf.fd;
+   *stride=buf.stride;
+   *fourcc=buf.fourcc;
+   *modifier=buf.modifier;
+   return YES;
+}
+
+-(void)advanceGLESFrameWithIdle:(BOOL (^)(unsigned long long))idle {
+   if(_gles==NULL)
+    return;
+   for(int i=0;i<2;i++){
+    unsigned long long spareID;
+
+    if(_glesSpare[i]==NULL){
+     CAGLESTarget *spare=CAGLESTargetCreate((int)_glesSize.width,(int)_glesSize.height);
+
+     if(spare==NULL)
+      return;
+     CAGLESTargetSetFlipped(spare,_glesFlipped);
+     _glesSpare[i]=spare;
+    }
+    spareID=CAGLESTargetBufferID(_glesSpare[i]);
+    if(spareID==0 || idle(spareID)){
+     void *shown=_gles;
+
+     _gles=_glesSpare[i];
+     _glesSpare[i]=shown;
+     return;
+    }
+   }
+}
+
+-(BOOL)readPixelsRGBA:(void *)buffer {
+   return _gles!=NULL && CAGLESTargetRead(_gles,buffer);
 }
 
 static void startAnimationsInLayer(CALayer *layer,CFTimeInterval currentTime){
@@ -305,7 +392,63 @@ static BOOL bindDrawableSurface(CFTypeRef surface) {
     bindSurface=(int (*)(CFTypeRef,int))dlsym(RTLD_DEFAULT,"CGLPDBindSurfaceTexture");
     looked=YES;
    }
-   return bindSurface!=NULL && bindSurface(surface,1);
+   // binding in place is a desktop GL feature, ES uploads the pixels
+   return CAGLCurrent==&CAGLDesktopOps && bindSurface!=NULL && bindSurface(surface,1);
+}
+
+// a frame an NSOpenGLView's CGL context presented has a dma-buf, the ES device samples that storage in place. A texture already
+// imported from the same surface needs nothing again, the pixels are the same memory
+// texture name -> the IOSurface it was made from, by the surface's id and size: a surface made at a freed one's address is another surface, and the
+// entry goes with its texture
+static NSMapTable *importedSurfaces;
+
+static void forgetImportedTextures(const unsigned *names,int count) {
+   for(int i=0;importedSurfaces!=nil && i<count;i++)
+    NSMapRemove(importedSurfaces,(void *)(uintptr_t)names[i]);
+}
+
+static BOOL importDrawableSurface(CFTypeRef surface,GLuint texture) {
+   static int (*getBuffer)(CFTypeRef,int *,int *,int *,unsigned *,unsigned long long *);
+   static BOOL looked;
+   static uint32_t (*surfaceID)(CFTypeRef);
+   NSMapTable *imported;
+   static int (*copyDMABuf)(CFTypeRef,int *,int *,int *,unsigned *,unsigned long long *);
+   struct O2GLESDMABuf buf;
+
+   if(CAGLCurrent==&CAGLDesktopOps)
+    return NO;
+   if(!looked){
+    getBuffer=(int (*)(CFTypeRef,int *,int *,int *,unsigned *,unsigned long long *))dlsym(RTLD_DEFAULT,"CGLPDGetSurfaceDMABuf");
+    importedSurfaces=[[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsOpaquePersonality|NSPointerFunctionsOpaqueMemory valueOptions:NSPointerFunctionsOpaquePersonality|NSPointerFunctionsOpaqueMemory capacity:16];
+    surfaceID=(uint32_t (*)(CFTypeRef))dlsym(RTLD_DEFAULT,"IOSurfaceGetID");
+    looked=YES;
+   }
+   imported=importedSurfaces;
+   // the same texture and the same surface id at the same size is the import already made
+   uintptr_t identity=surfaceID!=NULL?(((uintptr_t)surfaceID(surface)<<32)|((surfaceAPI.width(surface)&0xffff)<<16)|(surfaceAPI.height(surface)&0xffff)):(uintptr_t)surface;
+
+   if(identity!=0 && NSMapGet(imported,(void *)(uintptr_t)texture)==(void *)identity)
+    return YES;
+   // a surface made for the GPU hands out its own dma-buf, a descriptor of its own to close
+   if(copyDMABuf==NULL)
+    copyDMABuf=(int (*)(CFTypeRef,int *,int *,int *,unsigned *,unsigned long long *))dlsym(RTLD_DEFAULT,"IOSurfacePDCopyDMABuf");
+   if(copyDMABuf!=NULL && copyDMABuf(surface,&buf.fd,&buf.stride,&buf.offset,&buf.fourcc,&buf.modifier)){
+    int ok=CAGLESImportTexture(texture,&buf,(int)surfaceAPI.width(surface),(int)surfaceAPI.height(surface));
+
+    close(buf.fd);
+    if(ok){
+     NSMapInsert(imported,(void *)(uintptr_t)texture,(void *)identity);
+     return YES;
+    }
+   }
+   if(getBuffer==NULL)
+    return NO;
+   if(!getBuffer(surface,&buf.fd,&buf.stride,&buf.offset,&buf.fourcc,&buf.modifier))
+    return NO;
+   if(!CAGLESImportTexture(texture,&buf,(int)surfaceAPI.width(surface),(int)surfaceAPI.height(surface)))
+    return NO;
+   NSMapInsert(imported,(void *)(uintptr_t)texture,(void *)identity);
+   return YES;
 }
 
 // IOSurface is found at run time, so QuartzCore keeps no link dependency on it
@@ -447,6 +590,11 @@ static void CATexImage2DSurface(CFTypeRef surface,GLuint texture) {
    }
    else {
     BOOL wide=kind==CASurfaceYUV16Video || kind==CASurfaceYUV16Full;
+    if(wide && CAGLCurrent!=&CAGLDesktopOps){
+     // ES has no 16-bit luminance
+     surfaceAPI.unlock(surface,1,NULL);
+     return;
+    }
     GLenum type=wide ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
     size_t sampleBytes=wide ? 2 : 1;
 
@@ -912,7 +1060,7 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
     if(loadPixelData){
         if(!surface)
             CATexImage2DCGImage((CGImageRef)contents);
-        else if(!bindDrawableSurface((CFTypeRef)contents))
+        else if(!bindDrawableSurface((CFTypeRef)contents) && !importDrawableSurface((CFTypeRef)contents,texture))
             CATexImage2DSurface((CFTypeRef)contents,texture);
         noteTexture(texture,contents,seed);
 
@@ -1052,7 +1200,8 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
    if(layer.isGeometryFlipped){
     flipDepth++;
     glPushMatrix();
-    glTranslatef(0,height,0);
+    CGFloat flipHeight=layer==_rootLayer && height<=0 ? _bounds.size.height : height;
+    glTranslatef(0,flipHeight,0);
     glScalef(1,-1,1);
    }
    for(CALayer *child in layer.sublayers)
@@ -1094,7 +1243,33 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
    glPopMatrix();
 }
 
+// the ES device has no default texture, so each layer gets a name of its own
+static void assignTextureIds(CALayer *layer){
+   if([layer _textureId]==nil){
+    GLuint texture=0;
+
+    glGenTextures(1,&texture);
+    [layer _setTextureId:[NSNumber numberWithUnsignedInt:texture]];
+   }
+   for(CALayer *child in layer.sublayers)
+    assignTextureIds(child);
+}
+
 -(void)render {
+   if(_gles!=NULL){
+    if(!CAGLESBegin(_gles))
+     return;
+    CAGLCurrent=CAGLESOps();
+    assignTextureIds(_rootLayer);
+    [self _renderFrame];
+    CAGLESEnd();
+    CAGLCurrent=&CAGLDesktopOps;
+    return;
+   }
+   [self _renderFrame];
+}
+
+-(void)_renderFrame {
    //glMatrixMode(GL_MODELVIEW);                                           
    glLoadIdentity();
 

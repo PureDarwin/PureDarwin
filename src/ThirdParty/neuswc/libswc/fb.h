@@ -59,6 +59,10 @@ bool framebuffer_present_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t h
 // a flip pair the GPU can render into: dma-buf fds of both buffers, then flips by index
 int framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uint32_t *pitch);
 int framebuffer_back_index(void);
+#ifdef __PUREDARWIN__
+int framebuffer_acquire_back(int index);
+void framebuffer_cancel_back(int index);
+#endif
 bool framebuffer_flip(int index);
 bool framebuffer_reattach(struct swc_fb *fb);
 // the displays past the first, each its own framebuffer, frames copied in on the cpu

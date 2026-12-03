@@ -1,9 +1,12 @@
-// CAContext.m - CAContext exports a CAMetalLayer's surface, CALayerHost shows one as a subsurface where its view sits.
+// CAContext.m - CAContext exports a layer's surface, CALayerHost shows one as a subsurface where its view sits.
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #import <QuartzCore/CAContext.h>
 #import <QuartzCore/CAContext-Private.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CAMetalLayer-Private.h>
+#import <QuartzCore/CALayerContext.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <objc/runtime.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
@@ -23,14 +26,73 @@ static int position(CGFloat v) {
     return isfinite(v) ? (int)v : 0;
 }
 
-// WindowServer's calls, looked up so QuartzCore does not link it
+// WindowServer's calls, looked up so QuartzCore does not link it, and loaded by a process without AppKit
+// (Chromium's GPU process)
 static void *ws(const char *name) {
-    return dlsym(RTLD_DEFAULT, name);
+    void *sym = dlsym(RTLD_DEFAULT, name);
+
+    if (sym == NULL && dlopen("/usr/lib/libWindowServer.dylib", RTLD_LAZY | RTLD_GLOBAL) != NULL)
+        sym = dlsym(RTLD_DEFAULT, name);
+    return sym;
+}
+
+static void (*saveGLBinding(void **binding))(void *const *) {
+    int (*capture)(void **) = dlsym(RTLD_DEFAULT, "CGLPDCaptureBinding");
+    void (*restore)(void *const *) = dlsym(RTLD_DEFAULT, "CGLPDRestoreBinding");
+    return capture && restore && capture(binding) ? restore : NULL;
+}
+
+static CGRect layerContentExtent(CALayer *layer) {
+    CGRect extent = [layer bounds];
+    for (CALayer *child in [layer sublayers]) {
+        if ([child isHidden])
+            continue;
+        CGRect childExtent = layerContentExtent(child);
+        if (CGRectIsEmpty(childExtent))
+            continue;
+        CGRect frame = [child frame];
+        CGRect childBounds = [child bounds];
+        childExtent.origin.x += frame.origin.x - childBounds.origin.x;
+        childExtent.origin.y += frame.origin.y - childBounds.origin.y;
+        extent = CGRectIsEmpty(extent) ? childExtent : CGRectUnion(extent, childExtent);
+    }
+    return extent;
+}
+
+static void collectLayerContents(CALayer *layer, NSMutableArray *contents) {
+    if ([layer isHidden])
+        return;
+    id value = [layer contents];
+    if (value)
+        [contents addObject:value];
+    for (CALayer *child in [layer sublayers])
+        collectLayerContents(child, contents);
+}
+
+static void syncLayerContents(CALayer *layer) {
+    void (*flush)(const void *const *, size_t) = dlsym(RTLD_DEFAULT, "CGLPDFlushIOSurfaceTextures");
+    if (!flush)
+        return;
+    NSMutableArray *contents = [NSMutableArray array];
+    collectLayerContents(layer, contents);
+    NSUInteger count = [contents count];
+    if (count == 0)
+        return;
+    id *values = calloc(count, sizeof(*values));
+    if (values) {
+        [contents getObjects:values range:NSMakeRange(0, count)];
+        flush((const void *const *)values, count);
+        free(values);
+    }
 }
 
 @implementation CAContext {
     CALayer *_layer;
     CAContextID _contextId;
+    // an ordinary layer tree renders offscreen and its frames go to a surface of this context's own
+    CALayerContext *_renderer;
+    void *_surface;
+    void *_presenter;
 }
 
 + (instancetype)remoteContextWithOptions:(NSDictionary *)options {
@@ -47,8 +109,99 @@ static void *ws(const char *name) {
 }
 
 - (void)dealloc {
+    [self _pdStopRendering];
     [_layer release];
     [super dealloc];
+}
+
+- (void)_pdStopRendering {
+    void (*destroyPresenter)(void *) = ws("_windowServerDestroyFramePresenter");
+
+    [_renderer setDelegate:nil];
+    [_renderer invalidate];
+    [_renderer release];
+    _renderer = nil;
+    if (_presenter && destroyPresenter)
+        destroyPresenter(_presenter);
+    _presenter = NULL;
+    // the surface stays with the compositor for the export's lifetime
+    _surface = NULL;
+}
+
+// a layer that is not a CAMetalLayer: a surface made for it, exported, and fed each frame of the rendered tree
+- (void *)_pdSurfaceForLayer:(CALayer *)layer {
+    void *(*create)(void) = ws("_windowServerCreateSurface");
+    void *(*createPresenter)(void *) = ws("_windowServerCreateFramePresenter");
+
+    if (!create || !createPresenter || (_surface = create()) == NULL)
+        return NULL;
+    _presenter = createPresenter(_surface);
+    void *binding[6];
+    void (*restore)(void *const *) = saveGLBinding(binding);
+    @try {
+        CGRect initialFrame = [layer bounds];
+        initialFrame.size.width = MAX(initialFrame.size.width, 1);
+        initialFrame.size.height = MAX(initialFrame.size.height, 1);
+        _renderer = [[CALayerContext alloc] initWithFrame:initialFrame];
+        [_renderer setDelegate:self];
+        [_renderer setLayer:layer];
+    } @finally {
+        if (restore)
+            restore(binding);
+    }
+    return _surface;
+}
+
+// the tree changed: render it at the layer's current size and present the frame
+- (void)layerContextNeedsDisplay:(CALayerContext *)context {
+    int (*present)(void *, const void *, int, int, int) = ws("_windowServerPresentFrame");
+    CGRect bounds = [_layer bounds];
+    if (CGRectIsEmpty(bounds)) {
+        CGRect extent = layerContentExtent(_layer);
+        bounds = CGRectMake(0, 0, ceil(CGRectGetMaxX(extent)), ceil(CGRectGetMaxY(extent)));
+    }
+    CGImageRef image;
+
+    if (context != _renderer || !_presenter || !present || bounds.size.width < 1 || bounds.size.height < 1)
+        return;
+    void *binding[6];
+    void (*restore)(void *const *) = saveGLBinding(binding);
+    @try {
+        if (restore && binding[0])
+            syncLayerContents(_layer);
+        [_renderer setFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)];
+        [_renderer render];
+        // a frame drawn on the GPU goes to the compositor as it is
+        {
+            int (*presentDMA)(void *, int, int, int, int, uint32_t, uint64_t, uint64_t) = ws("_windowServerPresentFrameDMABuf");
+            int (*idleDMA)(void *, uint64_t) = ws("_windowServerFrameDMABufIdle");
+            int fd, stride;
+            unsigned fourcc;
+            unsigned long long modifier, bufferID;
+
+            if (presentDMA && idleDMA && [_renderer GLESTexture] != 0 &&
+                [_renderer exportFrameFD:&fd stride:&stride fourcc:&fourcc modifier:&modifier bufferID:&bufferID] &&
+                presentDMA(_presenter, fd, (int)bounds.size.width, (int)bounds.size.height, stride, fourcc, modifier, bufferID)) {
+                void *presenter = _presenter;
+
+                [_renderer advanceFrameWithIdle:^BOOL(unsigned long long idleID) { return idleDMA(presenter, idleID) != 0; }];
+                return;
+            }
+        }
+        if ((image = [_renderer createImage]) == NULL)
+            return;
+        CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(image));
+
+        if (pixels) {
+            present(_presenter, CFDataGetBytePtr(pixels), (int)CGImageGetWidth(image), (int)CGImageGetHeight(image),
+                    (int)CGImageGetBytesPerRow(image));
+            CFRelease(pixels);
+        }
+        CGImageRelease(image);
+    } @finally {
+        if (restore)
+            restore(binding);
+    }
 }
 
 - (CALayer *)layer {
@@ -63,14 +216,20 @@ static void *ws(const char *name) {
 
     if (layer == _layer)
         return;
+    [self _pdStopRendering];
     [layer retain];
     [_layer release];
     _layer = layer;
     _contextId = 0;
     if ([layer isKindOfClass:[CAMetalLayer class]])
         surface = [(CAMetalLayer *)layer _pdWaylandSurface:NULL];
+    else if (layer != nil)
+        surface = [self _pdSurfaceForLayer:layer];
     if (surface && export)
         _contextId = export(surface);
+    // the first frame now, later ones as the tree changes
+    if (_renderer)
+        [self layerContextNeedsDisplay:_renderer];
     if (traceOn())
         fprintf(stderr, "CAContext %p: layer %p surface %p -> context %u\n", (void *)self, (void *)layer, surface, _contextId);
 }
@@ -80,11 +239,16 @@ static void *ws(const char *name) {
 }
 
 - (void)invalidate {
+    [self _pdStopRendering];
     [_layer release];
     _layer = nil;
     _contextId = 0;
 }
 
+@end
+
+@interface CALayer (PDSuperLayer)
+- (void)_setSuperLayer:(CALayer *)parent;
 @end
 
 // another process's context shown where this layer sits: a subsurface of the hosting view's window
@@ -104,6 +268,26 @@ static void *ws(const char *name) {
     return _contextId;
 }
 
+// a host under a view's layer tree: the view places it, once it is in that tree and has an id
+- (void)_pdAskHostingView {
+    CALayer *root = self;
+    id view;
+
+    while ([root superlayer] != nil)
+        root = [root superlayer];
+    view = objc_getAssociatedObject(root, @selector(_pdUpdateMetalLayers));
+    if (traceOn())
+        fprintf(stderr, "CALayerHost %p: context %u, hosting view %p\n", (void *)self, _contextId, (void *)view);
+    if (view != nil && _contextId != 0 && _subsurface == NULL)
+        [view performSelector:@selector(_pdUpdateMetalLayers)];
+}
+
+- (void)_setSuperLayer:(CALayer *)parent {
+    [super _setSuperLayer:parent];
+    if (parent != nil)
+        [self _pdAskHostingView];
+}
+
 // a new id is a new subsurface, at the same place in the same window
 - (void)setContextId:(CAContextID)contextId {
     NSInteger window = _window;
@@ -119,6 +303,8 @@ static void *ws(const char *name) {
         [self _pdDetach];
     if (window)
         [self _pdAttachToWindowNumber:window origin:origin size:CGSizeZero];
+    else
+        [self _pdAskHostingView];
 }
 
 - (BOOL)_pdAttachToWindowNumber:(NSInteger)window origin:(CGPoint)origin size:(CGSize)size {
@@ -148,6 +334,8 @@ static void *ws(const char *name) {
 }
 
 - (void)setWindowOrigin:(CGPoint)origin {
+    if (CGPointEqualToPoint(_origin, origin))
+        return;
     void (*move)(int, void *, int, int) = ws("_windowServerMoveSubsurface");
 
     _origin = origin;

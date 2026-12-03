@@ -4,10 +4,10 @@
  * for images built without X11 at all, and uses Mesa's surfaceless platform so
  * it needs no window system either - which suits CGL, whose contexts are always
  * offscreen pbuffers. */
+#define GL_GLEXT_PROTOTYPES 1
 #ifdef PD_CGL_USE_EGL
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #else
 #include <GL/glx.h>
@@ -15,6 +15,7 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +32,8 @@
 // and loaders such as LWJGL look GL functions up with dlsym instead of through EGL
 #define PD_EGL_FUNCS(X) X(eglBindAPI) X(eglChooseConfig) X(eglCreateContext) X(eglCreatePbufferSurface) \
 	X(eglDestroyContext) X(eglDestroySurface) X(eglGetDisplay) X(eglGetError) X(eglGetPlatformDisplay) \
-	X(eglGetProcAddress) X(eglInitialize) X(eglMakeCurrent) X(eglQuerySurface)
+	X(eglGetCurrentContext) X(eglGetCurrentDisplay) X(eglGetCurrentSurface) \
+	X(eglGetProcAddress) X(eglInitialize) X(eglMakeCurrent) X(eglQueryAPI) X(eglQuerySurface)
 #define PD_EGL_POINTER(f) static __typeof__(&f) pd_##f;
 PD_EGL_FUNCS(PD_EGL_POINTER)
 static pthread_once_t pd_egl_once = PTHREAD_ONCE_INIT;
@@ -763,6 +765,36 @@ CGLGetCurrentContext(void)
 	return pd_cgl_current;
 }
 
+#ifdef PD_CGL_USE_EGL
+// QuartzCore temporarily binds its GLES context on threads owned by callers.
+// Preserve the EGL binding independently of CGL's current-context bookkeeping.
+int CGLPDCaptureBinding(void **binding)
+{
+	pthread_once(&pd_egl_once, pd_egl_open);
+	if (!pd_eglGetCurrentDisplay || !pd_eglGetCurrentContext ||
+	    !pd_eglGetCurrentSurface || !pd_eglQueryAPI)
+		return 0;
+
+	binding[0] = CGLGetCurrentContext();
+	binding[1] = pd_eglGetCurrentDisplay();
+	binding[2] = pd_eglGetCurrentContext();
+	binding[3] = pd_eglGetCurrentSurface(EGL_DRAW);
+	binding[4] = pd_eglGetCurrentSurface(EGL_READ);
+	binding[5] = (void *)(uintptr_t)pd_eglQueryAPI();
+	return 1;
+}
+
+void CGLPDRestoreBinding(void *const *binding)
+{
+	if (CGLGetCurrentContext() != binding[0])
+		CGLSetCurrentContext(binding[0]);
+	EGLDisplay display = binding[1] ? binding[1] : pd_eglGetCurrentDisplay();
+	eglBindAPI((EGLenum)(uintptr_t)binding[5]);
+	if (display != EGL_NO_DISPLAY)
+		eglMakeCurrent(display, binding[3], binding[4], binding[2]);
+}
+#endif
+
 // Apple's signature returns the format itself
 CGLPixelFormatObj
 CGLGetPixelFormat(CGLContextObj ctx)
@@ -783,6 +815,13 @@ CGLFlushDrawable(CGLContextObj ctx)
 	if (pd_cgl_current == ctx)
 		pd_cgl_apply_pending_size(ctx);
 	return kCGLNoError;
+}
+
+// detaching the drawable: the context renders into its own pbuffer, which stays for the next one
+CGLError
+CGLClearDrawable(CGLContextObj ctx)
+{
+	return ctx != NULL ? kCGLNoError : kCGLBadContext;
 }
 
 // a view's size for the drawable: a new pbuffer of that size, bound again if the context is current
@@ -1037,6 +1076,10 @@ static void (*pd_cf_release)(const void *);
 struct pd_cgl_drawable {
 	IOSurfaceRef surface;
 	EGLImage     image;
+	// the same storage as a dma-buf for a renderer on another EGL display, -1 without one
+	int          dmabuf_fd, dmabuf_stride, dmabuf_offset;
+	unsigned     dmabuf_fourcc;
+	unsigned long long dmabuf_modifier;
 };
 
 static pthread_mutex_t pd_cgl_drawable_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1053,6 +1096,8 @@ static struct {
 	PFNEGLCREATEIMAGEKHRPROC createImage;
 	PFNEGLDESTROYIMAGEKHRPROC destroyImage;
 	void (*targetTexture)(GLenum, void *);
+	EGLBoolean (*exportQuery)(EGLDisplay, EGLImage, int *, int *, unsigned long long *);
+	EGLBoolean (*exportImage)(EGLDisplay, EGLImage, int *, EGLint *, EGLint *);
 } pd_present;
 
 static void
@@ -1076,6 +1121,8 @@ pd_cgl_load_present(void)
 	pd_present.createImage = (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
 	pd_present.destroyImage = (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
 	pd_present.targetTexture = (void (*)(GLenum, void *))eglGetProcAddress("glEGLImageTargetTexture2DOES");
+	pd_present.exportQuery = (EGLBoolean (*)(EGLDisplay, EGLImage, int *, int *, unsigned long long *))eglGetProcAddress("eglExportDMABUFImageQueryMESA");
+	pd_present.exportImage = (EGLBoolean (*)(EGLDisplay, EGLImage, int *, EGLint *, EGLint *))eglGetProcAddress("eglExportDMABUFImageMESA");
 	if (pd_cf_retain == NULL) {
 		pd_cf_retain = (const void *(*)(const void *))dlsym(RTLD_DEFAULT, "CFRetain");
 		pd_cf_release = (void (*)(const void *))dlsym(RTLD_DEFAULT, "CFRelease");
@@ -1115,6 +1162,8 @@ pd_cgl_forget_drawable(IOSurfaceRef surface)
 
 	for (i = 0; i < pd_cgl_drawable_count; i++) {
 		if (pd_cgl_drawables[i].surface == surface) {
+			if (pd_cgl_drawables[i].dmabuf_fd >= 0)
+				close(pd_cgl_drawables[i].dmabuf_fd);
 			pd_cgl_drawables[i] = pd_cgl_drawables[--pd_cgl_drawable_count];
 			return;
 		}
@@ -1193,8 +1242,21 @@ pd_cgl_start_presenting(CGLContextObj ctx)
 	}
 	pthread_mutex_lock(&pd_cgl_drawable_lock);
 	for (i = 0; i < 2; i++)
-		pd_cgl_drawables[pd_cgl_drawable_count++] = (struct pd_cgl_drawable){ ctx->present_surface[i],
-			ctx->present_image[i] };
+	{
+		struct pd_cgl_drawable entry = { ctx->present_surface[i], ctx->present_image[i], -1, 0, 0, 0, 0 };
+		int fourcc = 0, planes = 0;
+		unsigned long long modifier = 0;
+
+		// a renderer on the ES device samples this through the dma-buf (PD_CGL_NO_DMABUF=1 keeps it from being made)
+		if (pd_present.exportQuery != NULL && pd_present.exportImage != NULL && getenv("PD_CGL_NO_DMABUF") == NULL &&
+		    pd_present.exportQuery(dpy, entry.image, &fourcc, &planes, &modifier) && planes == 1 &&
+		    pd_present.exportImage(dpy, entry.image, &entry.dmabuf_fd, &entry.dmabuf_stride, &entry.dmabuf_offset)) {
+			entry.dmabuf_fourcc = (unsigned)fourcc;
+			entry.dmabuf_modifier = modifier;
+		} else
+			entry.dmabuf_fd = -1;
+		pd_cgl_drawables[pd_cgl_drawable_count++] = entry;
+	}
 	pthread_mutex_unlock(&pd_cgl_drawable_lock);
 	ctx->presenting = 1;
 	return 1;
@@ -1240,6 +1302,30 @@ CGLPDPresentDrawable(CGLContextObj ctx)
 	return surface;
 }
 
+// the frame's dma-buf, for a renderer that cannot share the EGLImage: the descriptor stays this table's. 0 for other surfaces
+int
+CGLPDGetSurfaceDMABuf(IOSurfaceRef surface, int *fd, int *stride, int *offset, unsigned *fourcc, unsigned long long *modifier)
+{
+	int i, found = 0;
+
+	if (surface == NULL)
+		return 0;
+	pthread_mutex_lock(&pd_cgl_drawable_lock);
+	for (i = 0; i < pd_cgl_drawable_count; i++) {
+		if (pd_cgl_drawables[i].surface != surface || pd_cgl_drawables[i].dmabuf_fd < 0)
+			continue;
+		*fd = pd_cgl_drawables[i].dmabuf_fd;
+		*stride = pd_cgl_drawables[i].dmabuf_stride;
+		*offset = pd_cgl_drawables[i].dmabuf_offset;
+		*fourcc = pd_cgl_drawables[i].dmabuf_fourcc;
+		*modifier = pd_cgl_drawables[i].dmabuf_modifier;
+		found = 1;
+		break;
+	}
+	pthread_mutex_unlock(&pd_cgl_drawable_lock);
+	return found;
+}
+
 // with the renderer's context current and its texture bound to GL_TEXTURE_2D, points that texture at
 // the frame the surface names. returns 0 for other surfaces
 int
@@ -1274,7 +1360,12 @@ CGLPDBindSurfaceTexture(IOSurfaceRef surface, int bind)
 static void *
 pd_cgl_group(void)
 {
-	return pd_cgl_current != NULL ? (void *)pd_cgl_current->share_root : NULL;
+	// An EGL client can temporarily bind its own context on a CGL thread.
+	// Only track GL object names while the matching CGL context is bound.
+	if (pd_cgl_current == NULL || !pd_eglGetCurrentContext ||
+	    pd_eglGetCurrentContext() != pd_cgl_current->glx)
+		return NULL;
+	return pd_cgl_current->share_root;
 }
 
 static int
@@ -1328,6 +1419,10 @@ pd_cgl_track_surface(CGLContextObj ctx, GLenum target, IOSurfaceRef surface, GLu
 	pthread_mutex_lock(&pd_cgl_track_lock);
 	i = pd_cgl_find_surftex(ctx->share_root, (GLuint)texture);
 	GLuint pbo = i >= 0 ? pd_cgl_surftexs[i].pbo : 0;
+	if (pbo != 0 && (pd_cgl_surftexs[i].row_bytes != row_bytes || pd_cgl_surftexs[i].height != height)) {
+		glDeleteBuffers(1, &pbo);
+		pbo = 0;
+	}
 
 	if (i >= 0 && pd_cf_release != NULL)
 		pd_cf_release(pd_cgl_surftexs[i].surface);
@@ -1533,6 +1628,30 @@ done:
 	pthread_mutex_unlock(&pd_cgl_track_lock);
 }
 
+// Remote layer rendering consumes IOSurface pixels in a different GL context.
+// Queue write-back for the surfaces in that tree before switching contexts.
+void
+CGLPDFlushIOSurfaceTextures(const void *const *surfaces, size_t count)
+{
+	void *group = pd_cgl_group();
+	if (count == 0 || group == NULL)
+		return;
+
+	pthread_mutex_lock(&pd_cgl_track_lock);
+	for (int i = 0; i < pd_cgl_surftex_count; i++) {
+		if (pd_cgl_surftexs[i].group != group)
+			continue;
+		for (size_t j = 0; j < count; j++) {
+			if (pd_cgl_surftexs[i].surface == surfaces[j]) {
+				pd_cgl_surftexs[i].dirty = 1;
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&pd_cgl_track_lock);
+	pd_cgl_write_back();
+}
+
 static void
 pd_cgl_attach(GLenum target, GLenum attachment, GLuint texture)
 {
@@ -1727,7 +1846,7 @@ CGLTexImageIOSurface2D(CGLContextObj ctx, GLenum target, GLenum internal_format,
                        GLenum format, GLenum type, IOSurfaceRef ioSurface, GLuint plane)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
-	GLint row_length = 0, alignment = 4;
+	GLint row_length = 0, alignment = 4, unpack_buffer = 0;
 	size_t rowBytes, elementBytes;
 	void *pixels;
 
@@ -1751,11 +1870,16 @@ CGLTexImageIOSurface2D(CGLContextObj ctx, GLenum target, GLenum internal_format,
 	pixels = pd_iosurface.base(ioSurface, plane);
 	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row_length);
 	glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+	glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpack_buffer);
+	if (unpack_buffer != 0)
+		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, (GLint)(rowBytes / elementBytes));
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexImage2D(target, 0, (GLint)internal_format, width, height, 0, format, type, pixels);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+	if (unpack_buffer != 0)
+		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)unpack_buffer);
 	pd_iosurface.unlock(ioSurface, 1, NULL);
 	if (glGetError() != GL_NO_ERROR)
 		return kCGLBadValue;

@@ -269,6 +269,12 @@ stdenv.mkDerivation rec {
              src/gallium/drivers/zink/zink_instance.py; do
       substituteInPlace "$f" --replace-quiet '#ifdef __APPLE__' '#if defined(__APPLE__) && defined(PD_ZINK_MOLTENVK)'
     done
+    # PureDarwin's DRM layer supports DMA-BUF file descriptors and sync ioctls.
+    substituteInPlace src/gallium/drivers/zink/zink_screen.c \
+      --replace-fail '#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD)' \
+                     '#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE)'
+    substituteInPlace src/gallium/drivers/zink/zink_resource.c \
+      --replace-fail '#if !defined(__APPLE__)' '#if !defined(__APPLE__) || defined(HAVE_LIBDRM)'
     # with no DRM device zink takes the first device the loader lists and drops it when that is a CPU one,
     # so a lavapipe listed before venus would turn zink off. take the first non-CPU device instead
     substituteInPlace src/gallium/drivers/zink/zink_screen.c \

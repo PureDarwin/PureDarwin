@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <sys/fileport.h>
 
 // the display path, on stderr and the serial console, so a machine with no picture still says it
 static void
@@ -87,6 +88,7 @@ static struct {
 	mach_vm_size_t buffer_lengths[2];
 	uint32_t *previous_buffer[2];
 	bool previous_buffer_valid[2];
+	bool fileport_presenter;
 	int front;
 } darwin_fb;
 
@@ -95,9 +97,13 @@ enum {
 	kPresenterGetInfo = 0,
 	kPresenterFlip = 1,
 	kPresenterExport = 2,
+	kPresenterExportFileport = 3,
+	kPresenterAcquire = 4,
+	kPresenterCancel = 5,
 };
 
 static void close_presenter(void);
+static void unmap_presenter_buffers(void);
 
 // a framebuffer that can page flip hands out a second buffer, frames then go
 // to the one not on screen and flip at vblank instead of tearing
@@ -118,28 +124,34 @@ open_presenter(struct swc_fb *fb)
 	                              info, &count) != KERN_SUCCESS || count < 4 ||
 	    info[0] != fb->width || info[1] != fb->height || info[3] < 2)
 		goto fail;
+	darwin_fb.front = 0;
 	for (i = 0; i < 2; i++) {
 		if (IOConnectMapMemory64(darwin_fb.presenter, i, mach_task_self(),
 		                         &darwin_fb.buffers[i], &darwin_fb.buffer_lengths[i],
 		                         kIOMapAnywhere) != KERN_SUCCESS ||
 		    darwin_fb.buffer_lengths[i] < (size_t)info[2] * fb->height)
-			goto fail;
+			goto gpu_only;
 		darwin_fb.previous_buffer[i] = malloc((size_t)fb->width * fb->height * sizeof(uint32_t));
-		if (!darwin_fb.previous_buffer[i]) goto fail;
+		if (!darwin_fb.previous_buffer[i]) goto gpu_only;
 		darwin_fb.previous_buffer_valid[i] = false;
 		darwin_fb.pending_y1[i] = 0;
 		darwin_fb.pending_y2[i] = fb->height;
 	}
 	darwin_fb.pitch = (uint32_t)info[2];
-	darwin_fb.front = 0;
 	fb_note("neuswc: page flipping through the framebuffer's presenter\n");
+	return;
+gpu_only:
+	// An exported GPU buffer need not have a CPU aperture. Keep the
+	// presenter available to the DMA-BUF path and use the legacy aperture
+	// if GL cannot import the pair.
+	unmap_presenter_buffers();
 	return;
 fail:
 	close_presenter();
 }
 
 static void
-close_presenter(void)
+unmap_presenter_buffers(void)
 {
 	int i;
 
@@ -150,9 +162,16 @@ close_presenter(void)
 		darwin_fb.buffers[i] = 0;
 		darwin_fb.previous_buffer[i] = NULL;
 	}
+}
+
+static void
+close_presenter(void)
+{
+	unmap_presenter_buffers();
 	if (darwin_fb.presenter)
 		IOServiceClose(darwin_fb.presenter);
 	darwin_fb.presenter = 0;
+	darwin_fb.fileport_presenter = false;
 }
 
 // draws the frame into the buffer off screen, then flips it in at vblank. Each
@@ -535,7 +554,7 @@ framebuffer_initialize(struct swc_fb *fb)
 		fb_note("neuswc: no presenter, copying into the mapped framebuffer\n");
 	fprintf(stderr, "IOFramebuffer: %ux%u %u bpp pitch %u%s\n", fb->width, fb->height,
 	        info.bits_per_pixel, info.bytes_per_row,
-	        darwin_fb.presenter ? ", page flipped at vblank" : "");
+	        darwin_fb.buffers[0] && darwin_fb.buffers[1] ? ", page flipped at vblank" : "");
 	open_extra_framebuffers();
 	boot_progress_done();
 	return true;
@@ -578,7 +597,7 @@ framebuffer_present(struct swc_fb *fb)
 	} present = {0, 0, fb->width, fb->height};
 	uint32_t y;
 
-	if (darwin_fb.presenter) {
+	if (darwin_fb.buffers[0] && darwin_fb.buffers[1]) {
 		uint32_t width = fb->width, height = fb->height;
 
 		if (present_flipped(fb))
@@ -599,7 +618,7 @@ framebuffer_present(struct swc_fb *fb)
 			        fb->width, fb->height, width, height);
 			return false;
 		}
-		return darwin_fb.presenter ? present_flipped(fb) : framebuffer_present(fb);
+		return darwin_fb.buffers[0] && darwin_fb.buffers[1] ? present_flipped(fb) : framebuffer_present(fb);
 	}
 
 	bool changed = false;
@@ -727,7 +746,7 @@ remap_current(struct swc_fb *fb)
 	open_presenter(fb);
 	fprintf(stderr, "IOFramebuffer: now %ux%u %u bpp pitch %u%s\n", fb->width, fb->height,
 	        info.bits_per_pixel, info.bytes_per_row,
-	        darwin_fb.presenter ? ", page flipped at vblank" : "");
+	        darwin_fb.buffers[0] && darwin_fb.buffers[1] ? ", page flipped at vblank" : "");
 	return true;
 }
 
@@ -862,6 +881,7 @@ framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uint32_
 	uint64_t info[4];
 	uint32_t count = 4;
 	int i;
+	bool fileport_presenter = false;
 
 	if (!darwin_fb.presenter ||
 	    IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterGetInfo, NULL, 0, info, &count) != KERN_SUCCESS)
@@ -869,17 +889,31 @@ framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uint32_
 	for (i = 0; i < 2; i++) {
 		uint64_t in = (uint64_t)i, out = 0;
 		uint32_t n = 1;
-
-		if (IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterExport, &in, 1, &out, &n) != KERN_SUCCESS) {
+		int fd = -1;
+		if (IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterExport, &in, 1, &out, &n) == KERN_SUCCESS &&
+		    n == 1 && out <= INT32_MAX) {
+			fd = (int)out;
+		} else {
+			n = 1;
+			if (IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterExportFileport, &in, 1, &out, &n) == KERN_SUCCESS &&
+			    n == 1 && out != MACH_PORT_NULL && out <= UINT32_MAX) {
+				mach_port_t port = (mach_port_t)out;
+				fd = fileport_makefd(port);
+				mach_port_deallocate(mach_task_self(), port);
+				fileport_presenter = fd >= 0;
+			}
+		}
+		if (fd < 0) {
 			while (i-- > 0)
 				close(fds[i]);
 			return 0;
 		}
-		fds[i] = (int)out;
+		fds[i] = fd;
 	}
 	*width = (uint32_t)info[0];
 	*height = (uint32_t)info[1];
 	*pitch = (uint32_t)info[2];
+	darwin_fb.fileport_presenter = fileport_presenter;
 	return 2;
 }
 
@@ -887,6 +921,27 @@ int
 framebuffer_back_index(void)
 {
 	return darwin_fb.presenter ? 1 - darwin_fb.front : -1;
+}
+
+int
+framebuffer_acquire_back(int index)
+{
+	if (!darwin_fb.fileport_presenter)
+		return 1;
+	uint64_t in = (uint64_t)index;
+	kern_return_t result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterAcquire, &in, 1, NULL, NULL);
+	if (result == KERN_SUCCESS)
+		return 1;
+	return result == kIOReturnBusy ? 0 : -1;
+}
+
+void
+framebuffer_cancel_back(int index)
+{
+	if (!darwin_fb.fileport_presenter)
+		return;
+	uint64_t in = (uint64_t)index;
+	(void)IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterCancel, &in, 1, NULL, NULL);
 }
 
 // puts a buffer the GPU finished on screen at the next vblank

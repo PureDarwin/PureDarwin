@@ -16,7 +16,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+@class NSGestureRecognizer;
 @class NSWindow, NSMenu, NSMenuItem, NSCursor, NSClipView, NSPasteboard, NSTextInputContext, NSImage, NSBitmapImageRep, NSScrollView, NSTrackingArea, NSShadow, NSScreen, CALayer, CIFilter, CALayerContext, CADisplayLink;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 // See Cocoa Event Handling Guide : Using Tracking-Area Objects : Compatibility Issues
 typedef NSInteger NSTrackingRectTag;
@@ -74,7 +78,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (BOOL)layer:(CALayer *)layer shouldInheritContentsScale:(CGFloat)newScale fromWindow:(NSWindow *)window;
 @end
 
-@interface NSView : NSResponder <NSAnimatablePropertyContainer> {
+@interface NSView : NSResponder <NSCoding, NSAnimatablePropertyContainer> {
     NSRect _frame;
     NSRect _bounds;
     NSWindow *_window;
@@ -118,6 +122,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
     NSDictionary *_animations;
 
     CALayerContext *_layerContext;
+    NSArray *_remoteSurfaceLayers;
     id __remove;
 }
 
@@ -125,7 +130,11 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 + (NSMenu *)defaultMenu;
 + (NSFocusRingType)defaultFocusRingType;
 
-- initWithFrame:(NSRect)frame;
+- (instancetype)initWithFrame:(NSRect)frame;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder;
+
+// whether the view is drawn over vibrancy, which this system does not do
+@property(readonly) BOOL allowsVibrancy;
 
 - (NSRect)frame;
 - (CGFloat)frameRotation;
@@ -141,14 +150,14 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
 - (void)scaleUnitSquareToSize:(NSSize)size;
 
-- (NSWindow *)window;
-- (NSView *)superview;
+- (nullable NSWindow *)window;
+- (nullable NSView *)superview;
 - (BOOL)isDescendantOf:(NSView *)other;
-- (NSView *)ancestorSharedWithView:(NSView *)view;
-- (NSScrollView *)enclosingScrollView;
+- (nullable NSView *)ancestorSharedWithView:(NSView *)view;
+- (nullable NSScrollView *)enclosingScrollView;
 - (NSRect)adjustScroll:(NSRect)toRect;
 
-- (NSArray *)subviews;
+- (NSArray<NSView *> *)subviews;
 - (BOOL)autoresizesSubviews;
 - (unsigned)autoresizingMask;
 - (NSFocusRingType)focusRingType;
@@ -174,18 +183,18 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (BOOL)canBecomeKeyView;
 - (BOOL)needsPanelToBecomeKey;
 
-- (NSView *)nextKeyView;
-- (NSView *)nextValidKeyView;
+- (nullable NSView *)nextKeyView;
+- (nullable NSView *)nextValidKeyView;
 
-- (NSView *)previousKeyView;
-- (NSView *)previousValidKeyView;
+- (nullable NSView *)previousKeyView;
+- (nullable NSView *)previousValidKeyView;
 
-- (NSMenu *)menuForEvent:(NSEvent *)event;
-- (NSMenuItem *)enclosingMenuItem;
-- (NSString *)toolTip;
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event;
+- (nullable NSMenuItem *)enclosingMenuItem;
+- (nullable NSString *)toolTip;
 
 - viewWithTag:(int)tag;
-- (NSView *)hitTest:(NSPoint)point;
+- (nullable NSView *)hitTest:(NSPoint)point;
 
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)viewOrNil;
 - (NSPoint)convertPoint:(NSPoint)point toView:(NSView *)viewOrNil;
@@ -217,7 +226,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)setPostsBoundsChangedNotifications:(BOOL)flag;
 
 - (void)addSubview:(NSView *)view;
-- (void)addSubview:(NSView *)view positioned:(NSWindowOrderingMode)ordering relativeTo:(NSView *)relativeTo;
+- (void)addSubview:(NSView *)view positioned:(NSWindowOrderingMode)ordering relativeTo:(nullable NSView *)relativeTo;
 - (void)replaceSubview:(NSView *)oldView with:(NSView *)newView;
 - (void)setSubviews:(NSArray *)newSubviews;
 - (void)sortSubviewsUsingFunction:(NSComparisonResult (*)(id, id, void *))compareFunction context:(void *)context;
@@ -238,7 +247,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (BOOL)performMnemonic:(NSString *)string;
 
 - (void)setToolTip:(NSString *)string;
-- (NSToolTipTag)addToolTipRect:(NSRect)rect owner:object userData:(void *)userData;
+- (NSToolTipTag)addToolTipRect:(NSRect)rect owner:(id)object userData:(void *)userData;
 - (void)removeToolTip:(NSToolTipTag)tag;
 - (void)removeAllToolTips;
 
@@ -247,12 +256,12 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)discardCursorRects;
 - (void)resetCursorRects;
 
-- (NSArray *)trackingAreas;
+- (NSArray<NSTrackingArea *> *)trackingAreas;
 - (void)addTrackingArea:(NSTrackingArea *)trackingArea;
 - (void)removeTrackingArea:(NSTrackingArea *)trackingArea;
 - (void)updateTrackingAreas;
 
-- (NSTrackingRectTag)addTrackingRect:(NSRect)rect owner:object userData:(void *)userData assumeInside:(BOOL)assumeInside;
+- (NSTrackingRectTag)addTrackingRect:(NSRect)rect owner:(id)object userData:(void *)userData assumeInside:(BOOL)assumeInside;
 - (void)removeTrackingRect:(NSTrackingRectTag)tag;
 
 - (NSTextInputContext *)inputContext;
@@ -295,7 +304,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)setUpGState;
 - (void)renewGState;
 
-- (CALayer *)layer;
+- (nullable CALayer *)layer;
 - (void)setLayer:(CALayer *)newLayer;
 - (BOOL)wantsLayer;
 - (void)setWantsLayer:(BOOL)wantsLayer;
@@ -318,7 +327,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)setContentFilters:(NSArray *)filters;
 - (CIFilter *)compositingFilter;
 - (void)setCompositingFilter:(CIFilter *)filter;
-- (NSShadow *)shadow;
+- (nullable NSShadow *)shadow;
 - (void)setShadow:(NSShadow *)shadow;
 
 - (BOOL)needsDisplay;
@@ -344,7 +353,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
 - (BOOL)shouldDrawColor;
 
-- (NSView *)opaqueAncestor;
+- (nullable NSView *)opaqueAncestor;
 - (void)display;
 - (void)displayIfNeeded;
 - (void)displayIfNeededIgnoringOpacity;
@@ -359,7 +368,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)scrollRect:(NSRect)rect by:(NSSize)delta;
 - (BOOL)mouseDownCanMoveWindow;
 
-- (void)print:sender;
+- (void)print:(id)sender;
 
 - (void)beginDocument;
 - (void)endDocument;
@@ -388,7 +397,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)writeEPSInsideRect:(NSRect)rect toPasteboard:(NSPasteboard *)pasteboard;
 - (void)writePDFInsideRect:(NSRect)rect toPasteboard:(NSPasteboard *)pasteboard;
 
-- (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:source slideBack:(BOOL)slideBack;
+- (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:(id)source slideBack:(BOOL)slideBack;
 - (BOOL)dragFile:(NSString *)path fromRect:(NSRect)rect slideBack:(BOOL)slideBack event:(NSEvent *)event;
 - (BOOL)dragPromisedFilesOfTypes:(NSArray *)types fromRect:(NSRect)rect source:(id)source slideBack:(BOOL)slideBack event:(NSEvent *)event;
 
@@ -416,7 +425,16 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
 // the look this view and what it contains draw with, inherited when unset
 @interface NSView (NSAppearance) <NSAppearanceCustomization>
-@property(strong) NSAppearance *appearance;
+@property(strong, nullable) NSAppearance *appearance;
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @end
 
+@interface NSView (NSGestureRecognizers)
+@property (copy) NSArray *gestureRecognizers;
+- (void)addGestureRecognizer:(NSGestureRecognizer *)gestureRecognizer;
+- (void)removeGestureRecognizer:(NSGestureRecognizer *)gestureRecognizer;
+- (void)_pdSendGestureEvent:(NSEvent *)event selector:(SEL)selector;
+@end
+
+
+NS_ASSUME_NONNULL_END
