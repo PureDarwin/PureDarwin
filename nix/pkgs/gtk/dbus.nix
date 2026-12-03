@@ -4,6 +4,7 @@
 , ninja
 , python3
 , pkg-config
+, ldid
 , darwinCrossToolchain
 , nativeLd
 , libSystem
@@ -134,17 +135,20 @@ CROSSFILE
 
     INSTALL_NAME_TOOL="${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool"
     "$INSTALL_NAME_TOOL" -id /lib/libdbus-1.3.dylib "$out/lib/libdbus-1.3.dylib"
+    ${ldid}/bin/ldid -S "$out/lib/libdbus-1.3.dylib"
     for bin in dbus-daemon dbus-send dbus-monitor dbus-launch dbus-run-session \
                dbus-update-activation-environment dbus-uuidgen \
                dbus-cleanup-sockets dbus-test-tool; do
       f="$out/bin/$bin"
       if [ -f "$f" ]; then
         "$INSTALL_NAME_TOOL" -change @rpath/libdbus-1.3.dylib /lib/libdbus-1.3.dylib "$f"
+        ${ldid}/bin/ldid -S "$f"
       fi
     done
     if [ -f "$out/libexec/dbus-daemon-launch-helper" ]; then
       "$INSTALL_NAME_TOOL" -change @rpath/libdbus-1.3.dylib /lib/libdbus-1.3.dylib \
         "$out/libexec/dbus-daemon-launch-helper"
+      ${ldid}/bin/ldid -S "$out/libexec/dbus-daemon-launch-helper"
     fi
 
     runHook postInstall
