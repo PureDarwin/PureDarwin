@@ -70,6 +70,9 @@ pd_qwx_alloc(const char *name)
 void
 pd_qwx_free(struct device *dev)
 {
+	// qwx leaves timeouts armed in its softc when attach fails, and the compat worker
+	// would run them after this free (X13s: pd_worker faulted walking the timeout list)
+	pd80211_purge(dev, qwx_pci_ca.ca_devsize);
 	free(dev, M_DEVBUF, qwx_pci_ca.ca_devsize);
 }
 

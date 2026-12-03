@@ -1581,12 +1581,13 @@ qwx_pcic_ext_irq_enable(struct qwx_softc *sc)
 void
 qwx_pcic_ce_irq_enable(struct qwx_softc *sc, uint16_t ce_id)
 {
-	/* In case of one MSI vector, we handle irq enable/disable in a
-	 * uniform way since we only have one irq
+	/*
+	 * With one MSI vector there is no per-pipe irq to unmask, but
+	 * qwx_ce_intr() services only pipes set in msi_ce_irqmask, so the
+	 * pipe is marked here either way. Returning early for one vector
+	 * left every pipe unserviced: CE completions came only from
+	 * qwx_htc_wait_target()'s poll and HTT connect timed out
 	 */
-	if (!test_bit(ATH11K_FLAG_MULTI_MSI_VECTORS, sc->sc_flags))
-		return;
-
 	/* OpenBSD PCI stack does not yet implement MSI interrupt masking. */
 	sc->msi_ce_irqmask |= (1U << ce_id);
 }
@@ -1594,12 +1595,7 @@ qwx_pcic_ce_irq_enable(struct qwx_softc *sc, uint16_t ce_id)
 void
 qwx_pcic_ce_irq_disable(struct qwx_softc *sc, uint16_t ce_id)
 {
-	/* In case of one MSI vector, we handle irq enable/disable in a
-	 * uniform way since we only have one irq
-	 */
-	if (!test_bit(ATH11K_FLAG_MULTI_MSI_VECTORS, sc->sc_flags))
-		return;
-
+	/* the mask is qwx_ce_intr()'s gate for one vector too, see enable */
 	/* OpenBSD PCI stack does not yet implement MSI interrupt masking. */
 	sc->msi_ce_irqmask &= ~(1U << ce_id);
 }
