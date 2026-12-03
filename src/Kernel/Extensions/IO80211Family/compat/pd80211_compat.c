@@ -17,6 +17,8 @@ static TAILQ_HEAD(, timeout) pd_timeouts = TAILQ_HEAD_INITIALIZER(pd_timeouts);
 static TAILQ_HEAD(, task) pd_tasks = TAILQ_HEAD_INITIALIZER(pd_tasks);
 static int pd_qwake;
 static int pd_thread_started;
+// the timeout or task pd_worker is running, for pd80211_purge
+static const void *pd_running;
 static mbuf_tag_id_t pd_cookie_tag;
 
 struct taskq { int dummy; };
@@ -181,9 +183,11 @@ pd_worker(void *arg, wait_result_t wr)
 		if (due) {
 			TAILQ_REMOVE(&pd_timeouts, due, to_list);
 			due->to_flags &= ~TIMEOUT_ONQUEUE;
+			pd_running = due;
 		} else if ((t = TAILQ_FIRST(&pd_tasks)) != NULL) {
 			TAILQ_REMOVE(&pd_tasks, t, t_entry);
 			t->t_flags &= ~TASK_ONQUEUE;
+			pd_running = t;
 		}
 		if (!due && !t) {
 			if (!pd_qwake) {
@@ -209,7 +213,50 @@ pd_worker(void *arg, wait_result_t wr)
 		else
 			t->t_func(t->t_arg);
 		pd80211_unlock();
+
+		IOLockLock(pd_qlock);
+		pd_running = NULL;
+		IOLockWakeup(pd_qlock, &pd_running, false);
+		IOLockUnlock(pd_qlock);
 	}
+}
+
+// a driver about to free [base, base + len) takes every timeout and task in it off the queues,
+// and waits (up to a second) for the one pd_worker may be running there. OpenBSD drivers keep
+// their softc for the life of the device; ours free it when attach fails, with timeouts armed
+void
+pd80211_purge(const void *base, size_t len)
+{
+	uintptr_t lo = (uintptr_t)base, hi = lo + len;
+	struct timeout *to, *tonext;
+	struct task *t, *tnext;
+	int dropped = 0;
+
+	IOLockLock(pd_qlock);
+	TAILQ_FOREACH_SAFE(to, &pd_timeouts, to_list, tonext) {
+		if ((uintptr_t)to >= lo && (uintptr_t)to < hi) {
+			TAILQ_REMOVE(&pd_timeouts, to, to_list);
+			to->to_flags &= ~TIMEOUT_ONQUEUE;
+			dropped++;
+		}
+	}
+	TAILQ_FOREACH_SAFE(t, &pd_tasks, t_entry, tnext) {
+		if ((uintptr_t)t >= lo && (uintptr_t)t < hi) {
+			TAILQ_REMOVE(&pd_tasks, t, t_entry);
+			t->t_flags &= ~TASK_ONQUEUE;
+			dropped++;
+		}
+	}
+	for (int i = 0; i < 100 && (uintptr_t)pd_running >= lo && (uintptr_t)pd_running < hi; i++) {
+		uint64_t deadline;
+
+		nanoseconds_to_absolutetime(10 * 1000 * 1000, &deadline);
+		deadline += mach_absolute_time();
+		IOLockSleepDeadline(pd_qlock, &pd_running, deadline, THREAD_UNINT);
+	}
+	IOLockUnlock(pd_qlock);
+	if (dropped)
+		IOLog("pd80211: dropped %d timeout(s) and task(s) in freed memory\n", dropped);
 }
 
 void

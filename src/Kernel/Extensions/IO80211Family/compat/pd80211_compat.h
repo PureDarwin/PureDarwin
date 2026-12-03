@@ -96,6 +96,7 @@ typedef uint64_t	uint64_t_compat;
 // the one lock
 
 void	pd80211_lock(void);
+void	pd80211_purge(const void *, size_t);
 void	pd80211_unlock(void);
 int	pd80211_locked(void);
 #define IPL_NET		0
