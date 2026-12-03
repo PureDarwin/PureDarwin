@@ -7,6 +7,16 @@
 extern "C" {
 #endif
 
+// fls(9): the 1-based index of the highest set bit, 0 for none. xnu declares fls() in
+// osfmk/kern/misc_protos.h but exports no _fls to kexts, and the kernel collection bound
+// the import to a panic: qwx_wbm_idle_ring_setup's first call took the X13s down
+static inline int
+pd_qwx_fls(unsigned int mask)
+{
+	return mask == 0 ? 0 : 32 - __builtin_clz(mask);
+}
+#define fls(x)	pd_qwx_fls(x)
+
 // autoconf
 
 struct device {
