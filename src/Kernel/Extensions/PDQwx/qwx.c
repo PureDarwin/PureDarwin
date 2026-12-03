@@ -18058,6 +18058,13 @@ qwx_dp_rx_reap_mon_status_ring(struct qwx_softc *sc, int mac_id,
 	srng_id = sc->hw_params.hw_ops->mac_id_to_srng_id(&sc->hw_params,
 	    mac_id);
 	rx_ring = &dp->rx_mon_status_refill_ring[srng_id];
+	/*
+	 * qwx_dp_rxdma_pdev_buf_setup() has this ring's buffer setup under #if 0, so
+	 * rx_data is never allocated and there is nothing to reap. Reaping anyway faulted
+	 * on rx_data[idx] from the DP interrupt during a re-init
+	 */
+	if (rx_ring->rx_data == NULL)
+		return 0;
 
 	srng = &sc->hal.srng_list[rx_ring->refill_buf_ring.ring_id];
 #ifdef notyet
