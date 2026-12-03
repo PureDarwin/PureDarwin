@@ -181,6 +181,15 @@ let
       [ -e "$staging/usr/lib/$base" ] || ln -s "../../lib/$base" "$staging/usr/lib/$base"
     done
 
+    # Match the SDK libraries that re-export libSystem.B.dylib. Some
+    # third-party binaries bind to these names directly.
+    for alias in libc libdl libm libpthread; do
+      link="$staging/usr/lib/$alias.dylib"
+      if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+        ln -s libSystem.B.dylib "$link"
+      fi
+    done
+
     # mke2fs -d (below, ext4 variant) silently drops genuinely-empty
     # directories when populating the image
     touch "$staging/var/run/dbus/.keep"
