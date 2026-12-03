@@ -840,6 +840,10 @@ int bus_dmamem_alloc_range(bus_dma_tag_t t, bus_size_t size, bus_size_t align, b
         bus_addr_t pa;
         void *va;
         
+        // openbsd's bus_dmamem_alloc hands out whole pages, and the chip expects that: BHI
+        // ignored a 2 KiB-aligned image. 4 KiB is openbsd's arm64 page and the chip's
+        if (align < 4096)
+            align = 4096;
         if (getDMA32(t, size, align, &pa, &va) != 0)
             return ENOMEM;
         if (pa < low || pa + size - 1 > high) {
