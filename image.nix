@@ -785,8 +785,12 @@ EOF
     # Scripts widely assume `#!/usr/bin/env foo` works, not just `/bin/foo`.
     ln -sf ../../bin/env "$staging/usr/bin/env"
 
-    # Create a cc compat
-    ln -sf ../../bin/clang "$staging/usr/bin/cc"
+    # Create a cc compat for the image clang
+    if [ -e "$staging/usr/bin/clang" ]; then
+      ln -sf clang "$staging/usr/bin/cc"
+    else
+      ln -sf ../../bin/clang "$staging/usr/bin/cc"
+    fi
 
     chmod 1777 \
       "$staging/private/tmp" \
