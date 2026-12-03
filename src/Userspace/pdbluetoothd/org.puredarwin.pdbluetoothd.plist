@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.puredarwin.pdbluetoothd.plist - the Bluetooth LE host -->
+<!-- Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.puredarwin.pdbluetoothd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/sbin/pdbluetoothd</string>
+    </array>
+    <key>MachServices</key>
+    <dict>
+        <key>org.puredarwin.bluetoothd</key>
+        <true/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/var/log/pdbluetoothd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/pdbluetoothd.log</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+</dict>
+</plist>

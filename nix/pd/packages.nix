@@ -2373,6 +2373,55 @@
               installKernel = false;
               prebuiltLibSystem = self.libSystem;
             };
+  # Apache NimBLE (Apache-2.0), the Bluetooth LE host pdbluetoothd runs, unchanged
+  nimbleSrc = pkgs.fetchFromGitHub {
+    owner = "apache";
+    repo = "mynewt-nimble";
+    rev = "3a0c45411138c852bfc80f20ee54947e369b89b2";
+    sha256 = "1dlya5yjs256s2a7kvx45znb6zr1ykyy63c3p24w0r73nrqb7q3v";
+  };
+  # Mbed TLS, used under Apache-2.0 (it is Apache-2.0 OR GPL-2.0-or-later): AES-CMAC and P-256 for pairing
+  mbedtlsSrc = pkgs.fetchFromGitHub {
+    owner = "Mbed-TLS";
+    repo = "mbedtls";
+    rev = "mbedtls-3.6.8";
+    sha256 = "03jmjdg94x4gm5s50wv4j86xm5sjsp6al646wy8hs413fakab8lb";
+  };
+  # the Bluetooth LE host for HID devices and its btutil, with the licences of what they are built from
+  bluetooth = (self.mkPureDarwin {
+              pname = "puredarwin-bluetooth";
+              src = self.userlandSource;
+              buildTargets = [ "pdbluetoothd" "btutil" ];
+              enableProjects = false;
+              enableKernel = false;
+              enableLibraries = false;
+              enableTools = false;
+              installUserland = false;
+              installKernel = false;
+              prebuiltLibSystem = self.libSystem;
+              extraCmakeFlags = [
+                "-DPD_NIMBLE_DIR=${self.nimbleSrc}"
+                "-DPD_MBEDTLS_DIR=${self.mbedtlsSrc}"
+              ];
+            }).overrideAttrs (old: {
+              # IOHIDResource makes HID devices only for a process holding this entitlement
+              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.ldid ];
+              postInstall = (old.postInstall or "") + ''
+                # the bond gate's test, on the build host: a failure fails the build
+                ${pkgs.stdenv.cc}/bin/cc -std=c11 -I ${../../tests/pdbluetoothd} -I ${../../src/Userspace/pdbluetoothd} \
+                  ${../../tests/pdbluetoothd/bondgate_test.c} ${../../src/Userspace/pdbluetoothd/bondgate.c} -o bondgate_test
+                ./bondgate_test
+                d=build-nix/src/Userspace/pdbluetoothd
+                install -Dm755 "$(find $d -type f -name pdbluetoothd -perm -0100 | head -n 1)" $out/usr/sbin/pdbluetoothd
+                ldid -S${../../src/Userspace/pdbluetoothd/pdbluetoothd.entitlements} $out/usr/sbin/pdbluetoothd
+                install -Dm755 "$(find $d -type f -name btutil -perm -0100 | head -n 1)" $out/usr/bin/btutil
+                install -Dm644 ${../../src/Userspace/pdbluetoothd/org.puredarwin.pdbluetoothd.plist} \
+                  $out/System/Library/LaunchDaemons/org.puredarwin.pdbluetoothd.plist
+                install -Dm644 ${self.nimbleSrc}/LICENSE $out/usr/share/doc/pdbluetoothd/LICENSE.nimble
+                install -Dm644 ${self.nimbleSrc}/NOTICE $out/usr/share/doc/pdbluetoothd/NOTICE.nimble
+                install -Dm644 ${self.mbedtlsSrc}/LICENSE $out/usr/share/doc/pdbluetoothd/LICENSE.mbedtls
+              '';
+            });
   text-editor = self.utilityApp { appName = "Text Editor"; appDir = "TextEditor"; iconSvg = "texteditor.svg"; description = "PureDarwin Text Editor: plain text documents"; };
   userland = (self.mkPureDarwin {
               pname = "puredarwin-userland";

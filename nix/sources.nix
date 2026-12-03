@@ -152,6 +152,8 @@ let
     "src/Kernel/Extensions/PDPowerVR/include/pd_pvr_uapi.h"
     # the apple80211 request ABI, shared with IO80211Family, used by wifiutil
     "src/Kernel/Extensions/IO80211Family/apple80211_ioctl.h"
+    # the PDUSBBluetooth user-client ABI, shared with the kext, used by pdbluetoothd
+    "src/Kernel/Extensions/PDUSBBluetooth/PDBluetoothHCI.h"
     "src/Libraries/CommonCrypto/include"
     # plain-C virgl shim (built into a static archive for Mesa's libGL)
     "src/Libraries/PDVirglShim"
