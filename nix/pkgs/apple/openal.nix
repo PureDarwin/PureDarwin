@@ -75,8 +75,9 @@ stdenv.mkDerivation {
     runHook preInstall
     cmake --install build
     framework="$out/System/Library/Frameworks/OpenAL.framework"
-    mkdir -p "$framework/Versions/A"
-    ln -s ../../../../../../usr/include/AL "$framework/Versions/A/Headers"
+    # Headers is a directory, as in the app-frameworks OpenAL stub, so the two merge into one image
+    mkdir -p "$framework/Versions/A/Headers"
+    cp "$out"/usr/include/AL/*.h "$framework/Versions/A/Headers/"
     printf 'typedef int openal_framework;\n' > OpenAL.c
     ${darwinCrossToolchain}/bin/${targetTriple}-clang -dynamiclib OpenAL.c \
       -Wl,-install_name,/System/Library/Frameworks/OpenAL.framework/Versions/A/OpenAL \
