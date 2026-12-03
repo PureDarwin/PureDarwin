@@ -567,6 +567,12 @@ m_pullup(struct mbuf *m, int len)
 {
 	mbuf_t mm = m;
 
+	// openbsd hands back an mbuf that already holds len bytes as it is. xnu's m_pullup only
+	// does that for an mbuf without a cluster: for a cluster it copies up to a small mbuf's
+	// worth (about 296 bytes) into a new mbuf and chains the rest, and a driver that then
+	// reads the whole message from mtod() runs off its end (qwx's WMI events)
+	if (mbuf_len(mm) >= (size_t)len)
+		return m;
 	if (mbuf_pullup(&mm, (size_t)len) != 0)
 		return NULL;
 	return mm;
