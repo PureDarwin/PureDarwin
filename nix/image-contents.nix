@@ -1011,6 +1011,23 @@ let
           --kernel_offset 0x00008000 --ramdisk_offset 0x01000000 --second_offset 0x00000000 \
           --tags_offset 0x00000100 --cmdline "" -o $out/puredarwin-sdm670-${board}.img
       '';
+      # X13s disk image: ESP + read-write root on the boot stick, no ramdisk
+      imageArm64Sc8280xpBuild = pkgs.callPackage ../image.nix {
+        baseSystem = splitBaseSystemArm64VirtMinimal;
+        # the licheerv nano's set, so configd runs: IONetworkStack holds a new interface unnamed
+        # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
+        # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
+        extraPackages = imageExtraPackagesArm64Sg2002 ++ [ qwxFirmwareBuild ];
+        kc = kcArm64Sc8280xpReleaseBuild;
+        xnuLoader = xnuLoaderArm64Sc8280xp;
+        apfsprogs = pkgs.apfsprogs;
+        efiBinary = "BOOTAA64.EFI";
+        espMB = 256;
+        rootMB = 2048;
+        rootUUID = "5c8a1f3e-2b7d-4e91-a6c4-0d3f8e2b9a17";
+        imageFileName = "puredarwin-arm64-sc8280xp.img";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=5C8A1F3E-2B7D-4E91-A6C4-0D3F8E2B9A17 qwxvariant=LE_X13S";
+      };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
         # fastfetch needs libFoundation, which the minimal base system does not
@@ -2153,6 +2170,7 @@ EOF
       ramdisk-arm64-tegra210-sd-mainline-dtb = ramdiskArm64Tegra210SdMainlineDtbBuild;
       ramdisk-arm64-sc8280xp = ramdiskArm64Sc8280xpBuild;
       ramdisk-arm64-sdm670 = ramdiskArm64Sdm670Build;
+      image-arm64-sc8280xp = imageArm64Sc8280xpBuild;
       bootimg-arm64-sdm670-sargo = bootimgArm64Sdm670 "sargo";
       bootimg-arm64-sdm670-bonito = bootimgArm64Sdm670 "bonito-tianma";
       kc-arm64-t8010 = kcArm64T8010ReleaseBuild;
