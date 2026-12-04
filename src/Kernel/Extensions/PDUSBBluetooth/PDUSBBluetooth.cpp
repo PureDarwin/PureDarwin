@@ -128,6 +128,7 @@ PDUSBBluetooth::start(IOService *provider)
     fDevice = fInterface->GetDevice();
     if (fDevice == NULL || !fInterface->open(this)) {
         IOLog("PDUSBBluetooth: cannot open the interface\n");
+        IOService::stop(provider);
         return false;
     }
     if (!findPipes()) {
@@ -778,6 +779,7 @@ PDUSBBluetoothUserClient::externalMethod(uint32_t selector, IOExternalMethodArgu
         return kIOReturnBadArgument;
     if (!fOwner->enter())
         return kIOReturnOffline;
+    // held across the command's USB transfer, so a close meanwhile waits for it, up to its 5 s timeout
     IOLockLock(fBufLock);
     IOReturn r = fOpen ? IOUserClient::externalMethod(selector, args,
         (IOExternalMethodDispatch *)&sMethods[selector], this, NULL) : kIOReturnNotOpen;
