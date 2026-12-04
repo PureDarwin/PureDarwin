@@ -124,6 +124,13 @@ bool IOHIDResourceDeviceUserClient::initWithTask(task_t owningTask, void * secur
       HIDServiceLogError("%s is not entitled", name);
       goto exit;
     }
+
+    // Entitlements are not signature-checked yet, so require root too.
+    if (clientHasPrivilege(security_id, kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
+        result = false;
+        HIDServiceLogError("client is not root");
+        goto exit;
+    }
     
     _pending            = OSSet::withCapacity(4);
     _maxClientTimeoutUS = kHIDClientTimeoutUS;
