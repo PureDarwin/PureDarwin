@@ -249,6 +249,9 @@ enum {
     kIOHIDVirtualServiceEnableLogging = 4
 };
 
+/* IOHIDUserDeviceSetProperty: true holds the device's get/set report requests, false lets them through */
+#define kIOHIDUserDeviceSuspendKey "IOHIDUserDeviceSuspend"
+
 __END_DECLS
 
 #endif /* !_IOKIT_HID_IOHIDPRIVATEKEYS_H_ */
