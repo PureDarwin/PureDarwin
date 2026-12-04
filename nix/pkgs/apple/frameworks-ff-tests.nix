@@ -17,6 +17,7 @@
 , iosurface
 , audiotoolbox
 , appFrameworks
+, ldid
 , src
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
@@ -27,6 +28,7 @@ stdenv.mkDerivation {
   version = "0.1";
 
   inherit src;
+  nativeBuildInputs = [ ldid ];
   dontUnpack = true;
 
   buildPhase = ''
@@ -59,6 +61,10 @@ stdenv.mkDerivation {
     $CC $LDFLAGS as_test.o $(fw ${appFrameworks} ApplicationServices) -lCoreFoundation -lobjc -lSystem -o as_test
     $CC $CFLAGS -c $src/iokit_test.c -o iokit_test.o
     $CC $LDFLAGS iokit_test.o -framework IOKit -lCoreFoundation -lSystem -o iokit_test
+    $CC $CFLAGS -c $src/hid_test.c -o hid_test.o
+    $CC $LDFLAGS hid_test.o -framework IOKit -lCoreFoundation -lSystem -o hid_test
+    # IOHIDResource makes HID devices only for a process holding a HID device entitlement
+    ldid -S$src/hid_test.entitlements hid_test
     $CC $CFLAGS -c $src/media_test.c -o media_test.o
     $CC $LDFLAGS media_test.o $(fw ${appFrameworks} CoreMedia) $(fw ${appFrameworks} VideoToolbox) $(fw ${corevideo} CoreVideo) \
       -lCoreFoundation -lSystem -o media_test
