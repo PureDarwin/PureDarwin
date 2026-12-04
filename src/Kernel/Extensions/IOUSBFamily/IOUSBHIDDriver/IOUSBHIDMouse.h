@@ -26,6 +26,8 @@ private:
     IOUSBPipe *fInterruptPipe;
     IOBufferMemoryDescriptor *fReportMem;
     volatile bool fRunning;
+    volatile bool fPolling;     // the poll thread is in its loop; stop() aborts its read until it leaves
+    UInt32 fMaxPacket;          // a read takes what the endpoint can send in one interval
     UInt8 fLastButtons;
     UInt8 fMouseIndex;
 };

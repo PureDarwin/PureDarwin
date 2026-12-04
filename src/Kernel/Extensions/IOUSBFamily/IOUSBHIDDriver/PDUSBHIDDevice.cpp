@@ -173,13 +173,15 @@ void
 PDUSBHIDDevice::handleStop(IOService *provider)
 {
 	fRunning = false;
-	// reads poll for at most 20 ms. Let the reader drop its buffer access before
-	// aborting the controller's persistent TD and closing the provider.
-	while (fPolling)
-		IOSleep(1);
-	if (fInPipe != NULL) {
-		fInPipe->Abort();
+	// a read waits for the next report, abort it until the reader has left its loop,
+	// then once more for one queued between its check of fRunning and its Read
+	while (fPolling) {
+		if (fInPipe != NULL)
+			fInPipe->Abort();
+		IOSleep(10);
 	}
+	if (fInPipe != NULL)
+		fInPipe->Abort();
 	if (fInterface != NULL && fInterface->isOpen(this)) {
 		fInterface->close(this);
 	}

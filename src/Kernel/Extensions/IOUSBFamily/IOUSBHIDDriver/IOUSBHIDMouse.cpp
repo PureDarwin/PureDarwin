@@ -21,6 +21,8 @@ bool IOUSBHIDMouse::init(OSDictionary *dict)
     fInterruptPipe = NULL;
     fReportMem = NULL;
     fRunning = false;
+    fPolling = false;
+    fMaxPacket = 0;
     fLastButtons = 0;
     fMouseIndex = PDHIDAllocateMouseIndex();
     setName("IOUSBHIDMouse");
@@ -50,7 +52,10 @@ bool IOUSBHIDMouse::start(IOService *provider)
         return false;
     }
 
-    fReportMem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, 8);
+    fMaxPacket = (fInterruptPipe->GetMaxPacketSize() & 0x7ff) * (1 + ((fInterruptPipe->GetMaxPacketSize() >> 11) & 3));
+    if (fMaxPacket < 8)
+        fMaxPacket = 8;
+    fReportMem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, fMaxPacket);
     if (!fReportMem) {
         fInterruptPipe->release();
         fInterruptPipe = NULL;
@@ -62,9 +67,13 @@ bool IOUSBHIDMouse::start(IOService *provider)
     PDHIDPublishMouseDevice();
 
     fRunning = true;
+    fPolling = true;
+    retain(); // the poll thread's reference, dropped when it exits
     thread_t thread = THREAD_NULL;
     if (kernel_thread_start((thread_continue_t)&IOUSBHIDMouse::pollThread, this, &thread) != KERN_SUCCESS) {
         fRunning = false;
+        fPolling = false;
+        release();
         IOLog("IOUSBHIDMouse: failed to start poll thread\n");
         return false;
     }
@@ -76,7 +85,14 @@ bool IOUSBHIDMouse::start(IOService *provider)
 void IOUSBHIDMouse::stop(IOService *provider)
 {
     fRunning = false;
-    if (fInterface) fInterface->close(this);
+    // a read waits for the next report: abort it until the poll thread has left its loop, then once
+    // more for one queued between its check of fRunning and its Read
+    while (fPolling) {
+        if (fInterruptPipe) fInterruptPipe->Abort();
+        IOSleep(10);
+    }
+    if (fInterruptPipe) fInterruptPipe->Abort();
+    if (fInterface && fInterface->isOpen(this)) fInterface->close(this);
     super::stop(provider);
 }
 
@@ -111,16 +127,21 @@ bool IOUSBHIDMouse::setBootProtocol()
 
 void IOUSBHIDMouse::pollThread(void *arg, wait_result_t)
 {
-    ((IOUSBHIDMouse *)arg)->pollLoop();
+    IOUSBHIDMouse *self = (IOUSBHIDMouse *)arg;
+
+    self->pollLoop();
+    self->fPolling = false;
+    self->release();
     thread_terminate(current_thread());
 }
 
 void IOUSBHIDMouse::pollLoop()
 {
     while (fRunning) {
-        IOByteCount bytesRead = 8;
-        bzero(fReportMem->getBytesNoCopy(), 8);
-        IOReturn ret = fInterruptPipe->Read(fReportMem, 0, 0, 8,
+        IOByteCount bytesRead = fMaxPacket;
+        bzero(fReportMem->getBytesNoCopy(), fMaxPacket);
+        // waits for the next report, or the abort stop() sends
+        IOReturn ret = fInterruptPipe->Read(fReportMem, 0, 0, fMaxPacket,
                                             (IOUSBCompletion *)NULL, &bytesRead);
         if (ret == kIOReturnSuccess && bytesRead > 0) {
             UInt8 report[8];

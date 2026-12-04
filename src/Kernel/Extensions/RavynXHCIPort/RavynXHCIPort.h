@@ -92,35 +92,14 @@ private:
         UInt16   bulkOutMaxPacket;
     };
 
-    // one tracked interrupt-IN endpoint. a boot HID device can leave a transfer pending until
-    // its next state change, so the TD and buffer persist across idle polls
-    struct InterruptInEndpoint {
-        bool                       valid;
-        UInt32                     slotId;
-        UInt8                      rootPort;     // 0-based root hub port
-        UInt8                      intrEp;       // interrupt IN endpoint number
-        UInt16                     intrMaxPkt;
-        bool                       tdOutstanding; // an interrupt-IN TD is armed
-        bool                       loggedPollArm;
-        bool                       loggedFirstCompletion;
-        UInt32                     transactionErrors;
-        IOBufferMemoryDescriptor * reportMem;
-        volatile UInt8           * reportVirt;
-        UInt64                     reportPhys;
-        IOLock                   * lock;
-        IOBufferMemoryDescriptor * ringMem;
-        volatile XHCITRB          * ring;
-        UInt32                     enqueue;
-        UInt8                      cycle;
-    };
-
-    // a generic bulk endpoint with its own ring and queued async transfers
+    // a bulk or interrupt endpoint with its own ring and queued async transfers
     enum { kBulkMaxTDs = 64 };
     struct BulkTD {
         IOUSBCompletion            completion;
         IOMemoryDescriptor       * client;
         IOBufferMemoryDescriptor * bounce;
-        UInt32                     len;
+        UInt32                     len;        // the transfer's, the bounce buffer's
+        UInt32                     want;       // the caller's, at most len
         UInt64                     trbPhys;
         bool                       done;
         UInt8                      cc;
@@ -138,7 +117,7 @@ private:
         bool                       done, aborted;
     };
     struct BulkEndpoint {
-        bool                       valid, in, isoch;
+        bool                       valid, in, isoch, interrupt;
         IsocTD                   * itd;
         UInt32                     slotId, dci;
         UInt16                     maxPkt;
@@ -147,6 +126,12 @@ private:
         UInt32                     enqueue;
         UInt8                      cycle;
         UInt32                     head, count;
+        // aborts in progress or waiting: no doorbell until their Set TR Dequeue, and no release while any
+        UInt32                     busy;
+        // one abort at a time per endpoint; closing: being replaced, no new transfers; broken: an abort
+        // could not move the ring past its tds, no transfers and no doorbell until one does
+        bool                       aborting, closing, broken;
+        UInt32                     errors;     // failed transfers in a row, for a log that thins out
         BulkTD                     td[kBulkMaxTDs];
     };
 
@@ -176,6 +161,9 @@ private:
     bool                   fInterruptsEnabled;
     bool                   fPlatformInterrupt;
     IOLock               * fEventWaitLock;
+    // one deliverer at a time, so an endpoint's completions keep their order; recursive for a
+    // completion that waits on a transfer of its own from the bulk thread
+    IORecursiveLock      * fDeliverLock;
     UInt32                 fEventWaitChannel;
     UInt32                 fEventGeneration;    // under fEventWaitLock, bumped when events are filed
     // under fEventLock: interrupts taken, events drained by them and by polling, and torn event reads
@@ -304,18 +292,20 @@ private:
     // maps a client's pages for reads and writes that skip the bounce buffer
     IODMACommand             * fMSCDMA;
 
-    InterruptInEndpoint fIntrIn[64][16]; // [slotId][endpoint number]
-
     BulkEndpoint * fBulk[64][32]; // [slotId][dci], guarded by fEventLock
     volatile bool  fBulkThreadStarted;
     // isochronous rings open, the bulk thread polls fast while there are any
     volatile SInt32 fIsochOpen;
     volatile bool  fBulkStop;
+    thread_t       fBulkThread;
     static void bulkThread(void *arg, wait_result_t);
     void deliverBulkCompletions();
+    void waitEndpointIdle(BulkEndpoint *be);
+    void wakeBulkThread();
     bool recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt32 status);
     void deliverIsochCompletions(UInt32 slot, UInt32 dci);
     void releaseEndpoint(BulkEndpoint *be);
+    bool openTransferEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, bool interrupt, UInt8 bInterval);
 
     // context addressing is byte offsets scaled by fContextSize (HCCPARAMS1.CSZ, 32 or 64 bytes).
     // input context = control, slot, then endpoints by DCI 1..31, a device context lacks the control
@@ -407,12 +397,6 @@ private:
     void interruptOccurred(IOInterruptEventSource *sender, int count);
     static void interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count);
 
-    // each interrupt endpoint owns a ring and a persistent dma report buffer
-    bool configureInterruptInEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 interval);
-    IOReturn interruptTransfer(UInt32 slotId, UInt8 epNum, IOMemoryDescriptor *buffer,
-                               UInt32 len, UInt32 timeoutMs, UInt32 *done = NULL);
-    IOReturn abortInterruptEndpoint(UInt32 slotId, UInt8 epNum, bool reset = false);
-
     bool enableSlot(UInt32 *outSlotId);
     bool disableSlot(UInt32 slotId);
     void freeSlotResources(UInt32 slotId);
@@ -458,11 +442,20 @@ private:
 public:
     // generic bulk endpoints for the IOUSBController bus, one ring each
     bool openBulkEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt);
+    // an interrupt IN endpoint takes the same queued transfers as a bulk one, each completing on its event
+    bool openInterruptEndpoint(UInt32 slotId, UInt8 epNum, UInt16 maxPkt, UInt8 bInterval);
     IOReturn submitBulk(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDescriptor *buffer,
                         UInt32 len, IOUSBCompletion *completion);
+    // a synchronous transfer, timeoutMs 0: no limit. Its completion is delivered by the bulk thread (or
+    // by whoever holds fDeliverLock), so a caller must not hold a lock a completion takes: it would wait
+    // for ever, also after its timeout. A timeout stops the endpoint, and xHCI stops an endpoint, not one
+    // transfer: every transfer queued on it completes with kIOReturnAborted, and asynchronous clients
+    // submit theirs again.
     IOReturn bulkSync(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDescriptor *buffer,
                       UInt32 len, UInt32 timeoutMs, UInt32 *done);
     IOReturn abortBulk(UInt32 slotId, UInt8 epNum, bool in, bool reset);
+    // a synchronous transfer's completion, it wakes the caller waiting in bulkSync
+    void bulkSyncDone(volatile UInt32 *result, IOReturn status, UInt32 remaining);
     // isochronous endpoints share the bulk rings and thread, each frame of a transfer is its own TD
     bool openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, UInt8 bInterval, UInt8 usbSpeed);
     IOReturn submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDescriptor *buffer, UInt32 numFrames,
