@@ -3299,9 +3299,13 @@ IOReturn RavynXHCIPort::submitBulk(UInt32 slotId, UInt8 epNum, bool in, IOMemory
     if (xfer > kMaxTRBTransferBytes)
         return kIOReturnBadArgument;
 
-    // 64 KiB aligned so the transfer fits in one TRB without crossing a boundary.
+    // aligned to a power of two at least its size, so it can't cross a 64 KiB boundary: a small
+    // interrupt read takes one page, not a 64 KiB aligned run
+    UInt64 align = PAGE_SIZE;
+    while (align < xfer)
+        align <<= 1;
     IOBufferMemoryDescriptor *bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, xfer ? xfer : 1, fDMAMask & ~0xFFFFULL);
+        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, xfer ? xfer : 1, fDMAMask & ~(align - 1));
     if (!bounce) return kIOReturnNoMemory;
     if (!in && buffer->readBytes(0, bounce->getBytesNoCopy(), len) != len) {
         bounce->release();
