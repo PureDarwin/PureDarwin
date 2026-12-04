@@ -128,6 +128,7 @@ in
     arches = x86; kc = [ ]; }
   { name = "PDQwx.kext"; dir = "PDQwx"; headers = [ "IO80211Family" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDUSBNCM.kext"; dir = "PDUSBNCM"; headers = [ "IONetworkingFamily" "IOUSBFamily" ]; arches = x86; kc = x86; }
+  { name = "PDUSBBluetooth.kext"; dir = "PDUSBBluetooth"; headers = [ "IOUSBFamily" ]; arches = x86; kc = x86; }
   { name = "IOAudioFamily.kext"; dir = "IOAudioFamily"; arches = x86; kc = x86; }
   { name = "RavynHDAudio.kext"; dir = "RavynHDAudio"; headers = [ "IOAudioFamily" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDUSBAudio.kext"; dir = "PDUSBAudio"; headers = [ "IOAudioFamily" "IOUSBFamily" ]; arches = x86; kc = x86; }
