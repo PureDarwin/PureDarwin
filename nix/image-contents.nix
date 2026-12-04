@@ -127,6 +127,8 @@ let
     chmod -R u+w "$out"
     cp -a ${pd.tcc}/. "$out/"
     chmod -R u+w "$out"
+    cp -a ${pd.bluetooth}/. "$out/"
+    chmod -R u+w "$out"
     cp -a ${pd.cctools}/. "$out/"
   '' + lib.optionalString (pd.launchd != null) ''
     chmod -R u+w "$out"
@@ -169,6 +171,8 @@ let
     cp -a ${pd.userlandNox}/. "$out/"
     chmod -R u+w "$out"
     cp -a ${pd.tcc}/. "$out/"
+    chmod -R u+w "$out"
+    cp -a ${pd.bluetooth}/. "$out/"
     chmod -R u+w "$out"
     cp -a ${pd.cctools}/. "$out/"
   '' + lib.optionalString (pd.launchd != null) ''
@@ -496,6 +500,7 @@ let
     userland = pd.userland;
     userland-nox = pd.userlandNox;
     tcc = pd.tcc;
+    bluetooth = pd.bluetooth;
     cctools = pd.cctools;
     libsystem = pd.libSystem;
     libSystem = pd.libSystem;

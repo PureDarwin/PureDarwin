@@ -86,6 +86,12 @@ removed.
 - OpenSSL: libcrypto and libssl, built by the Nix build and not stored in this
   tree. Security.framework links them privately, for TLS, CMS and PKCS#12, and
   the corecrypto fork's elliptic-curve operations use libcrypto. Apache-2.0.
+- Apache NimBLE (the Apache Software Foundation): the Bluetooth LE host
+  pdbluetoothd runs, fetched by the Nix build at a pinned commit, unmodified.
+  Apache-2.0.
+- Mbed TLS (the Mbed TLS contributors): the AES-CMAC and P-256 code NimBLE's
+  pairing uses, fetched by the Nix build at 3.6.8. It is offered as
+  Apache-2.0 OR GPL-2.0-or-later; PureDarwin uses it under Apache-2.0.
 - xxHash (Yann Collet): in src/Tools/airjitd/vulkan/vk.c. BSD-2-Clause.
 - PowerVR Rogue firmware (Imagination Technologies), from linux-firmware:
   src/Kernel/Extensions/PDPowerVR/firmware/rogue_36.56.104.183_v1.fw, under
