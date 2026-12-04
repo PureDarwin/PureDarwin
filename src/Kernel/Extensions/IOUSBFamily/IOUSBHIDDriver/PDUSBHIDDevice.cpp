@@ -1,4 +1,5 @@
 #include "PDUSBHIDDevice.h"
+#include "PDHIDEventQueue.h"
 
 #include <IOKit/IOLib.h>
 #include <IOKit/usb/IOUSBDevice.h>
@@ -41,6 +42,30 @@ pdUSBHIDReportDescriptorLength(const uint8_t *bytes, size_t length)
             return (uint16_t)(bytes[off + 1] | ((uint16_t)bytes[off + 2] << 8));
     }
     return 0;
+}
+
+// walks the short items of a report descriptor (HID 1.11 section 6.2.2.2) for a Report ID or the LED page
+static bool
+pdReportDescriptorHasIDsOrLEDs(const UInt8 *d, size_t len)
+{
+	size_t i = 0;
+
+	while (i < len) {
+		UInt8 prefix = d[i];
+		size_t size = (prefix & 3) == 3 ? 4 : (prefix & 3);
+
+		if (prefix == 0xfe) {
+			if (i + 1 >= len) break;
+			i += 3 + d[i + 1];
+			continue;
+		}
+		if ((prefix & 0xfc) == 0x84) return true;
+		if ((prefix & 0xfc) == 0x04 && size && i + 1 < len && d[i + 1] == 0x08 &&
+		    (size == 1 || (i + 2 < len && d[i + 2] == 0)))
+			return true;
+		i += 1 + size;
+	}
+	return false;
 }
 
 IOReturn
@@ -147,6 +172,12 @@ PDUSBHIDDevice::handleStart(IOService *provider)
 
     classRequest(false, kHIDRequestSetIdle, 0, NULL, 0, NULL);
 
+    // IOHIDEventDriver drives the LEDs a descriptor declares. A boot keyboard that declares none
+    // still takes the one-byte LED output report of HID 1.11 appendix B.1
+    if (pdNumberProperty(fInterface, "bInterfaceSubClass") == 1 &&
+        pdNumberProperty(fInterface, "bInterfaceProtocol") == 1 &&
+        !pdReportDescriptorHasIDsOrLEDs((const UInt8 *)fDescriptor->getBytesNoCopy(), fDescriptor->getLength()))
+        fLEDHandler = PDHIDRegisterLEDHandler(&PDUSBHIDDevice::setLEDs, this);
     fRunning = true;
     fPolling = true;
     retain();
@@ -165,6 +196,8 @@ PDUSBHIDDevice::handleStart(IOService *provider)
 fail:
     if (buf) IOFree(buf, requested);
     fRunning = false;
+    if (fLEDHandler) PDHIDUnregisterLEDHandler(&PDUSBHIDDevice::setLEDs, this);
+    fLEDHandler = false;
     fInterface->close(this);
     return false;
 }
@@ -173,6 +206,10 @@ void
 PDUSBHIDDevice::handleStop(IOService *provider)
 {
 	fRunning = false;
+	if (fLEDHandler) {
+		PDHIDUnregisterLEDHandler(&PDUSBHIDDevice::setLEDs, this);
+		fLEDHandler = false;
+	}
 	// a read waits for the next report, abort it until the reader has left its loop,
 	// then once more for one queued between its check of fRunning and its Read
 	while (fPolling) {
@@ -234,6 +271,19 @@ PDUSBHIDDevice::pollLoop(void)
 			IOSleep(10);
 		}
 	}
+}
+
+// SET_REPORT (HID 1.11 section 7.2.2) of output report 0 carrying the lock LED bits
+void
+PDUSBHIDDevice::setLEDs(void *target, UInt8 leds)
+{
+	PDUSBHIDDevice *self = (PDUSBHIDDevice *)target;
+	IOReturn kr;
+
+	if (!self->fRunning) return;
+	kr = self->classRequest(false, kHIDRequestSetReport, 0x0200, &leds, 1, NULL);
+	if (kr != kIOReturnSuccess)
+		IOLog("PDUSBHIDDevice: SET_REPORT LEDs 0x%02x failed 0x%x\n", leds, kr);
 }
 
 IOReturn

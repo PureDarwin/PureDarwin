@@ -33,6 +33,7 @@
 #include "IOHIDPrivateKeys.h"
 #include <IOKit/hid/IOHIDUsageTables.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOWorkLoop.h>
 #include "IOHIDFamilyTrace.h"
 #include "IOHIDEventTypes.h"
 #include "IOHIDDebug.h"
@@ -655,18 +656,17 @@ void IOHIDEventDriver::setLockLEDs(thread_call_param_t driver, thread_call_param
 //====================================================================================================
 // IOHIDEventDriver::postLockLEDs
 //====================================================================================================
-// the lock LED elements take the new state and go out together, in one output report per report ID; an LED
-// the device does not have is left alone
-void IOHIDEventDriver::postLockLEDs(UInt8 leds)
+// on the device's work loop, which is its element lock: postElementValues never builds a report from a
+// half-written value
+static IOReturn pdSetLockLEDValues(OSObject * owner __unused, void * arg0, void * arg1, void * arg2, void * arg3)
 {
-    IOHIDElementCookie  cookies[3];
-    UInt32              count = 0;
-    IOHIDDevice *       device = _interface ? OSDynamicCast(IOHIDDevice, _interface->getProvider()) : NULL;
+    OSArray *               elements = (OSArray *)arg0;
+    UInt8                   leds = (UInt8)(uintptr_t)arg1;
+    IOHIDElementCookie *    cookies = (IOHIDElementCookie *)arg2;
+    UInt32 *                count = (UInt32 *)arg3;
 
-    if (!device)
-        return;
-    for (unsigned i = 0; i < _led.elements->getCount() && count < 3; i++) {
-        IOHIDElementPrivate * element = OSDynamicCast(IOHIDElementPrivate, _led.elements->getObject(i));
+    for (unsigned i = 0; i < elements->getCount() && *count < 3; i++) {
+        IOHIDElementPrivate * element = OSDynamicCast(IOHIDElementPrivate, elements->getObject(i));
         IOHIDElementValue *   value;
         UInt8                 bit;
 
@@ -683,8 +683,23 @@ void IOHIDEventDriver::postLockLEDs(UInt8 leds)
         value->generation++;
         value->value[0] = (leds & bit) ? 1 : 0;
         value->generation++;
-        cookies[count++] = element->getCookie();
+        cookies[(*count)++] = element->getCookie();
     }
+    return kIOReturnSuccess;
+}
+
+// the lock LED elements take the new state and go out together, in one output report per report ID; an LED
+// the device does not have is left alone
+void IOHIDEventDriver::postLockLEDs(UInt8 leds)
+{
+    IOHIDElementCookie  cookies[3];
+    UInt32              count = 0;
+    IOHIDDevice *       device = _interface ? OSDynamicCast(IOHIDDevice, _interface->getProvider()) : NULL;
+    IOWorkLoop *        workLoop = device ? device->getWorkLoop() : NULL;
+
+    if (!workLoop)
+        return;
+    workLoop->runAction(&pdSetLockLEDValues, this, _led.elements, (void *)(uintptr_t)leds, cookies, &count);
     if (count)
         device->postElementValues(cookies, count);
 }
