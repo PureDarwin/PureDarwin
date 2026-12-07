@@ -69,6 +69,10 @@ _fbsdkpi_objects(PDDRMamdgpu_amd SOURCES ${amd}
     INCLUDES ${lkpiinc} ${coreinc} ${amdinc}
     DEFINITIONS ${amddefs}
     OPTIONS ${names} ${lkpiopt})
+# unoptimized, calculate_bandwidth in dce_calcs.c keeps every fixed-point temporary in its own stack slot,
+# a 17 KB frame that overflows the 24 KB kernel stack when dc validates a mode on dce 11 gpus
+set_source_files_properties("${drmkmod}/drivers/gpu/drm/amd/display/dc/basics/dce_calcs.c"
+    PROPERTIES COMPILE_OPTIONS -O2)
 # dc's display mode library computes in floating point between kernel_fpu_begin
 # and kernel_fpu_end
 # linux's cc_stack_align4 is 2^4 bytes, the fp code calls into dc code that keeps sse values on the stack

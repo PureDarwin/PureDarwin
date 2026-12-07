@@ -172,6 +172,7 @@ function(_fbsdkpi_xnu_target name class)
         "${FBSDKPI_DIR}/xnu"
         "${shim}"
         "${FBSDKPI_DIR}/../Extensions/IOPCIFamily/include"
+        "${FBSDKPI_DIR}/../Extensions/IOACPIFamily/include"
         "${FBSDKPI_DIR}/../xnu/EXTERNAL_HEADERS")
     target_compile_definitions(${name}.kext PRIVATE __PRIVATE_SPI__ PDFBSD_CLASS=${class})
     target_compile_options(${name}.kext PRIVATE

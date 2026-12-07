@@ -76,9 +76,14 @@ pd_amd_psp_ready(IOPCIDevice *pci)
 	const IOByteCount msg64 = mp0 + 0x80 * 4, msg81 = mp0 + 0x91 * 4;
 	IOMemoryMap *map = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5,
 		kIOMapInhibitCache);
-	if (map == NULL || map->getLength() < msg81 + 4) {
-		OSSafeReleaseNULL(map);
+	if (map == NULL)
 		return false;
+	// gpus before vega (polaris and older) have no psp, their register bar ends before mp0
+	if (map->getLength() < msg81 + 4) {
+		IOLog(PDDRM_STR(PDFBSD_CLASS) ": register bar of 0x%llx bytes ends before the psp, none to reset\n",
+			(unsigned long long)map->getLength());
+		map->release();
+		return true;
 	}
 	volatile uint32_t *c64 = (volatile uint32_t *)(map->getVirtualAddress() + msg64);
 	volatile uint32_t *c81 = (volatile uint32_t *)(map->getVirtualAddress() + msg81);
