@@ -134,7 +134,21 @@ iommu_attach(struct pd_msm_dev *mdev)
 	struct of_phandle_args args;
 
 	if (of_parse_phandle_with_args(dev->of_node, "iommus", "#iommu-cells", 0, &args) != 0) {
-		dev_err(dev, "no iommus property\n");
+		// which way it failed: no property, a phandle no node has (yet), or no #iommu-cells
+		int len = 0;
+		const __be32 *v = of_get_property(dev->of_node, "iommus", &len);
+		u32 ph = v != NULL && len >= 4 ? be32_to_cpu(v[0]) : 0;
+		struct device_node *target = ph != 0 ? of_find_node_by_phandle(ph) : NULL;
+		u32 cells = 0;
+
+		if (v == NULL)
+			dev_err(dev, "no iommus property\n");
+		else if (target == NULL)
+			dev_err(dev, "iommus (%d bytes) names phandle 0x%x, which no node has\n", len, ph);
+		else if (of_property_read_u32(target, "#iommu-cells", &cells) != 0)
+			dev_err(dev, "iommus names %s, which has no #iommu-cells\n", target->full_name);
+		else
+			dev_err(dev, "iommus (%d bytes) does not fit %s's %u cells\n", len, target->full_name, cells);
 		return (-ENODEV);
 	}
 	for (int i = 0; i < ARRAY_SIZE(iommus); i++) {
