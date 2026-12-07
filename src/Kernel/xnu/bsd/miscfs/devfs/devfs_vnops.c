@@ -1578,6 +1578,14 @@ devfs_reclaim(struct vnop_reclaim_args *ap)
 	dnp = VTODN(vp);
 
 	if (dnp) {
+		/*
+		 * PureDarwin: a cloning device's vnode owns the minor devfs_dntovn got for it
+		 * (every lookup makes one, open or not); hand it back now the vnode is gone.
+		 * Nothing else ever returned it, so a stat or an access(2) leaked a minor.
+		 */
+		if (dnp->dn_clone != NULL && (vp->v_type == VCHR || vp->v_type == VBLK)) {
+			(void)(*dnp->dn_clone)(vp->v_rdev, DEVFS_CLONE_FREE);
+		}
 		/* If this is a cloning device, it didn't have a dn_vn anyway */
 		dnp->dn_vn = NULL;
 		vnode_clearfsnode(vp);

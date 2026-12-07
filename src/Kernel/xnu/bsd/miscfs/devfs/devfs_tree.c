@@ -1280,6 +1280,16 @@ retry:
 
 			n_minor = (*dnp->dn_clone)(dnp->dn_typeinfo.dev, DEVFS_CLONE_ALLOC);
 			if (n_minor == -1) {
+				/*
+				 * PureDarwin: drop DN_CREATE and wake the waiters, as the end of
+				 * the create does. Leaving it set parked every later lookup of
+				 * this node in the msleep above, unkillable, for good.
+				 */
+				dnp->dn_lflags &= ~DN_CREATE;
+				if (dnp->dn_lflags & DN_CREATEWAIT) {
+					dnp->dn_lflags &= ~DN_CREATEWAIT;
+					wakeup(&dnp->dn_lflags);
+				}
 				error = ENOMEM;
 				goto out;
 			}
