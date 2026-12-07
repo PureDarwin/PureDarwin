@@ -20,6 +20,21 @@
     <string>1.0.0</string>
     <key>IOKitPersonalities</key>
     <dict>
+        <key>ASIX AX88179A</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDUSBNCM</string>
+            <key>IOClass</key>
+            <string>PDUSBNCMConfig</string>
+            <key>IOProviderClass</key>
+            <string>IOUSBDevice</string>
+            <key>IOProbeScore</key>
+            <integer>90000</integer>
+            <key>idVendor</key>
+            <integer>2965</integer>
+            <key>idProduct</key>
+            <integer>6032</integer>
+        </dict>
         <key>Realtek RTL8156</key>
         <dict>
             <key>CFBundleIdentifier</key>
@@ -64,6 +79,49 @@
             <integer>3034</integer>
             <key>idProduct</key>
             <integer>33109</integer>
+        </dict>
+        <key>NVIDIA Jetson RTL8153</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDUSBNCM</string>
+            <key>IOClass</key>
+            <string>PDUSBNCMConfig</string>
+            <key>IOProviderClass</key>
+            <string>IOUSBDevice</string>
+            <key>IOProbeScore</key>
+            <integer>90000</integer>
+            <key>idVendor</key>
+            <integer>2389</integer>
+            <key>idProduct</key>
+            <integer>2559</integer>
+        </dict>
+        <key>Linux gadget Ethernet</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDUSBNCM</string>
+            <key>IOClass</key>
+            <string>PDUSBNCMConfig</string>
+            <key>IOProviderClass</key>
+            <string>IOUSBDevice</string>
+            <key>IOProbeScore</key>
+            <integer>90000</integer>
+            <key>idVendor</key>
+            <integer>1317</integer>
+            <key>idProduct</key>
+            <integer>42146</integer>
+        </dict>
+        <key>CDC ECM</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDUSBNCM</string>
+            <key>IOClass</key>
+            <string>PDUSBNCM</string>
+            <key>IOProviderClass</key>
+            <string>IOUSBInterface</string>
+            <key>bInterfaceClass</key>
+            <integer>2</integer>
+            <key>bInterfaceSubClass</key>
+            <integer>6</integer>
         </dict>
         <key>CDC NCM</key>
         <dict>

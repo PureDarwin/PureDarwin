@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef PD_USB_NCM_H
 #define PD_USB_NCM_H
 
@@ -5,6 +6,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOCommandGate.h>
+#include <IOKit/IOTimerEventSource.h>
 #include <IOKit/usb/IOUSBDevice.h>
 #include <IOKit/usb/IOUSBInterface.h>
 #include <IOKit/usb/IOUSBPipe.h>
@@ -48,7 +50,7 @@ public:
     virtual const OSString *newModelString(void) const APPLE_KEXT_OVERRIDE;
 
 private:
-    enum { kRxBuffers = 4, kTxBuffers = 16 };
+    enum { kRxBuffers = 4, kTxBuffers = 16, kTxQueueLength = 256, kEcmXfer = 2048 };
 
     struct Xfer {
         PDUSBNCM *owner;
@@ -56,6 +58,7 @@ private:
         IOUSBCompletion completion;
         bool busy;
         thread_call_t again;
+        uint64_t since;
     };
 
     bool findDataInterface(void);
@@ -68,12 +71,15 @@ private:
     void submitRx(Xfer *x);
     void submitStatus(void);
     void parseNtb(const UInt8 *buf, UInt32 len);
+    void inputFrame(const UInt8 *buf, UInt32 len);
     void handleStatus(const UInt8 *buf, UInt32 len);
 
+    UInt32 sendTx(Xfer *x, UInt32 total);
     static void rxDone(void *target, void *param, IOReturn status, UInt32 remaining);
     static void txDone(void *target, void *param, IOReturn status, UInt32 remaining);
     static void statusDone(void *target, void *param, IOReturn status, UInt32 remaining);
     static void resubmit(thread_call_param_t self, thread_call_param_t xfer);
+    static void txWatchdog(OSObject *owner, IOTimerEventSource *sender);
 
     IOUSBInterface *fControl;
     IOUSBInterface *fData;
@@ -82,6 +88,7 @@ private:
     IOUSBPipe *fBulkOut;
     IOUSBPipe *fIntrIn;
     IOWorkLoop *fWorkLoop;
+    IOTimerEventSource *fTxWatchdog;
     IOEthernetInterface *fNetif;
     IOEthernetAddress fMac;
 
@@ -93,6 +100,7 @@ private:
     UInt16 fTxSeq;
     UInt16 fFilter;
     UInt8 fDataAlt;
+    bool fEcm;
 
     Xfer fRx[kRxBuffers];
     Xfer fTx[kTxBuffers];
