@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # every kext a nix build produces, the KC lists and per-kext derivations come from here
 # kc entries come first, in x86_64 KC link order
 #   name: bundle, dir: under src/Kernel/Extensions, shared dirs share a derivation
@@ -23,7 +24,7 @@ in
   { name = "Sandbox.kext"; dir = "Sandbox"; extra = [ "src/Libraries/libsandbox" ]; arches = all; kc = x86; }
   { name = "IOACPIFamily.kext"; dir = "IOACPIFamily"; headerTargets = true; target = "IOACPIFamily"; arches = x86; kc = x86; }
   { name = "PDACPIPlatform.kext"; dir = "PDACPIPlatform"; target = "PDACPIPlatform";
-    headers = [ "IOACPIFamily" "AppleAPIC" ]; arches = x86; kc = x86; }
+    headers = [ "IOACPIFamily" "AppleAPIC" "PDSPIFamily" ]; arches = x86; kc = x86; }
   { name = "IOPCIFamily.kext"; dir = "IOPCIFamily"; headerTargets = true; target = "IOPCIFamily";
     headers = [ "IOACPIFamily" ]; arches = all; kc = x86; }
   { name = "AppleAPIC.kext"; dir = "AppleAPIC"; target = "AppleAPIC"; arches = x86; kc = x86; }
@@ -57,6 +58,9 @@ in
   { name = "PDI2CFamily.kext"; dir = "PDI2CFamily"; headerTargets = true; arches = x86arm; kc = x86; }
   { name = "PDDesignWareI2C.kext"; dir = "PDDesignWareI2C"; headers = [ "PDI2CFamily" ]; arches = x86; kc = x86; }
   { name = "PDI2CHID.kext"; dir = "PDI2CHID"; headers = [ "PDI2CFamily" "IOHIDFamily" ]; arches = x86arm; kc = x86; }
+  { name = "PDSPIFamily.kext"; dir = "PDSPIFamily"; headerTargets = true; arches = x86; kc = x86; }
+  { name = "PDIntelLPSSSPI.kext"; dir = "PDIntelLPSSSPI"; headers = [ "IOPCIFamily" "PDSPIFamily" ]; arches = x86; kc = x86; }
+  { name = "PDAppleSPITopcase.kext"; dir = "PDAppleSPITopcase"; headers = [ "PDSPIFamily" "IOHIDFamily" ]; arches = x86; kc = x86; }
   { name = "ApplePS2Controller.kext"; dir = "ApplePS2Controller"; target = "ApplePS2Controller";
     headers = [ "IOHIDFamily" ]; arches = x86; kc = x86; }
   { name = "IOUSBFamily.kext"; dir = "IOUSBFamily"; headerTargets = true; target = "IOUSBFamily";
@@ -127,11 +131,15 @@ in
   { name = "PDFBSDrun.kext"; dir = "PDFBSDrun"; headers = [ "IO80211Family" "IOPCIFamily" "IOUSBFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   { name = "PDQwx.kext"; dir = "PDQwx"; headers = [ "IO80211Family" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
-  { name = "PDUSBNCM.kext"; dir = "PDUSBNCM"; headers = [ "IONetworkingFamily" "IOUSBFamily" ]; arches = x86; kc = x86; }
+  { name = "PDUSBNCM.kext"; dir = "PDUSBNCM"; headers = [ "IONetworkingFamily" "IOUSBFamily" ]; arches = x86arm; kc = x86; }
+  # in no boot KC: the desktop images' aux KC carries it, loaded when the adapter is plugged in
+  { name = "PDMS9133.kext"; dir = "PDMS9133"; headers = [ "IOGraphicsFamily" "IOHIDFamily" "IOUSBFamily" ]; arches = x86arm; }
   { name = "PDUSBBluetooth.kext"; dir = "PDUSBBluetooth"; headers = [ "IOUSBFamily" ]; arches = x86; kc = x86; }
+  { name = "PDControlVault.kext"; dir = "PDControlVault"; headers = [ "IOUSBFamily" ]; arches = x86; kc = x86; }
   { name = "IOAudioFamily.kext"; dir = "IOAudioFamily"; arches = x86; kc = x86; }
   { name = "RavynHDAudio.kext"; dir = "RavynHDAudio"; headers = [ "IOAudioFamily" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDUSBAudio.kext"; dir = "PDUSBAudio"; headers = [ "IOAudioFamily" "IOUSBFamily" ]; arches = x86; kc = x86; }
+  { name = "PDUSBVideo.kext"; dir = "PDUSBVideo"; headers = [ "IOUSBFamily" ]; arches = x86; kc = x86; }
 
   # built but left out of the boot KC
   { name = "ApplePIODMA.kext"; dir = "IOPCIFamily/ApplePIODMA"; target = "ApplePIODMA"; headers = [ "IOPCIFamily" ];
@@ -153,7 +161,6 @@ in
     arches = all; plistOnly = x86; }
   { name = "PDVirtualFramebuffer.kext"; dir = "PDVirtualFramebuffer"; headers = [ "IOGraphicsFamily" "IOHIDFamily" ];
     arches = x86arm; plistOnly = x86; }
-  { name = "PDBcm2835SD.kext"; dir = "PDBcm2835SD"; headers = [ "IOStorageFamily" ]; arches = x86arm; plistOnly = x86; }
 
   # arm64 and riscv64 only
   { name = "PDArmPlatformExpert.kext"; dir = "PDArmPlatformExpert"; target = "PDArmPlatformExpert"; arches = arm; }
@@ -162,13 +169,23 @@ in
   { name = "PDRiscvPlatformExpert.kext"; dir = "PDRiscvPlatformExpert"; target = "PDRiscvPlatformExpert";
     arches = [ "riscv64" ]; }
   { name = "PDTegraSDMMC.kext"; dir = "PDTegraSDMMC"; headers = [ "IOStorageFamily" ]; arches = arm; }
-  { name = "PDSg2002SD.kext"; dir = "PDSg2002SD"; headers = [ "IOStorageFamily" ]; arches = arm; }
-  { name = "PDSg2002Eth.kext"; dir = "PDSg2002Eth"; headers = [ "IONetworkingFamily" ]; arches = arm; }
+  { name = "PDSun50iSD.kext"; dir = "PDSun50iSD"; headers = [ "IOStorageFamily" ]; arches = arm; }
+  # freebsd if_awg on the sun50i emac, the fbsdkpi layer linked in, in the sun50i collection only
+  { name = "PDFBSDawg.kext"; dir = "PDFBSDawg"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = arm; kc = [ ]; }
   { name = "PDQcomTLMM.kext"; dir = "PDQcomTLMM"; arches = arm; }
   { name = "PDQcomGeniI2C.kext"; dir = "PDQcomGeniI2C"; headers = [ "PDI2CFamily" ]; arches = arm; }
   { name = "PDGadgetFamily.kext"; dir = "PDGadgetFamily"; arches = arm; }
   { name = "PDQcomUSB.kext"; dir = "PDQcomUSB"; headers = [ "PDGadgetFamily" ]; arches = arm; }
   { name = "PDTegraUSB.kext"; dir = "PDTegraUSB"; headers = [ "PDGadgetFamily" ]; arches = arm; }
+  # the msm8916 uz801 stick: emmc, status leds, adreno, pronto (wcnss) and wcn36xx on the fbsdkpi layer,
+  # in the msm8916 collection only
+  { name = "PDQcomSDHCI.kext"; dir = "PDQcomSDHCI"; headers = [ "IOStorageFamily" ]; arches = arm; kc = [ ]; }
+  { name = "PDUZ801LED.kext"; dir = "PDUZ801LED"; arches = arm; kc = [ ]; }
+  { name = "PDAdreno.kext"; dir = "PDAdreno"; arches = arm; kc = [ ]; }
+  { name = "PDQcomWCNSS.kext"; dir = "PDQcomWCNSS"; arches = arm; kc = [ ]; }
+  { name = "PDFBSDwcn36xx.kext"; dir = "PDFBSDwcn36xx"; headers = [ "IO80211Family" "IONetworkingFamily" "IOPCIFamily" ];
+    extra = fbsdkpi; arches = arm; kc = [ ]; }
   { name = "PDPowerVR.kext"; dir = "PDPowerVR"; headers = [ "PDSun60iDisplay" ]; arches = arm; }
   { name = "PDSun60iDisplay.kext"; dir = "PDSun60iDisplay"; arches = arm; }
   { name = "PDTegraDisplay.kext"; dir = "PDTegraDisplay"; headers = [ "IOGraphicsFamily" "IOHIDFamily" ];

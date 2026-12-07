@@ -11,6 +11,7 @@ target_sources(PDACPIPlatform PRIVATE
     PDACPIKernel.cpp
     PDACPIPower.cpp
     PDACPII2C.cpp
+    PDACPISPI.cpp
     PDACPIEC.cpp
     AppleI386CPU.cpp
     ${PDACPI_UACPI_SOURCES}
@@ -23,6 +24,7 @@ target_include_directories(PDACPIPlatform PRIVATE uacpi/include)
 set_source_files_properties(${PDACPI_UACPI_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-std=c11;-ffreestanding")
 
-target_link_libraries(PDACPIPlatform PRIVATE IOACPIFamilyHeaders)
+# PDACPISPI.cpp publishes SPI devices with the property names PDSPIFamily defines
+target_link_libraries(PDACPIPlatform PRIVATE IOACPIFamilyHeaders PDSPIFamilyHeaders)
 target_compile_options(PDACPIPlatform PRIVATE -Wno-implicit-int-conversion -Wno-sign-conversion)
 install(TARGETS PDACPIPlatform DESTINATION System/Library/Extensions COMPONENT BaseSystem)

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // full acpi on top of the early tables: the aml namespace, the sci, the power button, and s5 and reset through uacpi
 
 #include <IOKit/IOLib.h>
@@ -31,6 +32,7 @@ enum { kSciLevel = 0x01, kSciActiveLow = 0x02, kSciShareable = 0x04 };
 
 extern "C" void kprintf(const char *fmt, ...);
 void pd_acpi_publish_i2c_hid(IOService *expert);
+void pd_acpi_publish_spi(IOService *expert);
 void pd_acpi_ec_init(void);
 void pd_acpi_ec_start(void);
 void pd_acpi_kernel_init(void);
@@ -186,6 +188,7 @@ static void pd_acpi_init(thread_call_param_t, thread_call_param_t)
 #endif
     uacpi_find_devices("PNP0C0C", pd_found_button, UACPI_NULL);
     pd_acpi_publish_i2c_hid(sExpert);
+    pd_acpi_publish_spi(sExpert);
     uacpi_finalize_gpe_initialization();
     pd_acpi_ec_start();
 

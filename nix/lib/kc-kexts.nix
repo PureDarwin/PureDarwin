@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # The kext set that goes into the boot kernel collection, in link order.
 #
 # Shared so the image's KC and the guest's pd-rebuild-kc cannot drift: adding a
@@ -28,10 +29,14 @@
     "AppleFileSystemDriver.kext"
     "Ext4FileSystemDriver.kext"
     "ApfsFileSystemDriver.kext"
+    "PDDiskImages2.kext"
     "IOHIDFamily.kext"
     "PDI2CFamily.kext"
     "PDDesignWareI2C.kext"
     "PDI2CHID.kext"
+    "PDSPIFamily.kext"
+    "PDIntelLPSSSPI.kext"
+    "PDAppleSPITopcase.kext"
     "ApplePS2Controller.kext"
     "IOUSBFamily.kext"
     "IOUSBCompositeDriver.kext"
@@ -66,6 +71,7 @@
     "PDQwx.kext"
     "PDUSBNCM.kext"
     "PDUSBBluetooth.kext"
+    "PDControlVault.kext"
     "IOAudioFamily.kext"
     "RavynHDAudio.kext"
     "PDEventFD.kext"
