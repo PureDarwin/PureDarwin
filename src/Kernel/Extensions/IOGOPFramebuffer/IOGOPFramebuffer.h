@@ -1,4 +1,6 @@
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOLocks.h>
 #include <IOKit/graphics/IOFramebuffer.h>
 
 class IOGOPFramebuffer : public IOFramebuffer
@@ -20,6 +22,22 @@ private:
     static bool drmPublished(void *target, void *ref, IOService *fb, IONotifier *notifier);
     static void drmTimedOut(thread_call_param_t self, thread_call_param_t);
     void waitForDrm(IOService *provider);
+
+    // the half-size mode: the compositor draws into fScaled[], the kernel doubles each frame into vram
+    IODisplayModeID           fMode;
+    IOLock                   *fScaleLock;
+    IOBufferMemoryDescriptor *fScaled[2];
+    IOBufferMemoryDescriptor *fShown;
+    IOBufferMemoryDescriptor *fScaledAperture;
+    IOMemoryDescriptor       *fVRAM;
+    IOMemoryMap              *fVRAMMap;
+    bool                      fShownValid;
+    uint64_t                  fFlips;
+
+    void nativeGeometry(uint32_t *w, uint32_t *h, uint32_t *rowBytes);
+    bool scaledAvailable();
+    bool allocateScaled();
+    void freeScaled();
 
 public:
     IOService * probe(IOService * provider, SInt32 * score) override;
@@ -59,6 +77,11 @@ public:
         IOPixelAperture aperture, IOPixelInformation * info ) override;
 
     virtual IOReturn getDisplayModes(IODisplayModeID * allDisplayModes) override;
+
+    bool scaledActive();
+    void scaledInfo(uint64_t *w, uint64_t *h, uint64_t *rowBytes);
+    IOBufferMemoryDescriptor *scaledBuffer(uint32_t index);
+    IOReturn presentScaled(uint32_t index, uint64_t *sequence);
 
     virtual IOItemCount getDisplayModeCount( void ) override;
 };
