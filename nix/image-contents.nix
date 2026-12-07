@@ -19,6 +19,7 @@
 , imageExtraPackagesArm64
 , imageExtraPackagesArm64Nox
 , imageExtraPackagesArm64Configd
+, sudoArm64Build ? null
 , iographicsBuild
 , llvmCrossBuild
 , mesaVenusWaylandBuild
@@ -1080,7 +1081,9 @@ let
         # the configd set, so configd runs: IONetworkStack holds a new interface unnamed
         # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
         # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
+        # sudo: the default account is an admin with no root password to su to (image.nix sudoers)
         extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
+          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
           ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle
           ++ [ argonDesktopMsmArm64Bundle ];

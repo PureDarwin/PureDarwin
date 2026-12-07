@@ -1756,6 +1756,8 @@ EOF
   libiconvArm64Build = pdArm64.libiconv;
   ncursesArm64Build = pdArm64.ncurses;
   zshArm64Build = pdArm64.zsh;
+  # sudo for the default admin account; image.nix writes sudoers and sets the setuid bit
+  sudoArm64Build = pdArm64.sudo;
   userlandArm64Build = userlandBuild.override {
     puredarwinArch = "arm64";
     inherit arm64CrossToolchain;
@@ -2634,6 +2636,7 @@ in
     imageExtraPackageSetArm64Nox
     imageExtraPackagesArm64Nox
     imageExtraPackagesArm64Configd
+    sudoArm64Build
     cairoArm64NoxBuild
     cairoGobjectArm64NoxBuild
     dbusArm64NoxBuild
