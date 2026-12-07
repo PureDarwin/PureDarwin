@@ -328,8 +328,10 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
     struct device_node *gpu = mdev->pdev->dev.of_node;
     sfb.display = pd_msm_display_match(gpu, phys, width, height, pitch);
     // Preserve the existing A306 single-buffer provider.
-    if (!sfb.display && !of_device_is_compatible(gpu, "qcom,adreno-306.0"))
+    if (!sfb.display && !of_device_is_compatible(gpu, "qcom,adreno-306.0")) {
+        printf("pd msm: fb: no matching native scanout; keeping firmware framebuffer\n");
         return;
+    }
     mutex_init(&sfb.lock);
     sfb.mdev = mdev;
     sfb.info.phys = phys;

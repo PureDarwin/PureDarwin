@@ -23,6 +23,8 @@ struct device_node;
 // dimension matches any firmware mode accepted by the probe.
 struct pd_msm_display_device {
     const char *board_compatible;
+    // Optional board-specific GPU firmware named by an imported device tree.
+    const char *zap_firmware;
     const char *controller_compatible;
     uint32_t width, height, refresh;
     uint32_t lines_per_frame, line_period_ns;

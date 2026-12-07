@@ -79,14 +79,20 @@ static int sc8280xp_probe_controller(const struct pd_msm_display_device *device,
         .console_phys = phys, .width = width, .height = height, .pitch = pitch,
         .lines_per_frame = device->lines_per_frame, .line_period_ns = device->line_period_ns,
     };
-    if (!sc8280xp_resources(controller, &config))
+    if (!sc8280xp_resources(controller, &config)) {
+        printf("pd msm: fb: SC8280XP display resources or panel route unavailable\n");
         return -ENODEV;
-    return sc8280xp_dpu_probe(&config);
+    }
+    int err = sc8280xp_dpu_probe(&config);
+    if (err)
+        printf("pd msm: fb: SC8280XP inherited scanout probe failed (%d)\n", err);
+    return err;
 }
 
 // Inherited panel mode measured in sc8280xp-display.md §20.2.
 const struct pd_msm_display_device pd_msm_x13s_display = {
     .board_compatible = "lenovo,thinkpad-x13s",
+    .zap_firmware = "qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn",
     .controller_compatible = "qcom,sc8280xp-mdss",
     .width = 1920, .height = 1200, .refresh = 60,
     .lines_per_frame = 1232, .line_period_ns = 13530,
