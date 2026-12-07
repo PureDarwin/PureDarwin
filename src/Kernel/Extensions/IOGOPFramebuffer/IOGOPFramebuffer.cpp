@@ -12,9 +12,13 @@
 #define kDepth         0
 #if defined(__i386__) || defined(__x86_64__)
 #define kIOGOPFBMapCacheMode kIOMapWriteCombineCache
+#define kIOGOPFBCacheMode    kIOWriteCombineCache
 #else
 #define kIOGOPFBMapCacheMode kIOMapInhibitCache
+#define kIOGOPFBCacheMode    kIOInhibitCache
 #endif
+// where IOMemoryDescriptor keeps a descriptor's own cache mode (kIOMemoryBufferCacheShift, not in the kext headers)
+#define kIOGOPFBDescriptorCacheShift 28
 
 extern "C" int switch_to_video_console(void);
 extern "C" void vc_progress_set(boolean_t enable, uint32_t vc_delay);
@@ -581,12 +585,17 @@ IOGOPFramebuffer::setDisplayMode(IODisplayModeID displayMode,
     return kIOReturnSuccess;
 }
 
+// the descriptor carries write-combining itself: IOUserClient::mapClientMemory64 replaces the cache mode a
+// user client asks for with the caller's map flags, and a compositor mapping with kIOMapAnywhere alone would
+// otherwise get uncached vram, at a few MB/s
 IODeviceMemory *
 IOGOPFramebuffer::getApertureRange(IOPixelAperture)
 {
-    return IODeviceMemory::withRange(
+    return (IODeviceMemory *)IOMemoryDescriptor::withAddressRange(
         (mach_vm_address_t)fbBase,
-        pitch * height
+        (mach_vm_size_t)pitch * height,
+        kIODirectionNone | kIOMemoryMapperNone | (kIOGOPFBCacheMode << kIOGOPFBDescriptorCacheShift),
+        NULL
     );
 }
 
