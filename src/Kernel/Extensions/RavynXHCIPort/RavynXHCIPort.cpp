@@ -179,6 +179,43 @@ mapBARFromAssignedAddresses(IOPCIDevice         * provider,
 // base sits past the MCFG ECAM window (0xE0000000-0xF0000000), a normally unused gap on q35
 #define MMIO32_FALLBACK_BASE 0xF0000000ULL
 
+static IOPCIDevice *
+parentBridge(IOPCIDevice *provider)
+{
+    IOService *bus = provider->getProvider();
+    return bus ? OSDynamicCast(IOPCIDevice, bus->getProvider()) : NULL;
+}
+
+// behind a PCI-to-PCI bridge a BAR only decodes inside the bridge's memory window. firmware puts the
+// Thunderbolt 3 xHCIs of a MacBookPro13,3 at the window base, which is where Linux finds them
+static bool
+bridgeWindowBase(IOPCIDevice *bridge, uint64_t size, uint64_t *outBase)
+{
+    const uint32_t range = bridge->configRead32(kPCI2PCIMemoryRange);
+    const uint64_t base = (uint64_t)(range & 0xFFF0U) << 16;
+    const uint64_t limit = (uint64_t)(range & 0xFFF00000U) | 0xFFFFFU;
+    const uint64_t aligned = (base + (size - 1)) & ~(size - 1);
+    XHCI_Log("bridge memory window 0x%llx-0x%llx", (unsigned long long)base, (unsigned long long)limit);
+    if (base > limit || aligned + (size - 1) > limit) return false;
+    *outBase = aligned;
+    return true;
+}
+
+// a function in D3hot does not decode its BARs, and with No_Soft_Reset clear the move to D0 resets
+// them, so wake it before the BAR is sized and programmed
+static void
+wakeToD0(IOPCIDevice *dev, const char *what)
+{
+    UInt8 pm = 0;
+    if (!dev->findPCICapability(kIOPCIPowerManagementCapability, &pm) || !pm) return;
+    const uint16_t pmcsr = dev->configRead16(pm + 4);
+    if ((pmcsr & kPCIPMCSPowerStateMask) == kPCIPMCSPowerStateD0) return;
+    XHCI_Log("%s in D%u (PMCSR=%04x), moving it to D0", what,
+            (unsigned)(pmcsr & kPCIPMCSPowerStateMask), (unsigned)pmcsr);
+    dev->configWrite16(pm + 4, pmcsr & ~(uint16_t)(kPCIPMCSPowerStateMask | kPCIPMCSPMEStatus));
+    IOSleep(10);
+}
+
 // always size the BAR, real hardware needs more than a fixed 0x2000 window and doorbell access past
 // the mapping faults. a nonzero *outBase is kept, otherwise a new base is programmed
 static bool
@@ -222,7 +259,9 @@ sizeAndAssignBAR0(IOPCIDevice *provider, uint64_t *outBase, uint64_t *outSize)
 
     uint64_t base = *outBase;
     if (!haveBase) {
-        base = (MMIO32_FALLBACK_BASE + (size - 1)) & ~(size - 1);
+        IOPCIDevice *bridge = parentBridge(provider);
+        if (!bridge || !bridgeWindowBase(bridge, size, &base))
+            base = (MMIO32_FALLBACK_BASE + (size - 1)) & ~(size - 1);
         provider->configWrite32(kIOPCIConfigBaseAddress0, (uint32_t)(base & 0xFFFFFFF0U) | (origBar0 & 0xFU));
         if (is64) provider->configWrite32(kIOPCIConfigBaseAddress1, (uint32_t)(base >> 32));
     }
@@ -242,6 +281,9 @@ mapBARFromConfig(IOPCIDevice         * provider,
                  IOMemoryMap        ** outMap)
 {
     if (!provider || !outDesc || !outMap) return false;
+    IOPCIDevice *bridge = parentBridge(provider);
+    if (bridge) wakeToD0(bridge, "bridge");
+    wakeToD0(provider, "controller");
     const uint16_t cmd  = provider->configRead16(kIOPCIConfigCommand);
     const uint32_t bar0 = provider->configRead32(kIOPCIConfigBaseAddress0);
     const uint32_t bar1 = provider->configRead32(kIOPCIConfigBaseAddress1);
@@ -2598,13 +2640,14 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     }
     IOFree(cfgBuf, totalLen);
 
+    // only hubs and bulk-only disks are configured here, both in their first configuration
     USBSetupPacket setCfg = { 0x00, USB_REQ_SET_CONFIGURATION, cfgValue, 0, 0 };
-    if (!controlTransfer(slotId, setCfg, NULL, 0, false)) {
-        XHCI_Log("slot %u: SET_CONFIGURATION %u failed", slotId, cfgValue);
-        return false;
-    }
 
     if (devDesc.bDeviceClass == USB_DEV_CLASS_HUB) {
+        if (!controlTransfer(slotId, setCfg, NULL, 0, false)) {
+            XHCI_Log("slot %u: SET_CONFIGURATION %u failed", slotId, cfgValue);
+            return false;
+        }
         if (depth >= 4) {
             XHCI_Log("slot %u: hub nesting too deep (depth=%d), not descending further", slotId, depth);
             return false;
@@ -2704,7 +2747,10 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
         else
             XHCI_Log("slot %u: no bulk-only mass storage interface found; publishing generic USB device", slotId);
 
-        // other device types go to the generic IOUSBController/IOUSBDevice stack for personality matching
+        // other device types go to the generic IOUSBController/IOUSBDevice stack for personality matching.
+        // they stay unconfigured until their driver calls SetConfiguration(): a SET_CONFIGURATION sent
+        // here as well put an AX88179A in its vendor configuration, and the driver's switch to CDC NCM
+        // then made it re-enumerate with that configuration only
         if (!fUSBBus) return false;
 
         // xhci speed ids 1 full, 2 low, 3 high, 4 super (xhci 1.2 table 7-13) to iousb's 0 low .. 3 super
@@ -2734,6 +2780,10 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     XHCI_Log("slot %u: MSC interface found, bulkIn=ep%u(%u) bulkOut=ep%u(%u)",
             slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt);
 
+    if (!controlTransfer(slotId, setCfg, NULL, 0, false)) {
+        XHCI_Log("slot %u: SET_CONFIGURATION %u failed", slotId, cfgValue);
+        return false;
+    }
     if (!configureBulkEndpoints(slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt))
         return false;
 
