@@ -241,6 +241,33 @@ stdenv.mkDerivation rec {
       --replace-fail 'struct sysinfo si;' 'uint64_t ram = 0;' \
       --replace-fail 'sysinfo(&si);' 'os_get_total_physical_memory(&ram);' \
       --replace-fail 'screen->ram_size = si.totalram;' 'screen->ram_size = ram;'
+    # turnip: darwin has no pthread_condattr_setclock. Only the kgsl backend (not built) times out on
+    # timeline_cond, so skip it on apple, as mesa's own util/cnd_monotonic.c does
+    substituteInPlace src/freedreno/vulkan/tu_device.cc \
+      --replace-fail '   if (pthread_condattr_setclock(&condattr, CLOCK_MONOTONIC) != 0) {' \
+                     '#if DETECT_OS_APPLE
+       if (0) {
+    #else
+       if (pthread_condattr_setclock(&condattr, CLOCK_MONOTONIC) != 0) {
+    #endif'
+    # turnip opens the device's primary node as the VK_KHR_display fd. PDDRMmsm's card node has no KMS (the
+    # display is PDDRMFramebuffer's), so drmModeGetResources fails there and every display query answered
+    # VK_ERROR_OUT_OF_HOST_MEMORY (vulkaninfo). Keep the fd only for a KMS node:
+    # without one, KHR_display reports no displays, as it does for lavapipe
+    substituteInPlace src/freedreno/vulkan/tu_knl.cc \
+      --replace-fail '#include "util/libdrm.h"' '#include "util/libdrm.h"
+    #include <xf86drmMode.h>' \
+      --replace-fail '      master_fd = open(primary_path, O_RDWR | O_CLOEXEC);' \
+                     '      master_fd = open(primary_path, O_RDWR | O_CLOEXEC);
+          if (DETECT_OS_APPLE && master_fd >= 0 && !drmIsKMS(master_fd)) {
+             close(master_fd);
+             master_fd = -1;
+          }'
+    # as with radv and honeykrisp, turnip's dispatch tables name optional entry points (and per-chip
+    # template variants) as weak symbols; on mach-o those link only as flat lookups, missing ones bind to NULL
+    substituteInPlace src/freedreno/vulkan/meson.build \
+      --replace-fail "link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id]," \
+                     "link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id, '-Wl,-undefined,dynamic_lookup'],"
   '' + lib.optionalString drm ''
     # the few files that call ppoll take it from a small compat header
     cp ${./amdgpu-puredarwin/pd_mesa_compat.h} src/util/pd_mesa_compat.h
@@ -265,6 +292,10 @@ stdenv.mkDerivation rec {
       --replace-fail "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args," \
                      "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args, '-Wl,-undefined,dynamic_lookup',"
   '' + ''
+    # darwin traps EL0 reads of CTR_EL0 (SCTLR_EL1.UCT clear, as Apple's kernel has it): the cache
+    # geometry comes from hw.cachelinesize instead. Turnip read it at device creation and died of SIGILL
+    python3 ${./patch-cache-ops-darwin.py} src/util/cache_ops_aarch64.c ${./cache_ops_darwin_ctr.c}
+    grep -q hw.cachelinesize src/util/cache_ops_aarch64.c
     # zink runs on PD's own vulkan devices (venus, lavapipe), not MoltenVK, so the darwin branch that demands
     # MoltenVK headers and objective-c mode goes, and the MoltenVK includes stay off
     substituteInPlace src/gallium/drivers/zink/meson.build \
@@ -513,7 +544,7 @@ EOF
       --buildtype=release \
       -Ddefault_library=shared \
       -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
-      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else "swrast"} \
+      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
       ${lib.optionalString (withIntelDrm || withAsahiDrm || withPanfrostDrm) "-Dmesa-clc=system"} \
