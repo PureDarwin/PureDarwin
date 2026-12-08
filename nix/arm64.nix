@@ -704,7 +704,9 @@ EOF
     mkdir -p $out/usr/sbin
     cp ${pdgltriMsmArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
     cp ${msmsyncArm64Build}/usr/sbin/msmsync ${msmsyncArm64Build}/usr/sbin/v3-capture $out/usr/sbin/
-    place ${mesaMsmArm64Build}/usr/lib/*.dylib
+    mkdir -p $out/usr/lib && cp ${msmsyncArm64Build}/usr/lib/pdcrash.dylib $out/usr/lib/
+    # the vulkan drivers (turnip, lavapipe) are a690VkArm64Bundle's, kept off the ramdisk
+    place $(ls ${mesaMsmArm64Build}/usr/lib/*.dylib | grep -v '/libvulkan_')
     place $(find -L ${libdrmDriArm64Build} ${llvmCrossArm64Build} ${waylandArm64Build} \
       ${xvfbZlibArm64Build} ${expatArm64Build} \
       \( -name 'libdrm*.dylib' -o -name 'libLLVM*.dylib' -o -name 'libwayland-client*.dylib' \
@@ -725,6 +727,46 @@ EOF
         [ -e "$out$dep" ] || [ -e "${splitBaseSystemArm64Sc8280xp}$dep" ] && continue
         [ -L "$out$dep" ] && [ -e "${splitBaseSystemArm64Sc8280xp}$(dirname "$dep")/$(readlink "$out$dep")" ] && continue
         echo "a690 gl: $f loads $dep, which nothing provides"
+        missing=1
+      done
+    done
+    [ $missing = 0 ]
+    du -sh $out
+  '';
+  # vulkaninfo with no window system, on the loader without x11
+  vulkanToolsNoxArm64Build = mkArm64Build ./pkgs/mesa/vulkan-tools.nix {
+    nativeMesonTools = nativeMesonToolsDir;
+    vulkanTools = pkgs.vulkan-tools;
+    vulkanHeaders = pkgs.vulkan-headers;
+    vulkanLoader = vulkanLoaderArm64Build;
+    withX11 = false;
+  };
+  # the a690's vulkan for the x13s disk image: turnip and lavapipe with their
+  # icd manifests, the loader and vulkaninfo. What they load beyond these (libdrm, wayland, llvm, zlib,
+  # expat) a690GlArm64Bundle places, the rest is the base system's; the build fails if anything is missing
+  a690VkArm64Bundle = pkgs.runCommand "puredarwin-a690-vk-arm64" { } ''
+    otool=${nativeMesonToolsDir}/bin/otool
+    mkdir -p $out/usr/lib $out/usr/bin $out/usr/share/vulkan/icd.d $out/usr/lib/vulkan/icd.d
+    cp ${mesaMsmArm64Build}/usr/lib/libvulkan_freedreno.dylib ${mesaMsmArm64Build}/usr/lib/libvulkan_lvp.dylib $out/usr/lib/
+    cp ${mesaMsmArm64Build}/usr/share/vulkan/icd.d/*.json $out/usr/share/vulkan/icd.d/
+    cp ${mesaMsmArm64Build}/usr/lib/vulkan/icd.d/*.json $out/usr/lib/vulkan/icd.d/
+    cp -P ${vulkanLoaderArm64Build}/usr/lib/libvulkan*.dylib $out/usr/lib/
+    cp ${vulkanToolsNoxArm64Build}/usr/bin/vulkaninfo $out/usr/bin/
+    chmod -R u+w $out
+    # every manifest names a driver this bundle carries
+    for j in $out/usr/share/vulkan/icd.d/*.json; do
+      p=$(sed -n 's|.*"library_path": "\(.*\)".*|\1|p' "$j")
+      [ -e "$out$p" ] || { echo "a690 vk: $j names $p, which is not here"; exit 1; }
+    done
+    missing=0
+    for f in $out/usr/bin/vulkaninfo $(find $out -name '*.dylib' -type f); do
+      for dep in $($otool -L "$f" | tail -n +2 | awk '{ print $1 }'); do
+        [ -e "$out$dep" ] || [ -e "${a690GlArm64Bundle}$dep" ] || [ -e "${splitBaseSystemArm64Sc8280xp}$dep" ] && continue
+        # a symlink here or in the gl bundle (libm to libSystem) whose target the base system has
+        for b in $out ${a690GlArm64Bundle}; do
+          [ -L "$b$dep" ] && [ -e "${splitBaseSystemArm64Sc8280xp}$(dirname "$dep")/$(readlink "$b$dep")" ] && continue 2
+        done
+        echo "a690 vk: $f loads $dep, which nothing provides"
         missing=1
       done
     done
@@ -2588,6 +2630,8 @@ in
     argonDesktopMsmArm64Bundle
     pdgltriMsmArm64Build
     a690GlArm64Bundle
+    vulkanToolsNoxArm64Build
+    a690VkArm64Bundle
     mesaPvrNativeToolsBuild
     mesaPowervrArm64Build
     vulkanLoaderArm64Build

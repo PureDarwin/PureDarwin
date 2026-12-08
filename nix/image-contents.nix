@@ -58,6 +58,7 @@
 , tx1GlRootArm64Bundle ? null
 , tx1DesktopArm64Bundle ? null
 , a690GlArm64Bundle ? null
+, a690VkArm64Bundle ? null
 , argonMsmArm64Bundle ? null
 , argonDesktopMsmArm64Bundle
 , kextsBuild
@@ -1089,6 +1090,8 @@ let
         extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
           ++ lib.optional (sudoArm64Build != null) sudoArm64Build
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
+          # the vulkan drivers, loader and vulkaninfo: the disk image only, the ramdisk has no room (V4)
+          ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
           ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle
           ++ [ argonDesktopMsmArm64Bundle ];
         kc = kcArm64Sc8280xpReleaseBuild;
