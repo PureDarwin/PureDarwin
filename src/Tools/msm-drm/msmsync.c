@@ -407,7 +407,8 @@ main(int argc, char **argv)
 		ms = now_ms() - t0;
 		printf("msmsync: finite wait on a syncobj that never gets a fence: %s after %.1f ms\n",
 		    r == 0 ? "signalled" : strerror(errno), ms);
-		check(r == -1 && (errno == ETIME || errno == ETIMEDOUT) && ms > 250 && ms < 2000, "a 300 ms deadline times out after about 300 ms");
+		// ETIME itself, as mesa's vk_drm_syncobj tests for: ETIMEDOUT reads as an error there
+		check(r == -1 && errno == ETIME && ms > 250 && ms < 2000, "a 300 ms deadline times out (ETIME) after about 300 ms");
 		syncobj_destroy(never);
 	}
 	alarm(0);

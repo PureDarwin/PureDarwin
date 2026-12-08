@@ -36,7 +36,12 @@
 #define	ENOKEY		126	/* Required key not available */
 
 #define	ECHRNG		EDOM
+/* PureDarwin: Darwin has a real ETIME (101, pd_linux_errno.h), and userspace built for Darwin (mesa's
+ * vk_drm_syncobj) tests a syncobj wait's timeout against it. Defined as ETIMEDOUT here, a timeout reached
+ * userspace as 60 and was taken for an error (dEQP-VK.synchronization.basic.fence.*) */
+#ifndef ETIME
 #define	ETIME		ETIMEDOUT
+#endif
 #define	ECOMM		ESTALE
 #define	ENODATA		ECONNREFUSED
 #define	ENOIOCTLCMD     ENOIOCTL
