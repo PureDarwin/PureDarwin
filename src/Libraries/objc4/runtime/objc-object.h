@@ -81,10 +81,8 @@ objc_object::getIsa()
     extern objc_class OBJC_CLASS_$___NSUnrecognizedTaggedPointer;
     uintptr_t slot, ptr = (uintptr_t)this;
     Class cls;
-#if OBJC_SPLIT_TAGGED_POINTERS
     // clang assumes this is 8 byte aligned and would fold the low tag bits to 0
     __asm__("" : "+r"(ptr));
-#endif
 
     slot = (ptr >> _OBJC_TAG_SLOT_SHIFT) & _OBJC_TAG_SLOT_MASK;
     cls = objc_tag_classes[slot];

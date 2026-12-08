@@ -2042,6 +2042,7 @@ objc_opt_isKindOfClass(id obj, Class otherClass)
 #if __OBJC2__
     if (slowpath(!obj)) return NO;
     Class cls = obj->getIsa();
+    if (slowpath(!cls)) return NO;
     if (fastpath(!cls->hasCustomCore())) {
         for (Class tcls = cls; tcls; tcls = tcls->getSuperclass()) {
             if (tcls == otherClass) return YES;

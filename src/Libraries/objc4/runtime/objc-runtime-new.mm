@@ -7430,7 +7430,7 @@ look_up_class(const char *name,
         }
     }
 
-    if (!result) {
+    if (!result && strncmp(name, "NSKVONotifying_", 15) != 0 && (strncmp(name, "_Tt", 3) == 0 || strchr(name, '.') != NULL)) {
         // Ask Swift about its un-instantiated classes.
 
         // We use thread-local storage to prevent infinite recursion
