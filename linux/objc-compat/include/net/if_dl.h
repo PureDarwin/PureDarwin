@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // net/if_dl.h for Argon on Linux: getifaddrs reports link addresses as AF_PACKET sockaddr_ll
 #pragma once
 #include <sys/socket.h>

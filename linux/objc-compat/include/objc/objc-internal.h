@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the objc4-internal calls PureDarwin's CoreFoundation and Foundation use, on libobjc2
 #pragma once
 #include <stdint.h>

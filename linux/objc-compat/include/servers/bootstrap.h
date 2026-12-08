@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // servers/bootstrap.h for Argon on Linux: launchd's Mach bootstrap server does not exist there
 #pragma once
 #include <mach/mach_types.h>

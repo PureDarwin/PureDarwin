@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // mach/message.h for Argon on Linux: the message layouts, which only appear as struct fields there
 #pragma once
 #include <mach/mach_types.h>

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # module.nix: services.argon, PureDarwin's Argon desktop as a NixOS session
 { argonPackages }:
 { config, lib, pkgs, ... }:

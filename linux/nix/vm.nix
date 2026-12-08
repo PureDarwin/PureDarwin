@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # vm.nix: a NixOS VM that boots straight into Argon. headless leaves the screen to QMP screenshots and clicks,
 # otherwise the VM opens a GTK window. the disk and sockets live in the directory it is started from
 { headless ? false }:

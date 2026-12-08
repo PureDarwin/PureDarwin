@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // Apple's root class and protocol for Argon on Linux, implemented in NSObject.m over libobjc2
 #pragma once
 #include <objc/runtime.h>

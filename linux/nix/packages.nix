@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # packages.nix: Argon, PureDarwin's desktop, built for Linux on GNUstep's libobjc2 from this tree.
 # each layer installs lib/ and include/ into its own output and finds the earlier layers through a joined root
 { pkgs, argonSrc, revision ? "dirty" }:

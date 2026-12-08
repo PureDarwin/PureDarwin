@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // mach/mach.h for Argon on Linux: types only, there is no Mach kernel underneath
 #pragma once
 #include <mach/mach_types.h>

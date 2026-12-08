@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the Mach scalar types PureDarwin's frameworks name in structs and signatures, for Argon on Linux
 #pragma once
 #include <stdint.h>

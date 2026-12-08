@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // objc4's NSObjCRuntime.h for Argon on Linux: the integer types and limits Foundation builds on
 #pragma once
 #include <stdint.h>

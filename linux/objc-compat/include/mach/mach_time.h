@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // mach_absolute_time for Argon on Linux, nanoseconds of CLOCK_MONOTONIC with a 1/1 timebase
 #pragma once
 #include <stdint.h>

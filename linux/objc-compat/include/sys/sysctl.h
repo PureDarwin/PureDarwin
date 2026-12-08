@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // sys/sysctl.h for Argon on Linux: the names PureDarwin's apps read, answered from sysconf and /proc
 #pragma once
 #include <stddef.h>

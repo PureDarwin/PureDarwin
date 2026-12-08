@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // argon-darwin.h: the Darwin libc and objc4 calls PureDarwin's frameworks use, for Argon on Linux.
 // force-included into every framework source, implemented in darwin-compat.c
 #pragma once

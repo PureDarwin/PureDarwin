@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // notify(3) for Argon on Linux: names, state and dispatch handlers within one process for now
 #pragma once
 #include <stdint.h>

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // sys/attr.h for Argon on Linux: getattrlist has no counterpart, callers take their fallback
 #pragma once
 #include <errno.h>
