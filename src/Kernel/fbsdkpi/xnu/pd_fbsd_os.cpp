@@ -25,6 +25,8 @@
 #include <sys/vnode.h>
 #include <sys/fcntl.h>
 #include <sys/uio.h>
+#include <sys/time.h>
+#include <sys/sysctl.h>
 
 #include "pd_fbsd_os.h"
 #include "pd_fbsd_xnu.h"
@@ -103,6 +105,20 @@ pdos_uptime_us(void)
 	clock_get_uptime(&abs);
 	absolutetime_to_nanoseconds(abs, &ns);
 	return (int64_t)(ns / 1000);
+}
+
+int64_t
+pdos_user_monotonic_ns(void)
+{
+	struct timespec now;
+	struct { int64_t sec; int32_t usec; int32_t pad; } boot = {};
+	size_t len = sizeof(boot);
+
+	nanotime(&now);
+	// what libc's _boottime_fallback_usec reads when the commpage has none, as on a machine without an RTC
+	if (sysctlbyname("kern.boottime", &boot, &len, NULL, 0) != 0)
+		return pdos_uptime_us() * 1000;
+	return (int64_t)now.tv_sec * 1000000000ll + now.tv_nsec - (boot.sec * 1000000000ll + boot.usec * 1000ll);
 }
 
 void
