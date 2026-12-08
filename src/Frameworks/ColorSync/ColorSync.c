@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the display UUIDs ColorSync hands out, stable for a monitor because they come from its EDID identity
 #include <ColorSync/ColorSync.h>
 #include <string.h>

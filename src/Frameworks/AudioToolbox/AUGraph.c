@@ -78,7 +78,7 @@ OSStatus AUGraphAddNode(AUGraph g, const AudioComponentDescription *desc, AUNode
     if (g == NULL || desc == NULL || outNode == NULL)
         return kAudio_ParamError;
     AudioComponent c = AudioComponentFindNext(NULL, desc);
-    // a node needs a component behind it, the DLS synth for one is not installed
+    // a node needs a component behind it
     if (c == NULL)
         return kAUGraphErr_InvalidAudioUnit;
     pthread_mutex_lock(&g->lock);
@@ -336,24 +336,4 @@ OSStatus AUGraphUpdate(AUGraph g, Boolean *outIsUpdated)
     if (outIsUpdated)
         *outIsUpdated = true;
     return noErr;
-}
-
-// none of the installed units is a music device, they have no MIDI to take
-OSStatus MusicDeviceMIDIEvent(MusicDeviceComponent unit, UInt32 status, UInt32 data1, UInt32 data2, UInt32 offset)
-{
-    AudioComponentDescription d;
-
-    (void)status;
-    (void)data1;
-    (void)data2;
-    (void)offset;
-    if (unit == NULL)
-        return kAudio_ParamError;
-    AudioComponentGetDescription(AudioComponentInstanceGetComponent(unit), &d);
-    return d.componentType == kAudioUnitType_MusicDevice ? kAudioUnitErr_Uninitialized : kAudioUnitErr_InvalidProperty;
-}
-
-OSStatus MusicDeviceSysEx(MusicDeviceComponent unit, const UInt8 *data, UInt32 length)
-{
-    return MusicDeviceMIDIEvent(unit, data && length ? data[0] : 0, 0, 0, 0);
 }

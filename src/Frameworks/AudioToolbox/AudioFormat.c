@@ -191,3 +191,32 @@ OSStatus AudioFileStreamClose(AudioFileStreamID s)
     free(s);
     return noErr;
 }
+
+// audio files: no file type writers, so a file can not be created over callbacks and nothing is ever open
+typedef struct OpaqueAudioFileID *AudioFileID;
+
+enum { kAudioFileUnsupportedFileTypeError = 'typ?', kAudioFileNotOpenError = -38 };
+
+OSStatus AudioFileInitializeWithCallbacks(void *clientData, void *readFunc, void *writeFunc, void *getSizeFunc, void *setSizeFunc,
+                                          UInt32 fileType, const void *format, UInt32 flags, AudioFileID *fileOut)
+{
+    if (fileOut)
+        *fileOut = NULL;
+    return kAudioFileUnsupportedFileTypeError;
+}
+
+OSStatus AudioFileClose(AudioFileID file)
+{
+    return kAudioFileNotOpenError;
+}
+
+OSStatus AudioFileSetProperty(AudioFileID file, UInt32 propertyID, UInt32 dataSize, const void *data)
+{
+    return kAudioFileNotOpenError;
+}
+
+OSStatus AudioFileWritePackets(AudioFileID file, Boolean useCache, UInt32 numBytes, const void *packetDescriptions,
+                               SInt64 startingPacket, UInt32 *numPackets, const void *buffer)
+{
+    return kAudioFileNotOpenError;
+}

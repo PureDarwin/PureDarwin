@@ -151,3 +151,8 @@ CFRunLoopSourceRef CFNetworkExecuteProxyAutoConfigurationScript(CFStringRef scri
 {
     return NULL;
 }
+
+// the URL session task constants CFNetwork carries, the classes are Foundation's, re-exported
+const float NSURLSessionTaskPriorityHigh = 0.75f;
+const CFStringRef NSURLSessionDownloadTaskResumeData = CFSTR("NSURLSessionDownloadTaskResumeData");
+const CFStringRef kCFErrorDomainCFNetwork = CFSTR("kCFErrorDomainCFNetwork");

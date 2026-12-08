@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #import <CoreVideo/CVDisplayLink.h>
 
 #include <mach/mach_time.h>
@@ -219,4 +220,25 @@ CVReturn CVDisplayLinkGetCurrentTime(CVDisplayLinkRef link, CVTimeStamp *outTime
         return kCVReturnInvalidArgument;
     fillTimeStamp(outTime, mach_absolute_time(), displayLinkPeriod());
     return kCVReturnSuccess;
+}
+
+typedef CVReturn (^PDDisplayLinkOutputHandler)(CVDisplayLinkRef, const CVTimeStamp *, const CVTimeStamp *, CVOptionFlags, CVOptionFlags *);
+
+static CVReturn handlerTrampoline(CVDisplayLinkRef link, const CVTimeStamp *now, const CVTimeStamp *outputTime,
+    CVOptionFlags flagsIn, CVOptionFlags *flagsOut, void *context) {
+    return ((PDDisplayLinkOutputHandler)context)(link, now, outputTime, flagsIn, flagsOut);
+}
+
+// the handler becomes the callback's context, kept for the life of the process like the link that calls it
+CVReturn CVDisplayLinkSetOutputHandler(CVDisplayLinkRef self, PDDisplayLinkOutputHandler handler) {
+    if (self == nil || handler == nil)
+        return kCVReturnInvalidArgument;
+    return CVDisplayLinkSetOutputCallback(self, handlerTrampoline, [handler copy]);
+}
+
+// host time is mach_absolute_time, so its frequency is the ticks per second of the timebase
+double CVGetHostClockFrequency(void) {
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    return 1e9 * (double)tb.denom / (double)tb.numer;
 }

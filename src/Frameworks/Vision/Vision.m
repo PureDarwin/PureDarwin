@@ -4,6 +4,7 @@
 // performing a request fails with VNErrorDomain's unsupported-request error, the results stay empty
 
 #import <Foundation/Foundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 
 NSString *const VNErrorDomain = @"com.apple.Vision";
 
@@ -113,4 +114,49 @@ typedef NS_ENUM(NSInteger, VNRequestTextRecognitionLevel) {
     return NO;
 }
 
+@end
+
+// barcode and face landmark requests, run like the text one: no results
+NSString *const VNBarcodeSymbologyAztec = @"VNBarcodeSymbologyAztec";
+NSString *const VNBarcodeSymbologyCode128 = @"VNBarcodeSymbologyCode128";
+NSString *const VNBarcodeSymbologyCode39 = @"VNBarcodeSymbologyCode39";
+NSString *const VNBarcodeSymbologyCode39Checksum = @"VNBarcodeSymbologyCode39Checksum";
+NSString *const VNBarcodeSymbologyCode39FullASCII = @"VNBarcodeSymbologyCode39FullASCII";
+NSString *const VNBarcodeSymbologyCode39FullASCIIChecksum = @"VNBarcodeSymbologyCode39FullASCIIChecksum";
+NSString *const VNBarcodeSymbologyCode93 = @"VNBarcodeSymbologyCode93";
+NSString *const VNBarcodeSymbologyCode93i = @"VNBarcodeSymbologyCode93i";
+NSString *const VNBarcodeSymbologyDataMatrix = @"VNBarcodeSymbologyDataMatrix";
+NSString *const VNBarcodeSymbologyEAN13 = @"VNBarcodeSymbologyEAN13";
+NSString *const VNBarcodeSymbologyEAN8 = @"VNBarcodeSymbologyEAN8";
+NSString *const VNBarcodeSymbologyI2of5 = @"VNBarcodeSymbologyI2of5";
+NSString *const VNBarcodeSymbologyI2of5Checksum = @"VNBarcodeSymbologyI2of5Checksum";
+NSString *const VNBarcodeSymbologyITF14 = @"VNBarcodeSymbologyITF14";
+NSString *const VNBarcodeSymbologyPDF417 = @"VNBarcodeSymbologyPDF417";
+NSString *const VNBarcodeSymbologyQR = @"VNBarcodeSymbologyQR";
+NSString *const VNBarcodeSymbologyUPCE = @"VNBarcodeSymbologyUPCE";
+
+@interface VNDetectBarcodesRequest : VNImageBasedRequest
+@end
+@implementation VNDetectBarcodesRequest
++ (NSArray *)supportedSymbologies { return @[]; }
+- (NSArray *)supportedSymbologiesAndReturnError:(NSError **)error { return @[]; }
+- (NSArray *)symbologies { return @[]; }
+- (void)setSymbologies:(NSArray *)symbologies { }
+@end
+
+@interface VNDetectFaceLandmarksRequest : VNImageBasedRequest
+@end
+@implementation VNDetectFaceLandmarksRequest
+@end
+
+// a rectangle in 0..1 image coordinates scaled to pixels
+CGRect VNImageRectForNormalizedRect(CGRect normalizedRect, size_t imageWidth, size_t imageHeight)
+{
+    return CGRectMake(normalizedRect.origin.x * imageWidth, normalizedRect.origin.y * imageHeight,
+                      normalizedRect.size.width * imageWidth, normalizedRect.size.height * imageHeight);
+}
+
+@interface VNGenerateObjectnessBasedSaliencyImageRequest : VNImageBasedRequest
+@end
+@implementation VNGenerateObjectnessBasedSaliencyImageRequest
 @end

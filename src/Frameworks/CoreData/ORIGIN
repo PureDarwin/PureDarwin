@@ -1,0 +1,20 @@
+Origin of CoreData
+
+Most source files in this directory come from Cocotron, with later changes
+from PureDarwin.
+
+  Cocotron  https://github.com/cjwl/cocotron
+            compared against commit 9cda7d719428a8ff940b134e391e511104ee0b5d
+
+Licence: MIT. LICENSE in this directory is Cocotron's LICENSE.txt, unchanged.
+
+Copyright holders named in the file headers:
+Dan Knapp and Christopher J. W. Lloyd.
+
+Files that carry no header are covered by LICENSE. Their upstream copies
+carry no header either. Files with an SPDX header or a PureDarwin copyright
+line are PureDarwin's own and use the licence named in that header.
+
+Source file count by origin (by path, name and content):
+  Cocotron     49
+  PureDarwin   0

@@ -132,8 +132,10 @@ OSStatus AudioUnitRender(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionF
 OSStatus AudioUnitReset(AudioUnit inUnit, AudioUnitScope inScope, AudioUnitElement inElement);
 OSStatus AudioOutputUnitStart(AudioUnit ci);
 OSStatus AudioOutputUnitStop(AudioUnit ci);
+OSStatus AudioUnitAddRenderNotify(AudioUnit inUnit, AURenderCallback inProc, void *inProcUserData);
+OSStatus AudioUnitRemoveRenderNotify(AudioUnit inUnit, AURenderCallback inProc, void *inProcUserData);
 
-// music devices: no software synth is installed, so no component of this type exists yet
+// music devices: the DLS synth, a SoundFont synthesizer playing the General MIDI bank or one the app loads
 typedef AudioComponentInstance MusicDeviceComponent;
 
 enum {
@@ -144,6 +146,11 @@ enum {
     kAudioUnitParameterFlag_Global = 1U << 0,
     kAudioUnitParameterFlag_Input = 1U << 1,
     kAudioUnitParameterFlag_Output = 1U << 2,
+    kMusicDeviceProperty_InstrumentCount = 1000,
+    kMusicDeviceProperty_SoundBankURL = 1100,
+    kMusicDeviceParam_Tuning = 0,
+    kMusicDeviceParam_Volume = 1,
+    kMusicDeviceParam_ReverbVolume = 2,
 };
 
 OSStatus MusicDeviceMIDIEvent(MusicDeviceComponent inUnit, UInt32 inStatus, UInt32 inData1, UInt32 inData2, UInt32 inOffsetSampleFrame);
@@ -189,8 +196,7 @@ OSStatus AUGraphIsInitialized(AUGraph inGraph, Boolean *outIsInitialized);
 OSStatus AUGraphIsRunning(AUGraph inGraph, Boolean *outIsRunning);
 OSStatus AUGraphUpdate(AUGraph inGraph, Boolean *outIsUpdated);
 
-// MIDI sequences and a player over them: files load and measure, but with no software synth installed
-// the player only keeps time and plays nothing
+// MIDI sequences and a player over them: the player sends each track's events to the synth in the sequence's graph
 typedef struct OpaqueMusicSequence *MusicSequence;
 typedef struct OpaqueMusicTrack *MusicTrack;
 typedef struct OpaqueMusicPlayer *MusicPlayer;

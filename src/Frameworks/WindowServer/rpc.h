@@ -40,6 +40,12 @@ void _windowServerWebSetPump(void (*pump)(void));
 // (wl_surface, with its wl_subsurface in *subsurfaceOut) for CAMetalLayer to present into with Vulkan. NULL without a wl_subcompositor or window.
 void *_windowServerWaylandDisplay(void);
 void *_windowServerCreateSubsurface(int windowID, int x, int y, void **subsurfaceOut);
+// the same on an X11 host: the process's xcb_connection_t, and a child X window of the window at (x, y) of the given
+// size for CAMetalLayer to present into with a Vulkan xcb surface. 0 and NULL without an X display. The child's
+// XID is also what the move and destroy calls take as the subsurface
+void *_windowServerX11Connection(void);
+unsigned long _windowServerX11CreateChild(int windowID, int x, int y, int width, int height);
+void _windowServerX11ResizeChild(unsigned long child, int width, int height);
 // the same in two steps: a child surface on its own, then made a subsurface of a window (NULL while the window
 // has no surface yet)
 void *_windowServerCreateSurface(void);
@@ -58,8 +64,22 @@ void *_windowServerAcquireFrame(void *presenter, int width, int height, int *pit
 int _windowServerCommitFrame(void *presenter, void *pixels, int width, int height);
 void _windowServerCancelFrame(void *presenter, void *pixels);
 int _windowServerPresentFrame(void *presenter, const void *pixels, int width, int height, int pitch);
+// the same for a GPU buffer: a dma-buf shown on the presenter's surface without a copy, bufferID names it so one import serves every frame, the
+// idle call says whether the compositor released it. 1 presented, 0 when this display cannot and the caller presents memory
+int _windowServerPresentFrameDMABuf(void *presenter, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID);
+int _windowServerFrameDMABufIdle(void *presenter, uint64_t bufferID);
 void _windowServerDestroyFramePresenter(void *presenter);
 
+
+// the window's pixels as a GPU buffer (a dma-buf of the given size, stride and DRM format) shown without a copy through this
+// process, bufferID names the buffer so one import serves every frame, the damage is in buffer pixels. 1 when presented,
+// 0 when the display, the window or the buffer cannot, and the caller then draws into the window's shared memory instead
+int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier,
+                               uint64_t bufferID, int damageX, int damageY, int damageW, int damageH);
+
+// whether the compositor is done with a buffer given to _windowServerPresentDMABuf, so the next frame can be drawn in it.
+// Buffers not presented yet are idle
+int _windowServerDMABufIdle(int windowID, uint64_t bufferID);
 
 // the pointer over this process's windows: an NSCursor name (arrowCursor, IBeamCursor, ...) or an
 // xcursor name, an ARGB8888 image with its hot spot, or hidden

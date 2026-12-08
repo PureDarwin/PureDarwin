@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+// Kerberos.c - CCAPI entry points for legacy clients, none implemented
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #include <stddef.h>
 #include <stdint.h>

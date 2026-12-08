@@ -1,3 +1,6 @@
+// Network.h - connections, endpoints and TLS options of the Network framework
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #ifndef PD_NETWORK_H
 #define PD_NETWORK_H
 

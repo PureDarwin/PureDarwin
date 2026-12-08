@@ -50,6 +50,8 @@ static void later(void (^block)(void)) {
     NSNumber *_badge;
     UNNotificationSound *_sound;
     NSDictionary *_userInfo;
+    NSArray *_attachments;
+    double _relevanceScore;
 }
 @end
 
@@ -64,6 +66,7 @@ static void later(void (^block)(void)) {
     [_badge release];
     [_sound release];
     [_userInfo release];
+    [_attachments release];
     [super dealloc];
 }
 
@@ -78,6 +81,8 @@ static void later(void (^block)(void)) {
     copy->_badge = [_badge copy];
     copy->_sound = [_sound copy];
     copy->_userInfo = [_userInfo copy];
+    copy->_attachments = [_attachments copy];
+    copy->_relevanceScore = _relevanceScore;
     return copy;
 }
 
@@ -97,6 +102,16 @@ static void later(void (^block)(void)) {
 - (NSDictionary *)userInfo { return _userInfo ? _userInfo : @{}; }
 - (NSString *)threadIdentifier { return _threadIdentifier ? _threadIdentifier : @""; }
 - (NSString *)categoryIdentifier { return _categoryIdentifier ? _categoryIdentifier : @""; }
+- (NSArray *)attachments { return _attachments ? _attachments : @[]; }
+- (double)relevanceScore { return _relevanceScore; }
+
+// a communication notification on macOS takes its sender and conversation from the provider,
+// nothing shows them here so the content comes back as it was
+- (UNNotificationContent *)contentByUpdatingWithProvider:(id)provider error:(NSError **)error {
+    if (error)
+        *error = nil;
+    return [[self copy] autorelease];
+}
 
 @end
 
@@ -112,6 +127,8 @@ SETTER(setSound, _sound, UNNotificationSound *)
 SETTER(setUserInfo, _userInfo, NSDictionary *)
 SETTER(setThreadIdentifier, _threadIdentifier, NSString *)
 SETTER(setCategoryIdentifier, _categoryIdentifier, NSString *)
+SETTER(setAttachments, _attachments, NSArray *)
+- (void)setRelevanceScore:(double)score { _relevanceScore = score; }
 @end
 
 @implementation UNNotificationTrigger
@@ -170,6 +187,17 @@ SETTER(setCategoryIdentifier, _categoryIdentifier, NSString *)
 - (UNNotificationSetting)badgeSetting { return UNNotificationSettingNotSupported; }
 - (UNNotificationSetting)alertSetting { return UNNotificationSettingNotSupported; }
 - (UNNotificationSetting)notificationCenterSetting { return UNNotificationSettingNotSupported; }
+// nothing is shown here, so every other surface is unsupported too and alerts have no style
+- (UNNotificationSetting)lockScreenSetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)carPlaySetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)announcementSetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)criticalAlertSetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)timeSensitiveSetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)scheduledDeliverySetting { return UNNotificationSettingNotSupported; }
+- (UNNotificationSetting)directMessagesSetting { return UNNotificationSettingNotSupported; }
+- (NSInteger)alertStyle { return 0; }
+- (NSInteger)showPreviewsSetting { return 2; }
+- (BOOL)providesAppNotificationSettings { return NO; }
 @end
 
 @implementation UNUserNotificationCenter {
@@ -230,4 +258,159 @@ SETTER(setCategoryIdentifier, _categoryIdentifier, NSString *)
     [self addNotificationRequest:nil withCompletionHandler:completionHandler];
 }
 
+@end
+
+// actions, categories and attachments callers describe their notifications with, kept as given
+NSString *const UNNotificationAttachmentOptionsTypeHintKey = @"UNNotificationAttachmentOptionsTypeHintKey";
+NSString *const UNNotificationAttachmentOptionsThumbnailHiddenKey = @"UNNotificationAttachmentOptionsThumbnailHiddenKey";
+NSString *const UNNotificationAttachmentOptionsThumbnailClippingRectKey = @"UNNotificationAttachmentOptionsThumbnailClippingRectKey";
+NSString *const UNNotificationAttachmentOptionsThumbnailTimeKey = @"UNNotificationAttachmentOptionsThumbnailTimeKey";
+
+// a message's formatted text tied to the message intent it came from (macOS 15), kept as given
+@interface UNNotificationAttributedMessageContext : NSObject {
+    id _sendMessageIntent;
+    NSAttributedString *_attributedContent;
+}
+@end
+
+@implementation UNNotificationAttributedMessageContext
+
++ (instancetype)contextWithSendMessageIntent:(id)intent attributedContent:(NSAttributedString *)content
+{
+    UNNotificationAttributedMessageContext *context = [[[self alloc] init] autorelease];
+
+    context->_sendMessageIntent = [intent retain];
+    context->_attributedContent = [content copy];
+    return context;
+}
+
+- (void)dealloc
+{
+    [_sendMessageIntent release];
+    [_attributedContent release];
+    [super dealloc];
+}
+
+- (id)sendMessageIntent { return _sendMessageIntent; }
+- (NSAttributedString *)attributedContent { return _attributedContent; }
+
+@end
+
+@interface UNNotificationAction : NSObject <NSCopying> {
+@protected
+    NSString *_identifier, *_title;
+    NSUInteger _options;
+}
+@end
+
+@implementation UNNotificationAction
++ (instancetype)actionWithIdentifier:(NSString *)identifier title:(NSString *)title options:(NSUInteger)options
+{
+    UNNotificationAction *a = [[[self alloc] init] autorelease];
+    a->_identifier = [identifier copy];
+    a->_title = [title copy];
+    a->_options = options;
+    return a;
+}
++ (instancetype)actionWithIdentifier:(NSString *)identifier title:(NSString *)title options:(NSUInteger)options icon:(id)icon
+{
+    return [self actionWithIdentifier:identifier title:title options:options];
+}
+- (void)dealloc { [_identifier release]; [_title release]; [super dealloc]; }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+- (NSString *)identifier { return _identifier; }
+- (NSString *)title { return _title; }
+- (NSUInteger)options { return _options; }
+@end
+
+@interface UNTextInputNotificationAction : UNNotificationAction {
+    NSString *_buttonTitle, *_placeholder;
+}
+@end
+
+@implementation UNTextInputNotificationAction
++ (instancetype)actionWithIdentifier:(NSString *)identifier title:(NSString *)title options:(NSUInteger)options
+                textInputButtonTitle:(NSString *)buttonTitle textInputPlaceholder:(NSString *)placeholder
+{
+    UNTextInputNotificationAction *a = [self actionWithIdentifier:identifier title:title options:options];
+    a->_buttonTitle = [buttonTitle copy];
+    a->_placeholder = [placeholder copy];
+    return a;
+}
+- (void)dealloc { [_buttonTitle release]; [_placeholder release]; [super dealloc]; }
+- (NSString *)textInputButtonTitle { return _buttonTitle; }
+- (NSString *)textInputPlaceholder { return _placeholder; }
+@end
+
+@interface UNNotificationCategory : NSObject <NSCopying> {
+    NSString *_identifier;
+    NSArray *_actions, *_intents;
+    NSUInteger _options;
+}
+@end
+
+@implementation UNNotificationCategory
++ (instancetype)categoryWithIdentifier:(NSString *)identifier actions:(NSArray *)actions intentIdentifiers:(NSArray *)intents
+                               options:(NSUInteger)options
+{
+    UNNotificationCategory *c = [[[self alloc] init] autorelease];
+    c->_identifier = [identifier copy];
+    c->_actions = [actions copy];
+    c->_intents = [intents copy];
+    c->_options = options;
+    return c;
+}
++ (instancetype)categoryWithIdentifier:(NSString *)identifier actions:(NSArray *)actions intentIdentifiers:(NSArray *)intents
+         hiddenPreviewsBodyPlaceholder:(NSString *)placeholder options:(NSUInteger)options
+{
+    return [self categoryWithIdentifier:identifier actions:actions intentIdentifiers:intents options:options];
+}
+- (void)dealloc { [_identifier release]; [_actions release]; [_intents release]; [super dealloc]; }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+- (NSString *)identifier { return _identifier; }
+- (NSArray *)actions { return _actions; }
+- (NSArray *)intentIdentifiers { return _intents; }
+- (NSUInteger)options { return _options; }
+- (NSUInteger)hash { return [_identifier hash]; }
+- (BOOL)isEqual:(id)o { return [o isKindOfClass:[UNNotificationCategory class]] && [_identifier isEqual:[o identifier]]; }
+@end
+
+@interface UNNotificationAttachment : NSObject <NSCopying> {
+    NSString *_identifier;
+    NSURL *_URL;
+}
+@end
+
+@implementation UNNotificationAttachment
++ (instancetype)attachmentWithIdentifier:(NSString *)identifier URL:(NSURL *)URL options:(NSDictionary *)options error:(NSError **)error
+{
+    if (URL == nil || ![URL isFileURL]) {
+        if (error)
+            *error = [NSError errorWithDomain:UNErrorDomain code:100 userInfo:nil];
+        return nil;
+    }
+    UNNotificationAttachment *a = [[[self alloc] init] autorelease];
+    a->_identifier = [identifier copy];
+    a->_URL = [URL copy];
+    return a;
+}
+- (void)dealloc { [_identifier release]; [_URL release]; [super dealloc]; }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+- (NSString *)identifier { return _identifier; }
+- (NSURL *)URL { return _URL; }
+- (NSString *)type { return @"public.data"; }
+@end
+
+// responses only come from a notification center that shows notifications, none are made here
+@interface UNNotificationResponse : NSObject
+@end
+@implementation UNNotificationResponse
+- (id)notification { return nil; }
+- (NSString *)actionIdentifier { return nil; }
+@end
+
+@interface UNTextInputNotificationResponse : UNNotificationResponse
+@end
+@implementation UNTextInputNotificationResponse
+- (NSString *)userText { return nil; }
 @end

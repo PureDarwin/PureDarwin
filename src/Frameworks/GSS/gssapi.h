@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // PureDarwin GSS: the GSS-API with no security mechanisms installed
 #ifndef GSS_GSSAPI_H
 #define GSS_GSSAPI_H

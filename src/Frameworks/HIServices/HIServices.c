@@ -548,3 +548,48 @@ OSStatus UAZoomChangeFocus(const void *inRect, const void *inHighlightRect, UInt
     (void)inType;
     return inRect ? noErr : paramErr;
 }
+
+// this process is the only one the Process Manager can name
+OSErr GetNextProcess(ProcessSerialNumber *psn)
+{
+    if (psn == NULL)
+        return paramErr;
+    if (psn->highLongOfPSN == 0 && psn->lowLongOfPSN == 0)
+        return GetCurrentProcess(psn);
+    *psn = (ProcessSerialNumber){ 0, 0 };
+    return procNotFound;
+}
+
+OSStatus GetProcessForPID(pid_t pid, ProcessSerialNumber *psn)
+{
+    if (psn == NULL)
+        return paramErr;
+    if (pid != getpid())
+        return procNotFound;
+    return GetCurrentProcess(psn);
+}
+
+CFDictionaryRef ProcessInformationCopyDictionary(const ProcessSerialNumber *psn, UInt32 infoToReturn)
+{
+    if (!isCurrent(psn))
+        return NULL;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    long long pid = getpid();
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberLongLongType, &pid);
+    CFDictionarySetValue(d, CFSTR("pid"), n);
+    CFRelease(n);
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    CFStringRef ident = bundle ? CFBundleGetIdentifier(bundle) : NULL;
+    if (ident)
+        CFDictionarySetValue(d, kCFBundleIdentifierKey, ident);
+    char *path = executablePath();
+    if (path) {
+        CFStringRef s = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+        if (s) {
+            CFDictionarySetValue(d, kCFBundleExecutableKey, s);
+            CFRelease(s);
+        }
+        free(path);
+    }
+    return d;
+}

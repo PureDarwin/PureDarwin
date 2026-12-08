@@ -1,0 +1,4 @@
+module _PDCoreSpotlight {
+	header "PDCoreSpotlight.h"
+	export *
+}

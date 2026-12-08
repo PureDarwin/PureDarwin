@@ -61,6 +61,12 @@ extern const CMTime kCMTimeZero;
 #define CMTIME_IS_NUMERIC(time) ((Boolean)(((time).flags & (kCMTimeFlags_Valid | kCMTimeFlags_ImpliedValueFlagsMask)) == kCMTimeFlags_Valid))
 
 CMTime CMTimeMake(int64_t value, int32_t timescale);
+
+typedef struct {
+    CMTime start;
+    CMTime duration;
+} CMTimeRange;
+CMTimeRange CMTimeRangeMake(CMTime start, CMTime duration);
 CMTime CMTimeMakeWithEpoch(int64_t value, int32_t timescale, int64_t epoch);
 CMTime CMTimeMakeWithSeconds(double seconds, int32_t preferredTimescale);
 double CMTimeGetSeconds(CMTime time);

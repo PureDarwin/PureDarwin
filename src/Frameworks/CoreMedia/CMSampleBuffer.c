@@ -773,3 +773,252 @@ double CMTimebaseGetRate(CMTimebaseRef t)
 {
     return isA(t, TimebaseID()) ? t->rate : 0;
 }
+
+// format description keys and values, the same strings CoreVideo's image buffer attachments use
+const CFStringRef kCMFormatDescriptionExtension_FormatName = CFSTR("FormatName");
+const CFStringRef kCMFormatDescriptionExtension_Depth = CFSTR("Depth");
+const CFStringRef kCMFormatDescriptionExtension_ContentLightLevelInfo = CFSTR("ContentLightLevelInfo");
+const CFStringRef kCMFormatDescriptionExtension_MasteringDisplayColorVolume = CFSTR("MasteringDisplayColorVolume");
+const CFStringRef kCMFormatDescriptionColorPrimaries_DCI_P3 = CFSTR("DCI_P3");
+const CFStringRef kCMFormatDescriptionColorPrimaries_P3_D65 = CFSTR("P3_D65");
+const CFStringRef kCMFormatDescriptionColorPrimaries_ITU_R_2020 = CFSTR("ITU_R_2020");
+const CFStringRef kCMFormatDescriptionTransferFunction_ITU_R_2020 = CFSTR("ITU_R_2020");
+const CFStringRef kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG = CFSTR("ITU_R_2100_HLG");
+const CFStringRef kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ = CFSTR("SMPTE_ST_2084_PQ");
+const CFStringRef kCMFormatDescriptionTransferFunction_SMPTE_ST_428_1 = CFSTR("SMPTE_ST_428_1");
+const CFStringRef kCMFormatDescriptionTransferFunction_Linear = CFSTR("Linear");
+const CFStringRef kCMFormatDescriptionTransferFunction_sRGB = CFSTR("IEC_sRGB");
+const CFStringRef kCMFormatDescriptionYCbCrMatrix_ITU_R_2020 = CFSTR("ITU_R_2020");
+const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding = CFSTR("ResetDecoderBeforeDecoding");
+
+OSStatus CMBlockBufferCreateEmpty(CFAllocatorRef structureAllocator, uint32_t subBlockCapacity, CMBlockBufferFlags flags,
+                                  CMBlockBufferRef *blockBufferOut)
+{
+    if (blockBufferOut == NULL)
+        return kCMBlockBufferBadPointerParameterErr;
+    struct OpaqueCMBlockBuffer *b = createInstance(structureAllocator, BlockBufferID(), sizeof(*b));
+    if (b == NULL)
+        return kCMBlockBufferStructureAllocationFailedErr;
+    *blockBufferOut = b;
+    return kCMBlockBufferNoErr;
+}
+
+// appending copies everything into one new block from the default allocator, the buffer stays contiguous
+OSStatus CMBlockBufferAppendMemoryBlock(CMBlockBufferRef buf, void *memoryBlock, size_t blockLength, CFAllocatorRef blockAllocator,
+                                        const CMBlockBufferCustomBlockSource *customBlockSource, size_t offsetToData,
+                                        size_t dataLength, CMBlockBufferFlags flags)
+{
+    struct OpaqueCMBlockBuffer *b = (struct OpaqueCMBlockBuffer *)buf;
+    CFAllocatorRef def = CFAllocatorGetDefault();
+
+    if (!isA(buf, BlockBufferID()))
+        return kCMBlockBufferBadPointerParameterErr;
+    if (offsetToData > blockLength || dataLength > blockLength - offsetToData)
+        return kCMBlockBufferBadLengthParameterErr;
+    uint8_t *block = CFAllocatorAllocate(def, b->length + dataLength ? b->length + dataLength : 1, 0);
+    if (block == NULL)
+        return kCMBlockBufferBlockAllocationFailedErr;
+    if (b->length)
+        memcpy(block, b->block + b->offset, b->length);
+    if (memoryBlock) {
+        memcpy(block + b->length, (uint8_t *)memoryBlock + offsetToData, dataLength);
+        if (customBlockSource && customBlockSource->FreeBlock)
+            customBlockSource->FreeBlock(customBlockSource->refCon, memoryBlock, blockLength);
+        else if (!customBlockSource && blockAllocator != kCFAllocatorNull)
+            CFAllocatorDeallocate(blockAllocator ? blockAllocator : def, memoryBlock);
+    } else {
+        memset(block + b->length, 0, dataLength);
+    }
+    size_t length = b->length + dataLength;
+    blockBufferFinalize(b);
+    b->block = block;
+    b->blockLength = length ? length : 1;
+    b->offset = 0;
+    b->length = length;
+    b->hasSource = false;
+    b->blockAllocator = (CFAllocatorRef)CFRetain(def);
+    return kCMBlockBufferNoErr;
+}
+
+// blocks are allocated when appended
+OSStatus CMBlockBufferAssureBlockMemory(CMBlockBufferRef b)
+{
+    return isA(b, BlockBufferID()) ? kCMBlockBufferNoErr : kCMBlockBufferBadPointerParameterErr;
+}
+
+Boolean CMBlockBufferIsRangeContiguous(CMBlockBufferRef b, size_t offset, size_t length)
+{
+    return isA(b, BlockBufferID()) && offset <= b->length;
+}
+
+OSStatus CMBlockBufferReplaceDataBytes(const void *sourceBytes, CMBlockBufferRef b, size_t offsetIntoDestination, size_t dataLength)
+{
+    if (!isA(b, BlockBufferID()) || sourceBytes == NULL)
+        return kCMBlockBufferBadPointerParameterErr;
+    if (offsetIntoDestination > b->length || dataLength > b->length - offsetIntoDestination)
+        return kCMBlockBufferBadLengthParameterErr;
+    memcpy(b->block + b->offset + offsetIntoDestination, sourceBytes, dataLength);
+    return kCMBlockBufferNoErr;
+}
+
+OSStatus CMBlockBufferCreateContiguous(CFAllocatorRef structureAllocator, CMBlockBufferRef source, CFAllocatorRef blockAllocator,
+                                       const CMBlockBufferCustomBlockSource *customBlockSource, size_t offsetToData,
+                                       size_t dataLength, CMBlockBufferFlags flags, CMBlockBufferRef *blockBufferOut)
+{
+    if (!isA(source, BlockBufferID()) || blockBufferOut == NULL)
+        return kCMBlockBufferBadPointerParameterErr;
+    if (dataLength == 0)
+        dataLength = source->length > offsetToData ? source->length - offsetToData : 0;
+    if (offsetToData > source->length || dataLength > source->length - offsetToData)
+        return kCMBlockBufferBadLengthParameterErr;
+    OSStatus err = CMBlockBufferCreateEmpty(structureAllocator, 0, flags, blockBufferOut);
+    if (err == kCMBlockBufferNoErr && dataLength)
+        err = CMBlockBufferAppendMemoryBlock(*blockBufferOut, NULL, dataLength, kCFAllocatorDefault, NULL, 0, dataLength, 0);
+    if (err == kCMBlockBufferNoErr && dataLength)
+        memcpy((*blockBufferOut)->block, source->block + source->offset + offsetToData, dataLength);
+    return err;
+}
+
+// an audio description keeps its stream description in a private extension: the 40-byte AudioStreamBasicDescription,
+// a Float64 sample rate then the UInt32 format ID and seven more UInt32 fields
+typedef struct { double mSampleRate; uint32_t mFormatID, fields[7]; } StreamDescription;
+static const CFStringRef kAudioStreamDescriptionExtension = CFSTR("org.puredarwin.AudioStreamBasicDescription");
+
+OSStatus CMAudioFormatDescriptionCreate(CFAllocatorRef allocator, const StreamDescription *asbd, size_t layoutSize,
+                                        const void *layout, size_t magicCookieSize, const void *magicCookie,
+                                        CFDictionaryRef extensions, CMAudioFormatDescriptionRef *formatDescriptionOut)
+{
+    if (asbd == NULL || formatDescriptionOut == NULL)
+        return kCMFormatDescriptionError_InvalidParameter;
+    struct opaqueCMFormatDescription *f = createInstance(allocator, FormatID(), sizeof(*f));
+    if (f == NULL)
+        return kCMFormatDescriptionError_AllocationFailed;
+    CFMutableDictionaryRef ext = extensions ? CFDictionaryCreateMutableCopy(allocator, 0, extensions)
+        : CFDictionaryCreateMutable(allocator, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDataRef d = CFDataCreate(allocator, (const UInt8 *)asbd, sizeof(*asbd));
+    CFDictionarySetValue(ext, kAudioStreamDescriptionExtension, d);
+    CFRelease(d);
+    f->mediaType = kCMMediaType_Audio;
+    f->subType = asbd->mFormatID;
+    f->extensions = ext;
+    *formatDescriptionOut = f;
+    return noErr;
+}
+
+const StreamDescription *CMAudioFormatDescriptionGetStreamBasicDescription(CMAudioFormatDescriptionRef desc)
+{
+    CFDataRef d = CMFormatDescriptionGetExtension(desc, kAudioStreamDescriptionExtension);
+    return d && CFGetTypeID(d) == CFDataGetTypeID() ? (const StreamDescription *)CFDataGetBytePtr(d) : NULL;
+}
+
+// SPS and PPS NAL units into an avcC record, the dimensions stay unparsed
+OSStatus CMVideoFormatDescriptionCreateFromH264ParameterSets(CFAllocatorRef allocator, size_t count, const uint8_t *const *sets,
+                                                             const size_t *sizes, int nalUnitHeaderLength,
+                                                             CMFormatDescriptionRef *formatDescriptionOut)
+{
+    if (count < 2 || sets == NULL || sizes == NULL || formatDescriptionOut == NULL ||
+        (nalUnitHeaderLength != 1 && nalUnitHeaderLength != 2 && nalUnitHeaderLength != 4))
+        return kCMFormatDescriptionError_InvalidParameter;
+    CFMutableDataRef avcC = CFDataCreateMutable(allocator, 0);
+    const uint8_t *sps = NULL;
+    for (size_t i = 0; i < count; i++)
+        if (sizes[i] >= 4 && (sets[i][0] & 0x1f) == 7)
+            sps = sets[i];
+    if (sps == NULL) {
+        CFRelease(avcC);
+        return kCMFormatDescriptionError_InvalidParameter;
+    }
+    uint8_t head[5] = { 1, sps[1], sps[2], sps[3], (uint8_t)(0xfc | (nalUnitHeaderLength - 1)) };
+    CFDataAppendBytes(avcC, head, 5);
+    for (int kind = 7; kind <= 8; kind++) {
+        uint8_t n = 0;
+        for (size_t i = 0; i < count; i++)
+            n += sizes[i] && (sets[i][0] & 0x1f) == kind;
+        n = kind == 7 ? (uint8_t)(0xe0 | n) : n;
+        CFDataAppendBytes(avcC, &n, 1);
+        for (size_t i = 0; i < count; i++)
+            if (sizes[i] && (sets[i][0] & 0x1f) == kind) {
+                uint8_t len[2] = { (uint8_t)(sizes[i] >> 8), (uint8_t)sizes[i] };
+                CFDataAppendBytes(avcC, len, 2);
+                CFDataAppendBytes(avcC, sets[i], sizes[i]);
+            }
+    }
+    const void *ak = CFSTR("avcC"), *av = avcC;
+    CFDictionaryRef atoms = CFDictionaryCreate(allocator, &ak, &av, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const void *ek = kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, *ev = atoms;
+    CFDictionaryRef ext = CFDictionaryCreate(allocator, &ek, &ev, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    OSStatus err = CMVideoFormatDescriptionCreate(allocator, kCMVideoCodecType_H264, 0, 0, ext, formatDescriptionOut);
+    CFRelease(ext);
+    CFRelease(atoms);
+    CFRelease(avcC);
+    return err;
+}
+
+// no HEVC decoder to hand a description to
+OSStatus CMVideoFormatDescriptionCreateFromHEVCParameterSets(CFAllocatorRef allocator, size_t count, const uint8_t *const *sets,
+                                                             const size_t *sizes, int nalUnitHeaderLength, CFDictionaryRef extensions,
+                                                             CMFormatDescriptionRef *formatDescriptionOut)
+{
+    return kCMFormatDescriptionError_InvalidParameter;
+}
+
+OSStatus CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(CMFormatDescriptionRef desc, size_t index, const uint8_t **pointerOut,
+                                                            size_t *sizeOut, size_t *countOut, int *headerLengthOut)
+{
+    return kCMFormatDescriptionError_ValueNotAvailable;
+}
+
+Boolean CMFormatDescriptionEqual(CMFormatDescriptionRef a, CMFormatDescriptionRef b)
+{
+    if (a == b)
+        return true;
+    if (!isA(a, FormatID()) || !isA(b, FormatID()))
+        return false;
+    if (a->mediaType != b->mediaType || a->subType != b->subType || a->dimensions.width != b->dimensions.width ||
+        a->dimensions.height != b->dimensions.height)
+        return false;
+    if (a->extensions == NULL || b->extensions == NULL)
+        return a->extensions == b->extensions;
+    return CFEqual(a->extensions, b->extensions);
+}
+
+// no audio format descriptions are made here, so no sample buffer carries PCM to copy out
+OSStatus CMSampleBufferCopyPCMDataIntoAudioBufferList(CMSampleBufferRef s, int32_t frameOffset, int32_t numFrames, void *bufferList)
+{
+    if (s == NULL || bufferList == NULL)
+        return kCMSampleBufferError_RequiredParameterMissing;
+    return kCMSampleBufferError_InvalidSampleData;
+}
+
+// a memory pool hands out the default allocator, blocks are not recycled
+struct opaqueCMMemoryPool {
+    CFRuntimeBase base;
+    Boolean invalid;
+};
+
+DEFINE_CLASS(MemoryPool, "CMMemoryPool", NULL)
+
+CFTypeRef CMMemoryPoolCreate(CFDictionaryRef options)
+{
+    return createInstance(NULL, MemoryPoolID(), sizeof(struct opaqueCMMemoryPool));
+}
+
+CFAllocatorRef CMMemoryPoolGetAllocator(CFTypeRef pool)
+{
+    return kCFAllocatorDefault;
+}
+
+void CMMemoryPoolInvalidate(CFTypeRef pool)
+{
+    if (isA(pool, MemoryPoolID()))
+        ((struct opaqueCMMemoryPool *)pool)->invalid = true;
+}
+
+void CMMemoryPoolFlush(CFTypeRef pool)
+{
+}
+
+CFTypeID CMMemoryPoolGetTypeID(void)
+{
+    return MemoryPoolID();
+}

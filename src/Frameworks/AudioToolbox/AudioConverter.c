@@ -419,3 +419,39 @@ OSStatus AudioConverterConvertBuffer(AudioConverterRef c, UInt32 inSize, const v
     AudioConverterReset(c);
     return err;
 }
+
+struct oneShotList {
+    const AudioBufferList *list;
+    UInt32 frames;
+};
+
+static OSStatus oneShotListInput(AudioConverterRef c, UInt32 *packets, AudioBufferList *l, AudioStreamPacketDescription **d,
+                                 void *userData)
+{
+    struct oneShotList *s = userData;
+    (void)c;
+    (void)d;
+    for (UInt32 i = 0; i < l->mNumberBuffers && i < s->list->mNumberBuffers; i++) {
+        l->mBuffers[i].mData = s->frames ? s->list->mBuffers[i].mData : NULL;
+        l->mBuffers[i].mDataByteSize = s->frames ? s->list->mBuffers[i].mDataByteSize : 0;
+    }
+    *packets = s->frames;
+    s->frames = 0;
+    return noErr;
+}
+
+// a whole buffer list of PCM frames, at the same rate on both sides
+OSStatus AudioConverterConvertComplexBuffer(AudioConverterRef c, UInt32 numberPCMFrames, const AudioBufferList *in,
+                                            AudioBufferList *out)
+{
+    if (c == NULL || in == NULL || out == NULL)
+        return kAudio_ParamError;
+    if (c->in.mSampleRate != c->out.mSampleRate)
+        return kAudioConverterErr_OperationNotSupported;
+    struct oneShotList s = { in, numberPCMFrames };
+    UInt32 frames = numberPCMFrames;
+    AudioConverterReset(c);
+    OSStatus err = AudioConverterFillComplexBuffer(c, oneShotListInput, &s, &frames, out, NULL);
+    AudioConverterReset(c);
+    return err;
+}

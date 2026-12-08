@@ -21,3 +21,83 @@
 - (BOOL)isConnected { return NO; }
 - (BOOL)isPaired { return NO; }
 @end
+
+// no controller: power can not be changed, inquiries find nothing, channels never open
+int IOBluetoothPreferenceSetControllerPowerState(int state)
+{
+    return 0;
+}
+
+@interface IOBluetoothHostController : IOBluetoothObject
+@end
+@implementation IOBluetoothHostController
++ (instancetype)defaultController { return nil; }
+- (int)powerState { return 0; }
+- (NSString *)addressAsString { return nil; }
+@end
+
+@interface IOBluetoothDeviceInquiry : IOBluetoothObject {
+    id _delegate;
+}
+@end
+@implementation IOBluetoothDeviceInquiry
++ (instancetype)inquiryWithDelegate:(id)delegate
+{
+    IOBluetoothDeviceInquiry *i = [[[self alloc] init] autorelease];
+    i->_delegate = delegate;
+    return i;
+}
+- (instancetype)initWithDelegate:(id)delegate
+{
+    if ((self = [super init]))
+        _delegate = delegate;
+    return self;
+}
+- (id)delegate { return _delegate; }
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+// kIOReturnNotAttached
+- (int)start { return (int)0xe00002d8; }
+- (int)stop { return 0; }
+- (NSArray *)foundDevices { return @[]; }
+- (void)clearFoundDevices { }
+- (void)setInquiryLength:(uint8_t)seconds { }
+- (void)setUpdateNewDeviceNames:(BOOL)update { }
+@end
+
+@interface IOBluetoothL2CAPChannel : IOBluetoothObject
+@end
+@implementation IOBluetoothL2CAPChannel
+@end
+
+@interface IOBluetoothRFCOMMChannel : IOBluetoothObject
+@end
+@implementation IOBluetoothRFCOMMChannel
+@end
+
+@interface IOBluetoothSDPServiceRecord : IOBluetoothObject
+@end
+@implementation IOBluetoothSDPServiceRecord
+- (NSDictionary *)attributes { return @{}; }
+- (id)getAttributeDataElement:(uint16_t)attributeID { return nil; }
+@end
+
+@interface IOBluetoothSDPUUID : NSData {
+    NSData *_bytes;
+}
+@end
+@implementation IOBluetoothSDPUUID
++ (instancetype)uuidWithBytes:(const void *)bytes length:(unsigned)length
+{
+    IOBluetoothSDPUUID *u = [[[self alloc] init] autorelease];
+    u->_bytes = [[NSData alloc] initWithBytes:bytes length:length];
+    return u;
+}
++ (instancetype)uuid16:(uint16_t)uuid16
+{
+    uint8_t b[2] = { uuid16 >> 8, uuid16 & 0xff };
+    return [self uuidWithBytes:b length:2];
+}
+- (void)dealloc { [_bytes release]; [super dealloc]; }
+- (NSUInteger)length { return [_bytes length]; }
+- (const void *)bytes { return [_bytes bytes]; }
+@end

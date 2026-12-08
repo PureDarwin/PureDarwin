@@ -253,3 +253,4 @@ COMMAND(changeRepeatModeCommand, MPRemoteCommand)
 COMMAND(changeShuffleModeCommand, MPRemoteCommand)
 
 @end
+NSString *const MPNowPlayingInfoPropertyCurrentPlaybackDate = @"MPNowPlayingInfoPropertyCurrentPlaybackDate";

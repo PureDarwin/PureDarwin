@@ -8,13 +8,21 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString *const UTTagClassFilenameExtension;
 FOUNDATION_EXPORT NSString *const UTTagClassMIMEType;
 
+// Swift sees the value type UTType from the Swift module, this class bridges to it
+__attribute__((swift_bridge("UTType"))) NS_SWIFT_NAME(_UTTypeObjC)
 @interface UTType : NSObject <NSCopying, NSCoding>
 
 + (nullable instancetype)typeWithIdentifier:(NSString *)identifier NS_SWIFT_NAME(init(_:));
++ (instancetype)exportedTypeWithIdentifier:(NSString *)identifier NS_SWIFT_NAME(init(exportedAs:));
++ (instancetype)exportedTypeWithIdentifier:(NSString *)identifier conformingToType:(UTType *)parentType NS_SWIFT_NAME(init(exportedAs:conformingTo:));
++ (instancetype)importedTypeWithIdentifier:(NSString *)identifier NS_SWIFT_NAME(init(importedAs:));
++ (instancetype)importedTypeWithIdentifier:(NSString *)identifier conformingToType:(UTType *)parentType NS_SWIFT_NAME(init(importedAs:conformingTo:));
 + (nullable instancetype)typeWithFilenameExtension:(NSString *)filenameExtension NS_SWIFT_NAME(init(filenameExtension:));
 + (nullable instancetype)typeWithFilenameExtension:(NSString *)filenameExtension conformingToType:(UTType *)supertype NS_SWIFT_NAME(init(filenameExtension:conformingTo:));
 + (nullable instancetype)typeWithMIMEType:(NSString *)mimeType NS_SWIFT_NAME(init(mimeType:));
 + (nullable instancetype)typeWithMIMEType:(NSString *)mimeType conformingToType:(UTType *)supertype NS_SWIFT_NAME(init(mimeType:conformingTo:));
++ (nullable instancetype)typeWithTag:(NSString *)tag tagClass:(NSString *)tagClass conformingToType:(nullable UTType *)supertype NS_SWIFT_NAME(init(tag:tagClass:conformingTo:));
++ (NSArray<UTType *> *)typesWithTag:(NSString *)tag tagClass:(NSString *)tagClass conformingToType:(nullable UTType *)supertype NS_SWIFT_NAME(types(tag:tagClass:conformingTo:));
 
 @property (readonly, copy) NSString *identifier;
 @property (readonly, copy, nullable) NSString *preferredFilenameExtension;
@@ -40,6 +48,7 @@ NS_ASSUME_NONNULL_END
     X(Volume, "public.volume") X(Package, "com.apple.package") X(Bundle, "com.apple.bundle") \
     X(ApplicationBundle, "com.apple.application-bundle") X(Executable, "public.executable") \
     X(Text, "public.text") X(PlainText, "public.plain-text") X(UTF8PlainText, "public.utf8-plain-text") \
+    X(UTF16PlainText, "public.utf16-plain-text") X(UTF16ExternalPlainText, "public.utf16-external-plain-text") \
     X(RTF, "public.rtf") X(RTFD, "com.apple.rtfd") X(FlatRTFD, "com.apple.flat-rtfd") X(WebArchive, "com.apple.webarchive") X(HTML, "public.html") X(XML, "public.xml") X(SourceCode, "public.source-code") \
     X(JSON, "public.json") X(VCard, "public.vcard") X(Contact, "public.contact") X(PropertyList, "com.apple.property-list") X(XMLPropertyList, "com.apple.xml-property-list") \
     X(BinaryPropertyList, "com.apple.binary-property-list") X(PDF, "com.adobe.pdf") X(URL, "public.url") X(InternetLocation, "com.apple.internet-location") \

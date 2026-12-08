@@ -1,0 +1,54 @@
+// ImageIOSource.c - the image source calls CoreGraphics' CGImageSource leaves to ImageIO: thumbnails, status and
+// container properties
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
+// a source here decodes its whole data when made, so every image it counts is complete and there is no cache to drop
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CGImageSource.h>
+#include <math.h>
+
+extern const CFStringRef kCGImageSourceThumbnailMaxPixelSize;
+
+CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef isrc, CFDictionaryRef options)
+{
+    if (isrc == NULL)
+        return NULL;
+    return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+int32_t CGImageSourceGetStatusAtIndex(CGImageSourceRef isrc, size_t index)
+{
+    if (isrc == NULL)
+        return -1; // kCGImageStatusInvalidData
+    return index < CGImageSourceGetCount(isrc) ? 0 : -1; // kCGImageStatusComplete
+}
+
+void CGImageSourceRemoveCacheAtIndex(CGImageSourceRef isrc, size_t index) { }
+
+// the image scaled so its longer side is at most the requested size, the full image when no size is given
+CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef isrc, size_t index, CFDictionaryRef options)
+{
+    CGImageRef image = isrc ? CGImageSourceCreateImageAtIndex(isrc, index, NULL) : NULL;
+    CFNumberRef maxNumber = options ? CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize) : NULL;
+    double maxSize = 0;
+    if (image == NULL || maxNumber == NULL || !CFNumberGetValue(maxNumber, kCFNumberDoubleType, &maxSize) || maxSize <= 0)
+        return image;
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    double scale = maxSize / (double)(w > h ? w : h);
+    if (scale >= 1)
+        return image;
+    size_t tw = (size_t)fmax(1, round(w * scale)), th = (size_t)fmax(1, round(h * scale));
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, tw, th, 8, 0, space, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (ctx == NULL)
+        return image;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, tw, th), image);
+    CGImageRef thumb = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    CGImageRelease(image);
+    return thumb;
+}

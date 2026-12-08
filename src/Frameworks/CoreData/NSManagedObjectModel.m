@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSFileManager.h>
+#import <Foundation/NSURL.h>
 
 @implementation NSManagedObjectModel
 
@@ -62,9 +64,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(![coder allowsKeyedCoding])
     [NSException raise:NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
 
-   _entities=[[coder decodeObjectForKey: @"NSEntities"] retain];
-   for(NSEntityDescription *entity in [_entities allValues])
-    [_entities setObject:entity forKey:[[entity name] uppercaseString]];
+   NSDictionary *decodedEntities=[coder decodeObjectForKey: @"NSEntities"];
+   _entities=decodedEntities ? [decodedEntities mutableCopy] : [[NSMutableDictionary alloc] init];
+   for(NSEntityDescription *entity in [_entities allValues]){
+    if([entity name]!=nil)
+     [_entities setObject:entity forKey:[[entity name] uppercaseString]];
+   }
     
    _fetchRequestTemplates=[[coder decodeObjectForKey: @"NSFetchRequestTemplates"] retain];
    _versionIdentifiers=[[coder decodeObjectForKey: @"NSVersionIdentifiers"] retain];
@@ -73,20 +78,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithContentsOfURL:(NSURL *)url {
-   [self dealloc];
-   
-   NSData *data=[[NSData alloc] initWithContentsOfURL:url];
-   
-   if(data==nil)
+   NSURL *momURL=url;
+   BOOL isDir=NO;
+   NSString *path=[url path];
+   if(path!=nil && [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDir] && isDir){
+    NSString *versionInfoPath=[path stringByAppendingPathComponent:@"VersionInfo.plist"];
+    NSDictionary *versionInfo=[NSDictionary dictionaryWithContentsOfFile:versionInfoPath];
+    NSString *current=[versionInfo objectForKey:@"NSManagedObjectModel_CurrentVersionName"];
+    if([current isKindOfClass:[NSString class]] && [current length]>0){
+     NSString *candidate=[path stringByAppendingPathComponent:[current stringByAppendingPathExtension:@"mom"]];
+     if([[NSFileManager defaultManager] fileExistsAtPath:candidate])
+      momURL=[NSURL fileURLWithPath:candidate];
+    }
+    if(momURL==url){
+     NSArray *contents=[[NSFileManager defaultManager] contentsOfDirectoryAtPath:path error:NULL];
+     for(NSString *entry in contents){
+      if([[entry pathExtension] isEqualToString:@"mom"]){
+       momURL=[NSURL fileURLWithPath:[path stringByAppendingPathComponent:entry]];
+       break;
+      }
+     }
+    }
+   }
+
+   NSData *data=[[NSData alloc] initWithContentsOfURL:momURL];
+   if(data==nil){
+    [self release];
     return nil;
+   }
 
    NSKeyedUnarchiver *unarchiver=[[NSKeyedUnarchiver alloc] initForReadingWithData: data];
-   NSManagedObjectModel *result=[unarchiver decodeObjectForKey: @"root"];
-   
+   NSManagedObjectModel *result=[[unarchiver decodeObjectForKey: @"root"] retain];
+
    [unarchiver release];
    [data release];
-   
-   return result;
+
+   if(result!=nil){
+    [self release];
+    return result;
+   }
+   return [self init];
 }
 
 -(NSArray *)entities {

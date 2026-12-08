@@ -1,0 +1,7 @@
+TinySoundFont v0.9, tsf.h only
+https://github.com/schellingb/TinySoundFont
+commit a3621a19c6504885cd9583e6e26c35bc954fc8ec (2026-11-17)
+
+PureDarwin change, all of it behind TSF_PD_MAPPED_SAMPLES: a stream may give a map callback that hands
+back the 16-bit sample chunk in place, and the samples stay 16-bit (converted to float as each voice
+reads them) instead of being copied into a float buffer. Without the macro the file is upstream's.

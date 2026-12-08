@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // IOSurface as a CF type over a named Mach memory entry, passed to other processes as a Mach port
 
 // the first page describes the surface, so the receiver needs only the port
@@ -12,6 +13,7 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include "iosurfaced.h"
 
@@ -19,7 +21,7 @@
 KEY(AllocSize) KEY(Width) KEY(Height) KEY(BytesPerRow) KEY(BytesPerElement) KEY(ElementWidth) KEY(ElementHeight)
 KEY(Offset) KEY(PlaneInfo) KEY(PlaneWidth) KEY(PlaneHeight) KEY(PlaneBytesPerRow) KEY(PlaneOffset) KEY(PlaneSize)
 KEY(PlaneBase) KEY(PlaneBitsPerElement) KEY(PlaneBytesPerElement) KEY(PlaneElementWidth) KEY(PlaneElementHeight)
-KEY(CacheMode) KEY(IsGlobal) KEY(PixelFormat) KEY(PixelSizeCastingAllowed) KEY(Name)
+KEY(PDGPU) KEY(CacheMode) KEY(IsGlobal) KEY(PixelFormat) KEY(PixelSizeCastingAllowed) KEY(Name)
 
 typedef uint32_t IOSurfaceID;
 typedef struct __IOSurface *IOSurfaceRef;
@@ -275,8 +277,12 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
         h.elementWidth = 1;
     if (!h.elementHeight)
         h.elementHeight = 1;
+    // kIOSurfacePDGPU: pages the GPU can use in place, a dma-buf of the host when it has one, else ordinary memory.
+    // The GPU wants linear rows 256 bytes apart at least in steps of 256
+    int gpu = flag(properties, kIOSurfacePDGPU);
     h.bytesPerRow = number(properties, kIOSurfaceBytesPerRow,
-                           align16((h.width + h.elementWidth - 1) / h.elementWidth * h.bytesPerElement));
+                           (gpu ? (size_t)256 * (((h.width + h.elementWidth - 1) / h.elementWidth * h.bytesPerElement + 255) / 256)
+                                : align16((h.width + h.elementWidth - 1) / h.elementWidth * h.bytesPerElement)));
     h.pixelFormat = (uint32_t)number(properties, kIOSurfacePixelFormat, 0);
     if (planes && CFGetTypeID(planes) == CFArrayGetTypeID()) {
         CFIndex n = CFArrayGetCount(planes);
@@ -311,8 +317,14 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
     if (!(s = newSurface()))
         return NULL;
     size = roundPage(HEADER_SIZE + h.allocSize);
-    if (mach_make_memory_entry_64(mach_task_self(), &size, 0, MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE,
-                                  &s->entry, MACH_PORT_NULL) != KERN_SUCCESS) {
+    s->entry = MACH_PORT_NULL;
+    if (gpu && mach_make_memory_entry_64(mach_task_self(), &size, 0, 0x40000000 | MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE,
+                                         &s->entry, MACH_PORT_NULL) == KERN_SUCCESS)
+        h.reserved = 1;
+    else
+        s->entry = MACH_PORT_NULL;
+    if (s->entry == MACH_PORT_NULL && mach_make_memory_entry_64(mach_task_self(), &size, 0, MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE,
+                                                                &s->entry, MACH_PORT_NULL) != KERN_SUCCESS) {
         s->entry = MACH_PORT_NULL;
         CFRelease(s);
         return NULL;
@@ -330,6 +342,28 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
         s->header->id = localID();
     remember(s);
     return s;
+}
+
+// the dma-buf behind a surface made with kIOSurfacePDGPU, as a new descriptor the caller closes: the pixels start at *offset and rows run
+// *stride bytes, linear. 0 for a surface in ordinary memory
+int IOSurfacePDCopyDMABuf(IOSurfaceRef s, int *fd, int *stride, int *offset, unsigned *fourcc, unsigned long long *modifier) {
+    char path[48];
+    int d;
+
+    if (!s || !s->header || !(s->header->reserved & 1) || s->entry == MACH_PORT_NULL || s->header->nplanes != 0)
+        return 0;
+    // the fourcc of a BGRA surface, other formats have none to give
+    if (s->header->pixelFormat != 'BGRA')
+        return 0;
+    snprintf(path, sizeof(path), "/dev/pdmem/%x", (unsigned)s->entry);
+    if ((d = open(path, O_RDWR)) < 0)
+        return 0;
+    *fd = d;
+    *stride = (int)s->header->bytesPerRow;
+    *offset = HEADER_SIZE;
+    *fourcc = 0x34325241; // DRM_FORMAT_ARGB8888
+    *modifier = 0;        // linear
+    return 1;
 }
 
 IOSurfaceRef IOSurfaceLookup(IOSurfaceID csid) {
@@ -552,4 +586,12 @@ size_t IOSurfaceGetPropertyAlignment(CFStringRef property) {
 size_t IOSurfaceAlignProperty(CFStringRef property, size_t value) {
     size_t a = IOSurfaceGetPropertyAlignment(property);
     return (value + a - 1) / a * a;
+}
+
+// surfaces are never purged, every one stays non-volatile
+kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint32_t *oldState)
+{
+    if (oldState)
+        *oldState = 0;
+    return KERN_SUCCESS;
 }

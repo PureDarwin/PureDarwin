@@ -1,10 +1,11 @@
-// AudioUnit.c - the HAL, default and system output units, all on the HAL's output device
+// AudioUnit.c - the HAL, default and system output units, all on the HAL's output device, and the DLS synth
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 // an IOProc converts the client's callback into the device's float format, EnableIO on element 1 adds
-// an input IOProc that calls the input callback, and AudioUnitRender on bus 1 returns its capture
+// an input IOProc that calls the input callback, and AudioUnitRender on bus 1 returns its capture.
+// The DLS synth is a music device with no input: rendering it runs PDSynth (DLSSynth.c)
 
-#include <AudioToolbox/AudioToolbox.h>
+#include "PDSynth.h"
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 
 #define MAX_SLICE 4096
 #define MAX_CHANNELS 16
+#define MAX_NOTIFY 4
 
 struct OpaqueAudioComponent {
     AudioComponentDescription desc;
@@ -22,6 +24,7 @@ static struct OpaqueAudioComponent sComponents[] = {
     { { kAudioUnitType_Output, kAudioUnitSubType_HALOutput, kAudioUnitManufacturer_Apple, 0, 0 }, CFSTR("Apple: AUHAL") },
     { { kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0 }, CFSTR("Apple: AUDefaultOutput") },
     { { kAudioUnitType_Output, kAudioUnitSubType_SystemOutput, kAudioUnitManufacturer_Apple, 0, 0 }, CFSTR("Apple: AUSystemOutput") },
+    { { kAudioUnitType_MusicDevice, kAudioUnitSubType_DLSSynth, kAudioUnitManufacturer_Apple, 0, 0 }, CFSTR("Apple: DLSMusicDevice") },
 };
 #define COMPONENT_COUNT (sizeof(sComponents) / sizeof(sComponents[0]))
 
@@ -106,6 +109,10 @@ struct ComponentInstanceRecord {
         uint8_t storage[offsetof(AudioBufferList, mBuffers) + MAX_CHANNELS * sizeof(AudioBuffer)];
     } clientBuffers;
     Float64 sampleTime;
+    // the render notifications, called before and after each render
+    AURenderCallbackStruct notify[MAX_NOTIFY];
+    // a music device's synth, NULL on the output units
+    struct pdSynth *synth;
 };
 
 static AudioStreamBasicDescription floatStereo(Float64 rate)
@@ -160,6 +167,14 @@ OSStatus AudioComponentInstanceNew(AudioComponent component, AudioComponentInsta
     u->bufferFrames = PDAudioOutputBufferFrameSize();
     u->outputEnabled = 1;
     u->volume = 1.0f;
+    if (component->desc.componentType == kAudioUnitType_MusicDevice) {
+        u->outputEnabled = 0;
+        u->maxFrames = MAX_SLICE;
+        if ((u->synth = PDSynthNew()) == NULL) {
+            free(u);
+            return kAudio_MemFullError;
+        }
+    }
     *outInstance = u;
     return noErr;
 }
@@ -229,6 +244,12 @@ OSStatus AudioUnitInitialize(AudioUnit u)
     if (u->initialized)
         return noErr;
     OSStatus err;
+    if (u->synth) {
+        if ((err = PDSynthInitialize(u->synth, u->client.mSampleRate)) != noErr)
+            return err;
+        u->initialized = true;
+        return noErr;
+    }
     if (u->inputEnabled && (err = initializeInput(u)) != noErr)
         return err;
     if (!u->outputEnabled) {
@@ -288,6 +309,7 @@ OSStatus AudioComponentInstanceDispose(AudioComponentInstance u)
         next = l->next;
         free(l);
     }
+    PDSynthDispose(u->synth);
     pthread_mutex_destroy(&u->lock);
     free(u);
     return noErr;
@@ -306,12 +328,22 @@ static OSStatus propertyInfo(AudioUnit u, AudioUnitPropertyID id, AudioUnitScope
         if (element > 1)
             return kAudioUnitErr_InvalidElement;
         *size = sizeof(AudioStreamBasicDescription);
-        // element 0 takes the client's playback format on its input, element 1 its capture format on its output
-        w = element == 0 ? scope == kAudioUnitScope_Input : scope == kAudioUnitScope_Output;
+        // element 0 takes the client's playback format on its input, element 1 its capture format on its output,
+        // a synth has only its output
+        if (u->synth && (element != 0 || scope == kAudioUnitScope_Input))
+            return scope == kAudioUnitScope_Input ? kAudioUnitErr_InvalidScope : kAudioUnitErr_InvalidElement;
+        w = u->synth ? true : element == 0 ? scope == kAudioUnitScope_Input : scope == kAudioUnitScope_Output;
         break;
     case kAudioUnitProperty_SampleRate:
         *size = sizeof(Float64);
-        w = scope == kAudioUnitScope_Input;
+        w = u->synth ? scope != kAudioUnitScope_Input : scope == kAudioUnitScope_Input;
+        break;
+    case kMusicDeviceProperty_SoundBankURL:
+    case kMusicDeviceProperty_InstrumentCount:
+        if (!u->synth)
+            return kAudioUnitErr_InvalidProperty;
+        *size = id == kMusicDeviceProperty_SoundBankURL ? sizeof(CFURLRef) : sizeof(UInt32);
+        w = id == kMusicDeviceProperty_SoundBankURL;
         break;
     case kAudioOutputUnitProperty_CurrentDevice:
         *size = sizeof(AudioDeviceID);
@@ -391,7 +423,9 @@ OSStatus AudioUnitGetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
     switch (id) {
     case kAudioUnitProperty_StreamFormat: {
         AudioStreamBasicDescription f;
-        if (element == 1)
+        if (u->synth)
+            f = u->client;
+        else if (element == 1)
             f = scope == kAudioUnitScope_Output && u->inputClient.mSampleRate ? u->inputClient : inputDeviceFormat(defaultInputDevice());
         else
             f = scope == kAudioUnitScope_Input ? u->client : deviceFormat();
@@ -399,7 +433,7 @@ OSStatus AudioUnitGetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         break;
     }
     case kAudioUnitProperty_SampleRate: {
-        Float64 rate = scope == kAudioUnitScope_Input ? u->client.mSampleRate : PDAudioOutputSampleRate();
+        Float64 rate = scope == kAudioUnitScope_Input || u->synth ? u->client.mSampleRate : PDAudioOutputSampleRate();
         memcpy(out, &rate, sizeof(rate));
         break;
     }
@@ -454,9 +488,17 @@ OSStatus AudioUnitGetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         for (UInt32 i = 0; i < u->client.mChannelsPerFrame; i++)
             ((SInt32 *)out)[i] = (SInt32)i;
         break;
+    case kMusicDeviceProperty_SoundBankURL: {
+        CFURLRef url = PDSynthCopyBank(u->synth);
+        memcpy(out, &url, sizeof(url));
+        break;
+    }
+    case kMusicDeviceProperty_InstrumentCount:
+        value = PDSynthInstrumentCount(u->synth);
+        break;
     }
     if (size == sizeof(UInt32) && id != kAudioUnitProperty_LastRenderError && id != kAudioOutputUnitProperty_ChannelMap &&
-        id != kAudioUnitProperty_StreamFormat && id != kAudioUnitProperty_SampleRate)
+        id != kAudioUnitProperty_StreamFormat && id != kAudioUnitProperty_SampleRate && id != kMusicDeviceProperty_SoundBankURL)
         memcpy(out, &value, sizeof(value));
     pthread_mutex_unlock(&u->lock);
     *ioSize = size;
@@ -487,8 +529,39 @@ OSStatus AudioUnitSetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
     switch (id) {
     case kAudioUnitProperty_StreamFormat: {
         const AudioStreamBasicDescription *f = data;
-        if (u->initialized) {
+        // an initialized output unit takes a new client format on its input while stopped, as AUHAL does
+        Boolean reformat = u->initialized && !u->synth && element == 0 && scope == kAudioUnitScope_Input && u->converter;
+        if (reformat && u->running) {
             err = kAudioUnitErr_Initialized;
+        } else if (reformat) {
+            if (!PDAudioPCMFormatIsSupported(f)) {
+                err = kAudioUnitErr_FormatNotSupported;
+                break;
+            }
+            AudioStreamBasicDescription old = u->client;
+            AudioConverterRef converter = NULL;
+            u->client = *f;
+            UInt32 sample = f->mBitsPerChannel / 8;
+            if (u->client.mBytesPerFrame == 0)
+                u->client.mBytesPerFrame = (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) ? sample : sample * f->mChannelsPerFrame;
+            u->client.mBytesPerPacket = u->client.mBytesPerFrame;
+            u->client.mFramesPerPacket = 1;
+            if (AudioConverterNew(&u->client, &u->device, &converter) != noErr || allocateClientBuffers(u) != noErr) {
+                if (converter)
+                    AudioConverterDispose(converter);
+                u->client = old;
+                allocateClientBuffers(u);
+                err = kAudioUnitErr_FormatNotSupported;
+            } else {
+                AudioConverterDispose(u->converter);
+                u->converter = converter;
+            }
+        } else if (u->initialized) {
+            err = kAudioUnitErr_Initialized;
+        } else if (u->synth && (f->mFormatID != kAudioFormatLinearPCM || !(f->mFormatFlags & kAudioFormatFlagIsFloat) ||
+                                f->mBitsPerChannel != 32 || f->mChannelsPerFrame == 0 || f->mChannelsPerFrame > 2)) {
+            // the synth renders float32, mono or stereo
+            err = kAudioUnitErr_FormatNotSupported;
         } else if (!PDAudioPCMFormatIsSupported(f)) {
             err = kAudioUnitErr_FormatNotSupported;
         } else if (element == 1) {
@@ -557,6 +630,12 @@ OSStatus AudioUnitSetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         else
             u->layoutTag = ((const AudioChannelLayout *)data)->mChannelLayoutTag;
         break;
+    case kMusicDeviceProperty_SoundBankURL:
+        // loading a bank takes a while, it happens outside the unit's lock
+        pthread_mutex_unlock(&u->lock);
+        err = PDSynthSetBank(u->synth, *(CFURLRef const *)data);
+        pthread_mutex_lock(&u->lock);
+        break;
     case kAudioOutputUnitProperty_ChannelMap:
         // channels are always routed in order, a map that asks for anything else is refused
         for (UInt32 i = 0; i < dataSize / sizeof(SInt32); i++) {
@@ -612,6 +691,15 @@ OSStatus AudioUnitGetParameter(AudioUnit u, AudioUnitParameterID id, AudioUnitSc
     (void)element;
     if (u == NULL || outValue == NULL)
         return kAudio_ParamError;
+    if (u->synth) {
+        if (id == kMusicDeviceParam_Volume)
+            *outValue = PDSynthVolume(u->synth);
+        else if (id == kMusicDeviceParam_Tuning || id == kMusicDeviceParam_ReverbVolume)
+            *outValue = 0;
+        else
+            return kAudioUnitErr_InvalidParameter;
+        return noErr;
+    }
     if (id != kHALOutputParam_Volume)
         return kAudioUnitErr_InvalidParameter;
     *outValue = u->volume;
@@ -626,6 +714,14 @@ OSStatus AudioUnitSetParameter(AudioUnit u, AudioUnitParameterID id, AudioUnitSc
     (void)bufferOffset;
     if (u == NULL)
         return kAudio_ParamError;
+    // the synth's volume is a gain in dB, tuning and reverb are accepted and have no effect
+    if (u->synth) {
+        if (id == kMusicDeviceParam_Volume && value >= -120 && value <= 40)
+            PDSynthSetVolume(u->synth, value);
+        else if (id != kMusicDeviceParam_Tuning && id != kMusicDeviceParam_ReverbVolume)
+            return kAudioUnitErr_InvalidParameter;
+        return noErr;
+    }
     if (id != kHALOutputParam_Volume)
         return kAudioUnitErr_InvalidParameter;
     if (value < 0 || value > 1)
@@ -642,7 +738,56 @@ OSStatus AudioUnitReset(AudioUnit u, AudioUnitScope scope, AudioUnitElement elem
         return kAudio_ParamError;
     if (u->converter)
         AudioConverterReset(u->converter);
+    if (u->synth)
+        PDSynthReset(u->synth);
     return noErr;
+}
+
+struct pdSynth *PDAudioUnitSynth(AudioUnit u)
+{
+    return u ? u->synth : NULL;
+}
+
+OSStatus AudioUnitAddRenderNotify(AudioUnit u, AURenderCallback proc, void *data)
+{
+    if (u == NULL || proc == NULL)
+        return kAudio_ParamError;
+    pthread_mutex_lock(&u->lock);
+    OSStatus err = kAudio_MemFullError;
+    for (int i = 0; i < MAX_NOTIFY && err != noErr; i++) {
+        if (u->notify[i].inputProc == NULL) {
+            u->notify[i] = (AURenderCallbackStruct){ proc, data };
+            err = noErr;
+        }
+    }
+    pthread_mutex_unlock(&u->lock);
+    return err;
+}
+
+OSStatus AudioUnitRemoveRenderNotify(AudioUnit u, AURenderCallback proc, void *data)
+{
+    if (u == NULL || proc == NULL)
+        return kAudio_ParamError;
+    pthread_mutex_lock(&u->lock);
+    for (int i = 0; i < MAX_NOTIFY; i++) {
+        if (u->notify[i].inputProc == proc && u->notify[i].inputProcRefCon == data)
+            u->notify[i] = (AURenderCallbackStruct){ NULL, NULL };
+    }
+    pthread_mutex_unlock(&u->lock);
+    return noErr;
+}
+
+// the render notifications around one render, phase is the pre- or post-render flag
+static void renderNotify(AudioUnit u, AudioUnitRenderActionFlags phase, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
+                         UInt32 bus, UInt32 frames, AudioBufferList *ioData)
+{
+    for (int i = 0; i < MAX_NOTIFY; i++) {
+        AURenderCallbackStruct n = u->notify[i];
+        if (n.inputProc) {
+            AudioUnitRenderActionFlags f = (*flags & ~(kAudioUnitRenderAction_PreRender | kAudioUnitRenderAction_PostRender)) | phase;
+            n.inputProc(n.inputProcRefCon, &f, ts, bus, frames, ioData);
+        }
+    }
 }
 
 // the converter's input on the capture side: the captured device frames, handed over once
@@ -725,6 +870,18 @@ OSStatus AudioUnitRender(AudioUnit u, AudioUnitRenderActionFlags *flags, const A
         return kAudio_ParamError;
     if (!u->initialized)
         return kAudioUnitErr_Uninitialized;
+    if (u->synth) {
+        AudioUnitRenderActionFlags local = 0;
+        if (bus != 0)
+            return kAudioUnitErr_InvalidElement;
+        if (frames > u->maxFrames)
+            return kAudioUnitErr_TooManyFramesToProcess;
+        renderNotify(u, kAudioUnitRenderAction_PreRender, flags ? flags : &local, timeStamp, bus, frames, ioData);
+        OSStatus err = PDSynthRender(u->synth, flags ? flags : &local, frames, ioData);
+        if (err == noErr)
+            renderNotify(u, kAudioUnitRenderAction_PostRender, flags ? flags : &local, timeStamp, bus, frames, ioData);
+        return err;
+    }
     if (bus == 1)
         return renderCapture(u, frames, ioData);
     if (bus != 0)
@@ -756,6 +913,7 @@ static OSStatus renderInput(AudioConverterRef converter, UInt32 *packets, AudioB
     ts.mRateScalar = 1.0;
     ts.mFlags = kAudioTimeStampSampleHostTimeValid | kAudioTimeStampRateScalarValid;
 
+    renderNotify(u, kAudioUnitRenderAction_PreRender, &flags, &ts, 0, frames, l);
     OSStatus err = u->render.inputProc ? u->render.inputProc(u->render.inputProcRefCon, &flags, &ts, 0, frames, l) : noErr;
     if (err != noErr) {
         u->lastError = err;
@@ -765,6 +923,7 @@ static OSStatus renderInput(AudioConverterRef converter, UInt32 *packets, AudioB
         for (UInt32 i = 0; i < l->mNumberBuffers; i++)
             memset(l->mBuffers[i].mData, 0, (size_t)frames * u->client.mBytesPerFrame);
     }
+    renderNotify(u, kAudioUnitRenderAction_PostRender, &flags, &ts, 0, frames, l);
     u->sampleTime += frames;
     for (UInt32 i = 0; i < l->mNumberBuffers && i < ioData->mNumberBuffers; i++)
         ioData->mBuffers[i] = l->mBuffers[i];
@@ -810,6 +969,8 @@ OSStatus AudioOutputUnitStart(AudioUnit u)
         return kAudio_ParamError;
     if (!u->initialized)
         return kAudioUnitErr_Uninitialized;
+    if (u->synth)
+        return kAudio_ParamError;
     if (!u->outputEnabled && !u->inputEnabled)
         return kAudioUnitErr_NoConnection;
     pthread_mutex_lock(&u->lock);

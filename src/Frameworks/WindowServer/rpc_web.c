@@ -793,6 +793,10 @@ void *_windowServerReadDrag(const char *mimeType, size_t *lengthOut)
 void _windowServerDragFinish(void) {}
 
 // Metal and Vulkan surfaces need a compositor, a page has none: callers fall back as they do without one
+void *_windowServerX11Connection(void) { return NULL; }
+unsigned long _windowServerX11CreateChild(int windowID, int x, int y, int width, int height) { return 0; }
+void _windowServerX11ResizeChild(unsigned long child, int width, int height) {}
+
 void *_windowServerWaylandDisplay(void) { return NULL; }
 void *_windowServerCreateSurface(void) { return NULL; }
 void *_windowServerAttachSubsurface(int windowID, void *surface, int x, int y) { return NULL; }
@@ -810,5 +814,9 @@ void *_windowServerCreateFramePresenter(void *surface) { return NULL; }
 void *_windowServerAcquireFrame(void *presenter, int width, int height, int *pitch) { return NULL; }
 int _windowServerCommitFrame(void *presenter, void *pixels, int width, int height) { return 0; }
 void _windowServerCancelFrame(void *presenter, void *pixels) {}
+int _windowServerDMABufIdle(int windowID, uint64_t bufferID) { return 1; }
+int _windowServerPresentFrameDMABuf(void *presenter, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID) { return 0; }
+int _windowServerFrameDMABufIdle(void *presenter, uint64_t bufferID) { return 1; }
+int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID, int dx, int dy, int dw, int dh) { return 0; }
 int _windowServerPresentFrame(void *presenter, const void *pixels, int width, int height, int pitch) { return 0; }
 void _windowServerDestroyFramePresenter(void *presenter) {}

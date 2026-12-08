@@ -295,3 +295,61 @@ MIDIPacket *MIDIPacketListAdd(MIDIPacketList *pktlist, ByteCount listSize, MIDIP
     pktlist->numPackets++;
     return next;
 }
+
+// MIDI 2.0 event lists: packets of 32-bit words, with no endpoints there is nobody to send them to
+const CFStringRef kMIDIPropertyDriverVersion = CFSTR("driverVersion");
+
+#pragma pack(push, 4)
+typedef struct {
+    MIDITimeStamp timeStamp;
+    UInt32 wordCount;
+    UInt32 words[64];
+} MIDIEventPacket;
+
+typedef struct {
+    UInt32 protocol;
+    UInt32 numPackets;
+    MIDIEventPacket packet[1];
+} MIDIEventList;
+#pragma pack(pop)
+
+MIDIEventPacket *MIDIEventListInit(MIDIEventList *list, UInt32 protocol)
+{
+    list->protocol = protocol;
+    list->numPackets = 0;
+    list->packet[0].timeStamp = 0;
+    list->packet[0].wordCount = 0;
+    return &list->packet[0];
+}
+
+MIDIEventPacket *MIDIEventListAdd(MIDIEventList *list, ByteCount listSize, MIDIEventPacket *cur, MIDITimeStamp time,
+                                  ByteCount wordCount, const UInt32 *words)
+{
+    const char *end = (const char *)list + listSize;
+
+    if (list->numPackets > 0 && cur->timeStamp == time && cur->wordCount + wordCount <= 64) {
+        memcpy(&cur->words[cur->wordCount], words, wordCount * 4);
+        cur->wordCount += wordCount;
+        return cur;
+    }
+    MIDIEventPacket *p = list->numPackets == 0 ? cur : (MIDIEventPacket *)&cur->words[cur->wordCount];
+    if (wordCount > 64 || (const char *)&p->words[wordCount] > end)
+        return NULL;
+    p->timeStamp = time;
+    p->wordCount = wordCount;
+    memcpy(p->words, words, wordCount * 4);
+    list->numPackets++;
+    return p;
+}
+
+OSStatus MIDIInputPortCreateWithProtocol(MIDIClientRef client, CFStringRef portName, UInt32 protocol, MIDIPortRef *outPort,
+                                         void *receiveBlock)
+{
+    return MIDIInputPortCreateWithBlock(client, portName, outPort, receiveBlock);
+}
+
+OSStatus MIDISendEventList(MIDIPortRef port, MIDIEndpointRef dest, const MIDIEventList *list)
+{
+    MIDIPacketList none = { 0 };
+    return MIDISend(port, dest, &none);
+}

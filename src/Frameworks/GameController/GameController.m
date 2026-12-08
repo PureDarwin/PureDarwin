@@ -108,3 +108,32 @@ const float GCHapticDurationInfinite = INFINITY;
 - (NSString *)vendorName { return nil; }
 - (NSString *)productCategory { return @"Unknown"; }
 @end
+
+// controller profiles callers test a controller's class against, no controller connects
+@interface GCExtendedGamepad : NSObject
+@end
+@implementation GCExtendedGamepad
+@end
+
+@interface GCXboxGamepad : GCExtendedGamepad
+@end
+@implementation GCXboxGamepad
+@end
+
+@interface GCDualShockGamepad : GCExtendedGamepad
+@end
+@implementation GCDualShockGamepad
+@end
+
+@interface GCDualSenseGamepad : GCExtendedGamepad
+@end
+@implementation GCDualSenseGamepad
+@end
+
+// keyboards reach apps as AppKit key events, none is offered as a game controller device
+@interface GCKeyboard : NSObject
+@end
+@implementation GCKeyboard
++ (GCKeyboard *)coalescedKeyboard { return nil; }
+- (id)keyboardInput { return nil; }
+@end

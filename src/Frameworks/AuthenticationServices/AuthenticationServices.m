@@ -577,7 +577,6 @@ typedef NS_ENUM(NSInteger, ASAuthorizationWebBrowserPublicKeyCredentialManagerAu
 @end
 
 // web authentication sessions: a browser registers to handle them, none are ever started here
-NSString *const ASWebAuthenticationSessionErrorDomain = @"com.apple.AuthenticationServices.WebAuthenticationSession";
 
 @interface ASWebAuthenticationSessionRequest : NSObject
 @end
@@ -617,4 +616,49 @@ NSString *const ASWebAuthenticationSessionErrorDomain = @"com.apple.Authenticati
     return NO;
 }
 
+@end
+
+// web sign-in: there is no browser session to present, so a session can not start and never calls back
+NSString *const ASAuthorizationOperationLogin = @"ASAuthorizationOperationLogin";
+NSString *const ASAuthorizationOperationRefresh = @"ASAuthorizationOperationRefresh";
+NSString *const ASWebAuthenticationSessionErrorDomain = @"com.apple.AuthenticationServices.WebAuthenticationSession";
+
+@interface ASWebAuthenticationSession : NSObject {
+    NSURL *_url;
+    NSString *_scheme;
+    void (^_handler)(NSURL *, NSError *);
+    id _presentationContextProvider;
+    NSDictionary *_additionalHeaderFields;
+    BOOL _prefersEphemeralWebBrowserSession;
+}
+@property(assign) id presentationContextProvider;
+@property(assign) BOOL prefersEphemeralWebBrowserSession;
+@property(copy) NSDictionary *additionalHeaderFields;
+@end
+
+@implementation ASWebAuthenticationSession
+@synthesize presentationContextProvider = _presentationContextProvider;
+@synthesize prefersEphemeralWebBrowserSession = _prefersEphemeralWebBrowserSession;
+@synthesize additionalHeaderFields = _additionalHeaderFields;
+
+- (instancetype)initWithURL:(NSURL *)url callbackURLScheme:(NSString *)scheme completionHandler:(void (^)(NSURL *, NSError *))handler {
+    if ((self = [super init])) {
+        _url = [url copy];
+        _scheme = [scheme copy];
+        _handler = [handler copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_url release];
+    [_scheme release];
+    [_handler release];
+    [_additionalHeaderFields release];
+    [super dealloc];
+}
+
+- (BOOL)canStart { return NO; }
+- (BOOL)start { return NO; }
+- (void)cancel { }
 @end

@@ -10,3 +10,8 @@ NSString *const AVLinearPCMBitDepthKey = @"AVLinearPCMBitDepthKey";
 NSString *const AVLinearPCMIsBigEndianKey = @"AVLinearPCMIsBigEndianKey";
 NSString *const AVLinearPCMIsFloatKey = @"AVLinearPCMIsFloatKey";
 NSString *const AVLinearPCMIsNonInterleaved = @"AVLinearPCMIsNonInterleaved";
+
+NSString *const AVEncoderAudioQualityKey = @"AVEncoderAudioQualityKey";
+NSString *const AVAudioSessionInterruptionNotification = @"AVAudioSessionInterruptionNotification";
+NSString *const AVAudioSessionInterruptionTypeKey = @"AVAudioSessionInterruptionTypeKey";
+NSString *const AVAudioSessionInterruptionOptionKey = @"AVAudioSessionInterruptionOptionKey";

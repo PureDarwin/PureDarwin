@@ -256,3 +256,9 @@ void CMTimeShow(CMTime time)
     else
         fprintf(stderr, "{%lld/%d = %.3f}\n", (long long)time.value, time.timescale, CMTimeGetSeconds(time));
 }
+
+CMTimeRange CMTimeRangeMake(CMTime start, CMTime duration)
+{
+    CMTimeRange range = { start, duration };
+    return range;
+}

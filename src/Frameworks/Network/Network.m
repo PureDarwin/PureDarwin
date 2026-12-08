@@ -1576,3 +1576,14 @@ const char *nw_endpoint_get_bonjour_service_name(id endpoint)
 {
     return NULL;
 }
+
+// no interface here is metered or in a low data mode
+bool nw_path_is_expensive(PDNetworkPath *path)
+{
+    return false;
+}
+
+bool nw_path_is_constrained(PDNetworkPath *path)
+{
+    return false;
+}

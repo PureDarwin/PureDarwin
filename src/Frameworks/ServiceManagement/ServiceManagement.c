@@ -47,3 +47,27 @@ Boolean SMJobSubmit(CFStringRef domain, CFDictionaryRef job, AuthorizationRef au
         *outError = CFErrorCreate(kCFAllocatorDefault, kSMErrorDomainFramework, code, NULL);
     return false;
 }
+const CFStringRef kSMErrorDomainLaunchd = CFSTR("CFErrorDomainLaunchd");
+
+// launchd does not hand its job list to clients here, so a known domain lists no jobs and any other gives NULL
+CFArrayRef SMCopyAllJobDictionaries(CFStringRef domain)
+{
+    if (domain == NULL || (!CFEqual(domain, kSMDomainSystemLaunchd) && !CFEqual(domain, kSMDomainUserLaunchd)))
+        return NULL;
+    return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+}
+
+// no job list is kept for clients, so no label names a job: NULL, as when the job is not loaded
+CFDictionaryRef SMJobCopyDictionary(CFStringRef domain, CFStringRef jobLabel)
+{
+    (void)domain;
+    (void)jobLabel;
+    return NULL;
+}
+
+// there is no login item registry: like an identifier that matches no helper in the app, nothing is changed
+Boolean SMLoginItemSetEnabled(CFStringRef identifier, Boolean enabled)
+{
+    (void)enabled;
+    return false;
+}

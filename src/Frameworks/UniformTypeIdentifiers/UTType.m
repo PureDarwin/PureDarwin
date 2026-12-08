@@ -29,7 +29,12 @@ static const UTDeclaration declarations[] = {
     { "public.text", "text", "public.data public.content", "", "text/plain" },
     { "public.plain-text", "plain text", "public.text", "txt text", "text/plain" },
     { "public.utf8-plain-text", "UTF-8 plain text", "public.plain-text", "", "text/plain;charset=utf-8" },
+    { "public.utf16-plain-text", "UTF-16 plain text", "public.plain-text", "", "text/plain;charset=utf-16" },
+    { "public.utf16-external-plain-text", "UTF-16 plain text with byte-order mark", "public.plain-text", "", NULL },
     { "public.rtf", "rich text", "public.text", "rtf", "text/rtf" },
+    { "com.apple.rtfd", "RTFD document", "com.apple.package public.composite-content", "rtfd", NULL },
+    { "com.apple.flat-rtfd", "flat RTFD document", "public.data public.composite-content", "", NULL },
+    { "com.apple.webarchive", "web archive", "public.data public.composite-content", "webarchive", "application/x-webarchive" },
     { "public.html", "HTML", "public.text", "html htm", "text/html" },
     { "public.xml", "XML", "public.text", "xml", "application/xml" },
     { "public.source-code", "source code", "public.plain-text", "", NULL },
@@ -63,7 +68,8 @@ static const UTDeclaration declarations[] = {
     { "org.gnu.gnu-zip-archive", "gzip archive", "public.archive", "gz gzip", "application/x-gzip" },
     { "public.font", "font", "public.data public.content", "", NULL },
     { "public.log", "log", "public.plain-text", "log", NULL },
-    { "public.vcard", "vCard", "public.text", "vcf vcard", "text/vcard" },
+    { "public.contact", "contact", "public.item", "", "" },
+    { "public.vcard", "vCard", "public.text public.contact", "vcf vcard", "text/vcard" },
     { "com.pixar.universal-scene-description", "Universal Scene Description", "public.3d-content public.data", "usd usdc usda", "model/vnd.usd" },
     { "public.3d-content", "3D content", "public.content", "", NULL },
 };
@@ -130,6 +136,23 @@ static const UTDeclaration *declarationFor(NSString *identifier) {
     return [identifier length] != 0 ? [self _typeForIdentifier:identifier declaration:NULL extension:nil mime:nil] : nil;
 }
 
+// a type the app declares in its Info.plist: the declared one if known, else a type of that name
++ (instancetype)exportedTypeWithIdentifier:(NSString *)identifier {
+    return [self typeWithIdentifier:identifier];
+}
+
++ (instancetype)exportedTypeWithIdentifier:(NSString *)identifier conformingToType:(UTType *)parentType {
+    return [self typeWithIdentifier:identifier];
+}
+
++ (instancetype)importedTypeWithIdentifier:(NSString *)identifier {
+    return [self typeWithIdentifier:identifier];
+}
+
++ (instancetype)importedTypeWithIdentifier:(NSString *)identifier conformingToType:(UTType *)parentType {
+    return [self typeWithIdentifier:identifier];
+}
+
 + (instancetype)typeWithFilenameExtension:(NSString *)filenameExtension {
     return [self typeWithFilenameExtension:filenameExtension conformingToType:UTTypeData];
 }
@@ -167,6 +190,42 @@ static const UTDeclaration *declarationFor(NSString *identifier) {
     }
     NSString *identifier = [NSString stringWithFormat:@"dyn.mime.%@", [mimeType lowercaseString]];
     return [self _typeForIdentifier:identifier declaration:NULL extension:nil mime:mimeType];
+}
+
++ (nullable instancetype)typeWithTag:(NSString *)tag tagClass:(NSString *)tagClass conformingToType:(UTType *)supertype {
+    if ([tagClass isEqualToString:UTTagClassFilenameExtension])
+        return [self typeWithFilenameExtension:tag conformingToType:supertype];
+    if ([tagClass isEqualToString:UTTagClassMIMEType])
+        return [self typeWithMIMEType:tag conformingToType:supertype];
+    return nil;
+}
+
++ (NSArray *)typesWithTag:(NSString *)tag tagClass:(NSString *)tagClass conformingToType:(UTType *)supertype {
+    NSMutableArray *result = [NSMutableArray array];
+    BOOL isExtension = [tagClass isEqualToString:UTTagClassFilenameExtension];
+    BOOL isMIME = [tagClass isEqualToString:UTTagClassMIMEType];
+    if ([tag length] == 0 || (!isExtension && !isMIME))
+        return result;
+    for (size_t i = 0; i < COUNT; i++) {
+        BOOL match = NO;
+        if (isExtension) {
+            for (NSString *extension in words(declarations[i].extensions))
+                if ([extension caseInsensitiveCompare:tag] == NSOrderedSame) { match = YES; break; }
+        } else if (declarations[i].mime != NULL) {
+            match = [tag caseInsensitiveCompare:[NSString stringWithUTF8String:declarations[i].mime]] == NSOrderedSame;
+        }
+        if (!match)
+            continue;
+        UTType *type = [self typeWithIdentifier:[NSString stringWithUTF8String:declarations[i].identifier]];
+        if (type != nil && (supertype == nil || [type conformsToType:supertype]) && ![result containsObject:type])
+            [result addObject:type];
+    }
+    if ([result count] == 0) {
+        UTType *type = isExtension ? [self typeWithFilenameExtension:tag conformingToType:supertype] : [self typeWithMIMEType:tag conformingToType:supertype];
+        if (type != nil)
+            [result addObject:type];
+    }
+    return result;
 }
 
 - (void)dealloc {
@@ -290,4 +349,42 @@ static void UTTypeConstantsInit(void) {
     UT_TYPES(UT_SET)
 #undef UT_SET
     [pool release];
+}
+
+NSString *const UTTagClassFilenameExtension = @"public.filename-extension";
+NSString *const UTTagClassMIMEType = @"public.mime-type";
+NSString *const _UTTagClassDeviceModelCode = @"com.apple.device-model-code";
+
+UTType *UTTypeApplication;
+UTType *UTTypeCHeader;
+UTType *UTTypeCPlusPlusHeader;
+UTType *UTTypeCPlusPlusSource;
+UTType *UTTypeFramework;
+UTType *UTTypeObjectiveCPlusPlusSource;
+UTType *UTTypeSwiftSource;
+UTType *UTTypeSymbolicLink;
+UTType *UTTypeUnixExecutable;
+UTType *UTTypeXPCService;
+UTType *_UTTypeDevice;
+
+__attribute__((constructor))
+static void UTTypeExtraConstantsInit(void) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    UTTypeApplication = [[UTType typeWithIdentifier:@"com.apple.application"] retain];
+    UTTypeCHeader = [[UTType typeWithIdentifier:@"public.c-header"] retain];
+    UTTypeCPlusPlusHeader = [[UTType typeWithIdentifier:@"public.c-plus-plus-header"] retain];
+    UTTypeCPlusPlusSource = [[UTType typeWithIdentifier:@"public.c-plus-plus-source"] retain];
+    UTTypeFramework = [[UTType typeWithIdentifier:@"com.apple.framework"] retain];
+    UTTypeObjectiveCPlusPlusSource = [[UTType typeWithIdentifier:@"public.objective-c-plus-plus-source"] retain];
+    UTTypeSwiftSource = [[UTType typeWithIdentifier:@"public.swift-source"] retain];
+    UTTypeSymbolicLink = [[UTType typeWithIdentifier:@"public.symlink"] retain];
+    UTTypeUnixExecutable = [[UTType typeWithIdentifier:@"public.unix-executable"] retain];
+    UTTypeXPCService = [[UTType typeWithIdentifier:@"com.apple.xpc-service"] retain];
+    _UTTypeDevice = [[UTType typeWithIdentifier:@"public.device"] retain];
+    [pool release];
+}
+
+uint32_t _UTTypeGetStatus(NSString *identifier) {
+    (void)identifier;
+    return 0;
 }

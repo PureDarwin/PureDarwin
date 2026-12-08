@@ -204,6 +204,15 @@ OSStatus PMSessionCopyDestinationLocation(PMPrintSession session, PMPrintSetting
     return kPMNoError;
 }
 
+// 1 is no duplex: the setting is read back as set, as the first value if it never was
+OSStatus PMGetDuplex(PMPrintSettings settings, UInt32 *duplexSetting)
+{
+    if (!isKind(settings, CFSTR("settings")) || duplexSetting == NULL)
+        return kPMInvalidParameter;
+    *duplexSetting = (UInt32)getInt(settings, CFSTR("duplex"), 1);
+    return kPMNoError;
+}
+
 OSStatus PMSetFirstPage(PMPrintSettings settings, UInt32 first, Boolean lock)
 {
     (void)lock;
@@ -468,4 +477,328 @@ OSStatus PMWorkflowSubmitPDFWithSettings(CFURLRef workflowItem, PMPrintSettings 
 {
     (void)workflowItem; (void)settings; (void)pdfFile;
     return kPMInvalidParameter;
+}
+
+// papers are dictionaries too, sizes in points with their margins
+static void setDouble(CFMutableDictionaryRef o, CFStringRef key, double value)
+{
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberDoubleType, &value);
+    CFDictionarySetValue(o, key, n);
+    CFRelease(n);
+}
+
+static double getDouble(CFDictionaryRef o, CFStringRef key, double fallback)
+{
+    CFNumberRef n = CFDictionaryGetValue(o, key);
+    double value = fallback;
+    if (n && CFGetTypeID(n) == CFNumberGetTypeID())
+        CFNumberGetValue(n, kCFNumberDoubleType, &value);
+    return value;
+}
+
+OSStatus PMPaperCreateCustom(PMPrinter printer, CFStringRef paperID, CFStringRef name, double width, double height,
+                             const PMRect *margins, PMPaper *paperOut)
+{
+    if (paperOut == NULL || width <= 0 || height <= 0)
+        return kPMInvalidParameter;
+    PMPaper p = createObject(CFSTR("paper"));
+    if (paperID)
+        CFDictionarySetValue(p, CFSTR("id"), paperID);
+    if (name)
+        CFDictionarySetValue(p, CFSTR("name"), name);
+    setDouble(p, CFSTR("width"), width);
+    setDouble(p, CFSTR("height"), height);
+    PMRect m = margins ? *margins : (PMRect){ 0, 0, 0, 0 };
+    setDouble(p, CFSTR("top"), m.top);
+    setDouble(p, CFSTR("left"), m.left);
+    setDouble(p, CFSTR("bottom"), m.bottom);
+    setDouble(p, CFSTR("right"), m.right);
+    *paperOut = p;
+    return kPMNoError;
+}
+
+OSStatus PMPaperGetWidth(PMPaper paper, double *width)
+{
+    if (!isKind(paper, CFSTR("paper")) || width == NULL)
+        return kPMInvalidParameter;
+    *width = getDouble(paper, CFSTR("width"), kPaperWidth);
+    return kPMNoError;
+}
+
+OSStatus PMPaperGetHeight(PMPaper paper, double *height)
+{
+    if (!isKind(paper, CFSTR("paper")) || height == NULL)
+        return kPMInvalidParameter;
+    *height = getDouble(paper, CFSTR("height"), kPaperHeight);
+    return kPMNoError;
+}
+
+OSStatus PMPaperGetMargins(PMPaper paper, PMRect *margins)
+{
+    if (!isKind(paper, CFSTR("paper")) || margins == NULL)
+        return kPMInvalidParameter;
+    *margins = (PMRect){ getDouble(paper, CFSTR("top"), 0), getDouble(paper, CFSTR("left"), 0),
+                         getDouble(paper, CFSTR("bottom"), 0), getDouble(paper, CFSTR("right"), 0) };
+    return kPMNoError;
+}
+
+OSStatus PMPaperGetPPDPaperName(PMPaper paper, CFStringRef *name)
+{
+    if (!isKind(paper, CFSTR("paper")) || name == NULL)
+        return kPMInvalidParameter;
+    *name = CFDictionaryGetValue(paper, CFSTR("id"));
+    return *name ? kPMNoError : kPMGeneralError;
+}
+
+OSStatus PMCreatePageFormatWithPMPaper(PMPageFormat *formatOut, PMPaper paper)
+{
+    if (formatOut == NULL || !isKind(paper, CFSTR("paper")))
+        return kPMInvalidParameter;
+    OSStatus err = PMCreatePageFormat(formatOut);
+    if (err == kPMNoError)
+        CFDictionarySetValue(*formatOut, CFSTR("paper"), paper);
+    return err;
+}
+
+// a format without a paper of its own is on US Letter
+OSStatus PMGetPageFormatPaper(PMPageFormat format, PMPaper *paperOut)
+{
+    if (!isKind(format, CFSTR("format")) || paperOut == NULL)
+        return kPMInvalidParameter;
+    PMPaper p = (PMPaper)CFDictionaryGetValue(format, CFSTR("paper"));
+    if (p == NULL) {
+        PMRect m = { kMargin, kMargin, kMargin, kMargin };
+        PMPaperCreateCustom(NULL, CFSTR("na-letter"), CFSTR("US Letter"), kPaperWidth, kPaperHeight, &m, &p);
+        CFDictionarySetValue(format, CFSTR("paper"), p);
+        CFRelease(p);
+    }
+    *paperOut = p;
+    return kPMNoError;
+}
+
+static OSStatus copyInto(CFDictionaryRef from, CFMutableDictionaryRef to)
+{
+    CFIndex n = CFDictionaryGetCount(from);
+    const void **keys = malloc(2 * (n ? n : 1) * sizeof(void *)), **values = keys + (n ? n : 1);
+    if (keys == NULL)
+        return kPMGeneralError;
+    CFDictionaryGetKeysAndValues(from, keys, values);
+    for (CFIndex i = 0; i < n; i++)
+        CFDictionarySetValue(to, keys[i], values[i]);
+    free(keys);
+    return kPMNoError;
+}
+
+OSStatus PMCopyPageFormat(PMPageFormat from, PMPageFormat to)
+{
+    if (!isKind(from, CFSTR("format")) || !isKind(to, CFSTR("format")))
+        return kPMInvalidPageFormat;
+    return copyInto(from, to);
+}
+
+OSStatus PMCopyPrintSettings(PMPrintSettings from, PMPrintSettings to)
+{
+    if (!isKind(from, CFSTR("settings")) || !isKind(to, CFSTR("settings")))
+        return kPMInvalidPrintSettings;
+    return copyInto(from, to);
+}
+
+// flattened as binary property lists
+static OSStatus flatten(CFDictionaryRef o, CFDataRef *data)
+{
+    if (data == NULL)
+        return kPMInvalidParameter;
+    *data = CFPropertyListCreateData(NULL, o, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+    return *data ? kPMNoError : kPMGeneralError;
+}
+
+static OSStatus unflatten(CFDataRef data, CFStringRef kind, CFMutableDictionaryRef *out)
+{
+    if (data == NULL || out == NULL)
+        return kPMInvalidParameter;
+    CFPropertyListRef p = CFPropertyListCreateWithData(NULL, data, kCFPropertyListMutableContainers, NULL, NULL);
+    if (!isKind(p, kind)) {
+        if (p)
+            CFRelease(p);
+        return kPMInvalidParameter;
+    }
+    *out = (CFMutableDictionaryRef)p;
+    return kPMNoError;
+}
+
+OSStatus PMPageFormatCreateDataRepresentation(PMPageFormat format, CFDataRef *data, UInt32 dataFormat)
+{
+    return isKind(format, CFSTR("format")) ? flatten(format, data) : kPMInvalidPageFormat;
+}
+
+OSStatus PMPageFormatCreateWithDataRepresentation(CFDataRef data, PMPageFormat *format)
+{
+    return unflatten(data, CFSTR("format"), format);
+}
+
+OSStatus PMPrintSettingsCreateDataRepresentation(PMPrintSettings settings, CFDataRef *data, UInt32 dataFormat)
+{
+    return isKind(settings, CFSTR("settings")) ? flatten(settings, data) : kPMInvalidPrintSettings;
+}
+
+OSStatus PMPrintSettingsCreateWithDataRepresentation(CFDataRef data, PMPrintSettings *settings)
+{
+    return unflatten(data, CFSTR("settings"), settings);
+}
+
+OSStatus PMSetCollate(PMPrintSettings settings, Boolean collate)
+{
+    if (!isKind(settings, CFSTR("settings")))
+        return kPMInvalidPrintSettings;
+    setInt(settings, CFSTR("collate"), collate);
+    return kPMNoError;
+}
+
+OSStatus PMSetDuplex(PMPrintSettings settings, UInt32 duplexSetting)
+{
+    if (!isKind(settings, CFSTR("settings")))
+        return kPMInvalidPrintSettings;
+    setInt(settings, CFSTR("duplex"), duplexSetting);
+    return kPMNoError;
+}
+
+// documents are PDF
+OSStatus PMSessionCopyDestinationFormat(PMPrintSession session, PMPrintSettings settings, CFStringRef *format)
+{
+    if (!isKind(session, CFSTR("session")) || format == NULL)
+        return kPMInvalidParameter;
+    *format = CFRetain(CFSTR("application/pdf"));
+    return kPMNoError;
+}
+
+// no printers: none can be looked up, chosen or asked about
+OSStatus PMSessionSetCurrentPMPrinter(PMPrintSession session, PMPrinter printer)
+{
+    return kPMInvalidPrinter;
+}
+
+PMPrinter PMPrinterCreateFromPrinterID(CFStringRef printerID)
+{
+    return NULL;
+}
+
+CFStringRef PMPrinterGetID(PMPrinter printer)
+{
+    return NULL;
+}
+
+OSStatus PMPrinterGetPaperList(PMPrinter printer, CFArrayRef *paperList)
+{
+    if (paperList)
+        *paperList = NULL;
+    return kPMInvalidPrinter;
+}
+
+// no printers exist, so no printer has document types it accepts
+OSStatus PMPrinterGetMimeTypes(PMPrinter printer, PMPrintSettings settings, CFArrayRef *mimeTypes)
+{
+    if (mimeTypes)
+        *mimeTypes = NULL;
+    return printer ? kPMInvalidPrinter : kPMInvalidParameter;
+}
+
+OSStatus PMPrinterGetPrinterResolutionCount(PMPrinter printer, UInt32 *count)
+{
+    if (count)
+        *count = 0;
+    return kPMInvalidPrinter;
+}
+
+OSStatus PMPrinterGetIndexedPrinterResolution(PMPrinter printer, UInt32 index, void *resolution)
+{
+    return kPMInvalidPrinter;
+}
+
+OSStatus PMPrinterSetOutputResolution(PMPrinter printer, PMPrintSettings settings, const void *resolution)
+{
+    return kPMInvalidPrinter;
+}
+
+// the page as a percentage of its size, 100 until set
+OSStatus PMGetScale(PMPageFormat format, double *scale)
+{
+    if (!isKind(format, CFSTR("format")) || scale == NULL)
+        return kPMInvalidParameter;
+    *scale = getDouble(format, CFSTR("scale"), 100);
+    return kPMNoError;
+}
+
+OSStatus PMSetScale(PMPageFormat format, double scale)
+{
+    if (!isKind(format, CFSTR("format")) || scale <= 0)
+        return kPMInvalidParameter;
+    setDouble(format, CFSTR("scale"), scale);
+    return kPMNoError;
+}
+
+// the imageable area in paper coordinates
+OSStatus PMGetUnadjustedPageRect(PMPageFormat format, PMRect *rect)
+{
+    if (!isKind(format, CFSTR("format")) || rect == NULL)
+        return kPMInvalidParameter;
+    double w = isLandscape(format) ? kPaperHeight : kPaperWidth, h = isLandscape(format) ? kPaperWidth : kPaperHeight;
+    *rect = (PMRect){ kMargin, kMargin, h - kMargin, w - kMargin };
+    return kPMNoError;
+}
+
+// extended data is kept with the page format under its id
+OSStatus PMSetPageFormatExtendedData(PMPageFormat format, OSType dataID, UInt32 size, void *data)
+{
+    if (!isKind(format, CFSTR("format")) || (data == NULL && size))
+        return kPMInvalidParameter;
+    CFStringRef key = CFStringCreateWithFormat(NULL, NULL, CFSTR("ext.%08x"), (unsigned)dataID);
+    CFDataRef d = CFDataCreate(NULL, data, size);
+    CFDictionarySetValue(format, key, d);
+    CFRelease(d);
+    CFRelease(key);
+    return kPMNoError;
+}
+
+// a session offers the one default page format for any printer
+OSStatus PMSessionCreatePageFormatList(PMPrintSession session, PMPrinter printer, CFArrayRef *pageFormatList)
+{
+    PMPageFormat format;
+    if (!isKind(session, CFSTR("session")) || pageFormatList == NULL || PMCreatePageFormat(&format) != kPMNoError)
+        return kPMInvalidParameter;
+    *pageFormatList = CFArrayCreate(NULL, (const void **)&format, 1, &kCFTypeArrayCallBacks);
+    CFRelease(format);
+    return kPMNoError;
+}
+
+OSStatus PMPaperCreateLocalizedName(PMPaper paper, PMPrinter printer, CFStringRef *paperName)
+{
+    if (!isKind(paper, CFSTR("paper")) || paperName == NULL)
+        return kPMInvalidParameter;
+    CFStringRef name = CFDictionaryGetValue(paper, CFSTR("name"));
+    if (name == NULL)
+        name = CFDictionaryGetValue(paper, CFSTR("id"));
+    *paperName = CFRetain(name ? name : CFSTR("US Letter"));
+    return kPMNoError;
+}
+
+// custom papers belong to no printer
+OSStatus PMPaperGetPrinterID(PMPaper paper, CFStringRef *printerID)
+{
+    if (!isKind(paper, CFSTR("paper")) || printerID == NULL)
+        return kPMInvalidParameter;
+    *printerID = NULL;
+    return kPMNoError;
+}
+
+typedef struct {
+    double hRes;
+    double vRes;
+} PMResolution;
+
+OSStatus PMPrinterGetOutputResolution(PMPrinter printer, PMPrintSettings settings, PMResolution *resolution)
+{
+    if (resolution == NULL)
+        return kPMInvalidParameter;
+    *resolution = (PMResolution){ 300, 300 };
+    return kPMNoError;
 }

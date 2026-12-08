@@ -974,3 +974,19 @@ OSStatus AudioHardwareUnload(void)
 {
     return noErr;
 }
+
+// the pre-AudioObject property calls: the system object's global properties, and a device's on its input or output side
+OSStatus AudioHardwareGetProperty(AudioHardwarePropertyID property, UInt32 *ioDataSize, void *outData)
+{
+    AudioObjectPropertyAddress a = { property, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+
+    return AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, ioDataSize, outData);
+}
+
+OSStatus AudioDeviceGetProperty(AudioDeviceID device, UInt32 channel, Boolean isInput, AudioDevicePropertyID property,
+                                UInt32 *ioDataSize, void *outData)
+{
+    AudioObjectPropertyAddress a = { property, isInput ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput, channel };
+
+    return AudioObjectGetPropertyData(device, &a, 0, NULL, ioDataSize, outData);
+}

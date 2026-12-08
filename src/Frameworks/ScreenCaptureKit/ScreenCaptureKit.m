@@ -347,3 +347,20 @@ SCStreamFrameInfo const SCStreamFrameInfoPresenterOverlayContentRect = @"SCStrea
 - (void)presentPickerForStream:(SCStream *)stream usingContentStyle:(NSInteger)contentStyle { [self present]; }
 
 @end
+
+// screenshots fail the way stream starts do here, there is no capture service
+@interface SCScreenshotManager : NSObject
+@end
+@implementation SCScreenshotManager
++ (void)captureImageWithFilter:(id)filter configuration:(id)config completionHandler:(void (^)(CGImageRef, NSError *))handler
+{
+    if (handler)
+        handler(NULL, [NSError errorWithDomain:@"com.apple.ScreenCaptureKit.SCStreamErrorDomain" code:-3801 userInfo:nil]);
+}
++ (void)captureSampleBufferWithFilter:(id)filter configuration:(id)config
+                    completionHandler:(void (^)(void *, NSError *))handler
+{
+    if (handler)
+        handler(NULL, [NSError errorWithDomain:@"com.apple.ScreenCaptureKit.SCStreamErrorDomain" code:-3801 userInfo:nil]);
+}
+@end

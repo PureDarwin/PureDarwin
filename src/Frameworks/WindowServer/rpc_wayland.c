@@ -162,6 +162,8 @@ static struct {
     int connected;
     int lastMouseX, lastMouseY;
     int screenW, screenH;
+    // the output's subpixel order as CoreGraphics takes it and its scale, for subpixel text
+    int outputSubpixel, outputScale;
     // the compositor's usable area in its top-left coordinates, width 0 until told
     int usableX, usableY, usableW, usableH;
     // modes the compositor lists through wlr-output-management, read from any thread under modesLock
@@ -240,12 +242,19 @@ static void outputMode(void *data, struct wl_output *output, uint32_t flags,
 static void outputGeometry(void *data, struct wl_output *output, int32_t x, int32_t y,
                            int32_t physWidth, int32_t physHeight, int32_t subpixel,
                            const char *make, const char *model, int32_t transform) {
+    // horizontal RGB or BGR panels can take subpixel text, everything else draws grey-scale. An output that says
+    // it has no subpixels (a 4:2:2 link) never takes it, whatever the user picked
+    ws.outputSubpixel = subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_RGB ? 1 : subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_BGR ? 2 :
+        subpixel == WL_OUTPUT_SUBPIXEL_NONE ? 3 : 0;
+    CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, ws.outputScale > 0 ? ws.outputScale : 1);
 }
 
 static void outputDone(void *data, struct wl_output *output) {
 }
 
 static void outputScale(void *data, struct wl_output *output, int32_t factor) {
+    ws.outputScale = factor;
+    CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, factor > 0 ? factor : 1);
 }
 
 static const struct wl_output_listener outputListener = {
@@ -2362,9 +2371,15 @@ static void discoverDisplay(void) {
     const char *name = getenv("WAYLAND_DISPLAY");
     char path[512];
 
-    if (ws.connected || dir == NULL)
+    if (ws.connected)
         return;
-    snprintf(path, sizeof(path), "%s/%s", dir, name != NULL ? name : "wayland-0");
+    // as in libwayland an absolute WAYLAND_DISPLAY is the socket itself
+    if (name != NULL && name[0] == '/')
+        snprintf(path, sizeof(path), "%s", name);
+    else if (dir != NULL)
+        snprintf(path, sizeof(path), "%s/%s", dir, name != NULL ? name : "wayland-0");
+    else
+        return;
     if (access(path, F_OK) == 0)
         ensureConnected();
 }

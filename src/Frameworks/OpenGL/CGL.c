@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <OpenGL/OpenGL.h>
 
 /* Two backends. GLX is the original one and needs an X server; the EGL one is
@@ -1450,10 +1451,13 @@ pd_cgl_track_surface(CGLContextObj ctx, GLenum target, IOSurfaceRef surface, GLu
 	pthread_mutex_unlock(&pd_cgl_track_lock);
 }
 
+static void pd_cgl_attach_fbo(GLuint fbo, GLenum attachment, GLuint texture);
+
 // marks the IOSurface texture the current draw framebuffer renders into
 static void
 pd_cgl_mark_drawn(void)
 {
+	static void (*get_att)(GLenum, GLenum, GLenum, GLint *);
 	GLint fbo = 0;
 	void *group = pd_cgl_group();
 	int i;
@@ -1468,10 +1472,29 @@ pd_cgl_mark_drawn(void)
 		if (pd_cgl_fbos[i].group == group && pd_cgl_fbos[i].fbo == (GLuint)fbo) {
 			if (pd_cgl_fbos[i].surftex >= 0)
 				pd_cgl_surftexs[pd_cgl_fbos[i].surftex].dirty = 1;
-			break;
+			pthread_mutex_unlock(&pd_cgl_track_lock);
+			return;
 		}
 	}
 	pthread_mutex_unlock(&pd_cgl_track_lock);
+	if (get_att == NULL)
+		get_att = (void (*)(GLenum, GLenum, GLenum, GLint *))eglGetProcAddress("glGetFramebufferAttachmentParameteriv");
+	if (get_att != NULL) {
+		GLint obj_type = GL_NONE, obj_name = 0;
+
+		get_att(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &obj_type);
+		if (obj_type == GL_TEXTURE) {
+			get_att(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &obj_name);
+			if (obj_name > 0) {
+				pd_cgl_attach_fbo((GLuint)fbo, GL_COLOR_ATTACHMENT0, (GLuint)obj_name);
+				pthread_mutex_lock(&pd_cgl_track_lock);
+				int st = pd_cgl_find_surftex(group, (GLuint)obj_name);
+				if (st >= 0)
+					pd_cgl_surftexs[st].dirty = 1;
+				pthread_mutex_unlock(&pd_cgl_track_lock);
+			}
+		}
+	}
 }
 
 // every marked texture is copied into its own pixel buffer first, so the copies queue on the GPU together
@@ -1653,16 +1676,12 @@ CGLPDFlushIOSurfaceTextures(const void *const *surfaces, size_t count)
 }
 
 static void
-pd_cgl_attach(GLenum target, GLenum attachment, GLuint texture)
+pd_cgl_attach_fbo(GLuint fbo, GLenum attachment, GLuint texture)
 {
-	GLint fbo = 0;
 	void *group = pd_cgl_group();
 	int i, surftex;
 
-	if (attachment != GL_COLOR_ATTACHMENT0 || target == GL_READ_FRAMEBUFFER || group == NULL)
-		return;
-	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
-	if (fbo == 0)
+	if (attachment != GL_COLOR_ATTACHMENT0 || fbo == 0 || group == NULL)
 		return;
 	pthread_mutex_lock(&pd_cgl_track_lock);
 	surftex = texture != 0 ? pd_cgl_find_surftex(group, texture) : -1;
@@ -1688,8 +1707,20 @@ pd_cgl_attach(GLenum target, GLenum attachment, GLuint texture)
 		}
 		pd_cgl_fbo_count++;
 	}
-	pd_cgl_fbos[i] = (struct pd_cgl_fbo){ group, (GLuint)fbo, surftex };
+	pd_cgl_fbos[i] = (struct pd_cgl_fbo){ group, fbo, surftex };
 	pthread_mutex_unlock(&pd_cgl_track_lock);
+}
+
+static void
+pd_cgl_attach(GLenum target, GLenum attachment, GLuint texture)
+{
+	GLint fbo = 0;
+
+	if (attachment != GL_COLOR_ATTACHMENT0 || target == GL_READ_FRAMEBUFFER)
+		return;
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+	if (fbo != 0)
+		pd_cgl_attach_fbo((GLuint)fbo, attachment, texture);
 }
 
 void
@@ -1706,6 +1737,38 @@ glFramebufferTexture(GLenum target, GLenum attachment, GLuint texture, GLint lev
 	PD_GL_REAL(glFramebufferTexture);
 	pd_real_glFramebufferTexture(target, attachment, texture, level);
 	pd_cgl_attach(target, attachment, texture);
+}
+
+void
+glFramebufferTexture2DEXT(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+	PD_GL_REAL(glFramebufferTexture2DEXT);
+	if (pd_real_glFramebufferTexture2DEXT)
+		pd_real_glFramebufferTexture2DEXT(target, attachment, textarget, texture, level);
+	else {
+		PD_GL_REAL(glFramebufferTexture2D);
+		if (pd_real_glFramebufferTexture2D)
+			pd_real_glFramebufferTexture2D(target, attachment, textarget, texture, level);
+	}
+	pd_cgl_attach(target, attachment, texture);
+}
+
+void
+glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer)
+{
+	PD_GL_REAL(glFramebufferTextureLayer);
+	if (pd_real_glFramebufferTextureLayer)
+		pd_real_glFramebufferTextureLayer(target, attachment, texture, level, layer);
+	pd_cgl_attach(target, attachment, texture);
+}
+
+void
+glNamedFramebufferTexture(GLuint framebuffer, GLenum attachment, GLuint texture, GLint level)
+{
+	PD_GL_REAL(glNamedFramebufferTexture);
+	if (pd_real_glNamedFramebufferTexture)
+		pd_real_glNamedFramebufferTexture(framebuffer, attachment, texture, level);
+	pd_cgl_attach_fbo(framebuffer, attachment, texture);
 }
 
 void
@@ -1801,6 +1864,24 @@ glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum
 {
 	PD_GL_REAL(glDrawRangeElements);
 	pd_real_glDrawRangeElements(mode, start, end, count, type, indices);
+	pd_cgl_mark_drawn();
+}
+
+void
+glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void *indices, GLint basevertex)
+{
+	PD_GL_REAL(glDrawElementsBaseVertex);
+	if (pd_real_glDrawElementsBaseVertex)
+		pd_real_glDrawElementsBaseVertex(mode, count, type, indices, basevertex);
+	pd_cgl_mark_drawn();
+}
+
+void
+glDrawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances, GLint basevertex)
+{
+	PD_GL_REAL(glDrawElementsInstancedBaseVertex);
+	if (pd_real_glDrawElementsInstancedBaseVertex)
+		pd_real_glDrawElementsInstancedBaseVertex(mode, count, type, indices, instances, basevertex);
 	pd_cgl_mark_drawn();
 }
 

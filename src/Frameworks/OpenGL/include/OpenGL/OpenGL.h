@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * OpenGL.framework - CGL entry points.
  *
@@ -46,6 +47,7 @@ CGLError CGLSetCurrentContext(CGLContextObj ctx);
 CGLContextObj CGLGetCurrentContext(void);
 CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj ctx);
 CGLError CGLFlushDrawable(CGLContextObj ctx);
+CGLError CGLClearDrawable(CGLContextObj ctx);
 CGLError CGLSetParameter(CGLContextObj ctx, CGLContextParameter parameter,
     const int *params);
 CGLError CGLGetParameter(CGLContextObj ctx, CGLContextParameter parameter,
