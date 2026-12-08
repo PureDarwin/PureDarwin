@@ -80,14 +80,17 @@ bo_free(struct drm_gem_object *obj)
 	    pd_msm_gpu_wait(mdev, bo->last_fence, BO_FREE_WAIT_NS) != 0) {
 		printf("pd msm: bo %s: fence %u never completed, its memory is kept\n", bo->name,
 		    bo->last_fence);
+		// out of every file's space: the struct goes, and a stuck gpu faults rather than writes on
+		pd_msm_vm_bo_free(mdev, bo);
 		drm_gem_free_mmap_offset(obj);
 		drm_gem_object_release(obj);
 		kvfree(bo->chunks);
 		kfree(bo);
 		return;
 	}
+	pd_msm_vm_bo_free(mdev, bo);
 	if (bo->iova != 0)
-		pd_msm_iommu_unmap(mdev, bo->iova, obj->size);
+		pd_msm_iommu_unmap(mdev, NULL, bo->iova, obj->size);
 	drm_gem_free_mmap_offset(obj);
 	drm_gem_object_release(obj);
 	if (bo->cpu != NULL)
@@ -167,6 +170,7 @@ pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags)
 		return (ERR_PTR(-ENOMEM));
 	}
 	bo->flags = flags & ~PD_MSM_BO_KERNEL;
+	INIT_LIST_HEAD(&bo->vmas);
 	bo->base.funcs = &pd_msm_bo_funcs;
 	drm_gem_private_object_init(drm, &bo->base, size);
 	if (drm_gem_create_mmap_offset(&bo->base) != 0) {
@@ -197,6 +201,7 @@ pd_msm_bo_wrap(struct drm_device *drm, u64 phys, size_t size)
     bo->chunks[0].size = size;
     bo->chunks[0].alloc = NULL;
     bo->nchunks = 1;
+    INIT_LIST_HEAD(&bo->vmas);
     bo->base.funcs = &pd_msm_bo_funcs;
     drm_gem_private_object_init(drm, &bo->base, size);
     if (drm_gem_create_mmap_offset(&bo->base) != 0) {
@@ -206,7 +211,8 @@ pd_msm_bo_wrap(struct drm_device *drm, u64 phys, size_t size)
     return bo;
 }
 
-// a gpu address on first need: a simple rising allocator, freed space is not reused yet
+// an address in the kernel's space on first need (the TTBR1 half when files have their own tables):
+// a simple rising allocator, freed space is not reused yet
 int
 pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo)
 {
@@ -216,18 +222,20 @@ pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo)
 
 	mutex_lock(&gpu->lock);
 	if (bo->iova == 0) {
-		if (gpu->va_next + size > mdev->info->va_end || gpu->va_next + size < gpu->va_next) {
+		u64 end = mdev->info->kva_start != 0 ? mdev->info->kva_end : mdev->info->va_end;
+
+		if (gpu->va_next + size > end || gpu->va_next + size < gpu->va_next) {
 			error = -ENOSPC;
 		} else {
 			u64 off = 0;
 
 			for (u32 i = 0; i < bo->nchunks && error == 0; i++) {
-				error = pd_msm_iommu_map(mdev, gpu->va_next + off, bo->chunks[i].phys,
+				error = pd_msm_iommu_map(mdev, NULL, gpu->va_next + off, bo->chunks[i].phys,
 				    bo->chunks[i].size);
 				off += bo->chunks[i].size;
 			}
 			if (error != 0)
-				pd_msm_iommu_unmap(mdev, gpu->va_next, size);
+				pd_msm_iommu_unmap(mdev, NULL, gpu->va_next, size);
 			if (error == 0) {
 				bo->iova = gpu->va_next;
 				gpu->va_next += size;

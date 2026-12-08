@@ -249,7 +249,7 @@ a3xx_completed(struct pd_msm_dev *mdev)
 // spec 6: each indirect buffer, then the fence seqno into scratch and memory with an interrupt.
 // a3xx addresses are 32 bits, the va space keeps every iova below 4 GB
 static int
-a3xx_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
+a3xx_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
     const u32 *ib_dwords, int nib, u32 seqno)
 {
 	struct pd_msm_gpu *g = &mdev->gpu;

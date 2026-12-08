@@ -228,6 +228,16 @@ What a first PureDarwin driver needs from this:
 - CP_SMMU_TABLE_UPDATE switches the GPU's TTBR0 to the submitting process's page table from the ring. A driver with one shared page table can leave it out, together with the CP_MEM_WRITE that records the table.
 - The performance counter SRAM init, the counter reads and the CCU invalidates are housekeeping. Whether the GPU needs any of them to run an IB is not known. The safe start is to send them as observed.
 
+4.5a Two processes [OBS v3: observations/a690-v3-pgtable.txt]
+
+With two processes submitting in turn, each has its own TTBR0 table. Before a submission whose table differs from the previous submission's, the ring carries:
+- CP_SMMU_TABLE_UPDATE with that table's TTBR0, ASID 0, CONTEXTIDR 0 and CONTEXTBANK 0. Payload dword 1 is TTBR0_HI in bits 15:0 and ASID in bits 31:16 [XML pm4].
+- The CP_MEM_WRITE to 0x1000000000810, recording TTBR0_LO, TTBR0_HI and a number per open of the node.
+
+A submission from the same context as the previous one has neither.
+
+The CPU writes no SMMU register for a switch and does no TLB maintenance around it. Its only TLB operation is TLBIASID with ASID 0, then TLBSYNC, when buffers are unmapped. All processes share ASID 0, so a switch relies on the CP flushing what the old table left in the TLB. At power-up the CPU programs CB0 with both halves walking (TCR 0xb5103510), TTBR0 holding a process's table and TTBR1 the kernel's, both ASID 0.
+
 Ring fence numbers start just below 2^32. The first submission after boot carried 0xffffff01 [OBS run1 clean/submit msm_gpu_submit_flush "ring=0:-255"], and the second, in the hang capture, 0xffffff02 [OBS clean/hang crashdec last-fence]. So the counter starts at 0xffffff00 [CALC] and wraps through 2^32 after 255 submissions, which exercises wrap handling early. A PureDarwin driver may start wherever it likes, but should compare fences with wrap in mind.
 
 Your own IB (a CP_MEM_WRITE of a marker) executed and the marker was written [OBS run1 submit cmd.out, clean/submit cmd.out]. cffdump decoded its header 0x703d8003 as CP_MEM_WRITE with three payload words [OBS run1 rd rd.txt]. The PKT7 encoding in 4.6 is therefore confirmed by the hardware and by Mesa's decoder.

@@ -1,0 +1,92 @@
+a690-v3-pgtable.txt - the reference driver's per-process GPU page tables and MSM_INFO_SET_IOVA, observed in
+run v3 (8 December 2026)
+
+machine     Lenovo ThinkPad X13s 21BX0015US, BIOS N3HET91W (1.63), the GNOME desktop running on the GPU
+kernel      Linux 7.0.14-a690obs (run1's kernel, a690-sc8280xp-bringup.md section 8), msm module
+firmware    linux-firmware 20260319.git217ca6e4.1ubuntu
+decode      Mesa 44fd0fd crashdec, adreno_pm4.xml
+tool        tools/a690-capture/v3-capture.c (rules, same-iova, alternate [--hang]); ebusy.c for one case
+raw files   outside the tree: X13s/vulkan/logs/v3-capture (rules.txt, same-iova.txt, alternate*.txt,
+            alternate-mmio.txt, alternate-hang.devcore and its crashdec, ring.words, vmallocinfo.txt)
+
+
+1. SET_IOVA rules [rules.txt, ebusy.c]
+
+64 KiB buffers (MSM_BO_WC), one open of /dev/dri/renderD128 unless noted. base = VA_START + 256 MiB.
+VA_START 0x100000000, VA_SIZE 0xffff00000000, PP_PGTABLE 0.
+
+    a buffer at base                                             0; GET_IOVA then answers base
+    another buffer at exactly base, overlapping its start or end ENOSPC
+    another buffer right after or right before it                0
+    1-byte or 2 KiB alignment                                    ENOSPC
+    4 KiB alignment (not 64 KiB)                                 0
+    4 KiB below VA_START                                         ENOSPC
+    the last 64 KiB of the range                                 0
+    crossing VA_START + VA_SIZE, at it, or at 1 << 48            ENOSPC
+    a 5000-byte buffer                                           0, and it occupies a whole 8 KiB (a buffer
+                                                                 4 KiB after its start is ENOSPC)
+    the same buffer, the same address again                      0
+    the same buffer, another address                             EBUSY. Linux 7.0.14 also loses the old
+                                                                 mapping on this path (the address becomes free,
+                                                                 the next GET_IOVA maps it elsewhere) and prints
+                                                                 a WARN from get_vma_locked under
+                                                                 msm_gem_set_iova: a kernel bug path, not a rule
+    0 on a buffer with an address                                0: clears it, the address is free again, and
+                                                                 the buffer can then take a new address (0)
+    0 on a buffer without one                                    0
+    closing a buffer                                             frees its address
+    GET_IOVA first (kernel's pick), then SET_IOVA elsewhere      EBUSY; SET_IOVA to the picked address is 0
+    a chosen address, then GET_IOVA                              answers the chosen address
+
+Address spaces:
+    a second open of the node (same process)                     its own space: an address taken in the first
+                                                                 open is free there
+    a dma-buf imported into the second open                      SET_IOVA there is 0, independent of the
+                                                                 exporter's address; the importer may use the
+                                                                 same address the exporter uses
+
+
+2. Two processes, the same addresses [same-iova.txt]
+
+Two forked processes, each with its IB at 0x100200000 and its destination at 0x100300000 (SET_IOVA), each
+submitting a CP_MEM_WRITE of its own value and reading it back, for 60 s:
+    process 1: 1706694 submits, all read back their own value
+    process 2: 1737388 submits, all read back their own value
+
+
+3. What the CPU does to the GPU SMMU around alternating processes [alternate.txt, alternate-mmio.txt]
+
+rwmmio tracepoints on the GPU SMMU window (phys 0x3da0000), two processes taking turns, four submits each.
+The CPU wrote no TTBR between the processes' submits. All it did:
+
+- at runtime resume, reprogrammed the banks. CB0: CBA2R 1, CBAR 0x1f300, TCR2 0x38011, TCR 0xb5103510 (both
+  halves walking), TTBR0 0x131e09000 (ASID 0, a process's table), TTBR1 0x103ebb000 (ASID 0, the kernel's),
+  MAIR0 0xf404ff44, MAIR1 0xffffffff, SCTLR 0x11e7. CB1 (GMU) as in a690-sc8280xp-bringup.md 6.4.
+- as the processes freed their buffers: TLBIASID (CB0 + 0x610) with ASID 0, then TLBSYNC (+0x7f0) and a
+  TLBSTATUS read (+0x7f4), four times (arm_smmu_flush_iotlb_all).
+
+Every process's table uses ASID 0. The switch, and the TLB flush it needs, are left to the CP (section 4).
+
+
+4. The ring with two processes [alternate-hang.devcore, ring.words]
+
+The last submit of process 0 waited forever (CP_WAIT_REG_MEM on memory), the kernel detected the hang,
+recovered and wrote the devcoredump. Its ring (8192 dwords) holds the two processes' submits and, before them,
+the desktop's. Before each submission whose page table differs from the previous submission's, Linux wrote:
+
+    CP_SMMU_TABLE_UPDATE (0x53), 4 dwords: TTBR0_LO, TTBR0_HI (bits 15:0) | ASID (bits 31:16), CONTEXTIDR,
+                                           CONTEXTBANK [XML pm4]
+    CP_MEM_WRITE to 0x1000000000810:       TTBR0_LO, TTBR0_HI, a per-context number
+
+then the rest of a690-sc8280xp-bringup.md 4.5 (CACHE_INVALIDATE, the perfcounter SRAM wait, ...). Observed:
+
+    process 0 (v3-capture)   UPDATE 082bc000 00000002 00000000 00000000, record 082bc000 00000002 00000028
+    process 1 (v3-capture)   UPDATE 0c777000 00000002 00000000 00000000, record 0c777000 00000002 00000029
+    desktop client           UPDATE d2cfe000 00000001 00000000 00000000, record ... 00000024
+    desktop client           UPDATE 13283000 00000001 00000000 00000000, record ... 00000025
+
+ASID 0, CONTEXTIDR 0 and context bank 0 for everyone. The third word of the record is a number per open
+(0x24, 0x25, 0x28, 0x29 in the order the files were opened; run1's single process had 3).
+A submission from the same context as the one before it has no UPDATE and no record (fence 3444773 follows
+3444772 of the same table with neither).
+No CPU TLB maintenance accompanies a switch (section 3).

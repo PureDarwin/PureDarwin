@@ -703,7 +703,7 @@ EOF
     }
     mkdir -p $out/usr/sbin
     cp ${pdgltriMsmArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
-    cp ${msmsyncArm64Build}/usr/sbin/msmsync $out/usr/sbin/
+    cp ${msmsyncArm64Build}/usr/sbin/msmsync ${msmsyncArm64Build}/usr/sbin/v3-capture $out/usr/sbin/
     place ${mesaMsmArm64Build}/usr/lib/*.dylib
     place $(find -L ${libdrmDriArm64Build} ${llvmCrossArm64Build} ${waylandArm64Build} \
       ${xvfbZlibArm64Build} ${expatArm64Build} \

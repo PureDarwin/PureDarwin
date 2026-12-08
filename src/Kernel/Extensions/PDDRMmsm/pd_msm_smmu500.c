@@ -1,4 +1,6 @@
-// sc8280xp's adreno smmu-500: the gpu/gmu's context bank
+// sc8280xp's adreno smmu-500: the gpu/gmu's context bank. Bank 0 walks two tables, as Linux has it
+// [A690 spec 6.3, 4.5a]: TTBR1 (bit 48 set) the kernel's buffers, TTBR0 the submitting file's, which
+// the cp switches in the ring with CP_SMMU_TABLE_UPDATE. Every table uses ASID 0
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause OR MIT
 
 #include <linux/kernel.h>
@@ -96,7 +98,8 @@ struct smmu500 {
     struct smmu_stream streams[MAX_STREAMS];
     int nstreams;
     int nsmr, ncb; // from idr0 and idr1
-    struct pt *root[2]; // each bank's level 0 table
+    struct pt *root[2]; // level 0 tables: bank 0's kernel half (TTBR1), the gmu's (bank 1 TTBR0)
+    struct pt *empty; // bank 0's TTBR0 until a file's table is switched in, and after it closes
     void __iomem *cb; // the first context bank, from IDR1
     u32 cb_size; // one bank, and one global space
 };
@@ -184,11 +187,11 @@ pt_index(u64 iova, int level)
     return ((iova >> (39 - 9 * level)) & (PT_ENTRIES - 1));
 }
 
-// the level 3 table for a 48-bit iova, its parents made on the way if create
+// the level 3 table for an iova's low 48 bits under root, its parents made on the way if create
 static struct pt *
-leaf_table(struct smmu500 *s, int bank, u64 iova, bool create)
+leaf_table(struct pt *root, u64 iova, bool create)
 {
-    struct pt *t = s->root[bank];
+    struct pt *t = root;
 
     for (int level = 0; level < 3; level++) {
         u32 i = pt_index(iova, level);
@@ -207,7 +210,8 @@ leaf_table(struct smmu500 *s, int bank, u64 iova, bool create)
     return (t);
 }
 
-// invalidate the bank's asid, then wait for the sync (spec 6.5, as pd_msm_smmu.c's flush)
+// invalidate the bank's asid, then wait for the sync (spec 6.5, as pd_msm_smmu.c's flush). Bank 0's
+// tables all use ASID 0, so this drops every gpu translation, kernel and file alike
 static int
 bank_flush(struct smmu500 *s, int bank)
 {
@@ -224,18 +228,28 @@ bank_flush(struct smmu500 *s, int bank)
     return (-ETIMEDOUT);
 }
 
+#define VA_HALF          (1ull << 48) // bit 48 picks TTBR1 (TCR2 SEP 7, spec 6.3)
+
+// is [iova, iova + size) inside one half: the kernel's (bit 48 set) or a file's (below 2^48)
+static bool
+range_ok(u64 iova, size_t size, bool kernel_half)
+{
+    u64 lo = kernel_half ? VA_HALF : 0, hi = kernel_half ? 2 * VA_HALF : VA_HALF;
+
+    return (size != 0 && iova + size > iova && iova >= lo && iova + size <= hi);
+}
+
 // called with s->lock held (smmu_map, pd_msm_smmu500_gmu_map). 4 KB leaves: the kernel's
-// pages are 16 KB, the smmu's granule is not
+// pages are 16 KB, the smmu's granule is not. root is the table to fill, bank the one to flush
 static int
-table_map(struct smmu500 *s, int bank, u64 iova, u64 phys, size_t size)
+table_map(struct smmu500 *s, struct pt *root, int bank, u64 iova, u64 phys, size_t size)
 {
     u64 attr = bank == 1 ? DESC_PAGE_PRIV : DESC_PAGE;
 
-    if (((iova | phys | size) & 0xfff) != 0 || ((iova + size - 1) >> 48) != 0 ||
-        iova + size < iova)
+    if (((iova | phys | size) & 0xfff) != 0)
         return (-EINVAL);
     for (size_t off = 0; off < size; off += 0x1000) {
-        struct pt *l3 = leaf_table(s, bank, iova + off, true);
+        struct pt *l3 = leaf_table(root, iova + off, true);
         u32 i = pt_index(iova + off, 3);
 
         if (l3 == NULL) {
@@ -253,10 +267,10 @@ table_map(struct smmu500 *s, int bank, u64 iova, u64 phys, size_t size)
 
 // clears the leaves, then frees the level 3 tables left empty once the tlb no longer holds them
 static void
-table_unmap(struct smmu500 *s, int bank, u64 iova, size_t size)
+table_unmap(struct smmu500 *s, struct pt *root, int bank, u64 iova, size_t size)
 {
     for (size_t off = 0; off < size; off += 0x1000) {
-        struct pt *l3 = leaf_table(s, bank, iova + off, false);
+        struct pt *l3 = leaf_table(root, iova + off, false);
         u32 i = pt_index(iova + off, 3);
 
         if (l3 != NULL && l3->va[i] != 0) {
@@ -267,7 +281,7 @@ table_unmap(struct smmu500 *s, int bank, u64 iova, size_t size)
     wmb();
     bank_flush(s, bank);
     for (u64 va = iova & ~0x1fffffull; va < iova + size; va += 0x200000) {
-        struct pt *l1 = s->root[bank]->child[pt_index(va, 0)];
+        struct pt *l1 = root->child[pt_index(va, 0)];
         struct pt *l2 = l1 != NULL ? l1->child[pt_index(va, 1)] : NULL;
         u32 i = pt_index(va, 2);
 
@@ -280,6 +294,16 @@ table_unmap(struct smmu500 *s, int bank, u64 iova, size_t size)
         l2->child[i] = NULL;
         l2->used--;
     }
+}
+
+// a whole table and everything under it; the caller made sure no walk can reach it any more
+static void
+pt_free_tree(struct pt *t, int level)
+{
+    for (int i = 0; level < 3 && i < PT_ENTRIES; i++)
+        if (t->child[i] != NULL)
+            pt_free_tree(t->child[i], level + 1);
+    pt_free(t);
 }
 
 static int
@@ -299,23 +323,27 @@ smmu_bank_gpu(struct smmu500 *s)
 
     if ((error = bank_table(s, 0)) != 0)
         return (error);
+    if ((s->empty = pt_new()) == NULL)
+        return (-ENOMEM);
     writel(0x00000303, cb + CB_ACTLR);
     writel(0x00000001, gr1 + SMMU_CBA2R(0)); // va64
     writel(0x0001f300, gr1 + SMMU_CBAR(0)); // type 1: stage 1, stage 2 bypass
     writel(0x00038011, cb + CB_TCR2); // pasize 36-bit, 16-bit asid, sep 7
-    // T0SZ 16, TTBR1 walks off, table walks non-cacheable and non-shareable. The tables are
-    // written through an uncached view, but 0x3510 asks for coherent write-back walks, which
-    // snoop the cpu caches: a fresh table page can still hold clean lines from its last use,
-    // the walk reads those stale entries, and the gpu faults on a buffer mapped moments before
-    // (FSR 0x80000402). Non-cacheable walks read memory as written.
-    writel(0x00800010, cb + CB_TCR);
-    writeq(s->root[0]->phys | (0ull << 48), cb + CB_TTBR0); // asid 0
-    writeq(0, cb + CB_TTBR1);
+    // T0SZ 16 and T1SZ 16 with TG1 4 KB: both halves walk, as Linux's 0xb5103510 [V3 capture], but
+    // with table walks non-cacheable and non-shareable. The tables are written through an uncached
+    // view, but 0x3510 asks for coherent write-back walks, which snoop the cpu caches: a fresh
+    // table page can still hold clean lines from its last use, the walk reads those stale
+    // entries, and the gpu faults on a buffer mapped moments before (FSR 0x80000402, V1).
+    // Non-cacheable walks read memory as written
+    writel(0x80100010, cb + CB_TCR);
+    writeq(s->empty->phys | (0ull << 48), cb + CB_TTBR0); // asid 0: no file's table yet
+    writeq(s->root[0]->phys | (0ull << 48), cb + CB_TTBR1); // asid 0: the kernel's buffers
     writel(0xf404ff44, cb + CB_MAIR0);
     writel(0xffffffff, cb + CB_MAIR1);
     writel(0x00001167, cb + CB_SCTLR);
-    printf("pd msm: smmu500: bank 0 ttbr0 0x%016llx tcr 0x%08x sctlr 0x%08x\n",
-        (unsigned long long)readq(cb + CB_TTBR0), readl(cb + CB_TCR), readl(cb + CB_SCTLR));
+    printf("pd msm: smmu500: bank 0 ttbr0 0x%016llx ttbr1 0x%016llx tcr 0x%08x sctlr 0x%08x\n",
+        (unsigned long long)readq(cb + CB_TTBR0), (unsigned long long)readq(cb + CB_TTBR1),
+        readl(cb + CB_TCR), readl(cb + CB_SCTLR));
     return (0);
 }
 
@@ -388,6 +416,11 @@ smmu_dump_fault(void *priv)
             bank, bank == 0 ? "gpu" : "gmu", fsr,
             (unsigned long long)readq(cb + CB_FAR), readl(cb + CB_FSYNR0),
             readl(gr1 + SMMU_CBFRSYNRA(bank)) & 0xffff);
+        if (bank == 0)
+            printf("pd msm: smmu500: bank 0 ttbr0 0x%016llx ttbr1 0x%016llx tcr 0x%08x sctlr 0x%08x "
+                   "(empty table 0x%llx, kernel 0x%llx)\n", (unsigned long long)readq(cb + CB_TTBR0),
+                   (unsigned long long)readq(cb + CB_TTBR1), readl(cb + CB_TCR), readl(cb + CB_SCTLR),
+                   (unsigned long long)s->empty->phys, (unsigned long long)s->root[0]->phys);
         if (fsr != 0)
             writel(fsr, cb + CB_FSR);
     }
@@ -459,32 +492,69 @@ fail:
     for (int b = 0; b < 2; b++)
         if (s->root[b] != NULL)
             pt_free(s->root[b]);
+    if (s->empty != NULL)
+        pt_free(s->empty);
     if (s->base != NULL)
         iounmap(s->base);
     kfree(s);
     return (NULL);
 }
 
+// pt NULL is the kernel's half (addresses with bit 48 set), otherwise a file's table from
+// smmu_pt_new (addresses below 2^48)
 static int
-smmu_map(void *priv, u64 iova, u64 phys, size_t size)
+smmu_map(void *priv, void *pt, u64 iova, u64 phys, size_t size)
 {
     struct smmu500 *s = priv;
     int error;
 
+    if (!range_ok(iova, size, pt == NULL))
+        return (-EINVAL);
     mutex_lock(&s->lock);
-    error = table_map(s, 0, iova, phys, size);
+    error = table_map(s, pt != NULL ? pt : s->root[0], 0, iova, phys, size);
     mutex_unlock(&s->lock);
     return (error);
 }
 
 static void
-smmu_unmap(void *priv, u64 iova, size_t size)
+smmu_unmap(void *priv, void *pt, u64 iova, size_t size)
+{
+    struct smmu500 *s = priv;
+
+    if (!range_ok(iova, size, pt == NULL))
+        return;
+    mutex_lock(&s->lock);
+    table_unmap(s, pt != NULL ? pt : s->root[0], 0, iova, size);
+    mutex_unlock(&s->lock);
+}
+
+// a file's table: an empty level 0 the cp switches TTBR0 to
+static void *
+smmu_pt_new(void *priv)
+{
+    return (pt_new());
+}
+
+// after the ring switched away from it (pd_msm_vm_fini): no walk reaches it, and the flush drops
+// what the tlb kept of it before the pages are reused
+static void
+smmu_pt_free(void *priv, void *pt)
 {
     struct smmu500 *s = priv;
 
     mutex_lock(&s->lock);
-    table_unmap(s, 0, iova, size);
+    bank_flush(s, 0);
+    pt_free_tree(pt, 0);
     mutex_unlock(&s->lock);
+}
+
+// CP_SMMU_TABLE_UPDATE's TTBR0 for a table (NULL: the empty one), ASID 0 as Linux's [V3 capture]
+static u64
+smmu_pt_ttbr(void *priv, void *pt)
+{
+    struct smmu500 *s = priv;
+
+    return ((pt != NULL ? ((struct pt *)pt)->phys : s->empty->phys) & DESC_ADDR);
 }
 
 int pd_msm_smmu500_gmu_map(void *priv, u32 gmu_va, u64 phys, size_t size)
@@ -493,7 +563,7 @@ int pd_msm_smmu500_gmu_map(void *priv, u32 gmu_va, u64 phys, size_t size)
     int error;
 
     mutex_lock(&s->lock);
-    error = table_map(s, 1, gmu_va, phys, size);
+    error = range_ok(gmu_va, size, false) ? table_map(s, s->root[1], 1, gmu_va, phys, size) : -EINVAL;
     mutex_unlock(&s->lock);
     return (error);
 }
@@ -520,5 +590,8 @@ const struct pd_msm_iommu pd_msm_iommu_smmu500 = {
     .attach = smmu_attach,
     .map = smmu_map,
     .unmap = smmu_unmap,
+    .pt_new = smmu_pt_new,
+    .pt_free = smmu_pt_free,
+    .pt_ttbr = smmu_pt_ttbr,
     .dump_fault = smmu_dump_fault,
 };

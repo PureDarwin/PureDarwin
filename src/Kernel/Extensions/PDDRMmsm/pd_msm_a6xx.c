@@ -512,6 +512,12 @@ a6xx_secure_exit(struct pd_msm_dev *mdev, struct a6xx_state *st)
 #define CP_MEM_WRITE            0x3d
 #define CP_INDIRECT_BUFFER      0x3f
 #define CP_EVENT_WRITE          0x46
+#define CP_SMMU_TABLE_UPDATE    0x53
+#define CP_SET_PROTECTED_MODE   0x5f
+#define EV_CACHE_INVALIDATE     0x31
+// where the ring records the table it switched to: Linux's place, memptrs + 0x810 [A690 spec 4.5]
+#define MEMPTRS_SMMU_INFO       0x810
+#define SWITCH_DWORDS           17
 #define EV_CACHE_FLUSH_TS       0x04
 #define EV_IRQ                  (1u << 31)
 #define INT0_CACHE_FLUSH_TS     (1u << 20)
@@ -532,16 +538,52 @@ ring_reserve(struct pd_msm_dev *mdev, u32 n)
     return ring_space(&mdev->gpu) >= n ? 0 : -EAGAIN;
 }
 
+// TTBR0 to vm's table (pd_msm_vm_empty: the empty one), as Linux switches between processes
+// [A690 spec 4.5, 4.5a]: ASID 0, CONTEXTIDR 0, context bank 0, then the record of what was loaded
+// and a cache invalidate, with the cp's protected mode off around it. The tlb is the cp's to flush
+static void
+switch_vm(struct pd_msm_dev *mdev, struct pd_msm_vm *vm)
+{
+    struct pd_msm_gpu *g = &mdev->gpu;
+    void *pt = vm == &pd_msm_vm_empty ? NULL : vm->pt;
+    u64 ttbr = g->iommu->pt_ttbr(g->iommu_priv, pt);
+    u64 info = g->memptrs->iova + MEMPTRS_SMMU_INFO;
+
+    ring_emit(g, pkt7(CP_SET_PROTECTED_MODE, 1));
+    ring_emit(g, 0);
+    ring_emit(g, pkt7(CP_SMMU_TABLE_UPDATE, 4));
+    ring_emit(g, (u32)ttbr);
+    ring_emit(g, (u32)(ttbr >> 32) & 0xffff);   // ASID 0 in bits 31:16
+    ring_emit(g, 0);                            // CONTEXTIDR
+    ring_emit(g, 0);                            // CONTEXTBANK
+    ring_emit(g, pkt7(CP_MEM_WRITE, 5));
+    ring_emit(g, (u32)info);
+    ring_emit(g, (u32)(info >> 32));
+    ring_emit(g, (u32)ttbr);
+    ring_emit(g, (u32)(ttbr >> 32));
+    ring_emit(g, pt != NULL ? vm->id : 0);
+    ring_emit(g, pkt7(CP_EVENT_WRITE, 1));
+    ring_emit(g, EV_CACHE_INVALIDATE);
+    ring_emit(g, pkt7(CP_SET_PROTECTED_MODE, 1));
+    ring_emit(g, 1);
+    g->last_vm = pt != NULL ? vm : NULL;
+}
+
+// gpu.lock held. vm NULL is the kernel's space (its addresses are in the TTBR1 half), so no switch
 static int
-a6xx_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
+a6xx_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
             const u32 *ib_dwords, int nib, u32 seqno)
 {
     struct pd_msm_gpu *g = &mdev->gpu;
     u64 fence = g->memptrs->iova;
+    struct pd_msm_vm *want = vm == &pd_msm_vm_empty ? NULL : vm;
+    bool sw = vm != NULL && want != g->last_vm && g->iommu->pt_ttbr != NULL;
     int error;
     
-    if ((error = ring_reserve(mdev, nib * 4 + 11)) != 0)
+    if ((error = ring_reserve(mdev, nib * 4 + 11 + (sw ? SWITCH_DWORDS : 0))) != 0)
         return (error);
+    if (sw)
+        switch_vm(mdev, vm);
     ring_emit(g, pkt7(CP_EVENT_WRITE, 1));
     ring_emit(g, 0x18); // PC_CCU_INVALIDATE_DEPTH = 0x18
     ring_emit(g, pkt7(CP_EVENT_WRITE, 1));

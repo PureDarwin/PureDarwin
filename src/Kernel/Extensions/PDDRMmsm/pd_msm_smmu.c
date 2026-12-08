@@ -320,9 +320,9 @@ fail:
 	return (NULL);
 }
 
-// the table walk covers 32-bit iovas only, so does this iommu
+// the table walk covers 32-bit iovas only, so does this iommu. One shared table: pt is always NULL
 static int
-v1_map(void *priv, u64 iova, u64 phys, size_t size)
+v1_map(void *priv, void *pt, u64 iova, u64 phys, size_t size)
 {
 	if (iova + size > 0x100000000ull)
 		return (-EINVAL);
@@ -330,7 +330,7 @@ v1_map(void *priv, u64 iova, u64 phys, size_t size)
 }
 
 static void
-v1_unmap(void *priv, u64 iova, size_t size)
+v1_unmap(void *priv, void *pt, u64 iova, size_t size)
 {
 	if (iova + size <= 0x100000000ull)
 		v1_unmap_pages(priv, (u32)iova, size);

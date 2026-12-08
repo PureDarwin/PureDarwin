@@ -30,11 +30,21 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       ${../../../src/Tools/msm-drm/msmsync.c} -o msmsync -lSystem
+    # v3-capture, built for PureDarwin to compare against its Linux run
+    ${darwinCrossToolchain}/bin/${targetTriple}-clang \
+      -isysroot "$SDK" -mmacosx-version-min=26.5 -O2 -Wall \
+      -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector \
+      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/PDDRMmsm/include/uapi/drm} -Iinclude/drm \
+      -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-platform_version,macos,26.5,26.5 \
+      ${../../../src/Kernel/Extensions/PDDRMmsm/tools/a690-capture/v3-capture.c} -o v3-capture -lSystem
     runHook postBuild
   '';
 
   installPhase = ''
     install -Dm755 msmsync $out/usr/sbin/msmsync
+    install -Dm755 v3-capture $out/usr/sbin/v3-capture
   '';
 
   dontFixup = true;

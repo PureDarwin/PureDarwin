@@ -32,6 +32,7 @@ pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags)
     bo->cpu = pd_msm_dma_alloc(size, &bo->chunks[0].phys, &bo->chunks[0].alloc);
     bo->chunks[0].size = size;
     bo->nchunks = 1;
+    INIT_LIST_HEAD(&bo->vmas);
     bo->base.size = size;
     bo->base.refcount = 1;
     bo->base.dev = drm;

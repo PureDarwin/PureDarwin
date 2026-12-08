@@ -19,6 +19,23 @@ list_add_tail(struct list_head *e, struct list_head *h)
 }
 
 static inline void
+list_add(struct list_head *e, struct list_head *h)
+{
+    e->next = h->next;
+    e->prev = h;
+    h->next->prev = e;
+    h->next = e;
+}
+
+static inline void
+list_del(struct list_head *e)
+{
+    e->prev->next = e->next;
+    e->next->prev = e->prev;
+    e->next = e->prev = NULL;
+}
+
+static inline void
 list_del_init(struct list_head *e)
 {
     e->prev->next = e->next;

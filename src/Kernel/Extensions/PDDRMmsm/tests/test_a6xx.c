@@ -34,7 +34,12 @@ void __iomem *pd_msm_smmu500_window(void *priv, int which) { return (NULL); }
 void __iomem *pd_msm_gpucc8280_window(int which) { return (NULL); }
 
 static void dump_fault(void *priv) { }
-static const struct pd_msm_iommu sIommu = { .compatible = "fake", .dump_fault = dump_fault };
+// a file's table is its pt pointer; the empty one (NULL) answers 0x3_0000_0000
+static u64 pt_ttbr(void *priv, void *pt) { return (pt != NULL ? (u64)(uintptr_t)pt : 0x300000000ull); }
+static const struct pd_msm_iommu sIommu = { .compatible = "fake", .dump_fault = dump_fault, .pt_ttbr = pt_ttbr };
+
+// pd_msm_gpu.c's empty space, what a closing file's table is swapped for
+struct pd_msm_vm pd_msm_vm_empty;
 
 // the secure monitor: every call recorded, answers from fake_smc_handler or plain success
 void
@@ -724,7 +729,67 @@ TEST(zap_auth_failure_is_reported)
     CHECK_EQ(fake_live.dma, dma);       // the metadata buffer went back
 }
 
+
+// the ring switches TTBR0 when the submitting space changes, as Linux does [A690 spec 4.5a]: the
+// same space twice or a kernel submit switch nothing, the empty space switches to the empty table
+static int
+switches(u32 *ttbr_lo, u32 *record_id)
+{
+    u32 *ring = F.mdev.gpu.ring->cpu;
+    int n = 0;
+
+    for (u32 i = 0; i < RING_DWORDS; i++) {
+        if (ring[i] != pkt7(CP_SMMU_TABLE_UPDATE, 4))
+            continue;
+        n++;
+        *ttbr_lo = ring[i + 1];
+        CHECK_EQ(ring[i + 2] >> 16, 0);       // ASID 0
+        CHECK_EQ(ring[i + 3], 0);             // CONTEXTIDR
+        CHECK_EQ(ring[i + 4], 0);             // CONTEXTBANK
+        CHECK_EQ(ring[i + 5], pkt7(CP_MEM_WRITE, 5));
+        CHECK_EQ(ring[i + 6], (u32)(F.mdev.gpu.memptrs->iova + MEMPTRS_SMMU_INFO));
+        CHECK_EQ(ring[i + 8], ring[i + 1]);
+        *record_id = ring[i + 10];
+    }
+    return (n);
+}
+
+TEST(submit_switches_tables_when_the_space_changes)
+{
+    struct pd_msm_vm a = { .pt = (void *)(uintptr_t)0x1a0000000ull, .id = 7 };
+    struct pd_msm_vm b = { .pt = (void *)(uintptr_t)0x1b0000000ull, .id = 8 };
+    u64 ib = 0x123456000ull;
+    u32 dwords = 16, lo = 0, id = 0, seq = 1;
+
+    soc();
+    a6xx_init(&F.mdev);
+    CHECK_EQ(a6xx_start(&F.mdev), 0);
+    memset(F.mdev.gpu.ring->cpu, 0, RING_BYTES);
+    CHECK_EQ(a6xx_submit(&F.mdev, &a, &ib, &dwords, 1, seq++), 0);
+    CHECK_EQ(switches(&lo, &id), 1);
+    CHECK_EQ(lo, 0xa0000000);
+    CHECK_EQ(id, 7);
+    CHECK(F.mdev.gpu.last_vm == &a);
+    CHECK_EQ(a6xx_submit(&F.mdev, &a, &ib, &dwords, 1, seq++), 0);
+    CHECK_EQ(a6xx_submit(&F.mdev, NULL, &ib, &dwords, 1, seq++), 0);
+    CHECK_EQ(switches(&lo, &id), 1);
+    CHECK(F.mdev.gpu.last_vm == &a);
+    CHECK_EQ(a6xx_submit(&F.mdev, &b, &ib, &dwords, 1, seq++), 0);
+    CHECK_EQ(switches(&lo, &id), 2);
+    CHECK_EQ(lo, 0xb0000000);
+    CHECK_EQ(id, 8);
+    CHECK_EQ(a6xx_submit(&F.mdev, &pd_msm_vm_empty, NULL, NULL, 0, seq++), 0);
+    CHECK_EQ(switches(&lo, &id), 3);
+    CHECK_EQ(lo, 0);
+    CHECK_EQ(id, 0);
+    CHECK(F.mdev.gpu.last_vm == NULL);
+    CHECK_EQ(a6xx_submit(&F.mdev, &pd_msm_vm_empty, NULL, NULL, 0, seq++), 0);
+    CHECK_EQ(switches(&lo, &id), 3);
+    CHECK_EQ(a6xx_completed(&F.mdev), seq - 1);
+}
+
 TEST_MAIN("a6xx",
+    T(submit_switches_tables_when_the_space_changes),
     T(pkt7_matches_observed_header),
     T(pkt_parity_bits_make_fields_odd),
     T(ring_space_wraps),

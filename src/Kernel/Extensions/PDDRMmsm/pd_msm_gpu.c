@@ -163,15 +163,15 @@ iommu_attach(struct pd_msm_dev *mdev)
 }
 
 int
-pd_msm_iommu_map(struct pd_msm_dev *mdev, u64 iova, u64 phys, size_t size)
+pd_msm_iommu_map(struct pd_msm_dev *mdev, void *pt, u64 iova, u64 phys, size_t size)
 {
-	return (mdev->gpu.iommu->map(mdev->gpu.iommu_priv, iova, phys, size));
+	return (mdev->gpu.iommu->map(mdev->gpu.iommu_priv, pt, iova, phys, size));
 }
 
 void
-pd_msm_iommu_unmap(struct pd_msm_dev *mdev, u64 iova, size_t size)
+pd_msm_iommu_unmap(struct pd_msm_dev *mdev, void *pt, u64 iova, size_t size)
 {
-	mdev->gpu.iommu->unmap(mdev->gpu.iommu_priv, iova, size);
+	mdev->gpu.iommu->unmap(mdev->gpu.iommu_priv, pt, iova, size);
 }
 
 // spec 2: the core clock at the chip's top rate, then every clock the node lists. The power
@@ -205,8 +205,10 @@ pd_msm_gpu_init(struct pd_msm_dev *mdev)
 
 	mutex_init(&g->lock);
 	mutex_init(&g->start_lock);
+	mutex_init(&g->vm_lock);
 	pd_msm_fence_init(mdev);
-	g->va_next = mdev->info->va_start;
+	// the kernel's buffers: the TTBR1 half when files have their own tables, else the shared range
+	g->va_next = mdev->info->kva_start != 0 ? mdev->info->kva_start : mdev->info->va_start;
 	g->mmio = devm_platform_ioremap_resource(mdev->pdev, 0);
 	if (IS_ERR(g->mmio)) {
 		dev_err(dev, "cannot map the gpu registers: %ld\n", PTR_ERR(g->mmio));
@@ -272,7 +274,7 @@ ring_wait_progress(struct pd_msm_dev *mdev, u32 observed, u64 remaining_ns)
 }
 
 int
-pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
+pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
     const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, struct dma_fence *fence,
     u32 *seqno)
 {
@@ -306,7 +308,7 @@ pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_
         candidate = g->seqno + 1;
         
         error = mdev->info->funcs->submit(
-            mdev, file, ib_iova, ib_dwords, nib, candidate);
+            mdev, vm, ib_iova, ib_dwords, nib, candidate);
         
         if (error == 0) {
             // gpu.lock still held. publish all BO fences before another submission can acquire
@@ -315,7 +317,8 @@ pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_
                 bos[i]->last_fence = candidate;
             
             g->seqno = candidate;
-            g->last_ctx = file;
+            if (vm != NULL && vm != &pd_msm_vm_empty)
+                vm->last_fence = candidate;
             *seqno = candidate;
             // still under gpu.lock, so the fences go on the list in ring order
             if (fence != NULL)
@@ -338,6 +341,25 @@ pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_
         if (error != 0)
             return error;
     }
+}
+
+struct pd_msm_vm pd_msm_vm_empty;
+
+int
+pd_msm_gpu_leave_vm(struct pd_msm_dev *mdev, struct pd_msm_vm *vm)
+{
+    struct pd_msm_gpu *g = &mdev->gpu;
+    bool loaded;
+    u32 seqno;
+    int error;
+
+    mutex_lock(&g->lock);
+    loaded = g->last_vm == vm;
+    mutex_unlock(&g->lock);
+    if (!loaded)
+        return (0);
+    error = pd_msm_gpu_submit(mdev, &pd_msm_vm_empty, NULL, NULL, 0, NULL, 0, NULL, &seqno);
+    return (error != 0 ? error : pd_msm_gpu_wait(mdev, seqno, 5000000000ll));
 }
 
 u32
@@ -385,6 +407,15 @@ pd_msm_gpu_wait_irq(struct pd_msm_dev *mdev, u32 target, s64 timeout_ns)
     }
     
     pdos_wait_unlock(state);
+    // the first few timeouts dump the cp and the smmu, as the polled path does
+    if (error == -ETIMEDOUT && mdev->info->funcs->dump != NULL) {
+        static int dumps;
+
+        if (dumps++ < 3) {
+            printf("pd msm: wait for %u timed out, completed %u\n", target, pd_msm_gpu_completed(mdev));
+            mdev->info->funcs->dump(mdev);
+        }
+    }
     return error;
 }
 

@@ -21,7 +21,8 @@ struct pd_msm_bo {
 	void			*cpu;		// kernel bos only (ring, memptrs): an uncached view
 	struct pd_msm_chunk	*chunks;
 	u32			nchunks;
-	u64			iova;		// 0 until the gpu needs it
+	u64			iova;		// in the kernel's address space, 0 until the kernel needs it
+	struct list_head	vmas;		// its addresses in files' spaces (pd_msm_vm.c), gpu.vm_lock
 	u32			flags;
     // seqno of the last submit that used it. gpu.lock while live, stable at final release
 	u32			last_fence;
@@ -40,9 +41,33 @@ struct drm_msm_gem_submit;
 struct pd_msm_iommu {
 	const char		*compatible;
 	void			*(*attach)(struct device *dev);
-	int			(*map)(void *priv, u64 iova, u64 phys, size_t size);
-	void			(*unmap)(void *priv, u64 iova, size_t size);
+	// pt NULL is the kernel's table, otherwise one from pt_new
+	int			(*map)(void *priv, void *pt, u64 iova, u64 phys, size_t size);
+	void			(*unmap)(void *priv, void *pt, u64 iova, size_t size);
+	// a table per file, NULL where the iommu has one shared table:
+	// pt_ttbr is what the cp switches TTBR0 to, pt NULL the empty table
+	void			*(*pt_new)(void *priv);
+	void			(*pt_free)(void *priv, void *pt);
+	u64			(*pt_ttbr)(void *priv, void *pt);
 	void			(*dump_fault)(void *priv);
+};
+
+// one gpu address space: a file's, with its own table, or NULL for the kernel's (pd_msm_vm.c)
+struct pd_msm_vm {
+	void			*pt;		// the iommu's table for it
+	u64			start, end;	// VA_START and VA_START + VA_SIZE
+	struct list_head	vmas;		// its mappings, by address
+	u32			id;		// a number per open, in the ring's switch record [V3 capture]
+	u32			last_fence;	// the last submit that ran in it, gpu.lock
+};
+
+// one buffer at one address in one file's space
+struct pd_msm_vma {
+	struct pd_msm_vm	*vm;
+	struct pd_msm_bo	*bo;
+	u64			iova, size;
+	struct list_head	vm_link;	// on vm->vmas, sorted by iova
+	struct list_head	bo_link;	// on bo->vmas
 };
 
 // one gpu generation: what differs between a3xx, a5xx, a6xx and on
@@ -51,8 +76,8 @@ struct pd_msm_gpu_funcs {
 	int			(*init)(struct pd_msm_dev *mdev);
 	// first open: microcode, register init and cp start
 	int			(*start)(struct pd_msm_dev *mdev);
-	// one submit's indirect buffers and its fence, the seqno back
-	int			(*submit)(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
+	// one submit's indirect buffers and its fence, run in vm's space (NULL: the kernel's, no switch)
+	int			(*submit)(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
 				    const u32 *ib_dwords, int nib, u32 seqno);
 	// the last seqno the gpu finished
 	u32			(*completed)(struct pd_msm_dev *mdev);
@@ -77,6 +102,9 @@ struct pd_msm_info {
 	const char		*core_clk;	// the clock run at max_freq
 	u64			va_start, va_end;
     u64         dma_max;        // highest physical address the gpu's memory may use, 0 for 4 GB
+    // where the kernel's own buffers go when files have tables of their own (pt_new): the TTBR1
+    // half, 0 when kernel and files share va_start..va_end
+    u64         kva_start, kva_end;
     // a6xx parameters (msm-uapi.md, identity a690)
     u64         uche_trap_base; // 0 means none
     u32         highest_bank_bit;
@@ -95,8 +123,10 @@ struct pd_msm_gpu {
 	u32			                seqno;		// last one handed out
 	struct mutex		        lock;		// ring, seqno and the gpu va allocator
 	struct mutex		        start_lock;	// the first open's microcode load and cp start
-	u64			                va_next;
-	struct drm_file		        *last_ctx;
+	u64			va_next;	// the kernel's buffers: a rising allocator
+	struct pd_msm_vm	*last_vm;	// whose table TTBR0 holds, NULL the empty one; gpu.lock
+	struct mutex		vm_lock;	// every vm's and bo's vmas
+	u32			vm_ids;
 	bool			            running;
     void                        *gen;           // the generation's state
     char                        fence_event;
@@ -151,15 +181,33 @@ struct pd_msm_bo *pd_msm_fb_bo(u32 *width, u32 *height, u32 *pitch);
 // pd_msm_gpu.c: what every generation shares
 int pd_msm_gpu_init(struct pd_msm_dev *mdev);
 int pd_msm_gpu_start(struct pd_msm_dev *mdev);
-// fence, from pd_msm_fence_new or NULL, is armed as the submit's seqno once it is on the ring
-int pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
+// fence, from pd_msm_fence_new or NULL, is armed as the submit's seqno once it is on the ring. vm
+// NULL runs in the kernel's space only
+int pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
     const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, struct dma_fence *fence,
     u32 *seqno);
 u32 pd_msm_gpu_completed(struct pd_msm_dev *mdev);
 // waits for seqno up to timeout_ns, 0 or -ETIMEDOUT
 int pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns);
-int pd_msm_iommu_map(struct pd_msm_dev *mdev, u64 iova, u64 phys, size_t size);
-void pd_msm_iommu_unmap(struct pd_msm_dev *mdev, u64 iova, size_t size);
+int pd_msm_iommu_map(struct pd_msm_dev *mdev, void *pt, u64 iova, u64 phys, size_t size);
+void pd_msm_iommu_unmap(struct pd_msm_dev *mdev, void *pt, u64 iova, size_t size);
+// files have tables of their own: the iommu offers them and the chip has a kernel half
+bool pd_msm_has_vms(struct pd_msm_dev *mdev);
+// the empty table, as a vm a submit can switch to: what a closing file's table is swapped for
+extern struct pd_msm_vm pd_msm_vm_empty;
+// switches TTBR0 to the empty table through the ring if vm's is the one loaded, and waits for it
+int pd_msm_gpu_leave_vm(struct pd_msm_dev *mdev, struct pd_msm_vm *vm);
+
+// pd_msm_vm.c: a file's gpu address space and MSM_INFO_SET_IOVA's rules [msm-uapi.md, OBS v3]
+int pd_msm_vm_init(struct pd_msm_dev *mdev, struct pd_msm_vm *vm);
+// once the file is closed: waits for its submits, switches the ring away, unmaps and frees
+void pd_msm_vm_fini(struct pd_msm_dev *mdev, struct pd_msm_vm *vm);
+// bo's address in vm, mapping it at the lowest free one first if it has none (GET_IOVA)
+int pd_msm_vm_iova(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, struct pd_msm_bo *bo, u64 *iova);
+// SET_IOVA: iova 0 clears
+int pd_msm_vm_set_iova(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, struct pd_msm_bo *bo, u64 iova);
+// the bo is being freed: out of every space
+void pd_msm_vm_bo_free(struct pd_msm_dev *mdev, struct pd_msm_bo *bo);
 
 // pd_msm_sync.c: a dma_fence per submit, signalled as the gpu passes it or with fence_error once
 // the gpu is stopped, and the submit ioctl's binary syncobjs

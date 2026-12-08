@@ -18,6 +18,7 @@
 #include <drm/drm_vma_manager.h>
 #include <drm/msm_drm.h>
 
+#include "pd_fbsd_os.h"
 #include "pd_msm.h"
 
 // the chips, what each reports to userspace as the reference driver does and its generation
@@ -45,12 +46,15 @@ static const struct pd_msm_info a690_info = {
     .gmem_base = 0,
     .max_freq = 690000000,
     .core_clk = NULL,               // the gmu sets the gpu clock through hfi votes
-    // user and kernel buffers share one range below 2^48, the smmu's ttbr0 half
+    // Linux's layout [A690 spec 6.3, msm-uapi.md]: each file's buffers in its own TTBR0 table, from
+    // VA_START to 2^48 (VA_SIZE 0xffff00000000), the kernel's in the TTBR1 half, bit 48 set
+    // with UCHE_TRAP_BASE at its top as Linux reports it
     .va_start = 0x100000000ull,
-    .va_end = 0x0000fffffffff000ull,
+    .va_end = 0x0001000000000000ull,
+    .kva_start = 0x0001000000000000ull,
+    .kva_end = 0x0001fffffffff000ull,
     .dma_max = ~0ull,
-    // msm-uapi.md reports 0x1fffffffff000 under linux, in the ttbr1 half. bank 0 has no ttbr1
-    .uche_trap_base = 0x0000fffffffff000ull,
+    .uche_trap_base = 0x0001fffffffff000ull,
     .highest_bank_bit = 16,
     .ubwc_swizzle = 6,
     .macrotile_mode = 1,
@@ -59,7 +63,22 @@ static const struct pd_msm_info a690_info = {
 
 struct pd_msm_file {
 	u32	next_queue;
+	bool	has_vm;		// its own gpu address space (pd_msm_has_vms), else the shared one
+	struct pd_msm_vm vm;
 };
+
+// bo's address for this file: in its own space, mapping it first if need be, or the shared one
+static int
+file_iova(struct pd_msm_dev *mdev, struct pd_msm_file *f, struct pd_msm_bo *bo, u64 *iova)
+{
+	int error;
+
+	if (f->has_vm)
+		return (pd_msm_vm_iova(mdev, &f->vm, bo, iova));
+	if ((error = pd_msm_bo_iova(mdev, bo)) == 0)
+		*iova = bo->iova;
+	return (error);
+}
 
 // params only a6xx and later answer (msm-uapi.md, identity a690)
 static int
@@ -158,9 +177,15 @@ gem_info(struct drm_device *drm, void *data, struct drm_file *file)
 		req->value = drm_vma_node_offset_addr(&obj->vma_node);
 		break;
 	case MSM_INFO_GET_IOVA:
-		error = pd_msm_bo_iova(to_pd_msm(drm), bo);
-		req->value = bo->iova;
+		error = file_iova(to_pd_msm(drm), file->driver_priv, bo, &req->value);
 		break;
+	case MSM_INFO_SET_IOVA: {
+		struct pd_msm_file *f = file->driver_priv;
+
+		// files without a space of their own share one, where a chosen address could collide
+		error = f->has_vm ? pd_msm_vm_set_iova(to_pd_msm(drm), &f->vm, bo, req->value) : -EINVAL;
+		break;
+	}
 	case MSM_INFO_GET_FLAGS:
 		req->value = bo->flags;
 		break;
@@ -182,20 +207,22 @@ gem_info(struct drm_device *drm, void *data, struct drm_file *file)
 		break;
 	}
 	default:
-		// metadata and fixed iovas are not offered by this version of the uapi
+		// metadata is not offered by this version of the uapi
 		error = -EINVAL;
 	}
 	drm_gem_object_put(obj);
 	return (error);
 }
 
-// the absolute monotonic deadline userspace passes, as a relative wait
+// the absolute CLOCK_MONOTONIC deadline userspace passes, as a relative wait. Measured against
+// Darwin's CLOCK_MONOTONIC, not the kernel's uptime: on the X13s the two are 26.6 s apart, and every
+// finite deadline was already past
 static s64
 deadline_ns(const struct drm_msm_timespec *ts)
 {
 	s64 abs = ts->tv_sec * 1000000000ll + ts->tv_nsec;
 
-	return (abs - (s64)ktime_get_ns());
+	return (abs - pdos_user_monotonic_ns());
 }
 
 static int
@@ -246,7 +273,9 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	struct pd_msm_submit_sync sync = { 0 };
 	u64 ib_iova[MAX_SUBMIT_CMDS];
 	u32 ib_dwords[MAX_SUBMIT_CMDS];
+	struct pd_msm_file *f = file->driver_priv;
 	int nib = 0, error = 0;
+	u64 iova;
 	u32 seqno;
 
 	if ((req->flags & MSM_PIPE_ID_MASK) != MSM_PIPE_3D0)
@@ -283,7 +312,8 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 			goto out;
 		}
 		bos[i] = to_pd_msm_bo(obj);
-		if ((error = pd_msm_bo_iova(mdev, bos[i])) != 0)
+		// every buffer the submit names has an address in the file's space, as Linux pins them
+		if ((error = file_iova(mdev, file->driver_priv, bos[i], &iova)) != 0)
 			goto out;
 	}
 	for (u32 i = 0; i < req->nr_cmds; i++) {
@@ -296,8 +326,9 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 			goto out;
 		}
 		bo = bos[c->submit_idx];
-		if ((u64)c->submit_offset + c->size > bo->base.size) {
-			error = -EINVAL;
+		if ((u64)c->submit_offset + c->size > bo->base.size ||
+		    (error = file_iova(mdev, file->driver_priv, bo, &iova)) != 0) {
+			error = error != 0 ? error : -EINVAL;
 			goto out;
 		}
 		switch (c->type) {
@@ -312,14 +343,15 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 			error = -EINVAL;
 			goto out;
 		}
-		ib_iova[nib] = bo->iova + c->submit_offset;
+		ib_iova[nib] = iova + c->submit_offset;
 		ib_dwords[nib] = c->size / 4;
 		nib++;
 	}
 	// after the submit itself checked out: the in syncobjs are waited on here
 	if ((error = pd_msm_sync_prepare(mdev, file, req, &sync)) != 0)
 		goto out;
-	error = pd_msm_gpu_submit(mdev, file, ib_iova, ib_dwords, nib, bos, req->nr_bos, sync.fence, &seqno);
+	error = pd_msm_gpu_submit(mdev, f->has_vm ? &f->vm : NULL, ib_iova, ib_dwords, nib, bos, req->nr_bos,
+	    sync.fence, &seqno);
 	if (error == 0) {
 		req->fence = seqno;
 		pd_msm_sync_commit(&sync);
@@ -449,8 +481,21 @@ pd_msm_open_impl(struct drm_device *drm, struct drm_file *file)
 
 	if (error != 0)
 		return (error);
-	file->driver_priv = kzalloc(sizeof(struct pd_msm_file), GFP_KERNEL);
-	return (file->driver_priv != NULL ? 0 : -ENOMEM);
+	struct pd_msm_dev *mdev = to_pd_msm(drm);
+	struct pd_msm_file *f = kzalloc(sizeof(*f), GFP_KERNEL);
+
+	if (f == NULL)
+		return (-ENOMEM);
+	// each open is its own gpu address space, as on Linux [OBS v3]
+	if (pd_msm_has_vms(mdev)) {
+		if ((error = pd_msm_vm_init(mdev, &f->vm)) != 0) {
+			kfree(f);
+			return (error);
+		}
+		f->has_vm = true;
+	}
+	file->driver_priv = f;
+	return (0);
 }
 
 static int
@@ -471,10 +516,12 @@ static void
 pd_msm_postclose(struct drm_device *drm, struct drm_file *file)
 {
 	struct pd_msm_dev *mdev = to_pd_msm(drm);
+	struct pd_msm_file *f = file->driver_priv;
 
-	if (mdev->gpu.last_ctx == file)
-		mdev->gpu.last_ctx = NULL;
-	kfree(file->driver_priv);
+	// the file's buffers are released already: what is left in its space is unmapped with it
+	if (f->has_vm)
+		pd_msm_vm_fini(mdev, &f->vm);
+	kfree(f);
 }
 
 DEFINE_DRM_GEM_FOPS(pd_msm_fops);
