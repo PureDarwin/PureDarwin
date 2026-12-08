@@ -72,14 +72,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    CGColorSpaceRef colorSpace=[imageRep CGColorSpace];
    
    if(colorSpace==nil){
-    [self dealloc];
+    [self release];
     return nil;
    }
    
    _graphicsPort=CGBitmapContextCreate([imageRep bitmapData],[imageRep pixelsWide],[imageRep pixelsHigh],[imageRep bitsPerSample],[imageRep bytesPerRow],colorSpace,[imageRep CGBitmapInfo]);
    
    if(_graphicsPort==nil){
-    [self dealloc];
+    [self release];
     return nil;
    }
    

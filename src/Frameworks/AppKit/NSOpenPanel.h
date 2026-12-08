@@ -7,6 +7,10 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSavePanel.h>
+#import <AppKit/NSModalResponse.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSOpenPanel : NSSavePanel {
     NSArray *_filenames;
@@ -19,10 +23,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSOpenPanel *)openPanel;
 
 - (NSArray *)filenames;
-- (NSArray *)URLs;
+- (NSArray<NSURL *> *)URLs;
 
-- (int)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types;
-- (int)runModalForTypes:(NSArray *)types;
+- (NSModalResponse)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types;
+- (NSModalResponse)runModalForTypes:(NSArray *)types;
 
 - (BOOL)allowsMultipleSelection;
 - (BOOL)canChooseDirectories;
@@ -48,3 +52,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                    contextInfo:(void *)contextInfo;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

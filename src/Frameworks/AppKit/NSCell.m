@@ -1008,6 +1008,13 @@ static NSString *NSStringFromCellType(NSCellType type) {
             _font,
             _objectValue];
 }
+// commits the text being edited in the view the cell is drawn in
+-(void)_validateEditing:(id)view {
+   id target=view!=nil?view:[self controlView];
+   if([target respondsToSelector:@selector(validateEditing)])
+      [target validateEditing];
+}
+
 @end
 
 void NSDrawThreePartImage(NSRect frame,NSImage *startCap,NSImage *centerFill,NSImage *endCap,BOOL vertical,NSCompositingOperation operation,CGFloat alpha,BOOL flipped) {

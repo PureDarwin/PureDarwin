@@ -102,7 +102,7 @@ static char NSSavePanelCanCreateDirectoriesKey, NSSavePanelAllowsOtherFileTypesK
 }
 
 // the older calls take the start directory and name, then run the same panel as runModal
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSModalResponse)runModalForDirectory:(NSString *)directory file:(NSString *)file {
    if(directory!=nil)
     [self setDirectory:directory];
    if(file!=nil)
@@ -110,7 +110,7 @@ static char NSSavePanelCanCreateDirectoriesKey, NSSavePanelAllowsOtherFileTypesK
    return [self runModal];
 }
 
--(int)runModal {
+-(NSModalResponse)runModal {
    return [self _runFilePanelModal];
 }
 

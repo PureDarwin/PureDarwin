@@ -66,9 +66,9 @@
 					  forKey:@"Font Manager"];
 		
 		_namesValues=[[keyed decodeObjectForKey:@"NSNamesValues"] retain];
-		count=[_namesValues count];
 		NSMutableArray *namedObjects=[[keyed
 									   decodeObjectForKey:@"NSNamesKeys"] mutableCopy];
+		count=MIN([_namesValues count], [namedObjects count]);
 		for(i=0;i<count;i++){
 			NSString *check=[_namesValues objectAtIndex:i];
 			id        external=[nameTable objectForKey:check];
@@ -118,21 +118,23 @@
 		
 		
 		// Replace any custom object with the real thing - and update anything tracking them
-		for(int i = [_objectsValues count] - 1; i >= 0; i--) {
+		int objCount = MIN([_objectsValues count], [_objectsKeys count]);
+		for(int i = objCount - 1; i >= 0; i--) {
 			id  aValue = [_objectsValues objectAtIndex:i];
 			if (aValue == owner) {
 				id  aKey = [_objectsKeys objectAtIndex:i];
 				if([aKey isKindOfClass:[NSCustomObject class]]) {
 					id replacement = [aKey createCustomInstance];
+					if (replacement == nil)
+						continue;
 					// Tell the decoder we are now using that - that will notify the Nib object
 					[keyed replaceObject:aKey withObject:replacement];
 					// Update the connections
 					[self replaceObject:aKey withObject:replacement];
 					
-					if (![_objectsKeys isKindOfClass:[NSMutableArray class]]) {
-						[_objectsKeys autorelease];
-						_objectsKeys = [_objectsKeys mutableCopy];
-					}					
+					// a private mutable copy: every array answers to NSMutableArray, as on macOS
+					[_objectsKeys autorelease];
+					_objectsKeys = [_objectsKeys mutableCopy];					
 					[(NSMutableArray *)_objectsKeys replaceObjectAtIndex:i withObject:replacement];
 					[replacement release];
 				}
@@ -169,7 +171,8 @@
 }
 
 -(NSMenu *)mainMenu {
-	for(int i = [_objectsValues count] - 1; i >= 0; i--){
+	int objCount = MIN([_objectsValues count], [_objectsKeys count]);
+	for(int i = objCount - 1; i >= 0; i--){
 		id  aValue = [_objectsValues objectAtIndex:i];
 		if (aValue == _fileOwner) {
 			id  aKey = [_objectsKeys objectAtIndex:i];
@@ -209,10 +212,9 @@
 		id formerOwner = [_fileOwner autorelease];
 		_fileOwner=[owner retain];
 		
-		if (![_objectsValues isKindOfClass:[NSMutableArray class]]) {
-			[_objectsValues autorelease];
-			_objectsValues = [_objectsValues mutableCopy];
-		}
+		// a private mutable copy: every array answers to NSMutableArray, as on macOS
+		[_objectsValues autorelease];
+		_objectsValues = [_objectsValues mutableCopy];
 		for(int i = [_objectsValues count] - 1; i >= 0; i--){
 			id  aValue = [_objectsValues objectAtIndex:i];
 			if (aValue == formerOwner) {
@@ -233,7 +235,8 @@
 	NSInteger           i;
 	NSMutableArray      *topLevelObjects;
 	
-	for(i = [_objectsValues count] - 1; i >= 0; i--){
+	NSInteger objCount = MIN([_objectsValues count], [_objectsKeys count]);
+	for(i = objCount - 1; i >= 0; i--){
 		id  eachObject = [_objectsValues objectAtIndex:i];
 		
 		if(eachObject == _fileOwner)

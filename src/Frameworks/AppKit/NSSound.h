@@ -8,6 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSBundle.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSSound : NSObject {
 }
 
@@ -29,3 +32,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSBundle (NSSound)
 - (NSString *)pathForSoundResource:(NSString *)sound;
 @end
+
+
+NS_ASSUME_NONNULL_END

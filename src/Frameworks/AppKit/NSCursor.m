@@ -200,7 +200,7 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 -initWithCoder:(NSCoder *)coder {
-   [self dealloc];
+   [self release];
    return [NSNull null];
 }
 
@@ -401,11 +401,22 @@ static NSMutableArray *_cursorStack=nil;
    [[NSDisplay currentDisplay] unhideCursor];
 }
 
+// one hide however often it is asked for, a typing app asks on every key, and the next pointer motion undoes it
+static BOOL pdHiddenUntilMouseMoves;
+
 +(void)setHiddenUntilMouseMoves:(BOOL)flag {
+   if(flag==pdHiddenUntilMouseMoves)
+    return;
+   pdHiddenUntilMouseMoves=flag;
    if(flag)
     [self hide];
    else
     [self unhide];
+}
+
++(void)_pdPointerMoved {
+   if(pdHiddenUntilMouseMoves)
+    [self setHiddenUntilMouseMoves:NO];
 }
 
 -initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot {

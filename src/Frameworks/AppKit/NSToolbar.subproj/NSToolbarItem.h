@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSToolbarItemVisibilityPriorityStandard = 0,
     NSToolbarItemVisibilityPriorityLow = -1000,
@@ -51,7 +54,7 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
     BOOL _isEnabled;
 }
 
-- initWithItemIdentifier:(NSString *)identifier;
+- (instancetype)initWithItemIdentifier:(NSString *)identifier;
 
 - (NSString *)itemIdentifier;
 - (NSToolbar *)toolbar;
@@ -83,7 +86,7 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (NSString *)toolTip;
 
 - (void)setImage:(NSImage *)image;
-- (void)setTarget:target;
+- (void)setTarget:(id)target;
 - (void)setAction:(SEL)action;
 - (void)setTag:(NSInteger)tag;
 - (void)setEnabled:(BOOL)enabled;
@@ -96,3 +99,6 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 @interface NSObject (NSToolbarItem_validation)
 - (BOOL)validateToolbarItem:(NSToolbarItem *)item;
 @end
+
+
+NS_ASSUME_NONNULL_END

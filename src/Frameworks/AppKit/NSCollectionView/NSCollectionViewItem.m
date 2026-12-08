@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCollectionViewItem.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 @implementation NSCollectionViewItem
 
@@ -16,6 +17,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithCoder:(NSCoder *)coder {
+   if ((self = [super initWithCoder:coder]) == nil)
+      return nil;
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -42,6 +45,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setSelected:(BOOL)value {
    _isSelected=value;
+}
+
+static char PDCVITextFieldKey, PDCVIImageViewKey, PDCVIHighlightKey;
+
+-(void)_pdSetCollectionView:(NSCollectionView *)cv {
+   _collectionView = cv;
+}
+
+-(id)textField { return objc_getAssociatedObject(self, &PDCVITextFieldKey); }
+-(void)setTextField:(id)tf { objc_setAssociatedObject(self, &PDCVITextFieldKey, tf, OBJC_ASSOCIATION_ASSIGN); }
+
+-(id)imageView { return objc_getAssociatedObject(self, &PDCVIImageViewKey); }
+-(void)setImageView:(id)iv { objc_setAssociatedObject(self, &PDCVIImageViewKey, iv, OBJC_ASSOCIATION_ASSIGN); }
+
+-(NSInteger)highlightState {
+   NSNumber *n = objc_getAssociatedObject(self, &PDCVIHighlightKey);
+   return n ? [n integerValue] : 0;
+}
+-(void)setHighlightState:(NSInteger)state {
+   objc_setAssociatedObject(self, &PDCVIHighlightKey, [NSNumber numberWithInteger:state], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)prepareForReuse {
+   [self setSelected:NO];
+   [self setHighlightState:0];
 }
 
 @end

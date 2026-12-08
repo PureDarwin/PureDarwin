@@ -54,7 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [self _chosenURLs];
 }
 
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
+-(NSModalResponse)runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
    if(directory!=nil)
     [self setDirectory:directory];
    if(file!=nil)
@@ -64,15 +64,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [self _runFilePanelModal];
 }
 
--(int)runModalForTypes:(NSArray *)types {
+-(NSModalResponse)runModalForTypes:(NSArray *)types {
    return [self runModalForDirectory:nil file:nil types:types];
 }
 
--(int)runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSModalResponse)runModalForDirectory:(NSString *)directory file:(NSString *)file {
    return [self runModalForDirectory:directory file:file types:nil];
 }
 
--(int)runModal {
+-(NSModalResponse)runModal {
    return [self _runFilePanelModal];
 }
 

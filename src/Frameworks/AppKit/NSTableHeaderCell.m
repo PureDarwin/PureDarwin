@@ -17,15 +17,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)_clipAndDrawInRect:(NSRect)rect truncatingTail:(BOOL)truncateTail; // AppKit/NSStringDrawer.m
 @end
 
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+
 @implementation NSTableHeaderCell
 
+// the chevron sits at the right of the header, as since macOS 11
 - (NSRect)sortIndicatorRectForBounds:(NSRect)bounds {
-   NSUnimplementedMethod();
-   return bounds;
+   return NSMakeRect(NSMaxX(bounds)-17,NSMidY(bounds)-4,9,8);
 }
 
 - (void)drawSortIndicatorWithFrame:(NSRect)frame inView:(NSView *)controlView ascending:(BOOL)ascending priority:(NSInteger)priority {
-   NSUnimplementedMethod();
+   NSRect box=[self sortIndicatorRectForBounds:frame];
+   BOOL up=ascending==![controlView isFlipped];
+   NSBezierPath *mark=[NSBezierPath bezierPath];
+
+   // only the main sort key shows its direction
+   if(priority!=0)
+    return;
+   [mark moveToPoint:NSMakePoint(NSMinX(box),up ? NSMinY(box)+1.5 : NSMaxY(box)-1.5)];
+   [mark lineToPoint:NSMakePoint(NSMidX(box),up ? NSMaxY(box)-2 : NSMinY(box)+2)];
+   [mark lineToPoint:NSMakePoint(NSMaxX(box),up ? NSMinY(box)+1.5 : NSMaxY(box)-1.5)];
+   [mark setLineWidth:1.5];
+   [mark setLineCapStyle:NSRoundLineCapStyle];
+   [mark setLineJoinStyle:NSRoundLineJoinStyle];
+   [[NSColor secondaryLabelColor] setStroke];
+   [mark stroke];
 }
 
 - (NSRect)titleRectForBounds:(NSRect)rect {

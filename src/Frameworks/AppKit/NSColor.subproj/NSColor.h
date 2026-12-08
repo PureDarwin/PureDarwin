@@ -19,6 +19,9 @@ APPKIT_EXPORT NSString *const NSSystemColorsDidChangeNotification;
 
 @class NSAppearance;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NSInteger NSColorType;
 enum {
     NSColorTypeComponentBased = 0,
@@ -36,10 +39,17 @@ enum {
 + (NSColor *)controlAccentColor;
 // resolves through the provider against the appearance being drawn
 + (NSColor *)colorWithName:(NSString *)name dynamicProvider:(NSColor *(^)(NSAppearance *appearance))provider;
+// a colour from the asset catalog of the bundle, the main bundle's when none is given
++ (nullable NSColor *)colorNamed:(NSString *)name bundle:(nullable NSBundle *)bundle;
++ (nullable NSColor *)colorNamed:(NSString *)name;
 + (NSColor *)labelColor;
 + (NSColor *)secondaryLabelColor;
 + (NSColor *)tertiaryLabelColor;
 + (NSColor *)quaternaryLabelColor;
++ (NSColor *)systemFillColor;
++ (NSColor *)secondarySystemFillColor;
++ (NSColor *)tertiarySystemFillColor;
++ (NSColor *)quaternarySystemFillColor;
 + (NSColor *)placeholderTextColor;
 + (NSColor *)separatorColor;
 + (NSColor *)linkColor;
@@ -80,6 +90,7 @@ enum {
 
 + (NSColor *)windowBackgroundColor;
 + (NSColor *)windowFrameColor;
++ (NSColor *)windowFrameTextColor;
 
 + (NSColor *)selectedMenuItemColor;
 + (NSColor *)selectedMenuItemTextColor;
@@ -115,7 +126,7 @@ enum {
 + (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 
-+ (NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName;
++ (nullable NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName;
 
 + (NSColor *)colorFromPasteboard:(NSPasteboard *)pasteboard;
 
@@ -159,10 +170,10 @@ enum {
 - (NSString *)localizedColorNameComponent;
 - (NSColor *)colorUsingType:(NSColorType)type;
 
-- (NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace;
-- (NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
+- (nullable NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace;
+- (nullable NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
 - (NSColorSpace *)colorSpace;
-- (NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace device:(NSDictionary *)device;
+- (nullable NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace device:(NSDictionary *)device;
 
 - (NSColor *)blendedColorWithFraction:(CGFloat)fraction ofColor:(NSColor *)color;
 
@@ -178,3 +189,6 @@ enum {
 +(NSColor *)colorWithCGColor:(CGColorRef)cgColor;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

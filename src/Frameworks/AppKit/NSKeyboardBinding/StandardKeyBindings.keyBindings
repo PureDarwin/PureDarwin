@@ -31,23 +31,30 @@
 	"shift,keypad,0xF702" = "moveBackwardAndModifySelection:";
 	"shift,keypad,0xF703" = "moveForwardAndModifySelection:";
 
-	"command,keypad,0xF702" = "moveWordBackward:";
-	"command,keypad,0xF703" = "moveWordForward:";
-	"command,shift,keypad,0xF702" = "moveWordBackwardAndModifySelection:";
-	"command,shift,keypad,0xF703" = "moveWordForwardAndModifySelection:";
+	/* as on macOS: option moves by word or paragraph, command to the line or document ends */
+	"alt,keypad,0xF702" = "moveWordBackward:";
+	"alt,keypad,0xF703" = "moveWordForward:";
+	"shift,alt,keypad,0xF702" = "moveWordBackwardAndModifySelection:";
+	"shift,alt,keypad,0xF703" = "moveWordForwardAndModifySelection:";
+	"alt,keypad,0xF700" = "moveToBeginningOfParagraph:";
+	"alt,keypad,0xF701" = "moveToEndOfParagraph:";
 
-	"alt,keypad,0xF702" = "moveToBeginningOfLine:";
-	"alt,keypad,0xF703" = "moveToEndOfLine:";
-	"shift,alt,keypad,0xF702" = "moveToBeginningOfLineAndModifySelection:";
-	"shift,alt,keypad,0xF703" = "moveToEndOfLineAndModifySelection:";
+	"command,keypad,0xF702" = "moveToBeginningOfLine:";
+	"command,keypad,0xF703" = "moveToEndOfLine:";
+	"command,shift,keypad,0xF702" = "moveToBeginningOfLineAndModifySelection:";
+	"command,shift,keypad,0xF703" = "moveToEndOfLineAndModifySelection:";
+	"command,keypad,0xF700" = "moveToBeginningOfDocument:";
+	"command,keypad,0xF701" = "moveToEndOfDocument:";
+	"command,shift,keypad,0xF700" = "moveToBeginningOfDocumentAndModifySelection:";
+	"command,shift,keypad,0xF701" = "moveToEndOfDocumentAndModifySelection:";
+	"command,0x007F" = "deleteToBeginningOfLine:";
 
 	/* i'm running out of keys on my keyboard! */
 	"keypad,0xF728" = "deleteForward:";			/* NSDeleteFunctionKey */
-	"command,keypad,0xF728" = "deleteWordForward:";
+	"alt,keypad,0xF728" = "deleteWordForward:";
 	"alt,0x0008" = "deleteWordBackward:";			/* command + 0x0008 produces 0x007F */
 	"alt,0x007F" = "deleteWordBackward:";
 	"alt,shift,0x0008" = "deleteToBeginningOfLine:";
-	"alt,keypad,0xF728" = "deleteToEndOfLine:";
 	"command,0x0004" = "deleteToBeginningOfParagraph:";	/* control-d */
 	"command,shift,keypad,0xF728" = "deleteToEndOfParagraph:";
 

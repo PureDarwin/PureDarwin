@@ -142,8 +142,9 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
 }
 
 // This is private Apple API, BGHUDAppKit uses it, override for custom color
+// follows the appearance, black text vanished on dark tabs
 -_labelColor {
-   return [NSColor blackColor];
+   return [NSColor controlTextColor];
 }
 
 -(NSDictionary *)labelAttributes {

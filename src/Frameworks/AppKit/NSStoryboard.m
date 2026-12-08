@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSControl.h>

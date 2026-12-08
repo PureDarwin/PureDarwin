@@ -11,12 +11,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSImageRep;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSImageCacheDefault,
     NSImageCacheAlways,
     NSImageCacheBySize,
     NSImageCacheNever,
 } NSImageCacheMode;
+
+typedef NSString *NSImageName NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSImage.Name);
 
 APPKIT_EXPORT NSString *const NSImageNameMultipleDocuments;
 APPKIT_EXPORT NSString *const NSImageNameTrashEmpty;
@@ -53,19 +58,19 @@ APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;
 
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
 
-+ imageNamed:(NSString *)name;
++ (nullable instancetype)imageNamed:(NSImageName)name NS_SWIFT_NAME(init(named:));
 
-- initWithSize:(NSSize)size;
-- initWithData:(NSData *)data;
-- initWithContentsOfFile:(NSString *)path;
-- initWithContentsOfURL:(NSURL *)url;
-- initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
+- (instancetype)initWithSize:(NSSize)size;
+- (nullable instancetype)initWithData:(NSData *)data;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url;
+- (instancetype)initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
 
-- initWithPasteboard:(NSPasteboard *)pasteboard;
-- initByReferencingFile:(NSString *)path;
-- initByReferencingURL:(NSURL *)url;
+- (nullable instancetype)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (nullable instancetype)initByReferencingFile:(NSString *)path;
+- (instancetype)initByReferencingURL:(NSURL *)url;
 
-- (NSString *)name;
+- (nullable NSString *)name;
 - (NSSize)size;
 - (NSColor *)backgroundColor;
 - (BOOL)isFlipped;
@@ -93,7 +98,7 @@ APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;
 - (void)setCachedSeparately:(BOOL)value;
 - (void)setCacheDepthMatchesImageDepth:(BOOL)value;
 - (void)setDataRetained:(BOOL)value;
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 
 - (BOOL)isValid;
 
@@ -106,11 +111,12 @@ APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;
 - (void)recache;
 - (void)cancelIncrementalLoad;
 
-- (NSData *)TIFFRepresentation;
+- (nullable NSData *)TIFFRepresentation;
 - (NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(CGFloat)factor;
 
 - (void)lockFocus;
 - (void)lockFocusOnRepresentation:(NSImageRep *)representation;
+- (void)lockFocusFlipped:(BOOL)flipped;
 - (void)unlockFocus;
 
 - (BOOL)drawRepresentation:(NSImageRep *)representation inRect:(NSRect)rect;
@@ -134,3 +140,6 @@ APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;
 @interface NSBundle (NSImage)
 - (NSString *)pathForImageResource:(NSString *)name;
 @end
+
+
+NS_ASSUME_NONNULL_END

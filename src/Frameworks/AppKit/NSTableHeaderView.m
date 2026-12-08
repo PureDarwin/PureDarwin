@@ -23,6 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)noteColumnDidResizeWithOldWidth:(CGFloat)oldWidth;
 @end
 
+#import <Foundation/NSSortDescriptor.h>
+#import <AppKit/NSFontManager.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSTableHeaderCell.h>
+
 @implementation NSTableHeaderView
 
 -initWithCoder:(NSCoder *)coder {
@@ -104,7 +109,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         columnRect.size.width = [column width] + spacing.width;
         [[column headerCell] setHighlighted:[_tableView isColumnSelected:[[_tableView tableColumns] indexOfObject:column]]];
         [[column headerCell] setControlView:self];
-        [[column headerCell] drawWithFrame:columnRect inView:self];        
+        // the column the table is sorted by has a bold title and shows the direction
+        NSSortDescriptor *sort=[[_tableView sortDescriptors] firstObject];
+        NSString *key=[[column sortDescriptorPrototype] key];
+        BOOL sorted=(sort!=nil && key!=nil && [[sort key] isEqualToString:key]);
+        NSFont *plain=[[[column headerCell] font] retain];
+
+        if(sorted && plain!=nil)
+         [[column headerCell] setFont:[[NSFontManager sharedFontManager] convertFont:plain toHaveTrait:NSBoldFontMask]];
+        [[column headerCell] drawWithFrame:columnRect inView:self];
+        if(sorted && plain!=nil)
+         [[column headerCell] setFont:plain];
+        [plain release];
+
+        if(sorted && [[column headerCell] respondsToSelector:@selector(drawSortIndicatorWithFrame:inView:ascending:priority:)])
+         [(NSTableHeaderCell *)[column headerCell] drawSortIndicatorWithFrame:columnRect inView:self ascending:[sort ascending] priority:0];
         columnRect.origin.x += [column width] + spacing.width;
     }
 }
@@ -121,6 +140,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)mouseDown:(NSEvent *)theEvent {
     NSPoint location = [self convertPoint:[theEvent locationInWindow] fromView:nil];
     int clickedColumn = [self columnAtPoint:location];
+
+    if (clickedColumn < 0) // right of the last column
+        return;
 
     if ([[_tableView delegate] respondsToSelector:@selector(tableView:mouseDownInHeaderOfTableColumn:)])
         [[_tableView delegate] tableView:_tableView
@@ -149,8 +171,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     NSPoint newPoint;
                     NSRect newRect;
                     int q;
-                    float newWidth=newPoint.x;
-                    
+                    float newWidth;
+
                     theEvent=[[self window] nextEventMatchingMask:NSLeftMouseUpMask|NSLeftMouseDraggedMask];
                     newPoint=[self convertPoint:[theEvent locationInWindow] fromView:nil];
 
@@ -180,8 +202,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
     }
 	
+    // a sortable column sorts on a header click and is not selected
+    if ([[[_tableView tableColumns] objectAtIndex:clickedColumn] sortDescriptorPrototype]!=nil) {
+        [[[_tableView tableColumns] objectAtIndex:clickedColumn] _sort];
+        return;
+    }
+
     if ([_tableView allowsColumnSelection]) {
-        if ([theEvent modifierFlags] & NSAlternateKeyMask) {		// extend/change selection
+        if ([theEvent modifierFlags] & (NSAlternateKeyMask|NSCommandKeyMask)) {		// extend/change selection
             if ([_tableView isColumnSelected:clickedColumn])		// deselect previously selected?
                 [_tableView deselectColumn:clickedColumn];
             else if ([_tableView allowsMultipleSelection] == YES) {

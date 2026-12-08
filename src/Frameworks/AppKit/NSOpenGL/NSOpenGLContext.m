@@ -79,7 +79,7 @@ static inline void _clearCurrentContext(){
    CGLPixelFormatObj format;
 
    if(context==NULL){
-    [self dealloc];
+    [self release];
     return nil;
    }
    _glContext=CGLRetainContext(context);

@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/PDControlDrawing.h>
+#import <AppKit/NSInterfaceTheme.h>
 #import <sys/param.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSApplication.h>
@@ -21,6 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/PDAssetCatalog.h>
 
 #define ABS(x) ((x)>=0 ? (x) : -(x))
 
@@ -57,12 +59,9 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
 @implementation NSImage
 
 // there are no system symbol images here, an unknown name gives nil as on macOS
-+(NSImage *)imageWithSystemSymbolName:(NSString *)name accessibilityDescription:(NSString *)description {
-   return nil;
-}
-
 +(NSImage *)imageWithSystemSymbolName:(NSString *)name variableValue:(double)value accessibilityDescription:(NSString *)description {
-   return nil;
+   (void)value;
+   return [self imageWithSystemSymbolName:name accessibilityDescription:description];
 }
 
 +(NSArray *)imageFileTypes {
@@ -121,13 +120,24 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
 
 +imageNamed:(NSString *)name {
    NSImage *image=[[self allImages] objectForKey:name];
+
+   // the theme's icon of that name comes before the bundles'
+   if(image==nil && (image=PDThemeIcon(name))!=nil)
+    return image;
    if(image==nil){
     NSArray *bundles=[self _checkBundles];
     int      i,count=[bundles count];
 
     for(i=0;i<count;i++){
      NSBundle *bundle=[bundles objectAtIndex:i];
-     NSString *path=[bundle pathForImageResource:name];
+     NSString *path;
+
+     // the bundle's asset catalog comes before its loose image files
+     if((image=PDAssetCatalogImageNamed(bundle,name))!=nil){
+      [image setName:name];
+      break;
+     }
+     path=[bundle pathForImageResource:name];
 
      if(path!=nil){
          image=[[[NSImage alloc] initWithContentsOfFile:path] autorelease];
@@ -695,7 +705,28 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
    [self lockFocusOnRepresentation:nil];
 }
 
+-(void)lockFocusFlipped:(BOOL)flipped {
+   [self _lockFocusOnRepresentation:nil flipped:flipped];
+}
+
 -(void)lockFocusOnRepresentation:(NSImageRep *)representation {
+   [self _lockFocusOnRepresentation:representation flipped:[self isFlipped]];
+}
+
+// the contexts current before each lockFocus on this thread, NSNull for none. unlockFocus makes the last one current
+// again itself: +saveGraphicsState pushes nothing when no context is current, so its pop would take another entry
+static NSMutableArray *focusOuterStack(void) {
+   NSMutableDictionary *shared=[[NSThread currentThread] threadDictionary];
+   NSMutableArray      *stack=[shared objectForKey:@"NSImage.focusOuter"];
+
+   if(stack==nil){
+    stack=[NSMutableArray array];
+    [shared setObject:stack forKey:@"NSImage.focusOuter"];
+   }
+   return stack;
+}
+
+-(void)_lockFocusOnRepresentation:(NSImageRep *)representation flipped:(BOOL)flipped {
    NSGraphicsContext *context=nil;
    CGContextRef       graphicsPort;
 
@@ -732,33 +763,34 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
     return;
    }
 
-   [NSGraphicsContext saveGraphicsState];
+   NSGraphicsContext *outer=[NSGraphicsContext currentContext];
+   [focusOuterStack() addObject:outer!=nil?(id)outer:(id)[NSNull null]];
    [NSGraphicsContext setCurrentContext:context];
 
    graphicsPort=NSCurrentGraphicsPort();
    CGContextSaveGState(graphicsPort);
    CGContextClipToRect(graphicsPort,NSMakeRect(0,0,[representation size].width,[representation size].height));
 
-        // Some fake view, just so the context knows if it's flipped or not
-        NSView *view = [[[NSImageCacheView alloc] initWithFlipped:[self isFlipped]] autorelease];
-    [[context focusStack] addObject:self];
+   // a stand-in focus view, so the context reports the flippedness to text and image drawing
+   [[context focusStack] addObject:[[[NSImageCacheView alloc] initWithFlipped:flipped] autorelease]];
 
-        if([self isFlipped]){
+   if(flipped){
     CGAffineTransform flip={1,0,0,-1,0,[self size].height};
     CGContextConcatCTM(graphicsPort,flip);
    }
-
 }
 
 -(void)unlockFocus {
-        // Remove the pushed view
-        [[[NSGraphicsContext currentContext] focusStack] removeLastObject];
+   NSMutableArray *outers=focusOuterStack();
+   id              outer=[[[outers lastObject] retain] autorelease];
 
-        CGContextRef graphicsPort=NSCurrentGraphicsPort();
+   [[[NSGraphicsContext currentContext] focusStack] removeLastObject];
+   CGContextRestoreGState(NSCurrentGraphicsPort());
 
-   CGContextRestoreGState(graphicsPort);
-
-   [NSGraphicsContext restoreGraphicsState];
+   if(outer!=nil){
+    [outers removeLastObject];
+    [NSGraphicsContext setCurrentContext:outer==[NSNull null]?nil:outer];
+   }
 }
 
 -(BOOL)drawRepresentation:(NSImageRep *)representation inRect:(NSRect)rect {

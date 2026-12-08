@@ -12,11 +12,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFont, NSImage, NSView;
 
-typedef enum {
+NS_ASSUME_NONNULL_BEGIN
+
+
+typedef NS_ENUM(NSUInteger, NSCellType) {
     NSNullCellType,
     NSTextCellType,
     NSImageCellType
-} NSCellType;
+};
 
 enum {
     NSAnyType = 0,
@@ -36,6 +39,8 @@ typedef enum {
     NSImageBelow = 4,
     NSImageAbove = 5,
     NSImageOverlaps = 6,
+    NSImageLeading = 7,
+    NSImageTrailing = 8,
 } NSCellImagePosition;
 
 typedef enum {
@@ -137,8 +142,8 @@ enum {
 
 #pragma mark -
 
-- initTextCell:(NSString *)string;
-- initImageCell:(NSImage *)image;
+- (instancetype)initTextCell:(NSString *)string;
+- (instancetype)initImageCell:(NSImage *)image;
 
 - (NSView *)controlView;
 - (NSCellType)type;
@@ -190,7 +195,7 @@ enum {
 - (BOOL)allowsMixedState;
 - (void)setAllowsMixedState:(BOOL)allow;
 
-- (void)setTarget:target;
+- (void)setTarget:(id)target;
 - (void)setAction:(SEL)action;
 - (void)setTag:(int)tag;
 - (void)setEntryType:(int)type;
@@ -266,3 +271,6 @@ enum {
 @end
 
 void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill, NSImage *endCap, BOOL vertical, NSCompositingOperation operation, CGFloat alpha, BOOL flipped);
+
+
+NS_ASSUME_NONNULL_END

@@ -25,13 +25,16 @@
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSGraphics.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 extern NSString * const NSScreenColorSpaceDidChangeNotification;
 
 @interface NSScreen : NSObject
 
-@property(class, strong, readonly) NSScreen *mainScreen;
-@property(class, strong, readonly) NSScreen *deepestScreen;
-@property(class, copy, readonly) NSArray *screens;
+@property(class, strong, readonly, nullable) NSScreen *mainScreen;
+@property(class, strong, readonly, nullable) NSScreen *deepestScreen;
+@property(class, copy, readonly) NSArray<NSScreen *> *screens;
 @property(class, readonly) BOOL screensHaveSeparateSpaces;
 
 @property(readonly) NSWindowDepth depth;
@@ -53,3 +56,6 @@ extern NSString * const NSScreenColorSpaceDidChangeNotification;
 -(NSRect)convertRectToBacking:(NSRect)rect;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

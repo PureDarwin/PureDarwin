@@ -4,6 +4,9 @@
 #import <AppKit/NSAccessibilityElement.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
+#include <objc/runtime.h>
+
+static char kA11yIdentKey, kA11yHelpKey, kA11yTitleKey;
 
 @implementation NSAccessibilityElement
 
@@ -88,6 +91,35 @@
 
 - (BOOL)isAccessibilityElement {
     return YES;
+}
+
+
+- (BOOL)accessibilityIsIgnored {
+    return NO;
+}
+
+- (NSString *)accessibilityIdentifier {
+    return objc_getAssociatedObject(self, &kA11yIdentKey);
+}
+
+- (void)setAccessibilityIdentifier:(NSString *)identifier {
+    objc_setAssociatedObject(self, &kA11yIdentKey, identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *)accessibilityHelp {
+    return objc_getAssociatedObject(self, &kA11yHelpKey);
+}
+
+- (void)setAccessibilityHelp:(NSString *)help {
+    objc_setAssociatedObject(self, &kA11yHelpKey, help, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *)accessibilityTitle {
+    return objc_getAssociatedObject(self, &kA11yTitleKey);
+}
+
+- (void)setAccessibilityTitle:(NSString *)title {
+    objc_setAssociatedObject(self, &kA11yTitleKey, title, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end

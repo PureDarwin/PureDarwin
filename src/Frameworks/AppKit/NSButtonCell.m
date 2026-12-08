@@ -30,6 +30,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSSound.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/PDControlDrawing.h>
+#import <AppKit/NSInterfaceTheme.h>
+#import <AppKit/NSShadow.h>
+
+// leading and trailing are left and right in a left-to-right layout
+static NSCellImagePosition physicalPosition(NSCellImagePosition position) {
+   return position==NSImageLeading ? NSImageLeft : position==NSImageTrailing ? NSImageRight : position;
+}
 
 @implementation NSButtonCell
 
@@ -816,6 +823,17 @@ static NSUInteger sizeIndex(NSControlSize size) {
    return (size==NSSmallControlSize) ? 1 : (size==NSMiniControlSize) ? 2 : 0;
 }
 
+// the room a push button's frame holds around the bezel it draws, the shadow macOS puts there, which layout takes off
+-(NSSize)_alignmentInsets {
+   if(![self _isModernPushBezel] || ([self image]!=nil && [self imagePosition]!=NSNoImage && ![self isKindOfClass:[NSPopUpButtonCell class]]))
+    return NSMakeSize(0,0);
+   static const CGFloat dx[3]={ 10, 8, 4 };
+   static const CGFloat dy[3]={ 6, 5, 3 };
+   NSUInteger i=sizeIndex(_controlSize);
+
+   return NSMakeSize(dx[i],dy[i]);
+}
+
 -(BOOL)_isModernPushBezel {
    BOOL radio;
 
@@ -856,6 +874,30 @@ static NSRect pushTitleRect(NSRect frame,NSUInteger i) {
    static const CGFloat height[3]={ 16, 14, 11 };
 
    return NSMakeRect(frame.origin.x,NSMinY(frame)+floor((frame.size.height-base[i])/2),frame.size.width,height[i]);
+}
+
+// the side insets of the title rect macOS reports, 14 and 15 points at regular size from 72 wide on
+static void pushTitleInsets(CGFloat width,NSUInteger i,CGFloat *left,CGFloat *right) {
+   if(i==0){
+    *left=(width>=72) ? 15 : 14;
+    *right=(width>=71) ? 15 : 14;
+   }
+   else
+    *left=*right=(i==1) ? 12 : 7;
+}
+
+-(NSRect)titleRectForBounds:(NSRect)rect {
+   CGFloat left,right;
+   NSUInteger i=sizeIndex(_controlSize);
+   NSRect result;
+
+   if(![self _isModernPushBezel] || ([self image]!=nil && [self imagePosition]!=NSNoImage) || [self isKindOfClass:[NSPopUpButtonCell class]])
+    return [super titleRectForBounds:rect];
+   result=pushTitleRect(rect,i);
+   pushTitleInsets(rect.size.width,i,&left,&right);
+   result.origin.x+=left;
+   result.size.width=MAX(rect.size.width-left-right,0);
+   return result;
 }
 
 // the bezel styles drawn by PDDrawBezelStyle, the disclosure triangle and the help button
@@ -932,9 +974,14 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
 
    if([self imagePosition]==NSImageLeft && isToggleImage([self image],&radio)){
     CGFloat size=kToggleBox[i];
-    NSRect box=PDRectFromTop(NSMakeRect(frame.origin.x+kToggleBoxInset[i],frame.origin.y,size,frame.size.height),c.flipped,floor((frame.size.height-size)/2),size);
-    BOOL pressed=[self isHighlighted];
     CGFloat titleX=frame.origin.x+kToggleTitleInset[i];
+    NSAttributedString *plain=[self attributedTitle];
+    CGFloat line=ceil([font ascender]-[font descender]);
+    // a title wider than its row wraps when the frame has room for a second line, the box stays on the first
+    BOOL multi=[self wraps] && ceil([plain size].width)>NSMaxX(frame)-titleX && frame.size.height>=2*line;
+    CGFloat boxTop=multi ? floor((MAX(line+2,kToggleBox[i]+4)-size)/2) : floor((frame.size.height-size)/2);
+    NSRect box=PDRectFromTop(NSMakeRect(frame.origin.x+kToggleBoxInset[i],frame.origin.y,size,frame.size.height),c.flipped,boxTop,size);
+    BOOL pressed=[self isHighlighted];
     NSRect titleRect;
 
     if(radio)
@@ -943,8 +990,18 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
      PDDrawCheckBox(c,box,[self state],[self isEnabled],pressed);
     title=[self _modernTitle:[self attributedTitle] onAccent:NO];
     if([title length]){
-     titleRect=titleLineRect(title,font,titleX,NSMaxX(frame)-titleX,NSMidY(box),1.3,c.flipped);
-     [self drawTitle:title withFrame:titleRect inView:controlView];
+     titleRect=titleLineRect(title,font,titleX,NSMaxX(frame)-titleX,NSMidY(box),0.3,c.flipped);
+     if(multi){
+      if(c.flipped)
+       titleRect.size.height=NSMaxY(frame)-titleRect.origin.y;
+      else {
+       titleRect.size.height+=titleRect.origin.y-frame.origin.y;
+       titleRect.origin.y=frame.origin.y;
+      }
+      [title _clipAndDrawInRect:titleRect truncatingTail:NO];
+     }
+     else
+      [self drawTitle:title withFrame:titleRect inView:controlView];
     }
     return YES;
    }
@@ -986,10 +1043,10 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
     return YES;
    }
 
-   if([self _isModernPushBezel] && ([self image]==nil || [self imagePosition]==NSNoImage)){
+   // a popup with an item icon keeps this drawing, the icon sits at the leading edge before the title
+   if([self _isModernPushBezel] && ([self image]==nil || [self imagePosition]==NSNoImage || [self isKindOfClass:[NSPopUpButtonCell class]])){
     NSRect bezel=[self _modernBezelRectForFrame:frame flipped:c.flipped];
     BOOL onAccent=[self _isModernDefault:controlView] && c.active && [self isEnabled] && _bezelStyle!=NSRegularSquareBezelStyle;
-    CGFloat pad=(i==2) ? 4 : 9;
     NSRect body=PDRectFromTop(bezel,c.flipped,1,bezel.size.height-2);
     NSRect titleRect;
 
@@ -1004,10 +1061,20 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
       [style setLineBreakMode:NSLineBreakByTruncatingTail];
       [left addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0,[left length])];
       title=left;
-      titleRect=titleLineRect(title,font,NSMinX(bezel)+9,NSMinX(box)-4-(NSMinX(bezel)+9),NSMidY(body),-0.5,c.flipped);
+      CGFloat titleX=NSMinX(bezel)+9;
+
+      if([self image]!=nil){
+       [self drawImage:[self image] withFrame:NSMakeRect(titleX,NSMidY(body)-8,16,16) inView:controlView];
+       titleX+=21;
+      }
+      titleRect=titleLineRect(title,font,titleX,NSMinX(box)-4-titleX,NSMidY(body),-0.5,c.flipped);
      }
-     else
-      titleRect=titleLineRect(title,font,NSMinX(bezel)+pad,bezel.size.width-2*pad,NSMidY(pushTitleRect(frame,i)),0.5,c.flipped);
+     else {
+      NSRect room=[self titleRectForBounds:frame];
+
+      // the face is a little wider than macOS draws a title in, so a title that nearly fills the room keeps the bezel's margin to itself
+      titleRect=titleLineRect(title,font,NSMinX(room)-2,room.size.width+4,NSMidY(pushTitleRect(frame,i)),0.5,c.flipped);
+     }
      [self drawTitle:title withFrame:titleRect inView:controlView];
     }
     return YES;
@@ -1044,6 +1111,11 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
     NSRect bezel=[self _modernBezelRectForFrame:frame flipped:c.flipped];
 
     PDDrawPushBezel(c,bezel,accent,pressed,[self isEnabled]);
+    // a pulsing default button asks to be drawn again a frame later
+    if(accent && !pressed && [self isEnabled] && c.active && controlView!=nil && PDThemeHasPart(@"pushButton.default.pulse")){
+     [NSObject cancelPreviousPerformRequestsWithTarget:controlView selector:@selector(_pdThemePulse) object:nil];
+     [controlView performSelector:@selector(_pdThemePulse) withObject:nil afterDelay:1.0/20];
+    }
     if([self isKindOfClass:[NSPopUpButtonCell class]] && [(NSPopUpButtonCell *)self arrowPosition]!=NSPopUpNoArrow)
      PDDrawArrowBox(c,[self _modernArrowBoxForBezel:bezel flipped:c.flipped],![(NSPopUpButtonCell *)self pullsDown],[self isEnabled]);
     return;
@@ -1149,7 +1221,28 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
 -(NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)titleRect inView:(NSView *)controlView {
     PD_TRACE(@"%@ drawTitle \"%@\" rect=%@",[self class],[title string],NSStringFromRect(titleRect));
 
+    // a theme's text shadow or emboss under button titles
+    NSShadow *textShadow=PDThemeTextShadow(@"buttonTitle");
+
+    if(textShadow!=nil){
+     [NSGraphicsContext saveGraphicsState];
+     [textShadow set];
+    }
+    // a part's own title size
+    CGFloat fontSize=[self _pdThemePart] ? PDThemePartMetric([self _pdThemePart],@"fontSize") : 0;
+
+    if(fontSize>0 && [title length]>0){
+     NSMutableAttributedString *sized=[[title mutableCopy] autorelease];
+     NSFont *font=[title attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] ?: [self font];
+     CGFloat grow=fontSize-[font pointSize];
+
+     [sized addAttribute:NSFontAttributeName value:[NSFont fontWithName:[font fontName] size:fontSize] ?: font range:NSMakeRange(0,[sized length])];
+     title=sized;
+     titleRect=NSInsetRect(titleRect,0,-ceil(MAX(0,grow)/2));
+    }
     [title _clipAndDrawInRect:titleRect];
+    if(textShadow!=nil)
+     [NSGraphicsContext restoreGraphicsState];
 
     BOOL drawDottedRect=NO;
 
@@ -1246,7 +1339,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
    NSSize              titleSize=[title size];
     NSRect              titleRect=[self titleRectForBounds:frame];
    BOOL                drawImage=YES,drawTitle=YES;
-   NSCellImagePosition imagePosition=[self imagePosition];
+   NSCellImagePosition imagePosition=physicalPosition([self imagePosition]);
 
    if([self isTransparent])
     return;
@@ -1373,7 +1466,41 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
      }
      }
 
--(NSSize)cellSize  {
+// a theme may scale every button and its padding
+// the theme part a bordered button is drawn with, for its own metrics
+-(NSString *)_pdThemePart {
+   static NSString *names[16]={ nil, @"pushButton", nil, nil, nil, nil, @"shadowlessSquareButton", @"circularButton", @"texturedSquareButton", nil,
+                                @"smallSquareButton", @"texturedRoundedButton", @"roundRectButton", @"recessedButton", @"disclosureButton", @"inlineButton" };
+   NSUInteger style=[self bezelStyle];
+
+   if(![self isBordered] || style>=16)
+    return nil;
+   return names[style];
+}
+
+-(NSSize)cellSize {
+   NSSize size=[self _pdCellSize];
+   CGFloat scale=PDThemeMetric(@"controlScale");
+   NSString *part=[self _pdThemePart];
+
+   // a part's own height and side padding
+   if(part!=nil){
+    CGFloat height=PDThemePartMetric(part,@"height"), padding=PDThemePartMetric(part,@"padding");
+
+    if(height>0)
+     size.height=height;
+    if(padding>0)
+     size.width+=2*padding;
+   }
+
+   if(scale>0 && scale!=1){
+    size.width=ceil(size.width*scale);
+    size.height=ceil(size.height*scale);
+   }
+   return size;
+}
+
+-(NSSize)_pdCellSize  {
    NSSize              result=NSMakeSize(0,0);
    BOOL                radio;
 
@@ -1413,7 +1540,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     }else {
         titleSize=[title size];
    }
-   switch([self imagePosition]){
+   switch(physicalPosition([self imagePosition])){
 
     case NSNoImage:
      result=titleSize;
@@ -1486,4 +1613,10 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
    NSUnimplementedMethod();
 }
 
+@end
+
+@implementation NSView (PDThemePulse)
+-(void)_pdThemePulse {
+   [self setNeedsDisplay:YES];
+}
 @end

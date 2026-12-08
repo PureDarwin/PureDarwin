@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColor.h>
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSInterfaceTheme.h>
 
 // Note: This file contains a few minor adjustments to get it pixel-accurate on Win32.
 //       Those occurences are marked with "Should...".
@@ -36,7 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return singleton;
 }
 
-- (id)initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(unsigned)backing defer:(BOOL)defer
+- (id)initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer
 {
     [super initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer];
     _textField = [[NSTextField alloc] initWithFrame:contentRect]; // Will be adjusted later.
@@ -45,7 +46,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_textField setEditable:NO];
     [_textField setBordered:NO];
     [_textField setBezeled:NO];
-    [self setBackgroundColor:[NSColor colorWithDeviceRed:1. green:1. blue:.88 alpha:1.]];
+    [self setBackgroundColor:PDThemeColor(@"toolTipBackground",NO) ?: [NSColor colorWithDeviceRed:1. green:1. blue:.88 alpha:1.]];
+    if(PDThemeColor(@"toolTipText",NO)!=nil)
+     [_textField setTextColor:PDThemeColor(@"toolTipText",NO)];
     [_backgroundView setWindowBorderType:NSWindowToolTipBorderType];
     [[self contentView] addSubview:_textField];
 

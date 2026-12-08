@@ -16,7 +16,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 
+@interface NSButtonCell (NSButtonAlignment)
+-(NSSize)_alignmentInsets;
+@end
+
 @implementation NSButton
+
+// a push button's frame has room for the shadow around its bezel, which is not part of what layout aligns
+-(NSRect)alignmentRectForFrame:(NSRect)frame {
+   NSSize in=[[self cell] respondsToSelector:@selector(_alignmentInsets)] ? [(NSButtonCell *)[self cell] _alignmentInsets] : NSMakeSize(0,0);
+
+   return NSInsetRect(frame,in.width,in.height);
+}
+
+-(NSRect)frameForAlignmentRect:(NSRect)rect {
+   NSSize in=[[self cell] respondsToSelector:@selector(_alignmentInsets)] ? [(NSButtonCell *)[self cell] _alignmentInsets] : NSMakeSize(0,0);
+
+   return NSInsetRect(rect,-in.width,-in.height);
+}
 
 // the red look macOS gives a destructive button, kept so callers read it back
 static char hasDestructiveActionKey;

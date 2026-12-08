@@ -8,6 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSActionCell.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSTickMarkBelow = 0,
     NSTickMarkAbove = 1,
@@ -72,3 +75,6 @@ typedef enum {
 - (void)drawKnob:(NSRect)rect;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

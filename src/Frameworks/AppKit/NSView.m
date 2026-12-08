@@ -224,6 +224,19 @@ static BOOL NSViewLayersEnabled=NO;
    [super dealloc];
 }
 
+// the update runs in its own pool, contexts released during it go when the pool does
+static void updateLayerDeferringReleases(NSView *view) {
+   @autoreleasepool {
+      O2ContextBeginDeferringReleases();
+      @try {
+         [view updateLayer];
+      }
+      @finally {
+         O2ContextEndDeferringReleases();
+      }
+   }
+}
+
 static void invalidateTransform(NSView *self){
    self->_validTransforms=NO;
    self->_validTrackingAreas=NO;
@@ -944,6 +957,8 @@ static void updateMetalLayer(NSView *self){
     if(_superview!=nil)
         layerFrame=[_superview convertRect:layerFrame toView:nil];
 
+    if(_layer!=nil && !isSurfaceLayer(_layer))
+        configureLayerGeometry(self);
     [_layerContext setFrame:layerFrame];
 
    invalidateTransform(self);
@@ -987,6 +1002,8 @@ static void updateMetalLayer(NSView *self){
 -(void)setBounds:(NSRect)bounds {
     if (!NSEqualRects(bounds, _bounds)) {
         _bounds=bounds;
+        if(_layer!=nil && !isSurfaceLayer(_layer))
+            configureLayerGeometry(self);
         invalidateTransform(self);
 
         [_window invalidateCursorRectsForView:self]; // this also invalidates tracking areas
@@ -1026,8 +1043,11 @@ static void updateMetalLayer(NSView *self){
    _postsNotificationOnBoundsChange=flag;
 }
 
+void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
+
 -(void)_setWindow:(NSWindow *)window {
     if (_window != window) {
+        BOOL wasShown = [_window isVisible];
         BOOL windowRecalulatesKeyViewLoop = [window autorecalculatesKeyViewLoop];
         if (windowRecalulatesKeyViewLoop)
             [self setNextKeyView:nil];
@@ -1045,6 +1065,9 @@ static void updateMetalLayer(NSView *self){
             [_window recalculateKeyViewLoop];
 
         [self viewDidMoveToWindow];
+        // subviews were moved above, so only this view's controller is told here
+        if ([window isVisible] != wasShown)
+            PDViewControllersAppear(self, [window isVisible], NO);
         updateMetalLayer(self);
         // constraints and layout code of a view that joins a window run once it is there
         if(window!=nil && [self superview]!=nil)
@@ -1066,19 +1089,15 @@ static void updateMetalLayer(NSView *self){
 
    [view retain];
    BOOL wasHidden=[view isHiddenOrHasHiddenAncestor];
-   if([view superview]==self)
+   BOOL movedSuperview=([view superview]!=self);
+   if(!movedSuperview)
     [_subviews removeObjectIdenticalTo:view];
    else{
     [view removeFromSuperview];
     wasHidden=[view isHiddenOrHasHiddenAncestor];
 
-    [view _setWindow:_window];
-
     [view viewWillMoveToSuperview:self];
     [view _setSuperview:self];
-    [view _pdRejoinLayerTree];
-    // _setWindow placed hosted layers before the view had this superview, so place them again
-    [view _pdUpdateMetalLayers];
    }
 
    if(index==NSNotFound)
@@ -1090,7 +1109,12 @@ static void updateMetalLayer(NSView *self){
 
    [self setNeedsDisplayInRect:[view frame]];
 
-   [view viewDidMoveToSuperview];
+   if(movedSuperview){
+    [view _pdRejoinLayerTree];
+    [view viewDidMoveToSuperview];
+    [view _setWindow:_window];
+    [view _pdUpdateMetalLayers];
+   }
    [self didAddSubview:view];
 
    if(_wantsLayer)
@@ -1551,6 +1575,10 @@ static void updateMetalLayer(NSView *self){
 -(void)viewWillStartLiveResize {
     _inLiveResize=YES;
    [_subviews makeObjectsPerformSelector:_cmd];
+}
+
+// the backing scale or colour space changed, subclasses redraw for it
+-(void)viewDidChangeBackingProperties {
 }
 
 -(void)viewDidEndLiveResize {
@@ -2175,8 +2203,11 @@ static void noteInvalidatedWhileDrawing(NSView *self){
 // We removed them for YES to indicate entire view, and NO for obvious reasons
    clearInvalidRects(self);
 
-   if(_needsDisplay)
+   if(_needsDisplay){
+    if(_layer!=nil && !isSurfaceLayer(_layer))
+     [_layer setNeedsDisplay];
     [[self window] setViewsNeedDisplay:YES];
+   }
 }
 
 -(void)setNeedsDisplayInRect:(NSRect)rect {
@@ -2209,6 +2240,8 @@ static void noteInvalidatedWhileDrawing(NSView *self){
    }
 
    _needsDisplay=YES;
+   if(_layer!=nil && !isSurfaceLayer(_layer))
+    [_layer setNeedsDisplayInRect:rect];
    [[self window] setViewsNeedDisplay:YES];
 }
 
@@ -2587,7 +2620,7 @@ static const NSRect *focusDamage;
       if(displaysLayer)
        [(id)self displayLayer:_layer];
       else
-       [self updateLayer];
+       updateLayerDeferringReleases(self);
 
        NSEnumerator *viewEnumerator = [self _subviewsInDisplayOrderEnumerator];
        NSView *child = nil;
@@ -2625,7 +2658,7 @@ static const NSRect *focusDamage;
       else
            // a layer-backed view that updates its layer itself gets -updateLayer in place of -drawRect:
            if(_layer!=nil && [self wantsUpdateLayer])
-               [self updateLayer];
+               updateLayerDeferringReleases(self);
            else
                _NSAppearanceDrawView(self, ^{ [self drawRect:rect]; });
 

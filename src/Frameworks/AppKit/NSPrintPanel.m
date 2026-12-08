@@ -19,7 +19,7 @@
     return _options;
 }
 
--(int)runModal {
+-(NSModalResponse)runModal {
    int result;
    
    [self updateFromPrintInfo];

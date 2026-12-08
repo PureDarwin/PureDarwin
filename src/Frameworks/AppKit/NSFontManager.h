@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFont, NSFontDescriptor, NSFontPanel;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef unsigned NSFontTraitMask;
 
 typedef enum {
@@ -38,6 +41,8 @@ enum {
     NSUnitalicFontMask = 0x01000000,
 };
 
+@class NSMenu;
+
 @interface NSFontManager : NSObject {
     NSFontPanel *_panel;
     id _delegate;
@@ -47,6 +52,7 @@ enum {
     BOOL _isMultiple;
     NSFontAction _currentFontAction;
     int _currentTrait;
+    NSMenu *_fontMenu;
 }
 
 + (NSFontManager *)sharedFontManager;
@@ -57,7 +63,9 @@ enum {
 - delegate;
 - (SEL)action;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
+- (NSMenu *)fontMenu:(BOOL)create;
+- (void)setFontMenu:(NSMenu *)menu;
 - (void)setAction:(SEL)value;
 
 - (NSFontAction)currentFontAction;
@@ -69,14 +77,14 @@ enum {
 
 - (NSArray *)fontDescriptorsInCollection:(NSString *)name;
 
-- (NSArray *)availableFonts;
-- (NSArray *)availableFontFamilies;
+- (NSArray<NSString *> *)availableFonts;
+- (NSArray<NSString *> *)availableFontFamilies;
 - (NSArray *)availableMembersOfFontFamily:(NSString *)name;
 - (NSArray *)availableFontNamesMatchingFontDescriptor:(NSFontDescriptor *)descriptor;
-- (NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits;
+- (NSArray<NSString *> *)availableFontNamesWithTraits:(NSFontTraitMask)traits;
 
 - (BOOL)fontNamed:(NSString *)name hasTraits:(NSFontTraitMask)traits;
-- (NSFont *)fontWithFamily:(NSString *)family traits:(NSFontTraitMask)traits weight:(int)weight size:(CGFloat)size;
+- (nullable NSFont *)fontWithFamily:(NSString *)family traits:(NSFontTraitMask)traits weight:(int)weight size:(CGFloat)size;
 - (int)weightOfFont:(NSFont *)font;
 - (NSFontTraitMask)traitsOfFont:(NSFont *)font;
 
@@ -88,7 +96,7 @@ enum {
 
 - (BOOL)isEnabled;
 - (BOOL)isMultiple;
-- (NSFont *)selectedFont;
+- (nullable NSFont *)selectedFont;
 
 - (void)setSelectedFont:(NSFont *)font isMultiple:(BOOL)isMultiple;
 
@@ -103,16 +111,19 @@ enum {
 
 - (NSDictionary *)convertAttributes:(NSDictionary *)attributes;
 
-- (void)addFontTrait:sender;
-- (void)modifyFont:sender;
-- (void)modifyFontViaPanel:sender;
-- (void)removeFontTrait:sender;
+- (void)addFontTrait:(id)sender;
+- (void)modifyFont:(id)sender;
+- (void)modifyFontViaPanel:(id)sender;
+- (void)removeFontTrait:(id)sender;
 
-- (void)orderFrontFontPanel:sender;
-- (void)orderFrontStylesPanel:sender;
+- (void)orderFrontFontPanel:(id)sender;
+- (void)orderFrontStylesPanel:(id)sender;
 
 @end
 
 @interface NSObject (NSFontManager_delegate)
-- (BOOL)fontManager:sender willIncludeFont:(NSString *)fontName;
+- (BOOL)fontManager:(id)sender willIncludeFont:(NSString *)fontName;
 @end
+
+
+NS_ASSUME_NONNULL_END

@@ -84,6 +84,7 @@ extern void _dispatch_main_queue_callback_4CF(void *);
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -136,6 +137,31 @@ static NSConnection *pdMenuClientConnection;
 static id pdMenuServerProxy;
 static NSString *pdMenuClientName;
 static BOOL pdMenuNeedsPublish = YES;
+static BOOL pdMenuRetryPending;
+static unsigned pdMenuRetryCount;
+static CFAbsoluteTime pdMenuRetryLogged;
+#define PD_MENU_SERVER_RETRY 0.25
+
+// the session runs a menu bar when the user has a MenuBar process, whether or not it answers yet
+static BOOL pdSessionHasMenuBar(void)
+{
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)getuid() };
+    size_t size = 0;
+    BOOL found = NO;
+
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size == 0)
+        return NO;
+    size += size / 4;
+    struct kinfo_proc *procs = malloc(size);
+    if (procs == NULL)
+        return NO;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+        for (size_t i = 0; i < size / sizeof(struct kinfo_proc) && !found; i++)
+            found = strcmp(procs[i].kp_proc.p_comm, "MenuBar") == 0;
+    }
+    free(procs);
+    return found;
+}
 // what the menu bar last got, so an item refreshed to the same state is not sent again
 static NSDictionary *pdMenuLastPublished;
 static NSUInteger pdMenuLastWindowCount;
@@ -1107,6 +1133,8 @@ static NSWindow *serverFocusWindow;
 {
     if (pdIsMenuAgent() || [window isKindOfClass:[NSPanel class]] || [window windowNumber] == 0)
         return;
+    if (pdMenuServerProxy == nil)
+        pdMenuNeedsPublish = YES;
     if (pdMenuNeedsPublish)
         [self _publishMainMenu];
     if (![self _connectToMenuServer])
@@ -1128,6 +1156,7 @@ static NSWindow *serverFocusWindow;
     // a browser page keeps the window as it is, the strip and its resize stall the page loop
     on = NO;
 #endif
+    PDSetInWindowMenusActive(on);
     for (NSWindow *window in [[_windows copy] autorelease])
         [window _pdSetMenuStrip:on && [window _pdWantsMenuStrip]];
 }
@@ -1144,6 +1173,28 @@ static NSWindow *serverFocusWindow;
         return;
     }
     if (![self _connectToMenuServer]) {
+        // with a menu bar in the session the app waits for it, only a session without one gets the strip
+        if (pdSessionHasMenuBar()) {
+            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+
+            // a stuck menu bar shows in the log, once at the start and every 10 s after
+            pdMenuRetryCount++;
+            if (pdMenuRetryCount == 1 || now - pdMenuRetryLogged >= 10) {
+                NSLog(@"NSApplication: %@ retrying the menu bar server, attempt %u", [[NSProcessInfo processInfo] processName], pdMenuRetryCount);
+                pdMenuRetryLogged = now;
+            }
+            // a process with no window on screen or no menu of its own, a GPU helper say, waits for one to activate
+            // the run loop stops asking too, a window taking focus asks again
+            if ([self activationPolicy] != NSApplicationActivationPolicyRegular || ![self _pdHasVisibleWindow]) {
+                pdMenuNeedsPublish = NO;
+                return;
+            }
+            if (!pdMenuRetryPending) {
+                pdMenuRetryPending = YES;
+                [self performSelector:@selector(_pdRetryPublishMainMenu) withObject:nil afterDelay:PD_MENU_SERVER_RETRY];
+            }
+            return;
+        }
         if (!pdMenuLoggedWaitingForServer) {
             NSLog(@"NSApplication: waiting for the menu bar server");
             pdMenuLoggedWaitingForServer = YES;
@@ -1152,6 +1203,7 @@ static NSWindow *serverFocusWindow;
         return;
     }
     [self _pdSetInWindowMenus:NO];
+    pdMenuRetryCount = 0;
 
     NSDictionary *menuData = pdSerializeMenu(_mainMenu);
     BOOL published = NO;
@@ -1207,6 +1259,21 @@ static NSWindow *serverFocusWindow;
 // an item title, state or enabled flag changed, the menu bar gets the menu again
 -(void)_pdMenuItemChanged {
     pdMenuNeedsPublish = YES;
+}
+
+- (BOOL)_pdHasVisibleWindow
+{
+    for (NSWindow *window in _windows)
+        if ([window isVisible])
+            return YES;
+    return NO;
+}
+
+- (void)_pdRetryPublishMainMenu
+{
+    pdMenuRetryPending = NO;
+    pdMenuNeedsPublish = YES;
+    [self _publishMainMenu];
 }
 
 // the old connection points at a menu bar that is gone, the key window app is the active one
@@ -1952,7 +2019,7 @@ static void dumpViewTree(NSView *view,int depth){
    // the menu bar never asks, so enabled states are revalidated here a few times a second
    // and a change goes out with the next publish
    // a big menu can take seconds to validate, the wait grows with it so drawing and events still get their share
-   if (_mainMenu != nil && now >= pdMenuNextValidate) {
+   if (_mainMenu != nil && [_modalStack count] == 0 && now >= pdMenuNextValidate) {
     [_mainMenu update];
     NSTimeInterval spent = [NSDate timeIntervalSinceReferenceDate] - now;
     pdMenuNextValidate = now + MIN(MAX(0.25, spent * 8), 30.0);
@@ -2043,12 +2110,28 @@ static void dumpViewTree(NSView *view,int depth){
 }
 
 -_searchForAction:(SEL)action responder:target {
+   return [self _searchForAction:action responder:target sender:nil];
+}
+
+// a responder that does not implement the action can name another object that does
+static id PDSupplementalTarget(id responder,SEL action,id sender) {
+   if(![responder respondsToSelector:@selector(supplementalTargetForAction:sender:)])
+    return nil;
+   id other=[responder supplementalTargetForAction:action sender:sender];
+   return [other respondsToSelector:action]?other:nil;
+}
+
+-_searchForAction:(SEL)action responder:target sender:sender {
   // Search a responder chain
 
    while (target != nil) {
+    id supplemental;
 
     if ([target respondsToSelector:action])
      return target;
+
+    if((supplemental=PDSupplementalTarget(target,action,sender))!=nil)
+     return supplemental;
 
     if([target respondsToSelector:@selector(nextResponder)])
      target = [target nextResponder];
@@ -2060,6 +2143,10 @@ static void dumpViewTree(NSView *view,int depth){
 }
 
 -_searchForAction:(SEL)action window:(NSWindow *)window {
+   return [self _searchForAction:action window:window sender:nil];
+}
+
+-_searchForAction:(SEL)action window:(NSWindow *)window sender:sender {
  // Search a windows responder chain and window
  // The window check is done seperately from the responder chain
  // in case the responder chain is broken
@@ -2070,7 +2157,7 @@ static void dumpViewTree(NSView *view,int depth){
 //  An NSWindow's delegate should be the document
 // - This probably means the windowController check is duplicative, but need to make the next responder is window controller
 
-   id check=[self _searchForAction:action responder:[window firstResponder]];
+   id check=[self _searchForAction:action responder:[window firstResponder] sender:sender];
 
    if(check!=nil)
     return check;
@@ -2080,6 +2167,9 @@ static void dumpViewTree(NSView *view,int depth){
 
    if ([[window windowController] respondsToSelector:action])
     return [window windowController];
+
+   if((check=PDSupplementalTarget([window delegate],action,sender))!=nil)
+    return check;
 
    return nil;
 }
@@ -2091,20 +2181,20 @@ static void dumpViewTree(NSView *view,int depth){
 -targetForAction:(SEL)action to:target from:sender {
   if (target == nil)
     {
-      target = [self _searchForAction:action window:[self keyWindow]];
+      target = [self _searchForAction:action window:[self keyWindow] sender:sender];
       if (target)
         return target;
 
       if ([self mainWindow] != [self keyWindow])
         {
-          target = [self _searchForAction:action window:[self mainWindow]];
+          target = [self _searchForAction:action window:[self mainWindow] sender:sender];
           if (target)
             return target;
         }
     }
   else
     {
-      target = [self _searchForAction:action responder:target];
+      target = [self _searchForAction:action responder:target sender:sender];
       if (target)
         return target;
     }
@@ -2121,6 +2211,14 @@ static void dumpViewTree(NSView *view,int depth){
 
   if([documentController respondsToSelector:action])
     return documentController;
+
+  id supplemental;
+  if((supplemental=PDSupplementalTarget(self,action,sender))!=nil)
+    return supplemental;
+  if((supplemental=PDSupplementalTarget([self delegate],action,sender))!=nil)
+    return supplemental;
+  if((supplemental=PDSupplementalTarget(documentController,action,sender))!=nil)
+    return supplemental;
 
   return nil;
 }
@@ -2921,7 +3019,7 @@ int NSApplicationMain(int argc, const char *argv[]) {
 }
 
 void NSUpdateDynamicServices(void) {
-    NSUnimplementedFunction();
+    // no dynamic services registry yet
 }
 
 BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {

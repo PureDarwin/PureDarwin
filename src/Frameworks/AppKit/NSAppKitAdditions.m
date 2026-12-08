@@ -260,8 +260,8 @@ NSString *const NSWorkspaceDidWakeNotification = @"NSWorkspaceDidWakeNotificatio
 NSString *const NSWorkspaceWillSleepNotification = @"NSWorkspaceWillSleepNotification";
 NSString *const NSWorkspaceDidRenameVolumeNotification = @"NSWorkspaceDidRenameVolumeNotification";
 NSString *const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
-NSString *const NSWorkspaceLaunchConfigurationAppleEvent = @"NSWorkspaceLaunchConfigurationAppleEvent";
 NSString *const NSWorkspaceLaunchConfigurationEnvironment = @"NSWorkspaceLaunchConfigurationEnvironment";
+NSString *const NSWorkspaceLaunchConfigurationAppleEvent = @"NSWorkspaceLaunchConfigurationAppleEvent";
 const CGFloat NSViewNoIntrinsicMetric = -1;
 
 // the view's rectangle in screen coordinates, the frame the accessibility tree reports
@@ -377,3 +377,101 @@ NSString *const NSVCardPboardType = @"Apple VCard pasteboard type";
 - (void)markedTextSelectionChanged:(NSRange)newSel client:(id)client { }
 - (NSString *)localizedInputManagerName { return nil; }
 @end
+
+// accessibility, binding, font style, image, scroll view, speech and sheet names other apps link
+NSString *const NSAccessibilityAnnotationElement = @"AXAnnotationElement";
+NSString *const NSAccessibilityAnnotationLabel = @"AXAnnotationLabel";
+NSString *const NSAccessibilityAnnotationLocation = @"AXAnnotationLocation";
+NSString *const NSAccessibilityAnnotationTextAttribute = @"AXAnnotationTextAttribute";
+NSString *const NSAccessibilityAutocorrectedTextAttribute = @"AXAutocorrected";
+NSString *const NSAccessibilityCustomTextAttribute = @"AXCustomContent";
+NSString *const NSAccessibilityLanguageTextAttribute = @"AXLanguageText";
+NSString *const NSAccessibilityListItemIndexTextAttribute = @"AXListItemIndex";
+NSString *const NSAccessibilityListItemLevelTextAttribute = @"AXListItemLevel";
+NSString *const NSAccessibilityListItemPrefixTextAttribute = @"AXListItemPrefix";
+NSString *const NSAccessibilityTextAlignmentAttribute = @"AXTextAlignment";
+NSString *const NSAccessibilityUIElementsKey = @"AXUIElementsKey";
+NSString *const NSAllowsNullArgumentBindingOption = @"NSAllowsNullArgument";
+NSString *const NSContentArrayBinding = @"contentArray";
+NSString *const NSPredicateBinding = @"predicate";
+NSString *const NSPredicateFormatBindingOption = @"NSPredicateFormat";
+NSString *const NSValidatesImmediatelyBindingOption = @"NSValidatesImmediately";
+NSString *const NSCollectionElementKindSectionFooter = @"UICollectionElementKindSectionFooter";
+NSString *const NSCollectionElementKindSectionHeader = @"UICollectionElementKindSectionHeader";
+NSString *const NSFontDescriptorSystemDesignDefault = @"NSCTFontUIFontDesignDefault";
+NSString *const NSFontDescriptorSystemDesignMonospaced = @"NSCTFontUIFontDesignMonospaced";
+NSString *const NSFontDescriptorSystemDesignRounded = @"NSCTFontUIFontDesignRounded";
+NSString *const NSFontDescriptorSystemDesignSerif = @"NSCTFontUIFontDesignSerif";
+NSString *const NSFontTextStyleBody = @"UICTFontTextStyleBody";
+NSString *const NSFontTextStyleCallout = @"UICTFontTextStyleCallout";
+NSString *const NSFontTextStyleCaption1 = @"UICTFontTextStyleCaption1";
+NSString *const NSFontTextStyleCaption2 = @"UICTFontTextStyleCaption2";
+NSString *const NSFontTextStyleFootnote = @"UICTFontTextStyleFootnote";
+NSString *const NSFontTextStyleHeadline = @"UICTFontTextStyleHeadline";
+NSString *const NSFontTextStyleLargeTitle = @"UICTFontTextStyleTitle0";
+NSString *const NSFontTextStyleSubheadline = @"UICTFontTextStyleSubhead";
+NSString *const NSFontTextStyleTitle1 = @"UICTFontTextStyleTitle1";
+NSString *const NSFontTextStyleTitle2 = @"UICTFontTextStyleTitle2";
+NSString *const NSFontTextStyleTitle3 = @"UICTFontTextStyleTitle3";
+NSString *const NSOutlineViewDisclosureButtonKey = @"NSOutlineViewDisclosureButtonKey";
+NSString *const NSPrintJobSavingFileNameExtensionHidden = @"NSPrintJobSavingFileNameExtensionHidden";
+NSString *const NSScrollViewDidEndLiveMagnifyNotification = @"NSScrollViewDidEndLiveMagnifyNotification";
+NSString *const NSScrollViewDidEndLiveScrollNotification = @"NSScrollViewDidEndLiveScrollNotification";
+NSString *const NSScrollViewDidLiveScrollNotification = @"NSScrollViewDidLiveScrollNotification";
+NSString *const NSScrollViewWillStartLiveMagnifyNotification = @"NSScrollViewWillStartLiveMagnifyNotification";
+NSString *const NSScrollViewWillStartLiveScrollNotification = @"NSScrollViewWillStartLiveScrollNotification";
+NSString *const NSSpeechCharacterModeProperty = @"char";
+NSString *const NSSpeechModeLiteral = @"LTRL";
+NSString *const NSSpeechModeNormal = @"NORM";
+NSString *const NSSpeechStatusOutputPaused = @"NSSpeechStatusOutputPaused";
+NSString *const NSSpeechStatusProperty = @"stat";
+NSString *const NSTextListMarkerDisc = @"{disc}";
+NSString *const NSViewDidUpdateTrackingAreasNotification = @"NSViewDidUpdateTrackingAreasNotification";
+NSString *const NSWindowDidEndSheetNotification = @"NSWindowDidEndSheetNotification";
+NSString *const NSWindowWillBeginSheetNotification = @"NSWindowWillBeginSheetNotification";
+NSString *const NSImageNameGoBackTemplate = @"NSGoBackTemplate";
+NSString *const NSImageNameGoForwardTemplate = @"NSGoForwardTemplate";
+NSString *const NSImageNameLockLockedTemplate = @"NSLockLockedTemplate";
+NSString *const NSImageNameLockUnlockedTemplate = @"NSLockUnlockedTemplate";
+NSString *const NSImageNameMenuMixedStateTemplate = @"NSMenuMixedStateTemplate";
+NSString *const NSImageNameQuickLookTemplate = @"NSQuickLookTemplate";
+NSString *const NSImageNameShareTemplate = @"NSShareTemplate";
+NSString *const NSImageNameTouchBarRotateLeftTemplate = @"NSTouchBarRotateLeftTemplate";
+NSString *const NSImageNameTouchBarRotateRightTemplate = @"NSTouchBarRotateRightTemplate";
+NSString *const NSImageNameTouchBarTextBoldTemplate = @"NSTouchBarTextBoldTemplate";
+NSString *const NSImageNameTouchBarTextItalicTemplate = @"NSTouchBarTextItalicTemplate";
+NSString *const NSImageNameTouchBarTextUnderlineTemplate = @"NSTouchBarTextUnderlineTemplate";
+NSString *const NSImageNameInfo = @"NSInfo";
+
+// binding names, the key paths Cocoa Bindings documents for them
+NSString *const NSContentObjectsBinding = @"contentObjects";
+NSString *const NSContentSetBinding = @"contentSet";
+NSString *const NSContentArrayForMultipleSelectionBinding = @"contentArrayForMultipleSelection";
+NSString *const NSSelectedObjectBinding = @"selectedObject";
+NSString *const NSSelectedObjectsBinding = @"selectedObjects";
+NSString *const NSTextColorBinding = @"textColor";
+NSString *const NSVisibleBinding = @"visible";
+NSString *const NSInsertsNullPlaceholderBindingOption = @"NSInsertsNullPlaceholder";
+
+NSString *const NSImageNameAdvanced = @"NSAdvanced";
+NSString *const NSImageNamePreferencesGeneral = @"NSPreferencesGeneral";
+NSString *const NSImageNameFollowLinkFreestandingTemplate = @"NSFollowLinkFreestandingTemplate";
+NSString *const NSImageNameAudioOutputVolumeHighTemplate = @"NSAudioOutputVolumeHighTemplate";
+NSString *const NSImageNameTouchBarDeleteTemplate = @"NSTouchBarDeleteTemplate";
+NSString *const NSImageNameTouchBarPauseTemplate = @"NSTouchBarPauseTemplate";
+NSString *const NSImageNameTouchBarRecordStopTemplate = @"NSTouchBarRecordStopTemplate";
+NSString *const NSImageNameTouchBarRefreshTemplate = @"NSTouchBarRefreshTemplate";
+
+NSString *const NSWindowDidOrderOnScreenNotification = @"NSWindowDidOrderOnScreenNotification";
+NSString *const NSWindowDidOrderOffScreenNotification = @"NSWindowDidOrderOffScreenNotification";
+NSString *const NSWorkspaceMenuBarAppearanceDidChangeNotification = @"NSWorkspaceMenuBarAppearanceDidChangeNotification";
+NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidChangeNotification";
+NSString *const _NSTextInputContextKeyboardTypeDidChangeNotification = @"_NSTextInputContextKeyboardTypeDidChangeNotification";
+NSString *const NSTableViewRowViewKey = @"NSTableViewRowViewKey";
+NSString *const NSOutlineViewShowHideButtonKey = @"NSOutlineViewShowHideButtonKey";
+NSString *const NSTouchBarItemIdentifierSystemCloseButton = @"NSTouchBarItemIdentifierSystemCloseButton";
+
+NSString *const NSAccessibilityOpenAction = @"AXOpen";
+NSString *const NSAccessibilitySectionObjectKey = @"AXSectionObject";
+NSString *const NSAccessibilitySectionUniqueIDKey = @"AXSectionUniqueID";
+NSString *const NSAccessibilityContentIdentifier = @"AXContentIdentifier";

@@ -751,7 +751,9 @@ static BOOL drawToggleGlyph(NSImage *image,NSRect rect,BOOL enabled,BOOL mixed) 
     groove.origin.y=floor(rect.origin.y+(rect.size.height-4)/2);
    }
 
-   NSDrawGrayBezel(groove, rect);
+   // a flat rounded groove, not the old sunken bezel
+   [[NSColor colorWithCalibratedWhite:drawingDark() ? 1 : 0 alpha:drawingDark() ? 0.2 : 0.1] setFill];
+   [[NSBezierPath bezierPathWithRoundedRect:groove xRadius:2 yRadius:2] fill];
 }
 
 -(void)drawSliderTickInRect:(NSRect)rect {
@@ -772,10 +774,14 @@ static BOOL drawToggleGlyph(NSImage *image,NSRect rect,BOOL enabled,BOOL mixed) 
    else
     arrow=[[[NSInterfacePartDisabledAttributedString alloc] initWithFACharacter:code] autorelease];
       
-   if(highlighted)
-    NSDrawWhiteBezel(rect,clipRect);
-   else
-    NSDrawButton(rect,clipRect);
+   // a rounded white half with a hairline, darker while pressed
+   NSBezierPath *half=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5) xRadius:4 yRadius:4];
+
+   [[NSColor colorWithCalibratedWhite:drawingDark() ? (highlighted ? 0.5 : 0.36) : (highlighted ? 0.85 : 1) alpha:1] setFill];
+   [half fill];
+   [[NSColor colorWithCalibratedWhite:0 alpha:0.18] setStroke];
+   [half setLineWidth:0.5];
+   [half stroke];
       
    rect.origin.x += rect.size.width/2;
    rect.origin.x -= [arrow size].width/2;
@@ -809,9 +815,13 @@ static BOOL drawToggleGlyph(NSImage *image,NSRect rect,BOOL enabled,BOOL mixed) 
 @implementation NSGraphicsStyle (NSBox)
 
 // box borders are the separator hairline macOS 15 draws, whatever the border type
+// stroked, NSFrameRect copies pixels and would print the translucent grey as near black
 -(void)drawBoxWithLineInRect:(NSRect)rect {
-   [[NSColor colorWithCalibratedWhite:drawingDark() ? 1 : 0 alpha:drawingDark() ? 0.16 : 0.12] set];
-   NSFrameRect(rect);
+   NSBezierPath *line=[NSBezierPath bezierPathWithRect:NSInsetRect(rect,0.5,0.5)];
+
+   [[NSColor colorWithCalibratedWhite:drawingDark() ? 1 : 0 alpha:drawingDark() ? 0.16 : 0.12] setStroke];
+   [line setLineWidth:1];
+   [line stroke];
 }
 
 -(void)drawBoxWithBezelInRect:(NSRect)rect clipRect:(NSRect)clipRect {
@@ -977,7 +987,8 @@ static BOOL drawToggleGlyph(NSImage *image,NSRect rect,BOOL enabled,BOOL mixed) 
    NSGraphicsStyle *style = objc_getAssociatedObject(self, &kGraphicsStyleKey);
 
    if (style == nil) {
-      style = [[NSGraphicsStyle alloc] initWithView:self];
+      // the theme picks the class that draws the controls
+      style = [[[[NSInterfaceTheme currentTheme] rendererClass] alloc] initWithView:self];
       objc_setAssociatedObject(self, &kGraphicsStyleKey, style,
                                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       [style release];

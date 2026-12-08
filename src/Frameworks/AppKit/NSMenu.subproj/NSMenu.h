@@ -13,6 +13,9 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 
 @class NSScreen, NSMenu, NSMenuItem, NSWindow, NSEvent, NSView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @protocol NSMenuDelegate;
 
 @interface NSMenu : NSObject <NSCopying> {
@@ -35,24 +38,24 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
  * a menu was shown. */
 - (BOOL)popUpMenuPositioningItem:(NSMenuItem *)item
                       atLocation:(NSPoint)location
-                          inView:(NSView *)view;
+                          inView:(nullable NSView *)view;
 
-- initWithTitle:(NSString *)title;
+- (instancetype)initWithTitle:(NSString *)title;
 
-- (NSMenu *)supermenu;
+- (nullable NSMenu *)supermenu;
 - (NSString *)title;
 - (int)numberOfItems;
-- (NSArray *)itemArray;
+- (NSArray<NSMenuItem *> *)itemArray;
 - (BOOL)autoenablesItems;
 
 - (NSMenuItem *)itemAtIndex:(int)index;
-- (NSMenuItem *)itemWithTag:(int)tag;
-- (NSMenuItem *)itemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)itemWithTag:(int)tag;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
 
 - (int)indexOfItem:(NSMenuItem *)item;
 - (int)indexOfItemWithTag:(int)tag;
 - (int)indexOfItemWithTitle:(NSString *)title;
-- (int)indexOfItemWithRepresentedObject:object;
+- (int)indexOfItemWithRepresentedObject:(id)object;
 - (int)indexOfItemWithTarget:(id)target andAction:(SEL)action;
 - (int)indexOfItemWithSubmenu:(NSMenu *)menu;
 
@@ -85,13 +88,27 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
 
 - (void)setDelegate:(id<NSMenuDelegate>)object;
-- (id<NSMenuDelegate>)delegate;
+- (nullable id<NSMenuDelegate>)delegate;
 
 - (CGFloat)menuBarHeight;
 
 - (NSInteger)userInterfaceLayoutDirection;
 - (void)setUserInterfaceLayoutDirection:(NSInteger)direction;
 
+@end
+
+// what a menu delegate asked to be updated, for each item
+typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
+   NSMenuPropertyItemTitle=1<<0,
+   NSMenuPropertyItemAttributedTitle=1<<1,
+   NSMenuPropertyItemKeyEquivalent=1<<2,
+   NSMenuPropertyItemImage=1<<3,
+   NSMenuPropertyItemEnabled=1<<4,
+   NSMenuPropertyItemAccessibilityDescription=1<<5,
+};
+
+@interface NSMenu (NSMenuProperties)
+-(NSMenuProperties)propertiesToUpdate;
 @end
 
 @interface NSObject (NSMenu_validateItem)
@@ -112,3 +129,6 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 - (BOOL)menu:(NSMenu *)menu updateItem:(NSMenuItem *)item atIndex:(NSInteger)index shouldCancel:(BOOL)shouldCancel;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

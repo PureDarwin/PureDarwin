@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSImage, NSColor, NSEvent;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSCursor : NSObject <NSCoding> {
     NSImage *_image;
     NSPoint _hotSpot;
@@ -45,9 +48,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (void)unhide;
 
 + (void)setHiddenUntilMouseMoves:(BOOL)flag;
+// the pointer moved: a cursor hidden until it does comes back
++ (void)_pdPointerMoved;
 
-- initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot;
-- initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot;
+- (instancetype)initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot;
+- (instancetype)initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot;
 
 - (NSImage *)image;
 - (NSPoint)hotSpot;
@@ -99,3 +104,6 @@ typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
 + (NSCursor *)frameResizeCursorFromPosition:(NSCursorFrameResizePosition)position inDirections:(NSCursorFrameResizeDirections)directions;
 @end
 
+
+
+NS_ASSUME_NONNULL_END

@@ -6,6 +6,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#include <stdio.h>
+#include <stdlib.h>
 #import <AppKit/NSTextContainer.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSTextView.h>
@@ -39,7 +41,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _size=size;
    _textView=nil;
    _layoutManager=nil;
-   _lineFragmentPadding=0;
+   _lineFragmentPadding=5;
    _widthTracksTextView=YES;
    _heightTracksTextView=YES;
    return self;
@@ -50,6 +52,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [super dealloc];
 }
+// the names macOS 10.11 gave the size
+-initWithSize:(NSSize)size {
+   return [self initWithContainerSize:size];
+}
+
+-(NSSize)size {
+   return [self containerSize];
+}
+
+-(void)setSize:(NSSize)size {
+   [self setContainerSize:size];
+}
+
 -(NSSize)containerSize {
    return _size;
 }
@@ -75,6 +90,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setContainerSize:(NSSize)size {
+   if(getenv("PD_TEXTKIT_TRACE"))
+    fprintf(stderr,"PD-TEXTKIT container %p size %gx%g tracks %d/%d\n",self,size.width,size.height,_widthTracksTextView,_heightTracksTextView);
    if(!NSEqualSizes(_size,size)){
     _size=size;
     [_layoutManager textContainerChangedGeometry:self];
@@ -194,17 +211,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         .origin = NSZeroPoint,
         .size = _size
     };
+    // a zero dimension is no limit, as a TextKit 2 container made with -init has
+    if(r.size.width<=0)
+        r.size.width=1e7;
+    if(r.size.height<=0)
+        r.size.height=1e7;
     NSRect result=proposed;
 
-    // We don't want to render outside of our rect
-    r.origin.x += _lineFragmentPadding;
-    r.size.width -= _lineFragmentPadding;
+    // the fragment spans the container, the typesetter keeps the padding free
     result=NSIntersectionRect(r, result);
 
    if(sweep!=NSLineSweepRight || movement!=NSLineMovesDown)
     NSUnimplementedMethod();
 
-   if(result.origin.x+result.size.width>_size.width)
+   if(_size.width>0 && result.origin.x+result.size.width>_size.width)
     result.size.width=_size.width-result.origin.x;
 
     if(result.size.width<=0)

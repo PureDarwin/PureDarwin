@@ -38,6 +38,8 @@ typedef enum {
     NSRect controls;
     NSView *_controlsView;
     NSView *_titlebarContainerView;
+    BOOL _pdSeparatorShown;
+    NSView *_pdSeparatorView;
 }
 
 - (NSWindowBorderType)windowBorderType;

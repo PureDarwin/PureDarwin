@@ -34,7 +34,7 @@ static NSDocumentController *shared=nil;
 
 +sharedDocumentController {
    if(shared==nil){
-    shared = [[NSDocumentController alloc] init];
+    shared = [[self alloc] init];
     [shared _updateRecentDocumentsMenu];
    }
 
@@ -58,19 +58,34 @@ static NSDocumentController *shared=nil;
 }
 
 -initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return nil;
+   return [self init];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
    NSUnimplementedMethod();
 }
 
+// the names a CFBundleDocumentTypes entry answers to: its type identifiers when it lists any, as on macOS, else its name
+NSArray *NSDocumentTypeNamesForInfo(NSDictionary *info) {
+   NSArray  *identifiers=[info objectForKey:@"LSItemContentTypes"];
+   NSString *name=[info objectForKey:@"CFBundleTypeName"];
+
+   if([identifiers count]>0)
+    return identifiers;
+   return name!=nil?[NSArray arrayWithObject:name]:[NSArray array];
+}
+
+static NSString *typeNameForInfo(NSDictionary *info) {
+   NSArray *names=NSDocumentTypeNamesForInfo(info);
+
+   return [names count]>0?[names objectAtIndex:0]:nil;
+}
+
 -(NSString *)defaultType {
    if([_fileTypes count]==0)
     return nil;
 
-   return [(NSDictionary *)[_fileTypes objectAtIndex:0] objectForKey:@"CFBundleTypeName"];
+   return typeNameForInfo([_fileTypes objectAtIndex:0]);
 }
 
 -(NSArray *)documentClassNames {
@@ -92,9 +107,9 @@ static NSDocumentController *shared=nil;
    
    for(i=0;i<count;i++){
     NSDictionary *check=[_fileTypes objectAtIndex:i];
-    NSString     *name=[check objectForKey:@"CFBundleTypeName"];
 
-    if([name isEqualToString:type])
+    // the older names (CFBundleTypeName) still find their entry
+    if([NSDocumentTypeNamesForInfo(check) containsObject:type] || [[check objectForKey:@"CFBundleTypeName"] isEqualToString:type])
      return check;
    }
    return nil;
@@ -114,10 +129,19 @@ static NSDocumentController *shared=nil;
    return (result==nil)?Nil:NSClassFromString(result);
 }
 
+// an entry declared by type identifier only takes its extension from the identifier
 -(NSArray *)fileExtensionsFromType:(NSString *)type {
    NSDictionary *info=[self _infoForType:type];
+   NSArray      *extensions=[info objectForKey:@"CFBundleTypeExtensions"];
 
-   return [info objectForKey:@"CFBundleTypeExtensions"];
+   if([extensions count]==0){
+    id        utType=[NSClassFromString(@"UTType") performSelector:@selector(typeWithIdentifier:) withObject:type];
+    NSString *extension=[utType performSelector:@selector(preferredFilenameExtension)];
+
+    if(extension!=nil)
+     extensions=[NSArray arrayWithObject:extension];
+   }
+   return extensions;
 }
 
 -(NSArray *)_allFileExtensions {
@@ -132,6 +156,27 @@ static NSDocumentController *shared=nil;
    return [set allObjects];
 }
 
+// the type whose LSItemContentTypes the extension's type identifier conforms to, for apps that declare their types by
+// identifier only. UniformTypeIdentifiers is looked up at run time, AppKit does not link it
+-(NSString *)_typeFromContentTypesForExtension:(NSString *)extension {
+   Class utType=NSClassFromString(@"UTType");
+   id    fileType=[utType performSelector:@selector(typeWithFilenameExtension:) withObject:extension];
+   int   i,count=[_fileTypes count];
+
+   if(fileType==nil)
+    return nil;
+   for(i=0;i<count;i++){
+    NSDictionary *check=[_fileTypes objectAtIndex:i];
+    for(NSString *identifier in [check objectForKey:@"LSItemContentTypes"]){
+     id declared=[utType performSelector:@selector(typeWithIdentifier:) withObject:identifier];
+
+     if(declared!=nil && [fileType performSelector:@selector(conformsToType:) withObject:declared])
+      return identifier;
+    }
+   }
+   return nil;
+}
+
 -(NSString *)typeFromFileExtension:(NSString *)extension {
    int i,count=[_fileTypes count];
 
@@ -143,9 +188,9 @@ static NSDocumentController *shared=nil;
     
     while(--count>=0)
      if([[[names objectAtIndex:count] lowercaseString] isEqual:extension])
-      return [check objectForKey:@"CFBundleTypeName"];
+      return typeNameForInfo(check);
    }
-   return nil;
+   return [self _typeFromContentTypesForExtension:extension];
 }
 
 // documents are not autosaved here, the delay is kept for the getter
@@ -449,7 +494,7 @@ static NSDocumentController *shared=nil;
 	[NSApp presentError:[self willPresentError:error] modalForWindow:window delegate:delegate didPresentSelector:selector contextInfo:info];
 }
 
--(int)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions {
+-(NSModalResponse)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions {
   int result = [openPanel runModalForDirectory:[self currentDirectory] file:nil types:extensions];
   if (result)
     [[NSUserDefaults standardUserDefaults] setObject:[openPanel directory] 
@@ -578,6 +623,21 @@ static NSDocumentController *shared=nil;
    for(i=0;i<count;i++)
     [result addObject:[NSURL fileURLWithPath:[paths objectAtIndex:i]]];
     
+   return result;
+}
+
+// the recent documents a subclass keeps under its own defaults key: paths or URL strings, oldest dropped
+// past the maximum, the updater is for changes found later and there are none to report here
+-(NSArray *)_resolveRecentDocumentsForKey:(NSString *)key asynchronousUpdater:(id)updater {
+   NSArray        *stored=[[NSUserDefaults standardUserDefaults] arrayForKey:key];
+   NSMutableArray *result=[NSMutableArray array];
+
+   for(id entry in stored){
+    if([entry isKindOfClass:[NSString class]])
+     [result addObject:[entry hasPrefix:@"file:"]?[NSURL URLWithString:entry]:[NSURL fileURLWithPath:entry]];
+    else if([entry isKindOfClass:[NSURL class]])
+     [result addObject:entry];
+   }
    return result;
 }
 

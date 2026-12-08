@@ -13,6 +13,7 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSParagraphStyle.h>
 #ifdef WIN32
 #import <malloc.h>
 #endif
@@ -163,13 +164,17 @@
     NSUInteger currentBackgroundColorIdx = NSNotFound;
     NSUInteger currentUnderlineColorIdx = NSNotFound;
     NSInteger currentUnderlineStyle = NSUnderlineStyleNone;
+    NSInteger currentStrikeStyle = NSUnderlineStyleNone;
+    NSTextAlignment currentAlignment = NSLeftTextAlignment;
+    int currentHalfPoints = -1;
     
     // Pass 2 : output the text & attributes
     location=_range.location;
     limit=NSMaxRange(_range);
     while(location<limit){
         NSRange         effectiveRange;
-        NSDictionary   *attributes=[_attributedString attributesAtIndex:location effectiveRange:&effectiveRange];
+        // equal neighbouring runs as one, a text storage keeps every typed character as its own run
+        NSDictionary   *attributes=[_attributedString attributesAtIndex:location longestEffectiveRange:&effectiveRange inRange:NSMakeRange(location,limit-location)];
         NSFont         *font=[attributes objectForKey:NSFontAttributeName];
         NSFont *plainFont = [[NSFontManager sharedFontManager] convertFont:font toNotHaveTrait:0xFFFFFF];
         NSFontTraitMask traits=[[NSFontManager sharedFontManager] traitsOfFont:font];
@@ -199,6 +204,24 @@
             [self appendCString:"\\i0 "];
         isItalic = (traits&NSItalicFontMask) != 0;
         
+        // alignment is a paragraph property, set again with \pard where it changes
+        NSParagraphStyle *style = [attributes objectForKey:NSParagraphStyleAttributeName];
+        NSTextAlignment alignment = style != nil ? [style alignment] : NSLeftTextAlignment;
+        if (alignment == NSNaturalTextAlignment)
+            alignment = NSLeftTextAlignment;
+        if (alignment != currentAlignment) {
+            const char *q = alignment == NSCenterTextAlignment ? "\\pard\\qc " : alignment == NSRightTextAlignment ? "\\pard\\qr " :
+                            alignment == NSJustifiedTextAlignment ? "\\pard\\qj " : "\\pard\\ql ";
+            [self appendCString:q];
+            currentAlignment = alignment;
+        }
+
+        NSInteger strikeStyle = [[attributes objectForKey:NSStrikethroughStyleAttributeName] integerValue];
+        if (strikeStyle != currentStrikeStyle) {
+            [self appendCString:strikeStyle != NSUnderlineStyleNone ? "\\strike " : "\\strike0 "];
+            currentStrikeStyle = strikeStyle;
+        }
+
         if (underlineStyle != currentUnderlineStyle) {
             switch (underlineStyle) {
                 case NSUnderlineStyleNone:
@@ -257,8 +280,12 @@
                 [self appendCString:[fontNum UTF8String]];
                 currentFontIdx = idx;
             }
-            NSString *fontSize = [NSString stringWithFormat:@"\\fs%d ", (int)([font pointSize]*2.)];
-            [self appendCString:[fontSize UTF8String]];
+            int halfPoints = (int)lround([font pointSize]*2.);
+            if (halfPoints != currentHalfPoints) {
+                NSString *fontSize = [NSString stringWithFormat:@"\\fs%d ", halfPoints];
+                [self appendCString:[fontSize UTF8String]];
+                currentHalfPoints = halfPoints;
+            }
         }
         
         [self appendStringFromRange:effectiveRange];

@@ -22,6 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSInterfaceTheme.h>
 
 #import <AppKit/NSPasteboard.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -345,6 +346,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor colorWithCatalogName:@"System" colorName:@"textColor"];
 }
 
++(NSColor *)textInsertionPointColor {
+   return [NSColor controlAccentColor];
+}
+
 +(NSColor *)textBackgroundColor {
    return [NSColor colorWithCatalogName:@"System" colorName:@"textBackgroundColor"];
 }
@@ -399,6 +404,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor colorWithCatalogName:@"System" colorName:@"quaternaryLabelColor"];
 }
 
+// translucent grays that darken what is under them, as the system fills do
++(NSColor *)systemFillColor {
+   return [NSColor colorWithCalibratedWhite:0.5 alpha:0.2];
+}
+
++(NSColor *)secondarySystemFillColor {
+   return [NSColor colorWithCalibratedWhite:0.5 alpha:0.16];
+}
+
++(NSColor *)tertiarySystemFillColor {
+   return [NSColor colorWithCalibratedWhite:0.5 alpha:0.12];
+}
+
++(NSColor *)quaternarySystemFillColor {
+   return [NSColor colorWithCalibratedWhite:0.5 alpha:0.08];
+}
+
 +(NSColor *)placeholderTextColor {
    return [NSColor colorWithCatalogName:@"System" colorName:@"placeholderTextColor"];
 }
@@ -433,6 +455,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSColor *)windowFrameColor {
     return [NSColor colorWithCatalogName:@"System" colorName:@"windowFrameColor"];
+}
+
++(NSColor *)windowFrameTextColor {
+    return [NSColor colorWithCatalogName:@"System" colorName:@"windowFrameTextColor"];
 }
 
 + (NSColor *)selectedMenuItemColor {
@@ -623,6 +649,7 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemColors[] 
     {"knobColor",                     0.75, 0.75, 0.75, 1.0},
     {"selectedKnobColor",             0.60, 0.60, 0.60, 1.0},
     {"windowFrameColor",              0.85, 0.85, 0.85, 1.0},
+    {"windowFrameTextColor",          0.00, 0.00, 0.00, 1.0},
     {"windowBackgroundColor",         0.93, 0.93, 0.93, 1.0},
     {"menuBackgroundColor",           0.93, 0.93, 0.93, 1.0},
     {"mainMenuBarColor",              0.90, 0.90, 0.90, 1.0},
@@ -671,6 +698,7 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemDarkColor
     {"knobColor",                     0.45, 0.45, 0.45, 1.0},
     {"selectedKnobColor",             0.60, 0.60, 0.60, 1.0},
     {"windowFrameColor",              0.25, 0.25, 0.25, 1.0},
+    {"windowFrameTextColor",          1.00, 1.00, 1.00, 0.85},
     {"windowBackgroundColor",         0.20, 0.20, 0.20, 1.0},
     {"menuBackgroundColor",           0.17, 0.17, 0.18, 1.0},
     {"mainMenuBarColor",              0.17, 0.17, 0.18, 1.0},
@@ -695,6 +723,11 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemDarkColor
 
     if(wanted == NULL)
         return nil;
+    // a theme may set any system colour by its name
+    NSColor *themed = PDThemeSystemColor(colorName, dark);
+
+    if(themed != nil)
+        return themed;
     if(dark) {
         for(int i = 0; _pdSystemDarkColors[i].name != NULL; i++) {
             if(strcmp(_pdSystemDarkColors[i].name, wanted) == 0)

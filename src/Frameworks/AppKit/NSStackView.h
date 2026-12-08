@@ -13,6 +13,8 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 };
 #endif
 
+typedef float NSStackViewVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
+
 typedef NS_ENUM(NSInteger, NSStackViewGravity) {
     NSStackViewGravityTop = 1,
     NSStackViewGravityLeading = 1,
@@ -48,7 +50,7 @@ static const CGFloat NSStackViewSpacingUseDefault = -3.4028234663852886e38;
 
 + (instancetype)stackViewWithViews:(NSArray *)views;
 
-- (NSArray *)arrangedSubviews;
+- (NSArray<NSView *> *)arrangedSubviews;
 - (void)addArrangedSubview:(NSView *)view;
 - (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
 - (void)removeArrangedSubview:(NSView *)view;

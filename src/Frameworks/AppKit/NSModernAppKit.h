@@ -19,6 +19,8 @@
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSScroller.h>
+#import <AppKit/NSScrollView.h>
+#import <AppKit/NSCursor.h>
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSEvent.h>
@@ -158,11 +160,16 @@ APPKIT_EXPORT NSString *const NSImageHintInterpolation;
 
 @interface NSButton (ModernButton)
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action;
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action;
++ (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action;
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action;
 @property(copy) NSColor *bezelColor;
 @property BOOL imageHugsTitle;
 @end
 
 @interface NSTextField (ModernTextField)
++ (instancetype)textFieldWithString:(NSString *)stringValue;
 + (instancetype)labelWithString:(NSString *)stringValue;
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue;
 + (instancetype)labelWithAttributedString:(NSAttributedString *)attributedStringValue;
@@ -183,11 +190,6 @@ APPKIT_EXPORT NSString *const NSImageHintInterpolation;
 - (BOOL)loadNibNamed:(NSString *)nibName owner:(id)owner topLevelObjects:(NSArray **)topLevelObjects;
 @end
 
-typedef NS_ENUM(NSInteger, NSScrollerStyle) {
-    NSScrollerStyleLegacy = 0,
-    NSScrollerStyleOverlay,
-};
-
 typedef NS_ENUM(NSInteger, NSImageResizingMode) {
     NSImageResizingModeTile = 0,
     NSImageResizingModeStretch,
@@ -201,12 +203,6 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 @interface NSEvent (ModernPressure)
 @property(readonly) NSInteger eventNumber;
 @property(readonly) CGFloat pressure;
-@end
-
-@interface NSScroller (ModernStyle)
-+ (NSScrollerStyle)preferredScrollerStyle;
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize;
 @end
 
 @interface NSColor (SystemColors)
@@ -324,18 +320,6 @@ typedef NS_ENUM(NSUInteger, NSPointingDeviceType) {
 @property(readonly) unsigned long long uniqueID;
 @end
 
-typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
-    NSScrollerKnobStyleDefault = 0,
-    NSScrollerKnobStyleDark = 1,
-    NSScrollerKnobStyleLight = 2,
-};
-
-@interface NSScroller (StyleProperties)
-@property NSScrollerStyle scrollerStyle;
-@property NSScrollerKnobStyle knobStyle;
-- (void)setKnobProportion:(CGFloat)proportion;
-@end
-
 @interface NSMenuItem (DestructiveAction)
 @property BOOL hasDestructiveAction;
 @end
@@ -345,6 +329,9 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 @property(copy) NSArray *allowedContentTypes;
 @property(copy) NSString *nameFieldLabel;
 @property(getter=isAccessoryViewDisclosed) BOOL accessoryViewDisclosed;
+// the Tags row of a save panel, its names are what the person left in the field
+@property BOOL showsTagField;
+@property(copy) NSArray *tagNames;
 @end
 
 @interface NSWorkspace (ContentTypeIcons)
@@ -361,4 +348,85 @@ typedef NS_OPTIONS(NSUInteger, NSWindowListOptions) {
 
 @interface NSApplication (WindowEnumeration)
 - (void)enumerateWindowsWithOptions:(NSWindowListOptions)options usingBlock:(void (^)(NSWindow *window, BOOL *stop))block;
+@end
+
+@interface NSView (AutoLayoutState)
+- (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (NSSize)intrinsicContentSize;
+- (void)invalidateIntrinsicContentSize;
+- (BOOL)needsUpdateConstraints;
+- (void)setNeedsUpdateConstraints:(BOOL)flag;
+- (void)updateConstraints;
+- (void)updateConstraintsForSubtreeIfNeeded;
+- (NSSize)fittingSize;
+@end
+
+@interface NSObject (AccessibilityAttributes)
+- (NSString *)accessibilityRole;
+- (void)setAccessibilityRole:(NSString *)role;
+- (NSString *)accessibilityRoleDescription;
+- (void)setAccessibilityRoleDescription:(NSString *)description;
+- (void)setAccessibilityDescription:(NSString *)description;
+- (BOOL)isAccessibilityElement;
+- (void)setAccessibilityElement:(BOOL)flag;
+- (id)accessibilityTitleUIElement;
+- (void)setAccessibilityTitleUIElement:(id)element;
+- (NSArray *)accessibilitySharedFocusElements;
+- (void)setAccessibilitySharedFocusElements:(NSArray *)elements;
+- (BOOL)isAccessibilityFocused;
+- (void)setAccessibilityFocused:(BOOL)flag;
+@end
+
+typedef NS_ENUM(NSInteger, NSScrollElasticity) {
+    NSScrollElasticityAutomatic = 0,
+    NSScrollElasticityNone = 1,
+    NSScrollElasticityAllowed = 2,
+};
+
+@interface NSScrollView (ElasticityAndKnob)
+- (NSScrollElasticity)verticalScrollElasticity;
+- (void)setVerticalScrollElasticity:(NSScrollElasticity)elasticity;
+- (NSScrollElasticity)horizontalScrollElasticity;
+- (void)setHorizontalScrollElasticity:(NSScrollElasticity)elasticity;
+@end
+
+@interface NSCell (ActionMask)
+- (NSInteger)sendActionOn:(NSInteger)mask;
+@end
+
+@interface NSButton (ActionMask)
+- (NSInteger)sendActionOn:(NSInteger)mask;
+@end
+
+@interface NSPopUpButtonCell (MenuItemAndFlags)
+- (BOOL)usesItemFromMenu;
+- (void)setUsesItemFromMenu:(BOOL)flag;
+- (NSMenuItem *)menuItem;
+- (void)setMenuItem:(NSMenuItem *)item;
+@end
+
+@interface NSMenu (MenuFont)
+- (NSFont *)font;
+- (void)setFont:(NSFont *)font;
+@end
+
+@interface NSBundle (ImageResources)
+- (NSImage *)imageForResource:(NSString *)name;
+@end
+
+@interface NSCursor (JavaRuntimeCursors)
++ (NSCursor *)javaBusyButClickableCursor;
++ (NSCursor *)javaMoveCursor;
++ (NSCursor *)javaResizeNECursor;
++ (NSCursor *)javaResizeNWCursor;
++ (NSCursor *)javaResizeSECursor;
++ (NSCursor *)javaResizeSWCursor;
++ (void)javaSetAllowsCursorSetInBackground:(BOOL)flag;
+@end
+
+@interface NSMenu (JavaRuntimeMenus)
++ (NSMenu *)javaMenuWithTitle:(NSString *)title;
+- (void)setJavaMenuDelegate:(id)delegate;
+- (BOOL)isJavaMenu;
 @end

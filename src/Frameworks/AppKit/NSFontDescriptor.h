@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSDictionary, NSAffineTransform, NSArray, NSSet;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSFontNameAttribute;
 APPKIT_EXPORT NSString *const NSFontFamilyAttribute;
 APPKIT_EXPORT NSString *const NSFontSizeAttribute;
@@ -26,16 +29,16 @@ typedef unsigned NSFontSymbolicTraits;
 APPKIT_EXPORT NSString *const NSFontSymbolicTrait;
 APPKIT_EXPORT NSString *const NSFontWeightTrait;
 
-typedef CGFloat NSFontWeight;
-APPKIT_EXPORT const NSFontWeight NSFontWeightUltraLight;
-APPKIT_EXPORT const NSFontWeight NSFontWeightThin;
-APPKIT_EXPORT const NSFontWeight NSFontWeightLight;
-APPKIT_EXPORT const NSFontWeight NSFontWeightRegular;
-APPKIT_EXPORT const NSFontWeight NSFontWeightMedium;
-APPKIT_EXPORT const NSFontWeight NSFontWeightSemibold;
-APPKIT_EXPORT const NSFontWeight NSFontWeightBold;
-APPKIT_EXPORT const NSFontWeight NSFontWeightHeavy;
-APPKIT_EXPORT const NSFontWeight NSFontWeightBlack;
+typedef CGFloat NSFontWeight NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSFont.Weight);
+APPKIT_EXPORT const NSFontWeight NSFontWeightUltraLight NS_SWIFT_NAME(NSFont.Weight.ultraLight);
+APPKIT_EXPORT const NSFontWeight NSFontWeightThin NS_SWIFT_NAME(NSFont.Weight.thin);
+APPKIT_EXPORT const NSFontWeight NSFontWeightLight NS_SWIFT_NAME(NSFont.Weight.light);
+APPKIT_EXPORT const NSFontWeight NSFontWeightRegular NS_SWIFT_NAME(NSFont.Weight.regular);
+APPKIT_EXPORT const NSFontWeight NSFontWeightMedium NS_SWIFT_NAME(NSFont.Weight.medium);
+APPKIT_EXPORT const NSFontWeight NSFontWeightSemibold NS_SWIFT_NAME(NSFont.Weight.semibold);
+APPKIT_EXPORT const NSFontWeight NSFontWeightBold NS_SWIFT_NAME(NSFont.Weight.bold);
+APPKIT_EXPORT const NSFontWeight NSFontWeightHeavy NS_SWIFT_NAME(NSFont.Weight.heavy);
+APPKIT_EXPORT const NSFontWeight NSFontWeightBlack NS_SWIFT_NAME(NSFont.Weight.black);
 
 APPKIT_EXPORT NSString *const NSFontSetChangedNotification;
 APPKIT_EXPORT NSString *const NSFontWidthTrait;
@@ -45,7 +48,7 @@ APPKIT_EXPORT NSString *const NSFontSlantTrait;
     NSDictionary *_attributes;
 }
 
-- initWithFontAttributes:(NSDictionary *)attributes;
+- (instancetype)initWithFontAttributes:(NSDictionary *)attributes;
 
 + fontDescriptorWithFontAttributes:(NSDictionary *)attributes;
 + fontDescriptorWithName:(NSString *)name matrix:(NSAffineTransform *)matrix;
@@ -70,3 +73,6 @@ APPKIT_EXPORT NSString *const NSFontSlantTrait;
 - (NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(NSSet *)keys;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

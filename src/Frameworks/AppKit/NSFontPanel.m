@@ -27,10 +27,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)stringByAppendingFormat:(NSString *)format, ...; // Foundation/String.subproj/NSString.m
 @end
 
+extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
+
 @implementation NSFontPanel
 
+// the panel shows the free families only, the macOS names that stand on them stay out of sight
 -(NSArray *)availableFontFamilies {
-   return [[NSFontManager sharedFontManager] availableFontFamilies];
+   NSMutableArray *result=[NSMutableArray array];
+
+   for(NSString *name in [[NSFontManager sharedFontManager] availableFontFamilies])
+    if(!_CTFontFamilyIsStandIn((CFStringRef)name))
+     [result addObject:name];
+   return result;
 }
 
 -(NSArray *)availableTraitsInFamily:(NSString *)familyName {
@@ -113,7 +121,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)selectedFamilyName {
-   NSArray *names=[[NSFontManager sharedFontManager] availableFontFamilies];
+   NSArray *names=[self availableFontFamilies];
    int      row=[_familyMatrix selectedRow];
 
    if(row<0)

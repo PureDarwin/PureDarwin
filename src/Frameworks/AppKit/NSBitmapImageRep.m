@@ -221,7 +221,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    CGContextRef graphicsPort=NSCurrentGraphicsPort();
 
    if(graphicsPort==NULL){
-    [self dealloc];
+    [self release];
     return nil;
    }
 
@@ -235,7 +235,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    CGImageSourceRef imageSource=CGImageSourceCreateWithData((CFDataRef)data,nil);
 
    if(imageSource==nil){
-    [self dealloc];
+    [self release];
     return nil;
    }
 
@@ -243,7 +243,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 
    if(cgImage==nil){
     CGImageSourceRelease(imageSource);
-    [self dealloc];
+    [self release];
     return nil;
    }
 
@@ -259,7 +259,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    CGImageSourceRelease(imageSource);
 
    if(cgImage==nil){
-    [self dealloc];
+    [self release];
     return nil;
    }
 
@@ -281,7 +281,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    NSData *data=[NSData dataWithContentsOfFile:path];
 
    if(data==nil){
-    [self dealloc];
+    [self release];
     return nil;
    }
 

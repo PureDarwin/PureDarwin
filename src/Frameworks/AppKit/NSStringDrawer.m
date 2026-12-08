@@ -93,6 +93,20 @@ const float NSStringDrawerLargeDimension=1000000.;
    [_textStorage setAttributedString:astring];
 
    glyphRange=[_layoutManager glyphRangeForTextContainer:_textContainer];
+   // a rect shorter than one line still shows that line, clipped
+   if(glyphRange.length==0 && [astring length]>0 && rect.size.height>0) {
+    CGContextRef port=[[NSGraphicsContext currentContext] graphicsPort];
+
+    [_textContainer setContainerSize:NSMakeSize(rect.size.width,NSStringDrawerLargeDimension)];
+    glyphRange=[_layoutManager glyphRangeForTextContainer:_textContainer];
+    glyphRange.length=NSMaxRange([_layoutManager glyphRangeForBoundingRect:NSMakeRect(0,0,rect.size.width,1) inTextContainer:_textContainer]);
+    CGContextSaveGState(port);
+    CGContextClipToRect(port,rect);
+    [_layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:rect.origin];
+    [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:rect.origin];
+    CGContextRestoreGState(port);
+    return;
+   }
    [_layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:rect.origin];
    [_layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:rect.origin];
 }

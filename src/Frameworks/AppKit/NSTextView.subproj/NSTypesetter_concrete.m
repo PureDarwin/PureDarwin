@@ -76,7 +76,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 /**
  * Calculates line fragment rectangle, line fragment used rectangle, and remaining rectangle for a line fragment.
  */
-- (void)getLineFragmentRect:(NSRectPointer)lineFragmentRect usedRect:(NSRectPointer)lineFragmentUsedRect remainingRect:(NSRectPointer)remainingRect forStartingGlyphAtIndex:(unsigned)startingGlyphIndex proposedRect:(NSRect)proposedRect lineSpacing:(CGFloat)lineSpacing paragraphSpacingBefore:(CGFloat)paragraphSpacingBefore paragraphSpacingAfter:(CGFloat)paragraphSpacingAfter
+- (void)getLineFragmentRect:(NSRectPointer)lineFragmentRect usedRect:(NSRectPointer)lineFragmentUsedRect remainingRect:(NSRectPointer)remainingRect forStartingGlyphAtIndex:(NSUInteger)startingGlyphIndex proposedRect:(NSRect)proposedRect lineSpacing:(CGFloat)lineSpacing paragraphSpacingBefore:(CGFloat)paragraphSpacingBefore paragraphSpacingAfter:(CGFloat)paragraphSpacingAfter
 {
 #if DEBUG_TYPESETTER
     NSLog(@"getLineFragmentRect: %p usedRect: %p remainingRect: %p forStartingGlyphAtIndex: %u proposedRect: %@ lineSpacing: %f paragraphSpacingBefore: %f paragraphSpacingAfter: %f",
@@ -215,7 +215,8 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 
                         // We can word wrap from here if needed
                         wordWrapRange=fragmentRange;
-                        wordWrapWidth=fragmentWidth;
+                        // A space that opens its fragment has width 0, which still marks a place to break
+                        wordWrapWidth=MAX(fragmentWidth,FLT_MIN);
                         wordWrapPreviousGlyph=_previousGlyph;
                         // Keep the info so we can rollback to that point even if we switch to another
                         // fragment
@@ -312,17 +313,8 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 
 
                         glyphAdvance=_positionOfGlyph(_font,NULL,glyph,_previousGlyph,&isNominal).x;
-                        if(!isNominal && fragmentRange.length>1){
-#if DEBUG_GETLINEFRAGMENTRECT
-                NSLog(@"found special kerning pair");
-#endif
-                                _lineRange.length--;
-                                fragmentRange.length--;
-                                fragmentWidth+=glyphAdvance;
-                                _previousGlyph=NSNullGlyph;
-                                fragmentExit=YES;
-                                break;
-                        }
+                        // A kerned pair stays inside its fragment. Ending the fragment at every non-nominal glyph left holes
+                        // in the layout once a line wrapped, the glyph runs between them were never drawn.
             // Get the width of the glyph
                         glyphMaxWidth=_positionOfGlyph(_font,NULL,NSNullGlyph,glyph,&isNominal).x;
                 }
@@ -814,8 +806,9 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 #endif
     _previousGlyph=NSNullGlyph;
     _font=nextFont;
-    _fontAscender=ceil([_font ascender]);
     _fontDefaultLineHeight=ceil([_font defaultLineHeightForFont]);
+    // the line gap sits above the text, the baseline is the descent up from the bottom
+    _fontAscender=_fontDefaultLineHeight-round(fabs([_font descender]));
     _positionOfGlyph=(void *)[_font methodForSelector:@selector(positionOfGlyph:precededByGlyph:isNominal:)];
     [_font getGlyphs:&spaceGlyph forCharacters:&space length:1];
     _whitespaceAdvancement=[_font advancementForGlyph:spaceGlyph].width;
@@ -845,9 +838,9 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 }
 
 -(void)layoutGlyphsInLayoutManager:(NSLayoutManager *)layoutManager
-       startingAtGlyphIndex:(unsigned)glyphIndex
-   maxNumberOfLineFragments:(unsigned)maxNumLines
-             nextGlyphIndex:(unsigned *)nextGlyph {
+       startingAtGlyphIndex:(NSUInteger)glyphIndex
+   maxNumberOfLineFragments:(NSUInteger)maxNumLines
+             nextGlyphIndex:(NSUInteger *)nextGlyph {
 
 #if DEBUG_TYPESETTER
                  NSLog(@"layoutGlyphsInLayoutManager: %@ startingAtGlyphIndex: %u maxNumberOfLineFragments: %u nextGlyphIndex: %p",
@@ -924,8 +917,9 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
        NSLog(@"_font is nil - defaulting to font: %@", _font);
 #endif
 
-    _fontAscender=ceilf([_font ascender]);
     _fontDefaultLineHeight=ceilf([_font defaultLineHeightForFont]);
+    // the line gap sits above the text, the baseline is the descent up from the bottom
+    _fontAscender=_fontDefaultLineHeight-round(fabs([_font descender]));
     _positionOfGlyph=(void *)[_font methodForSelector:@selector(positionOfGlyph:precededByGlyph:isNominal:)];
    }
 
@@ -957,17 +951,17 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
    _layoutManager=nil;
 }
 
--(void)insertGlyphs:(const NSGlyph *)glyphs length:(unsigned)length forStartingGlyphAtIndex:(unsigned)glyphIndex characterIndex:(unsigned int)characterIndex
+-(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(unsigned int)characterIndex
 {
     NSUnimplementedMethod();
 }
 
--(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex;
+-(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(NSUInteger)glyphIndex;
 {
     NSUnimplementedMethod();
 }
 
--(unsigned)getGlyphsInRange:(NSRange)glyphRange glyphs:(NSGlyph *)glyphs characterIndexes:(unsigned *)characterIndexes glyphInscriptions:(NSGlyphInscription *)glyphInscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels
+-(NSUInteger)getGlyphsInRange:(NSRange)glyphRange glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)characterIndexes glyphInscriptions:(NSGlyphInscription *)glyphInscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels
 {
 #if DEBUG_TYPESETTER
     NSLog(@"getGlyphsInRange: %@ glyphs: %p characterIndexes: %p glyphInscriptions: %p elasticBits: %p bidiLevels: %p",

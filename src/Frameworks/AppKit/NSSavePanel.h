@@ -7,13 +7,17 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPanel.h>
+#import <AppKit/NSModalResponse.h>
 
 @class NSView, NSURL, NSError, NSSavePanel;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @protocol NSOpenSavePanelDelegate <NSObject>
 @optional
 - (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url;
-- (BOOL)panel:(id)sender validateURL:(NSURL *)url error:(NSError **)outError;
+- (BOOL)panel:(id)sender validateURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)outError;
 - (void)panel:(id)sender didChangeToDirectoryURL:(NSURL *)url;
 - (NSString *)panel:(id)sender userEnteredFilename:(NSString *)filename confirmed:(BOOL)okFlag;
 - (void)panel:(id)sender willExpand:(BOOL)expanding;
@@ -40,15 +44,15 @@ enum {
 
 + (NSSavePanel *)savePanel;
 
-- (NSURL *)URL;
+- (nullable NSURL *)URL;
 - (NSString *)filename;
 
-- (int)runModalForDirectory:(NSString *)directory file:(NSString *)file;
-- (int)runModal;
+- (NSModalResponse)runModalForDirectory:(NSString *)directory file:(NSString *)file;
+- (NSModalResponse)runModal;
 
 - (NSString *)directory;
 - (BOOL)treatsFilePackagesAsDirectories;
-- (NSView *)accessoryView;
+- (nullable NSView *)accessoryView;
 
 - (void)setTitle:(NSString *)title;
 
@@ -79,3 +83,6 @@ enum {
                 didEndSelector:(SEL)didEndSelector
                    contextInfo:(void *)contextInfo;
 @end
+
+
+NS_ASSUME_NONNULL_END

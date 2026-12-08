@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuItemBadge.h>
@@ -5,6 +7,8 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSFontManager.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSApplication.h>
@@ -15,6 +19,7 @@
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSInterfaceTheme.h>
 
 NSString *const NSMenuDidBeginTrackingNotification = @"NSMenuDidBeginTrackingNotification";
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
@@ -32,6 +37,11 @@ NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotific
 // a clear margin round the panel holds its drop shadow, the demo's 0 10px 30px at a quarter black
 #define SHADOW_M     16.0
 #define MENU_MIN_W  210.0
+// the in-window bar uses the menu bar service's metrics
+#define BAR_H        26.0
+#define BAR_PAD       9.0
+#define BAR_LEAD     34.0
+#define BAR_ICON     16.0
 
 // the Mac glyphs for a shortcut: control, option, shift, command, then the key
 static NSString *pdKeyEquivalentGlyphs(NSMenuItem *item)
@@ -366,12 +376,22 @@ static NSInteger pdExitIndex = -1;
 
     NSString *title = [item title];
 
+    if (_horizontal) {
+        BOOL first = [[self presentedItems] indexOfObjectIdenticalTo:item] == 0;
+
+        size = [(title != nil ? title : @"") sizeWithAttributes:[self _barAttributesBold:first selected:NO]];
+        return NSMakeSize(ceil(size.width) + 2 * BAR_PAD, BAR_H);
+    }
+
     /* -itemAttributes is the single source of truth for menu text metrics:
      * whoever draws the title must measure with the same dictionary, or the
      * item comes out narrower than its own text and the title is clipped. */
     size = [(title != nil ? title : @"") sizeWithAttributes:[self itemAttributes]];
     size.width += ITEM_PAD_X * 2.0;
     size.height += ITEM_PAD_Y * 2.0;
+    // a theme may make menu rows taller
+    if (!_horizontal && PDThemeMetric(@"menuRowHeight") > size.height)
+        size.height = PDThemeMetric(@"menuRowHeight");
 
     if (!_horizontal && [item hasSubmenu]) {
         size.width += ARROW_WIDTH;
@@ -405,7 +425,7 @@ static NSInteger pdExitIndex = -1;
     NSSize size = [self sizeOfItem:[items objectAtIndex:index]];
 
     if (_horizontal) {
-        return NSMakeRect(offset, 0.0, size.width, bounds.size.height);
+        return NSMakeRect(BAR_LEAD + offset, 0.0, size.width, bounds.size.height);
     }
     return NSMakeRect(SHADOW_M + PANEL_INSET, SHADOW_M + PANEL_INSET + offset,
                       bounds.size.width - 2 * (SHADOW_M + PANEL_INSET), size.height);
@@ -462,7 +482,7 @@ static NSInteger pdExitIndex = -1;
     NSInteger count = (NSInteger)[items count];
 
     if (_horizontal) {
-        [style drawMenuBarBackgroundInRect:[self bounds]];
+        [self _drawBarBackground];
     }
     else {
         // the window is clear, so the panel's rounded corners and shadow show what is behind it
@@ -518,13 +538,75 @@ static NSInteger pdExitIndex = -1;
         [style drawMenuSeparatorInRect:rect];
         return;
     }
-    if (selected) {
-        [style drawMenuBarItemBorderInRect:rect hover:YES selected:YES];
+    // a theme's highlight, or the menu bar service's rounded one
+    if (selected && !PDThemeDrawPart(@"menuBarItemSelected", nil, rect, [self isFlipped], [self _barDark])) {
+        [[NSColor colorWithCalibratedWhite:[self _barDark] ? 1 : 0 alpha:[self _barDark] ? 0.14 : 0.1] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 0, 3) xRadius:5 yRadius:5] fill];
     }
-    [style drawMenuItemText:(title != nil ? title : @"")
-                     inRect:NSInsetRect(rect, ITEM_PAD_X, ITEM_PAD_Y)
-                    enabled:enabled
-                   selected:selected];
+    NSDictionary *attrs = [self _barAttributesBold:(i == 0) selected:selected];
+    NSFont *font = [attrs objectForKey:NSFontAttributeName];
+    CGFloat lineHeight = [font ascender] - [font descender];
+
+    if (!enabled) {
+        NSMutableDictionary *grey = [[attrs mutableCopy] autorelease];
+
+        [grey setObject:[NSColor disabledControlTextColor] forKey:NSForegroundColorAttributeName];
+        attrs = grey;
+    }
+    [(title != nil ? title : @"") drawAtPoint:NSMakePoint(NSMinX(rect) + BAR_PAD, NSMinY(rect) + floor((NSHeight(rect) - lineHeight) / 2))
+                               withAttributes:attrs];
+}
+
+- (BOOL)_barDark
+{
+    return [[NSAppearance currentDrawingAppearance] _isDark];
+}
+
+// the menu bar service's font, bold for the application menu
+- (NSDictionary *)_barAttributesBold:(BOOL)bold selected:(BOOL)selected
+{
+    NSFont *font = _font ?: [NSFont menuBarFontOfSize:13];
+
+    if (bold) {
+        font = [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask];
+    }
+    return @{ NSFontAttributeName : font,
+              NSForegroundColorAttributeName : [NSColor colorWithCalibratedWhite:[self _barDark] ? 0.94 : 0.1 alpha:1] };
+}
+
+// the title bar's colour carried down, with a hairline under it
+- (void)_drawBarBackground
+{
+    NSRect bounds = [self bounds];
+    BOOL dark = [self _barDark];
+
+    if (PDThemeDrawPart(@"menuBarBackground", nil, bounds, [self isFlipped], dark)) {
+        return;
+    }
+    // the menu bar service's panel colour and its line, opaque, nothing shows through a window
+    if (dark)
+        [[NSColor colorWithCalibratedRed:40 / 255.0 green:38 / 255.0 blue:40 / 255.0 alpha:1] setFill];
+    else
+        [[NSColor colorWithCalibratedRed:0.965 green:0.941 blue:0.925 alpha:1] setFill];
+    NSRectFill(bounds);
+    if (dark)
+        [[NSColor colorWithCalibratedWhite:0x1c / 255.0 alpha:1] setFill];
+    else
+        [[NSColor colorWithCalibratedRed:0.888 green:0.869 blue:0.851 alpha:1] setFill];
+    NSRectFill(NSMakeRect(0, [self isFlipped] ? NSMaxY(bounds) - 1 : 0, NSWidth(bounds), 1));
+    // the beak, where the menu bar service has it
+    static NSImage *beak = nil;
+    static BOOL looked = NO;
+
+    if (!looked) {
+        looked = YES;
+        beak = [[NSImage alloc] initWithContentsOfFile:@"/System/Library/CoreServices/MenuBar.app/Contents/Resources/beak.png"];
+    }
+    if (beak != nil) {
+        NSRect icon = NSMakeRect(10, floor((NSHeight(bounds) - BAR_ICON) / 2), BAR_ICON, BAR_ICON);
+
+        [beak drawInRect:icon fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:dark ? 0.85 : 1];
+    }
 }
 
 // one row of a vertical menu: highlight, title, shortcut and submenu arrow
@@ -622,8 +704,10 @@ static NSInteger pdExitIndex = -1;
     }
 
     NSRect itemRect = [self rectOfItemAtIndex:index];
-    NSPoint origin = [self convertPoint:NSMakePoint(NSMinX(itemRect), NSMaxY(itemRect))
-                                 toView:nil];
+    // below a menu bar title, beside the row of a vertical menu with its top on the row's top
+    NSPoint corner = _horizontal ? NSMakePoint(NSMinX(itemRect), NSMaxY(itemRect))
+                                 : NSMakePoint(NSMaxX(itemRect), [self isFlipped] ? NSMinY(itemRect) : NSMaxY(itemRect));
+    NSPoint origin = [self convertPoint:corner toView:nil];
 
     origin = [[self window] convertBaseToScreen:origin];
 
@@ -640,6 +724,8 @@ static NSInteger pdExitIndex = -1;
     [window setLevel:NSPopUpMenuWindowLevel];
     [[window contentView] addSubview:view];
     [window orderFront:nil];
+    // drawn now: the tracking loop only redraws after the next event
+    [window displayIfNeeded];
 
     _submenuWindow = window;
     _submenuView = view;
@@ -661,17 +747,39 @@ static NSInteger pdExitIndex = -1;
 
 /* Maps a screen point into whichever view currently owns it: the open submenu
  * if the pointer is inside it, otherwise this view. */
+// the deepest open submenu under the point, nil when the point is outside all of them
+- (NSMenuView *)_submenuViewForScreenPoint:(NSPoint)screenPoint index:(NSInteger *)indexOut
+{
+    if (_submenuView == nil)
+        return nil;
+
+    NSMenuView *deeper = [_submenuView _submenuViewForScreenPoint:screenPoint index:indexOut];
+
+    if (deeper != nil)
+        return deeper;
+
+    NSPoint base = [_submenuWindow convertScreenToBase:screenPoint];
+    NSPoint local = [_submenuView convertPoint:base fromView:nil];
+
+    if (NSPointInRect(local, [_submenuView bounds])) {
+        *indexOut = [_submenuView indexOfItemAtPoint:local];
+        return _submenuView;
+    }
+    return nil;
+}
+
+- (void)_displaySubmenus
+{
+    [_submenuWindow displayIfNeeded];
+    [_submenuView _displaySubmenus];
+}
+
 - (NSMenuView *)viewForScreenPoint:(NSPoint)screenPoint index:(NSInteger *)indexOut
 {
-    if (_submenuView != nil) {
-        NSPoint base = [_submenuWindow convertScreenToBase:screenPoint];
-        NSPoint local = [_submenuView convertPoint:base fromView:nil];
+    NSMenuView *open = [self _submenuViewForScreenPoint:screenPoint index:indexOut];
 
-        if (NSPointInRect(local, [_submenuView bounds])) {
-            *indexOut = [_submenuView indexOfItemAtPoint:local];
-            return _submenuView;
-        }
-    }
+    if (open != nil)
+        return open;
 
     NSPoint base = [[self window] convertScreenToBase:screenPoint];
     NSPoint local = [self convertPoint:base fromView:nil];
@@ -713,6 +821,13 @@ static NSInteger pdExitIndex = -1;
                       object:_menu];
 
     for (;;) {
+        // Escape closes the menus with no pick, other keys do nothing while a menu is open
+        if ([event type] == NSKeyDown) {
+            if ([[event charactersIgnoringModifiers] isEqualToString:@"\e"])
+                break;
+            goto next;
+        }
+
         // once a submenu is open the pointer is over its window, so the event's
         // coordinates are relative to that one, not to this view's
         NSWindow *eventWindow = [event window];
@@ -739,10 +854,21 @@ static NSInteger pdExitIndex = -1;
         }
         NSMenuView *view = [self viewForScreenPoint:screenPoint index:&index];
 
-        [view setHighlightedItemIndex:index];
+        // a row with a submenu stays lit while the pointer is in that submenu
+        if (index >= 0 || view->_submenuView == nil)
+            [view setHighlightedItemIndex:index];
+        if (view != self && index >= 0) {
+            NSArray *rows = [view presentedItems];
+            NSMenuItem *row = index < (NSInteger)[rows count] ? [rows objectAtIndex:index] : nil;
+
+            if ([row hasSubmenu] && [row isEnabled])
+                [view openSubmenuAtIndex:index];
+            else
+                [view closeSubmenu];
+        }
         // the run loop is not redrawing while we track, so menus repaint themselves here
         [[self window] displayIfNeeded];
-        [_submenuWindow displayIfNeeded];
+        [self _displaySubmenus];
 
         if (view == self) {
             if (index >= 0) {
@@ -797,7 +923,8 @@ static NSInteger pdExitIndex = -1;
             }
         }
 
-        NSUInteger mask = NSLeftMouseUpMask | NSLeftMouseDraggedMask | NSMouseMovedMask;
+    next:;
+        NSUInteger mask = NSLeftMouseUpMask | NSLeftMouseDraggedMask | NSMouseMovedMask | NSKeyDownMask;
 
         if (sticky) {
             mask |= NSLeftMouseDownMask;

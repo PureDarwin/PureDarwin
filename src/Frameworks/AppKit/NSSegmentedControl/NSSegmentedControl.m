@@ -1,3 +1,7 @@
+#import <AppKit/NSAccessibilityElement.h>
+#include <objc/runtime.h>
+static char kSegA11yChildrenKey;
+#import <objc/runtime.h>
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -175,6 +179,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @end
 
+// the colour of the selected segment and whether a drag that hovers over a segment selects it, kept for the drawing and tracking code
+static char PDSelectedBezelColorKey, PDSpringLoadedKey;
+
+@implementation NSSegmentedControl (PDSegmentAppearance)
+-(NSColor *)selectedSegmentBezelColor {
+   return objc_getAssociatedObject(self,&PDSelectedBezelColorKey);
+}
+
+-(void)setSelectedSegmentBezelColor:(NSColor *)color {
+   objc_setAssociatedObject(self,&PDSelectedBezelColorKey,color,OBJC_ASSOCIATION_COPY);
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)isSpringLoaded {
+   return [objc_getAssociatedObject(self,&PDSpringLoadedKey) boolValue];
+}
+
+-(void)setSpringLoaded:(BOOL)value {
+   objc_setAssociatedObject(self,&PDSpringLoadedKey,[NSNumber numberWithBool:value],OBJC_ASSOCIATION_RETAIN);
+}
+@end
+
 @implementation NSSegmentedControl (Bindings)
 -(id)_cell
 {
@@ -233,4 +259,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 +(NSSet*)keyPathsForValuesAffectingSelectedIndex {
    return [NSSet setWithObject:@"cell.selectedSegment"];
 }
+
+-(NSArray *)accessibilityChildren
+{
+   NSInteger count = [self segmentCount];
+   if (count <= 0)
+      return [NSArray array];
+   NSMutableArray *children = objc_getAssociatedObject(self, &kSegA11yChildrenKey);
+   if (children == nil || (NSInteger)[children count] != count) {
+      children = [NSMutableArray arrayWithCapacity:count];
+      for (NSInteger i = 0; i < count; i++) {
+         NSAccessibilityElement *el = [NSAccessibilityElement accessibilityElementWithRole:NSAccessibilityRadioButtonRole
+                                                                                     frame:[self bounds]
+                                                                                     label:[self labelForSegment:i]
+                                                                                    parent:self];
+         [children addObject:el];
+      }
+      objc_setAssociatedObject(self, &kSegA11yChildrenKey, children, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   return [NSArray arrayWithArray:children];
+}
+
 @end

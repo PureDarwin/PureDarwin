@@ -123,4 +123,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
+-(void)mouseDown:(NSEvent *)event {
+   if (![self isEditable] && [self action] == NULL) {
+      [[self nextResponder] mouseDown:event];
+      return;
+   }
+   [super mouseDown:event];
+}
+
 @end

@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSSound;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSNoCellMask = 0x00,
     NSContentsCellMask = 0x01,
@@ -153,7 +156,7 @@ typedef enum {
 - (void)setKeyEquivalentFont:(NSString *)value size:(CGFloat)size;
 - (void)setPeriodicDelay:(CGFloat)delay interval:(CGFloat)interval;
 
-- (void)performClick:sender;
+- (void)performClick:(id)sender;
 
 - (void)drawBezelWithFrame:(NSRect)rect inView:(NSView *)view;
 - (void)drawImage:(NSImage *)image withFrame:(NSRect)rect inView:(NSView *)view;
@@ -163,3 +166,6 @@ typedef enum {
 - (void)mouseExited:(NSEvent *)event;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

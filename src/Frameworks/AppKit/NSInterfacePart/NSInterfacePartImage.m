@@ -1,9 +1,10 @@
-/* Copyright (c) 2026 PureDarwin. Distributed under the terms of the MIT
+/* Copyright (c) 2026 The PureDarwin Project. Distributed under the terms of the MIT
    licence that accompanies the rest of this framework. */
 
 #import <AppKit/NSInterfacePartImage.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSGraphicsContext.h>
 
 @implementation NSInterfacePartImage
 
@@ -30,14 +31,36 @@
     [super dealloc];
 }
 
+- (void)setTiles:(BOOL)tiles
+{
+    _tiles = tiles;
+}
+
 - (NSSize)size
 {
     return (_image != nil) ? [_image size] : NSZeroSize;
 }
 
+static BOOL sTiling = NO;
+
 static void drawPiece(NSImage *image, NSRect source, NSRect destination)
 {
     if (NSIsEmptyRect(source) || NSIsEmptyRect(destination)) {
+        return;
+    }
+    // a tiled piece repeats at its own size, cut off at the far edges
+    if (sTiling && (source.size.width < destination.size.width || source.size.height < destination.size.height)) {
+        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, NSRectToCGRect(destination));
+        for (CGFloat y = NSMinY(destination); y < NSMaxY(destination); y += source.size.height) {
+            for (CGFloat x = NSMinX(destination); x < NSMaxX(destination); x += source.size.width) {
+                [image drawInRect:NSMakeRect(x, y, source.size.width, source.size.height)
+                         fromRect:source operation:NSCompositeSourceOver fraction:1.0];
+            }
+        }
+        CGContextRestoreGState(context);
         return;
     }
     [image drawInRect:destination
@@ -94,6 +117,8 @@ static void drawPiece(NSImage *image, NSRect source, NSRect destination)
     CGFloat sx = NSMinX(rect);
     CGFloat sy = NSMinY(rect);
 
+    sTiling = _tiles;
+
     /* Source coordinates are bottom-left origin, matching NSImage. */
     drawPiece(_image, NSMakeRect(0.0, 0.0, sLeft, sBottom),
               NSMakeRect(sx, sy, left, bottom));
@@ -115,6 +140,7 @@ static void drawPiece(NSImage *image, NSRect source, NSRect destination)
 
     drawPiece(_image, NSMakeRect(sLeft, sBottom, sMidW, sMidH),
               NSMakeRect(sx + left, sy + bottom, dMidW, dMidH));
+    sTiling = NO;
 }
 
 @end

@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTextField;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @protocol NSTextFieldDelegate <NSControlTextEditingDelegate>
 @optional
 - (void)controlTextDidBeginEditing:(NSNotification *)note;
@@ -27,13 +30,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSTextFieldBezelStyle)bezelStyle;
 
 - delegate;
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 
-- (NSColor *)backgroundColor;
-- (NSColor *)textColor;
-- (NSString *)placeholderString;
+- (nullable NSColor *)backgroundColor;
+- (nullable NSColor *)textColor;
+- (nullable NSString *)placeholderString;
 - (void)setPlaceholderString:(NSString *)value;
-- (NSAttributedString *)placeholderAttributedString;
+- (nullable NSAttributedString *)placeholderAttributedString;
 - (void)setPlaceholderAttributedString:(NSAttributedString *)value;
 - (BOOL)drawsBackground;
 
@@ -41,14 +44,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setTextColor:(NSColor *)color;
 - (void)setDrawsBackground:(BOOL)flag;
 
-- (void)selectText:sender;
+- (void)selectText:(id)sender;
 
 - previousText;
 - nextText;
 
-- (void)setPreviousText:text;
-- (void)setNextText:text;
+- (void)setPreviousText:(id)text;
+- (void)setNextText:(id)text;
 
 - (void)setTitleWithMnemonic:(NSString *)value;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

@@ -16,10 +16,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSGraphicsStyle.h>
 
 @implementation NSScrollView
 
 static Class _rulerViewClass = nil;
+
+// the room a scroller takes from the content: a legacy one its width, an overlay one none
+static CGFloat thicknessForStyle(NSScrollerStyle style){
+   return style==NSScrollerStyleOverlay?0:[NSScroller scrollerWidthForControlSize:NSRegularControlSize scrollerStyle:NSScrollerStyleLegacy];
+}
 
 +(void)initialize
 {
@@ -31,9 +37,9 @@ static Class _rulerViewClass = nil;
 +(NSSize)frameSizeForContentSize:(NSSize)contentSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType {
 
    if(hasHorizontalScroller)
-    contentSize.height+=[NSScroller scrollerWidth];
+    contentSize.height+=thicknessForStyle([NSScroller preferredScrollerStyle]);
    if(hasVerticalScroller)
-    contentSize.width+=[NSScroller scrollerWidth];
+    contentSize.width+=thicknessForStyle([NSScroller preferredScrollerStyle]);
 
    switch(borderType){
     case NSNoBorder:
@@ -61,9 +67,9 @@ static Class _rulerViewClass = nil;
 +(NSSize)contentSizeForFrameSize:(NSSize)frameSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType {
 
    if(hasHorizontalScroller)
-    frameSize.height-=[NSScroller scrollerWidth];
+    frameSize.height-=thicknessForStyle([NSScroller preferredScrollerStyle]);
    if(hasVerticalScroller)
-    frameSize.width-=[NSScroller scrollerWidth];
+    frameSize.width-=thicknessForStyle([NSScroller preferredScrollerStyle]);
 
    switch(borderType){
     case NSNoBorder:
@@ -201,6 +207,20 @@ static Class _rulerViewClass = nil;
    return nil;
 }
 
+-(NSScrollerStyle)scrollerStyle {
+   return _scrollerStyleExplicit?_scrollerStyle:[NSScroller preferredScrollerStyle];
+}
+
+// the room a scroller takes from the content
+-(CGFloat)_scrollerThickness {
+   return thicknessForStyle([self scrollerStyle]);
+}
+
+// the width of the scrollers themselves, which an overlay scroller has though it takes no room
+-(CGFloat)_scrollerDrawnWidth {
+   return [NSScroller scrollerWidthForControlSize:NSRegularControlSize scrollerStyle:[self scrollerStyle]];
+}
+
 -(NSRect)headerClipViewFrame {
     NSView *headerView=[self _headerView];
 
@@ -209,7 +229,7 @@ static Class _rulerViewClass = nil;
 
     NSRect  result=[self insetBounds];
     result.size.height=[headerView bounds].size.height;
-    result.size.width-=[NSScroller scrollerWidth];
+    result.size.width-=[self _scrollerThickness];
 
     return result;
 }
@@ -222,9 +242,9 @@ static Class _rulerViewClass = nil;
 
     NSRect bounds = [self insetBounds];
     NSRect frame;
-    frame.origin.x = bounds.origin.x+bounds.size.width-[NSScroller scrollerWidth];
+    frame.origin.x = bounds.origin.x+bounds.size.width-[self _scrollerThickness];
     frame.origin.y = bounds.origin.y;
-    frame.size.width = [NSScroller scrollerWidth];
+    frame.size.width = [self _scrollerThickness];
     frame.size.height = [headerView bounds].size.height;
 
     return frame;
@@ -262,7 +282,7 @@ static Class _rulerViewClass = nil;
 
    result.size.width=bounds.size.width;
    if([self hasVerticalScroller] && ![_verticalScroller isHidden])
-    result.size.width-=[NSScroller scrollerWidth];
+    result.size.width-=[self _scrollerThickness];
    if([self rulersVisible] && [self hasVerticalRuler]) {
     result.origin.x+=[self verticalRulerFrame].size.width;
     result.size.width-=[self verticalRulerFrame].size.width;
@@ -270,7 +290,7 @@ static Class _rulerViewClass = nil;
 
    result.size.height=bounds.size.height;
    if([self hasHorizontalScroller] && ![_horizontalScroller isHidden]){
-    result.size.height-=[NSScroller scrollerWidth];
+    result.size.height-=[self _scrollerThickness];
    }
    if([self rulersVisible] && [self hasHorizontalRuler]) {
     result.origin.y+=[self horizontalRulerFrame].size.height;
@@ -289,12 +309,12 @@ static Class _rulerViewClass = nil;
    NSRect bounds=[self insetBounds];
    NSRect result;
 
-   result.origin.x=bounds.origin.x+bounds.size.width-[NSScroller scrollerWidth];
+   result.origin.x=bounds.origin.x+bounds.size.width-[self _scrollerDrawnWidth];
    result.origin.y=bounds.origin.y;
-   result.size.width=[NSScroller scrollerWidth];
+   result.size.width=[self _scrollerDrawnWidth];
    result.size.height=bounds.size.height;
     if([self hasHorizontalScroller] && ![_horizontalScroller isHidden])
-        result.size.height-=[NSScroller scrollerWidth];
+        result.size.height-=[self _scrollerThickness];
 
     if ([self _headerView] != nil) {
        result.origin.y+=[self headerClipViewFrame].size.height;
@@ -313,12 +333,12 @@ static Class _rulerViewClass = nil;
    NSRect result;
 
    result.origin.x=bounds.origin.x;
-   result.origin.y=(bounds.origin.y+bounds.size.height)-[NSScroller scrollerWidth];
+   result.origin.y=(bounds.origin.y+bounds.size.height)-[self _scrollerDrawnWidth];
    result.size.width=bounds.size.width;
    if([self hasVerticalScroller] && ![_verticalScroller isHidden])
-    result.size.width-=[NSScroller scrollerWidth];
+    result.size.width-=[self _scrollerThickness];
 
-   result.size.height=[NSScroller scrollerWidth];
+   result.size.height=[self _scrollerDrawnWidth];
 
     if([self rulersVisible] && [self hasVerticalRuler]) {
        result.origin.x+=[_verticalRuler requiredThickness];
@@ -331,6 +351,7 @@ static Class _rulerViewClass = nil;
 -(void)createVerticalScrollerIfNeeded {
    if(_verticalScroller==nil){
     _verticalScroller=[[NSScroller alloc] initWithFrame:[self verticalScrollerFrame]];
+    [_verticalScroller _setVertical:YES];
     [_verticalScroller setAutoresizingMask: NSViewMinXMargin |NSViewHeightSizable];
     [_verticalScroller setTarget:self];
     [_verticalScroller setAction:@selector(_verticalScroll:)];
@@ -340,6 +361,7 @@ static Class _rulerViewClass = nil;
 -(void)createHorizontalScrollerIfNeeded {
    if(_horizontalScroller==nil){
     _horizontalScroller=[[NSScroller alloc] initWithFrame:[self horizontalScrollerFrame]];
+    [_horizontalScroller _setVertical:NO];
     [_horizontalScroller setAutoresizingMask: NSViewMaxYMargin|NSViewWidthSizable];
     [_horizontalScroller setTarget:self];
     [_horizontalScroller setAction:@selector(_horizontalScroll:)];
@@ -363,11 +385,13 @@ static Class _rulerViewClass = nil;
    [self setAutoresizesSubviews:YES];
 
    [self addSubview:_clipView];
+   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_preferredStyleChanged:) name:NSPreferredScrollerStyleDidChangeNotification object:[NSScroller class]];
 
    return self;
 }
 
 -(void)dealloc {
+   [[NSNotificationCenter defaultCenter] removeObserver:self];
    [_clipView release];
    [_verticalScroller release];
    [_horizontalScroller release];
@@ -578,7 +602,8 @@ static Class _rulerViewClass = nil;
 
 -(void)setDocumentView:(NSView *)view {
    [_clipView setDocumentView:view];
-   [self reflectScrolledClipView:_clipView];
+   // a document with a header view (a table) gets its header clip view and the room for it
+   [self tile];
 }
 
 -(void)setContentView:(NSClipView *)clipView {
@@ -742,13 +767,84 @@ static Class _rulerViewClass = nil;
 }
 
 -(void)setAutohidesScrollers:(BOOL)value {
-   _autohidesScrollers=value;
-// FIXME: tile or hide/show scrollers?
+   if(_autohidesScrollers!=value){
+    _autohidesScrollers=value;
+    [self tile];
+   }
 }
 
+-(void)setScrollerStyle:(NSScrollerStyle)style {
+   _scrollerStyleExplicit=YES;
+   _scrollerStyle=style;
+   [self tile];
+}
+
+-(NSScrollerKnobStyle)scrollerKnobStyle {
+   return _scrollerKnobStyle;
+}
+
+-(void)setScrollerKnobStyle:(NSScrollerKnobStyle)style {
+   _scrollerKnobStyle=style;
+   [_verticalScroller setKnobStyle:style];
+   [_horizontalScroller setKnobStyle:style];
+}
+
+// shows the overlay scrollers for a moment, as a scroll does
+-(void)flashScrollers {
+   [_verticalScroller flashScroller];
+   [_horizontalScroller flashScroller];
+}
+
+-(void)_preferredStyleChanged:(NSNotification *)note {
+   if(!_scrollerStyleExplicit)
+    [self tile];
+}
+
+// the scrollers carry the view's style, and an overlay scroller lies over the content: it is above the clip view
+-(void)_adoptScrollerStyle {
+   NSScrollerStyle style=[self scrollerStyle];
+   NSScroller *scrollers[2]={_verticalScroller,_horizontalScroller};
+
+   for(int i=0;i<2;i++){
+    NSScroller *scroller=scrollers[i];
+
+    if(scroller==nil)
+     continue;
+    if([scroller scrollerStyle]!=style)
+     [scroller setScrollerStyle:style];
+    if(style==NSScrollerStyleOverlay && [scroller superview]==self && _clipView!=nil){
+     NSArray *subviews=[self subviews];
+
+     if([subviews indexOfObject:scroller]<[subviews indexOfObject:_clipView])
+      [self addSubview:scroller positioned:NSWindowAbove relativeTo:_clipView];
+    }
+   }
+}
+
+// a tile asked for while tiling (a table view that learns its header or its width as the clip view is sized) is done once more after this one
 -(void)tile {
+   if(_tiling){
+    _tilePending=YES;
+    return;
+   }
+   _tiling=YES;
+   for(int pass=0;pass<4;pass++){
+    _tilePending=NO;
+    [self _tileOnce];
+    if(!_tilePending)
+     break;
+   }
+   _tiling=NO;
+   [self reflectScrolledClipView:_clipView];
+   [_clipView discardCursorRects];
+   if(_documentCursor!=nil)
+    [_clipView addCursorRect:[_clipView bounds] cursor:_documentCursor];
+}
+
+-(void)_tileOnce {
    NSRect frame;
 
+   [self _adoptScrollerStyle];
    [self createHeaderAndCornerViewsIfNeeded];
    [self createRulerViewsIfNeeded];
 
@@ -779,24 +875,21 @@ static Class _rulerViewClass = nil;
    if(![self hasHorizontalScroller])
     frame.origin.x=0;
    [_clipView setBoundsOrigin:frame.origin];
-
-   [self reflectScrolledClipView:_clipView];
-   [_clipView discardCursorRects];
-   if(_documentCursor!=nil)
-    [_clipView addCursorRect:[_clipView bounds] cursor:_documentCursor];
 }
 
 -(void)reflectScrolledClipView:(NSClipView *)clipView {
 
    if(_clipView==clipView){
     NSView *docView=[self documentView];
+    BOOL hidesWhenUnneeded=_autohidesScrollers || [self scrollerStyle]==NSScrollerStyleOverlay;
+    BOOL wasVerticalHidden=[_verticalScroller isHidden],wasHorizontalHidden=[_horizontalScroller isHidden];
     NSRect headerClipRect=[_headerClipView frame];
 
     if(docView==nil){
      [_verticalScroller setEnabled:NO];
-     [_verticalScroller setHidden:_autohidesScrollers];
+     [_verticalScroller setHidden:hidesWhenUnneeded];
      [_horizontalScroller setEnabled:NO];
-     [_horizontalScroller setHidden:_autohidesScrollers];
+     [_horizontalScroller setHidden:hidesWhenUnneeded];
     }
     else {
      NSRect docRect=[docView frame];
@@ -806,7 +899,7 @@ static Class _rulerViewClass = nil;
 
      if(heightDiff<=0){
       [_verticalScroller setEnabled:NO];
-      [_verticalScroller setHidden:_autohidesScrollers];
+      [_verticalScroller setHidden:hidesWhenUnneeded];
      }
      else {
       float  value=(heightDiff<=0)?0:(clipRect.origin.y-docRect.origin.y)/heightDiff;
@@ -821,7 +914,7 @@ static Class _rulerViewClass = nil;
 
      if(widthDiff<=0){
       [_horizontalScroller setEnabled:NO];
-      [_horizontalScroller setHidden:_autohidesScrollers];
+      [_horizontalScroller setHidden:hidesWhenUnneeded];
      }
      else {
       float value=(widthDiff<=0)?0:(clipRect.origin.x-docRect.origin.x)/widthDiff;
@@ -832,7 +925,10 @@ static Class _rulerViewClass = nil;
      }
     }
 
-    // Can't do sublayout in here because it messes with the tile method
+    // a scroller that came or went gives or takes room (an overlay one takes none): the content is tiled again, once
+    if(!_tiling && [self scrollerStyle]==NSScrollerStyleLegacy && (wasVerticalHidden!=[_verticalScroller isHidden] || wasHorizontalHidden!=[_horizontalScroller isHidden]))
+     [self tile];
+
        
     [_horizontalRuler invalidateHashMarks];
     [_verticalRuler invalidateHashMarks];
@@ -863,8 +959,9 @@ static Class _rulerViewClass = nil;
      NSFrameRect(_bounds);
      break;
 
+    // a flat hairline, as scroll views have had since macOS 11
     case NSBezelBorder:
-     NSDrawGrayBezel(_bounds,rect);
+     [[self graphicsStyle] drawBoxWithLineInRect:_bounds];
      break;
 
     case NSGrooveBorder:

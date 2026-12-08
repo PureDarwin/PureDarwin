@@ -7,20 +7,18 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSObject.h>
+#import <AppKit/NSModalResponse.h>
 
 @class NSButton, NSImage, NSArray, NSWindow, NSError, NSView, NSMutableArray;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef enum {
     NSWarningAlertStyle,
     NSInformationalAlertStyle,
     NSCriticalAlertStyle,
 } NSAlertStyle;
-
-enum {
-    NSAlertFirstButtonReturn = 1000,
-    NSAlertSecondButtonReturn = 1001,
-    NSAlertThirdButtonReturn = 1002,
-};
 
 @interface NSAlert : NSObject {
     id _delegate;
@@ -50,15 +48,15 @@ enum {
 - (NSImage *)icon;
 - (NSString *)messageText;
 - (NSString *)informativeText;
-- (NSView *)accessoryView;
+- (nullable NSView *)accessoryView;
 - (BOOL)showsHelp;
 - (BOOL)showsSuppressionButton;
-- (NSString *)helpAnchor;
+- (nullable NSString *)helpAnchor;
 - (NSArray *)buttons;
 - (NSButton *)suppressionButton;
 - window;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)setAlertStyle:(NSAlertStyle)value;
 - (void)setIcon:(NSImage *)value;
 - (void)setMessageText:(NSString *)value;
@@ -72,12 +70,15 @@ enum {
 
 - (void)layout;
 
-- (void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:delegate didEndSelector:(SEL)selector contextInfo:(void *)info;
-- (void)beginSheetModalForWindow:(NSWindow *)window completionHandler:(void (^)(NSInteger returnCode))handler;
-- (NSInteger)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)window modalDelegate:(id)delegate didEndSelector:(SEL)selector contextInfo:(void *)info;
+- (void)beginSheetModalForWindow:(NSWindow *)window completionHandler:(void (^)(NSModalResponse returnCode))handler;
+- (NSModalResponse)runModal;
 
 @end
 
 @interface NSObject (NSAlertDelegate)
 - (BOOL)alertShowHelp:(NSAlert *)alert;
 @end
+
+
+NS_ASSUME_NONNULL_END

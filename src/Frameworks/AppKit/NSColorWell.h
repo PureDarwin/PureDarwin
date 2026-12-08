@@ -10,6 +10,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSColor;
 
+typedef NS_ENUM(NSInteger, NSColorWellStyle) {
+    NSColorWellStyleDefault = 0,
+    NSColorWellStyleMinimal = 1,
+    NSColorWellStyleExpanded = 2,
+};
+
 @interface NSColorWell : NSControl {
     NSColor *_color;
     id _target;
@@ -19,7 +25,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _isBordered;
     BOOL _isActive;
     BOOL _notifyingColorPanel;
+    NSColorWellStyle _colorWellStyle;
 }
+
++ (instancetype)colorWellWithStyle:(NSColorWellStyle)style;
+@property NSColorWellStyle colorWellStyle;
 
 - (NSColor *)color;
 - (BOOL)isBordered;

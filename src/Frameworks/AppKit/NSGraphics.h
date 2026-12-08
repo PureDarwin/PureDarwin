@@ -73,11 +73,11 @@ typedef enum {
 
 APPKIT_EXPORT void NSSetFocusRingStyle(NSFocusRingPlacement placement);
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSFocusRingType) {
     NSFocusRingTypeDefault,
     NSFocusRingTypeNone,
     NSFocusRingTypeExterior
-} NSFocusRingType;
+};
 
 typedef enum NSDisplayGamut : NSInteger {
     NSDisplayGamutSRGB = 1,

@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSMenu, NSImage, NSAttributedString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSMenuItem : NSObject <NSCopying, NSValidatedUserInterfaceItem> {
     NSMenu *_menu;
     NSString *_title;
@@ -41,30 +44,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (NSMenuItem *)separatorItem;
 
-- initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
+- (instancetype)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
 
-- (NSMenu *)menu;
+- (nullable NSMenu *)menu;
 - (NSString *)title;
-- (NSAttributedString *)attributedTitle;
+- (nullable NSAttributedString *)attributedTitle;
 - (NSString *)mnemonic;
 - (unsigned)mnemonicLocation;
 - target;
-- (SEL)action;
+- (nullable SEL)action;
 - (NSInteger)indentationLevel;
 - (int)tag;
 - (int)state;
 - (NSString *)keyEquivalent;
+// the shortcut a user set for this item in system settings, none exists here
+- (NSString *)userKeyEquivalent;
 - (unsigned)keyEquivalentModifierMask;
-- (NSImage *)image;
+- (nullable NSImage *)image;
 - (NSImage *)onStateImage;
-- (NSImage *)offStateImage;
+- (nullable NSImage *)offStateImage;
 - (NSImage *)mixedStateImage;
 - (int)DBusItemID;
 
 - representedObject;
 
 - (BOOL)hasSubmenu;
-- (NSMenu *)submenu;
+- (nullable NSMenu *)submenu;
 
 - (BOOL)isSeparatorItem;
 - (BOOL)isEnabled;
@@ -75,10 +80,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setAttributedTitle:(NSAttributedString *)title;
 - (void)setTitleWithMnemonic:(NSString *)mnemonic;
 - (void)setMnemonicLocation:(unsigned)location;
-- (void)setTarget:target;
+- (void)setTarget:(id)target;
 - (void)setAction:(SEL)action;
 - (void)setIndentationLevel:(NSInteger)indentationLevel;
 - (void)setTag:(int)tag;
+- (NSString *)identifier;
+- (void)setIdentifier:(NSString *)identifier;
 - (void)setState:(int)state;
 - (void)setKeyEquivalent:(NSString *)keyEquivalent;
 - (void)setKeyEquivalentModifierMask:(unsigned)mask;
@@ -86,7 +93,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setOnStateImage:(NSImage *)image;
 - (void)setOffStateImage:(NSImage *)image;
 - (void)setMixedStateImage:(NSImage *)image;
-- (void)setRepresentedObject:object;
+- (void)setRepresentedObject:(id)object;
 - (void)setSubmenu:(NSMenu *)submenu;
 - (void)setEnabled:(BOOL)flag;
 - (void)setHidden:(BOOL)flag;
@@ -95,10 +102,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSString *)_keyEquivalentDescription;
 
--(NSString *)toolTip;
+- (nullable NSString *)toolTip;
 -(void)setToolTip:(NSString *)toolTip;
 
-- (NSView *)view;
+- (nullable NSView *)view;
 - (void)setView:(NSView *)view;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

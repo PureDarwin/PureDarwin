@@ -21,6 +21,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSInterfaceTheme.h>
+#import <AppKit/NSAppearance.h>
 
 
 @implementation NSBox
@@ -160,8 +162,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setContentView:(NSView *)view {
    if(![[self subviews] containsObject:view]){
     [[self subviews] makeObjectsPerformSelector:@selector(removeFromSuperview)];
-    // FIX, adjust size
-    [self addSubview:view];
+    if (view != nil) {
+     NSRect contentRect = NSInsetRect([self bounds], _contentViewMargins.width, _contentViewMargins.height);
+     if (contentRect.size.width < 0) contentRect.size.width = 0;
+     if (contentRect.size.height < 0) contentRect.size.height = 0;
+     [view setFrame:contentRect];
+     [view setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
+     [self addSubview:view];
+    }
    }
 }
 
@@ -189,6 +197,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSMutableParagraphStyle *paraStyle=[[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
    NSFont              *font=[_titleCell font];
 
+   // a theme may set the face and colour of box titles
+   if(PDThemeFontName(@"boxTitle")!=nil && font!=nil)
+    font=[NSFont fontWithName:PDThemeFontName(@"boxTitle") size:[font pointSize]]?:font;
    if(font!=nil)
     [attributes setObject:font forKey:NSFontAttributeName];
 
@@ -196,7 +207,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [paraStyle setAlignment:NSLeftTextAlignment];
    [attributes setObject:paraStyle forKey:NSParagraphStyleAttributeName];
 
-   [attributes setObject:[NSColor controlTextColor]
+   [attributes setObject:PDThemeColor(@"boxTitle",[[self effectiveAppearance] _isDark])?:[NSColor controlTextColor]
                   forKey: NSForegroundColorAttributeName];
 
    [attributes setObject:[NSColor windowBackgroundColor]
@@ -287,7 +298,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     PDDrawBoxFill(c,box);
    if(titled){
     NSFont *font=[self titleFont]?:[NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
-    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:font,NSFontAttributeName,[NSColor labelColor],NSForegroundColorAttributeName,nil];
+    NSColor *ink=PDThemeColor(@"boxTitle",c.dark)?:[NSColor labelColor];
+
+    // a theme may set the face and colour of box titles
+    if(PDThemeFontName(@"boxTitle")!=nil)
+     font=[NSFont fontWithName:PDThemeFontName(@"boxTitle") size:[font pointSize]]?:font;
+    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:font,NSFontAttributeName,ink,NSForegroundColorAttributeName,nil];
     CGFloat line=ceil([font ascender]-[font descender]);
     CGFloat baseline=11;
     NSRect r=PDRectFromTop(NSMakeRect(NSMinX(_bounds)+15,0,_bounds.size.width-18,_bounds.size.height),c.flipped,baseline-[font ascender],line);

@@ -54,7 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDrawer.h>
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSEvent.h>
-#import <AppKit/NSFileWrapper.h>
+#import <AppKit/NSFileWrapperExtensions.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontManager.h>
@@ -68,6 +68,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSHelpManager.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSDataAsset.h>
+#import <AppKit/NSFontCollection.h>
+#import <AppKit/NSCollectionViewFlowLayout.h>
+#import <AppKit/NSSearchToolbarItem.h>
+#import <AppKit/NSPanGestureRecognizer.h>
+#import <AppKit/NSPressGestureRecognizer.h>
+#import <AppKit/NSMagnificationGestureRecognizer.h>
+#import <AppKit/NSTabViewController.h>
+#import <AppKit/NSSwitch.h>
 #import <AppKit/NSImageSymbolConfiguration.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageRep.h>
@@ -138,6 +147,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextAttachment.h>
+#import <AppKit/NSAdaptiveImageGlyph.h>
 #import <AppKit/NSTextAttachmentCell.h>
 #import <AppKit/NSTextBlock.h>
 #import <AppKit/NSTextContainer.h>
@@ -155,6 +165,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemGroup.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSGestureRecognizer.h>
+#import <AppKit/NSClickGestureRecognizer.h>
 #import <AppKit/NSTreeController.h>
 #import <AppKit/NSUserDefaultsController.h>
 #import <AppKit/NSView.h>
@@ -175,6 +187,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSHapticFeedback.h>
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSAccessibilityCustomAction.h>
+#import <AppKit/NSAccessibilityCustomRotor.h>
+#import <AppKit/NSGridView.h>
+#import <AppKit/NSSplitViewController.h>
+#import <AppKit/NSTableCellView.h>
 #import <AppKit/NSAccessibilityElement.h>
 #import <AppKit/NSModernAppKit.h>
 #import <AppKit/NSLayoutAnchor.h>

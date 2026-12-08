@@ -1,0 +1,14 @@
+Icon credits
+
+Each line names a file in this directory and the file it comes from in
+https://github.com/trenta-io/trenta-icons at commit
+8100090c2228633de8d8bc37a11c3afcb6cbbcbe, relative to usr/share/icons/Trenta/.
+
+Artist: Kevin Doyle (@KevDoy) for Trenta.io
+Licence: CC BY-SA 4.0, see TRENTA-LICENSE
+
+"(changed)" marks a file PureDarwin changed. The drawing is the same but the
+file differs in size, view box or markup.
+
+missing-app-icon.svg                         scalable/missing-app-icon.svg
+splat-warning.svg                            scalable/splat-warning.svg

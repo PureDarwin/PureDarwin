@@ -35,8 +35,16 @@ APPKIT_EXPORT NSString *const NSCursorAttributeName;
 APPKIT_EXPORT NSString *const NSToolTipAttributeName;
 APPKIT_EXPORT NSString *const NSBackgroundColorDocumentAttribute;
 APPKIT_EXPORT NSString *const NSDocumentTypeDocumentAttribute;
-APPKIT_EXPORT NSString *const NSHTMLTextDocumentType;
-APPKIT_EXPORT NSString *const NSRTFTextDocumentType;
+
+typedef NSString *NSAttributedStringDocumentType NS_TYPED_ENUM NS_SWIFT_NAME(NSAttributedString.DocumentType);
+APPKIT_EXPORT NSAttributedStringDocumentType const NSPlainTextDocumentType NS_SWIFT_NAME(NSAttributedString.DocumentType.plain);
+APPKIT_EXPORT NSAttributedStringDocumentType const NSHTMLTextDocumentType NS_SWIFT_NAME(NSAttributedString.DocumentType.html);
+APPKIT_EXPORT NSAttributedStringDocumentType const NSRTFTextDocumentType NS_SWIFT_NAME(NSAttributedString.DocumentType.rtf);
+APPKIT_EXPORT NSAttributedStringDocumentType const NSRTFDTextDocumentType NS_SWIFT_NAME(NSAttributedString.DocumentType.rtfd);
+
+typedef NSString *NSAttributedStringDocumentReadingOptionKey NS_TYPED_ENUM NS_SWIFT_NAME(NSAttributedString.DocumentReadingOptionKey);
+APPKIT_EXPORT NSAttributedStringDocumentReadingOptionKey const NSDocumentTypeDocumentOption NS_SWIFT_NAME(NSAttributedString.DocumentReadingOptionKey.documentType);
+APPKIT_EXPORT NSAttributedStringDocumentReadingOptionKey const NSCharacterEncodingDocumentOption NS_SWIFT_NAME(NSAttributedString.DocumentReadingOptionKey.characterEncoding);
 
 APPKIT_EXPORT NSString *const NSSpellingStateAttributeName;
 
@@ -73,7 +81,7 @@ enum {
 
 + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment;
 
-- initWithData:(NSData *)data options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+- (nullable instancetype)initWithData:(NSData *)data options:(nullable NSDictionary<NSAttributedStringDocumentReadingOptionKey, id> *)options documentAttributes:(NSDictionary * _Nullable * _Nullable)attributes error:(NSError * _Nullable * _Nullable)error;
 - initWithDocFormat:(NSData *)werd documentAttributes:(NSDictionary **)attributes;
 
 - initWithHTML:(NSData *)html baseURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
@@ -87,7 +95,7 @@ enum {
 - initWithRTFDFileWrapper:(NSFileWrapper *)wrapper documentAttributes:(NSDictionary **)attributes;
 
 - initWithURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
-- initWithURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+- initWithURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError * _Nullable * _Nullable)error;
 
 #pragma mark -
 #pragma mark Retrieving Font Attribute Information
@@ -115,8 +123,8 @@ enum {
 #pragma mark -
 #pragma mark Generating Data
 
-- (NSData *)dataFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError **)error;
-- (NSFileWrapper *)fileWrapperFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError **)error;
+- (NSData *)dataFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError * _Nullable * _Nullable)error;
+- (NSFileWrapper *)fileWrapperFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError * _Nullable * _Nullable)error;
 - (NSData *)docFormatFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes;
 - (NSData *)RTFFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes;
 - (NSData *)RTFDFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes;

@@ -8,6 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSParagraphStyle.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSMutableParagraphStyle : NSParagraphStyle
 
 - (void)setParagraphStyle:(NSParagraphStyle *)other;
@@ -40,3 +43,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setHyphenationFactor:(CGFloat)factor;
 - (void)setTighteningFactorForTruncation:(CGFloat)factor;
 @end
+
+
+NS_ASSUME_NONNULL_END

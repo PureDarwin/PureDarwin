@@ -16,6 +16,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRichTextWriter.h>
 #import <AppKit/NSRaise.h>
 
+// in NSStockAppAdditions.m
+extern NSString *const NSCharacterEncodingDocumentAttribute;
+@interface NSMutableAttributedString (PDDocumentReading)
+- (BOOL)readFromData:(NSData *)data options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+- (BOOL)readFromURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+@end
+
 NSString * const NSFontAttributeName=@"NSFontAttributeName"; 
 NSString * const NSParagraphStyleAttributeName=@"NSParagraphStyleAttributeName";
 NSString * const NSForegroundColorAttributeName=@"NSForegroundColorAttributeName";
@@ -39,8 +46,12 @@ NSString * const NSCursorAttributeName=@"NSCursorAttributeName";
 NSString * const NSToolTipAttributeName=@"NSToolTipAttributeName";
 NSString * const NSBackgroundColorDocumentAttribute=@"NSBackgroundColorDocumentAttribute";
 NSString * const NSDocumentTypeDocumentAttribute=@"DocumentType";
-NSString * const NSHTMLTextDocumentType=@"NSHTML";
-NSString * const NSRTFTextDocumentType=@"NSRTF";
+NSAttributedStringDocumentType const NSPlainTextDocumentType=@"NSPlainText";
+NSAttributedStringDocumentType const NSHTMLTextDocumentType=@"NSHTML";
+NSAttributedStringDocumentType const NSRTFTextDocumentType=@"NSRTF";
+NSAttributedStringDocumentType const NSRTFDTextDocumentType=@"NSRTFD";
+NSAttributedStringDocumentReadingOptionKey const NSDocumentTypeDocumentOption=@"DocumentType";
+NSAttributedStringDocumentReadingOptionKey const NSCharacterEncodingDocumentOption=@"CharacterEncoding";
 NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; // temporary attribute
 
 @implementation NSAttributedString(NSAttributedString_AppKit)
@@ -56,9 +67,15 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
    return [[[self alloc] initWithString:string attributes:attributes] autorelease];
 }
 
+// the document readers are NSMutableAttributedString's, the result is copied into this one
 -initWithData:(NSData *)data options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableAttributedString *text=[[[NSMutableAttributedString alloc] init] autorelease];
+
+   if(![text readFromData:data options:options documentAttributes:attributes error:error]){
+    [self release];
+    return nil;
+   }
+   return [self initWithAttributedString:text];
 }
 
 -initWithDocFormat:(NSData *)werd documentAttributes:(NSDictionary **)attributes {
@@ -110,13 +127,17 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 -initWithURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   return [self initWithURL:url options:nil documentAttributes:attributes error:NULL];
 }
 
 -initWithURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableAttributedString *text=[[[NSMutableAttributedString alloc] init] autorelease];
+
+   if(![text readFromURL:url options:options documentAttributes:attributes error:error]){
+    [self release];
+    return nil;
+   }
+   return [self initWithAttributedString:text];
 }
 
 #pragma mark -
@@ -298,9 +319,21 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
 }
 
 
+// RTF through the RTF writer, plain text in the encoding the attributes name (UTF-8 by default)
 -(NSData *)dataFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError **)error {
-   NSUnimplementedMethod();
-   return 0;
+   NSString *type=[attributes objectForKey:NSDocumentTypeDocumentAttribute];
+   NSData   *data=nil;
+
+   if(type==nil || [type isEqualToString:NSRTFTextDocumentType])
+    data=[self RTFFromRange:range documentAttributes:attributes];
+   else if([type isEqualToString:NSPlainTextDocumentType]){
+    NSNumber *encoding=[attributes objectForKey:NSCharacterEncodingDocumentAttribute];
+
+    data=[[[self string] substringWithRange:range] dataUsingEncoding:encoding?[encoding unsignedIntegerValue]:NSUTF8StringEncoding];
+   }
+   if(data==nil && error!=NULL)
+    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:66062 userInfo:nil];
+   return data;
 }
 
 -(NSData *)docFormatFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes {
@@ -308,9 +341,20 @@ NSString * const NSSpellingStateAttributeName=@"NSSpellingStateAttributeName"; /
    return 0;
 }
 
+// RTFD is a directory holding TXT.rtf, every other type a single file
 -(NSFileWrapper *)fileWrapperFromRange:(NSRange)range documentAttributes:(NSDictionary *)attributes error:(NSError **)error {
-   NSUnimplementedMethod();
-   return nil;
+   NSString *type=[attributes objectForKey:NSDocumentTypeDocumentAttribute];
+   NSData   *data;
+
+   if([type isEqualToString:NSRTFDTextDocumentType]){
+    NSFileWrapper *rtf=[[[NSFileWrapper alloc] initRegularFileWithContents:[self RTFFromRange:range documentAttributes:attributes]] autorelease];
+
+    [rtf setPreferredFilename:@"TXT.rtf"];
+    return [[[NSFileWrapper alloc] initDirectoryWithFileWrappers:[NSDictionary dictionaryWithObject:rtf forKey:@"TXT.rtf"]] autorelease];
+   }
+   if((data=[self dataFromRange:range documentAttributes:attributes error:error])==nil)
+    return nil;
+   return [[[NSFileWrapper alloc] initRegularFileWithContents:data] autorelease];
 }
 
 #pragma mark -

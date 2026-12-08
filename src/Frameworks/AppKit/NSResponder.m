@@ -18,6 +18,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSResponder
 
+// no state is saved between launches here, so there is nothing to invalidate, encode or restore
+-(void)invalidateRestorableState {
+}
+
+-(void)encodeRestorableStateWithCoder:(NSCoder *)coder {
+}
+
+-(void)restoreStateWithCoder:(NSCoder *)coder {
+}
+
++(NSArray *)restorableStateKeyPaths {
+   return [NSArray array];
+}
+
+// nothing else handles an action for a plain responder: subclasses name a helper that does
+-(id)supplementalTargetForAction:(SEL)action sender:(id)sender {
+   return nil;
+}
+
 -(void)encodeWithCoder:(NSCoder *)encoder {
 }
 
@@ -100,24 +119,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     else if([self respondsToSelector:@selector(insertText:)] || [self respondsToSelector:@selector(insertText:replacementRange:)]){
      string=[event characters];
  
-     if([string length]>0){ // FIX THIS IN APPKIT shouldnt get 0 length 
+     // an unbound command key or function key types nothing, as on macOS
+     if([string length]>0 && !([event modifierFlags]&NSCommandKeyMask)){
 
-      unsigned j,length=[string length];
+      unsigned j,kept=0,length=[string length];
       unichar  buffer[length];
-		
+
       [string getCharacters:buffer];
       for(j=0;j<length;j++){
        unichar check=buffer[j];
 
-        // Filter non char codes - Apple functions keys and ctrl chars
-       if(check>=NSUpArrowFunctionKey && check<=NSModeSwitchFunctionKey)
-        check=' ';
-       else if(check<' ')
-        check=' ';
-
-       buffer[j]=check;
+       if((check>=NSUpArrowFunctionKey && check<=NSModeSwitchFunctionKey) || check<' ' || check==0x7F)
+        continue;
+       buffer[kept++]=check;
       }
-      string=[NSString stringWithCharacters:buffer length:length];
+      if(kept==0)
+       continue;
+      string=[NSString stringWithCharacters:buffer length:kept];
       // a text input client takes the replacement range form, the older one only the text
       if([self respondsToSelector:@selector(insertText:replacementRange:)])
        [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound,0)];

@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin. Distributed under the terms of the MIT
+/* Copyright (c) 2026 The PureDarwin Project. Distributed under the terms of the MIT
    licence that accompanies the rest of this framework. */
 
 #import <AppKit/NSInterfacePartFill.h>

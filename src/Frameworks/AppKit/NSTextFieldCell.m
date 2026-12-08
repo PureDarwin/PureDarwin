@@ -221,12 +221,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSSize)cellSize
 {
-    NSSize size = [[self attributedStringValue] size];
+    NSAttributedString *shown = [self attributedStringValue];
+    NSSize size = [shown size];
+
+    // an empty field is as high as a line of its font
+    if([shown length] == 0 && [self font] != nil)
+    {
+        NSAttributedString *line = [[[NSAttributedString alloc] initWithString:@"Mg" attributes:[NSDictionary dictionaryWithObject:[self font] forKey:NSFontAttributeName]] autorelease];
+
+        size.height = [line size].height;
+    }
+    size.width = ceil(size.width);
+    size.height = ceil(size.height);
 
     if([self isBezeled])
     {
         size.width += 6;
-        size.height += 6;
+        size.height += 5;
     }
     else if([self isBordered])
     {
@@ -290,6 +301,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
     if(![self wraps] && line<titleRect.size.height)
      titleRect=PDRectFromTop(titleRect,flipped,1,line);
+    else if(line>titleRect.size.height-1)
+     titleRect=PDRectFromTop(titleRect,flipped,0,titleRect.size.height); // a field sized to its text is only a line high, a box a point shorter would clip the line away
     else
      titleRect=PDRectFromTop(titleRect,flipped,1,titleRect.size.height-1);
    }

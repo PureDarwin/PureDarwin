@@ -130,12 +130,21 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NSMakeRect(NSMaxX(rect)-20,NSMinY(rect)+floor((rect.size.height-14)/2),14,14);
 }
 
+// back to the stock magnifier and clear buttons
 -(void)resetCancelButtonCell {
-   NSUnimplementedMethod();
+   NSButtonCell *cell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSStopProgressFreestandingTemplate"]];
+
+   [cell setImageScaling:NSImageScaleProportionallyUpOrDown];
+   [self setCancelButtonCell:cell];
+   [cell release];
 }
 
 -(void)resetSearchButtonCell {
-   NSUnimplementedMethod();
+   NSButtonCell *cell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSSearchGlass"]];
+
+   [cell setImageScaling:NSImageScaleProportionallyUpOrDown];
+   [self setSearchButtonCell:cell];
+   [cell release];
 }
 
 -(NSRect)titleRectForBounds:(NSRect)rect {

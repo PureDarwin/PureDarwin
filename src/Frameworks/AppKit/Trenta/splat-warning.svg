@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" version="1.1" viewBox="0 0 1024 1024">
+  <!-- Generator: Adobe Illustrator 30.4.0, SVG Export Plug-In . SVG Version: 2.1.4 Build 226)  -->
+  <defs>
+    <style>
+      .st0 {
+        fill: url(#linear-gradient1);
+      }
+
+      .st1 {
+        fill: url(#linear-gradient);
+      }
+
+      .st2 {
+        fill: #fff;
+      }
+    </style>
+    <linearGradient id="linear-gradient" x1="-104.8" y1="511.6" x2="788.4" y2="548.8" gradientTransform="translate(-106.7 388.8) rotate(68.5) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f7f6f7"/>
+      <stop offset=".1" stop-color="#f1f0f2"/>
+      <stop offset=".9" stop-color="#d7d6dc"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient1" x1="103.5" y1="276.5" x2="912" y2="276.5" gradientTransform="translate(881.2 956.9) rotate(-101.1) scale(1 -1)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f75c1b"/>
+      <stop offset=".1" stop-color="#f75c1b"/>
+      <stop offset="1" stop-color="#ff9f06"/>
+    </linearGradient>
+  </defs>
+  <g id="splat-warning" inkscape:version="0.92.3 (2405546, 2018-03-11)" sodipodi:docname="splat.svg">
+    <circle id="circle57" class="st1" cx="512" cy="512" r="446.9"/>
+    <circle id="circle68" class="st0" cx="512" cy="512" r="404.2"/>
+    <path class="st2" d="M747,635.4l-192.8-329.3c-9.1-15.5-24.6-24.6-42.3-24.6h0c-17.7,0-33.7,9.1-42.3,24.6l-192.8,329.3c-9.1,15.5-9.1,33.7,0,49.3,9.1,15.5,24.6,24.6,42.8,24.6h385c17.7,0,33.7-9.1,42.8-24.6,8.6-15.5,8.6-33.7-.5-49.3ZM488.4,419.6c0-4.3.5-7.5,1.1-10.7.5-3.7,3.2-7,6.4-9.1,3.2-2.1,8-3.2,15.5-3.2h3.2c4.8.5,9.1,1.6,11.8,3.2,3.2,2.1,5.4,5.4,6.4,9.1.5,3.2,1.1,7,1.1,10.7v122.1c0,4.3-.5,7.5-1.1,10.7-1.1,3.7-3.2,7-7,9.1-3.2,2.1-8,3.2-15,3.2s-11.8-1.1-15-3.2c-3.7-2.1-5.9-5.4-6.4-9.1-.5-3.2-1.1-7-1.1-11.2v-121.6ZM534.5,626.3c-1.1,4.3-3.7,7.5-7.5,9.6-3.2,2.1-8.6,3.2-16.1,3.2s-12.9-1.1-16.1-3.2-5.4-5.4-5.9-9.6c-1.1-3.7-1.6-7.5-1.6-11.8s.5-8,1.6-11.8c1.1-4.3,3.2-7.5,7-9.6,3.2-2.1,8.6-3.2,16.1-3.2s12.9,1.1,16.1,3.2c3.7,2.1,5.9,5.4,7,9.6.5,3.7,1.1,7.5,1.1,11.8s-.5,8-1.6,11.8Z"/>
+  </g>
+</svg>

@@ -90,6 +90,12 @@
 // set while the pointer is over the resize band, so leaving it hands the cursor back
 static char resizeBandKey;
 #import "O2Context_builtin_FT.h"
+#import <AppKit/NSInterfaceTheme.h>
+
+// the title bar and toolbar height of a full size window, NSThemeFrame.m
+@interface NSThemeFrame (PDSheetPlacement)
+-(CGFloat)_titlebarHeight;
+@end
 
 
 NSString * const NSWindowDidBecomeKeyNotification=@"NSWindowDidBecomeKeyNotification";
@@ -123,7 +129,7 @@ NSString * const NSWindowAnimatingNotification=@"NSWindowAnimatingNotification";
 NSString * const NSWindowDidAnimateNotification=@"NSWindowDidAnimateNotification";
 
 // All measurements in pixel. Keep in sync with WSWindowRecord!!
-const float WSWindowTitleHeight = 32;
+const float WSWindowTitleHeight = 28;
 const float WSWindowEdgePad = 2;
 
 @interface NSToolbar (NSToolbar_privateForWindow)
@@ -218,16 +224,31 @@ const float WSWindowEdgePad = 2;
 
 // a full-size content view runs under the title bar, so frame and content are the same rect
 // a sheet has no title bar, so it is the same
-+(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask {
+NSRect PDFrameRectForContentRectBorder(NSRect contentRect,NSWindowStyleMask styleMask) {
    if(styleMask & (NSFullSizeContentViewWindowMask|NSDocModalWindowMask))
     return contentRect;
    return CGOutsetRectForNativeWindowBorder(contentRect,styleMask);
 }
 
-+(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask {
+NSRect PDContentRectForFrameRectBorder(NSRect frameRect,NSWindowStyleMask styleMask) {
    if(styleMask & (NSFullSizeContentViewWindowMask|NSDocModalWindowMask))
     return frameRect;
    return CGInsetRectForNativeWindowBorder(frameRect,styleMask);
+}
+
+// a window of this class and style gets the in-window menu strip, so its content sits below it
++(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask {
+   NSRect result=PDFrameRectForContentRectBorder(contentRect,styleMask);
+
+   result.size.height+=PDMenuStripExtraForStyle(self,styleMask,PDThemeMetric(@"windowTitleBarHeight"));
+   return result;
+}
+
++(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask {
+   NSRect result=PDContentRectForFrameRectBorder(frameRect,styleMask);
+
+   result.size.height-=PDMenuStripExtraForStyle(self,styleMask,PDThemeMetric(@"windowTitleBarHeight"));
+   return result;
 }
 
 +(CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask {
@@ -531,7 +552,10 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
          * zeroed isa when it drains. */
         NSGraphicsContext *gc =
             [NSGraphicsContext graphicsContextWithGraphicsPort:_context flipped:NO];
-        [NSGraphicsContext setCurrentContext:gc];
+        /* Only when nothing is current: a window made while another one draws, such as the cache behind an
+         * NSImage lockFocus inside a drawRect:, otherwise took over the rest of that drawing. */
+        if([NSGraphicsContext currentContext] == nil)
+            [NSGraphicsContext setCurrentContext:gc];
         NSValue *key = [NSValue valueWithPointer:[NSThread currentThread]];
         [_threadToContext setObject:gc forKey:key];
     }
@@ -1116,8 +1140,10 @@ static BOOL _inServerConfigure;
     }
 
     // Sync WS to our new geometry & position before redisplaying
-    if(tellWS)
+    if(tellWS){
+        [self _pdRememberSentSize:_frame.size];
         [self _updateWSState];
+    }
 
     // If you setFrame:display:YES before rearranging views with only setFrame:
     // calls (which do not mark the view for display) Cocoa will properly
@@ -1413,7 +1439,20 @@ static BOOL pdWindowColorsEqual(NSColor *a,NSColor *b) {
      [[self _backgroundView] addSubview:[_toolbar _view]];
      [[self _backgroundView] setNeedsDisplay:YES];
     }
-    [self _toolbarSizeDidChangeFromOldHeight:oldHeight];
+    // as on macOS 15 a new toolbar grows the frame by its whole band, the title bar's share included
+    // for the unified styles, and the content keeps the rest
+    if(_toolbar!=nil && oldHeight==0 && [_toolbar isVisible] && !(_styleMask&NSFullSizeContentViewWindowMask)){
+     CGFloat title=PDThemeMetric(@"windowTitleBarHeight");
+     CGFloat grow=[self _pdToolbarInTitlebar] ? [self _pdChromeHeight] : [self _pdChromeHeight]-title;
+     NSRect frame=[self frame];
+
+     [_toolbar layoutFrameSizeWithWidth:NSWidth([[self _backgroundView] bounds])];
+     frame.size.height+=grow;
+     frame.origin.y-=grow;
+     [self setFrame:frame display:NO animate:NO];
+    }
+    else
+     [self _toolbarSizeDidChangeFromOldHeight:oldHeight];
    }
 }
 
@@ -1567,7 +1606,56 @@ static char mouseConfinementRectKey;
 
 -(void)setTitleVisibility:(NSWindowTitleVisibility)value {
    _titleVisibility=value;
+   // the automatic toolbar style is compact without a title
+   [_backgroundView resizeSubviewsWithOldSize:[_backgroundView bounds].size];
    [_backgroundView setNeedsDisplay:YES];
+}
+
+// the title bar and the toolbar together, as tall as macOS 15 makes them for each toolbar style
+-(CGFloat)_pdChromeHeight {
+   CGFloat title=PDThemeMetric(@"windowTitleBarHeight");
+
+   if(_toolbar==nil || ![_toolbar isVisible])
+    return title;
+   switch(_toolbarStyle){
+    case NSWindowToolbarStyleExpanded:
+     // labels under the icons make the expanded toolbar taller
+     return title+PDThemeMetric([_toolbar displayMode]==NSToolbarDisplayModeIconOnly ? @"toolbarExpandedHeight" : @"toolbarExpandedLabelHeight");
+    case NSWindowToolbarStylePreference:
+     return title+PDThemeMetric(@"toolbarPreferenceHeight");
+    case NSWindowToolbarStyleUnified:
+     return PDThemeMetric(@"windowUnifiedTitleBarHeight");
+    case NSWindowToolbarStyleUnifiedCompact:
+     return PDThemeMetric(@"windowCompactTitleBarHeight");
+    default:
+     return PDThemeMetric(_titleVisibility==NSWindowTitleHidden ? @"windowCompactTitleBarHeight" : @"windowUnifiedTitleBarHeight");
+   }
+}
+
+static char titlebarBandKey;
+
+// the band a full size window without a toolbar draws its own toolbar in, the lights centre in it, 0 when unset
+-(CGFloat)_pdTitlebarBandHeight {
+   return [objc_getAssociatedObject(self,&titlebarBandKey) doubleValue];
+}
+
+-(void)_pdSetTitlebarBandHeight:(CGFloat)height {
+   objc_setAssociatedObject(self,&titlebarBandKey,height>0?@(height):nil,OBJC_ASSOCIATION_RETAIN);
+   if([[self _backgroundView] respondsToSelector:@selector(_layoutControls)])
+    [[self _backgroundView] performSelector:@selector(_layoutControls)];
+   [[self _backgroundView] setNeedsDisplay:YES];
+}
+
+// the unified styles put the toolbar in the title bar's band, the others below it
+-(BOOL)_pdToolbarInTitlebar {
+   return _toolbar!=nil && [_toolbar isVisible] && _toolbarStyle!=NSWindowToolbarStyleExpanded && _toolbarStyle!=NSWindowToolbarStylePreference;
+}
+
+// what the toolbar adds above the content, nothing when the content runs under the title bar
+-(CGFloat)_pdToolbarConsumedHeight {
+   if(_toolbar==nil || ![_toolbar isVisible] || (_styleMask&NSFullSizeContentViewWindowMask))
+    return 0;
+   return [self _pdChromeHeight]-PDThemeMetric(@"windowTitleBarHeight");
 }
 
 -(void)setTitlebarAppearsTransparent:(BOOL)value {
@@ -1584,8 +1672,12 @@ static char mouseConfinementRectKey;
 
 // a view drawn where the title bar would be starts the same compositor move the title bar does
 // the compositor has no pointer confinement yet, so the rect is kept for callers to read back and the pointer stays free
+// a double click there is a double click on the title bar, the frame view acts on AppleActionOnDoubleClick
 -(void)performWindowDragWithEvent:(NSEvent *)event {
-   [self requestMove:event];
+   if([event type]==NSLeftMouseDown && [event clickCount]==2 && [_backgroundView respondsToSelector:@selector(_titlebarDoubleClicked)])
+    [_backgroundView performSelector:@selector(_titlebarDoubleClicked)];
+   else
+    [self requestMove:event];
 }
 
 -(void)setAllowsToolTipsWhenApplicationIsInactive:(BOOL)value {
@@ -1808,8 +1900,8 @@ static char mouseConfinementRectKey;
 }
 
 -(BOOL)canBecomeKeyWindow {
-    // The NSWindow implementation returns YES if the window has a title bar or a resize bar, or NO otherwise
-    return (_styleMask & (NSTitledWindowMask|NSResizableWindowMask)) != 0;
+    // The NSWindow implementation returns YES if the window has a title bar, resize bar, or is a sheet
+    return (_styleMask & (NSTitledWindowMask|NSResizableWindowMask|NSDocModalWindowMask)) != 0;
 }
 
 -(BOOL)canBecomeMainWindow {
@@ -1862,7 +1954,7 @@ static char mouseConfinementRectKey;
 }
 
 -(NSRect)frameRectForContentRect:(NSRect)contentRect {
-   NSRect result=([self styleMask]&NSDocModalWindowMask)?contentRect:CGOutsetRectForNativeWindowBorder(contentRect,[self styleMask]);
+   NSRect result=PDFrameRectForContentRectBorder(contentRect,[self styleMask]);
 
    if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
     result.size.height+=[[_toolbar _view] frame].size.height;
@@ -1872,7 +1964,7 @@ static char mouseConfinementRectKey;
 }
 
 -(NSRect)contentRectForFrameRect:(NSRect)frameRect {
-   NSRect result=([self styleMask]&NSDocModalWindowMask)?frameRect:CGInsetRectForNativeWindowBorder(frameRect,[self styleMask]);
+   NSRect result=PDContentRectForFrameRectBorder(frameRect,[self styleMask]);
 
    if([_toolbar _view]!=nil && ![[_toolbar _view] isHidden])
     result.size.height-=[[_toolbar _view] frame].size.height;
@@ -2007,7 +2099,8 @@ static char mouseConfinementRectKey;
    used to be the other way round, which left -makeKeyWindow merely preparing
    a responder chain and no window ever actually key. */
 -(void)makeKeyWindow {
-   if([self isKeyWindow])
+   // as on macOS a window off screen does not take key, it gets it when ordered in
+   if([self isKeyWindow] || !_isVisible)
     return;
 
    NSWindow *previous=[NSApp keyWindow];
@@ -2057,10 +2150,40 @@ static char mouseConfinementRectKey;
    [self displayIfNeeded];
 }
 
+static char sentSizesKey;
+
+// the last sizes this window gave the compositor, its configures can arrive after the window has moved on
+-(void)_pdRememberSentSize:(NSSize)size {
+   NSMutableArray *sizes=objc_getAssociatedObject(self,&sentSizesKey);
+
+   if(sizes==nil){
+    sizes=[NSMutableArray array];
+    objc_setAssociatedObject(self,&sentSizesKey,sizes,OBJC_ASSOCIATION_RETAIN);
+   }
+   [sizes addObject:[NSValue valueWithSize:size]];
+   if([sizes count]>8)
+    [sizes removeObjectAtIndex:0];
+}
+
+// a configure that repeats a size the window had before and no longer has is the compositor catching up
+// a zoomed window asked the compositor for its size, so zooming a second time takes the size it left before
+-(BOOL)_pdIsStaleConfigureSize:(NSSize)size {
+   if(NSEqualSizes(size,_frame.size) || _isZoomed)
+    return NO;
+   for(NSValue *sent in objc_getAssociatedObject(self,&sentSizesKey))
+    if(NSEqualSizes([sent sizeValue],size))
+     return YES;
+   return NO;
+}
+
 // a tiling compositor picks the size, the top edge stays put in Cocoa's bottom-left coordinates
 -(void)_serverDidConfigureSize:(NSValue *)value {
    NSSize size=[value sizeValue];
    NSRect frame=[self frame];
+
+   // as on macOS a window off screen keeps the size the app gave it, and a stale echo is not a new size
+   if(!_isVisible || [self _pdIsStaleConfigureSize:size])
+    return;
 
    // clamped before the top edge is kept, -setFrame: would clamp after and move the top instead
    size.width=MAX(size.width,[self minSize].width);
@@ -2643,6 +2766,8 @@ static int displayingCount;
     [ordered insertObject:number atIndex:index];
 }
 
+void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
+
 -(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
    BOOL wasVisible=_isVisible;
    BOOL trace=getenv("PD_WS_TRACE")!=NULL;
@@ -2713,6 +2838,9 @@ static int displayingCount;
      }
      break;
    }
+
+   if(_isVisible!=wasVisible)
+    PDViewControllersAppear(_backgroundView,_isVisible,YES);
 
    [self postNotificationName:NSWindowDidMoveNotification];
    if(trace)
@@ -3199,7 +3327,7 @@ static int displayingCount;
    return [self isVisible] && ![self isMiniaturized] ? NSWindowOcclusionStateVisible : 0;
 }
 
-static char restorableKey, fullScreenFrameKey;
+static char restorableKey, fullScreenFrameKey, restorationClassKey;
 
 -(BOOL)isRestorable {
    NSNumber *value=objc_getAssociatedObject(self,&restorableKey);
@@ -3210,6 +3338,15 @@ static char restorableKey, fullScreenFrameKey;
 // stored only: no state restoration on PD
 -(void)setRestorable:(BOOL)value {
    objc_setAssociatedObject(self,&restorableKey,[NSNumber numberWithBool:value],OBJC_ASSOCIATION_RETAIN);
+}
+
+// the class asked to recreate the window at the next launch, stored only like restorable
+-(Class)restorationClass {
+   return objc_getAssociatedObject(self,&restorationClassKey);
+}
+
+-(void)setRestorationClass:(Class)value {
+   objc_setAssociatedObject(self,&restorationClassKey,value,OBJC_ASSOCIATION_ASSIGN);
 }
 
 // full screen is the screen's whole frame with the size it had before kept to come back to
@@ -3433,9 +3570,14 @@ static char restorableKey, fullScreenFrameKey;
    NSRect    frame=[self frame];
    NSPoint   origin;
 
-   // the sheet hangs from the bottom of the title bar and the toolbar
-   origin.y=NSMaxY(frame)-(NSHeight(frame)-NSHeight([self contentRectForFrameRect:frame]))-sheetFrame.size.height;
+   // as measured on macOS 15: centred on the whole frame, the gap above rounded down, and never over
+   // the title bar and toolbar, a sheet too tall for that hangs from their bottom edge
+   CGFloat chrome=([self styleMask]&NSFullSizeContentViewWindowMask) ? [(NSThemeFrame *)[self _backgroundView] _titlebarHeight]
+       : NSHeight(frame)-NSMaxY([[self contentView] frame]);
+   CGFloat gap=PDThemeMetric(@"sheetCentred")!=0 ? MAX(floor((frame.size.height-sheetFrame.size.height)/2),chrome) : chrome;
+
    origin.x=frame.origin.x+floor((frame.size.width-sheetFrame.size.width)/2);
+   origin.y=NSMaxY(frame)-gap-sheetFrame.size.height;
 
    [sheet setFrameOrigin:origin];
 }
@@ -4117,7 +4259,7 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
         // FIXME: tool window style?
         // the title bar is the only frame, content runs to the window's edges as on macOS
         default:
-            *top=32;
+            *top=PDThemeMetric(@"windowTitleBarHeight");
             *left=0;
             *bottom=0;
             *right=0;

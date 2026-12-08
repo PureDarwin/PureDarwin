@@ -28,4 +28,7 @@ APPKIT_EXPORT const NSLayoutPriority NSLayoutPriorityDefaultLow;
 - (void)layoutSubtreeIfNeeded;
 - (void)setNeedsLayout:(BOOL)flag;
 - (void)_pdLayoutConstraints;
+- (void)_pdLayoutSubtree;
+- (void)_pdScheduleLayout;
+- (void)layout;
 @end

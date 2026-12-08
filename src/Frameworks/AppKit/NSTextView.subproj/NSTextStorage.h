@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSLayoutManager, NSFont;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSTextStorageEditedCharacters = 0x01,
     NSTextStorageEditedAttributes = 0x02,
@@ -31,17 +34,17 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 - delegate;
 - (NSArray *)layoutManagers;
 
-- (int)changeInLength;
-- (unsigned)editedMask;
+- (NSInteger)changeInLength;
+- (NSUInteger)editedMask;
 - (NSRange)editedRange;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)addLayoutManager:(NSLayoutManager *)layoutManager;
 - (void)removeLayoutManager:(NSLayoutManager *)layoutManager;
 
 - (void)processEditing;
 
-- (void)edited:(unsigned)editedMask range:(NSRange)range changeInLength:(int)delta;
+- (void)edited:(NSUInteger)editedMask range:(NSRange)range changeInLength:(NSInteger)delta;
 
 - (void)setFont:(NSFont *)font;
 
@@ -51,3 +54,6 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 - (void)textStorageWillProcessEditing:(NSNotification *)note;
 - (void)textStorageDidProcessEditing:(NSNotification *)note;
 @end
+
+
+NS_ASSUME_NONNULL_END

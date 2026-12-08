@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSWindow, NSGraphicsContext, NSTrackingArea;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 // cocoa's NSEventType numbers (NSUInteger-sized, as Xcode-built apps read them), masks are 1 << type in 64 bits
 typedef NSUInteger NSEventType;
 enum {
@@ -255,7 +258,7 @@ enum {
 + (NSPoint)mouseLocation;
 + (NSEventModifierFlags)modifierFlags;
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window;
+- (instancetype)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window;
 
 // FIXME: get rid of
 + (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned int)modifierFlags window:(NSWindow *)window clickCount:(int)clickCount deltaX:(float)deltaX deltaY:(float)deltaY;
@@ -275,7 +278,7 @@ enum {
 - (NSTimeInterval)timestamp;
 - (NSPoint)locationInWindow;
 - (NSEventModifierFlags)modifierFlags;
-- (NSWindow *)window;
+- (nullable NSWindow *)window;
 - (NSInteger)windowNumber;
 
 - (NSInteger)clickCount;
@@ -295,8 +298,8 @@ enum {
 + (void)removeMonitor:(id)monitor;
 - (CGFloat)deltaZ;
 
-- (NSString *)characters;
-- (NSString *)charactersIgnoringModifiers;
+- (nullable NSString *)characters;
+- (nullable NSString *)charactersIgnoringModifiers;
 - (NSString *)charactersByApplyingModifiers:(NSEventModifierFlags)modifiers;
 - (unsigned short)keyCode;
 
@@ -307,8 +310,8 @@ enum {
 - (NSInteger)data1;
 - (NSInteger)data2;
 - (NSInteger)trackingNumber;
-- (NSTrackingArea *)trackingArea;
-- (void *)userData;
+- (nullable NSTrackingArea *)trackingArea;
+- (nullable void *)userData;
 
 @end
 
@@ -356,3 +359,6 @@ typedef NS_ENUM(short, NSEventSubtype) {
 + (void)setMouseCoalescingEnabled:(BOOL)enabled;
 + (NSEvent *)eventWithCGEvent:(CGEventRef)cgEvent;
 @end
+
+
+NS_ASSUME_NONNULL_END

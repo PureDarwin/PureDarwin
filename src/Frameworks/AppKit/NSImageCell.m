@@ -175,7 +175,8 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
         NSRect drawInRect=[self _scaledAndAlignedImageFrame:controlFrame];
 
         if([control isFlipped]){
-            CGAffineTransform flip={1,0,0,-1,0,controlFrame.size.height};
+            // about the cell's own middle, so a cell below the top row is not drawn off screen
+            CGAffineTransform flip={1,0,0,-1,0,2*controlFrame.origin.y+controlFrame.size.height};
 
             CGContextConcatCTM(ctx,flip);
         }

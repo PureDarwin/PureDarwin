@@ -11,10 +11,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSDisplay.h>
+#import <CoreText/CoreText.h>
 
 @interface NSFontFamily ()
 +(NSMutableArray *)fontFamilies;
 +(void)buildFontFamilies;
++(NSFontFamily *)standInFamilyWithName:(NSString *)name;
++(NSFontFamily *)standInFamilyForTypefaceName:(NSString *)name;
++(NSFontTypeface *)_listedTypefaceWithName:(NSString *)name;
 @end
 
 @implementation NSFontFamily
@@ -68,6 +72,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
+// the names an application may ask for, Helvetica and the like, are answered by a stand-in family
+// and are not listed, so they are found here and never in fontFamilies
++(NSFontFamily *)standInFamilyWithName:(NSString *)name {
+   static NSMutableDictionary *cache=nil;
+   NSFontFamily *family;
+
+   if(name==nil)
+    return nil;
+   if(cache==nil)
+    cache=[NSMutableDictionary new];
+   family=[cache objectForKey:name];
+   if(family==nil){
+    NSArray *typefaces=[[NSDisplay currentDisplay] fontTypefacesForFamilyName:name];
+
+    if([typefaces count]==0)
+     return nil;
+    family=[[[NSFontFamily alloc] initWithName:name] autorelease];
+    [family addTypefaces:typefaces];
+    [cache setObject:family forKey:name];
+   }
+   return family;
+}
+
 +(NSFontFamily *)fontFamilyWithName:(NSString *)name {
    NSArray *families=[self fontFamilies];
    int      i,count=[families count];
@@ -78,7 +105,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if([[check name] isEqualToString:name])
      return check;
    }
-   return nil;
+   return [self standInFamilyWithName:name];
+}
+
++(NSFontFamily *)standInFamilyForTypefaceName:(NSString *)name {
+   CTFontDescriptorRef descriptor=name!=nil?CTFontDescriptorCreateWithNameAndSize((CFStringRef)name,0):NULL;
+   NSString *familyName=descriptor!=NULL?[(id)CTFontDescriptorCopyAttribute(descriptor,kCTFontFamilyNameAttribute) autorelease]:nil;
+   NSFontFamily *family=[self standInFamilyWithName:familyName];
+
+   if(descriptor!=NULL)
+    CFRelease(descriptor);
+   return [family typefaceWithName:name]!=nil?family:nil;
 }
 
 +(NSFontFamily *)fontFamilyWithTypefaceName:(NSString *)name {
@@ -93,10 +130,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      return check;
    }
 
-   return nil;
+   return [self standInFamilyForTypefaceName:name];
 }
 
 +(NSFontTypeface *)fontTypefaceWithName:(NSString *)name {
+   NSFontTypeface *found=[self _listedTypefaceWithName:name];
+
+   return found!=nil?found:[[self standInFamilyForTypefaceName:name] typefaceWithName:name];
+}
+
++(NSFontTypeface *)_listedTypefaceWithName:(NSString *)name {
    NSArray *families=[self fontFamilies];
    int      i,count=[families count];
 

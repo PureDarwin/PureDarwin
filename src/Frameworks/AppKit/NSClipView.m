@@ -10,10 +10,54 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSCursor.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/PDControlDrawing.h>
+
+@interface NSWindow (PDScrollCopy)
+-(BOOL)_isBackingContext:(CGContextRef)port;
+@end
+
+static BOOL nearInteger(CGFloat v) {
+   return fabs(v-round(v))<0.001;
+}
+
+// the rects of views drawn over the clip view, in its coordinates before the scroll, NO when copying the pixels is not safe
+static BOOL collectOverlays(NSClipView *self,NSRect *rects,int *count,int max) {
+   NSView *view=self;
+   NSRect  bounds=[self bounds];
+
+   *count=0;
+   while(view!=nil){
+    NSView *super_=[view superview];
+    NSArray *siblings;
+    NSUInteger i;
+
+    if([view layer]!=nil)
+     return NO;
+    if(super_==nil)
+     break;
+    siblings=[super_ subviews];
+    for(i=[siblings indexOfObjectIdenticalTo:view]+1;i<[siblings count];i++){
+     NSView *over=[siblings objectAtIndex:i];
+     NSRect  r;
+
+     if([over isHidden])
+      continue;
+     r=NSIntersectionRect([super_ convertRect:[over frame] toView:self],bounds);
+     if(NSIsEmptyRect(r))
+      continue;
+     if(*count>=max)
+      return NO;
+     rects[(*count)++]=r;
+    }
+    view=super_;
+   }
+   return YES;
+}
 
 @implementation NSClipView
 
@@ -50,6 +94,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super initWithFrame:frame];
    _backgroundColor=[[NSColor controlBackgroundColor] retain];
    _drawsBackground=YES;
+   _copiesOnScroll=YES;
    return self;
 }
 
@@ -262,12 +307,78 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
+// moves the pixels still on show and invalidates only what the scroll exposed, NO leaves everything to a full redraw
+-(BOOL)_scrollByCopyingTo:(NSPoint)point {
+   static int off=-1;
+   NSWindow *window=[self window];
+   NSRect    old=[self bounds];
+   NSRect    new=old,common;
+   NSRect    overlays[8];
+   NSRect    strips[4];
+   int       overlayCount,stripCount=0,i;
+   NSSize    shift;
+
+   if(off<0)
+    off=getenv("PD_NO_COPY_SCROLL")!=NULL;
+   if(off || !_copiesOnScroll || window==nil || ![self canDraw] || ![self isOpaque]){
+    PD_TRACE(@"scroll copy off: off=%d copies=%d window=%d canDraw=%d opaque=%d",off,_copiesOnScroll,window!=nil,[self canDraw],[self isOpaque]);
+    return NO;
+   }
+   if(![window _isBackingContext:[[window graphicsContext] graphicsPort]]){
+    PD_TRACE(@"scroll copy off: not the backing context");
+    return NO;
+   }
+   if([self frameRotation]!=0 || [self boundsRotation]!=0 || !NSEqualSizes([self frame].size,old.size))
+    return NO;
+
+   new.origin=point;
+   shift=NSMakeSize(old.origin.x-point.x,old.origin.y-point.y);
+   common=NSIntersectionRect(old,new);
+   if(NSIsEmptyRect(common) || !nearInteger(shift.width) || !nearInteger(shift.height))
+    return NO;
+   {
+    NSRect win=[self convertRect:old toView:nil];
+
+    if(!nearInteger(win.origin.x) || !nearInteger(win.origin.y) || !nearInteger(win.size.width) || !nearInteger(win.size.height))
+     return NO;
+   }
+   if(!collectOverlays(self,overlays,&overlayCount,8)){
+    PD_TRACE(@"scroll copy off: layers or too many overlays");
+    return NO;
+   }
+   PD_TRACE(@"scroll copy %@ by %@ overlays %d",NSStringFromRect(common),NSStringFromSize(shift),overlayCount);
+
+   [self scrollRect:common by:shift];
+   [self setBoundsOrigin:point];
+
+   if(common.origin.y>new.origin.y)
+    strips[stripCount++]=NSMakeRect(new.origin.x,new.origin.y,new.size.width,common.origin.y-new.origin.y);
+   if(NSMaxY(common)<NSMaxY(new))
+    strips[stripCount++]=NSMakeRect(new.origin.x,NSMaxY(common),new.size.width,NSMaxY(new)-NSMaxY(common));
+   if(common.origin.x>new.origin.x)
+    strips[stripCount++]=NSMakeRect(new.origin.x,common.origin.y,common.origin.x-new.origin.x,common.size.height);
+   if(NSMaxX(common)<NSMaxX(new))
+    strips[stripCount++]=NSMakeRect(NSMaxX(common),common.origin.y,NSMaxX(new)-NSMaxX(common),common.size.height);
+   for(i=0;i<stripCount;i++)
+    [self setNeedsDisplayInRect:strips[i]];
+   // an overlay stayed where it was on screen while the pixels under it moved, and its image moved with them
+   for(i=0;i<overlayCount;i++){
+    NSRect r=NSOffsetRect(overlays[i],-shift.width,-shift.height);
+
+    [self setNeedsDisplayInRect:r];
+    [self setNeedsDisplayInRect:NSOffsetRect(r,shift.width,shift.height)];
+   }
+   return YES;
+}
+
 -(void)scrollToPoint:(NSPoint)point {
    point=[self constrainScrollPoint:point];
     // Not need for more work and a full redislay if we don't really scroll
     if (!NSEqualPoints(point, _bounds.origin)) {
-        [self setBoundsOrigin:point];
-        [self setNeedsDisplay:YES];
+        if(![self _scrollByCopyingTo:point]){
+         [self setBoundsOrigin:point];
+         [self setNeedsDisplay:YES];
+        }
 
         if([[self superview] isKindOfClass:[NSScrollView class]])
             [[self superview] reflectScrolledClipView:self];

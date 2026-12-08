@@ -119,6 +119,13 @@ static void* NSBinderChangeContext;
 }
 
 -(BOOL)allowsReverseTransformation {
+   if ([_binding hasPrefix:@"enabled"] || [_binding hasPrefix:@"hidden"] ||
+       [_binding hasPrefix:@"editable"] || [_binding isEqualToString:@"title"] ||
+       [_binding isEqualToString:@"toolTip"] || [_binding isEqualToString:@"target"] ||
+       [_binding isEqualToString:@"image"] || [_binding isEqualToString:@"textColor"] ||
+       [_binding isEqualToString:@"font"] || [_binding hasPrefix:@"content"])
+    return NO;
+
    NSValueTransformer *transformer=[self valueTransformer];
    
    if(transformer==nil)

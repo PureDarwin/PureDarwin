@@ -28,6 +28,13 @@ enum {
 
 @implementation NSPopUpView
 
+// the graphics style asks the view it draws a menu item for, as it does a menu view, which keeps no margin of its own
+- (Margins)menuItemTextMargins
+{
+    Margins margins = {0};
+    return margins;
+}
+
 
 // If the user clicks and holds on a popup menu and then releases
 // the app should just dismiss the popup and reselect the current value.

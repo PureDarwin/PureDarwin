@@ -49,6 +49,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSFont *)_bestFontForCharacter:(unichar)c userFont:(NSFont *)font {
+    // the face found for a character, NSNull for none, is kept per face and character: a character no font
+    // covers would otherwise walk every installed font each time a string holding it is measured or drawn
+    static NSMutableDictionary *sFaceForCharacter = nil;
+    NSString *fontName = [font fontName];
+    NSNumber *key = [NSNumber numberWithUnsignedInt:c];
+    NSMutableDictionary *faces;
+    id face;
+
+    if (sFaceForCharacter == nil)
+        sFaceForCharacter = [[NSMutableDictionary alloc] init];
+    faces = [sFaceForCharacter objectForKey:fontName];
+    if (faces == nil) {
+        faces = [NSMutableDictionary dictionary];
+        [sFaceForCharacter setObject:faces forKey:fontName];
+    }
+    face = [faces objectForKey:key];
+    if (face == [NSNull null])
+        return nil;
+    if (face != nil)
+        return [[NSFontManager sharedFontManager] convertFont:font toFace:face];
+
+    NSFont *bestFont = [self _bestFontForCharacterUncached:c userFont:font];
+    [faces setObject:bestFont != nil ? (id)[bestFont fontName] : (id)[NSNull null] forKey:key];
+    return bestFont;
+}
+
+-(NSFont *)_bestFontForCharacterUncached:(unichar)c userFont:(NSFont *)font {
     // We first try a limited list of good known candidates - if that fails, then we'll try all of
     // the other fonts
     NSArray *list = [NSFont preferredFontNames];

@@ -7,6 +7,9 @@
 #import <AppKit/NSApplication.h>
 
 @class NSString, NSArray, NSSet, NSDictionary, NSView, NSViewController, NSImage, NSTouchBarItem;
+
+NS_ASSUME_NONNULL_BEGIN
+
 @protocol NSTouchBarDelegate;
 
 typedef NSString *NSTouchBarItemIdentifier;
@@ -79,3 +82,6 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierOtherItemsProxy;
 @property(getter=isAutomaticCustomizeTouchBarMenuItemEnabled) BOOL automaticCustomizeTouchBarMenuItemEnabled;
 - (void)toggleTouchBarCustomizationPalette:(id)sender;
 @end
+
+
+NS_ASSUME_NONNULL_END

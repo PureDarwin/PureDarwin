@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/NSImageSymbolConfiguration.h>
+#import <objc/runtime.h>
 #import <AppKit/NSColor.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
@@ -105,6 +106,45 @@
     config->_textStyle = [(other && other->_textStyle ? other->_textStyle : _textStyle) copy];
     config->_colors = [(other && other->_colors ? other->_colors : _colors) copy];
     return config;
+}
+
+@end
+
+static char PDSymbolImageKey;
+
+@implementation NSImage (NSSymbols)
+
++ (instancetype)imageWithSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description
+{
+    if (symbolName == nil || [symbolName length] == 0)
+        return nil;
+    NSImage *img = [[[self alloc] initWithSize:NSMakeSize(16, 16)] autorelease];
+    [img setTemplate:YES];
+    [img setAccessibilityDescription:description];
+    objc_setAssociatedObject(img, &PDSymbolImageKey, symbolName, OBJC_ASSOCIATION_COPY);
+    return img;
+}
+
++ (instancetype)imageWithPrivateSystemSymbolName:(NSString *)symbolName accessibilityDescription:(NSString *)description
+{
+    return [self imageWithSystemSymbolName:symbolName accessibilityDescription:description];
+}
+
+// whether the image came from a symbol name
+- (BOOL)_isSymbolImage
+{
+    return objc_getAssociatedObject(self, &PDSymbolImageKey) != nil;
+}
+
+- (instancetype)initWithISIcon:(id)icon
+{
+    (void)icon;
+    return [self initWithSize:NSMakeSize(16, 16)];
+}
+
+- (NSImage *)imageWithSymbolConfiguration:(NSImageSymbolConfiguration *)configuration
+{
+    return self;
 }
 
 @end

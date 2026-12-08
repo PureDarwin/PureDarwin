@@ -10,7 +10,42 @@
 -(NSString *)_pathForNibNamed:(NSString *)name;
 @end
 
+static char PDControllerKey, PDAppearedKey;
+
+// the controller whose view this is, so appearing in a visible window reaches it
+NSViewController *PDViewControllerForView(NSView *view) {
+   return objc_getAssociatedObject(view,&PDControllerKey);
+}
+
+static void PDTellController(NSView *view, BOOL appear) {
+   NSViewController *controller=PDViewControllerForView(view);
+
+   if(controller==nil || [objc_getAssociatedObject(controller,&PDAppearedKey) boolValue]==appear)
+    return;
+   objc_setAssociatedObject(controller,&PDAppearedKey,[NSNumber numberWithBool:appear],OBJC_ASSOCIATION_RETAIN);
+   if(appear){
+    [controller viewWillAppear];
+    [controller viewDidAppear];
+   }
+   else {
+    [controller viewWillDisappear];
+    [controller viewDidDisappear];
+   }
+}
+
+// tells the controllers of a view and, with recurse, of its subviews that they appeared or disappeared
+void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse) {
+   PDTellController(view,appear);
+   if(recurse)
+    for(NSView *subview in [view subviews])
+     PDViewControllersAppear(subview,appear,YES);
+}
+
 @implementation NSViewController
+
+-init {
+   return [self initWithNibName:nil bundle:nil];
+}
 
 -initWithNibName:(NSString *)name bundle:(NSBundle *)bundle {
    _nibName=[name copy];
@@ -36,6 +71,10 @@
 
 -(NSBundle *)nibBundle {
    return _nibBundle;
+}
+
+-(BOOL)isViewLoaded {
+   return _view!=nil;
 }
 
 -(NSView *)view {
@@ -85,22 +124,36 @@
 
 -(void)setView:(NSView *)value {
    value=[value retain];
+   if(_view!=nil && PDViewControllerForView(_view)==self)
+    objc_setAssociatedObject(_view,&PDControllerKey,nil,OBJC_ASSOCIATION_ASSIGN);
    [_view release];
+   [_autounbinder release];
    _view=value;
+   if(_view!=nil)
+    objc_setAssociatedObject(_view,&PDControllerKey,self,OBJC_ASSOCIATION_ASSIGN);
 }
 
 -(void)loadView {
    NSString *name=[self nibName];
    NSBundle *bundle=[self nibBundle];
 
-   if(name==nil){
-   // should pathForResource assert name for non-nil?
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] nibName is nil",[self class],_cmd];
-    return;
-   }
-
    if(bundle==nil)
     bundle=[NSBundle mainBundle];
+
+   // without a nib name the nib named after the class is used, and without that an empty view, as on macOS
+   if(name==nil){
+    NSString *own=NSStringFromClass([self class]);
+    NSRange dot=[own rangeOfString:@"." options:NSBackwardsSearch];
+
+    if(dot.location!=NSNotFound)
+     own=[own substringFromIndex:dot.location+1];
+    if([bundle pathForResource:own ofType:@"nib"]!=nil)
+     name=own;
+    else {
+     [self setView:[[[NSView alloc] initWithFrame:NSZeroRect] autorelease]];
+     return;
+    }
+   }
 
    // a storyboard's view controller loads its view from the compiled storyboard's nibs
    NSString     *path=[self storyboard] ? [[self storyboard] _pathForNibNamed:name] : [bundle pathForResource:name ofType:@"nib"];
@@ -128,6 +181,18 @@
 @end
 
 @implementation NSWindow (NSViewController)
+
++ (instancetype)windowWithContentViewController:(NSViewController *)contentViewController
+{
+    NSWindow *window = [[[self alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:YES] autorelease];
+
+    [window setContentViewController:contentViewController];
+    return window;
+}
+
 
 static char NSWindowContentViewControllerKey;
 

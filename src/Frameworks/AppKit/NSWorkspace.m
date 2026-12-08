@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDistributedNotificationCenter.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSValue.h>
+#import <Foundation/NSTask.h>
 #include <sys/param.h>
 #if defined(__linux__)
 #include <mntent.h>
@@ -31,6 +32,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <sys/mount.h>
 #endif
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSInterfaceTheme.h>
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
 
@@ -177,6 +179,59 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
    return icon;
 }
 
+/* The icon artwork is Trenta, rasterised into the framework at build time. The home folder and the
+ * Desktop, Documents and Downloads folders in it have their own. */
+static NSImage *pdTrentaImage(NSString *name) {
+   static NSMutableDictionary *cache=nil;
+
+   @synchronized([NSWorkspace class]){
+    NSImage *icon;
+
+    if(cache==nil)
+     cache=[NSMutableDictionary new];
+    if((icon=[cache objectForKey:name])!=nil)
+     return icon;
+    // a theme replaces Trenta's icons by the same names
+    if((icon=PDThemeIcon(name))!=nil)
+     return icon;
+
+    NSString *file=[[NSBundle bundleForClass:[NSWorkspace class]] pathForResource:[@"Trenta-" stringByAppendingString:name] ofType:@"png"];
+
+    icon=(file!=nil)?[[[NSImage alloc] initWithContentsOfFile:file] autorelease]:nil;
+    if(icon!=nil)
+     [cache setObject:icon forKey:name];
+    return icon;
+   }
+}
+
+// the icon of an application that has none, or whose icon file is not there
+NSImage *PDMissingApplicationIcon(void) {
+   return pdTrentaImage(@"missing-app-icon");
+}
+
+// the caution badge NSAlert draws over the application icon
+NSImage *PDCautionBadge(void) {
+   return pdTrentaImage(@"splat-warning");
+}
+
+static NSImage *pdFolderIcon(NSString *path) {
+   NSString *home=NSHomeDirectory();
+   NSString *name=@"folder";
+   NSImage  *icon;
+
+   if([path isEqualToString:home])
+    name=@"user-home";
+   else if([path isEqualToString:[home stringByAppendingPathComponent:@"Desktop"]])
+    name=@"user-desktop";
+   else if([path isEqualToString:[home stringByAppendingPathComponent:@"Documents"]])
+    name=@"folder-documents";
+   else if([path isEqualToString:[home stringByAppendingPathComponent:@"Downloads"]])
+    name=@"folder-download";
+
+   icon=pdTrentaImage(name);
+   return (icon!=nil)?icon:pdGenericIcon(YES);
+}
+
 -(NSImage *)iconForFile:(NSString *)path {
    /* An application shows its own icon; other files fall back by type. */
    NSFileManager *manager=[NSFileManager defaultManager];
@@ -184,6 +239,10 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
 
    if([extension isEqualToString:@"app"]){
     NSBundle *bundle=[NSBundle bundleWithPath:path];
+    NSImage *themed=PDThemeIcon([bundle bundleIdentifier]);
+
+    if(themed!=nil)
+     return themed;
     NSString *iconName=[[bundle infoDictionary] objectForKey:@"CFBundleIconFile"];
 
     if([iconName length]>0){
@@ -198,6 +257,11 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
      if(iconPath!=nil)
       return [[[NSImage alloc] initWithContentsOfFile:iconPath] autorelease];
     }
+    // an application with no icon, or whose icon file is not there
+    NSImage *missing=PDMissingApplicationIcon();
+
+    if(missing!=nil)
+     return missing;
    }
 
    /* Apple always answers with something; a missing file still gets the
@@ -205,7 +269,7 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
    BOOL isDirectory=NO;
 
    if([manager fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory)
-    return pdGenericIcon(YES);
+    return pdFolderIcon(path);
 
    return [self iconForFileType:extension];
 }
@@ -241,6 +305,9 @@ static NSImage *pdGenericIcon(BOOL isDirectory) {
     return cached;
 
    NSImage *result=([type length]>0)?[NSImage imageNamed:type]:nil;
+
+   if(result==nil && [[type lowercaseString] isEqualToString:@"app"])
+    result=PDMissingApplicationIcon();
 
    if(result==nil)
     result=pdGenericIcon(NO);
@@ -604,6 +671,23 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
    if([path length]==0)
     return NO;
 
+   // a disk image goes through hdiutil, which also ends the process serving it
+   NSString *hdiutil=@"/usr/bin/hdiutil";
+
+   if([[NSFileManager defaultManager] isExecutableFileAtPath:hdiutil]){
+    NSTask *task=[[[NSTask alloc] init] autorelease];
+
+    [task setLaunchPath:hdiutil];
+    [task setArguments:[NSArray arrayWithObjects:@"detach",@"-quiet",path,nil]];
+    @try {
+     [task launch];
+     [task waitUntilExit];
+     if([task terminationStatus]==0)
+      return YES;
+    }
+    @catch(NSException *exception) {
+    }
+   }
    return (unmount([path fileSystemRepresentation],0)==0)?YES:NO;
 }
 

@@ -1,3 +1,5 @@
+#include <objc/runtime.h>
+static char kSplitArrangesAllKey;
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
                  2009 Markus Hitter <mah@jump-ing.de>
 
@@ -395,16 +397,31 @@ static float constrainTo(float value,float min,float max){
    }
 }
 
-- (CGFloat)minPossiblePositionOfDividerAtIndex:(int)index
+- (CGFloat)minPossiblePositionOfDividerAtIndex:(NSInteger)index
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSArray *subs = [self subviews];
+    if (index < 0 || (NSUInteger)(index + 1) >= [subs count])
+        return 0;
+    if (index == 0)
+        return [self isVertical] ? NSMinX([self bounds]) : NSMinY([self bounds]);
+    NSRect prev = [[subs objectAtIndex:index - 1] frame];
+    return ([self isVertical] ? NSMaxX(prev) : NSMaxY(prev)) + [self dividerThickness];
 }
 
-- (CGFloat)maxPossiblePositionOfDividerAtIndex:(int)index
+- (CGFloat)maxPossiblePositionOfDividerAtIndex:(NSInteger)index
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSArray *subs = [self subviews];
+    NSUInteger count = [subs count];
+    if (index < 0 || (NSUInteger)(index + 1) >= count)
+        return 0;
+    CGFloat thickness = [self dividerThickness];
+    if ((NSUInteger)(index + 2) >= count) {
+        CGFloat limit = ([self isVertical] ? NSMaxX([self bounds]) : NSMaxY([self bounds])) - thickness;
+        return limit > 0 ? limit : 0;
+    }
+    NSRect next = [[subs objectAtIndex:index + 1] frame];
+    CGFloat limit = ([self isVertical] ? NSMaxX(next) : NSMaxY(next)) - thickness;
+    return limit > 0 ? limit : 0;
 }
 
 /** adjusts the subviews on either side of the divider while
@@ -598,5 +615,40 @@ static float constrainTo(float value,float min,float max){
     [self setNeedsDisplay:YES];
 }
 
-@end
 
+-(NSArray *)arrangedSubviews {
+   return [self subviews];
+}
+
+-(BOOL)arrangesAllSubviews {
+   NSNumber *v = objc_getAssociatedObject(self, &kSplitArrangesAllKey);
+   return v ? [v boolValue] : YES;
+}
+
+-(void)setArrangesAllSubviews:(BOOL)flag {
+   objc_setAssociatedObject(self, &kSplitArrangesAllKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+-(void)addArrangedSubview:(NSView *)view {
+   if (view != nil && [view superview] != self)
+      [self addSubview:view];
+}
+
+-(void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index {
+   if (view == nil)
+      return;
+   if ([view superview] != self)
+      [self addSubview:view];
+   (void)index;
+}
+
+-(void)removeArrangedSubview:(NSView *)view {
+   if (view != nil && [view superview] == self)
+      [view removeFromSuperview];
+}
+
+-(void)setDividerColor:(NSColor *)color {
+   (void)color;
+}
+
+@end

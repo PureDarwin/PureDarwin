@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSColor, NSFont;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSEnterCharacter = 0x0003,
     NSBackspaceCharacter = 0x0008,
@@ -25,13 +28,13 @@ enum {
     NSParagraphSeparatorCharacter = 0x2029
 };
 
-typedef enum {
+typedef NS_ENUM(NSInteger, NSTextAlignment) {
     NSLeftTextAlignment,
     NSRightTextAlignment,
     NSCenterTextAlignment,
     NSJustifiedTextAlignment,
     NSNaturalTextAlignment
-} NSTextAlignment;
+};
 
 enum {
     NSIllegalTextMovement = 0x00,
@@ -70,10 +73,10 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 - (BOOL)usesFontPanel;
 - (BOOL)importsGraphics;
 
-- (NSFont *)font;
+- (nullable NSFont *)font;
 - (NSTextAlignment)alignment;
 
-- (NSColor *)textColor;
+- (nullable NSColor *)textColor;
 
 - (BOOL)drawsBackground;
 - (NSColor *)backgroundColor;
@@ -85,7 +88,7 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 
 - (NSRange)selectedRange;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)setString:(NSString *)string;
 
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)string;
@@ -123,18 +126,18 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 - (void)scrollRangeToVisible:(NSRange)range;
 
 - (void)changeFont:(id)sender;
-- (void)alignCenter:sender;
-- (void)alignLeft:sender;
-- (void)alignRight:sender;
-- (void)underline:sender;
-- (void)selectAll:sender;
-- (void) delete:sender;
-- (void)toggleRuler:sender;
-- (void)copyRuler:sender;
-- (void)pasteRuler:sender;
+- (void)alignCenter:(id)sender;
+- (void)alignLeft:(id)sender;
+- (void)alignRight:(id)sender;
+- (void)underline:(id)sender;
+- (void)selectAll:(id)sender;
+- (void) delete:(id)sender;
+- (void)toggleRuler:(id)sender;
+- (void)copyRuler:(id)sender;
+- (void)pasteRuler:(id)sender;
 
-- (void)showGuessPanel:sender;
-- (void)checkSpelling:sender;
+- (void)showGuessPanel:(id)sender;
+- (void)checkSpelling:(id)sender;
 
 @end
 
@@ -146,3 +149,6 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 - (void)textDidChange:(NSNotification *)note;
 - (void)textDidEndEditing:(NSNotification *)note;
 @end
+
+
+NS_ASSUME_NONNULL_END

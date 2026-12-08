@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSIndexPath;
 
+@class NSSortDescriptor;
 @interface NSTreeController : NSObjectController <NSCoding, NSCopying> {
 }
 
@@ -17,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSString *)countKeyPath;
 -(NSString *)childrenKeyPath;
 -(NSString *)leafKeyPath;
--(NSArray *)sortDescriptors;
+-(NSArray<NSSortDescriptor *> *)sortDescriptors;
 -(BOOL)alwaysUsesMultipleValuesMarker;
 -(BOOL)avoidsEmptySelection;
 -(BOOL)selectsInsertedObjects;

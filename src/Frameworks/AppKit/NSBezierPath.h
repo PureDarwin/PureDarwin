@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSAffineTransform;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSMoveToBezierPathElement,
     NSLineToBezierPathElement,
@@ -49,8 +52,8 @@ typedef enum {
     NSLineCapStyle _lineCapStyle;
     NSLineJoinStyle _lineJoinStyle;
     int _dashCount;
-    float *_dashes;
-    float _dashPhase;
+    CGFloat *_dashes;
+    CGFloat _dashPhase;
     unsigned _cachesPath : 1;
     unsigned _lineWidthIsDefault : 1;
     unsigned _miterLimitIsDefault : 1;
@@ -149,3 +152,6 @@ typedef enum {
 - (void)setClip;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

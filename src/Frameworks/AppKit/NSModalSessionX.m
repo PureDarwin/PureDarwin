@@ -28,7 +28,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[self alloc] initWithWindow:window] autorelease];
 }
 
--(void)stopModalWithCode:(int)code {
+-(void)stopModalWithCode:(NSModalResponse)code {
    _stopCode=code;
 }
 

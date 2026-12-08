@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSText.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSLeftTabStopType = 0,
     NSRightTabStopType,
@@ -26,7 +29,7 @@ APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
 
 - (id)initWithTextAlignment:(NSTextAlignment)alignment location:(CGFloat)location options:(NSDictionary *)options;
 
-- initWithType:(NSTextTabType)type location:(CGFloat)location;
+- (instancetype)initWithType:(NSTextTabType)type location:(CGFloat)location;
 
 - (NSTextAlignment)alignment;
 
@@ -37,3 +40,6 @@ APPKIT_EXPORT NSString *NSTabColumnTerminatorsAttributeName;
 - (CGFloat)location;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

@@ -278,6 +278,16 @@ static CGFloat knobDiameter(NSControlSize size) {
    return (size==NSSmallControlSize) ? 15 : (size==NSMiniControlSize) ? 11 : 21;
 }
 
+// a slider is as thick as its knob and has no width of its own, a hundred points stand in for one
+-(NSSize)cellSize {
+   CGFloat thick=knobDiameter([self controlSize]);
+
+   // a slider that was not told which way it lies goes the way its view is shaped
+   BOOL vertical=_isVertical>0 || (_isVertical<0 && _controlView!=nil && NSHeight([_controlView bounds])>NSWidth([_controlView bounds]));
+
+   return vertical ? NSMakeSize(thick,100) : NSMakeSize(100,thick);
+}
+
 // the disc inside a knob rect, a point below its top and centred across it
 -(NSRect)_knobDiscForKnobRect:(NSRect)knob flipped:(BOOL)flipped {
    CGFloat d=knobDiameter([self controlSize]);

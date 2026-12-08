@@ -1,4 +1,5 @@
 #import <Foundation/NSObject.h>
+#import <AppKit/NSModalResponse.h>
 #import <AppKit/AppKitExport.h>
 
 @class NSMutableDictionary;
@@ -27,7 +28,7 @@ typedef NSInteger NSPrintPanelOptions;
 - (void)setOptions:(NSPrintPanelOptions)options;
 - (NSPrintPanelOptions)options;
 
-- (int)runModal;
+- (NSModalResponse)runModal;
 
 - (void)updateFromPrintInfo;
 - (void)finalWritePrintInfo;

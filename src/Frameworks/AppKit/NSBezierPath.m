@@ -118,7 +118,7 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    if(_dashCount>0){
     int i;
 
-    copy->_dashes=NSZoneMalloc(NULL,sizeof(float)*_dashCount);
+    copy->_dashes=NSZoneMalloc(NULL,sizeof(CGFloat)*_dashCount);
     for(i=0;i<_dashCount;i++)
      copy->_dashes[i]=_dashes[i];
    }
@@ -401,7 +401,7 @@ static int numberOfPointsForOperator(int op){
    else {
     int i;
 
-    _dashes=NSZoneMalloc(NULL,sizeof(float)*_dashCount);
+    _dashes=NSZoneMalloc(NULL,sizeof(CGFloat)*_dashCount);
     for(i=0;i<_dashCount;i++)
      _dashes[i]=dashes[i];
    }

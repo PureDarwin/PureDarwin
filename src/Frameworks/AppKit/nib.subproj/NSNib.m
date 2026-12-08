@@ -215,6 +215,11 @@ static NSString *keyedObjectsInNibDirectory(NSString *path) {
     return (objectData!=nil);
 }
 
+// the 10.8 name, Electron's menus load through it
+-(BOOL)instantiateWithOwner:owner topLevelObjects:(NSArray **)objects {
+    return [self instantiateNibWithOwner:owner topLevelObjects:objects];
+}
+
 -(BOOL)instantiateNibWithOwner:owner topLevelObjects:(NSArray **)objects {
 
     NIBDEBUG(@"instantiateNibWithOwner: %@ topLevelObjects: ", owner);

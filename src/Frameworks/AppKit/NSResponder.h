@@ -13,15 +13,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSUserActivity;
 
-@interface NSResponder : NSObject <NSCoding> {
+NS_ASSUME_NONNULL_BEGIN
+
+
+@interface NSResponder : NSObject {
     id _nextResponder;
     NSUserActivity *_userActivity;
 }
 
-- (NSResponder *)nextResponder;
+- (nullable NSResponder *)nextResponder;
 
-- (NSMenu *)menu;
-- (NSUndoManager *)undoManager;
+- (nullable NSMenu *)menu;
+- (nullable NSUndoManager *)undoManager;
 
 - (void)setNextResponder:(NSResponder *)responder;
 - (void)setMenu:(NSMenu *)menu;
@@ -32,7 +35,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)interpretKeyEvents:(NSArray *)events;
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
-- (BOOL)tryToPerform:(SEL)action with:object;
+- (BOOL)tryToPerform:(SEL)action with:(id)object;
+- (id)supplementalTargetForAction:(SEL)action sender:(id)sender;
 - (void)noResponderFor:(SEL)action;
 
 - (BOOL)acceptsFirstResponder;
@@ -43,7 +47,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSError *)willPresentError:(NSError *)error;
 - (BOOL)presentError:(NSError *)error;
-- (void)presentError:(NSError *)error modalForWindow:(NSWindow *)window delegate:delegate didPresentSelector:(SEL)selector contextInfo:(void *)info;
+- (void)presentError:(NSError *)error modalForWindow:(NSWindow *)window delegate:(id)delegate didPresentSelector:(SEL)selector contextInfo:(void *)info;
 
 - (void)keyUp:(NSEvent *)event;
 - (void)keyDown:(NSEvent *)event;
@@ -86,94 +90,97 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)doCommandBySelector:(SEL)selector;
 
 - (void)insertText:(NSString *)text;
-- (void)insertNewline:sender;
-- (void)insertNewlineIgnoringFieldEditor:sender;
-- (void)insertTab:sender;
-- (void)insertTabIgnoringFieldEditor:sender;
-- (void)insertBacktab:sender;
-- (void)insertParagraphSeparator:sender;
+- (void)insertNewline:(id)sender;
+- (void)insertNewlineIgnoringFieldEditor:(id)sender;
+- (void)insertTab:(id)sender;
+- (void)insertTabIgnoringFieldEditor:(id)sender;
+- (void)insertBacktab:(id)sender;
+- (void)insertParagraphSeparator:(id)sender;
 
-- (void)deleteForward:sender;
-- (void)deleteBackward:sender;
-- (void)deleteWordForward:sender;
-- (void)deleteWordBackward:sender;
-- (void)deleteToBeginningOfLine:sender;
-- (void)deleteToEndOfLine:sender;
-- (void)deleteToBeginningOfParagraph:sender;
-- (void)deleteToEndOfParagraph:sender;
+- (void)deleteForward:(id)sender;
+- (void)deleteBackward:(id)sender;
+- (void)deleteWordForward:(id)sender;
+- (void)deleteWordBackward:(id)sender;
+- (void)deleteToBeginningOfLine:(id)sender;
+- (void)deleteToEndOfLine:(id)sender;
+- (void)deleteToBeginningOfParagraph:(id)sender;
+- (void)deleteToEndOfParagraph:(id)sender;
 
-- (void)transpose:sender;
-- (void)transposeWords:sender;
+- (void)transpose:(id)sender;
+- (void)transposeWords:(id)sender;
 
-- (void)indent:sender;
-- (void)complete:sender;
-- (void)yank:sender;
+- (void)indent:(id)sender;
+- (void)complete:(id)sender;
+- (void)yank:(id)sender;
 
 - (void)cancelOperation:(id)sender;
-- (void)uppercaseWord:sender;
-- (void)lowercaseWord:sender;
-- (void)capitalizeWord:sender;
-- (void)changeCaseOfLetter:sender;
+- (void)uppercaseWord:(id)sender;
+- (void)lowercaseWord:(id)sender;
+- (void)capitalizeWord:(id)sender;
+- (void)changeCaseOfLetter:(id)sender;
 
-- (void)setMark:sender;
-- (void)deleteToMark:sender;
-- (void)selectToMark:sender;
-- (void)swapWithMark:sender;
+- (void)setMark:(id)sender;
+- (void)deleteToMark:(id)sender;
+- (void)selectToMark:(id)sender;
+- (void)swapWithMark:(id)sender;
 
-- (void)selectWord:sender;
-- (void)selectLine:sender;
-- (void)selectParagraph:sender;
-- (void)selectAll:sender;
-- (void)centerSelectionInVisibleArea:sender;
+- (void)selectWord:(id)sender;
+- (void)selectLine:(id)sender;
+- (void)selectParagraph:(id)sender;
+- (void)selectAll:(id)sender;
+- (void)centerSelectionInVisibleArea:(id)sender;
 
-- (void)moveUpAndModifySelection:sender;
-- (void)moveDownAndModifySelection:sender;
+- (void)moveUpAndModifySelection:(id)sender;
+- (void)moveDownAndModifySelection:(id)sender;
 
-- (void)moveForwardAndModifySelection:sender;
-- (void)moveBackwardAndModifySelection:sender;
-- (void)moveRightAndModifySelection:sender;
-- (void)moveLeftAndModifySelection:sender;
+- (void)moveForwardAndModifySelection:(id)sender;
+- (void)moveBackwardAndModifySelection:(id)sender;
+- (void)moveRightAndModifySelection:(id)sender;
+- (void)moveLeftAndModifySelection:(id)sender;
 
-- (void)moveWordForwardAndModifySelection:sender;
-- (void)moveWordBackwardAndModifySelection:sender;
-- (void)moveWordRightAndModifySelection:sender;
-- (void)moveWordLeftAndModifySelection:sender;
+- (void)moveWordForwardAndModifySelection:(id)sender;
+- (void)moveWordBackwardAndModifySelection:(id)sender;
+- (void)moveWordRightAndModifySelection:(id)sender;
+- (void)moveWordLeftAndModifySelection:(id)sender;
 
-- (void)moveUp:sender;
-- (void)moveDown:sender;
-- (void)moveLeft:sender;
-- (void)moveRight:sender;
-- (void)moveForward:sender;
-- (void)moveBackward:sender;
+- (void)moveUp:(id)sender;
+- (void)moveDown:(id)sender;
+- (void)moveLeft:(id)sender;
+- (void)moveRight:(id)sender;
+- (void)moveForward:(id)sender;
+- (void)moveBackward:(id)sender;
 
-- (void)moveWordForward:sender;
-- (void)moveWordBackward:sender;
-- (void)moveWordRight:sender;
-- (void)moveWordLeft:sender;
+- (void)moveWordForward:(id)sender;
+- (void)moveWordBackward:(id)sender;
+- (void)moveWordRight:(id)sender;
+- (void)moveWordLeft:(id)sender;
 
-- (void)moveToBeginningOfLine:sender;
-- (void)moveToEndOfLine:sender;
+- (void)moveToBeginningOfLine:(id)sender;
+- (void)moveToEndOfLine:(id)sender;
 
-- (void)moveToBeginningOfParagraph:sender;
-- (void)moveToEndOfParagraph:sender;
+- (void)moveToBeginningOfParagraph:(id)sender;
+- (void)moveToEndOfParagraph:(id)sender;
 
-- (void)moveToBeginningOfDocument:sender;
-- (void)moveToEndOfDocument:sender;
+- (void)moveToBeginningOfDocument:(id)sender;
+- (void)moveToEndOfDocument:(id)sender;
 
-- (void)pageUp:sender;
-- (void)pageDown:sender;
+- (void)pageUp:(id)sender;
+- (void)pageDown:(id)sender;
 
-- (void)scrollPageUp:sender;
-- (void)scrollPageDown:sender;
-- (void)scrollLineUp:sender;
-- (void)scrollLineDown:sender;
+- (void)scrollPageUp:(id)sender;
+- (void)scrollPageDown:(id)sender;
+- (void)scrollLineUp:(id)sender;
+- (void)scrollLineDown:(id)sender;
 
 - (void)scrollToBeginningOfDocument:(id)sender;
 - (void)scrollToEndOfDocument:(id)sender;
 
-- (void)noop:sender;
+- (void)noop:(id)sender;
 
-- (void)moveToEndOfDocumentAndModifySelection:sender; // n.b.:
-- (void)moveToBeginningOfDocumentAndModifySelection:sender; // these aren't in OSX (can't hurt)
+- (void)moveToEndOfDocumentAndModifySelection:(id)sender; // n.b.:
+- (void)moveToBeginningOfDocumentAndModifySelection:(id)sender; // these aren't in OSX (can't hurt)
 
 @end
+
+
+NS_ASSUME_NONNULL_END

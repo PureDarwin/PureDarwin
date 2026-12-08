@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSString, NSMutableArray, NSArray, NSDictionary, NSNotification, NSMutableDictionary, NSWindow, NSView, NSToolbarItem, NSToolbarView, NSToolbarCustomizationPalette;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSToolbarSizeModeDefault,
     NSToolbarSizeModeRegular,
@@ -49,7 +52,7 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
     BOOL _loadDefaultItems;
 }
 
-- initWithIdentifier:(NSString *)identifier;
+- (instancetype)initWithIdentifier:(NSString *)identifier;
 
 - (NSString *)identifier;
 - delegate;
@@ -64,7 +67,7 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (BOOL)allowsUserCustomization;
 - (NSString *)selectedItemIdentifier;
 
-- (void)setDelegate:delegate;
+- (void)setDelegate:(id)delegate;
 - (void)setVisible:(BOOL)flag;
 - (void)setSizeMode:(NSToolbarSizeMode)mode;
 - (void)setDisplayMode:(NSToolbarDisplayMode)mode;
@@ -80,7 +83,7 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (void)validateVisibleItems;
 
 - (BOOL)customizationPaletteIsRunning;
-- (void)runCustomizationPalette:sender;
+- (void)runCustomizationPalette:(id)sender;
 
 @end
 
@@ -102,3 +105,6 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (void)toolbarDidRemoveItem:(NSNotification *)note;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

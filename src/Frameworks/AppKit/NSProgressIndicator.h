@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTimer;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSProgressIndicatorBarStyle = 0,
     NSProgressIndicatorSpinningStyle = 1,
@@ -67,8 +70,11 @@ typedef enum {
 
 - (void)sizeToFit;
 
-- (void)startAnimation:sender;
-- (void)stopAnimation:sender;
-- (void)animate:sender;
+- (void)startAnimation:(id)sender;
+- (void)stopAnimation:(id)sender;
+- (void)animate:(id)sender;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

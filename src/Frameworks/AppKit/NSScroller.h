@@ -10,6 +10,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 APPKIT_EXPORT NSString *const NSPreferredScrollerStyleDidChangeNotification;
 
+typedef NS_ENUM(NSInteger, NSScrollerStyle) {
+    NSScrollerStyleLegacy = 0,
+    NSScrollerStyleOverlay = 1,
+};
+
+typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
+    NSScrollerKnobStyleDefault = 0,
+    NSScrollerKnobStyleDark = 1,
+    NSScrollerKnobStyleLight = 2,
+};
+
 typedef enum {
     NSScrollerNoPart = 0,
     NSScrollerIncrementLine,
@@ -55,9 +66,31 @@ typedef NSUInteger NSUsableScrollerParts;
     NSScrollerPart _hitPart;
     BOOL _isEnabled;
     BOOL _isHighlighted;
+
+    NSScrollerStyle _scrollerStyle;
+    BOOL _scrollerStyleExplicit;
+    NSScrollerKnobStyle _knobStyle;
+    // an overlay scroller: how visible it is and how far widened, and the timer that moves them
+    CGFloat _overlayAlpha,_expansion;
+    BOOL _hovering,_dragging,_valueSet;
+    NSTimeInterval _hideDeadline,_fadeStamp;
+    NSTimer *_fadeTimer;
+    NSTrackingArea *_trackingArea;
 }
 
 + (CGFloat)scrollerWidth;
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle;
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize;
++ (NSScrollerStyle)preferredScrollerStyle;
++ (void)_setPreferredScrollerStyle:(NSScrollerStyle)style;
+
+- (NSScrollerStyle)scrollerStyle;
+- (void)setScrollerStyle:(NSScrollerStyle)style;
+- (NSScrollerKnobStyle)knobStyle;
+- (void)setKnobStyle:(NSScrollerKnobStyle)style;
+- (void)setKnobProportion:(CGFloat)proportion;
+- (void)flashScroller;
+- (void)_setVertical:(BOOL)vertical;
 
 - (CGFloat)knobProportion;
 - (NSScrollArrowPosition)arrowsPosition;

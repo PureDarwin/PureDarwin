@@ -36,6 +36,7 @@
 #import <AppKit/NSDragging.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphicsStyle.h>
+#import <objc/runtime.h>
 #import <AppKit/NSGraphicsContext.h>
 #import "NSTextViewSharedData.h"
 #import <AppKit/NSRaise.h>
@@ -189,12 +190,12 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _isSelectable=YES;
     _isRichText=YES;
     _usesFontPanel=YES;
-    _backgroundColor=[[NSColor whiteColor] copy];
+    _backgroundColor=[[NSColor textBackgroundColor] copy];
     _drawsBackground=YES;
     _font=[[NSFont userFontOfSize:0] retain];
     _textColor=[[NSColor textColor] copy];
     _textAlignment=NSLeftTextAlignment;
-    _insertionPointColor=[[NSColor blackColor] copy];
+    _insertionPointColor=[[NSColor textColor] copy];
     _isFieldEditor=NO;
     _maxSize=[self bounds].size;
     _isHorizontallyResizable=NO;
@@ -233,8 +234,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 -initWithFrame:(NSRect)frame {
     NSTextStorage   *storage=[[NSTextStorage new] autorelease];
     NSLayoutManager *layout=[[NSLayoutManager new] autorelease];
-    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:frame.size] autorelease];
+    // as on macOS the container follows the width of the view and has no height limit, the view grows to the text
+    NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(frame.size.width,1e7)] autorelease];
 
+    [container setHeightTracksTextView:NO];
     [storage addLayoutManager:layout];
     [layout addTextContainer:container];
 
@@ -460,8 +463,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)setSelectedRanges:(NSArray *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)stillSelecting {
+    // an empty list is a caret at the start: TextEdit passes one while it sets up a TextKit 2 view this AppKit lays out with TextKit 1
     if([ranges count]==0)
-        [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] ranges should not be empty",[self class], _cmd];
+        ranges=[NSArray arrayWithObject:[NSValue valueWithRange:NSMakeRange(0,0)]];
 
     // Save the initial selected ranges so we can use it when we're done with the selection change
     if (_initialRanges == nil) {
@@ -692,7 +696,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         if(range.location>=[_textStorage length]) {
             result=[[self layoutManager] extraLineFragmentRect];
             if (NSIsEmptyRect(result) && [_textStorage length]) {
-                unsigned    rectCount=0;
+                NSUInteger    rectCount=0;
                 // Get the last used fragment rect
                 range = NSMakeRange([_textStorage length]-1, 1);
                 range = [[self layoutManager] glyphRangeForCharacterRange:range actualCharacterRange:NULL];
@@ -711,7 +715,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             }
             result.size.width=1;
         } else {
-            unsigned    rectCount=0;
+            NSUInteger    rectCount=0;
             NSRect * rectArray=[[self layoutManager] rectArrayForCharacterRange:range withinSelectedCharacterRange:range inTextContainer:[self textContainer] rectCount:&rectCount];
             result=rectArray[0];
         }
@@ -2346,6 +2350,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setFieldEditor:(BOOL)flag {
     _isFieldEditor=flag;
+    // the cells place the field editor's text themselves
+    if(flag)
+        [[self textContainer] setLineFragmentPadding:0];
 }
 
 -(void)setFont:(NSFont *)font {
@@ -2438,12 +2445,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setHorizontallyResizable:(BOOL)flag {
     _isHorizontallyResizable=flag;
-    [_textContainer setWidthTracksTextView:flag];
 }
 
 -(void)setVerticallyResizable:(BOOL)flag {
     _isVerticallyResizable=flag;
-    [_textContainer setHeightTracksTextView:flag];
 }
 
 -(void)setMaxSize:(NSSize)size {
@@ -2488,8 +2493,12 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     size.width+=_textContainerInset.width*2;
     size.height+=_textContainerInset.height*2;
 
-    if(![self isHorizontallyResizable])
-        size.width=[self frame].size.width;
+    if(![self isHorizontallyResizable]){
+        NSClipView *clip=(NSClipView *)[self superview];
+
+        // a wrapping text view is as wide as the clip view it sits in, not the width it was created with
+        size.width=[clip isKindOfClass:[NSClipView class]]?[clip bounds].size.width:[self frame].size.width;
+    }
     else
         size.width=MAX([self frame].size.width,size.width);
 
@@ -2513,6 +2522,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
     if([self isHorizontallyResizable] || [self isVerticallyResizable])
         [self setFrameSize:size];
+
+    // a wheel notch scrolls about three text lines, not the one point the scroll view starts with: the wheel
+    // handler moves three line scrolls for each of the three units a notch delivers
+    NSScrollView *scrollView=[self enclosingScrollView];
+
+    if(scrollView!=nil && [scrollView verticalLineScroll]<=1.0)
+        [scrollView setVerticalLineScroll:ceilf([_font defaultLineHeightForFont]/3.0)];
 }
 
 -(void)scrollRangeToVisible:(NSRange)range {
@@ -2534,18 +2550,22 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             return;
         }
 
+        // an insertion point changes only what is typed next
+        if (range.length == 0)
+            goto typing;
+
         if (![self shouldChangeTextInRange: range  replacementString:nil]) {
             return;
         }
 
-        int nextCharIndex = range.location;
-        int maxCharIndex = NSMaxRange(range);
+        NSUInteger nextCharIndex = range.location;
+        NSUInteger maxCharIndex = NSMaxRange(range);
 
         // Get each block of font attribute and switch to the font using the one converted by the
         // sender
         [_textStorage beginEditing];
 
-        while (nextCharIndex <= maxCharIndex) {
+        while (nextCharIndex < maxCharIndex) {
             NSRange effectiveRange = NSMakeRange(0, 0);
 
             NSFont *font = [_textStorage attribute: NSFontAttributeName atIndex: nextCharIndex effectiveRange: &effectiveRange];
@@ -2563,7 +2583,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         [_textStorage endEditing];
 
         [self didChangeText];
+        [self setSelectedRange:range];
     }
+typing:;
     NSFont *font = [[self typingAttributes] objectForKey: NSFontAttributeName];
     if (font) {
         font = [sender convertFont:font];
@@ -2619,19 +2641,27 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if (range.location == NSNotFound) {
         return;
     }
-    id underline = [_textStorage attribute:NSUnderlineStyleAttributeName atIndex:range.location effectiveRange:NULL];
-    if (underline) {
-        [self _removeAttribute:NSUnderlineStyleAttributeName
-                      range:range];
-    } else {
-        [self _addAttribute:NSUnderlineStyleAttributeName
-                      value:[NSNumber numberWithInt:NSUnderlineStyleSingle]
-                      range:range];
+    // a toggle: the selection decides from its first character, an insertion point from what is typed next
+    id underline = range.length > 0 ? [_textStorage attribute:NSUnderlineStyleAttributeName atIndex:range.location effectiveRange:NULL]
+                                    : [[self typingAttributes] objectForKey:NSUnderlineStyleAttributeName];
+    BOOL on = underline == nil || [underline integerValue] == NSUnderlineStyleNone;
+
+    if (range.length > 0) {
+        if (![self shouldChangeTextInRange:range replacementString:nil])
+            return;
+        if (on)
+            [self _addAttribute:NSUnderlineStyleAttributeName value:[NSNumber numberWithInt:NSUnderlineStyleSingle] range:range];
+        else
+            [self _removeAttribute:NSUnderlineStyleAttributeName range:range];
+        [self didChangeText];
+        [self setSelectedRange:range];
     }
-    [self setSelectedRange:range];
 
     NSMutableDictionary *attributes = [[[self typingAttributes] mutableCopy] autorelease];
-    [attributes setObject:[NSNumber numberWithInt:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName];
+    if (on)
+        [attributes setObject:[NSNumber numberWithInt:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName];
+    else
+        [attributes removeObjectForKey:NSUnderlineStyleAttributeName];
     [self setTypingAttributes:attributes];
 }
 
@@ -2787,6 +2817,18 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [super doCommandBySelector:selector];
 }
 
+static char placeholderKey;
+
+// shown while the text is empty, kept beside the view so the instance layout stays as it is
+-(NSAttributedString *)placeholderAttributedString {
+    return objc_getAssociatedObject(self,&placeholderKey);
+}
+
+-(void)setPlaceholderAttributedString:(NSAttributedString *)value {
+    objc_setAssociatedObject(self,&placeholderKey,value,OBJC_ASSOCIATION_COPY);
+    [self setNeedsDisplay:YES];
+}
+
 -(void)drawRect:(NSRect)rect {
     NSLayoutManager *layoutManager=[self layoutManager];
     NSPoint          origin=[self textContainerOrigin];
@@ -2801,6 +2843,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
     [layoutManager drawBackgroundForGlyphRange:gRange atPoint:origin];
     [layoutManager drawGlyphsForGlyphRange:gRange atPoint:origin];
+    NSAttributedString *placeholder=[self placeholderAttributedString];
+    if(placeholder!=nil && [_textStorage length]==0)
+        [placeholder drawAtPoint:origin];
     if([self shouldDrawInsertionPoint]){
         [self updateInsertionPointStateAndRestartTimer:NO];
         [self drawInsertionPointInRect:_insertionPointRect color:_insertionPointColor turnedOn:_insertionPointOn];
@@ -3316,7 +3361,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         // keep the tabstops sorted
         [tabstops sortUsingDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"location" ascending:YES]]];
         [newStyle setTabStops:tabstops];
-        if (![_typingAttributes isKindOfClass:[NSMutableDictionary class]]) {
+        {
+            // a private mutable copy: every dictionary answers to NSMutableDictionary, as on macOS
             NSDictionary *dict = [_typingAttributes mutableCopy];
             [_typingAttributes release];
             _typingAttributes = dict;
@@ -3396,7 +3442,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         // keep the tabstops sorted
         [tabstops sortUsingDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"location" ascending:YES]]];
         [newStyle setTabStops:tabstops];
-        if (![_typingAttributes isKindOfClass:[NSMutableDictionary class]]) {
+        {
+            // a private mutable copy: every dictionary answers to NSMutableDictionary, as on macOS
             NSDictionary *dict = [_typingAttributes mutableCopy];
             [_typingAttributes release];
             _typingAttributes = dict;
@@ -3453,7 +3500,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         NSMutableArray *tabstops = [[[newStyle tabStops] mutableCopy] autorelease];
         [tabstops removeObject: textTab];
         [newStyle setTabStops:tabstops];
-        if (![_typingAttributes isKindOfClass:[NSMutableDictionary class]]) {
+        {
+            // a private mutable copy: every dictionary answers to NSMutableDictionary, as on macOS
             NSDictionary *dict = [_typingAttributes mutableCopy];
             [_typingAttributes release];
             _typingAttributes = dict;

@@ -9,21 +9,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSButtonCell.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSButton : NSControl
 
 - (BOOL)isTransparent;
 - (NSString *)keyEquivalent;
 - (NSUInteger)keyEquivalentModifierMask;
-- (NSImage *)image;
+- (nullable NSImage *)image;
 - (NSCellImagePosition)imagePosition;
 - (NSString *)title;
 - (NSInteger)state;
 - (BOOL)allowsMixedState;
-- (NSSound *)sound;
+- (nullable NSSound *)sound;
 
 - (NSBezelStyle)bezelStyle;
 - (NSString *)alternateTitle;
-- (NSImage *)alternateImage;
+- (nullable NSImage *)alternateImage;
 - (NSAttributedString *)attributedTitle;
 - (NSAttributedString *)attributedAlternateTitle;
 - (BOOL)showsBorderOnlyWhileMouseInside;
@@ -53,8 +56,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)highlight:(BOOL)value;
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
-- (void)performClick:sender;
+- (void)performClick:(id)sender;
 
 @property BOOL hasDestructiveAction;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

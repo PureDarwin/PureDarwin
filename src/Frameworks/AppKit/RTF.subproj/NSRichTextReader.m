@@ -13,6 +13,7 @@
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSTextAttachment.h>
+#import <AppKit/NSParagraphStyle.h>
 
 enum {
     STATE_SKIPLAST,
@@ -83,7 +84,7 @@ static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
         _imageDirectory=[path copy];
     }
     
-    [self dealloc];
+    [self release];
     return nil;
 }
 
@@ -149,7 +150,7 @@ static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
     NSRange  range=NSMakeRange(length,[string length]);
     
     [_attributedString replaceCharactersInRange:append withString:string];
-    [_attributedString setAttributes:_currentAttributes range:range];
+    [_attributedString setAttributes:[[_currentAttributes copy] autorelease] range:range];
 }
 
 static NSInteger codePageFromCharset(NSInteger charset)
@@ -199,13 +200,20 @@ static NSInteger codePageFromCharset(NSInteger charset)
     if (state == nil) {
         state = [NSMutableDictionary dictionary];
     }
+    // the character formatting at the group start, which the closing brace brings back
+    [state setObject:[[_currentAttributes mutableCopy] autorelease] forKey:@"PDGroupAttributes"];
     [_states addObject:state];
 }
 
 -(void)popState
 {
-    // Pop the current state on the stack
+    NSMutableDictionary *saved = [[[self currentState] objectForKey:@"PDGroupAttributes"] retain];
+
     [_states removeLastObject];
+    if (saved != nil) {
+        [_currentAttributes release];
+        _currentAttributes = saved;
+    }
 }
 
 -(int)currentDestination
@@ -341,8 +349,59 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     } else if([self isEqualToString:@"comment"]) {
         // We don't support comments
         [self setCurrentDestination:DESTINATION_IGNORE];
+    } else if([self isEqualToString:@"info"] ||
+              [self isEqualToString:@"author"] ||
+              [self isEqualToString:@"operator"] ||
+              [self isEqualToString:@"title"] ||
+              [self isEqualToString:@"subject"] ||
+              [self isEqualToString:@"keywords"] ||
+              [self isEqualToString:@"doccomm"]) {
+        // The document information group, its author, title and the like are metadata, not text
+        [self setCurrentDestination:DESTINATION_IGNORE];
     } else if([self isEqualToString:@"ul"]){
-        [_currentAttributes setObject:[NSNumber numberWithInteger:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName];
+        if(argument)
+            [_currentAttributes setObject:[NSNumber numberWithInteger:NSUnderlineStyleSingle] forKey:NSUnderlineStyleAttributeName];
+        else
+            [_currentAttributes removeObjectForKey:NSUnderlineStyleAttributeName];
+    } else if([self isEqualToString:@"strike"]){
+        if(argument)
+            [_currentAttributes setObject:[NSNumber numberWithInteger:NSUnderlineStyleSingle] forKey:NSStrikethroughStyleAttributeName];
+        else
+            [_currentAttributes removeObjectForKey:NSStrikethroughStyleAttributeName];
+    } else if([self isEqualToString:@"strikenone"]){
+        [_currentAttributes removeObjectForKey:NSStrikethroughStyleAttributeName];
+    } else if([self isEqualToString:@"super"] || [self isEqualToString:@"sub"]){
+        [_currentAttributes setObject:[NSNumber numberWithInteger:[self isEqualToString:@"super"]?1:-1] forKey:NSSuperscriptAttributeName];
+    } else if([self isEqualToString:@"nosupersub"]){
+        [_currentAttributes removeObjectForKey:NSSuperscriptAttributeName];
+    } else if([self isEqualToString:@"plain"]){
+        // character formatting back to the defaults, the font family stays
+        NSFont *font=[_currentAttributes objectForKey:NSFontAttributeName];
+
+        font=[[NSFontManager sharedFontManager] convertFont:font toNotHaveTrait:NSBoldFontMask|NSItalicFontMask];
+        font=[[NSFontManager sharedFontManager] convertFont:font toSize:12];
+        [_currentAttributes removeObjectsForKeys:[NSArray arrayWithObjects:NSUnderlineStyleAttributeName,NSStrikethroughStyleAttributeName,NSSuperscriptAttributeName,NSForegroundColorAttributeName,NSBackgroundColorAttributeName,nil]];
+        if(font!=nil)
+            [_currentAttributes setObject:font forKey:NSFontAttributeName];
+    } else if([self isEqualToString:@"pard"]){
+        [_currentAttributes removeObjectForKey:NSParagraphStyleAttributeName];
+    } else if([self isEqualToString:@"ql"] || [self isEqualToString:@"qc"] || [self isEqualToString:@"qr"] || [self isEqualToString:@"qj"]){
+        NSMutableParagraphStyle *style=[[[_currentAttributes objectForKey:NSParagraphStyleAttributeName] mutableCopy] autorelease];
+
+        if(style==nil)
+            style=[[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+        if([self isEqualToString:@"qc"])
+            [style setAlignment:NSCenterTextAlignment];
+        else if([self isEqualToString:@"qr"])
+            [style setAlignment:NSRightTextAlignment];
+        else if([self isEqualToString:@"qj"])
+            [style setAlignment:NSJustifiedTextAlignment];
+        else
+            [style setAlignment:NSLeftTextAlignment];
+        [_currentAttributes setObject:style forKey:NSParagraphStyleAttributeName];
+    } else if([self isEqualToString:@"line"]){
+        if ([self currentDestination] == DESTINATION_STRING)
+            [self appendStringWithCurrentAttributes:[NSString stringWithFormat:@"%C",(unichar)0x2028]];
     } else if([self isEqualToString:@"ulnone"]){
         [_currentAttributes removeObjectForKey:NSUnderlineStyleAttributeName];
     } else if([self isEqualToString:@"ulc"]){
@@ -438,15 +497,15 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 if (font == nil) {
                     // Try to get some default font for the given family
                     if([family isEqualToString:@"roman"])
-                        font=[NSFont fontWithName:@"Nimbus Roman-Regular" size:12];
+                        font=[NSFont fontWithName:@"TeX Gyre Termes-Regular" size:12];
                     else if([family isEqualToString:@"modern"])
-                        font=[NSFont fontWithName:@"Nimbus Mono PS-Regular" size:12];
+                        font=[NSFont fontWithName:@"Liberation Mono-Regular" size:12];
                     else if([family isEqualToString:@"swiss"])
                         font=[NSFont fontWithName:@"Inter-Regular" size:12];
                     else if([family isEqualToString:@"script"])
                         font=[NSFont fontWithName:@"Inter-Italic" size:12];
                     else if([family isEqualToString:@"symbol"])
-                        font=[NSFont fontWithName:@"D050000L" size:12];
+                        font=[NSFont fontWithName:@"DejaVuSans" size:12];
                     else if([family isEqualToString:@"nil"]){
                         font=[NSFont fontWithName:[info objectForKey:@"fontname"] size:12];
                     }
@@ -458,9 +517,12 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     NSFont *currentFont=[_currentAttributes objectForKey:NSFontAttributeName];
                     if (currentFont) {
                         // We'll try to keep the traits, size of the current font and just change the family name
-                        font=[[NSFontManager sharedFontManager] convertFont:currentFont toFamily:[font familyName]];
+                        NSFont *converted=[[NSFontManager sharedFontManager] convertFont:currentFont toFamily:[font familyName]];
+                        if (converted)
+                            font=converted;
                     }
-                    [_currentAttributes setObject:font forKey:NSFontAttributeName];
+                    if (font)
+                        [_currentAttributes setObject:font forKey:NSFontAttributeName];
                 }
             }
         }

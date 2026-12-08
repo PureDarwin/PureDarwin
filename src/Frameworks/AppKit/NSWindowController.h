@@ -12,7 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSViewController;
 
-@interface NSWindowController : NSResponder {
+NS_ASSUME_NONNULL_BEGIN
+
+
+@interface NSWindowController : NSResponder <NSCoding> {
     NSWindow *_window;
     NSString *_nibName;
     NSString *_nibPath;
@@ -24,12 +27,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSArray *_topLevelObjects;
 }
 
-- initWithWindow:(NSWindow *)window;
-- initWithWindowNibName:(NSString *)nibName;
-- initWithWindowNibName:(NSString *)nibName owner:owner;
-- initWithWindowNibPath:(NSString *)nibPath owner:owner;
+- (instancetype)initWithWindow:(NSWindow *)window;
+- (instancetype)initWithWindowNibName:(NSString *)nibName;
+- (instancetype)initWithWindowNibName:(NSString *)nibName owner:(id)owner;
+- (instancetype)initWithWindowNibPath:(NSString *)nibPath owner:(id)owner;
 
-- (NSWindow *)window;
+- (nullable NSWindow *)window;
 - (void)setWindow:(NSWindow *)window;
 
 - (BOOL)isWindowLoaded;
@@ -37,7 +40,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)windowWillLoad;
 - (void)windowDidLoad;
 
-- (void)showWindow:sender;
+- (void)showWindow:(id)sender;
 
 - (void)setDocument:(NSDocument *)document;
 - document;
@@ -60,7 +63,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)synchronizeWindowTitleWithDocumentName;
 - (NSString *)windowTitleForDocumentDisplayName:(NSString *)displayName;
 
--(NSViewController *)contentViewController;
+- (nullable NSViewController *)contentViewController;
 -(void)setContentViewController:(NSViewController *)controller;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

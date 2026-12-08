@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSView, NSColor, NSTabView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSSelectedTab,
     NSBackgroundTab,
@@ -27,7 +30,7 @@ typedef enum {
     NSRect _lastRect;
 }
 
-- initWithIdentifier:identifier;
+- (instancetype)initWithIdentifier:(id)identifier;
 
 - identifier;
 - (NSString *)label;
@@ -35,14 +38,17 @@ typedef enum {
 - (NSColor *)color;
 - (NSTabView *)tabView;
 - (NSTabState)tabState;
-- initialFirstResponder;
+- (instancetype)initialFirstResponder;
 
 - (void)setLabel:(NSString *)label;
 - (void)setView:(NSView *)view;
 - (void)setColor:(NSColor *)color;
-- (void)setInitialFirstResponder:responder;
+- (void)setInitialFirstResponder:(id)responder;
 
 - (void)drawLabel:(BOOL)truncateLabel inRect:(NSRect)rect;
 - (NSSize)sizeOfLabel:(BOOL)truncateLabel;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

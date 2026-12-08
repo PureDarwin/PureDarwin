@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSPredicate, NSIndexSet, NSMutableIndexSet;
 
+@class NSSortDescriptor;
 @interface NSArrayController : NSObjectController {
     struct {
         NSUInteger avoidsEmptySelection : 1;
@@ -32,7 +33,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #pragma mark Managing Sort Descriptors
 
 - (void)setSortDescriptors:(NSArray *)descriptors;
-- (NSArray *)sortDescriptors;
+- (NSArray<NSSortDescriptor *> *)sortDescriptors;
 
 #pragma mark -
 #pragma mark Arranging Objects

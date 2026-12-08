@@ -9,12 +9,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSUserDefaults.h>
 #import <sys/param.h>
+#import <objc/runtime.h>
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTableCornerView.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import "NSKeyValueBinding/NSMultipleValueBinder.h"
 #import "NSKeyValueBinding/NSKVOBinder.h"
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSInterfaceTheme.h>
 
 NSString * const NSTableViewSelectionIsChangingNotification=@"NSTableViewSelectionIsChangingNotification";
 NSString * const NSTableViewSelectionDidChangeNotification=@"NSTableViewSelectionDidChangeNotification";
@@ -881,6 +883,27 @@ _dataSource);
     }
 }
 
+// a header click that changed the sort order tells the delegate, which re-sorts its data
+- (void)_sortDescriptorsChangedByUser:(NSArray *)old {
+    if ([_delegate respondsToSelector:@selector(tableView:sortDescriptorsDidChange:)])
+        [_delegate tableView:self sortDescriptorsDidChange:old];
+    [_headerView setNeedsDisplay:YES];
+}
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+
+// a table has no cell to ask, a click on it takes the keyboard
+- (BOOL)needsPanelToBecomeKey {
+    return YES;
+}
+
+// arrow keys move and extend the selection through moveUp:, moveDown: and their modify forms
+- (void)keyDown:(NSEvent *)event {
+    [self interpretKeyEvents:[NSArray arrayWithObject:event]];
+}
+
 - (NSIndexSet *)selectedRowIndexes {
     return _selectedRowIndexes;
 }
@@ -1217,6 +1240,10 @@ _dataSource);
 
 -(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect
 {
+    BOOL active=[[self window] isKeyWindow] && [[self window] firstResponder]==self;
+
+    if(PDThemeDrawPart(@"tableSelection",active ? nil : @"inactive",rect,[self isFlipped],[[self effectiveAppearance] _isDark]))
+     return;
     [[NSColor selectedControlColor] setFill];
     NSRectFill(rect);
 }
@@ -1284,7 +1311,8 @@ _dataSource);
     }
     else {
           NSCell *dataCell=[self preparedCellAtColumn:drawThisColumn row:row];
-          NSRect cellRect = [self _adjustedFrame:[self frameOfCellAtColumn:drawThisColumn row:row] forCell:dataCell];
+          // the cell gets the whole row slot as the outline view does, the inset frame is shorter than the text and draws nothing
+          NSRect cellRect = [self frameOfCellAtColumn:drawThisColumn row:row];
 
           [dataCell drawWithFrame:cellRect inView:self];
        }
@@ -1638,6 +1666,9 @@ _dataSource);
         return;
     }
 
+    if (_clickedColumn < 0) // right of the last column
+        return;
+
     NSTableColumn *clickedColumnObject = [_tableColumns objectAtIndex:_clickedColumn];
 
     if(![self delegateShouldSelectTableColumn:clickedColumnObject])
@@ -1675,7 +1706,7 @@ _dataSource);
         if ([self delegateSelectionShouldChange] == NO) // provide delegate opportunity
             return;
 
-        if ([event modifierFlags] & NSAlternateKeyMask) {       // extend/change selection
+        if ([event modifierFlags] & (NSAlternateKeyMask|NSCommandKeyMask)) {       // extend/change selection
             if ([self isRowSelected:_clickedRow]) {         // deselect previously selected?
                 if ([self allowsEmptySelection] || [self numberOfSelectedColumns] > 1)
                     [self deselectRow:_clickedRow];
@@ -1983,5 +2014,26 @@ _dataSource);
 
 @implementation NSTableView (Bindings)
 
+
+@end
+
+// the style is remembered and not drawn differently: every style looks like the plain table here
+@implementation NSTableView (NSTableViewStyle)
+
+static char tableStyleKey;
+
+- (NSTableViewStyle)style {
+    return (NSTableViewStyle)[objc_getAssociatedObject(self, &tableStyleKey) integerValue];
+}
+
+- (void)setStyle:(NSTableViewStyle)style {
+    objc_setAssociatedObject(self, &tableStyleKey, [NSNumber numberWithInteger:style], OBJC_ASSOCIATION_RETAIN);
+}
+
+- (NSTableViewStyle)effectiveStyle {
+    NSTableViewStyle style = [self style];
+
+    return style == NSTableViewStyleAutomatic ? NSTableViewStyleFullWidth : style;
+}
 
 @end

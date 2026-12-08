@@ -22,6 +22,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager;
 @class NSRulerView, NSRulerMarker;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSSelectByCharacter,
     NSSelectByWord,
@@ -113,17 +116,17 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSUndoTyping *_undoTyping;
 }
 
-- initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
+- (instancetype)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
 
-- initWithFrame:(NSRect)frame;
+- (instancetype)initWithFrame:(NSRect)frame;
 
-- (NSTextContainer *)textContainer;
+- (nullable NSTextContainer *)textContainer;
 
 - (NSSize)textContainerInset;
 - (NSPoint)textContainerOrigin;
 
-- (NSLayoutManager *)layoutManager;
-- (NSTextStorage *)textStorage;
+- (nullable NSLayoutManager *)layoutManager;
+- (nullable NSTextStorage *)textStorage;
 
 - (void)insertText:(id)string;
 
@@ -133,7 +136,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSColor *)insertionPointColor;
 - (NSDictionary *)typingAttributes;
 - (NSDictionary *)selectedTextAttributes;
-- (NSArray *)selectedRanges;
+- (NSArray<NSValue *> *)selectedRanges;
 - (NSParagraphStyle *)defaultParagraphStyle;
 
 - (void)setTextContainer:(NSTextContainer *)container;
@@ -166,7 +169,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSRange)rangeForUserCharacterAttributeChange;
 - (NSRange)rangeForUserParagraphAttributeChange;
 
-- (BOOL)shouldChangeTextInRange:(NSRange)changeInRange replacementString:(NSString *)replacementString;
+- (BOOL)shouldChangeTextInRange:(NSRange)changeInRange replacementString:(nullable NSString *)replacementString;
 - (void)didChangeText;
 
 - (BOOL)shouldDrawInsertionPoint;
@@ -175,25 +178,25 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 
 - (void)updateRuler;
 
-- (void)alignJustified:sender;
+- (void)alignJustified:(id)sender;
 
-- (void)cut:sender;
-- (void)copy:sender;
-- (void)paste:sender;
-- (void)selectAll:sender;
+- (void)cut:(id)sender;
+- (void)copy:(id)sender;
+- (void)paste:(id)sender;
+- (void)selectAll:(id)sender;
 
-- (void)moveLeft:sender;
-- (void)moveRight:sender;
-- (void)moveForward:sender;
-- (void)moveBackward:sender;
-- (void)moveToBeginningOfLine:sender;
-- (void)moveToEndOfLine:sender;
+- (void)moveLeft:(id)sender;
+- (void)moveRight:(id)sender;
+- (void)moveForward:(id)sender;
+- (void)moveBackward:(id)sender;
+- (void)moveToBeginningOfLine:(id)sender;
+- (void)moveToEndOfLine:(id)sender;
 
-- (void)deleteForward:sender;
-- (void)deleteBackward:sender;
+- (void)deleteForward:(id)sender;
+- (void)deleteBackward:(id)sender;
 
-- (void)pageUp:sender;
-- (void)pageDown:sender;
+- (void)pageUp:(id)sender;
+- (void)pageDown:(id)sender;
 
 - (NSDragOperation)dragOperationForDraggingInfo:(id<NSDraggingInfo>)info type:(NSString *)type;
 - (void)cleanUpAfterDragOperation;
@@ -205,16 +208,18 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 
 - (BOOL)isContinuousSpellCheckingEnabled;
 - (void)setContinuousSpellCheckingEnabled:(BOOL)value;
-- (void)toggleContinuousSpellChecking:sender;
+- (void)toggleContinuousSpellChecking:(id)sender;
 
 - (BOOL)isAutomaticSpellingCorrectionEnabled;
 - (void)setAutomaticSpellingCorrectionEnabled:(BOOL)value;
-- (void)toggleAutomaticSpellingCorrection:sender;
+- (void)toggleAutomaticSpellingCorrection:(id)sender;
 
 - (NSTextCheckingTypes)enabledTextCheckingTypes;
 - (void)setEnabledTextCheckingTypes:(NSTextCheckingTypes)checkingTypes;
 
 - (void)setSpellingState:(NSInteger)value range:(NSRange)characterRange;
+
+@property(copy) NSAttributedString *placeholderAttributedString;
 
 @end
 
@@ -237,3 +242,6 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
           replacementString:(NSString *)replacementString;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

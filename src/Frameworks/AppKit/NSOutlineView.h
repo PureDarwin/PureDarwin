@@ -12,6 +12,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTableColumn, NSButtonCell;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSOutlineViewItemWillExpandNotification;
 APPKIT_EXPORT NSString *const NSOutlineViewItemDidExpandNotification;
 APPKIT_EXPORT NSString *const NSOutlineViewItemWillCollapseNotification;
@@ -45,16 +48,16 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
     float _editingCellPadding;
 }
 
-- (NSTableColumn *)outlineTableColumn;
+- (nullable NSTableColumn *)outlineTableColumn;
 
 - itemAtRow:(int)row;
-- (int)rowForItem:item;
-- parentForItem:item;
+- (int)rowForItem:(id)item;
+- parentForItem:(id)item;
 
-- (BOOL)isExpandable:item;
-- (int)levelForItem:item;
+- (BOOL)isExpandable:(id)item;
+- (int)levelForItem:(id)item;
 - (int)levelForRow:(int)row;
-- (BOOL)isItemExpanded:item;
+- (BOOL)isItemExpanded:(id)item;
 - (CGFloat)indentationPerLevel;
 
 - (BOOL)autoresizesOutlineColumn;
@@ -68,14 +71,14 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 - (void)setIndentationMarkerFollowsCell:(BOOL)flag;
 - (void)setAutosaveExpandedItems:(BOOL)flag;
 
-- (void)expandItem:item expandChildren:(BOOL)expandChildren;
-- (void)expandItem:item;
-- (void)collapseItem:item collapseChildren:(BOOL)collapseChildren;
-- (void)collapseItem:item;
-- (void)reloadItem:item reloadChildren:(BOOL)reloadChildren;
-- (void)reloadItem:item;
+- (void)expandItem:(id)item expandChildren:(BOOL)expandChildren;
+- (void)expandItem:(id)item;
+- (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren;
+- (void)collapseItem:(id)item;
+- (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren;
+- (void)reloadItem:(id)item;
 
-- (void)setDropItem:item dropChildIndex:(int)index;
+- (void)setDropItem:(id)item dropChildIndex:(int)index;
 - (BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse;
 
 - (NSRect)frameOfOutlineCellAtRow:(NSInteger)row;
@@ -83,22 +86,22 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 @end
 
 @interface NSObject (NSOutlineView_dataSource)
-- (int)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:item;
-- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:item;
-- outlineView:(NSOutlineView *)outlineView child:(int)index ofItem:item;
-- outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:item;
-- (void)outlineView:(NSOutlineView *)outlineView setObjectValue:object forTableColumn:(NSTableColumn *)tableColumn byItem:item;
+- (int)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item;
+- outlineView:(NSOutlineView *)outlineView child:(int)index ofItem:(id)item;
+- outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
+- (void)outlineView:(NSOutlineView *)outlineView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 @end
 
 @interface NSObject (NSOutlineView_delegate)
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldExpandItem:item;
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldCollapseItem:item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldExpandItem:(id)item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldCollapseItem:(id)item;
 - (BOOL)selectionShouldChangeInOutlineView:(NSOutlineView *)outlineView;
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldEditTableColumn:(NSTableColumn *)tableColumn item:item;
-- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldEditTableColumn:(NSTableColumn *)tableColumn item:(id)item;
+- (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item;
 - (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectTableColumn:(NSTableColumn *)tableColumn;
-- (void)outlineView:(NSOutlineView *)outlineView willDisplayCell:cell forTableColumn:(NSTableColumn *)tableColumn item:item;
-- (void)outlineView:(NSOutlineView *)outlineView willDisplayOutlineCell:cell forTableColumn:(NSTableColumn *)tableColumn item:item;
+- (void)outlineView:(NSOutlineView *)outlineView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item;
+- (void)outlineView:(NSOutlineView *)outlineView willDisplayOutlineCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn item:(id)item;
 @end
 
 @interface NSObject (NSOutlineView_notifications)
@@ -113,5 +116,8 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 @end
 
 @interface NSObject (NSOutlineView_cellSizing)
-- (CGFloat)outlineView:(NSOutlineView *)outlineView widthOfCell:cell forTableColumn:(NSTableColumn *)tableColumn byItem:item;
+- (CGFloat)outlineView:(NSOutlineView *)outlineView widthOfCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 @end
+
+
+NS_ASSUME_NONNULL_END

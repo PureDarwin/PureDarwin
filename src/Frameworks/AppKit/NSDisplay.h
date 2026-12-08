@@ -20,6 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSModalResponse.h>
 #import <AppKit/NSFont.h>
 #ifdef __WSRPC
 #import <WindowServer/message.h>
@@ -41,7 +42,7 @@ SOFTWARE. */
 
 + (NSDisplay *)currentDisplay;
 
-- (NSArray *)screens;
+- (NSArray<NSScreen *> *)screens;
 - (uint32_t)depth;
 
 - (NSPasteboard *)pasteboardWithName:(NSString *)name;
@@ -77,8 +78,8 @@ SOFTWARE. */
 
 - (CGFloat)scrollerWidth;
 
-- (int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
-- (int)runModalPrintPanelWithPrintInfoDictionary:(NSMutableDictionary *)attributes;
+- (NSModalResponse)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo;
+- (NSModalResponse)runModalPrintPanelWithPrintInfoDictionary:(NSMutableDictionary *)attributes;
 
 - (CGContextRef)graphicsPortForPrintOperationWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo pageRange:(NSRange)pageRange;
 

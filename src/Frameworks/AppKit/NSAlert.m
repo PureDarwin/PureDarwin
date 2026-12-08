@@ -22,6 +22,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSAttributedString.h>
+#import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSInterfaceTheme.h>
+
+extern NSImage *PDMissingApplicationIcon(void);
+extern NSImage *PDCautionBadge(void);
 
 @implementation NSAlert
 
@@ -33,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -init {
    _style=NSWarningAlertStyle;
-   _icon=[[NSImage imageNamed:@"NSAlertPanelExclamation"] retain];
+   _icon=nil;
    _messageText=[NSLocalizedStringFromTableInBundle(@"Alert", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default message text for NSAlert") copy];
    _informativeText=@"";
    _accessoryView=nil;
@@ -41,9 +46,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _showsSuppressionButton=NO;
    _helpAnchor=nil;
    _buttons=[NSMutableArray new];
-   _window=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
+   _window=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSTitledWindowMask|NSFullSizeContentViewWindowMask backing:NSBackingStoreBuffered defer:NO];
+   // no title bar, the content fills the window and its background moves it
+   [_window setTitleVisibility:NSWindowTitleHidden];
+   [_window setTitlebarAppearsTransparent:YES];
+   [_window setMovableByWindowBackground:YES];
    _suppressionButton=[[NSButton alloc] init];
- //  [_suppressionButton setButtonType:NSSwitchButton];
+    [_suppressionButton setButtonType:NSSwitchButton];
    [_suppressionButton setTitle:NSLocalizedStringFromTableInBundle(@"Do not show this message again", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default NSAlert supression button title")];
    _needsLayout=YES;
    return self;
@@ -217,206 +226,224 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [result setTarget:self];
    [result setAction:@selector(_alertButton:)];
    [result setTag:NSAlertFirstButtonReturn+[_buttons count]];
+   if([title caseInsensitiveCompare:NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSAlert class]], @"Cancel button title")]==NSOrderedSame)
+    [result setKeyEquivalent:@"\033"];
    [_buttons addObject:result];
    _needsLayout=YES;
    return result;
 }
 
--(void)layout {
-#define BOTTOM_MARGIN 16
-#define TOP_MARGIN 16
-#define LEFT_MARGIN 16
-#define RIGHT_MARGIN 16
+// the icon of the running application, the generic application icon when it has none
+-(NSImage *)_applicationIcon {
+   NSImage  *image=[NSApp applicationIconImage];
+   NSBundle *bundle=[NSBundle mainBundle];
+   NSString *name=[[bundle infoDictionary] objectForKey:@"CFBundleIconFile"];
 
+   if((image==nil || image==PDMissingApplicationIcon()) && [name length]>0){
+    NSString *path=[bundle pathForResource:[name stringByDeletingPathExtension] ofType:([[name pathExtension] length]>0)?[name pathExtension]:@"icns"];
+
+    if(path!=nil)
+     image=[[[NSImage alloc] initWithContentsOfFile:path] autorelease];
+   }
+   if(image==nil)
+    image=PDMissingApplicationIcon();
+
+   return image;
+}
+
+-(void)layout {
+// The panel is a fixed 260 pt column, centred: icon, message, informative text,
+// accessory, suppression checkbox, then the buttons stacked full width.
+#define PANEL_WIDTH 260.
+#define SIDE_MARGIN 16.
+#define TEXT_WIDTH 200.
+#define ICON_TOP 22.
+#define ICON_SIDE 64.
+#define ICON_MESSAGE_GAP 19.
+#define INTERTEXT_GAP 10.
+#define TEXT_BUTTON_GAP 16.
+#define ACCESSORY_GAP 14.
+#define BUTTON_HEIGHT 28.
+#define BUTTON_GAP 6.
+#define CANCEL_GAP 16.
+#define BOTTOM_MARGIN 15.
 // A NSTextField adds a small margin around the text.
 #define TEXTFIELD_MARGIN 2.
+// where a checkbox title starts
+#define SUPPRESSION_TITLE_INSET 22.
 
-#define INTERTEXT_GAP 8.
-#define BUTTON_MARGIN 8
-#define INTERBUTTON_GAP 6
-#define OTHER_GAP 20
-#define ICON_MAIN_GAP 20
-#define MAIN_BUTTON_GAP 20
-
-   NSSize screenSize=[[NSScreen mainScreen] visibleFrame].size;
-   NSSize textSize=NSZeroSize;
    NSStringDrawer *drawer=[NSStringDrawer sharedStringDrawer];
-   NSSize iconSize=(_icon!=nil)?[_icon size]:NSZeroSize;
-   NSDictionary *messageAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont boldSystemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize messageSize=NSZeroSize;
-   NSDictionary *informativeAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize informativeSize=NSZeroSize;
-   float messageInformativeGap=0.;
-   NSDictionary *suppressionAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:0],NSFontAttributeName,nil];
-   NSSize supressionSize=NSZeroSize;
-   float informativeSuppressionGap=0.;
+   NSMutableParagraphStyle *centered=[[[NSMutableParagraphStyle alloc] init] autorelease];
+   [centered setAlignment:NSCenterTextAlignment];
+   NSDictionary *messageAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont boldSystemFontOfSize:13],NSFontAttributeName,centered,NSParagraphStyleAttributeName,nil];
+   NSDictionary *informativeAttributes=[NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:11],NSFontAttributeName,centered,NSParagraphStyleAttributeName,nil];
+   NSSize textSize=NSMakeSize(TEXT_WIDTH,NSStringDrawerLargeDimension);
+   NSSize messageSize=NSZeroSize,informativeSize=NSZeroSize;
    NSSize accessorySize=(_accessoryView!=nil)?[_accessoryView frame].size:NSZeroSize;
-   float suppressionAccessoryGap=0.;
-   NSSize mainSize=NSZeroSize;
-   NSSize panelSize=NSZeroSize;
-   int i,count=[_buttons count];
-   NSSize okCancelButtonSize=NSMakeSize(40,24);
-   NSSize otherButtonSize=okCancelButtonSize;
-   NSSize allButtonsSize=NSZeroSize;
+   NSSize suppressionSize=NSZeroSize;
+   BOOL   hasMessage=[_messageText length]>0,hasInformative=[_informativeText length]>0;
+   int    i,count=[_buttons count];
+   NSMutableArray *order=[NSMutableArray array];
+   NSButton *cancel=nil;
+   float  y,height,messageWidth=TEXT_WIDTH;
 
-   // Size the buttons.
-   for(i=0;i<count && i<2;i++){
-    NSButton *check=[_buttons objectAtIndex:i];
-    NSAttributedString *title=[check attributedTitle];
-    NSSize size=[drawer sizeOfAttributedString:title inSize:NSZeroSize];
-
-    okCancelButtonSize.width=MAX(size.width+BUTTON_MARGIN*2,okCancelButtonSize.width);
-    okCancelButtonSize.height=MAX(size.height,okCancelButtonSize.height);
-   }
-
-   for(i=0;i<count && i<2;i++)
-    [[_buttons objectAtIndex:i] setFrameSize:okCancelButtonSize];
-
-   for(i=2;i<count;i++){
-    NSButton *check=[_buttons objectAtIndex:i];
-    NSAttributedString *title=[check attributedTitle];
-    NSSize size=[drawer sizeOfAttributedString:title inSize:NSZeroSize];
-
-    otherButtonSize.width=MAX(size.width+BUTTON_MARGIN*2,otherButtonSize.width);
-    otherButtonSize.height=MAX(size.height,otherButtonSize.height);
-   }
-
-   for(i=2;i<count;i++)
-    [[_buttons objectAtIndex:i] setFrameSize:otherButtonSize];
-
+   // the Cancel button goes last, the others keep the order they were added in
    for(i=0;i<count;i++){
     NSButton *button=[_buttons objectAtIndex:i];
 
-    allButtonsSize.width+=[button frame].size.width;
-    allButtonsSize.height=MAX(allButtonsSize.height,[button frame].size.height);
-
-    allButtonsSize.width+=INTERBUTTON_GAP;
-    if(i==1)
-     allButtonsSize.width+=OTHER_GAP;
+    if(i>0 && cancel==nil && [[button title] caseInsensitiveCompare:NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSAlert class]], @"Cancel button title")]==NSOrderedSame)
+     cancel=button;
+    else
+     [order addObject:button];
    }
+   if(cancel!=nil)
+    [order addObject:cancel];
 
-   // Size the main reasonable and at least wide enough to make all buttons fit.
-   mainSize.width=MAX(screenSize.width/3.,allButtonsSize.width-iconSize.width-ICON_MAIN_GAP);
-   mainSize.width=MAX(mainSize.width,accessorySize.width);
+   if(hasMessage){
+    NSSize narrower;
+    float  width;
 
-   // Size the texts.
-   textSize=NSMakeSize(mainSize.width-TEXTFIELD_MARGIN*2,NSStringDrawerLargeDimension);
-
-   if(_messageText!=nil){
     messageSize=[drawer sizeOfString:_messageText withAttributes:messageAttributes inSize:textSize];
-    messageSize.width+=TEXTFIELD_MARGIN*2;
-    messageSize.height+=TEXTFIELD_MARGIN*2;
+    // a message on several lines is balanced: as narrow as keeps the line count, down to 70 percent
+    for(width=TEXT_WIDTH-4;width>=TEXT_WIDTH*.7 && messageSize.height>20;width-=4){
+     narrower=[drawer sizeOfString:_messageText withAttributes:messageAttributes inSize:NSMakeSize(width,NSStringDrawerLargeDimension)];
+     if(narrower.height>messageSize.height)
+      break;
+     messageWidth=width;
+    }
    }
-
-   if(_informativeText!=nil){
+   if(hasInformative)
     informativeSize=[drawer sizeOfString:_informativeText withAttributes:informativeAttributes inSize:textSize];
-    informativeSize.width+=TEXTFIELD_MARGIN*2;
-    informativeSize.height+=TEXTFIELD_MARGIN*2;
+   if(_showsSuppressionButton){
+    NSFont *font=[[_suppressionButton cell] font]?:[NSFont systemFontOfSize:13];
+    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:font,NSFontAttributeName,nil];
+    CGFloat titleRoom=TEXT_WIDTH-SUPPRESSION_TITLE_INSET;
+    NSSize titleSize;
+
+    [_suppressionButton sizeToFit];
+    suppressionSize=[_suppressionButton frame].size;
+    // a label wider than the column wraps onto more lines and the panel grows to hold them
+    titleSize=[drawer sizeOfString:[_suppressionButton title] withAttributes:attributes inSize:NSMakeSize(titleRoom,NSStringDrawerLargeDimension)];
+    if(suppressionSize.width>TEXT_WIDTH){
+     suppressionSize.width=TEXT_WIDTH;
+     suppressionSize.height=MAX(suppressionSize.height,ceil(titleSize.height)+2);
+    }
    }
 
-   if(_messageText!=nil && _informativeText!=nil)
-    messageInformativeGap=INTERTEXT_GAP;
-
+   // height of the stack, from the top edge down
+   height=ICON_TOP+ICON_SIDE+ICON_MESSAGE_GAP;
+   if(hasMessage)
+    height+=messageSize.height;
+   if(hasMessage && hasInformative)
+    height+=INTERTEXT_GAP;
+   height+=informativeSize.height;
+   if(_accessoryView!=nil)
+    height+=ACCESSORY_GAP+accessorySize.height;
    if(_showsSuppressionButton)
-    supressionSize=[drawer sizeOfString:[_suppressionButton title] withAttributes:suppressionAttributes inSize:textSize];
+    height+=ACCESSORY_GAP+suppressionSize.height;
+   height+=TEXT_BUTTON_GAP;
+   for(i=0;i<count;i++){
+    height+=BUTTON_HEIGHT;
+    if(i<count-1)
+     height+=(order[i+1]==cancel && count>2)?CANCEL_GAP:BUTTON_GAP;
+   }
+   height+=BOTTOM_MARGIN;
 
-   if(_informativeText!=nil && _showsSuppressionButton)
-    informativeSuppressionGap=INTERTEXT_GAP;
+   NSView *content=[_window contentView];
+   // a theme may give each alert style its own icon
+   NSString *styleIcon=(_style==NSCriticalAlertStyle)?@"alertStop":((_style==NSInformationalAlertStyle)?@"alertNote":@"alertCaution");
+   NSImage *themedIcon=(_icon==nil)?PDThemeIcon(styleIcon):nil;
+   NSImage *icon=(_icon!=nil)?_icon:(themedIcon?:[self _applicationIcon]);
 
-   if(_showsSuppressionButton && _accessoryView!=nil)
-    suppressionAccessoryGap=INTERTEXT_GAP;
+   y=ICON_TOP;
+   if(icon!=nil){
+    NSImageView *imageView=[[[NSImageView alloc] initWithFrame:NSMakeRect((PANEL_WIDTH-ICON_SIDE)/2.,height-y-ICON_SIDE,ICON_SIDE,ICON_SIDE)] autorelease];
 
-   // Now we can size the heights as well.
-   mainSize.height=messageSize.height+informativeSize.height+messageInformativeGap+supressionSize.height+informativeSuppressionGap+accessorySize.height+suppressionAccessoryGap;
+    [imageView setImage:icon];
+    [content addSubview:imageView];
 
-   panelSize.width=LEFT_MARGIN+mainSize.width+iconSize.width+ICON_MAIN_GAP+RIGHT_MARGIN;
-   panelSize.height=TOP_MARGIN+MAX(mainSize.height,iconSize.height)+MAIN_BUTTON_GAP+allButtonsSize.height+BOTTOM_MARGIN;
+    // a critical alert wears the caution badge over the lower right of the application icon
+    if(_icon==nil && themedIcon==nil && _style==NSCriticalAlertStyle && PDCautionBadge()!=nil){
+     NSImageView *badge=[[[NSImageView alloc] initWithFrame:NSMakeRect((PANEL_WIDTH-ICON_SIDE)/2.+ICON_SIDE/2.,height-y-ICON_SIDE,ICON_SIDE/2.,ICON_SIDE/2.)] autorelease];
 
-  if(_icon!=nil){
-   NSRect       frame;
-   NSImageView *imageView;
+     [badge setImage:PDCautionBadge()];
+     [content addSubview:badge];
+    }
+   }
+   y+=ICON_SIDE+ICON_MESSAGE_GAP;
 
-   frame.origin.x=LEFT_MARGIN;
-   frame.origin.y=panelSize.height-TOP_MARGIN-iconSize.height;
-   frame.size=iconSize;
-   imageView=[[[NSImageView alloc] initWithFrame:frame] autorelease];
-   [imageView setImage:_icon];
-   [[_window contentView] addSubview:imageView];
-  }
+   if(hasMessage){
+    NSRect frame=NSMakeRect((PANEL_WIDTH-messageWidth)/2.-TEXTFIELD_MARGIN,height-y-messageSize.height-TEXTFIELD_MARGIN,messageWidth+TEXTFIELD_MARGIN*2,messageSize.height+TEXTFIELD_MARGIN*2);
+    NSTextField *textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
 
-  if(_messageText!=nil){
-   NSRect       frame;
-   NSTextField *textField;
+    [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_messageText attributes:messageAttributes] autorelease]];
+    [textField setAlignment:NSCenterTextAlignment];
+    [textField setEditable:NO];
+    [textField setSelectable:YES];
+    [textField setBordered:NO];
+    [textField setDrawsBackground:NO];
+    [content addSubview:textField];
+    y+=messageSize.height;
+    if(hasInformative)
+     y+=INTERTEXT_GAP;
+   }
 
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height;
-   frame.size=messageSize;
-   textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
-   [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_messageText attributes:messageAttributes] autorelease]];
-   [textField setEditable:NO];
-   [textField setSelectable:YES];
-   [textField setBordered:NO];
-   [[_window contentView] addSubview:textField];
-  }
+   if(hasInformative){
+    NSRect frame=NSMakeRect((PANEL_WIDTH-TEXT_WIDTH)/2.-TEXTFIELD_MARGIN,height-y-informativeSize.height-TEXTFIELD_MARGIN,TEXT_WIDTH+TEXTFIELD_MARGIN*2,informativeSize.height+TEXTFIELD_MARGIN*2);
+    NSTextField *textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
 
-  if(_informativeText!=nil){
-   NSRect       frame;
-   NSTextField *textField;
+    [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_informativeText attributes:informativeAttributes] autorelease]];
+    [textField setAlignment:NSCenterTextAlignment];
+    [textField setEditable:NO];
+    [textField setSelectable:YES];
+    [textField setBordered:NO];
+    [textField setDrawsBackground:NO];
+    [content addSubview:textField];
+    y+=informativeSize.height;
+   }
 
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height;
-   frame.size=informativeSize;
-   textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
-   [textField setStringValue:[[[NSAttributedString alloc] initWithString:_informativeText attributes:informativeAttributes] autorelease]];
-   [textField setEditable:NO];
-   [textField setSelectable:YES];
-   [textField setBordered:NO];
-   [[_window contentView] addSubview:textField];
-  }
+   if(_accessoryView!=nil){
+    NSRect frame=[_accessoryView frame];
 
-  if(_showsSuppressionButton){
-   NSRect frame;
+    y+=ACCESSORY_GAP;
+    frame.origin.x=floor((PANEL_WIDTH-frame.size.width)/2.);
+    frame.origin.y=height-y-frame.size.height;
+    [_accessoryView setFrame:frame];
+    [content addSubview:_accessoryView];
+    y+=frame.size.height;
+   }
 
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height-informativeSuppressionGap-frame.size.height;
-   frame.size=supressionSize;
-   [_suppressionButton setFrame:frame];
-   [[_window contentView] addSubview:_suppressionButton];
-  }
+   if(_showsSuppressionButton){
+    NSRect frame=NSMakeRect((PANEL_WIDTH-TEXT_WIDTH)/2.,0,MIN(suppressionSize.width,TEXT_WIDTH),suppressionSize.height);
 
-  if(_accessoryView!=nil){
-   NSRect frame=[_accessoryView frame];
+    y+=ACCESSORY_GAP;
+    frame.origin.y=height-y-frame.size.height;
+    [_suppressionButton setFrame:frame];
+    [content addSubview:_suppressionButton];
+    y+=frame.size.height;
+   }
 
-   frame.origin.x=LEFT_MARGIN+iconSize.width+ICON_MAIN_GAP;
-   frame.origin.y=panelSize.height-TOP_MARGIN-messageSize.height-messageInformativeGap-informativeSize.height-informativeSuppressionGap-supressionSize.height-suppressionAccessoryGap-frame.size.height;
-   [_accessoryView setFrame:frame];
-  }
+   y+=TEXT_BUTTON_GAP;
+   for(i=0;i<count;i++){
+    NSButton *button=[order objectAtIndex:i];
 
-  NSPoint origin={panelSize.width-RIGHT_MARGIN,BOTTOM_MARGIN};
+    [button setFrame:NSMakeRect(SIDE_MARGIN,height-y-BUTTON_HEIGHT,PANEL_WIDTH-SIDE_MARGIN*2,BUTTON_HEIGHT)];
+    [content addSubview:button];
+    y+=BUTTON_HEIGHT;
+    if(i<count-1)
+     y+=(order[i+1]==cancel && count>2)?CANCEL_GAP:BUTTON_GAP;
+   }
 
-  for(i=0;i<count;i++){
-   NSButton *button=[_buttons objectAtIndex:i];
-   NSSize    bSize=[button frame].size;
-
-   origin.x-=bSize.width;
-   [button setFrameOrigin:origin];
-   origin.x-=INTERBUTTON_GAP;
-   if(i==1)
-    origin.x-=OTHER_GAP;
-   [[_window contentView] addSubview:button];
-  }
-
-  NSRect contentRect={{0,0},panelSize};
-
-  NSRect frame=[_window frameRectForContentRect:contentRect];
+   NSRect contentRect={{0,0},{PANEL_WIDTH,height}};
+   NSRect frame=[[_window class] frameRectForContentRect:contentRect styleMask:[_window styleMask]];
 
    // This stops the platform window from trying to impose a different size on us
    // Which for some reason it wants to do.
    [_window setMinSize: frame.size];
    [_window setMaxSize: frame.size];
 
-  [_window setFrame:frame display:NO];
-  _needsLayout=NO;
+   [_window setFrame:frame display:NO];
+   _needsLayout=NO;
 }
 
 -(void)layoutIfNeeded {
@@ -471,7 +498,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSInteger)runModal {
    [_window setLevel: NSModalPanelWindowLevel];
-   [_window setStyleMask:NSTitledWindowMask];
+   [_window setStyleMask:NSTitledWindowMask|NSFullSizeContentViewWindowMask];
    [self layoutIfNeeded];
    [_window setDefaultButtonCell:[[_buttons objectAtIndex:0] cell]];
    return [NSApp runModalForWindow:_window];

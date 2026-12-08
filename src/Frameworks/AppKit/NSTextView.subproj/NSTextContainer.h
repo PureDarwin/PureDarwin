@@ -10,20 +10,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSLayoutManager, NSTextView;
 
-typedef enum {
+NS_ASSUME_NONNULL_BEGIN
+
+
+typedef NS_ENUM(NSUInteger, NSLineSweepDirection) {
     NSLineSweepUp,
     NSLineSweepDown,
     NSLineSweepLeft,
     NSLineSweepRight,
-} NSLineSweepDirection;
+};
 
-typedef enum {
+typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
     NSLineDoesntMove,
     NSLineMovesUp,
     NSLineMovesDown,
     NSLineMovesLeft,
     NSLineMovesRight,
-} NSLineMovementDirection;
+};
 
 @interface NSTextContainer : NSObject {
     NSSize _size;
@@ -34,15 +37,15 @@ typedef enum {
     BOOL _heightTracksTextView;
 }
 
-- initWithContainerSize:(NSSize)size;
+- (instancetype)initWithContainerSize:(NSSize)size;
 
 - (NSSize)containerSize;
 
-- (NSTextView *)textView;
+- (nullable NSTextView *)textView;
 - (BOOL)widthTracksTextView;
 - (BOOL)heightTracksTextView;
 
-- (NSLayoutManager *)layoutManager;
+- (nullable NSLayoutManager *)layoutManager;
 
 - (CGFloat)lineFragmentPadding;
 
@@ -64,3 +67,6 @@ typedef enum {
 - (NSRect)lineFragmentRectForProposedRect:(NSRect)proposed sweepDirection:(NSLineSweepDirection)sweep movementDirection:(NSLineMovementDirection)movement remainingRect:(NSRectPointer)remaining;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

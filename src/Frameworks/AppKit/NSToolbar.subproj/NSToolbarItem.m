@@ -36,6 +36,7 @@ extern NSSize _NSToolbarIconSizeRegular;
 extern NSSize _NSToolbarIconSizeSmall;
 
 @interface NSToolbar(private)
+-(NSToolbarDisplayMode)_pdEffectiveDisplayMode;
 -(NSView *)_view;
 -(void)itemSizeDidChange;
 -(NSDictionary *)_labelAttributes;
@@ -408,7 +409,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(NSSize)_labelSize {
-   switch ([_toolbar displayMode]) {
+   switch ([_toolbar _pdEffectiveDisplayMode]) {
     case NSToolbarDisplayModeIconOnly:
      return NSZeroSize;
 
@@ -475,7 +476,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 -(NSSize)constrainedSize {
-   return [self sizeForSizeMode:[_toolbar sizeMode] displayMode:[_toolbar displayMode] minSize:_minSize maxSize:_maxSize];
+   return [self sizeForSizeMode:[_toolbar sizeMode] displayMode:[_toolbar _pdEffectiveDisplayMode] minSize:_minSize maxSize:_maxSize];
 }
 
 -(void)_setItemViewFrame:(NSRect)rect {
@@ -507,7 +508,7 @@ extern NSSize _NSToolbarIconSizeSmall;
    CGFloat padding=4;
 
 
-   if([_toolbar displayMode]!=NSToolbarDisplayModeIconOnly){
+   if([_toolbar _pdEffectiveDisplayMode]!=NSToolbarDisplayModeIconOnly){
     NSMutableDictionary *attributes=[NSMutableDictionary dictionaryWithDictionary:[_toolbar _labelAttributes]];
     NSColor             *color=[self isEnabled]?[NSColor controlTextColor]:[NSColor disabledControlTextColor];
 
@@ -534,7 +535,7 @@ extern NSSize _NSToolbarIconSizeSmall;
     labelHeight+=padding;
    }
 
-   if([_toolbar displayMode]!=NSToolbarDisplayModeLabelOnly){
+   if([_toolbar _pdEffectiveDisplayMode]!=NSToolbarDisplayModeLabelOnly){
     if([self view]==nil){
      NSImage *image=[self image];
      NSRect   imageRect;

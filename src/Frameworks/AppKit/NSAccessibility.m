@@ -373,6 +373,15 @@ NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalChild) {
     return originalChild ? NSAccessibilityUnignoredChildren([NSArray arrayWithObject:originalChild]) : [NSArray array];
 }
 
+id NSAccessibilityUnignoredDescendant(id element) {
+    if (element == nil)
+        return nil;
+    if (![element respondsToSelector:@selector(accessibilityIsIgnored)] || ![element accessibilityIsIgnored])
+        return element;
+    NSArray *children = NSAccessibilityUnignoredChildrenForOnlyChild(element);
+    return [children count] > 0 ? [children objectAtIndex:0] : nil;
+}
+
 // the spoken names of the standard actions
 NSString *NSAccessibilityActionDescription(NSString *action) {
     if ([action isEqualToString:NSAccessibilityPressAction]) return @"press";

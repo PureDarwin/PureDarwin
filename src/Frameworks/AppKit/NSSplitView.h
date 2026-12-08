@@ -8,6 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSView.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSSplitViewDidResizeSubviewsNotification;
 APPKIT_EXPORT NSString *const NSSplitViewWillResizeSubviewsNotification;
 
@@ -69,3 +72,6 @@ typedef enum {
 - (void)splitViewDidResizeSubviews:(NSNotification *)note;
 - (void)splitViewWillResizeSubviews:(NSNotification *)note;
 @end
+
+
+NS_ASSUME_NONNULL_END

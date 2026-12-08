@@ -231,6 +231,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     else {
 
      frames[i].origin.x=x;
+     // centred in the band, which the window sizes for each toolbar style
+     frames[i].origin.y=MAX(0,floor((NSHeight([self bounds])-frames[i].size.height)/2));
      [item _setItemViewFrame:frames[i]];
      if([item _enclosingView]!=self)
       [self addSubview:[item _enclosingView]];

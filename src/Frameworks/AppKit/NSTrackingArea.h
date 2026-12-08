@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSTrackingMouseEnteredAndExited = (1 << 0),
     NSTrackingMouseMoved = (1 << 1),
@@ -73,3 +76,6 @@ typedef NSUInteger NSTrackingAreaOptions;
 - (void)_setMouseInside:(BOOL)mouseInside;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

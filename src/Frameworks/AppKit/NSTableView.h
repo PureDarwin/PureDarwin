@@ -37,6 +37,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTableHeaderView, NSTableColumn, NSPasteboard, NSTableView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSTableViewSelectionIsChangingNotification;
 APPKIT_EXPORT NSString *const NSTableViewSelectionDidChangeNotification;
 APPKIT_EXPORT NSString *const NSTableViewColumnDidMoveNotification;
@@ -99,6 +102,14 @@ typedef enum {
               row:(NSInteger)row;
 @end
 
+typedef NS_ENUM(NSInteger, NSTableViewStyle) {
+    NSTableViewStyleAutomatic,
+    NSTableViewStyleFullWidth,
+    NSTableViewStyleInset,
+    NSTableViewStyleSourceList,
+    NSTableViewStylePlain
+};
+
 @interface NSTableView : NSControl {
     id _target;
     SEL _action;
@@ -147,11 +158,11 @@ typedef enum {
 
 - (SEL)doubleAction;
 
-- (id)dataSource;
-- (id)delegate;
+- (nullable id)dataSource;
+- (nullable id)delegate;
 
-- (NSView *)headerView;
-- (NSView *)cornerView;
+- (nullable NSView *)headerView;
+- (nullable NSView *)cornerView;
 
 - (CGFloat)rowHeight;
 - (NSSize)intercellSpacing;
@@ -175,9 +186,9 @@ typedef enum {
 
 - (NSInteger)numberOfRows;
 - (NSUInteger)numberOfColumns;
-- (NSArray *)tableColumns;
+- (NSArray<NSTableColumn *> *)tableColumns;
 - (NSInteger)columnWithIdentifier:(id)identifier;
-- (NSTableColumn *)tableColumnWithIdentifier:identifier;
+- (nullable NSTableColumn *)tableColumnWithIdentifier:(id)identifier;
 
 - (NSRect)rectOfRow:(NSInteger)row;
 - (NSRect)rectOfColumn:(NSInteger)column;
@@ -189,8 +200,8 @@ typedef enum {
 
 - (void)setDoubleAction:(SEL)action;
 
-- (void)setDataSource:dataSource;
-- (void)setDelegate:delegate;
+- (void)setDataSource:(id)dataSource;
+- (void)setDelegate:(id)delegate;
 
 - (void)setHeaderView:(NSTableHeaderView *)headerView;
 - (void)setCornerView:(NSView *)view;
@@ -240,8 +251,8 @@ typedef enum {
 - (void)deselectRow:(int)row;
 - (void)deselectColumn:(int)column;
 
-- (void)selectAll:sender;
-- (void)deselectAll:sender;
+- (void)selectAll:(id)sender;
+- (void)deselectAll:(id)sender;
 
 - (void)scrollRowToVisible:(int)index;
 - (void)scrollColumnToVisible:(int)index;
@@ -250,6 +261,7 @@ typedef enum {
 - (void)noteHeightOfRowsWithIndexesChanged:(NSIndexSet *)indexSet;
 - (void)reloadData;
 - (void)tile;
+- (void)_sortDescriptorsChangedByUser:(NSArray *)old;
 
 - (void)sizeLastColumnToFit;
 
@@ -263,18 +275,18 @@ typedef enum {
 - (NSIndexSet *)selectedRowIndexes;
 - (void)selectRowIndexes:(NSIndexSet *)indexes byExtendingSelection:(BOOL)extend;
 
-- (NSArray *)sortDescriptors;
+- (NSArray<NSSortDescriptor *> *)sortDescriptors;
 - (void)setSortDescriptors:(NSArray *)value;
 
 - (void)setHighlightedTableColumn:(NSTableColumn *)column;
-- (NSTableColumn *)highlightedTableColumn;
+- (nullable NSTableColumn *)highlightedTableColumn;
 
 @end
 
 @interface NSObject (NSTableView_dataSource)
 - (int)numberOfRowsInTableView:(NSTableView *)tableView;
 - (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row;
-- (void)tableView:(NSTableView *)tableView setObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
 - (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)indexes toPasteboard:(NSPasteboard *)pasteboard;
 - (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(int)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
 - (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(int)row dropOperation:(NSTableViewDropOperation)dropOperation;
@@ -287,7 +299,7 @@ typedef enum {
 - (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(int)row;
 - (BOOL)tableView:(NSTableView *)tableView shouldSelectTableColumn:(NSTableColumn *)tableColumn;
 - (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn;
-- (void)tableView:(NSTableView *)tableView willDisplayCell:cell forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
 @end
 
 @interface NSObject (NSTableView_notifications)
@@ -296,3 +308,10 @@ typedef enum {
 - (void)tableViewColumnDidMove:(NSNotification *)note;
 - (void)tableViewColumnDidResize:(NSNotification *)note;
 @end
+
+@interface NSTableView (NSTableViewStyle)
+@property NSTableViewStyle style;
+@property (readonly) NSTableViewStyle effectiveStyle;
+@end
+
+NS_ASSUME_NONNULL_END

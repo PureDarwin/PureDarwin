@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/NSModernAppKit.h>
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuView.h>
@@ -9,6 +10,9 @@
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSFilePanelController.h>
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSWindow-Private.h>
+#import <AppKit/PDAssetCatalog.h>
+#import "NSWindowMenuBar.h"
 #import <objc/runtime.h>
 #import <math.h>
 
@@ -76,6 +80,22 @@ static CGFloat PDEncoded(CGFloat c)
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha
 {
     return [self colorWithCalibratedRed:red green:green blue:blue alpha:alpha];
+}
+
+// the 10.7 generic constructor: components in sRGB
++ (NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha
+{
+    return [self colorWithSRGBRed:red green:green blue:blue alpha:alpha];
+}
+
++ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha
+{
+    return [self colorWithCalibratedWhite:white alpha:alpha];
+}
+
++ (NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha
+{
+    return [self colorWithCalibratedHue:hue saturation:saturation brightness:brightness alpha:alpha];
 }
 
 // display p3 shares sRGB's transfer curve, so only the primaries need converting, in linear light
@@ -223,14 +243,29 @@ static char PDSeparatorStyleKey, PDAnimationBehaviorKey;
 
 @end
 
+static char PDClipsToBoundsKey, PDViewIdentifierKey, PDWindowIdentifierKey;
+
 @implementation NSWindow (ModernWindow)
 
+- (NSString *)identifier
+{
+    return PDGet(self, &PDWindowIdentifierKey);
+}
+
+- (void)setIdentifier:(NSString *)identifier
+{
+    PDSet(self, &PDWindowIdentifierKey, [[identifier copy] autorelease]);
+}
+
+// the part of the window below the title bar and the toolbar, PD's in-window menu strip comes off too
 - (NSRect)contentLayoutRect
 {
-    NSRect rect = [self contentRectForFrameRect:[self frame]];
+    NSRect frame = [self frame];
+    CGFloat height = ([self styleMask] & NSFullSizeContentViewWindowMask)
+        ? NSHeight(frame) - [self _pdChromeHeight] - ([self _pdMenuStrip] != nil ? [self _pdMenuStripExtra] : 0)
+        : NSMaxY([[self contentView] frame]);
 
-    rect.origin = NSZeroPoint;
-    return rect;
+    return NSMakeRect(0, 0, NSWidth(frame), MAX(0, height));
 }
 
 - (NSTitlebarSeparatorStyle)titlebarSeparatorStyle
@@ -241,6 +276,7 @@ static char PDSeparatorStyleKey, PDAnimationBehaviorKey;
 - (void)setTitlebarSeparatorStyle:(NSTitlebarSeparatorStyle)style
 {
     PDSetInteger(self, &PDSeparatorStyleKey, style);
+    [[self _backgroundView] setNeedsDisplay:YES];
 }
 
 - (NSWindowAnimationBehavior)animationBehavior
@@ -308,11 +344,24 @@ static char PDSeparatorStyleKey, PDAnimationBehaviorKey;
 
 static char PDAccessibilityLabelKey, PDLayoutDirectionKey;
 
-static char PDClipsToBoundsKey;
-
 @implementation NSView (ModernView)
 
+- (NSString *)identifier
+{
+    return PDGet(self, &PDViewIdentifierKey);
+}
+
+- (void)setIdentifier:(NSString *)identifier
+{
+    PDSet(self, &PDViewIdentifierKey, [[identifier copy] autorelease]);
+}
+
 // stored only: views are drawn clipped to their bounds whatever this says
++ (BOOL)clipsToBounds
+{
+    return NO;
+}
+
 - (BOOL)clipsToBounds
 {
     return PDGetInteger(self, &PDClipsToBoundsKey, NO);
@@ -326,6 +375,82 @@ static char PDClipsToBoundsKey;
 - (NSEdgeInsets)safeAreaInsets
 {
     return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+
+- (NSRect)safeAreaRect
+{
+    NSRect b = [self bounds];
+    NSEdgeInsets i = [self safeAreaInsets];
+    b.origin.x += i.left;
+    b.origin.y += i.bottom;
+    b.size.width = b.size.width > i.left + i.right ? b.size.width - i.left - i.right : 0;
+    b.size.height = b.size.height > i.top + i.bottom ? b.size.height - i.top - i.bottom : 0;
+    return b;
+}
+
+- (NSEdgeInsets)additionalSafeAreaInsets
+{
+    return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+
+- (void)setAdditionalSafeAreaInsets:(NSEdgeInsets)insets
+{
+    (void)insets;
+}
+
+- (BOOL)allowsExpansionToolTips
+{
+    return NO;
+}
+
+- (void)setAllowsExpansionToolTips:(BOOL)flag
+{
+    (void)flag;
+}
+
+- (void)noteFocusRingMaskChanged
+{
+}
+
+- (NSRect)backingAlignedRect:(NSRect)aRect options:(NSUInteger)options
+{
+    (void)options;
+    NSRect r = aRect;
+    r.origin.x = floor(r.origin.x);
+    r.origin.y = floor(r.origin.y);
+    r.size.width = ceil(r.size.width);
+    r.size.height = ceil(r.size.height);
+    return r;
+}
+
+- (NSPoint)convertPointToLayer:(NSPoint)point { return point; }
+- (NSPoint)convertPointFromLayer:(NSPoint)point { return point; }
+- (NSSize)convertSizeToLayer:(NSSize)size { return size; }
+- (NSSize)convertSizeFromLayer:(NSSize)size { return size; }
+- (NSRect)convertRectToLayer:(NSRect)rect { return rect; }
+- (NSRect)convertRectFromLayer:(NSRect)rect { return rect; }
+
+- (NSEdgeInsets)alignmentRectInsets
+{
+    return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+
+- (NSRect)alignmentRectForFrame:(NSRect)frame
+{
+    NSEdgeInsets i = [self alignmentRectInsets];
+    return NSMakeRect(frame.origin.x + i.left,
+                      frame.origin.y + i.bottom,
+                      frame.size.width - i.left - i.right,
+                      frame.size.height - i.top - i.bottom);
+}
+
+- (NSRect)frameForAlignmentRect:(NSRect)alignmentRect
+{
+    NSEdgeInsets i = [self alignmentRectInsets];
+    return NSMakeRect(alignmentRect.origin.x - i.left,
+                      alignmentRect.origin.y - i.bottom,
+                      alignmentRect.size.width + i.left + i.right,
+                      alignmentRect.size.height + i.top + i.bottom);
 }
 
 - (NSString *)accessibilityLabel
@@ -353,6 +478,42 @@ static char PDClipsToBoundsKey;
 static NSApplicationPresentationOptions PDPresentationOptions;
 
 @implementation NSApplication (ModernApplication)
+
+// there is no push notification service, so registering never succeeds and the delegate hears why
+- (void)registerForRemoteNotifications
+{
+    id delegate = [self delegate];
+    if ([delegate respondsToSelector:@selector(application:didFailToRegisterForRemoteNotificationsWithError:)]) {
+        NSError *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3010
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Remote notifications are not supported."}];
+        [delegate performSelector:@selector(application:didFailToRegisterForRemoteNotificationsWithError:) withObject:self withObject:error];
+    }
+}
+
+- (void)unregisterForRemoteNotifications
+{
+}
+
+- (BOOL)isRegisteredForRemoteNotifications
+{
+    return NO;
+}
+
+// the Edit menu's Speech items: there is no speech output here, so nothing is ever being spoken
+- (BOOL)isSpeaking
+{
+    return NO;
+}
+
+- (void)startSpeaking:(id)sender
+{
+    (void)sender;
+}
+
+- (void)stopSpeaking:(id)sender
+{
+    (void)sender;
+}
 
 - (NSApplicationPresentationOptions)presentationOptions
 {
@@ -440,9 +601,50 @@ static char PDContextMenuPlugInsKey;
 
 @end
 
+// the identifier a window or view gives itself for accessibility clients and UI tests
+static char PDAXIdentifierKey;
+
+@implementation NSWindow (AccessibilityIdentifier)
+- (NSString *)accessibilityIdentifier { return PDGet(self, &PDAXIdentifierKey); }
+- (void)setAccessibilityIdentifier:(NSString *)identifier { PDSet(self, &PDAXIdentifierKey, [[identifier copy] autorelease]); }
+@end
+
+@implementation NSView (AccessibilityIdentifier)
+- (NSString *)accessibilityIdentifier { return PDGet(self, &PDAXIdentifierKey); }
+- (void)setAccessibilityIdentifier:(NSString *)identifier { PDSet(self, &PDAXIdentifierKey, [[identifier copy] autorelease]); }
+@end
+
+@implementation NSCell (AccessibilityIdentifier)
+- (NSString *)accessibilityIdentifier { return PDGet(self, &PDAXIdentifierKey); }
+- (void)setAccessibilityIdentifier:(NSString *)identifier { PDSet(self, &PDAXIdentifierKey, [[identifier copy] autorelease]); }
+@end
+
+// the element an accessibility client sees above a view: its superview unless set, held weakly like the superview
+static char PDAXParentKey;
+
+@implementation NSView (AccessibilityParent)
+- (id)accessibilityParent {
+    NSValue *v = PDGet(self, &PDAXParentKey);
+    return v ? [v nonretainedObjectValue] : [self superview];
+}
+- (void)setAccessibilityParent:(id)parent { PDSet(self, &PDAXParentKey, parent ? [NSValue valueWithNonretainedObject:parent] : nil); }
+@end
+
 static char PDSectionHeaderKey, PDSubtitleKey, PDKeyWhenHiddenKey, PDKeyLocalizationKey, PDKeyMirroringKey;
 
 @implementation NSMenuItem (ModernMenuItem)
+
+static char PDMenuItemAXIdentifierKey;
+
+- (NSString *)accessibilityIdentifier
+{
+    return PDGet(self, &PDMenuItemAXIdentifierKey);
+}
+
+- (void)setAccessibilityIdentifier:(NSString *)identifier
+{
+    PDSet(self, &PDMenuItemAXIdentifierKey, [[identifier copy] autorelease]);
+}
 
 // a disabled title that heads the items after it
 + (NSMenuItem *)sectionHeaderWithTitle:(NSString *)title
@@ -598,6 +800,20 @@ static char PDBezelColorKey, PDImageHugsTitleKey;
 
 @implementation NSButton (ModernButton)
 
+static char PDContentTintKey;
+
+// the colour of the title and template image, nil for the default
+- (NSColor *)contentTintColor
+{
+    return PDGet(self, &PDContentTintKey);
+}
+
+- (void)setContentTintColor:(NSColor *)color
+{
+    PDSet(self, &PDContentTintKey, color);
+    [self setNeedsDisplay:YES];
+}
+
 + (instancetype)buttonWithTitle:(NSString *)title target:(id)target action:(SEL)action
 {
     NSButton *button = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 80, 32)] autorelease];
@@ -607,6 +823,60 @@ static char PDBezelColorKey, PDImageHugsTitleKey;
     [button setAction:action];
     [button setButtonType:NSMomentaryPushInButton];
     [button setBezelStyle:NSRoundedBezelStyle];
+    [button sizeToFit];
+    return button;
+}
+
+// a push button showing only the image
++ (instancetype)buttonWithImage:(NSImage *)image target:(id)target action:(SEL)action
+{
+    NSButton *button = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 48, 32)] autorelease];
+
+    [button setButtonType:NSMomentaryPushInButton];
+    [button setBezelStyle:NSRoundedBezelStyle];
+    // macOS keeps the default title, hidden by the image only position, and scales a tall image down
+    [button setTitle:@"Button"];
+    [button setImage:image];
+    [button setImagePosition:NSImageOnly];
+    [[button cell] setImageScaling:NSImageScaleProportionallyDown];
+    [button setTarget:target];
+    [button setAction:action];
+    [button sizeToFit];
+    return button;
+}
+
+// a push button with the image before the title
++ (instancetype)buttonWithTitle:(NSString *)title image:(NSImage *)image target:(id)target action:(SEL)action
+{
+    NSButton *button = [self buttonWithTitle:title target:target action:action];
+
+    [button setImage:image];
+    // left to right text puts the leading edge on the left
+    [button setImagePosition:NSImageLeft];
+    [button sizeToFit];
+    return button;
+}
+
++ (instancetype)checkboxWithTitle:(NSString *)title target:(id)target action:(SEL)action
+{
+    NSButton *button = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 80, 18)] autorelease];
+
+    [button setButtonType:NSSwitchButton];
+    [button setTitle:title];
+    [button setTarget:target];
+    [button setAction:action];
+    [button sizeToFit];
+    return button;
+}
+
++ (instancetype)radioButtonWithTitle:(NSString *)title target:(id)target action:(SEL)action
+{
+    NSButton *button = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 80, 18)] autorelease];
+
+    [button setButtonType:NSRadioButton];
+    [button setTitle:title];
+    [button setTarget:target];
+    [button setAction:action];
     [button sizeToFit];
     return button;
 }
@@ -650,6 +920,15 @@ static char PDBezelColorKey, PDImageHugsTitleKey;
     return label;
 }
 
++ (instancetype)textFieldWithString:(NSString *)stringValue
+{
+    NSTextField *field = [[[self alloc] initWithFrame:NSZeroRect] autorelease];
+
+    [field setStringValue:stringValue ?: @""];
+    [field sizeToFit];
+    return field;
+}
+
 // a label that wraps its text at word boundaries and can be selected, as crash reporters and alerts use
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue
 {
@@ -674,6 +953,32 @@ static char PDBezelColorKey, PDImageHugsTitleKey;
 @end
 
 @implementation NSScreen (ModernScreen)
+
+// every screen here refreshes at a fixed 60 Hz
+- (NSInteger)maximumFramesPerSecond
+{
+    return 60;
+}
+
+- (NSTimeInterval)minimumRefreshInterval
+{
+    return 1.0 / 60.0;
+}
+
+- (NSTimeInterval)maximumRefreshInterval
+{
+    return 1.0 / 60.0;
+}
+
+- (NSTimeInterval)displayUpdateGranularity
+{
+    return 1.0 / 60.0;
+}
+
+- (NSTimeInterval)lastDisplayUpdateTimestamp
+{
+    return 0;
+}
 
 - (NSEdgeInsets)safeAreaInsets
 {
@@ -710,6 +1015,21 @@ static BOOL PDSubstitutionDefault(NSString *key, BOOL fallback)
 + (BOOL)isAutomaticTextCompletionEnabled
 {
     return PDSubstitutionDefault(@"NSAutomaticTextCompletionEnabled", YES);
+}
+
++ (BOOL)isAutomaticCapitalizationEnabled
+{
+    return PDSubstitutionDefault(@"NSAutomaticCapitalizationEnabled", YES);
+}
+
++ (BOOL)isAutomaticPeriodSubstitutionEnabled
+{
+    return PDSubstitutionDefault(@"NSAutomaticPeriodSubstitutionEnabled", YES);
+}
+
++ (BOOL)isAutomaticInlinePredictionEnabled
+{
+    return PDSubstitutionDefault(@"NSAutomaticInlinePredictionEnabled", NO);
 }
 
 @end
@@ -753,35 +1073,15 @@ static BOOL PDSubstitutionDefault(NSString *key, BOOL fallback)
 
 @end
 
-@implementation NSScroller (ModernStyle)
-
-// scrollers are always shown, as with a mouse attached on macOS
-+ (NSScrollerStyle)preferredScrollerStyle
-{
-    return NSScrollerStyleLegacy;
-}
-
-// the regular width is the display's, smaller sizes scale it as macOS's 15, 11 and 9 points do
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle
-{
-    CGFloat width = [self scrollerWidth];
-
-    if (controlSize == NSSmallControlSize)
-        return width * 11 / 15;
-    if (controlSize == NSMiniControlSize)
-        return width * 9 / 15;
-    return width;
-}
-
-+ (CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize
-{
-    return [self scrollerWidthForControlSize:controlSize scrollerStyle:[self preferredScrollerStyle]];
-}
-
-@end
-
 // the same values the System colour list holds
 @implementation NSColor (SystemColors)
+
+// the background of large content areas such as tables and documents
++ (NSColor *)contentBackgroundColor
+{
+    return [self controlBackgroundColor];
+}
+
 
 + (NSColor *)systemRedColor
 {
@@ -1190,37 +1490,6 @@ static NSTimeInterval PDKeyRepeatPreference(CFStringRef key, NSInteger fallback)
 
 @end
 
-static char PDScrollerStyleKey, PDKnobStyleKey;
-
-@implementation NSScroller (StyleProperties)
-
-- (NSScrollerStyle)scrollerStyle
-{
-    return PDGetInteger(self, &PDScrollerStyleKey, [[self class] preferredScrollerStyle]);
-}
-
-- (void)setScrollerStyle:(NSScrollerStyle)style
-{
-    PDSetInteger(self, &PDScrollerStyleKey, style);
-}
-
-- (NSScrollerKnobStyle)knobStyle
-{
-    return PDGetInteger(self, &PDKnobStyleKey, NSScrollerKnobStyleDefault);
-}
-
-- (void)setKnobStyle:(NSScrollerKnobStyle)style
-{
-    PDSetInteger(self, &PDKnobStyleKey, style);
-}
-
-- (void)setKnobProportion:(CGFloat)proportion
-{
-    [self setFloatValue:[self floatValue] knobProportion:proportion];
-}
-
-@end
-
 static char PDDestructiveActionKey;
 
 @implementation NSMenuItem (DestructiveAction)
@@ -1237,7 +1506,7 @@ static char PDDestructiveActionKey;
 
 @end
 
-static char PDAllowedFileTypesKey, PDAllowedContentTypesKey, PDNameFieldLabelKey, PDAccessoryDisclosedKey;
+static char PDAllowedFileTypesKey, PDAllowedContentTypesKey, PDNameFieldLabelKey, PDAccessoryDisclosedKey, PDShowsTagFieldKey, PDTagNamesKey;
 
 // allowed types are extensions or type identifiers, macOS reports content types as their identifiers
 @implementation NSSavePanel (ContentTypes)
@@ -1299,6 +1568,26 @@ static char PDAllowedFileTypesKey, PDAllowedContentTypesKey, PDNameFieldLabelKey
     PDSet(self, &PDNameFieldLabelKey, [[label copy] autorelease]);
 }
 
+- (BOOL)showsTagField
+{
+    return PDGetInteger(self, &PDShowsTagFieldKey, YES);
+}
+
+- (void)setShowsTagField:(BOOL)flag
+{
+    PDSetInteger(self, &PDShowsTagFieldKey, flag);
+}
+
+- (NSArray *)tagNames
+{
+    return PDGet(self, &PDTagNamesKey);
+}
+
+- (void)setTagNames:(NSArray *)names
+{
+    PDSet(self, &PDTagNamesKey, [[names copy] autorelease]);
+}
+
 - (BOOL)isAccessoryViewDisclosed
 {
     return PDGetInteger(self, &PDAccessoryDisclosedKey, NO);
@@ -1349,3 +1638,593 @@ static char PDAllowedFileTypesKey, PDAllowedContentTypesKey, PDNameFieldLabelKey
 }
 
 @end
+
+static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
+
+// there is no constraint solver: the priorities and the update flag are kept for the callers that set and read them
+@implementation NSWindow (AutoLayoutPass)
+
+// the constraints of the whole content view tree, updated where they are marked as needing it
+- (void)updateConstraintsIfNeeded
+{
+    [[self contentView] updateConstraintsForSubtreeIfNeeded];
+}
+
+- (void)layoutIfNeeded
+{
+    [self updateConstraintsIfNeeded];
+    if ([[self contentView] respondsToSelector:@selector(layoutSubtreeIfNeeded)])
+        [[self contentView] layoutSubtreeIfNeeded];
+}
+
+@end
+
+@implementation NSView (AutoLayoutState)
+
+- (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation
+{
+    NSNumber *value = PDGet(self, &PDCompressionKey[orientation ? 1 : 0]);
+
+    return value ? [value floatValue] : 750;
+}
+
+- (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation
+{
+    PDSet(self, &PDCompressionKey[orientation ? 1 : 0], [NSNumber numberWithFloat:priority]);
+}
+
+// no natural size on either axis, as for a plain view
+- (NSSize)intrinsicContentSize
+{
+    return NSMakeSize(-1, -1);
+}
+
+- (void)invalidateIntrinsicContentSize
+{
+    [[self superview] setNeedsLayout:YES];
+}
+
+- (BOOL)needsUpdateConstraints
+{
+    return PDGetInteger(self, &PDNeedsUpdateConstraintsKey, YES);
+}
+
+- (void)setNeedsUpdateConstraints:(BOOL)flag
+{
+    PDSetInteger(self, &PDNeedsUpdateConstraintsKey, flag);
+    if (flag)
+        [self _pdScheduleLayout];
+}
+
+- (void)updateConstraints
+{
+    PDSetInteger(self, &PDNeedsUpdateConstraintsKey, NO);
+}
+
+- (void)updateConstraintsForSubtreeIfNeeded
+{
+    for (NSView *subview in [self subviews])
+        [subview updateConstraintsForSubtreeIfNeeded];
+    if ([self needsUpdateConstraints])
+        [self updateConstraints];
+}
+
+// the intrinsic size where the view has one, else the extent of its subviews
+- (NSSize)fittingSize
+{
+    NSSize size = [self intrinsicContentSize];
+
+    if (size.width >= 0 && size.height >= 0)
+        return size;
+    NSSize extent = NSZeroSize;
+    for (NSView *subview in [self subviews]) {
+        NSRect frame = [subview frame];
+        extent.width = MAX(extent.width, NSMaxX(frame));
+        extent.height = MAX(extent.height, NSMaxY(frame));
+    }
+    return NSMakeSize(size.width >= 0 ? size.width : extent.width, size.height >= 0 ? size.height : extent.height);
+}
+
+@end
+
+static char PDAXTitleKey, PDAXRoleKey, PDAXRoleDescriptionKey, PDAXDescriptionKey, PDAXElementKey, PDAXTitleUIKey, PDAXSharedFocusKey, PDAXFocusedKey;
+
+// accessibility attributes an application sets on its own views and cells, kept for reading back
+@implementation NSObject (AccessibilityAttributes)
+
+- (NSString *)accessibilityRole
+{
+    return PDGet(self, &PDAXRoleKey);
+}
+
+- (void)setAccessibilityRole:(NSString *)role
+{
+    PDSet(self, &PDAXRoleKey, [[role copy] autorelease]);
+}
+
+- (NSString *)accessibilityRoleDescription
+{
+    return PDGet(self, &PDAXRoleDescriptionKey);
+}
+
+- (void)setAccessibilityRoleDescription:(NSString *)description
+{
+    PDSet(self, &PDAXRoleDescriptionKey, [[description copy] autorelease]);
+}
+
+- (void)setAccessibilityDescription:(NSString *)description
+{
+    PDSet(self, &PDAXDescriptionKey, [[description copy] autorelease]);
+}
+
+- (BOOL)isAccessibilityElement
+{
+    return PDGetInteger(self, &PDAXElementKey, NO);
+}
+
+- (void)setAccessibilityElement:(BOOL)flag
+{
+    PDSetInteger(self, &PDAXElementKey, flag);
+}
+
+- (NSString *)accessibilityTitle
+{
+    return PDGet(self, &PDAXTitleKey);
+}
+
+- (void)setAccessibilityTitle:(NSString *)title
+{
+    PDSet(self, &PDAXTitleKey, [[title copy] autorelease]);
+}
+
+- (id)accessibilityTitleUIElement
+{
+    return PDGet(self, &PDAXTitleUIKey);
+}
+
+- (void)setAccessibilityTitleUIElement:(id)element
+{
+    PDSet(self, &PDAXTitleUIKey, element);
+}
+
+- (NSArray *)accessibilitySharedFocusElements
+{
+    return PDGet(self, &PDAXSharedFocusKey);
+}
+
+- (void)setAccessibilitySharedFocusElements:(NSArray *)elements
+{
+    PDSet(self, &PDAXSharedFocusKey, [[elements copy] autorelease]);
+}
+
+- (BOOL)isAccessibilityFocused
+{
+    return PDGetInteger(self, &PDAXFocusedKey, NO);
+}
+
+- (void)setAccessibilityFocused:(BOOL)flag
+{
+    PDSetInteger(self, &PDAXFocusedKey, flag);
+}
+
+@end
+
+static char PDVerticalElasticityKey, PDHorizontalElasticityKey;
+static char PDContentInsetsKey, PDScrollerInsetsKey, PDAutoContentInsetsKey;
+
+@implementation NSClipView (PDContentInsets)
+
+- (NSEdgeInsets)contentInsets
+{
+    NSValue *val = PDGet(self, &PDContentInsetsKey);
+    NSEdgeInsets insets = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (val != nil) {
+        [val getValue:&insets];
+    }
+    return insets;
+}
+
+- (void)setContentInsets:(NSEdgeInsets)insets
+{
+    PDSet(self, &PDContentInsetsKey, [NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)]);
+}
+
+- (BOOL)automaticallyAdjustsContentInsets
+{
+    return PDGetInteger(self, &PDAutoContentInsetsKey, 1) != 0;
+}
+
+- (void)setAutomaticallyAdjustsContentInsets:(BOOL)flag
+{
+    PDSetInteger(self, &PDAutoContentInsetsKey, flag ? 1 : 0);
+}
+
+@end
+
+@implementation NSScrollView (ElasticityAndKnob)
+
+- (NSEdgeInsets)contentInsets
+{
+    NSValue *val = PDGet(self, &PDContentInsetsKey);
+    NSEdgeInsets insets = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (val != nil) {
+        [val getValue:&insets];
+    }
+    return insets;
+}
+
+- (void)setContentInsets:(NSEdgeInsets)insets
+{
+    PDSet(self, &PDContentInsetsKey, [NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)]);
+    NSClipView *cv = [self contentView];
+    if (cv != nil) {
+        [cv setContentInsets:insets];
+    }
+}
+
+- (NSEdgeInsets)scrollerInsets
+{
+    NSValue *val = PDGet(self, &PDScrollerInsetsKey);
+    NSEdgeInsets insets = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (val != nil) {
+        [val getValue:&insets];
+    }
+    return insets;
+}
+
+- (void)setScrollerInsets:(NSEdgeInsets)insets
+{
+    PDSet(self, &PDScrollerInsetsKey, [NSValue valueWithBytes:&insets objCType:@encode(NSEdgeInsets)]);
+}
+
+- (BOOL)automaticallyAdjustsContentInsets
+{
+    return PDGetInteger(self, &PDAutoContentInsetsKey, 1) != 0;
+}
+
+- (void)setAutomaticallyAdjustsContentInsets:(BOOL)flag
+{
+    PDSetInteger(self, &PDAutoContentInsetsKey, flag ? 1 : 0);
+    NSClipView *cv = [self contentView];
+    if (cv != nil) {
+        [cv setAutomaticallyAdjustsContentInsets:flag];
+    }
+}
+
+- (NSScrollElasticity)verticalScrollElasticity
+{
+    return PDGetInteger(self, &PDVerticalElasticityKey, NSScrollElasticityAutomatic);
+}
+
+- (void)setVerticalScrollElasticity:(NSScrollElasticity)elasticity
+{
+    PDSetInteger(self, &PDVerticalElasticityKey, elasticity);
+}
+
+- (NSScrollElasticity)horizontalScrollElasticity
+{
+    return PDGetInteger(self, &PDHorizontalElasticityKey, NSScrollElasticityAutomatic);
+}
+
+- (void)setHorizontalScrollElasticity:(NSScrollElasticity)elasticity
+{
+    PDSetInteger(self, &PDHorizontalElasticityKey, elasticity);
+}
+
+@end
+
+static char PDActionMaskKey, PDMenuItemKey, PDMenuFontKey;
+
+static char PDCellMenuKey, PDMenuShowsStateColumnKey;
+
+@implementation NSCell (ActionMask)
+
+// the events that send the action, kept and returned as the previous mask
+- (NSInteger)sendActionOn:(NSInteger)mask
+{
+    NSInteger previous = PDGetInteger(self, &PDActionMaskKey, NSLeftMouseUpMask);
+
+    PDSetInteger(self, &PDActionMaskKey, mask);
+    return previous;
+}
+
+- (NSMenu *)menu
+{
+    return PDGet(self, &PDCellMenuKey);
+}
+
+- (void)setMenu:(NSMenu *)menu
+{
+    PDSet(self, &PDCellMenuKey, menu);
+}
+
+static char PDUsesSingleLineModeKey;
+
+- (BOOL)usesSingleLineMode
+{
+    return PDGetInteger(self, &PDUsesSingleLineModeKey, 0) != 0;
+}
+
+- (void)setUsesSingleLineMode:(BOOL)flag
+{
+    PDSetInteger(self, &PDUsesSingleLineModeKey, flag ? 1 : 0);
+}
+
+@end
+
+static char PDMaxLinesKey, PDPrefMaxLayoutWidthKey, PDAllowsTighteningKey, PDLineBreakStrategyKey;
+
+@implementation NSControl (PDCellForwarding)
+
+- (BOOL)usesSingleLineMode
+{
+    return [[self cell] usesSingleLineMode];
+}
+
+- (void)setUsesSingleLineMode:(BOOL)flag
+{
+    [[self cell] setUsesSingleLineMode:flag];
+}
+
+- (NSLineBreakMode)lineBreakMode
+{
+    return [[self cell] lineBreakMode];
+}
+
+- (void)setLineBreakMode:(NSLineBreakMode)mode
+{
+    [[self cell] setLineBreakMode:mode];
+}
+
+@end
+
+@implementation NSTextField (PDModernTextField)
+
+- (NSInteger)maximumNumberOfLines
+{
+    return PDGetInteger(self, &PDMaxLinesKey, 0);
+}
+
+- (void)setMaximumNumberOfLines:(NSInteger)lines
+{
+    PDSetInteger(self, &PDMaxLinesKey, lines);
+}
+
+- (CGFloat)preferredMaxLayoutWidth
+{
+    NSNumber *n = PDGet(self, &PDPrefMaxLayoutWidthKey);
+    return n != nil ? [n doubleValue] : 0.0;
+}
+
+- (void)setPreferredMaxLayoutWidth:(CGFloat)width
+{
+    PDSet(self, &PDPrefMaxLayoutWidthKey, [NSNumber numberWithDouble:width]);
+}
+
+- (BOOL)allowsDefaultTighteningForTruncation
+{
+    return PDGetInteger(self, &PDAllowsTighteningKey, 0) != 0;
+}
+
+- (void)setAllowsDefaultTighteningForTruncation:(BOOL)flag
+{
+    PDSetInteger(self, &PDAllowsTighteningKey, flag ? 1 : 0);
+}
+
+- (NSUInteger)lineBreakStrategy
+{
+    return (NSUInteger)PDGetInteger(self, &PDLineBreakStrategyKey, 0);
+}
+
+- (void)setLineBreakStrategy:(NSUInteger)strategy
+{
+    PDSetInteger(self, &PDLineBreakStrategyKey, (NSInteger)strategy);
+}
+
+@end
+
+@implementation NSMenu (PDShowsStateColumn)
+
+- (BOOL)showsStateColumn
+{
+    return PDGetInteger(self, &PDMenuShowsStateColumnKey, 1) != 0;
+}
+
+- (void)setShowsStateColumn:(BOOL)flag
+{
+    PDSetInteger(self, &PDMenuShowsStateColumnKey, flag ? 1 : 0);
+}
+
+@end
+
+@implementation NSWindow (PDKeyAppearance)
+
+- (BOOL)hasKeyAppearance
+{
+    return [self isKeyWindow];
+}
+
+@end
+
+@implementation NSButton (ActionMask)
+
+- (NSInteger)sendActionOn:(NSInteger)mask
+{
+    return [[self cell] sendActionOn:mask];
+}
+
+@end
+
+@implementation NSPopUpButtonCell (MenuItemAndFlags)
+
+- (BOOL)usesItemFromMenu
+{
+    return _usesItemFromMenu;
+}
+
+- (void)setUsesItemFromMenu:(BOOL)flag
+{
+    _usesItemFromMenu = flag;
+}
+
+// the item standing in for the selection when the title is not taken from the menu
+- (NSMenuItem *)menuItem
+{
+    return PDGet(self, &PDMenuItemKey);
+}
+
+- (void)setMenuItem:(NSMenuItem *)item
+{
+    PDSet(self, &PDMenuItemKey, item);
+}
+
+@end
+
+@implementation NSMenu (MenuFont)
+
+- (NSFont *)font
+{
+    NSFont *font = PDGet(self, &PDMenuFontKey);
+
+    return font ? font : [NSFont menuFontOfSize:0];
+}
+
+- (void)setFont:(NSFont *)font
+{
+    PDSet(self, &PDMenuFontKey, font);
+}
+
+@end
+
+@implementation NSBundle (ImageResources)
+
+// a named image from the bundle's asset catalog or its resources, nil when none matches
+- (NSImage *)imageForResource:(NSString *)name
+{
+    NSImage *image = PDAssetCatalogImageNamed(self, name);
+    if (image)
+        return image;
+    NSString *path = [self pathForImageResource:name];
+
+    return path ? [[[NSImage alloc] initByReferencingFile:path] autorelease] : nil;
+}
+
+@end
+
+// what the Java runtime library adds to AppKit on macOS: cursors by their Java names, menus whose items Java enables
+@implementation NSCursor (JavaRuntimeCursors)
+
++ (NSCursor *)javaBusyButClickableCursor
+{
+    return [self busyButClickableCursor];
+}
+
+// the hand is the nearest of the shapes here to a move cursor
++ (NSCursor *)javaMoveCursor
+{
+    return [self openHandCursor];
+}
+
++ (NSCursor *)javaResizeNECursor
+{
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionTopRight inDirections:NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward];
+}
+
++ (NSCursor *)javaResizeNWCursor
+{
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionTopLeft inDirections:NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward];
+}
+
++ (NSCursor *)javaResizeSECursor
+{
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionBottomRight inDirections:NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward];
+}
+
++ (NSCursor *)javaResizeSWCursor
+{
+    return [self frameResizeCursorFromPosition:NSCursorFrameResizePositionBottomLeft inDirections:NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward];
+}
+
+static BOOL PDJavaCursorInBackground;
+
++ (void)javaSetAllowsCursorSetInBackground:(BOOL)flag
+{
+    PDJavaCursorInBackground = flag;
+}
+
+@end
+
+@implementation NSMenu (JavaRuntimeMenus)
+
+// Java sets each item's enabled state itself, so the menu does not ask targets to validate
+static char PDJavaMenuKey;
+
++ (NSMenu *)javaMenuWithTitle:(NSString *)title
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:title ? title : @""] autorelease];
+
+    [menu setAutoenablesItems:NO];
+    PDSetInteger(menu, &PDJavaMenuKey, YES);
+    return menu;
+}
+
+// whether the menu came from +javaMenuWithTitle:
+- (BOOL)isJavaMenu
+{
+    return PDGetInteger(self, &PDJavaMenuKey, NO);
+}
+
+- (void)setJavaMenuDelegate:(id)delegate
+{
+    [self setDelegate:delegate];
+}
+
+@end
+
+BOOL NSSolariumEnabled(void) {
+    return NO;
+}
+
+@implementation NSMenuItem (PDModernMenuItem)
+
+// the text a menu shows for the item's shortcut in place of the one built from its key equivalent
+static char PDKeyEquivalentDisplayOverrideKey;
+
+- (void)_setKeyEquivalentDisplayOverride:(NSString *)display
+{
+    objc_setAssociatedObject(self, &PDKeyEquivalentDisplayOverrideKey, display, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *)_keyEquivalentDisplayOverride
+{
+    return objc_getAssociatedObject(self, &PDKeyEquivalentDisplayOverrideKey);
+}
++ (NSString *)_systemImageNameForAction:(SEL)action tag:(NSInteger)tag {
+    (void)action; (void)tag;
+    return nil;
+}
+@end
+
+@implementation NSFont (PDModernMonospacedDigit)
++ (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)fontSize weight:(CGFloat)weight {
+    return [self systemFontOfSize:fontSize weight:weight];
+}
+@end
+
+@implementation NSColor (PDModernColorSpace)
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents {
+    (void)space;
+    if (components == NULL || numberOfComponents <= 0)
+        return [NSColor blackColor];
+    if (numberOfComponents == 2)
+        return [NSColor colorWithCalibratedWhite:components[0] alpha:components[1]];
+    if (numberOfComponents >= 4)
+        return [NSColor colorWithCalibratedRed:components[0] green:components[1] blue:components[2] alpha:components[3]];
+    if (numberOfComponents == 3)
+        return [NSColor colorWithCalibratedRed:components[0] green:components[1] blue:components[2] alpha:1.0];
+    return [NSColor colorWithCalibratedWhite:components[0] alpha:1.0];
+}
+@end
+
+const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
+NSString *const NSAppearanceNameControlStrip = @"NSAppearanceNameControlStrip";

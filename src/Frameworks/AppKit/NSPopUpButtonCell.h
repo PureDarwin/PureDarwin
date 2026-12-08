@@ -34,7 +34,7 @@ typedef enum {
 - (BOOL)autoenablesItems;
 - (NSRectEdge)preferredEdge;
 
-- (NSArray *)itemArray;
+- (NSArray<NSMenuItem *> *)itemArray;
 - (NSInteger)numberOfItems;
 
 - (NSMenuItem *)itemAtIndex:(NSInteger)index;

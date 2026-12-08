@@ -4,24 +4,29 @@
 
 @class NSView;
 
-@interface NSViewController : NSResponder {
+NS_ASSUME_NONNULL_BEGIN
+
+
+@interface NSViewController : NSResponder <NSCoding> {
     NSString *_nibName;
     NSBundle *_nibBundle;
     id _representedObject;
     NSString *_title;
     NSView *_view;
+    id _autounbinder;
 }
 
-- initWithNibName:(NSString *)name bundle:(NSBundle *)bundle;
+- (instancetype)initWithNibName:(nullable NSString *)name bundle:(nullable NSBundle *)bundle NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 
-- (NSString *)nibName;
-- (NSBundle *)nibBundle;
+- (nullable NSString *)nibName;
+- (nullable NSBundle *)nibBundle;
 
 - (NSView *)view;
 - (NSString *)title;
 - representedObject;
 
-- (void)setRepresentedObject:object;
+- (void)setRepresentedObject:(id)object;
 
 - (void)setTitle:(NSString *)value;
 
@@ -39,12 +44,16 @@
 - (void)discardEditing;
 
 - (BOOL)commitEditing;
-- (void)commitEditingWithDelegate:delegate didCommitSelector:(SEL)didCommitSelector contextInfo:(void *)contextInfo;
+- (void)commitEditingWithDelegate:(id)delegate didCommitSelector:(SEL)didCommitSelector contextInfo:(void *)contextInfo;
 
 @end
 
 // a window whose content view is a view controller's view, the window takes the view's size
 @interface NSWindow (NSViewController)
-- (NSViewController *)contentViewController;
-- (void)setContentViewController:(NSViewController *)controller;
+- (nullable NSViewController *)contentViewController;
+- (void)setContentViewController:(nullable NSViewController *)controller;
++ (instancetype)windowWithContentViewController:(NSViewController *)contentViewController NS_SWIFT_NAME(init(contentViewController:));
 @end
+
+
+NS_ASSUME_NONNULL_END

@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTableView, NSCell;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSTableColumnNoResizing = 0x00,
     NSTableColumnAutoresizingMask = 0x01,
@@ -31,7 +34,7 @@ enum {
     NSSortDescriptor *_sortDescriptorPrototype;
 }
 
-- initWithIdentifier:identifier;
+- (instancetype)initWithIdentifier:(id)identifier;
 
 - identifier;
 - (NSTableView *)tableView;
@@ -46,7 +49,7 @@ enum {
 - (BOOL)isEditable;
 - (NSUInteger)resizingMask;
 
-- (void)setIdentifier:identifier;
+- (void)setIdentifier:(id)identifier;
 - (void)setTableView:(NSTableView *)tableView;
 - (void)setHeaderCell:(NSCell *)cell;
 - (void)setDataCell:(NSCell *)cell;
@@ -70,3 +73,6 @@ enum {
 - (void)_sort;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

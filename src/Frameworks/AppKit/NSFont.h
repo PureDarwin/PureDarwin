@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 APPKIT_EXPORT const CGFloat *NSFontIdentityMatrix;
 
-typedef NSUInteger NSGlyph;
+typedef unsigned int NSGlyph;
 
 enum {
     NSNullGlyph = 0,

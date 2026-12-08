@@ -9,33 +9,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSButton.h>
 #import <AppKit/NSMenuItem.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 
 @interface NSPopUpButton : NSButton {
     BOOL _observerAdded;
 }
-- initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown;
+- (instancetype)initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown;
 
 - (BOOL)pullsDown;
-- (NSMenu *)menu;
+- (nullable NSMenu *)menu;
 - (BOOL)autoenablesItems;
 - (NSRectEdge)preferredEdge;
 
-- (NSArray *)itemArray;
+- (NSArray<NSMenuItem *> *)itemArray;
 - (NSInteger)numberOfItems;
 
 - (NSMenuItem *)itemAtIndex:(NSInteger)index;
-- (NSMenuItem *)itemWithTitle:(NSString *)title;
-- (NSMenuItem *)lastItem;
+- (nullable NSMenuItem *)itemWithTitle:(NSString *)title;
+- (nullable NSMenuItem *)lastItem;
 
 - (NSInteger)indexOfItem:(NSMenuItem *)item;
 - (NSInteger)indexOfItemWithTitle:(NSString *)title;
 - (NSInteger)indexOfItemWithTag:(NSInteger)tag;
-- (NSInteger)indexOfItemWithRepresentedObject:object;
-- (NSInteger)indexOfItemWithTarget:target andAction:(SEL)action;
+- (NSInteger)indexOfItemWithRepresentedObject:(id)object;
+- (NSInteger)indexOfItemWithTarget:(id)target andAction:(SEL)action;
 
-- (NSMenuItem *)selectedItem;
-- (NSString *)titleOfSelectedItem;
+- (nullable NSMenuItem *)selectedItem;
+- (nullable NSString *)titleOfSelectedItem;
 - (NSInteger)indexOfSelectedItem;
 
 - (void)setPullsDown:(BOOL)flag;
@@ -63,3 +66,6 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 - (void)synchronizeTitleAndSelectedItem;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

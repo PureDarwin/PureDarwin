@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSCell, NSFont, NSText, NSTextView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSControlTextDidBeginEditingNotification;
 APPKIT_EXPORT NSString *const NSControlTextDidChangeNotification;
 APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
@@ -28,9 +31,9 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - cell;
 
 - target;
-- (SEL)action;
+- (nullable SEL)action;
 - (int)tag;
-- (NSFont *)font;
+- (nullable NSFont *)font;
 - (NSImage *)image;
 - (NSTextAlignment)alignment;
 - (BOOL)isEnabled;
@@ -41,7 +44,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (BOOL)isBezeled;
 - (BOOL)isContinuous;
 - (BOOL)refusesFirstResponder;
-- (id)formatter;
+- (nullable id)formatter;
 
 - objectValue;
 - (NSString *)stringValue;
@@ -55,12 +58,14 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (int)selectedTag;
 
 - (void)setCell:(NSCell *)cell;
-- (void)setTarget:target;
+- (void)setTarget:(id)target;
 - (void)setAction:(SEL)action;
 - (void)setTag:(int)tag;
 - (void)setFont:(NSFont *)font;
 - (void)setImage:(NSImage *)image;
 - (void)setAlignment:(NSTextAlignment)alignment;
+- (NSWritingDirection)baseWritingDirection;
+- (void)setBaseWritingDirection:(NSWritingDirection)value;
 - (void)setFloatingPointFormat:(BOOL)fpp left:(unsigned)left right:(unsigned)right;
 - (void)setEnabled:(BOOL)flag;
 - (void)setEditable:(BOOL)flag;
@@ -95,8 +100,8 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (void)updateCell:(NSCell *)cell;
 - (void)updateCellInside:(NSCell *)cell;
 
-- (void)performClick:sender;
-- (BOOL)sendAction:(SEL)action to:target;
+- (void)performClick:(nullable id)sender;
+- (BOOL)sendAction:(SEL)action to:(id)target;
 
 - (NSText *)currentEditor;
 - (void)validateEditing;
@@ -123,3 +128,6 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (void)control:(NSControl *)control didFailToValidatePartialString:(NSString *)string errorDescription:(NSString *)error;
 - (BOOL)control:(NSControl *)control isValidObject:(id)obj;
 @end
+
+
+NS_ASSUME_NONNULL_END

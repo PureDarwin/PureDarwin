@@ -23,6 +23,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 
 #import <Onyx2D/O2Font.h>
+#import <AppKit/NSInterfaceTheme.h>
+
+// CoreText private, the gap a text view puts above each line
+CGFloat CTFontGetLineGapInternal(CTFontRef font);
 
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned length,
   BOOL lossy,unsigned *resultLength,NSZone *zone);
@@ -43,7 +47,7 @@ const CGFloat *NSFontIdentityMatrix = identityMatrix;
         if([displayName isEqual:@"Inter-Bold Italic"])
                 return @"Helvetica-BoldOblique";
 
-        if([displayName isEqual:@"Nimbus Roman-Regular"])
+        if([displayName isEqual:@"TeX Gyre Termes-Regular"])
                 return @"Times-Roman";
         if([displayName isEqual:@"Source Code Pro-Regular"])
                 return @"Courier";
@@ -64,22 +68,22 @@ const CGFloat *NSFontIdentityMatrix = identityMatrix;
                 return [O2Font postscriptNameForDisplayName:@"Inter-Bold Italic"];
 
         if([name isEqual:@"Times-Roman"])
-                return [O2Font postscriptNameForDisplayName:@"Nimbus Roman-Regular"];
+                return [O2Font postscriptNameForDisplayName:@"TeX Gyre Termes-Regular"];
         if([name isEqual:@"Ohlfs"])
-                return [O2Font postscriptNameForDisplayName:@"Nimbus Mono PS-Regular"];
+                return [O2Font postscriptNameForDisplayName:@"Liberation Mono-Regular"];
         if([name isEqual:@"Courier"])
                 return [O2Font postscriptNameForDisplayName:@"Source Code Pro-Regular"];
 
         if([name isEqual:@"LucidaGrande"])
-                return [O2Font postscriptNameForDisplayName:@"URW Bookman-Light"];
+                return [O2Font postscriptNameForDisplayName:@"TeX Gyre Bonum-Regular"];
         if([name isEqual:@"LucidaGrande-Bold"])
-                return [O2Font postscriptNameForDisplayName:@"URW Bookman-Demi"];
+                return [O2Font postscriptNameForDisplayName:@"TeX Gyre Bonum-Bold"];
 
     // Special fonts used by Xcode 5 when compiling some xibs
         if([name isEqual:@".LucidaGrandeUI"])
-                return [O2Font postscriptNameForDisplayName:@"URW Bookman-Light"];
+                return [O2Font postscriptNameForDisplayName:@"TeX Gyre Bonum-Regular"];
         if([name isEqual:@".LucidaGrandeUI-Bold"])
-                return [O2Font postscriptNameForDisplayName:@"URW Bookman-Demi"];
+                return [O2Font postscriptNameForDisplayName:@"TeX Gyre Bonum-Bold"];
 
         if([name isEqual:@"HelveticaNeue-CondensedBold"])
                 return [O2Font postscriptNameForDisplayName:@"Inter-Bold"];
@@ -209,6 +213,18 @@ static NSLock *_cacheLock=nil;
 +(NSFont *)_uiFontOfType:(CTFontUIFontType)type size:(CGFloat)size fallbackName:(NSString *)fallbackName
 {
     NSFont *result = nil;
+    CGFloat fontScale = PDThemeMetric(@"fontScale");
+
+    // a theme may scale every interface font
+    if (fontScale > 0)
+        size *= fontScale;
+    // a theme may name its own faces for menus and for everything else
+    NSString *themed = (type == kCTFontMenuItemFontType || type == kCTFontMenuTitleFontType) ? PDThemeFontName(@"menu") : nil;
+
+    if (themed == nil)
+        themed = PDThemeFontName(@"system");
+    if (themed != nil && (result = [NSFont fontWithName:themed size:size]) != nil)
+        return result;
     CTFontRef ctFont=CTFontCreateUIFontForLanguage(type,size,nil);
     if (ctFont) {
         NSString *name=(NSString *)CTFontCopyFullName(ctFont);
@@ -253,7 +269,12 @@ static NSLock *_cacheLock=nil;
 }
 
 +(NSFont *)boldSystemFontOfSize:(CGFloat)size {
-    NSFont *font = [self systemFontOfSize:size];
+    NSString *themed = PDThemeFontName(@"systemBold");
+    NSFont *font = (themed != nil) ? [NSFont fontWithName:themed size:((size==0)?13.0:size)*(PDThemeMetric(@"fontScale") ?: 1)] : nil;
+
+    if (font != nil)
+        return font;
+    font = [self systemFontOfSize:size];
     return [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask];
 }
 
@@ -327,6 +348,11 @@ static NSLock *_cacheLock=nil;
  * +fontWithName: returns nil when that one family is not installed, and
  * callers store the result straight into attribute dictionaries. */
 +(NSFont *)userFontOfSize:(CGFloat)size {
+   // the user font is the Helvetica stand-in, the UI font only stands in when it is not installed
+   NSFont *standIn=[self fontWithName:@"Helvetica" size:(size==0)?12.0:size];
+
+   if(standIn!=nil)
+    return standIn;
    return [self _uiFontOfType:kCTFontApplicationFontType size:(size==0)?12.0:size
                  fallbackName:@"Inter-Regular"];
 }
@@ -444,7 +470,7 @@ static NSLock *_cacheLock=nil;
    NSFont *result;
 
    if(name==nil)
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] name==nil",self,sel_getName(_cmd)];
+    return nil;
 
         // Name can be PS name or a display name - internally we want a PS name - that's what Cocoa is doing
         name = [O2Font postscriptNameForFontName:name];
@@ -707,7 +733,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
 // each part rounded on its own, which is how Apple's text system reaches its line heights
 -(CGFloat)defaultLineHeightForFont {
-   return round(CTFontGetAscent(_ctFont)) + round(fabs(CTFontGetDescent(_ctFont))) + round(CTFontGetLeading(_ctFont));
+   return round(CTFontGetAscent(_ctFont)) + round(fabs(CTFontGetDescent(_ctFont))) + round(CTFontGetLineGapInternal(_ctFont));
 }
 
 -(BOOL)isFixedPitch {

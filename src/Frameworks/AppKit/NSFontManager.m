@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSRaise.h>
+#import <ApplicationServices/ApplicationServices.h>
 
 @implementation NSFontManager
 
@@ -53,6 +54,17 @@ static Class _fontPanelFactory;
 
 -(SEL)action {
    return _action;
+}
+
+// the menu a nib's Font item holds, kept and handed back, its items are not populated here
+-(NSMenu *)fontMenu:(BOOL)create {
+   return _fontMenu;
+}
+
+-(void)setFontMenu:(NSMenu *)menu {
+   menu=[menu retain];
+   [_fontMenu release];
+   _fontMenu=menu;
 }
 
 -(void)setDelegate:delegate {
@@ -144,11 +156,37 @@ static Class _fontPanelFactory;
    }
 }
 
+// the installed family a macOS family name such as Times stands for, nil when CoreText has none
+static NSString *aliasFamily(NSString *familyName) {
+   NSDictionary *attributes=[NSDictionary dictionaryWithObject:familyName forKey:(NSString *)kCTFontFamilyNameAttribute];
+   CTFontDescriptorRef descriptor=CTFontDescriptorCreateWithAttributes((CFDictionaryRef)attributes);
+   CFArrayRef matches=CTFontDescriptorCreateMatchingFontDescriptors(descriptor,NULL);
+   NSString *result=nil;
+
+   if(matches!=NULL && CFArrayGetCount(matches)>0)
+    result=[(NSString *)CTFontDescriptorCopyAttribute(CFArrayGetValueAtIndex(matches,0),kCTFontFamilyNameAttribute) autorelease];
+   if(matches!=NULL)
+    CFRelease(matches);
+   CFRelease(descriptor);
+   if([result caseInsensitiveCompare:familyName]==NSOrderedSame)
+    return nil;
+   return result;
+}
+
 -(NSArray *)availableMembersOfFontFamily:(NSString *)familyName {
    NSMutableArray *result=[NSMutableArray array];
    NSFontFamily   *family=[NSFontFamily fontFamilyWithName:familyName];
    NSArray        *typefaces=[family typefaces];
    int             i,count=[typefaces count];
+
+   if(count==0 && familyName!=nil){
+    NSString *alias=aliasFamily(familyName);
+
+    if(alias!=nil){
+     typefaces=[[NSFontFamily fontFamilyWithName:alias] typefaces];
+     count=[typefaces count];
+    }
+   }
 
    for(i=0;i<count;i++){
     NSFontTypeface *typeface=[typefaces objectAtIndex:i];
@@ -168,8 +206,15 @@ static Class _fontPanelFactory;
 }
 
 -(NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableArray *result=[NSMutableArray array];
+
+   for(NSString *name in [self availableFonts]){
+    NSFont *font=[NSFont fontWithName:name size:12];
+
+    if(font!=nil && ([self traitsOfFont:font]&traits)==traits)
+     [result addObject:name];
+   }
+   return result;
 }
 
 -(BOOL)fontNamed:(NSString *)name hasTraits:(NSFontTraitMask)traits {

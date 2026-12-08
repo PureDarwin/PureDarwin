@@ -8,6 +8,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSActionCell.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSTextFieldSquareBezel = 0,
     NSTextFieldRoundedBezel = 1,
@@ -38,3 +41,6 @@ typedef enum {
 - (void)setPlaceholderAttributedString:(NSAttributedString *)value;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

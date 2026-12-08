@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSTableView;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSTableHeaderView : NSView {
     NSTableView *_tableView;
     int _resizedColumn;
@@ -27,3 +30,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (int)columnAtPoint:(NSPoint)point;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

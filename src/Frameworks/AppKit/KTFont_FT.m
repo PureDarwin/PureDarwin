@@ -15,6 +15,10 @@
 //#import <AppKit/NSGraphicsContext.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_TRUETYPE_TAGS_H
+#import FT_ADVANCES_H
+
+// CoreText private, the gap a text view puts above each line
+CGFloat CTFontGetLineGapInternal(CTFontRef font);
 #include <math.h>
 
 // the exact point size, a whole-pixel size would turn 12.5 into 12
@@ -24,7 +28,14 @@ static void KTSetSize(FT_Face face, CGFloat size) {
 
 // the unhinted advance at the current size, fractional as Apple's text system reports it
 static CGFloat KTAdvance(FT_Face face, CGGlyph glyph) {
-   if (glyph >= face->num_glyphs || FT_Load_Glyph(face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0)
+   FT_Fixed advance;
+
+   if (glyph >= face->num_glyphs)
+      return 0;
+   // the metrics tables give it without loading the outline, measuring a string loaded and ran every glyph's charstring
+   if (FT_Get_Advance(face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP, &advance) == 0)
+      return advance / 65536.0;
+   if (FT_Load_Glyph(face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0)
       return 0;
    return face->glyph->linearHoriAdvance / 65536.0;
 }
@@ -335,7 +346,7 @@ static CGFloat KTKern(FT_Face face, CGFloat size, CGGlyph first, CGGlyph second)
 
 // each part rounded on its own, which is how Apple's text system reaches its line heights
 -(CGFloat)defaultLineHeightForFont {
-   return round([self ascender]) + round(fabs([self descender])) + round([self leading]);
+   return round([self ascender]) + round(fabs([self descender])) + round(CTFontGetLineGapInternal((CTFontRef)self));
 }
 
 #if 0

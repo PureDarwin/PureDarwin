@@ -54,7 +54,9 @@ NSString * const NSTextCheckingDocumentAuthorKey=@"NSTextCheckingDocumentAuthorK
 #pragma mark Getting the Spell Checker
 
 +(NSSpellEngine *)_currentSpellEngine {
-	return [[NSSpellEngine allSpellEngines] objectAtIndex:0];
+	// a system without spelling dictionaries has no engine, and checking finds nothing
+	NSArray *engines=[NSSpellEngine allSpellEngines];
+	return [engines count] ? [engines objectAtIndex:0] : nil;
 }
 
 static NSSpellChecker *shared=nil;
@@ -401,9 +403,11 @@ static NSSpellChecker *shared=nil;
 #pragma mark -
 #pragma mark Automatic Spelling Correction
 
+// the user's setting, on unless turned off as on macOS
 +(BOOL)isAutomaticSpellingCorrectionEnabled {
-	NSUnimplementedMethod();
-	return 0;
+	NSNumber *value=[[NSUserDefaults standardUserDefaults] objectForKey:@"NSAutomaticSpellingCorrectionEnabled"];
+
+	return value!=nil ? [value boolValue] : YES;
 }
 
 // no correction bubble is drawn, so the indicator goes away unaccepted after the current event
@@ -429,9 +433,11 @@ static NSSpellChecker *shared=nil;
 #pragma mark -
 #pragma mark Automatic Text Replacement
 
+// the user's setting, on unless turned off as on macOS
 +(BOOL)isAutomaticTextReplacementEnabled {
-   NSUnimplementedMethod();
-   return 0;
+	NSNumber *value=[[NSUserDefaults standardUserDefaults] objectForKey:@"NSAutomaticTextReplacementEnabled"];
+
+	return value!=nil ? [value boolValue] : YES;
 }
 
 @end

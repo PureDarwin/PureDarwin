@@ -14,6 +14,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #define NSAppKitPrivateWindow 0x8000000
 
 @interface NSWindow (NSWindow_private)
+- (CGFloat)_pdChromeHeight;
+- (BOOL)_pdToolbarInTitlebar;
+- (CGFloat)_pdToolbarConsumedHeight;
+- (CGFloat)_pdTitlebarBandHeight;
+- (void)_pdSetTitlebarBandHeight:(CGFloat)height;
 - (CGWindow *)platformWindow;
 - (CGContextRef)cgContext;
 - (BOOL)_isActive;

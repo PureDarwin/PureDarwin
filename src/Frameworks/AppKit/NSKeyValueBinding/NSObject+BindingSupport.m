@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSKVOBinder.h"
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSString.h>
 #import <AppKit/NSObject+BindingSupport.h>
@@ -222,9 +223,44 @@ void NSDetermineBindingDebugLoggingLevel(void)
         return result;
 }
 
+static NSMutableDictionary *exposedBindingsByClass = nil;
+
 +(void)exposeBinding:(id)binding
 {
+   if(binding==nil)
+    return;
+   @synchronized([NSObject class]){
+    if(exposedBindingsByClass==nil)
+     exposedBindingsByClass=[[NSMutableDictionary alloc] init];
+    NSString *key=NSStringFromClass(self);
+    NSMutableSet *set=[exposedBindingsByClass objectForKey:key];
+    if(set==nil){
+     set=[[NSMutableSet alloc] init];
+     [exposedBindingsByClass setObject:set forKey:key];
+     [set release];
+    }
+    [set addObject:binding];
+   }
+}
 
+-(NSArray *)exposedBindings {
+   NSMutableSet *result=[NSMutableSet set];
+   @synchronized([NSObject class]){
+    for(Class cls=[self class]; cls!=Nil; cls=[cls superclass]){
+     NSSet *set=[exposedBindingsByClass objectForKey:NSStringFromClass(cls)];
+     if(set!=nil)
+      [result unionSet:set];
+    }
+   }
+   return [result allObjects];
+}
+
+-(Class)valueClassForBinding:(NSString *)binding {
+   return [NSObject class];
+}
+
+-(NSArray *)optionDescriptionsForBinding:(NSString *)binding {
+   return [NSArray array];
 }
 
 -(NSArray *)_allUsedBinders {

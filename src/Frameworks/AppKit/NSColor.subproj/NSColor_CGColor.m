@@ -77,7 +77,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   CGFloat red,green,blue;
+   // the conversion writes floats, CGFloat is a double here
+   float red,green,blue;
 
    NSColorHSBToRGB(hue,saturation,brightness,&red,&green,&blue);
 
@@ -302,7 +303,16 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     CGFloat blue=components[2];
     CGFloat alpha=components[3];
 
-    NSColorRGBToHSB(red,green,blue,huep,saturationp,brightnessp);
+    float hue,saturation,brightness;
+
+    // the conversion writes floats, CGFloat is a double here
+    NSColorRGBToHSB(red,green,blue,&hue,&saturation,&brightness);
+    if(huep!=NULL)
+     *huep=hue;
+    if(saturationp!=NULL)
+     *saturationp=saturation;
+    if(brightnessp!=NULL)
+     *brightnessp=brightness;
 
     if(alphap!=NULL)
      *alphap=alpha;

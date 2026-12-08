@@ -10,6 +10,30 @@
 #import <Onyx2D/O2Font_freetype.h>
 #import FT_TRUETYPE_TABLES_H
 #include <stdlib.h>
+#import <CoreText/CoreText.h>
+
+/* CoreText knows the macOS names fontconfig does not, Helvetica-Bold standing on Liberation Sans Bold,
+   and a face it resolves by name is the file to open. fontconfig is for when it has none */
+static NSString *coreTextPath(NSString *name) {
+   CTFontDescriptorRef descriptor;
+   NSURL *url;
+
+   if([name length]==0)
+    return nil;
+   descriptor=CTFontDescriptorCreateWithNameAndSize((CFStringRef)name,0);
+   url=descriptor!=NULL?[(id)CTFontDescriptorCopyAttribute(descriptor,kCTFontURLAttribute) autorelease]:nil;
+   if(descriptor!=NULL)
+    CFRelease(descriptor);
+   // a font made from data has no file, Onyx2D can't open it by path
+   if(![url isFileURL] || [[url path] hasPrefix:@"/.CoreText/memory/"])
+    return nil;
+   return [url path];
+}
+
+// Onyx2D's own lookup by name, which CGFontCreateWithFontName reaches, asks CoreText first too
+__attribute__((constructor)) static void registerFontPathResolver(void) {
+   O2FontSetPathResolver(coreTextPath);
+}
 
 O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
     O2FontRef result=[[O2Font_FT alloc] initWithFontName:name];
@@ -35,6 +59,8 @@ O2FontRef O2FontCreateWithDataProvider_platform(O2DataProviderRef provider) {
 }
 
 @end
+
+extern void O2GLESAtlasForgetFace(void *face) __attribute__((weak_import));
 
 @implementation O2Font_FT
 
@@ -62,6 +88,11 @@ FcConfig *O2FontSharedFontConfig() {
 +(NSString*)filenameForPattern:(NSString *)pattern {
    int i;
    FcPattern *pat=NULL;
+
+   NSString *resolved=coreTextPath(pattern);
+
+   if(resolved!=nil)
+    return resolved;
 
    // a real PostScript name names exactly one face, otherwise read it as family-style
    if([pattern length]>0){
@@ -116,7 +147,7 @@ FcConfig *O2FontSharedFontConfig() {
     filename=[[self class] filenameForPattern:@""];
 
     if(filename==nil) {
-      filename=@"/System/Library/Fonts/URW/NimbusSans-Regular.otf";
+      filename=@"/System/Library/Fonts/Liberation/LiberationSans-Regular.ttf";
     }
    }
 
@@ -153,8 +184,11 @@ FcConfig *O2FontSharedFontConfig() {
 }
 
 -(void)dealloc {
-   if(_face!=NULL)
+   if(_face!=NULL){
+    if(O2GLESAtlasForgetFace!=NULL)
+     O2GLESAtlasForgetFace(_face);
     FT_Done_Face(_face);
+   }
    [super dealloc];
 }
 

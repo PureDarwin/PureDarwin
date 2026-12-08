@@ -9,6 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCell.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSSegmentSwitchTrackingSelectOne,
     NSSegmentSwitchTrackingSelectAny,
@@ -67,3 +70,6 @@ typedef NSInteger NSSegmentStyle;
 + (instancetype)segmentedControlWithImages:(NSArray *)images trackingMode:(NSSegmentSwitchTracking)trackingMode target:(id)target action:(SEL)action;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

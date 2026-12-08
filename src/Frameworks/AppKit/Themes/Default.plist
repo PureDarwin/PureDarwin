@@ -2,37 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>menuBarBackground</key>
-	<dict>
-		<key>angle</key>
-		<real>270.0</real>
-		<key>bottomBorder</key>
-		<string>0.42 0.44 0.46</string>
-		<key>colors</key>
-		<array>
-			<string>0.737 0.753 0.765</string>
-			<string>0.702 0.698 0.690</string>
-			<string>0.635 0.639 0.655</string>
-		</array>
-		<key>topHighlight</key>
-		<string>0.816 0.831 0.843</string>
-		<key>type</key>
-		<string>gradient</string>
-	</dict>
-	<key>menuBarItemSelected</key>
-	<dict>
-		<key>angle</key>
-		<real>270.0</real>
-		<key>colors</key>
-		<array>
-			<string>0.42 0.62 0.92</string>
-			<string>0.16 0.38 0.78</string>
-		</array>
-		<key>radius</key>
-		<real>3.0</real>
-		<key>type</key>
-		<string>gradient</string>
-	</dict>
 	<key>menuSelection</key>
 	<dict>
 		<key>angle</key>

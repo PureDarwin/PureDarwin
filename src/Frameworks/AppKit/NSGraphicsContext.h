@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class CIContext;
 @class NSWindow, NSBitmapImageRep;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSImageInterpolationDefault = kCGInterpolationDefault,
     NSImageInterpolationNone = kCGInterpolationNone,
@@ -44,9 +47,9 @@ typedef enum {
 
 + (NSGraphicsContext *)graphicsContextWithWindow:(NSWindow *)window;
 + (NSGraphicsContext *)graphicsContextWithGraphicsPort:(CGContextRef)context flipped:(BOOL)flipped;
-+ (NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)imageRep;
++ (nullable NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)imageRep;
 
-+ (NSGraphicsContext *)currentContext;
++ (nullable NSGraphicsContext *)currentContext;
 + (void)setCurrentContext:(NSGraphicsContext *)context;
 
 + (void)saveGraphicsState;
@@ -92,3 +95,6 @@ typedef enum {
 + (void)setQuartzDebugMode:(BOOL)mode;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

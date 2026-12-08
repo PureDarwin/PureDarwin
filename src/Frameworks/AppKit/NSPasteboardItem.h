@@ -19,17 +19,17 @@ typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
 };
 
 @protocol NSPasteboardWriting <NSObject>
-- (NSArray *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
-- (id)pasteboardPropertyListForType:(NSString *)type;
+- (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (nullable id)pasteboardPropertyListForType:(NSPasteboardType)type;
 @optional
-- (NSPasteboardWritingOptions)writingOptionsForType:(NSString *)type pasteboard:(NSPasteboard *)pasteboard;
+- (NSPasteboardWritingOptions)writingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
 @end
 
 @protocol NSPasteboardReading <NSObject>
-+ (NSArray *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
++ (NSArray<NSPasteboardType> *)readableTypesForPasteboard:(NSPasteboard *)pasteboard;
+- (nullable instancetype)initWithPasteboardPropertyList:(id)propertyList ofType:(NSPasteboardType)type;
 @optional
-+ (NSPasteboardReadingOptions)readingOptionsForType:(NSString *)type pasteboard:(NSPasteboard *)pasteboard;
-- (id)initWithPasteboardPropertyList:(id)propertyList ofType:(NSString *)type;
++ (NSPasteboardReadingOptions)readingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)pasteboard;
 @end
 
 @interface NSPasteboardItem : NSObject <NSPasteboardWriting, NSPasteboardReading> {
@@ -38,16 +38,16 @@ typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
     NSMutableArray *_types;
 }
 
-@property(readonly, copy) NSArray *types;
+@property(readonly, copy) NSArray<NSPasteboardType> *types;
 
-- (NSString *)availableTypeFromArray:(NSArray *)types;
+- (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)types NS_SWIFT_NAME(availableType(from:));
 - (BOOL)setDataProvider:(id<NSPasteboardItemDataProvider>)dataProvider forTypes:(NSArray *)types;
-- (BOOL)setData:(NSData *)data forType:(NSString *)type;
-- (BOOL)setString:(NSString *)string forType:(NSString *)type;
-- (BOOL)setPropertyList:(id)propertyList forType:(NSString *)type;
-- (NSData *)dataForType:(NSString *)type;
-- (NSString *)stringForType:(NSString *)type;
-- (id)propertyListForType:(NSString *)type;
+- (BOOL)setData:(NSData *)data forType:(NSPasteboardType)type;
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;
+- (BOOL)setPropertyList:(id)propertyList forType:(NSPasteboardType)type;
+- (nullable NSData *)dataForType:(NSPasteboardType)type NS_SWIFT_NAME(data(forType:));
+- (nullable NSString *)stringForType:(NSPasteboardType)type NS_SWIFT_NAME(string(forType:));
+- (nullable id)propertyListForType:(NSPasteboardType)type NS_SWIFT_NAME(propertyList(forType:));
 
 @end
 
@@ -58,7 +58,7 @@ typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
 @end
 
 @interface NSPasteboard (PasteboardItems)
-@property(readonly, copy) NSArray *pasteboardItems;
+@property(readonly, copy, nullable) NSArray<NSPasteboardItem *> *pasteboardItems;
 - (BOOL)writeObjects:(NSArray *)objects;
 - (NSArray *)readObjectsForClasses:(NSArray *)classArray options:(NSDictionary *)options;
 - (BOOL)canReadObjectForClasses:(NSArray *)classArray options:(NSDictionary *)options;

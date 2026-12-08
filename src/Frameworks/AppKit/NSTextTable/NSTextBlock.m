@@ -8,14 +8,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSTextBlock.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGraphics.h>
 #import <Foundation/NSArray.h>
 #import <AppKit/NSRaise.h>
 
 @implementation NSTextBlock
 
+// no border colours until one is set, a null stands in for each edge
 -init {
-   NSUnimplementedMethod();
+   int i;
+
+   self=[super init];
+   if(self==nil)
+    return nil;
+   _borderColors=[[NSMutableArray alloc] initWithCapacity:NSMaxYEdge+1];
+   for(i=0;i<=NSMaxYEdge;i++)
+    [_borderColors addObject:[NSNull null]];
    return self;
+}
+
+-(void)dealloc {
+   [_backgroundColor release];
+   [_borderColors release];
+   [super dealloc];
 }
 
 -(NSColor *)backgroundColor {
@@ -23,7 +38,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSColor *)borderColorForEdge:(NSRectEdge)edge {
-   return [_borderColors objectAtIndex:edge];
+   id color=[_borderColors objectAtIndex:edge];
+
+   return color==[NSNull null]?nil:color;
 }
 
 -(NSTextBlockVerticalAlignment)verticalAlignment {
@@ -43,8 +60,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSTextBlockValueType)valueTypeForDimension:(NSTextBlockDimension)dimension {
-   NSUnimplementedMethod();
-   return 0;
+   return (NSTextBlockValueType)_dimensionValueTypes[dimension];
 }
 
 -(CGFloat)widthForLayer:(NSTextBlockLayer)layer edge:(NSRectEdge)edge {
@@ -65,11 +81,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    int i,count=[_borderColors count];
    
    for(i=0;i<count;i++)
-    [_borderColors replaceObjectAtIndex:i withObject:color];
+    [_borderColors replaceObjectAtIndex:i withObject:color?(id)color:(id)[NSNull null]];
 }
 
 -(void)setBorderColor:(NSColor *)color forEdge:(NSRectEdge)edge {
-   [_borderColors replaceObjectAtIndex:edge withObject:color];
+   [_borderColors replaceObjectAtIndex:edge withObject:color?(id)color:(id)[NSNull null]];
 }
 
 -(void)setVerticalAlignment:(NSTextBlockVerticalAlignment)alignment {
@@ -100,18 +116,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _layerValueTypes[layer][edge]=type;
 }
 
--(NSRect)rectForLayoutAtPoint:(NSPoint)point inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range {
-   NSUnimplementedMethod();
-   return NSZeroRect;
+// the widths of padding, border and margin on one edge, summed
+static CGFloat totalWidth(NSTextBlock *block,NSRectEdge edge) {
+   return [block widthForLayer:NSTextBlockPadding edge:edge]+[block widthForLayer:NSTextBlockBorder edge:edge]+[block widthForLayer:NSTextBlockMargin edge:edge];
 }
 
+// where the content goes: inside the layers on every side, as wide as the container allows, the height left open
+-(NSRect)rectForLayoutAtPoint:(NSPoint)point inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range {
+   CGFloat left=totalWidth(self,NSMinXEdge),right=totalWidth(self,NSMaxXEdge);
+   CGFloat width=rect.size.width-left-right;
+
+   if(_contentWidthValueType==NSTextBlockPercentageValueType)
+    width=(rect.size.width-left-right)*_contentWidth/100.0;
+   else if(_contentWidth>0)
+    width=_contentWidth;
+   return NSMakeRect(point.x+left,point.y+totalWidth(self,NSMinYEdge),width>0?width:0,0);
+}
+
+// the content grown out by every layer
 -(NSRect)boundsRectForContentRect:(NSRect)contentRect inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range {
-   NSUnimplementedMethod();
-   return NSZeroRect;
+   CGFloat left=totalWidth(self,NSMinXEdge),right=totalWidth(self,NSMaxXEdge);
+   CGFloat top=totalWidth(self,NSMinYEdge),bottom=totalWidth(self,NSMaxYEdge);
+
+   return NSMakeRect(contentRect.origin.x-left,contentRect.origin.y-top,contentRect.size.width+left+right,contentRect.size.height+top+bottom);
 }
 
 -(void)drawBackgroundWithFrame:(NSRect)frame inView:(NSView *)view characterRange:(NSRange)range layoutManager:(NSLayoutManager *)layoutManager {
-   NSUnimplementedMethod();
+   if(_backgroundColor==nil)
+    return;
+   [_backgroundColor set];
+   NSRectFill(frame);
 }
 
 @end

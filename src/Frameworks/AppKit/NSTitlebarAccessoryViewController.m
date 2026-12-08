@@ -5,6 +5,11 @@
 #import <AppKit/NSView.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <AppKit/NSInterfaceTheme.h>
+
+@interface NSView (PDControlsOverlay)
+- (NSRect)_controlsOverlayFrame;
+@end
 
 static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
 
@@ -123,32 +128,44 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
         [self addTitlebarAccessoryViewController:controller];
 }
 
-// accessories sit in a strip at the top of the frame view, right-aligned ones against the right edge
+// accessories sit in the title bar band, as tall as the title bar as on macOS 15: a bottom one spans the
+// window, a top one starts after the lights, side ones keep their width, the frame view lays them out on each resize
 - (void)_layoutTitlebarAccessories
 {
     NSView *frameView = [[self contentView] superview];
     NSRect bounds = [frameView bounds];
-    CGFloat right = NSMaxX(bounds), left = NSMinX(bounds) + 80;
+    CGFloat lights = [frameView respondsToSelector:@selector(_controlsOverlayFrame)] ? NSMaxX([(id)frameView _controlsOverlayFrame]) : 72;
+    CGFloat right = NSMaxX(bounds), left = NSMinX(bounds) + lights;
+    CGFloat height = PDThemeMetric(@"windowTitleBarHeight");
 
     for (NSTitlebarAccessoryViewController *controller in [self _accessories]) {
         NSView *view = [controller view];
-        NSSize size = [view frame].size;
+        CGFloat width = NSWidth([view frame]);
         NSRect frame;
 
         if ([controller layoutAttribute] == NSLayoutAttributeRight || [controller layoutAttribute] == NSLayoutAttributeTrailing) {
-            right -= size.width;
-            frame = NSMakeRect(right, NSMaxY(bounds) - size.height, size.width, size.height);
-            [view setAutoresizingMask:NSViewMinXMargin | NSViewMinYMargin];
+            right -= width;
+            frame = NSMakeRect(right, NSMaxY(bounds) - height, width, height);
         } else if ([controller layoutAttribute] == NSLayoutAttributeLeft || [controller layoutAttribute] == NSLayoutAttributeLeading) {
-            frame = NSMakeRect(left, NSMaxY(bounds) - size.height, size.width, size.height);
-            left += size.width;
-            [view setAutoresizingMask:NSViewMaxXMargin | NSViewMinYMargin];
+            frame = NSMakeRect(left, NSMaxY(bounds) - height, width, height);
+            left += width;
+        } else if ([controller layoutAttribute] == NSLayoutAttributeTop) {
+            frame = NSMakeRect(NSMinX(bounds) + lights, NSMaxY(bounds) - height, MAX(0, NSWidth(bounds) - lights), height);
         } else {
-            frame = NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - size.height, NSWidth(bounds), size.height);
-            [view setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
+            frame = NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - height, NSWidth(bounds), height);
         }
+        [view setAutoresizingMask:NSViewNotSizable];
         [view setFrame:frame];
     }
+}
+
+// whether a view is one of the window's titlebar accessories, the frame view leaves those to the layout above
+- (BOOL)_isTitlebarAccessoryView:(NSView *)view
+{
+    for (NSTitlebarAccessoryViewController *controller in [self _accessories])
+        if ([controller view] == view)
+            return YES;
+    return NO;
 }
 
 - (void)insertTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)controller atIndex:(NSInteger)index

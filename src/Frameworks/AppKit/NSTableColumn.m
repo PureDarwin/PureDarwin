@@ -52,6 +52,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _identifier=[identifier retain];
    _width=100.0;
    _minWidth=10.0;
+   _isResizable=YES; // the user can drag a column divider unless the program says otherwise
+   _resizingMask=3;
    _maxWidth=FLT_MAX; // Doc.s say MAXFLOAT, mingw doesnt have MAXFLOAT yet
 
         _headerCell = [[NSTableHeaderCell alloc] initTextCell:@""];
@@ -226,7 +228,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	if(!newDescriptor)
 		return;
 
-	id allDescs=[[[_tableView sortDescriptors] mutableCopy] autorelease];
+	id oldDescs=[_tableView sortDescriptors];
+	id allDescs=[[oldDescs mutableCopy] autorelease];
 	int i;
 
 	for(i=0; i<[allDescs count]; i++)
@@ -240,6 +243,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 			[allDescs insertObject:newDescriptor atIndex:0];
 			[allDescs removeObject:desc];
 			[_tableView setSortDescriptors:allDescs];
+			[_tableView _sortDescriptorsChangedByUser:oldDescs];
 			return;
 		}
 	}

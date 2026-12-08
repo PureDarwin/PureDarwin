@@ -9,6 +9,8 @@
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSInterfaceTheme.h>
+#import <Foundation/NSDate.h>
 #import <math.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -43,9 +45,26 @@ NSRect PDRectFromTop(NSRect frame, BOOL flipped, CGFloat dy, CGFloat height) {
 }
 
 NSColor *PDAccentColor(PDDrawContext c) {
-   if(!c.active)
-    return c.dark ? [NSColor colorWithCalibratedWhite:0.42 alpha:1] : [NSColor colorWithCalibratedWhite:0.72 alpha:1];
+   // a theme may set its own accent, otherwise it follows the user's
+   NSColor *themed=PDThemeColor(c.active ? @"accent" : @"accentInactive", c.dark);
+
+   if(themed!=nil)
+    return themed;
    return [[NSColor controlAccentColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+}
+
+// the theme's art for a part, YES when it drew
+static BOOL themed(PDDrawContext c, NSString *name, NSString *state, NSRect rect) {
+   return PDThemeDrawPart(name,state,rect,c.flipped,c.dark);
+}
+
+// the common tail of a state: disabled, pressed or in a window that is not key
+static NSString *stateOf(NSString *head, BOOL enabled, BOOL pressed, BOOL active) {
+   NSString *tail=!enabled ? @"disabled" : (pressed ? @"pressed" : (!active ? @"inactive" : nil));
+
+   if(head==nil)
+    return tail;
+   return tail ? [NSString stringWithFormat:@"%@.%@",head,tail] : head;
 }
 
 static CGContextRef port(void) {
@@ -125,8 +144,18 @@ void PDDrawPushBezel(PDDrawContext c, NSRect bezel, BOOL defaulted, BOOL pressed
    CGRect outer=PDRectFromTop(bezel,c.flipped,0,bezel.size.height-1);
    CGRect shadow=down(c,NSInsetRect(outer,1,0),1);
    CGRect body=PDRectFromTop(NSInsetRect(outer,1,0),c.flipped,1,outer.size.height-1);
-   CGFloat radius=6;
+   CGFloat radius=PDThemeMetric(@"pushButtonCornerRadius");
 
+   if(themed(c,@"pushButton",(defaulted && enabled && c.active) ? stateOf(@"default",YES,pressed,YES) : stateOf(nil,enabled,pressed,c.active),bezel)){
+    // the default button breathes when the theme has a pulse image for it
+    if(defaulted && enabled && c.active && !pressed && PDThemeHasPart(@"pushButton.default.pulse")){
+     double period=PDThemeMetric(@"defaultButtonPulsePeriod") ?: 2.0;
+     double t=fmod([NSDate timeIntervalSinceReferenceDate],period)/period;
+
+     PDThemeDrawPartWithAlpha(@"pushButton.default.pulse",nil,bezel,c.flipped,c.dark,0.5-0.5*cos(t*2*M_PI));
+    }
+    return;
+   }
    if(c.dark){
     fillGrey(down(c,outer,0.5),radius,0,enabled ? 0.25 : 0.12);
     if(defaulted && enabled){
@@ -229,6 +258,8 @@ void PDDrawCheckBox(PDDrawContext c, NSRect box, NSControlStateValue state, BOOL
    CGFloat radius=3.5*s;
    CGFloat mark=enabled ? 1 : (c.dark ? 0.45 : 0.72);
 
+   if(themed(c,@"checkBox",stateOf(state==NSOffState ? @"off" : (state==NSMixedState ? @"mixed" : @"on"),enabled,pressed,c.active),box))
+    return;
    if(state==NSOffState){
     drawToggleWell(c,box,radius,enabled);
     return;
@@ -261,6 +292,8 @@ void PDDrawRadioButton(PDDrawContext c, NSRect box, BOOL on, BOOL enabled, BOOL 
    CGFloat dot=box.size.width*6/14;
    CGFloat mark=enabled ? 1 : (c.dark ? 0.45 : 0.72);
 
+   if(themed(c,@"radioButton",stateOf(on ? @"on" : @"off",enabled,pressed,c.active),box))
+    return;
    if(!on){
     drawToggleWell(c,box,radius,enabled);
     return;
@@ -293,6 +326,8 @@ void PDDrawArrowBox(PDDrawContext c, NSRect box, BOOL upAndDown, BOOL enabled) {
    BOOL tinted=c.active && enabled;
    CGFloat ink=tinted ? 1 : (c.dark ? 0.85 : 0.2);
 
+   if(themed(c,upAndDown ? @"popUpArrows" : @"comboBoxArrow",stateOf(nil,enabled,NO,c.active),box))
+    return;
    if(tinted){
     accentGradient(c,top,bottom);
     fillRoundedGradient(c,box,4,top,bottom);
@@ -314,6 +349,8 @@ void PDDrawArrowBox(PDDrawContext c, NSRect box, BOOL upAndDown, BOOL enabled) {
 }
 
 void PDDrawTextFieldBezel(PDDrawContext c, NSRect frame, NSColor *background, CGFloat radius) {
+   if(themed(c,@"textField",nil,frame))
+    return;
    CGRect inner=NSInsetRect(frame,1,1);
    CGRect top=frame,bottom=frame;
 
@@ -349,6 +386,8 @@ void PDDrawTextFieldBezel(PDDrawContext c, NSRect frame, NSColor *background, CG
 }
 
 void PDDrawSearchGlass(PDDrawContext c, NSRect rect, BOOL enabled) {
+   if(themed(c,@"searchGlass",stateOf(nil,enabled,NO,YES),rect))
+    return;
    CGContextRef ctx=port();
    CGFloat ink=c.dark ? 0.85 : 0.0;
    CGFloat alpha=enabled ? (c.dark ? 0.85 : 0.85) : 0.3;
@@ -365,6 +404,8 @@ void PDDrawSearchGlass(PDDrawContext c, NSRect rect, BOOL enabled) {
 }
 
 void PDDrawCancelButton(PDDrawContext c, NSRect rect) {
+   if(themed(c,@"searchCancel",nil,rect))
+    return;
    CGContextRef ctx=port();
    CGFloat d=MIN(rect.size.width,rect.size.height);
    NSRect circle=NSMakeRect(NSMidX(rect)-d/2,NSMidY(rect)-d/2,d,d);
@@ -381,11 +422,13 @@ void PDDrawCancelButton(PDDrawContext c, NSRect rect) {
 
 // the track is six rows tall, seven rows below the top of a 20 row frame
 void PDDrawProgressBar(PDDrawContext c, NSRect frame, double fraction, BOOL indeterminate, double phase) {
-   CGFloat h=6;
+   CGFloat h=MIN(frame.size.height,PDThemeMetric(@"progressBarHeight") ?: 6);
    NSRect track=PDRectFromTop(frame,c.flipped,floor((frame.size.height-h)/2),h);
    NSColor *accent=PDAccentColor(c);
 
-   if(c.dark)
+   if(themed(c,@"progressTrack",nil,track))
+    ;
+   else if(c.dark)
     fillGrey(track,h/2,1,0.10);
    else {
     fillGrey(track,h/2,0,0.09);
@@ -405,6 +448,10 @@ void PDDrawProgressBar(PDDrawContext c, NSRect frame, double fraction, BOOL inde
     if(bar.size.width<h)
      bar.size.width=0;
 
+    if(bar.size.width>0 && themed(c,@"progressFill",@"indeterminate",bar)){
+     CGContextRestoreGState(port());
+     return;
+    }
     CGContextBeginPath(port());
     addRoundedRect(port(),bar,h/2);
     CGContextFillPath(port());
@@ -414,6 +461,10 @@ void PDDrawProgressBar(PDDrawContext c, NSRect frame, double fraction, BOOL inde
 
     // an empty bar still shows a dot at its leading end
     bar.size.width=MAX(h,round(track.size.width*MIN(1.0,MAX(0.0,fraction))));
+    if(themed(c,@"progressFill",nil,bar)){
+     CGContextRestoreGState(port());
+     return;
+    }
     CGContextBeginPath(port());
     addRoundedRect(port(),bar,h/2);
     CGContextFillPath(port());
@@ -425,8 +476,11 @@ void PDDrawSliderTrack(PDDrawContext c, NSRect track, BOOL vertical, CGFloat fil
    CGFloat thick=vertical ? track.size.width : track.size.height;
    NSColor *accent=c.active ? PDAccentColor(c) : [NSColor colorWithCalibratedWhite:c.dark ? 0.36 : 0.835 alpha:1];
    NSRect fill=track;
+   BOOL themedTrack=themed(c,@"sliderTrack",stateOf(vertical ? @"vertical" : nil,enabled,NO,YES),track);
 
-   if(c.dark)
+   if(themedTrack)
+    ;
+   else if(c.dark)
     fillGrey(track,thick/2,1,0.10);
    else {
     fillGrey(track,thick/2,0,0.09);
@@ -444,6 +498,8 @@ void PDDrawSliderTrack(PDDrawContext c, NSRect track, BOOL vertical, CGFloat fil
     fill.size.width=fillTo-NSMinX(track);
    if(fill.size.width<=0 || fill.size.height<=0)
     return;
+   if(themed(c,@"sliderFill",stateOf(vertical ? @"vertical" : nil,enabled,NO,c.active),fill) || themedTrack)
+    return;
    if(!enabled)
     accent=[accent colorWithAlphaComponent:0.4];
    CGContextSaveGState(port());
@@ -459,6 +515,8 @@ void PDDrawSliderKnob(PDDrawContext c, NSRect knob, BOOL enabled, BOOL pressed) 
    CGFloat d=MIN(knob.size.width,knob.size.height);
    NSRect disc=NSMakeRect(NSMidX(knob)-d/2,NSMidY(knob)-d/2,d,d);
 
+   if(themed(c,@"sliderKnob",stateOf(nil,enabled,pressed,YES),knob))
+    return;
    if(c.dark){
     fillGrey(down(c,disc,0.5),d/2,0,0.3);
     fillGrey(disc,d/2,pressed ? 0.7 : 0.6,enabled ? 1 : 0.5);
@@ -479,6 +537,8 @@ void PDDrawStepper(PDDrawContext c, NSRect frame, BOOL enabled, BOOL upPressed, 
    CGFloat ink=c.dark ? 0.9 : 0.15;
    CGFloat alpha=enabled ? 1 : 0.35;
 
+   if(themed(c,@"stepper",!enabled ? @"disabled" : (upPressed ? @"up" : (downPressed ? @"down" : nil)),body))
+    return;
    if(c.dark){
     fillGrey(down(c,body,0.5),6,0,0.3);
     fillGrey(body,6,1,0.25);
@@ -498,6 +558,8 @@ void PDDrawStepper(PDDrawContext c, NSRect frame, BOOL enabled, BOOL upPressed, 
 }
 
 void PDDrawSegmentTrack(PDDrawContext c, NSRect track) {
+   if(themed(c,@"segmentTrack",nil,track))
+    return;
    if(c.dark)
     fillGrey(track,6,1,0.10);
    else {
@@ -507,6 +569,8 @@ void PDDrawSegmentTrack(PDDrawContext c, NSRect track) {
 }
 
 void PDDrawSegmentSelection(PDDrawContext c, NSRect segment) {
+   if(themed(c,@"segmentSelected",c.active ? nil : @"inactive",segment))
+    return;
    if(c.dark){
     fillGrey(segment,5,1,0.28);
     return;
@@ -519,6 +583,9 @@ void PDDrawSegmentSelection(PDDrawContext c, NSRect segment) {
 void PDDrawSegmentDivider(PDDrawContext c, NSRect track, CGFloat x) {
    NSRect line=NSMakeRect(floor(x),NSMinY(track)+6,1,track.size.height-12);
 
+   if(themed(c,@"segmentDivider",nil,NSMakeRect(floor(x),NSMinY(track),1,track.size.height)))
+    return;
+
    fillGrey(line,0,c.dark ? 1 : 0,c.dark ? 0.2 : 0.1);
 }
 
@@ -526,6 +593,8 @@ void PDDrawSegmentDivider(PDDrawContext c, NSRect track, CGFloat x) {
 void PDDrawBoxFill(PDDrawContext c, NSRect box) {
    CGContextRef ctx=port();
 
+   if(themed(c,@"box",nil,box))
+    return;
    fillGrey(box,5,c.dark ? 1 : 0,c.dark ? 0.05 : 0.03);
    CGContextBeginPath(ctx);
    addRoundedRect(ctx,NSInsetRect(box,0.5,0.5),4.5);
@@ -538,6 +607,9 @@ void PDDrawBoxFill(PDDrawContext c, NSRect box) {
 void PDDrawFocusRing(PDDrawContext c, NSRect frame, CGFloat radius) {
    CGContextRef ctx=port();
    NSColor *accent=[[NSColor keyboardFocusIndicatorColor] colorUsingColorSpaceName:NSCalibratedRGBColorSpace]?:PDAccentColor(c);
+
+   if(themed(c,@"focusRing",nil,NSInsetRect(frame,-3,-3)))
+    return;
 
    CGContextSaveGState(ctx);
    CGContextBeginPath(ctx);
@@ -592,8 +664,27 @@ static void strokeRounded(CGRect r, CGFloat radius, CGFloat white, CGFloat alpha
    CGContextStrokePath(ctx);
 }
 
+// the theme part for each bezel style, by its NSBezelStyle number
+static NSString *bezelPart(NSUInteger style) {
+   switch(style){
+    case 6: return @"shadowlessSquareButton";
+    case 7: return @"circularButton";
+    case 8: return @"texturedSquareButton";
+    case 10: return @"smallSquareButton";
+    case 11: return @"texturedRoundedButton";
+    case 12: return @"roundRectButton";
+    case 13: return @"recessedButton";
+    case 14: return @"disclosureButton";
+    case 15: return @"inlineButton";
+   }
+   return [NSString stringWithFormat:@"bezel%lu",(unsigned long)style];
+}
+
 void PDDrawBezelStyle(PDDrawContext c, NSRect frame, NSUInteger style, BOOL on, BOOL pressed, BOOL enabled) {
    NSRect body=PDBezelStyleBody(c,frame,style);
+
+   if(themed(c,bezelPart(style),stateOf(on ? @"on" : nil,enabled,pressed,c.active),body))
+    return;
    CGFloat top[3]={ 1, 1, 1 },bottom[3]={ 0.96, 0.96, 0.96 };
    CGFloat ink=c.dark ? 1 : 0;
 
@@ -635,15 +726,15 @@ void PDDrawBezelStyle(PDDrawContext c, NSRect frame, NSUInteger style, BOOL on, 
      fillRoundedGradient(c,NSInsetRect(body,1,1),0,top,bottom);
      break;
 
-    // shadowless square, a gradient lightening towards the bottom
+    // shadowless square, as macOS 14 draws it: white fading a little grey towards the bottom inside a grey line
     case 6: {
-     CGFloat t[3]={ 0.89, 0.89, 0.89 },b[3]={ 0.97, 0.97, 0.97 };
+     CGFloat t[3]={ 0.985, 0.985, 0.985 },b[3]={ 0.93, 0.93, 0.93 };
 
      if(pressed){
-      t[0]=t[1]=t[2]=0.8;
-      b[0]=b[1]=b[2]=0.86;
+      t[0]=t[1]=t[2]=0.78;
+      b[0]=b[1]=b[2]=0.7;
      }
-     fillGrey(body,0,ink,0.26);
+     fillGrey(body,0,ink,0.4);
      fillRoundedGradient(c,NSInsetRect(body,1,1),0,c.dark ? top : t,c.dark ? bottom : b);
      break;
     }
@@ -671,6 +762,8 @@ void PDDrawBezelStyle(PDDrawContext c, NSRect frame, NSUInteger style, BOOL on, 
 
 // the disclosure chevron, pointing right when closed and down when open
 void PDDrawDisclosure(PDDrawContext c, NSRect frame, BOOL open, BOOL enabled) {
+   if(themed(c,@"disclosure",stateOf(open ? @"open" : @"closed",enabled,NO,YES),frame))
+    return;
    CGContextRef ctx=port();
    CGFloat cx=NSMidX(frame),cy=NSMidY(frame);
    CGFloat s=c.flipped ? 1 : -1;
@@ -695,6 +788,9 @@ NSRect PDDrawHelpButton(PDDrawContext c, NSRect frame, BOOL pressed) {
    CGFloat d=MIN(21,MIN(frame.size.width,frame.size.height)-2);
    NSRect disc=PDRectFromTop(NSMakeRect(NSMidX(frame)-d/2,frame.origin.y,d,frame.size.height),c.flipped,1,d);
 
+   if(themed(c,@"helpButton",pressed ? @"pressed" : nil,disc))
+    return disc;
+
    fillGrey(down(c,disc,0.5),d/2,0,0.22);
    fillGrey(disc,d/2,0,0.06);
    fillGrey(NSInsetRect(disc,0.5,0.5),d/2-0.5,c.dark ? (pressed ? 0.5 : 0.42) : (pressed ? 0.92 : 1),1);
@@ -703,6 +799,8 @@ NSRect PDDrawHelpButton(PDDrawContext c, NSRect frame, BOOL pressed) {
 
 // the table header background, white with a hairline under it and on its trailing edge
 void PDDrawTableHeader(PDDrawContext c, NSRect frame, BOOL highlighted) {
+   if(themed(c,@"tableHeader",highlighted ? @"pressed" : nil,frame))
+    return;
    NSRect line=PDRectFromTop(frame,c.flipped,frame.size.height-1,1);
    NSRect edge=NSMakeRect(NSMaxX(frame)-1,frame.origin.y+3,1,frame.size.height-6);
 

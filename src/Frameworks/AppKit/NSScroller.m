@@ -15,7 +15,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSInterfaceTheme.h>
+#import <AppKit/NSAppearance.h>
 
 @implementation NSScroller
 
@@ -50,6 +54,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
     _floatValue=0;
     _knobProportion=0;
     [self checkSpaceForParts];
+    [self _observePreferredStyle];
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class], sel_getName(_cmd),coder];
@@ -63,7 +68,12 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
    _floatValue=0;
    _knobProportion=0;
    [self checkSpaceForParts];
+   [self _observePreferredStyle];
    return self;
+}
+
+-(void)_observePreferredStyle {
+   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_preferredStyleChanged:) name:NSPreferredScrollerStyleDidChangeNotification object:[NSScroller class]];
 }
 
 -(BOOL)isFlipped {
@@ -108,6 +118,10 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
    [self setNeedsDisplay:YES];
 }
 
+-(void)_setVertical:(BOOL)vertical {
+   sFlags.isHoriz=vertical?NO:YES;
+}
+
 -(BOOL)isVertical {
    return sFlags.isHoriz?NO:YES;
 }
@@ -137,10 +151,16 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
     if(zeroToOneKnob<0)
         zeroToOneKnob=0;
 
+    BOOL moved=_valueSet && fabs(_floatValue-zeroToOneValue)>0.000001;
+
     _floatValue=zeroToOneValue;
    _knobProportion=zeroToOneKnob;
    if(_knobProportion>1)
     _knobProportion=1;
+   _valueSet=YES;
+   // a scroller that is shown only while scrolling shows when its value moves
+   if(moved)
+    [self flashScroller];
 
    [self setNeedsDisplay:YES];
 }
@@ -223,83 +243,138 @@ static inline float roundFloat(float value){
    return (int)value;
 }
 
--(NSRect)rectForPart:(NSScrollerPart)part {
-   NSRect bounds=[self bounds];
-   NSRect decLine=bounds;
-   NSRect incLine;
-   NSRect knobSlot=bounds;
-   NSRect knob;
-   NSRect result=NSZeroRect;
+// the metrics are those of a Mac's scrollers measured in points: regular 15 (legacy) and 16 (overlay), small and mini 11 and 14
++(CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize scrollerStyle:(NSScrollerStyle)scrollerStyle {
+   // a theme may set the width of regular legacy scroll bars
+   if(scrollerStyle==NSScrollerStyleLegacy && controlSize==NSRegularControlSize && PDThemeMetric(@"scrollerWidth")>0)
+    return PDThemeMetric(@"scrollerWidth");
+   if(scrollerStyle==NSScrollerStyleOverlay)
+    return controlSize==NSRegularControlSize?16.0:14.0;
 
-   if([self isVertical]){
-    if(_arrowsPosition==NSScrollerArrowsNone){
-     decLine=NSZeroRect;
-     incLine=NSZeroRect;
+   return controlSize==NSRegularControlSize?15.0:11.0;
+}
+
++(CGFloat)scrollerWidthForControlSize:(NSControlSize)controlSize {
+   return [self scrollerWidthForControlSize:controlSize scrollerStyle:[self preferredScrollerStyle]];
+}
+
+static NSScrollerStyle preferredStyle=-1;
+
+// overlay unless the user asks for scroll bars that are always there (AppleShowScrollBars = Always) or PD_SCROLLER_STYLE says legacy
++(NSScrollerStyle)preferredScrollerStyle {
+   if(preferredStyle<0){
+    const char *env=getenv("PD_SCROLLER_STYLE");
+    NSString   *setting=[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleShowScrollBars"];
+
+    if(env!=NULL)
+     preferredStyle=(strcmp(env,"legacy")==0)?NSScrollerStyleLegacy:NSScrollerStyleOverlay;
+    else if(setting==nil && PDThemeMetric(@"legacyScrollers")>0)
+     preferredStyle=NSScrollerStyleLegacy;   // a theme may ask for scroll bars that stay
+    else
+     preferredStyle=[setting isEqualToString:@"Always"]?NSScrollerStyleLegacy:NSScrollerStyleOverlay;
+   }
+   return preferredStyle;
+}
+
+// what Settings does when the user changes the scroll bar setting: every scroller and scroll view that follows the preference updates
+// a new theme may want scroll bars that stay, unless the user chose
++(void)_pdThemeChanged {
+   if(getenv("PD_SCROLLER_STYLE")==NULL && [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleShowScrollBars"]==nil)
+    [self _setPreferredScrollerStyle:PDThemeMetric(@"legacyScrollers")>0?NSScrollerStyleLegacy:NSScrollerStyleOverlay];
+}
+
++(void)_setPreferredScrollerStyle:(NSScrollerStyle)style {
+   NSScrollerStyle was=[self preferredScrollerStyle];
+
+   if(was!=style){
+    preferredStyle=style;
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSPreferredScrollerStyleDidChangeNotification object:[NSScroller class]];
+   }
+}
+
+-(NSScrollerStyle)scrollerStyle {
+   return _scrollerStyleExplicit?_scrollerStyle:[[self class] preferredScrollerStyle];
+}
+
+-(void)setScrollerStyle:(NSScrollerStyle)style {
+   _scrollerStyleExplicit=YES;
+   _scrollerStyle=style;
+   [self _stopFading];
+   _overlayAlpha=(style==NSScrollerStyleOverlay)?0:1;
+   _expansion=0;
+   [self setNeedsDisplay:YES];
+}
+
+-(void)_preferredStyleChanged:(NSNotification *)note {
+   if(!_scrollerStyleExplicit){
+    [self _stopFading];
+    _overlayAlpha=([self scrollerStyle]==NSScrollerStyleOverlay)?0:1;
+    _expansion=0;
+    [self setNeedsDisplay:YES];
+   }
+}
+
+-(NSScrollerKnobStyle)knobStyle {
+   return _knobStyle;
+}
+
+-(void)setKnobStyle:(NSScrollerKnobStyle)style {
+   _knobStyle=style;
+   [self setNeedsDisplay:YES];
+}
+
+-(void)setKnobProportion:(CGFloat)proportion {
+   [self setFloatValue:_floatValue knobProportion:proportion];
+}
+
+-(BOOL)_isOverlay {
+   return [self scrollerStyle]==NSScrollerStyleOverlay;
+}
+
+// scrollers have no arrows (as on a Mac since 10.7), the line parts are empty
+-(NSRect)rectForPart:(NSScrollerPart)part {
+   NSRect  bounds=[self bounds];
+   BOOL    vertical=[self isVertical];
+   BOOL    overlay=[self _isOverlay];
+   NSRect  slot=bounds;
+   NSRect  knob;
+   CGFloat slotLength,knobLength,minimum;
+   NSRect  result=NSZeroRect;
+
+   // an overlay scroller rides in a strip of 12 points at the edge away from the content, the rest of it is clear
+   if(overlay){
+    if(vertical){
+     slot.size.width=MIN(bounds.size.width,12);
+     slot.origin.x=bounds.size.width-slot.size.width;
     }
     else {
-     decLine.size.height=decLine.size.width;
-     if(decLine.size.height*2>bounds.size.height)
-      decLine.size.height=floor(bounds.size.height/2);
-
-     incLine=decLine;
-
-     if(appleScrollBarVariant(self)==NSAppleScrollBarVariantSingle){
-     incLine.origin.y=bounds.size.height-incLine.size.height;
-    knobSlot.origin.y+=decLine.size.height;
-    knobSlot.size.height-=decLine.size.height+incLine.size.height;
-     }
-     else {
-      knobSlot.size.height-=decLine.size.height+incLine.size.height;
-
-      if(_arrowsPosition==NSScrollerArrowsMaxEnd){
-       incLine.origin.y=bounds.size.height-incLine.size.height;
-       decLine.origin.y=incLine.origin.y-decLine.size.height;
-      }
-      else if(_arrowsPosition==NSScrollerArrowsMinEnd){
-       incLine.origin.y=NSMaxY(decLine);
-       knobSlot.origin.y=NSMaxY(incLine);
-      }
-     }
+     slot.size.height=MIN(bounds.size.height,12);
+     slot.origin.y=bounds.size.height-slot.size.height;
     }
+   }
 
+   slotLength=vertical?slot.size.height:slot.size.width;
+   minimum=overlay?26:20;
+   knobLength=roundFloat(slotLength*_knobProportion);
+   if(knobLength<minimum)
+    knobLength=minimum;
 
-    knob=knobSlot;
-    knob.size.height=roundFloat(knobSlot.size.height*_knobProportion);
-    if(knob.size.height<knob.size.width)
-     knob.size.height=knob.size.width;
-    knob.origin.y+=floor((knobSlot.size.height-knob.size.height)*_floatValue);
-
-    if(floor(knob.size.height)>=floor(knobSlot.size.height))
-     knob=NSZeroRect;
+   knob=slot;
+   if(vertical){
+    knob.size.height=knobLength;
+    knob.origin.y+=floor((slotLength-knobLength)*_floatValue);
    }
    else {
-    if(_arrowsPosition==NSScrollerArrowsNone){
-     decLine=NSZeroRect;
-     incLine=NSZeroRect;
-    }
-    else {
-     decLine.size.width=decLine.size.height;
-     if(decLine.size.width*2>bounds.size.width)
-      decLine.size.width=floor(bounds.size.width/2);
-
-     incLine=decLine;
-     incLine.origin.x=bounds.size.width-incLine.size.width;
-    }
-
-    knobSlot.origin.x+=decLine.size.width;
-    knobSlot.size.width-=decLine.size.width+incLine.size.width;
-
-    knob=knobSlot;
-    knob.size.width=roundFloat(knobSlot.size.width*_knobProportion);
-    if(knob.size.width<knob.size.height)
-     knob.size.width=knob.size.height;
-    knob.origin.x+=floor((knobSlot.size.width-knob.size.width)*_floatValue);
-    if(floor(knob.size.width)>=floor(knobSlot.size.width))
-     knob=NSZeroRect;
+    knob.size.width=knobLength;
+    knob.origin.x+=floor((slotLength-knobLength)*_floatValue);
    }
+   if(floor(knobLength)>=floor(slotLength))
+    knob=NSZeroRect;
 
    switch(part){
     case NSScrollerNoPart:
+    case NSScrollerIncrementLine:
+    case NSScrollerDecrementLine:
      result=NSZeroRect;
      break;
 
@@ -308,29 +383,19 @@ static inline float roundFloat(float value){
      break;
 
     case NSScrollerKnobSlot:
-     result=knobSlot;
+     result=slot;
      break;
 
-    case NSScrollerIncrementLine:
-     result=incLine;
-     break;
-
-    case NSScrollerDecrementLine:
-     result=decLine;
-     break;
-     
     case NSScrollerIncrementPage:
      result=[self frameOfIncrementPage];
      break;
-     
+
     case NSScrollerDecrementPage:
      result=[self frameOfDecrementPage];
      break;
    }
 
-   result=[self centerScanRect:result];
-
-   return result;
+   return [self centerScanRect:result];
 }
 
 -(void)checkSpaceForParts {
@@ -355,42 +420,247 @@ static inline float roundFloat(float value){
    // do nothing
 }
 
--(void)drawKnob {
-   NSRect knob=[self rectForPart:NSScrollerKnob];
+static void fillCapsule(NSRect rect,NSColor *color,CGFloat inset){
+   NSRect r=NSInsetRect(rect,inset,inset);
+   CGFloat radius=MIN(r.size.width,r.size.height)/2;
 
-   if(!NSIsEmptyRect(knob)) 
-    [[self graphicsStyle] drawScrollerKnobInRect:knob vertical:[self isVertical] highlight:_isHighlighted];
+   if(r.size.width<=0 || r.size.height<=0)
+    return;
+   [color setFill];
+   [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
+}
+
+// the outline of a capsule, one point wide, in its own colour
+static void strokeCapsuleOutline(NSRect rect,NSColor *color){
+   NSRect  inner=NSInsetRect(rect,1,1);
+   CGFloat outerRadius=MIN(rect.size.width,rect.size.height)/2;
+   CGFloat innerRadius=MIN(inner.size.width,inner.size.height)/2;
+   NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:rect xRadius:outerRadius yRadius:outerRadius];
+
+   [path appendBezierPath:[NSBezierPath bezierPathWithRoundedRect:inner xRadius:innerRadius yRadius:innerRadius]];
+   [path setWindingRule:NSEvenOddWindingRule];
+   [color setFill];
+   [path fill];
 }
 
 -(void)drawArrow:(NSScrollerArrow)arrow highlight:(BOOL)highlight {
-   NSRect rect=(arrow==NSScrollerIncrementArrow)?[self rectForPart:NSScrollerIncrementLine]:[self rectForPart:NSScrollerDecrementLine];
-   
-   [[self graphicsStyle] drawScrollerButtonInRect:rect enabled:[self isEnabled] pressed:highlight vertical:[self isVertical] upOrLeft:(arrow!=NSScrollerIncrementArrow)];
- }
+}
 
+// the knob of a legacy scroller: a grey capsule across the middle of the track
+-(void)_drawLegacyKnob {
+   NSRect  knob=[self rectForPart:NSScrollerKnob];
+   BOOL    vertical=[self isVertical];
+   CGFloat thickness=vertical?[self bounds].size.width:[self bounds].size.height;
+   CGFloat width=roundFloat(thickness*8/15);
+   CGFloat far=roundFloat(thickness*3/15);
+   NSRect  drawn;
+
+   if(NSIsEmptyRect(knob))
+    return;
+   if(PDThemeDrawPart(@"scrollBarKnob",[NSString stringWithFormat:@"%@%@",vertical?@"vertical":@"horizontal",(_isHighlighted||_dragging)?@".pressed":@""],knob,[self isFlipped],[[self effectiveAppearance] _isDark]))
+    return;
+   if(vertical)
+    drawn=NSMakeRect(thickness-width-far,knob.origin.y+1,width,knob.size.height-2);
+   else
+    drawn=NSMakeRect(knob.origin.x+1,thickness-width-far,knob.size.width-2,width);
+   fillCapsule(drawn,[NSColor colorWithCalibratedWhite:(_isHighlighted||_dragging)?0.52:0.76 alpha:1],0);
+}
+
+-(void)drawKnob {
+   if([self _isOverlay])
+    [self _drawOverlayKnob];
+   else
+    [self _drawLegacyKnob];
+}
+
+// a flat light track with a light line along the edge next to the content, as legacy scrollers draw it
+-(void)_drawLegacyTrack {
+   NSRect  bounds=[self bounds];
+   BOOL    vertical=[self isVertical];
+   CGFloat tones[3]={232.0/255,248.0/255,249.0/255};
+
+   if(PDThemeDrawPart(@"scrollBarTrack",vertical?@"vertical":@"horizontal",bounds,[self isFlipped],[[self effectiveAppearance] _isDark]))
+    return;
+
+   [[NSColor colorWithCalibratedWhite:250.0/255 alpha:1] setFill];
+   NSRectFill(bounds);
+   for(int i=0;i<3;i++){
+    [[NSColor colorWithCalibratedWhite:tones[i] alpha:1] setFill];
+    if(vertical)
+     NSRectFill(NSMakeRect(bounds.origin.x+i,bounds.origin.y,1,bounds.size.height));
+    else
+     NSRectFill(NSMakeRect(bounds.origin.x,bounds.origin.y+i,bounds.size.width,1));
+   }
+   [[NSColor colorWithCalibratedWhite:237.0/255 alpha:1] setFill];
+   if(vertical)
+    NSRectFill(NSMakeRect(NSMaxX(bounds)-1,bounds.origin.y,1,bounds.size.height));
+   else
+    NSRectFill(NSMakeRect(bounds.origin.x,NSMaxY(bounds)-1,bounds.size.width,1));
+}
+
+// the knob in the colours a Mac's overlay scroller has: dark with a faint light outline, or light with a faint dark one
+-(BOOL)_knobIsLight {
+   if(_knobStyle==NSScrollerKnobStyleLight)
+    return YES;
+   if(_knobStyle==NSScrollerKnobStyleDark)
+    return NO;
+   // the default knob follows what is behind it
+   NSView *view=[self superview];
+
+   while(view!=nil){
+    if([view respondsToSelector:@selector(backgroundColor)] && [view respondsToSelector:@selector(drawsBackground)] && [(id)view drawsBackground]){
+     NSColor *color=[[(id)view backgroundColor] colorUsingColorSpaceName:NSCalibratedWhiteColorSpace];
+
+     if(color!=nil)
+      return [color whiteComponent]<0.4;
+     break;
+    }
+    view=[view superview];
+   }
+   return NO;
+}
+
+-(void)_drawOverlayKnob {
+   NSRect  knob=[self rectForPart:NSScrollerKnob];
+   BOOL    vertical=[self isVertical];
+   CGFloat thickness=vertical?[self bounds].size.width:[self bounds].size.height;
+   CGFloat outer=MIN(thickness,9+3*_expansion);
+   CGFloat near=thickness-outer-(1-_expansion);
+   BOOL    light=[self _knobIsLight];
+   CGFloat alpha=_overlayAlpha;
+   NSRect  drawn;
+
+   if(NSIsEmptyRect(knob) || alpha<=0.004)
+    return;
+   if(vertical)
+    drawn=NSMakeRect(near,knob.origin.y,outer,knob.size.height);
+   else
+    drawn=NSMakeRect(knob.origin.x,near,knob.size.width,outer);
+   // a theme's overlay knob fades in and out like PD's
+   if(PDThemeDrawPartWithAlpha(@"overlayScrollerKnob",[NSString stringWithFormat:@"%@%@",vertical?@"vertical":@"horizontal",light?@".light":@""],drawn,[self isFlipped],[[self effectiveAppearance] _isDark],alpha))
+    return;
+   CGFloat coreAlpha=((_isHighlighted||_dragging)?0.6:0.5)*alpha;
+   NSColor *core=[NSColor colorWithCalibratedWhite:light?1:0 alpha:coreAlpha];
+   NSColor *ring=[NSColor colorWithCalibratedWhite:light?0:1 alpha:(light?0.18:0.15)*alpha];
+
+   fillCapsule(drawn,core,1);
+   strokeCapsuleOutline(drawn,ring);
+}
+
+// the track an overlay scroller shows while it is widened: a faint strip with a line along its content side
+-(void)_drawOverlayTrack {
+   NSRect  slot=[self rectForPart:NSScrollerKnobSlot];
+   BOOL    vertical=[self isVertical];
+   CGFloat e=_expansion*_overlayAlpha;
+
+   if(e<=0.004)
+    return;
+   if(PDThemeDrawPartWithAlpha(@"overlayScrollerTrack",vertical?@"vertical":@"horizontal",slot,[self isFlipped],[[self effectiveAppearance] _isDark],e))
+    return;
+   [[NSColor colorWithCalibratedWhite:0 alpha:0.05*e] setFill];
+   NSRectFillUsingOperation(slot,NSCompositeSourceOver);
+   [[NSColor colorWithCalibratedWhite:0 alpha:0.1*e] setFill];
+   if(vertical)
+    NSRectFillUsingOperation(NSMakeRect(slot.origin.x,slot.origin.y,1,slot.size.height),NSCompositeSourceOver);
+   else
+    NSRectFillUsingOperation(NSMakeRect(slot.origin.x,slot.origin.y,slot.size.width,1),NSCompositeSourceOver);
+}
+
+-(BOOL)isOpaque {
+   return ![self _isOverlay];
+}
 
 -(void)drawRect:(NSRect)rect {
-   NSRect decPage=[self rectForPart:NSScrollerDecrementPage];
-   NSRect incPage=[self rectForPart:NSScrollerIncrementPage];
-   NSRect slot=[self rectForPart:NSScrollerKnobSlot];
-   NSRect knob=[self rectForPart:NSScrollerKnob];
-   BOOL   high;
+   if([self _isOverlay]){
+    if(![self isEnabled] || _overlayAlpha<=0.004)
+     return;
+    [self _drawOverlayTrack];
+    [self _drawOverlayKnob];
+    return;
+   }
+   [self _drawLegacyTrack];
+   if([self isEnabled])
+    [self _drawLegacyKnob];
+}
 
-   high=(_hitPart==NSScrollerIncrementLine) && _isHighlighted;
-   [self drawArrow:NSScrollerIncrementArrow highlight:high];
-   high=(_hitPart==NSScrollerDecrementLine) && _isHighlighted;
-   [self drawArrow:NSScrollerDecrementArrow highlight:high];
+// overlay scrollers show while the content scrolls, stay for a second, then fade; the pointer over one keeps it and widens it
+-(void)_startFading {
+   if(_fadeTimer==nil){
+    _fadeStamp=[NSDate timeIntervalSinceReferenceDate];
+    _fadeTimer=[[NSTimer timerWithTimeInterval:1.0/60 target:self selector:@selector(_fadeTick:) userInfo:nil repeats:YES] retain];
+    [[NSRunLoop currentRunLoop] addTimer:_fadeTimer forMode:NSRunLoopCommonModes];
+   }
+}
 
-   if(!NSIsEmptyRect(decPage))
-    [[self graphicsStyle] drawScrollerTrackInRect:decPage vertical:[self isVertical] upOrLeft:YES];
+-(void)_stopFading {
+   [_fadeTimer invalidate];
+   [_fadeTimer release];
+   _fadeTimer=nil;
+}
 
-   if(!NSIsEmptyRect(incPage))
-    [[self graphicsStyle] drawScrollerTrackInRect:incPage vertical:[self isVertical] upOrLeft:NO];
+-(void)_fadeTick:(NSTimer *)timer {
+   NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+   CGFloat        dt=now-_fadeStamp;
+   BOOL           holding=_hovering || _dragging || now<_hideDeadline;
+   CGFloat        was=_overlayAlpha,wasExpansion=_expansion;
+   CGFloat        wantExpansion=(_hovering || _dragging)?1:0;
 
-   if(NSIsEmptyRect(knob) && !NSIsEmptyRect(slot))
-    [[self graphicsStyle] drawScrollerTrackInRect:slot vertical:[self isVertical]];
+   _fadeStamp=now;
+   if(holding)
+    _overlayAlpha=MIN(1,_overlayAlpha+dt/0.12);
+   else
+    _overlayAlpha=MAX(0,_overlayAlpha-dt/0.25);
+   if(_expansion<wantExpansion)
+    _expansion=MIN(wantExpansion,_expansion+dt/0.1);
+   else if(_expansion>wantExpansion)
+    _expansion=MAX(wantExpansion,_expansion-dt/0.1);
+   if(was!=_overlayAlpha || wasExpansion!=_expansion)
+    [self setNeedsDisplay:YES];
+   if(!holding && _overlayAlpha<=0 && _expansion==wantExpansion)
+    [self _stopFading];
+}
 
-   [self drawKnob];
+-(void)flashScroller {
+   if(![self _isOverlay] || ![self isEnabled])
+    return;
+   _hideDeadline=[NSDate timeIntervalSinceReferenceDate]+1.0;
+   [self _startFading];
+}
+
+-(void)updateTrackingAreas {
+   [super updateTrackingAreas];
+   if(_trackingArea==nil){
+    _trackingArea=[[NSTrackingArea alloc] initWithRect:[self bounds] options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInActiveApp|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+   }
+}
+
+-(void)mouseEntered:(NSEvent *)event {
+   if(![self _isOverlay] || ![self isEnabled])
+    return;
+   _hovering=YES;
+   [self _startFading];
+}
+
+-(void)mouseExited:(NSEvent *)event {
+   _hovering=NO;
+   if([self _isOverlay]){
+    _hideDeadline=[NSDate timeIntervalSinceReferenceDate]+1.0;
+    [self _startFading];
+   }
+}
+
+-(void)viewDidMoveToWindow {
+   [super viewDidMoveToWindow];
+   if([self window]==nil)
+    [self _stopFading];
+}
+
+-(void)dealloc {
+   [[NSNotificationCenter defaultCenter] removeObserver:self];
+   [self _stopFading];
+   [_trackingArea release];
+   [super dealloc];
 }
 
 -(NSScrollerPart)hitPart {
@@ -421,6 +691,8 @@ static inline float roundFloat(float value){
    float   totalSize;
    float   startFloatValue=_floatValue;
 
+   _dragging=YES;
+   [self _startFading];
    if([self isVertical])
     totalSize=slotRect.size.height-knobRect.size.height;
    else
@@ -453,6 +725,9 @@ static inline float roundFloat(float value){
     [self sendAction:_action to:_target];
 
    }while([event type]!=NSLeftMouseUp);
+   _dragging=NO;
+   _hideDeadline=[NSDate timeIntervalSinceReferenceDate]+1.0;
+   [self setNeedsDisplay:YES];
 }
 
 -(void)trackScrollButtons:(NSEvent *)event {

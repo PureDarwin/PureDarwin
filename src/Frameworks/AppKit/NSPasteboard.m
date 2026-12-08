@@ -460,6 +460,8 @@ static void PDSendSelection(const char *mimeType,int fd) {
 -(id)propertyListForType:(NSString *)type {
 	NSData* data = [self dataForType: type];
 	NSString* errorDesc = nil;
+	if (data == nil)
+		return nil;
 	id plist = [NSPropertyListSerialization propertyListFromData: data mutabilityOption: NSPropertyListImmutable format: NULL errorDescription: &errorDesc];
 	if (plist && errorDesc == nil) {
 		return plist;

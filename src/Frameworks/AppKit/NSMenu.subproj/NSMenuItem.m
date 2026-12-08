@@ -15,6 +15,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSEvent.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+OBJC_EXPORT id objc_storeWeak(id *location, id obj);
+OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
+
 @implementation NSMenuItem
 
 +(NSMenuItem *)separatorItem {
@@ -96,6 +99,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)dealloc {
+   objc_storeWeak(&_target, nil);
    [_view release];
     [_title release];
    [_atitle release];
@@ -124,6 +128,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     copy->_offStateImage=[_offStateImage retain];
     copy->_representedObject=[_representedObject retain];
     copy->_view=[_view retain];
+    copy->_target=nil;
+    [copy setTarget:_target];
     return copy;
 }
 
@@ -171,6 +177,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(int)state {
     return _state;
+}
+
+-(NSString *)userKeyEquivalent {
+   return @"";
 }
 
 -(NSString *)keyEquivalent {
@@ -227,6 +237,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTitle:(NSString *)title {
+    // menu delegates set the same titles on every update, only a real change goes out to the menu bar
+    if(title==_title || [title isEqualToString:_title])
+     return;
     title=[title copy];
     [_title release];
     _title=title;
@@ -251,7 +264,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTarget:(id)target {
-   _target=target;
+   if (target == nil || objc_storeWeakOrNil(&_target, target) == nil) {
+      objc_storeWeak(&_target, nil);
+      _target=target;
+   }
 }
 
 -(void)setAction:(SEL)action {
@@ -261,6 +277,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setIndentationLevel:(NSInteger)indentationLevel
 {
     _indentationLevel = indentationLevel;
+}
+
+// NSUserInterfaceItemIdentification, kept beside the item so subclasses keep their ivar layout
+static char identifierKey;
+
+-(NSString *)identifier {
+   return objc_getAssociatedObject(self,&identifierKey);
+}
+
+-(void)setIdentifier:(NSString *)identifier {
+   objc_setAssociatedObject(self,&identifierKey,identifier,OBJC_ASSOCIATION_COPY);
 }
 
 -(void)setTag:(int)tag {

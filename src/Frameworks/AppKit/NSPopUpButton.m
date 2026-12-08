@@ -263,14 +263,36 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 @implementation NSPopUpButton (BindingSupport)
 
 -(void)_setItemValues:(NSArray *)values forKey:(NSString *)key {
-
-    [_cell removeAllItems];
-    [_cell addItemsWithTitles:values];
-    
-	if ([self indexOfSelectedItem] >= values.count) {
+	NSUInteger count = [values isKindOfClass:[NSArray class]] ? [values count] : 0;
+	if (count > 0 && (NSUInteger)[self numberOfItems] == count) {
+		for (NSUInteger i = 0; i < count; i++) {
+			id v = [values objectAtIndex:i];
+			NSString *title = [v isKindOfClass:[NSString class]] ? (NSString *)v : [v description];
+			[[_cell itemAtIndex:(NSInteger)i] setTitle:title ? title : @""];
+		}
+	} else {
+		NSMutableArray *oldObjects = [NSMutableArray arrayWithCapacity:[self numberOfItems]];
+		for (NSInteger i = 0; i < [self numberOfItems]; i++) {
+			id rep = [[_cell itemAtIndex:i] representedObject];
+			[oldObjects addObject:rep ? rep : [NSNull null]];
+		}
+		[_cell removeAllItems];
+		for (NSUInteger i = 0; i < count; i++) {
+			id v = [values objectAtIndex:i];
+			NSString *title = [v isKindOfClass:[NSString class]] ? (NSString *)v : [v description];
+			[_cell addItemWithTitle:title ? title : @""];
+			if (i < [oldObjects count]) {
+				id rep = [oldObjects objectAtIndex:i];
+				if (rep != [NSNull null])
+					[[_cell lastItem] setRepresentedObject:rep];
+			}
+		}
+	}
+	if ([self indexOfSelectedItem] >= [self numberOfItems]) {
 		[self selectItem:nil];
 	}
 	[self synchronizeTitleAndSelectedItem];
+	[self setNeedsDisplay:YES];
 }
 
 -(id)_contentValues
@@ -278,18 +300,17 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 	return [self valueForKeyPath:@"itemArray.title"];
 }
 
-// FIXME: is it contentValues or contentObjects, or both?
 -(void)_setContentValues:(NSArray*)values
 {
 	[self _setItemValues:values forKey:@"title"];
 }
 
 -(id)_contentObjects {
-	return [self valueForKeyPath:@"itemArray.title"];
+	return [self valueForKeyPath:@"itemArray.representedObject"];
 }
 
 -(void)_setContentObjects:(NSArray *)objects {
-	[self _setItemValues:objects forKey:@"title"];
+	[self _setContent:objects];
 }
 
 -(id)_content
@@ -299,12 +320,52 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 
 -(void)_setContent:(NSArray*)values
 {
-	[self _setItemValues:values forKey:@"representedObject"];
-	if(![self _binderForBinding:@"contentValues"])
-	{
-		[self _setItemValues: [values valueForKey: @"description"] forKey:@"title"];
+	NSUInteger count = [values isKindOfClass:[NSArray class]] ? [values count] : 0;
+	if (count > 0 && [self infoForBinding:@"contentValues"] != nil && (NSUInteger)[self numberOfItems] == count) {
+		for (NSUInteger i = 0; i < count; i++) {
+			[[_cell itemAtIndex:(NSInteger)i] setRepresentedObject:[values objectAtIndex:i]];
+		}
+	} else {
+		[_cell removeAllItems];
+		for (NSUInteger i = 0; i < count; i++) {
+			id obj = [values objectAtIndex:i];
+			NSString *title = [obj isKindOfClass:[NSString class]] ? (NSString *)obj : [obj description];
+			[_cell addItemWithTitle:title ? title : @""];
+			[[_cell lastItem] setRepresentedObject:obj];
+		}
 	}
+	if ([self indexOfSelectedItem] >= [self numberOfItems]) {
+		[self selectItem:nil];
+	}
+	[self synchronizeTitleAndSelectedItem];
+	[self setNeedsDisplay:YES];
 }
+
+-(id)content { return [self _content]; }
+-(void)setContent:(NSArray *)values { [self _setContent:values]; }
+
+-(id)contentValues { return [self _contentValues]; }
+-(void)setContentValues:(NSArray *)values { [self _setContentValues:values]; }
+
+-(id)contentObjects { return [self _contentObjects]; }
+-(void)setContentObjects:(NSArray *)objects { [self _setContentObjects:objects]; }
+
+-(id)selectedObject { return [[_cell selectedItem] representedObject]; }
+-(void)setSelectedObject:(id)obj {
+	NSInteger idx = [_cell indexOfItemWithRepresentedObject:obj];
+	if (idx >= 0) [_cell selectItemAtIndex:idx];
+	else [_cell selectItem:nil];
+	[self synchronizeTitleAndSelectedItem];
+}
+
+-(id)selectedValue { return [self _selectedValue]; }
+-(void)setSelectedValue:(id)value { [self _setSelectedValue:value]; }
+
+-(NSInteger)selectedIndex { return (NSInteger)[self _selectedIndex]; }
+-(void)setSelectedIndex:(NSInteger)idx { [self _setSelectedIndex:(NSUInteger)idx]; }
+
+-(NSInteger)selectedTag { return [self _selectedTag]; }
+-(void)setSelectedTag:(NSInteger)tag { [self _setSelectedTag:tag]; }
 
 
 -(NSInteger)_selectedTag {

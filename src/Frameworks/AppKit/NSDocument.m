@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSSavePanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
-#import <AppKit/NSFileWrapper.h>
+#import <Foundation/NSFileWrapper.h>
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSPageLayout.h>
 #import <AppKit/NSPrintInfo.h>
@@ -27,6 +27,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(id)makeUntitledDocumentOfType:(NSString *)type error:(NSError **)outError; // AppKit/NSDocumentController.m
 @end
 
+// in NSDocumentController.m
+extern NSArray *NSDocumentTypeNamesForInfo(NSDictionary *info);
+
 @implementation NSDocument
 
 static int untitled_document_number = 0;
@@ -36,7 +39,7 @@ static int untitled_document_number = 0;
    NSArray        *knownDocTypes = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
    NSMutableArray *readableTypes = [NSMutableArray array];
    NSDictionary   *typeDict;
-   NSString       *typeName, *typeRole;
+   NSString       *typeRole;
 
    for (i = 0; i < [knownDocTypes count]; i++)
    {
@@ -45,9 +48,7 @@ static int untitled_document_number = 0;
       if (NSClassFromString((NSString *)[typeDict objectForKey:@"NSDocumentClass"]) == self &&
           ([typeRole isEqualToString:@"Viewer"] || [typeRole isEqualToString:@"Editor"]))
       {
-         typeName = [typeDict objectForKey:@"CFBundleTypeName"];
-         if (typeName)
-            [readableTypes addObject:typeName];
+         [readableTypes addObjectsFromArray:NSDocumentTypeNamesForInfo(typeDict)];
       }
    }
 
@@ -59,7 +60,6 @@ static int untitled_document_number = 0;
    NSArray        *knownDocTypes = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
    NSMutableArray *writableTypes = [NSMutableArray array];
    NSDictionary   *typeDict;
-   NSString       *typeName;
 
    for (i = 0; i < [knownDocTypes count]; i++)
    {
@@ -67,9 +67,7 @@ static int untitled_document_number = 0;
       if (NSClassFromString((NSString *)[typeDict objectForKey:@"NSDocumentClass"]) == self &&
           [(NSString *)[typeDict objectForKey:@"CFBundleTypeRole"] isEqualToString:@"Editor"])
       {
-         typeName = [typeDict objectForKey:@"CFBundleTypeName"];
-         if (typeName)
-            [writableTypes addObject:typeName];
+         [writableTypes addObjectsFromArray:NSDocumentTypeNamesForInfo(typeDict)];
       }
    }
 
@@ -87,7 +85,7 @@ static int untitled_document_number = 0;
       typeDict = [knownDocTypes objectAtIndex:i];
       result  |= NSClassFromString((NSString *)[typeDict objectForKey:@"NSDocumentClass"]) == self &&
                  [(NSString *)[typeDict objectForKey:@"CFBundleTypeRole"] isEqualToString:@"Editor"] &&
-                 [(NSString *)[typeDict objectForKey:@"CFBundleTypeName"] isEqualToString:type];
+                 [NSDocumentTypeNamesForInfo(typeDict) containsObject:type];
    }
 
    return result;
@@ -139,7 +137,7 @@ static int untitled_document_number = 0;
        [self setFileURL:url];
        [self setFileType:type];
     if(![self readFromURL:url ofType:type error:error]){
-     [self dealloc];
+     [self release];
      return nil;
     }
    }
@@ -153,7 +151,7 @@ static int untitled_document_number = 0;
     [self setFileType:type];
    if(contentsURL!=nil){
     if(![self readFromURL:contentsURL ofType:type error:error]){
-     [self dealloc];
+     [self release];
      return nil;
     }
    }
@@ -1018,7 +1016,7 @@ forSaveOperation:(NSSaveOperationType)operation
                        NSLocalizedStringFromTableInBundle(@"Can't open file '%@'. Error = %@", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                        NSLocalizedStringFromTableInBundle(@"OK", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                        nil, nil, path, error);
-    [self dealloc];
+    [self release];
     return nil;
    }
    [self _updateFileModificationDate];
@@ -1040,7 +1038,7 @@ forSaveOperation:(NSSaveOperationType)operation
                         NSLocalizedStringFromTableInBundle(@"Can't open file '%@'. Error = %@", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                         NSLocalizedStringFromTableInBundle(@"OK", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                         nil, nil, url, error);
-    [self dealloc];
+    [self release];
     return nil;
    }
    [self _updateFileModificationDate];
@@ -1102,12 +1100,12 @@ forSaveOperation:(NSSaveOperationType)operation
    return NO;
 }
 
--(int)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView {
+-(NSModalResponse)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView {
    NSUnimplementedMethod();
    return 0;
 }
 
--(int)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
+-(NSModalResponse)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
    return [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
 }
 
@@ -1340,6 +1338,41 @@ forSaveOperation:(NSSaveOperationType)operation
 
 -(void)duplicateDocument:(id)sender {
    [self duplicateAndReturnError:NULL];
+}
+
+// file access is not coordinated with other processes, each block runs at once on this thread
+-(void)performSynchronousFileAccessUsingBlock:(void (^)(void))block {
+   block();
+}
+
+-(void)performAsynchronousFileAccessUsingBlock:(void (^)(void (^fileAccessCompletionHandler)(void)))block {
+   block(^{});
+}
+
+-(void)continueActivityUsingBlock:(void (^)(void))block {
+   block();
+}
+
+-(void)continueAsynchronousWorkOnMainThreadUsingBlock:(void (^)(void))block {
+   block();
+}
+
+-(BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation {
+   return NO;
+}
+
+-(void)saveToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation completionHandler:(void (^)(NSError *errorOrNil))handler {
+   NSError *error=nil;
+   BOOL     saved=[self saveToURL:url ofType:type forSaveOperation:operation error:&error];
+
+   if(handler!=nil)
+    handler(saved?nil:(error!=nil?error:[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil]));
+}
+
+// there is no autosave, so there is nothing to wait for
+-(void)autosaveWithImplicitCancellability:(BOOL)implicitlyCancellable completionHandler:(void (^)(NSError *errorOrNil))handler {
+   if(handler!=nil)
+    handler(nil);
 }
 
 @end

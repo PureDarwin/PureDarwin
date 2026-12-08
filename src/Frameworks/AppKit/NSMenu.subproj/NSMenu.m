@@ -37,6 +37,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSMenuItem *)_trackFromEvent:(NSEvent *)event;
 @end
 
+OBJC_EXPORT id objc_storeWeak(id *location, id obj);
+OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
+
 @implementation NSMenu
 
 // the bar belongs to the MenuBar process, its height is what the main screen reserves at the top
@@ -106,6 +109,9 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
     frame.origin.y=NSMaxY(visible)-frame.size.height+16;
    if(NSMinY(frame)+16<NSMinY(visible))
     frame.origin.y=NSMinY(visible)-16;
+   // past the right edge it opens to the left of the location instead, as macOS does
+   if(NSMaxX(frame)-16>NSMaxX(visible))
+    frame.origin.x=MAX(NSMinX(visible),screenPoint.x-(frame.size.width-32))-16;
 
    NSWindow *window=[[NSWindow alloc] initWithContentRect:frame
                                                 styleMask:NSBorderlessWindowMask
@@ -152,10 +158,14 @@ static BOOL menuBarVisible=YES;
 }
 
 +(void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view {
-   /* Now that NSMenuView exists, a context menu is a popup at the click. */
-   [menu popUpMenuPositioningItem:nil
-                      atLocation:[event locationInWindow]
-                          inView:nil];
+   // the click is in window coordinates, the view takes it to the screen
+   NSPoint location=[event locationInWindow];
+
+   if(view!=nil)
+    location=[view convertPoint:location fromView:nil];
+   else if([event window]!=nil)
+    location=[[event window] convertBaseToScreen:location];
+   [menu popUpMenuPositioningItem:nil atLocation:location inView:view];
 }
 
 
@@ -212,6 +222,7 @@ static BOOL menuBarVisible=YES;
 }
 
 -(void)dealloc {
+   objc_storeWeak(&_delegate, nil);
    [_title release];
    [_name release];
    [_itemArray makeObjectsPerformSelector:@selector(_setMenu:) withObject:nil];
@@ -224,11 +235,21 @@ static BOOL menuBarVisible=YES;
 	NSMenu *copy=[[self class] allocWithZone:zone];
 	memcpy((char *)copy+sizeof(Class),(char *)self+sizeof(Class),class_getInstanceSize([NSMenu class])-sizeof(Class));
 	
+	copy->_delegate=nil;
+	[copy setDelegate:_delegate];
 	copy->_title=[_title copyWithZone:zone];
 	copy->_name=[_name copyWithZone:zone];
 	copy->_itemArray = [[NSMutableArray alloc] init];
 	for (NSMenuItem *item in _itemArray) {
-		[copy addItem: [[item copyWithZone:zone] autorelease]];
+		NSMenuItem *itemCopy=[item copyWithZone:zone];
+
+		// an item that cannot copy itself is left out rather than failing the whole menu
+		if(itemCopy==nil){
+			NSLog(@"NSMenu copy: a %s item did not copy",class_getName(object_getClass(item)));
+			continue;
+		}
+		[copy addItem: itemCopy];
+		[itemCopy release];
     }
 	
 	return copy;
@@ -444,9 +465,20 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 -(void)sizeToFit {
 }
 
+// menus inside -update now: a delegate's menuNeedsUpdate: may update the menu itself, as Chrome's does
+static NSMutableArray *pdMenusUpdating;
+
 -(void)update {
+    // macOS sends menuNeedsUpdate: as a menu opens, the menu bar here is in another process, so it goes out
+    // before each publish, once per menu at a time
     if ([_delegate respondsToSelector:@selector(menuNeedsUpdate:)]) {
+        if (pdMenusUpdating == nil)
+            pdMenusUpdating = [NSMutableArray new];
+        if ([pdMenusUpdating indexOfObjectIdenticalTo:self] != NSNotFound)
+            return;
+        [pdMenusUpdating addObject:self];
         [_delegate menuNeedsUpdate:self];
+        [pdMenusUpdating removeObjectIdenticalTo:self];
     }
 
     int i,count=[_itemArray count];
@@ -546,7 +578,10 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
 
 - (void)setDelegate:(id <NSMenuDelegate>)object
 {
-	_delegate = object;
+	if (object == nil || objc_storeWeakOrNil(&_delegate, object) == nil) {
+		objc_storeWeak(&_delegate, nil);
+		_delegate = object;
+	}
 }
 
 - (id<NSMenuDelegate>)delegate
@@ -587,3 +622,19 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
 @end
 
 NSString * const NSMenuWillSendActionNotification=@"NSMenuWillSendActionNotification";
+
+@implementation NSMenu (NSMenuProperties)
+
+// no partial update is tracked, so everything is reported as needing one
+-(NSMenuProperties)propertiesToUpdate {
+   return NSMenuPropertyItemTitle|NSMenuPropertyItemAttributedTitle|NSMenuPropertyItemKeyEquivalent|NSMenuPropertyItemImage|NSMenuPropertyItemEnabled|NSMenuPropertyItemAccessibilityDescription;
+}
+
+
+-(void)setItemArray:(NSArray *)items {
+    [self removeAllItems];
+    for (NSMenuItem *item in items)
+        [self addItem:item];
+}
+
+@end

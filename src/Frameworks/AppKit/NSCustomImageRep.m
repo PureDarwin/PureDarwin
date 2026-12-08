@@ -9,12 +9,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSCustomImageRep.h>
 
-@implementation NSCustomImageRep
+@implementation NSCustomImageRep {
+   BOOL (^_drawingHandler)(NSRect);
+   BOOL _flipped;
+}
 
 -initWithDrawSelector:(SEL)selector delegate:delegate {
    _drawSelector=selector;
    _delegate=delegate;
    return self;
+}
+
+-(instancetype)initWithSize:(NSSize)size flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler {
+   self=[super init];
+   if(self!=nil){
+      [self setSize:size];
+      _flipped=drawingHandlerShouldBeCalledWithFlippedContext;
+      _drawingHandler=[drawingHandler copy];
+   }
+   return self;
+}
+
+-(void)dealloc {
+   [_drawingHandler release];
+   [super dealloc];
+}
+
+-(BOOL (^)(NSRect))drawingHandler {
+   return _drawingHandler;
 }
 
 -(SEL)drawSelector {
@@ -26,6 +48,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)draw {
+   if(_drawingHandler!=nil){
+      NSSize size=[self size];
+      return _drawingHandler(NSMakeRect(0, 0, size.width, size.height));
+   }
    [_delegate performSelector:_drawSelector withObject:self];
    return YES;
 }

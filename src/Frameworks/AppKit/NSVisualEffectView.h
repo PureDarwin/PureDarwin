@@ -5,6 +5,9 @@
 
 @class NSImage;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
     NSVisualEffectMaterialTitlebar = 3,
     NSVisualEffectMaterialSelection = 4,
@@ -54,3 +57,6 @@ typedef NS_ENUM(NSInteger, NSVisualEffectState) {
 @property(readonly) NSInteger interiorBackgroundStyle;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

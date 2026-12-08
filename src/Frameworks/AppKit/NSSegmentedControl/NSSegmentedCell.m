@@ -196,6 +196,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setSelected:(BOOL)flag forSegment:(NSInteger)segment {
+   if(segment<0 || (NSUInteger)segment>=[_segments count])
+    return;
    [self willChangeValueForKey:@"selectedSegment"];
    _selectedSegment=NSNotFound;  // will be recomputed in -selectedSegment
    [[_segments objectAtIndex:segment] setSelected:flag];
@@ -206,8 +208,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    for(NSSegmentItem *item in _segments)
     [item setSelected:NO];
 
-   _selectedSegment=segment;
-   [[_segments objectAtIndex:segment] setSelected:YES];
+   if(segment>=0 && (NSUInteger)segment<[_segments count]){
+    _selectedSegment=segment;
+    [[_segments objectAtIndex:segment] setSelected:YES];
+   } else {
+    _selectedSegment=-1;
+   }
 }
 
 -(void)makeNextSegmentKey {

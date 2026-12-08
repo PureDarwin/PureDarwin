@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSView.h>
+#import <AppKit/NSScroller.h>
 
 @class NSClipView, NSScroller, NSColor, NSRulerView;
 
@@ -32,6 +33,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _rulersVisible;
     BOOL _scrollsDynamically;
     BOOL _autohidesScrollers;
+    NSScrollerStyle _scrollerStyle;
+    BOOL _scrollerStyleExplicit;
+    NSScrollerKnobStyle _scrollerKnobStyle;
+    BOOL _tiling,_tilePending;
     NSCursor *_documentCursor;
 }
 
@@ -93,6 +98,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setScrollsDynamically:(BOOL)flag;
 - (void)setDocumentCursor:(NSCursor *)cursor;
 - (void)setAutohidesScrollers:(BOOL)value;
+
+- (NSScrollerStyle)scrollerStyle;
+- (void)setScrollerStyle:(NSScrollerStyle)style;
+- (NSScrollerKnobStyle)scrollerKnobStyle;
+- (void)setScrollerKnobStyle:(NSScrollerKnobStyle)style;
+- (void)flashScrollers;
 
 - (void)tile;
 - (void)reflectScrolledClipView:(NSClipView *)clipView;

@@ -9,6 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSSliderCell.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSSlider : NSControl
 
 - (double)minValue;
@@ -44,3 +47,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (instancetype)sliderWithValue:(double)value minValue:(double)minValue maxValue:(double)maxValue target:(id)target action:(SEL)action;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

@@ -9,30 +9,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 APPKIT_EXPORT NSString *const NSPasteboardNameFind;
 APPKIT_EXPORT NSString *const NSPasteboardNameDrag;
-APPKIT_EXPORT NSString *const NSPasteboardTypePNG;
-APPKIT_EXPORT NSString *const NSPasteboardTypeSound;
-APPKIT_EXPORT NSString *const NSPasteboardTypeMultipleTextSelection;
-APPKIT_EXPORT NSString *const NSPasteboardTypeTextFinderOptions;
+typedef NSString *NSPasteboardType NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSPasteboard.PasteboardType);
+
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypePNG NS_SWIFT_NAME(NSPasteboard.PasteboardType.png);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeSound NS_SWIFT_NAME(NSPasteboard.PasteboardType.sound);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeMultipleTextSelection NS_SWIFT_NAME(NSPasteboard.PasteboardType.multipleTextSelection);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeTextFinderOptions NS_SWIFT_NAME(NSPasteboard.PasteboardType.textFinderOptions);
 APPKIT_EXPORT NSString *const NSHTMLPboardType;
 
 // New Pasteboard Types (added in 10.6) and interchangeable with the old pasteboard types in Cocotron
-APPKIT_EXPORT NSString *const NSPasteboardTypeString;
-APPKIT_EXPORT NSString *const NSPasteboardTypeFileURL;
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeString NS_SWIFT_NAME(NSPasteboard.PasteboardType.string);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeFileURL NS_SWIFT_NAME(NSPasteboard.PasteboardType.fileURL);
 // the options of -readObjectsForClasses:options:
 APPKIT_EXPORT NSString *const NSPasteboardURLReadingFileURLsOnlyKey;
 APPKIT_EXPORT NSString *const NSPasteboardURLReadingContentsConformToTypesKey;
-APPKIT_EXPORT NSString *const NSPasteboardTypeURL;
-APPKIT_EXPORT NSString *const NSPasteboardTypePDF;
-APPKIT_EXPORT NSString *const NSPasteboardTypeTIFF;
-APPKIT_EXPORT NSString *const NSPasteboardTypeRTF;
-APPKIT_EXPORT NSString *const NSPasteboardTypeRTFD;
-APPKIT_EXPORT NSString *const NSPasteboardTypeHTML;
-APPKIT_EXPORT NSString *const NSPasteboardTypeTabularText;
-APPKIT_EXPORT NSString *const NSPasteboardTypeFont;
-APPKIT_EXPORT NSString *const NSPasteboardTypeRuler;
-APPKIT_EXPORT NSString *const NSPasteboardTypeColor;
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeURL NS_SWIFT_NAME(NSPasteboard.PasteboardType.URL);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypePDF NS_SWIFT_NAME(NSPasteboard.PasteboardType.pdf);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeTIFF NS_SWIFT_NAME(NSPasteboard.PasteboardType.tiff);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeRTF NS_SWIFT_NAME(NSPasteboard.PasteboardType.rtf);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeRTFD NS_SWIFT_NAME(NSPasteboard.PasteboardType.rtfd);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeHTML NS_SWIFT_NAME(NSPasteboard.PasteboardType.html);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeTabularText NS_SWIFT_NAME(NSPasteboard.PasteboardType.tabularText);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeFont NS_SWIFT_NAME(NSPasteboard.PasteboardType.font);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeRuler NS_SWIFT_NAME(NSPasteboard.PasteboardType.ruler);
+APPKIT_EXPORT NSPasteboardType const NSPasteboardTypeColor NS_SWIFT_NAME(NSPasteboard.PasteboardType.color);
 
 // Old Pasteboard Types
 APPKIT_EXPORT NSString *const NSColorPboardType;
@@ -76,20 +81,20 @@ APPKIT_EXPORT NSString *const NSRulerPboard;
 - (NSString *)name;
 - (int)changeCount;
 
-- (NSArray *)types;
-- (NSString *)availableTypeFromArray:(NSArray *)types;
+- (nullable NSArray<NSPasteboardType> *)types;
+- (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)types NS_SWIFT_NAME(availableType(from:));
 
-- (NSData *)dataForType:(NSString *)type;
-- (NSString *)stringForType:(NSString *)type;
-- propertyListForType:(NSString *)type;
+- (nullable NSData *)dataForType:(NSPasteboardType)type NS_SWIFT_NAME(data(forType:));
+- (nullable NSString *)stringForType:(NSPasteboardType)type NS_SWIFT_NAME(string(forType:));
+- (nullable id)propertyListForType:(NSPasteboardType)type NS_SWIFT_NAME(propertyList(forType:));
 
 - (NSInteger)clearContents;
-- (int)declareTypes:(NSArray *)types owner:owner;
+- (int)declareTypes:(NSArray *)types owner:(id)owner;
 - (int)addTypes:(NSArray *)types owner:(id)owner;
 
-- (BOOL)setData:(NSData *)data forType:(NSString *)type;
-- (BOOL)setString:(NSString *)string forType:(NSString *)type;
-- (BOOL)setPropertyList:plist forType:(NSString *)type;
+- (BOOL)setData:(nullable NSData *)data forType:(NSPasteboardType)type;
+- (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;
+- (BOOL)setPropertyList:(id)plist forType:(NSPasteboardType)type;
 
 @end
 
@@ -97,3 +102,6 @@ APPKIT_EXPORT NSString *const NSRulerPboard;
 - (void)pasteboard:(NSPasteboard *)sender provideDataForType:(NSString *)type;
 - (void)pasteboardChangedOwner:(NSPasteboard *)sender;
 @end
+
+
+NS_ASSUME_NONNULL_END

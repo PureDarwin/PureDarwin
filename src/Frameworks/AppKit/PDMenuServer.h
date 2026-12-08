@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // the menu bar server protocol shared by AppKit and MenuBar.app, carried over distributed objects
 #import <Foundation/Foundation.h>
 

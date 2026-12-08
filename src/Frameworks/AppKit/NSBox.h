@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFont;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef enum {
     NSNoTitle,
     NSAboveTop,
@@ -75,3 +78,6 @@ typedef enum {
 - (void)setFillColor:(NSColor *)value;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

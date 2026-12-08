@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSFileWrapper, NSImage;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     NSAttachmentCharacter = 0xFFFC
 };
@@ -20,7 +23,7 @@ enum {
     id<NSTextAttachmentCell> _cell;
 }
 
-- initWithFileWrapper:(NSFileWrapper *)fileWrapper;
+- (instancetype)initWithFileWrapper:(NSFileWrapper *)fileWrapper;
 
 - (NSFileWrapper *)fileWrapper;
 - (id<NSTextAttachmentCell>)attachmentCell;
@@ -29,3 +32,6 @@ enum {
 - (void)setAttachmentCell:(id<NSTextAttachmentCell>)cell;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

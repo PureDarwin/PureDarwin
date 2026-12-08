@@ -21,6 +21,12 @@
  * IN THE SOFTWARE.
  */
 
+#import "NSWindowMenuBar.h"
+
+@interface NSWindow (PDTitlebarAccessoryLayout)
+-(void)_layoutTitlebarAccessories;
+-(BOOL)_isTitlebarAccessoryView:(NSView *)view;
+@end
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
@@ -32,6 +38,12 @@
 #import <AppKit/NSAttributedString.h>
 #import <Onyx2D/O2Context.h>
 #import <AppKit/NSScreen.h>
+#import <AppKit/NSScrollView.h>
+#import <AppKit/NSClipView.h>
+#import <AppKit/NSToolbar.h>
+#import <AppKit/NSModernAppKit.h>
+#import <AppKit/NSInterfaceTheme.h>
+#import <objc/runtime.h>
 
 // methods this file sends that no header it imports declares, with their implementations' types: a guessed
 // id return mismatches a void or floating point method, which wasm traps and other targets get away with
@@ -45,6 +57,7 @@
 -(void)_titlebarDoubleClicked;
 @end
 #include <stdint.h>
+#include <stdlib.h>
 
 
 // libSystem exports notify(3), the sdk ships no header for it
@@ -54,8 +67,14 @@ extern uint32_t notify_get_state(int token, uint64_t *state64);
 extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
     CGFloat *left, CGFloat *bottom, CGFloat *right);
 
+@interface NSWindow (PDThemeBlur)
+-(void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
+@end
+
 @interface NSThemeFrame (PDControls)
+-(void)_pdApplyWindowEffects;
 -(void)_drawControlsInContext:(O2Context *)context;
+-(void)_pdDrawSeparatorInContext:(O2Context *)context edge:(CGFloat)edge;
 @end
 
 // the traffic lights in their own view above a full-size content view, which would cover the frame's drawing
@@ -81,6 +100,32 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 // presses go to the frame, which knows the buttons and moves the window from the rest
 -(void)mouseDown:(NSEvent *)event {
    [[self superview] mouseDown:event];
+}
+
+@end
+
+// the separator in its own view above a full-size content view, which would cover the frame's line
+@interface NSThemeFrameSeparator : NSView
+@end
+
+@implementation NSThemeFrameSeparator
+
+-(BOOL)isOpaque {
+   return NO;
+}
+
+-(NSView *)hitTest:(NSPoint)point {
+   return nil;
+}
+
+-(void)drawRect:(NSRect)rect {
+   O2Context *context = [[[self window] graphicsContext] graphicsPort];
+   NSRect frame = [self frame];
+
+   O2ContextSaveGState(context);
+   O2ContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
+   [(NSThemeFrame *)[self superview] _pdDrawSeparatorInContext:context edge:frame.origin.y];
+   O2ContextRestoreGState(context);
 }
 
 @end
@@ -119,13 +164,28 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 
 @implementation NSThemeFrame
 
-// all measurements in pixels
-const float NSWindowTitleHeight = 32;
+// all measurements in pixels, the PD theme's values, the frame itself reads the current theme
+const float NSWindowTitleHeight = 28;
 // toolbar heights of macOS's unified and compact styles
 const float NSWindowUnifiedTitleHeight = 52;
 const float NSWindowCompactTitleHeight = 38;
 const float NSWindowEdgePad = 2;
-const float NSWindowCornerRadius = 8;
+const float NSWindowCornerRadius = 10;
+
+#define TITLE_HEIGHT PDThemeMetric(@"windowTitleBarHeight")
+#define CORNER_RADIUS PDThemeMetric(@"windowCornerRadius")
+#define CONTROL_DIAMETER PDThemeMetric(@"windowControlDiameter")
+#define CONTROL_SPACING PDThemeMetric(@"windowControlSpacing")
+#define CONTROL_INSET [self _pdControlInset]
+
+// set by the window server on a host compositor that frames windows itself, which then takes a titled
+// window's top NSWindowTitleHeight rows out of the window, so the layout stays the one AppKit computes
+static BOOL _pdServerDecorated(NSWindow *window) {
+    NSUInteger style = [window styleMask];
+
+    return getenv("PD_WS_SERVER_DECORATIONS") != NULL && (style & NSTitledWindowMask) &&
+        !(style & (NSFullSizeContentViewWindowMask | NSFullScreenWindowMask)) && ![window isSheet];
+}
 
 // Settings' window style, the same state the compositor reads, bit 0 means square corners
 static BOOL _pdWindowCornersSquare(void) {
@@ -260,74 +320,129 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 -(CGFloat)_titleHeight {
     NSWindow *window = [self window];
 
+    // a unified toolbar makes the title bar its own height, lights centred in it
+    if([window _pdToolbarInTitlebar] && ([window _pdMenuStrip] == nil || ([window styleMask] & NSFullSizeContentViewWindowMask)))
+        return [window _pdChromeHeight];
+    if([window toolbar] != nil && [[window toolbar] isVisible])
+        return TITLE_HEIGHT;
     if(!([window styleMask] & NSFullSizeContentViewWindowMask))
-        return NSWindowTitleHeight;
+        return TITLE_HEIGHT;
+    if([window _pdTitlebarBandHeight] > 0)
+        return [window _pdTitlebarBandHeight];
     switch([window toolbarStyle]) {
         case NSWindowToolbarStyleUnified:
-            return NSWindowUnifiedTitleHeight;
+            return PDThemeMetric(@"windowUnifiedTitleBarHeight");
         case NSWindowToolbarStyleUnifiedCompact:
-            return NSWindowCompactTitleHeight;
+            return PDThemeMetric(@"windowCompactTitleBarHeight");
         default:
-            return NSWindowTitleHeight;
+            return TITLE_HEIGHT;
     }
+}
+
+// macOS 15 moves the lights in with a unified toolbar, further for the regular height than the compact one
+-(BOOL)_pdUnifiedBand {
+    return [[self window] _pdToolbarInTitlebar] && [self _titleHeight] > TITLE_HEIGHT;
+}
+
+-(BOOL)_pdCompactBand {
+    return [self _pdUnifiedBand] && [self _titleHeight] <= PDThemeMetric(@"windowCompactTitleBarHeight");
+}
+
+-(CGFloat)_pdControlInset {
+    if([self _pdCompactBand])
+        return PDThemeMetric(@"windowControlInsetCompact");
+    if([self _pdUnifiedBand])
+        return PDThemeMetric(@"windowControlInsetUnified");
+    return PDThemeMetric(@"windowControlInset");
+}
+
+// where a unified toolbar's title starts, left aligned after the lights
+-(CGFloat)_pdUnifiedTitleX {
+    return PDThemeMetric([self _pdCompactBand] ? @"windowCompactTitleX" : @"windowUnifiedTitleX");
 }
 
 -(void)_layoutControls {
-    CGRect button = NSMakeRect(NSWindowControlInset,
-        _frame.size.height - [self _titleHeight] / 2 - NSWindowControlDiameter / 2,
-        NSWindowControlDiameter, NSWindowControlDiameter);
+    CGRect button = NSMakeRect(CONTROL_INSET,
+        _frame.size.height - [self _titleHeight] / 2 - CONTROL_DIAMETER / 2,
+        CONTROL_DIAMETER, CONTROL_DIAMETER);
 
     _closeButtonRect = button;
-    button.origin.x += NSWindowControlSpacing + NSWindowControlDiameter;
+    button.origin.x += CONTROL_SPACING + CONTROL_DIAMETER;
     _miniButtonRect = button;
-    button.origin.x += NSWindowControlSpacing + NSWindowControlDiameter;
+    button.origin.x += CONTROL_SPACING + CONTROL_DIAMETER;
     _zoomButtonRect = button;
     controls = NSMakeRect(_closeButtonRect.origin.x, _closeButtonRect.origin.y,
-            2*NSWindowControlSpacing + 3*NSWindowControlDiameter, NSWindowControlDiameter);
+            2*CONTROL_SPACING + 3*CONTROL_DIAMETER, CONTROL_DIAMETER);
+}
+
+// a theme may make windows translucent, dim those not key, and blur what is behind them
+-(void)_pdApplyWindowEffects {
+    NSWindow *window = [self window];
+    CGFloat opacity = PDThemeMetric(@"windowOpacity");
+    CGFloat dim = PDThemeMetric(@"inactiveWindowAlpha");
+    static const char blurKey = 0;
+
+    if(opacity > 0 || dim > 0) {
+        CGFloat want = [window isKeyWindow] ? (opacity ?: 1) : (dim ?: (opacity ?: 1));
+
+        if(fabs([window alphaValue] - want) > 0.01)
+            [window setAlphaValue:want];
+    }
+    if(PDThemeMetric(@"windowBlur") > 0 && objc_getAssociatedObject(window, &blurKey) == nil) {
+        objc_setAssociatedObject(window, &blurKey, @YES, OBJC_ASSOCIATION_RETAIN);
+        [window _setBackgroundBlurInset:0 radius:CORNER_RADIUS];
+    }
 }
 
 -(void)_drawControlsInContext:(O2Context *)_context {
+    NSUInteger mask = [[self window] styleMask];
+
+    // a clear title bar on a window with no actions, an alert, has no lights
+    if([[self window] titlebarAppearsTransparent] && !(mask & (NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask)))
+        return;
     BOOL hover = NSPointInRect(pointer, controls);
     BOOL active = [[self window] isKeyWindow];
+    BOOL dark = [[self effectiveAppearance] _isDark];
+    NSString *state = hover ? @"hover" : (active ? nil : @"inactive");
+    NSString *miniState = (mask & NSMiniaturizableWindowMask) ? state : @"disabled";
+    NSString *zoomState = (mask & NSResizableWindowMask) ? state : @"disabled";
 
-    // inactive windows draw flat grey lights until the pointer is over them, as on macOS
-    if(!active && !hover) {
-        drawWindowControl(_context, _closeButtonRect, 0.80, 0.80, 0.80, kControlGlyphNone);
-        drawWindowControl(_context, _miniButtonRect, 0.80, 0.80, 0.80, kControlGlyphNone);
-        drawWindowControl(_context, _zoomButtonRect, 0.80, 0.80, 0.80, kControlGlyphNone);
-    } else if(wsClose != nil) {
-        if(hover) {
-            [_context drawImage:wsCloseHover inRect:_closeButtonRect];
-            [_context drawImage:wsMiniHover inRect:_miniButtonRect];
-            [_context drawImage:wsZoomUp inRect:_zoomButtonRect];
-        } else {
-            [_context drawImage:wsClose inRect:_closeButtonRect];
-            [_context drawImage:wsMini inRect:_miniButtonRect];
-            [_context drawImage:wsZoom inRect:_zoomButtonRect];
-        }
-    } else {
-        drawWindowControl(_context, _closeButtonRect, 0.99, 0.36, 0.34,
-            hover ? kControlGlyphClose : kControlGlyphNone);
-        drawWindowControl(_context, _miniButtonRect, 1.00, 0.74, 0.20,
-            hover ? kControlGlyphMini : kControlGlyphNone);
-        drawWindowControl(_context, _zoomButtonRect, 0.16, 0.79, 0.25,
-            hover ? kControlGlyphZoom : kControlGlyphNone);
+    NSRect rects[3] = { _closeButtonRect, _miniButtonRect, _zoomButtonRect };
+    NSString *parts[3] = { @"windowClose", @"windowMinimize", @"windowZoom" };
+    NSString *states[3] = { state, miniState, zoomState };
+    O2Image *plain[3] = { wsClose, wsMini, wsZoom };
+    O2Image *lit[3] = { wsCloseHover, wsMiniHover, wsZoomUp };
+    CGFloat tint[3][3] = { { 0.99, 0.36, 0.34 }, { 1.00, 0.74, 0.20 }, { 0.16, 0.79, 0.25 } };
+    int glyphs[3] = { kControlGlyphClose, kControlGlyphMini, kControlGlyphZoom };
+    NSUInteger needs[3] = { 0, NSMiniaturizableWindowMask, NSResizableWindowMask };
+
+    for(int i = 0; i < 3; i++) {
+        // a theme draws each light it has, the others stay PD's
+        if(PDThemeDrawPart(parts[i], states[i], rects[i], NO, dark))
+            continue;
+        // inactive windows draw flat grey lights until the pointer is over them, as on macOS
+        if(!active && !hover)
+            drawWindowControl(_context, rects[i], 0.80, 0.80, 0.80, kControlGlyphNone);
+        else if(wsClose != nil)
+            [_context drawImage:hover ? lit[i] : plain[i] inRect:rects[i]];
+        else
+            drawWindowControl(_context, rects[i], tint[i][0], tint[i][1], tint[i][2], hover ? glyphs[i] : kControlGlyphNone);
+        // a window without the action keeps that light flat grey even when key
+        if(needs[i] && !(mask & needs[i]))
+            drawWindowControl(_context, rects[i], 0.82, 0.82, 0.82, kControlGlyphNone);
     }
-    // a window without the action keeps that light flat grey even when key
-    if(!([[self window] styleMask] & NSMiniaturizableWindowMask))
-        drawWindowControl(_context, _miniButtonRect, 0.82, 0.82, 0.82, kControlGlyphNone);
-    if(!([[self window] styleMask] & NSResizableWindowMask))
-        drawWindowControl(_context, _zoomButtonRect, 0.82, 0.82, 0.82, kControlGlyphNone);
 }
 
 -(NSRect)_controlsOverlayFrame {
     return NSMakeRect(0, NSHeight([self bounds]) - [self _titleHeight],
-        2 * NSWindowControlInset + 3 * NSWindowControlDiameter + 2 * NSWindowControlSpacing, [self _titleHeight]);
+        2 * CONTROL_INSET + 3 * CONTROL_DIAMETER + 2 * CONTROL_SPACING, [self _titleHeight]);
 }
 
 -(void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_titlebarContainerView release];
     [_controlsView release];
+    [_pdSeparatorView release];
     [super dealloc];
 }
 
@@ -359,7 +474,7 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 // the overlay exists only with a full-size content view and always stays the frontmost subview
 -(void)addSubview:(NSView *)view {
     [super addSubview:view];
-    if(view == _controlsView || !([[self window] styleMask] & NSFullSizeContentViewWindowMask))
+    if(view == _controlsView || view == _pdSeparatorView || !([[self window] styleMask] & NSFullSizeContentViewWindowMask))
         return;
     if(_controlsView == nil) {
         _controlsView = [[NSThemeFrameControls alloc] initWithFrame:[self _controlsOverlayFrame]];
@@ -370,6 +485,142 @@ static void drawWindowControl(O2Context *context, CGRect rect,
         [_controlsView autorelease];
     }
     [super addSubview:_controlsView];
+    if(_pdSeparatorView != nil)
+        [super addSubview:_pdSeparatorView];
+}
+
+// a theme colour into the context, in its RGB components
+static void _pdSetFill(O2Context *context, NSColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+
+    [[color colorUsingColorSpaceName:NSCalibratedRGBColorSpace] getRed:&r green:&g blue:&b alpha:&a];
+    O2ContextSetRGBFillColor(context, r, g, b, a);
+}
+
+static void _pdSetStroke(O2Context *context, NSColor *color) {
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+
+    [[color colorUsingColorSpaceName:NSCalibratedRGBColorSpace] getRed:&r green:&g blue:&b alpha:&a];
+    O2ContextSetRGBStrokeColor(context, r, g, b, a);
+}
+
+// path of the window outline, the bottom corners always round and the top ones when asked
+static void _pdOutlinePath(O2Context *context, CGRect r, CGFloat top, CGFloat bottom) {
+    CGFloat x0 = r.origin.x, y0 = r.origin.y, x1 = NSMaxX(r), y1 = NSMaxY(r);
+    CGFloat kt = top * 0.4477, kb = bottom * 0.4477;
+
+    O2ContextBeginPath(context);
+    O2ContextMoveToPoint(context, x0 + top, y1);
+    O2ContextAddLineToPoint(context, x1 - top, y1);
+    O2ContextAddCurveToPoint(context, x1 - kt, y1, x1, y1 - kt, x1, y1 - top);
+    O2ContextAddLineToPoint(context, x1, y0 + bottom);
+    O2ContextAddCurveToPoint(context, x1, y0 + kb, x1 - kb, y0, x1 - bottom, y0);
+    O2ContextAddLineToPoint(context, x0 + bottom, y0);
+    O2ContextAddCurveToPoint(context, x0 + kb, y0, x0, y0 + kb, x0, y0 + bottom);
+    O2ContextAddLineToPoint(context, x0, y1 - top);
+    O2ContextAddCurveToPoint(context, x0, y1 - kt, x0 + kt, y1, x0 + top, y1);
+    O2ContextClosePath(context);
+}
+
+// a scroll view under the title bar with its content moved up behind it
+static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
+    if([view isHidden])
+        return NO;
+    if([view isKindOfClass:[NSScrollView class]]) {
+        NSScrollView *scroll = (NSScrollView *)view;
+        NSView *doc = [scroll documentView];
+        NSRect inFrame = [frame convertRect:[scroll frame] fromView:[scroll superview]];
+
+        if(doc != nil && NSMaxY(inFrame) > barTop) {
+            NSRect visible = [scroll documentVisibleRect], docFrame = [doc frame];
+
+            return [doc isFlipped] ? NSMinY(visible) > NSMinY(docFrame) + 0.5 : NSMaxY(visible) < NSMaxY(docFrame) - 0.5;
+        }
+    }
+    for(NSView *sub in [view subviews])
+        if(_pdScrolledUnder(sub, frame, barTop))
+            return YES;
+    return NO;
+}
+
+// the separator under the title bar as macOS 11 shows it, Automatic means a toolbar or scrolled content
+-(BOOL)_pdSeparatorLine {
+    NSWindow *window = [self window];
+
+    switch([window titlebarSeparatorStyle]) {
+        case NSTitlebarSeparatorStyleNone:
+        case NSTitlebarSeparatorStyleShadow:
+            return NO;
+        case NSTitlebarSeparatorStyleLine:
+            return YES;
+        default:
+            break;
+    }
+    if([window titlebarAppearsTransparent])
+        return NO;
+    if([window toolbar] != nil && [[window toolbar] isVisible])
+        return YES;
+    return [window contentView] != nil && _pdScrolledUnder([window contentView], self, NSHeight([self bounds]) - [self _titleHeight]);
+}
+
+// the line or the shadow on the title bar's last rows, edge is the y of the bottom row
+-(void)_pdDrawSeparatorInContext:(O2Context *)context edge:(CGFloat)edge {
+    BOOL dark = [[self effectiveAppearance] _isDark];
+
+    if(_pdSeparatorShown) {
+        _pdSetFill(context, PDThemeColor(@"separator", dark));
+        O2ContextFillRect(context, CGRectMake(0, edge, _frame.size.width, PDThemeMetric(@"separatorWidth")));
+    } else if([[self window] titlebarSeparatorStyle] == NSTitlebarSeparatorStyleShadow) {
+        for(int i = 0; i < 3; i++) {
+            O2ContextSetGrayFillColor(context, 0, (dark ? 0.30 : 0.14) / (1 + i * 1.5));
+            O2ContextFillRect(context, CGRectMake(0, edge + i, _frame.size.width, 1));
+        }
+    }
+}
+
+// follow the window's state, over a full-size content view the separator is a view of its own
+-(BOOL)_pdUpdateSeparator {
+    NSWindow *window = [self window];
+    BOOL line = [self _pdSeparatorLine];
+    BOOL shown = line || [window titlebarSeparatorStyle] == NSTitlebarSeparatorStyleShadow;
+    BOOL changed = line != _pdSeparatorShown;
+
+    _pdSeparatorShown = line;
+    if(!([window styleMask] & NSFullSizeContentViewWindowMask) || window == nil) {
+        [_pdSeparatorView setHidden:YES];
+        return changed;
+    }
+    if(_pdSeparatorView == nil) {
+        _pdSeparatorView = [[NSThemeFrameSeparator alloc] initWithFrame:NSZeroRect];
+        [_pdSeparatorView setAutoresizingMask:NSViewMinYMargin];
+    }
+    NSRect box = NSMakeRect(0, NSHeight([self bounds]) - [self _titleHeight], NSWidth([self bounds]), 3);
+
+    if([_pdSeparatorView superview] != self)
+        [super addSubview:_pdSeparatorView];
+    if(!NSEqualRects([_pdSeparatorView frame], box))
+        [_pdSeparatorView setFrame:box];
+    if([_pdSeparatorView isHidden] == shown || changed)
+        [_pdSeparatorView setNeedsDisplay:YES];
+    [_pdSeparatorView setHidden:!shown];
+    return changed;
+}
+
+-(void)_pdBoundsDidChange:(NSNotification *)note {
+    NSView *clip = [note object];
+
+    if(![clip isKindOfClass:[NSClipView class]] || [clip window] != [self window])
+        return;
+    if([self _pdUpdateSeparator] && _pdSeparatorView == nil)
+        [self setNeedsDisplay:YES];
+}
+
+-(void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSViewBoundsDidChangeNotification object:nil];
+    if([self window] != nil)
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_pdBoundsDidChange:)
+            name:NSViewBoundsDidChangeNotification object:nil];
 }
 
 -(void)drawRect:(NSRect)rect {
@@ -378,9 +629,7 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 
 // the frame drawn into any context, so a frame for a window AppKit does not own can be rendered offscreen
 -(void)_pdDrawFrameInContext:(O2Context *)_context {
-    NSRect bounds = [NSWindow contentRectForFrameRect:[self bounds]
-        styleMask:[[self window] styleMask]];
-    float cheatSheet = 0;
+    NSRect bounds = PDContentRectForFrameRectBorder([self bounds],[[self window] styleMask]);
 
     switch(_borderType){
         case NSNoBorder:
@@ -390,13 +639,9 @@ static void drawWindowControl(O2Context *context, CGRect rect,
             [[NSColor blackColor] setStroke];
             NSFrameRect(bounds);
             bounds = NSInsetRect(bounds, 1, 1);
-            cheatSheet = 1;
             break;
 
         case NSWindowSheetBorderType:
-            NSDrawButton(bounds,bounds);
-            bounds = NSInsetRect(bounds, 2, 2);
-            cheatSheet = 2;
             break;
     }
 
@@ -405,51 +650,77 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     [[[self window] backgroundColor] getRed:&r green:&g blue:&b alpha:&a];
     O2ContextSetRGBStrokeColor(_context, r, g, b, a);
     O2ContextSetRGBFillColor(_context, r, g, b, a);
-    O2ContextFillRect(_context, bounds);
 
-    if([[self window] styleMask] == NSBorderlessWindowMask || ([[self window] styleMask] & NSFullScreenWindowMask))
+    // a sheet is a rounded panel of its own, centred over the window it belongs to, as on macOS 11 and later
+    if(_borderType == NSWindowSheetBorderType || [window isSheet]) {
+        BOOL sheetDark = [[self effectiveAppearance] _isDark];
+        CGRect box = NSRectToCGRect(_frame);
+        CGFloat radius = PDThemeMetric(@"sheetCornerRadius");
+
+        O2ContextClearRect(_context, box);
+        _pdOutlinePath(_context, box, radius, radius);
+        O2ContextFillPath(_context);
+        _pdSetStroke(_context, PDThemeColor(@"sheetBorder", sheetDark));
+        O2ContextSetLineWidth(_context, 1);
+        _pdOutlinePath(_context, CGRectInset(box, 0.5, 0.5), radius - 0.5, radius - 0.5);
+        O2ContextStrokePath(_context);
+        // a theme's sheet art goes inside the same outline
+        O2ContextSaveGState(_context);
+        _pdOutlinePath(_context, box, radius, radius);
+        O2ContextClip(_context);
+        PDThemeDrawPart(@"sheet", nil, _frame, NO, sheetDark);
+        O2ContextRestoreGState(_context);
         return;
+    }
 
-    if([[self window] isSheet])
-        bounds.size.height += cheatSheet;
+    if([[self window] styleMask] == NSBorderlessWindowMask || ([[self window] styleMask] & NSFullScreenWindowMask)) {
+        // the background replaces what was there: over a clear or translucent colour the last frame would stay and stack up
+        O2ContextClearRect(_context, bounds);
+        O2ContextFillRect(_context, bounds);
+        return;
+    }
+
+    // the host compositor draws the frame and title: the title band stays clear for its bar to show through
+    if(_pdServerDecorated(window)) {
+        O2ContextFillRect(_context, bounds);
+        O2ContextClearRect(_context, CGRectMake(0, _frame.size.height - TITLE_HEIGHT, _frame.size.width, TITLE_HEIGHT));
+        return;
+    }
 
     NSUInteger style = [window styleMask];
     BOOL fullSize = (style & NSFullSizeContentViewWindowMask) != 0;
     BOOL clearBar = [window titlebarAppearsTransparent];
 
     [self _layoutControls];
+    [self _pdApplyWindowEffects];
     // a transparent title bar keeps the window's background colour
     BOOL dark = [[self effectiveAppearance] _isDark];
-    CGFloat bar = dark ? 0.22 : 0.886;
+    NSColor *bar = PDThemeColor(@"titleBar", dark);
 
     if(clearBar)
         O2ContextSetRGBFillColor(_context, r, g, b, a);
     else
-        O2ContextSetGrayFillColor(_context, bar, 1);
-    O2ContextSetGrayStrokeColor(_context, bar, 1);
+        _pdSetFill(_context, bar);
+    _pdSetStroke(_context, bar);
 
     // let's round these corners, with cubic quarter circles: the arc call wraps its angles and squared the top ones
-    float radius = _pdWindowCornersSquare() ? 0 : NSWindowCornerRadius;
-    CGFloat x0 = _frame.origin.x, y0 = _frame.origin.y, x1 = NSMaxX(_frame), y1 = NSMaxY(_frame);
-    CGFloat k = radius * 0.4477;
-    O2ContextBeginPath(_context);
-    O2ContextMoveToPoint(_context, x0 + radius, y1);
-    O2ContextAddLineToPoint(_context, x1 - radius, y1);
-    O2ContextAddCurveToPoint(_context, x1 - k, y1, x1, y1 - k, x1, y1 - radius);
-    O2ContextAddLineToPoint(_context, x1, y0 + radius);
-    O2ContextAddCurveToPoint(_context, x1, y0 + k, x1 - k, y0, x1 - radius, y0);
-    O2ContextAddLineToPoint(_context, x0 + radius, y0);
-    O2ContextAddCurveToPoint(_context, x0 + k, y0, x0, y0 + k, x0, y0 + radius);
-    O2ContextAddLineToPoint(_context, x0, y1 - radius);
-    O2ContextAddCurveToPoint(_context, x0, y1 - k, x0 + k, y1, x0 + radius, y1);
-    O2ContextClosePath(_context);
+    float radius = _pdWindowCornersSquare() ? 0 : CORNER_RADIUS;
+    _pdOutlinePath(_context, NSRectToCGRect(_frame), radius, radius);
     O2ContextFillPath(_context);
-
-    // hairline between the title bar and the content
+    // a theme's title bar art, inside the rounded corners
     if(!clearBar) {
-        O2ContextSetGrayFillColor(_context, dark ? 0.11 : 0.725, 1);
-        O2ContextFillRect(_context, CGRectMake(0, _frame.size.height - [self _titleHeight], _frame.size.width, 1));
+        O2ContextSaveGState(_context);
+        _pdOutlinePath(_context, NSRectToCGRect(_frame), radius, radius);
+        O2ContextClip(_context);
+        PDThemeDrawPart(@"titleBar", [window isKeyWindow] ? nil : @"inactive",
+            NSMakeRect(0, _frame.size.height - [self _titleHeight], _frame.size.width, [self _titleHeight]), NO, dark);
+        O2ContextRestoreGState(_context);
     }
+
+    // separator between the title bar and the content
+    [self _pdUpdateSeparator];
+    if(!fullSize)
+        [self _pdDrawSeparatorInContext:_context edge:_frame.size.height - [self _titleHeight]];
 
     // over a full-size content view the overlay draws the lights instead
     if(!fullSize)
@@ -459,9 +730,8 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     NSString *t = [window titleVisibility] == NSWindowTitleHidden ? nil : [window title];
 
     if(t) {
-        NSFont *titleFont = [NSFont titleBarFontOfSize:NSWindowTitleFontSize];
-        NSColor *titleColor = dark ? [NSColor colorWithCalibratedWhite:active ? 0.9 : 0.54 alpha:1]
-                                    : [NSColor colorWithCalibratedWhite:active ? 0.16 : 0.6 alpha:1];
+        NSFont *titleFont = [NSFont titleBarFontOfSize:PDThemeMetric(@"windowTitleFontSize")];
+        NSColor *titleColor = PDThemeColor(active ? @"titleText" : @"titleTextInactive", dark);
         NSDictionary *attrs = @{
             NSFontAttributeName : titleFont,
             NSForegroundColorAttributeName : titleColor
@@ -497,6 +767,9 @@ static void drawWindowControl(O2Context *context, CGRect rect,
         CGFloat x = floor(_frame.size.width / 2 - size.width / 2);
         if (x < start)
             x = floor(start + (room - size.width) / 2);
+        // a unified toolbar's title sits left aligned beside the lights
+        if ([self _pdUnifiedBand])
+            x = [self _pdUnifiedTitleX];
         NSRect titleRect = NSMakeRect(
             x,
             baseline + ceil([titleFont ascender]) - size.height,
@@ -505,8 +778,31 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     }
 }
 
+// a window that turns its content full size after it was made gets the lights overlay then, and loses it when it turns back
+-(void)_pdSyncControlsOverlay {
+    BOOL fullSize = ([[self window] styleMask] & NSFullSizeContentViewWindowMask) != 0;
+
+    if(!fullSize) {
+        [_controlsView removeFromSuperview];
+        return;
+    }
+    if(_controlsView == nil) {
+        _controlsView = [[NSThemeFrameControls alloc] initWithFrame:[self _controlsOverlayFrame]];
+        [_controlsView setAutoresizingMask:NSViewMinYMargin];
+    }
+    [_controlsView setFrame:[self _controlsOverlayFrame]];
+    if([_controlsView superview] != self || [[self subviews] lastObject] != _controlsView) {
+        [_controlsView retain];
+        [_controlsView removeFromSuperview];
+        [super addSubview:_controlsView];
+        [_controlsView release];
+    }
+}
+
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+    [self _pdSyncControlsOverlay];
    NSToolbarView *toolbarView=nil;
+   NSView *menuStrip=[[self window] _pdMenuStrip];
    NSView *contentView=nil;
 
    NSView *windowContent=[[self window] contentView];
@@ -514,7 +810,7 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 
    // the content is the subview holding the window's contentView, views apps add here keep their own masks
    for(NSView *view in _subviews){
-    if(view == _controlsView || view == _titlebarContainerView)
+    if(view == _controlsView || view == _pdSeparatorView || view == _titlebarContainerView || view == menuStrip || [[self window] _isTitlebarAccessoryView:view])
      continue;
     if([view isKindOfClass:[NSToolbarView class]])
      toolbarView=(NSToolbarView *)view;
@@ -529,20 +825,54 @@ static void drawWindowControl(O2Context *context, CGRect rect,
    }
 
    NSRect toolbarFrame=(toolbarView!=nil)?[toolbarView frame]:NSZeroRect;
-   NSRect contentFrame=[[[self window] class] contentRectForFrameRect:[self bounds] styleMask:[[self window] styleMask]];
-   toolbarFrame.origin.y=NSMaxY(contentFrame)-toolbarFrame.size.height;
-   toolbarFrame.origin.x=contentFrame.origin.x;
-   toolbarFrame.size.width=contentFrame.size.width;
+   NSRect contentFrame=PDContentRectForFrameRectBorder([self bounds],[[self window] styleMask]);
+
+   // the in-window menu strip sits under the title bar, above the toolbar and the content
+   if(menuStrip!=nil){
+    CGFloat extra=[[self window] _pdMenuStripExtra];
+
+    [menuStrip setFrame:NSMakeRect(NSMinX(contentFrame),NSMaxY(contentFrame)-extra,NSWidth(contentFrame),NSHeight([menuStrip frame]))];
+    contentFrame.size.height-=extra;
+   }
+   // macOS 15 sizes each toolbar style, a unified one shares the title bar's band right of the lights,
+   // the others sit under the title bar, and over a full-size content view nothing comes off the content
+   NSWindow *window=[self window];
+   CGFloat title=TITLE_HEIGHT, chrome=[window _pdChromeHeight];
+   BOOL fullSize=([window styleMask]&NSFullSizeContentViewWindowMask)!=0;
+   CGFloat top=NSMaxY([self bounds]);
+
+   // the in-window menu strip, PD's own, sits between the title bar and a toolbar
+   if(toolbarView!=nil && [window _pdToolbarInTitlebar] && (fullSize || menuStrip==nil)){
+    CGFloat lights=NSMaxX([self _controlsOverlayFrame]);
+
+    // the items start after a shown title
+    if([window titleVisibility]!=NSWindowTitleHidden && [[window title] length]>0){
+     NSFont *font=[NSFont titleBarFontOfSize:PDThemeMetric(@"windowTitleFontSize")];
+
+     lights=MAX(lights,[self _pdUnifiedTitleX]+ceil([[window title] sizeWithAttributes:@{ NSFontAttributeName : font }].width)+12);
+    }
+
+    toolbarFrame=NSMakeRect(lights,top-chrome,NSWidth([self bounds])-lights,chrome);
+   }
+   else if(toolbarView!=nil)
+    toolbarFrame=NSMakeRect(0,fullSize ? top-chrome : NSMaxY(contentFrame)-(chrome-title),NSWidth([self bounds]),chrome-title);
 
    [toolbarView setFrame:toolbarFrame];
    [toolbarView layoutViews];
 
-   contentFrame.size.height-=toolbarFrame.size.height;
+   contentFrame.size.height-=[window _pdToolbarConsumedHeight];
+   // the content view hears of the resize as any subview does, so a view that lays itself out in -resizeWithOldSuperviewSize:
+   // follows the window, the old size handed to it is the one that grows it by exactly what its frame changes
+   NSSize contentOld=[contentView frame].size;
+
+   if(contentView!=nil && !NSEqualSizes(contentOld,contentFrame.size))
+    [contentView resizeWithOldSuperviewSize:NSMakeSize(NSWidth([self bounds])-(NSWidth(contentFrame)-contentOld.width),NSHeight([self bounds])-(NSHeight(contentFrame)-contentOld.height))];
    [contentView setFrame:contentFrame];
    for(NSView *view in others)
     [view resizeWithOldSuperviewSize:oldSize];
    [_controlsView setFrame:[self _controlsOverlayFrame]];
    [_titlebarContainerView setFrame:[self _titlebarContainerFrame]];
+   [[self window] _layoutTitlebarAccessories];
 }
 
 -(void)mouseDown:(NSEvent *)event {

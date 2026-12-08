@@ -11,23 +11,23 @@
 
 @class NSString, NSArray, NSBundle;
 
-typedef NSString *NSAppearanceName;
+typedef NSString *NSAppearanceName NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAppearance.Name);
 
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAqua;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameDarkAqua;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantLight;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantDark;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastAqua;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastDarkAqua;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantLight;
-APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantDark;
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAqua NS_SWIFT_NAME(NSAppearance.Name.aqua);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameDarkAqua NS_SWIFT_NAME(NSAppearance.Name.darkAqua);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantLight NS_SWIFT_NAME(NSAppearance.Name.vibrantLight);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameVibrantDark NS_SWIFT_NAME(NSAppearance.Name.vibrantDark);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastAqua NS_SWIFT_NAME(NSAppearance.Name.accessibilityHighContrastAqua);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastDarkAqua NS_SWIFT_NAME(NSAppearance.Name.accessibilityHighContrastDarkAqua);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantLight NS_SWIFT_NAME(NSAppearance.Name.accessibilityHighContrastVibrantLight);
+APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantDark NS_SWIFT_NAME(NSAppearance.Name.accessibilityHighContrastVibrantDark);
 
 @interface NSAppearance : NSObject <NSCoding> {
     NSAppearanceName _name;
 }
 
-+ (NSAppearance *)appearanceNamed:(NSAppearanceName)name;
-- (instancetype)initWithAppearanceNamed:(NSAppearanceName)name bundle:(NSBundle *)bundle;
++ (nullable NSAppearance *)appearanceNamed:(NSAppearanceName)name NS_SWIFT_NAME(init(named:));
+- (nullable instancetype)initWithAppearanceNamed:(NSAppearanceName)name bundle:(nullable NSBundle *)bundle NS_SWIFT_NAME(init(named:bundle:));
 
 @property(readonly, copy) NSAppearanceName name;
 @property(readonly) BOOL allowsVibrancy;
@@ -43,7 +43,7 @@ APPKIT_EXPORT NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVi
 @end
 
 @protocol NSAppearanceCustomization <NSObject>
-@property(strong) NSAppearance *appearance;
+@property(strong, nullable) NSAppearance *appearance;
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @end
 
