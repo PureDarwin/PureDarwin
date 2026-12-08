@@ -31,7 +31,7 @@ What the Linux driver answers to each query:
     SUSPENDS                    1
     TIMESTAMP, VA_START, VA_SIZE, UCHE_TRAP_BASE, ...   EINVAL on this GPU
 
-A PureDarwin driver may report version 1.5, which covers softpin and robustness [MESA FD_VERSION_*], and PRIORITIES 1, because Mesa clamps the queue priority to PRIORITIES - 1 [MESA msm_pipe.c].
+A PureDarwin driver may report version 1.5, which covers softpin and robustness [MESA FD_VERSION_*], and PRIORITIES 1, because Mesa clamps the queue priority to PRIORITIES - 1 [MESA msm_pipe.c]. With binary syncobjs it reports 1.6: Turnip refuses any msm driver below 1.6 ('Version 1.6 added SYNCOBJ support', tu_knl_drm_msm.cc), and in the gallium driver no check falls between 5 and 7. 1.7 adds only the SUSPENDS parameter. 1.8 promises cached-coherent buffers (FD_VERSION_CACHED_COHERENT), which Turnip then uses, so a driver without them must stay below 8.
 
 
 Identity, A690 [OBS a690]

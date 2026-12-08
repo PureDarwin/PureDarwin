@@ -536,9 +536,11 @@ static const struct drm_driver pd_msm_driver = {
 	.fops = &pd_msm_fops,
 	.name = "msm",
 	.desc = "Adreno for PureDarwin",
-	// softpin and robustness, spec msm-uapi.md
+	// msm uapi 1.6: softpin and robustness (1.4, 1.5) plus binary syncobjs (1.6), which Turnip requires.
+	// Not 1.8: that promises cached-coherent buffers (MSM_BO_CACHED_COHERENT), which this driver lacks
+	// [msm-uapi.md, Mesa's FD_VERSION_* and tu_knl_drm_msm.cc]
 	.major = 1,
-	.minor = 5,
+	.minor = 6,
 };
 
 static int
