@@ -14,6 +14,9 @@ struct file;
 struct sync_file {
 	struct file *file;
 	struct dma_fence *fence;
+	// pd_lfile's wait queue for select, poll and kevent, woken by cb when the fence signals
+	void *waitq;
+	struct dma_fence_cb cb;
 };
 
 struct sync_file *sync_file_create(struct dma_fence *fence);

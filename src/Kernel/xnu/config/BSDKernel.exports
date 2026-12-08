@@ -864,3 +864,6 @@ _pd_lfile_install
 _pd_lfile_register
 _pd_lfile_reserve
 _pd_lfile_unreserve
+_pd_lfile_waitq_alloc
+_pd_lfile_waitq_free
+_pd_lfile_wakeup

@@ -18,6 +18,8 @@ struct pd_lfile_ops {
 	long (*read)(void *obj, void *buffer, size_t size, int nonblock);
 	// the new offset or a negative errno, like linux llseek
 	long long (*seek)(void *obj, long long offset, int whence);
+	// the object's wait queue (pd_lfile_waitq_alloc), or NULL when it has none
+	void *(*waitq)(void *obj);
 };
 
 int pd_lfile_register(const struct pd_lfile_ops *ops);
@@ -127,12 +129,22 @@ pd_lfile_seek(void *obj, long long offset, int whence)
 	return filp->f_op->llseek(filp, offset, whence);
 }
 
+// a sync_file's: woken when its fence signals. dma-bufs and syncobjs only answer poll for now
+void *pd_sync_file_waitq(struct linux_file *filp);
+
+static void *
+pd_lfile_waitq(void *obj)
+{
+	return pd_sync_file_waitq(obj);
+}
+
 static const struct pd_lfile_ops pd_lfile_lkpi_ops = {
 	.hold = pd_lfile_hold,
 	.release = pd_lfile_release,
 	.poll = pd_lfile_poll,
 	.ioctl = pd_lfile_ioctl,
 	.seek = pd_lfile_seek,
+	.waitq = pd_lfile_waitq,
 };
 
 void pd_lfile_lkpi_init(void);

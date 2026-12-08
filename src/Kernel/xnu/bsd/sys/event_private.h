@@ -197,9 +197,10 @@ typedef uint64_t kqueue_id_t;
 #define EVFILTID_PTMX              (EVFILT_SYSCOUNT + 18)
 #define EVFILTID_MACH_PORT         (EVFILT_SYSCOUNT + 19)
 #define EVFILTID_MACH_PORT_SET     (EVFILT_SYSCOUNT + 20)
+#define EVFILTID_PDLFILE           (EVFILT_SYSCOUNT + 21)   /* PureDarwin: pd_lfile.c */
 
-#define EVFILTID_DETACHED          (EVFILT_SYSCOUNT + 21)
-#define EVFILTID_MAX               (EVFILT_SYSCOUNT + 22)
+#define EVFILTID_DETACHED          (EVFILT_SYSCOUNT + 22)
+#define EVFILTID_MAX               (EVFILT_SYSCOUNT + 23)
 
 #endif /* defined(XNU_KERNEL_PRIVATE) */
 

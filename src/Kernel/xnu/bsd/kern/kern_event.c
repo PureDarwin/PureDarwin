@@ -286,6 +286,7 @@ extern const struct filterops machport_attach_filtops;
 extern const struct filterops mach_port_filtops;
 extern const struct filterops mach_port_set_filtops;
 extern const struct filterops pipe_nfiltops;
+extern const struct filterops pd_lfile_filtops;
 extern const struct filterops pipe_rfiltops;
 extern const struct filterops pipe_wfiltops;
 extern const struct filterops ptsd_kqops;
@@ -394,6 +395,7 @@ static const struct filterops * const sysfilt_ops[EVFILTID_MAX] = {
 	[EVFILTID_PTMX]                 = &ptmx_kqops,
 	[EVFILTID_MACH_PORT]            = &mach_port_filtops,
 	[EVFILTID_MACH_PORT_SET]        = &mach_port_set_filtops,
+	[EVFILTID_PDLFILE]              = &pd_lfile_filtops,
 
 	/* fake filter for detached knotes, keep last */
 	[EVFILTID_DETACHED]             = &bad_filtops,

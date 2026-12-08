@@ -42,11 +42,32 @@ struct pd_sync_file_info {
 
 static const struct file_operations pd_sync_file_fops;
 
+// xnu's pd_lfile.c: what select, poll and kevent sleep on
+void *pd_lfile_waitq_alloc(void);
+void pd_lfile_waitq_free(void *wq);
+void pd_lfile_wakeup(void *wq);
+
+// from the fence's signal, its lock held
+static void
+pd_sync_file_signalled(struct dma_fence *fence, struct dma_fence_cb *cb)
+{
+	pd_lfile_wakeup(container_of(cb, struct sync_file, cb)->waitq);
+}
+
+void *
+pd_sync_file_waitq(struct linux_file *filp)
+{
+	return filp->f_op == &pd_sync_file_fops ? ((struct sync_file *)filp->private_data)->waitq : NULL;
+}
+
 static int
 pd_sync_file_release(struct inode *inode, struct linux_file *filp)
 {
 	struct sync_file *sf = filp->private_data;
 
+	// after this the callback is not running and will not run, so the wait queue can go
+	dma_fence_remove_callback(sf->fence, &sf->cb);
+	pd_lfile_waitq_free(sf->waitq);
 	dma_fence_put(sf->fence);
 	kfree(sf);
 	return 0;
@@ -75,6 +96,9 @@ sync_file_create(struct dma_fence *fence)
 	}
 	sf->file->private_data = sf;
 	sf->fence = dma_fence_get(fence);
+	sf->waitq = pd_lfile_waitq_alloc();
+	// -ENOENT when it has signalled already: nothing to wake, poll answers ready
+	(void)dma_fence_add_callback(sf->fence, &sf->cb, pd_sync_file_signalled);
 	return sf;
 }
 
