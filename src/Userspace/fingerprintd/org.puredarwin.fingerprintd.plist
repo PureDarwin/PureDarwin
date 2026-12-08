@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.puredarwin.fingerprintd.plist - the fingerprint service, it gives up root once the reader is open -->
+<!-- Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.puredarwin.fingerprintd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/libexec/fingerprintd</string>
+    </array>
+    <key>StandardOutPath</key>
+    <string>/var/log/fingerprintd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/fingerprintd.log</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+</dict>
+</plist>
