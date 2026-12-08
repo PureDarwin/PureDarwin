@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSMethodSignature, NSMutableArray;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* Argument storage is a raw frame laid out by the method signature, so an
  * invocation carries scalars and structs as well as objects. -invoke builds
@@ -78,5 +81,8 @@
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)selector;
 + (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)selector;
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSInvocation_h */

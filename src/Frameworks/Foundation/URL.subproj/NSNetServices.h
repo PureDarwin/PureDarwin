@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 
 @class NSString, NSArray, NSData, NSDictionary, NSMutableArray, NSRunLoop;
 @class NSNetService, NSNetServiceBrowser;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 FOUNDATION_EXPORT NSString * const NSNetServicesErrorCode;
 FOUNDATION_EXPORT NSString * const NSNetServicesErrorDomain;
@@ -123,5 +126,8 @@ typedef NS_OPTIONS(NSUInteger, NSNetServiceOptions) {
 - (void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSNetServices_h */

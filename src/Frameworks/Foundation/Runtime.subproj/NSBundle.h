@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -23,6 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSBundle *)bundleWithPath:(NSString *)path;
 + (NSBundle *)bundleWithURL:(NSURL *)url;
 + (NSBundle *)bundleForClass:(Class)aClass;
++ (NSArray *)allBundles;
++ (NSArray *)allFrameworks;
 
 - (nullable instancetype)initWithPath:(NSString *)path;
 - (instancetype)initWithURL:(NSURL *)url;
@@ -40,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)sharedFrameworksPath;
 - (NSString *)sharedSupportPath;
 - (NSURL *)resourceURL;
+- (nullable NSURL *)sharedSupportURL;
+- (nullable NSURL *)appStoreReceiptURL;
 - (nullable NSDictionary *)infoDictionary;
 - (nullable id)objectForInfoDictionaryKey:(NSString *)key;
 - (NSDictionary *)localizedInfoDictionary;

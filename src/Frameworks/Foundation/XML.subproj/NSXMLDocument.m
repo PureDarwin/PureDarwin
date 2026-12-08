@@ -24,7 +24,7 @@
     return [self _initWithNode:doc owner:nil ownsNode:NO];
 }
 
-- (instancetype)initWithKind:(NSXMLDocumentContentKind)kind options:(NSUInteger)options
+- (instancetype)initWithKind:(NSXMLDocumentContentKind)kind options:(NSXMLNodeOptions)options
 {
     (void)kind;
     (void)options;
@@ -34,7 +34,7 @@
 
 /* NSXMLNodePreserveWhitespace maps to *not* setting libxml2's blank-stripping;
  * the others Foundation's callers pass are hints with no parse-time effect. */
-static int pd_parser_options(NSUInteger options)
+static int pd_parser_options(NSXMLNodeOptions options)
 {
     int result = XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING;
 
@@ -44,7 +44,7 @@ static int pd_parser_options(NSUInteger options)
     return result;
 }
 
-- (instancetype)initWithData:(NSData *)data options:(NSUInteger)options error:(NSError **)error
+- (instancetype)initWithData:(NSData *)data options:(NSXMLNodeOptions)options error:(NSError **)error
 {
     if (error != NULL) {
         *error = nil;
@@ -70,7 +70,14 @@ static int pd_parser_options(NSUInteger options)
     return [self _initWithDocument:doc];
 }
 
-- (instancetype)initWithXMLString:(NSString *)string options:(NSUInteger)options error:(NSError **)error
+- (instancetype)initWithRootElement:(NSXMLElement *)element
+{
+    if ((self = [self initWithKind:NSXMLDocumentXMLKind options:0]) && element != nil)
+        [self setRootElement:element];
+    return self;
+}
+
+- (instancetype)initWithXMLString:(NSString *)string options:(NSXMLNodeOptions)options error:(NSError **)error
 {
     if (string == nil) {
         [self release];
@@ -81,7 +88,7 @@ static int pd_parser_options(NSUInteger options)
                         error:error];
 }
 
-- (instancetype)initWithContentsOfURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error
+- (instancetype)initWithContentsOfURL:(NSURL *)url options:(NSXMLNodeOptions)options error:(NSError **)error
 {
     if (url == nil) {
         [self release];
@@ -138,7 +145,7 @@ static int pd_parser_options(NSUInteger options)
     return [self XMLDataWithOptions:0];
 }
 
-- (NSData *)XMLDataWithOptions:(NSUInteger)options
+- (NSData *)XMLDataWithOptions:(NSXMLNodeOptions)options
 {
     xmlDocPtr doc = (xmlDocPtr)[self _node];
 

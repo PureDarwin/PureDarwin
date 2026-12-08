@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -15,6 +15,9 @@
 #import <Foundation/NSString.h>
 
 @class NSData;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSCharacterSet : NSObject
 
@@ -49,11 +52,16 @@
 + (NSMutableCharacterSet *)characterSetWithRange:(NSRange)range;
 
 - (void)addCharactersInRange:(NSRange)range;
+- (void)formUnionWithCharacterSet:(NSCharacterSet *)otherSet;
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)otherSet;
 - (void)addCharactersInString:(NSString *)string;
 - (void)removeCharactersInRange:(NSRange)range;
 - (void)removeCharactersInString:(NSString *)string;
 - (void)invert;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSCharacterSet_h */

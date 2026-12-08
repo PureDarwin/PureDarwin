@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -72,19 +72,19 @@ static void ownedRelease(NSHashTable *table, void *element) {
 }
 
 const NSHashTableCallBacks NSIntegerHashCallBacks = {
-    pointerHash, pointerIsEqual, nullRetain, nullRelease, nullDescribe, NULL
+    pointerHash, pointerIsEqual, nullRetain, nullRelease, nullDescribe
 };
 const NSHashTableCallBacks NSNonOwnedPointerHashCallBacks = {
-    pointerHash, pointerIsEqual, nullRetain, nullRelease, nullDescribe, NULL
+    pointerHash, pointerIsEqual, nullRetain, nullRelease, nullDescribe
 };
 const NSHashTableCallBacks NSNonRetainedObjectHashCallBacks = {
-    objectHash, objectIsEqual, nullRetain, nullRelease, nullDescribe, NULL
+    objectHash, objectIsEqual, nullRetain, nullRelease, nullDescribe
 };
 const NSHashTableCallBacks NSObjectHashCallBacks = {
-    objectHash, objectIsEqual, objectRetain, objectRelease, nullDescribe, NULL
+    objectHash, objectIsEqual, objectRetain, objectRelease, nullDescribe
 };
 const NSHashTableCallBacks NSOwnedPointerHashCallBacks = {
-    pointerHash, pointerIsEqual, nullRetain, ownedRelease, nullDescribe, NULL
+    pointerHash, pointerIsEqual, nullRetain, ownedRelease, nullDescribe
 };
 
 static void resizeIfNeeded(NSHashTable *table);
@@ -93,6 +93,11 @@ NSHashTable *NSCreateHashTableWithZone(NSHashTableCallBacks callBacks,
                                        NSUInteger capacity, NSZone *zone) {
     NSHashTable *table = [[NSHashTable alloc] init];
 
+    if (callBacks.hash == NULL) callBacks.hash = pointerHash;
+    if (callBacks.isEqual == NULL) callBacks.isEqual = pointerIsEqual;
+    if (callBacks.retain == NULL) callBacks.retain = nullRetain;
+    if (callBacks.release == NULL) callBacks.release = nullRelease;
+    if (callBacks.describe == NULL) callBacks.describe = nullDescribe;
     table->_callBacks = callBacks;
     table->_capacity = (capacity < 8) ? 8 : capacity * 2;
     table->_elements = calloc(table->_capacity, sizeof(const void *));
@@ -136,14 +141,21 @@ static NSUInteger slotForElement(NSHashTable *table, const void *element) {
 }
 
 void *NSHashGet(NSHashTable *table, const void *element) {
-    if (element == NULL) {
+    if (table == NULL || element == NULL) {
         return NULL;
+    }
+    if (table->_elements == NULL) {
+        return (void *)[table member:(id)element];
     }
     return (void *)table->_elements[slotForElement(table, element)];
 }
 
 void NSHashInsert(NSHashTable *table, const void *element) {
-    if (element == NULL) {
+    if (table == NULL || element == NULL) {
+        return;
+    }
+    if (table->_elements == NULL) {
+        [table addObject:(id)element];
         return;
     }
 
@@ -162,10 +174,13 @@ void NSHashInsert(NSHashTable *table, const void *element) {
     resizeIfNeeded(table);
 }
 
-void NSHashInsertIfAbsent(NSHashTable *table, const void *element) {
-    if (NSHashGet(table, element) == NULL) {
-        NSHashInsert(table, element);
+void *NSHashInsertIfAbsent(NSHashTable *table, const void *element) {
+    void *existing = NSHashGet(table, element);
+    if (existing != NULL) {
+        return existing;
     }
+    NSHashInsert(table, element);
+    return NULL;
 }
 
 void NSHashInsertKnownAbsent(NSHashTable *table, const void *element) {
@@ -173,7 +188,11 @@ void NSHashInsertKnownAbsent(NSHashTable *table, const void *element) {
 }
 
 void NSHashRemove(NSHashTable *table, const void *element) {
-    if (element == NULL) {
+    if (table == NULL || element == NULL) {
+        return;
+    }
+    if (table->_elements == NULL) {
+        [table removeObject:(id)element];
         return;
     }
 

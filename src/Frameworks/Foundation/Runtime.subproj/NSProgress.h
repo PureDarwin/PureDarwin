@@ -4,6 +4,9 @@
 
 @class NSString, NSDictionary, NSMutableDictionary, NSMutableArray, NSNumber, NSURL;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NSString *NSProgressKind;
 typedef NSString *NSProgressUserInfoKey;
 typedef NSString *NSProgressFileOperationKind;
@@ -87,3 +90,6 @@ FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressFileCompletedCountKey;
 - (void)unpublish;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

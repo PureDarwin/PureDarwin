@@ -765,6 +765,17 @@ static NSData *base64Decode(const uint8_t *in, NSUInteger length, NSDataBase64De
 	CFRelease((CFTypeRef)self);
 }
 
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
 - (NSUInteger)retainCount
 {
 	return (NSUInteger)CFGetRetainCount((CFTypeRef)self);

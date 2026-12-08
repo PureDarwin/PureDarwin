@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSString.h>
 
 #import <Foundation/NSArray.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 FOUNDATION_EXPORT NSString *NSUserName(void);
 FOUNDATION_EXPORT NSString *NSFullUserName(void);
@@ -65,6 +68,7 @@ FOUNDATION_EXPORT NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(
 
 @interface NSString (NSPathUtilities)
 
++ (NSString *)pathWithComponents:(NSArray<NSString *> *)components;
 - (NSString *)lastPathComponent;
 - (NSString *)stringByDeletingLastPathComponent;
 - (NSString *)pathExtension;
@@ -79,5 +83,8 @@ FOUNDATION_EXPORT NSArray<NSString *> *NSSearchPathForDirectoriesInDomains(
 - (NSString *)stringByAbbreviatingWithTildeInPath;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSPathUtilities_h */

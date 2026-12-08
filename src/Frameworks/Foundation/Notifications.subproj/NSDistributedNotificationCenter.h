@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSNotification.h>
 
 @class NSString, NSDictionary;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NSString *NSNotificationCenterType;
 
@@ -64,5 +67,8 @@ typedef NS_OPTIONS(NSUInteger, NSDistributedNotificationOptions) {
 - (BOOL)isSuspended;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSDistributedNotificationCenter_h */

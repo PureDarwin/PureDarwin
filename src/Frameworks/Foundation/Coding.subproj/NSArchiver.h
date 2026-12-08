@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSCoder.h>
 
 @class NSData, NSMutableData;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* The pre-keyed archivers. Declared so sources that mention them compile and
  * link; the sequential archive format is not implemented and every entry
@@ -35,5 +38,8 @@
 - (BOOL)isAtEnd;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSArchiver_h */

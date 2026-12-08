@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -10,15 +10,38 @@
 #define NSMapTable_h
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSPointerFunctions.h>
 #import <Foundation/NSObjCRuntime.h>
 
-@class NSString, NSArray, NSDictionary;
+@class NSString, NSArray, NSDictionary, NSEnumerator;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* The legacy C map table: keys and values are void *, and the callback structs
  * decide whether they are retained, compared as objects, or treated as plain
  * integers. NSMapTable is a real class as on Darwin, so `@class NSMapTable;` in
  * ported code stays valid. */
-@interface NSMapTable : NSObject
+@interface NSMapTable : NSObject <NSFastEnumeration>
+@end
+
+/* The object-level interface: weak keys and values zero when the object goes. */
+@interface NSMapTable (NSObjectTable)
++ (id)mapTableWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions;
++ (id)strongToStrongObjectsMapTable;
++ (id)weakToStrongObjectsMapTable;
++ (id)strongToWeakObjectsMapTable;
++ (id)weakToWeakObjectsMapTable;
+- (id)initWithKeyOptions:(NSPointerFunctionsOptions)keyOptions valueOptions:(NSPointerFunctionsOptions)valueOptions
+                capacity:(NSUInteger)initialCapacity;
+- (id)objectForKey:(id)key;
+- (void)setObject:(id)object forKey:(id)key;
+- (void)removeObjectForKey:(id)key;
+- (void)removeAllObjects;
+- (NSUInteger)count;
+- (NSEnumerator *)keyEnumerator;
+- (NSEnumerator *)objectEnumerator;
+- (NSDictionary *)dictionaryRepresentation;
 @end
 
 typedef struct {
@@ -86,5 +109,8 @@ FOUNDATION_EXPORT void NSEndMapTableEnumeration(NSMapEnumerator *enumerator);
 FOUNDATION_EXPORT NSArray *NSAllMapTableKeys(NSMapTable *table);
 FOUNDATION_EXPORT NSArray *NSAllMapTableValues(NSMapTable *table);
 FOUNDATION_EXPORT NSString *NSStringFromMapTable(NSMapTable *table);
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSMapTable_h */

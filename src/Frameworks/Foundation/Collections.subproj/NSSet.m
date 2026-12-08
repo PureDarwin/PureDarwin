@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -78,6 +78,15 @@ static inline BOOL __NSSetIsForeign(id set) {
     if (cls == [NSSet class] || cls == [NSMutableSet class])
         return NO;
     return _CFIsObjC(CFSetGetTypeID(), (void *)set) ? YES : NO;
+}
+
+extern Boolean _CFSetIsMutable(CFSetRef);
+
+// macOS raises on a mutator sent to an immutable CFset
+static void __NSSetCheckMutable(id self, SEL _cmd) {
+    if (!_CFSetIsMutable((CFSetRef)self))
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"-[%s %s]: mutating method sent to immutable object", object_getClassName(self), sel_getName(_cmd)];
 }
 
 static void __NSSetAbstract(id self, SEL _cmd) {
@@ -373,6 +382,7 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
         return;
     }
     if (object) {
+        __NSSetCheckMutable(self, _cmd);
         CFSetAddValue((CFMutableSetRef)self, object);
     }
 }
@@ -383,6 +393,7 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
         return;
     }
     if (object) {
+        __NSSetCheckMutable(self, _cmd);
         CFSetRemoveValue((CFMutableSetRef)self, object);
     }
 }
@@ -394,6 +405,7 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
         }
         return;
     }
+    __NSSetCheckMutable(self, _cmd);
     CFSetRemoveAllValues((CFMutableSetRef)self);
 }
 
@@ -471,6 +483,21 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
         return;
     }
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFSetGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFSetGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {
@@ -595,10 +622,18 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
 
 @end
 
+// the class of every CFset, a subclass of the mutable class as on macOS: categories on NSMutableSet reach it,
+// and a mutator on an immutable one raises
+@interface __NSCFSet : NSMutableSet
+@end
+
+@implementation __NSCFSet
+@end
+
 #if DEPLOYMENT_RUNTIME_OBJC
 __attribute__((constructor))
 static void __NSCFSetBridgeInit(void) {
-    _CFRuntimeBridgeClasses(CFSetGetTypeID(), "NSSet");
+    _CFRuntimeBridgeClasses(CFSetGetTypeID(), "__NSCFSet");
 }
 #endif
 
@@ -624,6 +659,94 @@ static void __NSCFSetBridgeInit(void) {
 
 - (NSString *)description {
     return [self descriptionWithLocale:nil indent:0];
+}
+
+@end
+
+@implementation NSSet (PDXcodeCompat)
+
+// the members in the order the descriptors give, as NSSortDescriptor documents for sets
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)sortDescriptors {
+    return [[self allObjects] sortedArrayUsingDescriptors:sortDescriptors];
+}
++ (instancetype)setWithSet:(NSSet *)set {
+    return [[[self alloc] initWithSet:set] autorelease];
+}
+- (BOOL)isSubsetOfSet:(NSSet *)otherSet {
+    if (otherSet == nil) return NO;
+    if ([self count] > [otherSet count]) return NO;
+    for (id obj in self) {
+        if (![otherSet containsObject:obj]) return NO;
+    }
+    return YES;
+}
+
+// key-value coding over a set: a set of the values of the key from each member, nil ones left out,
+// and a key starting with @ is a collection operator for NSObject to handle
+- (id)valueForKey:(NSString *)key {
+    if ([key hasPrefix:@"@"])
+        return [super valueForKey:[key substringFromIndex:1]];
+    NSMutableSet *values = [NSMutableSet setWithCapacity:[self count]];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+        if (value != nil)
+            [values addObject:value];
+    }
+    return [NSSet setWithSet:values];
+}
+
+- (void)setValue:(id)value forKey:(NSString *)key {
+    for (id object in self)
+        [object setValue:value forKey:key];
+}
+
+- (BOOL)intersectsSet:(NSSet *)otherSet {
+    if (otherSet == nil) return NO;
+    NSSet *small = self, *big = otherSet;
+    if ([small count] > [big count]) { small = otherSet; big = self; }
+    for (id obj in small) {
+        if ([big containsObject:obj]) return YES;
+    }
+    return NO;
+}
+
+- (NSSet *)setByAddingObject:(id)anObject {
+    if (anObject == nil) return [[self copy] autorelease];
+    NSMutableSet *res = [NSMutableSet setWithSet:self];
+    [res addObject:anObject];
+    return [NSSet setWithSet:res];
+}
+
+- (NSSet *)setByAddingObjectsFromSet:(NSSet *)other {
+    NSMutableSet *m = [NSMutableSet setWithSet:self];
+    if (other != nil) [m unionSet:other];
+    return [[m copy] autorelease];
+}
+@end
+
+@implementation NSMutableSet (PDXcodeCompat)
+- (void)setSet:(NSSet *)otherSet {
+    [self removeAllObjects];
+    if (otherSet != nil) [self unionSet:otherSet];
+}
+
+- (NSSet *)objectsPassingTest:(BOOL (^)(id obj, BOOL *stop))predicate {
+    return [self objectsWithOptions:0 passingTest:predicate];
+}
+
+- (NSSet *)objectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, BOOL *stop))predicate {
+    (void)opts;
+    NSMutableSet *result = [NSMutableSet set];
+    if (predicate == NULL)
+        return result;
+    BOOL stop = NO;
+    for (id obj in self) {
+        if (predicate(obj, &stop))
+            [result addObject:obj];
+        if (stop)
+            break;
+    }
+    return result;
 }
 
 @end

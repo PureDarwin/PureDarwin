@@ -107,6 +107,12 @@ typedef struct _NSZone NSZone;
 #define NS_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
 #endif
 
+#ifndef NS_SWIFT_NAME
+#define NS_SWIFT_NAME(name) __attribute__((swift_name(#name)))
+#define NS_REFINED_FOR_SWIFT __attribute__((swift_private))
+#define NS_SWIFT_UNAVAILABLE(msg) __attribute__((availability(swift, unavailable, message = msg)))
+#endif
+
 #ifndef FOUNDATION_EXPORT
     #ifdef __cplusplus
         #define FOUNDATION_EXPORT extern "C"

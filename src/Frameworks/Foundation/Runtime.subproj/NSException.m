@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -78,6 +78,10 @@ void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *handler) {
 }
 
 - (void)raise {
+    // PD_EXCEPTION_TRACE: every exception raised, with its reason and the frames that raised it
+    if (getenv("PD_EXCEPTION_TRACE") != NULL) {
+        NSLog(@"PD-EXCEPTION %@: %@\n%@", _name, _reason, [[self callStackSymbols] componentsJoinedByString:@"\n"]);
+    }
     if (_uncaughtHandler != NULL) {
         _uncaughtHandler(self);
     }

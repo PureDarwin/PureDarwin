@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -24,10 +24,14 @@ static inline CFRange NSToCFRange(NSRange range) {
     return CFRangeMake((CFIndex)range.location, (CFIndex)range.length);
 }
 
-// CF instances carry NSAttributedString itself as their class, a subclass such as NSTextStorage keeps
-// its own storage and only answers the primitives, so CF must not read its memory
+// CF instances carry __NSCFAttributedString as their class, a mutable subclass so categories on
+// NSMutableAttributedString reach them. A subclass such as NSTextStorage keeps its own storage and only
+// answers the primitives, so CF must not read its memory
+@interface __NSCFAttributedString : NSMutableAttributedString
+@end
+
 static inline BOOL isCFInstance(id object) {
-    return object_getClass(object) == [NSAttributedString class];
+    return object_getClass(object) == [__NSCFAttributedString class];
 }
 
 static inline void CFToNSRange(CFRange cf, NSRangePointer out) {
@@ -38,6 +42,15 @@ static inline void CFToNSRange(CFRange cf, NSRangePointer out) {
 }
 
 @implementation NSAttributedString
+
+// a plain alloc/init is an empty string, a subclass with its own storage keeps its own init
+- (instancetype)init {
+    Class c = object_getClass(self);
+
+    if (c == [NSAttributedString class] || c == [NSMutableAttributedString class])
+        return [self initWithString:@"" attributes:nil];
+    return [super init];
+}
 
 - (instancetype)initWithString:(NSString *)string {
     return [self initWithString:string attributes:nil];
@@ -215,6 +228,17 @@ longestEffectiveRange:(NSRangePointer)range
 
 - (oneway void)release {
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {
@@ -410,9 +434,12 @@ static void editRuns(NSMutableAttributedString *self, NSRange range, void (^edit
 
 @end
 
+@implementation __NSCFAttributedString
+@end
+
 #if DEPLOYMENT_RUNTIME_OBJC
 __attribute__((constructor))
 static void __NSCFAttributedStringBridgeInit(void) {
-    _CFRuntimeBridgeClasses(CFAttributedStringGetTypeID(), "NSAttributedString");
+    _CFRuntimeBridgeClasses(CFAttributedStringGetTypeID(), "__NSCFAttributedString");
 }
 #endif

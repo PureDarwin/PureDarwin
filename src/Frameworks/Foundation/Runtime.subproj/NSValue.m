@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,56 +13,42 @@
 #include <stdlib.h>
 #include <string.h>
 
-// a non-owning method hands back an autoreleased object, CF creates are owned and may be NULL
 static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return cf != NULL ? (id)CFAutorelease(cf) : nil;
 }
 
-@implementation NSValue {
+@interface NSConcreteValue : NSValue {
     void *_bytes;
     NSUInteger _size;
     char *_type;
 }
+@end
 
-/* Immutable and with no mutable counterpart, so a copy is the object itself.
- * Without this -copy raised "unrecognized selector". */
+@implementation NSValue
+
++ (instancetype)allocWithZone:(NSZone *)zone {
+    if (self == [NSValue class]) {
+        return [NSConcreteValue allocWithZone:zone];
+    }
+    return [super allocWithZone:zone];
+}
+
 - (id)copyWithZone:(NSZone *)zone {
     return [self retain];
 }
 
 + (instancetype)valueWithBytes:(const void *)bytes objCType:(const char *)type {
-    NSUInteger size = 0;
-    NSGetSizeAndAlignment(type, &size, NULL);
-
-    NSValue *value = [[self alloc] init];
-    if (value != nil) {
-        value->_size = size;
-        value->_bytes = malloc(size);
-        memcpy(value->_bytes, bytes, size);
-        value->_type = strdup(type);
-    }
-    // a convenience constructor hands back an autoreleased object
-    return [value autorelease];
+    return [[[self alloc] initWithBytes:bytes objCType:type] autorelease];
 }
 
 + (instancetype)value:(const void *)bytes withObjCType:(const char *)type {
     return [self valueWithBytes:bytes objCType:type];
 }
 
-/* Only the +valueWith... form existed, so [[NSValue alloc] initWithBytes:...]
- * raised "unrecognized selector". */
 - (instancetype)initWithBytes:(const void *)bytes objCType:(const char *)type {
-    self = [super init];
-    if (self != nil) {
-        NSUInteger size = 0;
-        NSGetSizeAndAlignment(type, &size, NULL);
-
-        _size = size;
-        _bytes = malloc(size);
-        memcpy(_bytes, bytes, size);
-        _type = strdup(type);
-    }
-    return self;
+    (void)bytes;
+    (void)type;
+    return [super init];
 }
 
 + (instancetype)valueWithPointer:(const void *)pointer {
@@ -89,18 +75,12 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return [self valueWithBytes:&rect objCType:@encode(NSRect)];
 }
 
-- (void)dealloc {
-    free(_bytes);
-    free(_type);
-    [super dealloc];
-}
-
 - (void)getValue:(void *)buffer {
-    memcpy(buffer, _bytes, _size);
+    (void)buffer;
 }
 
 - (const char *)objCType {
-    return _type;
+    return "";
 }
 
 - (void *)pointerValue {
@@ -116,52 +96,120 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (NSRange)rangeValue {
-    NSRange range;
+    NSRange range = { 0, 0 };
     [self getValue:&range];
     return range;
 }
 
 - (NSPoint)pointValue {
-    NSPoint point;
+    NSPoint point = { 0, 0 };
     [self getValue:&point];
     return point;
 }
 
 - (NSSize)sizeValue {
-    NSSize size;
+    NSSize size = { 0, 0 };
     [self getValue:&size];
     return size;
 }
 
 - (NSRect)rectValue {
-    NSRect rect;
+    NSRect rect = { { 0, 0 }, { 0, 0 } };
     [self getValue:&rect];
     return rect;
 }
 
 - (BOOL)isEqual:(id)other {
+    if (self == other) {
+        return YES;
+    }
     if (![other isKindOfClass:[NSValue class]]) {
         return NO;
     }
-
-    NSValue *value = (NSValue *)other;
-    if (strcmp(_type, value->_type) != 0 || _size != value->_size) {
+    const char *t1 = [self objCType];
+    const char *t2 = [(NSValue *)other objCType];
+    if (t1 == NULL || t2 == NULL || strcmp(t1, t2) != 0) {
         return NO;
     }
-    return memcmp(_bytes, value->_bytes, _size) == 0;
+    NSUInteger size = 0;
+    NSGetSizeAndAlignment(t1, &size, NULL);
+    if (size == 0) {
+        return YES;
+    }
+    void *b1 = malloc(size);
+    void *b2 = malloc(size);
+    BOOL eq = NO;
+    if (b1 != NULL && b2 != NULL) {
+        [self getValue:b1];
+        [(NSValue *)other getValue:b2];
+        eq = (memcmp(b1, b2, size) == 0);
+    }
+    free(b1);
+    free(b2);
+    return eq;
 }
 
 - (NSUInteger)hash {
-    NSUInteger hash = 5381;
-    for (NSUInteger i = 0; i < _size; i++) {
-        hash = ((hash << 5) + hash) ^ ((const unsigned char *)_bytes)[i];
+    const char *t = [self objCType];
+    NSUInteger size = 0;
+    if (t != NULL && t[0] != 0) {
+        NSGetSizeAndAlignment(t, &size, NULL);
     }
+    if (size == 0) {
+        return 5381;
+    }
+    unsigned char *buf = malloc(size);
+    if (buf == NULL) {
+        return 5381;
+    }
+    [self getValue:buf];
+    NSUInteger hash = 5381;
+    for (NSUInteger i = 0; i < size; i++) {
+        hash = ((hash << 5) + hash) ^ buf[i];
+    }
+    free(buf);
     return hash;
 }
 
 - (NSString *)description {
     return (NSString *)__NSAutoreleaseCF(CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
-                                                CFSTR("<NSValue %s>"), _type));
+                                                CFSTR("<NSValue %s>"), [self objCType]));
+}
+
+@end
+
+@implementation NSConcreteValue
+
+- (instancetype)initWithBytes:(const void *)bytes objCType:(const char *)type {
+    self = [super init];
+    if (self != nil) {
+        NSUInteger size = 0;
+        NSGetSizeAndAlignment(type, &size, NULL);
+
+        _size = size;
+        _bytes = size > 0 ? malloc(size) : NULL;
+        if (_bytes != NULL && bytes != NULL) {
+            memcpy(_bytes, bytes, size);
+        }
+        _type = strdup(type);
+    }
+    return self;
+}
+
+- (void)dealloc {
+    free(_bytes);
+    free(_type);
+    [super dealloc];
+}
+
+- (void)getValue:(void *)buffer {
+    if (_bytes != NULL && _size > 0 && buffer != NULL) {
+        memcpy(buffer, _bytes, _size);
+    }
+}
+
+- (const char *)objCType {
+    return _type != NULL ? _type : "";
 }
 
 @end

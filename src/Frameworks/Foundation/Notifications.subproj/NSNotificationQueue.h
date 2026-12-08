@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSNotification.h>
 
 @class NSArray, NSMutableArray, NSNotificationCenter;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_ENUM(NSUInteger, NSPostingStyle) {
     NSPostWhenIdle = 1,
@@ -47,5 +50,8 @@ typedef NS_OPTIONS(NSUInteger, NSNotificationCoalescing) {
                         coalesceMask:(NSUInteger)coalesceMask;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSNotificationQueue_h */

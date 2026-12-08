@@ -11,6 +11,9 @@
 
 #import <Foundation/NSObjCRuntime.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef struct _NSRange {
     NSUInteger location;
     NSUInteger length;
@@ -44,5 +47,8 @@ NS_INLINE BOOL NSLocationInRange(NSUInteger loc, NSRange range) {
 NS_INLINE BOOL NSEqualRanges(NSRange a, NSRange b) {
     return a.location == b.location && a.length == b.length;
 }
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSRange_h */

@@ -6,6 +6,9 @@
 
 @class NSArray, NSMutableArray, NSString, NSInvocation, NSException;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSInteger, NSOperationQueuePriority) {
     NSOperationQueuePriorityVeryLow = -8,
     NSOperationQueuePriorityLow = -4,
@@ -126,3 +129,6 @@ FOUNDATION_EXPORT NSString * const NSInvocationOperationCancelledException;
 - (void)waitUntilAllOperationsAreFinished;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

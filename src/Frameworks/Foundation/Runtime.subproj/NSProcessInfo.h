@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -17,6 +17,9 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSNotification.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_ENUM(NSInteger, NSProcessInfoThermalState) {
     NSProcessInfoThermalStateNominal,
@@ -97,5 +100,8 @@ enum {
  * NSProcessInfo reads them from the crt (_NSGetArgc/_NSGetArgv), so there is
  * nothing to stash - it exists so NSApplicationMain and friends compile. */
 FOUNDATION_EXPORT void __NSInitializeProcess(int argc, const char *argv[]);
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSProcessInfo_h */

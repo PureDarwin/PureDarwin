@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSObject.h>
 
 @class NSData, NSError, NSString;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_OPTIONS(NSUInteger, NSJSONReadingOptions) {
     NSJSONReadingMutableContainers = 1 << 0,
@@ -30,14 +33,17 @@ typedef NS_OPTIONS(NSUInteger, NSJSONWritingOptions) {
 
 + (BOOL)isValidJSONObject:(id)object;
 
-+ (NSData *)dataWithJSONObject:(id)object
++ (nullable NSData *)dataWithJSONObject:(id)object
                        options:(NSJSONWritingOptions)options
-                         error:(NSError **)error;
+                         error:(NSError * _Nullable * _Nullable)error;
 
-+ (id)JSONObjectWithData:(NSData *)data
++ (nullable id)JSONObjectWithData:(NSData *)data
                  options:(NSJSONReadingOptions)options
-                   error:(NSError **)error;
+                   error:(NSError * _Nullable * _Nullable)error;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSJSONSerialization_h */

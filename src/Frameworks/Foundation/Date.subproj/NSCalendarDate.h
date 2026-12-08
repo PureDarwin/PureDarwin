@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSDate.h>
 
 @class NSString, NSTimeZone;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSCalendarDate : NSDate {
     NSTimeInterval _interval;
@@ -50,5 +53,8 @@
                               seconds:(NSInteger)seconds;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSCalendarDate_h */

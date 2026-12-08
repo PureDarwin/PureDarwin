@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,7 +14,15 @@
 
 /* NSCoding and NSSecureCoding are declared in NSObject.h, where Apple puts them. */
 
-@class NSString, NSData;
+@class NSString, NSData, NSSet, NSError;
+
+NS_ASSUME_NONNULL_BEGIN
+
+
+typedef NS_ENUM(NSInteger, NSDecodingFailurePolicy) {
+    NSDecodingFailurePolicyRaiseException = 0,
+    NSDecodingFailurePolicySetErrorAndReturn = 1,
+};
 
 /* Abstract: every method here raises. Concrete archivers override them. */
 @interface NSCoder : NSObject
@@ -48,6 +56,18 @@
 - (double)decodeDoubleForKey:(NSString *)key;
 - (const uint8_t *)decodeBytesForKey:(NSString *)key returnedLength:(NSUInteger *)length;
 
+/* Secure decoding: an object comes back only when it is an instance of one of the classes named for it. */
+- (BOOL)requiresSecureCoding;
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key;
+- (id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key;
+- (NSSet *)allowedClasses;
+- (void)failWithError:(NSError *)error;
+- (NSError *)error;
+- (NSDecodingFailurePolicy)decodingFailurePolicy;
+
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* ! __FOUNDATION_NSCODER__ */

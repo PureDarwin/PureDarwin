@@ -5,6 +5,9 @@
 
 @class NSArray, NSDate, NSPort;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 // a message for an NSPort: an id and components, NSData and NSPort objects
 @interface NSPortMessage : NSObject {
     NSPort *_sendPort;
@@ -22,3 +25,6 @@
 @property uint32_t msgid;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

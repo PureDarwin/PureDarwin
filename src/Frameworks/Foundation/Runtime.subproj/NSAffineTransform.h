@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -11,6 +11,9 @@
 
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef struct {
     CGFloat m11;
@@ -42,5 +45,8 @@ typedef struct {
 - (void)scaleXBy:(CGFloat)x yBy:(CGFloat)y;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSAffineTransform_h */

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -10,14 +10,14 @@
 #define NSValue_h
 
 #import <Foundation/NSObject.h>
-/* Apple declares NSNumber in NSValue.h, and callers rely on importing only
- * this header to get -floatValue and friends. */
-#import <Foundation/NSNumber.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSRange.h>
 
 @class NSString;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSValue : NSObject
 
@@ -42,5 +42,12 @@
 - (NSRect)rectValue;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
+
+/* Apple declares NSNumber in NSValue.h, and callers rely on importing only
+ * this header to get -floatValue and friends. */
+#import <Foundation/NSNumber.h>
 
 #endif /* NSValue_h */

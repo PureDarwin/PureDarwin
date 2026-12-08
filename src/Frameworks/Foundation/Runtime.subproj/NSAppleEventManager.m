@@ -106,4 +106,13 @@ static NSNumber *handlerKey(AEEventClass eventClass, AEEventID eventID) {
 - (void)resumeWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID {
 }
 
+- (int16_t)dispatchRawAppleEvent:(const void *)theAppleEvent
+                    withRawReply:(void *)theReply
+                   handlerRefCon:(void *)handlerRefCon {
+    (void)theAppleEvent;
+    (void)theReply;
+    (void)handlerRefCon;
+    return -1708; /* errAEEventNotHandled */
+}
+
 @end

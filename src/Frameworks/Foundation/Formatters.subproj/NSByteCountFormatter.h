@@ -3,6 +3,9 @@
 
 #import <Foundation/NSFormatter.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_OPTIONS(NSUInteger, NSByteCountFormatterUnits) {
     NSByteCountFormatterUseDefault = 0,
     NSByteCountFormatterUseBytes = 1UL << 0,
@@ -49,3 +52,6 @@ typedef NS_ENUM(NSInteger, NSByteCountFormatterCountStyle) {
 @property BOOL zeroPadsFractionDigits;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

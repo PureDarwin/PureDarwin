@@ -1,6 +1,9 @@
 #import <Foundation/NSXMLNode.h>
 #import <Foundation/NSXMLElement.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSUInteger, NSXMLDocumentContentKind) {
     NSXMLDocumentXMLKind = 0,
     NSXMLDocumentXHTMLKind,
@@ -10,15 +13,19 @@ typedef NS_ENUM(NSUInteger, NSXMLDocumentContentKind) {
 
 @interface NSXMLDocument : NSXMLNode
 
-- (instancetype)initWithKind:(NSXMLDocumentContentKind)kind options:(NSUInteger)options;
-- (instancetype)initWithData:(NSData *)data options:(NSUInteger)options error:(NSError **)error;
-- (instancetype)initWithContentsOfURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error;
-- (instancetype)initWithXMLString:(NSString *)string options:(NSUInteger)options error:(NSError **)error;
+- (instancetype)initWithKind:(NSXMLDocumentContentKind)kind options:(NSXMLNodeOptions)options;
+- (nullable instancetype)initWithData:(NSData *)data options:(NSXMLNodeOptions)options error:(NSError * _Nullable * _Nullable)error;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url options:(NSXMLNodeOptions)options error:(NSError * _Nullable * _Nullable)error;
+- (instancetype)initWithRootElement:(nullable NSXMLElement *)element;
+- (nullable instancetype)initWithXMLString:(NSString *)string options:(NSXMLNodeOptions)options error:(NSError * _Nullable * _Nullable)error;
 
-- (NSXMLElement *)rootElement;
-- (void)setRootElement:(NSXMLNode *)root;
+- (nullable NSXMLElement *)rootElement;
+- (void)setRootElement:(NSXMLElement *)root;
 
 - (NSData *)XMLData;
-- (NSData *)XMLDataWithOptions:(NSUInteger)options;
+- (NSData *)XMLDataWithOptions:(NSXMLNodeOptions)options NS_SWIFT_NAME(xmlData(options:));
 
 @end
+
+
+NS_ASSUME_NONNULL_END

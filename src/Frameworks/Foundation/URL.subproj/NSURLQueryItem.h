@@ -4,6 +4,9 @@
 
 @class NSString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSURLQueryItem : NSObject <NSSecureCoding, NSCopying> {
     NSString *_name;
     NSString *_value;
@@ -16,3 +19,6 @@
 @property (readonly, copy) NSString *value;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

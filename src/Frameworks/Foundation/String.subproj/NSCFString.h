@@ -11,8 +11,14 @@
 
 #import <Foundation/NSString.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 // a mutable string class as on macOS, so categories on NSMutableString reach every CF string
 @interface NSCFString : NSMutableString
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSCFString_h */

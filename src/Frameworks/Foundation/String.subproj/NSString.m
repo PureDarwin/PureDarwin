@@ -752,6 +752,12 @@ static CFOptionFlags __NSStringCFCompareFlags(NSStringCompareOptions options) {
     return converted == range.length ? (NSUInteger)used : 0;
 }
 
+// the largest byte count the string could need, from its length alone
+- (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)encoding {
+    CFIndex n = CFStringGetMaximumSizeForEncoding([self length], __NSStringCFEncoding(encoding));
+    return n == kCFNotFound ? 0 : (NSUInteger)n;
+}
+
 // maxLength counts the terminating NUL, and NO comes back when the string or a character does not fit
 - (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSStringEncoding)encoding {
     CFMutableStringRef copy = __NSStringCreateCFCopy(self);
@@ -810,6 +816,41 @@ static id __NSMakeMutable(id string) {
 
 - (instancetype)initWithData:(NSData *)data encoding:(NSStringEncoding)encoding {
     return __NSMakeMutable([super initWithData:data encoding:encoding]);
+}
+
+// the readers and the other initialisers of NSString make immutable strings, a mutable string must not come out of them
+- (instancetype)initWithContentsOfFile:(NSString *)path {
+    return __NSMakeMutable([super initWithContentsOfFile:path]);
+}
+
+- (instancetype)initWithContentsOfFile:(NSString *)path encoding:(NSStringEncoding)encoding error:(NSError **)error {
+    return __NSMakeMutable([super initWithContentsOfFile:path encoding:encoding error:error]);
+}
+
+- (instancetype)initWithContentsOfURL:(NSURL *)url encoding:(NSStringEncoding)encoding error:(NSError **)error {
+    return __NSMakeMutable([super initWithContentsOfURL:url encoding:encoding error:error]);
+}
+
+- (instancetype)initWithCharactersNoCopy:(unichar *)characters length:(NSUInteger)length freeWhenDone:(BOOL)freeBuffer {
+    return __NSMakeMutable([super initWithCharactersNoCopy:characters length:length freeWhenDone:freeBuffer]);
+}
+
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length encoding:(NSStringEncoding)encoding freeWhenDone:(BOOL)freeBuffer {
+    return __NSMakeMutable([super initWithBytesNoCopy:bytes length:length encoding:encoding freeWhenDone:freeBuffer]);
+}
+
+- (instancetype)initWithFormat:(NSString *)format locale:(id)locale arguments:(va_list)arguments {
+    return __NSMakeMutable([super initWithFormat:format locale:locale arguments:arguments]);
+}
+
+- (instancetype)initWithFormat:(NSString *)format locale:(id)locale, ... {
+    va_list arguments;
+    id result;
+
+    va_start(arguments, locale);
+    result = [self initWithFormat:format locale:locale arguments:arguments];
+    va_end(arguments);
+    return result;
 }
 
 + (instancetype)string {

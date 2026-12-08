@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSRange.h>
 
 @class NSString, NSArray, NSOrthography;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* Cocotron's spell-checker plug-in point. No engine ships with PureDarwin, so
  * +allSpellEngines is empty and NSSpellChecker finds nothing to consult. */
@@ -30,5 +33,8 @@
 - (NSArray *)guessesForWord:(NSString *)word inLanguage:(NSString *)language;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSSpellEngine_h */

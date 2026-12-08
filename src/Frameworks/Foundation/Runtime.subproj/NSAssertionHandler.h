@@ -5,6 +5,9 @@
 
 @class NSString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 FOUNDATION_EXPORT NSString * const NSAssertionHandlerKey;
 
 // what NSAssert and NSCAssert in code built against Apple's headers call when a condition fails
@@ -18,3 +21,6 @@ FOUNDATION_EXPORT NSString * const NSAssertionHandlerKey;
                      lineNumber:(NSInteger)line description:(NSString *)format, ...;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

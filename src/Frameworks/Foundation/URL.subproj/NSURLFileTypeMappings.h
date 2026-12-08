@@ -4,6 +4,9 @@
 
 @class NSString, NSArray, NSMutableDictionary;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSURLFileTypeMappings : NSObject {
     NSMutableDictionary *_typeForExtension;
     NSMutableDictionary *_extensionsForType;
@@ -16,3 +19,6 @@
 - (NSString *)preferredExtensionForMIMEType:(NSString *)type;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

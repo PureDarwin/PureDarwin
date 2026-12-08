@@ -4,6 +4,9 @@
 
 @class NSString, NSPort;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSPortNameServer : NSObject
 
 + (NSPortNameServer *)systemDefaultPortNameServer;
@@ -33,3 +36,6 @@
 - (NSPort *)portForName:(NSString *)name host:(NSString *)host nameServerPortNumber:(uint16_t)portNumber;
 @property uint16_t defaultNameServerPortNumber;
 @end
+
+
+NS_ASSUME_NONNULL_END

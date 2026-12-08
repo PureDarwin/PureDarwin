@@ -6,6 +6,9 @@
 
 @class NSMutableDictionary;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 FOUNDATION_EXPORT NSNotificationName const NSAppleEventManagerWillProcessFirstEventNotification;
 
 typedef const struct __NSAppleEventManagerSuspension *NSAppleEventManagerSuspensionID;
@@ -32,3 +35,6 @@ typedef const struct __NSAppleEventManagerSuspension *NSAppleEventManagerSuspens
 - (void)resumeWithSuspensionID:(NSAppleEventManagerSuspensionID)suspensionID;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

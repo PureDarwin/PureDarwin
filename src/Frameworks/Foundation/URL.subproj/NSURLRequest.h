@@ -5,6 +5,9 @@
 
 @class NSURL, NSString, NSData, NSDictionary, NSMutableDictionary, NSInputStream;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
     NSURLRequestUseProtocolCachePolicy = 0,
     NSURLRequestReloadIgnoringLocalCacheData = 1,
@@ -112,3 +115,6 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
 - (NSString *)valueForHTTPHeaderField:(NSString *)field;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

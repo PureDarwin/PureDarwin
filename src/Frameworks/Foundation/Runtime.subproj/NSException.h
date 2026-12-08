@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSString, NSDictionary, NSArray;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NSString *NSExceptionName NS_TYPED_EXTENSIBLE_ENUM;
 
@@ -114,5 +117,8 @@ FOUNDATION_EXPORT void NSAssertionFailure(const char *function, const char *file
 #define NS_ENDHANDLER       }
 #define NS_VALUERETURN(v, t) return (v)
 #define NS_VOIDRETURN       return
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSException_h */

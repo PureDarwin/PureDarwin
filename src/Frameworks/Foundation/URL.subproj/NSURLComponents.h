@@ -5,6 +5,9 @@
 
 @class NSString, NSNumber, NSURL, NSArray;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSURLComponents : NSObject <NSCopying> {
     NSString *_scheme;
     NSString *_user;
@@ -44,3 +47,6 @@
 @property (copy) NSString *percentEncodedFragment;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

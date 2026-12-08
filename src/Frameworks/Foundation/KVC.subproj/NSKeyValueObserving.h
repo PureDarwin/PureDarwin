@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSArray.h>
 
 @class NSString, NSDictionary, NSSet, NSIndexSet;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
     NSKeyValueObservingOptionNew    = 0x01,
@@ -82,5 +85,8 @@ FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorK
             forKeyPath:(NSString *)keyPath;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSKeyValueObserving_h */

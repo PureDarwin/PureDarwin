@@ -20,6 +20,9 @@
 #import <Foundation/NSFormatter.h>
 #import <Foundation/NSAttributedString.h>
 #import <Foundation/NSIndexSet.h>
+#import <Foundation/NSDecimalNumber.h>
+#import <Foundation/NSMeasurement.h>
+#import <Foundation/NSOrderedCollectionDifference.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSNotification.h>
@@ -83,11 +86,16 @@
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
+#import <Foundation/NSItemProvider.h>
+#import <Foundation/NSXMLNode.h>
+#import <Foundation/NSXMLElement.h>
+#import <Foundation/NSXMLDocument.h>
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSFileHandle.h>
+#import <Foundation/NSFileWrapper.h>
 #import <Foundation/NSPipe.h>
 #import <Foundation/NSTask.h>
 #import <Foundation/NSDistributedLock.h>
@@ -110,9 +118,13 @@
 #import <Foundation/NSURLAuthenticationChallenge.h>
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSURLSession.h>
+#import <Foundation/NSURLCache.h>
+#import <Foundation/NSPersonNameComponents.h>
 #import <Foundation/NSURLProtocol.h>
 #import <Foundation/NSProgress.h>
 #import <Foundation/NSUserActivity.h>
+#import <Foundation/NSAppleScript.h>
+#import <Foundation/NSFoundationExtras.h>
 #import <Foundation/NSUserNotification.h>
 /* Apple events are a Carbon service, the browser build has neither */
 #if !defined(__EMSCRIPTEN__)

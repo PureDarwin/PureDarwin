@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -152,6 +152,21 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
     CFRelease((CFTypeRef)self);
 }
 
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFReadStreamGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFReadStreamGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
 - (NSUInteger)retainCount {
     if (_CFIsObjC(CFReadStreamGetTypeID(), (void *)self))
         return [super retainCount];
@@ -215,6 +230,21 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
         return;
     }
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFWriteStreamGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFWriteStreamGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {

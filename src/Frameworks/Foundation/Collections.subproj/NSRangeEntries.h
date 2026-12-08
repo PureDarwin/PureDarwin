@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -11,6 +11,9 @@
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* A run-indexed store: a sorted list of (range, value) entries covering a
  * string. The text system keeps attribute dictionaries in one of these. */
@@ -48,5 +51,8 @@ FOUNDATION_EXPORT void NSRangeEntriesDump(NSRangeEntries *entries);
 FOUNDATION_EXPORT NSRangeEnumerator NSExplodeRangeEntries(NSRangeEntries *entries);
 FOUNDATION_EXPORT BOOL NSNextRangeEnumeratorEntry(NSRangeEnumerator *enumerator,
                                                   NSRange *range, void **value);
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSRangeEntries_h */

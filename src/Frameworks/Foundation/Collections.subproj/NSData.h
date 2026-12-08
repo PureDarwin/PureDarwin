@@ -15,6 +15,9 @@
 
 @class NSURL, NSError;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_OPTIONS(NSUInteger, NSDataReadingOptions) {
     NSDataReadingMappedIfSafe = 1 << 0,
     NSDataReadingUncached = 1 << 1,
@@ -49,13 +52,13 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToFile:(NSString *)path options:(NSDataWritingOptions)options
-              error:(NSError **)error;
+              error:(NSError * _Nullable * _Nullable)error;
 + (nullable instancetype)dataWithContentsOfFile:(NSString *)path
                                         options:(NSDataReadingOptions)options
-                                          error:(NSError **)error;
+                                          error:(NSError * _Nullable * _Nullable)error;
 
 - (instancetype)init;
-- (instancetype)initWithBytes:(const void *)bytes length:(NSUInteger)length;
+- (instancetype)initWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
 - (instancetype)initWithBytesNoCopy:(void *)bytes
                              length:(NSUInteger)length
@@ -68,15 +71,15 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url;
 + (nullable instancetype)dataWithContentsOfURL:(NSURL *)url
                                        options:(NSDataReadingOptions)options
-                                         error:(NSError **)error;
+                                         error:(NSError * _Nullable * _Nullable)error;
 - (nullable instancetype)initWithContentsOfURL:(NSURL *)url;
 - (nullable instancetype)initWithContentsOfURL:(NSURL *)url
                                        options:(NSDataReadingOptions)options
-                                         error:(NSError **)error;
+                                         error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)url
            options:(NSDataWritingOptions)options
-             error:(NSError **)error;
+             error:(NSError * _Nullable * _Nullable)error;
 
 - (const void *)bytes;
 - (NSUInteger)length;
@@ -114,5 +117,8 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 - (void)setData:(NSData *)data;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSData_h */

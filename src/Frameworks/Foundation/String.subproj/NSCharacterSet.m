@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -168,6 +168,14 @@ static NSCharacterSet *_urlComponentSet(CFStringRef punctuation) {
     CFCharacterSetInvert((CFMutableCharacterSetRef)self);
 }
 
+- (void)formUnionWithCharacterSet:(NSCharacterSet *)other {
+    CFCharacterSetUnion((CFMutableCharacterSetRef)self, (CFCharacterSetRef)other);
+}
+
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)other {
+    CFCharacterSetIntersect((CFMutableCharacterSetRef)self, (CFCharacterSetRef)other);
+}
+
 
 // CF owns the count of objects CF made, NSObject's would let CFRelease free them under a retainer.
 // Instances of ObjC subclasses keep NSObject's count
@@ -184,6 +192,21 @@ static NSCharacterSet *_urlComponentSet(CFStringRef punctuation) {
         return;
     }
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFCharacterSetGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFCharacterSetGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {

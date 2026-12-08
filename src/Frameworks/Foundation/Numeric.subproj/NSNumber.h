@@ -9,15 +9,18 @@
 #ifndef NSNumber_h
 #define NSNumber_h
 
-#import <Foundation/NSObject.h>
+#import <Foundation/NSValue.h>
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 /* The +numberWith... family is not just convenience API: the compiler emits
  * calls to it for boxed expressions, so @(x) needs whichever one matches the
  * static type of x. */
-@interface NSNumber : NSObject
+@interface NSNumber : NSValue
 
 + (instancetype)numberWithChar:(char)value;
 + (instancetype)numberWithUnsignedChar:(unsigned char)value;
@@ -75,5 +78,8 @@
 - (const char *)objCType NS_RETURNS_INNER_POINTER;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSNumber_h */

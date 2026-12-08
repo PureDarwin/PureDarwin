@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -15,6 +15,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSOperation.h>
 
 #include <CoreFoundation/CFRunLoop.h>
 #include <dispatch/dispatch.h>
@@ -80,6 +81,7 @@ static void *startDetachedThread(void *context) {
     [_dictionary release];
     [_sharedDictionary release];
     [_name release];
+    [_block release];
     [super dealloc];
 }
 
@@ -130,16 +132,31 @@ static void *startThreadObject(void *context) {
     return self;
 }
 
+- (instancetype)initWithBlock:(void (^)(void))block {
+    if ((self = [self init]) != nil)
+        _block = [block copy];
+    return self;
+}
+
+/* What a thread runs: its block, else its target and selector. A subclass overrides it, as Cocoa's do. */
+- (void)main {
+    if (_block != NULL) {
+        _block();
+    } else if (_target != nil && _selector != NULL) {
+        CF_PERFORM1(_target, _selector, _argument);
+    }
+}
+
 - (void)__runThreadBody {
     _executing = YES;
 
-    if (_target != nil && _selector != NULL) {
-        CF_PERFORM1(_target, _selector, _argument);
-    }
+    [self main];
 
     _executing = NO;
     _finished = YES;
 
+    [_block release];
+    _block = NULL;
     [_argument release];
     _argument = nil;
     [_target release];
@@ -215,6 +232,12 @@ static void *startThreadObject(void *context) {
     }
     multiThreaded = YES;
     pthread_detach(thread);
+}
+
++ (void)detachNewThreadWithBlock:(void (^)(void))block {
+    NSThread *thread = [[NSThread alloc] initWithBlock:block];
+    [thread start];
+    [thread release];
 }
 
 + (BOOL)isMultiThreaded {
@@ -316,29 +339,62 @@ id NSThreadSharedInstanceDoNotCreate(NSString *className) {
         return;
     }
 
+    /* The block holds plain pointers, no objects: a block's own copy and dispose of captured objects then has
+     * nothing to count, the retains here and the releases in the call are the whole story. */
     if (!wait) {
-        id target = [self retain];
-        id argument = [object retain];
+        struct PDPerformCall {
+            void *target;
+            void *argument;
+            SEL selector;
+        } *call = malloc(sizeof(*call));
 
+        call->target = [self retain];
+        call->argument = [object retain];
+        call->selector = selector;
         CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-            CF_PERFORM1(target, selector, argument);
-            [argument release];
-            [target release];
+            @try {
+                CF_PERFORM1((id)call->target, call->selector, (id)call->argument);
+            } @finally {
+                [(id)call->argument release];
+                [(id)call->target release];
+                free(call);
+            }
         });
         CFRunLoopWakeUp(main);
         return;
     }
 
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    // the waiter and the main thread meet on a plain mutex and condition, so no object's count is shared between them
+    struct PDWaitState {
+        pthread_mutex_t lock;
+        pthread_cond_t finished;
+        BOOL isFinished;
+    } *state = calloc(1, sizeof(*state));
+
+    pthread_mutex_init(&state->lock, NULL);
+    pthread_cond_init(&state->finished, NULL);
+    void *waitTarget = self, *waitArgument = object;
 
     CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-        CF_PERFORM1(self, selector, object);
-        dispatch_semaphore_signal(done);
+        // the waiting thread goes on even when the call raises, and keeps the target and argument alive meanwhile
+        @try {
+            CF_PERFORM1((id)waitTarget, selector, (id)waitArgument);
+        } @finally {
+            pthread_mutex_lock(&state->lock);
+            state->isFinished = YES;
+            pthread_cond_signal(&state->finished);
+            pthread_mutex_unlock(&state->lock);
+        }
     });
     CFRunLoopWakeUp(main);
 
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    dispatch_release(done);
+    pthread_mutex_lock(&state->lock);
+    while (!state->isFinished)
+        pthread_cond_wait(&state->finished, &state->lock);
+    pthread_mutex_unlock(&state->lock);
+    pthread_cond_destroy(&state->finished);
+    pthread_mutex_destroy(&state->lock);
+    free(state);
 }
 
 // the modes are not told apart, the common modes serve every one
@@ -349,8 +405,55 @@ id NSThreadSharedInstanceDoNotCreate(NSString *className) {
     [self performSelectorOnMainThread:selector withObject:object waitUntilDone:wait];
 }
 
+- (NSQualityOfService)qualityOfService {
+    NSNumber *n = [[self threadDictionary] objectForKey:@"_pd_qualityOfService"];
+    return n ? (NSQualityOfService)[n integerValue] : NSQualityOfServiceDefault;
+}
+
+- (void)setQualityOfService:(NSQualityOfService)qos {
+    [[self threadDictionary] setObject:[NSNumber numberWithInteger:qos] forKey:@"_pd_qualityOfService"];
+}
+
 - (void)performSelectorInBackground:(SEL)selector withObject:(id)object {
     [NSThread detachNewThreadSelector:selector toTarget:self withObject:object];
+}
+
+@end
+
+// thread priority, 0.0 to 1.0 with 0.5 the default. It is recorded per thread and
+// the current thread's is mapped onto its scheduling priority
+@implementation NSThread (PDThreadPriority)
+
+static BOOL PDApplyPriority(double priority) {
+    struct sched_param param;
+    int policy;
+    if (pthread_getschedparam(pthread_self(), &policy, &param) != 0)
+        return NO;
+    int lo = sched_get_priority_min(policy), hi = sched_get_priority_max(policy);
+    if (priority < 0) priority = 0;
+    if (priority > 1) priority = 1;
+    param.sched_priority = lo + (int)((hi - lo) * priority + 0.5);
+    return pthread_setschedparam(pthread_self(), policy, &param) == 0;
+}
+
+- (double)threadPriority {
+    NSNumber *n = [[self threadDictionary] objectForKey:@"_pd_threadPriority"];
+    return n ? [n doubleValue] : 0.5;
+}
+
+- (void)setThreadPriority:(double)priority {
+    [[self threadDictionary] setObject:[NSNumber numberWithDouble:priority] forKey:@"_pd_threadPriority"];
+    if (self == [NSThread currentThread])
+        PDApplyPriority(priority);
+}
+
++ (double)threadPriority {
+    return [[NSThread currentThread] threadPriority];
+}
+
++ (BOOL)setThreadPriority:(double)priority {
+    [[[NSThread currentThread] threadDictionary] setObject:[NSNumber numberWithDouble:priority] forKey:@"_pd_threadPriority"];
+    return PDApplyPriority(priority);
 }
 
 @end

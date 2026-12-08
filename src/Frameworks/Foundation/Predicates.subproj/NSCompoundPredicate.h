@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSPredicate.h>
 
 @class NSArray;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_ENUM(NSUInteger, NSCompoundPredicateType) {
     NSNotPredicateType = 0,
@@ -31,5 +34,8 @@ typedef NS_ENUM(NSUInteger, NSCompoundPredicateType) {
 - (NSArray *)subpredicates;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSCompoundPredicate_h */

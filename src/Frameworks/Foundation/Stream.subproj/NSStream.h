@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSData, NSString, NSURL;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* Values match CFStreamStatus one-for-one; NSStream is the CFReadStream /
  * CFWriteStream bridge, so they must not drift. */
@@ -65,5 +68,8 @@ extern NSStreamPropertyKey NSStreamFileCurrentOffsetKey;
 - (BOOL)hasSpaceAvailable;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* _FOUNDATION_NSSTREAM_H_ */

@@ -4,6 +4,9 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDate.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSDateInterval : NSObject <NSCopying> {
     NSDate *_startDate;
     NSTimeInterval _duration;
@@ -22,3 +25,6 @@
 - (BOOL)isEqualToDateInterval:(NSDateInterval *)dateInterval;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

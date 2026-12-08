@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -7,6 +7,7 @@
  */
 
 #import <Foundation/NSCountedSet.h>
+#include <stdarg.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNumber.h>
@@ -40,6 +41,57 @@
         [self addObject:[array objectAtIndex:i]];
     }
     return self;
+}
+
+- (instancetype)initWithSet:(NSSet *)set {
+    self = [self initWithCapacity:[set count]];
+    for (id object in set)
+        [self addObject:object];
+    return self;
+}
+
+- (instancetype)initWithObjects:(const id *)objects count:(NSUInteger)count {
+    self = [self initWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++)
+        if (objects[i] != nil)
+            [self addObject:objects[i]];
+    return self;
+}
+
+/* The factories NSMutableSet inherits build a CFSet, so a counted set makes its own */
++ (instancetype)set {
+    return [[[self alloc] initWithCapacity:0] autorelease];
+}
+
++ (instancetype)setWithCapacity:(NSUInteger)capacity {
+    return [[[self alloc] initWithCapacity:capacity] autorelease];
+}
+
++ (instancetype)setWithObject:(id)object {
+    return [[[self alloc] initWithObjects:&object count:object != nil ? 1 : 0] autorelease];
+}
+
++ (instancetype)setWithObjects:(const id [])objects count:(NSUInteger)count {
+    return [[[self alloc] initWithObjects:objects count:count] autorelease];
+}
+
++ (instancetype)setWithObjects:(id)firstObject, ... {
+    NSCountedSet *set = [self set];
+    va_list arguments;
+
+    va_start(arguments, firstObject);
+    for (id object = firstObject; object != nil; object = va_arg(arguments, id))
+        [set addObject:object];
+    va_end(arguments);
+    return set;
+}
+
++ (instancetype)setWithArray:(NSArray *)array {
+    return [[[self alloc] initWithArray:array] autorelease];
+}
+
++ (instancetype)setWithSet:(NSSet *)set {
+    return [[[self alloc] initWithSet:set] autorelease];
 }
 
 /* Every NSSet method not overridden here would treat self as a CFSet, so the

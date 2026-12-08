@@ -11,6 +11,8 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #include <CoreFoundation/CFString.h>
+#include <CoreFoundation/CFError.h>
+#include <CoreFoundation/ForFoundationOnly.h>
 
 NSErrorDomain const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
 NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
@@ -71,28 +73,37 @@ NSErrorUserInfoKey const NSURLErrorKey = @"NSURL";
 - (NSString *)domain {
     return _domain;
 }
+// through the accessors: the Swift runtime subclass keeps its error elsewhere and leaves these ivars unset
 
 - (NSString *)localizedDescription {
-    NSString *provided = [_userInfo objectForKey:NSLocalizedDescriptionKey];
+    NSString *provided = [[self userInfo] objectForKey:NSLocalizedDescriptionKey];
 
     if (provided != nil) {
         return provided;
     }
     return (NSString *)CFAutorelease(CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
                                                 CFSTR("%@ error %ld"),
-                                                (CFStringRef)_domain, (long)_code));
+                                                (CFStringRef)[self domain], (long)[self code]));
 }
 
 - (NSString *)localizedFailureReason {
-    return [_userInfo objectForKey:NSLocalizedFailureReasonErrorKey];
+    return [[self userInfo] objectForKey:NSLocalizedFailureReasonErrorKey];
 }
 
 - (NSString *)localizedRecoverySuggestion {
-    return [_userInfo objectForKey:NSLocalizedRecoverySuggestionErrorKey];
+    return [[self userInfo] objectForKey:NSLocalizedRecoverySuggestionErrorKey];
 }
 
 - (NSArray *)localizedRecoveryOptions {
-    return [_userInfo objectForKey:NSLocalizedRecoveryOptionsErrorKey];
+    return [[self userInfo] objectForKey:NSLocalizedRecoveryOptionsErrorKey];
+}
+
+- (id)recoveryAttempter {
+    return [[self userInfo] objectForKey:NSRecoveryAttempterErrorKey];
+}
+
+- (NSString *)helpAnchor {
+    return [[self userInfo] objectForKey:@"NSHelpAnchor"];
 }
 
 
@@ -110,3 +121,67 @@ static BOOL fileNameLocalizationEnabled = YES;
 }
 
 @end
+
+// a CFError made by CF (CFErrorCreate, the errors CF and the system frameworks hand back) is an instance of this class:
+// the same accessors, over the CF object rather than ivars. Errors made by +errorWithDomain: stay plain NSErrors,
+// whose own methods CF's CFErrorGet calls reach
+@interface __NSCFError : NSError
+@end
+
+@implementation __NSCFError
+
+- (NSString *)domain {
+    return (NSString *)CFErrorGetDomain((CFErrorRef)self);
+}
+
+- (NSInteger)code {
+    return (NSInteger)CFErrorGetCode((CFErrorRef)self);
+}
+
+- (NSDictionary *)userInfo {
+    return (NSDictionary *)CFAutorelease(CFErrorCopyUserInfo((CFErrorRef)self));
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    return [self retain];
+}
+
+- (BOOL)isEqual:(id)other {
+    return other == self || CFEqual((CFTypeRef)self, (CFTypeRef)other);
+}
+
+- (NSUInteger)hash {
+    return (NSUInteger)CFHash((CFTypeRef)self);
+}
+
+// CF owns the count of what CF made
+- (id)retain {
+    CFRetain((CFTypeRef)self);
+    return self;
+}
+
+- (oneway void)release {
+    CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
+- (NSUInteger)retainCount {
+    return (NSUInteger)CFGetRetainCount((CFTypeRef)self);
+}
+
+@end
+
+__attribute__((constructor))
+static void __NSCFErrorBridgeInit(void) {
+    _CFRuntimeBridgeClasses(CFErrorGetTypeID(), "__NSCFError");
+}

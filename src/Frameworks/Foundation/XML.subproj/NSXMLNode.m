@@ -259,6 +259,30 @@
     return result != nil ? result : @"";
 }
 
+- (NSString *)XMLStringWithOptions:(NSXMLNodeOptions)options
+{
+    xmlNodePtr node = (xmlNodePtr)_node;
+
+    if (node == NULL)
+        return @"";
+    if (node->type == XML_DOCUMENT_NODE) {
+        NSString *text = [[NSString alloc] initWithData:[(NSXMLDocument *)self XMLDataWithOptions:options] encoding:NSUTF8StringEncoding];
+
+        return [text autorelease] ?: @"";
+    }
+
+    xmlBufferPtr buffer = xmlBufferCreate();
+
+    if (buffer == NULL)
+        return @"";
+    xmlNodeDump(buffer, node->doc, node, 0, (options & NSXMLNodePrettyPrint) != 0 ? 1 : 0);
+
+    NSString *result = [NSString stringWithUTF8String:(const char *)xmlBufferContent(buffer)];
+
+    xmlBufferFree(buffer);
+    return result != nil ? result : @"";
+}
+
 - (NSArray *)nodesForXPath:(NSString *)xpath error:(NSError **)error
 {
     if (error != NULL) {

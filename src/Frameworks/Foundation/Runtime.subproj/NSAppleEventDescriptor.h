@@ -102,6 +102,6 @@ typedef NS_OPTIONS(NSUInteger, NSAppleEventSendOptions) {
 
 - (NSAppleEventDescriptor *)coerceToDescriptorType:(DescType)descriptorType;
 - (NSAppleEventDescriptor *)sendEventWithOptions:(NSAppleEventSendOptions)sendOptions timeout:(NSTimeInterval)timeoutInSeconds
-                                           error:(NSError **)error;
+                                           error:(NSError * _Nullable * _Nullable)error;
 
 @end

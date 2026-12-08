@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -182,18 +182,33 @@
 - (void)fire {
     if (!_valid)
         return;
-    if (_block != nil)
-        _block(self);
-    else if (_target != nil && _selector != NULL)
-        CF_PERFORM1(_target, _selector, self);
-    else
-        return;
-    if (_repeats) {
-        [_fireDate release];
-        _fireDate = [[NSDate dateWithTimeIntervalSinceNow:_interval] retain];
+    // the callout may invalidate the timer and drop the last reference to it and to its target: hold them to the end
+    [self retain];
+    id target = [_target retain];
+    void (^block)(NSTimer *) = [_block copy];
+    SEL selector = _selector;
+
+    @try {
+        if (block != nil)
+            block(self);
+        else if (target != nil && selector != NULL)
+            CF_PERFORM1(target, selector, self);
+        else
+            return;
+        if (_repeats && _valid) {
+            NSDate *next = [[NSDate dateWithTimeIntervalSinceNow:_interval] retain];
+            NSDate *old = _fireDate;
+
+            _fireDate = next;
+            [old release];
+        }
+        if (!_repeats)
+            [self invalidate];
+    } @finally {
+        [block release];
+        [target release];
+        [self release];
     }
-    if (!_repeats)
-        [self invalidate];
 }
 
 - (void)invalidate {

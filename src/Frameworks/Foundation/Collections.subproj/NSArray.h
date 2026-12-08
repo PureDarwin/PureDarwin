@@ -14,11 +14,14 @@
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSRange.h>
 
-@class NSString;
+@class NSString, NSData;
 
 @class NSURL;
 
 @class NSIndexSet;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
     NSBinarySearchingFirstEqual = (1UL << 8),
@@ -38,6 +41,7 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (void)exchangeObjectAtIndex:(NSUInteger)index1 withObjectAtIndex:(NSUInteger)index2;
 - (id)valueForKey:(NSString *)key;
 - (instancetype)initWithObjects:(id)firstObject, ...;
+- (instancetype)initWithObjects:(const id _Nonnull [_Nullable])objects count:(NSUInteger)count;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 
 + (instancetype)array;
@@ -50,8 +54,9 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
  * result is mutable. */
 + (nullable instancetype)arrayWithContentsOfFile:(NSString *_Nonnull)path;
 + (nullable instancetype)arrayWithContentsOfURL:(NSURL *_Nonnull)url;
-+ (nullable instancetype)arrayWithContentsOfURL:(NSURL *_Nonnull)url error:(NSError **)error;
-- (BOOL)writeToURL:(NSURL *_Nonnull)url error:(NSError **)error;
++ (nullable instancetype)arrayWithContentsOfURL:(NSURL *_Nonnull)url error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *_Nonnull)url error:(NSError * _Nullable * _Nullable)error;
 
 - (NSUInteger)count;
 - (ObjectType)objectAtIndex:(NSUInteger)index;
@@ -65,10 +70,19 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (BOOL)containsObject:(id)object;
 - (NSUInteger)indexOfObject:(id)object;
 - (NSUInteger)indexOfObjectIdenticalTo:(id)object;
+- (NSUInteger)indexOfObject:(ObjectType)object inRange:(NSRange)range;
+- (NSUInteger)indexOfObjectIdenticalTo:(ObjectType)object inRange:(NSRange)range;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options
+                       usingBlock:(void (^)(ObjectType object, NSUInteger index, BOOL *stop))block;
+- (NSUInteger)indexOfObject:(ObjectType)object inSortedRange:(NSRange)range options:(NSBinarySearchingOptions)options
+            usingComparator:(NSComparator)cmp;
 - (NSArray<ObjectType> *)arrayByAddingObject:(ObjectType)object;
 - (NSString *)componentsJoinedByString:(NSString *)separator;
 - (NSArray<ObjectType> *)sortedArrayUsingSelector:(SEL)selector;
 - (NSArray<ObjectType> *)sortedArrayUsingComparator:(NSComparator)comparator;
+- (NSArray<ObjectType> *)sortedArrayUsingFunction:(NSInteger (*)(ObjectType, ObjectType, void * _Nullable))comparator context:(void * _Nullable)context;
+- (NSArray<ObjectType> *)sortedArrayUsingFunction:(NSInteger (*)(ObjectType, ObjectType, void * _Nullable))comparator context:(void * _Nullable)context hint:(NSData * _Nullable)hint;
+- (NSArray<ObjectType> *)sortedArrayWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator;
 - (void)enumerateObjectsUsingBlock:(void (^)(ObjectType object, NSUInteger index, BOOL *stop))block;
 - (void)enumerateObjectsWithOptions:(NSEnumerationOptions)options
                          usingBlock:(void (^)(ObjectType object, NSUInteger index, BOOL *stop))block;
@@ -105,6 +119,10 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (void)removeLastObject;
 - (void)removeObjectIdenticalTo:(ObjectType)object;
 - (void)removeObject:(ObjectType)object;
+- (void)removeObject:(ObjectType)object inRange:(NSRange)range;
+- (void)removeObjectIdenticalTo:(ObjectType)object inRange:(NSRange)range;
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray<ObjectType> *)array range:(NSRange)otherRange;
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray<ObjectType> *)array;
 - (void)sortUsingFunction:(NSInteger (*)(id, id, void *))comparator context:(void *)context;
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)setObject:(ObjectType)object atIndexedSubscript:(NSUInteger)index;
@@ -118,5 +136,8 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (void)sortWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSArray_h */

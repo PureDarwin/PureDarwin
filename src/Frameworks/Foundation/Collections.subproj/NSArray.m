@@ -24,6 +24,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 // a class constructor hands back an autoreleased object, CF creates are owned and may be NULL
 static inline id __NSAutoreleaseCF(CFTypeRef cf) {
@@ -112,6 +113,15 @@ static inline BOOL __NSArrayIsForeign(id array) {
     return _CFIsObjC(CFArrayGetTypeID(), (void *)array) ? YES : NO;
 }
 
+extern Boolean _CFArrayIsMutable(CFArrayRef);
+
+// macOS raises on a mutator sent to an immutable CFarray
+static void __NSArrayCheckMutable(id self, SEL _cmd) {
+    if (!_CFArrayIsMutable((CFArrayRef)self))
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"-[%s %s]: mutating method sent to immutable object", object_getClassName(self), sel_getName(_cmd)];
+}
+
 static void __NSArrayAbstract(id self, SEL _cmd) {
     [NSException raise:NSInvalidArgumentException
                 format:@"*** -[%s %s]: method only defined for abstract class", object_getClassName(self), sel_getName(_cmd)];
@@ -159,6 +169,21 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return (id)CFArrayCreate(kCFAllocatorDefault, NULL, 0, &ns_array_callbacks);
     }
     return (id)CFArrayCreateCopy(kCFAllocatorDefault, (CFArrayRef)array);
+}
+
+// with flag set each member is a copy, made with -copyWithZone:, as the documentation describes
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag {
+    if (!flag || array == nil)
+        return [self initWithArray:array];
+    CFIndex count = CFArrayGetCount((CFArrayRef)array);
+    id *copies = malloc(sizeof(id) * (count > 0 ? count : 1));
+    for (CFIndex i = 0; i < count; i++)
+        copies[i] = [[array objectAtIndex:i] copyWithZone:NULL];
+    CFArrayRef result = CFArrayCreate(kCFAllocatorDefault, (const void **)copies, count, &ns_array_callbacks);
+    for (CFIndex i = 0; i < count; i++)
+        [copies[i] release];
+    free(copies);
+    return (id)result;
 }
 
 - (instancetype)initWithObjects:(const id *)objects count:(NSUInteger)count {
@@ -259,6 +284,21 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return;
     }
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (__NSArrayIsForeign(self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (__NSArrayIsForeign(self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {
@@ -390,6 +430,10 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     return result;
 }
 
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {
+    return [url isFileURL] && [self writeToFile:[url path] atomically:atomically];
+}
+
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
     if ([url isFileURL] && [self writeToFile:[url path] atomically:YES])
         return YES;
@@ -506,6 +550,18 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     return (id)CFAutorelease(result);
 }
 
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))comparator context:(void *)context {
+    NSMutableArray *result = [NSMutableArray arrayWithArray:self];
+
+    [result sortUsingFunction:comparator context:context];
+    return result;
+}
+
+// the hint speeds up a sort on a macOS array that is nearly sorted, the result is the same
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))comparator context:(void *)context hint:(NSData *)hint {
+    return [self sortedArrayUsingFunction:comparator context:context];
+}
+
 - (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors {
     NSMutableArray *result = [NSMutableArray arrayWithArray:self];
 
@@ -517,6 +573,13 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     NSMutableArray *result = [[self mutableCopy] autorelease];
 
     [result sortUsingComparator:comparator];
+    return result;
+}
+
+- (NSArray *)sortedArrayWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator {
+    NSMutableArray *result = [[self mutableCopy] autorelease];
+
+    [result sortWithOptions:options usingComparator:comparator];
     return result;
 }
 
@@ -551,14 +614,21 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         [self insertObject:object atIndex:[self count]];
         return;
     }
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayAppendValue((CFMutableArrayRef)self, (const void *)object);
 }
 
 - (void)insertObject:(id)object atIndex:(NSUInteger)index {
+    if (object == nil) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"-[%@ insertObject:atIndex:]: object is nil",
+                           NSStringFromClass([self class])];
+    }
     if (__NSArrayIsForeign(self)) {
         __NSArrayAbstract(self, _cmd);
         return;
     }
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayInsertValueAtIndex((CFMutableArrayRef)self, (CFIndex)index,
                               (const void *)object);
 }
@@ -566,6 +636,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 // CFArraySetValueAtIndex sends this to arrays that are not CFArrays
 - (void)setObject:(id)object atIndex:(NSUInteger)index {
     if (!__NSArrayIsForeign(self)) {
+        __NSArrayCheckMutable(self, _cmd);
         CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index, object);
         return;
     }
@@ -578,6 +649,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 // CFArrayReplaceValues and everything built on it send this to arrays that are not CFArrays
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(const id *)objects count:(NSUInteger)count {
     if (!__NSArrayIsForeign(self)) {
+        __NSArrayCheckMutable(self, _cmd);
         CFArrayReplaceValues((CFMutableArrayRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
                              (const void **)objects, (CFIndex)count);
         return;
@@ -591,9 +663,16 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 }
 
 - (void)setArray:(NSArray *)array {
+    if (__NSArrayIsForeign(self)) {
+        [self removeAllObjects];
+        [self addObjectsFromArray:array];
+        return;
+    }
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayRemoveAllValues((CFMutableArrayRef)self);
 
     if (array != nil) {
+        __NSArrayCheckMutable(self, _cmd);
         CFArrayAppendArray((CFMutableArrayRef)self, (CFArrayRef)array,
                            CFRangeMake(0, CFArrayGetCount((CFArrayRef)array)));
     }
@@ -615,6 +694,13 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
             withObjectAtIndex:(NSUInteger)index2 {
     CFIndex count = CFArrayGetCount((CFArrayRef)self);
 
+    if (__NSArrayIsForeign(self) && (CFIndex)index1 < count && (CFIndex)index2 < count) {
+        id first = [[self objectAtIndex:index1] retain];
+        [self replaceObjectAtIndex:index1 withObject:[self objectAtIndex:index2]];
+        [self replaceObjectAtIndex:index2 withObject:first];
+        [first release];
+        return;
+    }
     if ((CFIndex)index1 >= count || (CFIndex)index2 >= count) {
         [NSException raise:NSRangeException
                     format:@"-[NSMutableArray exchangeObjectAtIndex:%lu withObjectAtIndex:%lu]: "
@@ -626,7 +712,9 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     id first = [[(id)CFArrayGetValueAtIndex((CFArrayRef)self, (CFIndex)index1) retain] autorelease];
     id second = (id)CFArrayGetValueAtIndex((CFArrayRef)self, (CFIndex)index2);
 
+    __NSArrayCheckMutable(self, _cmd);
     CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index1, second);
+    __NSArrayCheckMutable(self, _cmd);
     CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index2, first);
 }
 
@@ -663,7 +751,14 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     if (array == nil) {
         return;
     }
+    // a subclass, such as a key-value coding proxy, appends through its own primitive
+    if (__NSArrayIsForeign(self)) {
+        for (id object in array)
+            [self addObject:object];
+        return;
+    }
     CFIndex n = CFArrayGetCount((CFArrayRef)array);
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayAppendArray((CFMutableArrayRef)self, (CFArrayRef)array,
                        CFRangeMake(0, n));
 }
@@ -673,6 +768,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         __NSArrayAbstract(self, _cmd);
         return;
     }
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, (CFIndex)index);
 }
 
@@ -685,6 +781,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return;
     }
     if (count > 0) {
+        __NSArrayCheckMutable(self, _cmd);
         CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, count - 1);
     }
 }
@@ -694,6 +791,11 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 
     while ((index = (CFIndex)[self indexOfObjectIdenticalTo:object]) !=
            (CFIndex)NSNotFound) {
+        if (__NSArrayIsForeign(self)) {
+            [self removeObjectAtIndex:(NSUInteger)index];
+            continue;
+        }
+        __NSArrayCheckMutable(self, _cmd);
         CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, index);
     }
 }
@@ -721,6 +823,11 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     NSUInteger index;
 
     while ((index = [self indexOfObject:object]) != NSNotFound) {
+        if (__NSArrayIsForeign(self)) {
+            [self removeObjectAtIndex:index];
+            continue;
+        }
+        __NSArrayCheckMutable(self, _cmd);
         CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, (CFIndex)index);
     }
 }
@@ -730,6 +837,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         __NSArrayAbstract(self, _cmd);
         return;
     }
+    __NSArrayCheckMutable(self, _cmd);
     CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index, object);
 }
 
@@ -749,6 +857,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         }
         return;
     }
+    __NSArrayCheckMutable(self, _cmd);
     CFArrayRemoveAllValues((CFMutableArrayRef)self);
 }
 
@@ -920,6 +1029,95 @@ static CFComparisonResult ns_array_compare_block(const void *left,
     return found;
 }
 
+// a range of the array's indexes, or NSRangeException as Apple documents for these methods
+static void __NSArrayCheckRange(NSArray *array, SEL cmd, NSRange range) {
+    NSUInteger count = [array count];
+
+    if (range.location > count || range.length > count - range.location) {
+        [NSException raise:NSRangeException
+                    format:@"-[%@ %@]: range {%lu, %lu} extends beyond bounds [0 .. %lu]",
+                           NSStringFromClass([array class]), NSStringFromSelector(cmd),
+                           (unsigned long)range.location, (unsigned long)range.length,
+                           count == 0 ? 0UL : (unsigned long)(count - 1)];
+    }
+}
+
+- (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {
+    __NSArrayCheckRange(self, _cmd, range);
+    if (object == nil) {
+        return NSNotFound;
+    }
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+        id candidate = [self objectAtIndex:i];
+
+        if (candidate == object || [candidate isEqual:object]) {
+            return i;
+        }
+    }
+    return NSNotFound;
+}
+
+- (NSUInteger)indexOfObjectIdenticalTo:(id)object inRange:(NSRange)range {
+    __NSArrayCheckRange(self, _cmd, range);
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+        if ([self objectAtIndex:i] == object) {
+            return i;
+        }
+    }
+    return NSNotFound;
+}
+
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options
+                       usingBlock:(void (^)(id object, NSUInteger index, BOOL *stop))block {
+    if ([indexes count] != 0) {
+        __NSArrayCheckRange(self, _cmd, NSMakeRange([indexes firstIndex], [indexes lastIndex] - [indexes firstIndex] + 1));
+    }
+    [indexes enumerateIndexesWithOptions:options usingBlock:^(NSUInteger index, BOOL *stop) {
+        block([self objectAtIndex:index], index, stop);
+    }];
+}
+
+// binary search over a range already sorted by cmp: the first or last equal object, or where object would go
+- (NSUInteger)indexOfObject:(id)object inSortedRange:(NSRange)range options:(NSBinarySearchingOptions)options
+            usingComparator:(NSComparator)cmp {
+    __NSArrayCheckRange(self, _cmd, range);
+    if ((options & NSBinarySearchingFirstEqual) && (options & NSBinarySearchingLastEqual)) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"-[%@ %@]: both NSBinarySearchingFirstEqual and NSBinarySearchingLastEqual",
+                           NSStringFromClass([self class]), NSStringFromSelector(_cmd)];
+    }
+    if (object == nil || cmp == nil) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"-[%@ %@]: nil object or comparator", NSStringFromClass([self class]), NSStringFromSelector(_cmd)];
+    }
+    NSUInteger lo = range.location, hi = NSMaxRange(range), found = NSNotFound;
+
+    while (lo < hi) {
+        NSUInteger mid = lo + (hi - lo) / 2;
+        NSComparisonResult r = cmp([self objectAtIndex:mid], object);
+
+        if (r == NSOrderedAscending) {
+            lo = mid + 1;
+        } else if (r == NSOrderedDescending) {
+            hi = mid;
+        } else {
+            found = mid;
+            if (options & NSBinarySearchingLastEqual) {
+                lo = mid + 1;
+            } else if (options & (NSBinarySearchingFirstEqual | NSBinarySearchingInsertionIndex)) {
+                hi = mid;
+            } else {
+                break;
+            }
+        }
+    }
+    if (options & NSBinarySearchingInsertionIndex) {
+        // the first equal's index, past the last equal with LastEqual, else where it would be inserted
+        return (found != NSNotFound && (options & NSBinarySearchingLastEqual)) ? found + 1 : lo;
+    }
+    return found;
+}
+
 // the older accessors AppKit still sends, also over -count and -objectAtIndex:
 - (void)getObjects:(id __unsafe_unretained *)objects {
     NSUInteger count = [self count];
@@ -960,6 +1158,40 @@ static CFComparisonResult ns_array_compare_block(const void *left,
 @end
 
 @implementation NSMutableArray
+
+- (void)removeObject:(id)object inRange:(NSRange)range {
+    __NSArrayCheckRange(self, _cmd, range);
+    for (NSUInteger i = NSMaxRange(range); i > range.location; i--) {
+        id candidate = [self objectAtIndex:i - 1];
+
+        if (candidate == object || [candidate isEqual:object]) {
+            [self removeObjectAtIndex:i - 1];
+        }
+    }
+}
+
+- (void)removeObjectIdenticalTo:(id)object inRange:(NSRange)range {
+    __NSArrayCheckRange(self, _cmd, range);
+    for (NSUInteger i = NSMaxRange(range); i > range.location; i--) {
+        if ([self objectAtIndex:i - 1] == object) {
+            [self removeObjectAtIndex:i - 1];
+        }
+    }
+}
+
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)array range:(NSRange)otherRange {
+    __NSArrayCheckRange(self, _cmd, range);
+    __NSArrayCheckRange(array, _cmd, otherRange);
+    id *objects = otherRange.length ? malloc(sizeof(id) * otherRange.length) : NULL;
+
+    [array getObjects:objects range:otherRange];
+    [self replaceObjectsInRange:range withObjects:objects count:otherRange.length];
+    free(objects);
+}
+
+- (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)array {
+    [self replaceObjectsInRange:range withObjectsFromArray:array range:NSMakeRange(0, [array count])];
+}
 
 + (instancetype)new {
     if (self != [NSMutableArray class])
@@ -1043,6 +1275,18 @@ static CFComparisonResult ns_array_compare_block(const void *left,
                                         (CFArrayRef)array);
 }
 
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag {
+    if (!flag || array == nil)
+        return [self initWithArray:array];
+    CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorDefault, 0, &ns_array_callbacks);
+    for (id object in array) {
+        id copy = [object copyWithZone:NULL];
+        CFArrayAppendValue(result, copy);
+        [copy release];
+    }
+    return (id)result;
+}
+
 // Inheriting these from NSArray returned an immutable CFArray, so the first
 // -addObject: appended to an immutable object and left a NULL slot behind.
 - (instancetype)initWithObjects:(id)firstObject, ... {
@@ -1072,10 +1316,18 @@ static CFComparisonResult ns_array_compare_block(const void *left,
 
 @end
 
+// the class of every CFarray, a subclass of the mutable class as on macOS: categories on NSMutableArray reach it,
+// and a mutator on an immutable one raises
+@interface __NSCFArray : NSMutableArray
+@end
+
+@implementation __NSCFArray
+@end
+
 #if DEPLOYMENT_RUNTIME_OBJC
 __attribute__((constructor))
 static void __NSCFArrayBridgeInit(void) {
-    _CFRuntimeBridgeClasses(CFArrayGetTypeID(), "NSArray");
+    _CFRuntimeBridgeClasses(CFArrayGetTypeID(), "__NSCFArray");
 }
 #endif
 

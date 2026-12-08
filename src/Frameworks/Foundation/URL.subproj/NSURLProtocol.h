@@ -6,6 +6,9 @@
 
 @class NSURLProtocol, NSError, NSData, NSString, NSCachedURLResponse, NSURLAuthenticationChallenge;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSUInteger, NSURLCacheStoragePolicy) {
     NSURLCacheStorageAllowed = 0,
     NSURLCacheStorageAllowedInMemoryOnly = 1,
@@ -45,3 +48,6 @@ typedef NS_ENUM(NSUInteger, NSURLCacheStoragePolicy) {
 @property (readonly) id<NSURLProtocolClient> client;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

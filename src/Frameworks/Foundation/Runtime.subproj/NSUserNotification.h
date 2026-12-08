@@ -6,6 +6,9 @@
 
 @class NSString, NSDictionary, NSDate, NSArray, NSMutableArray, NSAttributedString, NSDateComponents, NSTimeZone;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 FOUNDATION_EXPORT NSString *const NSUserNotificationDefaultSoundName;
 
 typedef NS_ENUM(NSInteger, NSUserNotificationActivationType) {
@@ -92,3 +95,6 @@ typedef NS_ENUM(NSInteger, NSUserNotificationActivationType) {
 - (void)removeAllDeliveredNotifications;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

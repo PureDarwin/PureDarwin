@@ -33,6 +33,9 @@
 
 #include <CoreFoundation/CFRuntime_Internal.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 enum {
     kNSCFTypeNotAType         = _kCFRuntimeIDNotAType,
     kNSCFTypeTypeID           = _kCFRuntimeIDCFType,
@@ -83,5 +86,8 @@ enum {
 
 /* The -_cfTypeID accessor is declared with the rest of the bridge support,
    in CoreFoundation's Bridging.subproj/__NSCFType.h. */
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* _FOUNDATION_NSCFTYPEID_H_ */

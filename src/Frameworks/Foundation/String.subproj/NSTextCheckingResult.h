@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSRange.h>
 
 @class NSString, NSArray, NSDictionary, NSOrthography;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_OPTIONS(uint64_t, NSTextCheckingType) {
     NSTextCheckingTypeOrthography   = 1ULL << 0,
@@ -63,5 +66,8 @@ typedef uint64_t NSTextCheckingTypes;
 - (NSRange)rangeAtIndex:(NSUInteger)index;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSTextCheckingResult_h */

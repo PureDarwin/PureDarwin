@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -249,6 +249,15 @@ static void createRunLoopKey(void) {
     }
 }
 
+// every queued perform aimed at target, whatever its selector or argument
+- (void)cancelPerformSelectorsWithTarget:(id)target {
+    for(NSUInteger index = [_performs count]; index > 0; --index) {
+        NSRunLoopPerform *perform = [_performs objectAtIndex:index - 1];
+        if(perform->target == target)
+            [_performs removeObjectAtIndex:index - 1];
+    }
+}
+
 - (BOOL)_performSelectorsForMode:(NSRunLoopMode)mode {
     BOOL fired = NO;
 
@@ -370,6 +379,24 @@ static void createRunLoopKey(void) {
 
 - (void)run {
     [self runUntilDate:[NSDate distantFuture]];
+}
+
+// the block runs once, on the next pass of this run loop in any one of the modes, as CFRunLoopPerformBlock runs it
+- (void)performInModes:(NSArray *)modes block:(void (^)(void))block {
+    if (block == nil || [modes count] == 0) {
+        return;
+    }
+    NSUInteger count = [modes count];
+    const void *values[count];
+    [modes getObjects:(id *)values range:NSMakeRange(0, count)];
+    CFArrayRef cfModes = CFArrayCreate(kCFAllocatorDefault, values, count, &kCFTypeArrayCallBacks);
+    CFRunLoopPerformBlock([self getCFRunLoop], cfModes, block);
+    CFRelease(cfModes);
+    CFRunLoopWakeUp([self getCFRunLoop]);
+}
+
+- (void)performBlock:(void (^)(void))block {
+    [self performInModes:@[ NSRunLoopCommonModes ] block:block];
 }
 
 @end

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,7 +14,10 @@
 
 @class NSString, NSDictionary, NSArray, NSMutableArray, NSOperationQueue;
 
-typedef NSString *NSNotificationName;
+NS_ASSUME_NONNULL_BEGIN
+
+
+typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
 
 @interface NSNotification : NSObject <NSCopying> {
     NSString *_name;
@@ -22,18 +25,18 @@ typedef NSString *NSNotificationName;
     NSDictionary *_userInfo;
 }
 
-+ (instancetype)notificationWithName:(NSNotificationName)name object:(id)object;
++ (instancetype)notificationWithName:(NSNotificationName)name object:(nullable id)object;
 + (instancetype)notificationWithName:(NSNotificationName)name
-                              object:(id)object
-                            userInfo:(NSDictionary *)userInfo;
+                              object:(nullable id)object
+                            userInfo:(nullable NSDictionary *)userInfo;
 
 - (instancetype)initWithName:(NSNotificationName)name
-                      object:(id)object
-                    userInfo:(NSDictionary *)userInfo;
+                      object:(nullable id)object
+                    userInfo:(nullable NSDictionary *)userInfo;
 
-- (NSString *)name;
-- (id)object;
-- (NSDictionary *)userInfo;
+@property(readonly, copy) NSNotificationName name;
+- (nullable id)object;
+- (nullable NSDictionary *)userInfo;
 
 @end
 
@@ -45,23 +48,26 @@ typedef NSString *NSNotificationName;
 
 - (void)addObserver:(id)observer
            selector:(SEL)selector
-               name:(NSNotificationName)name
-             object:(id)object;
+               name:(nullable NSNotificationName)name
+             object:(nullable id)object;
 
-- (id)addObserverForName:(NSNotificationName)name
-                   object:(id)object
-                    queue:(NSOperationQueue *)queue
+- (id)addObserverForName:(nullable NSNotificationName)name
+                   object:(nullable id)object
+                    queue:(nullable NSOperationQueue *)queue
                usingBlock:(void (^)(NSNotification *notification))block;
 
 - (void)removeObserver:(id)observer;
-- (void)removeObserver:(id)observer name:(NSNotificationName)name object:(id)object;
+- (void)removeObserver:(id)observer name:(nullable NSNotificationName)name object:(nullable id)object;
 
 - (void)postNotification:(NSNotification *)notification;
-- (void)postNotificationName:(NSNotificationName)name object:(id)object;
+- (void)postNotificationName:(NSNotificationName)name object:(nullable id)object;
 - (void)postNotificationName:(NSNotificationName)name
-                      object:(id)object
-                    userInfo:(NSDictionary *)userInfo;
+                      object:(nullable id)object
+                    userInfo:(nullable NSDictionary *)userInfo;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSNotification_h */

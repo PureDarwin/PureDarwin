@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -11,6 +11,10 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSURL.h>
+#import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSProcessInfo.h>
 #include <CoreFoundation/CFPreferences.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/CFPropertyList.h>
@@ -58,8 +62,26 @@ static CFStringRef _applicationIDForDomain(NSString *domainName) {
         _registered = [[NSMutableDictionary alloc] initWithCapacity:0];
         _volatile = [[NSMutableDictionary alloc] initWithCapacity:0];
         _applicationID = kCFPreferencesCurrentApplication;
+        [_volatile setObject:[NSUserDefaults _argumentDomain] forKey:NSArgumentDomain];
     }
     return self;
+}
+
+// "-key value" pairs on the command line, which win over every other domain
++ (NSDictionary *)_argumentDomain {
+    NSArray *arguments = [[NSProcessInfo processInfo] arguments];
+    NSMutableDictionary *domain = [NSMutableDictionary dictionary];
+    NSUInteger i, count = [arguments count];
+
+    for (i = 1; i + 1 < count; i++) {
+        NSString *key = [arguments objectAtIndex:i];
+
+        if ([key length] > 1 && [key characterAtIndex:0] == '-' && [key characterAtIndex:1] != '-') {
+            [domain setObject:[arguments objectAtIndex:i + 1] forKey:[key substringFromIndex:1]];
+            i++;
+        }
+    }
+    return domain;
 }
 
 // a suite is its own CFPreferences application id, nil means the current application
@@ -71,6 +93,10 @@ static CFStringRef _applicationIDForDomain(NSString *domainName) {
 }
 
 - (id)objectForKey:(NSString *)key {
+    id argument = [[_volatile objectForKey:NSArgumentDomain] objectForKey:key];
+
+    if (argument != nil)
+        return argument;
     CFPropertyListRef value = CFPreferencesCopyAppValue((CFStringRef)key,
                                                         _applicationID);
     if (value != NULL) {
@@ -107,6 +133,54 @@ static CFStringRef _applicationIDForDomain(NSString *domainName) {
 - (NSData *)dataForKey:(NSString *)key {
     id value = [self objectForKey:key];
     return [value isKindOfClass:[NSData class]] ? value : nil;
+}
+
+- (NSArray *)stringArrayForKey:(NSString *)key {
+    id value = [self objectForKey:key];
+    if (![value isKindOfClass:[NSArray class]])
+        return nil;
+    for (id item in value)
+        if (![item isKindOfClass:[NSString class]])
+            return nil;
+    return value;
+}
+
+// a URL is stored as a string, a file URL as its path relative to home when it has one
+- (NSURL *)URLForKey:(NSString *)key {
+    id value = [self objectForKey:key];
+    if ([value isKindOfClass:[NSURL class]])
+        return value;
+    if ([value isKindOfClass:[NSData class]]) {
+        id url = nil;
+        @try { url = [NSKeyedUnarchiver unarchiveObjectWithData:value]; } @catch (id e) {}
+        return [url isKindOfClass:[NSURL class]] ? url : nil;
+    }
+    if (![value isKindOfClass:[NSString class]])
+        return nil;
+    NSString *s = [value stringByExpandingTildeInPath];
+    return [value hasPrefix:@"~"] || [value hasPrefix:@"/"] ? [NSURL fileURLWithPath:s] : [NSURL URLWithString:value];
+}
+
+- (void)setURL:(NSURL *)url forKey:(NSString *)key {
+    if (url == nil)
+        [self removeObjectForKey:key];
+    else
+        [self setObject:[url isFileURL] ? [url path] : [url absoluteString] forKey:key];
+}
+
+// no managed preferences exist here, so nothing is forced
+- (BOOL)objectIsForcedForKey:(NSString *)key {
+    return NO;
+}
+
+- (BOOL)objectIsForcedForKey:(NSString *)key inDomain:(NSString *)domain {
+    return NO;
+}
+
+- (void)addSuiteNamed:(NSString *)suiteName {
+}
+
+- (void)removeSuiteNamed:(NSString *)suiteName {
 }
 
 - (NSInteger)integerForKey:(NSString *)key {

@@ -1,3 +1,5 @@
+#import <Foundation/NSData.h>
+#import <Foundation/NSPropertyListSerialization.h>
 /*
  * Copyright (C) 2026, Samuel Zormeister.
  *
@@ -183,6 +185,15 @@ static inline BOOL __NSDictionaryIsForeign(id dictionary) {
     return _CFIsObjC(CFDictionaryGetTypeID(), (void *)dictionary) ? YES : NO;
 }
 
+extern Boolean _CFDictionaryIsMutable(CFDictionaryRef);
+
+// macOS raises on a mutator sent to an immutable CFdictionary
+static void __NSDictionaryCheckMutable(id self, SEL _cmd) {
+    if (!_CFDictionaryIsMutable((CFDictionaryRef)self))
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"-[%s %s]: mutating method sent to immutable object", object_getClassName(self), sel_getName(_cmd)];
+}
+
 static void __NSDictionaryAbstract(id self, SEL _cmd) {
     [NSException raise:NSInvalidArgumentException
                 format:@"*** -[%s %s]: method only defined for abstract class", object_getClassName(self), sel_getName(_cmd)];
@@ -240,6 +251,22 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
     }
     va_end(arguments);
 
+    return (id)result;
+}
+
+// what the compiler's dictionary literals and the other initializers come down to
+- (instancetype)initWithObjects:(const id *)objects forKeys:(const id *)keys count:(NSUInteger)count {
+    CFMutableDictionaryRef result = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, (CFIndex)count, &ns_dictionary_key_callbacks,
+        &ns_dictionary_value_callbacks);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        if (keys[i] == nil || objects[i] == nil) {
+            CFRelease(result);
+            [NSException raise:NSInvalidArgumentException format:@"-[NSDictionary initWithObjects:forKeys:count:]: attempt to insert nil"];
+        }
+        CFDictionarySetValue(result, keys[i], objects[i]);
+    }
     return (id)result;
 }
 
@@ -353,6 +380,21 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
     CFRelease((CFTypeRef)self);
 }
 
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (__NSDictionaryIsForeign(self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (__NSDictionaryIsForeign(self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
 - (NSUInteger)retainCount {
     if (__NSDictionaryIsForeign(self))
         return [super retainCount];
@@ -393,12 +435,17 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
         __NSDictionaryAbstract(self, _cmd);
         return;
     }
+    __NSDictionaryCheckMutable(self, _cmd);
     CFDictionarySetValue((CFMutableDictionaryRef)self, (const void *)key,
                          (const void *)object);
 }
 
+// dict[key] = nil removes the key, as on macOS
 - (void)setObject:(id)object forKeyedSubscript:(id)key {
-    [self setObject:object forKey:key];
+    if (object == nil)
+        [self removeObjectForKey:key];
+    else
+        [self setObject:object forKey:key];
 }
 
 - (void)removeObjectForKey:(id)key {
@@ -406,6 +453,7 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
         __NSDictionaryAbstract(self, _cmd);
         return;
     }
+    __NSDictionaryCheckMutable(self, _cmd);
     CFDictionaryRemoveValue((CFMutableDictionaryRef)self, (const void *)key);
 }
 
@@ -430,6 +478,7 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
         [self removeObjectsForKeys:[self allKeys]];
         return;
     }
+    __NSDictionaryCheckMutable(self, _cmd);
     CFDictionaryRemoveAllValues((CFMutableDictionaryRef)self);
 }
 
@@ -457,9 +506,18 @@ static void __NSDictionaryAbstract(id self, SEL _cmd) {
     }
     /* Snapshot first: the block is allowed to mutate a mutable receiver. */
     CFDictionaryGetKeysAndValues((CFDictionaryRef)self, keys, values);
+    // the snapshot keeps its entries alive, so one the block removes is still valid when its turn comes
+    for (CFIndex i = 0; i < n; i++) {
+        [(id)keys[i] retain];
+        [(id)values[i] retain];
+    }
     BOOL stop = NO;
     for (CFIndex i = 0; i < n && !stop; i++) {
         block((__bridge id)keys[i], (__bridge id)values[i], &stop);
+    }
+    for (CFIndex i = 0; i < n; i++) {
+        [(id)keys[i] release];
+        [(id)values[i] release];
     }
     free(keys);
     free(values);
@@ -553,6 +611,10 @@ BOOL pd_write_plist(CFPropertyListRef plist, NSString *path,
 
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically {
     return pd_write_plist((CFPropertyListRef)self, path, atomically);
+}
+
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically {
+    return [url isFileURL] && [self writeToFile:[url path] atomically:atomically];
 }
 
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error {
@@ -853,6 +915,20 @@ BOOL pd_write_plist(CFPropertyListRef plist, NSString *path,
     return [self isEqualToDictionary:other];
 }
 
+- (nullable NSDictionary *)initWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+    NSData *data = [NSData dataWithContentsOfURL:url options:0 error:error];
+    if (data == nil) {
+        [self release];
+        return nil;
+    }
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:error];
+    if (![plist isKindOfClass:[NSDictionary class]]) {
+        [self release];
+        return nil;
+    }
+    return [self initWithDictionary:(NSDictionary *)plist];
+}
+
 @end
 
 @implementation NSMutableDictionary
@@ -995,6 +1071,22 @@ BOOL pd_write_plist(CFPropertyListRef plist, NSString *path,
     return (id)result;
 }
 
+// what the compiler's dictionary literals and the other initializers come down to
+- (instancetype)initWithObjects:(const id *)objects forKeys:(const id *)keys count:(NSUInteger)count {
+    CFMutableDictionaryRef result = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, (CFIndex)count, &ns_dictionary_key_callbacks,
+        &ns_dictionary_value_callbacks);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        if (keys[i] == nil || objects[i] == nil) {
+            CFRelease(result);
+            [NSException raise:NSInvalidArgumentException format:@"-[NSMutableDictionary initWithObjects:forKeys:count:]: attempt to insert nil"];
+        }
+        CFDictionarySetValue(result, keys[i], objects[i]);
+    }
+    return (id)result;
+}
+
 - (instancetype)initWithObjects:(NSArray *)objects forKeys:(NSArray *)keys {
     CFMutableDictionaryRef result =
         CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
@@ -1014,10 +1106,18 @@ BOOL pd_write_plist(CFPropertyListRef plist, NSString *path,
 
 @end
 
+// the class of every CFdictionary, a subclass of the mutable class as on macOS: categories on NSMutableDictionary reach it,
+// and a mutator on an immutable one raises
+@interface __NSCFDictionary : NSMutableDictionary
+@end
+
+@implementation __NSCFDictionary
+@end
+
 #if DEPLOYMENT_RUNTIME_OBJC
 __attribute__((constructor))
 static void __NSCFDictionaryBridgeInit(void) {
-    _CFRuntimeBridgeClasses(CFDictionaryGetTypeID(), "NSDictionary");
+    _CFRuntimeBridgeClasses(CFDictionaryGetTypeID(), "__NSCFDictionary");
 }
 #endif
 

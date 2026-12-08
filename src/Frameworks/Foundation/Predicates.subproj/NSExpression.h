@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSString, NSArray, NSMutableDictionary, NSPredicate;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_ENUM(NSUInteger, NSExpressionType) {
     NSConstantValueExpressionType = 0,
@@ -71,5 +74,8 @@ typedef NS_ENUM(NSUInteger, NSExpressionType) {
 - (id)expressionValueWithObject:(id)object context:(NSMutableDictionary *)context;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSExpression_h */

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 
 @class NSData, NSString, NSError;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_ENUM(NSUInteger, NSPropertyListMutabilityOptions) {
     NSPropertyListImmutable = 0,
     NSPropertyListMutableContainers = 1,
@@ -27,6 +30,7 @@ typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
 };
 
 @interface NSPropertyListSerialization : NSObject
++ (BOOL)propertyList:(id)plist isValidForFormat:(NSPropertyListFormat)format;
 
 + (id)propertyListFromData:(NSData *)data
           mutabilityOption:(NSPropertyListMutabilityOptions)option
@@ -37,16 +41,19 @@ typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
                           format:(NSPropertyListFormat)format
                 errorDescription:(NSString **)errorString;
 
-+ (id)propertyListWithData:(NSData *)data
++ (nullable id)propertyListWithData:(NSData *)data
                    options:(NSPropertyListMutabilityOptions)options
                     format:(NSPropertyListFormat *)format
-                     error:(NSError **)error;
+                     error:(NSError * _Nullable * _Nullable)error;
 
-+ (NSData *)dataWithPropertyList:(id)plist
++ (nullable NSData *)dataWithPropertyList:(id)plist
                           format:(NSPropertyListFormat)format
                          options:(NSUInteger)options
-                           error:(NSError **)error;
+                           error:(NSError * _Nullable * _Nullable)error;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSPropertyListSerialization_h */

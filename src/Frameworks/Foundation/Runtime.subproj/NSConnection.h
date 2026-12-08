@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSDate.h>
 
 @class NSString, NSArray, NSMutableDictionary, NSConnection, NSRunLoop, NSPort, NSPortNameServer;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 FOUNDATION_EXPORT NSString * const NSConnectionDidDieNotification;
 FOUNDATION_EXPORT NSString * const NSFailedAuthenticationException;
@@ -87,5 +90,8 @@ FOUNDATION_EXPORT NSString * const NSObjectInaccessibleException;
 - (void)invalidate;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSConnection_h */

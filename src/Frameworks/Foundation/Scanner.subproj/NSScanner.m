@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -141,6 +141,16 @@
             if (end != start && value != NULL) { *(double *)value = v; }
             break;
         }
+        case 6: {
+            unsigned long long v = strtoull(start, &end, 16);
+            if (end != start && value != NULL) { *(unsigned long long *)value = v; }
+            break;
+        }
+        case 7: {
+            unsigned long long v = strtoull(start, &end, 10);
+            if (end != start && value != NULL) { *(unsigned long long *)value = v; }
+            break;
+        }
         default:
             return NO;
     }
@@ -156,6 +166,8 @@
 - (BOOL)scanInteger:(NSInteger *)value { return [self _scanNumber:value kind:1]; }
 - (BOOL)scanLongLong:(long long *)value { return [self _scanNumber:value kind:2]; }
 - (BOOL)scanHexInt:(unsigned *)value { return [self _scanNumber:value kind:3]; }
+- (BOOL)scanHexLongLong:(unsigned long long *)value { return [self _scanNumber:value kind:6]; }
+- (BOOL)scanUnsignedLongLong:(unsigned long long *)value { return [self _scanNumber:value kind:7]; }
 - (BOOL)scanFloat:(float *)value { return [self _scanNumber:value kind:4]; }
 - (BOOL)scanDouble:(double *)value { return [self _scanNumber:value kind:5]; }
 

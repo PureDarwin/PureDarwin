@@ -12,6 +12,9 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef double NSTimeInterval;
 
 @class NSTimeZone;
@@ -44,5 +47,8 @@ typedef double NSTimeInterval;
 - (instancetype)dateByAddingTimeInterval:(NSTimeInterval)seconds;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSDate_h */

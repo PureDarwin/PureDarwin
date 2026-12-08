@@ -111,7 +111,7 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [self _copyAsClass:[NSURLRequest class]];
+    return [self _copyAsClass:[self class]];
 }
 
 - (id)mutableCopyWithZone:(NSZone *)zone {

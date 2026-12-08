@@ -9,7 +9,9 @@
 #import <Foundation/NSDate.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSTimeZone.h>
+#import <Foundation/NSCoder.h>
 #include <math.h>
+#include <stdio.h>
 #include <time.h>
 #include <CoreFoundation/CFDate.h>
 #include <CoreFoundation/ForFoundationOnly.h>
@@ -145,6 +147,23 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
            [(NSDate *)other timeIntervalSinceReferenceDate];
 }
 
+// as on macOS: the date in UTC, to the second, "2001-01-01 00:00:00 +0000", whatever the locale
+- (NSString *)description {
+    time_t seconds = (time_t)floor([self timeIntervalSince1970]);
+    struct tm parts;
+    char text[64];
+
+    if (gmtime_r(&seconds, &parts) == NULL)
+        return [super description];
+    snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d +0000", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday,
+             parts.tm_hour, parts.tm_min, parts.tm_sec);
+    return [NSString stringWithUTF8String:text];
+}
+
+- (NSString *)descriptionWithLocale:(id)locale {
+    return [self description];
+}
+
 // strftime-style format of an NSCalendarDate in ZONE (the local zone when nil), the locale is unused
 - (NSString *)descriptionWithCalendarFormat:(NSString *)format timeZone:(NSTimeZone *)zone locale:(id)locale {
     time_t seconds = (time_t)floor([self timeIntervalSince1970]);
@@ -165,6 +184,31 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
 }
 
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+// keyed archives hold the interval since the reference date under NS.time
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeDouble:[self timeIntervalSinceReferenceDate] forKey:@"NS.time"];
+    } else {
+        NSTimeInterval time = [self timeIntervalSinceReferenceDate];
+
+        [coder encodeValueOfObjCType:@encode(double) at:&time];
+    }
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSTimeInterval time = 0;
+
+    if ([coder allowsKeyedCoding])
+        time = [coder decodeDoubleForKey:@"NS.time"];
+    else
+        [coder decodeValueOfObjCType:@encode(double) at:&time];
+    return [self initWithTimeIntervalSinceReferenceDate:time];
+}
+
 // CF owns the count of objects CF made, NSObject's would let CFRelease free them under a retainer.
 // Instances of ObjC subclasses keep NSObject's count
 - (id)retain {
@@ -180,6 +224,21 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
         return;
     }
     CFRelease((CFTypeRef)self);
+}
+
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFDateGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFDateGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
 }
 
 - (NSUInteger)retainCount {

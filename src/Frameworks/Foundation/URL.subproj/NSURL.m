@@ -25,6 +25,40 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 
 @implementation NSURL
 
+- (CFURLRef)_cfurl {
+    if (_CFIsObjC(CFURLGetTypeID(), (void *)self))
+        return (CFURLRef)_reserved;
+    return (CFURLRef)self;
+}
+
+- (nullable instancetype)_initWithCFURL:(CFURLRef)cfurl {
+    if (cfurl == NULL) {
+        [super release];
+        return nil;
+    }
+    if (object_getClass(self) == [NSURL class]) {
+        [super release];
+        return (id)cfurl;
+    }
+    self = [super init];
+    if (self == nil) {
+        CFRelease(cfurl);
+        return nil;
+    }
+    _reserved = (void *)cfurl;
+    return self;
+}
+
+- (void)dealloc {
+    if (_CFIsObjC(CFURLGetTypeID(), (void *)self)) {
+        if (_reserved != NULL) {
+            CFRelease((CFTypeRef)_reserved);
+            _reserved = NULL;
+        }
+        [super dealloc];
+    }
+}
+
 /* Immutable and with no mutable counterpart, so a copy is the object itself.
  * Without this -copy raised "unrecognized selector". */
 - (id)copyWithZone:(NSZone *)zone {
@@ -42,15 +76,29 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (nullable instancetype)initWithString:(NSString *)string {
-    return (id)CFURLCreateWithString(kCFAllocatorDefault, (CFStringRef)string, NULL);
+    return [self _initWithCFURL:CFURLCreateWithString(kCFAllocatorDefault, (CFStringRef)string, NULL)];
 }
 
 - (nullable NSString *)absoluteString {
-    return (NSString *)CFURLGetString((CFURLRef)self);
+    CFURLRef url = [self _cfurl];
+    if (CFURLGetBaseURL(url) != NULL) {
+        CFURLRef absURL = CFURLCopyAbsoluteURL(url);
+        NSString *res = [[(NSString *)CFURLGetString(absURL) copy] autorelease];
+        CFRelease(absURL);
+        return res;
+    }
+    return (NSString *)CFURLGetString(url);
 }
 
 - (nullable NSString *)path {
-    return [(NSString *)CFURLCopyFileSystemPath((CFURLRef)self, kCFURLPOSIXPathStyle) autorelease];
+    CFURLRef url = [self _cfurl];
+    if (CFURLGetBaseURL(url) != NULL) {
+        CFURLRef absURL = CFURLCopyAbsoluteURL(url);
+        CFStringRef p = CFURLCopyFileSystemPath(absURL, kCFURLPOSIXPathStyle);
+        CFRelease(absURL);
+        return [(NSString *)p autorelease];
+    }
+    return [(NSString *)CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle) autorelease];
 }
 
 // resource values are CF's, an unknown key answers YES with a nil value as on macOS
@@ -58,7 +106,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     CFTypeRef result = NULL;
     CFErrorRef cfError = NULL;
 
-    if (!CFURLCopyResourcePropertyForKey((CFURLRef)self, (CFStringRef)key, &result, &cfError)) {
+    if (!CFURLCopyResourcePropertyForKey([self _cfurl], (CFStringRef)key, &result, &cfError)) {
         if (error != NULL)
             *error = __NSAutoreleaseCF(cfError);
         else if (cfError != NULL)
@@ -74,7 +122,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 
 - (nullable NSDictionary *)resourceValuesForKeys:(NSArray *)keys error:(NSError **)error {
     CFErrorRef cfError = NULL;
-    CFDictionaryRef values = CFURLCopyResourcePropertiesForKeys((CFURLRef)self, (CFArrayRef)keys, &cfError);
+    CFDictionaryRef values = CFURLCopyResourcePropertiesForKeys([self _cfurl], (CFArrayRef)keys, &cfError);
 
     if (values == NULL) {
         if (error != NULL)
@@ -89,7 +137,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 - (BOOL)setResourceValue:(id)value forKey:(NSString *)key error:(NSError **)error {
     CFErrorRef cfError = NULL;
 
-    if (CFURLSetResourcePropertyForKey((CFURLRef)self, (CFStringRef)key, (CFTypeRef)value, &cfError))
+    if (CFURLSetResourcePropertyForKey([self _cfurl], (CFStringRef)key, (CFTypeRef)value, &cfError))
         return YES;
     if (error != NULL)
         *error = __NSAutoreleaseCF(cfError);
@@ -101,7 +149,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 - (BOOL)setResourceValues:(NSDictionary *)values error:(NSError **)error {
     CFErrorRef cfError = NULL;
 
-    if (CFURLSetResourcePropertiesForKeys((CFURLRef)self, (CFDictionaryRef)values, &cfError))
+    if (CFURLSetResourcePropertiesForKeys([self _cfurl], (CFDictionaryRef)values, &cfError))
         return YES;
     if (error != NULL)
         *error = __NSAutoreleaseCF(cfError);
@@ -119,7 +167,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (BOOL)isFileURL {
-    CFStringRef scheme = CFURLCopyScheme((CFURLRef)self);
+    CFStringRef scheme = CFURLCopyScheme([self _cfurl]);
     if (scheme == NULL) {
         return NO;
     }
@@ -149,15 +197,15 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (nullable NSURL *)absoluteURL {
-    return [(id)CFURLCopyAbsoluteURL((CFURLRef)self) autorelease];
+    return [(id)CFURLCopyAbsoluteURL([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)lastPathComponent {
-    return [(id)CFURLCopyLastPathComponent((CFURLRef)self) autorelease];
+    return [(id)CFURLCopyLastPathComponent([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)pathExtension {
-    CFStringRef ext = CFURLCopyPathExtension((CFURLRef)self);
+    CFStringRef ext = CFURLCopyPathExtension([self _cfurl]);
 
     return ext ? [(id)ext autorelease] : @"";
 }
@@ -167,21 +215,21 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (nullable NSURL *)URLByAppendingPathComponent:(NSString *)component isDirectory:(BOOL)isDirectory {
-    return [(id)CFURLCreateCopyAppendingPathComponent(kCFAllocatorDefault, (CFURLRef)self,
+    return [(id)CFURLCreateCopyAppendingPathComponent(kCFAllocatorDefault, [self _cfurl],
                                                       (CFStringRef)component, isDirectory) autorelease];
 }
 
 - (nullable NSURL *)URLByDeletingLastPathComponent {
-    return [(id)CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorDefault, (CFURLRef)self) autorelease];
+    return [(id)CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorDefault, [self _cfurl]) autorelease];
 }
 
 - (nullable NSURL *)URLByAppendingPathExtension:(NSString *)extension {
-    return [(id)CFURLCreateCopyAppendingPathExtension(kCFAllocatorDefault, (CFURLRef)self,
+    return [(id)CFURLCreateCopyAppendingPathExtension(kCFAllocatorDefault, [self _cfurl],
                                                       (CFStringRef)extension) autorelease];
 }
 
 - (nullable NSURL *)URLByDeletingPathExtension {
-    return [(id)CFURLCreateCopyDeletingPathExtension(kCFAllocatorDefault, (CFURLRef)self) autorelease];
+    return [(id)CFURLCreateCopyDeletingPathExtension(kCFAllocatorDefault, [self _cfurl]) autorelease];
 }
 
 // "." and ".." removed from a file URL's path, other URLs come back as they are
@@ -207,45 +255,61 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (const char *)fileSystemRepresentation {
-    CFStringRef path = CFURLCopyFileSystemPath((CFURLRef)self, kCFURLPOSIXPathStyle);
+    NSString *path = [self path];
 
-    return path ? [[(id)path autorelease] fileSystemRepresentation] : NULL;
+    return path ? [path fileSystemRepresentation] : NULL;
+}
+
+- (BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxBufferLength {
+    if (buffer == NULL || maxBufferLength == 0) {
+        return NO;
+    }
+    const char *path = [self fileSystemRepresentation];
+    if (path == NULL) {
+        return NO;
+    }
+    size_t len = strlen(path);
+    if (len >= maxBufferLength) {
+        return NO;
+    }
+    memcpy(buffer, path, len + 1);
+    return YES;
 }
 
 - (nullable NSString *)scheme {
-    return [(NSString *)CFURLCopyScheme((CFURLRef)self) autorelease];
+    return [(NSString *)CFURLCopyScheme([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)host {
-    return [(NSString *)CFURLCopyHostName((CFURLRef)self) autorelease];
+    return [(NSString *)CFURLCopyHostName([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)user {
-    return [(NSString *)CFURLCopyUserName((CFURLRef)self) autorelease];
+    return [(NSString *)CFURLCopyUserName([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)password {
-    return [(NSString *)CFURLCopyPassword((CFURLRef)self) autorelease];
+    return [(NSString *)CFURLCopyPassword([self _cfurl]) autorelease];
 }
 
 - (nullable NSString *)query {
-    return [(NSString *)CFURLCopyQueryString((CFURLRef)self, NULL) autorelease];
+    return [(NSString *)CFURLCopyQueryString([self _cfurl], NULL) autorelease];
 }
 
 - (nullable NSString *)fragment {
-    return [(NSString *)CFURLCopyFragment((CFURLRef)self, NULL) autorelease];
+    return [(NSString *)CFURLCopyFragment([self _cfurl], NULL) autorelease];
 }
 
 - (nullable NSString *)resourceSpecifier {
-    return [(NSString *)CFURLCopyResourceSpecifier((CFURLRef)self) autorelease];
+    return [(NSString *)CFURLCopyResourceSpecifier([self _cfurl]) autorelease];
 }
 
 - (NSString *)relativeString {
-    return (NSString *)CFURLGetString((CFURLRef)self);
+    return (NSString *)CFURLGetString([self _cfurl]);
 }
 
 - (nullable NSURL *)baseURL {
-    return (NSURL *)CFURLGetBaseURL((CFURLRef)self);
+    return (NSURL *)CFURLGetBaseURL([self _cfurl]);
 }
 
 + (nullable instancetype)URLWithString:(NSString *)string relativeToURL:(NSURL *)base {
@@ -253,19 +317,19 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 }
 
 - (nullable instancetype)initWithString:(NSString *)string relativeToURL:(NSURL *)base {
-    return (id)CFURLCreateWithString(kCFAllocatorDefault, (CFStringRef)string, (CFURLRef)base);
+    return [self _initWithCFURL:CFURLCreateWithString(kCFAllocatorDefault, (CFStringRef)string, base ? [base _cfurl] : NULL)];
 }
 
 - (instancetype)initFileURLWithPath:(NSString *)path {
-    return (id)CFURLCreateWithFileSystemPath(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, [path hasSuffix:@"/"]);
+    return [self _initWithCFURL:CFURLCreateWithFileSystemPath(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, [path hasSuffix:@"/"])];
 }
 
 - (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
-    return (id)CFURLCreateWithFileSystemPath(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, isDirectory);
+    return [self _initWithCFURL:CFURLCreateWithFileSystemPath(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, isDirectory)];
 }
 
 - (BOOL)hasDirectoryPath {
-    return CFURLHasDirectoryPath((CFURLRef)self);
+    return CFURLHasDirectoryPath([self _cfurl]);
 }
 
 - (nullable NSArray *)pathComponents {
@@ -286,15 +350,18 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 - (BOOL)isEqual:(id)other {
     if (other == self)
         return YES;
-    if (![other isKindOfClass:[NSURL class]] || _CFIsObjC(CFURLGetTypeID(), (void *)self) || _CFIsObjC(CFURLGetTypeID(), (void *)other))
-        return [super isEqual:other];
-    return CFEqual((CFTypeRef)self, (CFTypeRef)other);
+    if (![other isKindOfClass:[NSURL class]])
+        return NO;
+    CFURLRef a = [self _cfurl];
+    CFURLRef b = [(NSURL *)other _cfurl];
+    if (a == NULL || b == NULL)
+        return a == b;
+    return CFEqual(a, b);
 }
 
 - (NSUInteger)hash {
-    if (_CFIsObjC(CFURLGetTypeID(), (void *)self))
-        return [super hash];
-    return (NSUInteger)CFHash((CFTypeRef)self);
+    CFURLRef u = [self _cfurl];
+    return u ? (NSUInteger)CFHash(u) : [super hash];
 }
 
 - (NSString *)description {
@@ -303,7 +370,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 
 /* nil when the URL carries no explicit port, matching Foundation. */
 - (NSNumber *)port {
-    SInt32 port = CFURLGetPortNumber((CFURLRef)self);
+    SInt32 port = CFURLGetPortNumber([self _cfurl]);
 
     return (port < 0) ? nil : [NSNumber numberWithInt:(int)port];
 }
@@ -326,11 +393,41 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     CFRelease((CFTypeRef)self);
 }
 
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    if (_CFIsObjC(CFURLGetTypeID(), (void *)self))
+        return [super allowsWeakReference];
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    if (_CFIsObjC(CFURLGetTypeID(), (void *)self))
+        return [super retainWeakReference];
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
 - (NSUInteger)retainCount {
     if (_CFIsObjC(CFURLGetTypeID(), (void *)self))
         return [super retainCount];
     return (NSUInteger)CFGetRetainCount((CFTypeRef)self);
 }
+- (NSURL *)fileReferenceURL {
+    return [self isFileURL] ? self : nil;
+}
+
++ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL {
+    if (path == nil) return nil;
+    NSString *full = path;
+    if (baseURL != nil && ![path hasPrefix:@"/"]) {
+        NSString *basePath = [baseURL path];
+        if (basePath != nil)
+            full = [basePath stringByAppendingPathComponent:path];
+    }
+    return [self fileURLWithPath:full isDirectory:isDir];
+}
+
 @end
 
 #if DEPLOYMENT_RUNTIME_OBJC
@@ -339,3 +436,20 @@ static void __NSCFURLBridgeInit(void) {
     _CFRuntimeBridgeClasses(CFURLGetTypeID(), "NSURL");
 }
 #endif
+
+NSString * const NSBundleDidLoadNotification = @"NSBundleDidLoadNotification";
+NSString * const NSLoadedClasses = @"NSLoadedClasses";
+NSString * const NSFileBusy = @"NSFileBusy";
+NSString * const NSFileHandleOperationException = @"NSFileHandleOperationException";
+NSString * const NSHelpAnchorErrorKey = @"NSHelpAnchor";
+NSString * const NSURLCustomIconKey = @"NSURLCustomIconKey";
+NSString * const NSURLFileResourceIdentifierKey = @"NSURLFileResourceIdentifierKey";
+NSString * const NSURLIsUserImmutableKey = @"NSURLIsUserImmutableKey";
+NSString * const NSURLLabelColorKey = @"NSURLLabelColorKey";
+NSString * const NSURLLabelNumberKey = @"NSURLLabelNumberKey";
+NSString * const NSURLLocalizedLabelKey = @"NSURLLocalizedLabelKey";
+NSString * const NSURLTotalFileAllocatedSizeKey = @"NSURLTotalFileAllocatedSizeKey";
+NSString * const NSURLVolumeIsRootFileSystemKey = @"NSURLVolumeIsRootFileSystemKey";
+NSString * const NSURLVolumeLocalizedFormatDescriptionKey = @"NSURLVolumeLocalizedFormatDescriptionKey";
+NSString * const NSURLVolumeResourceCountKey = @"NSURLVolumeResourceCountKey";
+NSString * const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";

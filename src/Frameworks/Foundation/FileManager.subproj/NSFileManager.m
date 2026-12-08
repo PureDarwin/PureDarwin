@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -557,6 +557,18 @@ static void _setPOSIXError(NSError **error) {
     return [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
 }
 
+// an app group's shared directory, made on first use as macOS does
+- (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
+    if ([groupIdentifier length] == 0 || [groupIdentifier rangeOfString:@"/"].location != NSNotFound) {
+        return nil;
+    }
+    NSString *path = [[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Group Containers"] stringByAppendingPathComponent:groupIdentifier];
+    if (![self createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:NULL]) {
+        return nil;
+    }
+    return [NSURL fileURLWithPath:path isDirectory:YES];
+}
+
 - (BOOL)moveItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError **)error {
     return [self moveItemAtPath:[source path] toPath:[destination path] error:error];
 }
@@ -679,23 +691,45 @@ static BOOL _copyFileBytes(const char *from, const char *to, mode_t mode,
     }
 
     if (S_ISDIR(info.st_mode)) {
-        if (mkdir(to, info.st_mode & 07777) != 0 && errno != EEXIST) {
+        BOOL created = mkdir(to, info.st_mode & 07777) == 0;
+        if (!created && errno != EEXIST) {
             _setPOSIXError(error);
             return NO;
         }
 
-        NSArray<NSString *> *entries = [self contentsOfDirectoryAtPath:source
-                                                                 error:error];
-        NSUInteger count = [entries count];
-        for (NSUInteger i = 0; i < count; i++) {
-            NSString *name = [entries objectAtIndex:i];
-            if (![self copyItemAtPath:[source stringByAppendingPathComponent:name]
-                               toPath:[destination stringByAppendingPathComponent:name]
-                                error:error]) {
+        mode_t restoreMode = 0;
+        BOOL restore = NO;
+        if (created) {
+            struct stat destinationInfo;
+            if (lstat(to, &destinationInfo) != 0) {
+                _setPOSIXError(error);
+                return NO;
+            }
+            restoreMode = destinationInfo.st_mode & 07777;
+            // Populate the new directory before restoring the source permissions.
+            restore = (restoreMode & S_IRWXU) != S_IRWXU;
+            if (restore && chmod(to, restoreMode | S_IRWXU) != 0) {
+                _setPOSIXError(error);
                 return NO;
             }
         }
-        return YES;
+
+        NSArray<NSString *> *entries = [self contentsOfDirectoryAtPath:source
+                                                                 error:error];
+        BOOL copied = entries != nil;
+        for (NSString *name in entries) {
+            if (![self copyItemAtPath:[source stringByAppendingPathComponent:name]
+                               toPath:[destination stringByAppendingPathComponent:name]
+                                error:error]) {
+                copied = NO;
+                break;
+            }
+        }
+        if (restore && chmod(to, restoreMode) != 0 && copied) {
+            _setPOSIXError(error);
+            return NO;
+        }
+        return copied;
     }
 
     return _copyFileBytes(from, to, info.st_mode, error);
@@ -998,6 +1032,11 @@ static BOOL _copyFileBytes(const char *from, const char *to, mode_t mode,
         *error = nil;
     }
     return ok;
+}
+
+
+- (NSString *)stringWithFileSystemRepresentation:(const char *)str {
+    return str ? [NSString stringWithUTF8String:str] : nil;
 }
 
 @end

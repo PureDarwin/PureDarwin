@@ -5,7 +5,7 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 
-static NSString *const unitNames[] = { @"bytes", @"KB", @"MB", @"GB", @"TB", @"PB", @"EB", @"ZB", @"YB" };
+static NSString *const unitNames[] = { @"bytes", @"kB", @"MB", @"GB", @"TB", @"PB", @"EB", @"ZB", @"YB" };
 
 @implementation NSByteCountFormatter
 
@@ -63,7 +63,7 @@ static NSString *const unitNames[] = { @"bytes", @"KB", @"MB", @"GB", @"TB", @"P
     }
 
     if (byteCount == 0 && _allowsNonnumericFormatting && _includesCount && _includesUnit)
-        return @"Zero KB";
+        return @"Zero kB";
 
     // bytes and KB print whole, MB one fraction digit and larger units two, as macOS's adaptive mode does
     digits = !_adaptive ? 1 : unit <= 1 ? 0 : unit == 2 ? 1 : 2;

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -29,6 +29,15 @@ typedef struct {
     unsigned char state;
 } NSMapBucket;
 
+@interface NSPointerFunctions : NSObject
+- (NSUInteger)_pd_options;
+- (NSUInteger (*)(const void *, NSUInteger (*)(const void *)))hashFunction;
+- (BOOL (*)(const void *, const void *, NSUInteger (*)(const void *)))isEqualFunction;
+- (NSUInteger (*)(const void *))sizeFunction;
+- (void (*)(const void *, NSUInteger (*)(const void *)))relinquishFunction;
+- (void *(*)(const void *, NSUInteger (*)(const void *), BOOL))acquireFunction;
+@end
+
 @implementation NSMapTable {
 @public
     NSMapTableKeyCallBacks keyCallBacks;
@@ -36,11 +45,19 @@ typedef struct {
     NSMapBucket *buckets;
     NSUInteger bucketCount;
     NSUInteger count;
+    NSPointerFunctions *keyPF;
+    NSPointerFunctions *valPF;
+    BOOL copyCStringKeys;
 }
 
 - (void)dealloc {
-    NSResetMapTable(self);
-    free(buckets);
+    if (buckets != NULL) {
+        NSResetMapTable(self);
+        free(buckets);
+    }
+    [keyPF release];
+    [valPF release];
+    [super dealloc];
 }
 
 @end
@@ -231,6 +248,8 @@ BOOL NSMapMember(NSMapTable *table, const void *key, void **originalKey, void **
 }
 
 void *NSMapGet(NSMapTable *table, const void *key) {
+    if (table == NULL) return NULL;
+    if (table->buckets == NULL) return (void *)[table objectForKey:(id)key];
     NSMapBucket *bucket = _findBucket(table, key);
 
     if (bucket == NULL || bucket->state != kBucketOccupied) {
@@ -240,6 +259,8 @@ void *NSMapGet(NSMapTable *table, const void *key) {
 }
 
 void NSMapInsert(NSMapTable *table, const void *key, const void *value) {
+    if (table == NULL) return;
+    if (table->buckets == NULL) { [table setObject:(id)value forKey:(id)key]; return; }
     NSMapBucket *bucket = _findBucket(table, key);
 
     if (bucket == NULL) {
@@ -253,10 +274,23 @@ void NSMapInsert(NSMapTable *table, const void *key, const void *value) {
         return;
     }
 
-    _retainKey(table, key);
-    _retainValue(table, value);
+    const void *storedKey = key;
+    if (table->copyCStringKeys && key != NULL) {
+        storedKey = strdup((const char *)key);
+    } else if (table->keyPF != nil && [table->keyPF acquireFunction] != NULL) {
+        storedKey = [table->keyPF acquireFunction](key, [table->keyPF sizeFunction], YES);
+    } else {
+        _retainKey(table, key);
+    }
+    const void *storedVal = value;
+    if (table->valPF != nil && [table->valPF acquireFunction] != NULL) {
+        storedVal = [table->valPF acquireFunction](value, [table->valPF sizeFunction], YES);
+    } else {
+        _retainValue(table, value);
+    }
 
-    bucket->key = key;
+    bucket->key = storedKey;
+    value = storedVal;
     bucket->value = value;
     bucket->state = kBucketOccupied;
     table->count++;
@@ -280,6 +314,8 @@ void NSMapInsertKnownAbsent(NSMapTable *table, const void *key, const void *valu
 }
 
 void NSMapRemove(NSMapTable *table, const void *key) {
+    if (table == NULL) return;
+    if (table->buckets == NULL) { [table removeObjectForKey:(id)key]; return; }
     NSMapBucket *bucket = _findBucket(table, key);
 
     if (bucket == NULL || bucket->state != kBucketOccupied) {
@@ -460,3 +496,104 @@ const NSMapTableValueCallBacks NSObjectMapValueCallBacks = {
 const NSMapTableValueCallBacks NSOwnedPointerMapValueCallBacks = {
     NULL, _ownedPointerRelease, _pointerDescribe
 };
+
+
+static NSUInteger _cstrHash(NSMapTable *table, const void *key) {
+    (void)table;
+    if (key == NULL) return 0;
+    const unsigned char *p = (const unsigned char *)key;
+    NSUInteger h = 5381;
+    while (*p) h = ((h << 5) + h) ^ *p++;
+    return h;
+}
+
+static BOOL _cstrIsEqual(NSMapTable *table, const void *a, const void *b) {
+    (void)table;
+    if (a == b) return YES;
+    if (a == NULL || b == NULL) return NO;
+    return strcmp((const char *)a, (const char *)b) == 0 ? YES : NO;
+}
+
+static NSUInteger _pfCustomHash(NSMapTable *table, const void *key) {
+    NSUInteger (*hf)(const void *, NSUInteger (*)(const void *)) = [table->keyPF hashFunction];
+    NSUInteger (*sf)(const void *) = [table->keyPF sizeFunction];
+    return hf ? hf(key, sf) : (NSUInteger)(uintptr_t)key;
+}
+
+static BOOL _pfCustomEqual(NSMapTable *table, const void *a, const void *b) {
+    BOOL (*ef)(const void *, const void *, NSUInteger (*)(const void *)) = [table->keyPF isEqualFunction];
+    NSUInteger (*sf)(const void *) = [table->keyPF sizeFunction];
+    return ef ? ef(a, b, sf) : (a == b);
+}
+
+static void _pfCustomKeyRelease(NSMapTable *table, void *key) {
+    void (*rf)(const void *, NSUInteger (*)(const void *)) = [table->keyPF relinquishFunction];
+    if (rf) rf(key, [table->keyPF sizeFunction]);
+}
+
+static void _pfCustomValRelease(NSMapTable *table, void *val) {
+    void (*rf)(const void *, NSUInteger (*)(const void *)) = [table->valPF relinquishFunction];
+    if (rf) rf(val, [table->valPF sizeFunction]);
+}
+
+@implementation NSMapTable (PDPointerFunctionsInit)
+
+- (id)initWithKeyPointerFunctions:(NSPointerFunctions *)keyFunctions valuePointerFunctions:(NSPointerFunctions *)valueFunctions capacity:(NSUInteger)initialCapacity {
+    NSMapTableKeyCallBacks kc = {0};
+    NSMapTableValueCallBacks vc = {0};
+    NSUInteger kopt = keyFunctions ? [keyFunctions _pd_options] : 0;
+    NSUInteger vopt = valueFunctions ? [valueFunctions _pd_options] : 0;
+    NSUInteger kmem = kopt & 0xff;
+    NSUInteger kpers = kopt & 0xff00;
+    NSUInteger vmem = vopt & 0xff;
+
+    if (keyFunctions && [keyFunctions hashFunction]) {
+        kc.hash = _pfCustomHash;
+    } else if (kpers == (3UL << 8)) { // CStringPersonality
+        kc.hash = _cstrHash;
+    } else if (kpers == 0) { // ObjectPersonality
+        kc.hash = _objectHash;
+    } else {
+        kc.hash = _pointerHash;
+    }
+
+    if (keyFunctions && [keyFunctions isEqualFunction]) {
+        kc.isEqual = _pfCustomEqual;
+    } else if (kpers == (3UL << 8)) {
+        kc.isEqual = _cstrIsEqual;
+    } else if (kpers == 0) {
+        kc.isEqual = _objectIsEqual;
+    } else {
+        kc.isEqual = _pointerIsEqual;
+    }
+
+    if (keyFunctions && [keyFunctions relinquishFunction]) {
+        kc.release = _pfCustomKeyRelease;
+    } else if (kmem == 0 && kpers != (3UL << 8) && kpers != (5UL << 8) && kpers != (1UL << 8)) {
+        kc.retain = _objectRetain;
+        kc.release = _objectRelease;
+    } else if (kmem == 3) { // MallocMemory
+        kc.release = _ownedPointerRelease;
+    }
+
+    if (valueFunctions && [valueFunctions relinquishFunction]) {
+        vc.release = _pfCustomValRelease;
+    } else if (vmem == 0) {
+        vc.retain = _objectRetain;
+        vc.release = _objectRelease;
+    } else if (vmem == 3) {
+        vc.release = _ownedPointerRelease;
+    }
+
+    [self release];
+    NSMapTable *table = NSCreateMapTableWithZone(kc, vc, initialCapacity, NULL);
+    table->keyPF = [keyFunctions copy];
+    table->valPF = [valueFunctions copy];
+    if (kpers == (3UL << 8) && ((kopt & (1UL << 16)) || kmem == 3)) {
+        table->copyCStringKeys = YES;
+        table->keyCallBacks.release = _ownedPointerRelease;
+    }
+    return table;
+}
+
+@end

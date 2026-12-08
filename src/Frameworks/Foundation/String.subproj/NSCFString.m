@@ -1,3 +1,4 @@
+#import <Foundation/NSPropertyListSerialization.h>
 /*
  * Copyright (C) 2026, Samuel Zormeister.
  *
@@ -34,7 +35,7 @@ __asm__(".globl __CFConstantStringClassReference\n\t"
         ".set __CFConstantStringClassReference, ._OBJC_CLASS_NSCFString");
 #else
 __asm__(".globl ___CFConstantStringClassReference\n\t"
-        ".set ___CFConstantStringClassReference, _OBJC_CLASS_$_NSCFString");
+        ".set ___CFConstantStringClassReference, _OBJC_CLASS_$___NSCFConstantString");
 #endif
 
 CF_EXPORT void *__CFConstantStringClassReferencePtr;
@@ -118,6 +119,17 @@ extern int __CFConstantStringClassReference[];
     CFRelease((CFTypeRef)self);
 }
 
+// weak references to a CF object take and test the CF reference count, which is the one it lives by
+- (BOOL)allowsWeakReference {
+    extern Boolean _CFIsDeallocating(CFTypeRef cf);
+    return !_CFIsDeallocating((CFTypeRef)self);
+}
+
+- (BOOL)retainWeakReference {
+    extern CFTypeRef _CFTryRetain(CFTypeRef cf);
+    return _CFTryRetain((CFTypeRef)self) != NULL;
+}
+
 - (NSUInteger)retainCount {
     return (NSUInteger)CFGetRetainCount((CFTypeRef)self);
 }
@@ -191,6 +203,17 @@ extern int __CFConstantStringClassReference[];
                               (CFStringRef)string);
 }
 
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)aSet options:(NSStringCompareOptions)mask range:(NSRange)searchRange {
+    if (aSet == nil) return NSMakeRange(NSNotFound, 0);
+    CFRange found;
+    if (CFStringFindCharacterFromSet((CFStringRef)self, (CFCharacterSetRef)aSet,
+                                     CFRangeMake((CFIndex)searchRange.location, (CFIndex)searchRange.length),
+                                     (CFOptionFlags)mask, &found)) {
+        return NSMakeRange((NSUInteger)found.location, (NSUInteger)found.length);
+    }
+    return NSMakeRange(NSNotFound, 0);
+}
+
 @end
 
 // the rest of the NSString API, valid for any subclass: CF reads a non-CF string through its primitives
@@ -214,6 +237,22 @@ extern int __CFConstantStringClassReference[];
 
 - (const char *)fileSystemRepresentation {
     return [self UTF8String];
+}
+
+- (BOOL)getFileSystemRepresentation:(char *)cname maxLength:(NSUInteger)max {
+    if (cname == NULL || max == 0) {
+        return NO;
+    }
+    const char *utf8 = [self fileSystemRepresentation];
+    if (utf8 == NULL) {
+        return NO;
+    }
+    size_t len = strlen(utf8);
+    if (len >= max) {
+        return NO;
+    }
+    memcpy(cname, utf8, len + 1);
+    return YES;
 }
 
 - (BOOL)hasPrefix:(NSString *)prefix {
@@ -509,6 +548,12 @@ extern int __CFConstantStringClassReference[];
     return converted == range.length;
 }
 
+- (id)propertyList {
+    NSData *data = [self dataUsingEncoding:NSUTF8StringEncoding];
+    if (data == nil) return nil;
+    return [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+}
+
 @end
 
 #if DEPLOYMENT_RUNTIME_OBJC
@@ -523,3 +568,14 @@ static void __NSCFStringBridgeInit(void) {
 #endif
 }
 #endif
+
+@interface __NSCFConstantString : NSCFString
+@end
+
+@implementation __NSCFConstantString
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+- (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }
+@end

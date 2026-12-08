@@ -16,11 +16,15 @@
 
 @class NSURL, NSError, NSString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSDictionary<__covariant KeyType, __covariant ObjectType> : NSObject
 
 - (instancetype)initWithDictionary:(NSDictionary *)dictionary;
 - (instancetype)initWithObjectsAndKeys:(id)firstObject, ...;
 - (instancetype)initWithObjects:(NSArray *)objects forKeys:(NSArray *)keys;
+- (instancetype)initWithObjects:(const id _Nonnull [_Nullable])objects forKeys:(const id _Nonnull [_Nullable])keys count:(NSUInteger)count;
 
 + (instancetype)dictionary;
 + (instancetype)dictionaryWithObject:(ObjectType)object forKey:(KeyType)key;
@@ -38,7 +42,7 @@
  * read SystemVersion.plist and friends; both go through CFPropertyList. */
 + (nullable instancetype)dictionaryWithContentsOfURL:(NSURL *)url;
 + (nullable instancetype)dictionaryWithContentsOfURL:(NSURL *)url
-                                               error:(NSError **)error;
+                                               error:(NSError * _Nullable * _Nullable)error;
 + (nullable instancetype)dictionaryWithContentsOfFile:(NSString *)path;
 
 - (NSUInteger)count;
@@ -51,9 +55,10 @@
 - (BOOL)isEqualToDictionary:(NSDictionary *)other;
 - (NSArray<ObjectType> *)allValues;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
-- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;
 - (NSArray<KeyType> *)keysSortedByValueUsingSelector:(SEL)comparator;
-- (id)valueForKey:(NSString *)key;
+- (nullable id)valueForKey:(NSString *)key;
 - (NSEnumerator *)keyEnumerator;
 - (NSEnumerator *)objectEnumerator;
 - (void)enumerateKeysAndObjectsUsingBlock:(void (^)(KeyType key, ObjectType obj, BOOL *stop))block;
@@ -75,5 +80,8 @@
 - (void)setDictionary:(NSDictionary *)dictionary;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSDictionary_h */

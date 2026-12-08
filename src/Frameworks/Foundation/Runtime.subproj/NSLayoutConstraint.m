@@ -12,13 +12,16 @@
 
 @interface NSObject (NSLayoutConstraintOwner)
 - (void)_pdLayoutConstraints;
+- (id)superview;
+- (void)addConstraint:(NSLayoutConstraint *)constraint;
+- (void)removeConstraint:(NSLayoutConstraint *)constraint;
 @end
 
 @implementation NSLayoutConstraint
 
 @synthesize firstItem = _firstItem, secondItem = _secondItem, firstAttribute = _firstAttribute;
 @synthesize secondAttribute = _secondAttribute, relation = _relation, multiplier = _multiplier;
-@synthesize priority = _priority, active = _active, shouldBeArchived = _shouldBeArchived;
+@synthesize priority = _priority, shouldBeArchived = _shouldBeArchived;
 
 - (CGFloat)constant {
     return _constant;
@@ -98,6 +101,37 @@
         return;
     _constant = constant;
     [_owner _pdLayoutConstraints];
+}
+
+- (BOOL)isActive {
+    return _active;
+}
+
+// the closest view holding both items, or the superview of a lone item for its size
+static id PDHoldingView(id first, id second) {
+    if (second == nil || second == first)
+        return [first respondsToSelector:@selector(superview)] && [first superview] ? [first superview] : first;
+    for (id view = first; view != nil; view = [view respondsToSelector:@selector(superview)] ? [view superview] : nil) {
+        for (id other = second; other != nil; other = [other respondsToSelector:@selector(superview)] ? [other superview] : nil)
+            if (other == view)
+                return view;
+    }
+    return nil;
+}
+
+// active constraints are held by a view, as when it adds them
+- (void)setActive:(BOOL)active {
+    if (active == _active)
+        return;
+    _active = active;
+    if (active && _owner == nil) {
+        id holder = PDHoldingView(_firstItem, _secondItem);
+
+        if ([holder respondsToSelector:@selector(addConstraint:)])
+            [holder addConstraint:self];
+    } else if (!active && _owner != nil) {
+        [_owner removeConstraint:self];
+    }
 }
 
 - (void)_setOwner:(id)owner {

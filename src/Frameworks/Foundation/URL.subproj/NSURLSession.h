@@ -155,6 +155,8 @@ FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(NSData *)bodyData
                                 completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
 
+- (void)getTasksWithCompletionHandler:(void (^)(NSArray *dataTasks, NSArray *uploadTasks, NSArray *downloadTasks))completionHandler;
+- (void)getAllTasksWithCompletionHandler:(void (^)(NSArray *tasks))completionHandler;
 - (void)finishTasksAndInvalidate;
 - (void)invalidateAndCancel;
 
@@ -222,4 +224,39 @@ typedef NS_ENUM(NSInteger, NSURLSessionResponseDisposition) {
 @protocol NSURLSessionTaskMetricsDelegate
 @optional
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics;
+@end
+
+typedef NS_ENUM(NSInteger, NSURLSessionWebSocketMessageType) {
+    NSURLSessionWebSocketMessageTypeData = 0,
+    NSURLSessionWebSocketMessageTypeString = 1,
+};
+
+// one WebSocket frame's payload, data or text
+@interface NSURLSessionWebSocketMessage : NSObject {
+    NSData *_data;
+    NSString *_string;
+}
+- (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithString:(NSString *)string;
+@property (readonly) NSURLSessionWebSocketMessageType type;
+@property (readonly, copy) NSData *data;
+@property (readonly, copy) NSString *string;
+@end
+
+// a web socket task that fails as a connection would, there is no web socket transport
+@interface NSURLSessionWebSocketTask : NSURLSessionTask {
+    NSInteger _closeCode;
+}
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage *message, NSError *error))completionHandler;
+- (void)sendPingWithPongReceiveHandler:(void (^)(NSError *error))pongReceiveHandler;
+- (void)cancelWithCloseCode:(NSInteger)closeCode reason:(NSData *)reason;
+@property (readonly) NSInteger closeCode;
+@property (readonly, copy) NSData *closeReason;
+@property NSInteger maximumMessageSize;
+@end
+
+@interface NSURLSession (NSURLSessionWebSocketTask)
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:(NSURLRequest *)request;
 @end

@@ -9,7 +9,7 @@
 
 #ifndef NSLAYOUTPRIORITY_DEFINED
 #define NSLAYOUTPRIORITY_DEFINED 1
-typedef float NSLayoutPriority;
+typedef float NSLayoutPriority NS_TYPED_EXTENSIBLE_ENUM;
 #endif
 
 typedef NS_ENUM(NSInteger, NSLayoutRelation) {

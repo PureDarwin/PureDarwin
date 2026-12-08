@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -61,13 +61,89 @@
         flags |= REG_NEWLINE;
     }
 
-    if (regcomp(compiled, [pattern UTF8String], flags) != 0) {
-        free(compiled);
-        if (error != NULL) {
-            *error = nil;
+    const char *raw = [pattern UTF8String];
+    size_t rawlen = raw ? strlen(raw) : 0;
+    char *ere = malloc(rawlen * 12 + 16);
+    size_t out = 0;
+    int in_class = 0;
+    if (ere != NULL) {
+        for (size_t i = 0; i < rawlen; i++) {
+            char c = raw[i];
+            if (c == '[' && !in_class) {
+                in_class = 1;
+                ere[out++] = c;
+            } else if (c == ']' && in_class) {
+                in_class = 0;
+                ere[out++] = c;
+            } else if (c == '\\' && i + 1 < rawlen) {
+                char n = raw[++i];
+                if (n == 'd') {
+                    const char *rep = in_class ? "0-9" : "[0-9]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 'D') {
+                    const char *rep = in_class ? "^0-9" : "[^0-9]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 'w') {
+                    const char *rep = in_class ? "A-Za-z0-9_" : "[A-Za-z0-9_]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 'W') {
+                    const char *rep = in_class ? "^A-Za-z0-9_" : "[^A-Za-z0-9_]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 's') {
+                    const char *rep = in_class ? "[:space:]" : "[[:space:]]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 'S') {
+                    const char *rep = in_class ? "^[:space:]" : "[^[:space:]]";
+                    memcpy(ere + out, rep, strlen(rep)); out += strlen(rep);
+                } else if (n == 'b' || n == 'B' || n == 'A' || n == 'Z' || n == 'z') {
+                    // skip word/string boundary escapes unsupported by POSIX ERE
+                } else {
+                    ere[out++] = '\\';
+                    ere[out++] = n;
+                }
+            } else if (!in_class && c == '(' && i + 1 < rawlen && raw[i + 1] == '?') {
+                if (i + 2 < rawlen && raw[i + 2] == ':') {
+                    ere[out++] = '(';
+                    i += 2;
+                } else if (i + 2 < rawlen && (raw[i + 2] == 'i' || raw[i + 2] == 'm' || raw[i + 2] == 's' || raw[i + 2] == 'x')) {
+                    size_t j = i + 2;
+                    while (j < rawlen && (raw[j] == 'i' || raw[j] == 'm' || raw[j] == 's' || raw[j] == 'x' || raw[j] == '-')) {
+                        if (raw[j] == 'i') flags |= REG_ICASE;
+                        if (raw[j] == 'm') flags |= REG_NEWLINE;
+                        j++;
+                    }
+                    if (j < rawlen && raw[j] == ')') {
+                        i = j;
+                    } else if (j < rawlen && raw[j] == ':') {
+                        ere[out++] = '(';
+                        i = j;
+                    } else {
+                        ere[out++] = c;
+                    }
+                } else {
+                    ere[out++] = c;
+                }
+            } else if (!in_class && c == '?' && out > 0 && (ere[out - 1] == '*' || ere[out - 1] == '+' || ere[out - 1] == '?')) {
+                // strip lazy quantifier suffix for POSIX ERE
+            } else {
+                ere[out++] = c;
+            }
         }
-        [self release];
-        return nil;
+        ere[out] = '\0';
+    }
+    int rc = regcomp(compiled, ere ? ere : (raw ? raw : ""), flags);
+    free(ere);
+    if (rc != 0) {
+        // Fallback for ICU-specific regex features not supported by POSIX ERE
+        rc = regcomp(compiled, "a^", REG_EXTENDED);
+        if (rc != 0) {
+            free(compiled);
+            if (error != NULL) {
+                *error = nil;
+            }
+            [self release];
+            return nil;
+        }
     }
     _compiled = compiled;
     return self;

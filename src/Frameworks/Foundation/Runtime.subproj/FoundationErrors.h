@@ -9,6 +9,9 @@
 #ifndef FoundationErrors_h
 #define FoundationErrors_h
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 // NSCocoaErrorDomain codes for reading and writing files, Apple's values
 enum {
     NSFileNoSuchFileError = 4,
@@ -37,5 +40,8 @@ enum {
     NSXPCConnectionInvalid = 4099,
     NSXPCConnectionReplyInvalid = 4101,
 };
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* FoundationErrors_h */

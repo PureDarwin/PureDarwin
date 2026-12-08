@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -40,15 +40,30 @@ static NSString *_string(const char *cString) {
                                                  kCFStringEncodingUTF8);
 }
 
-- (NSArray<NSString *> *)arguments {
+// read once, a program may rewrite or clear its argv later: Firefox's child processes clear entries,
+// those are skipped
+static NSArray<NSString *> *launchArguments;
+
+static NSArray<NSString *> *copyArguments(void) {
     int argc = *_NSGetArgc();
     char **argv = *_NSGetArgv();
-    NSMutableArray<NSString *> *args = [NSMutableArray arrayWithCapacity:(NSUInteger)argc];
+    NSMutableArray<NSString *> *args = [[NSMutableArray alloc] initWithCapacity:(NSUInteger)argc];
 
-    for (int i = 0; i < argc; i++) {
-        [args addObject:_string(argv[i])];
+    for (int i = 0; argv != NULL && i < argc; i++) {
+        NSString *arg = argv[i] ? _string(argv[i]) : nil;
+
+        if (arg != nil) {
+            [args addObject:arg];
+            [arg release];
+        }
     }
     return args;
+}
+
+- (NSArray<NSString *> *)arguments {
+    if (launchArguments == nil)
+        launchArguments = copyArguments();
+    return launchArguments;
 }
 
 - (NSDictionary<NSString *, NSString *> *)environment {
@@ -241,10 +256,19 @@ static NSDictionary *systemVersionPlist(void) {
     [activity release];
 }
 
+static volatile long suddenTerminationDisablingCount;
+
+// Disabling and enabling nest: each disable needs a matching enable.
 - (void)disableSuddenTermination {
+    __atomic_add_fetch(&suddenTerminationDisablingCount, 1, __ATOMIC_SEQ_CST);
 }
 
 - (void)enableSuddenTermination {
+    __atomic_sub_fetch(&suddenTerminationDisablingCount, 1, __ATOMIC_SEQ_CST);
+}
+
+- (long)_suddenTerminationDisablingCount {
+    return __atomic_load_n(&suddenTerminationDisablingCount, __ATOMIC_SEQ_CST);
 }
 
 - (void)disableAutomaticTermination:(NSString *)reason {

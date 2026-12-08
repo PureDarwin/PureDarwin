@@ -115,6 +115,11 @@
 - (NSString *)serviceName { return _serviceName; }
 - (NSXPCInterface *)remoteObjectInterface { return _remoteObjectInterface; }
 
+// the libxpc connection underneath: there is none, since messages never leave the process
+- (void *)_xpcConnection {
+    return NULL;
+}
+
 - (void)setRemoteObjectInterface:(NSXPCInterface *)interface {
     [_remoteObjectInterface autorelease];
     _remoteObjectInterface = [interface retain];

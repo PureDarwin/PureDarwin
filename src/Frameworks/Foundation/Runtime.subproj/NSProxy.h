@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSObject.h>
 
 @class NSInvocation, NSMethodSignature, NSString;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* A root class, like NSObject: it deliberately implements almost nothing so
  * that messages fall through to -forwardInvocation:. */
@@ -36,5 +39,8 @@ __attribute__((objc_root_class))
 - (NSString *)debugDescription;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSProxy_h */

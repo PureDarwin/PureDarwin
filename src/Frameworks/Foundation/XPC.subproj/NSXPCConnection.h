@@ -18,6 +18,9 @@
 @class NSXPCInterface;
 @class NSString, NSError, NSSet;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NS_OPTIONS(NSUInteger, NSXPCConnectionOptions) {
     NSXPCConnectionPrivileged = (1 << 12UL)
 };
@@ -92,5 +95,8 @@ typedef NS_OPTIONS(NSUInteger, NSXPCConnectionOptions) {
 - (void)invalidate;
 @end
 
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSXPCConnection_h */

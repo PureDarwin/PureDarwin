@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSTextCheckingResult.h>
 
 @class NSString, NSArray, NSError;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_OPTIONS(NSUInteger, NSRegularExpressionOptions) {
     NSRegularExpressionCaseInsensitive = 1 << 0,
@@ -41,13 +44,13 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingOptions) {
     void *_compiled;
 }
 
-+ (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
++ (nullable NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
                                               options:(NSRegularExpressionOptions)options
-                                                error:(NSError **)error;
+                                                error:(NSError * _Nullable * _Nullable)error;
 
-- (instancetype)initWithPattern:(NSString *)pattern
+- (nullable instancetype)initWithPattern:(NSString *)pattern
                         options:(NSRegularExpressionOptions)options
-                          error:(NSError **)error;
+                          error:(NSError * _Nullable * _Nullable)error;
 
 - (NSString *)pattern;
 - (NSRegularExpressionOptions)options;
@@ -71,5 +74,8 @@ typedef NS_OPTIONS(NSUInteger, NSMatchingOptions) {
 - (NSString *)replacementStringForResult:(NSTextCheckingResult *)result inString:(NSString *)string
                                   offset:(NSInteger)offset template:(NSString *)templ;
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSRegularExpression_h */

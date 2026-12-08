@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -9,6 +9,8 @@
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSSet.h>
+#import <Foundation/NSError.h>
 #import <Foundation/NSObjCRuntime.h>
 #include <objc/runtime.h>
 
@@ -20,6 +22,34 @@ static void NSCoderAbstract(id self, SEL _cmd) {
 }
 
 @implementation NSCoder
+
+// a coder that does not know secure coding decodes whatever is there
+- (BOOL)requiresSecureCoding {
+    return NO;
+}
+
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
+    return [self decodeObjectOfClasses:aClass != Nil ? [NSSet setWithObject:aClass] : nil forKey:key];
+}
+
+- (id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
+    return [self decodeObjectForKey:key];
+}
+
+- (NSSet *)allowedClasses {
+    return nil;
+}
+
+- (void)failWithError:(NSError *)error {
+}
+
+- (NSError *)error {
+    return nil;
+}
+
+- (NSDecodingFailurePolicy)decodingFailurePolicy {
+    return NSDecodingFailurePolicyRaiseException;
+}
 
 - (BOOL)allowsKeyedCoding {
     return NO;

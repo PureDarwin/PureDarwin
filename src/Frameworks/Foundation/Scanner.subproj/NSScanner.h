@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSRange.h>
 
 @class NSString, NSCharacterSet, NSDictionary;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSScanner : NSObject <NSCopying> {
     NSString *_string;
@@ -49,5 +52,8 @@
 - (BOOL)scanUpToCharactersFromSet:(NSCharacterSet *)set intoString:(NSString **)result;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSScanner_h */

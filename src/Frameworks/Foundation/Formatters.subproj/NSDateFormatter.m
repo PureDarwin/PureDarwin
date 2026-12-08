@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -10,9 +10,19 @@
 #import <Foundation/NSDate.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSLocale.h>
+#import <Foundation/NSTimeZone.h>
+#import <Foundation/NSCalendar.h>
 #import <CoreFoundation/CFDateFormatter.h>
+#import <CoreFoundation/CFNumber.h>
 #include <time.h>
 #include <string.h>
+
+@interface NSCalendar (PDSnapshot)
+- (id)_snapshot;
+@end
+@interface NSTimeZone (PDSnapshot)
+- (id)_snapshot;
+@end
 
 // formatting goes through CFDateFormatter and ICU, as Apple's does
 // strftime is only the fallback when ICU cannot make a formatter
@@ -23,6 +33,8 @@
     [self _invalidate];
     [_dateFormat release];
     [_locale release];
+    [_timeZone release];
+    [_calendar release];
     [super dealloc];
 }
 
@@ -46,6 +58,18 @@
                                                  (CFDateFormatterStyle)_timeStyle);
     if (locale != NULL) {
         CFRelease(locale);
+    }
+    if (_cfFormatter != NULL && _calendar != nil) {
+        CFDateFormatterSetProperty((CFDateFormatterRef)_cfFormatter, kCFDateFormatterCalendar, (CFTypeRef)[_calendar _snapshot]);
+    }
+    if (_cfFormatter != NULL && _timeZone != nil) {
+        CFDateFormatterSetProperty((CFDateFormatterRef)_cfFormatter, kCFDateFormatterTimeZone, (CFTypeRef)[_timeZone _snapshot]);
+    }
+    if (_cfFormatter != NULL && _doesRelativeDateFormatting) {
+        CFDateFormatterSetProperty((CFDateFormatterRef)_cfFormatter, kCFDateFormatterDoesRelativeDateFormattingKey, kCFBooleanTrue);
+    }
+    if (_cfFormatter != NULL && _lenient) {
+        CFDateFormatterSetProperty((CFDateFormatterRef)_cfFormatter, kCFDateFormatterIsLenient, kCFBooleanTrue);
     }
     if (_cfFormatter != NULL && _dateFormat != nil) {
         CFDateFormatterSetFormat((CFDateFormatterRef)_cfFormatter, (CFStringRef)_dateFormat);
@@ -108,6 +132,45 @@
     locale = [locale retain];
     [_locale release];
     _locale = locale;
+    [self _invalidate];
+}
+
+// a formatter with no zone of its own formats in the system's
+- (NSTimeZone *)timeZone {
+    return _timeZone != nil ? _timeZone : [NSTimeZone systemTimeZone];
+}
+
+- (void)setTimeZone:(NSTimeZone *)timeZone {
+    timeZone = [timeZone retain];
+    [_timeZone release];
+    _timeZone = timeZone;
+    [self _invalidate];
+}
+
+- (NSCalendar *)calendar {
+    return _calendar != nil ? _calendar : [NSCalendar currentCalendar];
+}
+
+- (void)setCalendar:(NSCalendar *)calendar {
+    calendar = [calendar retain];
+    [_calendar release];
+    _calendar = calendar;
+    [self _invalidate];
+}
+
+// the context only changes capitalisation in some languages, it is kept for the apps that read it back
+- (NSInteger)formattingContext { return _formattingContext; }
+- (void)setFormattingContext:(NSInteger)context { _formattingContext = context; }
+
+- (BOOL)doesRelativeDateFormatting { return _doesRelativeDateFormatting; }
+- (void)setDoesRelativeDateFormatting:(BOOL)flag {
+    _doesRelativeDateFormatting = flag;
+    [self _invalidate];
+}
+
+- (BOOL)isLenient { return _lenient; }
+- (void)setLenient:(BOOL)flag {
+    _lenient = flag;
     [self _invalidate];
 }
 

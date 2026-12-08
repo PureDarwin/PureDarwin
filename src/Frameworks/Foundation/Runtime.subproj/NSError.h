@@ -14,6 +14,9 @@
 
 @class NSString, NSDictionary, NSArray;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 /* NSErrorDomain and NSErrorUserInfoKey are typed NSString aliases; code that
  * declares an error domain constant spells it with the alias. */
 typedef NSString *NSErrorDomain;
@@ -41,8 +44,8 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorKey;
                        userInfo:(NSDictionary *)userInfo;
 
 - (NSDictionary *)userInfo;
-- (NSString *)localizedFailureReason;
-- (NSString *)localizedRecoverySuggestion;
+- (nullable NSString *)localizedFailureReason;
+- (nullable NSString *)localizedRecoverySuggestion;
 - (NSArray *)localizedRecoveryOptions;
 
 - (NSInteger)code;
@@ -50,5 +53,8 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorKey;
 - (NSString *)localizedDescription;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSError_h */

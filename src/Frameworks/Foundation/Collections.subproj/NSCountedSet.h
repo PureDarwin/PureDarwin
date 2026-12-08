@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSSet.h>
 
 @class NSArray, NSMutableDictionary, NSEnumerator;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* A set that remembers how many times each object was added. Bindings use it
  * to track how many observers hold a key. */
@@ -31,5 +34,8 @@
 - (NSArray *)allObjects;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSCountedSet_h */

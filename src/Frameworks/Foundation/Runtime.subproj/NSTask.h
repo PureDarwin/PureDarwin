@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,6 +13,9 @@
 #import <Foundation/NSObjCRuntime.h>
 
 @class NSString, NSArray, NSDictionary, NSURL, NSError;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 FOUNDATION_EXPORT NSString * const NSTaskDidTerminateNotification;
 
@@ -55,7 +58,7 @@ typedef NS_ENUM(NSInteger, NSTaskTerminationReason) {
 - (id)standardError;
 
 - (void)launch;
-- (BOOL)launchAndReturnError:(NSError **)error;
+- (BOOL)launchAndReturnError:(NSError * _Nullable * _Nullable)error;
 - (void)setExecutableURL:(NSURL *)url;
 - (NSURL *)executableURL;
 - (void)setCurrentDirectoryURL:(NSURL *)url;
@@ -73,5 +76,8 @@ typedef NS_ENUM(NSInteger, NSTaskTerminationReason) {
 - (void)waitUntilExit;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSTask_h */

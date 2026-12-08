@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -1362,6 +1362,14 @@ static NSString *PDFunctionNamed(NSString *name, NSUInteger arity) {
     result = [parser parsePredicateToEnd];
     va_end(copy);
     return result;
+}
+
+// the parse gives the class that fits the format, so the allocated object is replaced
+- (instancetype)initWithFormat:(NSString *)format arguments:(va_list)arguments {
+    NSPredicate *parsed = [[NSPredicate predicateWithFormat:format arguments:arguments] retain];
+
+    [self release];
+    return parsed;
 }
 
 + (NSPredicate *)predicateWithFormat:(NSString *)format argumentArray:(NSArray *)arguments {

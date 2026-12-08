@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -10,13 +10,35 @@
 #define NSHashTable_h
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSPointerFunctions.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSZone.h>
 
-@class NSString, NSArray;
+@class NSString, NSArray, NSEnumerator, NSSet;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 /* The set half of NSMapTable's C API, same shape and callback style. */
-@interface NSHashTable : NSObject
+@interface NSHashTable : NSObject <NSFastEnumeration>
+@end
+
+/* The object-level interface: weak members drop out when the object goes. */
+@interface NSHashTable (NSObjectTable)
++ (id)hashTableWithOptions:(NSPointerFunctionsOptions)options;
++ (id)weakObjectsHashTable;
++ (id)hashTableWithWeakObjects;
+- (id)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity;
+- (void)addObject:(id)object;
+- (void)removeObject:(id)object;
+- (void)removeAllObjects;
+- (BOOL)containsObject:(id)object;
+- (id)member:(id)object;
+- (NSUInteger)count;
+- (NSArray *)allObjects;
+- (id)anyObject;
+- (NSEnumerator *)objectEnumerator;
+- (NSSet *)setRepresentation;
 @end
 
 typedef struct {
@@ -25,7 +47,6 @@ typedef struct {
     void (*retain)(NSHashTable *table, const void *element);
     void (*release)(NSHashTable *table, void *element);
     NSString *(*describe)(NSHashTable *table, const void *element);
-    const void *notAnElement;
 } NSHashTableCallBacks;
 
 typedef struct {
@@ -50,12 +71,15 @@ FOUNDATION_EXPORT NSUInteger NSCountHashTable(NSHashTable *table);
 
 FOUNDATION_EXPORT void *NSHashGet(NSHashTable *table, const void *element);
 FOUNDATION_EXPORT void NSHashInsert(NSHashTable *table, const void *element);
-FOUNDATION_EXPORT void NSHashInsertIfAbsent(NSHashTable *table, const void *element);
+FOUNDATION_EXPORT void *NSHashInsertIfAbsent(NSHashTable *table, const void *element);
 FOUNDATION_EXPORT void NSHashInsertKnownAbsent(NSHashTable *table, const void *element);
 FOUNDATION_EXPORT void NSHashRemove(NSHashTable *table, const void *element);
 
 FOUNDATION_EXPORT NSHashEnumerator NSEnumerateHashTable(NSHashTable *table);
 FOUNDATION_EXPORT void *NSNextHashEnumeratorItem(NSHashEnumerator *enumerator);
 FOUNDATION_EXPORT NSArray *NSAllHashTableObjects(NSHashTable *table);
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSHashTable_h */

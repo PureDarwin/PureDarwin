@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -19,11 +19,15 @@
 
 @class NSString, NSDictionary;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSPredicate : NSObject <NSCopying>
 
 + (NSPredicate *)predicateWithFormat:(NSString *)format, ...;
 + (NSPredicate *)predicateWithFormat:(NSString *)format argumentArray:(NSArray *)arguments;
 + (NSPredicate *)predicateWithFormat:(NSString *)format arguments:(va_list)arguments;
+- (instancetype)initWithFormat:(NSString *)format arguments:(va_list)arguments;
 + (NSPredicate *)predicateWithValue:(BOOL)value;
 + (NSPredicate *)predicateWithBlock:(BOOL (^)(id evaluatedObject, NSDictionary *bindings))block;
 
@@ -49,5 +53,8 @@
 @interface NSMutableSet (NSPredicateSupport)
 - (void)filterUsingPredicate:(NSPredicate *)predicate;
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSPredicate_h */

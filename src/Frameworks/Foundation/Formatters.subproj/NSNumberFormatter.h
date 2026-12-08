@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +12,9 @@
 #import <Foundation/NSFormatter.h>
 
 @class NSNumber, NSLocale;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 typedef NS_ENUM(NSUInteger, NSNumberFormatterStyle) {
     NSNumberFormatterNoStyle        = 0,
@@ -65,9 +68,14 @@ typedef NS_ENUM(NSUInteger, NSNumberFormatterBehavior) {
 - (BOOL)generatesDecimalNumbers;
 - (void)setGeneratesDecimalNumbers:(BOOL)generates;
 
+- (NSString *)decimalSeparator;
+- (NSString *)groupingSeparator;
 - (NSString *)stringFromNumber:(NSNumber *)number;
-- (NSNumber *)numberFromString:(NSString *)string;
+- (nullable NSNumber *)numberFromString:(NSString *)string;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSNumberFormatter_h */

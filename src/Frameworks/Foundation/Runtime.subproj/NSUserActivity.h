@@ -6,6 +6,9 @@
 
 @class NSString, NSDictionary, NSSet, NSURL, NSDate, NSMutableDictionary;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef NSString *NSUserActivityPersistentIdentifier;
 
 FOUNDATION_EXPORT NSString *const NSUserActivityTypeBrowsingWeb;
@@ -55,3 +58,6 @@ FOUNDATION_EXPORT NSString *const NSUserActivityTypeBrowsingWeb;
 - (void)invalidate;
 
 @end
+
+
+NS_ASSUME_NONNULL_END

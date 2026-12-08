@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -149,6 +149,7 @@ typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
 - (nullable NSURL *)URLForDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
          appropriateForURL:(NSURL *)url create:(BOOL)shouldCreate error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)moveItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
+- (nullable NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier;
 - (BOOL)copyItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)linkItemAtURL:(NSURL *)source toURL:(NSURL *)destination error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)removeItemAtURL:(NSURL *)url error:(NSError * _Nullable * _Nullable)error;

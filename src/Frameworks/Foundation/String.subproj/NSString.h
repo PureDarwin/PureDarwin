@@ -15,6 +15,9 @@
 
 @class NSData, NSArray, NSError, NSURL;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 typedef unsigned short unichar;
 
 typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
@@ -56,25 +59,38 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
     NSNumericSearch         = 64,
 };
 
+typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
+    NSStringEnumerationByLines = 0,
+    NSStringEnumerationByParagraphs = 1,
+    NSStringEnumerationByComposedCharacterSequences = 2,
+    NSStringEnumerationByWords = 3,
+    NSStringEnumerationBySentences = 4,
+    NSStringEnumerationByCaretPositions = 5,
+    NSStringEnumerationByDeletionClusters = 6,
+    NSStringEnumerationReverse = 1UL << 8,
+    NSStringEnumerationSubstringNotRequired = 1UL << 9,
+    NSStringEnumerationLocalized = 1UL << 10,
+};
+
 @interface NSString : NSObject
 
 + (instancetype)stringWithUTF8String:(const char *)utf8String;
 + (instancetype)stringWithFormat:(NSString *)format, ...;
 + (nullable instancetype)stringWithContentsOfFile:(NSString *)path
                                           encoding:(NSStringEncoding)encoding
-                                             error:(NSError **)error;
+                                             error:(NSError * _Nullable * _Nullable)error;
 + (nullable instancetype)stringWithContentsOfFile:(NSString *)path;
 + (nullable instancetype)stringWithContentsOfURL:(NSURL *)url
                                          encoding:(NSStringEncoding)encoding
-                                            error:(NSError **)error;
+                                            error:(NSError * _Nullable * _Nullable)error;
 
 - (instancetype)init;
 - (instancetype)initWithString:(NSString *)string;
 - (instancetype)initWithFormat:(NSString *)format, ...;
 - (instancetype)initWithFormat:(NSString *)format arguments:(va_list)arguments;
 - (instancetype)initWithCharactersNoCopy:(unichar *)characters length:(NSUInteger)length freeWhenDone:(BOOL)freeBuffer;
-- (NSString *)stringByRemovingPercentEncoding;
-- (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
+- (nullable NSString *)stringByRemovingPercentEncoding;
+- (nullable NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
 - (NSString *)precomposedStringWithCanonicalMapping;
 - (NSString *)decomposedStringWithCanonicalMapping;
 - (NSString *)precomposedStringWithCompatibilityMapping;
@@ -87,16 +103,16 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 - (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 - (instancetype)initWithCString:(const char *)cString encoding:(NSStringEncoding)encoding;
 - (instancetype)initWithUTF8String:(const char *)utf8String;
-- (instancetype)initWithBytes:(const void *)bytes
+- (nullable instancetype)initWithBytes:(const void *)bytes
                        length:(NSUInteger)length
                      encoding:(NSStringEncoding)encoding;
 - (nullable instancetype)initWithContentsOfFile:(NSString *)path
                                         encoding:(NSStringEncoding)encoding
-                                           error:(NSError **)error;
+                                           error:(NSError * _Nullable * _Nullable)error;
 - (nullable instancetype)initWithContentsOfFile:(NSString *)path;
 - (nullable instancetype)initWithContentsOfURL:(NSURL *)url
                                        encoding:(NSStringEncoding)encoding
-                                          error:(NSError **)error;
+                                          error:(NSError * _Nullable * _Nullable)error;
 
 - (BOOL)isEqualToString:(NSString *)other;
 - (void)getLineStart:(NSUInteger *)startPtr end:(NSUInteger *)endPtr
@@ -122,12 +138,13 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
 + (instancetype)stringWithCString:(const char *)cString encoding:(NSStringEncoding)encoding;
 + (instancetype)stringWithCString:(const char *)cString;
 + (NSStringEncoding)defaultCStringEncoding;
-- (const char *)cStringUsingEncoding:(NSStringEncoding)encoding NS_RETURNS_INNER_POINTER;
+- (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding NS_RETURNS_INNER_POINTER;
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)encoding;
+- (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)encoding;
 - (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSStringEncoding)encoding;
 - (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
-- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically encoding:(NSStringEncoding)enc error:(NSError **)error;
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically encoding:(NSStringEncoding)enc error:(NSError * _Nullable * _Nullable)error;
 - (NSArray *)componentsSeparatedByCharactersInSet:(NSCharacterSet *)set;
 - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
@@ -141,16 +158,16 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
                         range:(NSRange)range;
 - (NSComparisonResult)localizedCompare:(NSString *)other;
 - (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)other;
-- (NSData *)dataUsingEncoding:(NSStringEncoding)encoding;
-- (NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy;
-- (instancetype)initWithData:(NSData *)data encoding:(NSStringEncoding)encoding;
+- (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding;
+- (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy;
+- (nullable instancetype)initWithData:(NSData *)data encoding:(NSStringEncoding)encoding;
 + (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 
 - (NSUInteger)length;
 - (unichar)characterAtIndex:(NSUInteger)index;
 - (void)getCharacters:(unichar *)buffer;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
-- (const char *)UTF8String;
+- (nullable const char *)UTF8String;
 - (const char *)cString;
 - (const char *)fileSystemRepresentation;
 - (NSArray *)componentsSeparatedByString:(NSString *)separator;
@@ -196,5 +213,8 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
                                    range:(NSRange)searchRange;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSString_h */

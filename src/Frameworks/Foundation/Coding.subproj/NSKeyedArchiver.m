@@ -1,5 +1,7 @@
+#include <objc/runtime.h>
+static char kArchSeqKey;
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -43,7 +45,7 @@ static id archiveValue(NSKeyedArchiver *archiver, id object) {
 
     NSMutableDictionary *values = [NSMutableDictionary dictionary];
     NSDictionary *record = [NSDictionary dictionaryWithObjects:
-        @[@"object", NSStringFromClass([object class]), values]
+        @[@"object", [NSKeyedArchiver classNameForClass:[object class]] ?: NSStringFromClass([object class]), values]
         forKeys:@[@"$type", @"$class", @"$values"]];
     [archiver->_containers addObject:values];
     [object encodeWithCoder:archiver];
@@ -52,6 +54,26 @@ static id archiveValue(NSKeyedArchiver *archiver, id object) {
 }
 
 @implementation NSKeyedArchiver
+
+static NSMutableDictionary *classNames;
+
+// the name written for a class, process-wide
++ (void)setClassName:(NSString *)name forClass:(Class)cls {
+    @synchronized(self) {
+        if (classNames == nil)
+            classNames = [NSMutableDictionary new];
+        if (name)
+            [classNames setObject:name forKey:NSStringFromClass(cls)];
+        else
+            [classNames removeObjectForKey:NSStringFromClass(cls)];
+    }
+}
+
++ (NSString *)classNameForClass:(Class)cls {
+    @synchronized(self) {
+        return [[[classNames objectForKey:NSStringFromClass(cls)] retain] autorelease];
+    }
+}
 
 + (NSData *)archivedDataWithRootObject:(id)object {
     NSKeyedArchiver *archiver = [[self alloc] initRequiringSecureCoding:NO];
@@ -102,6 +124,15 @@ static id archiveValue(NSKeyedArchiver *archiver, id object) {
 
 - (void)encodeObject:(id)object forKey:(NSString *)key {
     [[_containers lastObject] setObject:archiveValue(self, object) forKey:key];
+}
+
+- (void)encodeObject:(id)object {
+    id container = [_containers lastObject];
+    id host = container != nil ? container : self;
+    NSNumber *n = objc_getAssociatedObject(host, &kArchSeqKey);
+    NSUInteger idx = n != nil ? [n unsignedIntegerValue] : 0;
+    objc_setAssociatedObject(host, &kArchSeqKey, [NSNumber numberWithUnsignedInteger:idx + 1], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self encodeObject:object forKey:[NSString stringWithFormat:@"$%lu", (unsigned long)idx]];
 }
 
 - (void)encodeBool:(BOOL)value forKey:(NSString *)key {

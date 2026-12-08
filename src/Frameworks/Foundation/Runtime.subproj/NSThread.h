@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 
 @class NSArray, NSMutableDictionary, NSString;
 
+NS_ASSUME_NONNULL_BEGIN
+
+
 @interface NSThread : NSObject {
     NSMutableDictionary *_dictionary;
     NSMutableDictionary *_sharedDictionary;
@@ -27,6 +30,7 @@
     BOOL _finished;
     BOOL _cancelled;
     NSString *_name;
+    void (^_block)(void);
 }
 
 + (NSThread *)currentThread;
@@ -43,6 +47,8 @@
 - (NSMutableDictionary *)threadDictionary;
 
 - (instancetype)initWithTarget:(id)target selector:(SEL)selector object:(id)argument;
+- (instancetype)initWithBlock:(void (^)(void))block;
+- (void)main;
 - (void)start;
 - (void)cancel;
 - (BOOL)isExecuting;
@@ -75,5 +81,8 @@ FOUNDATION_EXPORT NSThread *NSCurrentThread(void);
  * objects that are "one per thread" (NSDisplay, the graphics context stack). */
 FOUNDATION_EXPORT id NSThreadSharedInstance(NSString *className);
 FOUNDATION_EXPORT id NSThreadSharedInstanceDoNotCreate(NSString *className);
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSThread_h */

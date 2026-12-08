@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -16,6 +16,9 @@
 #import <Foundation/NSSet.h>
 
 @class NSIndexSet, NSString;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSOrderedSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSCoding, NSFastEnumeration>
 
@@ -124,5 +127,8 @@
 - (void)sortRange:(NSRange)range options:(NSSortOptions)options usingComparator:(NSComparator)comparator;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSOrderedSet_h */

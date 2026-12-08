@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -14,6 +14,9 @@
 #import <Foundation/NSArray.h>
 
 @class NSEnumerator;
+
+NS_ASSUME_NONNULL_BEGIN
+
 
 @interface NSSet<__covariant ObjectType> : NSObject <NSFastEnumeration>
 
@@ -33,7 +36,7 @@
 - (nullable ObjectType)member:(ObjectType)object;
 - (BOOL)containsObject:(ObjectType)object;
 - (NSArray<ObjectType> *)allObjects;
-- (ObjectType)anyObject;
+- (nullable ObjectType)anyObject;
 - (void)makeObjectsPerformSelector:(SEL)selector;
 - (void)makeObjectsPerformSelector:(SEL)selector withObject:(nullable id)object;
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
@@ -58,5 +61,8 @@
 - (void)intersectSet:(NSSet<ObjectType> *)other;
 
 @end
+
+
+NS_ASSUME_NONNULL_END
 
 #endif /* NSSet_h */
