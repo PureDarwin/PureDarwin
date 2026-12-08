@@ -1,0 +1,47 @@
+// uz801-puredarwin.dtsi - PureDarwin's changes to the UZ801's Linux device tree, included after the board's dts
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+//
+// the board tree itself is fetched at build time (nix/msm8916-uz801.nix), only its labels are named here
+
+/ {
+	reserved-memory {
+		// the secure page table PDAdreno hands TZ for the Adreno's SMMU
+		adreno-sec@9bf00000 {
+			reg = <0x0 0x9bf00000 0x0 0x20000>;
+			no-map;
+		};
+	};
+};
+
+// the modem is not started, so XNU gets its 85 MB
+&mpss_mem {
+	/delete-property/ no-map;
+	/delete-property/ reg;
+	status = "disabled";
+};
+
+// WCNSS at a fixed base: TF-A's PAS service takes it from mem_setup, PDQcomWCNSS loads there
+/delete-node/ &wcnss_mem;
+/ {
+	reserved-memory {
+		wcnss_mem: wcnss@86800000 {
+			reg = <0x0 0x86800000 0x0 0x600000>;
+			no-map;
+			status = "okay";
+		};
+	};
+};
+
+&gpu {
+	status = "okay";
+};
+
+// the window PDAdreno was brought up with
+&apps_iommu {
+	ranges = <0 0x1e20000 0x20000>;
+};
+
+// the address Linux and Pronto's scans used, so the self station is added with a real one
+&wcnss_wifi {
+	local-mac-address = [02 00 10 83 98 80];
+};
