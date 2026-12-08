@@ -1,3 +1,9 @@
+# x86_64 and arm64 run dyld4 (src/Libraries/dyld4), the other targets this dyld
+if(PUREDARWIN_ARCH STREQUAL "x86_64" OR PUREDARWIN_ARCH STREQUAL "arm64")
+    include(${CMAKE_SOURCE_DIR}/src/Libraries/dyld4/dyld.cmake)
+    return()
+endif()
+
 set(DYLD_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/upstream" CACHE PATH "Path to the dyld source tree")
 
 if(NOT EXISTS "${DYLD_SOURCE_DIR}/src/dyld2.cpp")

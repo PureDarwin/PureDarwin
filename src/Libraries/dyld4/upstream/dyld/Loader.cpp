@@ -3077,6 +3077,23 @@ Loader::ResolvedSymbol Loader::resolveSymbol(Diagnostics& diag, RuntimeState& st
         result.isMaterializing     = false;
     }
 #endif
+#if BUILDING_DYLD
+    else if ( state.config.process.environ("PD_DYLD_MISSING_OK") != nullptr ) {
+        // each missing symbol gets its own unmapped address, so a fault names the symbol in the log
+        static uintptr_t missingCount = 0;
+        uintptr_t        addr         = 0x7bad00000000ULL + (missingCount++ << 12);
+        // a missing class is nil, the way the runtime treats a weak-linked class
+        if ( strncmp(symbolName, "_OBJC_CLASS_$_", 14) == 0 || strncmp(symbolName, "_OBJC_METACLASS_$_", 18) == 0 )
+            addr = 0;
+        // a missing Swift requirement descriptor is null, which the runtime skips as it does a weak-linked one
+        size_t symLen = strlen(symbolName);
+        if ( strncmp(symbolName, "_$s", 3) == 0 && symLen > 2 && symbolName[symLen - 2] == 'T' && strchr("qlnb", symbolName[symLen - 1]) != nullptr )
+            addr = 0;
+        state.log("missing symbol %s at 0x%lx from %s\n", symbolName, (unsigned long)addr, this->path(state));
+        result.kind                = ResolvedSymbol::Kind::bindAbsolute;
+        result.targetRuntimeOffset = addr;
+    }
+#endif
 #if !SUPPORT_CREATING_PREMAPPEDLOADERS
     else if ( this->overridesDylibInCache(ignorePatchTable, ignoreCacheDylibOverriddenIndex) ) {
         // rdar://126412250 (When processing binds in a dylib that overrides the dyld cache, dyld should set missing symbol values to 0xbad4007 instead of erroring)
