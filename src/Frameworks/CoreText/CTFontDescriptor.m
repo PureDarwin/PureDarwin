@@ -298,3 +298,12 @@ CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef descriptor,
         *language = CFSTR("en");
     return CTFontDescriptorCopyAttribute(descriptor, attribute);
 }
+
+// system UI fonts are the ones whose names start with a dot
+bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor) {
+   CFStringRef name = descriptor ? CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) : NULL;
+   bool ui = name && CFGetTypeID(name) == CFStringGetTypeID() && CFStringHasPrefix(name, CFSTR("."));
+   if (name)
+      CFRelease(name);
+   return ui;
+}

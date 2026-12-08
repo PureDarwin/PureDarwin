@@ -56,6 +56,7 @@ void CTParagraphStyleValuesFromAttributes(CFDictionaryRef attributes, CTParagrap
     CGFloat _ascent;
     CGFloat _descent;
     CGFloat _leading;
+    CGFloat _lineGap; // the space above the line in a frame
     double _width;
     uint8_t _level;
 }
@@ -69,6 +70,7 @@ void CTParagraphStyleValuesFromAttributes(CFDictionaryRef attributes, CTParagrap
     CGFloat _ascent;
     CGFloat _descent;
     CGFloat _leading;
+    CGFloat _lineGap; // the space above the line in a frame
     double _trailingWhitespace;
     CFAttributedStringRef _string;
 }
@@ -102,5 +104,5 @@ CTRun *CTRunCreate(CFDictionaryRef attributes, CTFontRef font, CFIndex count);
 void CTLineFinish(CTLine *line);
 CTLineRef CTLineCreateWithRuns(CFArrayRef runs, CFRange range, CFAttributedStringRef string);
 
-// the font to use when a run has none, Helvetica 12 as on Apple
+// the font to use when a run has none, the Helvetica stand-in at 12
 CTFontRef CTCopyDefaultFont(void);

@@ -70,7 +70,7 @@ CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL) {
     long faces;
 
     if (!pathOfURL(fileURL, path, sizeof(path))) return NULL;
-    if (FT_New_Face(CTFreeTypeLibrary(), path, -1, &probe) != 0) return NULL;
+    if (CTOpenFTFace(path, -1, &probe) != 0) return NULL;
     faces = probe->num_faces;
     FT_Done_Face(probe);
     result = CFArrayCreateMutable(NULL, faces, &kCFTypeArrayCallBacks);
@@ -99,20 +99,14 @@ CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL) {
     return result;
 }
 
-// data fonts go through a private file so the registry, FreeType and fontconfig all see a path
+// data fonts stay in memory under a made-up path that the registry, FreeType and fontconfig all take
 static CFURLRef copyURLForData(CFDataRef data) {
-    char path[] = "/tmp/CoreText.XXXXXX";
-    int fd = mkstemp(path);
+    char *path = CTMemoryFontAdd(data);
     CFURLRef url;
 
-    if (fd < 0) return NULL;
-    if (write(fd, CFDataGetBytePtr(data), CFDataGetLength(data)) != CFDataGetLength(data)) {
-        close(fd);
-        unlink(path);
-        return NULL;
-    }
-    close(fd);
+    if (path == NULL) return NULL;
     url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
+    free(path);
     return url;
 }
 
@@ -162,10 +156,9 @@ static void postChanged(void) {
 
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error) {
     char path[PATH_MAX];
-    struct stat st;
     CFIndex code = 0;
 
-    if (!pathOfURL(fontURL, path, sizeof(path)) || stat(path, &st) != 0)
+    if (!pathOfURL(fontURL, path, sizeof(path)) || !CTFontPathExists(path))
         code = kCTFontManagerErrorFileNotFound;
     else if (!CTFontManagerIsSupportedFont(fontURL))
         code = kCTFontManagerErrorInvalidFontData;
@@ -247,7 +240,7 @@ bool CTFontManagerIsSupportedFont(CFURLRef fontURL) {
     FT_Face face;
 
     if (!pathOfURL(fontURL, path, sizeof(path))) return false;
-    if (FT_New_Face(CTFreeTypeLibrary(), path, -1, &face) != 0) return false;
+    if (CTOpenFTFace(path, -1, &face) != 0) return false;
     FT_Done_Face(face);
     return true;
 }

@@ -28,6 +28,14 @@ typedef struct CTFace {
 } CTFace;
 
 CTFace *CTFaceCreateWithPath(const char *path, long index);
+// fonts made from data stay in memory under a made-up path, a sandboxed process may have nowhere to write them
+#define CT_MEMORY_FONT_PREFIX "/.CoreText/memory/"
+char *CTMemoryFontAdd(CFDataRef data);
+CFDataRef CTMemoryFontGetData(const char *path);
+bool CTFontPathExists(const char *path);
+FT_Error CTOpenFTFace(const char *path, long index, FT_Face *face);
+// the gap a frame puts above each line, the hidden line gap for the TeX Gyre substitutes
+CGFloat CTFontGetLineGapInternal(CTFontRef font);
 CTFace *CTFaceCreateWithFTFace(FT_Face face);
 CTFace *CTFaceRetain(CTFace *face);
 void CTFaceRelease(CTFace *face);

@@ -11,6 +11,8 @@
 #include <string.h>
 #include <strings.h>
 #include <math.h>
+#include <sys/stat.h>
+#include <fontconfig/fcfreetype.h>
 
 CFTypeID CTRegisterTypeID(const char *name) {
     // CF keeps the class pointer, so each one lives as long as the process
@@ -34,6 +36,91 @@ FT_Library CTFreeTypeLibrary(void) {
 
 // FreeType library calls that create or free faces must not overlap
 static pthread_mutex_t libraryLock = PTHREAD_MUTEX_INITIALIZER;
+
+// the data behind each memory font path, kept for the life of the process like the faces made from it
+static CFMutableDictionaryRef memoryFonts;
+static pthread_mutex_t memoryFontsLock = PTHREAD_MUTEX_INITIALIZER;
+
+char *CTMemoryFontAdd(CFDataRef data) {
+    static unsigned long next;
+    CFDataRef copy = CFDataCreateCopy(NULL, data);
+    char *path = NULL;
+    CFStringRef key;
+
+    pthread_mutex_lock(&memoryFontsLock);
+    if (memoryFonts == NULL)
+        memoryFonts = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    asprintf(&path, CT_MEMORY_FONT_PREFIX "%lu.font", ++next);
+    key = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+    CFDictionarySetValue(memoryFonts, key, copy);
+    pthread_mutex_unlock(&memoryFontsLock);
+    CFRelease(key);
+    CFRelease(copy);
+    return path;
+}
+
+CFDataRef CTMemoryFontGetData(const char *path) {
+    CFDataRef data = NULL;
+    CFStringRef key;
+
+    if (strncmp(path, CT_MEMORY_FONT_PREFIX, sizeof(CT_MEMORY_FONT_PREFIX) - 1) != 0)
+        return NULL;
+    key = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+    pthread_mutex_lock(&memoryFontsLock);
+    if (memoryFonts != NULL && key != NULL)
+        data = CFDictionaryGetValue(memoryFonts, key);
+    pthread_mutex_unlock(&memoryFontsLock);
+    if (key) CFRelease(key);
+    return data;
+}
+
+bool CTFontPathExists(const char *path) {
+    struct stat st;
+
+    return CTMemoryFontGetData(path) != NULL || stat(path, &st) == 0;
+}
+
+FT_Error CTOpenFTFace(const char *path, long index, FT_Face *face) {
+    CFDataRef data = CTMemoryFontGetData(path);
+
+    if (data != NULL)
+        return FT_New_Memory_Face(CTFreeTypeLibrary(), CFDataGetBytePtr(data), CFDataGetLength(data), index, face);
+    return FT_New_Face(CTFreeTypeLibrary(), path, index, face);
+}
+
+// fontconfig reads application fonts from files, a memory font's faces are queried and added by hand
+static bool addAppFont(FcConfig *cfg, const char *path) {
+    FcFontSet *set;
+    FT_Face ft;
+    long faces;
+    bool ok = false;
+
+    if (CTMemoryFontGetData(path) == NULL)
+        return FcConfigAppFontAddFile(cfg, (const FcChar8 *)path) == FcTrue;
+    set = FcConfigGetFonts(cfg, FcSetApplication);
+    if (set == NULL) {
+        // adding a folder makes the application set even when the folder is missing, this one always is
+        FcConfigAppFontAddDir(cfg, (const FcChar8 *)CT_MEMORY_FONT_PREFIX);
+        set = FcConfigGetFonts(cfg, FcSetApplication);
+    }
+    if (set == NULL || CTOpenFTFace(path, -1, &ft) != 0)
+        return false;
+    faces = ft->num_faces;
+    FT_Done_Face(ft);
+    for (long i = 0; i < faces; i++) {
+        FcPattern *pattern;
+
+        if (CTOpenFTFace(path, i, &ft) != 0)
+            continue;
+        pattern = FcFreeTypeQueryFace(ft, (const FcChar8 *)path, (unsigned int)i, NULL);
+        FT_Done_Face(ft);
+        if (pattern != NULL && FcFontSetAdd(set, pattern))
+            ok = true;
+        else if (pattern != NULL)
+            FcPatternDestroy(pattern);
+    }
+    return ok;
+}
 
 static CFStringRef copyFTString(const char *s) {
     return s ? CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8) : NULL;
@@ -92,7 +179,7 @@ CTFace *CTFaceCreateWithPath(const char *path, long index) {
         return face;
     }
     pthread_mutex_lock(&libraryLock);
-    if (FT_New_Face(CTFreeTypeLibrary(), path, index, &ft) != 0)
+    if (CTOpenFTFace(path, index, &ft) != 0)
         ft = NULL;
     pthread_mutex_unlock(&libraryLock);
     if (ft == NULL) {
@@ -226,6 +313,8 @@ static pthread_once_t registryLockOnce = PTHREAD_ONCE_INIT;
 static FcConfig *registryConfig;
 static CTFontRecord *records;
 static CFIndex recordCount;
+// the installed faces, the stand-in faces after them carry the macOS family names
+static CFIndex listedCount;
 static bool registryBuilt;
 static CFMutableDictionaryRef fallbackCache;
 
@@ -276,9 +365,12 @@ static CFStringRef copyFcString(FcPattern *p, const char *object) {
 }
 
 // records handed out stay valid, so a rebuild abandons the old array instead of freeing it
+static bool equalCaseless(CFStringRef a, CFStringRef b);
+
 static void freeRecords(void) {
     records = NULL;
     recordCount = 0;
+    listedCount = 0;
 }
 
 static int compareRecords(const void *a, const void *b) {
@@ -292,6 +384,88 @@ static int compareRecords(const void *a, const void *b) {
     if (x->slant != y->slant)
         return x->slant < y->slant ? -1 : 1;
     return CFStringCompare(x->postScriptName ?: CFSTR(""), y->postScriptName ?: CFSTR(""), 0);
+}
+
+// macOS family names an application may ask for, each answered by a metric-compatible free family
+// listings show the free family only
+// the PostScript and style names are the ones macOS gives the faces
+static const struct {
+    const char *family, *standIn;
+    struct { const char *postScript, *style; int bold, italic; } face[4];
+} standIns[] = {
+    { "Helvetica", "Liberation Sans", { { "Helvetica", "Regular", 0, 0 }, { "Helvetica-Bold", "Bold", 1, 0 },
+        { "Helvetica-Oblique", "Oblique", 0, 1 }, { "Helvetica-BoldOblique", "Bold Oblique", 1, 1 } } },
+    { "Helvetica Neue", "Liberation Sans", { { "HelveticaNeue", "Regular", 0, 0 }, { "HelveticaNeue-Bold", "Bold", 1, 0 },
+        { "HelveticaNeue-Italic", "Italic", 0, 1 }, { "HelveticaNeue-BoldItalic", "Bold Italic", 1, 1 } } },
+    { "Arial", "Liberation Sans", { { "ArialMT", "Regular", 0, 0 }, { "Arial-BoldMT", "Bold", 1, 0 },
+        { "Arial-ItalicMT", "Italic", 0, 1 }, { "Arial-BoldItalicMT", "Bold Italic", 1, 1 } } },
+    { "Times", "TeX Gyre Termes", { { "Times-Roman", "Roman", 0, 0 }, { "Times-Bold", "Bold", 1, 0 },
+        { "Times-Italic", "Italic", 0, 1 }, { "Times-BoldItalic", "Bold Italic", 1, 1 } } },
+    { "Times New Roman", "Liberation Serif", { { "TimesNewRomanPSMT", "Regular", 0, 0 }, { "TimesNewRomanPS-BoldMT", "Bold", 1, 0 },
+        { "TimesNewRomanPS-ItalicMT", "Italic", 0, 1 }, { "TimesNewRomanPS-BoldItalicMT", "Bold Italic", 1, 1 } } },
+    { "Courier", "Courier Prime", { { "Courier", "Regular", 0, 0 }, { "Courier-Bold", "Bold", 1, 0 },
+        { "Courier-Oblique", "Oblique", 0, 1 }, { "Courier-BoldOblique", "Bold Oblique", 1, 1 } } },
+    { "Courier New", "Liberation Mono", { { "CourierNewPSMT", "Regular", 0, 0 }, { "CourierNewPS-BoldMT", "Bold", 1, 0 },
+        { "CourierNewPS-ItalicMT", "Italic", 0, 1 }, { "CourierNewPS-BoldItalicMT", "Bold Italic", 1, 1 } } },
+    { "Menlo", "DejaVu Sans Mono", { { "Menlo-Regular", "Regular", 0, 0 }, { "Menlo-Bold", "Bold", 1, 0 },
+        { "Menlo-Italic", "Italic", 0, 1 }, { "Menlo-BoldItalic", "Bold Italic", 1, 1 } } },
+    { "Monaco", "DejaVu Sans Mono", { { "Monaco", "Regular", 0, 0 } } },
+    { "Lucida Grande", "Inter", { { "LucidaGrande", "Regular", 0, 0 }, { "LucidaGrande-Bold", "Bold", 1, 0 } } },
+    { "Geneva", "DejaVu Sans", { { "Geneva", "Regular", 0, 0 } } },
+    { "Verdana", "DejaVu Sans", { { "Verdana", "Regular", 0, 0 }, { "Verdana-Bold", "Bold", 1, 0 },
+        { "Verdana-Italic", "Italic", 0, 1 }, { "Verdana-BoldItalic", "Bold Italic", 1, 1 } } },
+    { "Georgia", "DejaVu Serif", { { "Georgia", "Regular", 0, 0 }, { "Georgia-Bold", "Bold", 1, 0 },
+        { "Georgia-Italic", "Italic", 0, 1 }, { "Georgia-BoldItalic", "Bold Italic", 1, 1 } } },
+};
+
+// the plain upright face of a family, or its bold or italic one, nothing condensed or expanded
+static const CTFontRecord *standInSource(const char *family, int bold, int italic) {
+    const CTFontRecord *best = NULL;
+    double bestScore = 1e9;
+    CFStringRef name = CFStringCreateWithCString(NULL, family, kCFStringEncodingUTF8);
+
+    for (CFIndex i = 0; i < recordCount; i++) {
+        const CTFontRecord *r = &records[i];
+        double score;
+
+        if (!equalCaseless(r->familyName, name) || (r->symbolicTraits & (kCTFontTraitCondensed | kCTFontTraitExpanded)))
+            continue;
+        score = fabs(r->weight - (bold ? 0.4 : 0.0)) + ((r->symbolicTraits & kCTFontTraitItalic) != 0 ? !italic : italic) * 2;
+        if (score < bestScore) {
+            bestScore = score;
+            best = r;
+        }
+    }
+    CFRelease(name);
+    return best;
+}
+
+// appended after the sorted faces so a lookup by file still finds the installed name first
+static void addStandInFamilies(void) {
+    for (size_t f = 0; f < sizeof(standIns) / sizeof(standIns[0]); f++) {
+        CFStringRef family = CFStringCreateWithCString(NULL, standIns[f].family, kCFStringEncodingUTF8);
+        bool installed = false;
+
+        for (CFIndex i = 0; i < recordCount && !installed; i++)
+            installed = equalCaseless(records[i].familyName, family);
+        for (int k = 0; k < 4 && !installed && standIns[f].face[k].postScript != NULL; k++) {
+            const CTFontRecord *src = standInSource(standIns[f].standIn, standIns[f].face[k].bold, standIns[f].face[k].italic);
+            CTFontRecord *r;
+
+            if (src == NULL)
+                continue;
+            r = &records[recordCount++];
+            *r = *src;
+            r->path = strdup(src->path);
+            r->postScriptName = CFStringCreateWithCString(NULL, standIns[f].face[k].postScript, kCFStringEncodingUTF8);
+            r->familyName = CFRetain(family);
+            r->styleName = CFStringCreateWithCString(NULL, standIns[f].face[k].style, kCFStringEncodingUTF8);
+            r->fullName = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@ %@"), family, r->styleName);
+            r->symbolicTraits = (src->symbolicTraits & ~(kCTFontTraitBold | kCTFontTraitItalic)) |
+                                (standIns[f].face[k].bold ? kCTFontTraitBold : 0) | (standIns[f].face[k].italic ? kCTFontTraitItalic : 0);
+        }
+        CFRelease(family);
+    }
 }
 
 static void buildRegistry(void) {
@@ -312,7 +486,8 @@ static void buildRegistry(void) {
     if (set == NULL)
         return;
     capacity = set->nfont;
-    records = calloc(capacity ? capacity : 1, sizeof(CTFontRecord));
+    // room after the installed faces for the macOS family names the stand-in families answer to
+    records = calloc(capacity + 96, sizeof(CTFontRecord));
     for (int i = 0; i < set->nfont; i++) {
         FcPattern *p = set->fonts[i];
         FcChar8 *file = NULL;
@@ -369,8 +544,11 @@ static void buildRegistry(void) {
     }
     FcFontSetDestroy(set);
     qsort(records, recordCount, sizeof(CTFontRecord), compareRecords);
+    listedCount = recordCount;
+    addStandInFamilies();
 }
 
+// listings carry the stand-in families too, as macOS has them installed, Java's AWT looks for Lucida Grande
 static CFIndex CTRegistryCountUnlocked(void) {
     buildRegistry();
     return recordCount;
@@ -411,7 +589,7 @@ static void CTRegistryInvalidateUnlocked(void) {
 }
 
 static bool CTRegistryAddFileUnlocked(const char *path) {
-    bool ok = FcConfigAppFontAddFile(config(), (const FcChar8 *)path) == FcTrue;
+    bool ok = addAppFont(config(), path);
 
     if (ok)
         CTRegistryInvalidateUnlocked();
@@ -442,7 +620,7 @@ static bool CTRegistryRemoveFileUnlocked(const char *path) {
 
         FcConfigAppFontClear(config());
         while ((file = FcStrListNext(list)) != NULL)
-            FcConfigAppFontAddFile(config(), file);
+            addAppFont(config(), (const char *)file);
         FcStrListDone(list);
         CTRegistryInvalidateUnlocked();
     }
@@ -500,13 +678,18 @@ static int compareMatches(const void *a, const void *b) {
 // a PostScript-style name split at the dash, its style words picked up as weight and slant
 // the core macOS families map to the metric-compatible or closest free faces
 static const char *const aliases[][2] = {
-        { "Helvetica", "Nimbus Sans" }, { "HelveticaNeue", "Nimbus Sans" }, { "Helvetica Neue", "Nimbus Sans" },
-        { "Arial", "Nimbus Sans" }, { "ArialMT", "Nimbus Sans" }, { "Times", "Nimbus Roman" }, { "Times New Roman", "Nimbus Roman" },
-        { "TimesNewRomanPSMT", "Nimbus Roman" }, { "Courier", "Nimbus Mono PS" }, { "Courier New", "Nimbus Mono PS" },
-        { "CourierNewPSMT", "Nimbus Mono PS" }, { "Menlo", "DejaVu Sans Mono" }, { "Monaco", "DejaVu Sans Mono" },
+        { "Helvetica", "Liberation Sans" }, { "HelveticaNeue", "Liberation Sans" }, { "Helvetica Neue", "Liberation Sans" },
+        { "Arial", "Liberation Sans" }, { "ArialMT", "Liberation Sans" }, { "Times", "TeX Gyre Termes" }, { "Times New Roman", "Liberation Serif" },
+        { "TimesNewRomanPSMT", "Liberation Serif" }, { "Courier", "Courier Prime" }, { "Courier New", "Liberation Mono" },
+        { "CourierNewPSMT", "Liberation Mono" }, { "Menlo", "DejaVu Sans Mono" }, { "Monaco", "DejaVu Sans Mono" },
         { "SF Mono", "DejaVu Sans Mono" }, { "Lucida Grande", "Inter" }, { "LucidaGrande", "Inter" }, { ".AppleSystemUIFont", "Inter" },
         { "SF Pro", "Inter" }, { "SF Pro Text", "Inter" }, { "SF NS", "Inter" }, { "system-ui", "Inter" }, { "Geneva", "DejaVu Sans" },
-        { "Verdana", "DejaVu Sans" }, { "Georgia", "DejaVu Serif" }, { "Palatino", "P052" }, { "Bookman", "URW Bookman" },
+        { "Verdana", "DejaVu Sans" }, { "Georgia", "DejaVu Serif" }, { "Palatino", "TeX Gyre Pagella" }, { "Bookman", "TeX Gyre Bonum" },
+        { "Century Schoolbook", "TeX Gyre Schola" }, { "New Century Schoolbook", "TeX Gyre Schola" },
+        { "Avant Garde", "TeX Gyre Adventor" }, { "AvantGarde", "TeX Gyre Adventor" },
+        { "Zapf Chancery", "TeX Gyre Chorus" }, { "ZapfChancery", "TeX Gyre Chorus" },
+        { "Symbol", "DejaVu Sans" }, { "ZapfDingbats", "DejaVu Sans" }, { "Zapf Dingbats", "DejaVu Sans" },
+        { "Apple Color Emoji", "Noto Emoji" }, { "AppleColorEmoji", "Noto Emoji" },
 };
 
 // the family a macOS family name stands for here, NULL when it has no alias
@@ -613,7 +796,7 @@ static CFIndex CTRegistryCopyMatchesUnlocked(CFDictionaryRef attributes, const C
             else if (equalCaseless(r->fullName, name))
                 score -= 90;
             else if (equalCaseless(r->familyName, name))
-                score -= 50 - (r->weight == 0 && r->slant == 0 ? 1 : 0);
+                score -= 50 + (r->weight == 0 && r->slant == 0 ? 1 : 0);
             else
                 continue;
         }
@@ -662,7 +845,7 @@ static CFIndex CTRegistryCopyMatchesUnlocked(CFDictionaryRef attributes, const C
             return n;
         }
     }
-    // names no installed face carries go through fontconfig's aliases, Helvetica to Nimbus Sans and so on
+    // names no installed face carries go through fontconfig's aliases, the way fontconfig maps Helvetica to Liberation Sans
     if (count == 0 && name != NULL && family == NULL && !hasPath) {
         const CTFontRecord *alias = aliasRecordForName(name);
 
@@ -684,7 +867,7 @@ static const CTFontRecord *CTRegistryDefaultRecordUnlocked(bool bold) {
     const CTFontRecord *r = CTRegistryRecordForPostScriptNameUnlocked(bold ? CFSTR("Inter-Bold") : CFSTR("Inter-Regular"));
 
     if (r == NULL)
-        r = CTRegistryRecordForPostScriptNameUnlocked(bold ? CFSTR("NimbusSans-Bold") : CFSTR("NimbusSans-Regular"));
+        r = CTRegistryRecordForPostScriptNameUnlocked(bold ? CFSTR("LiberationSans-Bold") : CFSTR("LiberationSans"));
     if (r == NULL && recordCount > 0)
         r = &records[0];
     return r;
@@ -758,6 +941,24 @@ CFIndex CTRegistryCount(void) {
     n = CTRegistryCountUnlocked();
     CTRegistryUnlock();
     return n;
+}
+
+// whether a family is only a macOS name a free family answers for, the menus and panels a person sees leave those out
+Boolean _CTFontFamilyIsStandIn(CFStringRef family) {
+    Boolean standIn = false;
+
+    if (family == NULL)
+        return false;
+    CTRegistryLock();
+    buildRegistry();
+    for (CFIndex i = 0; i < recordCount; i++) {
+        if (records[i].familyName != NULL && CFStringCompare(records[i].familyName, family, 0) == kCFCompareEqualTo) {
+            standIn = i >= listedCount;
+            break;
+        }
+    }
+    CTRegistryUnlock();
+    return standIn;
 }
 
 const CTFontRecord *CTRegistryRecordAtIndex(CFIndex index) {

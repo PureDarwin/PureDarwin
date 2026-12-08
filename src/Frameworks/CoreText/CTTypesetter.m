@@ -48,6 +48,7 @@ CTFontRef CTCopyDefaultFont(void) {
     static dispatch_once_t once;
 
     dispatch_once(&once, ^{
+        // the Helvetica stand-in
         font = CTFontCreateWithName(CFSTR("Helvetica"), 12.0, NULL);
     });
     return font ? CFRetain(font) : NULL;
@@ -193,6 +194,7 @@ static void setRunMetrics(CTRun *run) {
     run->_ascent = CTFontGetAscent(run->_font);
     run->_descent = CTFontGetDescent(run->_font);
     run->_leading = CTFontGetLeading(run->_font);
+    run->_lineGap = CTFontGetLineGapInternal(run->_font);
 }
 
 // a run delegate's text gets no glyphs drawn, only the delegate's width and height

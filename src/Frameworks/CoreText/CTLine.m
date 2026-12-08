@@ -82,6 +82,7 @@ static CTRun *copyRun(CTRun *r) {
     run->_ascent = r->_ascent;
     run->_descent = r->_descent;
     run->_leading = r->_leading;
+    run->_lineGap = r->_lineGap;
     run->_width = r->_width;
     run->_level = r->_level;
     return run;
@@ -237,10 +238,9 @@ static void drawRun(CTRun *r, CGContextRef context, CFRange range, CGPoint origi
 
     CGPoint positions[range.length];
 
-    // CTFontDrawGlyphs takes absolute user-space origins; run positions are line-relative
+    // relative to the text position, which CTFontDrawGlyphs adds through the text matrix and which origin already is
     for (CFIndex i = 0; i < range.length; i++)
-        positions[i] = CGPointMake(origin.x + r->_positions[range.location + i].x,
-                                   origin.y + r->_positions[range.location + i].y);
+        positions[i] = r->_positions[range.location + i];
     CGContextSaveGState(context);
     if (color && !colorFromContext(r->_attributes)) CGContextSetFillColorWithColor(context, color);
     if (strokeWidth) CFNumberGetValue(strokeWidth, kCFNumberDoubleType, &stroke);
@@ -283,7 +283,7 @@ void CTLineFinish(CTLine *line) {
     CFIndex n = CFArrayGetCount(line->_runs);
 
     line->_width = 0;
-    line->_ascent = line->_descent = line->_leading = 0;
+    line->_ascent = line->_descent = line->_leading = line->_lineGap = 0;
     for (CFIndex i = 0; i < n; i++) {
         CTRun *run = (CTRun *)CFArrayGetValueAtIndex(line->_runs, i);
 
@@ -291,6 +291,7 @@ void CTLineFinish(CTLine *line) {
         line->_ascent = MAX(line->_ascent, run->_ascent);
         line->_descent = MAX(line->_descent, run->_descent);
         line->_leading = MAX(line->_leading, run->_leading);
+        line->_lineGap = MAX(line->_lineGap, run->_lineGap);
     }
     // a line with no runs still has the default font's height
     if (n == 0) {
@@ -300,6 +301,7 @@ void CTLineFinish(CTLine *line) {
             line->_ascent = CTFontGetAscent(font);
             line->_descent = CTFontGetDescent(font);
             line->_leading = CTFontGetLeading(font);
+            line->_lineGap = CTFontGetLineGapInternal(font);
             CFRelease(font);
         }
     }

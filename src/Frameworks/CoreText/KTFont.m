@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#include <string.h>
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2DataProvider.h>
 #import "KTFont.h"
@@ -151,8 +152,75 @@ static CGFloat unitScale(KTFont *self,CTFace *face) {
    return CGRectMake(b.xMin*s,b.yMin*s,(b.xMax-b.xMin)*s,(b.yMax-b.yMin)*s);
 }
 
+// the faces standing in for Helvetica, Times and Courier carry their own vertical metrics, these are the per-em
+// ascent and descent macOS reports for those families, with no leading. Liberation Sans stands in for Helvetica
+// and Arial both, so it gets the Helvetica numbers, Liberation Serif and Mono keep their real ones
+typedef struct {
+   const char *family;
+   CGFloat ascent,descent;
+} KTLineMetrics;
+
+static const KTLineMetrics KTSubstituteMetrics[]={
+   { "Liberation Sans", 0.77, 0.23 },
+   { "TeX Gyre Termes", 0.75, 0.25 },
+   { "TeX Gyre Pagella", 0.726, 0.281 },
+   { "TeX Gyre Schola", 0.798, 0.202 },
+   { "TeX Gyre Bonum", 0.772, 0.228 },
+   { "TeX Gyre Adventor", 0.739, 0.192 },
+   { "TeX Gyre Chorus", 0.752, 0.248 },
+   { "Courier Prime", 0.754, 0.246 },
+};
+
+// a font asked for as Helvetica, directly or by a copy of one, carries this private attribute, Arial does not
+#define KTHelveticaMetricsKey CFSTR("PDHelveticaMetrics")
+
+static BOOL KTFontAskedForHelvetica(KTFont *self) {
+   NSString *name;
+
+   if(self->_ctAttributes!=NULL && CFDictionaryContainsKey(self->_ctAttributes,KTHelveticaMetricsKey))
+    return YES;
+   if(!self->_fromGraphicsFont || self->_font==NULL)
+    return NO;
+   // a graphics font made by name remembers the name it was asked for
+   name=O2FontGetRequestedName(self->_font);
+   return name!=nil && [name rangeOfString:@"Helvetica" options:NSCaseInsensitiveSearch|NSAnchoredSearch].location!=NSNotFound;
+}
+
+static const KTLineMetrics *KTFontSubstituteMetrics(KTFont *self) {
+   CTFace *face=[self _ctFace];
+   const char *family=(face!=NULL && face->ft!=NULL) ? face->ft->family_name : NULL;
+   unsigned i;
+
+   if(family==NULL)
+    return NULL;
+   for(i=0;i<sizeof(KTSubstituteMetrics)/sizeof(KTSubstituteMetrics[0]);i++)
+    if(strcmp(family,KTSubstituteMetrics[i].family)==0){
+     // Liberation Sans is Arial too, which keeps its own metrics
+     if(strcmp(family,"Liberation Sans")==0 && !KTFontAskedForHelvetica(self))
+      return NULL;
+     return &KTSubstituteMetrics[i];
+    }
+   return NULL;
+}
+
+// the substitutes report no leading but keep a line gap of 0.2 em in frames and text views, as macOS does
+CGFloat CTFontGetLineGapInternal(CTFontRef font) {
+   KTFont *self=(KTFont *)font;
+
+   if(self==nil)
+    return 0;
+   if(KTFontSubstituteMetrics(self)!=NULL)
+    return 0.2*self->_size;
+   return [self leading];
+}
+
 // fonts AppKit made from a graphics font keep the metrics it always had, CoreText's own use the hhea table
 -(CGFloat)ascender {
+   const KTLineMetrics *sub=KTFontSubstituteMetrics(self);
+
+   if(sub!=NULL)
+    return sub->ascent*_size;
+
    CTFace *face=_fromGraphicsFont ? NULL : [self _ctFace];
 
    if(face!=NULL)
@@ -162,6 +230,11 @@ static CGFloat unitScale(KTFont *self,CTFace *face) {
 
 // CT descenter is the opposite of the CG one on Cocoa
 -(CGFloat)descender {
+   const KTLineMetrics *sub=KTFontSubstituteMetrics(self);
+
+   if(sub!=NULL)
+    return sub->descent*_size;
+
    CTFace *face=_fromGraphicsFont ? NULL : [self _ctFace];
 
    if(face!=NULL)
@@ -170,7 +243,18 @@ static CGFloat unitScale(KTFont *self,CTFace *face) {
 }
 
 -(CGFloat)leading {
+   if(KTFontSubstituteMetrics(self)!=NULL)
+    return 0;
+
    CTFace *face=_fromGraphicsFont ? NULL : [self _ctFace];
+
+   // Liberation's own gap is Arial's, a font AppKit made from a graphics font keeps it too
+   if(face==NULL && _fromGraphicsFont){
+    CTFace *own=[self _ctFace];
+
+    if(own!=NULL && own->ft!=NULL && own->ft->family_name!=NULL && strncmp(own->ft->family_name,"Liberation",10)==0)
+     face=own;
+   }
 
    if(face!=NULL){
     // hhea's line gap, which FreeType folds into height
@@ -304,6 +388,10 @@ static CGGlyph *glyphPage(KTFont *self,uint8_t group) {
    }
 }
 
+-(void)_ctGetAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
+   [self getAdvancements:advancements forGlyphs:glyphs count:count];
+}
+
 -(void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
    hb_font_t *hb=[self _hbFont];
 
@@ -392,7 +480,7 @@ static int outlineCubic(const FT_Vector *c1,const FT_Vector *c2,const FT_Vector 
 }
 
 -(CGFloat)defaultLineHeightForFont {
-   return round([self ascender])+round(fabs([self descender]))+round([self leading]);
+   return round([self ascender])+round(fabs([self descender]))+round(CTFontGetLineGapInternal((CTFontRef)self));
 }
 
 @end
@@ -495,6 +583,8 @@ static int outlineCubic(const FT_Vector *c1,const FT_Vector *c2,const FT_Vector 
     if(face!=NULL && face->styleName) CFDictionarySetValue(dict,kCTFontStyleNameAttribute,face->styleName);
     if(face!=NULL && face->fullName) CFDictionarySetValue(dict,kCTFontDisplayNameAttribute,face->fullName);
    }
+   if(KTFontAskedForHelvetica(self))
+    CFDictionarySetValue(dict,KTHelveticaMetricsKey,kCFBooleanTrue);
    // the caller's own attributes (features, variation, cascade list) ride along
    if(_ctAttributes!=NULL){
     CFIndex count=CFDictionaryGetCount(_ctAttributes);
@@ -538,8 +628,9 @@ CTFontRef CTFontCreateWithRecord(const CTFontRecord *record,CGFloat size,const C
     if(full) CFRelease(full);
    }
    if(graphics==NULL){
-    CFURLRef url=CFURLCreateFromFileSystemRepresentation(NULL,(const UInt8 *)record->path,strlen(record->path),false);
-    O2DataProviderRef provider=url ? O2DataProviderCreateWithURL((NSURL *)url) : NULL;
+    CFDataRef data=CTMemoryFontGetData(record->path);
+    CFURLRef url=data ? NULL : CFURLCreateFromFileSystemRepresentation(NULL,(const UInt8 *)record->path,strlen(record->path),false);
+    O2DataProviderRef provider=data ? O2DataProviderCreateWithCFData(data) : url ? O2DataProviderCreateWithURL((NSURL *)url) : NULL;
 
     if(provider!=NULL){
      graphics=(CGFontRef)O2FontCreateWithDataProvider(provider);
@@ -555,7 +646,15 @@ CTFontRef CTFontCreateWithRecord(const CTFontRecord *record,CGFloat size,const C
    font->_size=size>0 ? size : CTDefaultFontSize;
    font->_matrix=matrix ? *matrix : CGAffineTransformIdentity;
    font->_ctFace=face;
-   font->_ctAttributes=extra ? CFDictionaryCreateCopy(NULL,extra) : NULL;
+   // the Helvetica records stand on Liberation Sans, which the line metrics need to tell from Arial
+   if(CFStringHasPrefix(record->familyName,CFSTR("Helvetica"))){
+    CFMutableDictionaryRef marked=extra ? CFDictionaryCreateMutableCopy(NULL,0,extra) : CFDictionaryCreateMutable(NULL,0,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+
+    CFDictionarySetValue(marked,KTHelveticaMetricsKey,kCFBooleanTrue);
+    font->_ctAttributes=marked;
+   }
+   else
+    font->_ctAttributes=extra ? CFDictionaryCreateCopy(NULL,extra) : NULL;
    font->_fromGraphicsFont=NO;
    return font;
 }

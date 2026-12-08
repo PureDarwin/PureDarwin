@@ -52,6 +52,8 @@ enum {
 - (void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length;
 
 - (void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
+// CoreText's own spelling, since NSFont reads the same name with wider glyphs and an NSFont is a CTFontRef here
+- (void)_ctGetAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
 
 - (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
 - (CGFloat)defaultLineHeightForFont;

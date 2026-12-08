@@ -193,8 +193,20 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font,CGFloat size,const C
     }
     if((symbolic&mask&(kCTFontTraitBold|kCTFontTraitItalic|kCTFontTraitMonoSpace|kCTFontTraitCondensed|kCTFontTraitExpanded))==(want&mask&(kCTFontTraitBold|kCTFontTraitItalic|kCTFontTraitMonoSpace|kCTFontTraitCondensed|kCTFontTraitExpanded))){
      CGAffineTransform m=matrix ? *matrix : CTFontGetMatrix(font);
+     CFTypeRef helvetica=CTFontDescriptorCopyAttribute(base,CFSTR("PDHelveticaMetrics"));
+     CTFontDescriptorRef kept=d;
 
-     copy=CTFontCreateWithFontDescriptor(d,size>0 ? size : CTFontGetSize(font),&m);
+     // a copy of a font asked for as Helvetica still is one
+     if(helvetica!=NULL){
+      const void *key=CFSTR("PDHelveticaMetrics"),*value=helvetica;
+      CFDictionaryRef mark=CFDictionaryCreate(NULL,&key,&value,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+
+      kept=CTFontDescriptorCreateCopyWithAttributes(d,mark);
+      CFRelease(mark);
+      CFRelease(helvetica);
+     }
+     copy=CTFontCreateWithFontDescriptor(kept,size>0 ? size : CTFontGetSize(font),&m);
+     if(kept!=d) CFRelease(kept);
     }
    }
    if(matches) CFRelease(matches);

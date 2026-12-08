@@ -139,9 +139,10 @@ static CFIndex layout(CTFramesetter *f, CFRange range, CGSize box, CFMutableArra
         }
         if (line == NULL) break;
         l = (CTLine *)line;
-        ascent = l->_ascent;
-        descent = l->_descent;
-        leading = l->_leading;
+        // the gap sits above the line, the parts above and below the baseline each round to whole points
+        ascent = round(l->_ascent + l->_lineGap);
+        descent = round(l->_descent);
+        leading = 0;
         lineHeight = ascent + descent;
         if (style.lineHeightMultiple > 0) lineHeight *= style.lineHeightMultiple;
         if (style.minimumLineHeight > 0 && lineHeight < style.minimumLineHeight) lineHeight = style.minimumLineHeight;
@@ -202,11 +203,6 @@ CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef framesetter, CFRange string
     frame->_lines = lines;
     frame->_origins = malloc(sizeof(CGPoint) * (n ? n : 1));
     memcpy(frame->_origins, CFDataGetBytePtr(origins), sizeof(CGPoint) * n);
-    // origins are in the path's coordinates
-    for (CFIndex i = 0; i < n; i++) {
-        frame->_origins[i].x += box.origin.x;
-        frame->_origins[i].y += box.origin.y;
-    }
     CFRelease(origins);
     frame->_range = stringRange;
     frame->_visible = CFRangeMake(stringRange.location, used);
@@ -264,8 +260,11 @@ void CTFrameGetLineOrigins(CTFrameRef frame, CFRange range, CGPoint *origins) {
 void CTFrameDraw(CTFrameRef frame, CGContextRef context) {
     CTFrame *f = (CTFrame *)frame;
 
+    // origins are relative to the path's bounding box
+    CGRect box = f->_path ? CGPathGetBoundingBox(f->_path) : CGRectZero;
+
     for (CFIndex i = 0; i < CFArrayGetCount(f->_lines); i++) {
-        CGContextSetTextPosition(context, f->_origins[i].x, f->_origins[i].y);
+        CGContextSetTextPosition(context, box.origin.x + f->_origins[i].x, box.origin.y + f->_origins[i].y);
         CTLineDraw(CFArrayGetValueAtIndex(f->_lines, i), context);
     }
 }
