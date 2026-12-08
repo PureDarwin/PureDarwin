@@ -356,6 +356,12 @@ framebuffer_name(void)
 	return "wsdisplay-0";
 }
 
+int
+framebuffer_subpixel(void)
+{
+	return 0;
+}
+
 // this backend has one size, the one it started with
 int
 framebuffer_modes(struct fb_mode *modes, int max)

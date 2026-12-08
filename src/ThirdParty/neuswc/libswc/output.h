@@ -17,6 +17,8 @@ struct output {
 	char name[24];
 	/* The physical dimensions (in mm) of this output */
 	uint32_t physical_width, physical_height;
+	/* wl_output subpixel order, 0 unknown */
+	uint32_t subpixel;
 
 	struct wl_array modes;
 	struct mode *preferred_mode;

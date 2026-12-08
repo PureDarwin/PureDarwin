@@ -42,7 +42,7 @@ bind_output(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 
 	wl_output_send_geometry(resource, screen->base.geometry.x,
 	                        screen->base.geometry.y, output->physical_width,
-	                        output->physical_height, 0, "unknown", "unknown",
+	                        output->physical_height, output->subpixel, "unknown", "unknown",
 	                        WL_OUTPUT_TRANSFORM_NORMAL);
 
 	wl_array_for_each(mode, &output->modes)
@@ -93,6 +93,7 @@ output_new(drmModeConnectorPtr connector)
 
 	output->physical_width = connector->mmWidth;
 	output->physical_height = connector->mmHeight;
+	output->subpixel = 0;
 	output->preferred_mode = NULL;
 
 	wl_list_init(&output->resources);
@@ -206,7 +207,7 @@ output_send_current(struct output *output)
 	wl_resource_for_each(resource, &output->resources)
 	{
 		wl_output_send_geometry(resource, screen->base.geometry.x, screen->base.geometry.y,
-		                        output->physical_width, output->physical_height, 0, "unknown",
+		                        output->physical_width, output->physical_height, output->subpixel, "unknown",
 		                        "unknown", WL_OUTPUT_TRANSFORM_NORMAL);
 		wl_array_for_each(mode, &output->modes)
 		{

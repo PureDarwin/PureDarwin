@@ -494,9 +494,15 @@ decor_repaint(struct wld_renderer *renderer,
 	pixman_region32_fini(&decor_region);
 	pixman_region32_fini(&content_region);
 
-	draw_decor_part(renderer, target_geom, view, damage,
+	// a strip drawn for a wider window stays inside this one until its decorator sends the narrower strip
+	pixman_region32_t inside;
+
+	pixman_region32_init_rect(&inside, outer_x, outer_y, outer_width, outer_height);
+	pixman_region32_intersect(&inside, &inside, damage);
+	draw_decor_part(renderer, target_geom, view, &inside,
 	                &view->decor.parts[DECOR_PART_TOP_LEFT], outer_x, outer_y,
 	                tl_width, tl_height);
+	pixman_region32_fini(&inside);
 	draw_decor_part(renderer, target_geom, view, damage,
 	                &view->decor.parts[DECOR_PART_TOP_RIGHT],
 	                outer_x + (int32_t)outer_width - (int32_t)tr_width, outer_y,

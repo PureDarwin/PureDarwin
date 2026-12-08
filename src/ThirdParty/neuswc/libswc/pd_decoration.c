@@ -36,6 +36,9 @@ static struct {
 	bool focus_listening;
 } deco;
 
+// the window of the last press on a strip, for double clicks
+static struct window *last_window;
+
 static bool
 mapped(struct window *window)
 {
@@ -248,6 +251,8 @@ pd_decoration_window_destroyed(struct window *window)
 		pd_decorator_v1_send_removed(deco.decorator, window->frame.id);
 	wl_list_remove(&window->frame.link);
 	window->frame.wanted = false;
+	if (last_window == window)
+		last_window = NULL;
 }
 
 static bool
@@ -281,6 +286,24 @@ toggle_zoom(struct window *window)
 	swc_window_set_geometry(&window->base, &full);
 }
 
+// a second press on the same strip, close by and soon after the first, zooms as a title bar double click does
+// the decorator does not pass AppleActionOnDoubleClick on, so the strip always takes the default action
+static bool
+double_click(struct window *window, int32_t x, int32_t y)
+{
+	static uint32_t last_time;
+	static int32_t last_x, last_y;
+	uint32_t now = get_time();
+	bool twice = last_window == window && now - last_time < 500 && abs(x - last_x) <= 4 && abs(y - last_y) <= 4;
+
+	// a third press starts a new pair
+	last_window = twice ? NULL : window;
+	last_time = now;
+	last_x = x;
+	last_y = y;
+	return twice;
+}
+
 void
 pd_decoration_button(struct window *window, struct button *button, int32_t x, int32_t y)
 {
@@ -293,6 +316,8 @@ pd_decoration_button(struct window *window, struct button *button, int32_t x, in
 	else if (size && in_square(sx, sy, window->frame.mini_x, top, size))
 		swc_window_hide(&window->base);
 	else if (size && in_square(sx, sy, window->frame.zoom_x, top, size))
+		toggle_zoom(window);
+	else if (double_click(window, x, y))
 		toggle_zoom(window);
 	else
 		window_begin_move(window, button);

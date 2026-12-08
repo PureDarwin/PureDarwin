@@ -143,9 +143,19 @@ find_primary_drm_device(char *path, size_t size)
 	FILE *file;
 	unsigned char boot_vga;
 
+	/* SWC_DRM_DEVICE names the card, and a devfs that scandir cannot list still has card0 */
+	const char *named = getenv("SWC_DRM_DEVICE");
+	if (named && snprintf(path, size, "%s", named) < size) {
+		return true;
+	}
+
 	num_cards = scandir("/dev/dri", &cards, &select_card, &alphasort);
 
-	if (num_cards == -1) {
+	if (num_cards <= 0) {
+		if (access("/dev/dri/card0", R_OK | W_OK) == 0 &&
+		    snprintf(path, size, "/dev/dri/card0") < size) {
+			return true;
+		}
 		return false;
 	}
 

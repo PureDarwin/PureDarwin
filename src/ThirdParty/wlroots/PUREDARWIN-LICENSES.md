@@ -10,7 +10,7 @@ license and copyright notice are retained in `LICENSE`.
 
 The following upstream material is intentionally excluded:
 
-- `protocol/server-decoration.xml`, GPL-licensed protocol description.
+- `protocol/server-decoration.xml`, LGPL-2.1-or-later (KDE) protocol description.
 - `tinywl/`, CC0 example compositor and its accompanying example license.
 
 Dependencies and generated protocol sources retain their own licensing and

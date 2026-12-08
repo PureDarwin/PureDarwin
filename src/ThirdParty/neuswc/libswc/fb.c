@@ -454,6 +454,7 @@ fb_create_screens(struct wl_list *screens)
 	if (!output) {
 		return false;
 	}
+	output->subpixel = framebuffer_subpixel();
 	screen = screen_new(output);
 	if (!screen) {
 		output_destroy(output);

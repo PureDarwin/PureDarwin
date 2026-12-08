@@ -15,3 +15,12 @@ executable('pddecor-test',
   ],
   install: true,
 )
+
+# a toplevel that asks for server side decorations, for looking at how the compositor frames it
+executable('ssdwin',
+  ['ssdwin.c', protos.get('xdg-shell'), protos.get('xdg-decoration-unstable-v1') ],
+  dependencies: [
+    dependency('wayland-client'),
+  ],
+  install: true,
+)

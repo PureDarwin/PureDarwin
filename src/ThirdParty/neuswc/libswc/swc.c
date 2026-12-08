@@ -38,6 +38,7 @@
 #include "layer_shell.h"
 #include "output_management.h"
 #include "background_effect.h"
+#include "viewporter.h"
 #include "window_position.h"
 #include "pointer_constraints.h"
 #include "surface_host.h"
@@ -260,6 +261,10 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 	swc.background_effect = background_effect_create(display);
 	if (!swc.background_effect)
 		WARNING("Could not initialize background effects\n");
+
+	// optional, Wine's Wayland driver and others want it
+	if (!viewporter_create(display))
+		WARNING("Could not create the viewporter global\n");
 
 	// optional, without a decorator a window that asked for decorations simply has none
 	if (!pd_decoration_create(display))

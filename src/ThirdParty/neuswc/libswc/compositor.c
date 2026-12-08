@@ -307,6 +307,23 @@ compositor_screen_resized(struct screen *screen)
 
 /* Rendering {{{ */
 
+static void
+clip_to_subsurface_parent(struct compositor_view *view, pixman_region32_t *region)
+{
+	struct subsurface *sub = view->surface ? view->surface->subsurface : NULL;
+
+	while (sub && sub->parent && sub->parent->view) {
+		struct compositor_view *parent = compositor_view(sub->parent->view);
+		const struct swc_rectangle *pg = &parent->base.geometry;
+		pixman_region32_t parent_rect;
+
+		pixman_region32_init_rect(&parent_rect, pg->x, pg->y, pg->width, pg->height);
+		pixman_region32_intersect(region, region, &parent_rect);
+		pixman_region32_fini(&parent_rect);
+		sub = sub->parent->subsurface;
+	}
+}
+
 /* check the client's window buffer is opaque */
 static bool
 view_buffer_is_opaque(struct compositor_view *view)
@@ -417,6 +434,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 	} else {
 		pixman_region32_init_rect(&buffer_region, buf_x, buf_y, buf_w, buf_h);
 	}
+	clip_to_subsurface_parent(view, &buffer_region);
 	pixman_region32_init_rect(&border_region,
 	                          geom->x - (int32_t)total_border,
 	                          geom->y - (int32_t)total_border,
@@ -1950,6 +1968,7 @@ calculate_damage(void)
 
 		pixman_region32_init_rect(&view_region, geom->x, geom->y, geom->width,
 		                          geom->height);
+		clip_to_subsurface_parent(view, &view_region);
 
 		/* Clip the surface by the opaque region covering it. */
 		pixman_region32_copy(&view->clip, &compositor.opaque);

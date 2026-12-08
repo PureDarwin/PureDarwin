@@ -12,8 +12,181 @@
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
+#include <stdarg.h>
 #include <strings.h>
 #include <sys/sysctl.h>
+
+// EGL and GL load on first use: libgallium is large, and a CPU-composited session must not wait for it at launch
+#define GL_FUNCS(X) \
+	X(eglBindAPI) \
+	X(eglChooseConfig) \
+	X(eglCreateContext) \
+	X(eglCreatePbufferSurface) \
+	X(eglDestroyContext) \
+	X(eglDestroySurface) \
+	X(eglGetError) \
+	X(eglGetPlatformDisplay) \
+	X(eglGetProcAddress) \
+	X(eglInitialize) \
+	X(eglMakeCurrent) \
+	X(eglTerminate) \
+	X(glActiveTexture) \
+	X(glAttachShader) \
+	X(glBindAttribLocation) \
+	X(glBindBuffer) \
+	X(glBindFramebuffer) \
+	X(glBindRenderbuffer) \
+	X(glBindTexture) \
+	X(glBindVertexArray) \
+	X(glBlendFunc) \
+	X(glBlitFramebuffer) \
+	X(glBufferData) \
+	X(glCheckFramebufferStatus) \
+	X(glClear) \
+	X(glClearColor) \
+	X(glCompileShader) \
+	X(glCreateProgram) \
+	X(glCreateShader) \
+	X(glDeleteBuffers) \
+	X(glDeleteFramebuffers) \
+	X(glDeleteProgram) \
+	X(glDeleteRenderbuffers) \
+	X(glDeleteShader) \
+	X(glDeleteTextures) \
+	X(glDeleteVertexArrays) \
+	X(glDisable) \
+	X(glDrawArrays) \
+	X(glEnable) \
+	X(glEnableVertexAttribArray) \
+	X(glFinish) \
+	X(glFlush) \
+	X(glFramebufferRenderbuffer) \
+	X(glFramebufferTexture2D) \
+	X(glGenBuffers) \
+	X(glGenFramebuffers) \
+	X(glGenRenderbuffers) \
+	X(glGenTextures) \
+	X(glGenVertexArrays) \
+	X(glGetError) \
+	X(glGetProgramiv) \
+	X(glGetShaderiv) \
+	X(glGetString) \
+	X(glGetUniformLocation) \
+	X(glLinkProgram) \
+	X(glMapBufferRange) \
+	X(glPixelStorei) \
+	X(glReadBuffer) \
+	X(glReadPixels) \
+	X(glScissor) \
+	X(glShaderSource) \
+	X(glTexImage2D) \
+	X(glTexParameteri) \
+	X(glTexSubImage2D) \
+	X(glUniform1f) \
+	X(glUniform1i) \
+	X(glUniform2f) \
+	X(glUniform4f) \
+	X(glUnmapBuffer) \
+	X(glUseProgram) \
+	X(glVertexAttribPointer) \
+	X(glViewport) \
+
+#define GL_DECLARE(name) static __typeof__(name) *p_##name;
+GL_FUNCS(GL_DECLARE)
+
+static bool load_gl(void)
+{
+	static int state;
+	if(state) return state>0;
+	state=-1;
+	void *egl=dlopen("/usr/lib/libEGL.1.dylib",RTLD_NOW|RTLD_GLOBAL);
+	void *gl=dlopen("/usr/lib/libGL.1.dylib",RTLD_NOW|RTLD_GLOBAL);
+	if(!egl || !gl) {
+		fprintf(stderr,"neuwld: no GL libraries: %s\n",dlerror());
+		return false;
+	}
+#define GL_LOAD(name) \
+	if(!(p_##name=dlsym(gl,#name)) && !(p_##name=dlsym(egl,#name))) { \
+		fprintf(stderr,"neuwld: no %s\n",#name); \
+		return false; \
+	}
+	GL_FUNCS(GL_LOAD)
+	state=1;
+	return true;
+}
+
+#define eglBindAPI p_eglBindAPI
+#define eglChooseConfig p_eglChooseConfig
+#define eglCreateContext p_eglCreateContext
+#define eglCreatePbufferSurface p_eglCreatePbufferSurface
+#define eglDestroyContext p_eglDestroyContext
+#define eglDestroySurface p_eglDestroySurface
+#define eglGetError p_eglGetError
+#define eglGetPlatformDisplay p_eglGetPlatformDisplay
+#define eglGetProcAddress p_eglGetProcAddress
+#define eglInitialize p_eglInitialize
+#define eglMakeCurrent p_eglMakeCurrent
+#define eglTerminate p_eglTerminate
+#define glActiveTexture p_glActiveTexture
+#define glAttachShader p_glAttachShader
+#define glBindAttribLocation p_glBindAttribLocation
+#define glBindBuffer p_glBindBuffer
+#define glBindFramebuffer p_glBindFramebuffer
+#define glBindRenderbuffer p_glBindRenderbuffer
+#define glBindTexture p_glBindTexture
+#define glBindVertexArray p_glBindVertexArray
+#define glBlendFunc p_glBlendFunc
+#define glBlitFramebuffer p_glBlitFramebuffer
+#define glBufferData p_glBufferData
+#define glCheckFramebufferStatus p_glCheckFramebufferStatus
+#define glClear p_glClear
+#define glClearColor p_glClearColor
+#define glCompileShader p_glCompileShader
+#define glCreateProgram p_glCreateProgram
+#define glCreateShader p_glCreateShader
+#define glDeleteBuffers p_glDeleteBuffers
+#define glDeleteFramebuffers p_glDeleteFramebuffers
+#define glDeleteProgram p_glDeleteProgram
+#define glDeleteRenderbuffers p_glDeleteRenderbuffers
+#define glDeleteShader p_glDeleteShader
+#define glDeleteTextures p_glDeleteTextures
+#define glDeleteVertexArrays p_glDeleteVertexArrays
+#define glDisable p_glDisable
+#define glDrawArrays p_glDrawArrays
+#define glEnable p_glEnable
+#define glEnableVertexAttribArray p_glEnableVertexAttribArray
+#define glFinish p_glFinish
+#define glFlush p_glFlush
+#define glFramebufferRenderbuffer p_glFramebufferRenderbuffer
+#define glFramebufferTexture2D p_glFramebufferTexture2D
+#define glGenBuffers p_glGenBuffers
+#define glGenFramebuffers p_glGenFramebuffers
+#define glGenRenderbuffers p_glGenRenderbuffers
+#define glGenTextures p_glGenTextures
+#define glGenVertexArrays p_glGenVertexArrays
+#define glGetError p_glGetError
+#define glGetProgramiv p_glGetProgramiv
+#define glGetShaderiv p_glGetShaderiv
+#define glGetString p_glGetString
+#define glGetUniformLocation p_glGetUniformLocation
+#define glLinkProgram p_glLinkProgram
+#define glMapBufferRange p_glMapBufferRange
+#define glPixelStorei p_glPixelStorei
+#define glReadBuffer p_glReadBuffer
+#define glReadPixels p_glReadPixels
+#define glScissor p_glScissor
+#define glShaderSource p_glShaderSource
+#define glTexImage2D p_glTexImage2D
+#define glTexParameteri p_glTexParameteri
+#define glTexSubImage2D p_glTexSubImage2D
+#define glUniform1f p_glUniform1f
+#define glUniform1i p_glUniform1i
+#define glUniform2f p_glUniform2f
+#define glUniform4f p_glUniform4f
+#define glUnmapBuffer p_glUnmapBuffer
+#define glUseProgram p_glUseProgram
+#define glVertexAttribPointer p_glVertexAttribPointer
+#define glViewport p_glViewport
 
 struct gl_target {
 	struct wld_buffer *buffer;
@@ -418,8 +591,49 @@ static bool upload(struct gl_renderer *r, struct wld_buffer *src, const pixman_b
 	return ok;
 }
 
+
+// the dma-buf import steps and failures, on stderr
+static void dmabuf_trace(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+}
+
+// a client's dma-buf imported as a texture of the renderer's own context: drawn from in place, nothing is uploaded
+struct gl_dmabuf {
+	struct buffer base;
+	struct gl_renderer *renderer;
+	EGLImageKHR image;
+	GLuint texture;
+};
+
+static bool dmabuf_map(struct buffer *buffer) { return false; }
+static bool dmabuf_unmap(struct buffer *buffer) { return true; }
+
+static void dmabuf_destroy(struct buffer *buffer)
+{
+	struct gl_dmabuf *d=(struct gl_dmabuf *)buffer;
+	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+
+	if(make_current(d->renderer)) {
+		if(d->texture) glDeleteTextures(1,&d->texture);
+		eglMakeCurrent(d->renderer->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	}
+	if(d->image!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(d->renderer->display,d->image);
+	free(d);
+}
+
+static const struct wld_buffer_impl gl_dmabuf_impl={ .map=dmabuf_map, .unmap=dmabuf_unmap, .destroy=dmabuf_destroy };
+
 static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const pixman_box32_t *boxes, int count)
 {
+	if (src && src->impl==&gl_dmabuf_impl) {
+		r->active_upload=((struct gl_dmabuf *)src)->texture;
+		return true;
+	}
 	if (!src || !src->width || !src->height || src->width > UINT32_MAX/4 ||
 	    src->pitch < src->width*4 ||
 	    !wld_map(src)) return false;
@@ -840,6 +1054,7 @@ EXPORT struct wld_renderer *wld_gl_create_renderer(void)
 
 EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 {
+	if(!load_gl()) return NULL;
 	struct gl_renderer *r=calloc(1,sizeof(*r));
 	if(!r) return NULL;
 	r->display=EGL_NO_DISPLAY; r->surface=EGL_NO_SURFACE;
@@ -1088,6 +1303,75 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 	r->scanout_width=width; r->scanout_height=height;
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return ok;
+}
+
+// a dma-buf of another process as a buffer drawn from in place. NULL when the driver will not import it (a layout it cannot sample)
+EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd, uint32_t width, uint32_t height, uint32_t format,
+                                               uint32_t pitch, uint32_t offset, uint64_t modifier)
+{
+	struct gl_renderer *r=gl_renderer(base);
+	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+	PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target=(PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
+	struct gl_dmabuf *d;
+	// the driver takes the layout it made the buffer with when the modifier is not named
+	const bool named=modifier!=0x00ffffffffffffffull;
+	const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
+		EGL_LINUX_DRM_FOURCC_EXT,(EGLint)format,
+		EGL_DMA_BUF_PLANE0_FD_EXT,fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT,(EGLint)offset,
+		EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
+		EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,(EGLint)(modifier&0xffffffffu), EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,(EGLint)(modifier>>32),
+		EGL_NONE };
+	EGLint plain[ARRAY_LENGTH(attr)];
+
+	if(!create_image || !target || !width || !height || !make_current(r)) {
+		dmabuf_trace("neuwld: cannot import a client dma-buf (EGL %p %p, context %d)\n",(void *)create_image,(void *)target,0);
+		return NULL;
+	}
+	d=calloc(1,sizeof(*d));
+	if(!d) { eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT); return NULL; }
+	memcpy(plain,attr,sizeof(attr));
+	plain[12]=EGL_NONE;
+	d->renderer=r;
+	d->image=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,named ? attr : plain);
+	if(d->image==EGL_NO_IMAGE_KHR) {
+		dmabuf_trace("neuwld: no EGLImage for a client dma-buf %ux%u fourcc %x modifier %llx pitch %u offset %u, egl 0x%x\n",width,height,format,
+		        (unsigned long long)modifier,pitch,offset,eglGetError());
+		free(d);
+		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+		return NULL;
+	}
+	glGetError();
+	glGenTextures(1,&d->texture);
+	glBindTexture(GL_TEXTURE_2D,d->texture);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+	target(GL_TEXTURE_2D,d->image);
+	if(glGetError()!=GL_NO_ERROR) {
+		dmabuf_trace("neuwld: a client dma-buf image does not bind as a texture\n");
+		glDeleteTextures(1,&d->texture);
+		d->texture=0;
+		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+		dmabuf_destroy(&d->base);
+		return NULL;
+	}
+	if(getenv("NEUWLD_TRACE")) {
+		// what the import holds, a corner of it read through a framebuffer
+		GLuint fbo; uint32_t px[4]={0};
+		glGenFramebuffers(1,&fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,d->texture,0);
+		GLenum st=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		glReadPixels(width/2,height/2,2,2,GL_BGRA,GL_UNSIGNED_BYTE,px);
+		dmabuf_trace("neuwld: imported dma-buf %ux%u fourcc %x modifier %llx pitch %u offset %u: fbo 0x%x, middle pixels %08x %08x gl 0x%x\n",
+		        width,height,format,(unsigned long long)modifier,pitch,offset,st,px[0],px[1],glGetError());
+		glBindFramebuffer(GL_FRAMEBUFFER,0);
+		glDeleteFramebuffers(1,&fbo);
+	}
+	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	buffer_initialize(&d->base,&gl_dmabuf_impl,width,height,format==0x34325258 ? WLD_FORMAT_XRGB8888 : WLD_FORMAT_ARGB8888,pitch);
+	return &d->base.base;
 }
 
 // composites into scanout buffer index, finished on the GPU when this returns so it can be flipped

@@ -14,6 +14,7 @@ foreach proto : [
   'pd-decoration-v1.xml',
   'wayland-drm.xml',
   wl.find_protocol('xdg-shell', state: 'stable'),
+  wl.find_protocol('viewporter', state: 'stable'),
   wl.find_protocol('ext-background-effect', state: 'staging', version: 1),
   wl.find_protocol('linux-dmabuf', state: 'unstable', version: 1),
   wl.find_protocol('xdg-decoration', state: 'unstable', version: 1),

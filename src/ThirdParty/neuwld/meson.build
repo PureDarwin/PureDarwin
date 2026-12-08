@@ -58,10 +58,13 @@ libwld_src = files(
   'pixman.c',
 )
 
+gl_headers = []
 gpu = get_option('gpu')
 if gpu.enabled()
   libwld_src += 'gl.c'
-  requires_private += [dependency('egl'), dependency('gl')]
+  # headers only, gl.c loads EGL and GL when a GPU renderer is made
+  gl_headers = [dependency('egl').partial_dependency(compile_args: true),
+                dependency('gl').partial_dependency(compile_args: true)]
 endif
 
 wayland = dependency('wayland-client', required: get_option('wayland'))
@@ -114,7 +117,7 @@ install_headers([
 libwld_lib = library(
 	'wld',
 	libwld_src,
-	dependencies: requires + requires_private,
+	dependencies: requires + requires_private + gl_headers,
 	c_args: c_args,
 	include_directories: inc,
 	# Prevents clashing with wld pixman.h

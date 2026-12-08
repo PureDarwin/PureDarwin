@@ -190,6 +190,12 @@ framebuffer_name(void)
 	return "fbdev-0";
 }
 
+int
+framebuffer_subpixel(void)
+{
+	return 0;
+}
+
 // no GPU resource scanout on this backend
 bool framebuffer_gpu_scanout_available(void) { return false; }
 bool framebuffer_set_scanout_resource(uint32_t resource, uint32_t width, uint32_t height) { (void)resource; (void)width; (void)height; return false; }

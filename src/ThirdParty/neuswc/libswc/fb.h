@@ -51,6 +51,8 @@ bool framebuffer_initialize(struct swc_fb *fb);
 void framebuffer_finalize(struct swc_fb *fb);
 bool framebuffer_present(struct swc_fb *fb);
 const char *framebuffer_name(void);
+// the display's wl_output subpixel order, 0 (unknown) unless its driver says
+int framebuffer_subpixel(void);
 // direct scanout of a GPU resource, only where the framebuffer driver offers it
 bool framebuffer_gpu_scanout_available(void);
 bool framebuffer_gpu_pci_id(char *out, size_t size);

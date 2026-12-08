@@ -155,7 +155,7 @@ update_usable_geometry(struct layer_surface *surface)
 }
 
 static void
-restack_layer(struct layer_surface *surface)
+restack_layer(struct layer_surface *surface, bool raise)
 {
 	uint32_t stack_layer = STACK_LAYER_NORMAL;
 	bool always_top = false;
@@ -180,7 +180,7 @@ restack_layer(struct layer_surface *surface)
 	}
 
 	surface->view->always_top = always_top;
-	compositor_view_set_stack_layer(surface->view, stack_layer, true);
+	compositor_view_set_stack_layer(surface->view, stack_layer, raise);
 }
 
 static void
@@ -414,8 +414,9 @@ handle_attach(struct view_handler *handler)
 		surface->view->focus_on_click = surface->current.keyboard_interactivity ==
 		                                ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
 		update_position(surface);
-		restack_layer(surface);
 		if (!surface->mapped) {
+			// raised when it appears, not by every frame, so a redrawing menu bar can't climb over the login window
+			restack_layer(surface, true);
 			compositor_view_show(surface->view);
 			// only an exclusive surface takes the keyboard when it appears, on demand waits for a click
 			if (surface->current.keyboard_interactivity ==
@@ -468,8 +469,10 @@ handle_surface_commit(struct wl_listener *listener, void *data)
 	(void)data;
 
 	if (state_changed) {
+		bool moved = surface->current.layer != surface->pending.layer;
+
 		surface->current = surface->pending;
-		restack_layer(surface);
+		restack_layer(surface, moved);
 		update_usable_geometry(surface);
 	}
 
@@ -622,7 +625,7 @@ layer_surface_new(struct wl_client *client, uint32_t version, uint32_t id,
 	wl_list_insert(&layer_surface->view->base.handlers,
 	               &layer_surface->view_handler.link);
 	wl_list_insert(&screen->modifiers, &layer_surface->modifier.link);
-	restack_layer(layer_surface);
+	restack_layer(layer_surface, true);
 
 	return layer_surface;
 
