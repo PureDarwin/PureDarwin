@@ -1,3 +1,4 @@
+#import <Onyx2D/O2Context_gles.h>
 #import <Onyx2D/O2Font_freetype.h>
 #ifdef FREETYPE_PRESENT
 #import <Onyx2D/O2Encoding.h>
@@ -82,6 +83,7 @@ FT_Library freeTypeLibrary;
 
    // a face without any character map can't map text, so it is no font here
    if(numberOfCharMaps<=0){
+    O2GLESAtlasForgetFace(_face);
     FT_Done_Face(_face);
     _face=NULL;
     [self dealloc];
@@ -132,6 +134,7 @@ FT_Library freeTypeLibrary;
 }
 
 -(void)dealloc {
+   O2GLESAtlasForgetFace(_face);
    FT_Done_Face(_face);
    [_macRomanEncoding release];
    [_macExpertEncoding release];

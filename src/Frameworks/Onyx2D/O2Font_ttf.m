@@ -1,3 +1,14 @@
+/* Copyright (c) 2006-2009 Christopher J. W. Lloyd and the Cocotron contributors
+   Copyright (c) 2026 The PureDarwin Project
+
+Based on Cocotron's O2Font_ttf.m, changed by PureDarwin.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+
 #import <Onyx2D/O2Font_ttf.h>
 #import <Onyx2D/O2TTFDecoder.h>
 #import <Onyx2D/O2DataProvider.h>
@@ -20,6 +31,13 @@
    return (O2Glyph)(int)NSMapGet(_nameToGlyph,name);
 }
 
+static NSString *(*fontPathResolver)(NSString *name);
+
+// a font library above this one (CoreText, through AppKit) that knows names fontconfig does not
+void O2FontSetPathResolver(NSString *(*resolver)(NSString *name)) {
+   fontPathResolver=resolver;
+}
+
 // the TrueType fallback, AppKit's FreeType fonts (O2Font_FT.m) take over wherever it is linked
 __attribute__((weak)) O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
 #ifdef FREETYPE_PRESENT
@@ -27,6 +45,16 @@ __attribute__((weak)) O2FontRef O2FontCreateWithFontName_platform(NSString *name
    FcPattern *match=nil;
    FcChar8 *filename=nil;
    O2FontRef result=nil;
+   NSString *path=fontPathResolver!=NULL?fontPathResolver(name):nil;
+
+   if(path!=nil){
+    O2DataProviderRef provider=O2DataProviderCreateWithFilename([path fileSystemRepresentation]);
+
+    result=[[O2Font_freetype alloc] initWithDataProvider:provider];
+    O2DataProviderRelease(provider);
+    if(result!=nil)
+     return result;
+   }
 
    // a PostScript name such as DejaVuSansMono-Bold names one face, which the
    // family-style parse below would read as an unknown family and match loosely

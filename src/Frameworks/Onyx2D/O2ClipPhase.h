@@ -26,6 +26,8 @@ O2ClipPhase *O2ClipPhaseInitWithNonZeroPath(O2ClipPhase *self, O2Path *path);
 - initWithMask:(O2Image *)mask rect:(O2Rect)rect transform:(O2AffineTransform)transform;
 
 O2ClipPhaseType O2ClipPhasePhaseType(O2ClipPhase *self);
+O2Rect O2ClipPhaseMaskRect(O2ClipPhase *self);
+O2AffineTransform O2ClipPhaseMaskTransform(O2ClipPhase *self);
 id O2ClipPhaseObject(O2ClipPhase *self);
 
 @end

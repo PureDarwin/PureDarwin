@@ -184,6 +184,8 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 - (void)setAntialiasingQuality:(int)value;
 
 - (void)copyBitsInRect:(O2Rect)rect toPoint:(O2Point)point gState:(int)gState;
+// fills rects that land on whole device pixels without going through the path rasteriser, NO when the context has to
+- (BOOL)fillIntegralRects:(const O2Rect *)rects count:(unsigned)count;
 
 - (void)clipToState:(O2ClipState *)clipState;
 
@@ -192,6 +194,9 @@ O2ColorRef O2ContextFillColor(O2ContextRef self);
 
 O2ContextRef O2ContextRetain(O2ContextRef self);
 void O2ContextRelease(O2ContextRef self);
+// releases in between are put off to the enclosing autorelease pool
+void O2ContextBeginDeferringReleases(void);
+void O2ContextEndDeferringReleases(void);
 
 // context state
 void O2ContextSetAllowsAntialiasing(O2ContextRef self, BOOL yesOrNo);
@@ -289,6 +294,7 @@ void O2ContextSetFont(O2ContextRef self, O2FontRef font);
 void O2ContextSetFontSize(O2ContextRef self, O2Float size);
 void O2ContextSelectFont(O2ContextRef self, const char *name, O2Float size, O2TextEncoding encoding);
 void O2ContextSetShouldSmoothFonts(O2ContextRef self, BOOL yesOrNo);
+void O2ContextSetAllowsFontSmoothing(O2ContextRef self, BOOL yesOrNo);
 
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width);
 void O2ContextSetLineCap(O2ContextRef self, O2LineCap lineCap);

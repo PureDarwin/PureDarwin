@@ -30,48 +30,65 @@
 
 @implementation O2Paint_radialGradient
 
-void O2PaintRadialGradient(O2Paint_radialGradient *self,O2Float *g, O2Float *rho, O2Float x, O2Float y) {
-	RI_ASSERT(self);
-	if( self->_endRadius <= 0.0f )
-	{
-		*g = 1.0f;
-		*rho = 0.0f;
-		return;
-	}
+// two circle model: t is the largest value whose circle c0+t*(c1-c0), r0+t*(r1-r0) passes through the point
+// with a radius of zero or more, NO when no circle in the extended range covers it
+static BOOL O2PaintRadialGradient(O2Paint_radialGradient *self,O2Float *t,O2Float x,O2Float y) {
+   O2Point p=O2PointApplyAffineTransform(O2PointMake(x,y),self->m_surfaceToPaintMatrix);
+   O2Float cdx=self->_endPoint.x-self->_startPoint.x,cdy=self->_endPoint.y-self->_startPoint.y;
+   O2Float pdx=p.x-self->_startPoint.x,pdy=p.y-self->_startPoint.y;
+   O2Float r0=self->_startRadius,dr=self->_endRadius-r0;
+   O2Float a=cdx*cdx+cdy*cdy-dr*dr;
+   O2Float b=pdx*cdx+pdy*cdy+r0*dr;
+   O2Float c=pdx*pdx+pdy*pdy-r0*r0;
+   O2Float cand[2];
+   int     n=0,i;
 
-	O2Float r = self->_endRadius;
-	O2Point c = self->_endPoint;
-	O2Point f = self->_startPoint;
-	O2Point gx=O2PointMake(self->m_surfaceToPaintMatrix.a, self->m_surfaceToPaintMatrix.b);
-	O2Point gy=O2PointMake(self->m_surfaceToPaintMatrix.c,self->m_surfaceToPaintMatrix.d);
+   if(fabs(a)<1e-6f){
+    if(b==0.0f)
+     return NO;
+    cand[n++]=c/(2.0f*b);
+   }
+   else {
+    O2Float disc=b*b-a*c;
 
-	O2Point fp = Vector2Subtract(f,c);
+    if(disc<0.0f)
+     return NO;
+    disc=sqrt(disc);
+    O2Float t1=(b+disc)/a,t2=(b-disc)/a;
+    cand[n++]=RI_MAX(t1,t2);
+    cand[n++]=RI_MIN(t1,t2);
+   }
 
-	O2Float D = -1.0f / (Vector2Dot(fp,fp) - r*r);
-	O2Point p=O2PointMake(x, y);
-	p = Vector2Subtract(O2PointApplyAffineTransform(p,self->m_surfaceToPaintMatrix), c);
-	O2Point d = Vector2Subtract(p,fp);
-	O2Float s = (O2Float)sqrt(r*r*Vector2Dot(d,d) - RI_SQR(p.x*fp.y - p.y*fp.x));
-	*g = (Vector2Dot(fp,d) + s) * D;
-	if(RI_ISNAN(*g))
-		*g = 0.0f;
-        
-	O2Float dgdx = D*Vector2Dot(fp,gx) + (r*r*Vector2Dot(d,gx) - (gx.x*fp.y - gx.y*fp.x)*(p.x*fp.y - p.y*fp.x)) * (D / s);
-	O2Float dgdy = D*Vector2Dot(fp,gy) + (r*r*Vector2Dot(d,gy) - (gy.x*fp.y - gy.y*fp.x)*(p.x*fp.y - p.y*fp.x)) * (D / s);
-	*rho = (O2Float)sqrt(dgdx*dgdx + dgdy*dgdy);
-	if(RI_ISNAN(*rho))
-		*rho = 0.0f;
-	RI_ASSERT(*rho >= 0.0f);
+   for(i=0;i<n;i++){
+    O2Float v=cand[i];
+
+    if(r0+v*dr<0.0f)
+     continue;
+    if(v<0.0f){
+     if(!self->_extendStart) continue;
+     v=0.0f;
+    }
+    else if(v>1.0f){
+     if(!self->_extendEnd) continue;
+     v=1.0f;
+    }
+    *t=v;
+    return YES;
+   }
+   return NO;
 }
 
 
 ONYX2D_STATIC_INLINE O2argb32f radialGradientColorAt(O2Paint_radialGradient *self,int x,int y,int *skip){
    O2argb32f result;
    
-   O2Float g, rho;
-   O2PaintRadialGradient(self,&g, &rho, x+0.5f, y+0.5f);
+   O2Float g;
 
-   result = O2PaintColorRamp(self,g, rho,skip);
+   if(!O2PaintRadialGradient(self,&g,x+0.5f,y+0.5f)){
+    *skip=1;
+    return O2argb32fInit(0,0,0,0);
+   }
+   result = O2PaintColorRamp(self,g,0.0f,skip);
 
    return result;
 }
@@ -122,10 +139,19 @@ ONYX2D_STATIC int radial_span_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f 
    [super initWithShading:shading deviceTransform:deviceTransform numberOfSamples:1024];
    _paint_largb8u_PRE=radial_span_largb8u_PRE;
    _paint_largb32f_PRE=radial_span_largb32f_PRE;
+   _startRadius=[shading startRadius];
    _endRadius=[shading endRadius];
 
    return self;
 }
 
+-(size_t)rampStops:(const GradientStop **)stops focus:(O2Point *)focus center:(O2Point *)center radius:(O2Float *)radius matrix:(O2AffineTransform *)matrix {
+   *stops=_colorStops;
+   *focus=_startPoint;
+   *center=_endPoint;
+   *radius=_endRadius;
+   *matrix=m_surfaceToPaintMatrix;
+   return _numberOfColorStops;
+}
 
 @end

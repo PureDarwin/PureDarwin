@@ -214,6 +214,9 @@ void O2PathAddRects(O2MutablePathRef self,const O2AffineTransform *matrix,const 
 }
 
 void O2PathAddArc(O2MutablePathRef self,const O2AffineTransform *matrix,O2Float x,O2Float y,O2Float radius,O2Float startRadian,O2Float endRadian,BOOL clockwise) {
+   // a sweep of a whole turn or more is a full circle, the fmod below would fold it to nothing
+   BOOL fullTurn=(clockwise ? startRadian-endRadian : endRadian-startRadian)>=M_PI*2-1e-5;
+
    startRadian=fmod(startRadian,M_PI*2);
    endRadian=fmod(endRadian,M_PI*2);
 
@@ -226,6 +229,8 @@ void O2PathAddArc(O2MutablePathRef self,const O2AffineTransform *matrix,O2Float 
    if(endRadian<startRadian){
     endRadian+=M_PI*2;
    }
+   if(fullTurn)
+    endRadian=startRadian+M_PI*2;
    
    float   radiusx=radius,radiusy=radius;
    double  remainder=ABS(endRadian-startRadian);

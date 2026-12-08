@@ -41,6 +41,7 @@ extern "C" {
     O2Size _patternPhase;
     int _textDrawingMode;
     BOOL _shouldSmoothFonts;
+    BOOL _allowsFontSmoothing;
     float _lineWidth;
     O2LineCap _lineCap;
     O2LineJoin _lineJoin;
@@ -134,6 +135,7 @@ void O2GStateSetTextRise(O2GState *self, CGFloat value);
 void O2GStateSetTextHorizontalScaling(O2GState *self, CGFloat value);
 
 - (void)setShouldSmoothFonts:(BOOL)yesOrNo;
+- (void)setAllowsFontSmoothing:(BOOL)yesOrNo;
 
 void O2GStateSetLineWidth(O2GState *self, float width);
 void O2GStateSetLineCap(O2GState *self, int lineCap);

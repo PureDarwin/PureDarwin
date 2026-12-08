@@ -31,6 +31,14 @@ O2ClipPhaseType O2ClipPhasePhaseType(O2ClipPhase *self) {
    return self->_type;
 }
 
+O2Rect O2ClipPhaseMaskRect(O2ClipPhase *self) {
+   return self->_rect;
+}
+
+O2AffineTransform O2ClipPhaseMaskTransform(O2ClipPhase *self) {
+   return self->_transform;
+}
+
 id O2ClipPhaseObject(O2ClipPhase *self) {
    return self->_object;
 }

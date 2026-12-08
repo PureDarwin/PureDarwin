@@ -35,4 +35,7 @@
 
 - initWithShading:(O2Shading *)shading deviceTransform:(O2AffineTransform)deviceTransform;
 
+// what a GPU needs to draw the same ramp: the colour stops (premultiplied 8 bit), the gradient axis and the surface to paint matrix
+- (size_t)rampStops:(const GradientStop **)stops start:(O2Point *)start axis:(O2Point *)axis oneOverLengthSquared:(O2Float *)oou matrix:(O2AffineTransform *)matrix;
+
 @end

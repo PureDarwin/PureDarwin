@@ -93,11 +93,13 @@ typedef enum {
 - (void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length;
 
 O2FontRef O2FontCreateWithFontName(NSString *name);
+void O2FontSetPathResolver(NSString *(*resolver)(NSString *name));
 O2FontRef O2FontCreateWithDataProvider(O2DataProviderRef provider);
 O2FontRef O2FontRetain(O2FontRef self);
 void O2FontRelease(O2FontRef self);
 
 O2FontPlatformType O2FontGetPlatformType(O2Font *self);
+NSString *O2FontGetRequestedName(O2FontRef self);
 CFStringRef O2FontCopyFullName(O2FontRef self);
 void O2FontGetGlyphsForUnicode(O2FontRef self, const uint16_t *codes, O2Glyph *glyphs, size_t count);
 int O2FontGetUnitsPerEm(O2FontRef self);

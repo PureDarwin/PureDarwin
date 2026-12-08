@@ -324,6 +324,10 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
    O2InvalidAbstractInvocation();
 }
 
+-(BOOL)fillIntegralRects:(const O2Rect *)rects count:(unsigned)count {
+   return NO;
+}
+
 -(NSData *)captureBitmapInRect:(NSRect)rect {
    O2InvalidAbstractInvocation();
    return nil;
@@ -342,8 +346,24 @@ O2ContextRef O2ContextRetain(O2ContextRef self) {
    return [self retain];
 }
 
+static __thread unsigned deferReleases;
+
+/* A context released while a view updates its layer is freed once the update
+ * returns: Tk releases the one it is still reading when the update resizes it,
+ * and on macOS that read still finds the context. */
+void O2ContextBeginDeferringReleases(void) {
+   deferReleases++;
+}
+
+void O2ContextEndDeferringReleases(void) {
+   deferReleases--;
+}
+
 void O2ContextRelease(O2ContextRef self) {
-   [self release];
+   if(deferReleases>0)
+    [self autorelease];
+   else
+    [self release];
 }
 
 // context state
@@ -1012,6 +1032,13 @@ void O2ContextSetShouldSmoothFonts(O2ContextRef self,BOOL yesOrNo) {
    [O2ContextCurrentGState(self) setShouldSmoothFonts:yesOrNo];
 }
 
+void O2ContextSetAllowsFontSmoothing(O2ContextRef self,BOOL yesOrNo) {
+   if(self==nil)
+    return;
+
+   [O2ContextCurrentGState(self) setAllowsFontSmoothing:yesOrNo];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self,O2Float width) {
    if(self==nil)
     return;
@@ -1152,6 +1179,8 @@ void O2ContextFillRects(O2ContextRef self,const O2Rect *rects,unsigned count) {
    if(self==nil)
     return;
 
+   if([self fillIntegralRects:rects count:count])
+    return;
    O2ContextBeginPath(self);
    O2ContextAddRects(self,rects,count);
    O2ContextFillPath(self);

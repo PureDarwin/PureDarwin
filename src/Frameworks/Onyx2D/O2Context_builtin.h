@@ -72,6 +72,8 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask, O2Pa
 
     O2Paint *_paint;
     O2Context_builtin *_clipContext;
+    // the last few clip masks built and the clip phases each came from, newest first, kept while those phases come back
+    NSMutableArray *_clipMasks;
 
     O2BlendSpan_argb8u _blend_argb8u_PRE;
     O2BlendSpan_argb32f _blend_argb32f_PRE;
@@ -96,6 +98,16 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask, O2Pa
     O2Float samplesInitialY;
     O2Float samplesDeltaY;
     int alias;
+    // above zero while a shadow is being drawn or the shadowed drawing itself runs, so it does not shadow again
+    int _shadowDepth;
+    // edges, their sample arrays and coverage nodes are kept between fills, malloc was a third of the rasteriser's time
+    void **_edgeChunks;
+    int _edgeChunkCount;
+    int _edgePoolUsed;
+    void *_sampleFree;
+    void *_coverageFree;
+    // while set, path edges go here as x0,y0,x1,y1,direction floats instead of being rasterised, and the rule: -1 nonzero, 1 even-odd
+    void (^_edgeSink)(int rule,const float *edges,int count);
 }
 
 - (void)setWidth:(size_t)width height:(size_t)height reallocateOnlyIfRequired:(BOOL)roir;
@@ -116,6 +128,15 @@ void O2ContextDeviceClipToNonZeroPath_builtin(O2Context_builtin *self, O2Path *p
 void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self, O2Path *path);
 
 void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage, int length);
+
+// whether a fill is whole pixel rects of one plain colour: their device boxes, the colour and whether it covers what is under it
+- (void)drawGlyphBuffer:(const unsigned char *)buffer width:(int)width rows:(int)rows pitch:(int)pitch face:(void *)face size:(long)size glyph:(unsigned)glyph phase:(int)phase x:(int)x y:(int)y paint:(O2Paint *)paint;
+- (O2Surface *)renderScratchX:(int)x y:(int)y width:(int)width height:(int)height block:(void (^)(void))block;
+- (BOOL)shadowActive;
+- (void)drawShadowedBounds:(O2Rect)bounds block:(void (^)(void))block;
+- (O2Rect)deviceBoundsOfPathStroked:(BOOL)stroked;
+- (BOOL)copyBox:(long *)box delta:(long *)delta forRect:(O2Rect)rect toPoint:(O2Point)point;
+- (BOOL)integralBoxes:(long (*)[4])box forRects:(const O2Rect *)rects count:(unsigned)count pixel:(O2argb8u *)pixel opaque:(BOOL *)opaque;
 
 @end
 

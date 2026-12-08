@@ -260,7 +260,32 @@ ONYX2D_STATIC int stencil(O2Paint *selfX,int x,int y,O2argb32f *span,int length)
 -initWithImage:(O2Image *)image mask:(O2ImageRef)mask mode:(O2SurfaceMode)mode paint:(O2Paint *)paint interpolationQuality:(O2InterpolationQuality)interpolationQuality surfaceToImage:(O2AffineTransform)surfaceToImage surfaceToMask:(O2AffineTransform)surfaceToMask {
    bool integerTranslate=FALSE;
    bool floatTranslate=FALSE;
-   
+
+   // drawing well below the image size reads from halved copies of it, a plain bilinear read of the
+   // original skips most of its pixels and aliases, the halving works as a box prefilter
+   if(mode==VG_DRAW_IMAGE_NORMAL && mask==NULL && interpolationQuality!=kO2InterpolationNone){
+    O2Float sx=hypot(surfaceToImage.a,surfaceToImage.b),sy=hypot(surfaceToImage.c,surfaceToImage.d);
+    O2Image *reduced=nil;
+
+    while(MIN(sx,sy)>=2.0f){
+     O2Image *half=[(reduced?reduced:image) halfSizeImage];
+
+     if(half==nil)
+      break;
+     reduced=half;
+     sx*=0.5f;
+     sy*=0.5f;
+     surfaceToImage.a*=0.5f;
+     surfaceToImage.b*=0.5f;
+     surfaceToImage.c*=0.5f;
+     surfaceToImage.d*=0.5f;
+     surfaceToImage.tx*=0.5f;
+     surfaceToImage.ty*=0.5f;
+    }
+    if(reduced!=nil)
+     image=reduced;
+   }
+
    O2PaintInitWithTransform(self,surfaceToImage);
    
    if(surfaceToImage.a==1.0f && surfaceToImage.b==0.0f && surfaceToImage.c==0.0f && ABS(surfaceToImage.d)==1.0f){

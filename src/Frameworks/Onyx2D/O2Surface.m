@@ -193,6 +193,50 @@ static void O2SurfaceWrite_argb32f_to_G8(O2Surface *self,int x,int y,O2argb32f *
 }
 
 
+// the 8 bit span writers a gray or alpha-only surface needs when text and images are drawn straight to it
+static void O2SurfaceWrite_argb8u_to_G8(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(lRGBtoL(rgba.r/255.0f,rgba.g/255.0f,rgba.b/255.0f));
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_GA88(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*2;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(lRGBtoL(rgba.r/255.0f,rgba.g/255.0f,rgba.b/255.0f));
+    *scanline++=rgba.a;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_A8(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x;
+   for(i=0;i<length;i++)
+    *scanline++=O2ByteFromFloat((span++)->a);
+}
+
+static void O2SurfaceWrite_argb8u_to_A8(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x;
+   for(i=0;i<length;i++)
+    *scanline++=(span++)->a;
+}
+
 static void O2SurfaceWrite_argb32f_to_argb8u(O2Surface *self,int x,int y,O2argb32f *span,int length){
    uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
    int i;
@@ -377,11 +421,13 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
      switch(bitsPerPixel){
      
       case 8:
-       self->_writeargb32f=O2SurfaceWrite_argb32f_to_G8;
+       self->_writeargb32f=(bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaOnly ? O2SurfaceWrite_argb32f_to_A8 : O2SurfaceWrite_argb32f_to_G8;
+       self->_writeargb8u=(bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaOnly ? O2SurfaceWrite_argb8u_to_A8 : O2SurfaceWrite_argb8u_to_G8;
        return YES;
 
       case 16:
        self->_writeargb32f=O2SurfaceWrite_argb32f_to_GA88;
+       self->_writeargb8u=O2SurfaceWrite_argb8u_to_GA88;
        return YES;
 
       case 24:
@@ -513,10 +559,25 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
      bytesPerRow=0;
     }
     
+    // sizes that overflow, and memory that is not there, make no surface instead of one with no pixels
+    if(width>SIZE_MAX/8/(bitsPerPixel>0?bitsPerPixel:1)){
+     [self release];
+     return nil;
+    }
+
     if(bytesPerRow==0)
      bytesPerRow=(width*bitsPerPixel)/8;
      
+    if(height>0 && bytesPerRow>SIZE_MAX/height){
+     [self release];
+     return nil;
+    }
+
     NSMutableData *data=[NSMutableData dataWithLength:bytesPerRow*height*sizeof(uint8_t)]; // this will also zero the bytes
+    if(data==nil && bytesPerRow*height>0){
+     [self release];
+     return nil;
+    }
     provider=[O2DataProviderCreateWithCFData((CFDataRef)data) autorelease];
   	m_ownsData=YES;
    }
@@ -598,6 +659,10 @@ size_t O2SurfaceGetBytesPerRow(O2Surface *surface) {
 
 
 O2ImageRef O2SurfaceCreateImage(O2Surface *self) {
+   // a context whose surface is out of the way, or never made, has no image to give
+   if(self==NULL || self->_pixelBytes==NULL)
+    return NULL;
+
    NSData           *data=[[NSData alloc] initWithBytes:self->_pixelBytes length:self->_bytesPerRow*self->_height];
    O2DataProviderRef provider=O2DataProviderCreateWithCFData((CFDataRef)data);
   

@@ -31,6 +31,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithBytes:(void *)bytes width:(size_t)width height:(size_t)height bitsPerComponent:(size_t)bitsPerComponent bytesPerRow:(size_t)bytesPerRow colorSpace:(O2ColorSpaceRef)colorSpace bitmapInfo:(O2BitmapInfo)bitmapInfo releaseCallback:(O2BitmapContextReleaseDataCallback)releaseCallback releaseInfo:(void *)releaseInfo {
+   // like Quartz, an empty bitmap is not a context: a view that has no size yet asks for one
+   if(width==0 || height==0){
+    [self release];
+    return nil;
+   }
+
    O2Surface *surface=[[[self surfaceClass] alloc] initWithBytes:bytes width:width height:height bitsPerComponent:bitsPerComponent bytesPerRow:bytesPerRow colorSpace:colorSpace bitmapInfo:bitmapInfo];
 
    if(surface==nil){
@@ -60,31 +66,36 @@ O2ContextRef O2BitmapContextCreate(void *data,size_t width,size_t height,size_t 
    return O2BitmapContextCreateWithData(data,width,height,bitsPerComponent,bytesPerRow,colorSpace,bitmapInfo,NULL,NULL);
 }
 
+// the getters answer 0 for a context that is not a bitmap context, as Quartz does
+static O2Surface *bitmapSurface(O2ContextRef context) {
+   return [context isKindOfClass:[O2BitmapContext class]] ? ((O2BitmapContextRef)context)->_surface : nil;
+}
+
 void  *O2BitmapContextGetData(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
-   
-   return [self->_surface pixelBytes];
+   return [bitmapSurface(selfX) pixelBytes];
 }
 
 size_t O2BitmapContextGetWidth(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetWidth(self->_surface);
+   return surface ? O2ImageGetWidth((O2ImageRef)surface) : 0;
 }
 
 size_t O2BitmapContextGetHeight(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetHeight(self->_surface);
+   return surface ? O2ImageGetHeight((O2ImageRef)surface) : 0;
 }
 
 size_t O2BitmapContextGetBitsPerComponent(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetBitsPerComponent(self->_surface);
+   return surface ? O2ImageGetBitsPerComponent((O2ImageRef)surface) : 0;
 }
 
 size_t O2BitmapContextGetBitsPerPixel(O2ContextRef self) {
+   if(bitmapSurface(self)==nil)
+    return 0;
    size_t result=O2BitmapContextGetBitsPerComponent(self)*O2ColorSpaceGetNumberOfComponents(O2BitmapContextGetColorSpace(self));
    
    switch(O2BitmapContextGetAlphaInfo(self)){
@@ -122,27 +133,27 @@ size_t O2BitmapContextGetBitsPerPixel(O2ContextRef self) {
 }
 
 size_t O2BitmapContextGetBytesPerRow(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetBytesPerRow(self->_surface);
+   return surface ? O2ImageGetBytesPerRow((O2ImageRef)surface) : 0;
 }
 
 O2ColorSpaceRef  O2BitmapContextGetColorSpace(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetColorSpace(self->_surface);
+   return surface ? O2ImageGetColorSpace((O2ImageRef)surface) : 0;
 }
 
 O2ImageAlphaInfo O2BitmapContextGetAlphaInfo(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetAlphaInfo(self->_surface);
+   return surface ? O2ImageGetAlphaInfo((O2ImageRef)surface) : 0;
 }
 
 O2BitmapInfo O2BitmapContextGetBitmapInfo(O2ContextRef selfX) {
-   O2BitmapContextRef self=(O2BitmapContextRef)selfX;
+   O2Surface *surface=bitmapSurface(selfX);
 
-   return O2ImageGetBitmapInfo(self->_surface);
+   return surface ? O2ImageGetBitmapInfo((O2ImageRef)surface) : 0;
 }
 
 /* -[NSBitmapImageRep initWithFocusedViewRect:] feeds this straight to
@@ -198,6 +209,9 @@ O2ImageRef O2BitmapContextCreateImage(O2ContextRef selfX) {
    /* Callers reach here with a nil context when an image has no drawable
     * representation; that is their bug, but it should not be a crash. */
    if(self==NULL)
+    return NULL;
+   // Quartz gives NULL for a context that is not a bitmap context, Tk asks the view's context
+   if(![selfX isKindOfClass:[O2BitmapContext class]])
     return NULL;
 
    return O2SurfaceCreateImage(self->_surface);

@@ -41,6 +41,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _blendMode=kO2BlendModeNormal;
    _interpolationQuality=kO2InterpolationDefault;
    _shouldAntialias=YES;
+   // smoothing is asked for and allowed unless a caller says otherwise, as on macOS
+   _shouldSmoothFonts=YES;
+   _allowsFontSmoothing=YES;
    // 16 samples a pixel like Skia's supersampled paths, 64 cost four times the edge work for no visible gain
    _antialiasingQuality=16;
 	_alpha = 1.;
@@ -390,6 +393,10 @@ void O2GStateSetTextHorizontalScaling(O2GState *self,CGFloat value) {
    _fontIsDirty=YES;
 }
 
+-(void)setAllowsFontSmoothing:(BOOL)yesOrNo {
+   _allowsFontSmoothing=yesOrNo;
+}
+
 void O2GStateSetLineWidth(O2GState *self,float width){
    self->_lineWidth=width;
 }
@@ -459,7 +466,8 @@ void O2GStateSetAlpha(O2GState *self,float alpha){
    [_shadowColor release];
    _shadowColor=color;
    O2GaussianKernelRelease(_shadowKernel);
-   _shadowKernel=(_shadowColor==nil)?NULL:O2CreateGaussianKernelWithDeviation(blur);
+   // Quartz's blur radius is twice the Gaussian's deviation
+   _shadowKernel=(_shadowColor==nil)?NULL:O2CreateGaussianKernelWithDeviation(blur*0.5f);
 }
 
 -(void)setShadowOffset:(O2Size)offset blur:(float)blur {

@@ -34,6 +34,10 @@
 // Interestingly, using this produces stair step artifacts at the same angles that Quartz2D produces artifacts
 // The artifacts are different but shaped the same
 ONYX2D_STATIC_INLINE O2argb8u O2PaintFastAxialRamp(O2Paint_ramp *self,O2Float gradient, O2Float rho,int *skip)  {
+   if((gradient<0.0f && !self->_extendStart) || (gradient>1.0f && !self->_extendEnd)){
+    *skip=1;
+    return self->_colorStops[0].color8u;
+   }
    if(gradient<=0.0)
     return self->_colorStops[0].color8u;
    else if(gradient>=1.0)
@@ -123,7 +127,14 @@ ONYX2D_STATIC int linear_span_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f 
     }
 
     int skip=0;
-    O2argb32f  value=O2PaintColorRamp(self,g, self->_rho,&skip);
+    O2argb32f  value;
+
+    if((g<0.0f && !self->_extendStart) || (g>1.0f && !self->_extendEnd)){
+     skip=1;
+     value=O2argb32fInit(0,0,0,0);
+    }
+    else
+     value=O2PaintColorRamp(self,g, self->_rho,&skip);
     
     if(skip!=previous){
      if(previous==-1)
@@ -170,5 +181,14 @@ ONYX2D_STATIC int linear_span_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f 
    return self;
 }
 
+
+-(size_t)rampStops:(const GradientStop **)stops start:(O2Point *)start axis:(O2Point *)axis oneOverLengthSquared:(O2Float *)oou matrix:(O2AffineTransform *)matrix {
+   *stops=_colorStops;
+   *start=_startPoint;
+   *axis=_u;
+   *oou=_oou;
+   *matrix=m_surfaceToPaintMatrix;
+   return _numberOfColorStops;
+}
 
 @end

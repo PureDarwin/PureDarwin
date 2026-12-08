@@ -118,6 +118,7 @@ typedef O2Float *(*O2ImageFunction_read_a32f)(O2Image *self, int x, int y, O2Flo
     BOOL _clampExternalPixels;
     O2ColorRenderingIntent _renderingIntent;
     O2Image *_mask;
+    O2Image *_halfSize;
 
     NSData *_directData;
     const unsigned char *_directBytes;
@@ -148,6 +149,7 @@ typedef O2Float *(*O2ImageFunction_read_a32f)(O2Image *self, int x, int y, O2Flo
 - initWithPNGDataProvider:(O2DataProvider *)jpegProvider decode:(const O2Float *)decode interpolate:(BOOL)interpolate renderingIntent:(O2ColorRenderingIntent)renderingIntent;
 
 - (O2Image *)copyWithColorSpace:(O2ColorSpaceRef)colorSpace;
+- (O2Image *)halfSizeImage;
 
 - (void)setMask:(O2Image *)mask;
 - copyWithMask:(O2Image *)image;
@@ -203,10 +205,13 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent);
   The nomenclature for the argb8u functions is the bit sequencing in big endian
  */
 
+uint8_t *O2ImageRead_G1_to_A8(O2Image *self, int x, int y, uint8_t *alpha, int length);
+O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 uint8_t *O2ImageRead_G8_to_A8(O2Image *self, int x, int y, uint8_t *alpha, int length);
 O2Float *O2ImageRead_ANY_to_A8_to_Af(O2Image *self, int x, int y, O2Float *alpha, int length);
 uint8_t *O2Image_read_a8u_src_argb8u(O2Image *self, int x, int y, uint8_t *alpha, int length);
 
+O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_GA88_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_RGBA8888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);

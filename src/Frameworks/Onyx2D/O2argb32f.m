@@ -198,38 +198,154 @@ void O2BlendSpanScreen_ffff(O2argb32f *src,O2argb32f *dst,int length){
    }
 }
 
-void O2BlendSpanOverlay_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r;
-    
-    O2Float max=RI_MAX(s.r,RI_MAX(s.g,s.b));
-    O2Float min=RI_MIN(s.r,RI_MIN(s.g,s.b));
-    O2Float lum=(max+min)/2*(1.0-d.a);
-    if(lum<=0.5)
-     r.r = s.r * (1.0f - d.a + d.r) + d.r * (1.0f - s.a);
-    else
-     r.r = s.r + d.r - s.r*d.r;
+// separable modes, the result of blending one unpremultiplied backdrop channel with one source channel
+static inline float blendOverlayChannel(float cb,float cs){
+   return cb<=0.5f?2*cb*cs:1-2*(1-cb)*(1-cs);
+}
 
-    if(lum<=0.5)
-     r.g = s.g * (1.0f - d.a + d.g) + d.g * (1.0f - s.a);
-    else
-     r.g = s.g + d.g - s.g*d.g;
-        
-    if(lum<=0.5)
-     r.b = s.b * (1.0f - d.a + d.b) + d.b * (1.0f - s.a);
-    else
-     r.b = s.b + d.b - s.b*d.b;
+static inline float blendHardLightChannel(float cb,float cs){
+   return cs<=0.5f?2*cb*cs:1-2*(1-cb)*(1-cs);
+}
 
-    r.a = s.a + d.a * (1.0f - s.a);
+static inline float blendColorDodgeChannel(float cb,float cs){
+   if(cb==0)
+    return 0;
+   return cs>=1.0f?1.0f:RI_MIN(1.0f,cb/(1.0f-cs));
+}
 
-    src[i]=r;
+static inline float blendColorBurnChannel(float cb,float cs){
+   if(cb>=1.0f)
+    return 1.0f;
+   return cs<=0?0:1.0f-RI_MIN(1.0f,(1.0f-cb)/cs);
+}
+
+static inline float blendSoftLightChannel(float cb,float cs){
+   if(cs<=0.5f)
+    return cb-(1-2*cs)*cb*(1-cb);
+   else {
+    float g=cb<=0.25f?((16*cb-12)*cb+4)*cb:sqrtf(cb);
+
+    return cb+(2*cs-1)*(g-cb);
    }
 }
+
+// source and backdrop are premultiplied, so the unpremultiplied colours are taken out for the blend
+// function and the result goes back with the parts only one of them covers, as the PDF model composes it
+static inline O2argb32f composeBlended(O2argb32f s,O2argb32f d,O2Float br,O2Float bg,O2Float bb){
+   O2argb32f r;
+   float both=s.a*d.a;
+
+   r.r=s.r*(1.0f-d.a)+d.r*(1.0f-s.a)+both*br;
+   r.g=s.g*(1.0f-d.a)+d.g*(1.0f-s.a)+both*bg;
+   r.b=s.b*(1.0f-d.a)+d.b*(1.0f-s.a)+both*bb;
+   r.a=s.a+d.a*(1.0f-s.a);
+   return r;
+}
+
+#define SEPARABLE_BLEND(NAME,FUNCTION) \
+void O2BlendSpan##NAME##_ffff(O2argb32f *src,O2argb32f *dst,int length){ \
+   int i; \
+   for(i=0;i<length;i++){ \
+    O2argb32f s=src[i]; \
+    O2argb32f d=dst[i]; \
+    if(s.a<=0 || d.a<=0){ \
+     src[i]=composeBlended(s,d,0,0,0); \
+     continue; \
+    } \
+    float is=1.0f/s.a,id=1.0f/d.a; \
+    src[i]=composeBlended(s,d,FUNCTION(d.r*id,s.r*is),FUNCTION(d.g*id,s.g*is),FUNCTION(d.b*id,s.b*is)); \
+   } \
+}
+
+SEPARABLE_BLEND(Overlay,blendOverlayChannel)
+SEPARABLE_BLEND(ColorDodge,blendColorDodgeChannel)
+SEPARABLE_BLEND(ColorBurn,blendColorBurnChannel)
+SEPARABLE_BLEND(HardLight,blendHardLightChannel)
+SEPARABLE_BLEND(SoftLight,blendSoftLightChannel)
+
+// non separable modes, with the luminosity and saturation functions of the PDF blend model
+typedef struct { float r,g,b; } BlendRGB;
+
+static inline float blendLum(BlendRGB c){
+   return 0.3f*c.r+0.59f*c.g+0.11f*c.b;
+}
+
+static inline BlendRGB blendClipColor(BlendRGB c){
+   float l=blendLum(c);
+   float n=RI_MIN(c.r,RI_MIN(c.g,c.b));
+   float x=RI_MAX(c.r,RI_MAX(c.g,c.b));
+
+   if(n<0){
+    c.r=l+(c.r-l)*l/(l-n);
+    c.g=l+(c.g-l)*l/(l-n);
+    c.b=l+(c.b-l)*l/(l-n);
+   }
+   if(x>1){
+    c.r=l+(c.r-l)*(1-l)/(x-l);
+    c.g=l+(c.g-l)*(1-l)/(x-l);
+    c.b=l+(c.b-l)*(1-l)/(x-l);
+   }
+   return c;
+}
+
+static inline BlendRGB blendSetLum(BlendRGB c,float l){
+   float delta=l-blendLum(c);
+
+   c.r+=delta;
+   c.g+=delta;
+   c.b+=delta;
+   return blendClipColor(c);
+}
+
+static inline float blendSat(BlendRGB c){
+   return RI_MAX(c.r,RI_MAX(c.g,c.b))-RI_MIN(c.r,RI_MIN(c.g,c.b));
+}
+
+static inline BlendRGB blendSetSat(BlendRGB c,float sat){
+   float *ch[3]={&c.r,&c.g,&c.b};
+   float *t;
+   int i,j;
+
+   // order the channels so ch[0] is the smallest and ch[2] the largest
+   for(i=0;i<2;i++)
+    for(j=0;j<2-i;j++)
+     if(*ch[j]>*ch[j+1]){
+      t=ch[j];
+      ch[j]=ch[j+1];
+      ch[j+1]=t;
+     }
+   if(*ch[2]>*ch[0]){
+    *ch[1]=(*ch[1]-*ch[0])*sat/(*ch[2]-*ch[0]);
+    *ch[2]=sat;
+   }
+   else {
+    *ch[1]=0;
+    *ch[2]=0;
+   }
+   *ch[0]=0;
+   return c;
+}
+
+#define NONSEPARABLE_BLEND(NAME,EXPRESSION) \
+void O2BlendSpan##NAME##_ffff(O2argb32f *src,O2argb32f *dst,int length){ \
+   int i; \
+   for(i=0;i<length;i++){ \
+    O2argb32f s=src[i]; \
+    O2argb32f d=dst[i]; \
+    if(s.a<=0 || d.a<=0){ \
+     src[i]=composeBlended(s,d,0,0,0); \
+     continue; \
+    } \
+    BlendRGB cs={s.r/s.a,s.g/s.a,s.b/s.a},cb={d.r/d.a,d.g/d.a,d.b/d.a},res; \
+    res=EXPRESSION; \
+    src[i]=composeBlended(s,d,res.r,res.g,res.b); \
+   } \
+}
+
+NONSEPARABLE_BLEND(Hue,blendSetLum(blendSetSat(cs,blendSat(cb)),blendLum(cb)))
+NONSEPARABLE_BLEND(Saturation,blendSetLum(blendSetSat(cb,blendSat(cs)),blendLum(cb)))
+NONSEPARABLE_BLEND(Color,blendSetLum(cs,blendLum(cb)))
+NONSEPARABLE_BLEND(Luminosity,blendSetLum(cb,blendLum(cs)))
 void O2BlendSpanDarken_ffff(O2argb32f *src,O2argb32f *dst,int length){
 // Passes Visual Test
    int i;
@@ -266,92 +382,6 @@ void O2BlendSpanLighten_ffff(O2argb32f *src,O2argb32f *dst,int length){
     src[i]=r;
    }
 }
-void O2BlendSpanColorDodge_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r;
-
-    r.r=(s.r==1.0f)?1.0f:RI_MIN(1.0f,d.r/(1.0f-s.r));
-    r.g=(s.g==1.0f)?1.0f:RI_MIN(1.0f,d.g/(1.0f-s.g));
-    r.b=(s.b==1.0f)?1.0f:RI_MIN(1.0f,d.b/(1.0f-s.b));
-
-    r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanColorBurn_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r;
-
-    r.r=(s.r==0)?0:1.0-RI_MIN(1.0,(1.0-d.r)/s.r);
-    r.g=(s.g==0)?0:1.0-RI_MIN(1.0,(1.0-d.g)/s.g);
-    r.b=(s.b==0)?0:1.0-RI_MIN(1.0,(1.0-d.b)/s.b);
-    r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanHardLight_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
-
-    if(s.r<=0.5){
-     s.r*=2;
-     r.r = s.r * (1.0f - d.a + d.r) + d.r * (1.0f - s.a);
-    }
-    else {
-     s.r=2*s.r-1;
-     r.r = s.r + d.r - s.r*d.r;
-    }
-    
-    if(s.g<=0.5){
-     s.g*=2;
-     r.g = s.g * (1.0f - d.a + d.g) + d.g * (1.0f - s.a);
-    }
-    else {
-     s.g=2*s.g-1;
-     r.g = s.g + d.g - s.g*d.g;
-    }
-    
-    if(s.b<=0.5){
-     s.b*=2;
-     r.b = s.b * (1.0f - d.a + d.b) + d.b * (1.0f - s.a);
-    }
-    else {
-     s.b=2*s.b-1;
-     r.b = s.b + d.b - s.b*d.b;
-    }
-    
-    r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanSoftLight_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
-    src[i]=r;
-   }
-}
 void O2BlendSpanDifference_ffff(O2argb32f *src,O2argb32f *dst,int length){
 // Passes Visual Test
    int i;
@@ -381,68 +411,6 @@ void O2BlendSpanExclusion_ffff(O2argb32f *src,O2argb32f *dst,int length){
     r.g = (s.g * d.a + d.g * s.a - 2 * s.g * d.g) + s.g * (1 - d.a) + d.g * (1 - s.a);
     r.b = (s.b * d.a + d.b * s.a - 2 * s.b * d.b) + s.b * (1 - d.a) + d.b * (1 - s.a);
     r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanHue_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r;
-    
-    O2Float sh,ss,sl;
-    O2Float dh,ds,dl;
-        
-    RGBToHSL(s.r,s.g,s.b,&sh,&ss,&sl);
-    RGBToHSL(d.r,d.g,d.b,&dh,&ds,&dl);
-    HSLToRGB(sh,ds,dl,&r.r,&r.g,&r.b);
-    r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanSaturation_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r;
-    
-    O2Float sh,ss,sl;
-    O2Float dh,ds,dl;
-        
-    RGBToHSL(s.r,s.g,s.b,&sh,&ss,&sl);
-    RGBToHSL(d.r,d.g,d.b,&dh,&ds,&dl);
-    HSLToRGB(dh,ss,dl,&r.r,&r.g,&r.b);
-    r.a = s.a + d.a * (1.0f - s.a);
-    src[i]=r;
-   }
-}
-void O2BlendSpanColor_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
-    src[i]=r;
-   }
-}
-void O2BlendSpanLuminosity_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
-   int i;
-   
-   for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
-    O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
     src[i]=r;
    }
 }
@@ -607,21 +575,18 @@ void O2BlendSpanXOR_ffff(O2argb32f *src,O2argb32f *dst,int length){
 }
 
 void O2BlendSpanPlusDarker_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    
-#if 1
-// Doc.s say:  R = MAX(0, (1 - D) + (1 - S)). No workie.
-    r.r = RI_MAX(0,(1-d.r)+(1-s.r));
-    r.g = RI_MAX(0,(1-d.g)+(1-s.g));
-    r.b = RI_MAX(0,(1-d.b)+(1-s.b));
-    r.a = RI_MAX(0,(1-d.a)+(1-s.a));
-#endif
+
+    // R = MAX(0, 1 - ((1 - D) + (1 - S))) on the premultiplied channels
+    r.r=RI_MAX(0,s.r+d.r-1.0f);
+    r.g=RI_MAX(0,s.g+d.g-1.0f);
+    r.b=RI_MAX(0,s.b+d.b-1.0f);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }

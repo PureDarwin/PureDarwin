@@ -59,17 +59,19 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	
 	png_byte color_type = PNG_COLOR_TYPE_RGB_ALPHA;
 	png_byte bit_depth = 8;
+	// where a skipped byte sits in the pixel, -1 for none
+	int filler = -1;
 	
 	switch(O2ImageGetBitmapInfo(image)&kO2BitmapAlphaInfoMask){
 		case kO2ImageAlphaNone:
 			color_type = PNG_COLOR_TYPE_RGB;
 			break;
 		case kO2ImageAlphaNoneSkipLast:
-			png_set_filler(png_ptr, 0, PNG_FILLER_AFTER);
+			filler = PNG_FILLER_AFTER;
 			color_type = PNG_COLOR_TYPE_RGB;
 			break;
 		case kO2ImageAlphaNoneSkipFirst:
-			png_set_filler(png_ptr, 0, PNG_FILLER_BEFORE);
+			filler = PNG_FILLER_BEFORE;
 			color_type = PNG_COLOR_TYPE_RGB;
 			break;
 		default:
@@ -87,6 +89,15 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
 		return;
 	}
 	png_write_info(png_ptr, info_ptr);
+	
+	// the filler needs the colour type png_write_info sets, and a little-endian word puts the skipped byte at the other end
+	bool little = (O2ImageGetBitmapInfo(image) & kO2BitmapByteOrderMask) == kO2BitmapByteOrder32Little;
+	if (filler >= 0)
+		png_set_filler(png_ptr, 0, little ? (filler == PNG_FILLER_AFTER ? PNG_FILLER_BEFORE : PNG_FILLER_AFTER) : filler);
+	else if (color_type == PNG_COLOR_TYPE_RGB_ALPHA && little &&
+			 ((O2ImageGetBitmapInfo(image) & kO2BitmapAlphaInfoMask) == kO2ImageAlphaLast ||
+			  (O2ImageGetBitmapInfo(image) & kO2BitmapAlphaInfoMask) == kO2ImageAlphaPremultipliedLast))
+		png_set_swap_alpha(png_ptr);
 	
 	switch (O2ImageGetBitmapInfo(image) & kO2BitmapByteOrderMask) {
 		case kO2BitmapByteOrder16Little:
