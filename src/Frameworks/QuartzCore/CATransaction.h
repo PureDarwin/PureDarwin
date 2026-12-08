@@ -25,6 +25,7 @@ CA_EXPORT NSString *const kCATransactionCompletionBlock;
 
 + (void)begin;
 + (void)commit;
++ (BOOL)addCommitHandler:(void (^)(void))block forPhase:(int)phase;
 + (void)flush;
 
 + (void)lock;

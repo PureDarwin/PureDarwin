@@ -1,0 +1,56 @@
+// CAGLOps-Redirect.h - point the gl calls of the including file at the current table, included after the system headers
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#import "CAGLOps.h"
+
+#define glActiveTexture CAGLCurrent->ActiveTexture
+#define glAlphaFunc CAGLCurrent->AlphaFunc
+#define glAttachShader CAGLCurrent->AttachShader
+#define glBindTexture CAGLCurrent->BindTexture
+#define glBlendFunc CAGLCurrent->BlendFunc
+#define glClear CAGLCurrent->Clear
+#define glClearColor CAGLCurrent->ClearColor
+#define glClearStencil CAGLCurrent->ClearStencil
+#define glColor4f CAGLCurrent->Color4f
+#define glColorMask CAGLCurrent->ColorMask
+#define glCompileShader CAGLCurrent->CompileShader
+#define glCreateProgram CAGLCurrent->CreateProgram
+#define glCreateShader CAGLCurrent->CreateShader
+#define glDeleteTextures CAGLCurrent->DeleteTextures
+#define glDepthFunc CAGLCurrent->DepthFunc
+#define glDepthMask CAGLCurrent->DepthMask
+#define glDisable CAGLCurrent->Disable
+#define glDisableClientState CAGLCurrent->DisableClientState
+#define glDrawArrays CAGLCurrent->DrawArrays
+#define glEnable CAGLCurrent->Enable
+#define glEnableClientState CAGLCurrent->EnableClientState
+#define glFlush CAGLCurrent->Flush
+#define glGenTextures CAGLCurrent->GenTextures
+#define glGetFloatv CAGLCurrent->GetFloatv
+#define glGetIntegerv CAGLCurrent->GetIntegerv
+#define glGetProgramiv CAGLCurrent->GetProgramiv
+#define glGetShaderInfoLog CAGLCurrent->GetShaderInfoLog
+#define glGetShaderiv CAGLCurrent->GetShaderiv
+#define glGetUniformLocation CAGLCurrent->GetUniformLocation
+#define glIsEnabled CAGLCurrent->IsEnabled
+#define glIsTexture CAGLCurrent->IsTexture
+#define glLinkProgram CAGLCurrent->LinkProgram
+#define glLoadIdentity CAGLCurrent->LoadIdentity
+#define glMultMatrixd CAGLCurrent->MultMatrixd
+#define glPixelStorei CAGLCurrent->PixelStorei
+#define glPopMatrix CAGLCurrent->PopMatrix
+#define glPushMatrix CAGLCurrent->PushMatrix
+#define glScalef CAGLCurrent->Scalef
+#define glScissor CAGLCurrent->Scissor
+#define glShaderSource CAGLCurrent->ShaderSource
+#define glStencilFunc CAGLCurrent->StencilFunc
+#define glStencilMask CAGLCurrent->StencilMask
+#define glStencilOp CAGLCurrent->StencilOp
+#define glTexCoordPointer CAGLCurrent->TexCoordPointer
+#define glTexImage2D CAGLCurrent->TexImage2D
+#define glTexParameteri CAGLCurrent->TexParameteri
+#define glTranslatef CAGLCurrent->Translatef
+#define glUniform1i CAGLCurrent->Uniform1i
+#define glUniform3f CAGLCurrent->Uniform3f
+#define glUniformMatrix3fv CAGLCurrent->UniformMatrix3fv
+#define glUseProgram CAGLCurrent->UseProgram
+#define glVertexPointer CAGLCurrent->VertexPointer

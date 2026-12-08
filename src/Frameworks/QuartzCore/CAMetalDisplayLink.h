@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // CAMetalDisplayLink on PureDarwin: a run loop timer like CADisplayLink's that hands its delegate the layer's next
 // drawable for each frame
 #import <Foundation/Foundation.h>

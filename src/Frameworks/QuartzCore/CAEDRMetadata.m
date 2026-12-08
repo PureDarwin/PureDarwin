@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <QuartzCore/CAEDRMetadata.h>
 
 enum { PD_EDR_HDR10 = 1, PD_EDR_HLG = 2 };

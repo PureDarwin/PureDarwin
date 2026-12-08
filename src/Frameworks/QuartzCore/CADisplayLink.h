@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // CADisplayLink on PureDarwin: a run loop timer at the preferred rate (60 Hz by default), not tied to vsync yet
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CABase.h>

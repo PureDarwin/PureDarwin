@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // PD: how AppKit hosts a CAMetalLayer in a view: a Wayland subsurface of the view's window
 #import <QuartzCore/CAMetalLayer.h>
 

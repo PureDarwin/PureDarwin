@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <QuartzCore/CADisplayLink.h>
 
 // zeros: no preference, the display's own rate

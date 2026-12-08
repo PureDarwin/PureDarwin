@@ -6,7 +6,7 @@
 
 static char PDAutoresizingKey, PDDisplayOnBoundsKey, PDCornerCurveKey, PDAsyncKey, PDActionsKey,
     PDGroupOpacityKey, PDEdgeAAKey, PDContentsFormatKey, PDAnchorZKey, PDStyleKey, PDFiltersKey,
-    PDCompositingFilterKey, PDBackgroundFiltersKey, PDLayoutManagerKey;
+    PDCompositingFilterKey, PDBackgroundFiltersKey, PDLayoutManagerKey, PDNeedsLayoutKey;
 
 static id PDGet(id object, const void *key)
 {
@@ -32,7 +32,7 @@ static void PDSetBool(id object, const void *key, BOOL value)
 
 @implementation CALayer (Modern)
 
-// stored only: sublayers are not yet resized with their superlayer
+// the superlayer resizes this layer by it, see resizeWithOldSuperlayerSize:
 - (unsigned int)autoresizingMask
 {
     return [PDGet(self, &PDAutoresizingKey) unsignedIntValue];
@@ -41,6 +41,45 @@ static void PDSetBool(id object, const void *key, BOOL value)
 - (void)setAutoresizingMask:(unsigned int)mask
 {
     PDSet(self, &PDAutoresizingKey, [NSNumber numberWithUnsignedInt:mask], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// a superlayer that changed size resizes the sublayers that asked for it, as NSView autoresizing does:
+// the change is shared evenly between the flexible parts of each axis
+- (void)resizeSublayersWithOldSize:(CGSize)size
+{
+    for (CALayer *sublayer in [[[self sublayers] copy] autorelease])
+        [sublayer resizeWithOldSuperlayerSize:size];
+}
+
+static void PDResizeAxis(CGFloat delta, BOOL minFlexible, BOOL sizeFlexible, BOOL maxFlexible, CGFloat *origin, CGFloat *length)
+{
+    int parts = (minFlexible ? 1 : 0) + (sizeFlexible ? 1 : 0) + (maxFlexible ? 1 : 0);
+
+    if (parts == 0 || delta == 0)
+        return;
+    delta /= parts;
+    if (minFlexible)
+        *origin += delta;
+    if (sizeFlexible)
+        *length += delta;
+}
+
+- (void)resizeWithOldSuperlayerSize:(CGSize)size
+{
+    unsigned int mask = [self autoresizingMask];
+    CGSize now = [[self superlayer] bounds].size;
+    CGRect frame;
+
+    if (mask == kCALayerNotSizable)
+        return;
+    frame = [self frame];
+    PDResizeAxis(now.width - size.width, (mask & kCALayerMinXMargin) != 0, (mask & kCALayerWidthSizable) != 0,
+                 (mask & kCALayerMaxXMargin) != 0, &frame.origin.x, &frame.size.width);
+    PDResizeAxis(now.height - size.height, (mask & kCALayerMinYMargin) != 0, (mask & kCALayerHeightSizable) != 0,
+                 (mask & kCALayerMaxYMargin) != 0, &frame.origin.y, &frame.size.height);
+    frame.size.width = MAX(frame.size.width, 0);
+    frame.size.height = MAX(frame.size.height, 0);
+    [self setFrame:frame];
 }
 
 - (BOOL)needsDisplayOnBoundsChange
@@ -175,6 +214,34 @@ static void PDSetBool(id object, const void *key, BOOL value)
 - (void)setLayoutManager:(id)manager
 {
     PDSet(self, &PDLayoutManagerKey, manager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)setNeedsLayout
+{
+    PDSet(self, &PDNeedsLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _setNeedsRender];
+}
+
+- (BOOL)needsLayout
+{
+    return [PDGet(self, &PDNeedsLayoutKey) boolValue];
+}
+
+- (void)layoutSublayers
+{
+    id mgr = [self layoutManager];
+    if (mgr && [mgr respondsToSelector:@selector(layoutSublayersOfLayer:)])
+        [mgr layoutSublayersOfLayer:self];
+    else if ([[self delegate] respondsToSelector:@selector(layoutSublayersOfLayer:)])
+        [[self delegate] layoutSublayersOfLayer:self];
+}
+
+- (void)layoutIfNeeded
+{
+    if ([self needsLayout]) {
+        PDSet(self, &PDNeedsLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self layoutSublayers];
+    }
 }
 
 @end

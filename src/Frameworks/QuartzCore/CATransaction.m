@@ -102,6 +102,33 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(){
    [group setValue:value forKey:key];
 }
 
+// commit handlers belong to the outermost transaction, one list per phase: 0 pre-layout, 1 pre-commit, 2 post-commit
+static NSString *const PDCommitHandlerKeys[3]={ @"PDCommitHandlersPreLayout", @"PDCommitHandlersPreCommit", @"PDCommitHandlersPostCommit" };
+
++(BOOL)addCommitHandler:(void (^)(void))block forPhase:(int)phase {
+   CATransactionGroup *outermost;
+   NSMutableArray     *handlers;
+
+   if(block==nil || phase<0 || phase>2)
+    return NO;
+   createImplicitTransactionGroupIfNeeded();
+   outermost=[transactionStack() objectAtIndex:0];
+   handlers=[outermost valueForKey:PDCommitHandlerKeys[phase]];
+   if(handlers==nil){
+    handlers=[NSMutableArray array];
+    [outermost setValue:handlers forKey:PDCommitHandlerKeys[phase]];
+   }
+   [handlers addObject:[[block copy] autorelease]];
+   return YES;
+}
+
+static void runCommitHandlers(CATransactionGroup *group,int phase){
+   NSArray *handlers=[[[group valueForKey:PDCommitHandlerKeys[phase]] copy] autorelease];
+
+   for(void (^handler)(void) in handlers)
+    handler();
+}
+
 +(void)begin {
    CATransactionGroup *group=[[CATransactionGroup alloc] init];
    
@@ -114,11 +141,20 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(){
    CATransactionGroup *group=[[transactionStack() lastObject] retain];
    void (^completion)(void)=[[group valueForKey:kCATransactionCompletionBlock] retain];
 
+   BOOL outermost=[transactionStack() count]==1;
+
+   // layout happens as the tree is presented here, so the pre-layout and pre-commit handlers run back to back
+   if(outermost){
+    runCommitHandlers(group,0);
+    runCommitHandlers(group,1);
+   }
    [transactionStack() removeLastObject];
-   [group release];
    // the outermost commit is when the changes go to whoever presents them
-   if([transactionStack() count]==0)
+   if(outermost){
     [NSClassFromString(@"CALayerContext") performSelector:@selector(_transactionCommitted)];
+    runCommitHandlers(group,2);
+   }
+   [group release];
    if(completion!=nil){
     dispatch_async(dispatch_get_main_queue(),^{
      completion();

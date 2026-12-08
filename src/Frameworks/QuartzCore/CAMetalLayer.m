@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CAMetalLayer-Private.h>
 #include <dlfcn.h>
@@ -60,6 +62,7 @@ static void *ws(const char *name) {
     // keeps across windows: a subsurface of the window while attached
     void *_extSurface, *_extSubsurface;
     NSInteger _extWindow;
+    BOOL _displayScheduled;
 }
 
 @synthesize framebufferOnly = _framebufferOnly, maximumDrawableCount = _maximumDrawableCount;
@@ -250,8 +253,40 @@ static void *ws(const char *name) {
     _colorspace = space;
 }
 
+// a metal layer that wants display is asked to display on the main thread soon, as a CA commit does, for layers
+// that draw from -display (the Java runtime's), several requests make one call
+- (void)setNeedsDisplay {
+    [super setNeedsDisplay];
+    [self _pdScheduleDisplay];
+}
+
+- (void)setNeedsDisplayInRect:(CGRect)rect {
+    [super setNeedsDisplayInRect:rect];
+    [self _pdScheduleDisplay];
+}
+
+- (void)_pdScheduleDisplay {
+    @synchronized(self) {
+        if (_displayScheduled)
+            return;
+        _displayScheduled = YES;
+    }
+    [self performSelectorOnMainThread:@selector(_pdDisplayNow) withObject:nil waitUntilDone:NO];
+}
+
+- (void)_pdDisplayNow {
+    @synchronized(self) {
+        _displayScheduled = NO;
+    }
+    [self display];
+}
+
 // a layer in no window has no swapchain: like macOS it still hands out drawables, ones nobody sees
 - (id<CAMetalDrawable>)nextDrawable {
+    static int calls;
+
+    if (traceOn() && calls++ < 5)
+        fprintf(stderr, "CAMetalLayer %p: nextDrawable backend %p\n", (void *)self, (void *)_backend);
     if (_backend == nil)
         return [backendClass() offscreenDrawableForLayer:self];
     return [_backend nextDrawable];

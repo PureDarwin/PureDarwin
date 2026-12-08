@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // the CAMetalLayer swapchain on Metal's Vulkan device, for a Wayland subsurface of an AppKit window (a view hosting the layer) or a GLFW window.
 // MetalKit supplies it on first attach, and frames come back as CAMetalDrawables that MTLCommandBuffer can present
 #ifndef PD_QUARTZCORE_CAMETALLAYER_H

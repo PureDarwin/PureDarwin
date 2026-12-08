@@ -1,0 +1,30 @@
+Origin of QuartzCore
+
+Most source files in this directory come from Cocotron, with later changes
+from ravynOS and from PureDarwin.
+
+  Cocotron  https://github.com/cjwl/cocotron
+            compared against commit 9cda7d719428a8ff940b134e391e511104ee0b5d
+  ravynOS   https://github.com/ravynsoft/ravynos
+            compared against commit 60aa4ff4b16a54ef8cc1a9ea656b8a827b3419b7
+
+Licence: MIT. LICENSE in this directory is Cocotron's LICENSE.txt, unchanged.
+ravynOS ships the same text as Frameworks/Foundation/LICENSE.txt and keeps
+the MIT notice in the header of each file it adds or rewrites.
+
+Copyright holders named in the file headers:
+Christopher J. W. Lloyd and the Cocotron contributors (upstream files
+carry no per-file notice).
+
+Files that carry no header are covered by LICENSE. Their upstream copies
+carry no header either. Files with an SPDX header or a PureDarwin copyright
+line are PureDarwin's own and use the licence named in that header.
+
+Source file count by origin (by path, name and content):
+  Cocotron     50
+  ravynOS      5
+  PureDarwin   29
+
+Files taken from upstream and later changed by PureDarwin carry the upstream
+MIT notice together with a PureDarwin copyright line.
+

@@ -17,12 +17,20 @@
     NSTimer *_timer;
     id _delegate;
     BOOL _renderScheduled;
+    BOOL _usesES;
 }
 
 - initWithFrame:(CGRect)rect;
 
 - (void)setFrame:(CGRect)value;
 - (void)setLayer:(CALayer *)layer;
+
+// the ES target's texture on the shared ES device, 0 on the CGL path. Its top row is the first row, over the frame size
+- (unsigned)GLESTexture;
+
+// the rendered frame as a dma-buf, and the swap to a released target afterwards, see CARenderer
+- (BOOL)exportFrameFD:(int *)fd stride:(int *)stride fourcc:(unsigned *)fourcc modifier:(unsigned long long *)modifier bufferID:(unsigned long long *)bufferID;
+- (void)advanceFrameWithIdle:(BOOL (^)(unsigned long long))idle;
 
 - (void)invalidate;
 

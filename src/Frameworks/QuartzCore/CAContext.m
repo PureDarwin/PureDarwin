@@ -6,6 +6,7 @@
 #import <QuartzCore/CAMetalLayer-Private.h>
 #import <QuartzCore/CALayerContext.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <OpenGL/OpenGL.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
 #include <math.h>
@@ -152,8 +153,70 @@ static void syncLayerContents(CALayer *layer) {
     return _surface;
 }
 
-// the tree changed: render it at the layer's current size and present the frame
+// how far a layer's sublayers reach, in its own coordinates. A sublayer that masks keeps its own inside it
+static CGSize layerExtent(CALayer *layer, CGPoint origin, int depth) {
+    CGSize size = CGSizeZero;
+
+    for (CALayer *sub in [layer sublayers]) {
+        CGRect f = [sub frame];
+        CGPoint o = CGPointMake(origin.x + f.origin.x, origin.y + f.origin.y);
+        CGSize inner = depth < 8 && ![sub masksToBounds] ? layerExtent(sub, o, depth + 1) : CGSizeZero;
+
+        size.width = fmax(size.width, fmax(o.x + f.size.width, inner.width));
+        size.height = fmax(size.height, fmax(o.y + f.size.height, inner.height));
+    }
+    return size;
+}
+
+// the GL context current on this thread when a frame is rendered on it: the frame's own GL makes another current, and the
+// thread may be Chromium's GPU thread, whose GL calls go wherever EGL points
+struct glCurrent {
+    void *display, *draw, *read, *context;
+    void *cgl;
+};
+
+static void *egl(const char *name) {
+    static void *lib;
+
+    if (lib == NULL)
+        lib = dlopen("/usr/lib/libEGL.1.dylib", RTLD_NOW | RTLD_LOCAL);
+    return lib != NULL ? dlsym(lib, name) : NULL;
+}
+
+static struct glCurrent saveGLCurrent(void) {
+    struct glCurrent c = { 0 };
+    void *(*display)(void) = egl("eglGetCurrentDisplay");
+    void *(*surface)(int) = egl("eglGetCurrentSurface");
+    void *(*context)(void) = egl("eglGetCurrentContext");
+
+    if (display && surface && context) {
+        c.display = display(), c.context = context();
+        c.draw = surface(0x3059), c.read = surface(0x305A); // EGL_DRAW, EGL_READ
+    }
+    c.cgl = CGLGetCurrentContext();
+    return c;
+}
+
+static void restoreGLCurrent(struct glCurrent c) {
+    unsigned (*makeCurrent)(void *, void *, void *, void *) = egl("eglMakeCurrent");
+    void *(*context)(void) = egl("eglGetCurrentContext");
+
+    if (CGLGetCurrentContext() != c.cgl)
+        CGLSetCurrentContext(c.cgl);
+    if (makeCurrent && context && context() != c.context && c.display != NULL)
+        makeCurrent(c.display, c.draw, c.read, c.context);
+}
+
+// the tree changed: render it on this thread, leaving the thread's GL as it found it
 - (void)layerContextNeedsDisplay:(CALayerContext *)context {
+    struct glCurrent current = saveGLCurrent();
+
+    [self _pdPresentFrame:context];
+    restoreGLCurrent(current);
+}
+
+// render the tree at the layer's current size and present the frame
+- (void)_pdPresentFrame:(CALayerContext *)context {
     int (*present)(void *, const void *, int, int, int) = ws("_windowServerPresentFrame");
     CGRect bounds = [_layer bounds];
     if (CGRectIsEmpty(bounds)) {
@@ -162,6 +225,9 @@ static void syncLayerContents(CALayer *layer) {
     }
     CGImageRef image;
 
+    // a root that was never sized (Chromium's) draws through its sublayers: the frame takes their extent
+    if ((bounds.size.width < 1 || bounds.size.height < 1) && ![_layer masksToBounds])
+        bounds.size = layerExtent(_layer, CGPointZero, 0);
     if (context != _renderer || !_presenter || !present || bounds.size.width < 1 || bounds.size.height < 1)
         return;
     void *binding[6];

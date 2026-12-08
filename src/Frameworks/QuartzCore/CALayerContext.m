@@ -1,6 +1,7 @@
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CARenderer.h>
+#import <Onyx2D/O2GLESDevice.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <OpenGL/gl.h>
@@ -12,6 +13,7 @@
 
 @interface CALayer(private)
 -(void)_setContext:(CALayerContext *)context;
+-(void)_contextWillGoAway:(CALayerContext *)context;
 -(NSNumber *)_textureId;
 -(void)_setTextureId:(NSNumber *)value;
 @end
@@ -42,7 +44,24 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
 
 -initWithFrame:(CGRect)rect {
    CGLError error;
-   
+
+   _frame=rect;
+   // layers that go away queue their texture names here, the next frame frees them
+   _deleteTextureIds=[[NSMutableArray alloc] init];
+   // with the ES backend chosen the layers are drawn by OpenGL ES, a CGL context is not made
+   if(O2GraphicsBackendMode()!=kO2BackendSoftware && (_renderer=[[CARenderer rendererWithGLESSize:rect.size] retain])!=nil){
+    _usesES=YES;
+    [_renderer setGLESFlipped:YES];
+    os_unfair_lock_lock(&liveContextsLock);
+    for(int i=0;i<MAX_LIVE_CONTEXTS;i++)
+     if(liveContexts[i]==nil){
+      liveContexts[i]=self;
+      break;
+     }
+    os_unfair_lock_unlock(&liveContextsLock);
+    return self;
+   }
+
    // alpha for the readback over the window, stencil for rounded clipping and masks
    CGLPixelFormatAttribute attributes[]={
     kCGLPFAColorSize,24,
@@ -73,6 +92,7 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
    CGLSetParameter(_glContext,kCGLCPSurfaceOpacity,&opacity);
 
    _renderer=[[CARenderer rendererWithCGLContext:_glContext options:nil] retain];
+   [_renderer setBounds:CGRectMake(0,0,rect.size.width,rect.size.height)];
    os_unfair_lock_lock(&liveContextsLock);
    for(int i=0;i<MAX_LIVE_CONTEXTS;i++)
     if(liveContexts[i]==nil){
@@ -92,11 +112,31 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
    os_unfair_lock_unlock(&liveContextsLock);
    [_timer invalidate];
    [_timer release];
+   [_deleteTextureIds release];
+   [_renderer release];
+   // layers outlive their window's context, the tree must not keep pointing at it
+   [_layer _contextWillGoAway:self];
+   [_layer release];
    [super dealloc];
 }
 
 -(void)setFrame:(CGRect)rect {
+   BOOL resized=rect.size.width!=_frame.size.width || rect.size.height!=_frame.size.height;
+
    _frame=rect;
+   if(_usesES){
+    if(resized){
+     CARenderer *renderer=[[CARenderer rendererWithGLESSize:rect.size] retain];
+
+     if(renderer!=nil){
+      [renderer setGLESFlipped:YES];
+      [renderer setLayer:_layer];
+      [_renderer release];
+      _renderer=renderer;
+     }
+    }
+    return;
+   }
    
    GLint width=rect.size.width;
    GLint height=rect.size.height;
@@ -106,10 +146,14 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
 
    CGLSetParameter(_glContext,kCGLCPSurfaceBackingOrigin,backingOrigin);
    CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,backingSize);
+   [_renderer setBounds:CGRectMake(0,0,rect.size.width,rect.size.height)];
 }
 
 -(void)setLayer:(CALayer *)layer {
    layer=[layer retain];
+   // the tree being replaced keeps no pointer to this context, which can go away before it does
+   if(_layer!=layer)
+    [_layer _contextWillGoAway:self];
    [_layer release];
    _layer=layer;
 
@@ -140,8 +184,31 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
     [self assignTextureIdsToLayerTree:child];
 }
 
+static void prepareLayerTree(CALayer *layer) {
+   if (layer == nil || layer.hidden)
+    return;
+   [layer layoutIfNeeded];
+   [layer displayIfNeeded];
+   NSArray *subs = [[layer sublayers] copy];
+   for (CALayer *child in subs)
+    prepareLayerTree(child);
+   [subs release];
+}
+
 -(void)renderLayer:(CALayer *)layer {
    @autoreleasepool {
+   prepareLayerTree(layer);
+   if(_usesES){
+    NSUInteger count=[_deleteTextureIds count],i=0;
+    unsigned names[count+1];
+
+    for(NSNumber *number in _deleteTextureIds)
+     names[i++]=[number unsignedIntValue];
+    [_renderer deleteGLESTextures:names count:(int)count];
+    [_deleteTextureIds removeAllObjects];
+    [_renderer render];
+    return;
+   }
    CGLSetCurrentContext(_glContext);
 
    glEnable(GL_DEPTH_TEST);
@@ -182,12 +249,28 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
    [self renderLayer:_layer];
 }
 
+static BOOL layerTreeHasAnimations(CALayer *layer) {
+   if(layer==nil)
+    return NO;
+   if([[layer animationKeys] count]>0)
+    return YES;
+   for(CALayer *child in [layer sublayers])
+    if(layerTreeHasAnimations(child))
+     return YES;
+   return NO;
+}
+
 -(void)timer:(NSTimer *)timer {
    [_renderer beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
-
    [self render];
-
    [_renderer endFrame];
+   if(_delegate!=nil)
+    [_delegate layerContextNeedsDisplay:self];
+   if(!layerTreeHasAnimations(_layer)){
+    [_timer invalidate];
+    [_timer release];
+    _timer=nil;
+   }
 }
 
 -(void)startTimerIfNeeded {
@@ -196,6 +279,8 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
 }
 
 -(void)deleteTextureId:(NSNumber *)textureId {
+   if(textureId==nil)
+    return;
    [_deleteTextureIds addObject:textureId];
 }
 
@@ -224,13 +309,27 @@ static void releasePixels(void *info,const void *data,size_t size){
    free((void *)data);
 }
 
+-(BOOL)exportFrameFD:(int *)fd stride:(int *)stride fourcc:(unsigned *)fourcc modifier:(unsigned long long *)modifier bufferID:(unsigned long long *)bufferID {
+   return _usesES && [_renderer exportGLESFrameFD:fd stride:stride fourcc:fourcc modifier:modifier bufferID:bufferID];
+}
+
+-(void)advanceFrameWithIdle:(BOOL (^)(unsigned long long))idle {
+   if(_usesES)
+    [_renderer advanceGLESFrameWithIdle:idle];
+}
+
+-(unsigned)GLESTexture {
+   return _usesES ? [_renderer GLESTexture] : 0;
+}
+
 -(CGImageRef)createImage {
    size_t width=_frame.size.width,height=_frame.size.height,row=width*4;
    uint8_t *flipped,*pixels;
 
    if(width==0 || height==0)
     return NULL;
-   CGLSetCurrentContext(_glContext);
+   if(!_usesES)
+    CGLSetCurrentContext(_glContext);
    pixels=malloc(row*height);
    flipped=malloc(row*height);
    if(pixels==NULL || flipped==NULL){
@@ -238,10 +337,26 @@ static void releasePixels(void *info,const void *data,size_t size){
     free(flipped);
     return NULL;
    }
-   glPixelStorei(GL_PACK_ALIGNMENT,1);
-   glReadPixels(0,0,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+   if(_usesES){
+    // the ES target reads back as RGBA
+    if(![_renderer readPixelsRGBA:pixels]){
+     free(pixels);
+     free(flipped);
+     return NULL;
+    }
+    for(size_t i=0;i<width*height;i++){
+     uint8_t *p=pixels+i*4,t=p[0];
+
+     p[0]=p[2];
+     p[2]=t;
+    }
+   }
+   else {
+    glPixelStorei(GL_PACK_ALIGNMENT,1);
+    glReadPixels(0,0,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+   }
    for(size_t y=0;y<height;y++)
-    memcpy(flipped+y*row,pixels+(height-1-y)*row,row);
+    memcpy(flipped+y*row,pixels+(_usesES ? y : height-1-y)*row,row);
    free(pixels);
 
    CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,flipped,row*height,releasePixels);

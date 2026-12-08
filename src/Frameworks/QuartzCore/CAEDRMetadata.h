@@ -1,3 +1,5 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 // CAEDRMetadata: how a layer's extended dynamic range content maps to the display. PureDarwin composites in
 // standard range, so the metadata is kept for the app and does not change what is shown
 #import <Foundation/Foundation.h>
