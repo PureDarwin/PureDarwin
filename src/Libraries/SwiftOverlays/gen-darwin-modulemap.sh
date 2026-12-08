@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # gen-darwin-modulemap.sh SYSROOT CC TARGET: writes SYSROOT/usr/include/module.modulemap,
 # a Darwin clang module with one submodule per self-contained libc/POSIX/Mach header
 set -e

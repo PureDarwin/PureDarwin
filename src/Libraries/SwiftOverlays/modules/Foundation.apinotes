@@ -10,13 +10,15 @@ Classes:
 - Name: NSSet
   SwiftBridge: Swift.Set
 - Name: NSDate
-  SwiftBridge: Foundation.Date
-- Name: NSProcessInfo
-  SwiftName: ProcessInfo
+  SwiftBridge: FoundationEssentials.Date
+- Name: NSData
+  SwiftBridge: FoundationEssentials.Data
+- Name: NSURL
+  SwiftBridge: FoundationEssentials.URL
+- Name: NSUUID
+  SwiftBridge: FoundationEssentials.UUID
 - Name: NSBundle
   SwiftName: Bundle
-- Name: NSFileManager
-  SwiftName: FileManager
 - Name: NSNotificationCenter
   SwiftName: NotificationCenter
 - Name: NSUserDefaults
@@ -70,10 +72,24 @@ Classes:
 Typedefs:
 - Name: NSTimeInterval
   SwiftName: TimeInterval
+- Name: NSNotificationName
+  SwiftName: NSNotification.Name
+- Name: NSRunLoopMode
+  SwiftName: RunLoop.Mode
 Tags:
-- Name: NSComparisonResult
-  SwiftName: ComparisonResult
 - Name: NSStringCompareOptions
   SwiftName: NSString.CompareOptions
+- Name: NSStringEnumerationOptions
+  SwiftName: NSString.EnumerationOptions
+- Name: NSTimeZoneNameStyle
+  SwiftName: NSTimeZone.NameStyle
+- Name: NSLocaleLanguageDirection
+  SwiftName: NSLocale.LanguageDirection
 - Name: NSStringEncodingConversionOptions
   SwiftName: NSString.EncodingConversionOptions
+- Name: NSXMLNode
+  SwiftName: XMLNode
+- Name: NSXMLElement
+  SwiftName: XMLElement
+- Name: NSXMLDocument
+  SwiftName: XMLDocument

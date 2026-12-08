@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # build-overlay.sh NAME "SRCS" [swiftc args...]: builds OUT/libswiftNAME.dylib and its module.
 # env: ARCH SWIFTC CLANG SYSROOT RESDIR OUT LD WORK SWIFTSRC OVSHIMS OBJCFLAGS, UNDERLYING=1 for overlays
 set -e
@@ -16,7 +17,7 @@ for s in $SRCS; do
       o=$G/$(basename "${s%.gyb}")
       python3 "$SWIFTSRC/utils/gyb" -DCMAKE_SIZEOF_VOID_P=8 -o "$o" "$s"
       srcs="$srcs $o" ;;
-    *.m|*.mm|*.c)
+    *.m|*.mm|*.c|*.s)
       o=$G/$(basename "$s").o
       $CLANG -c -target "$ARCH-apple-macosx13.0" -isysroot "$SYSROOT" -O2 -fPIC $OBJCFLAGS \
         -I "$OVSHIMS" -I "$SWIFTSRC/include" -I "$WORK/core/include" -I "$SWIFTSRC/stdlib/public/SwiftShims" \

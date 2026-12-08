@@ -1,0 +1,69 @@
+diff -ru a/Foundation.swift b/Foundation.swift
+--- a/Foundation.swift	2026-11-26 09:21:20.283767236 -0500
++++ b/Foundation.swift	2026-11-26 09:21:20.286296386 -0500
+@@ -12,7 +12,7 @@
+ 
+ @_exported import Foundation // Clang module
+ import CoreFoundation
+-import CoreGraphics
++// pd: CGFloat lives in the CoreFoundation overlay here
+ 
+ //===----------------------------------------------------------------------===//
+ // NSObject
+@@ -180,7 +180,7 @@
+ public
+ func NSLocalizedString(_ key: String,
+                        tableName: String? = nil,
+-                       bundle: Bundle = Bundle.main,
++                       bundle: Bundle = Bundle.main,
+                        value: String = "",
+                        comment: String) -> String {
+   return bundle.localizedString(forKey: key, value:value, table:tableName)
+diff -ru a/NSFastEnumeration.swift b/NSFastEnumeration.swift
+--- a/NSFastEnumeration.swift	2026-11-26 09:21:20.294000583 -0500
++++ b/NSFastEnumeration.swift	2026-11-26 09:21:20.294812460 -0500
+@@ -86,11 +86,5 @@
+     }
+ }
+ 
+-extension NSEnumerator : Sequence {
+-    /// Return an *iterator* over the *enumerator*.
+-    ///
+-    /// - Complexity: O(1).
+-    public func makeIterator() -> NSFastEnumerationIterator {
+-        return NSFastEnumerationIterator(self)
+-    }
+-}
++// pd: NSEnumerator does not adopt NSFastEnumeration in PD Foundation yet
++
+--- a/Publishers+Timer.swift
++++ b/Publishers+Timer.swift
+@@ -214,7 +214,7 @@
+                     timeInterval: parent?.interval ?? 0,
+                     target: self,
+                     selector: #selector(timerFired),
+-                    userInfo: nil,
++                    userInfo: NSNull(),
+                     repeats: true
+                 )
+ 
+--- a/Schedulers+RunLoop.swift
++++ b/Schedulers+RunLoop.swift
+@@ -146,7 +146,7 @@
+ 
+     public func schedule(options: SchedulerOptions?,
+                          _ action: @escaping () -> Void) {
+-        self.perform(action)
++        self.perform(#selector(self.runLoopScheduled), with: _CombineRunLoopAction(action), afterDelay: 0)
+     }
+     
+     public func schedule(after date: SchedulerTimeType,
+@@ -167,7 +167,7 @@
+         }
+ 
+         timer.tolerance = tolerance.timeInterval
+-        self.add(timer, forMode: .default)
++        self.add(timer, forMode: RunLoop.Mode(rawValue: "kCFRunLoopDefaultMode"))
+ 
+         return AnyCancellable(timer.invalidate)
+     }
