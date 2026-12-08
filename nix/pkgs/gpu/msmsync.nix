@@ -1,0 +1,47 @@
+{
+  stdenv,
+  lib,
+  darwinCrossToolchain,
+  nativeLd,
+  libSystem,
+  appleSdk,
+  libdrmSrc,
+  targetTriple ? "arm64-apple-darwin20.4",
+  ...
+}:
+
+# msmsync: PDDRMmsm's binary syncobjs on raw ioctls, no mesa or libdrm
+# drm.h from libdrm's copy of the uapi, msm_drm.h from the driver's own
+stdenv.mkDerivation {
+  pname = "puredarwin-msmsync";
+  version = "0.1";
+
+  src = libdrmSrc;
+  dontConfigure = true;
+
+  buildPhase = ''
+    runHook preBuild
+    SDK="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+    ${darwinCrossToolchain}/bin/${targetTriple}-clang \
+      -isysroot "$SDK" -mmacosx-version-min=26.5 -O2 -Wall \
+      -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector \
+      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/PDDRMmsm/include/uapi/drm} -Iinclude/drm \
+      -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-platform_version,macos,26.5,26.5 \
+      ${../../../src/Tools/msm-drm/msmsync.c} -o msmsync -lSystem
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    install -Dm755 msmsync $out/usr/sbin/msmsync
+  '';
+
+  dontFixup = true;
+
+  meta = with lib; {
+    description = "msm drm syncobj check";
+    license = licenses.mpl20;
+    platforms = platforms.unix;
+  };
+}

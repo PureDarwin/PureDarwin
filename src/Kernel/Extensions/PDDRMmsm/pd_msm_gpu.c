@@ -74,7 +74,7 @@ selftest_box(struct pd_msm_dev *mdev)
     iova = ib->iova;
     struct pd_msm_bo *submit_bos[] = { fb, ib };
     wmb();
-    if ((error = pd_msm_gpu_submit(mdev, NULL, &iova, &n, 1, submit_bos, nitems(submit_bos), &seqno)) != 0) {
+    if ((error = pd_msm_gpu_submit(mdev, NULL, &iova, &n, 1, submit_bos, nitems(submit_bos), NULL, &seqno)) != 0) {
         printf("pd msm: selftest: box: submit %d\n", error);
         return;
     }
@@ -106,7 +106,7 @@ selftest(struct pd_msm_dev *mdev)
     iova = ib->iova;
     struct pd_msm_bo *submit_bos[] = { ib, dst };
     wmb();
-    error = pd_msm_gpu_submit(mdev, NULL, &iova, &n, 1, submit_bos, nitems(submit_bos), &seqno);
+    error = pd_msm_gpu_submit(mdev, NULL, &iova, &n, 1, submit_bos, nitems(submit_bos), NULL, &seqno);
     if (error != 0) {
         printf("pd msm: selftest: submit %d\n", error);
         return;
@@ -205,6 +205,7 @@ pd_msm_gpu_init(struct pd_msm_dev *mdev)
 
 	mutex_init(&g->lock);
 	mutex_init(&g->start_lock);
+	pd_msm_fence_init(mdev);
 	g->va_next = mdev->info->va_start;
 	g->mmio = devm_platform_ioremap_resource(mdev->pdev, 0);
 	if (IS_ERR(g->mmio)) {
@@ -272,7 +273,8 @@ ring_wait_progress(struct pd_msm_dev *mdev, u32 observed, u64 remaining_ns)
 
 int
 pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
-    const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, u32 *seqno)
+    const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, struct dma_fence *fence,
+    u32 *seqno)
 {
 	struct pd_msm_gpu *g = &mdev->gpu;
     const u64 budget_ns = 1000000000ull;
@@ -315,10 +317,16 @@ pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_
             g->seqno = candidate;
             g->last_ctx = file;
             *seqno = candidate;
+            // still under gpu.lock, so the fences go on the list in ring order
+            if (fence != NULL)
+                pd_msm_fence_arm(mdev, fence, candidate);
         }
         
         mutex_unlock(&g->lock);
         
+        // the interrupt for this seqno may have come before the fence was on the list
+        if (error == 0 && fence != NULL)
+            pd_msm_fence_retire(mdev);
         if (error != -EAGAIN)
             return error;
         
@@ -382,8 +390,8 @@ pd_msm_gpu_wait_irq(struct pd_msm_dev *mdev, u32 target, s64 timeout_ns)
 
 
 // IRQ waits where supported or polling
-int
-pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns)
+static int
+gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns)
 {
     struct pd_msm_gpu *g = &mdev->gpu;
     
@@ -424,6 +432,17 @@ pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns)
 	return (0);
 }
 
+// a generation without the fence interrupt (a3xx) retires its submits' fences here too
+int
+pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns)
+{
+    int error = gpu_wait(mdev, seqno, timeout_ns);
+
+    if (error == 0)
+        pd_msm_fence_retire(mdev);
+    return (error);
+}
+
 int
 pd_msm_gpu_shutdown(struct pd_msm_dev *mdev)
 {
@@ -440,6 +459,8 @@ pd_msm_gpu_shutdown(struct pd_msm_dev *mdev)
     pdos_wait_unlock(state);
     
     mutex_unlock(&g->lock);
+    // submits are refused from here on: every fence still armed signals now, with the error
+    pd_msm_fence_retire(mdev);
     
     // detach IRQ here while startup remains excluded
     // Don't hold gpu.lock or pdos_wait_lock() across IRQ removal

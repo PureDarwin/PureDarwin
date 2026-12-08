@@ -6,6 +6,7 @@
 #include <linux/types.h>
 #include <linux/mutex.h>
 #include <linux/list.h>
+#include <linux/spinlock.h>
 #include <linux/clk.h>
 #include <linux/platform_device.h>
 
@@ -31,6 +32,9 @@ struct pd_msm_bo {
 
 struct pd_msm_dev;
 struct drm_file;
+struct dma_fence;
+struct drm_syncobj;
+struct drm_msm_gem_submit;
 
 // an iommu kind the gpu can sit behind, picked by the compatible of the node its iommus names
 struct pd_msm_iommu {
@@ -102,6 +106,10 @@ struct pd_msm_gpu {
     // protected by pdos_wait_lock()
     unsigned int                active_ops;
     char                        drain_event;
+    // pd_msm_sync.c: the armed fences the gpu has not passed yet, in ring order, under fence_lock
+    spinlock_t                  fence_lock;
+    struct list_head            fences;
+    u64                         fence_context;
 };
 
 struct pd_msm_dev {
@@ -143,13 +151,33 @@ struct pd_msm_bo *pd_msm_fb_bo(u32 *width, u32 *height, u32 *pitch);
 // pd_msm_gpu.c: what every generation shares
 int pd_msm_gpu_init(struct pd_msm_dev *mdev);
 int pd_msm_gpu_start(struct pd_msm_dev *mdev);
+// fence, from pd_msm_fence_new or NULL, is armed as the submit's seqno once it is on the ring
 int pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct drm_file *file, const u64 *ib_iova,
-    const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, u32 *seqno);
+    const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, struct dma_fence *fence,
+    u32 *seqno);
 u32 pd_msm_gpu_completed(struct pd_msm_dev *mdev);
 // waits for seqno up to timeout_ns, 0 or -ETIMEDOUT
 int pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns);
 int pd_msm_iommu_map(struct pd_msm_dev *mdev, u64 iova, u64 phys, size_t size);
 void pd_msm_iommu_unmap(struct pd_msm_dev *mdev, u64 iova, size_t size);
+
+// pd_msm_sync.c: a dma_fence per submit, signalled as the gpu passes it or with fence_error once
+// the gpu is stopped, and the submit ioctl's binary syncobjs
+#define PD_MSM_MAX_SYNCOBJS	1024
+struct pd_msm_submit_sync {
+	struct dma_fence	*fence;		// this submit's, from pd_msm_fence_new
+	struct drm_syncobj	**out, **reset;
+	u32			nout, nreset;
+};
+void pd_msm_fence_init(struct pd_msm_dev *mdev);
+struct dma_fence *pd_msm_fence_new(struct pd_msm_dev *mdev);
+void pd_msm_fence_arm(struct pd_msm_dev *mdev, struct dma_fence *f, u32 seqno);
+void pd_msm_fence_put(struct dma_fence *f);
+void pd_msm_fence_retire(struct pd_msm_dev *mdev);
+int pd_msm_sync_prepare(struct pd_msm_dev *mdev, struct drm_file *file, const struct drm_msm_gem_submit *req,
+    struct pd_msm_submit_sync *s);
+void pd_msm_sync_commit(struct pd_msm_submit_sync *s);
+void pd_msm_sync_release(struct pd_msm_submit_sync *s);
 
 // the generations
 extern const struct pd_msm_gpu_funcs pd_msm_a3xx_funcs;

@@ -748,6 +748,7 @@ a6xx_fence_irq(int irq, void *arg)
     state = pdos_wait_lock();
     pdos_wakeup(&g->fence_event, 1); // wake all fence waiters
     pdos_wait_unlock(state);
+    pd_msm_fence_retire(mdev);      // and the submits' dma_fences
     
     return IRQ_HANDLED;
 }
@@ -890,6 +891,7 @@ out:
             pdos_wait_unlock(state);
             
             mutex_unlock(&g->lock);
+            pd_msm_fence_retire(mdev);
             
             dev_err(dev,
                     "a6xx: startup failed: %d. IRQ cleanup failed: %d. Device disabled\n",

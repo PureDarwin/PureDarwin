@@ -18,6 +18,10 @@ extern long fake_bos;
 // the rest of the driver, as far as these two files reach
 int pd_msm_stage(void) { return (0); }
 
+// pd_msm_sync.c: the fence interrupt retires the submits' dma_fences after waking the waiters
+static long sRetires;
+void pd_msm_fence_retire(struct pd_msm_dev *mdev) { sRetires++; }
+
 static int sGmuMaps;
 int
 pd_msm_smmu500_gmu_map(void *priv, u32 gmu_va, u64 phys, size_t size)
@@ -513,13 +517,16 @@ TEST(fence_irq_acks_and_wakes_waiters)
     CHECK(F.mdev.gpu.irq_fences);
 
     fake_reg_set(F.gpuw, RBBM_INT_0_STATUS * 4, 0);
+    sRetires = 0;
     CHECK_EQ(fake_irq_fire(), IRQ_NONE);
     CHECK_EQ(sWakeups, 0);
+    CHECK_EQ(sRetires, 0);
 
     fake_reg_set(F.gpuw, RBBM_INT_0_STATUS * 4, INT0_CACHE_FLUSH_TS);
     CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
     CHECK_EQ(fake_reg(F.gpuw, RBBM_INT_CLEAR_CMD * 4), INT0_CACHE_FLUSH_TS);
     CHECK_EQ(sWakeups, 1);
+    CHECK_EQ(sRetires, 1);
 }
 
 // enough submissions to lap the ring several times, every fence seen in order

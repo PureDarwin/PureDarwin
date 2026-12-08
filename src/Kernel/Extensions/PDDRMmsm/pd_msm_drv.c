@@ -14,6 +14,7 @@
 #include <drm/drm_file.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_ioctl.h>
+#include <drm/drm_syncobj.h>
 #include <drm/drm_vma_manager.h>
 #include <drm/msm_drm.h>
 
@@ -242,6 +243,7 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	struct drm_msm_gem_submit_bo *ubos = NULL;
 	struct drm_msm_gem_submit_cmd *ucmds = NULL;
 	struct pd_msm_bo **bos = NULL;
+	struct pd_msm_submit_sync sync = { 0 };
 	u64 ib_iova[MAX_SUBMIT_CMDS];
 	u32 ib_dwords[MAX_SUBMIT_CMDS];
 	int nib = 0, error = 0;
@@ -249,8 +251,9 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 
 	if ((req->flags & MSM_PIPE_ID_MASK) != MSM_PIPE_3D0)
 		return (-EINVAL);
-	// fence fds, syncobjs and userspace seqnos are not offered yet
-	if ((req->flags & ~(MSM_PIPE_ID_MASK | MSM_SUBMIT_NO_IMPLICIT)) != 0)
+	// binary syncobjs only: fence fds, timeline points and userspace seqnos are not offered yet
+	if ((req->flags & ~(MSM_PIPE_ID_MASK | MSM_SUBMIT_NO_IMPLICIT | MSM_SUBMIT_SYNCOBJ_IN |
+	    MSM_SUBMIT_SYNCOBJ_OUT)) != 0)
 		return (-EINVAL);
 	if (req->nr_bos > MAX_SUBMIT_BOS || req->nr_cmds > MAX_SUBMIT_CMDS)
 		return (-EINVAL);
@@ -313,10 +316,16 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 		ib_dwords[nib] = c->size / 4;
 		nib++;
 	}
-	error = pd_msm_gpu_submit(mdev, file, ib_iova, ib_dwords, nib, bos, req->nr_bos, &seqno);
-	if (error == 0)
-        req->fence = seqno;
+	// after the submit itself checked out: the in syncobjs are waited on here
+	if ((error = pd_msm_sync_prepare(mdev, file, req, &sync)) != 0)
+		goto out;
+	error = pd_msm_gpu_submit(mdev, file, ib_iova, ib_dwords, nib, bos, req->nr_bos, sync.fence, &seqno);
+	if (error == 0) {
+		req->fence = seqno;
+		pd_msm_sync_commit(&sync);
+	}
 out:
+	pd_msm_sync_release(&sync);
 	for (u32 i = 0; bos != NULL && i < req->nr_bos; i++) {
 		if (bos[i] != NULL)
 			drm_gem_object_put(&bos[i]->base);
@@ -471,7 +480,8 @@ pd_msm_postclose(struct drm_device *drm, struct drm_file *file)
 DEFINE_DRM_GEM_FOPS(pd_msm_fops);
 
 static const struct drm_driver pd_msm_driver = {
-	.driver_features = DRIVER_GEM | DRIVER_RENDER,
+	// the generic syncobj ioctls come from the drm core. binary ones only, timelines wait for VM_BIND
+	.driver_features = DRIVER_GEM | DRIVER_RENDER | DRIVER_SYNCOBJ,
 	.open = pd_msm_open,
 	.postclose = pd_msm_postclose,
 	.ioctls = pd_msm_ioctls,
