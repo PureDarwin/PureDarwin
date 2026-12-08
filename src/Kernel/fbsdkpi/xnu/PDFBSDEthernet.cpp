@@ -11,6 +11,9 @@
 #include "pd_fbsd_os.h"
 #include "pd_fbsd_attach.h"
 #include "pd_fbsd_driver.h"
+#if defined(PDFBSD_FDT) || defined(PDFBSD_PLATFORM)
+#include "pd_fbsd_dt.h"
+#endif
 #ifdef PDFBSD_USB
 #include <IOKit/usb/IOUSBInterface.h>
 #include "pd_fbsd_usb.h"
@@ -27,8 +30,12 @@ static IOLock *sTxLock;
 bool
 PDFBSD_CLASS::start(IOService *provider)
 {
-	if (!super::start(provider))
+	IOLog(PDFBSD_STR(PDFBSD_CLASS) ": starting on %s\n", provider->getName());
+	if (!super::start(provider)) {
+		IOLog(PDFBSD_STR(PDFBSD_CLASS) ": %s did not start\n", PDFBSD_STR(PDFBSD_BASE));
 		return false;
+	}
+	IOLog(PDFBSD_STR(PDFBSD_CLASS) ": %s started\n", PDFBSD_STR(PDFBSD_BASE));
 
 #ifdef PDFBSD_USB
 	fUSBInterface = OSDynamicCast(IOUSBInterface, provider);
@@ -42,6 +49,48 @@ PDFBSD_CLASS::start(IOService *provider)
 	fUSBDev = pdusb_open(fUSBInterface);
 	if (fUSBDev == NULL)
 		return false;
+#elif defined(PDFBSD_FDT)
+	// a platform expert nub is its own device tree entry
+	if (!provider->inPlane(gIODTPlane)) {
+		IOLog(PDFBSD_STR(PDFBSD_CLASS) ": the provider is not in the device tree\n");
+		return false;
+	}
+	fNub = provider;
+	fNub->retain();
+	bzero(&fPlatform, sizeof(fPlatform));
+	fPlatform.nub = fNub;
+	fPlatform.node = fNub;
+	pd_dt_reg(fNub, &fPlatform);
+	OSArray *specs = OSDynamicCast(OSArray, fNub->getProperty(gIOInterruptSpecifiersKey));
+	fPlatform.nirq = specs != NULL ? specs->getCount() : 0;
+	pd_dt_gic_intids(fNub, PDFBSD_STR(PDFBSD_CLASS));
+	IOLog(PDFBSD_STR(PDFBSD_CLASS) ": %s, %d register windows, %d interrupts\n",
+		fNub->getName(gIODTPlane), fPlatform.nmem, fPlatform.nirq);
+	for (int i = 0; i < fPlatform.nmem; i++)
+		IOLog(PDFBSD_STR(PDFBSD_CLASS) ":   reg %d: 0x%llx size 0x%llx\n", i,
+			fPlatform.mem_phys[i], fPlatform.mem_size[i]);
+#elif defined(PDFBSD_PLATFORM)
+	// the provider stands in for a device-tree node: it carries the node's interrupts and names
+	// the node in pd,dt-path
+	{
+		OSString *path = OSDynamicCast(OSString, provider->getProperty("pd,dt-path"));
+		IORegistryEntry *node = path != NULL ? IORegistryEntry::fromPath(path->getCStringNoCopy()) : NULL;
+		if (node == NULL) {
+			IOLog(PDFBSD_STR(PDFBSD_CLASS) ": the provider names no device tree node\n");
+			return false;
+		}
+		fNub = provider;
+		fNub->retain();
+		fNode = node;
+		bzero(&fPlatform, sizeof(fPlatform));
+		fPlatform.nub = fNub;
+		fPlatform.node = fNode;
+		pd_dt_reg(fNode, &fPlatform);
+		OSArray *specs = OSDynamicCast(OSArray, fNub->getProperty(gIOInterruptSpecifiersKey));
+		fPlatform.nirq = specs != NULL ? specs->getCount() : 0;
+		IOLog(PDFBSD_STR(PDFBSD_CLASS) ": %s, %d register windows, %d interrupts\n",
+			path->getCStringNoCopy(), fPlatform.nmem, fPlatform.nirq);
+	}
 #else
 	fPCI = OSDynamicCast(IOPCIDevice, provider);
 	if (fPCI == NULL)
@@ -67,6 +116,10 @@ PDFBSD_CLASS::start(IOService *provider)
 #ifdef PDFBSD_USB
 	pd_fbsd_usb_install();
 	fIfp = pd_fbsd_attach_usb(fUSBDev);
+#elif defined(PDFBSD_FDT)
+	fIfp = pd_fbsd_attach_platform_net(&fPlatform);
+#elif defined(PDFBSD_PLATFORM)
+	fIfp = pd_fbsd_attach_platform_wlan(&fPlatform);
 #else
 	fIfp = pd_fbsd_attach_pci(fPCI);
 #endif
@@ -77,6 +130,11 @@ PDFBSD_CLASS::start(IOService *provider)
 		pdusb_close(fUSBDev);
 		fUSBDev = NULL;
 		fUSBInterface->close(this);
+#elif defined(PDFBSD_FDT)
+		OSSafeReleaseNULL(fNub);
+#elif defined(PDFBSD_PLATFORM)
+		OSSafeReleaseNULL(fNub);
+		OSSafeReleaseNULL(fNode);
 #else
 		fPCI->close(this);
 #endif
@@ -147,6 +205,12 @@ PDFBSD_CLASS::stop(IOService *provider)
 		fPCI->close(this);
 		OSSafeReleaseNULL(fPCI);
 	}
+#if defined(PDFBSD_FDT) || defined(PDFBSD_PLATFORM)
+	OSSafeReleaseNULL(fNub);
+#endif
+#ifdef PDFBSD_PLATFORM
+	OSSafeReleaseNULL(fNode);
+#endif
 #ifdef PDFBSD_USB
 	if (fUSBDev != NULL) {
 		pdusb_close(fUSBDev);

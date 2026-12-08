@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 
 #include <drm/drm_device.h>
+#include <drm/drm_file.h>
 
 #include "../../pd_dri_cdev.h"
 
@@ -19,6 +20,10 @@
 struct pd_dri_inode {
 	uint32_t magic;
 	unsigned int minor;
+	// on the drm file's event queue once polled, it wakes the open's selects
+	wait_queue_t wake;
+	void *waker;
+	bool queued;
 };
 #define PD_DRI_INODE_MAGIC	0x70646969
 
@@ -79,6 +84,8 @@ pd_dri_close(void *cookie)
 	struct pd_dri_inode *pi = (struct pd_dri_inode *)filp->f_vnode;
 
 	linux_set_current(curthread);
+	if (pi->queued)
+		remove_wait_queue(&((struct drm_file *)filp->private_data)->event_wait, &pi->wake);
 	if (filp->f_op->release != NULL)
 		filp->f_op->release((struct inode *)pi, filp);
 	kfree(filp);
@@ -144,16 +151,33 @@ pd_dri_ioctl(void *cookie, unsigned int cmd, void *data, size_t len)
 	return (int)-ret;
 }
 
-// readiness only, a select without events polls again
 static int
-pd_dri_poll(void *cookie, int which, void *wql)
+pd_dri_wake(wait_queue_t *wq, unsigned int mode, int flags, void *key)
+{
+	struct pd_dri_inode *pi = container_of(wq, struct pd_dri_inode, wake);
+
+	pd_dri_wakeup(pi->waker);
+	return 0;
+}
+
+// readiness, and from the first poll on drm's event queue wakes the open's waiters
+static int
+pd_dri_poll(void *cookie, int which, void *waker)
 {
 	struct linux_file *filp = cookie;
+	struct pd_dri_inode *pi = (struct pd_dri_inode *)filp->f_vnode;
+	struct drm_file *file = filp->private_data;
 	unsigned int mask;
 
 	if (filp->f_op->poll == NULL)
 		return 1;
 	linux_set_current(curthread);
+	if (!pi->queued && file != NULL) {
+		pi->waker = waker;
+		pi->wake.func = pd_dri_wake;
+		add_wait_queue(&file->event_wait, &pi->wake);
+		pi->queued = true;
+	}
 	mask = filp->f_op->poll(filp, NULL);
 	return (mask & (POLLIN | POLLRDNORM | POLLOUT)) != 0;
 }

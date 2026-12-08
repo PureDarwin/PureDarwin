@@ -12,6 +12,7 @@
 #include <IOKit/network/IOOutputQueue.h>
 
 #include "pd_fbsd_xnu.h"
+#include "pd_fbsd_attach.h"
 
 // wifi drivers sit on IO80211Controller, which answers the apple80211 requests
 #ifdef PDFBSD_WLAN
@@ -61,6 +62,15 @@ private:
 	bool publishMedia();
 
 	IOPCIDevice			*fPCI;
+#if defined(PDFBSD_FDT) || defined(PDFBSD_PLATFORM)
+	// a device-tree nub, its windows and interrupts handed to the driver's glue
+	IOService			*fNub;
+	struct pd_fbsd_platform	fPlatform;
+#endif
+#ifdef PDFBSD_PLATFORM
+	// the device-tree node the provider stands in for
+	IORegistryEntry		*fNode;
+#endif
 #ifdef PDFBSD_USB
 	// a usb driver runs on an interface, through the pdusb handle
 	IOService			*fUSBInterface;

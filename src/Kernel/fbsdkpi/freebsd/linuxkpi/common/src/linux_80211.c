@@ -115,7 +115,13 @@ SYSCTL_BOOL(_compat_linuxkpi_80211, OID_AUTO, order_scanlist, CTLFLAG_RW,
     &lkpi_order_scanlist, 0, "Enable LinuxKPI 802.11 scan list shuffeling");
 
 #if defined(LKPI_80211_HW_CRYPTO)
+#ifdef __PUREDARWIN__
+// pd: a per-kext global, so a driver whose firmware drops protected frames it holds no key for
+// (wcn36xx) turns it on from its glue
+bool lkpi_hwcrypto = false;
+#else
 static bool lkpi_hwcrypto = false;
+#endif
 SYSCTL_BOOL(_compat_linuxkpi_80211, OID_AUTO, hw_crypto, CTLFLAG_RDTUN,
     &lkpi_hwcrypto, 0, "Enable LinuxKPI 802.11 hardware crypto offload");
 

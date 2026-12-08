@@ -25,8 +25,8 @@ struct pd_dri_ops {
 	long (*read)(void *cookie, void *buffer, size_t size, int nonblock);
 	// data is the kernel copy of the ioctl argument, len its size
 	int (*ioctl)(void *cookie, unsigned int cmd, void *data, size_t len);
-	// select: nonzero when ready, otherwise records the waiter
-	int (*poll)(void *cookie, int which, void *wql);
+	// select: nonzero when ready. waker is what pd_dri_wakeup takes once there are events
+	int (*poll)(void *cookie, int which, void *waker);
 	// the physical pages behind a gem mmap offset, and their WIMG cache mode.
 	// release, if set, runs once the last mapping of those pages is gone
 	int (*mmap_pages)(void *cookie, off_t offset, size_t size, int prot,
@@ -47,6 +47,8 @@ struct pd_dri_platform {
 };
 
 int pd_dri_register(const struct pd_dri_ops *ops);
+// wakes select and kqueue waiters on the open a poll's waker names
+void pd_dri_wakeup(void *waker);
 // both live in PDDRMDri.kext, shared by every drm kext
 int pd_dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	const struct pd_dri_pci *pci);

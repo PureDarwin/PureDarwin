@@ -1864,6 +1864,10 @@ linux_dma_trie_free(struct pctrie *ptree, void *node)
 
 #ifdef PD_LINUXKPI
 int pd_bus_dma_tag_has_mapper(bus_dma_tag_t tag);
+// pd: set by a driver whose device does not snoop the cpu caches (the msm8916 wcnss dxe): its
+// coherent memory is mapped uncached and 1:1 streaming mappings are cleaned and invalidated by
+// physical address on unmap too
+int pd_dma_noncoherent;
 #endif
 
 PCTRIE_DEFINE(LINUX_DMA, lkpi_dma_obj, dma_addr, linux_dma_trie_alloc,
@@ -1989,6 +1993,22 @@ lkpi_dma_unmap(struct device *dev, dma_addr_t dma_addr, size_t len,
 
 	priv = dev->dma_priv;
 
+#if defined(PD_LINUXKPI) && defined(__aarch64__)
+	// pd: a 1:1 mapping has no busdma object, the device may have written the range
+	if (pd_dma_noncoherent && (attrs & DMA_ATTR_SKIP_CPU_SYNC) == 0) {
+		extern void pdos_dma_sync_phys(uint64_t, size_t);
+
+		DMA_PRIV_LOCK(priv);
+		obj = pctrie_is_empty(&priv->ptree) ? NULL :
+		    LINUX_DMA_PCTRIE_LOOKUP(&priv->ptree, dma_addr);
+		DMA_PRIV_UNLOCK(priv);
+		if (obj == NULL) {
+			pdos_dma_sync_phys(dma_addr, len);
+			return;
+		}
+	}
+#endif
+
 	if (pctrie_is_empty(&priv->ptree))
 		return;
 
@@ -2064,7 +2084,12 @@ linux_dma_alloc_coherent(struct device *dev, size_t size,
 	/* Always zero the allocation. */
 	flag |= M_ZERO;
 	mem = kmem_alloc_contig(size, flag & GFP_NATIVE_MASK, 0, high,
-	    align, 0, VM_MEMATTR_DEFAULT);
+	    align, 0,
+#ifdef PD_LINUXKPI
+	    // pd: a device that does not snoop gets an uncached view of its coherent memory
+	    pd_dma_noncoherent ? VM_MEMATTR_WRITE_COMBINING :
+#endif
+	    VM_MEMATTR_DEFAULT);
 	if (mem != NULL) {
 		*dma_handle = linux_dma_map_phys_common(dev, vtophys(mem), size,
 		    priv->dmat_coherent);

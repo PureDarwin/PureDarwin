@@ -355,6 +355,65 @@ _fbsd_init_hardware_pci(driver_t *drivers[])
 	return B_OK;
 }
 
+// the device-tree device pd_fbsd_attach_platform_net has pending, for the driver's glue
+static const struct pd_fbsd_platform *sPendingPlatform;
+
+const struct pd_fbsd_platform *
+pd_fbsd_pending_platform(void)
+{
+	return sPendingPlatform;
+}
+
+// called from the driver's __haiku_init_hardware while pd_fbsd_attach_platform_net has a
+// device pending, the driver's glue answers bus resources and ofw lookups from that node
+status_t
+_fbsd_init_hardware_platform(driver_t *drivers[])
+{
+	if (sPendingPlatform == NULL)
+		return B_NOT_SUPPORTED;
+
+	device_t root;
+	status_t status = init_root_device(&root, BUS_pci);
+	if (status != B_OK)
+		return status;
+
+	struct device probe = {};
+	probe.parent = root;
+	probe.root = root;
+	driver_t *driver = __haiku_probe_drivers(&probe, drivers);
+	if (driver == NULL) {
+		dprintf("%s: no driver claimed the platform device\n", gDriverName);
+		device_delete_child(NULL, root);
+		return B_NOT_SUPPORTED;
+	}
+
+	device_t device = device_add_child(root, NULL, 0);
+	if (device == NULL) {
+		device_delete_child(NULL, root);
+		return B_NO_MEMORY;
+	}
+	strlcpy(device->device_name, driver->name, sizeof(device->device_name));
+	if (device_set_driver(device, driver) != 0) {
+		device_delete_child(NULL, root);
+		return B_ERROR;
+	}
+
+	int32 before = gDeviceCount;
+	mtx_lock(&Giant);
+	if (device->methods.device_probe(device) >= 0 && device_attach(device) == 0) {
+		dprintf("%s: attached %s\n", gDriverName, device_get_nameunit(device));
+	} else {
+		dprintf("%s: platform probe or attach failed\n", gDriverName);
+		mtx_unlock(&Giant);
+		device_delete_child(NULL, root);
+		return B_ERROR;
+	}
+	mtx_unlock(&Giant);
+	sAttachedDevice = device;
+	sAttached = newest_unclaimed(root, before);
+	return sAttached != NULL ? B_OK : B_ERROR;
+}
+
 // the usb shim's entry points, set by pd_fbsd_usb_install so pci-only kexts link without it
 status_t (*pd_usb_register_hook)(void *dev);
 void (*pd_usb_unregister_hook)(void);
@@ -491,6 +550,20 @@ pd_fbsd_attach_pci_device(void *pcidev)
 	return sAttachedDevice;
 }
 
+// a plain FreeBSD network driver on a device-tree node, returns the ifnet or NULL
+void *
+pd_fbsd_attach_platform_net(const struct pd_fbsd_platform *pd)
+{
+	if (pd_fbsd_init() != 0)
+		return NULL;
+	sPendingPlatform = pd;
+	sAttached = NULL;
+	__haiku_init_hardware();
+	sPendingPlatform = NULL;
+	pd_fbsd_claim_slot(sAttached);
+	return sAttached;
+}
+
 // a newbus device to stand behind a linux platform device's struct device
 device_t
 pd_platform_bsddev(const char *name, const char *desc)
@@ -522,6 +595,38 @@ pd_fbsd_attach_platform_device(const struct pd_fbsd_platform *pd)
 	dev = pd_lkpi_platform_attach(pd);
 	mtx_unlock(&Giant);
 	return dev;
+}
+
+// the newbus device behind a linux platform device, from the kext's linuxkpi
+extern device_t pd_lkpi_platform_bsddev(void *dev) __attribute__((weak));
+
+// a linux wifi driver on a device-tree node: the platform probe, then the vap setup the pci
+// path does, returns the ifnet or NULL
+void *
+pd_fbsd_attach_platform_wlan(const struct pd_fbsd_platform *pd)
+{
+	int32 before = gDeviceCount;
+	void *dev;
+	device_t bsd;
+	int error;
+
+	if (pd_lkpi_platform_bsddev == NULL)
+		return NULL;
+	dev = pd_fbsd_attach_platform_device(pd);
+	if (dev == NULL)
+		return NULL;
+	bsd = pd_lkpi_platform_bsddev(dev);
+	mtx_lock(&Giant);
+	error = pd_fbsd_wlan_setup(bsd);
+	mtx_unlock(&Giant);
+	if (error != 0) {
+		dprintf("%s: platform wlan setup failed\n", gDriverName);
+		return NULL;
+	}
+	sAttachedDevice = bsd;
+	sAttached = newest_unclaimed(bsd != NULL ? bsd->root : NULL, before);
+	pd_fbsd_claim_slot(sAttached);
+	return sAttached;
 }
 
 // runs the driver's shutdown method, a gpu driver puts its firmware to rest there

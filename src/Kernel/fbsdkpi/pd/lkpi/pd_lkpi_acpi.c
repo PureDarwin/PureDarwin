@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // acpi for linuxkpi drivers: tables through the seam, the namespace not reachable yet
+#define PD_LKPI_ACPI_IMPL 1
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/malloc.h>

@@ -14,6 +14,7 @@ typedef unsigned int acpi_object_type;
 
 #define AE_OK 0
 #define AE_NOT_FOUND 5
+#define AE_NO_MEMORY 4
 #define ACPI_FAILURE(s) ((s) != AE_OK)
 #define ACPI_SUCCESS(s) ((s) == AE_OK)
 #define ACPI_TYPE_INTEGER 1
@@ -44,6 +45,8 @@ struct acpi_object_list {
 	union acpi_object *pointer;
 };
 
+// pd_lkpi_acpi.c, built into every linuxkpi driver, defines these two itself
+#ifndef PD_LKPI_ACPI_IMPL
 static inline acpi_status
 acpi_get_handle(acpi_handle parent, const char *path, acpi_handle *ret)
 {
@@ -55,6 +58,7 @@ acpi_evaluate_object(acpi_handle h, const char *path, struct acpi_object_list *a
 {
 	return (AE_NOT_FOUND);
 }
+#endif
 
 static inline union acpi_object *
 acpi_evaluate_dsm(acpi_handle h, const guid_t *guid, uint64_t rev, uint64_t func, union acpi_object *argv4)

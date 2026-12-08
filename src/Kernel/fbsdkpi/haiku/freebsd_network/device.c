@@ -157,16 +157,17 @@ driver_note_error(const char *line)
 static int
 driver_vprintf_etc(const char *extra, const char *format, va_list vl)
 {
-	char buf[256];
+	char buf[512];
 	int ret = pd_driver_vsnprintf != NULL ? pd_driver_vsnprintf(buf, sizeof(buf), format, vl)
 		: vsnprintf(buf, sizeof(buf), format, vl);
 
 	driver_note_error(buf);
 
+	// kprintf, not dprintf: dprintf only prints under fbsdkpi_debug and dev_err, dev_warn and the rest come through here
 	if (extra)
-		dprintf("[%s] (%s) %s", gDriverName, extra, buf);
+		kprintf("[%s] (%s) %s", gDriverName, extra, buf);
 	else
-		dprintf("[%s] %s", gDriverName, buf);
+		kprintf("[%s] %s", gDriverName, buf);
 
 	return ret;
 }
