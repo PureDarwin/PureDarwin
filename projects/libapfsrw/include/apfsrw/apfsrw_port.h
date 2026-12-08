@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 // Platform shim so the same apfsrw.c builds as a userspace library and inside apfs.kext.
 // One B-tree write path, validated against fsck_apfs. Everything below is behind APFSRW_KERNEL

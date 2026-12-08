@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 // Names as APFS hashes and compares them on case- and normalization-insensitive volumes
 // (spec p.78-79): canonical decomposition (NFD), full case folding when the volume folds case

@@ -116,7 +116,7 @@ jobs:
       - name: Hydra jobs evaluate
         run: |
           set -euo pipefail
-          for job in $(nix eval --raw .#hydraJobs --apply 'j: builtins.concatStringsSep " " (builtins.concatLists (map (g: map (n: g + "." + n) (builtins.attrNames j.${g})) (builtins.attrNames j)))'); do
+          for job in $(nix eval --raw .#hydraJobs --apply 'j: builtins.concatStringsSep " " (builtins.concatLists (map (g: if (j.${g}.type or null) == "derivation" then [ g ] else map (n: g + "." + n) (builtins.attrNames j.${g})) (builtins.attrNames j)))'); do
             nix eval --raw ".#hydraJobs.$job.drvPath" >/dev/null
             echo "ok    $job"
           done

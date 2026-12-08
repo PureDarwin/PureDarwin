@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 # Native regression harness, not a standalone build of the PD kernel or userland.
 set -euo pipefail
 if [[ $# != 1 ]]; then

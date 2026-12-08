@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 /* Exercises the real kernel library/port over a delayed-write buffer-cache model.
  * The fixture must be a disposable copy of an APFS container with a volume.

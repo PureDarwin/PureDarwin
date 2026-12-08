@@ -94,8 +94,7 @@ if(PUREDARWIN_ARCH MATCHES "^(arm64|aarch64)$")
     set(PUREDARWIN_ARM64 TRUE)
     set(PUREDARWIN_ARM32 FALSE)
 elseif(PUREDARWIN_ARCH MATCHES "^(armv6|armv7|arm)$")
-    # 32-bit ARM currently targets the ARM1176/ARMv6 userland as well as the
-    # BCM2835 kernel.
+    # 32-bit ARM currently targets the ARM1176/ARMv6 userland.
     set(PUREDARWIN_ARCH "armv6")
     set(PUREDARWIN_ARM64 FALSE)
     set(PUREDARWIN_ARM32 TRUE)

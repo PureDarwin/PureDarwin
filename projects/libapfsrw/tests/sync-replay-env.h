@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 // Host substitutes for the kernel APIs used by apfsrw_kern.c. The library and
 // its kernel I/O port are compiled unchanged, without an Apple SDK.

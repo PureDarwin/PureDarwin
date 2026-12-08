@@ -2,6 +2,11 @@ set(_puredarwin_prebuilt_libsystem_root "${PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT}")
 
 set(_puredarwin_prebuilt_libsystem_b "${_puredarwin_prebuilt_libsystem_root}/usr/lib/libSystem.B.dylib")
 set(_puredarwin_prebuilt_libsystem "${_puredarwin_prebuilt_libsystem_root}/usr/lib/libSystem.dylib")
+# an umbrella libSystem ships a flat stub to link against, its re-exports only resolve on the target
+if(EXISTS "${_puredarwin_prebuilt_libsystem_root}/usr/lib/libSystem.tbd")
+    set(_puredarwin_prebuilt_libsystem_b "${_puredarwin_prebuilt_libsystem_root}/usr/lib/libSystem.tbd")
+    set(_puredarwin_prebuilt_libsystem "${_puredarwin_prebuilt_libsystem_b}")
+endif()
 set(_puredarwin_prebuilt_libdyld "${_puredarwin_prebuilt_libsystem_root}/usr/lib/system/libdyld.dylib")
 set(_puredarwin_prebuilt_libsystem_kernel "${_puredarwin_prebuilt_libsystem_root}/usr/lib/system/libsystem_kernel.a")
 set(_puredarwin_prebuilt_libsyscall_traps "${_puredarwin_prebuilt_libsystem_root}/usr/lib/system/syscalls.a")

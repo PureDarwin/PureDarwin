@@ -13,6 +13,9 @@ derived work should credit it.
 The licence of any single file is the one stated in that file (its SPDX line
 and copyright notice). Nothing in this file changes the licence of any file.
 
+The people who wrote PureDarwin are named in AUTHORS, which is made from the git
+history (.mailmap merges the aliases).
+
 
 1. PureDarwin's own work
 ------------------------
@@ -25,6 +28,10 @@ practice, not a grant: the SPDX line and notice in each file are what decide
 its licence, and where they differ from this paragraph, the file wins. The
 project's BSD-style licence text is PUREDARWIN_LICENSE.txt, and LICENSES/ holds the
 full text of every licence an SPDX line in this tree names.
+
+The MIT-licensed drivers (PDTegra*, PDQcom*, PDEcamPCI, PDI2CFamily, PDI2CHID,
+PDAdreno and PDGadgetFamily) are under the MIT licence on purpose, not by
+oversight, and keep it.
 
 This includes, among others:
 
@@ -98,6 +105,18 @@ removed.
   its own redistribution licence in LICENSE.powervr beside it.
 - uACPI (Daniil Tatianin): the ACPI implementation PDACPIPlatform is built on,
   under src/Kernel/Extensions/PDACPIPlatform/uacpi. MIT.
+- TinySoundFont (Bernhard Schelling, based on SFZero by Steve Folta): the
+  SoundFont synthesizer behind AudioToolbox's DLS synth, tsf.h under
+  src/Frameworks/AudioToolbox/TinySoundFont, from
+  https://github.com/schellingb/TinySoundFont at commit
+  a3621a19c6504885cd9583e6e26c35bc954fc8ec, with PureDarwin's change for
+  playing 16-bit samples from a mapped bank (described in its VERSION file).
+  MIT.
+- Fluid (R3) SoundFont (Frank Wen): the General MIDI bank the DLS synth plays,
+  fetched by the Nix build from the fluid-soundfont 3.1 release and installed
+  as its own component in /System/Library/Audio/Sounds/Banks with its licence.
+  Frank Wen released it under the MIT licence in 2008. The release's COPYING
+  and README are archived in nix/pkgs/base/fluid-soundfont. MIT.
 - Cocotron (Christopher J. W. Lloyd, Dan Knapp, Johannes Fortmann and
   contributors): the original base of AppKit, CoreGraphics, Onyx2D, CoreText
   and CoreData, which came into this tree through ravynOS. MIT.
@@ -118,7 +137,12 @@ removed.
   source, and swift.org's prebuilt compiler, used only on the build machine.
   Apache-2.0 WITH Swift-exception. PureDarwin's layers under
   src/Libraries/Swift* are its own work (section 1).
-- unifdef (Tony Finch) and xar (Rob Braun) under tools/. BSD licences.
+- swift-system (apple/swift-system, Apple Inc. and the Swift project
+  authors): the System module, fetched by the Nix build at 1.4.2 and
+  installed as /usr/lib/swift/libswiftSystem.dylib. Apache-2.0.
+- unifdef (Tony Finch) and xar (Rob Braun) under tools/. BSD licences. The
+  systems libxar.1.dylib and xar command are built from Apples xar release,
+  fetched by the Nix build, BSD-3-Clause, its LICENSE installed with them.
 - Wayland, wayland-protocols, wlroots, sway, neuswc and neuwld under
   src/ThirdParty: their own licences, as stated in each project.
 - Mesa, drm-kmod and NVIDIA's driver package are fetched by the Nix build and

@@ -109,6 +109,15 @@ in this category. Do not provide it to project maintainers.
 
 When you vendor third-party code, say where it came from and include its licence.
 
+### Licences of new files
+
+Every new source file starts with a copyright line and an SPDX-License-Identifier line,
+and that header is what decides the file's licence. New PureDarwin code is
+MPL-2.0 OR BSD-2-Clause. A new file in an existing framework or project takes the licence
+its neighbours use, with one fixed rule: new files in Foundation (src/Frameworks/Foundation)
+are MPL-2.0 only. Foundation keeps a few older files under MPL-2.0 OR BSD-2-Clause, they
+stay as they are.
+
 ### Clean-room work
 
 Clean-room implementation is permitted, and a good deal of this project depends on it.

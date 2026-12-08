@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 // hand freed container blocks back to the host filesystem, so a sparse image file
 // stays as small as the container's live data. Linux only, a no-op elsewhere

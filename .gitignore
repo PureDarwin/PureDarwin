@@ -145,3 +145,4 @@ CMakeCache.txt
 */output.txt
 output.txt
 .puredarwin-*
+__pycache__/

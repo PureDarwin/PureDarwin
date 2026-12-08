@@ -1,0 +1,100 @@
+name: Release
+
+# A release from a tag: the sources tarball first, then the release images, then one GitHub
+# release with all of them. The sources tarball is required: when it does not build, no image
+# is published. Hydra (hydra.lab004.dev) enforces the same with hydraJobs.release-gate and is the
+# binary cache, so this mostly downloads what Hydra built.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NIX_CONFIG: |
+    experimental-features = nix-command flakes
+    accept-flake-config = true
+    extra-substituters = https://hydra.lab004.dev
+    extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
+
+jobs:
+  sources:
+    name: Sources tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      # puredarwin-<version>-sources.tar.zst, every GPL and LGPL component of the release images
+      - name: Build the sources tarball
+        run: nix build -L -o sources .#hydraJobs.sources-tarball
+
+      - name: Keep it for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: sources/puredarwin-*
+          if-no-files-found: error
+
+  images:
+    name: Release image ${{ matrix.target }}
+    needs: sources
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      matrix:
+        target: [full, minimal, wayland, nvidia-580, arm64-virt-minimal]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Build the release image
+        run: nix build -L -o image .#hydraJobs.release.${{ matrix.target }}
+
+      - name: Keep it for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.target }}
+          path: image/puredarwin-*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [sources, images]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Collect the files
+        uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      # the sources tarball is checked again here, a release never goes out without it
+      - name: Check the sources tarball is there
+        run: ls files/puredarwin-*-sources.tar.zst files/puredarwin-*-sources.tar.zst.sha256
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "PureDarwin $GITHUB_REF_NAME. The GPL and LGPL sources are in the sources tarball." files/*
