@@ -2,8 +2,11 @@
 #include <CoreFoundation/CFArray.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGColorSpace.h>
+#import <CoreGraphics/CGContext.h>
 
 typedef struct CGGradient *CGGradientRef;
+
+typedef uint32_t CGGradientDrawingOptions;
 
 enum {
     kCGGradientDrawsBeforeStartLocation = 0x01,
@@ -15,3 +18,6 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace, CFArrayRef 
 
 void CGGradientRelease(CGGradientRef self);
 CGGradientRef CGGradientRetain(CGGradientRef self);
+
+COREGRAPHICS_EXPORT void CGContextDrawLinearGradient(CGContextRef context, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint, CGGradientDrawingOptions options);
+COREGRAPHICS_EXPORT void CGContextDrawRadialGradient(CGContextRef context, CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius, CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options);

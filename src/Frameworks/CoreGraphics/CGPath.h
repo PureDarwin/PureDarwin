@@ -33,6 +33,7 @@ COREGRAPHICS_EXPORT CGPathRef CGPathRetain(CGPathRef self);
 
 COREGRAPHICS_EXPORT bool CGPathEqualToPath(CGPathRef self, CGPathRef other);
 COREGRAPHICS_EXPORT CGRect CGPathGetBoundingBox(CGPathRef self);
+COREGRAPHICS_EXPORT CGRect CGPathGetPathBoundingBox(CGPathRef self);
 COREGRAPHICS_EXPORT CGPoint CGPathGetCurrentPoint(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathIsEmpty(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathIsRect(CGPathRef self, CGRect *rect);
@@ -42,6 +43,7 @@ COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopy(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathContainsPoint(CGPathRef self, const CGAffineTransform *xform, CGPoint point, bool evenOdd);
 
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutable(void);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform *xform);
 
 COREGRAPHICS_EXPORT void CGPathMoveToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);
 COREGRAPHICS_EXPORT void CGPathAddLineToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);

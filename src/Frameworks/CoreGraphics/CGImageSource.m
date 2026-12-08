@@ -33,6 +33,11 @@ size_t CGImageSourceGetCount(CGImageSourceRef self) {
    return [(O2ImageSource *)self count];
 }
 
+// the first image: none of the formats here marks another one as primary
+size_t CGImageSourceGetPrimaryImageIndex(CGImageSourceRef self) {
+   return 0;
+}
+
 CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef self,size_t index,CFDictionaryRef options) {
    return [(O2ImageSource *)self createImageAtIndex:index options:options];
 }

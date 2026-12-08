@@ -27,6 +27,11 @@ CGRect CGPathGetBoundingBox(CGPathRef self) {
    return O2PathGetBoundingBox(self);
 }
 
+// Onyx2D keeps one box for a path, the one that holds its control points too
+CGRect CGPathGetPathBoundingBox(CGPathRef self) {
+   return O2PathGetBoundingBox(self);
+}
+
 CGPoint CGPathGetCurrentPoint(CGPathRef self) {
    return O2PathGetCurrentPoint(self);
 }
@@ -133,5 +138,12 @@ CGPathRef CGPathCreateWithRoundedRect(CGRect rect,CGFloat cornerWidth,CGFloat co
    CGMutablePathRef path=CGPathCreateMutable();
 
    CGPathAddRoundedRect(path,transform,rect,cornerWidth,cornerHeight);
+   return path;
+}
+
+CGPathRef CGPathCreateWithRect(CGRect rect,const CGAffineTransform *xform) {
+   CGMutablePathRef path=CGPathCreateMutable();
+
+   CGPathAddRect(path,xform,rect);
    return path;
 }

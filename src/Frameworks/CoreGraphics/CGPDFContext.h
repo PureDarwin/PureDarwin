@@ -23,3 +23,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCreator;
 COREGRAPHICS_EXPORT void CGPDFContextSetURLForRect(CGContextRef self, CFURLRef url, CGRect rect);
 COREGRAPHICS_EXPORT void CGPDFContextSetDestinationForRect(CGContextRef self, CFStringRef name, CGRect rect);
 COREGRAPHICS_EXPORT void CGPDFContextAddDestinationAtPoint(CGContextRef self, CFStringRef name, CGPoint point);
+
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextMediaBox;
+COREGRAPHICS_EXPORT void CGPDFContextBeginPage(CGContextRef self, CFDictionaryRef pageInfo);
+COREGRAPHICS_EXPORT void CGPDFContextEndPage(CGContextRef self);

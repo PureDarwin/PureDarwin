@@ -55,4 +55,5 @@ typedef int32_t CGSConnectionID;
 COREGRAPHICS_EXPORT CGSConnectionID _CGSDefaultConnection(void);
 COREGRAPHICS_EXPORT CGError CGSSetWindowTransform(CGSConnectionID cid, CGWindowID wid, CGAffineTransform transform);
 COREGRAPHICS_EXPORT CGError CGSSetDenyWindowServerConnections(bool deny);
+COREGRAPHICS_EXPORT bool _CGSWindowServerConnectionsDenied(void);
 COREGRAPHICS_EXPORT void CGSShutdownServerConnections(void);

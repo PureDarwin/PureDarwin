@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreFoundation/CFData.h>
+#import <CoreFoundation/CFURL.h>
 #include <sys/types.h>
 
 typedef struct O2DataProvider *CGDataProviderRef;
@@ -18,6 +19,7 @@ COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderRetain(CGDataProviderRef pro
 COREGRAPHICS_EXPORT void CGDataProviderRelease(CGDataProviderRef provider);
 
 COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef data);
+COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef url);
 
 COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size, CGDataProviderReleaseDataCallback releaseCallback);
 

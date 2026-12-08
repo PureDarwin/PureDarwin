@@ -64,6 +64,13 @@ CGError CGSSetDenyWindowServerConnections(bool deny)
     return kCGErrorSuccess;
 }
 
+// read by the window server client before it connects: a process that denied itself the window server (Chrome's
+// renderers, before their sandbox starts) gets no connection, as on macOS
+bool _CGSWindowServerConnectionsDenied(void)
+{
+    return atomic_load(&denyConnections);
+}
+
 // CoreGraphics itself holds no window server connection, AppKit's goes through WindowServer
 void CGSShutdownServerConnections(void)
 {

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -138,6 +138,17 @@ static void notifyReconfiguration(CGDisplayChangeSummaryFlags flags) {
     for (int i = 0; i < count; i++) {
         copy[i].callback(PUREDARWIN_MAIN_DISPLAY_ID, flags, copy[i].userInfo);
     }
+}
+
+extern void O2DisplaySetSubpixelLayout(int layout, int scale);
+extern int O2DisplayGetSubpixelLayout(void);
+
+void CGDirectDisplaySetSubpixelLayout(int layout, int scale) {
+    O2DisplaySetSubpixelLayout(layout, scale);
+}
+
+int CGDirectDisplayGetSubpixelLayout(void) {
+    return O2DisplayGetSubpixelLayout();
 }
 
 void CGDirectDisplaySetMainDisplayBounds(CGRect bounds) {
@@ -735,4 +746,43 @@ id<MTLDevice> CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
             create = (id (*)(void))dlsym(metal, "MTLCreateSystemDefaultDevice");
     }
     return create != NULL ? create() : nil;
+}
+
+// a display configuration is only a token: a mode change is made when it is asked for, the rest of a
+// configuration (mirroring, origins) has nothing to apply to, so completing one changes nothing
+struct _CGDisplayConfig { int unused; };
+
+CGError CGBeginDisplayConfiguration(CGDisplayConfigRef *config) {
+    if (config == NULL)
+        return kCGErrorIllegalArgument;
+    *config = calloc(1, sizeof(struct _CGDisplayConfig));
+    return *config ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+CGError CGCancelDisplayConfiguration(CGDisplayConfigRef config) {
+    free(config);
+    return kCGErrorSuccess;
+}
+
+CGError CGCompleteDisplayConfiguration(CGDisplayConfigRef config, CGConfigureOption option) {
+    if (config == NULL)
+        return kCGErrorIllegalArgument;
+    free(config);
+    return kCGErrorSuccess;
+}
+
+CGError CGConfigureDisplayWithDisplayMode(CGDisplayConfigRef config, CGDirectDisplayID display, CGDisplayModeRef mode,
+                                          CFDictionaryRef options) {
+    if (config == NULL || mode == NULL)
+        return kCGErrorIllegalArgument;
+    return CGDisplaySetDisplayMode(display, mode, options);
+}
+
+// the event source state is not kept here: combining and suppression filters are accepted and have no effect
+CGError CGEnableEventStateCombining(boolean_t doCombineState) {
+    return kCGErrorSuccess;
+}
+
+CGError CGSetLocalEventsFilterDuringSuppressionState(uint32_t filter, uint32_t state) {
+    return kCGErrorSuccess;
 }

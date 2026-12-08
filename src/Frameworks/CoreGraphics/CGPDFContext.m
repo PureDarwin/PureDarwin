@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGPDFContext.h>
 #import <Onyx2D/O2PDFContext.h>
+#include <string.h>
 
 const CFStringRef kCGPDFContextTitle=(CFStringRef)@"kCGPDFContextTitle";
 
@@ -33,4 +34,21 @@ void CGPDFContextSetDestinationForRect(CGContextRef self,CFStringRef name,CGRect
 void CGPDFContextAddDestinationAtPoint(CGContextRef self,CFStringRef name,CGPoint point) {
    if([(id)self isKindOfClass:[O2PDFContext class]])
     [(O2PDFContext *)self addDestination:(NSString *)name atPoint:point];
+}
+
+const CFStringRef kCGPDFContextMediaBox=(CFStringRef)@"MediaBox";
+
+// the page's media box comes from the page info as a CFData holding a CGRect, else US Letter: the box given at
+// context creation is not kept by the PDF context
+void CGPDFContextBeginPage(CGContextRef self,CFDictionaryRef pageInfo) {
+   CFDataRef data=pageInfo!=NULL ? (CFDataRef)CFDictionaryGetValue(pageInfo,kCGPDFContextMediaBox) : NULL;
+   CGRect    box=CGRectMake(0,0,612,792);
+
+   if(data!=NULL && CFGetTypeID(data)==CFDataGetTypeID() && CFDataGetLength(data)==sizeof(box))
+    memcpy(&box,CFDataGetBytePtr(data),sizeof(box));
+   CGContextBeginPage(self,&box);
+}
+
+void CGPDFContextEndPage(CGContextRef self) {
+   CGContextEndPage(self);
 }

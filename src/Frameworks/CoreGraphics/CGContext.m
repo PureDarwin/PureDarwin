@@ -308,6 +308,11 @@ void CGContextSetShouldSmoothFonts(CGContextRef context,bool yesOrNo) {
    O2ContextSetShouldSmoothFonts(context,yesOrNo);
 }
 
+// with should-smooth it gates Onyx2D's coloured subpixel text, which also needs an opaque backdrop and a 1x RGB or BGR display
+void CGContextSetAllowsFontSmoothing(CGContextRef context,bool yesOrNo) {
+   O2ContextSetAllowsFontSmoothing(context,yesOrNo);
+}
+
 // glyph positions are not quantized by Onyx2D's text path either way, so there is nothing to switch
 void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef context,bool yesOrNo) {
 }

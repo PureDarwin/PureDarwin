@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS",WITHOUT WARRANTY OF ANY KIND,EXPRESS OR IMPLIED
 #import <CoreGraphics/CoreGraphicsExport.h>
 #include <CoreFoundation/CFDictionary.h>
 
-typedef void *CGContextRef;
+typedef struct CF_BRIDGED_TYPE(id) CGContext *CGContextRef;
 
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGAffineTransform.h>
@@ -27,13 +27,13 @@ typedef enum {
     kCGEncodingMacRoman,
 } CGTextEncoding;
 
-typedef enum {
+typedef enum CGLineCap {
     kCGLineCapButt,
     kCGLineCapRound,
     kCGLineCapSquare,
 } CGLineCap;
 
-typedef enum {
+typedef enum CGLineJoin {
     kCGLineJoinMiter,
     kCGLineJoinRound,
     kCGLineJoinBevel,
@@ -192,6 +192,7 @@ COREGRAPHICS_EXPORT void CGContextSetFont(CGContextRef context, CGFontRef font);
 COREGRAPHICS_EXPORT void CGContextSetFontSize(CGContextRef context, CGFloat size);
 COREGRAPHICS_EXPORT void CGContextSelectFont(CGContextRef context, const char *name, CGFloat size, CGTextEncoding encoding);
 COREGRAPHICS_EXPORT void CGContextSetShouldSmoothFonts(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT void CGContextSetAllowsFontSmoothing(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelQuantization(CGContextRef context, bool yesOrNo);
 COREGRAPHICS_EXPORT void CGContextSetShouldSubpixelPositionFonts(CGContextRef context, bool yesOrNo);
@@ -235,6 +236,7 @@ COREGRAPHICS_EXPORT void CGContextEOFillPath(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextClearRect(CGContextRef context, CGRect rect);
 
 COREGRAPHICS_EXPORT void CGContextShowGlyphs(CGContextRef context, const CGGlyph *glyphs, unsigned count);
+COREGRAPHICS_EXPORT void CGContextShowGlyphsAtPositions(CGContextRef context, const CGGlyph *glyphs, const CGPoint *positions, size_t count);
 COREGRAPHICS_EXPORT void CGContextShowGlyphsAtPoint(CGContextRef context, CGFloat x, CGFloat y, const CGGlyph *glyphs, unsigned count);
 COREGRAPHICS_EXPORT void CGContextShowGlyphsWithAdvances(CGContextRef context, const CGGlyph *glyphs, const CGSize *advances, unsigned count);
 
