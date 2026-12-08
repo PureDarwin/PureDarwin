@@ -59,6 +59,8 @@
 , tx1DesktopArm64Bundle ? null
 , a690GlArm64Bundle ? null
 , a690VkArm64Bundle ? null
+, vulkanCtsArm64Build ? null
+, a690CtsArm64Bundle ? null
 , argonMsmArm64Bundle ? null
 , argonDesktopMsmArm64Bundle
 , kextsBuild
@@ -1092,6 +1094,8 @@ let
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
           # the vulkan drivers, loader and vulkaninfo: the disk image only, the ramdisk has no room (V4)
           ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
+          # the vulkan cts (deqp-vk) and its runner, v5-cts.sh, 455 MB
+          ++ lib.optional (a690CtsArm64Bundle != null) a690CtsArm64Bundle
           ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle
           ++ [ argonDesktopMsmArm64Bundle ];
         kc = kcArm64Sc8280xpReleaseBuild;

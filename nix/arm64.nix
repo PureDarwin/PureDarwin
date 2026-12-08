@@ -744,6 +744,28 @@ EOF
   # the a690's vulkan for the x13s disk image: turnip and lavapipe with their
   # icd manifests, the loader and vulkaninfo. What they load beyond these (libdrm, wayland, llvm, zlib,
   # expat) a690GlArm64Bundle places, the rest is the base system's; the build fails if anything is missing
+  # deqp-vk, the vulkan cts, headless
+  vulkanCtsArm64Build = mkArm64Build ./pkgs/gpu/vulkan-cts.nix {
+    nativeMesonTools = nativeMesonToolsDir;
+    vulkanCts = pkgs.vulkan-cts;
+    zlib = xvfbZlibArm64Build;
+    libpng = libpngArm64Build;
+    appleSdk = pkgs.appleSdk;
+    inherit (pkgs) cmake ninja pkg-config python3;
+  };
+  # the cts and the V5 runner for the x13s disk image: /usr/local/deqp-vk, 455 MB
+  a690CtsArm64Bundle = pkgs.runCommand "puredarwin-a690-cts-arm64" { } ''
+    mkdir -p $out/usr/local
+    cp -a ${vulkanCtsArm64Build}/usr/local/deqp-vk $out/usr/local/
+    chmod -R u+w $out
+    install -m755 ${../src/Kernel/Extensions/PDDRMmsm/tools/v5-cts/v5-cts.sh} $out/usr/local/deqp-vk/v5-cts.sh
+  '';
+  # the offscreen triangle, loader only
+  pdvktriMsmArm64Build = mkArm64Build ./pkgs/gpu/pdvktri.nix {
+    vulkanHeaders = pkgs.vulkan-headers;
+    vulkanLoader = vulkanLoaderArm64Build;
+    inherit (pkgs) glslang;
+  };
   a690VkArm64Bundle = pkgs.runCommand "puredarwin-a690-vk-arm64" { } ''
     otool=${nativeMesonToolsDir}/bin/otool
     mkdir -p $out/usr/lib $out/usr/bin $out/usr/share/vulkan/icd.d $out/usr/lib/vulkan/icd.d
@@ -751,7 +773,7 @@ EOF
     cp ${mesaMsmArm64Build}/usr/share/vulkan/icd.d/*.json $out/usr/share/vulkan/icd.d/
     cp ${mesaMsmArm64Build}/usr/lib/vulkan/icd.d/*.json $out/usr/lib/vulkan/icd.d/
     cp -P ${vulkanLoaderArm64Build}/usr/lib/libvulkan*.dylib $out/usr/lib/
-    cp ${vulkanToolsNoxArm64Build}/usr/bin/vulkaninfo $out/usr/bin/
+    cp ${vulkanToolsNoxArm64Build}/usr/bin/vulkaninfo ${pdvktriMsmArm64Build}/usr/local/bin/pdvktri $out/usr/bin/
     chmod -R u+w $out
     # every manifest names a driver this bundle carries
     for j in $out/usr/share/vulkan/icd.d/*.json; do
@@ -759,7 +781,7 @@ EOF
       [ -e "$out$p" ] || { echo "a690 vk: $j names $p, which is not here"; exit 1; }
     done
     missing=0
-    for f in $out/usr/bin/vulkaninfo $(find $out -name '*.dylib' -type f); do
+    for f in $out/usr/bin/vulkaninfo $out/usr/bin/pdvktri $(find $out -name '*.dylib' -type f); do
       for dep in $($otool -L "$f" | tail -n +2 | awk '{ print $1 }'); do
         [ -e "$out$dep" ] || [ -e "${a690GlArm64Bundle}$dep" ] || [ -e "${splitBaseSystemArm64Sc8280xp}$dep" ] && continue
         # a symlink here or in the gl bundle (libm to libSystem) whose target the base system has
@@ -2631,6 +2653,9 @@ in
     pdgltriMsmArm64Build
     a690GlArm64Bundle
     vulkanToolsNoxArm64Build
+    pdvktriMsmArm64Build
+    vulkanCtsArm64Build
+    a690CtsArm64Bundle
     a690VkArm64Bundle
     mesaPvrNativeToolsBuild
     mesaPowervrArm64Build
