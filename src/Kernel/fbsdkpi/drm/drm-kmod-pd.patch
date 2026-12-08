@@ -275,3 +275,34 @@ diff --git a/drivers/gpu/drm/drm_prime.c b/drivers/gpu/drm/drm_prime.c
  			ret = dc_link_detect(link, DETECT_REASON_BOOT);
  			mutex_unlock(&dm->dc_lock);
  
+diff --git a/drivers/gpu/drm/drm_syncobj.c b/drivers/gpu/drm/drm_syncobj.c
+--- a/drivers/gpu/drm/drm_syncobj.c
++++ b/drivers/gpu/drm/drm_syncobj.c
+@@ -1211,6 +1211,15 @@
+  *
+  * Calculate the timeout in jiffies from an absolute time in sec/nsec.
+  */
++#ifdef __APPLE__
++/*
++ * PureDarwin: userspace's CLOCK_MONOTONIC is Darwin's (the calendar less kern.boottime), not the
++ * kernel's uptime, which ktime_get() reads. Without an RTC they differ by the time before the
++ * calendar started (26.6 s on the X13s), so measure the deadline against what userspace used.
++ */
++extern int64_t pdos_user_monotonic_ns(void);
++#endif
++
+ signed long drm_timeout_abs_to_jiffies(int64_t timeout_nsec)
+ {
+ 	ktime_t abs_timeout, now;
+@@ -1221,7 +1230,11 @@
+ 		return 0;
+ 
+ 	abs_timeout = ns_to_ktime(timeout_nsec);
++#ifdef __APPLE__
++	now = ns_to_ktime(pdos_user_monotonic_ns());
++#else
+ 	now = ktime_get();
++#endif
+ 
+ 	if (!ktime_after(abs_timeout, now))
+ 		return 0;

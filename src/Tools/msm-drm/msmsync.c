@@ -222,14 +222,30 @@ syncobj_destroy(uint32_t h)
 
 // 0 once it signalled; timeout 0 asks without waiting
 static int
-syncobj_wait(uint32_t h, int64_t timeout)
+syncobj_wait_flags(uint32_t h, int64_t timeout, uint32_t flags)
 {
 	struct drm_syncobj_wait w = {
 		.handles = (uintptr_t)&h, .count_handles = 1, .timeout_nsec = timeout,
-		.flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
+		.flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | flags,
 	};
 
 	return xioctl(DRM_IOCTL_SYNCOBJ_WAIT, &w);
+}
+
+static int
+syncobj_wait(uint32_t h, int64_t timeout)
+{
+	return syncobj_wait_flags(h, timeout, 0);
+}
+
+// an absolute deadline ms from now, on CLOCK_MONOTONIC as Mesa computes one
+static int64_t
+deadline_in(int ms)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000000000ll + t.tv_nsec + (int64_t)ms * 1000000ll;
 }
 
 static double
@@ -371,6 +387,28 @@ main(int argc, char **argv)
 		check(ok, "chained submits, each waiting on the last");
 		syncobj_destroy(s[0]);
 		syncobj_destroy(s[1]);
+	}
+	// finite deadlines, as vkWaitForFences passes them: measured against the clock userspace uses
+	// (the kernel's uptime ran 26.6 s ahead, so they all expired at once)
+	begin("finite deadlines");
+	{
+		uint32_t never = syncobj_new(0);
+		double t0, ms;
+		int r;
+
+		check(submit_long(b) == 0, "a long submit for a finite wait");
+		t0 = now_ms();
+		r = syncobj_wait(b, deadline_in(3000));
+		ms = now_ms() - t0;
+		printf("msmsync: finite wait on a pending fence: %s after %.1f ms\n", r == 0 ? "signalled" : strerror(errno), ms);
+		check(r == 0 && ms > 1.0, "a 3 s deadline waits for a pending fence (not an instant timeout)");
+		t0 = now_ms();
+		r = syncobj_wait_flags(never, deadline_in(300), DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT);
+		ms = now_ms() - t0;
+		printf("msmsync: finite wait on a syncobj that never gets a fence: %s after %.1f ms\n",
+		    r == 0 ? "signalled" : strerror(errno), ms);
+		check(r == -1 && (errno == ETIME || errno == ETIMEDOUT) && ms > 250 && ms < 2000, "a 300 ms deadline times out after about 300 ms");
+		syncobj_destroy(never);
 	}
 	alarm(0);
 
