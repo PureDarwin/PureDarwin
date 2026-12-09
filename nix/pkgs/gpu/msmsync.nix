@@ -47,6 +47,14 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       ${../../../src/Tools/msm-drm/pdcrash.c} -o pdcrash.dylib -lSystem
+    # GL texture uploads timed as neuwld does them, against Linux on the same GPU
+    ${darwinCrossToolchain}/bin/${targetTriple}-clang \
+      -isysroot "$SDK" -mmacosx-version-min=26.5 -O2 -Wall \
+      -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -I${libSystem}/usr/include \
+      -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-platform_version,macos,26.5,26.5 \
+      ${../../../src/Tools/msm-drm/glupload.c} -o glupload -lSystem
     runHook postBuild
   '';
 
@@ -54,6 +62,7 @@ stdenv.mkDerivation {
     install -Dm755 msmsync $out/usr/sbin/msmsync
     install -Dm755 v3-capture $out/usr/sbin/v3-capture
     install -Dm755 pdcrash.dylib $out/usr/lib/pdcrash.dylib
+    install -Dm755 glupload $out/usr/sbin/glupload
   '';
 
   dontFixup = true;

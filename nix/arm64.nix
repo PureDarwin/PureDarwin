@@ -703,7 +703,7 @@ EOF
     }
     mkdir -p $out/usr/sbin
     cp ${pdgltriMsmArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
-    cp ${msmsyncArm64Build}/usr/sbin/msmsync ${msmsyncArm64Build}/usr/sbin/v3-capture $out/usr/sbin/
+    cp ${msmsyncArm64Build}/usr/sbin/msmsync ${msmsyncArm64Build}/usr/sbin/v3-capture ${msmsyncArm64Build}/usr/sbin/glupload $out/usr/sbin/
     mkdir -p $out/usr/lib && cp ${msmsyncArm64Build}/usr/lib/pdcrash.dylib $out/usr/lib/
     # the vulkan drivers (turnip, lavapipe) are a690VkArm64Bundle's, kept off the ramdisk
     place $(ls ${mesaMsmArm64Build}/usr/lib/*.dylib | grep -v '/libvulkan_')
