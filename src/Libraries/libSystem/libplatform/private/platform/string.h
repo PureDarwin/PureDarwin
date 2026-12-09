@@ -37,8 +37,8 @@
 #define _PLATFORM_OPTIMIZED_MEMCCPY 0
 #define _PLATFORM_OPTIMIZED_MEMCHR 0
 #define _PLATFORM_OPTIMIZED_MEMCMP 0
-#if defined(__x86_64__)
-// PureDarwin: src/string/x86_64/pd_string.c
+#if defined(__x86_64__) || defined(__arm64__)
+// PureDarwin: src/string/x86_64/pd_string.c, src/string/arm64/pd_string.c
 #define _PLATFORM_OPTIMIZED_BZERO 1
 #define _PLATFORM_OPTIMIZED_MEMMOVE 1
 #define _PLATFORM_OPTIMIZED_MEMSET 1

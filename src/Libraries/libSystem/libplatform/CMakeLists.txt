@@ -28,6 +28,11 @@ if(PUREDARWIN_ARM64)
     # there is a no-op and nothing needs it. compiler-rt's __clear_cache calls
     # sys_icache_invalidate, which is what any JIT needs after writing code.
     set(_libplatform_cachecontrol src/cachecontrol/arm64/cache.s)
+    # memmove/memcpy, memset, bzero and memset_pattern* in 16-byte NEON moves; the generic C
+    # memmove ran a word, or a byte, an iteration. Like x86_64's,
+    # the static archive builds without -O, which the vector loops need
+    set(_libplatform_string src/string/arm64/pd_string.c)
+    set_source_files_properties(src/string/arm64/pd_string.c PROPERTIES COMPILE_OPTIONS -O2)
     set(_libplatform_ucontext
         src/ucontext/arm64/_ctx_start.s
         src/ucontext/arm64/getcontext.s
