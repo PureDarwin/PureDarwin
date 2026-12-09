@@ -45,11 +45,15 @@ handler(int sig, siginfo_t *si, void *ctx)
 	snprintf(line, sizeof(line), "pdcrash: signal %d (%s) at pc 0x%lx, fault address %p, pid %d\n", sig,
 	    strsignal(sig), (unsigned long)pc, si->si_addr, getpid());
 	say(line);
+	// only where the pc is in an image: a jump to 0 (a NULL function pointer) would fault again here,
+	// with the signal blocked, and wedge the process instead of reporting it
 	{
-		uint32_t insn = *(volatile uint32_t *)pc;
+		Dl_info di;
 
-		snprintf(line, sizeof(line), "pdcrash: instruction 0x%08x\n", insn);
-		say(line);
+		if (pc >= 0x1000 && dladdr((void *)pc, &di) && di.dli_fbase != NULL) {
+			snprintf(line, sizeof(line), "pdcrash: instruction 0x%08x\n", *(volatile uint32_t *)pc);
+			say(line);
+		}
 	}
 	frame(0, pc);
 	frame(1, lr);
@@ -76,7 +80,8 @@ install(void)
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_sigaction = handler;
-	sa.sa_flags = SA_SIGINFO;
+	// SA_RESETHAND: a fault inside the handler kills the process rather than wedging it
+	sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
 	for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
 		sigaction(sigs[i], &sa, NULL);
 }

@@ -741,6 +741,19 @@ EOF
     vulkanLoader = vulkanLoaderArm64Build;
     withX11 = false;
   };
+  # vkcube on wayland, for neuswc
+  vulkanToolsWaylandArm64Build = mkArm64Build ./pkgs/mesa/vulkan-tools.nix {
+    nativeMesonTools = nativeMesonToolsDir;
+    vulkanTools = pkgs.vulkan-tools;
+    vulkanHeaders = pkgs.vulkan-headers;
+    vulkanLoader = vulkanLoaderArm64Build;
+    withX11 = false;
+    withWayland = true;
+    wayland = waylandArm64Build;
+    waylandProtocols = pkgs.wayland-protocols;
+    waylandScanner = pkgs.wayland-scanner;
+    libffi = libffiArm64Build;
+  };
   # the a690's vulkan for the x13s disk image: turnip and lavapipe with their
   # icd manifests, the loader and vulkaninfo. What they load beyond these (libdrm, wayland, llvm, zlib,
   # expat) a690GlArm64Bundle places, the rest is the base system's; the build fails if anything is missing
@@ -773,7 +786,7 @@ EOF
     cp ${mesaMsmArm64Build}/usr/share/vulkan/icd.d/*.json $out/usr/share/vulkan/icd.d/
     cp ${mesaMsmArm64Build}/usr/lib/vulkan/icd.d/*.json $out/usr/lib/vulkan/icd.d/
     cp -P ${vulkanLoaderArm64Build}/usr/lib/libvulkan*.dylib $out/usr/lib/
-    cp ${vulkanToolsNoxArm64Build}/usr/bin/vulkaninfo ${pdvktriMsmArm64Build}/usr/local/bin/pdvktri $out/usr/bin/
+    cp ${vulkanToolsNoxArm64Build}/usr/bin/vulkaninfo ${pdvktriMsmArm64Build}/usr/local/bin/pdvktri ${vulkanToolsWaylandArm64Build}/usr/bin/vkcube $out/usr/bin/
     chmod -R u+w $out
     # every manifest names a driver this bundle carries
     for j in $out/usr/share/vulkan/icd.d/*.json; do
@@ -781,7 +794,7 @@ EOF
       [ -e "$out$p" ] || { echo "a690 vk: $j names $p, which is not here"; exit 1; }
     done
     missing=0
-    for f in $out/usr/bin/vulkaninfo $out/usr/bin/pdvktri $(find $out -name '*.dylib' -type f); do
+    for f in $out/usr/bin/vulkaninfo $out/usr/bin/pdvktri $out/usr/bin/vkcube $(find $out -name '*.dylib' -type f); do
       for dep in $($otool -L "$f" | tail -n +2 | awk '{ print $1 }'); do
         [ -e "$out$dep" ] || [ -e "${a690GlArm64Bundle}$dep" ] || [ -e "${splitBaseSystemArm64Sc8280xp}$dep" ] && continue
         # a symlink here or in the gl bundle (libm to libSystem) whose target the base system has
@@ -868,6 +881,8 @@ EOF
     vulkanLoader = pkgs.vulkan-loader;
     vulkanHeaders = pkgs.vulkan-headers;
     withX11 = false;
+    # wayland wsi passthrough, for vulkan clients of neuswc: headers only
+    wayland = waylandArm64Build;
   };
   pdvktriArm64Build = mkArm64Build ./pkgs/gpu/pdvktri.nix {
     vulkanHeaders = pkgs.vulkan-headers;
@@ -2653,6 +2668,7 @@ in
     pdgltriMsmArm64Build
     a690GlArm64Bundle
     vulkanToolsNoxArm64Build
+    vulkanToolsWaylandArm64Build
     pdvktriMsmArm64Build
     vulkanCtsArm64Build
     a690CtsArm64Bundle

@@ -133,10 +133,19 @@ stdenv.mkDerivation rec {
 
   postPatch = ''
     patchShebangs .
-  '' + lib.optionalString withAsahiDrm ''
-    # Honeykrisp uses DRM image modifiers through the guest's DRM compatibility layer.
+  '' + lib.optionalString (withAsahiDrm || withMsmDrm) ''
+    # Honeykrisp and Turnip use DRM image modifiers, from the vulkan runtime's vk_image: without it on Darwin
+    # vk_common_GetImageDrmFormatModifierPropertiesEXT is missing, its weak entry point binds to NULL, and the
+    # wayland WSI called NULL creating a swapchain image
     substituteInPlace src/vulkan/runtime/vk_image.h src/vulkan/runtime/vk_image.c \
       --replace-fail '#if DETECT_OS_LINUX || DETECT_OS_BSD' '#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE'
+    # and Turnip keeps the modifier it chose under the same guard: without it the image reports
+    # DRM_FORMAT_MOD_INVALID and the WSI's lookup of that in the compositor's list ran off its end
+    ${lib.optionalString withMsmDrm ''
+    substituteInPlace src/freedreno/vulkan/tu_image.cc \
+      --replace-fail '#if DETECT_OS_LINUX || DETECT_OS_BSD' '#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE'
+    ''}
+  '' + lib.optionalString withAsahiDrm ''
     # As with RADV, Honeykrisp dispatch tables use optional weak entrypoints.
     substituteInPlace src/asahi/vulkan/meson.build \
       --replace-fail 'link_args: [ld_args_build_id],' "link_args: [ld_args_build_id, '-Wl,-undefined,dynamic_lookup'],"
