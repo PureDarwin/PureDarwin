@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* PureDarwin device discovery for libdrm consumers. */
 #ifndef XF86DRM_PUREDARWIN_H
 #define XF86DRM_PUREDARWIN_H

@@ -571,6 +571,19 @@ IOHIDUserDeviceActivate(IOHIDUserDeviceRef device)
     dispatch_async_f(device->serveQueue, device, __IOHIDUserDeviceDispatchFirst);
 }
 
+// Cancel and Unschedule may run on different threads: whichever takes the source cancels it
+static bool
+__IOHIDUserDeviceCancelSource(IOHIDUserDeviceRef device)
+{
+    dispatch_source_t source = __atomic_exchange_n(&device->dispatchSource, NULL, __ATOMIC_ACQ_REL);
+
+    if (source == NULL)
+        return false;
+    dispatch_source_cancel(source);
+    dispatch_release(source);
+    return true;
+}
+
 void
 IOHIDUserDeviceCancel(IOHIDUserDeviceRef device)
 {
@@ -583,11 +596,7 @@ IOHIDUserDeviceCancel(IOHIDUserDeviceRef device)
             NULL, 0, NULL, NULL);
         __IOHIDUserDeviceStateClear(device, kStateCreated);
     }
-    if (device->dispatchSource != NULL) {
-        dispatch_source_cancel(device->dispatchSource);
-        dispatch_release(device->dispatchSource);
-        device->dispatchSource = NULL;
-    } else if (device->dispatchQueue != NULL) {
+    if (!__IOHIDUserDeviceCancelSource(device) && device->dispatchQueue != NULL) {
         // never activated, or unscheduled: the handler still runs, through the same path as the
         // source's cancel, after any request being served (the serve queue, once there is one)
         CFRetain(device);
@@ -606,12 +615,12 @@ IOHIDUserDeviceScheduleWithDispatchQueue(IOHIDUserDeviceRef device, dispatch_que
 void
 IOHIDUserDeviceUnscheduleFromDispatchQueue(IOHIDUserDeviceRef device, dispatch_queue_t queue)
 {
-    if (device->dispatchQueue != queue || device->dispatchSource == NULL)
+    if (device->dispatchQueue != queue)
+        return;
+    if (__atomic_load_n(&device->dispatchSource, __ATOMIC_ACQUIRE) == NULL)
         return;
     __IOHIDUserDeviceStateClear(device, kStateActive);
-    dispatch_source_cancel(device->dispatchSource);
-    dispatch_release(device->dispatchSource);
-    device->dispatchSource = NULL;
+    __IOHIDUserDeviceCancelSource(device);
 }
 
 void

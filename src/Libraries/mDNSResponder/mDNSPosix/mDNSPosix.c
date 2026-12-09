@@ -855,7 +855,6 @@ mDNSexport void FreeEtcHosts(mDNS *const m, AuthRecord *const rr, mStatus result
 mDNSexport mDNSBool mDNSPlatformSetDNSConfig(mDNSBool setservers, mDNSBool setsearch, domainname *const fqdn, DNameListElem **RegDomains,
     DNameListElem **BrowseDomains, mDNSBool ackConfig)
 {
-    (void) setservers;
     (void) setsearch;
     (void) ackConfig;
 
@@ -863,19 +862,16 @@ mDNSexport mDNSBool mDNSPlatformSetDNSConfig(mDNSBool setservers, mDNSBool setse
     if (RegDomains   ) *RegDomains     = NULL;
     if (BrowseDomains) *BrowseDomains  = NULL;
 
-    /* Return "configuration unchanged".
-     *
-     * uDNS_SetupDNSConfig() marks every entry in m->DNSServers for deletion,
-     * calls this, and only restores them when this returns false - a true
-     * return means "the configuration changed and I have supplied the new
-     * servers". This platform supplies none: on Posix the server list comes
-     * from ParseDNSServers() reading /etc/resolv.conf, and setservers is
-     * ignored here entirely. Returning true therefore claimed a change that
-     * never happened and left every server flagged DNSServerFlag_Delete, so
-     * SetValidDNSServers() skipped them all and no unicast question ever had a
-     * server to send to (validDNSServers == 0, zero packets sent).
-     */
-    return mDNSfalse;
+    if (!setservers)
+        return mDNSfalse;
+
+    /* uDNS_SetupDNSConfig() has marked every server for deletion and holds
+     * the lock. Re-adding the servers listed in resolv.conf clears the flag
+     * on those, and the caller then drops the ones the file no longer
+     * lists. A missing file (dangling symlink before DHCP) leaves no
+     * servers, and the daemon re-reads it once it appears. */
+    if (gPosixMDNS) (void)ParseDNSServers(gPosixMDNS, uDNS_SERVERS_FILE);
+    return mDNStrue;
 }
 
 mDNSexport mStatus mDNSPlatformGetPrimaryInterface(mDNSAddr * v4, mDNSAddr * v6, mDNSAddr * router)

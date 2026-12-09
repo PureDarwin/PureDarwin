@@ -503,6 +503,8 @@ _IOPMCopyCPUPowerStatus
 _IOMainPort
 _SCDynamicStoreCopyValue
 _IOHIDCheckAccess
+_IOPSGetProvidingPowerSourceType
+_IOPSGetTimeRemainingEstimate
 _IOHIDUserDeviceActivate
 _IOHIDUserDeviceCancel
 _IOHIDUserDeviceCopyProperty

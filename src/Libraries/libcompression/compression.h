@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // PureDarwin libcompression: the buffer and stream API, zlib's raw deflate so far
 #ifndef __COMPRESSION_HEADER__
 #define __COMPRESSION_HEADER__

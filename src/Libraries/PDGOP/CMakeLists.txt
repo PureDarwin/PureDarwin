@@ -1,4 +1,4 @@
-# needs IOKit.framework, which only its own build and fbdoom enable
+# needs IOKit.framework, which only its own build enables
 if(NOT TARGET IOKit)
     return()
 endif()

@@ -5,6 +5,7 @@
 // session login items are stored for a session launcher, nothing on PureDarwin starts them yet
 #include <CoreServices/SharedFileList.h>
 #include <CoreServices/UTType.h>
+#include <dispatch/dispatch.h>
 #include <dirent.h>
 #include <limits.h>
 #include <pthread.h>
@@ -244,6 +245,18 @@ const CFStringRef kMDItemContentModificationDate = CFSTR("kMDItemContentModifica
 const CFStringRef kMDItemContentType = CFSTR("kMDItemContentType");
 const CFStringRef kMDItemLogicalSize = CFSTR("kMDItemLogicalSize");
 const CFStringRef kMDItemPhysicalSize = CFSTR("kMDItemPhysicalSize");
+const CFStringRef kMDItemLastUsedDate = CFSTR("kMDItemLastUsedDate");
+
+typedef struct __MDQuery *MDQueryRef;
+enum {
+    kMDQuerySynchronous = 1,
+    kMDQueryWantsUpdates = 4,
+};
+const CFStringRef kMDQueryDidFinishNotification = CFSTR("kMDQueryDidFinishNotification");
+const CFStringRef kMDQueryDidUpdateNotification = CFSTR("kMDQueryDidUpdateNotification");
+const CFStringRef kMDQueryUpdateAddedItems = CFSTR("kMDQueryUpdateAddedItems");
+const CFStringRef kMDQueryUpdateChangedItems = CFSTR("kMDQueryUpdateChangedItems");
+const CFStringRef kMDQueryUpdateRemovedItems = CFSTR("kMDQueryUpdateRemovedItems");
 
 static void setNumber(CFMutableDictionaryRef d, CFStringRef key, CFNumberType type, const void *v)
 {
@@ -356,6 +369,94 @@ CFTypeRef MDItemCopyAttribute(MDItemRef item, CFStringRef name)
         }
     }
     return value ? CFRetain(value) : NULL;
+}
+
+MDItemRef MDItemCreateWithURL(CFAllocatorRef allocator, CFURLRef url)
+{
+    if (url == NULL)
+        return NULL;
+    CFStringRef path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+    if (path == NULL)
+        return NULL;
+    MDItemRef item = MDItemCreate(allocator, path);
+    CFRelease(path);
+    return item;
+}
+
+static void mdQueryFinishAsync(void *ctx)
+{
+    CFMutableDictionaryRef d = (CFMutableDictionaryRef)ctx;
+    if (CFDictionaryGetValue(d, CFSTR("stopped")) == NULL)
+        CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                             kMDQueryDidFinishNotification, d, NULL, true);
+    CFRelease(d);
+}
+
+MDQueryRef MDQueryCreate(CFAllocatorRef allocator, CFStringRef queryString, CFArrayRef valueListAttrs, CFArrayRef sortingAttrs)
+{
+    (void)valueListAttrs;
+    (void)sortingAttrs;
+    if (queryString == NULL)
+        return NULL;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(allocator, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                         &kCFTypeDictionaryValueCallBacks);
+    if (d)
+        CFDictionarySetValue(d, CFSTR("query"), queryString);
+    return (MDQueryRef)d;
+}
+
+void MDQuerySetDispatchQueue(MDQueryRef query, void *queue)
+{
+    if (query == NULL)
+        return;
+    CFMutableDictionaryRef d = (CFMutableDictionaryRef)query;
+    if (queue == NULL) {
+        CFDictionaryRemoveValue(d, CFSTR("queue"));
+        return;
+    }
+    int64_t addr = (int64_t)(uintptr_t)queue;
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt64Type, &addr);
+    if (n) {
+        CFDictionarySetValue(d, CFSTR("queue"), n);
+        CFRelease(n);
+    }
+}
+
+Boolean MDQueryExecute(MDQueryRef query, CFOptionFlags optionFlags)
+{
+    if (query == NULL)
+        return false;
+    CFMutableDictionaryRef d = (CFMutableDictionaryRef)query;
+    CFDictionaryRemoveValue(d, CFSTR("stopped"));
+    if (optionFlags & kMDQuerySynchronous) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                             kMDQueryDidFinishNotification, d, NULL, true);
+        return true;
+    }
+    dispatch_queue_t q = dispatch_get_main_queue();
+    CFNumberRef n = CFDictionaryGetValue(d, CFSTR("queue"));
+    int64_t addr = 0;
+    if (n && CFNumberGetValue(n, kCFNumberSInt64Type, &addr) && addr != 0)
+        q = (dispatch_queue_t)(uintptr_t)addr;
+    CFRetain(d);
+    dispatch_async_f(q, d, mdQueryFinishAsync);
+    return true;
+}
+
+void MDQueryStop(MDQueryRef query)
+{
+    if (query)
+        CFDictionarySetValue((CFMutableDictionaryRef)query, CFSTR("stopped"), kCFBooleanTrue);
+}
+
+void MDQueryDisableUpdates(MDQueryRef query) { (void)query; }
+void MDQueryEnableUpdates(MDQueryRef query) { (void)query; }
+CFIndex MDQueryGetResultCount(MDQueryRef query) { (void)query; return 0; }
+const void *MDQueryGetResultAtIndex(MDQueryRef query, CFIndex idx) { (void)query; (void)idx; return NULL; }
+void *MDQueryGetAttributeValueOfResultAtIndex(MDQueryRef query, CFStringRef name, CFIndex idx)
+{
+    (void)query; (void)name; (void)idx;
+    return NULL;
 }
 
 // there is no system icon catalog to look types up in, callers draw their own icon instead

@@ -6,6 +6,9 @@
 #include <CoreServices/FileManager.h>
 #include <CoreFoundation/CFURL.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <stdlib.h>
@@ -338,4 +341,185 @@ CFStringRef FSCreateStringFromHFSUniStr(CFAllocatorRef allocator, const HFSUniSt
     if (name == NULL || name->length > sizeof(name->unicode) / sizeof(name->unicode[0]))
         return NULL;
     return CFStringCreateWithCharacters(allocator, name->unicode, name->length);
+}
+
+// a parent ref and a UTF-16 name as one path, false when either does not convert
+static int childPath(const FSRef *parentRef, UniCharCount nameLength, const UniChar *name, char *out, size_t size)
+{
+    char dir[PATH_MAX];
+
+    if (parentRef == NULL || name == NULL || nameLength == 0 || FSRefMakePath(parentRef, (UInt8 *)dir, sizeof(dir)) != noErr)
+        return 0;
+    CFStringRef s = CFStringCreateWithCharacters(kCFAllocatorDefault, name, (CFIndex)nameLength);
+    char leaf[NAME_MAX * 4 + 1];
+    Boolean ok = s && CFStringGetFileSystemRepresentation(s, leaf, sizeof(leaf));
+    if (s)
+        CFRelease(s);
+    return ok && strchr(leaf, '/') == NULL && snprintf(out, size, "%s/%s", dir, leaf) < (int)size;
+}
+
+OSErr FSMakeFSRefUnicode(const FSRef *parentRef, UniCharCount nameLength, const UniChar *name, UInt32 textEncodingHint,
+                         FSRef *newRef)
+{
+    char path[PATH_MAX];
+
+    (void)textEncodingHint;
+    if (newRef == NULL || !childPath(parentRef, nameLength, name, path, sizeof(path)))
+        return paramErr;
+    return FSPathMakeRef((const UInt8 *)path, newRef, NULL);
+}
+
+// an empty file named name in the parent folder, the catalog info is not applied
+OSErr FSCreateFileUnicode(const FSRef *parentRef, UniCharCount nameLength, const UniChar *name, UInt32 whichInfo,
+                          const void *catalogInfo, FSRef *newRef, void *newSpec)
+{
+    char path[PATH_MAX];
+
+    (void)whichInfo;
+    (void)catalogInfo;
+    if (newSpec)
+        memset(newSpec, 0, 70);
+    if (!childPath(parentRef, nameLength, name, path, sizeof(path)))
+        return paramErr;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return errno == EEXIST ? dupFNErr : errno == ENOENT ? dirNFErr : errno == EACCES || errno == EPERM ? permErr : ioErr;
+    close(fd);
+    return newRef ? FSPathMakeRef((const UInt8 *)path, newRef, NULL) : noErr;
+}
+
+// the object into the user's .Trash under its own name, another name when that one is taken, the new ref in target
+OSStatus FSMoveObjectToTrashSync(const FSRef *source, FSRef *target, OptionBits options)
+{
+    char path[PATH_MAX], trash[PATH_MAX], dest[PATH_MAX];
+    const char *home = getenv("HOME");
+
+    (void)options;
+    if (source == NULL || FSRefMakePath(source, (UInt8 *)path, sizeof(path)) != noErr)
+        return paramErr;
+    if (home == NULL || snprintf(trash, sizeof(trash), "%s/.Trash", home) >= (int)sizeof(trash))
+        return fnfErr;
+    mkdir(trash, 0700);
+    const char *leaf = strrchr(path, 0x2f);
+    leaf = leaf ? leaf + 1 : path;
+    for (int n = 0; n < 1000; n++) {
+        if (n == 0)
+            snprintf(dest, sizeof(dest), "%s/%s", trash, leaf);
+        else
+            snprintf(dest, sizeof(dest), "%s/%s %d", trash, leaf, n);
+        struct stat st;
+        if (lstat(dest, &st) == 0)
+            continue;
+        if (rename(path, dest) != 0)
+            return errno == EACCES || errno == EPERM ? permErr : errno == ENOENT ? fnfErr : ioErr;
+        return target ? FSPathMakeRef((const UInt8 *)dest, target, NULL) : noErr;
+    }
+    return dupFNErr;
+}
+
+enum { dskFulErr = -34, posErr = -40, tmfoErr = -42, rfNumErr = -51, errFSForkNotFound = -1409 };
+
+static OSErr errnoErr(int e)
+{
+    return e == EEXIST ? dupFNErr : e == ENOENT ? dirNFErr : e == EACCES || e == EPERM ? permErr : ioErr;
+}
+
+// a folder named name in the parent folder, the catalog info is not applied
+OSErr FSCreateDirectoryUnicode(const FSRef *parentRef, UniCharCount nameLength, const UniChar *name, UInt32 whichInfo,
+                               const void *catalogInfo, FSRef *newRef, void *newSpec, UInt32 *newDirID)
+{
+    char path[PATH_MAX];
+    struct stat st;
+
+    (void)whichInfo;
+    (void)catalogInfo;
+    if (newSpec)
+        memset(newSpec, 0, 70);
+    if (!childPath(parentRef, nameLength, name, path, sizeof(path)))
+        return paramErr;
+    if (mkdir(path, 0755) != 0)
+        return errnoErr(errno);
+    if (newDirID)
+        *newDirID = stat(path, &st) == 0 ? (UInt32)st.st_ino : 0;
+    return newRef ? FSPathMakeRef((const UInt8 *)path, newRef, NULL) : noErr;
+}
+
+// a new name in the same folder
+OSErr FSRenameUnicode(const FSRef *ref, UniCharCount nameLength, const UniChar *name, UInt32 textEncodingHint, FSRef *newRef)
+{
+    char from[PATH_MAX], parent[PATH_MAX], to[PATH_MAX];
+    FSRef parentRef;
+
+    (void)textEncodingHint;
+    if (ref == NULL || FSRefMakePath(ref, (UInt8 *)from, sizeof(from)) != noErr)
+        return paramErr;
+    strlcpy(parent, from, sizeof(parent));
+    char *slash = strrchr(parent, '/');
+    if (slash == NULL)
+        return paramErr;
+    if (slash == parent)
+        slash[1] = 0;
+    else
+        *slash = 0;
+    if (FSPathMakeRef((const UInt8 *)parent, &parentRef, NULL) != noErr || !childPath(&parentRef, nameLength, name, to, sizeof(to)))
+        return paramErr;
+    if (access(to, F_OK) == 0)
+        return dupFNErr;
+    if (rename(from, to) != 0)
+        return errnoErr(errno);
+    return newRef ? FSPathMakeRef((const UInt8 *)to, newRef, NULL) : noErr;
+}
+
+// catalog info is not kept beyond what the file system has, so setting it succeeds without changing anything
+OSErr FSSetCatalogInfo(const FSRef *ref, UInt32 whichInfo, const void *catalogInfo)
+{
+    char path[PATH_MAX];
+
+    (void)whichInfo;
+    (void)catalogInfo;
+    return ref && FSRefMakePath(ref, (UInt8 *)path, sizeof(path)) == noErr ? noErr : fnfErr;
+}
+
+// a fork reference is the file descriptor of the data fork, there are no resource forks
+enum { fsRdPerm = 1, fsWrPerm = 2, fsRdWrPerm = 3, fsAtMark = 0, fsFromStart = 1, fsFromLEOF = 2, fsFromMark = 3 };
+
+OSErr FSOpenFork(const FSRef *ref, UniCharCount forkNameLength, const UniChar *forkName, SInt8 permissions, SInt16 *forkRefNum)
+{
+    char path[PATH_MAX];
+
+    if (forkNameLength != 0)
+        return errFSForkNotFound;
+    if (ref == NULL || forkRefNum == NULL || FSRefMakePath(ref, (UInt8 *)path, sizeof(path)) != noErr)
+        return paramErr;
+    int mode = (permissions & 3) == fsRdPerm ? O_RDONLY : (permissions & 3) == fsWrPerm ? O_WRONLY : O_RDWR;
+    int fd = open(path, mode | O_CLOEXEC);
+    if (fd < 0)
+        return errno == ENOENT ? fnfErr : errnoErr(errno);
+    if (fd > SHRT_MAX) {
+        close(fd);
+        return tmfoErr;
+    }
+    *forkRefNum = (SInt16)fd;
+    return noErr;
+}
+
+OSErr FSWriteFork(SInt16 forkRefNum, UInt16 positionMode, SInt64 positionOffset, ByteCount requestCount, const void *buffer,
+                  ByteCount *actualCount)
+{
+    int whence = (positionMode & 3) == fsFromStart ? SEEK_SET : (positionMode & 3) == fsFromLEOF ? SEEK_END : SEEK_CUR;
+    if (actualCount)
+        *actualCount = 0;
+    if ((positionMode & 3) != fsAtMark && lseek(forkRefNum, positionOffset, whence) < 0)
+        return posErr;
+    ssize_t n = write(forkRefNum, buffer, requestCount);
+    if (n < 0)
+        return errno == EBADF ? rfNumErr : ioErr;
+    if (actualCount)
+        *actualCount = (ByteCount)n;
+    return (ByteCount)n == requestCount ? noErr : dskFulErr;
+}
+
+OSErr FSCloseFork(SInt16 forkRefNum)
+{
+    return close(forkRefNum) == 0 ? noErr : rfNumErr;
 }

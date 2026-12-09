@@ -553,3 +553,121 @@ OSErr AEDuplicateDesc(const AEDesc *theAEDesc, AEDesc *result)
         return errAENotAEDesc;
     return AECreateDesc(theAEDesc->descriptorType, theAEDesc->dataHandle ? *theAEDesc->dataHandle : NULL, AEGetDescDataSize(theAEDesc), result);
 }
+
+void AEInitializeDesc(AEDesc *desc)
+{
+    desc->descriptorType = typeNull;
+    desc->dataHandle = NULL;
+}
+
+// records are built as lists here, so only a descriptor typed as a record is one
+Boolean AECheckIsRecord(const AEDesc *theDesc)
+{
+    return theDesc != NULL && theDesc->descriptorType == 'reco';
+}
+
+OSErr AEDeleteParam(AppleEvent *theAppleEvent, AEKeyword theAEKeyword)
+{
+    struct event *e = eventOf(theAppleEvent);
+    if (e == NULL)
+        return errAENotAEDesc;
+    if (!CFDictionaryContainsKey(e->params, (const void *)(uintptr_t)theAEKeyword))
+        return errAEDescNotFound;
+    CFDictionaryRemoveValue(e->params, (const void *)(uintptr_t)theAEKeyword);
+    return noErr;
+}
+
+OSErr AESizeOfParam(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword, DescType *typeCode, long *dataSize)
+{
+    struct event *e = eventOf(theAppleEvent);
+    if (e == NULL)
+        return errAENotAEDesc;
+    CFDataRef d = CFDictionaryGetValue(e->params, (const void *)(uintptr_t)theAEKeyword);
+    if (d == NULL)
+        return errAEDescNotFound;
+    if (typeCode)
+        memcpy(typeCode, CFDataGetBytePtr(d), sizeof(DescType));
+    if (dataSize)
+        *dataSize = CFDataGetLength(d) - (long)sizeof(DescType);
+    return noErr;
+}
+
+// special handlers (object accessors, coercions) are kept by keyword and handed back, nothing dispatches to them
+struct special {
+    struct special *next;
+    AEKeyword keyword;
+    void *handler;
+};
+static struct special *sSpecials;
+
+OSErr AEInstallSpecialHandler(AEKeyword functionClass, void *handler, unsigned char isSysHandler)
+{
+    struct special *s = calloc(1, sizeof(*s));
+    if (s == NULL)
+        return memFullErr;
+    pthread_mutex_lock(&sLock);
+    *s = (struct special){ sSpecials, functionClass, handler };
+    sSpecials = s;
+    pthread_mutex_unlock(&sLock);
+    return noErr;
+}
+
+OSErr AEGetSpecialHandler(AEKeyword functionClass, void **handler, unsigned char isSysHandler)
+{
+    OSErr err = errAEHandlerNotFound;
+    pthread_mutex_lock(&sLock);
+    for (struct special *s = sSpecials; s; s = s->next)
+        if (s->keyword == functionClass) {
+            if (handler)
+                *handler = s->handler;
+            err = noErr;
+            break;
+        }
+    pthread_mutex_unlock(&sLock);
+    return err;
+}
+
+OSErr AERemoveSpecialHandler(AEKeyword functionClass, void *handler, unsigned char isSysHandler)
+{
+    OSErr err = errAEHandlerNotFound;
+    pthread_mutex_lock(&sLock);
+    for (struct special **p = &sSpecials; *p; p = &(*p)->next)
+        if ((*p)->keyword == functionClass && (handler == NULL || (*p)->handler == handler)) {
+            struct special *s = *p;
+            *p = s->next;
+            free(s);
+            err = noErr;
+            break;
+        }
+    pthread_mutex_unlock(&sLock);
+    return err;
+}
+
+// the object support library needs no setup
+OSErr AEObjectInit(void)
+{
+    return noErr;
+}
+
+// an object specifier is a list of its class, container, key form and key data, typed 'obj '
+OSErr CreateObjSpecifier(DescType desiredClass, AEDesc *theContainer, DescType keyForm, AEDesc *keyData, Boolean disposeInputs,
+                         AEDesc *objSpecifier)
+{
+    long n = 0;
+    OSErr err = AECreateList(NULL, 0, 1, objSpecifier);
+    if (err == noErr)
+        err = AEPutPtr(objSpecifier, ++n, typeType, &desiredClass, sizeof(desiredClass));
+    if (err == noErr && theContainer)
+        err = AEPutDesc(objSpecifier, ++n, theContainer);
+    if (err == noErr)
+        err = AEPutPtr(objSpecifier, ++n, 'enum', &keyForm, sizeof(keyForm));
+    if (err == noErr && keyData)
+        err = AEPutDesc(objSpecifier, ++n, keyData);
+    if (err == noErr)
+        objSpecifier->descriptorType = 'obj ';
+    if (disposeInputs) {
+        AEDisposeDesc(theContainer);
+        AEDisposeDesc(keyData);
+    }
+    return err;
+}

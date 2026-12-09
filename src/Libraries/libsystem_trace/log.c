@@ -42,6 +42,7 @@
 #include <ctype.h>
 #include <wchar.h>
 #include <dlfcn.h>
+#include <malloc/malloc.h>
 #include <errno.h>
 #include <mach/mach_time.h>
 /* <objc/runtime.h> intentionally not included: nothing here uses the ObjC
@@ -88,9 +89,17 @@ _os_log_make_immortal(struct os_log_s *log)
     header->xref_cnt = INT_MAX;
 }
 
-__attribute__((constructor))
-static void
-_os_log_init_statics(void)
+// libdarwin's os_variant asks whether the log store is usable, PD has no
+// separate base system volume so it always is
+bool
+_os_trace_basesystem_storage_available(void)
+{
+    return true;
+}
+
+// called from libSystem's initializer, a dylib under it may not have its own
+void
+_libtrace_init_statics(void)
 {
     _os_log_make_immortal(&_os_log_default);
     _os_log_make_immortal(&_os_log_disabled);
@@ -106,13 +115,8 @@ os_log_create(const char* subsystem, const char* category)
     if (!log)
         return (os_log_t)NULL;
 
-    // FIXME: these probably leak
-    if (_CFStringCreateWithCString) {
-        log->subsystem = (void*)_CFStringCreateWithCString(NULL,
-            subsystem, kCFStringEncodingUTF8);
-        log->category = (void*)_CFStringCreateWithCString(NULL,
-            category, kCFStringEncodingUTF8);
-    }
+    log->subsystem = subsystem ? strdup(subsystem) : NULL;
+    log->category = category ? strdup(category) : NULL;
 
     log->sink_type = OS_LOG_SINK_TYPE_FD;
     log->sink_dest = STDOUT_FILENO;
@@ -717,6 +721,22 @@ void os_log_pack_send(os_log_pack_t pack,
     /* FIXME: Send completed pack to ring buffer for logging */
 }
 
+// Swift's os module on PureDarwin hands code built against macOS a plain 16-byte object as its log, which has none of a
+// log's fields. A heap block smaller than a log is such an object, and it logs as the default log. The statics are not
+// heap blocks, malloc_size gives 0 for them
+static struct os_log_s*
+pd_os_log_object(os_log_t log)
+{
+    size_t size;
+
+    if (log == NULL)
+        return &_os_log_default;
+    size = malloc_size(log);
+    if (size != 0 && size < sizeof(struct os_log_s))
+        return &_os_log_default;
+    return (struct os_log_s*)log;
+}
+
 void __os_log_impl(void* dso,
     os_log_t log,
     os_log_type_t type,
@@ -735,7 +755,7 @@ void __os_log_impl(void* dso,
         return;
 
     /* This _should_ be identical to the NSObject layout */
-    struct os_log_s* s = (struct os_log_s*)log;
+    struct os_log_s* s = pd_os_log_object(log);
     // the message with its arguments filled in from the packed buffer
     struct pd_os_log_args args = { NULL, buffer != NULL ? buffer + 2 : NULL, buffer != NULL ? buffer + buffer_size : NULL };
     char message[2048];
@@ -743,7 +763,10 @@ void __os_log_impl(void* dso,
     if (buffer == NULL || buffer_size < 2)
         args.at = args.end = NULL;
     pd_os_log_render(message, sizeof(message), format, &args);
-    fprintf(stderr, "[%s] %s.%s(%p): %s\n", _typeToStr(type), s->subsystem, s->category, dso, message);
+    fprintf(stderr, "[%s] %s.%s(%p): %s\n", _typeToStr(type),
+            (s && s->subsystem) ? (const char *)s->subsystem : "(null)",
+            (s && s->category) ? (const char *)s->category : "(null)",
+            dso, message);
 
 }
 

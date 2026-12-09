@@ -30,3 +30,14 @@ int res_mkquery(int op, const char *dn, int c, int t, const unsigned char *d, in
 }
 int res_send(const unsigned char *buf, int bl, unsigned char *ans, int al) { return res_9_send(buf, bl, ans, al); }
 void res_close(void) { res_9_close(); }
+
+// res_sendsigned.c is not built, TSIG signed queries are not supported
+int res_9_nsendsigned(void *statp, const unsigned char *msg, int msglen, void *key,
+    unsigned char *answer, int anslen)
+{
+	(void)statp; (void)msg; (void)msglen; (void)key; (void)answer; (void)anslen;
+	return -1;
+}
+
+// dst_api.c is not built, dst_support.c opens key files under this directory
+const char *res_9_dst_path = "";

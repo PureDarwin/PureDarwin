@@ -623,7 +623,14 @@ kernel_start(FSEventStreamRef s)
 }
 
 // kqueue fallback: directories and files are watched one by one, so it has no history and
-// sees only what fits under the watch limit (MustScanSubDirs says so), renames across directories show as remove and create
+// sees only what fits under the watch limit (MustScanSubDirs says so), renames across directories show as remove and create.
+// Every watch holds a descriptor, and FSEvents costs a Mac client none, so all streams of the process
+// share one budget of a sixteenth of the descriptor limit (16 under the default 256): a client with
+// several streams over big trees must not run out of descriptors for its own files. A quarter cost Codex
+// 64 of its 256 at idle, and programs sized for a Mac leave no
+// room for it.
+static _Atomic int gKqWatches;
+
 static int
 watch_limit(void)
 {
@@ -631,8 +638,8 @@ watch_limit(void)
 	int lim = KQ_MAX_WATCHES;
 
 	if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY &&
-	    (rlim_t)lim > rl.rlim_cur / 2)
-		lim = (int)(rl.rlim_cur / 2);
+	    (rlim_t)lim > rl.rlim_cur / 16)
+		lim = (int)(rl.rlim_cur / 16);
 	return lim;
 }
 
@@ -694,7 +701,7 @@ add_watch(FSEventStreamRef s, const char *path, int isdir)
 	struct kevent kev;
 	int fd;
 
-	if (s->nwatches >= watch_limit()) {
+	if (atomic_load(&gKqWatches) >= watch_limit()) {
 		s->dropped = 1;
 		return NULL;
 	}
@@ -721,6 +728,7 @@ add_watch(FSEventStreamRef s, const char *path, int isdir)
 		return NULL;
 	}
 	s->watches[s->nwatches++] = w;
+	atomic_fetch_add(&gKqWatches, 1);
 	return w;
 }
 
@@ -729,6 +737,7 @@ drop_watch(FSEventStreamRef s, int i)
 {
 	struct watch *w = s->watches[i];
 
+	atomic_fetch_sub(&gKqWatches, 1);
 	close(w->fd);
 	free_ents(w->ents, w->nents);
 	free(w->path);

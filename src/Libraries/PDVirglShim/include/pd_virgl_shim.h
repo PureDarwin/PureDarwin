@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef PD_VIRGL_SHIM_H
 #define PD_VIRGL_SHIM_H
 

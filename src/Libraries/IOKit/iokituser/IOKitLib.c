@@ -873,6 +873,10 @@ void
 IONotificationPortDestroy(
 	IONotificationPortRef	notify )
 {
+	/* PureDarwin: a port whose creation failed comes back as NULL, destroying it does nothing */
+	if (notify == NULL)
+		return;
+
 	if (notify->cfmachPort) {
 		CFMachPortInvalidate(notify->cfmachPort);
 		CFRelease(notify->cfmachPort);

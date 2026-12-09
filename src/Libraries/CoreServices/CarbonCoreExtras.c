@@ -1,4 +1,5 @@
-// CarbonCoreExtras.c - Gestalt, Memory Manager handles, the resource manager with no resource forks, date conversion and FSCopyObjectSync
+// CarbonCoreExtras.c - Gestalt, Memory Manager handles, the resource manager with no resource forks, date conversion,
+// FSCopyObjectSync and the Multiprocessing Services locks
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 // Handles are a pointer to a pointer to bytes with the size kept in front of them, the way AEDescriptors.c
@@ -367,3 +368,179 @@ OSErr FSGetCatalogInfo(const FSRef *ref, UInt32 whichInfo, void *catalogInfo, FS
 
 // fp.h keeps pi as data, Grapher reads it
 const double pi = 3.14159265358979323846264338327950288;
+
+// DriverSynchronization: store newValue where oldValue still is, true when it was
+Boolean CompareAndSwap(UInt32 oldValue, UInt32 newValue, UInt32 *address)
+{
+    return __atomic_compare_exchange_n(address, &oldValue, newValue, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+// Multiprocessing Services semaphores and critical regions on pthreads. A Duration is milliseconds when positive,
+// microseconds when negative, 0 for no wait and kDurationForever to wait until signalled
+enum {
+    paramErr = -50,
+    kMPTimeoutErr = -29296,
+    kMPInsufficientResourcesErr = -29298,
+    kMPInvalidIDErr = -29299,
+};
+#define PD_MP_FOREVER 0x7FFFFFFF
+
+struct pd_mp_sync {
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    UInt32 count, max; // a semaphore's value and limit
+    pthread_t owner;   // a critical region's holder, entered depth times
+    UInt32 depth;
+};
+
+static struct pd_mp_sync *mpNew(UInt32 count, UInt32 max)
+{
+    struct pd_mp_sync *s = calloc(1, sizeof(*s));
+
+    if (s == NULL)
+        return NULL;
+    pthread_mutex_init(&s->lock, NULL);
+    pthread_cond_init(&s->cond, NULL);
+    s->count = count;
+    s->max = max;
+    return s;
+}
+
+static void mpFree(struct pd_mp_sync *s)
+{
+    pthread_cond_destroy(&s->cond);
+    pthread_mutex_destroy(&s->lock);
+    free(s);
+}
+
+// waits on s->cond, s->lock held, until ready says so or the duration is over
+static OSStatus mpWait(struct pd_mp_sync *s, SInt32 timeout, Boolean (*ready)(struct pd_mp_sync *))
+{
+    struct timespec until;
+
+    if (timeout != PD_MP_FOREVER && timeout != 0) {
+        uint64_t ns = timeout > 0 ? (uint64_t)timeout * 1000000ull : (uint64_t)-(int64_t)timeout * 1000ull;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += (time_t)(ns / 1000000000ull);
+        until.tv_nsec += (long)(ns % 1000000000ull);
+        if (until.tv_nsec >= 1000000000L) {
+            until.tv_sec++;
+            until.tv_nsec -= 1000000000L;
+        }
+    }
+    while (!ready(s)) {
+        if (timeout == 0)
+            return kMPTimeoutErr;
+        if (timeout == PD_MP_FOREVER)
+            pthread_cond_wait(&s->cond, &s->lock);
+        else if (pthread_cond_timedwait(&s->cond, &s->lock, &until) != 0 && !ready(s))
+            return kMPTimeoutErr;
+    }
+    return noErr;
+}
+
+OSStatus MPCreateSemaphore(UInt32 maximumValue, UInt32 initialValue, void **semaphore)
+{
+    if (semaphore == NULL || initialValue > maximumValue)
+        return paramErr;
+    *semaphore = mpNew(initialValue, maximumValue);
+    return *semaphore ? noErr : kMPInsufficientResourcesErr;
+}
+
+OSStatus MPDeleteSemaphore(void *semaphore)
+{
+    if (semaphore == NULL)
+        return kMPInvalidIDErr;
+    mpFree(semaphore);
+    return noErr;
+}
+
+OSStatus MPSignalSemaphore(void *semaphore)
+{
+    struct pd_mp_sync *s = semaphore;
+    OSStatus r = noErr;
+
+    if (s == NULL)
+        return kMPInvalidIDErr;
+    pthread_mutex_lock(&s->lock);
+    if (s->count < s->max) {
+        s->count++;
+        pthread_cond_signal(&s->cond);
+    } else
+        r = kMPInsufficientResourcesErr;
+    pthread_mutex_unlock(&s->lock);
+    return r;
+}
+
+static Boolean mpPositive(struct pd_mp_sync *s)
+{
+    return s->count > 0;
+}
+
+OSStatus MPWaitOnSemaphore(void *semaphore, SInt32 timeout)
+{
+    struct pd_mp_sync *s = semaphore;
+
+    if (s == NULL)
+        return kMPInvalidIDErr;
+    pthread_mutex_lock(&s->lock);
+    OSStatus r = mpWait(s, timeout, mpPositive);
+    if (r == noErr)
+        s->count--;
+    pthread_mutex_unlock(&s->lock);
+    return r;
+}
+
+OSStatus MPCreateCriticalRegion(void **criticalRegion)
+{
+    if (criticalRegion == NULL)
+        return paramErr;
+    *criticalRegion = mpNew(0, 0);
+    return *criticalRegion ? noErr : kMPInsufficientResourcesErr;
+}
+
+OSStatus MPDeleteCriticalRegion(void *criticalRegion)
+{
+    if (criticalRegion == NULL)
+        return kMPInvalidIDErr;
+    mpFree(criticalRegion);
+    return noErr;
+}
+
+static Boolean mpFree_or_ours(struct pd_mp_sync *s)
+{
+    return s->depth == 0 || pthread_equal(s->owner, pthread_self());
+}
+
+// a region its holder may enter again, it is free once exited as often as entered
+OSStatus MPEnterCriticalRegion(void *criticalRegion, SInt32 timeout)
+{
+    struct pd_mp_sync *s = criticalRegion;
+
+    if (s == NULL)
+        return kMPInvalidIDErr;
+    pthread_mutex_lock(&s->lock);
+    OSStatus r = mpWait(s, timeout, mpFree_or_ours);
+    if (r == noErr) {
+        s->owner = pthread_self();
+        s->depth++;
+    }
+    pthread_mutex_unlock(&s->lock);
+    return r;
+}
+
+OSStatus MPExitCriticalRegion(void *criticalRegion)
+{
+    struct pd_mp_sync *s = criticalRegion;
+    OSStatus r = noErr;
+
+    if (s == NULL)
+        return kMPInvalidIDErr;
+    pthread_mutex_lock(&s->lock);
+    if (s->depth == 0 || !pthread_equal(s->owner, pthread_self()))
+        r = kMPInvalidIDErr;
+    else if (--s->depth == 0)
+        pthread_cond_signal(&s->cond);
+    pthread_mutex_unlock(&s->lock);
+    return r;
+}

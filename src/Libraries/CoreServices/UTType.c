@@ -122,6 +122,22 @@ const CFStringRef kUTTypeAudio = CFSTR("public.audio");
 const CFStringRef kUTTypeMovie = CFSTR("public.movie");
 const CFStringRef kUTTypeMPEG4 = CFSTR("public.mpeg-4");
 const CFStringRef kUTTypeMPEG4Audio = CFSTR("public.mpeg-4-audio");
+const CFStringRef kUTTypeUTF16PlainText = CFSTR("public.utf16-plain-text");
+const CFStringRef kUTTypeUTF16ExternalPlainText = CFSTR("public.utf16-external-plain-text");
+const CFStringRef kUTTypeRTFD = CFSTR("com.apple.rtfd");
+const CFStringRef kUTTypeFlatRTFD = CFSTR("com.apple.flat-rtfd");
+const CFStringRef kUTTypeWebArchive = CFSTR("com.apple.webarchive");
+const CFStringRef kUTTypeBMP = CFSTR("com.microsoft.bmp");
+const CFStringRef kUTTypeICO = CFSTR("com.microsoft.ico");
+const CFStringRef kUTTypePICT = CFSTR("com.apple.pict");
+const CFStringRef kUTTypeJPEG2000 = CFSTR("public.jpeg-2000");
+
+// the Info.plist keys of a type declaration
+const CFStringRef kUTExportedTypeDeclarationsKey = CFSTR("UTExportedTypeDeclarations");
+const CFStringRef kUTImportedTypeDeclarationsKey = CFSTR("UTImportedTypeDeclarations");
+const CFStringRef kUTTypeIdentifierKey = CFSTR("UTTypeIdentifier");
+const CFStringRef kUTTypeTagSpecificationKey = CFSTR("UTTypeTagSpecification");
+const CFStringRef kUTTypeIconFileKey = CFSTR("UTTypeIconFile");
 
 static CFStringRef copyString(const char *s)
 {
@@ -336,3 +352,25 @@ CFDictionaryRef UTTypeCopyDeclaration(CFStringRef inUTI)
 }
 const CFStringRef kUTTypeApplication = CFSTR("com.apple.application");
 const CFStringRef kUTTypeBundle = CFSTR("com.apple.bundle");
+
+const CFStringRef kUTTypeAppleICNS = CFSTR("com.apple.icns");
+const CFStringRef kUTTypeXMLPropertyList = CFSTR("com.apple.xml-property-list");
+const CFStringRef kUTTypeZipArchive = CFSTR("public.zip-archive");
+
+CFArrayRef UTTypeCopyParentIdentifiers(CFStringRef inUTI)
+{
+    const declaration *decl = findIdentifier(inUTI);
+    if (decl == NULL || decl->parents == NULL || decl->parents[0] == '\0')
+        return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    char parents[256];
+    strlcpy(parents, decl->parents, sizeof(parents));
+    for (char *save = NULL, *tok = strtok_r(parents, " ", &save); tok; tok = strtok_r(NULL, " ", &save)) {
+        CFStringRef str = CFStringCreateWithCString(kCFAllocatorDefault, tok, kCFStringEncodingUTF8);
+        if (str != NULL) {
+            CFArrayAppendValue(out, str);
+            CFRelease(str);
+        }
+    }
+    return out;
+}

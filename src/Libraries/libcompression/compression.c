@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // COMPRESSION_ZLIB is raw deflate at level 5, as on macOS. The other algorithms report failure:
 // buffer calls return 0 and stream_init returns an error, which callers already handle
 #include "compression.h"

@@ -37,6 +37,8 @@
 #include <pwd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #if __APPLE__
 #undef daemon
@@ -45,6 +47,7 @@ extern int daemon(int, int);
 
 #include "mDNSEmbeddedAPI.h"
 #include "DNSCommon.h"      // For mDNS_Lock()/mDNS_Unlock()
+#include "uDNS.h"          // For uDNS_SetupDNSConfig()
 #include "mDNSPosix.h"
 #include "mDNSUNP.h"        // For daemon()
 #include "uds_daemon.h"
@@ -153,10 +156,50 @@ mDNSlocal void DumpStateLog()
     LogRedact(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEFAULT, "---- END STATE LOG ---- (%s mDNSResponder Build %d.%02d.%02d)", timestamp, major_version, minor_version1, minor_version2);
 }
 
+// resolv.conf is a symlink into /var/run that configd rewrites whenever DHCP
+// hands out new servers. Poll it and reload the server list when it changes.
+#define kResolvConfPollSeconds 2
+
+typedef struct
+{
+    int exists;
+    dev_t dev;
+    ino_t ino;
+    off_t size;
+    struct timespec mtime;
+} ResolvConfStamp;
+
+mDNSlocal void ResolvConfGetStamp(ResolvConfStamp *st)
+{
+    struct stat sb;
+
+    memset(st, 0, sizeof(*st));
+    if (stat(uDNS_SERVERS_FILE, &sb) != 0) return;
+    st->exists = 1;
+    st->dev = sb.st_dev;
+    st->ino = sb.st_ino;
+    st->size = sb.st_size;
+    st->mtime = sb.st_mtimespec;
+}
+
+mDNSlocal mDNSBool ResolvConfChanged(ResolvConfStamp *last)
+{
+    ResolvConfStamp now;
+
+    ResolvConfGetStamp(&now);
+    if (memcmp(&now, last, sizeof(now)) == 0) return mDNSfalse;
+    *last = now;
+    return mDNStrue;
+}
+
 mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
 {
     sigset_t signals;
     mDNSBool gotData = mDNSfalse;
+    ResolvConfStamp resolvStamp;
+    time_t lastResolvCheck = 0;
+
+    ResolvConfGetStamp(&resolvStamp);
 
     mDNSPosixListenForSignalInEventLoop(SIGINT);
     mDNSPosixListenForSignalInEventLoop(SIGTERM);
@@ -183,10 +226,24 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
 
         timeout.tv_sec = ticks / mDNSPlatformOneSecond;
         timeout.tv_usec = (ticks % mDNSPlatformOneSecond) * 1000000 / mDNSPlatformOneSecond;
+        if (timeout.tv_sec >= kResolvConfPollSeconds)
+        {
+            timeout.tv_sec = kResolvConfPollSeconds;
+            timeout.tv_usec = 0;
+        }
 
         (void) mDNSPosixRunEventLoopOnce(m, &timeout, &signals, &gotData);
 
         if (sigismember(&signals, SIGHUP )) Reconfigure(m);
+        if (time(NULL) - lastResolvCheck >= kResolvConfPollSeconds)
+        {
+            lastResolvCheck = time(NULL);
+            if (ResolvConfChanged(&resolvStamp))
+            {
+                LogMsg("%s changed, reloading DNS servers", uDNS_SERVERS_FILE);
+                uDNS_SetupDNSConfig(m);
+            }
+        }
         if (sigismember(&signals, SIGUSR1)) DumpStateLog();
         // SIGPIPE happens when we try to write to a dead client; death should be detected soon in request_callback() and cleaned up.
         if (sigismember(&signals, SIGPIPE)) LogMsg("Received SIGPIPE - ignoring");

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * Wire protocol between libPDSurface and whichever graphics driver is backing
  * it. Both the library and every implementing kext include this header.

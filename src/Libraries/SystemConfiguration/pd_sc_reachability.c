@@ -341,45 +341,38 @@ SCNetworkReachabilityCopyResolvedAddress(SCNetworkReachabilityRef target, int *e
 }
 
 /*
- * No change notifications: reachability here is evaluated on demand, and there
- * is no route-monitoring engine behind it to drive a callback.
+ * No route-monitoring engine drives a callback, so none ever fires, but
+ * registering and scheduling succeed as on macOS: monitors such as a browser's
+ * network link service refuse to start when they fail.
  */
 Boolean
 SCNetworkReachabilitySetCallback(SCNetworkReachabilityRef target,
 				 SCNetworkReachabilityCallBack callout,
 				 SCNetworkReachabilityContext *context)
 {
-	(void)target;
 	(void)callout;
 	(void)context;
-	return FALSE;
+	return (target != NULL);
 }
 
 Boolean
 SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef target,
 					 CFRunLoopRef runLoop, CFStringRef runLoopMode)
 {
-	(void)target;
-	(void)runLoop;
-	(void)runLoopMode;
-	return FALSE;
+	return (target != NULL && runLoop != NULL && runLoopMode != NULL);
 }
 
 Boolean
 SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef target,
 					   CFRunLoopRef runLoop, CFStringRef runLoopMode)
 {
-	(void)target;
-	(void)runLoop;
-	(void)runLoopMode;
-	return FALSE;
+	return (target != NULL && runLoop != NULL && runLoopMode != NULL);
 }
 
-// a NULL queue unschedules, which always succeeds
 Boolean
 SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target,
 				      dispatch_queue_t queue)
 {
-	(void)target;
-	return (queue == NULL);
+	(void)queue;
+	return (target != NULL);
 }

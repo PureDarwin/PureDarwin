@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include "pd_virgl_shim.h"
 
 #include <IOKit/IOKitLib.h>

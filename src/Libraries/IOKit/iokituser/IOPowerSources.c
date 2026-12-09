@@ -110,3 +110,17 @@ IOPSNotificationCreateRunLoopSource(IOPowerSourceCallbackType callback, void *co
 	CFRelease(mp);
 	return source;
 }
+
+/* With no battery reported, the machine runs on wall power with no limit. */
+CFStringRef
+IOPSGetProvidingPowerSourceType(CFTypeRef snapshot)
+{
+	(void)snapshot;
+	return CFSTR("AC Power");
+}
+
+CFTimeInterval
+IOPSGetTimeRemainingEstimate(void)
+{
+	return -2.0; /* kIOPSTimeRemainingUnlimited */
+}

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2026, PureDarwin Project.
+ * Copyright (c) 2026 The PureDarwin Project.
  *
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -29,6 +29,7 @@
 #include <mach-o/loader.h>
 #include <sys/sysctl.h>
 #endif
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/param.h>
@@ -659,6 +660,62 @@ static void reopenInstance(pid_t pid)
     notify_cancel(token);
 }
 
+
+/* The environment an app gets: the caller's, and what the user's session holds that the caller lacks. An app opened
+ * through LaunchServices comes from the session, so a caller with a bare environment still passes it the display */
+char **_LSSessionEnvironment(void)
+{
+    extern char **environ;
+    size_t have = 0, cap = 0;
+    char **out = NULL;
+    char line[8192];
+    FILE *f;
+
+    for (char **e = environ; e && *e; e++)
+        have++;
+    cap = have + 64;
+    out = calloc(cap, sizeof(*out));
+    if (out == NULL)
+        return environ;
+    for (size_t i = 0; i < have; i++)
+        out[i] = environ[i];
+    if ((f = popen("/bin/launchctl export 2>/dev/null", "r")) == NULL)
+        return out;
+    // KEY="value"; export KEY;
+    while (have + 1 < cap && fgets(line, sizeof(line), f) != NULL) {
+        char *eq = strchr(line, '='), *end = strstr(line, "\"; export ");
+        if (eq == NULL || end == NULL || eq[1] != '"' || end < eq + 2)
+            continue;
+        *eq = '\0';
+        *end = '\0';
+        // who the user is comes from the process, launchd's own account is the system's
+        if (getenv(line) != NULL || !strcmp(line, "HOME") || !strcmp(line, "USER") || !strcmp(line, "LOGNAME"))
+            continue;
+        size_t n = strlen(line) + strlen(eq + 2) + 2;
+        char *kv = malloc(n);
+        if (kv == NULL)
+            continue;
+        snprintf(kv, n, "%s=%s", line, eq + 2);
+        out[have++] = kv;
+    }
+    pclose(f);
+    struct passwd *pw = getpwuid(getuid());
+    if (pw != NULL) {
+        const char *names[3] = { "HOME", "USER", "LOGNAME" }, *vals[3] = { pw->pw_dir, pw->pw_name, pw->pw_name };
+        for (int i = 0; i < 3 && have + 1 < cap; i++) {
+            if (getenv(names[i]) != NULL)
+                continue;
+            size_t n = strlen(names[i]) + strlen(vals[i]) + 2;
+            char *kv = malloc(n);
+            if (kv != NULL) {
+                snprintf(kv, n, "%s=%s", names[i], vals[i]);
+                out[have++] = kv;
+            }
+        }
+    }
+    return out;
+}
+
 /* Spawn the bundle's executable with the item paths as arguments. */
 static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags,
                                  char *const environment[])
@@ -751,7 +808,8 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
         posix_spawn_file_actions_adddup2(&actions, 1, 2);
         actionsPtr = &actions;
     }
-    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv, environment ? environment : environ);
+    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv,
+                             environment ? environment : _LSSessionEnvironment());
     if (actionsPtr != NULL)
         posix_spawn_file_actions_destroy(&actions);
 
