@@ -101,6 +101,9 @@ enum {
 	kPresenterExportFileport = 3,
 	kPresenterAcquire = 4,
 	kPresenterCancel = 5,
+	// PDDRMFramebuffer's hardware cursor: an image (width, height, pixels) and a position
+	kPresenterCursorImage = 6,
+	kPresenterCursorMove = 7,
 };
 
 static void close_presenter(void);
@@ -410,6 +413,32 @@ int
 framebuffer_extra_count(void)
 {
 	return extra_count;
+}
+
+// a premultiplied ARGB8888 image with a tight pitch for the presenter's hardware cursor, NULL for
+// none; false when there is no presenter or it has no cursor
+bool
+framebuffer_cursor_image(const uint32_t *pixels, uint32_t width, uint32_t height)
+{
+	uint64_t in[2] = { pixels ? width : 0, pixels ? height : 0 };
+
+	if (!darwin_fb.presenter)
+		return false;
+	return IOConnectCallMethod(darwin_fb.presenter, kPresenterCursorImage, in, 2,
+	                           pixels, pixels ? (size_t)width * height * 4 : 0,
+	                           NULL, NULL, NULL, NULL) == KERN_SUCCESS;
+}
+
+// the cursor image's top left on the first display, which may be partly off it
+bool
+framebuffer_cursor_move(int32_t x, int32_t y)
+{
+	uint64_t in[2] = { (uint64_t)(int64_t)x, (uint64_t)(int64_t)y };
+
+	if (!darwin_fb.presenter)
+		return false;
+	return IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterCursorMove, in, 2,
+	                                 NULL, NULL) == KERN_SUCCESS;
 }
 
 bool

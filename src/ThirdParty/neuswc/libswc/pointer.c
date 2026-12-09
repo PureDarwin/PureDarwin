@@ -27,7 +27,7 @@
 #include "compositor.h"
 #include "cursor/cursor_data.h"
 #include "event.h"
-#ifdef PD_VIRTIO_CURSOR
+#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 #include "fb.h"
 #endif
 #include "internal.h"
@@ -205,7 +205,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 
 	wld_flush(swc.shm->renderer);
 
-#ifdef PD_VIRTIO_CURSOR
+#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (buffer)
 		(void)fb_set_hardware_cursor(pointer->cursor.buffer,
 		                            pointer->cursor.hotspot.x,
@@ -234,7 +234,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 		view_update(&screen->planes.cursor->view);
 	}
 #else
-	#ifdef PD_VIRTIO_CURSOR
+	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (!fb_hardware_cursor_active())
 	#endif
 	compositor_damage_all();
@@ -249,7 +249,7 @@ move(struct view *view, int32_t x, int32_t y)
 #ifdef ENABLE_DRM
 	struct screen *screen;
 #endif
-#ifdef PD_VIRTIO_CURSOR
+#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	struct pointer *pointer = wl_container_of(view, pointer, cursor.view);
 	bool hw_cursor_was_active = fb_hardware_cursor_active();
 #endif
@@ -258,7 +258,7 @@ move(struct view *view, int32_t x, int32_t y)
 		view_update_screens(view);
 	}
 
-#ifdef PD_VIRTIO_CURSOR
+#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	fb_move_hardware_cursor(view->geometry.x, view->geometry.y,
 	                        pointer->cursor.hotspot.x,
 	                        pointer->cursor.hotspot.y);
@@ -271,7 +271,7 @@ move(struct view *view, int32_t x, int32_t y)
 		view_update(&screen->planes.cursor->view);
 	}
 #else
-	#ifdef PD_VIRTIO_CURSOR
+	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (!hw_cursor_was_active || !fb_hardware_cursor_active())
 	#endif
 	compositor_damage_all();

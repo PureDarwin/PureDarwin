@@ -158,6 +158,88 @@ failure:
 	fb_cursor_has_image = false;
 	fb_cursor_width = fb_cursor_height = 0;
 }
+#elif defined(ENABLE_DARWIN_FB)
+// the presenter's hardware cursor (PDDRMFramebuffer): the kernel clips it to the first display and
+// moves it at the next vblank, so a pointer move repaints nothing
+#define FB_CURSOR_MAX 64
+static bool fb_cursor_failed, fb_cursor_has_image;
+static uint32_t fb_cursor_pixels[FB_CURSOR_MAX * FB_CURSOR_MAX];
+
+static void
+fb_cursor_give_up(void)
+{
+	fprintf(stderr, "neuswc: presenter hardware cursor unavailable; using software cursor\n");
+	if (fb_cursor_has_image)
+		(void)framebuffer_cursor_image(NULL, 0, 0);
+	fb_cursor_failed = true;
+	fb_cursor_has_image = false;
+}
+
+bool
+fb_hardware_cursor_active(void)
+{
+	return !fb_cursor_failed && fb_cursor_has_image;
+}
+
+bool
+fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
+                       int32_t hotspot_y)
+{
+	(void)hotspot_x;
+	(void)hotspot_y;
+	if (fb_cursor_failed)
+		return false;
+	// the presenter shows it on the first display only, the others draw it themselves
+	if (framebuffer_extra_count() > 0) {
+		fb_cursor_give_up();
+		return false;
+	}
+	if (!buffer) {
+		if (fb_cursor_has_image && !framebuffer_cursor_image(NULL, 0, 0)) {
+			fb_cursor_give_up();
+			return false;
+		}
+		fb_cursor_has_image = false;
+		return true;
+	}
+	// too large for the presenter: this image is drawn in software, a later one may fit
+	if (buffer->width == 0 || buffer->height == 0 || buffer->width > FB_CURSOR_MAX ||
+	    buffer->height > FB_CURSOR_MAX || buffer->pitch < buffer->width * 4 ||
+	    !wld_map(buffer)) {
+		if (fb_cursor_has_image)
+			(void)framebuffer_cursor_image(NULL, 0, 0);
+		fb_cursor_has_image = false;
+		return false;
+	}
+	if (!buffer->map) {
+		wld_unmap(buffer);
+		if (fb_cursor_has_image)
+			(void)framebuffer_cursor_image(NULL, 0, 0);
+		fb_cursor_has_image = false;
+		return false;
+	}
+	for (uint32_t y = 0; y < buffer->height; y++)
+		memcpy(fb_cursor_pixels + (size_t)y * buffer->width,
+		       (uint8_t *)buffer->map + (size_t)y * buffer->pitch,
+		       (size_t)buffer->width * 4);
+	wld_unmap(buffer);
+	if (!framebuffer_cursor_image(fb_cursor_pixels, buffer->width, buffer->height)) {
+		fb_cursor_give_up();
+		return false;
+	}
+	fb_cursor_has_image = true;
+	return true;
+}
+
+void
+fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
+                        int32_t hotspot_y)
+{
+	(void)hotspot_x;
+	(void)hotspot_y;
+	if (fb_hardware_cursor_active() && !framebuffer_cursor_move(x, y))
+		fb_cursor_give_up();
+}
 #endif
 
 void
@@ -848,7 +930,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 			cursor = pointer->cursor.buffer;
 			cursor_x = pointer->cursor.view.geometry.x - origin_x;
 			cursor_y = pointer->cursor.view.geometry.y - origin_y;
-		#ifdef PD_VIRTIO_CURSOR
+		#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 			if (fb_hardware_cursor_active())
 				cursor = NULL;
 		#endif
@@ -864,7 +946,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 		cursor = pointer->cursor.buffer;
 		cursor_x = pointer->cursor.view.geometry.x - origin_x;
 		cursor_y = pointer->cursor.view.geometry.y - origin_y;
-	#ifdef PD_VIRTIO_CURSOR
+	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 		if (fb_hardware_cursor_active())
 			cursor = NULL;
 	#endif
