@@ -1,0 +1,181 @@
+strings: len 5 equal 1 max 16
+truncated: 4 3
+chars: e9 d83d de00
+empty: len 0 eq 1
+tonumber: 12.5
+number: type 3 0.30000000000000004
+number: type 3 1e+21
+number: type 3 0
+number: type 3 NaN
+number: type 3 Infinity
+number: type 3 123456789
+number: type 3 5e-7
+signbit -0: 1
+types: 0 1 2 4 3
+is: 1 1 1 1
+tobool: 1 0 0 0
+equal: 1 0 1
+symbol: type 6 is 1
+toobject null: 0
+toobject exc: type 4 TypeError
+toobject string: type 5   12.5 
+json: {"a":[1,2,{"b":null}],"c":"x"}
+json2: {
+  "a": [
+    1,
+    2,
+    {
+      "b": null
+    }
+  ],
+  "c": "x"
+}
+badjson: 0
+json undefined: 0
+1 + 2: type 3 3
+'a' + 'b': type 4 ab
+var x = {y: [1, 2, 3]}; x.y.length: type 3 3
+x.y.map(function (v) { return v * 2 }).join('-'): type 4 2-4-6
+throw new TypeError('bad'): type 4 TypeError
+undefinedThing.foo: type 4 ReferenceError
+syntax error here (: type 4 SyntaxError
+(function () { 'use strict'; return this })(): type 0 undefined
+typeof Symbol(): type 4 symbol
+[1, 2, 3].indexOf(2): type 3 1
+JSON.stringify({a: 1, b: 'two', c: [true, null]}): type 4 {"a":1,"b":"two","c":[true,null]}
+Math.max(3, 9, 1): type 3 9
+parseInt('ff', 16): type 3 255
+(123.456).toFixed(2): type 4 123.46
+String(1/3): type 4 0.3333333333333333
+[3, 1, 2].sort().toString(): type 4 1,2,3
+'abc'.replace(/b/, 'X'): type 4 aXc
+new Date(0).toISOString(): type 4 1970-01-01T00:00:00.000Z
+encodeURIComponent('a b&c'): type 4 a%20b%26c
+throw 5: type 3 5
+syntax ok: 0
+syntax exc: type 4 SyntaxError
+syntax ok: 1
+eval this: type 4 mine
+ro set exc: 0
+obj.ro = 99; obj.ro: type 3 2
+Object.keys(obj).join(','): type 4 k,ro,fixed
+delete obj.fixed: type 2 false
+delete obj.k: type 2 true
+JSON.stringify(Object.getOwnPropertyDescriptor(obj, 'hidden')): type 4 {"value":3,"writable":true,"enumerable":false,"configurable":true}
+has: 0 1
+delete ro: 1
+delete fixed: 0
+names: 1 [fixed]
+var P = {inherited: 1}; var C = Object.create(P); C.own = 2; C: type 5 [object Object]
+names proto: 2 [own inherited]
+array: 1 len-of-empty
+array str: type 5 5,,true
+array[2]: type 2 true
+array grown: type 5 5,,true,,,9
+empty array: type 5 
+isarray obj: 0
+makefunction: type 3 42
+isfunction: 1 0 ctor 1
+call nonfunction: 0
+bad function: 0
+bad function exc: type 4 SyntaxError
+proto same: 1
+via proto: type 4 k
+proto of plain: type 5 [object Object]
+date: type 0 undefined
+isdate: 1 0
+error: type 5 Error: oops
+error message: type 4 oops
+regexp: type 5 /a+b/
+forkey: 1 1
+forkey sym: type 3 11
+forkey str: type 3 12
+forkey delete: 1
+forkey after delete: 0
+instanceof: 0
+instanceof bad: 0
+instanceof exc: (null)
+initialized: 1 private ok 1 ofclass 1 0
+counter.count: type 3 0
+counter.count = 5; counter.count: type 3 5
+counter.add(3): type 3 8
+counter.add(2); counter.count: type 3 10
+counter.fixed: type 3 42
+counter.fixed = 1; counter.fixed: type 3 42
+delete counter.count: type 2 false
+delete counter.fixed: type 2 true
+typeof counter.add: type 4 function
+counter.add === counter.add: type 2 true
+counter.hasOwnProperty('add'): type 2 false
+Object.getPrototypeOf(counter).hasOwnProperty('add'): type 2 true
+counter.fail(): type 4 Error
+try { counter.fail() } catch (e) { e.message }: type 4 from native
+var ks = []; for (var key in counter) ks.push(key); ks.sort().join(','): type 4 add,count,fixed
+counter.extra = 'x'; counter.extra: type 4 x
+typeof counter: type 4 object
+count now: 10
+Object.keys(counter).sort().join(','): type 4 count,extra,fixed
+var all = []; for (var key in counter) all.push(key); all.sort().join(','): type 4 add,count,extra,fixed
+setprivate: 1
+setprivate plain: 0
+getprivate plain: 0
+dyn ofclass parent 1 initialized 2
+dyn.magic: type 4 magic
+dyn.other: type 0 undefined
+dyn.count: type 3 10
+dyn.swallowed = 1; dyn.swallowed: type 0 undefined
+dyn.kept = 2; dyn.kept: type 3 2
+delete dyn.magic: type 2 true
+'magic' in dyn: type 2 true
+'nothing' in dyn: type 2 false
+typeof dyn.add: type 4 function
+typeof callable: type 4 function
+callable: argc 3 this-is-global 1
+callable(1, 2, 3): type 3 30
+new callable(1, 2).args: type 3 2
+isfunction class: 1 ctor 1
+hasinstance: 1 0
+callable: argc 2 this-is-global 1
+call api: type 3 20
+construct api: type 5 [object Object]
+thisFn.name: type 4 thisFn
+this_fn: global 1 object 1
+thisFn() === this: type 2 true
+this_fn: global 0 object 1
+thisFn.call(5) instanceof Number: type 2 true
+this_fn: global 0 object 1
+var tobj = {}; thisFn.call(tobj) === tobj: type 2 true
+typeof thisFn.call: type 4 function
+var made = new Counter(); made.count: type 3 -1
+made instanceof Counter: type 2 true
+typeof Counter.prototype.add: type 4 function
+ctor private: 0
+ctor setprivate: 0
+typed: type 5 len 4 bytes 8 off 0
+buffer: type 9 len 16 same 1
+view: len 8 off 4 first 1 buffer-same 1
+ta[1] = 200; Array.prototype.join.call(ta, ','): type 4 5,200,7,8,9,10,11,12
+bytes[5]: 200
+new Int32Array(2): type 5 0,0
+script types: 8 0 4 10
+not typed: 0 0
+nocopy: len 2 type 2
+group same: 1
+global ctx: 1
+name before: 0
+name: probe
+cross context: type 3 1
+before resolve: type 4 no
+after resolve: type 4 yes 3
+after script: type 4 yes 3
+next script: type 4 again 4
+global class: type 3 8
+global plain: type 3 4
+global builtins: type 4 functionobject
+global private: 0
+global setprivate: 1
+global private now: 1
+global ofclass: 1
+dealloc called: 1
+finalized: 1
+done

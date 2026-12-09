@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // gfxtest: an 800x600 window with a text field, for argon damage and present measurements
 // GFXTEST_AUTO=N types N characters into the field by itself, one every 50 ms, then quits
 #import <AppKit/AppKit.h>

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <CoreServices/CoreServices.h>
 #include <string.h>
 #include "common.h"

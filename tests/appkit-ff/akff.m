@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // akff.m - checks the AppKit and Carbon API Firefox 158 calls
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>

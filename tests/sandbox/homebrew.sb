@@ -1,0 +1,38 @@
+(version 1)
+(debug deny) ; log all denied operations to /var/log/system.log
+(deny network-outbound (to unix-socket))
+(allow network-outbound (to unix-socket (path-literal "/private/var/run/mDNSResponder")))
+(deny file-read* (subpath "HOMEDIR/denied"))
+(deny network*)
+(allow file-read* (subpath "HOMEDIR/ws"))
+(allow file-write* (subpath "HOMEDIR/ws"))
+(allow file-write-setugid (subpath "HOMEDIR/ws"))
+(allow file-write-mode (subpath "HOMEDIR/ws"))
+(allow network-outbound (subpath "HOMEDIR/ws"))
+(deny file-write* (literal "HOMEDIR/ws/brew"))
+(allow file-write*
+    (literal "/dev/ptmx")
+    (literal "/dev/dtracehelper")
+    (literal "/dev/null")
+    (literal "/dev/random")
+    (literal "/dev/zero")
+    (regex #"^/dev/fd/[0-9]+$")
+    (regex #"^/dev/tty[a-z0-9]*$")
+    )
+(deny file-write*) ; deny non-allowlist file write operations
+(deny file-write-setugid) ; deny non-allowlist file write SUID/SGID operations
+(deny file-write-mode) ; deny non-allowlist file write mode operations
+(deny mach-lookup)
+(allow mach-lookup
+    (xpc-service-name "com.apple.MTLCompilerService")
+    (global-name "com.apple.mobileassetd.v2")
+    (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.SystemConfiguration.configd")
+    )
+(deny lsopen)
+(deny appleevent-send)
+(allow process-exec
+    (literal "/bin/ps")
+    (with no-sandbox)
+    ) ; allow certain processes running without sandbox
+(allow default) ; allow everything else

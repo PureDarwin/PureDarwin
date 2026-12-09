@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // DYLD_INSERT_LIBRARIES helper: logs who deallocates large VM regions, with a backtrace
 #include <mach/mach.h>
 #include <mach/mach_vm.h>

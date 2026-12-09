@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // mach messaging from a hardened runtime binary, the way gecko's child check-in does it
 #include <mach/mach.h>
 #include <servers/bootstrap.h>

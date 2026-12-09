@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // ffsyms_test.m - the Foundation and framework pieces Firefox 158 binds that were missing
 #import <Foundation/Foundation.h>
 #import <Foundation/NSURLFileTypeMappings.h>

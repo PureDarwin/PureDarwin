@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // DYLD_INSERT_LIBRARIES probe for Firefox on PD: samples the main thread's stack every few
 // seconds and counts CVDisplayLink callbacks, logging both to /dev/console
 #include <CoreVideo/CoreVideo.h>

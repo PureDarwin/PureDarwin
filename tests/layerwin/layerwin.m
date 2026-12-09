@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // a narrow titled window whose content is a layer-hosting view, the way gecko draws:
 // sublayers with backgrounds and IOSurface contents changed inside CATransactions
 #import <Cocoa/Cocoa.h>

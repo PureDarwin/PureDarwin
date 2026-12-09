@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // akff2.m - drag and drop, clipboard, idle time and keyboard layout checks that need a running desktop
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>

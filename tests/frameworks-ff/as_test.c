@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <MacTypes.h>
@@ -56,7 +57,7 @@ int main(void)
     printf("info process name %.*s type %08x\n", name[0], name + 1, (unsigned)info.type);
     ProcessSerialNumber other = { 0, 1234 };
     CHECK(GetProcessInformation(&other, &info) == -600, "another process is procNotFound");
-    CHECK(TransformProcessType(&psn, 1) == -600, "TransformProcessType without AppKit loaded reports no app");
+    CHECK(TransformProcessType(&psn, 1) == noErr, "TransformProcessType before the application object exists is remembered, not refused");
 
     PasteboardRef pb = NULL;
     CFURLRef loc = NULL;

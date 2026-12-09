@@ -230,6 +230,57 @@ static uint32_t pixelAt(CGContextRef ctx, int x, int y)
     return pixels[(height - 1 - y) * row + x];
 }
 
+// the PNG writer, through ImageIO looked up at run time, round trips a skip-alpha and an alpha bitmap
+static void testPNGRoundTrip(CGBitmapInfo info, const char *name)
+{
+    void *io = dlopen("/System/Library/Frameworks/ImageIO.framework/ImageIO", RTLD_NOW);
+    void *(*createDest)(CFMutableDataRef, CFStringRef, size_t, CFDictionaryRef) = io ? dlsym(io, "CGImageDestinationCreateWithData") : NULL;
+    void (*addImage)(void *, CGImageRef, CFDictionaryRef) = io ? dlsym(io, "CGImageDestinationAddImage") : NULL;
+    bool (*finalize)(void *) = io ? dlsym(io, "CGImageDestinationFinalize") : NULL;
+    void *(*createSource)(CFDataRef, CFDictionaryRef) = io ? dlsym(io, "CGImageSourceCreateWithData") : NULL;
+    CGImageRef (*sourceImage)(void *, size_t, CFDictionaryRef) = io ? dlsym(io, "CGImageSourceCreateImageAtIndex") : NULL;
+
+    CHECK(createDest && addImage && finalize && createSource && sourceImage, "ImageIO destination and source calls found");
+    if (!(createDest && addImage && finalize && createSource && sourceImage))
+        return;
+
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 4, 2, 8, 16, rgb, info);
+    CGContextSetRGBFillColor(ctx, 1, 0, 0, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 2, 2));
+    CGContextSetRGBFillColor(ctx, 0, 0, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(2, 0, 2, 2));
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+
+    CFMutableDataRef png = CFDataCreateMutable(NULL, 0);
+    void *dest = createDest(png, CFSTR("public.png"), 1, NULL);
+    addImage(dest, image, NULL);
+    finalize(dest);
+    CFRelease(dest);
+    const UInt8 *b = CFDataGetBytePtr(png);
+    bool magic = CFDataGetLength(png) > 8 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
+    CHECK(magic, "%s bitmap encodes as PNG (%ld bytes)", name, (long)CFDataGetLength(png));
+
+    if (magic) {
+        void *src = createSource(png, NULL);
+        CGImageRef back = src ? sourceImage(src, 0, NULL) : NULL;
+        CGContextRef out = CGBitmapContextCreate(NULL, 4, 2, 8, 16, rgb, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+        if (back)
+            CGContextDrawImage(out, CGRectMake(0, 0, 4, 2), back);
+        CHECK(back && pixelAt(out, 0, 0) == 0xffff0000 && pixelAt(out, 3, 1) == 0xff0000ff, "%s PNG decodes back: %08x %08x", name,
+              pixelAt(out, 0, 0), pixelAt(out, 3, 1));
+        if (back)
+            CGImageRelease(back);
+        if (src)
+            CFRelease(src);
+        CGContextRelease(out);
+    }
+    CFRelease(png);
+    CGImageRelease(image);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(rgb);
+}
+
 static void testBitmap(void)
 {
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
@@ -494,6 +545,9 @@ int main(int argc, char **argv)
     snprintf(path, sizeof(path), "%s/InterVariable.ttf", dir);
     testVariableFont(path);
     testBitmap();
+    testPNGRoundTrip(kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, "BGRX");
+    testPNGRoundTrip(kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, "BGRA");
+    testPNGRoundTrip(kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, "RGBX");
     testColors();
     testGeometry();
     testPDF();
