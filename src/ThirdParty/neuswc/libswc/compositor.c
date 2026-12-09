@@ -933,6 +933,17 @@ compositor_damage_all(void)
 	schedule_updates(-1);
 }
 
+// a repaint with no new damage, for the cursor: the present redraws only where it was and where it is now
+void
+compositor_schedule_present(void)
+{
+	if (!compositor.initialized) {
+		return;
+	}
+
+	schedule_updates(-1);
+}
+
 static void
 overlay_damage_region(int32_t x, int32_t y, uint32_t width, uint32_t height,
                       uint32_t border_width)

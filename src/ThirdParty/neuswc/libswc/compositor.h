@@ -62,6 +62,8 @@ void
 compositor_finalize(void);
 void
 compositor_damage_all(void);
+void
+compositor_schedule_present(void);
 
 // how app windows are drawn, matching macOS's window shape and shadow
 #define WINDOW_CORNER_RADIUS 8

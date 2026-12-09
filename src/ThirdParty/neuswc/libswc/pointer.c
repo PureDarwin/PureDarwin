@@ -277,7 +277,7 @@ move(struct view *view, int32_t x, int32_t y)
 	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (!hw_cursor_was_active || !fb_hardware_cursor_active())
 	#endif
-	compositor_damage_all();
+	compositor_schedule_present();
 #endif
 
 	return true;
