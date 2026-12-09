@@ -730,6 +730,10 @@ fb_display_mode_changed(uint32_t mode_id)
 	wl_event_loop_add_idle(swc.event_loop, adopt_mode, NULL);
 }
 
+#ifdef __PUREDARWIN__
+static void gpu_try_flip_pair(void);
+#endif
+
 // the backend switches first, then the composition buffer follows its new size
 bool
 fb_set_mode(uint32_t mode_id)
@@ -738,6 +742,15 @@ fb_set_mode(uint32_t mode_id)
 
 	if (!framebuffer_set_mode(&swc_fb, mode_id))
 		return false;
+#ifdef __PUREDARWIN__
+	// GL still renders into the old mode's flip pair, so the new pair is imported before the next frame
+	if (gpu.flip) {
+		pixman_region32_fini(&gpu.pending[0]);
+		pixman_region32_fini(&gpu.pending[1]);
+		gpu.flip = false;
+		gpu_try_flip_pair();
+	}
+#endif
 	pixels = calloc(swc_fb.height, (size_t)swc_fb.width * sizeof(*pixels));
 	if (!pixels)
 		return false;
