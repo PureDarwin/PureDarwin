@@ -1,0 +1,2 @@
+Security-55471.14.18 (libsecurity_cssm, utilities, cdsa_utilities, cdsa_client, cdsa_plugin, apple_csp, apple_x509_cl, apple_x509_tp, filedb, mds, codesigning, cryptkit, comcryption)
+Local change: libsecurity_codesigning/lib/resources.cpp reads the "hash2" key of a resource seal, which Apple added after 55471 (the seals of current signed bundles use it).

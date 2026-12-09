@@ -1,3 +1,6 @@
+// pd_sec_protocol.m - sec_protocol options, metadata and identities over SecureTransport
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
 #import <Foundation/Foundation.h>
 #include <Security/SecProtocolOptions.h>
 #include <string.h>

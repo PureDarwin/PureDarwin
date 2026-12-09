@@ -1,0 +1,23 @@
+# pd_dtrace_stub(<in.d> <out.h>): the header dtrace -h would write, with every probe
+# an empty macro. PureDarwin has no static probes to fire, so the provider's calls
+# compile to nothing and the _ENABLED tests say no.
+function(pd_dtrace_stub dfile out)
+    file(READ ${dfile} _d)
+    string(REGEX REPLACE "/\\*([^*]|\\*[^/])*\\*/" "" _d "${_d}")
+    string(REGEX REPLACE "//[^\n]*" "" _d "${_d}")
+    string(REPLACE ";" " " _d "${_d}")
+    set(_h "/* generated from ${dfile}: probes compiled out */\n")
+    string(REGEX MATCHALL "provider +[A-Za-z_0-9]+ *{[^}]*}" _provs "${_d}")
+    foreach(_p ${_provs})
+        string(REGEX REPLACE "provider +([A-Za-z_0-9]+).*" "\\1" _pn "${_p}")
+        string(TOUPPER ${_pn} _PN)
+        string(REGEX MATCHALL "probe +[A-Za-z_0-9]+" _probes "${_p}")
+        foreach(_pr ${_probes})
+            string(REGEX REPLACE "probe +" "" _prn "${_pr}")
+            string(TOUPPER ${_prn} _PRN)
+            string(REPLACE "__" "_" _PRN ${_PRN})
+            string(APPEND _h "#define ${_PN}_${_PRN}(...) ((void)0)\n#define ${_PN}_${_PRN}_ENABLED() 0\n")
+        endforeach()
+    endforeach()
+    file(WRITE ${out} "${_h}")
+endfunction()

@@ -112,7 +112,9 @@ target_sources(Security PRIVATE
     compat/pd_security_unvendored.c
     compat/pd_legacy_keychain.c
     compat/pd_security_macos_extras.c
-    compat/pd_security_codesign.c
+    compat/pd_security_codesign_misc.c
+    compat/pd_cdsa_legacy.c
+    compat/pd_cdsa_modules.c
     compat/pd_securetransport.c
     compat/pd_sec_protocol.m
     compat/pd_pkcs12.c
@@ -286,6 +288,10 @@ target_link_libraries(Security PRIVATE
 
 add_dependencies(Security libc_features libSystem_B_stub dyld libsystem_kernel_static)
 
+if(PUREDARWIN_LIBCXX_PREFIX)
+    include(cdsa55471.cmake)
+endif()
+
 install(TARGETS Security
     DESTINATION System/Library/Frameworks/Security.framework/Versions/A
     COMPONENT BaseSystem)
@@ -386,11 +392,17 @@ pd_trust_executable(trustd
     ${_sec}/OSX/sec/ipc/server_entitlement_helpers.c
     ${_sec}/OSX/sec/ipc/util.m)
 pd_trust_executable(pdtlscheck tools/pdtlscheck.c)
+pd_trust_executable(pdcodecheck tools/pdcodecheck.c)
+# security(1), the keychain password commands, as security_tool since Security is the framework's target
+pd_trust_executable(security_tool tools/security.c)
+set_target_properties(security_tool PROPERTIES OUTPUT_NAME security)
 # until libsandbox compiles com.apple.trustd.sb, trustd skips its own sandbox_init
 target_compile_definitions(trustd PRIVATE PUREDARWIN_TRUSTD_UNSANDBOXED=1)
 
 install(TARGETS trustd DESTINATION usr/libexec COMPONENT BaseSystem)
 install(TARGETS pdtlscheck DESTINATION usr/bin COMPONENT BaseSystem)
+install(TARGETS pdcodecheck DESTINATION usr/bin COMPONENT BaseSystem)
+install(TARGETS security_tool DESTINATION usr/bin COMPONENT BaseSystem)
 
 # secd, the keychain item daemon: Apple's item server and SQLite store behind a PureDarwin XPC front
 # end, with a software keybag in place of AppleKeyStore, see secd/pd_soft_keybag.c

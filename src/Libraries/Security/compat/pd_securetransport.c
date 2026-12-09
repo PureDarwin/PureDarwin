@@ -692,3 +692,105 @@ OSStatus SecKeychainSetSettings(SecKeychainRef keychain, const SecKeychainSettin
 {
     return errSecUnimplemented;
 }
+
+OSStatus SSLGetConnection(SSLContextRef context, SSLConnectionRef *connection)
+{
+    if (context == NULL || connection == NULL)
+        return errSecParam;
+    *connection = context->connection;
+    return noErr;
+}
+
+OSStatus SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferSize)
+{
+    if (context == NULL || bufferSize == NULL)
+        return errSecParam;
+    *bufferSize = (size_t)SSL_pending(context->ssl);
+    return noErr;
+}
+
+// OpenSSL's cipher list for the connection is the enabled one
+OSStatus SSLGetNumberEnabledCiphers(SSLContextRef context, size_t *numCiphers)
+{
+    return SSLGetNumberSupportedCiphers(context, numCiphers);
+}
+
+OSStatus SSLGetEnabledCiphers(SSLContextRef context, SSLCipherSuite *ciphers, size_t *numCiphers)
+{
+    return SSLGetSupportedCiphers(context, ciphers, numCiphers);
+}
+
+static SSLProtocol secureTransportVersion(long version)
+{
+    switch (version) {
+    case SSL3_VERSION:
+        return kSSLProtocol3;
+    case TLS1_VERSION:
+        return kTLSProtocol1;
+    case TLS1_1_VERSION:
+        return kTLSProtocol11;
+    case TLS1_2_VERSION:
+        return kTLSProtocol12;
+    case TLS1_3_VERSION:
+        return kTLSProtocol13;
+    default:
+        return kSSLProtocolUnknown;
+    }
+}
+
+// a bound OpenSSL leaves at 0 is its widest, the oldest and newest versions it speaks
+OSStatus SSLGetProtocolVersionMin(SSLContextRef context, SSLProtocol *minVersion)
+{
+    if (context == NULL || minVersion == NULL)
+        return errSecParam;
+    long v = SSL_get_min_proto_version(context->ssl);
+    *minVersion = secureTransportVersion(v ? v : TLS1_VERSION);
+    return noErr;
+}
+
+OSStatus SSLGetProtocolVersionMax(SSLContextRef context, SSLProtocol *maxVersion)
+{
+    if (context == NULL || maxVersion == NULL)
+        return errSecParam;
+    long v = SSL_get_max_proto_version(context->ssl);
+    *maxVersion = secureTransportVersion(v ? v : TLS1_3_VERSION);
+    return noErr;
+}
+
+// whether this client sent a certificate to a server that asked for one
+OSStatus SSLGetClientCertificateState(SSLContextRef context, SSLClientCertificateState *clientState)
+{
+    if (context == NULL || clientState == NULL)
+        return errSecParam;
+    if (context->side == kSSLServerSide)
+        *clientState = SSL_get_peer_certificate(context->ssl) ? kSSLClientCertSent : kSSLClientCertNone;
+    else if (SSL_get_client_CA_list(context->ssl) == NULL)
+        *clientState = kSSLClientCertNone;
+    else
+        *clientState = SSL_get_certificate(context->ssl) ? kSSLClientCertSent : kSSLClientCertRequested;
+    return noErr;
+}
+
+// the certificate authorities the server named in its request, each as DER
+OSStatus SSLCopyDistinguishedNames(SSLContextRef context, CFArrayRef *names)
+{
+    if (context == NULL || names == NULL)
+        return errSecParam;
+    *names = NULL;
+    STACK_OF(X509_NAME) *list = SSL_get_client_CA_list(context->ssl);
+    if (list == NULL || sk_X509_NAME_num(list) == 0)
+        return noErr;
+    CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (int i = 0; i < sk_X509_NAME_num(list); i++) {
+        unsigned char *der = NULL;
+        int len = i2d_X509_NAME(sk_X509_NAME_value(list, i), &der);
+        if (len > 0) {
+            CFDataRef d = CFDataCreate(NULL, der, len);
+            CFArrayAppendValue(out, d);
+            CFRelease(d);
+        }
+        OPENSSL_free(der);
+    }
+    *names = out;
+    return noErr;
+}

@@ -58,6 +58,10 @@ typedef struct {
 typedef AuthorizationItemSet AuthorizationRights;
 typedef AuthorizationItemSet AuthorizationEnvironment;
 
+// environment items: an administrator's name and password given up front instead of through the dialog
+#define kAuthorizationEnvironmentUsername "username"
+#define kAuthorizationEnvironmentPassword "password"
+
 OSStatus AuthorizationCreate(const AuthorizationRights *rights,
 			     const AuthorizationEnvironment *environment,
 			     AuthorizationFlags flags,

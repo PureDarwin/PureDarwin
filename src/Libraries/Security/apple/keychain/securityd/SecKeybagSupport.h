@@ -59,6 +59,9 @@ extern keybag_handle_t g_keychain_keybag;
 
 bool use_hwaes(void);
 
+#if PUREDARWIN_SOFT_KEYBAG
+bool pd_soft_keybag_crypt(CFTypeRef operation, keybag_handle_t keybag, keyclass_t keyclass, uint32_t textLength, const uint8_t *source, keyclass_t *actual_class, CFMutableDataRef dest, CFErrorRef *error);
+#endif
 bool ks_crypt(CFTypeRef operation, keybag_handle_t keybag,
               keyclass_t keyclass, uint32_t textLength, const uint8_t *source, keyclass_t *actual_class,
               CFMutableDataRef dest, CFErrorRef *error);

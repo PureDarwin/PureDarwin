@@ -202,10 +202,9 @@ OSStatus CMSDecoderCopySignerStatus(CMSDecoderRef cmsDecoder, size_t signerIndex
     if (cmsDecoder->detachedContent)
         content = BIO_new_mem_buf(CFDataGetBytePtr(cmsDecoder->detachedContent),
             (int)CFDataGetLength(cmsDecoder->detachedContent));
-    // the signed attributes hold the content digest, checking them checks the content
-    if (content && CMS_SignerInfo_verify_content(signer, content) <= 0)
-        status = kCMSSignerInvalidSignature;
-    else if (CMS_SignerInfo_verify(signer) <= 0)
+    // CMS_verify digests the content (detached or not) and checks the signer over its signed attributes,
+    // the signer certificate is SecTrust's to judge below
+    if (CMS_verify(cmsDecoder->cms, NULL, NULL, content, NULL, CMS_BINARY | CMS_NO_SIGNER_CERT_VERIFY) <= 0)
         status = kCMSSignerInvalidSignature;
     else
         status = kCMSSignerValid;
