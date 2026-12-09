@@ -553,6 +553,29 @@ TEST(submissions_wrap_the_ring)
     CHECK_EQ(bad, 0);
 }
 
+// gem_submit's limit, MAX_SUBMIT_CMDS = 1024 in pd_msm_drv.c: a submit of that many indirect buffers
+// fits the ring with room for the fence and a table switch, and lapping the ring with them keeps
+// every fence in order
+TEST(largest_submit_fits_the_ring)
+{
+    enum { LIMIT = 1024 };
+    static u64 ib[LIMIT];
+    static u32 dw[LIMIT];
+    soc();
+    a6xx_init(&F.mdev);
+    CHECK_EQ(a6xx_start(&F.mdev), 0);
+    CHECK(LIMIT * 4 + 11 + SWITCH_DWORDS < RING_DWORDS);
+    for (u32 i = 0; i < LIMIT; i++) {
+        ib[i] = 0x100000000ull + i * 0x10000ull;
+        dw[i] = 74;
+    }
+    int bad = 0;
+    for (u32 seq = 1; seq <= 8 && !bad; seq++)
+        if (a6xx_submit(&F.mdev, NULL, ib, dw, LIMIT, seq) != 0 || a6xx_completed(&F.mdev) != seq)
+            bad = 1;
+    CHECK_EQ(bad, 0);
+}
+
 // a ring the cp stopped reading fills up, and submit says so instead of overwriting it: -EAGAIN,
 // which pd_msm_gpu_submit sleeps on and turns into -EBUSY once its budget is spent
 TEST(full_ring_is_refused)
@@ -790,6 +813,7 @@ TEST(submit_switches_tables_when_the_space_changes)
 
 TEST_MAIN("a6xx",
     T(submit_switches_tables_when_the_space_changes),
+    T(largest_submit_fits_the_ring),
     T(pkt7_matches_observed_header),
     T(pkt_parity_bits_make_fields_odd),
     T(ring_space_wraps),

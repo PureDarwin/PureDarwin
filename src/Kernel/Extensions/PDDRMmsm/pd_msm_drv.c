@@ -304,7 +304,10 @@ gem_cpu_fini(struct drm_device *drm, void *data, struct drm_file *file)
 }
 
 #define MAX_SUBMIT_BOS	4096
-#define MAX_SUBMIT_CMDS	64
+// Mesa's msm backend sets no limit: freedreno's GL driver grows its command stream
+// in chunks, one cmd each, and a frame of blur passes made 66 (64 refused them and
+// the frame never drew). 1024 indirect buffers take 4096 of the 8192 ring dwords.
+#define MAX_SUBMIT_CMDS	1024
 
 static int
 gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
@@ -315,8 +318,8 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	struct drm_msm_gem_submit_cmd *ucmds = NULL;
 	struct pd_msm_bo **bos = NULL;
 	struct pd_msm_submit_sync sync = { 0 };
-	u64 ib_iova[MAX_SUBMIT_CMDS];
-	u32 ib_dwords[MAX_SUBMIT_CMDS];
+	u64 *ib_iova = NULL;	// off the stack: 12 KB at the limit
+	u32 *ib_dwords = NULL;
 	struct pd_msm_file *f = file->driver_priv;
 	int nib = 0, error = 0;
 	u64 iova;
@@ -334,7 +337,10 @@ gem_submit(struct drm_device *drm, void *data, struct drm_file *file)
 	ubos = kvmalloc_array(req->nr_bos, sizeof(*ubos), GFP_KERNEL);
 	ucmds = kvmalloc_array(req->nr_cmds, sizeof(*ucmds), GFP_KERNEL);
 	bos = kvzalloc(req->nr_bos * sizeof(*bos), GFP_KERNEL);
-	if ((req->nr_bos != 0 && (ubos == NULL || bos == NULL)) || (req->nr_cmds != 0 && ucmds == NULL)) {
+	ib_iova = kvmalloc_array(req->nr_cmds, sizeof(*ib_iova), GFP_KERNEL);
+	ib_dwords = kvmalloc_array(req->nr_cmds, sizeof(*ib_dwords), GFP_KERNEL);
+	if ((req->nr_bos != 0 && (ubos == NULL || bos == NULL)) ||
+	    (req->nr_cmds != 0 && (ucmds == NULL || ib_iova == NULL || ib_dwords == NULL))) {
 		error = -ENOMEM;
 		goto out;
 	}
@@ -407,6 +413,8 @@ out:
 			drm_gem_object_put(&bos[i]->base);
 	}
 	kvfree(bos);
+	kvfree(ib_dwords);
+	kvfree(ib_iova);
 	kvfree(ucmds);
 	kvfree(ubos);
 	return (error);
