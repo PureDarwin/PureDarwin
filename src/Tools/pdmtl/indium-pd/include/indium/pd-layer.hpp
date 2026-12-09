@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #pragma once
 #include <indium-kit/indium-kit.hpp>
 std::shared_ptr<IndiumKit::Layer> PDMakeFrameLayer(std::shared_ptr<Indium::Device> device, void *context,

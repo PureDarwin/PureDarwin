@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdmtl over airjitd: one arena stands in for the bridge, jobs go through pd_exec_* (Vulkan when
 // AIRJITD_VULKAN=1 and the executor takes the job, otherwise the CPU JIT)
 #include "pdmtl.h"
@@ -331,6 +332,9 @@ struct pdmtl_lib *pdmtl_lib_load_data(const void *data, size_t size) {
       t = v + tl;
     }
     p = end;
+    // Metal 1.x libraries omit MDSZ; take the module length from its LLVM bitcode wrapper header
+    if (!bclen && bcsec + bcoff + 16 <= (uint64_t)len && rd(m + bcsec + bcoff, 4) == 0x0B17C0DEu)
+      bclen = rd(m + bcsec + bcoff + 8, 4) + rd(m + bcsec + bcoff + 12, 4);
     if (!name[0] || !bclen || bcsec + bcoff + bclen > (uint64_t)len)
       continue;
 

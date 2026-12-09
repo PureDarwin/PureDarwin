@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdvktri: an offscreen 64x64 vulkan triangle on mesa's powervr driver, checked against the linux render.
 // "copy" (default) reads back through a transfer job like the linux test, "linear" via a linear image
 

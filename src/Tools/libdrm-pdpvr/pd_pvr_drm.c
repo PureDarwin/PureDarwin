@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // libdrm-pdpvr: the libdrm calls mesa's powervr winsys makes, on the PDPowerVR user client. each render node descriptor gets its own connection,
 // powervr ioctls pass through and generic drm ones are emulated
 

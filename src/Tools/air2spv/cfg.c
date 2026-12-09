@@ -327,11 +327,14 @@ struct ctx {
   // innermost loop: header, exit block, their labels, region end and its label
   int lh, lx, stop;
   uint32_t lxlab, lclab, stoplab;
+  const struct ctx *parent;
 };
 
 static uint32_t special(struct ctx *c, int t) {
-  if (c->stop >= 0 && t == c->stop)
-    return c->stoplab;
+  for (const struct ctx *region = c; region && region->lh == c->lh; region = region->parent) {
+    if (region->stop >= 0 && t == region->stop)
+      return region->stoplab;
+  }
   if (c->lh >= 0 && t == c->lx)
     return c->lxlab;
   if (c->lh >= 0 && t == c->lh)
@@ -420,23 +423,30 @@ static uint32_t merge_label(struct a2s *a, struct ctx *c, int m, int *stub) {
   return a->b[m].label;
 }
 
-static void stub_end(struct a2s *a, struct ctx *c, int m, uint32_t lab) {
+static int stub_end(struct a2s *a, struct ctx *c, int m, uint32_t lab) {
   uint32_t sp;
 
   spv_op(&a->body, SpvOpLabel, 1, lab);
   if (m < 0) {
     spv_op(&a->body, SpvOpUnreachable, 0);
-    return;
+    return -1;
   }
 
   sp = special(c, m);
-  spv_op(&a->body, SpvOpBranch, 1, sp ? sp : enter(a, m, a->cur));
+  if (sp) {
+    spv_op(&a->body, SpvOpBranch, 1, sp);
+    return -1;
+  }
+
+  // a cloned continuation has its own label and must be emitted next
+  spv_op(&a->body, SpvOpBranch, 1, enter(a, m, a->cur));
+  return m;
 }
 
 static int loop(struct a2s *a, int h, struct ctx *c) {
   int x = a->b[h].exit, stub;
   uint32_t xlab = merge_label(a, c, x, &stub), cont = spv_id(&a->s), hb = spv_id(&a->s);
-  struct ctx in = { h, x, -1, xlab, cont, 0 };
+  struct ctx in = { h, x, -1, xlab, cont, 0, 0 };
 
   spv_op(&a->body, SpvOpLabel, 1, a->b[h].label);
   spv_op(&a->body, SpvOpLoopMerge, 3, xlab, cont, 0);
@@ -445,12 +455,7 @@ static int loop(struct a2s *a, int h, struct ctx *c) {
   spv_op(&a->body, SpvOpLabel, 1, cont);
   spv_op(&a->body, SpvOpBranch, 1, a->b[h].label);
 
-  if (stub) {
-    stub_end(a, c, x, xlab);
-    return -1;
-  }
-
-  return x;
+  return stub ? stub_end(a, c, x, xlab) : x;
 }
 
 static int merge_of(struct a2s *a, int i, struct ctx *c) {
@@ -552,7 +557,7 @@ static void chain(struct a2s *a, int i, struct ctx *c, uint32_t lab) {
       spv_emit(&a->body, SpvOpSwitch, w, n);
 
       actx = *c;
-      actx.stop = m, actx.stoplab = mlab;
+      actx.stop = m, actx.stoplab = mlab, actx.parent = c;
       for (k = 0; k < ns; k++) {
         int s = a->b[i].succ[k], seen = 0;
         for (unsigned q = 0; q < k; q++) {
@@ -562,11 +567,9 @@ static void chain(struct a2s *a, int i, struct ctx *c, uint32_t lab) {
           arm(a, s, i, &actx, stubs[k]);
       }
 
-      if (stub) {
-        stub_end(a, c, m, mlab);
+      i = stub ? stub_end(a, c, m, mlab) : m;
+      if (i < 0)
         return;
-      }
-      i = m;
       continue;
     }
 
@@ -619,25 +622,22 @@ static void chain(struct a2s *a, int i, struct ctx *c, uint32_t lab) {
 
         spv_op(&a->body, SpvOpBranchConditional, 3, cond, tl, fl);
         actx = *c;
-        actx.stop = m, actx.stoplab = mlab;
+        actx.stop = m, actx.stoplab = mlab, actx.parent = c;
         if (t != m && !st)
           arm(a, t, i, &actx, ts);
         if (f != m && !sf && f != t)
           arm(a, f, i, &actx, fs);
       }
 
-      if (stub) {
-        stub_end(a, c, m, mlab);
+      i = stub ? stub_end(a, c, m, mlab) : m;
+      if (i < 0)
         return;
-      }
-
-      i = m;
     }
   }
 }
 
 void a2s_cfg(struct a2s *a) {
-  struct ctx c = { -1, -1, -1, 0, 0, 0 };
+  struct ctx c = { -1, -1, -1, 0, 0, 0, 0 };
 
   build(a);
   phi_vars(a);

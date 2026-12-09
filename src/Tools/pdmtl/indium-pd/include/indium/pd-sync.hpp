@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // indium-pd's hooks for Metal's synchronisation objects, which Indium's interface has no words for. A command
 // buffer runs its work in order on the device's thread, so an event signal or wait is one more step in that order
 #pragma once

@@ -238,7 +238,7 @@ static void texture_param(struct a2s *a, LLVMValueRef p, unsigned loc, const cha
 }
 
 // a stage_in attribute: a 4 lane input at its attribute index, missing lanes 0, 0, 0, 1 as in Metal. Integer
-// ones come in unsigned, so a signed narrow format in 32 bit lanes is not sign extended
+// ones come in unsigned and are sign extended from the width in spec constant A2S_SPEC_VIN_SIGNED + index
 static void vertex_input(struct a2s *a, LLVMValueRef p, unsigned loc) {
   LLVMTypeRef pt = LLVMTypeOf(p), et = a2s_scalar(pt);
   int isint = LLVMGetTypeKind(et) == LLVMIntegerTypeKind;
@@ -252,6 +252,12 @@ static void vertex_input(struct a2s *a, LLVMValueRef p, unsigned loc) {
   vi->location = loc, vi->elem = isint ? 'u' : 'f';
   var = a2s_input_var(a, vt, 0, (int)loc);
   v = pro_op(a, SpvOpLoad, vt, &var, 1);
+  if (isint) {
+    uint32_t bits = spv_id(&a->s);
+    spv_op(&a->s.globals, SpvOpSpecConstant, 3, st, bits, 32);
+    spv_deco(&a->s, bits, SpvDecorationSpecId, 1, A2S_SPEC_VIN_SIGNED + loc);
+    v = pro_op(a, SpvOpBitFieldSExtract, vt, (uint32_t[]){ v, spv_c_u32(&a->s, 0), bits }, 3);
+  }
   if (n < 4) {
     uint32_t sh[6] = { v, v, 0, 1, 2 };
     v = n == 1 ? pro_op(a, SpvOpCompositeExtract, st, (uint32_t[]){ v, 0 }, 2)

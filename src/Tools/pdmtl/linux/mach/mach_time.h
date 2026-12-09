@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #pragma once
 // linux stand-in: mach time in nanoseconds from CLOCK_MONOTONIC
 #include <stdint.h>

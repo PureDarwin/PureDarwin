@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // indium-pd's tile shading, which Indium's interface has no words for: a render encoder runs a tile function
 // over 32x32 tiles of its colour attachments (PDTileRequest), bound like a compute kernel. For the ObjC layer
 #pragma once

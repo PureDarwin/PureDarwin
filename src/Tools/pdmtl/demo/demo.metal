@@ -1,5 +1,6 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdmtl window demo: a plasma background and three spinning blended stars that follow the mouse.
-// demo-xcode13.metallib: metal 31001.332 (Xcode 13), demo-xcode26.metallib: metal 32023.883 (Xcode 26.6)
+// demo.metallib: built from this file by mslc
 #include <metal_stdlib>
 using namespace metal;
 

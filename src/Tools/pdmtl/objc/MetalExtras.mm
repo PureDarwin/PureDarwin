@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // Metal API that darling-metal lacks, as categories on its classes. Debug groups and signposts only label work for
 // capture tools, which PD has none of. A command buffer runs in commit order, so enqueue has nothing to reserve
 #import <Metal/MTLBlitCommandEncoderInternal.h>
@@ -615,6 +616,9 @@ typedef void (^PDSharedEventNotificationBlock)(id event, uint64_t value);
     [cb release];
   });
 }
+// commit hands the buffer to the queue in order, so a committed buffer is already scheduled
+- (void)waitUntilScheduled {
+}
 - (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(id)descriptor {
   (void)descriptor;
   return [self blitCommandEncoder];
@@ -713,12 +717,14 @@ extern "C" int pd_vk_enabled(void) __attribute__((weak_import));
 - (uint64_t)maxTransferRate {
   return 0;
 }
-// Use the accelerator registry entry when the runtime exposes one. On PCI systems,
-// fall back to the display controller so callers can resolve the device through IOKit.
+// the registry entry of the GPU accelerator the window server draws through (the PCI display device when
+// there is none), so callers can match the Metal device to the IOKit GPU and to CGDirectDisplayCopyCurrentMetalDevice
 - (uint64_t)registryID {
   static uint64_t cached;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    // the accelerator is what a Mac's Metal device names, its parent is the PCI device
     io_service_t accelerator = IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching("IOAccelerator"));
     if (accelerator != IO_OBJECT_NULL) {
       IORegistryEntryGetRegistryEntryID(accelerator, &cached);
@@ -726,7 +732,6 @@ extern "C" int pd_vk_enabled(void) __attribute__((weak_import));
       if (cached != 0)
         return;
     }
-    io_iterator_t iterator = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(MACH_PORT_NULL, IOServiceMatching("IOPCIDevice"), &iterator) != KERN_SUCCESS)
       return;
     io_registry_entry_t entry;
@@ -1526,3 +1531,100 @@ static char pdFunctionConstantsKey;
   return c;
 }
 @end
+
+
+// ---- the compile service: a sandboxed process may not run mslc itself, mtlcompilerd does it for it ----
+// the messages match mslc/mtlcompilerd.h
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+
+namespace {
+struct CompilerRequest {
+  mach_msg_header_t head;
+  mach_msg_body_t body;
+  mach_msg_ool_descriptor_t payload;
+  uint32_t sourceLength;
+  uint32_t macrosLength;
+};
+struct CompilerReply {
+  mach_msg_header_t head;
+  mach_msg_body_t body;
+  mach_msg_ool_descriptor_t data;
+  kern_return_t result;
+  mach_msg_trailer_t trailer;
+};
+}
+
+// libxpc's lookup of a service by its XPC name, the flag marks the lookup for the sandbox's xpc-service-name filters
+extern "C" kern_return_t bootstrap_look_up2(mach_port_t bp, const char *name, mach_port_t *sp, pid_t target_pid, uint64_t flags);
+#define PD_BOOTSTRAP_XPC_SERVICE (1 << 8)
+
+// the metallib for the source from mtlcompilerd, or its messages in log. reachable says whether the service answered
+// at all, so a caller without it can compile for itself
+NSData *PDMetalCompileViaService(NSString *source, NSDictionary *macros, NSString **log, BOOL *reachable) {
+  mach_port_t service = MACH_PORT_NULL, reply = MACH_PORT_NULL;
+  NSMutableString *defines = [NSMutableString string];
+
+  *reachable = NO;
+  *log = nil;
+  // an XPC service lookup, which a sandbox profile grants with xpc-service-name
+  if (bootstrap_look_up2(bootstrap_port, "com.apple.MTLCompilerService", &service, 0, PD_BOOTSTRAP_XPC_SERVICE) != KERN_SUCCESS)
+    return nil;
+  *reachable = YES;
+  for (NSString *name in [[macros allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+    id value = macros[name];
+    NSString *text = [value isKindOfClass:[NSString class]] ? value : [value respondsToSelector:@selector(stringValue)] ? [value stringValue] : [value description];
+    [defines appendFormat:@"#define %@ %@\n", name, text];
+  }
+  NSData *src = [(source ?: @"") dataUsingEncoding:NSUTF8StringEncoding];
+  NSData *mac = [defines dataUsingEncoding:NSUTF8StringEncoding];
+  vm_size_t size = src.length + mac.length;
+  vm_address_t buffer = 0;
+
+  if (!size || vm_allocate(mach_task_self(), &buffer, size, VM_FLAGS_ANYWHERE) != KERN_SUCCESS || mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+    *log = @"mtlcompilerd: out of ports or memory";
+    mach_port_deallocate(mach_task_self(), service);
+    return nil;
+  }
+  memcpy((void *)buffer, src.bytes, src.length);
+  memcpy((char *)buffer + src.length, mac.bytes, mac.length);
+
+  union {
+    CompilerRequest request;
+    CompilerReply reply;
+    uint8_t space[256];
+  } m;
+  memset(&m, 0, sizeof(m));
+  m.request.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) | MACH_MSGH_BITS_COMPLEX;
+  m.request.head.msgh_size = sizeof(CompilerRequest);
+  m.request.head.msgh_remote_port = service;
+  m.request.head.msgh_local_port = reply;
+  m.request.head.msgh_id = 0x4d544301;
+  m.request.body.msgh_descriptor_count = 1;
+  m.request.payload.address = (void *)buffer;
+  m.request.payload.size = (mach_msg_size_t)size;
+  m.request.payload.deallocate = TRUE;
+  m.request.payload.copy = MACH_MSG_VIRTUAL_COPY;
+  m.request.payload.type = MACH_MSG_OOL_DESCRIPTOR;
+  m.request.sourceLength = (uint32_t)src.length;
+  m.request.macrosLength = (uint32_t)mac.length;
+
+  NSData *result = nil;
+  kern_return_t kr = mach_msg(&m.request.head, MACH_SEND_MSG | MACH_RCV_MSG, sizeof(CompilerRequest), sizeof(m), reply, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+  if (kr != KERN_SUCCESS) {
+    *log = [NSString stringWithFormat:@"mtlcompilerd: mach_msg failed (%x)", kr];
+  } else if (m.reply.head.msgh_id != 0x4d544301 + 100 || m.reply.body.msgh_descriptor_count != 1) {
+    *log = @"mtlcompilerd: unexpected reply";
+  } else {
+    NSData *data = m.reply.data.address ? [NSData dataWithBytes:m.reply.data.address length:m.reply.data.size] : [NSData data];
+    if (m.reply.data.address)
+      vm_deallocate(mach_task_self(), (vm_address_t)m.reply.data.address, m.reply.data.size);
+    if (m.reply.result == KERN_SUCCESS)
+      result = data;
+    else
+      *log = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] ?: @"mtlcompilerd: compile failed";
+  }
+  mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+  mach_port_deallocate(mach_task_self(), service);
+  return result;
+}

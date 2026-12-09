@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // linux stand-ins for the darwin pieces airjitd's executor calls: a thread pool behind dispatch_apply_f,
 // and the Mach-O section bounds llvm/backend.c names (no __init_offsets section here)
 #include <pthread.h>

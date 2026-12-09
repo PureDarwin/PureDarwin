@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdfb: maps the console framebuffer (IOGOPFramebuffer) into the task and blits frames into it
 
 #ifndef PDFB_H

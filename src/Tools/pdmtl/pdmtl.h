@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdmtl: a minimal Metal-shaped C API over airjitd's executor, for running metallibs on Linux
 #ifndef PDMTL_H
 #define PDMTL_H

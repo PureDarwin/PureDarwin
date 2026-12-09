@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdvkspin: a spinning cube on mesa's powervr vulkan driver, rendered to linear host-visible images and
 // copied into the console framebuffer. usage: pdvkspin [seconds] [width height] [angle]
 

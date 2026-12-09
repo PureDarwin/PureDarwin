@@ -4,14 +4,32 @@
 #define ELFTRANS_H
 
 #include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 
 #define PAGE 4096UL
 #define GUEST_LO 0x10000UL
 #define GUEST_HI 0x100000000UL
+#define MACHO_LO 0x100000000UL
+// on stock macOS only the guest window's first 1 GB stays reserved, for ELF images and brk, the rest is given
+// back at start for mappings that must be below 4 GB
+#define GUEST_KEPT 0x40000000UL
+#define MACHO_HI 0x1000000000UL
+// the name a guest's DYLD_ variables carry across an exec of elftrans, which the host's dyld must not read as its own
+#define GUEST_DYLD "elftrans_guest_DYLD_"
+// the host's x86_64 commpage and the guest's stand-in for it, the last 2 MB of the Mach-O reservation
+#define COMMPAGE_HOST 0x7fffffe00000UL
+#define COMMPAGE_SPAN 0x2000UL
+#define COMMPAGE_ALIAS (MACHO_HI - 0x200000UL)
+extern uintptr_t elftrans_commpage;
+int in_macho_space(uintptr_t lo, uintptr_t hi);
+extern _Atomic unsigned elftrans_maps_generation;
+const char *elftrans_shm_guest_name(const char *host, char *out, size_t size);
 
 // the guest's registers at a syscall or a signal, saved on its stack on the way in, loaded back on the way out:
 // xsave is where the stub saved the FP and vector state, kind says why the thread came in
@@ -20,7 +38,61 @@ typedef struct {
     uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
     uint64_t rip, rflags;
     uint64_t xsave, kind, orig_rax;
+    struct GsBlock *gs;
+    // the frame iretq returns through when every register must come back as it was (FRAME_SIGNAL)
+    uint64_t iret[5];
 } GuestRegs;
+
+// a guest that sets GS base (ARCH_SET_GS, as pdlinux does for a Mach-O thread's TSD) shares the register with
+// libSystem's own TSD: host code runs with the host's base, guest code with the guest's. The block sits at the
+// base of the thread's 64 KB aligned signal stack, so a signal handler finds it from %rsp before it can touch
+// TLS. active says the guest's base is loaded
+typedef struct GsBlock {
+    uint64_t host, guest, active;
+    uint32_t magic, pad;
+} GsBlock;
+#define GS_BLOCK_MAGIC 0x47534253U
+#define SIGNAL_STACK_SIZE 0x10000UL
+GsBlock *elftrans_gs_block(void);
+int elftrans_signal_stack(void);
+int macho_patch(uintptr_t address, size_t length, int fd, off_t offset, int prot, int fresh);
+
+// a signal handler's way in: neither the kernel nor libSystem's trampoline touches %gs around a handler, so the
+// guest's base can still be loaded. The prologue puts libSystem's back before the C handler, the epilogue the
+// guest's again for the trampoline's return (a handler that sends the thread to elftrans_entry has it taken
+// out there). A thread without a block is passed straight through
+#define ELFTRANS_GS_HANDLER(name, handler) \
+    void name(int, siginfo_t *, void *); \
+    __asm__(".text\n" \
+        ".globl _" #name "\n" \
+        "_" #name ":\n" \
+        "    movq %rsp, %rax\n" \
+        "    andq $-0x10000, %rax\n" \
+        "    cmpl $0x47534253, 24(%rax)\n" \
+        "    jne 1f\n" \
+        "    cmpq $0, 16(%rax)\n" \
+        "    je 1f\n" \
+        "    pushq %rdi\n" \
+        "    pushq %rsi\n" \
+        "    pushq %rdx\n" \
+        "    pushq %rax\n" \
+        "    movq $0, 16(%rax)\n" \
+        "    movq 0(%rax), %rdi\n" \
+        "    movl $0x3000003, %eax\n" \
+        "    syscall\n" \
+        "    popq %rax\n" \
+        "    popq %rdx\n" \
+        "    popq %rsi\n" \
+        "    popq %rdi\n" \
+        "    pushq %rax\n" \
+        "    callq _" #handler "\n" \
+        "    popq %rax\n" \
+        "    movq $1, 16(%rax)\n" \
+        "    movq 8(%rax), %rdi\n" \
+        "    movl $0x3000003, %eax\n" \
+        "    syscall\n" \
+        "    retq\n" \
+        "1:  jmp _" #handler "\n");
 
 #define FRAME_SYSCALL 0
 #define FRAME_SIGNAL 1
@@ -131,6 +203,14 @@ int signals_install(void);
 void signals_thread_start(int tid, uint64_t mask);
 void signals_thread_exit(void);
 int procfs_open(const char *path, int linux_flags, long *result);
+void procfs_forget_regions(uint64_t lo, uint64_t hi);
+void procpeer_start(void);
+int signals_tids(int *out, int max);
+int procpeer_route(const char *path, pid_t *pid, char *self_path, size_t size);
+long procpeer_open(pid_t pid, const char *self_path, int linux_flags);
+long procpeer_stat(pid_t pid, const char *self_path, int follow, struct stat *st);
+long procpeer_readlink(pid_t pid, const char *self_path, char *buf, size_t size);
+long procpeer_memory(pid_t pid, int write, uint64_t remote, void *local, size_t n);
 int procfs_readlink(const char *path, char *buf, size_t size, long *result);
 struct stat;
 int procfs_stat(const char *path, int follow, struct stat *st, long *result);
@@ -179,6 +259,7 @@ int signals_linux_number(int native);
 uint64_t signals_mask(void);
 int signals_pending(void);
 void signals_deliver(GuestRegs *r);
+void signals_sigsys(uint64_t call_addr, int nr);
 long sys_rt_sigaction(GuestRegs *r);
 long sys_rt_sigprocmask(GuestRegs *r);
 long sys_rt_sigreturn(GuestRegs *r);

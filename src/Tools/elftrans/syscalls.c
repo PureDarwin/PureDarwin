@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -54,13 +55,23 @@ static unsigned trace_limit;
 #define BRK_SIZE (256UL * 1024 * 1024)
 static uintptr_t brk_base, brk_current;
 static int brk_reserved;
-static DIR *guest_dirs[1024];
+// a directory stream per descriptor: a guest with many descriptors open (pdlinux under Xcode has over a thousand) reads
+// directories on high ones
+static DIR *guest_dirs[65536];
 static pthread_mutex_t futex_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile int next_guest_tid = 1000;
+// where the guest's own commpage is, once it has mapped one; 0 while Darwin code reads the host's
+uintptr_t elftrans_commpage;
 static __thread int guest_tid;
 static __thread int *guest_clear_tid;
 static __thread LinuxRobustHead *guest_robust_head;
 static __thread uint64_t guest_fs_base;
+// Syscall User Dispatch's settings for the thread: on, the allowed range, the selector byte
+static __thread struct {
+    int on;
+    uintptr_t lo, hi;
+    const volatile uint8_t *selector;
+} sud;
 
 // the calling thread's guest FS base, for crash_dump
 uint64_t
@@ -152,6 +163,12 @@ static int
 open_flags(unsigned long linux_flags)
 {
     int flags;
+    // O_PATH (0x200000): a descriptor only to name the file by, a read-only open here, the link itself with
+    // O_NOFOLLOW. O_NOATIME (0x40000) and O_DIRECT (0x4000) have nothing to do on Darwin
+    int path_only = (linux_flags & 0x200000) != 0;
+    linux_flags &= ~(0x200000UL | 0x40000UL | 0x4000UL);
+    if (path_only)
+        linux_flags &= ~(3UL | 0x40 | 0x80 | 0x200 | 0x400);
     if (linux_flags & ~0xb8fc3UL) return -1;
     switch (linux_flags & 3) {
     case 0: flags = O_RDONLY; break;
@@ -166,7 +183,7 @@ open_flags(unsigned long linux_flags)
     if (linux_flags & 0x400) flags |= O_APPEND;
     if (linux_flags & 0x800) flags |= O_NONBLOCK;
     if (linux_flags & 0x10000) flags |= O_DIRECTORY;
-    if (linux_flags & 0x20000) flags |= O_NOFOLLOW;
+    if (linux_flags & 0x20000) flags |= path_only ? O_SYMLINK : O_NOFOLLOW;
     if (linux_flags & 0x80000) flags |= O_CLOEXEC;
     return flags;
 }
@@ -767,6 +784,48 @@ linux_futex(int *address, int operation, int value,
         -linux_error(error);
 }
 
+#ifdef ELFTRANS_HOST_MACOS
+#include <architecture/i386/table.h>
+#include <i386/user_ldt.h>
+
+// stock macOS has no call that writes FS base, but a 64-bit task can still have an LDT: a data descriptor whose
+// base is the guest thread pointer, loaded into %fs, gives the same base. The base is 32 bits, so the thread
+// pointer has to be in the low 4 GB, where __GUEST keeps the guest. One descriptor per guest thread, reused
+// when the thread sets its pointer again
+static __thread int guest_ldt_slot = -1;
+
+static int
+set_fs_base(uint64_t base)
+{
+    union ldt_entry entry = {0};
+    int slot;
+
+    if (!base) {
+        __asm__ volatile("movw %w0, %%fs" : : "r"(0));
+        guest_fs_base = 0;
+        return 0;
+    }
+    if (base >> 32)
+        return -1;
+    entry.data.base00 = base & 0xffff;
+    entry.data.base16 = (base >> 16) & 0xff;
+    entry.data.base24 = (base >> 24) & 0xff;
+    entry.data.limit00 = 0xffff;
+    entry.data.limit16 = 0xf;
+    entry.data.type = DESC_DATA_WRITE;
+    entry.data.dpl = 3;
+    entry.data.present = 1;
+    entry.data.stksz = 1;
+    entry.data.granular = 1;
+    slot = i386_set_ldt(guest_ldt_slot < 0 ? LDT_AUTO_ALLOC : guest_ldt_slot, &entry, 1);
+    if (slot < 0)
+        return -1;
+    guest_ldt_slot = slot;
+    __asm__ volatile("movw %w0, %%fs" : : "r"((slot << 3) | 7) : "memory");
+    guest_fs_base = base;
+    return 0;
+}
+#else
 // the guest's thread pointer, FS base on x86-64 Linux, through machdep call 2
 static int
 set_fs_base(uint64_t base)
@@ -780,19 +839,57 @@ set_fs_base(uint64_t base)
     guest_fs_base = base;
     return 0;
 }
+#endif
 
-// a signal stack per guest thread: the trap handler must never run on the stack it writes the frame onto
-static int
-signal_stack(void)
+static __thread GsBlock *gs_block;
+
+GsBlock *
+elftrans_gs_block(void)
+{
+    return gs_block;
+}
+
+// libSystem's TSD base for this thread: the address whose words are what %gs reads, found inside the pthread
+static uint64_t
+host_tsd_base(void)
+{
+    uint64_t self, slots[8];
+
+    __asm__ volatile("movq %%gs:0, %0" : "=r"(self));
+    for (int k = 0; k < 8; k++)
+        __asm__ volatile("movq %%gs:(%1), %0" : "=r"(slots[k]) : "r"((long)k * 8));
+    for (uint64_t a = self; a < self + 0x2000; a += 8)
+        if (!memcmp((const void *)(uintptr_t)a, slots, sizeof(slots)))
+            return a;
+    return 0;
+}
+
+// a signal stack per thread: the trap handler must never run on the stack it writes the frame onto. It is
+// 64 KB aligned, its lowest bytes the thread's GsBlock, which a handler's prologue finds from %rsp
+int
+elftrans_signal_stack(void)
 {
     stack_t ss = {0};
+    char *raw = mmap(NULL, 2 * SIGNAL_STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 
-    ss.ss_size = 64 * 1024;
-    ss.ss_sp = mmap(NULL, ss.ss_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (ss.ss_sp == MAP_FAILED)
+    if (raw == MAP_FAILED)
         return -1;
+    uintptr_t base = ((uintptr_t)raw + SIGNAL_STACK_SIZE - 1) & ~(SIGNAL_STACK_SIZE - 1);
+    if (base > (uintptr_t)raw)
+        munmap(raw, base - (uintptr_t)raw);
+    if ((uintptr_t)raw + 2 * SIGNAL_STACK_SIZE > base + SIGNAL_STACK_SIZE)
+        munmap((void *)(base + SIGNAL_STACK_SIZE), (uintptr_t)raw + 2 * SIGNAL_STACK_SIZE - base - SIGNAL_STACK_SIZE);
+    GsBlock *block = (GsBlock *)base;
+    block->host = host_tsd_base();
+    block->guest = gs_block ? gs_block->guest : 0;
+    block->active = 0;
+    block->magic = GS_BLOCK_MAGIC;
+    gs_block = block;
+    ss.ss_sp = (void *)(base + 64);
+    ss.ss_size = SIGNAL_STACK_SIZE - 64;
     return sigaltstack(&ss, NULL);
 }
+#define signal_stack elftrans_signal_stack
 
 static void *
 run_guest_clone(void *argument)
@@ -804,7 +901,11 @@ run_guest_clone(void *argument)
     guest_clear_tid = clone.clear_tid;
     guest_robust_head = NULL;
     if (clone.child_tid) *clone.child_tid = clone.tid;
+    // GS base carries over to the new thread, as on Linux
+    uint64_t gs = clone.regs.gs ? clone.regs.gs->guest : 0;
     if (signal_stack() || set_fs_base(clone.tls)) _exit(126);
+    gs_block->guest = gs;
+    clone.regs.gs = gs_block;
     signals_thread_start(clone.tid, clone.signal_mask);
     guest_in_host = 0;
     elftrans_restore(&clone.regs);
@@ -1264,6 +1365,7 @@ linux_fork(GuestRegs *r, uintptr_t flags, uintptr_t stack, int *parent_tid, int 
     guest_tid = getpid();
     signals_fork_child(guest_tid);
     events_fork_child();
+    procpeer_start();
     futex_waiters = NULL;
     pthread_mutex_unlock(&futex_lock);
     pthread_mutex_unlock(&sites_lock);
@@ -1416,9 +1518,41 @@ linux_execve(int dirfd, const char *path, char *const *argv, char *const *envp)
             args[n++] = argv[i];
         args[n] = NULL;
     }
+    // elftrans's own settings go with it into a Linux program, whatever environment the guest passes
+    char **env = (char **)envp;
+    if (elf) {
+        extern char **environ;
+        size_t guest_count = 0, own_count = 0;
+
+        while (envp && envp[guest_count])
+            guest_count++;
+        for (char **e = environ; *e; e++)
+            own_count += !strncmp(*e, "ELFTRANS_", 9);
+        if ((env = calloc(guest_count + own_count + 1, sizeof(*env)))) {
+            size_t n = 0;
+            for (char **e = environ; *e; e++)
+                if (!strncmp(*e, "ELFTRANS_", 9))
+                    env[n++] = *e;
+            for (size_t i = 0; i < guest_count; i++) {
+                if (!strncmp(envp[i], "ELFTRANS_", 9))
+                    continue;
+                // DYLD_ variables are the guest's, for the Darwin programs it runs: the host's dyld would apply them
+                // to elftrans itself on the way, so they travel under another name and main gives them back
+                char *hidden = NULL;
+                if (!strncmp(envp[i], "DYLD_", 5) && (hidden = malloc(strlen(envp[i]) + sizeof(GUEST_DYLD))))
+                    sprintf(hidden, GUEST_DYLD "%s", envp[i] + 5);
+                env[n++] = hidden ? hidden : envp[i];
+            }
+            env[n] = NULL;
+        } else {
+            env = (char **)envp;
+        }
+    }
     set_fs_base(0);
     task_set_exception_ports(self, EXC_MASK_SYSCALL, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
-    execve(elf ? elftrans_self : path, elf ? args : argv, envp);
+    execve(elf ? elftrans_self : path, elf ? args : argv, env);
+    if (env != (char **)envp)
+        free(env);
 
     int error = errno;
     task_set_exception_ports(self, EXC_MASK_SYSCALL, syscall_port, EXCEPTION_STATE | MACH_EXCEPTION_CODES,
@@ -1808,12 +1942,203 @@ sys_writev(GuestRegs *r)
     return result;
 }
 
+// getrlimit is prlimit64 on the calling process with nothing new
+static long sys_prlimit64(GuestRegs *r);
+static long
+sys_getrlimit(GuestRegs *r)
+{
+    GuestRegs q = *r;
+
+    q.rdi = 0, q.rsi = r->rdi, q.rdx = 0, q.r10 = r->rsi;
+    return sys_prlimit64(&q);
+}
+
+// setrlimit is prlimit64 on the calling process with nothing to read back
+static long
+sys_setrlimit(GuestRegs *r)
+{
+    GuestRegs q = *r;
+
+    q.rdi = 0, q.rsi = r->rdi, q.rdx = r->rsi, q.r10 = 0;
+    return sys_prlimit64(&q);
+}
+
+// getrusage: Linux's struct has two timevals of two longs, then fourteen longs in Darwin's order, the peak
+// resident size in kilobytes where Darwin counts bytes. RUSAGE_THREAD (1) is answered with the process's
+static long
+sys_getrusage(GuestRegs *r)
+{
+    int who = (int)r->rdi;
+    long *out = (long *)(uintptr_t)r->rsi;
+    struct rusage u;
+
+    if (who != 0 && who != -1 && who != 1) return -22;
+    if (!out) return -14;
+    if (getrusage(who == -1 ? RUSAGE_CHILDREN : RUSAGE_SELF, &u)) return -linux_error(errno);
+    out[0] = u.ru_utime.tv_sec, out[1] = u.ru_utime.tv_usec;
+    out[2] = u.ru_stime.tv_sec, out[3] = u.ru_stime.tv_usec;
+    out[4] = u.ru_maxrss / 1024, out[5] = u.ru_ixrss, out[6] = u.ru_idrss, out[7] = u.ru_isrss;
+    out[8] = u.ru_minflt, out[9] = u.ru_majflt, out[10] = u.ru_nswap, out[11] = u.ru_inblock;
+    out[12] = u.ru_oublock, out[13] = u.ru_msgsnd, out[14] = u.ru_msgrcv, out[15] = u.ru_nsignals;
+    out[16] = u.ru_nvcsw, out[17] = u.ru_nivcsw;
+    return 0;
+}
+
+// getgroups: the supplementary groups, 32-bit ids on both sides
+static long
+sys_getgroups(GuestRegs *r)
+{
+    int count = getgroups((int)r->rdi, (gid_t *)(uintptr_t)r->rsi);
+
+    return count < 0 ? -linux_error(errno) : count;
+}
+
+// flock: the operations have the same values on Linux and Darwin
+static long
+sys_flock(GuestRegs *r)
+{
+    return flock((int)r->rdi, (int)r->rsi) ? -linux_error(errno) : 0;
+}
+
+static long
+sys_sync(GuestRegs *r)
+{
+    (void)r;
+    sync();
+    return 0;
+}
+
+// process_vm_readv and process_vm_writev on the calling process: the copy goes through the VM, so an unmapped
+// address is EFAULT rather than a fault. Another process's memory is not reachable
+static long
+sys_process_vm(GuestRegs *r)
+{
+    const struct iovec *local = (const struct iovec *)(uintptr_t)r->rsi;
+    const struct iovec *remote = (const struct iovec *)(uintptr_t)r->r10;
+    unsigned long local_count = r->rdx, remote_count = r->r8;
+    int write = (long)r->rax == 311;
+    size_t li = 0, ri = 0, lo = 0, ro = 0;
+    long done = 0;
+
+    if (r->r9 || local_count > 1024 || remote_count > 1024)
+        return -22;
+    // another elftrans process's memory, through that process (procpeer.c)
+    if ((pid_t)r->rdi != getpid() && (pid_t)r->rdi != (pid_t)guest_tid && r->rdi != 0) {
+        while (li < local_count && ri < remote_count) {
+            size_t lsize = local[li].iov_len - lo, rsize = remote[ri].iov_len - ro;
+            size_t n = lsize < rsize ? lsize : rsize;
+            if (n) {
+                long got = procpeer_memory((pid_t)r->rdi, write, (uintptr_t)remote[ri].iov_base + ro,
+                    (char *)local[li].iov_base + lo, n);
+                if (got < 0)
+                    return done ? done : got;
+                done += got;
+                if ((size_t)got < n)
+                    return done;
+            }
+            lo += n, ro += n;
+            if (lo == local[li].iov_len) li++, lo = 0;
+            if (ro == remote[ri].iov_len) ri++, ro = 0;
+        }
+        return done;
+    }
+    while (li < local_count && ri < remote_count) {
+        size_t lsize = local[li].iov_len - lo, rsize = remote[ri].iov_len - ro;
+        size_t n = lsize < rsize ? lsize : rsize;
+        if (n) {
+            mach_vm_address_t from = (uintptr_t)(write ? (char *)local[li].iov_base + lo : (char *)remote[ri].iov_base + ro);
+            mach_vm_address_t to = (uintptr_t)(write ? (char *)remote[ri].iov_base + ro : (char *)local[li].iov_base + lo);
+            mach_vm_size_t copied = 0;
+            if (mach_vm_read_overwrite(mach_task_self(), from, n, to, &copied) != KERN_SUCCESS)
+                return done ? done : -14;
+            done += (long)n;
+        }
+        lo += n, ro += n;
+        if (lo == local[li].iov_len) li++, lo = 0;
+        if (ro == remote[ri].iov_len) ri++, ro = 0;
+    }
+    return done;
+}
+
+// getitimer and setitimer: Linux's struct itimerval is Darwin's on x86-64
+static long
+sys_itimer(GuestRegs *r)
+{
+    int which = (int)r->rdi;
+
+    if (which < 0 || which > 2)
+        return -22;
+    if ((long)r->rax == 36) {
+        // BSD getitimer (86) directly, PureDarwin's libSystem has no wrapper for it
+        register long call __asm__("rax") = 0x2000056;
+        unsigned char failed;
+        __asm__ volatile("syscall; setc %1" : "+a"(call), "=r"(failed) : "D"((long)which), "S"(r->rsi)
+            : "rcx", "r11", "rdx", "memory");
+        return failed ? -linux_error((int)call) : 0;
+    }
+    return setitimer(which, (const struct itimerval *)(uintptr_t)r->rsi, (struct itimerval *)(uintptr_t)r->rdx) ?
+        -linux_error(errno) : 0;
+}
+
+// sessions and process groups: setpgid, getpgrp, setsid, getpgid, getsid
+static long
+sys_process_group(GuestRegs *r)
+{
+    long result;
+
+    switch ((long)r->rax) {
+    case 109: result = setpgid((pid_t)r->rdi, (pid_t)r->rsi); break;
+    case 111: result = getpgrp(); break;
+    case 112: result = setsid(); break;
+    case 121: result = getpgid((pid_t)r->rdi); break;
+    default: result = getsid((pid_t)r->rdi); break;
+    }
+    return result < 0 ? -linux_error(errno) : result;
+}
+
 static long
 sys_mmap(GuestRegs *r)
 {
     long result = -38;
     unsigned long linux_flags = (unsigned long)r->r10;
     int flags = 0;
+#ifdef ELFTRANS_HOST_MACOS
+    // the x86_64 commpage's address is the host's own, its page read-only and not to be replaced: a guest that
+    // places its own commpage there (pdlinux, for the Darwin programs it runs) gets it in the Mach-O reservation,
+    // at the same offset in a 2 MB block, and the Darwin code mapped afterwards is pointed there (macho.c)
+    if (r->rdi >= COMMPAGE_HOST && r->rdi < COMMPAGE_HOST + COMMPAGE_SPAN && (linux_flags & 0x20) &&
+        round_up((size_t)r->rsi) <= COMMPAGE_HOST + COMMPAGE_SPAN - r->rdi) {
+        r->rdi = r->rdi - COMMPAGE_HOST + COMMPAGE_ALIAS;
+        r->r10 = linux_flags = (linux_flags & ~0x100000UL) | 0x10;
+        long mapped = sys_mmap(r);
+        if (mapped == (long)r->rdi)
+            elftrans_commpage = COMMPAGE_ALIAS;
+        return mapped;
+    }
+#endif
+    // MAP_FIXED_NOREPLACE (0x100000): the exact address or EEXIST. A fixed mach_vm_allocate takes the range only
+    // when nothing is there, the mapping then replaces that reservation
+    if (linux_flags & 0x100000) {
+        mach_vm_address_t want = (uintptr_t)r->rdi;
+        mach_vm_size_t size = round_up((size_t)r->rsi);
+
+        if (!size || (want & (PAGE - 1)))
+            return -22;
+#ifdef ELFTRANS_HOST_MACOS
+        // the Mach-O reservation is the guest's to place things in
+        int reserved = in_macho_space(want, want + size);
+#else
+        int reserved = 0;
+#endif
+        if (!reserved && mach_vm_allocate(mach_task_self(), &want, size, VM_FLAGS_FIXED) != KERN_SUCCESS)
+            return -17;
+        linux_flags = (linux_flags & ~0x100000UL) | 0x10;
+        r->r10 = linux_flags;
+        long mapped = sys_mmap(r);
+        if (mapped < 0 && mapped > -4096 && !reserved)
+            mach_vm_deallocate(mach_task_self(), want, size);
+        return mapped;
+    }
     // MAP_32BIT (0x40): an anonymous mapping in the first 2 GB, as JITs ask for code within rel32 reach
     if ((linux_flags & 0x40) && (linux_flags & 0x20) && !(linux_flags & 0x10) &&
         !(linux_flags & ~(0x20873UL | LINUX_MAP_NORESERVE)) && (linux_flags & 3) == 2) {
@@ -1836,6 +2161,8 @@ sys_mmap(GuestRegs *r)
         }
         return -12;
     }
+    // MAP_GROWSDOWN (0x100), MAP_POPULATE (0x8000) and MAP_NONBLOCK (0x10000) are hints Darwin has no use for
+    linux_flags &= ~(0x100UL | 0x8000UL | 0x10000UL);
     if (!(linux_flags & ~(0x20833UL | LINUX_MAP_NORESERVE)) &&
         ((linux_flags & 3) == 1 || (linux_flags & 3) == 2)) {
         flags |= (linux_flags & 3) == 1 ? MAP_SHARED : MAP_PRIVATE;
@@ -1855,10 +2182,22 @@ sys_mmap(GuestRegs *r)
         int fd = (int)r->r8, converted = -1;
         if (!(flags & MAP_ANON) && (r->rdx & PROT_EXEC) && (converted = aot_open(fd)) >= 0)
             fd = converted;
-        void *mapped = mmap((void *)(uintptr_t)r->rdi, (size_t)r->rsi, (int)r->rdx, flags, fd, (off_t)r->r9);
+        void *hint = (void *)(uintptr_t)r->rdi;
+#ifdef ELFTRANS_HOST_MACOS
+        // the space below 4 GB is kept for what may hold a thread pointer: thread stacks (MAP_STACK, where
+        // glibc and musl put a thread's TLS) and small mappings. Anything else large goes above the Mach-O range
+        if (!hint && !(flags & MAP_FIXED) && !(linux_flags & 0x20000) && (size_t)r->rsi > 1024 * 1024)
+            hint = (void *)MACHO_HI;
+#endif
+        void *mapped = mmap(hint, (size_t)r->rsi, (int)r->rdx, flags, fd, (off_t)r->r9);
         result = mapped == MAP_FAILED ? -linux_error(errno) : (long)(uintptr_t)mapped;
         if (mapped != MAP_FAILED && converted >= 0)
             register_mapped_aot(converted, (off_t)r->r9, (uintptr_t)mapped, (size_t)r->rsi);
+#ifdef ELFTRANS_MACHO
+        // a Mach-O's code: its syscall sites trap, for the guest's Syscall User Dispatch
+        if (mapped != MAP_FAILED && converted < 0 && !(flags & MAP_ANON) && (r->rdx & PROT_EXEC))
+            macho_patch((uintptr_t)mapped, (size_t)r->rsi, (int)r->r8, (off_t)r->r9, (int)r->rdx, 1);
+#endif
         if (converted >= 0)
             close(converted);
         pthread_mutex_unlock(&sites_lock);
@@ -1879,9 +2218,17 @@ sys_mmap(GuestRegs *r)
 static long
 sys_mprotect(GuestRegs *r)
 {
-    return mprotect((void *)(uintptr_t)r->rdi,
-        (size_t)r->rsi, (int)r->rdx) ?
-            -linux_error(errno) : 0;
+    if (mprotect((void *)(uintptr_t)r->rdi, (size_t)r->rsi, (int)r->rdx))
+        return -linux_error(errno);
+#ifdef ELFTRANS_MACHO
+    // code made executable that starts with a Mach-O header, as a loader that copies an image in leaves it
+    if (r->rdx & PROT_EXEC) {
+        pthread_mutex_lock(&sites_lock);
+        macho_patch((uintptr_t)r->rdi, (size_t)r->rsi, -1, 0, (int)r->rdx, 0);
+        pthread_mutex_unlock(&sites_lock);
+    }
+#endif
+    return 0;
 }
 
 static long
@@ -2036,6 +2383,16 @@ sys_arch_prctl(GuestRegs *r)
     long result = -38;
     if (r->rdi == 0x1002) {
         result = set_fs_base(r->rsi) ? -22 : 0;
+    } else if (r->rdi == 0x1001) {
+        // ARCH_SET_GS: loaded on the way back to the guest, libSystem's base again on the way in
+        if (!gs_block || !gs_block->host)
+            return -22;
+        gs_block->guest = r->rsi;
+        result = 0;
+    } else if (r->rdi == 0x1003 || r->rdi == 0x1004) {
+        uint64_t value = r->rdi == 0x1003 ? guest_fs_base : gs_block ? gs_block->guest : 0;
+        *(uint64_t *)(uintptr_t)r->rsi = value;
+        result = 0;
     }
     return result;
 }
@@ -2222,6 +2579,20 @@ sys_prctl(GuestRegs *r)
         return 0;
     case 3:
         return 1;
+    case 59:
+        // PR_SET_SYSCALL_USER_DISPATCH: on (1) with the allowed range and the selector byte, or off (0)
+        if (r->rsi == 1) {
+            if (r->r10 && r->rdx > UINTPTR_MAX - r->r10)
+                return -22;
+            sud.on = 1, sud.lo = r->rdx, sud.hi = r->rdx + r->r10;
+            sud.selector = (const volatile uint8_t *)(uintptr_t)r->r8;
+            return 0;
+        }
+        if (r->rsi == 0 && !r->rdx && !r->r10 && !r->r8) {
+            sud.on = 0;
+            return 0;
+        }
+        return -22;
     default:
         return -22;
     }
@@ -2538,6 +2909,21 @@ static long (*const syscalls[NSYSCALLS])(GuestRegs *) = {
     [91] = sys_chmod,
     [95] = sys_umask,
     [110] = sys_getppid,
+    [109] = sys_process_group,
+    [310] = sys_process_vm,
+    [311] = sys_process_vm,
+    [36] = sys_itimer,
+    [38] = sys_itimer,
+    [97] = sys_getrlimit,
+    [160] = sys_setrlimit,
+    [98] = sys_getrusage,
+    [115] = sys_getgroups,
+    [73] = sys_flock,
+    [162] = sys_sync,
+    [111] = sys_process_group,
+    [112] = sys_process_group,
+    [121] = sys_process_group,
+    [124] = sys_process_group,
     [118] = sys_getresid,
     [120] = sys_getresid,
     [157] = sys_prctl,
@@ -2662,6 +3048,106 @@ static long (*const syscalls[NSYSCALLS])(GuestRegs *) = {
     [439] = sys_faccessat,
 };
 
+// /dev/shm, which a Darwin host does not have: guest paths under it are files in ELFTRANS_SHM_DIR, else
+// $TMPDIR/elftrans-shm-<uid>. The directory is resolved once, as the kernel names mapped files by real path
+static char shm_dir[PATH_MAX];
+static pthread_once_t shm_once = PTHREAD_ONCE_INIT;
+
+static void
+shm_setup(void)
+{
+    const char *dir = getenv("ELFTRANS_SHM_DIR");
+    char wanted[PATH_MAX];
+
+    if (dir)
+        snprintf(wanted, sizeof(wanted), "%s", dir);
+    else
+        snprintf(wanted, sizeof(wanted), "%s/elftrans-shm-%u", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp",
+            (unsigned)getuid());
+    mkdir(wanted, 0700);
+    if (!realpath(wanted, shm_dir))
+        shm_dir[0] = 0;
+}
+
+// the guest's name for a host file in the shm directory, NULL for any other
+const char *
+elftrans_shm_guest_name(const char *host, char *out, size_t size)
+{
+    pthread_once(&shm_once, shm_setup);
+    size_t n = strlen(shm_dir);
+    if (!n || strncmp(host, shm_dir, n) || host[n] != '/')
+        return NULL;
+    snprintf(out, size, "/dev/shm%s", host + n);
+    return out;
+}
+
+static const char *
+shm_host_path(const char *guest, char *out)
+{
+    if (!guest || strncmp(guest, "/dev/shm", 8) || (guest[8] && guest[8] != '/'))
+        return guest;
+    pthread_once(&shm_once, shm_setup);
+    if (!shm_dir[0] || snprintf(out, PATH_MAX, "%s%s", shm_dir, guest + 8) >= PATH_MAX)
+        return guest;
+    return out;
+}
+
+// which arguments of a path-taking syscall are paths: bit 0 rdi, 1 rsi, 2 rdx, 3 r10
+static unsigned char
+path_args(long nr)
+{
+    switch (nr) {
+    case 2: case 4: case 6: case 21: case 76: case 80: case 83: case 84: case 87: case 89: case 90: case 92:
+    case 94: case 133: case 137: case 188: case 189: case 191: case 192: case 194: case 195: case 197: case 198:
+        return 1;
+    case 82: case 86: case 88:
+        return 3;
+    case 257: case 258: case 259: case 260: case 262: case 263: case 267: case 268: case 269: case 280: case 332:
+    case 437: case 439:
+        return 2;
+    case 264: case 265: case 316:
+        return 2 | 8;
+    case 266:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+static void
+shm_rewrite(GuestRegs *r, long nr, char (*buffers)[PATH_MAX])
+{
+    unsigned char which = path_args(nr);
+    uint64_t *slots[4] = { &r->rdi, &r->rsi, &r->rdx, &r->r10 };
+
+    for (int i = 0, used = 0; i < 4 && which; i++) {
+        if (!(which & (1 << i)) || used == 2)
+            continue;
+        const char *guest = (const char *)(uintptr_t)*slots[i];
+        const char *host = shm_host_path(guest, buffers[used]);
+        if (host != guest)
+            *slots[i] = (uintptr_t)host, used++;
+    }
+}
+
+// Syscall User Dispatch, per thread as on Linux: with the selector at BLOCK, a syscall from outside the allowed
+// range is not made, the thread gets SIGSYS (SYS_USER_DISPATCH) with the number and the address after it
+
+static int
+sud_blocks(const GuestRegs *r)
+{
+    uintptr_t site = r->rip - 2;
+
+    if (!sud.on || (site >= sud.lo && site < sud.hi))
+        return 0;
+    uint8_t selector = sud.selector ? *sud.selector : 0;
+    if (selector == 0)
+        return 0;
+    // any other selector value is a fault on Linux: SIGSYS all the same, with no handler it kills
+    signals_sigsys(r->rip, (int)r->rax);
+    return 1;
+}
+
 // one Linux syscall, or a signal, on the guest's own thread: a pending signal, or one that interrupts a blocking
 // call, makes the syscall restart or fail as SA_RESTART says once the signal is delivered on the way out
 void
@@ -2670,11 +3156,40 @@ elftrans_dispatch(GuestRegs *r)
     guest_in_host = 1;
     if (r->kind == FRAME_SYSCALL) {
         long nr = (long)r->rax;
+        if (sud_blocks(r)) {
+            signals_deliver(r);
+            r->gs = gs_block;
+            guest_in_host = 0;
+            return;
+        }
+        // a path under /dev/shm is the shm directory's; the guest's registers keep its own pointers
+        char shm_paths[2][PATH_MAX];
+        uint64_t saved[4] = { r->rdi, r->rsi, r->rdx, r->r10 };
+        int rewritten = path_args(nr) != 0;
+        if (rewritten)
+            shm_rewrite(r, nr, shm_paths);
+        uint64_t saved_rdi = r->rdi, saved_rsi = r->rsi;
+        // mmap, mprotect, munmap, brk, mremap, madvise, shmat, shmdt: /proc/self/maps is made again
+        if (nr == 9 || nr == 10 || nr == 11 || nr == 12 || nr == 25 || nr == 28 || nr == 30 || nr == 67)
+            atomic_fetch_add(&elftrans_maps_generation, 1);
         long result = signals_pending() ? LINUX_ERESTARTSYS :
             nr >= 0 && nr < NSYSCALLS && syscalls[nr] ? syscalls[nr](r) : -38;
 
         if (result == -4 && signals_pending())
             result = LINUX_ERESTARTSYS;
+        // and again once the change is made, a read in between would have kept the old map
+        if (nr == 9 || nr == 10 || nr == 11 || nr == 12 || nr == 25 || nr == 28 || nr == 30 || nr == 67) {
+            uint64_t lo = saved_rdi, len = saved_rsi;
+            if (nr == 9 && result > 0)
+                lo = (uint64_t)result;
+            if (nr == 25 || nr == 12 || nr == 30 || nr == 67 || len > UINT64_MAX - lo)
+                procfs_forget_regions(0, UINT64_MAX);
+            else
+                procfs_forget_regions(lo & ~(PAGE - 1), lo + len);
+            atomic_fetch_add(&elftrans_maps_generation, 1);
+        }
+        if (rewritten && result != SYSCALL_RESTORED)
+            r->rdi = saved[0], r->rsi = saved[1], r->rdx = saved[2], r->r10 = saved[3];
         unsigned trace_index = __sync_fetch_and_add(&traced_syscalls, 1);
         if (result == -38 || trace_index < trace_limit) {
             char line[384];
@@ -2707,11 +3222,17 @@ elftrans_dispatch(GuestRegs *r)
             r->rax = (uint64_t)result, r->rcx = r->rip, r->r11 = r->rflags;
     }
     signals_deliver(r);
+    // the way out loads the guest's GS base through this thread's block: after a fork or exec attempt the
+    // thread may have a new one
+    r->gs = gs_block;
     guest_in_host = 0;
 }
 
 _Static_assert(offsetof(GuestRegs, rip) == 128 && offsetof(GuestRegs, rflags) == 136 &&
-    offsetof(GuestRegs, xsave) == 144, "elftrans_entry offsets");
+    offsetof(GuestRegs, xsave) == 144 && offsetof(GuestRegs, gs) == 168 && offsetof(GuestRegs, kind) == 152 &&
+    offsetof(GuestRegs, iret) == 176 &&
+    offsetof(GsBlock, host) == 0 && offsetof(GsBlock, guest) == 8 && offsetof(GsBlock, active) == 16 &&
+    offsetof(GsBlock, magic) == 24, "elftrans_entry offsets");
 
 // rbx holds the saved frame, rsp its FP area: the guest's FP and vector state is saved there, then the
 // translation runs, then everything goes back, the vector state with xrstor (fxrstor without XSAVE)
@@ -2719,7 +3240,17 @@ __asm__(
     ".text\n"
     ".globl _elftrans_entry\n"
     "_elftrans_entry:\n"
-    "    movq 144(%rbx), %rdi\n"
+    // the guest's GS base out, libSystem's back, before any host code
+    "    movq 168(%rbx), %rax\n"
+    "    testq %rax, %rax\n"
+    "    jz 5f\n"
+    "    cmpq $0, 16(%rax)\n"
+    "    je 5f\n"
+    "    movq $0, 16(%rax)\n"
+    "    movq 0(%rax), %rdi\n"
+    "    movl $0x3000003, %eax\n"
+    "    syscall\n"
+    "5:  movq 144(%rbx), %rdi\n"
     "    movl $-1, %eax\n"
     "    movl $-1, %edx\n"
     "    cmpb $0, _elftrans_have_xsave(%rip)\n"
@@ -2741,7 +3272,52 @@ __asm__(
     "    jmp _elftrans_restore\n"
     ".globl _elftrans_restore\n"
     "_elftrans_restore:\n"
-    "    pushq 136(%rdi)\n"
+    // the guest's GS base, when it set one
+    "    movq 168(%rdi), %rax\n"
+    "    testq %rax, %rax\n"
+    "    jz 6f\n"
+    "    cmpq $0, 8(%rax)\n"
+    "    je 6f\n"
+    "    movq $1, 16(%rax)\n"
+    "    pushq %rdi\n"
+    "    movq 8(%rax), %rdi\n"
+    "    movl $0x3000003, %eax\n"
+    "    syscall\n"
+    "    popq %rdi\n"
+    // after a signal (rt_sigreturn, or an interrupted guest) rcx and r11 are the guest's too: iretq through the
+    // frame's own iret area loads rip, rflags and rsp at once, nothing is written to the guest's stack
+    "6:  cmpq $1, 152(%rdi)\n"
+    "    jne 7f\n"
+    "    movq 128(%rdi), %rax\n"
+    "    movq %rax, 176(%rdi)\n"
+    "    xorl %eax, %eax\n"
+    "    movw %cs, %ax\n"
+    "    movq %rax, 184(%rdi)\n"
+    "    movq 136(%rdi), %rax\n"
+    "    movq %rax, 192(%rdi)\n"
+    "    movq 56(%rdi), %rax\n"
+    "    movq %rax, 200(%rdi)\n"
+    "    xorl %eax, %eax\n"
+    "    movw %ss, %ax\n"
+    "    movq %rax, 208(%rdi)\n"
+    "    movq 0(%rdi), %rax\n"
+    "    movq 8(%rdi), %rbx\n"
+    "    movq 16(%rdi), %rcx\n"
+    "    movq 24(%rdi), %rdx\n"
+    "    movq 32(%rdi), %rsi\n"
+    "    movq 48(%rdi), %rbp\n"
+    "    movq 64(%rdi), %r8\n"
+    "    movq 72(%rdi), %r9\n"
+    "    movq 80(%rdi), %r10\n"
+    "    movq 88(%rdi), %r11\n"
+    "    movq 96(%rdi), %r12\n"
+    "    movq 104(%rdi), %r13\n"
+    "    movq 112(%rdi), %r14\n"
+    "    movq 120(%rdi), %r15\n"
+    "    leaq 176(%rdi), %rsp\n"
+    "    movq 40(%rdi), %rdi\n"
+    "    iretq\n"
+    "7:  pushq 136(%rdi)\n"
     "    popfq\n"
     "    movq 0(%rdi), %rax\n"
     "    movq 8(%rdi), %rbx\n"
@@ -2771,7 +3347,7 @@ push_frame(GuestRegs *g, uint64_t kind)
 
     // XRSTOR wants the reserved header bytes zero, XSAVE leaves them
     memset((void *)(area + 512), 0, 64);
-    g->xsave = area, g->kind = kind, g->orig_rax = g->rax;
+    g->xsave = area, g->kind = kind, g->orig_rax = g->rax, g->gs = gs_block;
     *(GuestRegs *)regs = *g;
     return regs;
 }
@@ -2785,7 +3361,8 @@ push_frame(GuestRegs *g, uint64_t kind)
 } while (0)
 
 // a converted site: int3 then nop where the syscall was, the guest resumes after the nop
-static void
+void trap(int sig, siginfo_t *info, void *context);
+void
 trap(int sig, siginfo_t *info, void *context)
 {
     ucontext_t *uc = context;
@@ -2802,6 +3379,8 @@ trap(int sig, siginfo_t *info, void *context)
     s->__rsp = g.xsave;
     s->__rip = (uint64_t)(uintptr_t)elftrans_entry;
 }
+
+ELFTRANS_GS_HANDLER(elftrans_trap_gs, trap)
 
 // anything the converter never saw, JIT code included, issues a real syscall: Linux numbers have no Darwin
 // class, so the kernel raises EXC_SYSCALL and the thread is sent to elftrans_entry like a converted site
@@ -2936,11 +3515,12 @@ elftrans_install(void)
     fp_state_size();
     if (signal_stack())
         return -1;
-    sa.sa_sigaction = trap;
+    sa.sa_sigaction = elftrans_trap_gs;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigfillset(&sa.sa_mask);
     if (sigaction(SIGTRAP, &sa, NULL) || signals_install())
         return -1;
+    procpeer_start();
     {
         uint32_t size = sizeof(elftrans_self);
         char path[PATH_MAX];

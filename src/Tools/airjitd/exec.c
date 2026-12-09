@@ -86,6 +86,10 @@ static void before_cpu_draw(const struct PDDrawRequest *r) {
     return;
   sync_buffers(r->vbuf, PD_DRAW_BUFS);
   sync_buffers(r->fbuf, PD_DRAW_BUFS);
+  if (pd_draw_high_buffers(x, 1)) {
+    sync_buffers(x->vbufHigh, PD_DRAW_HIGH_BUFS);
+    sync_buffers(x->fbufHigh, PD_DRAW_HIGH_BUFS);
+  }
   if (r->indexed) {
     uint64_t bytes = (uint64_t)r->count * (x && r->indexBytes == 4 ? 4 : 2);
 
@@ -127,6 +131,10 @@ static void after_cpu_draw(const struct PDDrawRequest *r) {
   if (!pd_vk_resident())
     return;
   modified_buffers(r->vbuf, PD_DRAW_BUFS), modified_buffers(r->fbuf, PD_DRAW_BUFS);
+  if (pd_draw_high_buffers(x, 1)) {
+    modified_buffers(x->vbufHigh, PD_DRAW_HIGH_BUFS);
+    modified_buffers(x->fbufHigh, PD_DRAW_HIGH_BUFS);
+  }
   dirty_tex(&t, 0);
   for (unsigned k = 1; k < 4; k++) {
     dirty_tex(&r->rt[k], 0);

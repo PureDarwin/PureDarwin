@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // indium-pd: IndiumKit's CAMetalLayer stand-in over a pdmtl swapchain on the executor's device. With the
 // Vulkan executor on, draws land straight in the swapchain image (zero-copy), otherwise frames are copied
 #include "pd.hpp"
@@ -35,6 +36,12 @@ namespace IndiumPD {
 		if (_presented)
 			return;
 		_presented = true;
+		{
+			static int shown;
+
+			if (getenv("PD_WS_TRACE") && shown++ < 5)
+				fprintf(stderr, "PD-WS present %d\n", shown);
+		}
 		int failed = pdmtl_present(_drawable);
 
 		land();

@@ -5,6 +5,7 @@
 
 #include <dispatch/dispatch.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -135,9 +136,19 @@ static void put_lane(uint8_t *slot, unsigned c, int half, float v) {
 static const uint8_t unbound_zeros[65536] __attribute__((aligned(16)));
 
 static const void *bound_buffer(struct pd_draw *d, const struct PDDrawBuffer *bufs, unsigned loc) {
-  if (loc >= PD_DRAW_BUFS)
+  const struct PDDrawBuffer *b;
+
+  if (loc >= PD_METAL_BUFS)
     return 0;
-  return bufs[loc].size ? d->base + bufs[loc].off : unbound_zeros;
+  if (loc < PD_DRAW_BUFS)
+    b = &bufs[loc];
+  else {
+    const struct PDDrawBuffer *high = pd_draw_high_buffers(d->x, bufs == d->r->vbuf);
+    b = high ? &high[loc - PD_DRAW_BUFS] : 0;
+  }
+  if (!b || !b->size)
+    return unbound_zeros;
+  return b->off <= d->bsize && b->size <= d->bsize - b->off ? d->base + b->off : 0;
 }
 
 // 0 with the vertex id, 1 at a strip restart. The id counts from the draw's first vertex, an index adds
@@ -338,6 +349,22 @@ static int shade_vertex(struct pd_draw *d, uint32_t vid, uint32_t iid, unsigned 
   if (n < 4)
     return PD_ERR_SHORT_VERTEX;
 
+  // AIRJITD_DUMP_VS=1 logs what the first vertices come out as
+  {
+    static int dump = -1, shown;
+
+    if (dump < 0)
+      dump = getenv("AIRJITD_DUMP_VS") != NULL;
+    if (dump && shown++ < 24) {
+      char line[512];
+      int len = snprintf(line, sizeof(line), "AIRJITD: vertex %u of %s:", vid, d->r->vfn ? "the draw" : "?");
+
+      for (i = 0; i < n && i < 12 && len < (int)sizeof(line) - 16; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %g", vals[i]);
+      logmsg("%s", line);
+    }
+  }
+
   memcpy(d->vpos[t], vals, 16);
   d->nvar = n - 4 > PD_MAX_VARYINGS ? PD_MAX_VARYINGS : n - 4;
   memcpy(d->vvar[t], vals + 4, d->nvar * 4);
@@ -466,12 +493,15 @@ static void link_varyings(struct pd_draw *d) {
         logv("AIRJITD:   %s input %u has no output of its name in %s", fs->name, slot, vs->name);
     }
 
-    if (e >= vs->nelems)
+    if (e >= vs->nelems || at[e] >= PD_MAX_VARYINGS)
       continue;
 
     used[e] = 1;
     b->at = (int16_t)at[e];
-    b->count = (uint8_t)(vs->elemCount[e] < fs->pcount[slot] ? vs->elemCount[e] : fs->pcount[slot]);
+    unsigned lanes = PD_MAX_VARYINGS - (unsigned)at[e];
+    if (lanes > vs->elemCount[e])
+      lanes = vs->elemCount[e];
+    b->count = (uint8_t)(lanes < fs->pcount[slot] ? lanes : fs->pcount[slot]);
     b->interp = fs->pinterp[slot];
   }
 }
@@ -1352,6 +1382,21 @@ static void apply_ext(struct pd_draw *d) {
   unsigned t;
 
   d->sx0 = d->sy0 = 0, d->sx1 = (int)r->tw, d->sy1 = (int)r->th;
+  // primitives are clipped to the viewport: pixels whose centres lie outside it are never drawn
+  {
+    double vx0 = r->viewport[0], vy0 = r->viewport[1], vx1 = vx0 + r->viewport[2], vy1 = vy0 + r->viewport[3], t;
+
+    if (vx1 < vx0)
+      t = vx0, vx0 = vx1, vx1 = t;
+    if (vy1 < vy0)
+      t = vy0, vy0 = vy1, vy1 = t;
+    if (vx1 > vx0 && vy1 > vy0) {
+      int x0 = (int)ceil(vx0 - 0.5), y0 = (int)ceil(vy0 - 0.5), x1 = (int)ceil(vx1 - 0.5), y1 = (int)ceil(vy1 - 0.5);
+
+      d->sx0 = x0 > d->sx0 ? x0 : d->sx0, d->sy0 = y0 > d->sy0 ? y0 : d->sy0;
+      d->sx1 = x1 < d->sx1 ? x1 : d->sx1, d->sy1 = y1 < d->sy1 ? y1 : d->sy1;
+    }
+  }
   memset(pd_blend_constant, 0, sizeof(pd_blend_constant));
   if (!x)
     return;

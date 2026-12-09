@@ -20,6 +20,21 @@
 // an OpenCL access qualifier keyword otherwise
 #define read_write __pd_read_write
 
+// the spec's float math constants
+#define M_E_F        2.71828182845904523536f
+#define M_LOG2E_F    1.44269504088896340736f
+#define M_LOG10E_F   0.434294481903251827651f
+#define M_LN2_F      0.693147180559945309417f
+#define M_LN10_F     2.30258509299404568402f
+#define M_PI_F       3.14159265358979323846f
+#define M_PI_2_F     1.57079632679489661923f
+#define M_PI_4_F     0.785398163397448309616f
+#define M_1_PI_F     0.318309886183790671538f
+#define M_2_PI_F     0.636619772367581343076f
+#define M_2_SQRTPI_F 1.12837916709551257390f
+#define M_SQRT2_F    1.41421356237309504880f
+#define M_SQRT1_2_F  0.707106781186547524401f
+
 typedef unsigned char uchar;
 typedef unsigned short ushort;
 typedef unsigned int uint;
@@ -255,6 +270,24 @@ PD_INTS(int, "s", "i32")
 PD_INTS(uint, "u", "i32")
 PD_INTS(short, "s", "i16")
 PD_INTS(ushort, "u", "i16")
+// ldexp(x, k) = x * 2^k, with k an integer (or integer vector) as MSL has it
+#define PD_LDEXP(T, I, V)                                                                                           \
+  inline V ldexp(V x, I k) {                                                                                        \
+    return x * precise::exp2(__builtin_convertvector(k, V));                                                        \
+  }
+inline float ldexp(float x, int k) {
+  return x * precise::exp2((float)k);
+}
+inline half ldexp(half x, int k) {
+  return x * precise::exp2((half)k);
+}
+PD_LDEXP(float, int2, float2)
+PD_LDEXP(float, int3, float3)
+PD_LDEXP(float, int4, float4)
+PD_LDEXP(half, int2, half2)
+PD_LDEXP(half, int3, half3)
+PD_LDEXP(half, int4, half4)
+
 PD_I1(abs, "s", int, "i32")
 PD_I1(abs, "s", short, "i16")
 
@@ -462,6 +495,33 @@ template <class T, int C, int R> inline matrix<T, R, C> transpose(const matrix<T
     for (int k = 0; k < R; k++) {
       r.columns[k][c] = m.columns[c][k];
     }
+  }
+  return r;
+}
+
+template <class T> inline T determinant(const matrix<T, 2, 2> &m) {
+  return m.columns[0][0] * m.columns[1][1] - m.columns[1][0] * m.columns[0][1];
+}
+template <class T> inline T determinant(const matrix<T, 3, 3> &m) {
+  return m.columns[0][0] * (m.columns[1][1] * m.columns[2][2] - m.columns[2][1] * m.columns[1][2]) -
+         m.columns[1][0] * (m.columns[0][1] * m.columns[2][2] - m.columns[2][1] * m.columns[0][2]) +
+         m.columns[2][0] * (m.columns[0][1] * m.columns[1][2] - m.columns[1][1] * m.columns[0][2]);
+}
+template <class T> inline T determinant(const matrix<T, 4, 4> &m) {
+  T r = 0;
+  for (int c = 0; c < 4; c++) {
+    matrix<T, 3, 3> minor;
+    for (int k = 0, i = 0; k < 4; k++) {
+      if (k == c)
+        continue;
+      // the minor drops row 0 and column c
+      minor.columns[i][0] = m.columns[k][1];
+      minor.columns[i][1] = m.columns[k][2];
+      minor.columns[i][2] = m.columns[k][3];
+      i++;
+    }
+    T term = m.columns[c][0] * determinant(minor);
+    r += (c & 1) ? -term : term;
   }
   return r;
 }

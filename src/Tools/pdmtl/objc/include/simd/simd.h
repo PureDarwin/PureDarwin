@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // PD's <simd/simd.h>: the vector and matrix types Apple's sample code shares with Metal shaders, as clang
 // ext_vector_types with Metal's layout (float3 takes 16 bytes), and the common functions on them, overloaded
 // for C and Objective-C like Apple's spelling. Written from the documented API; covers what samples use

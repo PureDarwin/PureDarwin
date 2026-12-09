@@ -140,7 +140,11 @@ static int load_mesa(void) {
   mesa.name = (__typeof__(mesa.name))dlsym(handle, #name); \
   if (!mesa.name) goto failed;
 #define PD_MESA_EGL_LOOKUP(name) PD_MESA_LOOKUP(egl, name)
-#define PD_MESA_GL_LOOKUP(name) PD_MESA_LOOKUP(gl, name)
+  __typeof__(&eglGetProcAddress) get_proc = dlsym(egl, "eglGetProcAddress");
+#define PD_MESA_GL_LOOKUP(name) \
+  mesa.name = (__typeof__(mesa.name))dlsym(gl, #name); \
+  if (!mesa.name && get_proc) mesa.name = (__typeof__(mesa.name))get_proc(#name); \
+  if (!mesa.name) goto failed;
   PD_MESA_EGL_FUNCTIONS(PD_MESA_EGL_LOOKUP)
   PD_MESA_GL_FUNCTIONS(PD_MESA_GL_LOOKUP)
 #undef PD_MESA_GL_LOOKUP

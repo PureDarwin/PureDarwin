@@ -142,6 +142,20 @@ static uint32_t bound_vpc[A2S_MAX_PC], bound_fpc[A2S_MAX_PC];
 static unsigned bound_vpc_bytes, bound_fpc_bytes;
 static int bound_viewport_valid, bound_scissor_valid, bound_vpc_valid, bound_fpc_valid;
 static int draw_binding_cache_valid;
+
+static void draw_binding_cache_reset(void) {
+  draw_binding_cache_valid = 0;
+  bound_graphics_pipeline = VK_NULL_HANDLE;
+  memset(bound_vertex, 0, sizeof(bound_vertex));
+  memset(bound_vertex_offset, 0, sizeof(bound_vertex_offset));
+  bound_index = VK_NULL_HANDLE;
+  bound_index_offset = 0;
+  bound_index_type = 0;
+  bound_viewport_valid = 0;
+  bound_scissor_valid = 0;
+  bound_vpc_valid = 0;
+  bound_fpc_valid = 0;
+}
 // a render pass is open in the batch: a job that declines must close it
 static int in_pass;
 // a readback runs on its own command buffer and waits, outside the batch
@@ -1557,7 +1571,7 @@ static VkCommandBuffer begin(void) {
   CK(vkAllocateCommandBuffers(dev, &ai, &cb));
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   CK(vkBeginCommandBuffer(cb, &bi));
-  draw_binding_cache_valid = 0;
+  draw_binding_cache_reset();
   if (resident_mode && !direct)
     batch = cb;
   if (!resident_mode && job_batch)
@@ -2138,6 +2152,8 @@ static struct small_buffer_entry small_buffer_cache[2][SMALL_BUFFER_CACHE];
 static unsigned reshash[RESHASH];
 static unsigned newer_residents[MAX_RESIDENT], newer_count;
 static uint64_t use_clock;
+// use_clock when the job began: what it bound since then stays until it ends
+static uint64_t job_use_mark;
 static uint8_t *res_base;
 static uint32_t res_bsize;
 
@@ -3068,7 +3084,7 @@ static void res_destroy(struct resident *r) {
   if (r->live)
     res_index_remove(r);
   if (r->kind == RES_BUF)
-    draw_binding_cache_valid = 0;
+    draw_binding_cache_reset();
   res_set_gpu_newer(r, 0);
   if (r->kind == RES_BUF) {
     if (r->watched)
@@ -3605,7 +3621,8 @@ static struct resident *res_slot(uint32_t off, uint32_t size, uint64_t key, int 
       r = &residents[i];
       break;
     }
-    if (!residents[i].gpu_newer && (!lru || residents[i].used < lru->used))
+    if (!residents[i].gpu_newer && (!in_job || residents[i].used <= job_use_mark) &&
+        (!lru || residents[i].used < lru->used))
       lru = &residents[i];
   }
   pd_vk_last.res_lru_us += now_us() - overlap_ts;
@@ -5462,8 +5479,10 @@ static int compute_like(uint8_t *base, uint32_t bsize, const uint8_t *mtl, uint3
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pp->p);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pp->pl, 0, 1, &set, 0, 0);
   push_words(sh->refl, pc, grid);
-  if (sh->refl->npc)
+  if (sh->refl->npc) {
     vkCmdPushConstants(cb, pp->pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sh->refl->npc * 4, pc);
+    bound_vpc_valid = bound_fpc_valid = 0;
+  }
   vkCmdDispatch(cb, disp[0], disp[1], disp[2]);
   submit(cb);
   job_sync();
@@ -5706,7 +5725,7 @@ static int run_job(int (*fn)(void *, uint8_t *, uint32_t), void *r, uint8_t *bas
     if (arena.nbuf > ARENA_BUFS - 64 || arena.nmem > ARENA_BUFS || arena.nview > ARENA_VIEWS - 32 || arena.nbview > ARENA_VIEWS - 32 || arena.npool > ARENA_POOLS - 4 || arena.nimg > 48)
       pd_vk_flush(1);
   again:
-    in_job = 1, restart_pending = 0, job_mark = arena_mark();
+    in_job = 1, restart_pending = 0, job_mark = arena_mark(), job_use_mark = use_clock;
     rc = fn(r, base, bsize);
     in_job = 0;
     return rc;

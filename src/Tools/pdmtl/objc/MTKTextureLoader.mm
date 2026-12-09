@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the MTKTextureLoader for PureDarwin: images decoded by CGImageSource (Onyx2D) into RGBA8, KTX 1 files uploaded level by level,
 // mipmaps generated with a blit like Apple's loader. MRC, like the rest of PD's MetalKit
 #import <MetalKit/MTKTextureLoader.h>

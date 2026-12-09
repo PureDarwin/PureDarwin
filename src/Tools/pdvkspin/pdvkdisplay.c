@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdvkdisplay: the spinning cube through VK_KHR_display, rendered straight into scanout buffers that
 // PDSun60iDisplay flips at vblank. usage: pdvkdisplay [seconds] [width height]; the cube is drawn in a
 // width x height viewport centred on the screen (default: the whole screen)

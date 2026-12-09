@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // indium-pd: Indium's abstract Metal-like C++ interface (darlinghq/indium include/indium, 0BSD) over
 // airjitd's executor through pdmtl. Resources live in pdmtl's arena, encoders record PD requests
 #pragma once
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <indium/indium.hpp>
@@ -130,6 +132,7 @@ namespace IndiumPD {
 		struct pdmtl_drawable *drawable() const { return _drawable; }
 		// an IOSurface the texture mirrors, null for ordinary textures
 		std::shared_ptr<SurfaceLink> surfaceLink() const { return _link; }
+		std::shared_ptr<Texture> surfaceOwner();
 		void setSurfaceLink(std::shared_ptr<SurfaceLink> link) { _link = std::move(link); }
 
 	private:
@@ -295,16 +298,20 @@ namespace IndiumPD {
 		std::shared_ptr<Indium::Device> device() override { return _device.lock(); }
 
 		void add(Job job) { _jobs.push_back(std::move(job)); }
+		void keepResource(const std::shared_ptr<void> &resource) { if (resource) _resources.insert(resource); }
+		// a texture the jobs use: one backed by a surface takes the surface's contents when the buffer runs
+		void keepResource(const std::shared_ptr<Texture> &texture);
 		// a surface-backed texture this command buffer renders into, copied back to its surface once it ran
 		void noteSurfaceWrite(std::shared_ptr<Texture> texture);
 		// on the device's thread
 		void execute();
 
 	private:
-		std::vector<std::shared_ptr<Texture>> _surfaceWrites;
+		std::vector<std::shared_ptr<Texture>> _surfaceWrites, _surfaceUses;
 		std::weak_ptr<Device> _device;
 		std::weak_ptr<CommandQueue> _queue;
 		std::vector<Job> _jobs;
+		std::unordered_set<std::shared_ptr<void>> _resources;
 		std::vector<std::shared_ptr<Indium::Drawable>> _present;
 		std::vector<Handler> _scheduled, _completed;
 		std::mutex _mu;

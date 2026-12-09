@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdvklife: buffer lifetime against PDPowerVR through libdrm-pdpvr. closes a buffer while it is still
 // mapped, keeps writing through the mapping, then exits with mappings live and skips the shim's unmap
 

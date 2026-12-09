@@ -217,6 +217,8 @@ signalfd_thread(void *arg)
     sigset_t set;
 
     free(arg);
+    // a handler's prologue looks for its GsBlock at the base of the signal stack
+    elftrans_signal_stack();
     sigfillset(&set);
     for (int native = 1; native < 32; native++) {
         int sig = signals_linux_number(native);
@@ -372,6 +374,7 @@ timer_thread(void *arg)
     sigset_t all;
 
     (void)arg;
+    elftrans_signal_stack();
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, NULL);
     for (;;) {

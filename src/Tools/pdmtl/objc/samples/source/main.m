@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // newLibraryWithSource: on PureDarwin: a kernel shipped as source in the app's Resources, from the metallib
 // cache or compiled by mslc, run and checked with three macro sets, then a vertex and fragment pair drawn
 // offscreen through both the sync and the async call
@@ -277,6 +278,121 @@ static int fconst(id<MTLDevice> device, int setK, int k, int b, int base, int in
   return bad ? -1 : 0;
 }
 
+static NSString *const tableSource =
+    @"#include <metal_stdlib>\n"
+     "using namespace metal;\n"
+     "template<typename T, size_t N> struct spvUnsafeArray {\n"
+     "  T elements[N ? N : 1];\n"
+     "  constexpr const constant T &operator[](size_t pos) const constant { return elements[pos]; }\n"
+     "};\n"
+     "constant spvUnsafeArray<float3, 4> tab = spvUnsafeArray<float3, 4>({ float3(1.0, 2.0, 3.0), float3(4.0, 5.0, 6.0),\n"
+     "  float3(7.0, 8.0, 9.0), float3(10.0, 11.0, 12.0) });\n"
+     "kernel void tb(device float4 *o [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+     "  o[i] = float4(tab[i & 3], 0.0);\n"
+     "}\n";
+
+// a constant table built by a constructor, the way SPIRV-Cross writes a GLSL const array: its static initialiser
+// has to run before the kernel reads it
+static int table(id<MTLDevice> device) {
+  enum { N = 64 };
+  NSError *error = nil;
+  id<MTLLibrary> library = [device newLibraryWithSource:tableSource options:nil error:&error];
+  id<MTLComputePipelineState> pipeline =
+      library ? [device newComputePipelineStateWithFunction:[library newFunctionWithName:@"tb"] error:&error] : nil;
+  int bad = 0;
+
+  if (!pipeline) {
+    printf("table: no library or pipeline: %s\n", [[error localizedDescription] UTF8String]);
+    return -1;
+  }
+  id<MTLBuffer> out = [device newBufferWithLength:N * 16 options:MTLResourceStorageModeShared];
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> cb = [queue commandBuffer];
+  id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+  [enc setComputePipelineState:pipeline];
+  [enc setBuffer:out offset:0 atIndex:0];
+  [enc dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  for (int i = 0; i < N; i++)
+    for (int k = 0; k < 3; k++)
+      if (((float *)out.contents)[4 * i + k] != (float)(3 * (i & 3) + k + 1))
+        bad++;
+  printf("table: constant float3 table, first %g, %d of %d wrong\n", ((float *)out.contents)[0], bad, N * 3);
+  return bad ? -1 : 0;
+}
+
+static NSString *const vattrSource =
+    @"#include <metal_stdlib>\n"
+     "using namespace metal;\n"
+     "struct VIn { float2 pos [[attribute(0)]]; int4 c [[attribute(1)]]; int2 s [[attribute(2)]]; };\n"
+     "struct VOut { float4 pos [[position]]; int4 c [[flat]]; int2 s [[flat]]; };\n"
+     "vertex VOut vmain(VIn v [[stage_in]]) { VOut o; o.pos = float4(v.pos, 0, 1); o.c = v.c; o.s = v.s; return o; }\n"
+     "fragment float4 fmain(VOut v [[stage_in]]) {\n"
+     "  return float4(all(v.c == int4(-1, -2, 3, -128)) ? 1.0 : 0.0, all(v.s == int2(-1, -32768)) ? 1.0 : 0.0, 0, 1);\n"
+     "}\n";
+
+// signed 8 and 16 bit vertex attributes read as int: negative values arrive sign extended
+static int vattr(id<MTLDevice> device) {
+  struct { float pos[2]; int8_t c[4]; int16_t s[2]; } v[3] = {
+    { { -1, -1 }, { -1, -2, 3, -128 }, { -1, -32768 } },
+    { { 3, -1 }, { -1, -2, 3, -128 }, { -1, -32768 } },
+    { { -1, 3 }, { -1, -2, 3, -128 }, { -1, -32768 } },
+  };
+  NSError *error = nil;
+  id<MTLLibrary> library = [device newLibraryWithSource:vattrSource options:nil error:&error];
+  if (!library) {
+    printf("vattr: newLibraryWithSource: failed: %s\n", [[error localizedDescription] UTF8String]);
+    return -1;
+  }
+  MTLVertexDescriptor *vd = [MTLVertexDescriptor vertexDescriptor];
+  vd.attributes[0].format = MTLVertexFormatFloat2, vd.attributes[0].offset = 0, vd.attributes[0].bufferIndex = 0;
+  vd.attributes[1].format = MTLVertexFormatChar4, vd.attributes[1].offset = 8, vd.attributes[1].bufferIndex = 0;
+  vd.attributes[2].format = MTLVertexFormatShort2, vd.attributes[2].offset = 12, vd.attributes[2].bufferIndex = 0;
+  vd.layouts[0].stride = sizeof(v[0]);
+  MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+  pd.vertexFunction = [library newFunctionWithName:@"vmain"];
+  pd.fragmentFunction = [library newFunctionWithName:@"fmain"];
+  pd.vertexDescriptor = vd;
+  pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:pd error:&error];
+  if (!pipeline) {
+    printf("vattr: no pipeline: %s\n", [[error localizedDescription] UTF8String]);
+    return -1;
+  }
+  MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                 width:16 height:16 mipmapped:NO];
+  td.usage = MTLTextureUsageRenderTarget;
+  td.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> target = [device newTextureWithDescriptor:td];
+  MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+  rp.colorAttachments[0].texture = target;
+  rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+  rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+  rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
+  id<MTLBuffer> vb = [device newBufferWithBytes:v length:sizeof(v) options:MTLResourceStorageModeShared];
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> cb = [queue commandBuffer];
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+  [enc setRenderPipelineState:pipeline];
+  [enc setVertexBuffer:vb offset:0 atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  id<MTLBuffer> rb = [device newBufferWithLength:16 * 16 * 4 options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+  [blit copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(16, 16, 1)
+               toBuffer:rb destinationOffset:0 destinationBytesPerRow:16 * 4 destinationBytesPerImage:16 * 16 * 4];
+  [blit endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  const uint8_t *px = (const uint8_t *)rb.contents + (8 * 16 + 8) * 4;
+  int ok = px[0] == 255 && px[1] == 255 && px[2] == 0;
+  printf("vattr: char4 %s, short2 %s: %s\n", px[0] == 255 ? "sign extended" : "wrong", px[1] == 255 ? "sign extended" : "wrong",
+         ok ? "ok" : "WRONG");
+  return ok ? 0 : -1;
+}
+
 int main(void) {
   @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -306,6 +422,8 @@ int main(void) {
     ok &= texel(device) == 0;
     ok &= fconst(device, 1, 5, 1, 1005, 0) == 0;
     ok &= fconst(device, 0, 0, 0, 100, 1) == 0;
+    ok &= table(device) == 0;
+    ok &= vattr(device) == 0;
     printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
   }

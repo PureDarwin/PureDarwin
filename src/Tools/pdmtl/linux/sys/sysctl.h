@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #pragma once
 // linux stand-in: no darwin sysctls, callers fall back to their defaults
 #include <stddef.h>

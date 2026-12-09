@@ -10,6 +10,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <stdarg.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -204,20 +205,125 @@ uptime(void)
     return (double)(now.tv_sec - boot.tv_sec) + (now.tv_usec - boot.tv_usec) / 1e6;
 }
 
+// the guest's memory map changes only through its own calls: the text is made again after one of them, a walk of
+// the regions costs a kernel call each and some programs read maps in a loop
+_Atomic unsigned elftrans_maps_generation = 1;
+static pthread_mutex_t maps_lock = PTHREAD_MUTEX_INITIALIZER;
+static Buf maps_cache;
+static unsigned maps_cached;
+
+static void gen_maps(Buf *b);
+
+// maps with the counts each region carries in smaps: what is resident, none of it swapped
+static void
+gen_smaps(Buf *b)
+{
+    Buf m = { 0 };
+
+    gen_maps(&m);
+    for (char *line = m.p, *next; line && line < m.p + m.n; line = next) {
+        unsigned long long lo, hi;
+        next = memchr(line, '\n', (size_t)(m.p + m.n - line));
+        next = next ? next + 1 : m.p + m.n;
+        put(b, "%.*s", (int)(next - line), line);
+        if (sscanf(line, "%llx-%llx", &lo, &hi) != 2)
+            continue;
+        mach_vm_address_t a = lo;
+        mach_vm_size_t size;
+        natural_t depth = 0;
+        vm_region_submap_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        unsigned long long rss = 0;
+        if (mach_vm_region_recurse(mach_task_self(), &a, &size, &depth, (vm_region_recurse_info_t)&info, &count) ==
+                KERN_SUCCESS && a == lo)
+            rss = (unsigned long long)info.pages_resident * (unsigned long long)vm_page_size / 1024;
+        put(b, "Size: %llu kB\nRss: %llu kB\nPrivate_Clean: 0 kB\nPrivate_Dirty: %llu kB\nSwap: 0 kB\n",
+            (hi - lo) / 1024, rss, info.share_mode == SM_SHARED ? 0 : rss);
+    }
+    free(m.p);
+}
+
+static void gen_maps_uncached(Buf *b);
+
+// the file names of mapped regions, by range and VM object, as /proc/self/maps last found them
+typedef struct {
+    uint64_t lo, hi, offset;
+    uint32_t object;
+    char *path;
+} RegionName;
+#define REGION_NAMES 4096
+static RegionName region_names[REGION_NAMES];
+static unsigned region_name_count;
+
+static RegionName *
+region_name_find(uint64_t lo, uint64_t hi, uint32_t object)
+{
+    for (unsigned i = 0; i < region_name_count; i++)
+        if (region_names[i].lo == lo && region_names[i].hi == hi && region_names[i].object == object)
+            return &region_names[i];
+    return NULL;
+}
+
+static void
+region_name_add(uint64_t lo, uint64_t hi, uint32_t object, uint64_t offset, const char *path)
+{
+    if (region_name_count == REGION_NAMES)
+        return;
+    char *copy = strdup(path);
+    if (copy)
+        region_names[region_name_count++] = (RegionName){ lo, hi, offset, object, copy };
+}
+
+// the guest mapped, unmapped or changed [lo, hi): names of regions there are found again
+void
+procfs_forget_regions(uint64_t lo, uint64_t hi)
+{
+    pthread_mutex_lock(&maps_lock);
+    for (unsigned i = 0; i < region_name_count;) {
+        if (region_names[i].lo < hi && region_names[i].hi > lo) {
+            free(region_names[i].path);
+            region_names[i] = region_names[--region_name_count];
+        } else {
+            i++;
+        }
+    }
+    pthread_mutex_unlock(&maps_lock);
+}
+
 static void
 gen_maps(Buf *b)
+{
+    pthread_mutex_lock(&maps_lock);
+    unsigned generation = elftrans_maps_generation;
+    if (maps_cached != generation) {
+        maps_cache.n = 0;
+        gen_maps_uncached(&maps_cache);
+        maps_cached = generation;
+    }
+    if (maps_cache.n)
+        put(b, "%.*s", (int)maps_cache.n, maps_cache.p);
+    pthread_mutex_unlock(&maps_lock);
+}
+
+static void
+gen_maps_uncached(Buf *b)
 {
     mach_vm_address_t addr = 0;
     mach_vm_size_t size;
     natural_t depth = 0;
 
     for (;;) {
-        vm_region_submap_info_data_64_t info;
-        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        // the short form: the full one counts each region's resident pages, slow over the large reservations
+        vm_region_submap_short_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
         char path[PATH_MAX];
 
         if (mach_vm_region_recurse(mach_task_self(), &addr, &size, &depth, (vm_region_recurse_info_t)&info, &count) !=
             KERN_SUCCESS)
+            break;
+        // the host's shared library cache and what is above it are elftrans's own, a walk through them costs a
+        // kernel call per region on every read
+        if (addr >= 0x7ff800000000ULL)
             break;
         if (info.is_submap) {
             depth++;
@@ -230,10 +336,20 @@ gen_maps(Buf *b)
         unsigned long long offset = 0;
 
         path[0] = 0;
-        if (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, addr, &rp, sizeof(rp)) == (int)sizeof(rp) &&
+        // only a file-backed region has a path, the lookup is a kernel call per region: kept per region until the
+        // guest maps over it
+        RegionName *known = info.external_pager ? region_name_find(addr, addr + size, info.object_id) : NULL;
+        if (known) {
+            snprintf(path, sizeof(path), "%s", known->path);
+            offset = known->offset;
+        } else if (info.external_pager &&
+            proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, addr, &rp, sizeof(rp)) == (int)sizeof(rp) &&
             rp.prp_prinfo.pri_address <= addr && rp.prp_vip.vip_path[0]) {
-            snprintf(path, sizeof(path), "%s", elftrans_source_of(rp.prp_vip.vip_path));
+            char shm_name[PATH_MAX];
+            const char *guest = elftrans_shm_guest_name(rp.prp_vip.vip_path, shm_name, sizeof(shm_name));
+            snprintf(path, sizeof(path), "%s", guest ? guest : elftrans_source_of(rp.prp_vip.vip_path));
             offset = rp.prp_prinfo.pri_offset + (addr - rp.prp_prinfo.pri_address);
+            region_name_add(addr, addr + size, info.object_id, offset, path);
         }
         put(b, "%08llx-%08llx %c%c%c%c %08llx 00:00 0", (unsigned long long)addr, (unsigned long long)(addr + size),
             info.protection & VM_PROT_READ ? 'r' : '-', info.protection & VM_PROT_WRITE ? 'w' : '-',
@@ -398,6 +514,8 @@ static const Node nodes[] = {
     { "self/exe", F_LINK, NULL, NULL },
     { "self/cwd", F_LINK, NULL, NULL },
     { "self/maps", F_FILE, gen_maps, NULL },
+    { "self/smaps", F_FILE, gen_smaps, NULL },
+    { "self/task", F_DIR, NULL, NULL },
     { "self/status", F_FILE, gen_status, NULL },
     { "self/stat", F_FILE, gen_pidstat, NULL },
     { "self/cmdline", F_FILE, gen_cmdline, NULL },
@@ -645,6 +763,15 @@ open_dir(const char *key)
         if (!strncmp(p, key, klen) && p[klen] == '/' && !strchr(p + klen + 1, '/') && present(p))
             names[n++] = p + klen + 1;
     }
+    if (!strcmp(key, "self/task")) {
+        int tids[256];
+        int k = signals_tids(tids, 256);
+        for (int i = 0; i < k; i++) {
+            snprintf(store[i], sizeof(store[i]), "%d", tids[i]);
+            names[n++] = store[i];
+        }
+        return dir_of(names, n);
+    }
     if (!strcmp(key, "proc")) {
         snprintf(store[0], sizeof(store[0]), "%d", getpid());
         names[n++] = store[0];
@@ -663,6 +790,14 @@ open_dir(const char *key)
 int
 procfs_open(const char *path, int linux_flags, long *result)
 {
+    pid_t peer;
+    char peer_path[PATH_MAX];
+
+    // another process's: it answers for itself
+    if (procpeer_route(path, &peer, peer_path, sizeof(peer_path))) {
+        *result = procpeer_open(peer, peer_path, linux_flags);
+        return 1;
+    }
     char key[PATH_MAX];
     int fdnum;
     const Node *node;
@@ -746,6 +881,13 @@ link_target(const char *key, int fdnum, char *out, size_t size)
 int
 procfs_readlink(const char *path, char *buf, size_t size, long *result)
 {
+    pid_t peer;
+    char peer_path[PATH_MAX];
+
+    if (procpeer_route(path, &peer, peer_path, sizeof(peer_path))) {
+        *result = procpeer_readlink(peer, peer_path, buf, size);
+        return 1;
+    }
     char key[PATH_MAX], target[PATH_MAX];
     int fdnum, rc;
     const Node *node;
@@ -772,6 +914,13 @@ procfs_readlink(const char *path, char *buf, size_t size, long *result)
 int
 procfs_stat(const char *path, int follow, struct stat *st, long *result)
 {
+    pid_t peer;
+    char peer_path[PATH_MAX];
+
+    if (procpeer_route(path, &peer, peer_path, sizeof(peer_path))) {
+        *result = procpeer_stat(peer, peer_path, follow, st);
+        return 1;
+    }
     char key[PATH_MAX], target[PATH_MAX];
     int fdnum;
     const Node *node;

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // LD_PRELOAD for headless runs: Xvfb reports a 0 Hz mode, Indium's tests divide by it for frame time
 #define _GNU_SOURCE
 #include <dlfcn.h>

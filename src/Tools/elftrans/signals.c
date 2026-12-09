@@ -154,6 +154,20 @@ signals_thread_exit(void)
     pthread_mutex_unlock(&threads_lock);
 }
 
+// the guest's thread ids, for /proc/self/task
+int
+signals_tids(int *out, int max)
+{
+    int n = 0;
+
+    pthread_mutex_lock(&threads_lock);
+    for (unsigned i = 0; i < sizeof(threads) / sizeof(threads[0]) && n < max; ++i)
+        if (threads[i])
+            out[n++] = threads[i]->tid;
+    pthread_mutex_unlock(&threads_lock);
+    return n;
+}
+
 static GuestThread *
 thread_of(int tid)
 {
@@ -172,6 +186,35 @@ post(GuestThread *t, int sig, const LinuxSiginfo *info)
 {
     t->info[sig] = *info;
     atomic_fetch_or(&t->pending, BIT(sig));
+}
+
+// a signal the thread cannot refuse, as Linux forces a SIGSYS from Syscall User Dispatch: unblocked, and back to
+// the default action when it was ignored
+static void
+signals_force(int sig, const LinuxSiginfo *info)
+{
+    if (!self)
+        return;
+    pthread_mutex_lock(&action_lock);
+    if (actions[sig].handler == 1)
+        actions[sig].handler = 0;
+    pthread_mutex_unlock(&action_lock);
+    if (guest_mask & BIT(sig))
+        set_mask(guest_mask & ~BIT(sig));
+    post(self, sig, info);
+}
+
+// SIGSYS from Syscall User Dispatch: si_call_addr, si_syscall, si_arch (AUDIT_ARCH_X86_64)
+void
+signals_sigsys(uint64_t call_addr, int nr)
+{
+    LinuxSiginfo info = {0};
+
+    info.signo = 31, info.code = 2;
+    memcpy(&info.raw[0], &call_addr, 8);
+    memcpy(&info.raw[8], &nr, 4);
+    memcpy(&info.raw[12], &(uint32_t){0xc000003eU}, 4);
+    signals_force(31, &info);
 }
 
 int
@@ -361,7 +404,8 @@ crash_dump(int code, void *address, const x86_thread_state64_t *s)
 
 // in guest code the thread goes in through elftrans_entry and gets the signal there, in elftrans or libSystem
 // code it waits as pending while the host call returns EINTR
-static void
+void host_signal(int native, siginfo_t *si, void *context);
+void
 host_signal(int native, siginfo_t *si, void *context)
 {
     ucontext_t *uc = context;
@@ -405,6 +449,8 @@ host_signal(int native, siginfo_t *si, void *context)
     s->__rip = (uint64_t)(uintptr_t)elftrans_entry;
 }
 
+ELFTRANS_GS_HANDLER(host_signal_gs, host_signal)
+
 static int
 install_native(int native, uintptr_t handler)
 {
@@ -413,7 +459,7 @@ install_native(int native, uintptr_t handler)
     sigfillset(&sa.sa_mask);
     if (handler > 1 || native == SIGSEGV || native == SIGBUS || native == SIGILL || native == SIGFPE ||
         native == CARRIER) {
-        sa.sa_sigaction = host_signal;
+        sa.sa_sigaction = host_signal_gs;
         sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     } else {
         sa.sa_handler = handler ? SIG_IGN : SIG_DFL;

@@ -4,6 +4,7 @@
 #ifndef AIRJITD_BRIDGE_H
 #define AIRJITD_BRIDGE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // shared memory with PDIOSurface: these must match the kext
@@ -13,6 +14,8 @@
 #define PD_BRIDGE_REQ 0x100u
 
 #define PD_DRAW_BUFS 16
+#define PD_METAL_BUFS 31
+#define PD_DRAW_HIGH_BUFS (PD_METAL_BUFS - PD_DRAW_BUFS)
 #define PD_DRAW_TEXS 16
 #define PD_CS_BUFS 31
 
@@ -134,6 +137,8 @@ struct PDDrawExt {
   struct PDDrawTex vtex[PD_DRAW_TEXS];
   uint32_t vsamp[16];
   struct PDTexLayout ftexLayout[PD_DRAW_TEXS], vtexLayout[PD_DRAW_TEXS];
+  // slots 16 through 30 follow the original extension without moving the kernel's fields
+  struct PDDrawBuffer vbufHigh[PD_DRAW_HIGH_BUFS], fbufHigh[PD_DRAW_HIGH_BUFS];
 };
 
 // compute and tile requests: their textures' layouts
@@ -176,7 +181,12 @@ struct PDComputeRequest {
 
 // a request's extension when the sender filled it in
 static inline const struct PDDrawExt *pd_draw_ext(const struct PDDrawRequest *r) {
-  return r->ext.magic == PD_EXT_MAGIC && r->ext.size == sizeof(struct PDDrawExt) ? &r->ext : 0;
+  return r->ext.magic == PD_EXT_MAGIC &&
+      (r->ext.size == offsetof(struct PDDrawExt, vbufHigh) || r->ext.size == sizeof(struct PDDrawExt)) ? &r->ext : 0;
+}
+
+static inline const struct PDDrawBuffer *pd_draw_high_buffers(const struct PDDrawExt *x, int vertex) {
+  return x && x->size == sizeof(*x) ? (vertex ? x->vbufHigh : x->fbufHigh) : 0;
 }
 
 static inline const struct PDComputeExt *pd_compute_ext(const struct PDComputeExt *x) {

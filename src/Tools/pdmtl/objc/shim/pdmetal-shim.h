@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // included ahead of every darling-metal file on PD: names it expects from Apple's headers
 #include <stdint.h>
 #include <CoreFoundation/CoreFoundation.h>

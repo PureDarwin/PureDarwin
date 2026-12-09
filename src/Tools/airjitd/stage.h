@@ -8,11 +8,11 @@
 
 #define PD_MAX_STAGES 4096
 #define PD_MAX_PARAMS 48
-#define PD_MAX_RESULTS 8
-#define PD_MAX_VARYINGS 32
+#define PD_MAX_RESULTS 32
+#define PD_MAX_VARYINGS (PD_MAX_RESULTS * 4)
 #define PD_ARG_SLOT 16
 #define PD_ARG_BYTES (PD_MAX_PARAMS * PD_ARG_SLOT)
-#define PD_OUT_BYTES 128
+#define PD_OUT_BYTES (PD_MAX_RESULTS * 16)
 // elemRT of a fragment's depth output
 #define PD_RT_DEPTH 0xfe
 

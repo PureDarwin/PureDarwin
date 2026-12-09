@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // metal-cpp on PureDarwin: Apple's C++ Metal bindings over PD's ObjC Metal, drawing a spinning triangle with the
 // AAPLRenderer shaders (vertexShader/fragmentShader) in a GLFW window (X11 or Wayland) through CAMetalLayer
 #define NS_PRIVATE_IMPLEMENTATION

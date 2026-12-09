@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -97,11 +98,27 @@ static uintptr_t guest_lo, guest_hi;
 // the low range Linux programs are linked into, 64 KB up to 4 GB, a zero-fill segment of elftrans's own image
 // (__GUEST, at 0x10000): the kernel maps it at exec, before anything could be put there
 __attribute__((section("__GUEST,__space,zerofill"), used)) static char guest_space[GUEST_HI - GUEST_LO];
+#ifdef ELFTRANS_HOST_MACOS
+// above it, up to 64 GB, a second reservation for the Darwin programs a guest such as pdlinux loads: Mach-O
+// executables are linked at 4 GB, where the host's own allocations would otherwise land first
+__attribute__((section("__MACHO,__space,zerofill"), used)) static char macho_space[MACHO_HI - MACHO_LO];
+
+int
+in_macho_space(uintptr_t lo, uintptr_t hi)
+{
+    return lo >= MACHO_LO && hi <= MACHO_HI && lo < hi;
+}
+#endif
 
 int
 in_guest_space(uintptr_t lo, uintptr_t hi)
 {
+#ifdef ELFTRANS_HOST_MACOS
+    // the rest was given back at start (see main), what is mapped there now may be anyone's
+    return lo >= GUEST_LO && hi <= GUEST_KEPT && lo < hi;
+#else
     return lo >= GUEST_LO && hi <= GUEST_HI && lo < hi;
+#endif
 }
 static uintptr_t syscall_sites[ELFAOT_MAX_SYSCALLS];
 static size_t syscall_count;
@@ -796,6 +813,20 @@ main(int argc, char **argv)
     uint64_t inherit_mask = 0, inherit_ignored = 0;
     int from_exec = 0;
 
+    // Linux starts a process with a soft limit of 1024 descriptors, Darwin with 256
+    {
+        struct rlimit files;
+        if (!getrlimit(RLIMIT_NOFILE, &files) && files.rlim_cur < 1024 && files.rlim_max >= 1024) {
+            files.rlim_cur = 1024;
+            setrlimit(RLIMIT_NOFILE, &files);
+        }
+    }
+#ifdef ELFTRANS_HOST_MACOS
+    // stock macOS has no 64-bit FS base, set_fs_base uses an LDT descriptor whose base is 32 bits: the guest
+    // window above 1 GB is given back so thread stacks and TLS can be made below 4 GB (see sys_mmap)
+    mach_vm_deallocate(mach_task_self(), GUEST_KEPT, GUEST_HI - GUEST_KEPT);
+#endif
+
     while (argc > 2 && !strncmp(argv[1], "--", 2)) {
         if (!strcmp(argv[1], "--exec")) {
             from_exec = 1, argv++, argc--;
@@ -875,8 +906,9 @@ main(int argc, char **argv)
     for (size_t i = 0; i < guest_count; ++i)
         *w++ = (uintptr_t)argv[guest_first + i];
     *w++ = 0;
+    // the guest's DYLD_ variables came through the exec under another name (linux_execve), back to their own
     for (size_t i = 0; i < env_count; ++i)
-        *w++ = (uintptr_t)environ[i];
+        *w++ = (uintptr_t)environ[i] + (strncmp(environ[i], GUEST_DYLD, sizeof(GUEST_DYLD) - 1) ? 0 : sizeof(GUEST_DYLD) - 6);
     *w++ = 0;
     const uintptr_t aux[][2] = {
         { 3, main_obj.image_phdr }, { 4, sizeof(ProgHeader) }, { 5, main_obj.phnum }, { 6, PAGE },

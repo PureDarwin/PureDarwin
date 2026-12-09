@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the CAMetalLayer swapchain and MTKView for PureDarwin over darling-metal: a VkSurfaceKHR on the executor's instance (from a GLFW window, or a Wayland subsurface of an AppKit window)
 // and IndiumKit::Layer (indium-pd's pdmtl swapchain) behind it. MRC, like darling-metal
 #import <MetalKit/MTKView.h>
@@ -15,7 +16,9 @@
 #include <indium/pd-layer.hpp>
 #include <indium/indium.private.hpp>
 
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <thread>
 #include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +87,52 @@ static VkSurfaceKHR wayland_surface(void *display, void *surface) {
   return s;
 }
 
+// an xcb surface on Metal's instance, for a child X window on the process's own connection. The structure is
+// the extension's, written here so the file needs no xcb headers
+struct PDXcbSurfaceCreateInfo {
+  VkStructureType sType;
+  const void *pNext;
+  VkFlags flags;
+  void *connection;
+  uint32_t window;
+};
+typedef VkResult (*PDCreateXcbSurface)(VkInstance, const PDXcbSurfaceCreateInfo *, const VkAllocationCallbacks *, VkSurfaceKHR *);
+
+// Vulkan's xcb surface gets a connection of its own, opened with the process's libxcb: the window server's is a different copy
+// of the library, whose connection another copy must not be handed. The child window it presents into is on the same
+// server, which is all a window needs to be usable from any connection
+static void *vulkan_x11_connection(void) {
+  static void *connection;
+  static dispatch_once_t once;
+
+  dispatch_once(&once, ^{
+    void *lib = dlopen("/usr/lib/libxcb.1.dylib", RTLD_NOW | RTLD_LOCAL);
+    auto connect = lib ? (void *(*)(const char *, int *))dlsym(lib, "xcb_connect") : nullptr;
+    auto failed = lib ? (int (*)(void *))dlsym(lib, "xcb_connection_has_error") : nullptr;
+    int screen = 0;
+
+    if (connect && (connection = connect(NULL, &screen)) && failed && failed(connection))
+      connection = NULL;
+  });
+  return connection;
+}
+
+static VkSurfaceKHR xcb_surface(void *connection, unsigned long window) {
+  static PDCreateXcbSurface create;
+  PDXcbSurfaceCreateInfo ci = { VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR };
+  VkSurfaceKHR s = VK_NULL_HANDLE;
+
+  Indium::ensureStarted();
+  if (!create && Indium::globalGetInstanceProcAddr)
+    create = (PDCreateXcbSurface)Indium::globalGetInstanceProcAddr(Indium::globalInstance, "vkCreateXcbSurfaceKHR");
+  if (!(connection = vulkan_x11_connection()))
+    return VK_NULL_HANDLE;
+  ci.connection = connection, ci.window = (uint32_t)window;
+  if (!create || create(Indium::globalInstance, &ci, NULL, &s) != VK_SUCCESS)
+    return VK_NULL_HANDLE;
+  return s;
+}
+
 // a drawable of a layer in no window: a texture over an IOSurface when it can be, presenting it makes the
 // surface the layer's contents so a CARenderer tree (a compositor's layers) shows it
 class OffscreenDrawable: public IndiumKit::Drawable {
@@ -121,8 +170,15 @@ static id newOffscreenSurface(NSUInteger width, NSUInteger height) {
 @end
 
 static char offscreenKey;
+// the executor airjitd chose, which is OpenGL when forced to or when there is no Vulkan device
+extern "C" int pd_gl_enabled(void) __attribute__((weak_import));
 static bool glBackend() {
-  const char *e=getenv("AIRJITD_OPENGL"); return e && *e && strcmp(e,"0");
+  static int on=-1;
+  if (on<0) {
+    const char *e=getenv("AIRJITD_OPENGL");
+    on=pd_gl_enabled?pd_gl_enabled()!=0:(e && *e && strcmp(e,"0"));
+  }
+  return on;
 }
 static int presentAppKitFrame(void *context,const void *pixels,int w,int h,int pitch) {
   static auto present=(int (*)(void *,const void *,int,int,int))dlsym(RTLD_DEFAULT,"_windowServerPresentFrame");
@@ -130,7 +186,11 @@ static int presentAppKitFrame(void *context,const void *pixels,int w,int h,int p
 }
 static void *acquireAppKitFrame(void *context,int w,int h,int *pitch) {
   static auto acquire=(void *(*)(void *,int,int,int *))dlsym(RTLD_DEFAULT,"_windowServerAcquireFrame");
-  return acquire?acquire(context,w,h,pitch):nullptr;
+  void *frame=acquire?acquire(context,w,h,pitch):nullptr;
+  static int calls;
+  if (getenv("PD_WS_TRACE") && calls++<6)
+    fprintf(stderr,"PD-WS acquire frame %dx%d symbol %d -> %p\n",w,h,acquire!=nullptr,frame);
+  return frame;
 }
 static int commitAppKitFrame(void *context,void *pixels,int w,int h) {
   static auto commit=(int (*)(void *,void *,int,int))dlsym(RTLD_DEFAULT,"_windowServerCommitFrame");
@@ -146,6 +206,11 @@ static void cancelAppKitFrame(void *context,void *pixels) {
 @interface PDMetalLayerBackend : NSObject
 @end
 
+@interface NSObject (PDWindowVisibility)
+- (id)windowWithWindowNumber:(NSInteger)number;
+- (BOOL)isVisible;
+@end
+
 @implementation PDMetalLayerBackend {
   CAMetalLayer *_layer; // owns this backend, not retained
   GLFWwindow *_window;
@@ -157,6 +222,9 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   // AppKit windows: the subsurface and the window it belongs to
   NSInteger _windowNumber;
   void *_wlSurface, *_wlSubsurface, *_framePresenter;
+  // on an X display the child window, which stands where the subsurface does
+  unsigned long _x11Child;
+  CGPoint _x11Origin;
 }
 
 // one texture per layer, remade when the layer's device, format or size changes
@@ -216,11 +284,24 @@ static void cancelAppKitFrame(void *context,void *pixels) {
 
 - (instancetype)initWithWindowNumber:(NSInteger)window origin:(CGPoint)origin size:(CGSize)size layer:(CAMetalLayer *)layer {
   void *display = _windowServerWaylandDisplay();
+  void *xconn = display ? NULL : _windowServerX11Connection();
 
   if (!(self = [super init]))
     return nil;
   _layer = layer, _pixelFormat = MTLPixelFormatBGRA8Unorm;
   _windowNumber = window, _size = size;
+  // on an X display: a child X window of the window, presented into through DRI3 by an xcb surface
+  if (xconn) {
+    _x11Child = _windowServerX11CreateChild((int)window, (int)origin.x, (int)origin.y, (int)size.width, (int)size.height);
+    if (!_x11Child || glBackend() || !(_surface = xcb_surface(xconn, _x11Child))) {
+      fprintf(stderr, "CAMetalLayer: no X11 child window for window %ld\n", (long)window);
+      [self release];
+      return nil;
+    }
+    _wlSubsurface = (void *)_x11Child;
+    _x11Origin = origin;
+    return self;
+  }
   if (!display || !(_wlSurface = _windowServerCreateSubsurface((int)window, (int)origin.x, (int)origin.y, &_wlSubsurface)) ||
       (!glBackend() && !(_surface = wayland_surface(display, _wlSurface)))) {
     fprintf(stderr, "CAMetalLayer: no Wayland subsurface for window %ld\n", (long)window);
@@ -243,6 +324,8 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   }
   if (_wlSurface)
     _windowServerDestroySubsurface(_wlSurface, _wlSubsurface);
+  else if (_x11Child)
+    _windowServerDestroySubsurface(NULL, (void *)_x11Child);
   [super dealloc];
 }
 
@@ -251,6 +334,7 @@ static void cancelAppKitFrame(void *context,void *pixels) {
 }
 
 - (void)setWindowOrigin:(CGPoint)origin {
+  _x11Origin = origin;
   if (_wlSubsurface)
     _windowServerMoveSubsurface((int)_windowNumber, _wlSubsurface, (int)origin.x, (int)origin.y);
 }
@@ -266,27 +350,81 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   return surface;
 }
 
+// the layer's child window and swapchain remade at a new size; the old swapchain and window go on a thread of their own,
+// which may wait on the old window for a long time
+- (BOOL)_remakeX11ChildAtSize:(CGSize)size {
+  unsigned long child = _windowServerX11CreateChild((int)_windowNumber, (int)_x11Origin.x, (int)_x11Origin.y, (int)size.width, (int)size.height);
+  void *xconn = _windowServerX11Connection();
+  static const bool trace = getenv("PD_CAMETAL_TRACE") != NULL;
+
+  if (trace)
+    fprintf(stderr, "CAMetalLayer backend %p: new child 0x%lx at %gx%g, making its surface\n", (void *)self, child, size.width, size.height);
+  VkSurfaceKHR surface = child && xconn ? xcb_surface(xconn, child) : VK_NULL_HANDLE;
+  std::shared_ptr<IndiumKit::Layer> kit;
+
+  if (trace)
+    fprintf(stderr, "CAMetalLayer backend %p: surface %p, making its swapchain\n", (void *)self, (void *)surface);
+  if (surface)
+    kit = IndiumKit::Layer::make(surface, ((MTLDeviceInternal *)_device).device, (size_t)size.width, (size_t)size.height);
+  if (!kit) {
+    if (child)
+      _windowServerDestroySubsurface(NULL, (void *)child);
+    return NO;
+  }
+  std::shared_ptr<IndiumKit::Layer> oldKit = _kit;
+  unsigned long oldChild = _x11Child;
+
+  _kit = kit, _surface = surface, _x11Child = child, _wlSubsurface = (void *)child;
+  if (_pixelFormat != MTLPixelFormatBGRA8Unorm)
+    _kit->setPixelFormat((Indium::PixelFormat)_pixelFormat);
+  std::thread([oldKit, oldChild]() mutable {
+    oldKit.reset();
+    _windowServerDestroySubsurface(NULL, (void *)oldChild);
+  }).detach();
+  return YES;
+}
+
 // a new device or size is a new swapchain, a new format only changes the views onto it
 - (void)configureDevice:(id)device pixelFormat:(NSUInteger)format size:(CGSize)size {
   BOOL rebuild = device != _device || size.width != _size.width || size.height != _size.height;
+  // on an X display a new size is a new child window with a swapchain of its own: waiting for the old swapchain to
+  // finish with its window can take as long as the X server's present events take, which after a resize can be forever
+  BOOL sizeOnly = rebuild && _x11Child && _kit && device == _device;
 
   if (size.width > 0 && size.height > 0)
     _size = size;
+
   if (device != _device) {
     [device retain];
     [_device release];
     _device = device;
   }
-  if (rebuild || !_kit) {
+  static const bool trace = getenv("PD_CAMETAL_TRACE") != NULL;
+
+  if (trace)
+    fprintf(stderr, "CAMetalLayer backend %p: configure %gx%g rebuild %d kit %p child 0x%lx\n", (void *)self, size.width, size.height,
+            (int)rebuild, (void *)_kit.get(), _x11Child);
+  if (sizeOnly) {
+    if (size.width > 0 && size.height > 0 && [self _remakeX11ChildAtSize:size] && trace)
+      fprintf(stderr, "CAMetalLayer backend %p: child 0x%lx at %gx%g\n", (void *)self, _x11Child, size.width, size.height);
+  } else if (rebuild || !_kit) {
     _kit.reset();
+    if (trace)
+      fprintf(stderr, "CAMetalLayer backend %p: the old swapchain is gone\n", (void *)self);
+    // the swapchain of an xcb surface takes the window's size: the old swapchain is gone before the window changes
+    if (_x11Child && _size.width > 0 && _size.height > 0)
+      _windowServerX11ResizeChild(_x11Child, (int)_size.width, (int)_size.height);
     if (_device && glBackend()) {
       auto device=((MTLDeviceInternal *)_device).device;
       if (_window) _kit=PDMakeGLFWLayer(device,_window);
       else if (_framePresenter) _kit=PDMakeFrameLayer(device,_framePresenter,presentAppKitFrame,
         acquireAppKitFrame,commitAppKitFrame,cancelAppKitFrame,(size_t)_size.width,(size_t)_size.height);
-    } else if (_device && _surface)
+    } else if (_device && _surface) {
       _kit = IndiumKit::Layer::make(_surface, ((MTLDeviceInternal *)_device).device, (size_t)_size.width,
                                     (size_t)_size.height);
+      if (trace)
+        fprintf(stderr, "CAMetalLayer backend %p: new swapchain %p at %gx%g\n", (void *)self, (void *)_kit.get(), _size.width, _size.height);
+    }
     if (_kit && format != MTLPixelFormatBGRA8Unorm)
       _kit->setPixelFormat((Indium::PixelFormat)format);
   } else if (format != (NSUInteger)_pixelFormat && _kit) {
@@ -295,9 +433,21 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   _pixelFormat = (MTLPixelFormat)format;
 }
 
+// whether the layer's window is on screen: a FIFO swapchain needs the compositor to show the surface
+- (BOOL)_windowIsShown {
+  Class appClass = NSClassFromString(@"NSApplication");
+  id app = appClass ? [appClass performSelector:@selector(sharedApplication)] : nil;
+  id window = app && _windowNumber > 0 ? [app windowWithWindowNumber:_windowNumber] : nil;
+
+  return window ? [window isVisible] : YES;
+}
+
 - (id<CAMetalDrawable>)nextDrawable {
   std::shared_ptr<IndiumKit::Drawable> d;
+  static auto setVisible = (void (*)(uint64_t, int))dlsym(RTLD_DEFAULT, "pdmtl_surface_set_visible");
 
+  if (setVisible && _surface != VK_NULL_HANDLE)
+    setVisible((uint64_t)_surface, [self _windowIsShown]);
   if (!_kit && _device)
     [self configureDevice:_device pixelFormat:_pixelFormat size:_size];
   if (!_kit || !(d = _kit->nextDrawable())) {

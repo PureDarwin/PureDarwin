@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #define GLFW_INCLUDE_NONE

@@ -18,6 +18,8 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size);
 const char *pd_gl_reason(void);
 const char *pd_gl_renderer(void);
 int pd_gl_hardware(void);
+// accept a software renderer (llvmpipe), before the first pd_gl_available call: the choice with no Vulkan device does
+void pd_gl_allow_software(void);
 // Optional native Mesa framebuffer bridge; caller owns the display connection.
 int pd_gl_present(uint32_t target);
 void pd_gl_set_resident(int on);

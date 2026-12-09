@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // libdrm-pdpvr's kms half: one connector, encoder, crtc and primary plane over PDSun60iDisplay, enough atomic modesetting for mesa's VK_KHR_display,
 // page flip events through the display file's pipe, and prime descriptors that carry a kernel export token
 

@@ -211,6 +211,8 @@ static inline uint32_t a2s_sampler_flags(uint64_t s) {
 // 64 + i: storage texture i holds BGRA bytes in an RGBA image (devices without BGRA storage), reads and
 // writes swap red and blue
 #define A2S_SPEC_BGRA 64
+// 96 + i: stage_in attribute i has a signed format this many bits wide (8 or 16), 32 = nothing to extend
+#define A2S_SPEC_VIN_SIGNED 96
 
 // translates the entry function of one metallib. words is malloc'd, errors go to err
 int a2s_translate(const uint8_t *mtl, uint32_t size, const struct a2s_options *opt, uint32_t **words,

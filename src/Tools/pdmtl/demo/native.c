@@ -19,7 +19,7 @@ static double now(void) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = "/usr/local/share/metal-pd/demo-xcode26.metallib";
+  const char *path = "/usr/local/share/metal-pd/demo.metallib";
   unsigned width = 960, height = 600;
   double duration = 30;
   for (int i = 1; i < argc; i++) {

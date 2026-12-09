@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // MTKView on PureDarwin. In an AppKit window it presents through a CAMetalLayer on a Wayland subsurface of
 // the window and draws from a timer, as on macOS. Without AppKit, -run (PD) opens a GLFW window (Wayland or
 // X11) and draws until it closes. Apple's MTKViewDelegate renderers work unchanged either way

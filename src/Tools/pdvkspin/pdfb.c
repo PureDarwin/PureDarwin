@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdfb: the framebuffer through IOFramebuffer's server connection, the same path as the puredarwingop ddx:
 // GetCurrentDisplayMode (2), GetPixelInformation (1), then clientMemoryForType(kIOFBVRAMMemory) mapped write-combined
 

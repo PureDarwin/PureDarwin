@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the spinning cube's transform, shared by pdvkspin and pdvkdisplay
 
 #ifndef CUBE_MATH_H

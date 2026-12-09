@@ -311,6 +311,8 @@ static int result_layout(struct StageInfo *si, LLVMTypeRef retty) {
     si->elemHalf[i] = LLVMGetTypeKind(et) == LLVMHalfTypeKind;
     si->elemInt[i] = LLVMGetTypeKind(et) == LLVMIntegerTypeKind ? (LLVMGetIntTypeWidth(et) + 7) / 8 : 0;
     si->elemBytes[i] = cnt * (si->elemInt[i] ? si->elemInt[i] : si->elemHalf[i] ? 2 : 4);
+    if (cnt > 16 || si->elemBytes[i] > PD_OUT_BYTES - si->outBytes)
+      return PD_ERR_TOO_MANY_RESULTS;
     si->outBytes += si->elemBytes[i];
   }
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // demo [-l LIB] [-s SECONDS] [-w W -h H]: an Apple-compiled metallib drawn into a pdmtl window, Esc or q
 // quits. AIRJITD_BACKEND=vk|gl|cpu picks the executor, PDMTL_PRESENT=copy copies instead of drawing in place
 #include <stdio.h>

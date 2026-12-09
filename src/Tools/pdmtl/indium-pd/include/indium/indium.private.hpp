@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // indium-pd's stand-in for Indium's private header: Indium's tests take the VkInstance from here to
 // make their window surfaces. Indium (darlinghq/indium) is 0BSD, this file is ours
 #pragma once

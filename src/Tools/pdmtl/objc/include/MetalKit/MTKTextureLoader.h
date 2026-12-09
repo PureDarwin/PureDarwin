@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // MTKTextureLoader on PureDarwin: PNG, JPEG, TIFF, BMP and GIF through CGImageSource (Onyx2D), KTX (version 1)
 // read directly. Asset catalogs are not compiled on PD: newTextureWithName: looks for NAME.png/.jpg/.ktx and
 // friends in the bundle's resources instead. ModelIO textures load through MTKModel.h
