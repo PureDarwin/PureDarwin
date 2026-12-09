@@ -37,6 +37,13 @@ CONST_STRING_DECL(kCFStreamSocketSOCKSVersion5, "kCFStreamSocketSOCKSVersion5")
 CONST_STRING_DECL(kCFStreamPropertySOCKSUser, "kCFStreamPropertySOCKSUser")
 CONST_STRING_DECL(kCFStreamPropertySOCKSPassword, "kCFStreamPropertySOCKSPassword")
 
+// Foundation's names for the SOCKS keys, which CoreFoundation exports on macOS
+CONST_STRING_DECL(NSStreamSOCKSProxyConfigurationKey, "kCFStreamPropertySOCKSProxy")
+CONST_STRING_DECL(NSStreamSOCKSProxyHostKey, "SOCKSProxy")
+CONST_STRING_DECL(NSStreamSOCKSProxyPortKey, "SOCKSPort")
+CONST_STRING_DECL(NSStreamSOCKSProxyUserKey, "kCFStreamPropertySOCKSUser")
+CONST_STRING_DECL(NSStreamSOCKSProxyPasswordKey, "kCFStreamPropertySOCKSPassword")
+
 CONST_STRING_DECL(kCFStreamPropertySocketSecurityLevel, "kCFStreamPropertySocketSecurityLevel");
 CONST_STRING_DECL(kCFStreamSocketSecurityLevelNone, "kCFStreamSocketSecurityLevelNone");
 CONST_STRING_DECL(kCFStreamSocketSecurityLevelSSLv2, "kCFStreamSocketSecurityLevelSSLv2");
@@ -243,4 +250,21 @@ CF_PRIVATE CFErrorRef _CFErrorFromStreamError(CFAllocatorRef alloc, CFStreamErro
         }
     }
     return result;
+}
+
+// a read stream and a write stream joined by a socket pair, what one writes the other reads
+void CFStreamCreateBoundPair(CFAllocatorRef alloc, CFReadStreamRef *readStream, CFWriteStreamRef *writeStream, CFIndex transferBufferSize) {
+    int fds[2];
+    (void)transferBufferSize;
+    if (readStream) *readStream = NULL;
+    if (writeStream) *writeStream = NULL;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) return;
+    CFReadStreamRef r = NULL;
+    CFWriteStreamRef w = NULL;
+    CFStreamCreatePairWithSocket(alloc, fds[0], &r, NULL);
+    CFStreamCreatePairWithSocket(alloc, fds[1], NULL, &w);
+    if (r) CFReadStreamSetProperty(r, kCFStreamPropertyShouldCloseNativeSocket, kCFBooleanTrue);
+    if (w) CFWriteStreamSetProperty(w, kCFStreamPropertyShouldCloseNativeSocket, kCFBooleanTrue);
+    if (readStream) *readStream = r; else if (r) CFRelease(r);
+    if (writeStream) *writeStream = w; else if (w) CFRelease(w);
 }

@@ -1185,6 +1185,25 @@ CFArrayRef CFLocaleCopyPreferredLanguages(void) {
     CFArrayRef languagesArray = (CFArrayRef)CFPreferencesCopyAppValue(CFSTR("AppleLanguages"), kCFPreferencesCurrentApplication);
     CFArrayRef result = _CFLocaleCopyPreferredLanguagesFromPrefs(languagesArray);
     if (languagesArray) CFRelease(languagesArray);
+    if (CFArrayGetCount(result) == 0) {
+        // no AppleLanguages: the language of the POSIX locale, else English, so the list is never empty
+        const char *env = __CFgetenv("LC_ALL");
+        if (!env || !*env) env = __CFgetenv("LC_MESSAGES");
+        if (!env || !*env) env = __CFgetenv("LANG");
+        CFStringRef ident = NULL;
+        if (env && *env && strcmp(env, "C") && strcmp(env, "POSIX")) {
+            char lang[64];
+            strlcpy(lang, env, sizeof(lang));
+            lang[strcspn(lang, ".@")] = 0;
+            CFStringRef str = CFStringCreateWithCString(kCFAllocatorSystemDefault, lang, kCFStringEncodingUTF8);
+            if (str) {
+                ident = CFLocaleCreateCanonicalLanguageIdentifierFromString(kCFAllocatorSystemDefault, str);
+                CFRelease(str);
+            }
+        }
+        CFArrayAppendValue((CFMutableArrayRef)result, ident ? ident : CFSTR("en"));
+        if (ident) CFRelease(ident);
+    }
     return result;
 #else
     return CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeArrayCallBacks);
@@ -1608,7 +1627,7 @@ static void __CFLocaleGetMeasurementSystemGuts(CFLocaleRef locale, bool user, UM
     UMeasurementSystem output = UMS_SI;    // Default is Metric
     bool done = false;
 #if TARGET_OS_MAC
-    if (user) {
+    if (user && locale->_prefs) {
         CFTypeRef metricPref = CFDictionaryGetValue(locale->_prefs, _metricUnitsKey);
         CFTypeRef measurementPref = CFDictionaryGetValue(locale->_prefs, _measurementUnitsKey);
         done = __CFLocaleGetMeasurementSystemForPreferences(metricPref, measurementPref, &output);
@@ -1663,7 +1682,7 @@ static bool __CFLocaleCopyTemperatureUnit(CFLocaleRef locale, bool user, CFTypeR
     bool celsius = true;    // Default is Celsius
     bool done = false;
 #if TARGET_OS_MAC
-    if (user) {
+    if (user && locale->_prefs) {
         CFTypeRef temperatureUnitPref = CFDictionaryGetValue(locale->_prefs, _temperatureUnitKey);
         done = _CFLocaleGetTemperatureUnitForPreferences(temperatureUnitPref, &celsius);
     }

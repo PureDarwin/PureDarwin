@@ -264,6 +264,7 @@ add_framework(CoreFoundation
                 String.subproj/CFCharacterSet.h
                 String.subproj/CFString.h
                 String.subproj/CFStringEncodingExt.h
+                String.subproj/CFStringTokenizer.h
                 # URL
                 URL.subproj/CFURL.h
                 URL.subproj/CFURLAccess.h
@@ -374,6 +375,7 @@ add_framework(CoreFoundation
                 String.subproj/CFString.c
                 String.subproj/CFStringEncodings.c
                 String.subproj/CFStringScanner.c
+                String.subproj/CFStringTokenizer.c
                 String.subproj/CFStringTransform.c
                 String.subproj/CFStringUtilities.c
                 String.subproj/CFUniCharPropertyDatabase.S
@@ -501,3 +503,6 @@ install(DIRECTORY
         USE_SOURCE_PERMISSIONS
         PATTERN PrivateHeaders EXCLUDE)
 endif()
+
+# a run loop block that throws unwinds through CFRunLoopDoBlocks, which restores its state in a cleanup
+set_source_files_properties(RunLoop.subproj/CFRunLoop.c PROPERTIES COMPILE_OPTIONS -fexceptions)

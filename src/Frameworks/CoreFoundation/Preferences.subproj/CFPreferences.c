@@ -787,3 +787,37 @@ static CFDictionaryRef copyVolatileDomainDictionary(CFTypeRef context, void *vol
 }
 
 const _CFPreferencesDomainCallBacks __kCFVolatileDomainCallBacks = {createVolatileDomain, freeVolatileDomain, fetchVolatileValue, writeVolatileValue, synchronizeVolatileDomain, getVolatileKeysAndValues, copyVolatileDomainDictionary, NULL};
+
+// the preferences daemon SPI that defaults(1) calls, with no daemon here these do nothing or find nothing
+void _CFPrefSetInvalidPropertyListDeletionEnabled(Boolean enabled) {
+    (void)enabled;
+}
+
+CFDictionaryRef _CFPreferencesCopyApplicationMap(CFStringRef userName, CFStringRef hostName) {
+    (void)userName;
+    (void)hostName;
+    return CFDictionaryCreate(kCFAllocatorSystemDefault, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+CFURLRef _CFPreferencesCopyInUseContainerURLMatchingApplication(CFStringRef applicationID) {
+    (void)applicationID;
+    return NULL;
+}
+
+void _CFPreferencesFlushCachesForIdentifier(CFStringRef applicationID, CFStringRef userName) {
+    (void)applicationID;
+    (void)userName;
+    CFPreferencesFlushCaches();
+}
+
+void _CFPrefsSetSynchronizeIsSynchronous(Boolean synchronous) {
+    (void)synchronous;
+}
+
+void _CFPrefsSynchronizeForProcessTermination(void) {
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+}
+
+CFStringRef _CFXPreferencesGetByHostIdentifierString(void) {
+    return NULL;
+}

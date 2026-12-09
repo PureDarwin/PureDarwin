@@ -22,6 +22,9 @@
 #include "CFDateInterval.h"
 #include <assert.h>
 
+// posted at midnight, the name Foundation uses
+CONST_STRING_DECL(NSCalendarDayChangedNotification, "NSCalendarDayChangedNotification")
+
 
 // This avoids having to use a deprecated enum value throughout the implementation
 enum {
@@ -460,7 +463,7 @@ CF_PRIVATE void __CFCalendarSetupCal(CFCalendarRef calendar) {
     ICU_LOG("                // __CFCalendarSetupCal exit\n");
 }
 
-CF_PRIVATE Boolean _CFCalendarIsDateInWeekend(CFCalendarRef calendar, CFDateRef date) {
+CF_CROSS_PLATFORM_EXPORT Boolean _CFCalendarIsDateInWeekend(CFCalendarRef calendar, CFDateRef date) {
     if (calendar->_cal == NULL) {
         __CFCalendarSetupCal(calendar);
     }

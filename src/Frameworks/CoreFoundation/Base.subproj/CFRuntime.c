@@ -1025,10 +1025,13 @@ CFTypeRef CFAutorelease(CFTypeRef __attribute__((cf_consumed)) cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFAutorelease() called with NULL ***"); HALT; }
 #if DEPLOYMENT_RUNTIME_OBJC
     if (CFTYPE_IS_OBJC(cf)) return (CFTypeRef)__CFObjCGeneric(cf, objc_autorelease((id)cf), _objc_rootAutorelease((id)cf));
-#endif
 #if ARGON_LIBOBJC2
     // a CF-owned object still goes in the pool, whose -release reaches CFRelease through argon_cf
     if (argon_cf.owns != NULL && argon_cf.owns(cf)) return (CFTypeRef)objc_autorelease((id)cf);
+#else
+    // a CF-owned object goes in the pool too, its -release reaches CFRelease
+    return (CFTypeRef)objc_autorelease((id)cf);
+#endif
 #endif
     return cf;
 }
@@ -1261,6 +1264,22 @@ CF_PRIVATE CFStringRef __CFCopyFormattingDescription(CFTypeRef cf, CFDictionaryR
     if (CFTYPE_IS_OBJC(cf)) {
         CFStringRef description = CF_MSGSEND(CFStringRef (*)(const void *, SEL), cf, sel_registerName("description"));
         return description ? CFStringCreateCopy(kCFAllocatorSystemDefault, description) : NULL;
+    }
+#elif DEPLOYMENT_RUNTIME_OBJC
+    // an object that is not laid out like a CF object has no CF class to ask: it describes itself, as text copied through its methods
+    if (CFTYPE_IS_OBJC(cf)) {
+        CFStringRef description = CF_MSGSEND(CFStringRef (*)(const void *, SEL), cf, sel_registerName("description"));
+        CFIndex length;
+        UniChar *buffer;
+        CFStringRef copy;
+
+        if (description == NULL) return NULL;
+        length = CFStringGetLength(description);
+        buffer = (UniChar *)malloc((length ? length : 1) * sizeof(UniChar));
+        CFStringGetCharacters(description, CFRangeMake(0, length), buffer);
+        copy = CFStringCreateWithCharacters(kCFAllocatorSystemDefault, buffer, length);
+        free(buffer);
+        return copy;
     }
 #endif
     __CFGenericAssertIsCF(cf);
@@ -2001,6 +2020,9 @@ static void _CFRelease(CFTypeRef CF_RELEASES_ARGUMENT cf) {
 	}
 
 	{
+            if (((CFRuntimeBase *)cf)->_cfisa != 0) {
+                objc_destructInstance((id)cf);
+            }
             // To preserve 16 byte alignment when using custom allocators, we always place the CFAllocatorRef 16 bytes before the CFType. Here we need to make sure we pass the original pointer back to the allocator for deallocating (which included the space for holding the pointer to the allocator itself).
 	    CFAllocatorDeallocate(allocator, (uint8_t *)cf - (usesSystemDefaultAllocator ? 0 : 16));
 	}

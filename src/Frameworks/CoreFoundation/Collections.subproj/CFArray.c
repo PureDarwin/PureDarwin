@@ -473,6 +473,12 @@ CF_PRIVATE CFIndex _CFNonObjCArrayGetCount(CFArrayRef array) {
     return __CFArrayGetCount(array);
 }
 
+// Foundation's bridged class asks before a mutator, as macOS raises on an immutable array
+CF_EXPORT Boolean _CFArrayIsMutable(CFArrayRef array) {
+    __CFGenericValidateType(array, CFArrayGetTypeID());
+    return __CFArrayGetType(array) != __kCFArrayImmutable;
+}
+
 CFIndex CFArrayGetCount(CFArrayRef array) {
     CF_SWIFT_FUNCDISPATCHV(CFArrayGetTypeID(), CFIndex, (CFSwiftRef)array, NSArray.count);
     CF_OBJC_FUNCDISPATCHV(CFArrayGetTypeID(), CFIndex, (NSArray *)array, count);

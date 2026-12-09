@@ -331,6 +331,15 @@ CFStringRef CFCopySystemVersionString(void) {
     return versionString;
 }
 
+// the OS cryptex SystemVersion.plist where the extra version comes from, the system one when there is no cryptex
+CFDictionaryRef _CFCopySupplementalVersionDictionary(void) {
+    CFStringRef path = copySystemVersionPath(CFSTR("/System/Volumes/Preboot/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"));
+    CFDictionaryRef dict = _CFCopyVersionDictionary(path);
+    CFRelease(path);
+    if (!dict) dict = _CFCopySystemVersionDictionary();
+    return dict;
+}
+
 CFDictionaryRef _CFCopySystemVersionDictionary(void) {
     static dispatch_once_t onceToken;
     static CFDictionaryRef result = NULL;

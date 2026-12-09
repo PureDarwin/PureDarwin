@@ -77,8 +77,30 @@ static CFStringRef __CFStringNormalize(CFStringRef str) {
     }
     return (CFStringRef)objc_autorelease((id)copy);
 }
+#elif DEPLOYMENT_RUNTIME_OBJC
+// the strings a function reads besides its receiver: a string that is not a CFString (Swift's storage, an NSString subclass over its
+// primitives) is read through its methods into a CFString copy, the receiver itself is still dispatched to ObjC by each function
+extern id objc_autorelease(id);
+
+static CFStringRef __CFStringNormalizeArg(CFStringRef str) {
+    CFIndex length;
+    UniChar stackBuffer[256], *buffer;
+    CFStringRef copy;
+
+    if (str == NULL || !CF_IS_OBJC(_kCFRuntimeIDCFString, str)) return str;
+    length = CFStringGetLength(str);
+    buffer = length <= 256 ? stackBuffer : (UniChar *)malloc(length * sizeof(UniChar));
+    CFStringGetCharacters(str, CFRangeMake(0, length), buffer);
+    copy = CFStringCreateWithCharacters(kCFAllocatorSystemDefault, buffer, length);
+    if (buffer != stackBuffer) free(buffer);
+    return (CFStringRef)objc_autorelease((id)copy);
+}
+#define __CFStringNormalize(str) (str)
 #else
 #define __CFStringNormalize(str) (str)
+#endif
+#if !DEPLOYMENT_RUNTIME_OBJC || ARGON_LIBOBJC2
+#define __CFStringNormalizeArg(str) __CFStringNormalize(str)
 #endif
 
 #if defined(__GNUC__)
@@ -850,6 +872,8 @@ static void __CFStringHandleOutOfMemory(CFTypeRef obj) {
     {
 	CFLog(kCFLogLevelCritical, CFSTR("%@"), msg);
     }
+    // PD_CF_OOM_ABORT: trap here, the loader's crash report then names the frames that asked for the impossible size
+    if (getenv("PD_CF_OOM_ABORT")) __builtin_trap();
 }
 
 /* Reallocates the backing store of the string to accomodate the new length. Space is reserved or characters are deleted as indicated by insertLength and the ranges in deleteRanges. The length is updated to reflect the new state. Will also maintain a length byte and a null byte in 8-bit strings. If length cannot fit in length byte, the space will still be reserved, but will be 0. (Hence the reason the length byte should never be looked at as length unless there is no explicit length.)
@@ -1661,6 +1685,7 @@ CFStringRef  CFStringCreateWithBytesNoCopy(CFAllocatorRef alloc, const uint8_t *
 }
 
 CFStringRef CFStringCreateStringWithValidatedFormat(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef validFormatSpecifiers, CFStringRef format, va_list arguments, CFErrorRef *errorPtr) {
+    format = __CFStringNormalizeArg(format);
     CFMutableStringRef outputString = CFStringCreateMutable(kCFAllocatorSystemDefault, 0); //should use alloc if no copy/release
     __CFStrSetDesiredCapacity(outputString, 120);    // Given this will be tightened later, choosing a larger working string is fine
     if (__CFStringAppendFormatCore(outputString, NULL, NULL, formatOptions, NULL, validFormatSpecifiers, format, 0, NULL, 0, arguments, errorPtr)) {
@@ -1677,6 +1702,7 @@ CFStringRef CFStringCreateStringWithValidatedFormat(CFAllocatorRef alloc, CFDict
 }
 
 CFStringRef  CFStringCreateWithFormatAndArguments(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef format, va_list arguments) {
+    format = __CFStringNormalizeArg(format);
     return _CFStringCreateWithFormatAndArgumentsAux2(alloc, NULL, NULL, formatOptions, format, arguments);
 }
 
@@ -1702,7 +1728,7 @@ CFStringRef  _CFStringCreateWithFormatAndArgumentsAux(CFAllocatorRef alloc, CFSt
 }
 
 CFStringRef  CFStringCreateWithFormat(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef format, ...) {
-    format = __CFStringNormalize(format);
+    format = __CFStringNormalizeArg(format);
     CFStringRef result;
     va_list argList;
 
@@ -1714,7 +1740,7 @@ CFStringRef  CFStringCreateWithFormat(CFAllocatorRef alloc, CFDictionaryRef form
 }
 
 CFStringRef CFStringCreateWithSubstring(CFAllocatorRef alloc, CFStringRef str, CFRange range) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (CFSwiftRef)str, NSString._createSubstringWithRange, range);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef , (NSString *)str, _createSubstringWithRange:NSMakeRange(range.location, range.length));
 
@@ -1758,7 +1784,7 @@ CF_PRIVATE CFStringRef _CFStringCopyBundleUnloadingProtectedString(CFStringRef s
 
 
 CFStringRef CFStringCreateCopy(CFAllocatorRef alloc, CFStringRef str) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (CFSwiftRef)str, NSString.copy);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, copy);
 
@@ -2038,7 +2064,7 @@ CFMutableStringRef CFStringCreateMutable(CFAllocatorRef alloc, CFIndex maxLength
 }
 
 CFMutableStringRef  CFStringCreateMutableCopy(CFAllocatorRef alloc, CFIndex maxLength, CFStringRef string) {
-    string = __CFStringNormalize(string);
+    string = __CFStringNormalizeArg(string);
     CFMutableStringRef newString;
 
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFMutableStringRef, (NSString *)string, mutableCopy);
@@ -2146,7 +2172,7 @@ int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniChar *buff
 
 
 CFIndex CFStringGetBytes(CFStringRef str, CFRange range, CFStringEncoding encoding, uint8_t lossByte, Boolean isExternalRepresentation, uint8_t *buffer, CFIndex maxBufLen, CFIndex *usedBufLen) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
 #if DEPLOYMENT_RUNTIME_SWIFT
     if (CF_IS_SWIFT(CFStringGetTypeID(), str) && __CFSwiftBridge.NSString.__getBytes != NULL) {
         return __CFSwiftBridge.NSString.__getBytes(str, encoding, range, buffer, maxBufLen, usedBufLen);
@@ -2270,7 +2296,7 @@ Boolean CFStringGetPascalString(CFStringRef str, Str255 buffer, CFIndex bufferSi
 }
                                    
 Boolean CFStringGetCString(CFStringRef str, char *buffer, CFIndex bufferSize, CFStringEncoding encoding) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
     const uint8_t *contents;
     CFIndex len;
 
@@ -2622,7 +2648,7 @@ static bool __CFStringFillCharacterSetInlineBuffer(CFCharacterSetInlineBuffer *b
 
 CFComparisonResult CFStringCompareWithOptionsAndLocale(CFStringRef string, CFStringRef string2, CFRange rangeToCompare, CFStringCompareFlags compareOptions, CFLocaleRef locale) {
     string = __CFStringNormalize(string);
-    string2 = __CFStringNormalize(string2);
+    string2 = __CFStringNormalizeArg(string2);
     /* No objc dispatch needed here since CFStringInlineBuffer works with both CFString and NSString */
     UTF32Char strBuf1[kCFStringStackBufferLength];
     UTF32Char strBuf2[kCFStringStackBufferLength];
@@ -2976,13 +3002,13 @@ CFComparisonResult CFStringCompareWithOptions(CFStringRef string, CFStringRef st
 
 CFComparisonResult CFStringCompare(CFStringRef string, CFStringRef str2, CFStringCompareFlags options) {
     string = __CFStringNormalize(string);
-    str2 = __CFStringNormalize(str2);
+    str2 = __CFStringNormalizeArg(str2);
     return CFStringCompareWithOptions(string, str2, CFRangeMake(0, CFStringGetLength(string)), options);
 }
 
 Boolean CFStringFindWithOptionsAndLocale(CFStringRef string, CFStringRef stringToFind, CFRange rangeToSearch, CFStringCompareFlags compareOptions, CFLocaleRef locale, CFRange *result)  {
     string = __CFStringNormalize(string);
-    stringToFind = __CFStringNormalize(stringToFind);
+    stringToFind = __CFStringNormalizeArg(stringToFind);
     /* No objc dispatch needed here since CFStringInlineBuffer works with both CFString and NSString */
     CFIndex findStrLen = CFStringGetLength(stringToFind);
     Boolean didFind = false;
@@ -3481,14 +3507,14 @@ CFRange CFStringFind(CFStringRef string, CFStringRef stringToFind, CFStringCompa
 }
 
 Boolean CFStringHasPrefix(CFStringRef string, CFStringRef prefix) {
-    string = __CFStringNormalize(string);
-    prefix = __CFStringNormalize(prefix);
+    string = __CFStringNormalizeArg(string);
+    prefix = __CFStringNormalizeArg(prefix);
     return CFStringFindWithOptions(string, prefix, CFRangeMake(0, CFStringGetLength(string)), kCFCompareAnchored, NULL);
 }
 
 Boolean CFStringHasSuffix(CFStringRef string, CFStringRef suffix) {
-    string = __CFStringNormalize(string);
-    suffix = __CFStringNormalize(suffix);
+    string = __CFStringNormalizeArg(string);
+    suffix = __CFStringNormalizeArg(suffix);
     return CFStringFindWithOptions(string, suffix, CFRangeMake(0, CFStringGetLength(string)), kCFCompareAnchored|kCFCompareBackwards, NULL);
 }
 
@@ -4379,7 +4405,7 @@ CFRange CFStringGetRangeOfCharacterClusterAtIndex(CFStringRef string, CFIndex ch
 }
 
 CFRange CFStringGetRangeOfComposedCharactersAtIndex(CFStringRef theString, CFIndex theIndex) {
-    theString = __CFStringNormalize(theString);
+    theString = __CFStringNormalizeArg(theString);
     return CFStringGetRangeOfCharacterClusterAtIndex(theString, theIndex, kCFStringComposedCharacterCluster);
 }
 
@@ -4414,7 +4440,7 @@ CFRange CFStringGetRangeOfComposedCharactersAtIndex(CFStringRef theString, CFInd
 #define SURROGATE_END 0xDFFF
 
 CF_EXPORT Boolean CFStringFindCharacterFromSet(CFStringRef theString, CFCharacterSetRef theSet, CFRange rangeToSearch, CFStringCompareFlags searchOptions, CFRange *result) {
-    theString = __CFStringNormalize(theString);
+    theString = __CFStringNormalizeArg(theString);
     CFStringInlineBuffer stringBuffer;
     CFCharacterSetInlineBuffer csetBuffer;
     UniChar ch;
@@ -4575,20 +4601,20 @@ static void __CFStringGetLineOrParagraphBounds(CFStringRef string, CFRange range
 }
 
 void CFStringGetLineBounds(CFStringRef string, CFRange range, CFIndex *lineBeginIndex, CFIndex *lineEndIndex, CFIndex *contentsEndIndex) {
-    string = __CFStringNormalize(string);
+    string = __CFStringNormalizeArg(string);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSString *)string, getLineStart:(NSUInteger *)lineBeginIndex end:(NSUInteger *)lineEndIndex contentsEnd:(NSUInteger *)contentsEndIndex forRange:NSMakeRange(range.location, range.length));
     __CFStringGetLineOrParagraphBounds(string, range, lineBeginIndex, lineEndIndex, contentsEndIndex, true);
 }
 
 void CFStringGetParagraphBounds(CFStringRef string, CFRange range, CFIndex *parBeginIndex, CFIndex *parEndIndex, CFIndex *contentsEndIndex) {
-    string = __CFStringNormalize(string);
+    string = __CFStringNormalizeArg(string);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSString *)string, getParagraphStart:(NSUInteger *)parBeginIndex end:(NSUInteger *)parEndIndex contentsEnd:(NSUInteger *)contentsEndIndex forRange:NSMakeRange(range.location, range.length));
     __CFStringGetLineOrParagraphBounds(string, range, parBeginIndex, parEndIndex, contentsEndIndex, false);
 }
 
 
 CFStringRef CFStringCreateByCombiningStrings(CFAllocatorRef alloc, CFArrayRef array, CFStringRef separatorString) {
-    separatorString = __CFStringNormalize(separatorString);
+    separatorString = __CFStringNormalizeArg(separatorString);
     CFIndex numChars;
     CFIndex separatorNumByte;
     CFIndex stringCount = CFArrayGetCount(array);
@@ -4664,8 +4690,8 @@ CFStringRef CFStringCreateByCombiningStrings(CFAllocatorRef alloc, CFArrayRef ar
 
 
 CFArrayRef CFStringCreateArrayBySeparatingStrings(CFAllocatorRef alloc, CFStringRef string, CFStringRef separatorString) {
-    string = __CFStringNormalize(string);
-    separatorString = __CFStringNormalize(separatorString);
+    string = __CFStringNormalizeArg(string);
+    separatorString = __CFStringNormalizeArg(separatorString);
     CFArrayRef separatorRanges;
     CFIndex length = CFStringGetLength(string);
     /* No objc dispatch needed here since CFStringCreateArrayWithFindResults() works with both CFString and NSString */
@@ -4704,7 +4730,7 @@ CFStringRef CFStringCreateFromExternalRepresentation(CFAllocatorRef alloc, CFDat
 
 
 CFDataRef CFStringCreateExternalRepresentation(CFAllocatorRef alloc, CFStringRef string, CFStringEncoding encoding, uint8_t lossByte) {
-    string = __CFStringNormalize(string);
+    string = __CFStringNormalizeArg(string);
     CFIndex length;
     CFIndex guessedByteLength;
     uint8_t *bytes;
@@ -4759,7 +4785,7 @@ CFDataRef CFStringCreateExternalRepresentation(CFAllocatorRef alloc, CFStringRef
 
 
 CFStringEncoding CFStringGetSmallestEncoding(CFStringRef str) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
     CFIndex len;
     if (CF_IS_SWIFT(_kCFRuntimeIDCFString, str)) {
         return kCFStringEncodingUnicode;
@@ -4776,7 +4802,7 @@ CFStringEncoding CFStringGetSmallestEncoding(CFStringRef str) {
 
 
 CFStringEncoding CFStringGetFastestEncoding(CFStringRef str) {
-    str = __CFStringNormalize(str);
+    str = __CFStringNormalizeArg(str);
     if (CF_IS_SWIFT(_kCFRuntimeIDCFString, str)) {
         return kCFStringEncodingUnicode;
     }
@@ -4823,7 +4849,7 @@ void CFStringSetExternalCharactersNoCopy(CFMutableStringRef string, UniChar *cha
 
 
 void CFStringInsert(CFMutableStringRef str, CFIndex idx, CFStringRef insertedStr) {
-    insertedStr = __CFStringNormalize(insertedStr);
+    insertedStr = __CFStringNormalizeArg(insertedStr);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (CFSwiftRef)str, NSMutableString.insertString, idx, (CFSwiftRef)insertedStr);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)str, insertString:(NSString *)insertedStr atIndex:(NSUInteger)idx);
     __CFAssertIsStringAndMutable(str);
@@ -4842,7 +4868,7 @@ void CFStringDelete(CFMutableStringRef str, CFRange range) {
 
 
 void CFStringReplace(CFMutableStringRef str, CFRange range, CFStringRef replacement) {
-    replacement = __CFStringNormalize(replacement);
+    replacement = __CFStringNormalizeArg(replacement);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (CFSwiftRef)str, NSMutableString.replaceCharactersInRange, range, (CFSwiftRef)replacement);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)str, replaceCharactersInRange:NSMakeRange(range.location, range.length) withString:(NSString *)replacement);
     __CFAssertIsStringAndMutable(str);
@@ -4852,6 +4878,7 @@ void CFStringReplace(CFMutableStringRef str, CFRange range, CFStringRef replacem
 
 
 void CFStringReplaceAll(CFMutableStringRef str, CFStringRef replacement) {
+    replacement = __CFStringNormalizeArg(replacement);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (CFSwiftRef)str, NSMutableString.setString, (CFSwiftRef)replacement);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)str, setString:(NSString *)replacement);
     __CFAssertIsStringAndMutable(str);
@@ -4860,7 +4887,7 @@ void CFStringReplaceAll(CFMutableStringRef str, CFStringRef replacement) {
 
 
 void CFStringAppend(CFMutableStringRef str, CFStringRef appended) {
-    appended = __CFStringNormalize(appended);
+    appended = __CFStringNormalizeArg(appended);
     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (CFSwiftRef)str, NSMutableString.appendString, (CFSwiftRef)appended);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)str, appendString:(NSString *)appended);
     __CFAssertIsStringAndMutable(str);
@@ -4987,7 +5014,7 @@ void CFStringAppendCString(CFMutableStringRef str, const char *cStr, CFStringEnc
 
 
 void CFStringAppendFormat(CFMutableStringRef str, CFDictionaryRef formatOptions, CFStringRef format, ...) {
-    format = __CFStringNormalize(format);
+    format = __CFStringNormalizeArg(format);
     va_list argList;
 
     va_start(argList, format);
@@ -4997,6 +5024,8 @@ void CFStringAppendFormat(CFMutableStringRef str, CFDictionaryRef formatOptions,
 
 
 CFIndex CFStringFindAndReplace(CFMutableStringRef string, CFStringRef stringToFind, CFStringRef replacementString, CFRange rangeToSearch, CFStringCompareFlags compareOptions) {
+    stringToFind = __CFStringNormalizeArg(stringToFind);
+    replacementString = __CFStringNormalizeArg(replacementString);
     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFIndex, (NSMutableString *)string, replaceOccurrencesOfString:(NSString *)stringToFind withString:(NSString *)replacementString options:(NSStringCompareOptions)compareOptions range:NSMakeRange(rangeToSearch.location, rangeToSearch.length));
     CFRange foundRange;
     Boolean backwards = ((compareOptions & kCFCompareBackwards) != 0);
@@ -5078,6 +5107,7 @@ Boolean __CFStringNoteErrors(void) {
 
 
 void CFStringPad(CFMutableStringRef string, CFStringRef padString, CFIndex length, CFIndex indexIntoPad) {
+    padString = __CFStringNormalizeArg(padString);
     CFIndex originalLength;
     
     __CFAssertIsNotNegative(length);
@@ -5130,7 +5160,7 @@ void CFStringPad(CFMutableStringRef string, CFStringRef padString, CFIndex lengt
 }
 
 void CFStringTrim(CFMutableStringRef string, CFStringRef trimString) {
-    trimString = __CFStringNormalize(trimString);
+    trimString = __CFStringNormalizeArg(trimString);
     CFRange range;
     CFIndex newStartIndex;
     CFIndex length;
@@ -6613,6 +6643,7 @@ reswtch:switch (ch) {
 /* These three functions are the external entry points for string formatting.
 */
 void CFStringAppendFormatAndArguments(CFMutableStringRef outputString, CFDictionaryRef formatOptions, CFStringRef formatString, va_list args) {
+    formatString = __CFStringNormalizeArg(formatString);
     CFErrorRef error;
     if (!__CFStringAppendFormatCore(outputString, NULL, NULL, formatOptions, NULL, NULL, formatString, 0, NULL, 0, args, &error)) {
         CFLog(kCFLogLevelError, CFSTR("ERROR: Failed to format string: %@"), error);

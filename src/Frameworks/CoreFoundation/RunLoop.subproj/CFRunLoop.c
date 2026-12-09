@@ -1814,7 +1814,12 @@ static void __CFRUNLOOP_IS_CALLING_OUT_TO_A_TIMER_CALLBACK_FUNCTION__(CFRunLoopT
 static void __CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__(void (^block)(void)) __attribute__((noinline));
 static void __CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__(void (^block)(void)) {
     if (block) {
-        block();
+        // a throw must not unwind the run loop's locks and the blocks queued behind this one
+        @try {
+            block();
+        } @catch (id exception) {
+            fprintf(stderr, "CFRunLoop: a block raised %s, carrying on\n", object_getClassName(exception));
+        }
     }
     __asm __volatile__(""); // thwart tail-call optimization
 }

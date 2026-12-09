@@ -278,3 +278,23 @@ CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef fil
     CFRelease(dict);
     return data;
 }
+
+// there is no sandbox, so a security-scoped URL is always accessible
+Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url)
+{
+    (void)url;
+    return true;
+}
+
+void CFURLStopAccessingSecurityScopedResource(CFURLRef url)
+{
+    (void)url;
+}
+
+// classic alias records are not read
+CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocator, CFDataRef aliasRecordDataRef)
+{
+    (void)allocator;
+    (void)aliasRecordDataRef;
+    return NULL;
+}

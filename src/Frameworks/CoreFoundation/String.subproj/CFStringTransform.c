@@ -442,6 +442,8 @@ CONST_STRING_DECL(kCFStringTransformLatinGreek, ")kCFStringTransformLatinGreek")
 CONST_STRING_DECL(kCFStringTransformToXMLHex, ")kCFStringTransformToXMLHex")
 CONST_STRING_DECL(kCFStringTransformToUnicodeName, ")kCFStringTransformToUnicodeName")
 CONST_STRING_DECL(kCFStringTransformStripDiacritics, ")kCFStringTransformStripDiacritics")
+// Foundation's name for the same transform, which apps link from CoreFoundation
+CONST_STRING_DECL(NSStringTransformStripDiacritics, ")NSStringTransformStripDiacritics")
 
 static struct transform_map __CFStringTransformNameMap[] = {
     {&kCFStringTransformStripCombiningMarks, "NFD; [:Mn:] Remove; NFC"},
@@ -460,6 +462,7 @@ static struct transform_map __CFStringTransformNameMap[] = {
     {&kCFStringTransformToXMLHex, "[^[:ASCII:]-[:C:]]; Any-Hex/XML"},
     {&kCFStringTransformToUnicodeName, "[^[:ASCII:]-[:C:]]; Any-Name"},
     {&kCFStringTransformStripDiacritics, "NFD; [[[:Mn:]&[:Diacritic:]]-[:Grapheme_Link:]-[:ccc=0:]-[:ccc=8:]-[\\u0338]] Remove; NFC"},
+    {&NSStringTransformStripDiacritics, "NFD; [[[:Mn:]&[:Diacritic:]]-[:Grapheme_Link:]-[:ccc=0:]-[:ccc=8:]-[\\u0338]] Remove; NFC"},
     {0,0}
 };
 

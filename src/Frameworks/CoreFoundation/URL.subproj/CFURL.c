@@ -2363,6 +2363,28 @@ static CFURLRef _CFURLCreateWithFileSystemRepresentation(CFAllocatorRef allocato
     return ( result );
 }
 
+CFURLRef _CFURLCopyPromiseURLOfLogicalURL(CFURLRef logicalURL, CFErrorRef *error) {
+    if (error != NULL)
+        *error = NULL;
+    return logicalURL != NULL ? (CFURLRef)CFRetain(logicalURL) : NULL;
+}
+
+CFURLRef _CFURLCopyLogicalURLOfPromiseURL(CFURLRef promiseURL, CFErrorRef *error) {
+    if (error != NULL)
+        *error = NULL;
+    return promiseURL != NULL ? (CFURLRef)CFRetain(promiseURL) : NULL;
+}
+
+void _CFURLAttachSecurityScopeToFileURL(CFURLRef url, CFDataRef scope) {
+    (void)url;
+    (void)scope;
+}
+
+CFDataRef _CFURLCopySecurityScopeFromFileURL(CFURLRef url) {
+    (void)url;
+    return NULL;
+}
+
 CFURLRef _CFURLCopyFileURL(CFURLRef url)
 {
     struct __CFURL *result = NULL;
@@ -5466,8 +5488,19 @@ CONST_STRING_DECL(NSURLIsWritableKey, "NSURLIsWritableKey");
 CONST_STRING_DECL(NSURLTagNamesKey, "NSURLTagNamesKey");
 CONST_STRING_DECL(NSURLVolumeIdentifierKey, "NSURLVolumeIdentifierKey");
 CONST_STRING_DECL(NSURLVolumeIsRemovableKey, "NSURLVolumeIsRemovableKey");
+CONST_STRING_DECL(NSURLVolumeIsInternalKey, "NSURLVolumeIsInternalKey");
+CONST_STRING_DECL(NSURLVolumeIsLocalKey, "NSURLVolumeIsLocalKey");
 CONST_STRING_DECL(NSURLVolumeAvailableCapacityForImportantUsageKey, "NSURLVolumeAvailableCapacityForImportantUsageKey");
 CONST_STRING_DECL(NSURLVolumeAvailableCapacityForOpportunisticUsageKey, "NSURLVolumeAvailableCapacityForOpportunisticUsageKey");
+CONST_STRING_DECL(NSURLFileProtectionCompleteUntilFirstUserAuthentication, "NSURLFileProtectionCompleteUntilFirstUserAuthentication");
+CONST_STRING_DECL(NSURLFileProtectionKey, "NSURLFileProtectionKey");
+CONST_STRING_DECL(NSURLIsSystemImmutableKey, "NSURLIsSystemImmutableKey");
+CONST_STRING_DECL(NSURLIsUbiquitousItemKey, "NSURLIsUbiquitousItemKey");
+CONST_STRING_DECL(NSURLLocalizedTypeDescriptionKey, "NSURLLocalizedTypeDescriptionKey");
+CONST_STRING_DECL(NSURLVolumeIsEjectableKey, "NSURLVolumeIsEjectableKey");
+CONST_STRING_DECL(NSURLVolumeURLForRemountingKey, "NSURLVolumeURLForRemountingKey");
+CONST_STRING_DECL(NSURLVolumeURLKey, "NSURLVolumeURLKey");
+CONST_STRING_DECL(NSURLVolumeUUIDStringKey, "NSURLVolumeUUIDStringKey");
 
 CONST_STRING_DECL(kCFURLKeysOfUnsetValuesKey, "NSURLKeysOfUnsetValuesKey");
 CONST_STRING_DECL(kCFURLNameKey, "NSURLNameKey");
@@ -5591,3 +5624,25 @@ CONST_STRING_DECL(kCFURLUbiquitousItemDownloadingStatusCurrent, "NSURLUbiquitous
 
 #endif /* !DEPLOYMENT_RUNTIME_SWIFT */
 
+
+// NSURL resource key aliases exported by CoreFoundation on macOS
+CONST_STRING_DECL(NSURLCreationDateKey, "NSURLCreationDateKey");
+CONST_STRING_DECL(NSURLCustomIconKey, "NSURLCustomIconKey");
+CONST_STRING_DECL(NSURLFileAllocatedSizeKey, "NSURLFileAllocatedSizeKey");
+CONST_STRING_DECL(NSURLFileResourceIdentifierKey, "NSURLFileResourceIdentifierKey");
+CONST_STRING_DECL(NSURLFileResourceTypeKey, "NSURLFileResourceTypeKey");
+CONST_STRING_DECL(NSURLHasHiddenExtensionKey, "NSURLHasHiddenExtensionKey");
+CONST_STRING_DECL(NSURLIsUserImmutableKey, "NSURLIsUserImmutableKey");
+CONST_STRING_DECL(NSURLIsVolumeKey, "NSURLIsVolumeKey");
+CONST_STRING_DECL(NSURLLabelColorKey, "NSURLLabelColorKey");
+CONST_STRING_DECL(NSURLLabelNumberKey, "NSURLLabelNumberKey");
+CONST_STRING_DECL(NSURLLinkCountKey, "NSURLLinkCountKey");
+CONST_STRING_DECL(NSURLLocalizedLabelKey, "NSURLLocalizedLabelKey");
+CONST_STRING_DECL(NSURLQuarantinePropertiesKey, "NSURLQuarantinePropertiesKey");
+CONST_STRING_DECL(NSURLTotalFileAllocatedSizeKey, "NSURLTotalFileAllocatedSizeKey");
+CONST_STRING_DECL(NSURLVolumeIsRootFileSystemKey, "NSURLVolumeIsRootFileSystemKey");
+CONST_STRING_DECL(NSURLVolumeLocalizedFormatDescriptionKey, "NSURLVolumeLocalizedFormatDescriptionKey");
+CONST_STRING_DECL(NSURLVolumeResourceCountKey, "NSURLVolumeResourceCountKey");
+CONST_STRING_DECL(NSURLVolumeTotalCapacityKey, "NSURLVolumeTotalCapacityKey");
+
+CF_EXPORT Boolean _CFMZEnabled(void) { return false; }

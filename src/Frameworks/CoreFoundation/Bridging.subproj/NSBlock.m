@@ -60,9 +60,13 @@ extern BOOL objc_create_block_classes_as_subclasses_of(Class super);
 
 @end
 
-// a stack block is promoted to the heap by retain, and release must not free stack memory
+// retaining or autoreleasing a stack block is a no-op, only copy promotes it to the heap
 static id __NSStackBlockRetain(id self, SEL _cmd) {
-    return (id)_Block_copy((const void *)self);
+    return self;
+}
+
+static id __NSStackBlockAutorelease(id self, SEL _cmd) {
+    return self;
 }
 
 static void __NSBlockReleaseNoop(id self, SEL _cmd) {
@@ -94,6 +98,29 @@ static void __NSMallocBlockRelease(id self, SEL _cmd) {
     _Block_release((const void *)self);
 }
 
+// a weak reference to a heap block retains it through the Blocks runtime too, or the
+// runtime's own count is bypassed and the next release frees a block still in use.
+// The flags word follows the isa, with the count in bits 1-15 and bit 0 set while it is freed
+struct __NSBlockHeader {
+    void *isa;
+    volatile int flags;
+};
+
+static BOOL __NSMallocBlockRetainWeakReference(id self, SEL _cmd) {
+    int flags = ((struct __NSBlockHeader *)self)->flags;
+
+    if ((flags & 0x0001) != 0 || (flags & 0xfffe) == 0)
+        return NO;
+    _Block_copy((const void *)self);
+    return YES;
+}
+
+static BOOL __NSMallocBlockAllowsWeakReference(id self, SEL _cmd) {
+    int flags = ((struct __NSBlockHeader *)self)->flags;
+
+    return (flags & 0x0001) == 0 && (flags & 0xfffe) != 0;
+}
+
 // libobjc2 builds the block classes itself, objc4 leaves that to us
 #if !ARGON_LIBOBJC2
 // the class objects live in libSystem's arrays where the ABI puts them, their metaclasses here
@@ -114,6 +141,7 @@ static void __NSBlockClassesInit(void) {
     if (cls != Nil) {
         class_addMethod(cls, @selector(retain), (IMP)__NSStackBlockRetain, "@@:");
         class_addMethod(cls, @selector(release), (IMP)__NSBlockReleaseNoop, "v@:");
+        class_addMethod(cls, @selector(autorelease), (IMP)__NSStackBlockAutorelease, "@@:");
         class_addMethod(cls, @selector(retainCount), (IMP)__NSStackBlockRetainCount, "Q@:");
         objc_registerClassPair(cls);
     }
@@ -131,6 +159,8 @@ static void __NSBlockClassesInit(void) {
     if (cls != Nil) {
         class_addMethod(cls, @selector(retain), (IMP)__NSMallocBlockRetain, "@@:");
         class_addMethod(cls, @selector(release), (IMP)__NSMallocBlockRelease, "v@:");
+        class_addMethod(cls, @selector(retainWeakReference), (IMP)__NSMallocBlockRetainWeakReference, "c@:");
+        class_addMethod(cls, @selector(allowsWeakReference), (IMP)__NSMallocBlockAllowsWeakReference, "c@:");
         objc_registerClassPair(cls);
     }
 }
