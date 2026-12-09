@@ -7,6 +7,7 @@
  */
 
 #import "TerminalView.h"
+#include <CoreText/CoreText.h>
 #include <utmpx.h>
 #include <sys/time.h>
 
@@ -29,7 +30,7 @@ extern char **environ;
 // what a run of cells shares, cells with equal styles draw in one go
 typedef struct {
     uint8_t fg[3], bg[3];
-    uint8_t bold, italic, underline, strike;
+    uint8_t bold, italic, underline, strike; // underline is libvterm's none, single, double or curly
 } CellStyle;
 
 static VTermColor defaultFg, defaultBg;
@@ -49,6 +50,9 @@ static NSColor *colorFromRGB(const uint8_t rgb[3])
 - (void)clearScrollback;
 - (void)ringBell;
 - (void)writeToChild:(const char *)bytes length:(size_t)length;
+- (int)osc:(int)command fragment:(VTermStringFragment)frag;
+- (int)csi:(const char *)leader args:(const long *)args count:(int)count intermediates:(const char *)intermed
+   command:(char)command;
 @end
 
 static int onDamage(VTermRect rect, void *user)
@@ -107,6 +111,22 @@ static const VTermScreenCallbacks screenCallbacks = {
     .sb_clear = onClearScrollback,
 };
 
+static int onOSC(int command, VTermStringFragment frag, void *user)
+{
+    return [(TerminalView *)user osc:command fragment:frag];
+}
+
+static int onCSI(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user)
+{
+    return [(TerminalView *)user csi:leader args:args count:argcount intermediates:intermed command:command];
+}
+
+// what libvterm leaves to its user: colour queries and window reports
+static const VTermStateFallbacks fallbacks = {
+    .osc = onOSC,
+    .csi = onCSI,
+};
+
 static VTermModifier modifiersForEvent(NSEvent *event)
 {
     NSUInteger flags = [event modifierFlags];
@@ -146,6 +166,40 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     _cellWidth = [@"MMMMMMMMMM" sizeWithAttributes:attrs].width / 10.0;
     _ascent = ceil([font ascender]);
     _cellHeight = _ascent + ceil(-[font descender]) + 1.0;
+    // the text system puts a font's line gap above the text, so a string drawn at a point has its
+    // baseline the line height less the descent below it, not the ascender, and is raised to the cell's
+    NSLayoutManager *layout = [[NSLayoutManager alloc] init];
+    CGFloat baseline = ceil([layout defaultLineHeightForFont:font]) - round(-[font descender]);
+    _textRaise = baseline > _ascent ? baseline - _ascent : 0;
+
+    // string drawing does not fall back to other fonts, so cells the face has no glyph for go to one that has
+    if (_covered != NULL)
+        CFRelease(_covered);
+    _covered = CTFontCreateWithName((CFStringRef)[font fontName], size, NULL);
+    // the last one, Nerd Font's icons, only for private-use characters
+    static NSString *const fallbackNames[4][2] = {
+        { @"DejaVu Sans Mono", @"DejaVuSansMono" },
+        { @"DejaVu Sans", @"DejaVuSans" },
+        { @"Noto Emoji", @"NotoEmoji" },
+        { @"Symbols Nerd Font Mono", @"SymbolsNFM" },
+    };
+    for (int i = 0; i < 4; i++) {
+        NSFont *fallback = [NSFont fontWithName:fallbackNames[i][0] size:size];
+        if (fallback == nil)
+            fallback = [NSFont fontWithName:fallbackNames[i][1] size:size];
+        [fallback retain];
+        [_fallbacks[i] release];
+        if (_fallbackCovered[i] != NULL)
+            CFRelease(_fallbackCovered[i]);
+        _fallbacks[i] = fallback;
+        _fallbackCovered[i] = fallback != nil ? CTFontCreateWithName((CFStringRef)[fallback fontName], size, NULL) : NULL;
+        if (fallback != nil) {
+            // the stand-in's baseline sits on the regular face's
+            CGFloat b = ceil([layout defaultLineHeightForFont:fallback]) - round(-[fallback descender]);
+            _fallbackRaise[i] = b - _ascent;
+        }
+    }
+    [layout release];
 }
 
 - (instancetype)initWithRows:(int)rows cols:(int)cols
@@ -162,6 +216,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     _cursorVisible = YES;
     _cursorShape = VTERM_PROP_CURSORSHAPE_BLOCK;
     _title = [[NSMutableData alloc] init];
+    _osc = [[NSMutableData alloc] init];
 
     _vt = vterm_new(rows, cols);
     vterm_set_utf8(_vt, 1);
@@ -186,6 +241,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
     _screen = vterm_obtain_screen(_vt);
     vterm_screen_set_callbacks(_screen, &screenCallbacks, self);
+    vterm_screen_set_unrecognised_fallbacks(_screen, &fallbacks, self);
     vterm_screen_set_default_colors(_screen, &defaultFg, &defaultBg);
     vterm_screen_set_damage_merge(_screen, VTERM_DAMAGE_ROW);
     vterm_screen_enable_altscreen(_screen, 1);
@@ -221,7 +277,15 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     vterm_free(_vt);
     for (int i = 0; i < 4; i++)
         [_fonts[i] release];
+    if (_covered != NULL)
+        CFRelease(_covered);
+    for (int i = 0; i < 4; i++) {
+        [_fallbacks[i] release];
+        if (_fallbackCovered[i] != NULL)
+            CFRelease(_fallbackCovered[i]);
+    }
     [_title release];
+    [_osc release];
     [_titleString release];
     [super dealloc];
 }
@@ -263,6 +327,12 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
 - (void)keyStateChanged:(NSNotification *)note
 {
+    // a program that set mode 1004 hears CSI I and CSI O as the window gains and loses the keyboard
+    VTermState *state = vterm_obtain_state(_vt);
+    if ([[note name] isEqualToString:NSWindowDidBecomeKeyNotification])
+        vterm_state_focus_in(state);
+    else
+        vterm_state_focus_out(state);
     [self setNeedsDisplay:YES];
 }
 
@@ -278,7 +348,8 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
 - (BOOL)startShell
 {
-    struct winsize ws = { (unsigned short)_rows, (unsigned short)_cols, 0, 0 };
+    struct winsize ws = { (unsigned short)_rows, (unsigned short)_cols,
+                          (unsigned short)(_cols * _cellWidth), (unsigned short)(_rows * _cellHeight) };
     int master, slave;
 
     if (openpty(&master, &slave, NULL, NULL, &ws) < 0) {
@@ -390,8 +461,131 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         return;
     }
 
+    [self scanForSynchronizedOutput:buf length:n];
     vterm_input_write(_vt, buf, n);
     vterm_screen_flush_damage(_screen);
+}
+
+// mode 2026: between CSI ? 2026 h and l a program draws a frame that should appear at once, so the view
+// holds its redraws until the end, or a moment later should the end never come. libvterm does not know
+// the mode, the bytes are watched on their way in
+- (void)scanForSynchronizedOutput:(const char *)buf length:(ssize_t)n
+{
+    static const char prefix[] = "\033[?2026";
+    const int plen = sizeof(prefix) - 1;
+
+    for (ssize_t i = 0; i < n; i++) {
+        char c = buf[i];
+        if (_syncMatch < plen) {
+            _syncMatch = c == prefix[_syncMatch] ? _syncMatch + 1 : (c == prefix[0] ? 1 : 0);
+            continue;
+        }
+        _syncMatch = c == prefix[0] ? 1 : 0;
+        if (c == 'h')
+            [self beginSynchronizedOutput];
+        else if (c == 'l')
+            [self endSynchronizedOutput];
+    }
+}
+
+- (void)beginSynchronizedOutput
+{
+    if (_synchronized)
+        return;
+    _synchronized = YES;
+    unsigned generation = ++_syncGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (_synchronized && _syncGeneration == generation)
+            [self endSynchronizedOutput];
+    });
+}
+
+- (void)endSynchronizedOutput
+{
+    if (!_synchronized)
+        return;
+    _synchronized = NO;
+    if (_syncDirty)
+        [self setNeedsDisplay:YES];
+    _syncDirty = NO;
+}
+
+- (void)invalidateRect:(NSRect)rect
+{
+    if (_synchronized) {
+        _syncDirty = YES;
+        return;
+    }
+    [self setNeedsDisplayInRect:rect];
+}
+
+// OSC 4, 10, 11 and 12 with a question mark ask for a colour, programs pick a light or dark theme by them
+- (int)osc:(int)command fragment:(VTermStringFragment)frag
+{
+    if (command != 4 && command != 10 && command != 11 && command != 12)
+        return 0;
+    if (frag.initial)
+        [_osc setLength:0];
+    [_osc appendBytes:frag.str length:frag.len];
+    if (!frag.final)
+        return 1;
+
+    NSString *text = [[[NSString alloc] initWithData:_osc encoding:NSUTF8StringEncoding] autorelease];
+    VTermState *state = vterm_obtain_state(_vt);
+    VTermColor color;
+    char reply[96];
+    int len;
+
+    if (command == 4) {
+        NSArray *parts = [text componentsSeparatedByString:@";"];
+        // pairs of index and spec, only queries are answered, setting the palette stays unsupported
+        for (NSUInteger i = 0; i + 1 < [parts count]; i += 2) {
+            if (![[parts objectAtIndex:i + 1] isEqualToString:@"?"])
+                continue;
+            int index = [[parts objectAtIndex:i] intValue];
+            if (index < 0 || index > 255)
+                continue;
+            vterm_state_get_palette_color(state, index, &color);
+            vterm_screen_convert_color_to_rgb(_screen, &color);
+            len = snprintf(reply, sizeof(reply), "\033]4;%d;rgb:%02x%02x/%02x%02x/%02x%02x\033\\", index,
+                           color.rgb.red, color.rgb.red, color.rgb.green, color.rgb.green, color.rgb.blue, color.rgb.blue);
+            [self writeToChild:reply length:len];
+        }
+        return 1;
+    }
+    if (![text isEqualToString:@"?"])
+        return 1;
+    color = command == 11 ? defaultBg : defaultFg;
+    len = snprintf(reply, sizeof(reply), "\033]%d;rgb:%02x%02x/%02x%02x/%02x%02x\033\\", command,
+                   color.rgb.red, color.rgb.red, color.rgb.green, color.rgb.green, color.rgb.blue, color.rgb.blue);
+    [self writeToChild:reply length:len];
+    return 1;
+}
+
+// CSI 14 t, 16 t and 18 t report the text area in pixels, a cell in pixels and the text area in cells
+- (int)csi:(const char *)leader args:(const long *)args count:(int)count intermediates:(const char *)intermed
+   command:(char)command
+{
+    if (command != 't' || leader != NULL || intermed != NULL || count < 1)
+        return 0;
+
+    char reply[64];
+    int len;
+    switch (CSI_ARG(args[0])) {
+    case 14:
+        len = snprintf(reply, sizeof(reply), "\033[4;%d;%dt", (int)(_rows * _cellHeight), (int)(_cols * _cellWidth));
+        break;
+    case 16:
+        len = snprintf(reply, sizeof(reply), "\033[6;%d;%dt", (int)_cellHeight, (int)round(_cellWidth));
+        break;
+    case 18:
+        len = snprintf(reply, sizeof(reply), "\033[8;%d;%dt", _rows, _cols);
+        break;
+    default:
+        return 0;
+    }
+    [self writeToChild:reply length:len];
+    return 1;
 }
 
 - (void)childExited
@@ -531,15 +725,15 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         [self setNeedsDisplay:YES];
         return;
     }
-    [self setNeedsDisplayInRect:[self rectForRow:rect.start_row col:rect.start_col
+    [self invalidateRect:[self rectForRow:rect.start_row col:rect.start_col
                                             rows:rect.end_row - rect.start_row
                                             cols:rect.end_col - rect.start_col + 1]];
 }
 
 - (void)moveCursorTo:(VTermPos)pos from:(VTermPos)old visible:(BOOL)visible
 {
-    [self setNeedsDisplayInRect:[self rectForRow:old.row + _scrollOffset col:old.col rows:1 cols:2]];
-    [self setNeedsDisplayInRect:[self rectForRow:pos.row + _scrollOffset col:pos.col rows:1 cols:2]];
+    [self invalidateRect:[self rectForRow:old.row + _scrollOffset col:old.col rows:1 cols:2]];
+    [self invalidateRect:[self rectForRow:pos.row + _scrollOffset col:pos.col rows:1 cols:2]];
     _cursor = pos;
 }
 
@@ -760,7 +954,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
     style.bold = cell->attrs.bold;
     style.italic = cell->attrs.italic;
-    style.underline = cell->attrs.underline != 0;
+    style.underline = cell->attrs.underline;
     style.strike = cell->attrs.strike;
     return style;
 }
@@ -799,15 +993,241 @@ static void appendCodepoint(unichar *buf, int *len, uint32_t c)
             _fonts[(style->bold ? 1 : 0) | (style->italic ? 2 : 0)], NSFontAttributeName,
             fg, NSForegroundColorAttributeName, nil];
 
-        [string drawAtPoint:NSMakePoint(col * _cellWidth, row * _cellHeight) withAttributes:attrs];
+        [string drawAtPoint:NSMakePoint(col * _cellWidth, row * _cellHeight - _textRaise) withAttributes:attrs];
         [string release];
     }
 
     [fg set];
-    if (style->underline)
-        NSRectFill(NSMakeRect(rect.origin.x, rect.origin.y + _ascent + 1, rect.size.width, 1));
+    CGFloat under = rect.origin.y + _ascent + 1;
+    if (style->underline == VTERM_UNDERLINE_SINGLE || style->underline == VTERM_UNDERLINE_DOUBLE)
+        NSRectFill(NSMakeRect(rect.origin.x, under, rect.size.width, 1));
+    if (style->underline == VTERM_UNDERLINE_DOUBLE)
+        NSRectFill(NSMakeRect(rect.origin.x, under + 2, rect.size.width, 1));
+    if (style->underline == VTERM_UNDERLINE_CURLY) {
+        // a wave two pixels high and four wide in the descent below the baseline
+        NSBezierPath *wave = [NSBezierPath bezierPath];
+        [wave setLineWidth:1.0];
+        [wave moveToPoint:NSMakePoint(rect.origin.x, under + 0.5)];
+        for (int i = 1; rect.origin.x + 2 * (i - 1) < NSMaxX(rect); i++)
+            [wave lineToPoint:NSMakePoint(rect.origin.x + 2 * i, under + (i % 2 ? 2.5 : 0.5))];
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(rect);
+        [wave stroke];
+        [NSGraphicsContext restoreGraphicsState];
+    }
     if (style->strike)
         NSRectFill(NSMakeRect(rect.origin.x, rect.origin.y + floor(_cellHeight / 2), rect.size.width, 1));
+}
+
+// the arms of U+2500 to U+257F from the cell's centre, up, right, down and left: 0 none, 1 light, 2 heavy,
+// 3 double. Dashed lines draw solid, the arcs and diagonals are drawn on their own
+static const char *const boxArms[128] = {
+    "0101", "0202", "1010", "2020", "0101", "0202", "1010", "2020", // 2500
+    "0101", "0202", "1010", "2020", "0110", "0210", "0120", "0220", // 2508
+    "0011", "0012", "0021", "0022", "1100", "1200", "2100", "2200", // 2510
+    "1001", "1002", "2001", "2002", "1110", "1210", "2110", "1120", // 2518
+    "2120", "2210", "1220", "2220", "1011", "1012", "2011", "1021", // 2520
+    "2021", "2012", "1022", "2022", "0111", "0112", "0211", "0212", // 2528
+    "0121", "0122", "0221", "0222", "1101", "1102", "1201", "1202", // 2530
+    "2101", "2102", "2201", "2202", "1111", "1112", "1211", "1212", // 2538
+    "2111", "1121", "2121", "2112", "2211", "1122", "1221", "2212", // 2540
+    "1222", "2122", "2221", "2222", "0101", "0202", "1010", "2020", // 2548
+    "0303", "3030", "0310", "0130", "0330", "0013", "0031", "0033", // 2550
+    "1300", "3100", "3300", "1003", "3001", "3003", "1310", "3130", // 2558
+    "3330", "1013", "3031", "3033", "0313", "0131", "0333", "1303", // 2560
+    "3101", "3303", "1313", "3131", "3333", NULL, NULL, NULL,       // 2568
+    NULL, NULL, NULL, NULL, "0001", "1000", "0100", "0010",         // 2570
+    "0002", "2000", "0200", "0020", "0201", "1020", "0102", "2010", // 2578
+};
+
+// a line drawing or block element, drawn to fill the cell exactly so neighbours join
+static BOOL isBoxCharacter(uint32_t c)
+{
+    return c >= 0x2500 && c <= 0x259f;
+}
+
+static void fillShare(NSRect r, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1)
+{
+    CGFloat left = round(r.origin.x + r.size.width * x0), right = round(r.origin.x + r.size.width * x1);
+    CGFloat top = round(r.origin.y + r.size.height * y0), bottom = round(r.origin.y + r.size.height * y1);
+    NSRectFill(NSMakeRect(left, top, right - left, bottom - top));
+}
+
+- (void)drawBoxCharacter:(uint32_t)c inRect:(NSRect)r style:(CellStyle *)style
+{
+    NSColor *fg = colorFromRGB(style->fg);
+
+    [fg set];
+    if (c >= 0x2580) {
+        // blocks: halves, eighths, shades and quadrants
+        switch (c) {
+        case 0x2580: fillShare(r, 0, 0, 1, 0.5); return;
+        case 0x2590: fillShare(r, 0.5, 0, 1, 1); return;
+        case 0x2594: fillShare(r, 0, 0, 1, 0.125); return;
+        case 0x2595: fillShare(r, 0.875, 0, 1, 1); return;
+        case 0x2591: case 0x2592: case 0x2593:
+            [[fg colorWithAlphaComponent:(c - 0x2590) * 0.25] set];
+            NSRectFillUsingOperation(r, NSCompositeSourceOver);
+            return;
+        }
+        if (c >= 0x2581 && c <= 0x2588) {
+            fillShare(r, 0, 1 - (c - 0x2580) / 8.0, 1, 1);
+            return;
+        }
+        if (c >= 0x2589 && c <= 0x258f) {
+            fillShare(r, 0, 0, (0x2590 - c) / 8.0, 1);
+            return;
+        }
+        // quadrants, upper left, upper right, lower left and lower right
+        static const uint8_t quads[10] = { 4, 8, 1, 1 | 4 | 8, 1 | 8, 1 | 2 | 4, 1 | 2 | 8, 2, 2 | 4, 2 | 4 | 8 };
+        uint8_t q = quads[c - 0x2596];
+        if (q & 1) fillShare(r, 0, 0, 0.5, 0.5);
+        if (q & 2) fillShare(r, 0.5, 0, 1, 0.5);
+        if (q & 4) fillShare(r, 0, 0.5, 0.5, 1);
+        if (q & 8) fillShare(r, 0.5, 0.5, 1, 1);
+        return;
+    }
+
+    CGFloat light = MAX(1.0, round(_cellWidth / 8.0)), heavy = light * 2;
+    CGFloat cx = r.origin.x + floor((r.size.width - light) / 2), cy = r.origin.y + floor((r.size.height - light) / 2);
+    CGFloat mx = cx + light / 2, my = cy + light / 2;
+    const char *arms = boxArms[c - 0x2500];
+
+    if (arms == NULL) {
+        NSBezierPath *path = [NSBezierPath bezierPath];
+        [path setLineWidth:light];
+        if (c >= 0x2571) {
+            if (c != 0x2572) {
+                [path moveToPoint:NSMakePoint(NSMaxX(r), r.origin.y)];
+                [path lineToPoint:NSMakePoint(r.origin.x, NSMaxY(r))];
+            }
+            if (c != 0x2571) {
+                [path moveToPoint:NSMakePoint(r.origin.x, r.origin.y)];
+                [path lineToPoint:NSMakePoint(NSMaxX(r), NSMaxY(r))];
+            }
+        } else {
+            // rounded corners: a quarter circle from the centre to the two edges it joins
+            BOOL right = c == 0x256d || c == 0x2570, down = c == 0x256d || c == 0x256e;
+            CGFloat ex = right ? NSMaxX(r) : r.origin.x, ey = down ? NSMaxY(r) : r.origin.y;
+            CGFloat radius = MIN(r.size.width, r.size.height) / 2;
+            [path moveToPoint:NSMakePoint(mx, ey)];
+            [path lineToPoint:NSMakePoint(mx, my + (down ? radius : -radius))];
+            [path curveToPoint:NSMakePoint(mx + (right ? radius : -radius), my)
+                 controlPoint1:NSMakePoint(mx, my) controlPoint2:NSMakePoint(mx, my)];
+            [path lineToPoint:NSMakePoint(ex, my)];
+        }
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(r);
+        [path stroke];
+        [NSGraphicsContext restoreGraphicsState];
+        return;
+    }
+
+    // each arm runs from past the centre to the edge, wide enough that crossings close
+    for (int a = 0; a < 4; a++) {
+        int kind = arms[a] - '0';
+        if (kind == 0)
+            continue;
+        CGFloat w = kind == 2 ? heavy : light;
+        // a double line is two light ones a line apart
+        CGFloat offsets[2] = { kind == 3 ? -light : 0, kind == 3 ? light : 0 };
+        for (int k = 0; k < (kind == 3 ? 2 : 1); k++) {
+            CGFloat o = offsets[k] + light / 2 - w / 2;
+            CGFloat reach = kind == 3 ? light * 1.5 : heavy / 2;
+            switch (a) {
+            case 0: NSRectFill(NSMakeRect(cx + o, r.origin.y, w, my + reach - r.origin.y)); break;
+            case 2: NSRectFill(NSMakeRect(cx + o, my - reach, w, NSMaxY(r) - (my - reach))); break;
+            case 1: NSRectFill(NSMakeRect(mx - reach, cy + o, NSMaxX(r) - (mx - reach), w)); break;
+            case 3: NSRectFill(NSMakeRect(r.origin.x, cy + o, mx + reach - r.origin.x, w)); break;
+            }
+        }
+    }
+}
+
+// NSFont's coveredCharacterSet is empty here, CoreText answers per character
+static BOOL fontHasCharacter(CTFontRef font, uint32_t c)
+{
+    UniChar units[2];
+    CGGlyph glyphs[2];
+    int n = 1;
+
+    if (c >= 0x10000) {
+        units[0] = 0xd800 + ((c - 0x10000) >> 10);
+        units[1] = 0xdc00 + ((c - 0x10000) & 0x3ff);
+        n = 2;
+    } else {
+        units[0] = c;
+    }
+    return CTFontGetGlyphsForCharacters(font, units, glyphs, n);
+}
+
+// the face for a cell's characters: the regular one if it has them all, else the first stand-in that does
+- (NSFont *)fontForCell:(VTermScreenCell *)cell style:(CellStyle *)style raise:(CGFloat *)raise
+{
+    NSFont *font = _fonts[(style->bold ? 1 : 0) | (style->italic ? 2 : 0)];
+    BOOL have = YES;
+
+    *raise = _textRaise;
+    for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell->chars[i] && have; i++)
+        have = _covered == NULL || fontHasCharacter(_covered, cell->chars[i]);
+    if (have)
+        return font;
+
+    // Nerd Font icons are private-use characters, they go to its face first and nothing else goes to it
+    uint32_t c = cell->chars[0];
+    BOOL privateUse = (c >= 0xe000 && c <= 0xf8ff) || c >= 0xf0000;
+    static const int order[2][4] = { { 0, 1, 2, -1 }, { 3, 0, 1, 2 } };
+    for (int k = 0; k < 4; k++) {
+        int f = order[privateUse][k];
+        if (f < 0)
+            break;
+        if (_fallbacks[f] == nil || _fallbackCovered[f] == NULL)
+            continue;
+        // combining marks may be missing from a face that has the base, the base decides
+        if (fontHasCharacter(_fallbackCovered[f], cell->chars[0])) {
+            *raise = _fallbackRaise[f];
+            return _fallbacks[f];
+        }
+    }
+    return font;
+}
+
+// a cell the regular face cannot lay out in a run: anything past ASCII, drawn at its own column
+- (void)drawCell:(VTermScreenCell *)cell style:(CellStyle *)style row:(int)row col:(int)col cols:(int)cols
+{
+    unichar text[2 * VTERM_MAX_CHARS_PER_CELL];
+    int length = 0;
+
+    // the background and any underline first, the glyph over them
+    [self drawRun:text length:0 style:style row:row col:col cols:cols];
+    if (cell->chars[0] == 0 || cell->chars[0] == ' ')
+        return;
+
+    NSRect rect = [self rectForRow:row col:col rows:1 cols:cols];
+    if (isBoxCharacter(cell->chars[0]) && cell->chars[1] == 0) {
+        [self drawBoxCharacter:cell->chars[0] inRect:rect style:style];
+        return;
+    }
+
+    for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cell->chars[i]; i++)
+        appendCodepoint(text, &length, cell->chars[i]);
+    CGFloat raise;
+    NSFont *font = [self fontForCell:cell style:style raise:&raise];
+    NSString *string = [[NSString alloc] initWithCharacters:text length:length];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName, colorFromRGB(style->fg), NSForegroundColorAttributeName, nil];
+
+    // a stand-in face may be wider than the cell, it stays inside its own cells
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(rect);
+    [string drawAtPoint:NSMakePoint(rect.origin.x, row * _cellHeight - raise) withAttributes:attrs];
+    [NSGraphicsContext restoreGraphicsState];
+    [string release];
+}
+
+static BOOL drawsAlone(VTermScreenCell *cell)
+{
+    return cell->chars[0] >= 0x80 || cell->chars[1] != 0 || cell->width == 2;
 }
 
 - (void)drawRow:(int)row
@@ -823,19 +1243,26 @@ static void appendCodepoint(unichar *buf, int *len, uint32_t c)
         int start = c, length = 0;
         CellStyle style = [self styleForCell:&cells[c] line:line col:c];
 
-        // a wide glyph is a run of its own so the grid stays aligned after it
-        if (cells[c].width == 2 && c + 1 < _cols) {
-            for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && cells[c].chars[i]; i++)
-                appendCodepoint(text, &length, cells[c].chars[i]);
-            [self drawRun:text length:length style:&style row:row col:c cols:2];
-            c += 2;
+        // the right half of a wide glyph is drawn with its left
+        if (cells[c].chars[0] == (uint32_t)-1) {
+            c++;
+            continue;
+        }
+
+        // ASCII draws in runs, everything else at its own column so a glyph from another face or with
+        // another advance never shifts the ones after it
+        if (drawsAlone(&cells[c])) {
+            int w = cells[c].width == 2 && c + 1 < _cols ? 2 : 1;
+            [self drawCell:&cells[c] style:&style row:row col:c cols:w];
+            c += w;
             continue;
         }
 
         while (c < _cols) {
             CellStyle next = [self styleForCell:&cells[c] line:line col:c];
 
-            if (c > start && (cells[c].width == 2 || memcmp(&next, &style, sizeof(style)) != 0))
+            if (c > start && (drawsAlone(&cells[c]) || cells[c].chars[0] == (uint32_t)-1 ||
+                              memcmp(&next, &style, sizeof(style)) != 0))
                 break;
 
             if (cells[c].chars[0] == 0)
@@ -911,7 +1338,8 @@ static void appendCodepoint(unichar *buf, int *len, uint32_t c)
     vterm_screen_flush_damage(_screen);
 
     // the kernel sends the foreground job SIGWINCH
-    struct winsize ws = { (unsigned short)rows, (unsigned short)cols, 0, 0 };
+    struct winsize ws = { (unsigned short)rows, (unsigned short)cols,
+                          (unsigned short)(cols * _cellWidth), (unsigned short)(rows * _cellHeight) };
     if (_master >= 0)
         ioctl(_master, TIOCSWINSZ, &ws);
     [self setNeedsDisplay:YES];

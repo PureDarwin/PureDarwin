@@ -1,0 +1,78 @@
+Icon credits
+
+Each line names a file under src/Userspace and the file it comes from in
+https://github.com/trenta-io/trenta-icons at commit
+8100090c2228633de8d8bc37a11c3afcb6cbbcbe, relative to usr/share/icons/Trenta/.
+
+Artist: Kevin Doyle (@KevDoy) for Trenta.io
+Licence: CC BY-SA 4.0, see TRENTA-LICENSE in each Resources directory
+
+The desktop pictures (Dusk, Graphite, Lagoon, Sunset) are PureDarwin's own, rendered at
+2560x1600 at build time by Dock/DesktopPictures/render.py from the gradients in
+gradients.js, which render.html previews. They are under the Dock's licence,
+MPL-2.0 OR BSD-2-Clause, not CC BY-SA.
+
+"(changed)" marks a file PureDarwin changed. The drawing is the same but the
+file differs in size, view box or markup.
+
+Activity/Resources/activity.svg              scalable/org.gnome.SystemMonitor.svg
+Calculator/Resources/calculator.svg          scalable/org.gnome.Calculator.svg  (changed)
+Disks/Resources/disc.svg                     scalable/brasero.svg
+Disks/Resources/disks.svg                    scalable/org.gnome.DiskUtility.svg
+Disks/Resources/folder.svg                   places/256/folder.svg
+Dock/Resources/activity.svg                  scalable/org.gnome.SystemMonitor.svg
+Dock/Resources/calculator.svg                scalable/org.gnome.Calculator.svg  (changed)
+Dock/Resources/disks.svg                     scalable/org.gnome.DiskUtility.svg
+Dock/Resources/files.svg                     scalable/org.gnome.Nautilus.svg  (changed)
+Dock/Resources/imageviewer.svg               scalable/org.gnome.eog.svg
+Dock/Resources/logs.svg                      scalable/org.gnome.Logs.svg
+Dock/Resources/maps.svg                      scalable/org.gnome.Maps.svg  (changed)
+Dock/Resources/screenshot.svg                scalable/org.gnome.Screenshot.svg
+Dock/Resources/settings.svg                  scalable/org.gnome.Settings.svg  (changed)
+Dock/Resources/terminal.svg                  scalable/org.gnome.Terminal.svg  (changed)
+Dock/Resources/texteditor.svg                scalable/org.gnome.gedit.svg
+Dock/Resources/trash.svg                     places/256/user-trash.svg  (changed)
+Dock/Resources/web.svg                       scalable/org.gnome.Epiphany.svg  (changed)
+Finder/Resources/files.svg                   scalable/org.gnome.Nautilus.svg  (changed)
+Finder/Resources/folder-documents.svg        places/256/folder-documents.svg  (changed)
+Finder/Resources/folder-download.svg         places/256/folder-download.svg  (changed)
+Finder/Resources/folder-music.svg            places/256/folder-music.svg  (changed)
+Finder/Resources/folder-pictures.svg         places/256/folder-pictures.svg  (changed)
+Finder/Resources/folder-videos.svg           places/256/folder-videos.svg  (changed)
+Finder/Resources/folder.svg                  places/256/folder.svg  (changed)
+Finder/Resources/settings.svg                scalable/org.gnome.Settings.svg  (changed)
+Finder/Resources/terminal.svg                scalable/org.gnome.Terminal.svg  (changed)
+Finder/Resources/user-desktop.svg            places/256/user-desktop.svg  (changed)
+Finder/Resources/user-home.svg               places/256/user-home.svg  (changed)
+Finder/Resources/volume.svg                  scalable/org.gnome.DiskUtility.svg
+ImageViewer/Resources/imageviewer.svg        scalable/org.gnome.eog.svg
+Installer/Resources/installer.svg            scalable/software-properties.svg  (changed)
+Logs/Resources/folder.svg                    places/256/folder.svg
+Logs/Resources/logs.svg                      scalable/org.gnome.Logs.svg
+MenuBar/Resources/battery.svg                status/scalable/battery-level-80-symbolic.svg
+MenuBar/Resources/search.svg                 status/scalable/edit-find-symbolic.svg
+MenuBar/Resources/volume.svg                 status/scalable/audio-volume-high-symbolic.svg
+MenuBar/Resources/wifi.svg                   status/scalable/network-wireless-connected-symbolic.svg
+Screenshot/Resources/screenshot.svg          scalable/org.gnome.Screenshot.svg
+Settings/Resources/colour/folder.svg         places/256/folder.svg  (changed)
+Settings/Resources/colour/pref-display.svg   scalable/preferences-desktop-display.svg  (changed)
+Settings/Resources/colour/pref-locale.svg    scalable/preferences-desktop-locale.svg  (changed)
+Settings/Resources/colour/pref-mouse.svg     scalable/input-mouse.svg  (changed)
+Settings/Resources/colour/pref-power.svg     scalable/gnome-power-manager.svg  (changed)
+Settings/Resources/colour/pref-software.svg  scalable/software-properties.svg  (changed)
+Settings/Resources/colour/pref-user.svg      scalable/preferences-system-user.svg  (changed)
+Settings/Resources/colour/settings.svg       scalable/org.gnome.Settings.svg  (changed)
+Settings/Resources/colour/terminal.svg       scalable/org.gnome.Terminal.svg  (changed)
+Settings/Resources/symbolic/search.svg       status/scalable/edit-find-symbolic.svg  (changed)
+Settings/Resources/symbolic/volume.svg       status/scalable/audio-volume-high-symbolic.svg  (changed)
+Settings/Resources/symbolic/wifi.svg         status/scalable/network-wireless-connected-symbolic.svg  (changed)
+Terminal/Resources/terminal.svg              scalable/org.gnome.Terminal.svg  (changed)
+TextEditor/Resources/texteditor.svg          scalable/org.gnome.gedit.svg
+
+Not from Trenta Icons. The PureDarwin beak logo by Kevin Doyle (@KevDoy), derived from Hexley,
+used with Jon Hooper's permission. At Kevin Doyle's choice the logo is under the same terms as
+Hexley: Hexley DarwinOS Mascot Copyright 2000 by Jon Hooper. All Rights Reserved.
+Terms: http://hexley.com/license.html
+  Installer/Resources/beak.svg
+  MenuBar/Resources/beak.svg
+  Settings/Resources/symbolic/beak.svg

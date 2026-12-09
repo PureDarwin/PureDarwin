@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // getent(1): prints entries from the account, host and network databases
 // through Libinfo, in the same layout as the files they come from
 #include <sys/types.h>

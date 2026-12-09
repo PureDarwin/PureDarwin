@@ -112,6 +112,9 @@ static int shm_file(size_t size)
     return -1;
 }
 
+// the stand-in frame is taller than the strip so its rounded bottom corners fall outside it
+static const int kBodyHeight = 64;
+
 static void render(Decorated *d)
 {
     BOOL isDark = dark();
@@ -122,14 +125,14 @@ static void render(Decorated *d)
     if (w <= 0 || [key isEqualToString:d->drawn])
         return;
     if (d->window == nil) {
-        d->window = [[DecorWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, 1)
+        d->window = [[DecorWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, kBodyHeight)
             styleMask:NSTitledWindowMask | NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask
             backing:NSBackingStoreBuffered defer:YES];
     }
     d->window->_decorActive = d->active;
     [d->window setTitle:d->title ?: @""];
     [d->window setAppearance:[NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
-    [d->window setContentSize:NSMakeSize(w, 1)];
+    [d->window setContentSize:NSMakeSize(w, kBodyHeight)];
 
     NSView *frame = [[d->window contentView] superview];
     int fh = (int)NSHeight([frame bounds]);

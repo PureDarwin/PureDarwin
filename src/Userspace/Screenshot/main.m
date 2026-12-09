@@ -243,7 +243,7 @@ static NSBitmapImageRep *readPPM(NSString *path)
 {
     NSRect r = _selection;
     NSBezierPath *frame;
-    float dash[2] = { 4, 3 };
+    CGFloat dash[2] = { 4, 3 };
     NSString *dims;
     NSDictionary *a = PDText(PDMono(11), PDFixed(0xffffff));
     NSSize ds;

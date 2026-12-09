@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdpvrtest: drive the PDPowerVR user client the way the kext's own self-test drives the ioctl layer.
 // a vm context, a buffer written from the cpu through IOConnectMapMemory64, a compute context and one compute job whose cdm control stream is a lone stream terminate
 

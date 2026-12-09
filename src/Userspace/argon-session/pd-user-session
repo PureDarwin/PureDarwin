@@ -9,6 +9,7 @@
 /System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor 2>/dev/null &
 /System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar &
 menubar=$!
+/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder -desktop &
 /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal &
 
 # the session lasts as long as the menu bar, and whatever it leaves behind goes with it

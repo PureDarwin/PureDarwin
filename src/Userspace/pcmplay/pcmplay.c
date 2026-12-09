@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pcmplay: play raw s16le 48 kHz stereo PCM through an AudioQueue
 // usage: pcmplay file.pcm, or cmd | pcmplay -
 #include <AudioToolbox/AudioToolbox.h>

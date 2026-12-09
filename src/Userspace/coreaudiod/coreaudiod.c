@@ -13,6 +13,7 @@
 #include <mach/mach_vm.h>
 #include <mach/memory_object_types.h>
 #include <mach/semaphore.h>
+#include <poll.h>
 #include <pthread.h>
 #include <fcntl.h>
 #include <servers/bootstrap.h>
@@ -20,6 +21,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -66,6 +69,10 @@ typedef struct {
 #define FIRST_DEVICE_ID 0x100
 #define PREFS_DIR "/Library/Preferences"
 #define PREFS_PATH PREFS_DIR "/org.puredarwin.audio.plist"
+// a FIFO here is one more output device: the mix goes into it as interleaved 48 kHz stereo floats, for whatever
+// reads the other end to play, as a host system does when PureDarwin runs on top of one. Not in /var/run, which
+// launchd empties as it starts
+#define PIPE_OUTPUT_PATH "/var/db/coreaudiod.out"
 #define HOST_AUDIO_SOCKET "/var/run/user/%u/audio-brackish"
 
 struct engine {
@@ -98,6 +105,10 @@ struct engine {
     io_registry_entry_t muteControl;
     int32_t volumeMin;
     int32_t volumeMax;
+    // the pipe output: no IOKit engine behind it, its clock starts with each run
+    bool pipe;
+    int pipeFd;
+    uint64_t pipeStart;
 };
 
 struct client {
@@ -536,21 +547,26 @@ static void setEngineRunning(struct engine *e, bool run)
 
     if (run == e->running)
         return;
+    if (e->pipe) {
+        e->pipeStart = mach_absolute_time();
+        goto changed;
+    }
     if (e->hostOutput) {
         if (run)
             e->hostStart = mach_absolute_time();
-    } else {
-        if (run && (kr = registerMixBuffer(e)) != KERN_SUCCESS) {
-            fprintf(stderr, "coreaudiod: registering the mix buffer failed: 0x%x\n", kr);
-            return;
-        }
-        e->registered = true;
-        kr = IOConnectCallScalarMethod(e->connect, run ? kIOAudioEngineCallStart : kIOAudioEngineCallStop, NULL, 0, NULL, NULL);
-        if (kr != KERN_SUCCESS) {
-            fprintf(stderr, "coreaudiod: engine %s failed: 0x%x\n", run ? "start" : "stop", kr);
-            return;
-        }
+        goto changed;
     }
+    if (run && (kr = registerMixBuffer(e)) != KERN_SUCCESS) {
+        fprintf(stderr, "coreaudiod: registering the mix buffer failed: 0x%x\n", kr);
+        return;
+    }
+    e->registered = true;
+    kr = IOConnectCallScalarMethod(e->connect, run ? kIOAudioEngineCallStart : kIOAudioEngineCallStop, NULL, 0, NULL, NULL);
+    if (kr != KERN_SUCCESS) {
+        fprintf(stderr, "coreaudiod: engine %s failed: 0x%x\n", run ? "start" : "stop", kr);
+        return;
+    }
+changed:
     e->running = run;
     fprintf(stderr, "coreaudiod: %s %s\n", e->info.name, run ? "started" : "stopped");
     if (run)
@@ -571,6 +587,11 @@ static void enginePosition(struct engine *e, uint64_t *loopStartFrame, uint64_t 
     uint32_t loop;
     uint64_t t;
 
+    if (e->pipe) {
+        *loopStartFrame = 0;
+        *loopTime = e->pipeStart;
+        return;
+    }
     do {
         loop = e->status->fCurrentLoopCount;
         t = e->status->fLastLoopTime;
@@ -700,9 +721,63 @@ static void deliverInput(struct engine *e, uint64_t engineFrame)
     }
 }
 
+// the pipe output's IO: a period mixed and written each period of the clock, two periods ahead
+static void *pipeThread(struct engine *e)
+{
+    uint64_t next = 0;
+    size_t bytes = (size_t)PERIOD_FRAMES * e->channels * sizeof(float);
+
+    for (;;) {
+        pthread_mutex_lock(&sLock);
+        while (!anyPlaying(e)) {
+            struct timespec idle;
+
+            setEngineRunning(e, false);
+            next = 0;
+            clock_gettime(CLOCK_REALTIME, &idle);
+            idle.tv_nsec += 10 * 1000 * 1000;
+            if (idle.tv_nsec >= 1000000000) {
+                idle.tv_sec++;
+                idle.tv_nsec -= 1000000000;
+            }
+            pthread_cond_timedwait(&sClientsChanged, &sLock, &idle);
+        }
+        setEngineRunning(e, true);
+        mixClients(e, next);
+        pthread_mutex_unlock(&sLock);
+        // the reader's clock wins over ours: a full pipe is waited on, only a reader gone for half a second loses
+        // the period
+        const char *p = (const char *)e->mix->fData;
+        size_t left = bytes;
+        for (int waits = 0; left && waits < 50;) {
+            ssize_t n = write(e->pipeFd, p, left);
+            if (n > 0) {
+                p += n;
+                left -= (size_t)n;
+            } else if (n < 0 && errno == EAGAIN) {
+                struct pollfd pfd = { e->pipeFd, POLLOUT, 0 };
+                poll(&pfd, 1, 10);
+                waits++;
+            } else if (n < 0 && errno != EINTR) {
+                fprintf(stderr, "coreaudiod: writing the pipe output failed: %s\n", strerror(errno));
+                break;
+            }
+        }
+        next += PERIOD_FRAMES;
+        // a reader slower than our clock moves the clock back, so the next period is not already late
+        if (left == 0 && hostTimeOfFrame(e, next) + (uint64_t)(e->ticksPerFrame * 4 * PERIOD_FRAMES) < mach_absolute_time())
+            e->pipeStart = mach_absolute_time() - (uint64_t)(e->ticksPerFrame * (next - PERIOD_FRAMES));
+        mach_wait_until(hostTimeOfFrame(e, next > 2 * PERIOD_FRAMES ? next - 2 * PERIOD_FRAMES : 0));
+    }
+    return NULL;
+}
+
 static void *ioThread(void *arg)
 {
     struct engine *e = arg;
+
+    if (e->pipe)
+        return pipeThread(e);
     uint64_t next = 0;
     bool primed = false;
     uint32_t lead = e->sampleOffset + PERIOD_FRAMES;
@@ -829,6 +904,8 @@ static void startIOThread(struct engine *e)
 
 static void closeEngine(struct engine *e)
 {
+    if (e->pipe)
+        close(e->pipeFd);
     if (e->hostOutput)
         close(e->hostSocket);
     if (e->interest)
@@ -939,6 +1016,66 @@ static void engineArrived(io_service_t service)
         what |= kPDAudioChangedDefaults;
     broadcastLocked(what);
     pthread_cond_broadcast(&sClientsChanged);
+    pthread_mutex_unlock(&sLock);
+}
+
+// the pipe output, when something made the FIFO for it: opened for reading too, so a write never waits for a reader
+static void pipeOutputAdd(void)
+{
+    struct stat st;
+    struct engine *e = NULL;
+
+    if (stat(PIPE_OUTPUT_PATH, &st) != 0 || !S_ISFIFO(st.st_mode))
+        return;
+    int fd = open(PIPE_OUTPUT_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "coreaudiod: cannot open %s: %s\n", PIPE_OUTPUT_PATH, strerror(errno));
+        return;
+    }
+    pthread_mutex_lock(&sLock);
+    for (int i = 0; i < kPDAudioMaxDevices && !e; i++) {
+        if (!sEngines[i].used)
+            e = &sEngines[i];
+    }
+    if (!e) {
+        pthread_mutex_unlock(&sLock);
+        close(fd);
+        return;
+    }
+    memset(e, 0, sizeof(*e));
+    e->pipe = true;
+    e->pipeFd = fd;
+    e->rate = 48000;
+    e->channels = 2;
+    e->bufferFrames = 4 * PERIOD_FRAMES;
+    e->mixSize = round_page(sizeof(buffer_descriptor) + (size_t)PERIOD_FRAMES * e->channels * sizeof(float));
+    vm_address_t mix = 0;
+    if (vm_allocate(mach_task_self(), &mix, e->mixSize, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+        pthread_mutex_unlock(&sLock);
+        close(fd);
+        memset(e, 0, sizeof(*e));
+        return;
+    }
+    e->mix = (buffer_descriptor *)mix;
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    e->ticksPerFrame = 1e9 / e->rate * tb.denom / tb.numer;
+    strlcpy(e->info.uid, "PipeOutput", sizeof(e->info.uid));
+    strlcpy(e->info.name, "Pipe Output", sizeof(e->info.name));
+    strlcpy(e->info.manufacturer, "PureDarwin", sizeof(e->info.manufacturer));
+    e->info.flags |= kPDAudioDeviceHasOutput;
+    e->info.sampleRate = e->rate;
+    e->info.outputChannels = e->channels;
+    e->info.latencyFrames = 2 * PERIOD_FRAMES;
+    e->info.volume = 1.0f;
+    e->info.id = idForUID(e->info.uid);
+    e->used = true;
+    fprintf(stderr, "coreaudiod: %s at %s, %u Hz, %u channels\n", e->info.name, PIPE_OUTPUT_PATH, e->rate, e->channels);
+    startIOThread(e);
+    uint32_t what = kPDAudioChangedDevices;
+    if (chooseDefaultsLocked())
+        what |= kPDAudioChangedDefaults;
+    broadcastLocked(what);
     pthread_mutex_unlock(&sLock);
 }
 
@@ -1055,6 +1192,7 @@ static void handleConnect(mach_msg_header_t *in)
 
     c.ringSize = round_page(pd_audio_ring_size(channels, frames));
     entrySize = c.ringSize;
+    // a named entry made first and mapped here, as a kernel that only shares memory made for sharing has it too
     const vm_prot_t protection = VM_PROT_READ | VM_PROT_WRITE;
     if (mach_make_memory_entry_64(mach_task_self(), &entrySize, 0, MAP_MEM_NAMED_CREATE | protection, &entry,
                                   MACH_PORT_NULL) != KERN_SUCCESS ||
@@ -1255,6 +1393,7 @@ int main(void)
     IOServiceAddMatchingNotification(ioPort, kIOFirstMatchNotification, IOServiceMatching("IOAudioEngine"), enginesMatched,
                                      (void *)1, &arrived);
     enginesMatched((void *)1, arrived);
+    pipeOutputAdd();
     if (!sDefaultOutput) {
         pthread_mutex_lock(&sLock);
         addHostOutput();

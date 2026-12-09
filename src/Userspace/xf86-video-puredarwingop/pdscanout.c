@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdscanout: a cpu-cached, physically contiguous PDPowerVR dumb buffer flipped onto PDSun60iDisplay
 
 #include "pdscanout.h"

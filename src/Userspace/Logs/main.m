@@ -22,6 +22,10 @@ enum { LevelInfo, LevelWarn, LevelError };
     NSString *source;
     int level;
     NSTimeInterval added;
+    // the process and message cut to the widths they were last drawn at, measuring them is most of a draw
+    NSString *fitProc;
+    NSString *fitMsg;
+    CGFloat fitWidth;
 }
 @end
 
@@ -33,6 +37,8 @@ enum { LevelInfo, LevelWarn, LevelError };
     [proc release];
     [msg release];
     [source release];
+    [fitProc release];
+    [fitMsg release];
     [super dealloc];
 }
 
@@ -78,6 +84,9 @@ enum { LevelInfo, LevelWarn, LevelError };
     BOOL _follow;
     NSString *_kernelSeen;
     NSTimer *_timer;
+    // lines per sidebar key, kept as lines come and go so the sidebar never walks every line
+    NSCountedSet *_counts;
+    NSRect _dirty;
 }
 - (IBAction)togglePause:(id)sender;
 - (IBAction)clear:(id)sender;
@@ -87,9 +96,12 @@ enum { LevelInfo, LevelWarn, LevelError };
 
 static NSString *nowStamp(void)
 {
-    NSDateFormatter *f = [[[NSDateFormatter alloc] init] autorelease];
+    static NSDateFormatter *f;
 
-    [f setDateFormat:@"HH:mm:ss.SSS"];
+    if (f == nil) {
+        f = [[NSDateFormatter alloc] init];
+        [f setDateFormat:@"HH:mm:ss.SSS"];
+    }
     return [f stringFromDate:[NSDate date]];
 }
 
@@ -118,6 +130,7 @@ static int levelOf(NSString *msg)
     _sources = [[NSMutableArray alloc] init];
     _lines = [[NSMutableArray alloc] init];
     _shown = [[NSMutableArray alloc] init];
+    _counts = [[NSCountedSet alloc] init];
     _selected = @"all";
     _follow = YES;
     _pause = [PDToolButton buttonWithGlyph:@"pause" label:nil target:self action:@selector(togglePause:)];
@@ -131,6 +144,7 @@ static int levelOf(NSString *msg)
     [_filter setDelegate:self];
     [self addSubview:_filter];
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [self setFrameSize:frame.size];
     [self findSources];
     [self poll:nil];
     _timer = [[NSTimer scheduledTimerWithTimeInterval:POLL target:self selector:@selector(poll:) userInfo:nil repeats:YES] retain];
@@ -144,6 +158,7 @@ static int levelOf(NSString *msg)
     [_sources release];
     [_lines release];
     [_shown release];
+    [_counts release];
     [_buttons release];
     [_filter release];
     [_kernelSeen release];
@@ -238,9 +253,43 @@ static int levelOf(NSString *msg)
         l->level = levelOf(msg);
         l->added = [NSDate timeIntervalSinceReferenceDate];
         [_lines addObject:l];
+        [self count:l by:1];
+        if ([self matches:l])
+            [_shown addObject:l];
     }
-    if ([_lines count] > MAX_LINES)
-        [_lines removeObjectsInRange:NSMakeRange(0, [_lines count] - MAX_LINES)];
+    [self trim];
+}
+
+- (void)count:(LogLine *)l by:(int)n
+{
+    for (int i = 0; i < n; i++) {
+        [_counts addObject:l->source];
+        if (l->level != LevelInfo)
+            [_counts addObject:@"problems"];
+    }
+    for (int i = 0; i > n; i--) {
+        [_counts removeObject:l->source];
+        if (l->level != LevelInfo)
+            [_counts removeObject:@"problems"];
+    }
+}
+
+// the oldest lines go past MAX_LINES, the shown ones among them are the first shown
+- (void)trim
+{
+    NSUInteger over = [_lines count] > MAX_LINES ? [_lines count] - MAX_LINES : 0, gone = 0;
+
+    for (NSUInteger i = 0; i < over; i++) {
+        LogLine *l = _lines[i];
+
+        [self count:l by:-1];
+        if (gone < [_shown count] && _shown[gone] == l)
+            gone++;
+    }
+    if (over > 0)
+        [_lines removeObjectsInRange:NSMakeRange(0, over)];
+    if (gone > 0)
+        [_shown removeObjectsInRange:NSMakeRange(0, gone)];
 }
 
 // the kernel buffer has no positions, so only lines after the last one seen are new
@@ -321,7 +370,7 @@ static int levelOf(NSString *msg)
 
 - (void)poll:(NSTimer *)timer
 {
-    NSUInteger before = [_lines count];
+    LogLine *newest = [_lines lastObject], *newestShown = [_shown lastObject];
 
     if (_paused && timer != nil)
         return;
@@ -331,8 +380,35 @@ static int levelOf(NSString *msg)
             [self readFile:s];
     }
     [self readCrashes];
-    if ([_lines count] != before || timer == nil)
+    if (timer == nil) {
         [self filterLines];
+        return;
+    }
+    // new lines were matched as they came, only what they change is drawn again
+    if ([_lines lastObject] != newest)
+        [self linesAdded:[_shown lastObject] != newestShown];
+}
+
+- (void)linesAdded:(BOOL)shownChanged
+{
+    NSRect b = [self bounds];
+
+    // the sidebar's counts and the status line
+    [self setNeedsDisplayInRect:NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W + 1, NSHeight(b) - PD_TOOLBAR_H - 1)];
+    [self setNeedsDisplayInRect:NSMakeRect(SIDE_W + 1, NSHeight(b) - PD_STATUS_H, NSWidth(b) - SIDE_W - 1, PD_STATUS_H)];
+    if (!shownChanged)
+        return;
+    if (_follow) {
+        // following, the tail scrolls by the new lines
+        _scroll = MAX(0, [_shown count] * LINE_H + 8 - NSHeight([self tailRect]));
+        [self setNeedsDisplayInRect:[self tailRect]];
+    } else {
+        // scrolled back, only rows that come into view below the last one are new
+        NSRect t = [self tailRect];
+        CGFloat top = NSMinY(t) + 4 - _scroll;
+
+        [self setNeedsDisplayInRect:NSIntersectionRect(t, NSMakeRect(NSMinX(t), top, NSWidth(t), [_shown count] * LINE_H + LINE_H))];
+    }
 }
 
 - (BOOL)matches:(LogLine *)l
@@ -365,6 +441,15 @@ static int levelOf(NSString *msg)
     [self setNeedsDisplay:YES];
 }
 
+- (void)setFrameSize:(NSSize)size
+{
+    NSRect find;
+
+    [super setFrameSize:size];
+    find = NSMakeRect(size.width - 180, 9, 170, 26);
+    [_filter setFrame:NSMakeRect(NSMinX(find) + 26, NSMinY(find) + 5, NSWidth(find) - 32, 17)];
+}
+
 - (void)controlTextDidChange:(NSNotification *)note
 {
     [self filterLines];
@@ -379,13 +464,7 @@ static int levelOf(NSString *msg)
 
 - (NSUInteger)countFor:(LogSource *)s
 {
-    NSUInteger n = 0;
-
-    for (LogLine *l in _lines) {
-        if ([s->key isEqualToString:@"all"] || ([s->key isEqualToString:@"problems"] ? l->level != LevelInfo : [l->source isEqualToString:s->key]))
-            n++;
-    }
-    return n;
+    return [s->key isEqualToString:@"all"] ? [_lines count] : [_counts countForObject:s->key];
 }
 
 - (void)drawSidebarIn:(NSRect)side
@@ -428,35 +507,50 @@ static int levelOf(NSString *msg)
     NSDictionary *warn = PDText(mono, PDColor(0x8c5a40, 0xdba78c));
     NSDictionary *err = PDText(mono, PDColor(0xa8302a, 0xff9a92));
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    // read from the preferences each time it is asked for, once a draw is enough
+    NSColor *accent = [NSColor controlAccentColor];
     CGFloat y = NSMinY(t) + 4 - _scroll, tmW = ceil([@"00:00:00.000" sizeWithAttributes:tm].width) + 14;
 
     [PDColor(0xffffff, 0x1f1f21) setFill];
     NSRectFill(t);
     [NSGraphicsContext saveGraphicsState];
     [NSBezierPath clipRect:t];
-    for (LogLine *l in _shown) {
+    // straight to the first row in view, and only rows in the area being drawn
+    NSUInteger first = (NSUInteger)MAX(0, floor((_scroll - 4) / LINE_H));
+
+    y += first * LINE_H;
+    for (NSUInteger i = first; i < [_shown count] && y <= NSMaxY(t); i++) {
+        LogLine *l = _shown[i];
         NSRect row = NSMakeRect(NSMinX(t), y, NSWidth(t), LINE_H);
         CGFloat x = NSMinX(t) + 12;
 
-        if (NSMaxY(row) >= NSMinY(t) && NSMinY(row) <= NSMaxY(t)) {
+        if (NSMaxY(row) >= NSMinY(t) && NSIntersectsRect(_dirty, row)) {
             // problems get a quiet tint over the row, new lines fade in from the accent
-            if (l->level == LevelError)
-                [PDAlpha(PDColor(0xc83c34, 0xff6e64), PDDark() ? .09 : .075) setFill];
-            else if (l->level == LevelWarn)
-                [PDAlpha(PDColor(0xb06e50, 0xd69678), PDDark() ? .08 : .07) setFill];
-            else
-                [[NSColor clearColor] setFill];
-            NSRectFillUsingOperation(row, NSCompositeSourceOver);
-            if (now - l->added < 1.2) {
-                [PDAlpha([NSColor controlAccentColor], .12 * (1 - (now - l->added) / 1.2)) setFill];
+            if (l->level != LevelInfo) {
+                if (l->level == LevelError)
+                    [PDAlpha(PDColor(0xc83c34, 0xff6e64), PDDark() ? .09 : .075) setFill];
+                else
+                    [PDAlpha(PDColor(0xb06e50, 0xd69678), PDDark() ? .08 : .07) setFill];
                 NSRectFillUsingOperation(row, NSCompositeSourceOver);
             }
+            if (now - l->added < 1.2) {
+                [PDAlpha(accent, .12 * (1 - (now - l->added) / 1.2)) setFill];
+                NSRectFillUsingOperation(row, NSCompositeSourceOver);
+            }
+            NSDictionary *ma = l->level == LevelError ? err : l->level == LevelWarn ? warn : ms;
+
             [l->time drawAtPoint:NSMakePoint(x, y + 2) withAttributes:tm];
             x += tmW;
-            [PDFitted(l->proc, pr, 150) drawAtPoint:NSMakePoint(x, y + 2) withAttributes:pr];
+            if (l->fitMsg == nil || l->fitWidth != NSMaxX(t) - x - 172) {
+                [l->fitProc release];
+                [l->fitMsg release];
+                l->fitWidth = NSMaxX(t) - x - 172;
+                l->fitProc = [PDFitted(l->proc, pr, 150) retain];
+                l->fitMsg = [PDFitted(l->msg, ma, l->fitWidth) retain];
+            }
+            [l->fitProc drawAtPoint:NSMakePoint(x, y + 2) withAttributes:pr];
             x += 160;
-            [PDFitted(l->msg, l->level == LevelError ? err : l->level == LevelWarn ? warn : ms, NSMaxX(t) - x - 12)
-                drawAtPoint:NSMakePoint(x, y + 2) withAttributes:l->level == LevelError ? err : l->level == LevelWarn ? warn : ms];
+            [l->fitMsg drawAtPoint:NSMakePoint(x, y + 2) withAttributes:ma];
         }
         y += LINE_H;
     }
@@ -479,6 +573,9 @@ static int levelOf(NSString *msg)
 - (void)drawRect:(NSRect)dirty
 {
     NSRect b = [self bounds];
+
+    // the area being drawn, parts outside it are skipped
+    _dirty = dirty;
     NSRect find = NSMakeRect(NSWidth(b) - 180, 9, 170, 26);
     NSString *title = @"";
 
@@ -487,20 +584,23 @@ static int levelOf(NSString *msg)
         if ([s->key isEqualToString:_selected])
             title = s->title;
     }
-    PDDrawToolbar(self, NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H));
-    PDDrawTitle(NSLocalizedString(@"Logs", @""), title, NSMakePoint(PD_LIGHTS_W, PD_TOOLBAR_H / 2), 300, NO);
-    [_pause->glyph release];
-    _pause->glyph = [_paused ? @"play" : @"pause" copy];
-    _pause->on = _paused;
-    PDLayoutButtons(_buttons, NSMinX(find) - 8, PD_TOOLBAR_H, NO);
-    PDFillRounded(find, 6, PDAlpha(PDColor(0x000000, 0xffffff), .06));
-    PDDrawGlyph(@"search", NSMakeRect(NSMinX(find) + 8, NSMidY(find) - 6, 12, 12), PDColor(0x8a8a8a, 0x8a8a8a));
-    [_filter setFrame:NSMakeRect(NSMinX(find) + 26, NSMinY(find) + 5, NSWidth(find) - 32, 17)];
-    if ([[_filter stringValue] length] == 0 && [[self window] firstResponder] != [_filter currentEditor])
-        [NSLocalizedString(@"Filter", @"") drawAtPoint:NSMakePoint(NSMinX(find) + 28, NSMinY(find) + 5) withAttributes:PDText(PDFont(@"Inter-Regular", 12), PDColor(0x9a9a9a, 0x8a8a8a))];
+    if (NSIntersectsRect(_dirty, NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H + 1))) {
+        PDDrawToolbar(self, NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H));
+        PDDrawTitle(NSLocalizedString(@"Logs", @""), title, NSMakePoint(PD_LIGHTS_W, PD_TOOLBAR_H / 2), 300, NO);
+        [_pause->glyph release];
+        _pause->glyph = [_paused ? @"play" : @"pause" copy];
+        _pause->on = _paused;
+        PDLayoutButtons(_buttons, NSMinX(find) - 8, PD_TOOLBAR_H, NO);
+        PDFillRounded(find, 6, PDAlpha(PDColor(0x000000, 0xffffff), .06));
+        PDDrawGlyph(@"search", NSMakeRect(NSMinX(find) + 8, NSMidY(find) - 6, 12, 12), PDColor(0x8a8a8a, 0x8a8a8a));
+        if ([[_filter stringValue] length] == 0 && [[self window] firstResponder] != [_filter currentEditor])
+            [NSLocalizedString(@"Filter", @"") drawAtPoint:NSMakePoint(NSMinX(find) + 28, NSMinY(find) + 5) withAttributes:PDText(PDFont(@"Inter-Regular", 12), PDColor(0x9a9a9a, 0x8a8a8a))];
+    }
 
-    [self drawSidebarIn:NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W, NSHeight(b) - PD_TOOLBAR_H - 1)];
-    [self drawTail];
+    if (NSIntersectsRect(_dirty, NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W + 1, NSHeight(b) - PD_TOOLBAR_H - 1)))
+        [self drawSidebarIn:NSMakeRect(0, PD_TOOLBAR_H + 1, SIDE_W, NSHeight(b) - PD_TOOLBAR_H - 1)];
+    if (NSIntersectsRect(_dirty, [self tailRect]))
+        [self drawTail];
     PDDrawStatus(NSMakeRect(SIDE_W + 1, NSHeight(b) - PD_STATUS_H, NSWidth(b) - SIDE_W - 1, PD_STATUS_H),
                  [NSString stringWithFormat:NSLocalizedString(@"%lu of %lu messages   %@", @""), (unsigned long)[_shown count], (unsigned long)[_lines count], [self sourceDescription]],
                  _paused ? NSLocalizedString(@"Paused", @"") : NSLocalizedString(@"Following new messages", @""));
@@ -556,6 +656,8 @@ static int levelOf(NSString *msg)
 - (IBAction)clear:(id)sender
 {
     [_lines removeAllObjects];
+    [_counts release];
+    _counts = [[NSCountedSet alloc] init];
     [self filterLines];
 }
 

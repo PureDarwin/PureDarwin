@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.puredarwin.filesystems.apfs</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>apfs</string>
+	<key>CFBundlePackageType</key>
+	<string>fsbd</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<!-- APFS volumes first, then any leaf, which covers unpartitioned disk images -->
+	<key>FSMediaTypes</key>
+	<dict>
+		<key>41504653-0000-11AA-AA11-00306543ECAC</key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Content Hint</key>
+				<string>41504653-0000-11AA-AA11-00306543ECAC</string>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>apfs.util</string>
+			<key>FSProbeOrder</key>
+			<integer>100</integer>
+		</dict>
+		<key></key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>apfs.util</string>
+			<key>FSProbeOrder</key>
+			<integer>150</integer>
+		</dict>
+	</dict>
+	<!-- FSName is what /sbin/mount -t gets, no repair tool so volumes mount as they are -->
+	<key>FSPersonalities</key>
+	<dict>
+		<key>APFS</key>
+		<dict>
+			<key>FSName</key>
+			<string>apfs</string>
+			<key>FSProbeExecutable</key>
+			<string>apfs.util</string>
+			<key>FSSubType</key>
+			<integer>0</integer>
+		</dict>
+	</dict>
+</dict>
+</plist>

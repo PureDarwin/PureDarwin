@@ -14,6 +14,7 @@
 #include "pdaccounts_client.h"
 #include <pwd.h>
 #include <Carbon/Carbon.h>
+#include <CoreGraphics/CGDirectDisplay_puredarwin.h>
 
 // sizes from the demo's settings window
 #define TB_H 38
@@ -1572,6 +1573,33 @@ static NSString *shortName(NSString *real)
     ] at:y];
 }
 
+// text smoothing: PDFontSmoothingStyle in NSGlobalDomain is grayscale, rgb or bgr; unset, AppleFontSmoothing 0 means
+// grayscale and otherwise the display's own subpixel order picks it. Onyx2D reads it when an app starts.
+- (CGFloat)drawFontSmoothingAt:(CGFloat)y
+{
+    NSArray *values = @[ @"grayscale", @"rgb", @"bgr" ];
+    NSArray *names = @[ NSLocalizedString(@"Grayscale antialiasing", @""), NSLocalizedString(@"RGB subpixel antialiasing", @""),
+                        NSLocalizedString(@"BGR subpixel antialiasing", @"") ];
+    id style = PDGlobalPref(@"PDFontSmoothingStyle"), legacy = PDGlobalPref(@"AppleFontSmoothing");
+    NSUInteger selected = 0;
+
+    if ([style isKindOfClass:[NSString class]] && [values indexOfObject:[style lowercaseString]] != NSNotFound)
+        selected = [values indexOfObject:[style lowercaseString]];
+    else if (!([legacy respondsToSelector:@selector(intValue)] && [legacy intValue] == 0))
+        selected = (NSUInteger)CGDirectDisplayGetSubpixelLayout();
+    if (selected >= [values count])
+        selected = 0;
+
+    y = [self title:NSLocalizedString(@"Text", @"") at:y];
+    return [self card:@[
+        [self popupRow:NSLocalizedString(@"Font smoothing", @"") items:names selected:selected pick:^(NSUInteger i) {
+            PDSetGlobalPref(@"PDFontSmoothingStyle", values[i]);
+            [self setMessage:NSLocalizedString(@"Applies to apps opened from now on.", @"")];
+            [self setNeedsDisplay:YES];
+        }],
+    ] at:y];
+}
+
 - (CGFloat)drawDisplaysAt:(CGFloat)y
 {
     CGDisplayModeRef current = CGDisplayCopyDisplayMode(CGMainDisplayID());
@@ -1636,10 +1664,11 @@ static NSString *shortName(NSString *real)
     };
 
     if (count == 0) {
-        return [self card:@[
+        y = [self card:@[
             [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
             [self valueRow:NSLocalizedString(@"Resolution", @"") value:[NSString stringWithFormat:NSLocalizedString(@"%zu × %zu", @""), currentW, currentH]],
         ] at:y];
+        return [self drawFontSmoothingAt:y];
     }
     // five sizes from Larger Text to More Space, each a little desktop drawn at that mode's scale
     NSMutableArray *previews = [NSMutableArray array];
@@ -1710,7 +1739,7 @@ static NSString *shortName(NSString *real)
         }],
     ] at:y];
 
-    return [self card:@[
+    y = [self card:@[
         [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
         [self popupRow:NSLocalizedString(@"Resolution", @"") items:sizeNames selected:sizeIndex pick:^(NSUInteger i) {
             apply(find([sizes[i] sizeValue], currentHz));
@@ -1719,6 +1748,7 @@ static NSString *shortName(NSString *real)
             apply(find(NSMakeSize(currentW, currentH), [rates[i] doubleValue]));
         }],
     ] at:y];
+    return [self drawFontSmoothingAt:y];
 }
 
 // a link or a small button at the right of a row, laid out right to left
@@ -2016,6 +2046,10 @@ static NSString *shortName(NSString *real)
         [self valueRow:@"Source" value:@"github.com/PureDarwin"],
         [self buttonRow:NSLocalizedString(@"System Report…", @"") note:nil action:^{
             [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Utilities/System Information.app"];
+        }],
+        // the components and their licences, written by the image build into /usr/share/licenses
+        [self buttonRow:NSLocalizedString(@"Licences…", @"") note:nil action:^{
+            [[NSWorkspace sharedWorkspace] openFile:@"/usr/share/licenses/NOTICE" withApplication:@"Text Editor"];
         }],
     ] at:y];
 }

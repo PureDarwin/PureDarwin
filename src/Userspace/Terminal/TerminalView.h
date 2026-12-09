@@ -9,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #include <sys/types.h>
 #include <vterm.h>
+#include <CoreText/CoreText.h>
 
 @class TerminalView;
 
@@ -31,7 +32,12 @@
     // regular, bold, italic and bold italic
     NSFont *_fonts[4];
     CGFloat _fontSize;
-    CGFloat _cellWidth, _cellHeight, _ascent;
+    CGFloat _cellWidth, _cellHeight, _ascent, _textRaise;
+    // what the regular face has glyphs for, and the faces that stand in for the rest
+    CTFontRef _covered;
+    NSFont *_fallbacks[4];
+    CTFontRef _fallbackCovered[4];
+    CGFloat _fallbackRaise[4];
 
     VTermPos _cursor;
     BOOL _cursorVisible;
@@ -52,6 +58,13 @@
     int _mouseMode;
     BOOL _altScreen;
     BOOL _reportingClick;
+
+    // mode 2026: redraws wait for the end of the program's frame
+    int _syncMatch;
+    BOOL _synchronized, _syncDirty;
+    unsigned _syncGeneration;
+    // an OSC colour query being collected
+    NSMutableData *_osc;
 
     BOOL _bellShowing;
     NSMutableData *_title;

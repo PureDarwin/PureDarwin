@@ -311,7 +311,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     _cpu = [[NSString stringWithFormat:@"%@%@", brand ?: NSLocalizedString(@"Unknown processor", @""),
              cores ? [NSString stringWithFormat:NSLocalizedString(@", %llu cores", @""), cores] : @""] retain];
     _memory = [(mem ? [NSString stringWithFormat:NSLocalizedString(@"%.0f GB", @""), mem / 1073741824.0] : NSLocalizedString(@"Unknown", @"")) retain];
-    _version = [[NSString stringWithFormat:NSLocalizedString(@"PureDarwin %@", @""), sv[@"ProductVersion"] ?: @""] retain];
+    _version = [[NSString stringWithFormat:NSLocalizedString(@"PureDarwin %@", @""), sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @""] retain];
     _facts = [[NSString stringWithFormat:NSLocalizedString(@"Darwin %1$@ · %2$@ · build %3$@", @""), sysctlString("kern.osrelease") ?: @"",
                xnu, sysctlString("kern.osversion") ?: @""] retain];
 }
@@ -733,7 +733,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
           @"under the APSL 2.0. You may use, study, change and share them. If you share a changed version, its source has "
           @"to be available too.", @"") },
         { NSLocalizedString(@"Other components", @""), NSLocalizedString(@"Parts of the system come from other projects under their own licences, among them BSD, "
-          @"MIT, LGPL and GPL. Each component's licence ships with it.", @"") },
+          @"MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for "
+          @"the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst.", @"") },
         { NSLocalizedString(@"Vendor firmware", @""), NSLocalizedString(@"Some devices only work with firmware supplied by their vendor. PureDarwin includes it only "
           @"where the vendor allows it to be shared, under the vendor's own terms.", @"") },
         { NSLocalizedString(@"No warranty", @""), NSLocalizedString(@"PureDarwin comes as is, without warranty of any kind. Back up anything you care about before "

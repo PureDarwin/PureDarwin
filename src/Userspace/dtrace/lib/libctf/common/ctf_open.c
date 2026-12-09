@@ -246,7 +246,10 @@ sym_to_gelf_macho(const ctf_sect_t *sp, const Elf32_Sym *src, Elf64_Sym * sym, c
 	} else if ((N_ABS | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) ||
 		(N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT))) {
 
-		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_desc)); 
+		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_desc));
+		/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+		if ((N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) && (nsym->n_desc & 0xf) == 0)
+			sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 	} else if ((N_UNDF | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) &&
 				nsym->n_sect == NO_SECT) {
 		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
@@ -293,7 +296,10 @@ sym_to_gelf_macho_64(const ctf_sect_t *sp, const Elf32_Sym *src, Elf64_Sym * sym
 	} else if ((N_ABS | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) ||
 		(N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT))) {
 
-		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_desc)); 
+		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_desc));
+		/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+		if ((N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) && (nsym->n_desc & 0xf) == 0)
+			sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (nsym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 	} else if ((N_UNDF | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) &&
 				nsym->n_sect == NO_SECT) {
 		sym->st_info = ELF64_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */

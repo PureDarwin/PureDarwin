@@ -457,7 +457,7 @@ static NSArray *software(void)
     sysctlbyname("kern.boottime", &boot, &len, NULL, 0);
     up = boot.tv_sec > 0 ? (long)(time(NULL) - boot.tv_sec) : 0;
     [rows addObject:@[ @"System Version", [NSString stringWithFormat:@"%@ %@ (%@)", sv[@"ProductName"] ?: @"PureDarwin",
-                                                   sv[@"ProductVersion"] ?: @"?", sv[@"ProductBuildVersion"] ?: @"?"] ]];
+                                                   sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"?", sv[@"ProductBuildVersion"] ?: @"?"] ]];
     if (getenv("XDG_CURRENT_DESKTOP") != NULL && getenv("XDG_CURRENT_DESKTOP")[0] != '\0')
         [rows addObject:@[ NSLocalizedString(@"Desktop", @""), [NSString stringWithUTF8String:getenv("XDG_CURRENT_DESKTOP")] ]];
     [rows addObject:@[ NSLocalizedString(@"Kernel Version", @""), [NSString stringWithFormat:@"%s %s", u.sysname, u.release] ]];

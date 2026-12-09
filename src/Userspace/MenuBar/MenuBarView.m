@@ -11,6 +11,7 @@
 #import "SoundMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
+#import <AppKit/NSInterfaceTheme.h>
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
@@ -197,11 +198,18 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
 
     [[NSColor clearColor] set];
     NSRectFill(b);
-    [(darkNow() ? lookoutRGB(44, 42, 44, 0.82) : lookoutRGB(240, 238, 236, 0.82)) setFill];
-    [panel fill];
-    [(darkNow() ? lookoutRGB(255, 255, 255, 0.12) : lookoutRGB(0, 0, 0, 0.25)) setStroke];
-    [panel setLineWidth:0.5];
-    [panel stroke];
+    // a theme's panel art goes inside the same rounded outline
+    [NSGraphicsContext saveGraphicsState];
+    [panel addClip];
+    BOOL themedPanel = PDThemeDrawPart(@"menuBarPanel", nil, b, [self isFlipped], darkNow());
+    [NSGraphicsContext restoreGraphicsState];
+    if (!themedPanel) {
+        [(darkNow() ? lookoutRGB(44, 42, 44, 0.82) : lookoutRGB(240, 238, 236, 0.82)) setFill];
+        [panel fill];
+        [(darkNow() ? lookoutRGB(255, 255, 255, 0.12) : lookoutRGB(0, 0, 0, 0.25)) setStroke];
+        [panel setLineWidth:0.5];
+        [panel stroke];
+    }
 
     [glass drawInRect:NSMakeRect(16, (LookoutBarH - 22) / 2, 22, 22) fromRect:NSZeroRect operation:NSCompositeSourceOver
              fraction:0.6 respectFlipped:YES hints:nil];
@@ -228,7 +236,7 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
             group = hit[@"group"];
             [group drawAtPoint:NSMakePoint(14, NSMinY(r) - LookoutHeadH + 8) withAttributes:head];
         }
-        if (on) {
+        if (on && !PDThemeDrawPart(@"menuBarPanelSelection", nil, r, [self isFlipped], darkNow())) {
             [[NSColor controlAccentColor] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6] fill];
         }
@@ -510,6 +518,8 @@ static NSImage *loadImage(NSString *name)
 {
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 0, 3) xRadius:5 yRadius:5];
 
+    if (PDThemeDrawPart(@"systemMenuBarItemSelected", nil, rect, [self isFlipped], darkNow()))
+        return;
     [[NSColor colorWithCalibratedWhite:darkNow() ? 1 : 0 alpha:darkNow() ? 0.14 : 0.1] setFill];
     [path fill];
 }
@@ -565,11 +575,14 @@ static NSImage *loadImage(NSString *name)
     CGFloat x, w;
 
     // the demo's rgba(246,240,236,.72), the compositor blurs the desktop under it
-    [(darkNow() ? lookoutRGB(40, 38, 40, 0.72) : [NSColor colorWithCalibratedRed:0.965 green:0.941 blue:0.925 alpha:0.72]) setFill];
-    NSRectFill(bounds);
-    // the panel colour darkened by 8%, solid because NSRectFill copies rather than blends
-    [(darkNow() ? lookoutRGB(0x1c, 0x1c, 0x1c, 1) : [NSColor colorWithCalibratedRed:0.888 green:0.869 blue:0.851 alpha:1]) setFill];
-    NSRectFill(NSMakeRect(0, 0, NSWidth(bounds), 1));
+    // a theme's bar replaces the panel colour and its bottom line
+    if (!PDThemeDrawPart(@"systemMenuBarBackground", nil, bounds, [self isFlipped], darkNow())) {
+        [(darkNow() ? lookoutRGB(40, 38, 40, 0.72) : [NSColor colorWithCalibratedRed:0.965 green:0.941 blue:0.925 alpha:0.72]) setFill];
+        NSRectFill(bounds);
+        // the panel colour darkened by 8%, solid because NSRectFill copies rather than blends
+        [(darkNow() ? lookoutRGB(0x1c, 0x1c, 0x1c, 1) : [NSColor colorWithCalibratedRed:0.888 green:0.869 blue:0.851 alpha:1]) setFill];
+        NSRectFill(NSMakeRect(0, 0, NSWidth(bounds), 1));
+    }
 
     [_titleRects removeAllObjects];
     beakRect = NSMakeRect(4, 0, IconSize + 2 * 6, MenuBarHeight);
@@ -793,9 +806,14 @@ static NSImage *loadImage(NSString *name)
         }
     }
     // a missing icon is left out of the row
-    for (NSMutableDictionary *hit in _lookoutResults) {
-        if ([hit isKindOfClass:[NSMutableDictionary class]] && hit[@"icon"] == [NSNull null])
-            [hit removeObjectForKey:@"icon"];
+    for (NSUInteger i = 0; i < [_lookoutResults count]; i++) {
+        NSDictionary *hit = _lookoutResults[i];
+
+        if (hit[@"icon"] == [NSNull null]) {
+            NSMutableDictionary *row = [[hit mutableCopy] autorelease];
+            [row removeObjectForKey:@"icon"];
+            _lookoutResults[i] = row;
+        }
     }
     [self layoutLookout];
 }

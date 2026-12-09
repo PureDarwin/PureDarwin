@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // host(1): DNS lookups through libresolv, with the output format of BIND's host
 #include <sys/types.h>
 #include <sys/socket.h>

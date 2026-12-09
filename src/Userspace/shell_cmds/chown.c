@@ -2,6 +2,7 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <fts.h>
 #include <grp.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -12,7 +13,7 @@
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: chown owner[:group] file ...\n");
+	fprintf(stderr, "usage: chown [-fhv] [-R [-H | -L | -P]] owner[:group] file ...\n");
 	exit(2);
 }
 
@@ -80,25 +81,77 @@ parse_owner(char *spec, uid_t *uid, gid_t *gid)
 	return 0;
 }
 
+static int fflag, hflag, vflag;
+
+static int
+change(const char *path, int nofollow, uid_t uid, gid_t gid)
+{
+	if ((nofollow ? lchown(path, uid, gid) : chown(path, uid, gid)) != 0) {
+		if (!fflag)
+			fprintf(stderr, "chown: %s: %s\n", path, strerror(errno));
+		return 1;
+	}
+	if (vflag)
+		printf("%s\n", path);
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
 	uid_t uid;
 	gid_t gid;
-	int i;
-	int rc = 0;
+	int ch, Rflag = 0, follow = 'P', rc = 0;
 
-	if (argc < 3) {
-		usage();
-	}
-	if (parse_owner(argv[1], &uid, &gid) != 0) {
-		return 1;
-	}
-	for (i = 2; i < argc; i++) {
-		if (chown(argv[i], uid, gid) != 0) {
-			fprintf(stderr, "chown: %s: %s\n", argv[i], strerror(errno));
-			rc = 1;
+	while ((ch = getopt(argc, argv, "HLPRfhv")) != -1) {
+		switch (ch) {
+		case 'H': case 'L': case 'P': follow = ch; break;
+		case 'R': Rflag = 1; break;
+		case 'f': fflag = 1; break;
+		case 'h': hflag = 1; break;
+		case 'v': vflag = 1; break;
+		default: usage();
 		}
 	}
+	argc -= optind;
+	argv += optind;
+	if (argc < 2)
+		usage();
+	if (parse_owner(argv[0], &uid, &gid) != 0)
+		return 1;
+	argv++;
+
+	if (!Rflag) {
+		for (; *argv != NULL; argv++)
+			rc |= change(*argv, hflag, uid, gid);
+		return rc;
+	}
+
+	// -R walks each tree, links are changed themselves unless -H or -L follows them
+	int opts = follow == 'L' ? FTS_LOGICAL : FTS_PHYSICAL;
+	if (follow == 'H')
+		opts |= FTS_COMFOLLOW;
+	FTS *fts = fts_open(argv, opts | FTS_NOCHDIR, NULL);
+	if (fts == NULL) {
+		fprintf(stderr, "chown: %s\n", strerror(errno));
+		return 1;
+	}
+	FTSENT *e;
+	while ((e = fts_read(fts)) != NULL) {
+		switch (e->fts_info) {
+		case FTS_DP:
+			continue;
+		case FTS_DNR: case FTS_ERR: case FTS_NS:
+			fprintf(stderr, "chown: %s: %s\n", e->fts_path, strerror(e->fts_errno));
+			rc = 1;
+			continue;
+		case FTS_SL: case FTS_SLNONE:
+			rc |= change(e->fts_accpath, 1, uid, gid);
+			continue;
+		default:
+			rc |= change(e->fts_accpath, 0, uid, gid);
+		}
+	}
+	fts_close(fts);
 	return rc;
 }

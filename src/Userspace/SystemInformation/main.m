@@ -339,6 +339,8 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
     [_window setContentView:view];
     [_window makeFirstResponder:view];
     [view release];
+    // made at the origin, which is the bottom-left corner under the Dock
+    [_window center];
     [_window makeKeyAndOrderFront:nil];
 }
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // dscacheutil(1): queries through Libinfo, which reads PD's dslocal accounts and
 // the resolver. PD keeps no lookup cache, so the cache options have nothing to do.
 #include <sys/types.h>

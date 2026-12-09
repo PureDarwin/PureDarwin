@@ -100,7 +100,8 @@ static NSDictionary *systemVersion(void)
 
 NSString *PDSystemVersion(void)
 {
-    return systemVersion()[@"ProductVersion"] ?: @"?";
+    // PureDarwin's own version, ProductVersion is the macOS version applications check
+    return systemVersion()[@"ProductUserVisibleVersion"] ?: systemVersion()[@"ProductVersion"] ?: @"?";
 }
 
 NSString *PDProductName(void)

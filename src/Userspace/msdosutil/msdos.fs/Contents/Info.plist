@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.puredarwin.filesystems.msdos</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>msdos</string>
+	<key>CFBundlePackageType</key>
+	<string>fsbd</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<!-- EFI system partitions are recognised but never mounted on their own, then the basic data and FAT32 types, then any leaf, which covers unpartitioned disk images -->
+	<key>FSMediaTypes</key>
+	<dict>
+		<key>C12A7328-F81F-11D2-BA4B-00A0C93EC93B</key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Content Hint</key>
+				<string>C12A7328-F81F-11D2-BA4B-00A0C93EC93B</string>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>msdos.util</string>
+			<key>FSProbeOrder</key>
+			<integer>90</integer>
+			<key>autodiskmount</key>
+			<false/>
+		</dict>
+		<key>EBD0A0A2-B9E5-4433-87C0-68B6B72699C7</key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Content Hint</key>
+				<string>EBD0A0A2-B9E5-4433-87C0-68B6B72699C7</string>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>msdos.util</string>
+			<key>FSProbeOrder</key>
+			<integer>100</integer>
+		</dict>
+		<key>DOS_FAT_32</key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Content Hint</key>
+				<string>DOS_FAT_32</string>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>msdos.util</string>
+			<key>FSProbeOrder</key>
+			<integer>100</integer>
+		</dict>
+		<key></key>
+		<dict>
+			<key>FSMediaProperties</key>
+			<dict>
+				<key>Leaf</key>
+				<true/>
+			</dict>
+			<key>FSProbeArguments</key>
+			<string>-p</string>
+			<key>FSProbeExecutable</key>
+			<string>msdos.util</string>
+			<key>FSProbeOrder</key>
+			<integer>150</integer>
+		</dict>
+	</dict>
+	<!-- FSName is what /sbin/mount -t gets, no repair tool so volumes mount as they are -->
+	<key>FSPersonalities</key>
+	<dict>
+		<key>MS-DOS FAT32</key>
+		<dict>
+			<key>FSName</key>
+			<string>msdos</string>
+			<key>FSProbeExecutable</key>
+			<string>msdos.util</string>
+			<key>FSSubType</key>
+			<integer>2</integer>
+		</dict>
+	</dict>
+</dict>
+</plist>

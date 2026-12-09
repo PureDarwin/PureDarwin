@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // /bin/sh: runs the shell /private/var/select/sh points at, as "sh" so bash and zsh take their POSIX modes
 #include <errno.h>
 #include <limits.h>

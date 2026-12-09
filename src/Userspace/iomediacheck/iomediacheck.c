@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * iomediacheck - replay diskarbitrationd's DADiskCreateFromIOMedia() checks
  * against one IOMedia and report which one fails.

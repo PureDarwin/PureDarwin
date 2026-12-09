@@ -27,5 +27,13 @@
 	<string>/var/log/argon.log</string>
 	<key>RunAtLoad</key>
 	<true/>
+	<!-- a session that fails comes back, one that ends cleanly stays down -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
 </dict>
 </plist>

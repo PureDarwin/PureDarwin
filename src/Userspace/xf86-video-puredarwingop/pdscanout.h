@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdscanout: the screen pixmap in a PDPowerVR scanout buffer the display engine reads directly. the
 // server draws into it through a cached mapping and cleans what it drew, so nothing is copied
 

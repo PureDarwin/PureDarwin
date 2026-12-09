@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // a copy of the kernel log on disk every 2 s, so a tester can read it back after a hang or a power-off
 #include <fcntl.h>
 #include <libproc.h>

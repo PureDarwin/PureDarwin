@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * netsetup - manually configure an interface, default route and resolver.
  *
@@ -45,6 +46,7 @@ struct pd_network_config {
     const char *broadcast;
     int wait_seconds;
     int write_resolver;
+    int dns_is_default;
 };
 
 static void
@@ -259,8 +261,32 @@ add_default_route(const char *gateway)
     return 0;
 }
 
+#define PD_RESOLV_CONF "/var/run/resolv.conf"
+
+static const char pd_default_dns[] = PD_NETWORKD_DEFAULT_DNS;
+
 static int
-write_resolver_config(const char *dns)
+resolver_has_nameserver(void)
+{
+    char line[256];
+    FILE *f;
+    int found = 0;
+
+    f = fopen(PD_RESOLV_CONF, "r");
+    if (!f)
+        return 0;
+    while (!found && fgets(line, sizeof(line), f))
+        found = strncmp(line, "nameserver", 10) == 0;
+    fclose(f);
+    return found;
+}
+
+/*
+ * /etc/resolv.conf links to /var/run/resolv.conf, which configd fills from
+ * DHCP. The built-in default server only goes in when nothing is there yet.
+ */
+static int
+write_resolver_config(const char *dns, int only_if_empty)
 {
     char buf[160];
     ssize_t len;
@@ -268,23 +294,33 @@ write_resolver_config(const char *dns)
 
     if (!dns || !dns[0])
         return 0;
+    if (only_if_empty && resolver_has_nameserver()) {
+        pd_log("keeping the nameservers in %s", PD_RESOLV_CONF);
+        return 0;
+    }
 
-    mkdir("/etc", 0755);
+    mkdir("/var/run", 0755);
 
-    fd = open("/etc/resolv.conf", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    fd = open(PD_RESOLV_CONF "-", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
-        pd_log("open /etc/resolv.conf failed: %s", strerror(errno));
+        pd_log("open %s- failed: %s", PD_RESOLV_CONF, strerror(errno));
         return -1;
     }
 
     len = snprintf(buf, sizeof(buf), "nameserver %s\n", dns);
     if (len < 0 || (size_t)len >= sizeof(buf) || write(fd, buf, (size_t)len) != len) {
-        pd_log("write /etc/resolv.conf failed: %s", strerror(errno));
+        pd_log("write %s- failed: %s", PD_RESOLV_CONF, strerror(errno));
         close(fd);
+        unlink(PD_RESOLV_CONF "-");
         return -1;
     }
 
     close(fd);
+    if (rename(PD_RESOLV_CONF "-", PD_RESOLV_CONF) < 0) {
+        pd_log("rename to %s failed: %s", PD_RESOLV_CONF, strerror(errno));
+        unlink(PD_RESOLV_CONF "-");
+        return -1;
+    }
     pd_log("resolver nameserver %s", dns);
     return 0;
 }
@@ -320,7 +356,7 @@ apply_network_config(const struct pd_network_config *cfg)
 
     if (add_default_route(cfg->router) < 0)
         rc = 1;
-    if (cfg->write_resolver && write_resolver_config(cfg->dns) < 0)
+    if (cfg->write_resolver && write_resolver_config(cfg->dns, cfg->dns_is_default) < 0)
         rc = 1;
 
     return rc;
@@ -346,7 +382,7 @@ main(int argc, char **argv)
     cfg.addr = env_default("PUREDARWIN_NET_ADDR", PD_NETWORKD_DEFAULT_ADDR);
     cfg.mask = env_default("PUREDARWIN_NET_MASK", PD_NETWORKD_DEFAULT_MASK);
     cfg.router = env_default("PUREDARWIN_NET_ROUTER", PD_NETWORKD_DEFAULT_ROUTER);
-    cfg.dns = env_default("PUREDARWIN_NET_DNS", PD_NETWORKD_DEFAULT_DNS);
+    cfg.dns = env_default("PUREDARWIN_NET_DNS", pd_default_dns);
     cfg.broadcast = env_default("PUREDARWIN_NET_BROADCAST", PD_NETWORKD_DEFAULT_BROADCAST);
     cfg.wait_seconds = PD_NETWORKD_DEFAULT_WAIT_SECONDS;
     cfg.write_resolver = 1;
@@ -380,6 +416,7 @@ main(int argc, char **argv)
         return 2;
     }
 
+    cfg.dns_is_default = cfg.dns == pd_default_dns;
     pd_log("configuring %s addr=%s mask=%s router=%s dns=%s",
         cfg.ifname, cfg.addr, cfg.mask, cfg.router, cfg.dns ? cfg.dns : "");
     return apply_network_config(&cfg);

@@ -3,6 +3,11 @@
 
 #import "PDUtility.h"
 
+// AppKit's centring of the lights in a band the app draws
+@interface NSWindow (PDTitlebarBand)
+- (void)_pdSetTitlebarBandHeight:(CGFloat)height;
+@end
+
 BOOL PDDark(void)
 {
     return [[NSAppearance currentDrawingAppearance] _isDark];
@@ -49,17 +54,27 @@ NSFont *PDMono(CGFloat size)
 
 NSString *PDFitted(NSString *text, NSDictionary *attrs, CGFloat width)
 {
-    NSUInteger n = [text length];
+    NSUInteger lo = 1, hi;
+    NSString *best = @"…";
 
     if ([text sizeWithAttributes:attrs].width <= width)
         return text;
-    while (n > 1) {
-        NSString *cut = [[text substringToIndex:--n] stringByAppendingString:@"…"];
+    if ([text length] < 2)
+        return best;
+    // the longest prefix that fits with its ellipsis, found by halving rather than a character at a time
+    hi = [text length] - 1;
+    while (lo <= hi && hi > 0) {
+        NSUInteger mid = (lo + hi) / 2;
+        NSString *cut = [[text substringToIndex:mid] stringByAppendingString:@"…"];
 
-        if ([cut sizeWithAttributes:attrs].width <= width)
-            return cut;
+        if ([cut sizeWithAttributes:attrs].width <= width) {
+            best = cut;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
     }
-    return @"…";
+    return best;
 }
 
 // decimal units like the demo, 1.42 MB and 61.5 GB
@@ -232,7 +247,7 @@ void PDDrawGlyph(NSString *name, NSRect r, NSColor *color)
         [p appendBezierPathWithRoundedRect:R(1.5, 3, 13, 9.5) xRadius:s yRadius:s];
         [p appendBezierPathWithRoundedRect:R(4.5, 5.5, 7, 4.5) xRadius:s * .6 yRadius:s * .6];
     } else if ([name isEqualToString:@"selection"]) {
-        float dash[2] = { 2 * s, 1.6 * s };
+        CGFloat dash[2] = { 2 * s, 1.6 * s };
         [p appendBezierPathWithRoundedRect:R(2.5, 4, 11, 8) xRadius:s * .6 yRadius:s * .6];
         [p setLineDash:dash count:2 phase:0];
     }
@@ -676,6 +691,9 @@ NSWindow *PDMakeWindow(NSSize size, NSSize minSize, CGFloat offset, id delegate)
     [window setTitlebarAppearsTransparent:YES];
     [window setTitleVisibility:NSWindowTitleHidden];
     [window setToolbarStyle:NSWindowToolbarStyleUnified];
+    // the lights centre in the toolbar band these apps draw themselves
+    if ([window respondsToSelector:@selector(_pdSetTitlebarBandHeight:)])
+        [window _pdSetTitlebarBandHeight:PD_TOOLBAR_H];
     [window setMinSize:minSize];
     [window setDelegate:delegate];
     [window setReleasedWhenClosed:NO];

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * ext4.util - the loadable_fs(5) utility for PureDarwin's ext4.kext.
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdbless: lists, adds, orders and removes firmware boot entries (Boot####, BootOrder) through PDEFIVariables
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>

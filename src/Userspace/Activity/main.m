@@ -54,6 +54,18 @@ typedef struct {
 
 enum { ColName, ColCPU, ColTime, ColThreads, ColPID, ColUser, ColMem };
 
+@class ActivityView;
+
+// the table and the summary, an opaque view of their own: the window paints its background under a see-through
+// view across the whole of what is redrawn, so a few changed rows would cost everything between them
+@interface ActivityBody : NSView {
+@public
+    ActivityView *_owner;
+    // the rects invalidated since the last draw, nil when a whole redraw was asked for
+    NSMutableArray *_pending;
+}
+@end
+
 @interface ActivityView : NSView <NSTextFieldDelegate> {
     NSMutableDictionary *_procs;
     NSMutableArray *_rows;
@@ -75,6 +87,16 @@ enum { ColName, ColCPU, ColTime, ColThreads, ColPID, ColUser, ColMem };
     uint64_t _lastWall;
     NSMutableArray *_coreRects;
     NSTimer *_timer;
+    // what the last refresh showed: each table row's text, the summary's figures and the row count, so a refresh
+    // redraws only what changed
+    NSMutableArray *_shownRows;
+    BOOL *_changedCores;
+    NSArray *_shownSummary;
+    NSUInteger _shownCount;
+    NSString *_cpuBrand;
+    NSRect _dirty;
+    // everything under the toolbar, drawn by this view through it
+    ActivityBody *_body;
 }
 - (IBAction)quitProcess:(id)sender;
 - (IBAction)forceQuitProcess:(id)sender;
@@ -83,6 +105,83 @@ enum { ColName, ColCPU, ColTime, ColThreads, ColPID, ColUser, ColMem };
 - (IBAction)showMemory:(id)sender;
 - (IBAction)toggleMine:(id)sender;
 - (void)refresh:(NSTimer *)timer;
+- (void)drawPartsIn:(NSRect)r;
+- (void)noteDrawn;
+@end
+
+@implementation ActivityBody
+
+- (void)dealloc
+{
+    [_pending release];
+    [super dealloc];
+}
+
+- (BOOL)isOpaque
+{
+    return YES;
+}
+
+- (BOOL)isFlipped
+{
+    return YES;
+}
+
+// clicks and scrolling belong to the view that owns it
+- (NSView *)hitTest:(NSPoint)p
+{
+    return nil;
+}
+
+- (void)setNeedsDisplay:(BOOL)flag
+{
+    if (flag) {
+        [_pending release];
+        _pending = nil;
+    }
+    [super setNeedsDisplay:flag];
+}
+
+- (void)setNeedsDisplayInRect:(NSRect)r
+{
+    [_pending addObject:[NSValue valueWithRect:r]];
+    [super setNeedsDisplayInRect:r];
+}
+
+// when every rect asked for came through setNeedsDisplayInRect:, each is drawn on its own under its own clip: the
+// dirty rect is their union and would take in every row and chart between them
+- (void)drawRect:(NSRect)dirty
+{
+    CGFloat top = NSMinY([self frame]);
+    NSAffineTransform *shift = [NSAffineTransform transform];
+    NSRect asked = NSZeroRect;
+    NSArray *list = nil;
+
+    for (NSValue *v in _pending)
+        asked = NSUnionRect(asked, [v rectValue]);
+    if ([_pending count] > 0 && NSContainsRect(asked, dirty))
+        list = [_pending autorelease];
+    else
+        [_pending release];
+    _pending = [[NSMutableArray alloc] init];
+    if (list == nil)
+        list = @[ [NSValue valueWithRect:dirty] ];
+    // the owner draws in its own coordinates
+    [shift translateXBy:0 yBy:-top];
+    [shift concat];
+    for (NSValue *v in list) {
+        NSRect r = NSIntersectionRect([v rectValue], dirty);
+
+        if (NSIsEmptyRect(r))
+            continue;
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(NSOffsetRect(r, 0, top));
+        [_owner drawPartsIn:NSOffsetRect(r, 0, top)];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    [_owner noteDrawn];
+}
+
 @end
 
 static NSString *timeString(uint64_t ns)
@@ -150,6 +249,7 @@ static uint64_t nowNanos(void)
     _procs = [[NSMutableDictionary alloc] init];
     _rows = [[NSMutableArray alloc] init];
     _coreRects = [[NSMutableArray alloc] init];
+    _shownRows = [[NSMutableArray alloc] init];
     _sortCol = ColCPU;
     _coreFilter = -1;
     _kill = [PDToolButton buttonWithGlyph:@"stop" label:nil target:self action:@selector(quitProcess:)];
@@ -165,7 +265,11 @@ static uint64_t nowNanos(void)
     [[_search cell] setPlaceholderString:NSLocalizedString(@"Search", @"")];
     [_search setDelegate:self];
     [self addSubview:_search];
+    _body = [[ActivityBody alloc] initWithFrame:NSZeroRect];
+    _body->_owner = self;
+    [self addSubview:_body];
     [self setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+    [self setFrameSize:frame.size];
 
     host_basic_info_data_t info;
     mach_msg_type_number_t count = HOST_BASIC_INFO_COUNT;
@@ -184,11 +288,16 @@ static uint64_t nowNanos(void)
     [_procs release];
     [_rows release];
     [_coreRects release];
+    [_shownRows release];
+    [_shownSummary release];
+    [_cpuBrand release];
+    [_body release];
     [_buttons release];
     [_tabs release];
     [_search release];
     free(_hist);
     free(_lastTicks);
+    free(_changedCores);
     [super dealloc];
 }
 
@@ -216,6 +325,10 @@ static uint64_t nowNanos(void)
 
     if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &count) != KERN_SUCCESS)
         return;
+    // the window shows the newest SAMPLES, a core whose chart already reads the same value all the way keeps it
+    // after the shift when the new sample is that value too
+    if (_changedCores == NULL)
+        _changedCores = calloc(_cores, sizeof(BOOL));
     n = MIN(n, _cores);
     memmove(_hist, _hist + _cores, _cores * (SAMPLES - 1) * sizeof(CoreSample));
     for (natural_t c = 0; c < n; c++) {
@@ -231,6 +344,17 @@ static uint64_t nowNanos(void)
             s->user = all > 0 ? 100 * user / all : 0;
             s->sys = all > 0 ? 100 * sys / all : 0;
         }
+    }
+    for (natural_t c = 0; c < _cores; c++) {
+        CoreSample last = _hist[(SAMPLES - 1) * _cores + c];
+        BOOL flat = YES;
+
+        // whole percent is what a chart and its label can show
+        for (int i = 0; i < SAMPLES - 1 && flat; i++) {
+            CoreSample o = _hist[i * _cores + c];
+            flat = lround(o.sys) == lround(last.sys) && lround(o.user) == lround(last.user);
+        }
+        _changedCores[c] = !flat;
     }
     if (_lastTicks == NULL)
         _lastTicks = malloc(n * CPU_STATE_MAX * sizeof(natural_t));
@@ -341,10 +465,99 @@ static uint64_t nowNanos(void)
 
 - (void)refresh:(NSTimer *)timer
 {
+    // nothing on screen to keep up to date while the window is in the Dock
+    if (timer != nil && [[self window] isMiniaturized])
+        return;
     [self sampleCores];
     [self sampleProcesses];
     [self sortRows];
-    [self setNeedsDisplay:YES];
+    if (timer == nil) {
+        [_shownRows removeAllObjects];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    [self invalidateChanges];
+}
+
+- (NSString *)rowText:(Proc *)p
+{
+    NSMutableString *t = [NSMutableString stringWithFormat:@"%p", p];
+
+    for (NSArray *c in [self columns])
+        [t appendFormat:@"\t%@", [self cell:p column:[c[0] intValue]]];
+    return t;
+}
+
+- (NSRect)rowRect:(NSUInteger)i
+{
+    NSRect t = [self tableRect];
+
+    return NSMakeRect(0, NSMinY(t) + HEAD_H - _scroll + i * ROW_H, NSWidth(t), ROW_H);
+}
+
+// marks the rows, charts and figures whose text or shape differs from what is on screen
+- (void)invalidateChanges
+{
+    NSRect t = [self tableRect], b = [self bounds];
+    NSUInteger first = (NSUInteger)MAX(0, floor(_scroll / ROW_H)), last = MIN([_rows count], first + (NSUInteger)ceil((NSHeight(t) - HEAD_H) / ROW_H) + 1);
+    NSArray *summary = [self summaryText];
+    CGFloat c1 = floor(NSWidth(b) * .29), c3 = floor(NSWidth(b) * .29), c2 = NSWidth(b) - c1 - c3;
+
+    for (NSUInteger i = first; i < MAX(last, MIN([_shownRows count], last)); i++) {
+        NSString *now = i < [_rows count] ? [self rowText:_rows[i]] : @"";
+
+        if (i >= [_shownRows count] || ![_shownRows[i] isEqualToString:now])
+            [self setNeedsDisplayInRect:NSIntersectionRect([self rowRect:i], NSMakeRect(0, NSMinY(t) + HEAD_H, NSWidth(t), NSHeight(t) - HEAD_H))];
+    }
+    // rows past the end that held a process are blank now
+    if ([_shownRows count] > [_rows count])
+        [self setNeedsDisplayInRect:NSIntersectionRect(NSUnionRect([self rowRect:[_rows count]], [self rowRect:[_shownRows count] - 1]), t)];
+    if ([_rows count] != _shownCount)
+        [self setNeedsDisplayInRect:NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H)];
+    if (_memoryTab || _shownSummary == nil) {
+        [self setNeedsDisplayInRect:NSMakeRect(0, NSHeight(b) - SUMMARY_H, NSWidth(b), SUMMARY_H)];
+        return;
+    }
+    // the CPU tab: the figures on the left, the load average on the right, each core's chart on its own
+    if (![summary[0] isEqualToString:_shownSummary[0]])
+        [self setNeedsDisplayInRect:NSMakeRect(0, NSHeight(b) - SUMMARY_H + 1, c1, SUMMARY_H - 1)];
+    if (![summary[1] isEqualToString:_shownSummary[1]])
+        [self setNeedsDisplayInRect:NSMakeRect(c1 + c2 + 1, NSHeight(b) - SUMMARY_H + 1, c3 - 1, SUMMARY_H - 1)];
+    for (NSUInteger c = 0; c < [_coreRects count] && c < _cores; c++) {
+        if (_changedCores[c])
+            [self setNeedsDisplayInRect:[_coreRects[c] rectValue]];
+    }
+}
+
+// the CPU tab's figures as text, the left column's and the load average, a column is redrawn when its text changes
+- (NSArray *)summaryText
+{
+    double sys = 0, user = 0, load[3];
+    int threads = 0;
+
+    for (unsigned c = 0; c < _cores; c++) {
+        sys += _hist[(SAMPLES - 1) * _cores + c].sys / _cores;
+        user += _hist[(SAMPLES - 1) * _cores + c].user / _cores;
+    }
+    for (Proc *p in [_procs allValues])
+        threads += p->threads;
+    getloadavg(load, 3);
+    return @[ [NSString stringWithFormat:@"%.1f %.1f %d %lu", sys, user, threads, (unsigned long)[_procs count]],
+              [NSString stringWithFormat:@"%.2f %.2f %.2f", load[0], load[1], load[2]] ];
+}
+
+// what drawRect put on screen, for the next refresh to compare against
+- (void)noteDrawn
+{
+    NSRect t = [self tableRect];
+    NSUInteger first = (NSUInteger)MAX(0, floor(_scroll / ROW_H)), last = MIN([_rows count], first + (NSUInteger)ceil((NSHeight(t) - HEAD_H) / ROW_H) + 1);
+
+    [_shownRows removeAllObjects];
+    for (NSUInteger i = 0; i < last; i++)
+        [_shownRows addObject:i >= first ? [self rowText:_rows[i]] : @""];
+    _shownCount = [_rows count];
+    [_shownSummary release];
+    _shownSummary = [[self summaryText] retain];
 }
 
 - (void)controlTextDidChange:(NSNotification *)note
@@ -401,7 +614,6 @@ static uint64_t nowNanos(void)
     [_tabs drawCenteredIn:NSMakeRect(MAX(NSWidth(b) / 2 + 90, PD_LIGHTS_W + 400), 0, 0, PD_TOOLBAR_H)];
     PDFillRounded(find, 6, PDAlpha(PDColor(0x000000, 0xffffff), .06));
     PDDrawGlyph(@"search", NSMakeRect(NSMinX(find) + 8, NSMidY(find) - 6, 12, 12), PDColor(0x8a8a8a, 0x8a8a8a));
-    [_search setFrame:NSMakeRect(NSMinX(find) + 26, NSMinY(find) + 5, NSWidth(find) - 32, 17)];
     if ([[_search stringValue] length] == 0 && [[self window] firstResponder] != [_search currentEditor])
         [NSLocalizedString(@"Search", @"") drawAtPoint:NSMakePoint(NSMinX(find) + 28, NSMinY(find) + 5) withAttributes:PDText(PDFont(@"Inter-Regular", 12), PDColor(0x9a9a9a, 0x8a8a8a))];
 }
@@ -424,7 +636,7 @@ static uint64_t nowNanos(void)
         BOOL sel = p == _selected;
         NSColor *ink = sel ? [NSColor whiteColor] : PDColor(0x1b1b1b, 0xe6e6e6);
 
-        if (y + ROW_H < NSMinY(t) + HEAD_H || y > NSMaxY(t))
+        if (y + ROW_H < NSMinY(t) + HEAD_H || y > NSMaxY(t) || ![self drawing:NSMakeRect(0, y, NSWidth(t), ROW_H)])
             continue;
         if (sel)
             [[NSColor controlAccentColor] setFill];
@@ -533,6 +745,9 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
         NSString *load = [NSString stringWithFormat:grid ? @"%.0f" : @"%.0f%%", now.sys + now.user];
         NSRect chart = grid ? tile : NSMakeRect(NSMinX(tile), NSMinY(tile) + 15, NSWidth(tile), NSHeight(tile) - 15);
 
+        [_coreRects addObject:[NSValue valueWithRect:NSInsetRect(tile, -2, -2)]];
+        if (![self drawing:NSInsetRect(tile, -2, -2)])
+            continue;
         if (grid && c % cols == 0) {
             NSString *n = [NSString stringWithFormat:@"%u", c];
             NSSize ns = [n sizeWithAttributes:small];
@@ -557,7 +772,6 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
             [ring setLineWidth:2];
             [ring stroke];
         }
-        [_coreRects addObject:[NSValue valueWithRect:NSInsetRect(tile, -2, -2)]];
     }
 }
 
@@ -588,23 +802,32 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
     if (!_memoryTab) {
         CGFloat y = NSMinY(s) + 12;
         double load[3];
-        char cpu[128] = "";
-        size_t len = sizeof(cpu);
+        BOOL left = [self drawing:NSMakeRect(0, NSMinY(s), c1, SUMMARY_H)], right = [self drawing:NSMakeRect(c1 + c2, NSMinY(s), c3, SUMMARY_H)];
 
-        [self kv:NSLocalizedString(@"System", @"") value:[NSString stringWithFormat:@"%.1f%%", sys] color:PDColor(0xe5483f, 0xff7b72) at:NSMakePoint(16, y) width:c1 - 32];
-        [self kv:NSLocalizedString(@"User", @"") value:[NSString stringWithFormat:@"%.1f%%", user] color:PDColor(0x2f6fdb, 0x6ea8ff) at:NSMakePoint(16, y + 19) width:c1 - 32];
-        [self kv:NSLocalizedString(@"Idle", @"") value:[NSString stringWithFormat:@"%.1f%%", MAX(0, 100 - sys - user)] color:nil at:NSMakePoint(16, y + 38) width:c1 - 32];
-        [self kv:NSLocalizedString(@"Threads", @"") value:[NSString stringWithFormat:@"%d", threads] color:nil at:NSMakePoint(16, y + 57) width:c1 - 32];
-        [self kv:NSLocalizedString(@"Processes", @"") value:[NSString stringWithFormat:@"%lu", (unsigned long)[_procs count]] color:nil at:NSMakePoint(16, y + 76) width:c1 - 32];
+        if (left) {
+            [self kv:NSLocalizedString(@"System", @"") value:[NSString stringWithFormat:@"%.1f%%", sys] color:PDColor(0xe5483f, 0xff7b72) at:NSMakePoint(16, y) width:c1 - 32];
+            [self kv:NSLocalizedString(@"User", @"") value:[NSString stringWithFormat:@"%.1f%%", user] color:PDColor(0x2f6fdb, 0x6ea8ff) at:NSMakePoint(16, y + 19) width:c1 - 32];
+            [self kv:NSLocalizedString(@"Idle", @"") value:[NSString stringWithFormat:@"%.1f%%", MAX(0, 100 - sys - user)] color:nil at:NSMakePoint(16, y + 38) width:c1 - 32];
+            [self kv:NSLocalizedString(@"Threads", @"") value:[NSString stringWithFormat:@"%d", threads] color:nil at:NSMakePoint(16, y + 57) width:c1 - 32];
+            [self kv:NSLocalizedString(@"Processes", @"") value:[NSString stringWithFormat:@"%lu", (unsigned long)[_procs count]] color:nil at:NSMakePoint(16, y + 76) width:c1 - 32];
+        }
 
         [NSLocalizedString(@"CPU History", @"") drawAtPoint:NSMakePoint(c1 + 16, y) withAttributes:h5];
         [self drawLegendAt:NSMakePoint(c1 + c2 - 16, y)];
         [self drawCoresIn:NSMakeRect(c1 + 16, y + 22, c2 - 32, SUMMARY_H - 46)];
 
-        sysctlbyname("machdep.cpu.brand_string", cpu, &len, NULL, 0);
+        if (!right)
+            return;
+        if (_cpuBrand == nil) {
+            char cpu[128] = "";
+            size_t len = sizeof(cpu);
+
+            sysctlbyname("machdep.cpu.brand_string", cpu, &len, NULL, 0);
+            _cpuBrand = [[NSString alloc] initWithUTF8String:cpu];
+        }
         getloadavg(load, 3);
         [NSLocalizedString(@"Processor", @"") drawAtPoint:NSMakePoint(c1 + c2 + 16, y) withAttributes:h5];
-        [PDFitted([NSString stringWithUTF8String:cpu], PDText(PDFont(@"Inter-Medium", 11.5), PDColor(0x1b1b1b, 0xeeeeee)), c3 - 32)
+        [PDFitted(_cpuBrand, PDText(PDFont(@"Inter-Medium", 11.5), PDColor(0x1b1b1b, 0xeeeeee)), c3 - 32)
             drawAtPoint:NSMakePoint(c1 + c2 + 16, y + 19) withAttributes:PDText(PDFont(@"Inter-Medium", 11.5), PDColor(0x1b1b1b, 0xeeeeee))];
         [self kv:NSLocalizedString(@"Logical CPUs", @"") value:[NSString stringWithFormat:@"%u", _cores] color:nil at:NSMakePoint(c1 + c2 + 16, y + 38) width:c3 - 32];
         [self kv:NSLocalizedString(@"Load Average", @"") value:[NSString stringWithFormat:@"%.2f %.2f %.2f", load[0], load[1], load[2]] color:nil
@@ -677,14 +900,62 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
     [self kv:NSLocalizedString(@"Pageouts", @"") value:[NSString stringWithFormat:@"%llu", vm.pageouts] color:nil at:NSMakePoint(c1 + c2 + 16, y + 57) width:c3 - 32];
 }
 
+// the toolbar, the body draws the rest
 - (void)drawRect:(NSRect)dirty
 {
-    NSRect b = [self bounds];
+    NSRect band = NSMakeRect(0, 0, NSWidth([self bounds]), PD_TOOLBAR_H + 1);
 
-    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:8 yRadius:8] addClip];
-    [self drawToolbarIn:b];
-    [self drawTable];
-    [self drawSummary];
+    if (NSIntersectsRect(dirty, band))
+        [self drawPartsIn:NSIntersectionRect(dirty, band)];
+}
+
+- (void)drawPartsIn:(NSRect)r
+{
+    NSRect b = [self bounds];
+    CGFloat k = 8;
+
+    _dirty = r;
+    // the window's rounded corners clip only what reaches them
+    if (NSMinX(r) < k || NSMinY(r) < k || NSMaxX(r) > NSWidth(b) - k || NSMaxY(r) > NSHeight(b) - k)
+        [[NSBezierPath bezierPathWithRoundedRect:b xRadius:k yRadius:k] addClip];
+    if ([self drawing:NSMakeRect(0, 0, NSWidth(b), PD_TOOLBAR_H + 1)])
+        [self drawToolbarIn:b];
+    if ([self drawing:[self tableRect]])
+        [self drawTable];
+    if ([self drawing:NSMakeRect(0, NSHeight(b) - SUMMARY_H, NSWidth(b), SUMMARY_H)])
+        [self drawSummary];
+}
+
+- (BOOL)drawing:(NSRect)r
+{
+    return NSIntersectsRect(_dirty, r);
+}
+
+- (void)setNeedsDisplay:(BOOL)flag
+{
+    [super setNeedsDisplay:flag];
+    [_body setNeedsDisplay:flag];
+}
+
+// what lies under the toolbar goes to the body, in its coordinates
+- (void)setNeedsDisplayInRect:(NSRect)r
+{
+    NSRect band = NSMakeRect(0, 0, NSWidth([self bounds]), PD_TOOLBAR_H + 1), below = NSIntersectionRect(r, [_body frame]);
+
+    if (NSIntersectsRect(r, band))
+        [super setNeedsDisplayInRect:NSIntersectionRect(r, band)];
+    if (!NSIsEmptyRect(below))
+        [_body setNeedsDisplayInRect:NSOffsetRect(below, 0, -NSMinY([_body frame]))];
+}
+
+- (void)setFrameSize:(NSSize)size
+{
+    NSRect find;
+
+    [super setFrameSize:size];
+    [_body setFrame:NSMakeRect(0, PD_TOOLBAR_H + 1, size.width, MAX(0, size.height - PD_TOOLBAR_H - 1))];
+    find = NSMakeRect(size.width - 180, 9, 170, 26);
+    [_search setFrame:NSMakeRect(NSMinX(find) + 26, NSMinY(find) + 5, NSWidth(find) - 32, 17)];
 }
 
 - (void)mouseDown:(NSEvent *)event

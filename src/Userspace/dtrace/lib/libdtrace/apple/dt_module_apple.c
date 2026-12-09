@@ -14,6 +14,7 @@
 
 #include <libkern/OSAtomic.h>
 #include <sys/kas_info.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -48,6 +49,10 @@ dt_module_get_types(dtrace_hdl_t *dtp, const dtrace_probedesc_t *pdp,
 	 * without the argument types
 	 */
 	if (dmp == NULL)
+		goto out;
+
+	/* a module without CTF has no argument types either */
+	if (dt_module_getctf(dtp, dmp) == NULL)
 		goto out;
 
 	if (dmp->dm_ops->do_symname(dmp, pdp->dtpd_func, &sym, &id) == NULL) {
@@ -260,6 +265,11 @@ dtrace_kernel_path(char *kernel_path, size_t max_length) {
 		if (strlcpy(kernel_path, path, max_length) < max_length)
 			return 0;
 	}
+#else
+	/* PD: no symbolicator for the kernel, the booted kernel is in the usual place */
+	if (access("/System/Library/Kernels/kernel", R_OK) == 0 &&
+	    strlcpy(kernel_path, "/System/Library/Kernels/kernel", max_length) < max_length)
+		return 0;
 #endif /* DTRACE_USE_CORESYMBOLICATION */
 	return -1;
 }
@@ -515,6 +525,33 @@ int dtrace_lookup_by_addr(dtrace_hdl_t *dtp,
 
         return (0);
 #else
-	return (dt_set_errno(dtp, EDT_NOSYMBOLICATOR));
+	/* PD: the kernel's own file symbols, moved by the boot slide, kexts stay unnamed */
+	static uint64_t slide;
+	static int have_slide;
+	dt_module_t *dmp;
+	GElf_Sym sym;
+	uint_t id;
+
+	if (!have_slide) {
+		size_t sz = sizeof(slide);
+		/* PD's libsystem_kernel has no kas_info stub, 439 is its syscall number */
+		if (syscall(439, KAS_INFO_KERNEL_TEXT_SLIDE_SELECTOR, &slide, &sz) != 0)
+			slide = 0;
+		have_slide = 1;
+	}
+	if ((dmp = dt_module_lookup_by_name(dtp, "mach_kernel")) == NULL || dt_module_load(dtp, dmp) != 0)
+		return (dt_set_errno(dtp, EDT_NOSYMADDR));
+	if (addr - slide < dmp->dm_text_va || addr - slide >= dmp->dm_text_va + dmp->dm_text_size ||
+	    dmp->dm_ops->do_symaddr(dmp, addr - slide, &sym, &id) == NULL)
+		return (dt_set_errno(dtp, EDT_NOSYMADDR));
+	sym.st_value += slide;
+	if (symp != NULL)
+		*symp = sym;
+	if (sip != NULL) {
+		sip->dts_object = dmp->dm_name;
+		sip->dts_name = (const char *)dmp->dm_strtab.cts_data + sym.st_name;
+		sip->dts_id = id;
+	}
+	return (0);
 #endif /* DTRACE_USE_CORESYMBOLICATION */
 }

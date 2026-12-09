@@ -532,6 +532,7 @@
 
 /* No comment provided by engineer. */
 "System Report…" = "Systembericht …";
+"Licences…" = "Lizenzen …";
 
 /* No comment provided by engineer. */
 "Search settings" = "Einstellungen durchsuchen";
@@ -810,3 +811,21 @@
 
 /* No comment provided by engineer. */
 "The account service doesn't know that operation." = "Diesen Vorgang kennt der Account-Dienst nicht.";
+
+/* Displays, font smoothing */
+"Text" = "Text";
+
+/* Displays, font smoothing */
+"Font smoothing" = "Schriftglättung";
+
+/* Displays, font smoothing */
+"Grayscale antialiasing" = "Graustufen-Kantenglättung";
+
+/* Displays, font smoothing */
+"RGB subpixel antialiasing" = "RGB-Subpixel-Kantenglättung";
+
+/* Displays, font smoothing */
+"BGR subpixel antialiasing" = "BGR-Subpixel-Kantenglättung";
+
+/* Displays, font smoothing */
+"Applies to apps opened from now on." = "Gilt für Apps, die ab jetzt geöffnet werden.";

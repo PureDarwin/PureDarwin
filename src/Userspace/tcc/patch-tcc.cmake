@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 set(tcc_libtcc "${PUREDARWIN_TCC_SOURCE_COPY}/libtcc.c")
 
 file(READ "${tcc_libtcc}" tcc_libtcc_contents)

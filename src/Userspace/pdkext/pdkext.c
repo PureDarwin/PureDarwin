@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdkext: manages kexts outside the boot KC, for now loading an auxiliary KC after boot
 #include <mach/mach.h>
 #include <mach/host_priv.h>
@@ -6,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 // where the auxiliary KC lives, as on macOS
@@ -95,8 +97,19 @@ static int send_request(const char *predicate, const char *key, const char *valu
 	return 0;
 }
 
+static long ms_since(const struct timeval *t0)
+{
+	struct timeval t1;
+
+	gettimeofday(&t1, NULL);
+	return (t1.tv_sec - t0->tv_sec) * 1000 + (t1.tv_usec - t0->tv_usec) / 1000;
+}
+
 static int load_aux(const char *path)
 {
+	struct timeval t0;
+	int rc;
+
 	if (path[0] != '/') {
 		fprintf(stderr, "pdkext: the kernel opens the collection itself, give an absolute path\n");
 		return 1;
@@ -105,7 +118,10 @@ static int load_aux(const char *path)
 		perror(path);
 		return 1;
 	}
-	return send_request(kKextRequestPredicateLoadFileSetKC, kKextRequestArgumentAuxKCFilename, path, path);
+	gettimeofday(&t0, NULL);
+	rc = send_request(kKextRequestPredicateLoadFileSetKC, kKextRequestArgumentAuxKCFilename, path, path);
+	printf("pdkext: the kernel took %ld ms\n", ms_since(&t0));
+	return rc;
 }
 
 // starts a kext that a loaded collection already registered

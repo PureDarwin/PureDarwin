@@ -86,7 +86,7 @@
 "Other components" = "Other components";
 
 /* No comment provided by engineer. */
-"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Each component's licence ships with it." = "Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Each component's licence ships with it.";
+"Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst." = "Parts of the system come from other projects under their own licences, among them BSD, MIT, LGPL and GPL. Every component and its licence text is listed in /usr/share/licenses. The complete source for the GPL and LGPL components is published with each release as puredarwin-<version>-sources.tar.zst.";
 
 /* No comment provided by engineer. */
 "Vendor firmware" = "Vendor firmware";

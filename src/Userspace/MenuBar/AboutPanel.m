@@ -91,15 +91,142 @@ static NSString *kernelVersion(void)
     return [NSString stringWithFormat:@"%s %s", u.sysname, u.release];
 }
 
+// the strings of a device tree property, which holds them NUL-separated
+static NSArray<NSString *> *dtStrings(io_registry_entry_t entry, CFStringRef key)
+{
+    NSMutableArray *out = [NSMutableArray array];
+    CFTypeRef value = IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0);
+
+    if (value != NULL && CFGetTypeID(value) == CFDataGetTypeID()) {
+        const char *p = (const char *)CFDataGetBytePtr(value), *end = p + CFDataGetLength(value);
+
+        while (p < end) {
+            size_t n = strnlen(p, end - p);
+
+            if (n > 0)
+                [out addObject:[[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""];
+            p += n + 1;
+        }
+    }
+    if (value != NULL)
+        CFRelease(value);
+    return out;
+}
+
+// "allwinner,sun60i-a733" -> "Allwinner A733", "qcom,sc8280xp" -> "Qualcomm SC8280XP"
+static NSString *armSoC(void)
+{
+    NSDictionary *vendors = @{ @"allwinner": @"Allwinner", @"qcom": @"Qualcomm", @"rockchip": @"Rockchip",
+                               @"brcm": @"Broadcom", @"apple": @"Apple", @"nvidia": @"NVIDIA", @"mediatek": @"MediaTek",
+                               @"amlogic": @"Amlogic", @"samsung": @"Samsung", @"fsl": @"NXP", @"nxp": @"NXP",
+                               @"ti": @"Texas Instruments", @"sophgo": @"Sophgo", @"starfive": @"StarFive" };
+    io_registry_entry_t root = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/");
+    NSString *soc = nil;
+
+    if (root == MACH_PORT_NULL)
+        return nil;
+    for (NSString *c in [[dtStrings(root, CFSTR("compatible")) reverseObjectEnumerator] allObjects]) {
+        NSArray *parts = [c componentsSeparatedByString:@","];
+        NSString *vendor = parts.count == 2 ? vendors[parts[0]] : nil;
+
+        if (vendor == nil)
+            continue;
+        NSString *model = parts[1];
+        NSRange dash = [model rangeOfString:@"-" options:NSBackwardsSearch];
+
+        // allwinner's sunNNi- family prefix and similar, the chip name is the last part
+        if (dash.location != NSNotFound && [model hasPrefix:@"sun"])
+            model = [model substringFromIndex:dash.location + 1];
+        soc = [NSString stringWithFormat:@"%@ %@", vendor, model.uppercaseString];
+        break;
+    }
+    IOObjectRelease(root);
+    return soc;
+}
+
+// "2x Cortex-A76 + 6x Cortex-A55" from each cpu node's compatible, in device tree order
+static NSString *armCores(void)
+{
+    io_registry_entry_t cpus = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus");
+    io_iterator_t it = MACH_PORT_NULL;
+    io_registry_entry_t cpu;
+    NSMutableArray *order = [NSMutableArray array];
+    NSMutableDictionary *count = [NSMutableDictionary dictionary];
+
+    if (cpus == MACH_PORT_NULL)
+        return nil;
+    if (IORegistryEntryGetChildIterator(cpus, kIODeviceTreePlane, &it) == KERN_SUCCESS) {
+        while ((cpu = IOIteratorNext(it)) != MACH_PORT_NULL) {
+            NSArray *type = dtStrings(cpu, CFSTR("device_type"));
+            NSArray *compat = dtStrings(cpu, CFSTR("compatible"));
+
+            if ([type.firstObject isEqualToString:@"cpu"] && compat.count > 0) {
+                NSArray *parts = [compat.firstObject componentsSeparatedByString:@","];
+                NSString *core = parts.lastObject;
+
+                if ([core hasPrefix:@"cortex-"])
+                    core = [@"Cortex-" stringByAppendingString:[core substringFromIndex:7].uppercaseString];
+                else if ([core hasPrefix:@"neoverse-"])
+                    core = [@"Neoverse-" stringByAppendingString:[core substringFromIndex:9].uppercaseString];
+                else if (core.length > 0)
+                    core = core.capitalizedString;
+                if (count[core] == nil)
+                    [order addObject:core];
+                count[core] = @([count[core] intValue] + 1);
+            }
+            IOObjectRelease(cpu);
+        }
+        IOObjectRelease(it);
+    }
+    IOObjectRelease(cpus);
+    if (order.count == 0)
+        return nil;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *core in order)
+        [parts addObject:[NSString stringWithFormat:@"%dx %@", [count[core] intValue], core]];
+    return [parts componentsJoinedByString:@" + "];
+}
+
+// x86: vendor and model from CPUID (machdep.cpu.brand_string), without the trademark marks.
+// arm: the SoC vendor and model and its core types from the device tree, else the kernel's brand string.
 static NSString *processor(void)
 {
     struct utsname u;
+    char brand[256] = { 0 };
     int cpus = 0;
     size_t len = sizeof(cpus);
 
     sysctlbyname("hw.ncpu", &cpus, &len, NULL, 0);
+    if (cpus < 1)
+        cpus = 1;
     uname(&u);
-    return [NSString stringWithFormat:NSLocalizedString(@"%1$d-core %2$s", @""), cpus > 0 ? cpus : 1, u.machine];
+    if (strncmp(u.machine, "arm", 3) == 0) {
+        NSString *soc = armSoC(), *cores = armCores();
+
+        if (soc != nil && cores != nil)
+            return [NSString stringWithFormat:@"%@, %@", soc, cores];
+        if (cores != nil)
+            return cores;
+        if (soc != nil)
+            return [NSString stringWithFormat:NSLocalizedString(@"%1$@, %2$d cores", @""), soc, cpus];
+    }
+    len = sizeof(brand) - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", brand, &len, NULL, 0) == 0 && brand[0] != '\0') {
+        NSMutableString *name = [NSMutableString stringWithUTF8String:brand];
+
+        for (NSString *mark in @[ @"(R)", @"(r)", @"(TM)", @"(tm)", @" CPU", @" Processor" ])
+            [name replaceOccurrencesOfString:mark withString:@"" options:0 range:NSMakeRange(0, name.length)];
+        while ([name replaceOccurrencesOfString:@"  " withString:@" " options:0 range:NSMakeRange(0, name.length)] > 0)
+            ;
+        NSString *model = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+
+        if (model.length > 0) {
+            if ([model rangeOfString:@"-core" options:NSCaseInsensitiveSearch].location != NSNotFound)
+                return model;
+            return [NSString stringWithFormat:NSLocalizedString(@"%1$d-core %2$@", @""), cpus, model];
+        }
+    }
+    return [NSString stringWithFormat:NSLocalizedString(@"%1$d-core %2$s", @""), cpus, u.machine];
 }
 
 static NSString *memory(void)
@@ -203,7 +330,7 @@ static NSString *startupDisk(void)
         return nil;
     // the product the plist names, PureDarwin on PD and Argon on Linux
     _product = [sv[@"ProductName"] ?: @"PureDarwin" copy];
-    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ (%2$@)", @""), sv[@"ProductVersion"] ?: @"?", sv[@"ProductBuildVersion"] ?: @"?"];
+    _version = [[NSString alloc] initWithFormat:NSLocalizedString(@"Version %1$@ (%2$@)", @""), sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"?", sv[@"ProductBuildVersion"] ?: @"?"];
     NSMutableArray *rows = [NSMutableArray arrayWithObject:@[ NSLocalizedString(@"Kernel", @""), kernelVersion() ]];
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
 

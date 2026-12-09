@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <errno.h>
 #include <fstab.h>
 #include <stdint.h>
@@ -68,6 +69,11 @@ usage(void)
     exit(64);
 }
 
+/* hfs ownership from diskarbitrationd's -u=, -g= and -m= options */
+static uid_t hfs_uid = (uid_t)VNOVAL;
+static gid_t hfs_gid = (gid_t)VNOVAL;
+static mode_t hfs_mask = (mode_t)VNOVAL;
+
 static int
 parse_options(const char *options)
 {
@@ -104,6 +110,18 @@ parse_options(const char *options)
             flags |= MNT_UPDATE;
         else if (strcmp(opt, "force") == 0)
             flags |= MNT_FORCE;
+        else if (strcmp(opt, "noowners") == 0)
+            flags |= MNT_IGNORE_OWNERSHIP;
+        else if (strcmp(opt, "nobrowse") == 0)
+            flags |= MNT_DONTBROWSE;
+        else if (strcmp(opt, "noatime") == 0)
+            flags |= MNT_NOATIME;
+        else if (strncmp(opt, "-u=", 3) == 0)
+            hfs_uid = (uid_t)strtoul(opt + 3, NULL, 10);
+        else if (strncmp(opt, "-g=", 3) == 0)
+            hfs_gid = (gid_t)strtoul(opt + 3, NULL, 10);
+        else if (strncmp(opt, "-m=", 3) == 0)
+            hfs_mask = (mode_t)strtoul(opt + 3, NULL, 8);
         else
             fprintf(stderr, "mount: ignoring unsupported option '%s'\n", opt);
     }
@@ -120,7 +138,8 @@ mount_msdos(const char *device, const char *dir, int flags)
     args.fspec = (char *)device;
     args.uid = getuid();
     args.gid = getgid();
-    args.mask = 022;
+    // the most a file may get, not a umask
+    args.mask = 0755;
     args.magic = MSDOSFS_ARGSMAGIC;
 
     return mount("msdos", dir, flags, &args);
@@ -133,9 +152,9 @@ mount_hfs(const char *device, const char *dir, int flags)
 
     memset(&args, 0, sizeof(args));
     args.fspec = (char *)device;
-    args.hfs_uid = (uid_t)VNOVAL;
-    args.hfs_gid = (gid_t)VNOVAL;
-    args.hfs_mask = (mode_t)VNOVAL;
+    args.hfs_uid = hfs_uid;
+    args.hfs_gid = hfs_gid;
+    args.hfs_mask = hfs_mask;
     args.hfs_encoding = (uint32_t)VNOVAL;
     args.hfs_timezone.tz_minuteswest = VNOVAL;
     args.flags = VNOVAL;

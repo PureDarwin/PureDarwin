@@ -98,6 +98,8 @@ static NSMenu *addMenu(NSMenu *mainMenu, NSString *title)
         [_view showPane:open];
         PDSetPref(@"org.puredarwin.Settings", @"OpenPane", nil);
     }
+    // made at the origin, which is the bottom-left corner under the Dock
+    [_window center];
     [_window makeKeyAndOrderFront:nil];
 }
 

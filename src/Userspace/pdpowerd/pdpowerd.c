@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // power policy: for now the power button, which shuts the system down through launchd on a press
 #include <errno.h>
 #include <stddef.h>

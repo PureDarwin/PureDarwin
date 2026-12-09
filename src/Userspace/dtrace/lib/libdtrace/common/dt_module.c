@@ -540,7 +540,10 @@ dt_module_symname_macho(dt_module_t *dmp, const char *name,
 			} else if ((N_ABS | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) ||
 				(N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT))) {
 
-				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc)); 
+				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc));
+				/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+				if ((N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) && (sym->n_desc & 0xf) == 0)
+					symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 			} else if ((N_UNDF | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) &&
 						sym->n_sect == NO_SECT) {
 				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
@@ -624,7 +627,10 @@ dt_module_symaddr_macho(dt_module_t *dmp, GElf_Addr addr,
 		} else if ((N_ABS | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) ||
 			(N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT))) {
 
-			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc)); 
+			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc));
+			/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+			if ((N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) && (sym->n_desc & 0xf) == 0)
+				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 		} else if ((N_UNDF | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) &&
 					sym->n_sect == NO_SECT) {
 			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
@@ -771,7 +777,10 @@ dt_module_symname_macho_64(dt_module_t *dmp, const char *name,
 			} else if ((N_ABS | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) ||
 				(N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT))) {
 
-				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc)); 
+				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc));
+				/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+				if ((N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) && (sym->n_desc & 0xf) == 0)
+					symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 			} else if ((N_UNDF | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) &&
 						sym->n_sect == NO_SECT) {
 				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
@@ -854,7 +863,10 @@ dt_module_symaddr_macho_64(dt_module_t *dmp, GElf_Addr addr,
 		} else if ((N_ABS | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) ||
 			(N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT))) {
 
-			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc)); 
+			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_desc));
+			/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+			if ((N_SECT | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) && (sym->n_desc & 0xf) == 0)
+				symp->st_info = GELF_ST_INFO((STB_GLOBAL), (sym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 		} else if ((N_UNDF | N_EXT) == (sym->n_type & (N_TYPE | N_EXT)) &&
 					sym->n_sect == NO_SECT) {
 			symp->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
