@@ -326,6 +326,105 @@ out:
 }
 
 int
+pda_verify_password(const char *name, const char *password)
+{
+	static const UInt8 dummy_salt[PDA_SALT_LEN];
+	CFMutableDictionaryRef rec = NULL;
+	CFDataRef wasted;
+	int ok;
+
+	if (password == NULL)
+		password = "";
+	if (name_ok(name))
+		rec = pda_copy_user(name);
+	if (rec == NULL || CFDictionaryGetValue(rec, CFSTR("ShadowHashData")) == NULL) {
+		wasted = derive(password, dummy_salt, sizeof(dummy_salt), PDA_ITERATIONS);
+		if (wasted)
+			CFRelease(wasted);
+		if (rec == NULL)
+			return -1;
+		CFRelease(rec);
+		return 0;
+	}
+	ok = pda_check_password(rec, password);
+	CFRelease(rec);
+	return ok;
+}
+
+int
+pda_has_password(const char *name)
+{
+	CFMutableDictionaryRef rec = name_ok(name) ? pda_copy_user(name) : NULL;
+	CFTypeRef shadow;
+	int has = 0;
+
+	if (rec == NULL)
+		return -1;
+	shadow = CFDictionaryGetValue(rec, CFSTR("ShadowHashData"));
+	if (shadow != NULL && CFGetTypeID(shadow) == CFArrayGetTypeID() && CFArrayGetCount(shadow) > 0)
+		shadow = CFArrayGetValueAtIndex(shadow, 0);
+	if (shadow != NULL && CFGetTypeID(shadow) == CFDataGetTypeID() && CFDataGetLength(shadow) > 0)
+		has = 1;
+	CFRelease(rec);
+	return has;
+}
+
+// the user loginwindow starts the desktop with, from its preferences file
+static int
+autologin_pref(char *buf, size_t len)
+{
+	CFPropertyListRef prefs = read_plist(PDA_LOGINWINDOW_PREFS, kCFPropertyListImmutable);
+	CFTypeRef name;
+	int ok = 0;
+
+	if (prefs != NULL && CFGetTypeID(prefs) == CFDictionaryGetTypeID()) {
+		name = CFDictionaryGetValue(prefs, CFSTR("autoLoginUser"));
+		if (name != NULL && CFGetTypeID(name) == CFStringGetTypeID())
+			ok = CFStringGetCString(name, buf, (CFIndex)len, kCFStringEncodingUTF8);
+	}
+	if (prefs)
+		CFRelease(prefs);
+	return ok;
+}
+
+int
+pda_console_autologin(char *buf, size_t len)
+{
+	CFArrayRef names;
+	CFMutableDictionaryRef rec;
+	long first = -1;
+	int has;
+
+	if (len < 2)
+		return -1;
+	if (autologin_pref(buf, len) && name_ok(buf) && (has = pda_has_password(buf)) >= 0)
+		return !has;
+	names = pda_copy_user_names();
+	for (CFIndex i = 0; i < CFArrayGetCount(names); i++) {
+		char name[256], uid[32];
+		long n;
+
+		if (!CFStringGetCString(CFArrayGetValueAtIndex(names, i), name, sizeof(name), kCFStringEncodingUTF8))
+			continue;
+		rec = pda_copy_user(name);
+		if (rec == NULL)
+			continue;
+		n = pda_attr(rec, "uid", uid, sizeof(uid)) ? strtol(uid, NULL, 10) : -1;
+		CFRelease(rec);
+		if (n >= PDA_FIRST_UID && (first < 0 || n < first) && strlen(name) < len) {
+			first = n;
+			strlcpy(buf, name, len);
+		}
+	}
+	// records that are there but unreadable are not "no people": the console asks for a login then
+	has = CFArrayGetCount(names) > 0;
+	CFRelease(names);
+	if (first < 0)
+		return has ? 0 : -1;
+	return !pda_has_password(buf);
+}
+
+int
 pda_write_index(void)
 {
 	CFArrayRef names = pda_copy_user_names();

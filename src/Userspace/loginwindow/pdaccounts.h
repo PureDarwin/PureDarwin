@@ -12,6 +12,7 @@
 #define PDA_GROUPS PDA_NODE "/groups"
 #define PDA_INDEX PDA_NODE "/users.passwd"
 #define PDA_FIRST_UID 501
+#define PDA_LOGINWINDOW_PREFS "/Library/Preferences/com.apple.loginwindow.plist"
 #define PDA_STAFF_GID 20
 #define PDA_ADMIN_GID 80
 #define PDA_FIRST_GID 501
@@ -34,6 +35,19 @@ uid_t pda_next_uid(void);
 // SALTED-SHA512-PBKDF2 in ShadowHashData, as macOS stores it
 int pda_set_password(CFMutableDictionaryRef rec, const char *password);
 int pda_check_password(CFDictionaryRef rec, const char *password);
+
+// for root callers that only have a name, like sshd: 1 matches, 0 does not, -1 when dslocal has no such user
+// an unknown user still costs one derivation so the answer can't be timed
+int pda_verify_password(const char *name, const char *password);
+
+// 1 when the account has a password set, 0 when it has none, -1 when dslocal has no such user
+// the console and anything else that asks "has this person chosen a password yet" reads the record here
+int pda_has_password(const char *name);
+
+// the account the console logs in without a password: loginwindow's autoLoginUser, else the first person
+// (the lowest uid from PDA_FIRST_UID up), copied into buf
+// 1 when that account has no password yet and so gets in, 0 when it has one, -1 when dslocal has no people
+int pda_console_autologin(char *buf, size_t len);
 
 // the hash-free passwd-format index libinfo reads for processes that are not root
 int pda_write_index(void);

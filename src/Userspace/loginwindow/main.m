@@ -5,6 +5,8 @@
 
 #import <AppKit/AppKit.h>
 #include "pdaccounts.h"
+#include "fp_client.h"
+#include <SystemConfiguration/SCDynamicStoreSetSpecificPrivate.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -18,12 +20,23 @@
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/proc.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #define LOGIN_PREFS @"/Library/Preferences/org.puredarwin.loginwindow.plist"
 #define USER_SESSION "/usr/libexec/pd-user-session"
+// macOS's own key for the account that logs in at startup
+#define AUTOLOGIN_PREFS @"/Library/Preferences/com.apple.loginwindow.plist"
+// once a boot, launchd empties /var/run
+#define AUTOLOGIN_DONE "/var/run/org.puredarwin.loginwindow.autologin"
+// macOS's mark that the first boot's setup is finished
+#define SETUP_DONE "/var/db/.AppleSetupDone"
+// the running session: who, its setsid and its mark
+#define SESSION_FILE "/var/run/org.puredarwin.loginwindow.session"
+#define SESSION_KEY "PD_LOGIN_SESSION="
 
 extern char **environ;
 
@@ -177,6 +190,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     NSRect _submitRect, _fieldRect, _prevRect, _nextRect, _powerRects[3];
     id _target;
     SEL _action;
+    NSString *_placeholder;
 }
 - (void)loadLook;
 - (Person *)person;
@@ -610,7 +624,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [ring stroke];
 
     NSString *shown = [_password length] ? [@"" stringByPaddingToLength:[_password length] withString:@"•" startingAtIndex:0] :
-                                           NSLocalizedString(@"Enter Password", @"");
+                                           (_placeholder ?: NSLocalizedString(@"Enter Password", @""));
     NSDictionary *fieldAttrs = @{ NSFontAttributeName: font(@"Inter-Regular", 14),
                                   NSForegroundColorAttributeName: [_password length] ? white(alpha) : white(.78 * alpha),
                                   NSKernAttributeName: @([_password length] ? 1.1 : 0) };
@@ -701,7 +715,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     NSDictionary *sv = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
     NSString *host = [[[NSProcessInfo processInfo] hostName] componentsSeparatedByString:@"."][0];
     NSString *text = [NSString stringWithFormat:@"%@ %@ · %@", sv[@"ProductName"] ?: @"PureDarwin",
-                                                sv[@"ProductVersion"] ?: @"", host ?: @"puredarwin"];
+                                                sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"", host ?: @"puredarwin"];
     NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Regular", 11), NSForegroundColorAttributeName: white(.78),
                              NSShadowAttributeName: textShadow(2, .25) };
 
@@ -768,8 +782,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     if (_busy || _lockedUntil != nil)
         return;
     if (c == '\r' || c == 3) {
-        if ([_password length])
-            [_target performSelector:_action withObject:self];
+        [_target performSelector:_action withObject:self];
     } else if (c == 127 || c == 8) {
         if ([_password length])
             [_password deleteCharactersInRange:NSMakeRange([_password length] - 1, 1)];
@@ -815,8 +828,96 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     pid_t _session;
     dispatch_source_t _watch, _usersWatch;
     uid_t _sessionUid;
+    // first boot: 1 while the password is chosen, 2 while it is confirmed
+    int _setup;
+    NSString *_chosen;
+    // the fingerprint check running in the background, and when to start the next one
+    int _fpCancel[2];
+    BOOL _fpRunning;
+    NSString *_fpArmed;
+    NSDate *_fpNext;
+    // what every process of the session carries in its environment
+    char _mark[64];
+    dispatch_source_t _ending;
 }
 @end
+
+// a process belongs to the session when its environment holds the session's mark
+static BOOL hasMark(pid_t pid, const char *mark)
+{
+    static char *buf;
+    static size_t cap;
+    int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+    size_t len, want = strlen(mark);
+    int argc;
+    char *p, *end;
+
+    if (buf == NULL) {
+        int m[2] = { CTL_KERN, KERN_ARGMAX }, argmax = 0;
+        size_t size = sizeof(argmax);
+
+        cap = sysctl(m, 2, &argmax, &size, NULL, 0) == 0 && argmax > 0 ? (size_t)argmax : 256 * 1024;
+        buf = malloc(cap);
+        if (buf == NULL)
+            return NO;
+    }
+    len = cap;
+    if (sysctl(mib, 3, buf, &len, NULL, 0) != 0 || len < sizeof(argc))
+        return NO;
+    memcpy(&argc, buf, sizeof(argc));
+    p = buf + sizeof(argc);
+    end = buf + len;
+    // the executable's path and its padding, the arguments, then the environment
+    while (p < end && *p)
+        p++;
+    while (p < end && !*p)
+        p++;
+    for (; p < end && argc > 0; argc--)
+        p += strnlen(p, end - p) + 1;
+    while (p < end && *p) {
+        size_t n = strnlen(p, end - p);
+
+        if (n == want && memcmp(p, mark, n) == 0)
+            return YES;
+        p += n + 1;
+    }
+    return NO;
+}
+
+// sends sig to every process of the session and returns how many are left, sig 0 only counts them
+static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
+{
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)uid };
+    struct kinfo_proc *procs;
+    size_t len = 0;
+    int left = 0;
+
+    if (uid == 0 || sysctl(mib, 4, NULL, &len, NULL, 0) != 0)
+        return 0;
+    len += 32 * sizeof(*procs);
+    procs = malloc(len);
+    if (procs == NULL)
+        return 0;
+    if (sysctl(mib, 4, procs, &len, NULL, 0) != 0) {
+        free(procs);
+        return 0;
+    }
+    for (size_t i = 0; i < len / sizeof(*procs); i++) {
+        pid_t pid = procs[i].kp_proc.p_pid;
+
+        // the person's launchd outlives the session, as it does on macOS
+        if (pid <= 1 || pid == getpid() || procs[i].kp_proc.p_stat == SZOMB ||
+            strcmp(procs[i].kp_proc.p_comm, "launchd") == 0)
+            continue;
+        if ((sid > 0 && getsid(pid) == sid) || hasMark(pid, mark)) {
+            if (sig != 0)
+                kill(pid, sig);
+            left++;
+        }
+    }
+    free(procs);
+    return left;
+}
 
 @implementation LoginController
 
@@ -844,6 +945,41 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [prefs writeToFile:LOGIN_PREFS atomically:YES];
 }
 
+// Log Out as on macOS: every app of the session is asked to quit, whatever is left after a few seconds is
+// killed, and only then does done run. sid is the session's setsid, 0 when unknown
+- (void)endSessionOf:(uid_t)uid sid:(pid_t)sid mark:(const char *)mark then:(void (^)(void))done
+{
+    __block int ticks = 0;
+    char *m = strdup(mark);
+
+    if (m == NULL || signalSession(uid, sid, m, SIGTERM) == 0) {
+        free(m);
+        done();
+        return;
+    }
+    done = [done copy];
+    _ending = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(_ending, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), 250 * NSEC_PER_MSEC,
+                              50 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(_ending, ^{
+        ticks++;
+        // five seconds to quit, then two more for the kill to land
+        int left = signalSession(uid, sid, m, ticks == 20 ? SIGKILL : 0);
+
+        if (left > 0 && ticks < 28)
+            return;
+        if (left > 0)
+            fprintf(stderr, "loginwindow: %d processes of the session would not end\n", left);
+        dispatch_source_cancel(_ending);
+        dispatch_release(_ending);
+        _ending = NULL;
+        free(m);
+        done();
+        [done release];
+    });
+    dispatch_resume(_ending);
+}
+
 - (void)sessionEnded
 {
     int status;
@@ -853,8 +989,20 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
         dispatch_release(_watch);
         _watch = NULL;
     }
+    if (_ending != NULL)
+        return;
     waitpid(_session, &status, WNOHANG);
-    _session = 0;
+    [self endSessionOf:_sessionUid sid:_session mark:_mark then:^{
+        _session = 0;
+        _mark[0] = '\0';
+        unlink(SESSION_FILE);
+        [self showLogin];
+    }];
+}
+
+- (void)showLogin
+{
+    SCDynamicStoreSetConsoleUser(NULL, NULL, 0, 0);
     [self lendDisplayTo:0 gid:0];
     [_view reset];
     [_view loadLook];
@@ -893,7 +1041,9 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     envp[5] = envRuntime;
     envp[6] = envDisplay;
     envp[7] = (char *)"LANG=en_US.UTF-8";
-    envp[8] = NULL;
+    snprintf(_mark, sizeof(_mark), SESSION_KEY "%08x%08x", arc4random(), arc4random());
+    envp[8] = _mark;
+    envp[9] = NULL;
 
     pid = fork();
     if (pid < 0) {
@@ -915,6 +1065,14 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     }
     _session = pid;
     _sessionUid = p->uid;
+    // a loginwindow started after this one dies ends the session from here
+    FILE *f = fopen(SESSION_FILE, "w");
+    if (f != NULL) {
+        fprintf(f, "%u %d %s\n", (unsigned)p->uid, (int)pid, _mark);
+        fclose(f);
+    }
+    // the console user is who diskarbitrationd mounts new media for
+    SCDynamicStoreSetConsoleUser(NULL, user, p->uid, p->gid);
     _watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
     dispatch_source_set_event_handler(_watch, ^{ [self sessionEnded]; });
     dispatch_resume(_watch);
@@ -946,6 +1104,15 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [_view->_password setString:@""];
     _view->_busy = NO;
     if (ok) {
+        NSString *account = [[p->account copy] autorelease];
+
+        // a correct password ends any fingerprint check and clears the run of failed ones
+        [self cancelFingerprint];
+        [_fpNext release];
+        _fpNext = nil;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            fp_password_ok([account UTF8String]);
+        });
         _view->_tries = 0;
         [self rememberPerson:p];
         _view->_busy = YES;
@@ -969,11 +1136,118 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     }
 }
 
+// Fingerprints: when the shown account has a finger enrolled, fingerprintd checks a swipe in the background
+// while the password field stays live. Only fingerprintd's explicit match for that same account logs in;
+// any error, timeout, lockout or a missing service leaves the password as the way in.
+- (void)cancelFingerprint
+{
+    if (_fpRunning && _fpCancel[1] >= 0)
+        write(_fpCancel[1], "x", 1);
+}
+
+- (void)fingerprintDone:(NSString *)account match:(BOOL)match result:(NSString *)result had:(BOOL)had
+{
+    Person *p = [_view person];
+    BOOL same = p != nil && [p->account isEqualToString:account] && !_view->_busy && _session == 0 && _setup == 0 &&
+        [_window isVisible];
+    NSTimeInterval again = 30;
+
+    close(_fpCancel[0]);
+    close(_fpCancel[1]);
+    _fpCancel[0] = _fpCancel[1] = -1;
+    _fpRunning = NO;
+    if (had && match && same) {
+        _view->_tries = 0;
+        [_view->_password setString:@""];
+        [self rememberPerson:p];
+        _view->_busy = YES;
+        _view->_fadeStart = [[NSDate date] retain];
+        [_view startAnimating];
+        [self performSelector:@selector(finishLogin:) withObject:p afterDelay:0.55];
+        return;
+    }
+    if (had && [result isEqualToString:@"nomatch"]) {
+        if (same)
+            [_view say:NSLocalizedString(@"Fingerprint not recognized", @"") bad:YES];
+        again = 2;
+    } else if (had && [result isEqualToString:@"locked"]) {
+        if (same)
+            [_view say:NSLocalizedString(@"Too many fingerprint tries. Use your password.", @"") bad:YES];
+        again = 24 * 3600;
+    } else if (had && ([result isEqualToString:@"retry"] || [result isEqualToString:@"busy"])) {
+        again = 2;
+    }
+    [_fpNext release];
+    _fpNext = [[NSDate dateWithTimeIntervalSinceNow:again] retain];
+}
+
+- (void)startFingerprint:(Person *)p
+{
+    NSString *account = [[p->account copy] autorelease];
+    int cancel;
+
+    if (pipe(_fpCancel) != 0) {
+        _fpCancel[0] = _fpCancel[1] = -1;
+        return;
+    }
+    fcntl(_fpCancel[0], F_SETFD, FD_CLOEXEC);
+    fcntl(_fpCancel[1], F_SETFD, FD_CLOEXEC);
+    cancel = _fpCancel[0];
+    _fpRunning = YES;
+    [_fpArmed release];
+    _fpArmed = [account retain];
+    [account retain];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        char result[32] = "", prompt[256] = "";
+        // the reader's own sentence: swipe or press, said the way that reader needs it
+        BOOL had = fp_has_finger([account UTF8String]) != 0 && fp_prompt(prompt, sizeof(prompt)) == 0;
+        BOOL match = NO;
+
+        if (had) {
+            NSString *text = [[NSString alloc] initWithUTF8String:prompt];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                Person *now = [_view person];
+                if (_fpRunning && now != nil && [now->account isEqualToString:account] && !_view->_busy)
+                    [_view say:text bad:NO];
+                [text release];
+            });
+            match = fp_verify_result([account UTF8String], 40, cancel, result, sizeof(result)) != 0;
+        }
+        NSString *r = [[NSString alloc] initWithUTF8String:result];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self fingerprintDone:account match:match result:r had:had];
+            [r release];
+            [account release];
+        });
+    });
+}
+
+- (void)fingerprintTick:(NSTimer *)timer
+{
+    Person *p = [_view person];
+    BOOL idle = p != nil && _session == 0 && _setup == 0 && !_view->_busy && [_window isVisible];
+
+    if (_fpRunning) {
+        if (!idle || ![p->account isEqualToString:_fpArmed])
+            [self cancelFingerprint];
+        return;
+    }
+    if (!idle)
+        return;
+    if ([p->account isEqualToString:_fpArmed] && _fpNext != nil && [_fpNext timeIntervalSinceNow] > 0)
+        return;
+    [self startFingerprint:p];
+}
+
 - (void)submit:(LoginView *)view
 {
     Person *p = [view person];
 
-    if (p == nil || view->_busy || view->_lockedUntil != nil || [view->_password length] == 0)
+    if (_setup != 0 && p != nil && !view->_busy) {
+        [self setupStep:p];
+        return;
+    }
+    if (p == nil || view->_busy || view->_lockedUntil != nil)
         return;
     view->_busy = YES;
     [view startAnimating];
@@ -1070,9 +1344,158 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [_window setLevel:NSScreenSaverWindowLevel];
     [_window setContentView:_view];
     [_window makeFirstResponder:_view];
-    [_window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
     [self watchUsers];
+    _fpCancel[0] = _fpCancel[1] = -1;
+    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];
+    [self endLeftoverSession];
+}
+
+// a session the last loginwindow started is still running when this one comes up after a crash,
+// it ends before the login screen shows so none of its windows stay over it
+- (void)endLeftoverSession
+{
+    unsigned uid = 0;
+    int sid = 0;
+    char mark[64] = "";
+    FILE *f = fopen(SESSION_FILE, "r");
+
+    if (f != NULL) {
+        if (fscanf(f, "%u %d %63s", &uid, &sid, mark) != 3)
+            uid = 0;
+        fclose(f);
+    }
+    if (uid != 0)
+        fprintf(stderr, "loginwindow: ending the session left by the last loginwindow\n");
+    [self endSessionOf:(uid_t)uid sid:(pid_t)sid mark:mark then:^{
+        unlink(SESSION_FILE);
+        [_window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        [self autoLogin];
+    }];
+}
+
+- (void)setupPrompt:(int)step hint:(NSString *)hint bad:(BOOL)bad
+{
+    _setup = step;
+    [_view->_placeholder release];
+    _view->_placeholder = [(step == 1 ? NSLocalizedString(@"New Password", @"") : NSLocalizedString(@"Verify Password", @"")) retain];
+    [_view->_password setString:@""];
+    [_view say:hint bad:bad];
+    [_view setNeedsDisplay:YES];
+}
+
+// the first boot's password, set the way passwd and dscl set it, then the session starts
+- (void)setupStep:(Person *)p
+{
+    NSString *typed = [[_view->_password copy] autorelease];
+    CFMutableDictionaryRef rec;
+    int ok, fd;
+
+    if (_setup == 1) {
+        if ([typed length] == 0) {
+            [_view shake];
+            return;
+        }
+        [_chosen release];
+        _chosen = [typed retain];
+        [self setupPrompt:2 hint:NSLocalizedString(@"Type it again to verify.", @"") bad:NO];
+        return;
+    }
+    if (![typed isEqualToString:_chosen]) {
+        [_view shake];
+        [self setupPrompt:1 hint:NSLocalizedString(@"The passwords don't match.", @"") bad:YES];
+        return;
+    }
+    rec = pda_copy_user([p->account UTF8String]);
+    ok = rec != NULL && pda_set_password(rec, [_chosen UTF8String]) == 0 && pda_write_user(rec) == 0;
+    if (rec)
+        CFRelease(rec);
+    [_chosen release];
+    _chosen = nil;
+    if (!ok) {
+        [self setupPrompt:1 hint:NSLocalizedString(@"The password couldn't be saved.", @"") bad:YES];
+        return;
+    }
+    fd = open(SETUP_DONE, O_WRONLY | O_CREAT, 0644);
+    if (fd >= 0)
+        close(fd);
+    fd = open(AUTOLOGIN_DONE, O_WRONLY | O_CREAT, 0644);
+    if (fd >= 0)
+        close(fd);
+    _setup = 0;
+    [_view->_placeholder release];
+    _view->_placeholder = nil;
+    [_view->_password setString:@""];
+    [self rememberPerson:p];
+    [self finishLogin:p];
+}
+
+// test images only: boot-arg pd_test_password=PW sets the startup account's first password and marks setup done,
+// so automated runs get past first boot. Without the boot-arg nothing changes
+- (BOOL)presetSetupFor:(Person *)p
+{
+    static const char key[] = "pd_test_password=";
+    char args[1024], pw[128];
+    size_t len = sizeof(args) - 1, n;
+    const char *v;
+    CFMutableDictionaryRef rec;
+    int ok, fd;
+
+    if (sysctlbyname("kern.bootargs", args, &len, NULL, 0) != 0)
+        return NO;
+    args[len] = '\0';
+    for (v = args; (v = strstr(v, key)) != NULL; v += 1)
+        if (v == args || v[-1] == ' ')
+            break;
+    if (v == NULL)
+        return NO;
+    v += sizeof(key) - 1;
+    n = strcspn(v, " ");
+    if (n == 0 || n >= sizeof(pw))
+        return NO;
+    memcpy(pw, v, n);
+    pw[n] = '\0';
+    rec = pda_copy_user([p->account UTF8String]);
+    ok = rec != NULL && pda_set_password(rec, pw) == 0 && pda_write_user(rec) == 0;
+    if (rec)
+        CFRelease(rec);
+    if (!ok)
+        return NO;
+    fd = open(SETUP_DONE, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0)
+        return NO;
+    close(fd);
+    return YES;
+}
+
+// the startup account goes straight to its session, at the first screen of a boot only
+- (void)autoLogin
+{
+    NSString *name = [NSDictionary dictionaryWithContentsOfFile:AUTOLOGIN_PREFS][@"autoLoginUser"];
+    int fd;
+
+    if (name == nil)
+        return;
+    for (NSUInteger i = 0; i < [_view->_people count]; i++) {
+        Person *p = _view->_people[i];
+
+        if (![p->account isEqualToString:name])
+            continue;
+        if (access(SETUP_DONE, F_OK) != 0 && ![self presetSetupFor:p]) {
+            _view->_current = i;
+            [_view loadLook];
+            [self setupPrompt:1 hint:NSLocalizedString(@"Choose a password for this account.", @"") bad:NO];
+            return;
+        }
+        fd = open(AUTOLOGIN_DONE, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0)
+            return;
+        close(fd);
+        _view->_current = i;
+        [self rememberPerson:p];
+        [self finishLogin:p];
+        return;
+    }
 }
 
 @end
@@ -1084,7 +1507,11 @@ static void crashed(int sig, siginfo_t *info, void *context)
     int count = backtrace(frames, 48);
 
     ucontext_t *uc = context;
+#if defined(__arm64__)
+    void *pc = (void *)uc->uc_mcontext->__ss.__pc;
+#else
     void *pc = (void *)uc->uc_mcontext->__ss.__rip;
+#endif
     Dl_info at;
 
     fprintf(stderr, "loginwindow: signal %d at %p\n", sig, info->si_addr);
@@ -1094,7 +1521,11 @@ static void crashed(int sig, siginfo_t *info, void *context)
     else
         fprintf(stderr, "  pc %p\n", pc);
     // callers from the saved frame pointers
+#if defined(__arm64__)
+    void **fp = (void **)uc->uc_mcontext->__ss.__fp;
+#else
     void **fp = (void **)uc->uc_mcontext->__ss.__rbp;
+#endif
 
     for (int i = 0; i < 16 && fp != NULL && ((uintptr_t)fp & 7) == 0; i++) {
         void *ret = fp[1];

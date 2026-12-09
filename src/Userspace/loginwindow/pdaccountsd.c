@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,6 +146,22 @@ op_check(request *r)
 {
 	if (!authorized(r))
 		return fail(r, "The administrator name or password is incorrect.");
+	reply(r, 1, NULL);
+	return 0;
+}
+
+// a person's own password, for the fingerprint service before it enrolls a finger for them;
+// only root and that service may ask, and a wrong password costs the same two seconds
+static int
+op_verify_password(request *r)
+{
+	const char *user = pdac_get(r->m, "user"), *password = pdac_get(r->m, "password");
+	struct passwd *fp = getpwnam("_fingerprintd");
+
+	if (r->uid != 0 && (fp == NULL || r->uid != fp->pw_uid))
+		return fail(r, "Only the fingerprint service may check a password.");
+	if (user == NULL || !password_ok(user, password))
+		return fail(r, "The password is incorrect.");
 	reply(r, 1, NULL);
 	return 0;
 }
@@ -350,6 +367,8 @@ serve(int fd)
 		op_list(&r);
 	else if (strcmp(op, "check") == 0)
 		op_check(&r);
+	else if (strcmp(op, "verify_password") == 0)
+		op_verify_password(&r);
 	else if (strcmp(op, "passwd") == 0)
 		op_passwd(&r);
 	else if (strcmp(op, "add") == 0)
