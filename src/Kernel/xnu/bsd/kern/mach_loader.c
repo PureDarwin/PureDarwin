@@ -722,6 +722,58 @@ fourk_fatal_mode_enabled(void)
 #endif /* __ARM_MIXED_PAGE_SIZE__ */
 
 
+#if __ARM_MIXED_PAGE_SIZE__
+/*
+ * PureDarwin: an arm64 binary that links a page zero under 4GB asks for the low address space,
+ * which Wine and FEX need for Windows' fixed addresses and 4KB pages, so it gets a 4KB map.
+ */
+static bool
+pd_wants_4k_pages(struct image_params *imgp, struct mach_header *header)
+{
+	struct mach_header_64 *mh = (struct mach_header_64 *)header;
+	vm_size_t cmds_size, total;
+	char *buf;
+	int resid = 0;
+	uint32_t off, i;
+	bool wants = false;
+
+	if (header->magic != MH_MAGIC_64 || header->cputype != CPU_TYPE_ARM64) {
+		return false;
+	}
+	cmds_size = mh->sizeofcmds;
+	if (cmds_size == 0 || cmds_size > 0x10000 ||
+	    os_add_overflow(cmds_size, sizeof(*mh), &total) ||
+	    (off_t)total > imgp->ip_arch_size) {
+		return false;
+	}
+	buf = kalloc_data(total, Z_WAITOK);
+	if (buf == NULL) {
+		return false;
+	}
+	if (vn_rdwr(UIO_READ, imgp->ip_vp, buf, (int)total, imgp->ip_arch_offset, UIO_SYSSPACE, 0,
+	    vfs_context_ucred(imgp->ip_vfs_context), &resid, vfs_context_proc(imgp->ip_vfs_context)) != 0 || resid != 0) {
+		kfree_data(buf, total);
+		return false;
+	}
+	for (off = sizeof(*mh), i = 0; i < mh->ncmds && off + sizeof(struct load_command) <= total; i++) {
+		struct load_command *lc = (struct load_command *)(buf + off);
+		if (lc->cmdsize < sizeof(*lc) || off + lc->cmdsize > total) {
+			break;
+		}
+		if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(struct segment_command_64)) {
+			struct segment_command_64 *sc = (struct segment_command_64 *)lc;
+			if (strncmp(sc->segname, SEG_PAGEZERO, sizeof(sc->segname)) == 0) {
+				wants = sc->vmaddr == 0 && sc->vmsize != 0 && sc->vmsize < 0x100000000ULL;
+				break;
+			}
+		}
+		off += lc->cmdsize;
+	}
+	kfree_data(buf, total);
+	return wants;
+}
+#endif /* __ARM_MIXED_PAGE_SIZE__ */
+
 load_return_t
 load_machfile(
 	struct image_params     *imgp,
@@ -790,6 +842,12 @@ load_machfile(
 		}
 	}
 #endif /* __ARM_MIXED_PAGE_SIZE__ && XNU_TARGET_OS_OSX */
+
+#if __ARM_MIXED_PAGE_SIZE__
+	if (pd_wants_4k_pages(imgp, header)) {
+		pmap_flags |= PMAP_CREATE_FORCE_4K_PAGES;
+	}
+#endif /* __ARM_MIXED_PAGE_SIZE__ */
 
 	pmap = pmap_create_options(get_task_ledger(ledger_task),
 	    (vm_map_size_t) 0,
@@ -1089,7 +1147,12 @@ load_machfile(
 		enforce_hard_pagezero = false;
 	}
 #endif /* __ARM_MIXED_PAGE_SIZE__ */
-	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64)) {
+	/*
+	 * PureDarwin: a 4KB map is the one a binary gets for linking a page zero under 4GB (Wine maps its
+	 * shared user data at 0x7ffe0000), so only the one page floor above is enforced for it.
+	 */
+	if (enforce_hard_pagezero && result->is_64bit_addr && (header->cputype == CPU_TYPE_ARM64) &&
+	    vm_map_page_shift(map) != FOURK_PAGE_SHIFT) {
 		/* 64 bit ARM binary must have "hard page zero" of 4GB to cover the lower 32 bit address space */
 		if (vm_map_has_hard_pagezero(map, 0x100000000) == FALSE) {
 			imgp->ip_free_map = map;

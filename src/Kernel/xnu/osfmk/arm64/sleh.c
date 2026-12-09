@@ -659,7 +659,32 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
 
 
 
+	// the frame chain from the faulting fp, the debugger path after this can hang
+	// before it prints a backtrace
+	char frames[16 * 20 + 1] = "";
+	size_t used = 0;
+	uint64_t fp = state->fp;
+	for (int i = 0; i < 16 && fp != 0 && (fp & 0xf) == 0; i++) {
+		if (!ml_validate_nofault((vm_offset_t)fp, 16)) {
+			break;
+		}
+		uint64_t ret = ((uint64_t *)fp)[1];
+		used += snprintf(frames + used, sizeof(frames) - used, " 0x%llx",
+		    (unsigned long long)ret);
+		if (used >= sizeof(frames) - 1) {
+			break;
+		}
+		fp = ((uint64_t *)fp)[0];
+	}
+
+	// whether the kernel page tables map the fault address, against what this cpu's mmu sees
+	extern pmap_paddr_t kvtophys(vm_offset_t va);
+	unsigned long long far_hw = mmu_kvtop((vm_offset_t)state->far);
+	unsigned long long far_sw = kvtophys((vm_offset_t)state->far);
+
 	panic_plain("%s at pc 0x%016llx, lr 0x%016llx (saved state: %p%s)\n"
+	    "\t  far pa: mmu 0x%llx tables 0x%llx\n"
+	    "\t  frames:%s\n"
 	    "\t  x0:  0x%016llx x1:  0x%016llx  x2:  0x%016llx  x3:  0x%016llx\n"
 	    "\t  x4:  0x%016llx x5:  0x%016llx  x6:  0x%016llx  x7:  0x%016llx\n"
 	    "\t  x8:  0x%016llx x9:  0x%016llx  x10: 0x%016llx  x11: 0x%016llx\n"
@@ -669,7 +694,7 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
 	    "\t  x24: 0x%016llx x25: 0x%016llx  x26: 0x%016llx  x27: 0x%016llx\n"
 	    "\t  x28: 0x%016llx fp:  0x%016llx  lr:  0x%016llx  sp:  0x%016llx\n"
 	    "\t  pc:  0x%016llx cpsr: 0x%08x         esr: 0x%016llx  far: 0x%016llx\n",
-	    msg, state->pc, state->lr, ss, (ss_valid ? "" : " INVALID"),
+	    msg, state->pc, state->lr, ss, (ss_valid ? "" : " INVALID"), far_hw, far_sw, frames,
 	    state->x[0], state->x[1], state->x[2], state->x[3],
 	    state->x[4], state->x[5], state->x[6], state->x[7],
 	    state->x[8], state->x[9], state->x[10], state->x[11],
@@ -3825,6 +3850,9 @@ static uint32_t pd_sun50i_wdt_bark_intid = GIC_SPURIOUS_IRQ;
 // bring-up on a board whose only console is read after a reset: pd_panic_after=<s> panics
 // that long after boot, so a healthy kernel's log comes back too
 static TUNABLE(uint32_t, pd_panic_after, "pd_panic_after", 0);
+// pd_tick=1 prints a heartbeat a second for the first minute, to tell from a log read after a
+// reset whether timer interrupts were still arriving
+static TUNABLE(bool, pd_tick, "pd_tick", false);
 static uint64_t pd_panic_after_deadline;
 static bool pd_panic_after_fired;
 
@@ -4032,11 +4060,9 @@ sleh_irq(arm_saved_state_t *state)
 	}
 	if (intid == pd_sun50i_timer_intid) {
 		pd_sun50i_wdt_pet();
-		// bring-up heartbeat: one line a second for the first minute, so a log read after
-		// a reset shows whether timer interrupts were still arriving when it stopped
 		static uint64_t pd_beat_next;
 		static uint32_t pd_beats;
-		if (__improbable(pd_beats < 60 && mach_absolute_time() >= pd_beat_next)) {
+		if (__improbable(pd_tick && pd_beats < 60 && mach_absolute_time() >= pd_beat_next)) {
 			uint64_t second;
 			nanoseconds_to_absolutetime(NSEC_PER_SEC, &second);
 			pd_beat_next = mach_absolute_time() + second;

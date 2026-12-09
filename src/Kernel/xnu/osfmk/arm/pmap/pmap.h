@@ -109,7 +109,8 @@
 
 #if defined(__arm64__)
 
-#if defined(ARM_LARGE_MEMORY)
+/* 4 KiB pages map 1GB per L1 entry, so 4GB of DRAM takes 2 L1 and 2*4 L2 pages, past the 8 below */
+#if defined(ARM_LARGE_MEMORY) || !defined(__ARM_16K_PG__)
 /*
  * 2 L1 tables (Linear KVA and V=P), plus 2*16 L2 tables map up to (16*64GB) 1TB of DRAM
  * Upper limit on how many pages can be consumed by bootstrap page tables

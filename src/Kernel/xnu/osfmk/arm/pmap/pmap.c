@@ -4765,10 +4765,16 @@ pmap_switch_internal(
 
 #if __ARM_MIXED_PAGE_SIZE__
 	if (__improbable(do_commpage_flush)) {
+#if __ARM_RANGE_TLBI__
 		const uint64_t commpage_shift = cpu_data_ptr->commpage_page_shift;
 		const uint64_t rtlbi_param = generate_rtlbi_param((ppnum_t)_COMM_PAGE64_NESTING_SIZE >> commpage_shift,
 		    0, _COMM_PAGE64_NESTING_START, commpage_shift);
 		flush_core_tlb_allrange_async(rtlbi_param);
+#else
+		/* no range invalidate on this core (Cortex-A76): drop the whole local TLB */
+		do_asid_flush = false;
+		flush_core_tlb_async();
+#endif /* __ARM_RANGE_TLBI__ */
 	}
 #endif
 	if (__improbable(do_asid_flush)) {

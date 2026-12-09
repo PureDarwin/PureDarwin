@@ -395,6 +395,7 @@ fg_sendable(struct fileglob *fg)
 	case DTYPE_PIPE:
 	case DTYPE_PSXSHM:
 	case DTYPE_NETPOLICY:
+	case DTYPE_PDLFILE: /* a dma-buf or sync file of the drm stack, a compositor takes the client's buffer over a socket */
 		return (fg->fg_lflags & FG_CONFINED) == 0;
 
 	default:

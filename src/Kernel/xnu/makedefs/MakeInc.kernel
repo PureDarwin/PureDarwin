@@ -125,11 +125,29 @@ do_build_compile_commands_json: $(TARGET)/compile_commands.json
 #
 
 
+# PureDarwin: the kernel's types for dtrace come from these objects. Converting the whole
+# dSYM gives a type for every variant each unit saw, past the 32767 ids CTF has, so the
+# translators' structs (proc, thread, task, buf, vnode, mbuf, ip, tcp, socket, dtrace.h) are taken
+# from the units that define them. kernel.ctf.d holds one file per unit, both merges below
+# read them against the kernel's own symbols.
+PD_CTF_OBJECTS ?= kern_proc.o kern_exit.o kern_fork.o kern_sig.o kern_exec.o kern_descrip.o \
+	thread.o task.o sched_prim.o processor.o ipc_tt.o \
+	vfs_bio.o vfs_subr.o vfs_syscalls.o spec_vnops.o \
+	uipc_socket.o uipc_mbuf.o if.o ip_input.o ip_output.o ip6_output.o \
+	tcp_input.o tcp_subr.o udp_usrreq.o \
+	bsd_init.o dtrace.o dtrace_glue.o vm_pageout.o
+
 # Convert DWARF to CTF
 $(TARGET)/$(KERNEL_FILE_NAME).ctf: $(TARGET)/$(KERNEL_FILE_NAME).dSYM $(TARGET)/$(KERNEL_FILE_NAME).unstripped.noctf
 ifeq ($(DO_CTFMERGE),1)
 	@$(LOG_CTFCONVERT) "$(@F)"
-	$(_v)$(CTFCONVERT) -c -l xnu -u xnu -o $@ $(TARGET)/$(KERNEL_FILE_NAME).dSYM/Contents/Resources/DWARF/$(KERNEL_FILE_NAME)
+	$(_v)$(MKDIR) $@.d
+	$(_v)$(RM) $@ $@.d/*.ctf
+	$(_v)for ofile in $$($(CAT) $(addprefix $(TARGET)/,$(foreach component,$(COMPONENT_LIST),$(component)/$(CURRENT_KERNEL_CONFIG)/$(component).filelist))); do \
+		case " $(PD_CTF_OBJECTS) " in *" $$(basename $$ofile) "*) \
+			$(CTFCONVERT) -l xnu -o $@.d/$$(basename $$ofile .o).ctf $$ofile || exit 1;; \
+		esac; \
+	done
 endif
 	$(_v)$(TOUCH) $@
 
@@ -141,7 +159,7 @@ $(TARGET)/$(KERNEL_FILE_NAME): $(TARGET)/$(KERNEL_FILE_NAME).unstripped.noctf $(
 	$(_v)$(RM) $@.ctfdata
 ifeq ($(DO_CTFMERGE),1)
 	@$(LOG_CTFMERGE) "$(@F)"
-	$(_v)$(CTFMERGE) -l xnu -o $@ -Z $@.ctfdata $@.ctf
+	$(_v)$(CTFMERGE) -l xnu -o $@ -Z $@.ctfdata $@.ctf.d/*.ctf
 	$(_v)if [ -s $@.ctfdata ]; then                          \
 		$(LOG_CTFINSERT) "$(@F)";                            \
 		$(CTFINSERT) $@	$(ARCH_FLAGS_$(CURRENT_ARCH_CONFIG)) \
@@ -159,7 +177,7 @@ $(TARGET)/$(KERNEL_FILE_NAME).unstripped: $(TARGET)/$(KERNEL_FILE_NAME).ctf $(TA
 	$(_v)$(RM) $@.ctfdata
 ifeq ($(DO_CTFMERGE),1)
 	@$(LOG_CTFMERGE) "$(@F)"
-	$(_v)$(CTFMERGE) -l xnu -o $@ -Z $@.ctfdata $(TARGET)/$(KERNEL_FILE_NAME).ctf
+	$(_v)$(CTFMERGE) -l xnu -o $@ -Z $@.ctfdata $(TARGET)/$(KERNEL_FILE_NAME).ctf.d/*.ctf
 	$(_v)if [ -s $@.ctfdata ]; then                          \
 		$(LOG_CTFINSERT) "$(@F)";                            \
 		$(CTFINSERT) $@	$(ARCH_FLAGS_$(CURRENT_ARCH_CONFIG)) \

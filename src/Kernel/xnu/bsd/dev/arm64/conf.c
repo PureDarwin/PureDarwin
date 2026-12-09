@@ -215,7 +215,7 @@ struct cdevsw cdevsw[] = {
 	[12] = {
 		kmopen, kmclose, kmread, kmwrite,
 		kmioctl, nullstop, nullreset, km_tty, ttselect,
-		eno_mmap, eno_strat, eno_getc, eno_putc, 0
+		eno_mmap, eno_strat, eno_getc, eno_putc, D_TTY
 	},
 	[13 ... 63] = NO_CDEVICE,
 };

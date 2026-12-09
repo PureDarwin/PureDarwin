@@ -5737,6 +5737,7 @@ vm_map_protect_preflight(
 
 	if ((new_prot & VM_PROT_WRITE) &&
 	    (new_prot & VM_PROT_ALLEXEC) &&
+	    !map->pd_wx_ok &&
 #if XNU_TARGET_OS_OSX
 	    map->pmap != kernel_pmap &&
 	    (vm_map_cs_enforcement(map)
@@ -16183,6 +16184,15 @@ vm_map_is_alien(
 	vm_map_t map)
 {
 	return VM_MAP_IS_ALIEN(map);
+}
+
+void
+vm_map_set_pd_wx_ok(
+	vm_map_t map)
+{
+	vm_map_ilk_lock(map);
+	map->pd_wx_ok = true;
+	vm_map_ilk_unlock(map);
 }
 
 #if XNU_TARGET_OS_OSX

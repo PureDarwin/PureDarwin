@@ -31,10 +31,10 @@ else()
 endif()
 
 if(PUREDARWIN_ARM32)
-    # 32-bit ARM. Only board so far is BCM2835 (Raspberry Pi Zero, ARMv6).
+    # 32-bit ARM has no board at the moment, so the machine config must be given.
     set(XNU_ARCH_CONFIGS ARM)
     if(NOT DEFINED PUREDARWIN_ARM32_MACHINE_CONFIG)
-        set(PUREDARWIN_ARM32_MACHINE_CONFIG BCM2835)
+        message(FATAL_ERROR "32-bit ARM needs PUREDARWIN_ARM32_MACHINE_CONFIG")
     endif()
     set(XNU_MACHINE_CONFIGS MACHINE_CONFIGS=${PUREDARWIN_ARM32_MACHINE_CONFIG})
 elseif(PUREDARWIN_RISCV64)
@@ -136,6 +136,23 @@ foreach(_tool IN LISTS _xnu_darwin_host_tools)
         set(_xnu_path_${_tool} "")
     endif()
 endforeach()
+
+# ctfconvert, ctfmerge and ctf_insert built for the host, given as a directory: the kernel
+# then gets a dSYM and its CTF, which dtrace reads kernel types from
+set(PUREDARWIN_XNU_CTF_TOOLS "" CACHE PATH "Directory with host ctfconvert, ctfmerge and ctf_insert")
+if(PUREDARWIN_XNU_CTF_TOOLS)
+    set(_xnu_path_host_ctfconvert ${PUREDARWIN_XNU_CTF_TOOLS}/ctfconvert)
+    set(_xnu_path_host_ctfmerge ${PUREDARWIN_XNU_CTF_TOOLS}/ctfmerge)
+    set(_xnu_path_host_ctf_insert ${PUREDARWIN_XNU_CTF_TOOLS}/ctf_insert)
+    # the dSYM rule runs dsymutil through $(BASH), which nothing else sets here
+    find_program(_xnu_bash bash REQUIRED)
+    set(_xnu_ctf_flags BUILD_DSYM=1 DO_CTFMERGE=1 BASH=${_xnu_bash})
+    # the cross toolchain's xcrun finds them on PATH
+    set(_xnu_ctf_env "PATH=${PUREDARWIN_XNU_CTF_TOOLS}:$ENV{PATH}")
+else()
+    set(_xnu_ctf_flags BUILD_DSYM=0 DO_CTFMERGE=0)
+    set(_xnu_ctf_env "")
+endif()
 
 set(PUREDARWIN_XNU_KERNEL_CONFIG "RELEASE" CACHE STRING
     "XNU kernel configuration to build: RELEASE, DEVELOPMENT, DEBUG, or KASAN")
@@ -280,10 +297,10 @@ externalproject_add(xnu
             -P ${CMAKE_CURRENT_SOURCE_DIR}/preprocess_files.cmake
     COMMAND
         # kern.version names the source tag like Apple's builds, xnu-12377.121.6~1/RELEASE_X86_64
-        ${CMAKE_COMMAND} -E env LD=${XNU_LD_PATH} STRIP=${XNU_STRIP_PATH} PUREDARWIN_XNU_TAG=${PUREDARWIN_XNU_SOURCE_VERSION}~1 ${XNU_HOST_CC_ENV} --unset=CC --unset=CXX --unset=NM --unset=CTFCONVERT --unset=CTFMERGE --unset=CTFINSERT
+        ${CMAKE_COMMAND} -E env LD=${XNU_LD_PATH} STRIP=${XNU_STRIP_PATH} PUREDARWIN_XNU_TAG=${PUREDARWIN_XNU_SOURCE_VERSION}~1 ${XNU_HOST_CC_ENV} ${_xnu_ctf_env} --unset=CC --unset=CXX --unset=NM --unset=CTFCONVERT --unset=CTFMERGE --unset=CTFINSERT
         make ${XNU_MAKE_OUTPUT_SYNC_FLAG} -C <SOURCE_DIR> install ARCH_CONFIGS=${XNU_ARCH_CONFIGS} ${XNU_MACHINE_CONFIGS} ${XNU_LD_KERNEL_LIBS} BUILD_LTO=0
             RC_DARWIN_KERNEL_VERSION=${PUREDARWIN_DARWIN_KERNEL_VERSION}
-            BUILD_WERROR=0 BUILD_DSYM=0 PUREDARWIN_SKIP_SYMBOLSETS=1 DO_CTFMERGE=0 KERNEL_CONFIGS=${PUREDARWIN_XNU_KERNEL_CONFIG}
+            BUILD_WERROR=0 ${_xnu_ctf_flags} PUREDARWIN_SKIP_SYMBOLSETS=1 KERNEL_CONFIGS=${PUREDARWIN_XNU_KERNEL_CONFIG}
             SRCROOT=${CMAKE_CURRENT_SOURCE_DIR} OBJROOT=<BINARY_DIR>
             SYMROOT=${CMAKE_CURRENT_BINARY_DIR}/xnu_sym DSTROOT=${CMAKE_CURRENT_BINARY_DIR}/xnu
     INSTALL_COMMAND "" # installed during build

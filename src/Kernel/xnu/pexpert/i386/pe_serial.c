@@ -649,6 +649,12 @@ serial_init( void )
 	}
 }
 
+extern unsigned int kernel_debugger_entry_count;
+
+#define UART_PATIENCE_TICKS (1ULL << 27)    /* about 50 ms at 2.5 GHz */
+#define UART_STALL_TICKS    (1ULL << 31)    /* about a second */
+static uint64_t uart_stall_until;
+
 static void
 uart_putc(char c)
 {
@@ -656,8 +662,31 @@ uart_putc(char c)
 		pd_dbc_putc(c);
 	}
 	if (uart_initted && (legacy_uart_enabled || lpss_uart_enabled || pcie_uart_enabled)) {
-		while (!gPESF->tr0()) {
-			;       /* Wait until THR is empty. */
+		if (!gPESF->tr0()) {
+			if (kernel_debugger_entry_count > 0) {
+				while (!gPESF->tr0()) {
+					;       /* the debugger and panic output wait for the line as long as it takes */
+				}
+			} else {
+				/*
+				 * A line nobody reads (a VM whose serial socket is not drained, a cable pulled) never empties THR, and
+				 * the thread that drains the console ring would spin here with no end and hold up whatever wrote to
+				 * the console. Wait about 50 ms, then drop characters for about a second, checking THR once per
+				 * character, so a stalled console costs the writer almost nothing and output resumes by itself.
+				 */
+				uint64_t now = __builtin_ia32_rdtsc();
+
+				if (now < uart_stall_until) {
+					return;
+				}
+				while (!gPESF->tr0()) {
+					__builtin_ia32_pause();
+					if (__builtin_ia32_rdtsc() - now > UART_PATIENCE_TICKS) {
+						uart_stall_until = __builtin_ia32_rdtsc() + UART_STALL_TICKS;
+						return;
+					}
+				}
+			}
 		}
 		gPESF->td0(c);
 	}

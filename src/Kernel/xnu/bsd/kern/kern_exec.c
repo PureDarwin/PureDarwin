@@ -4213,6 +4213,13 @@ proc_apply_jit_and_vm_policies(struct image_params *imgp, proc_t p, task_t task)
 		vm_map_set_jumbo(get_task_map(task));
 	}
 
+#if CONFIG_MACF
+	/* Wine and the x86 translator under it need memory that is writable and executable at once */
+	if (IOTaskHasEntitlement(task, "com.apple.security.cs.allow-unsigned-executable-memory")) {
+		vm_map_set_pd_wx_ok(get_task_map(task));
+	}
+#endif /* CONFIG_MACF */
+
 	if (psa && psa->psa_max_addr) {
 		vm_map_set_max_addr(get_task_map(task), psa->psa_max_addr, false);
 	}

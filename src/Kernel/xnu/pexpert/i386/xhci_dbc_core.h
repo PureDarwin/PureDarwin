@@ -1,5 +1,5 @@
 // xhci_dbc_core.h - xHCI Debug Capability console core, shared by the EFI loader and the xnu kernel
-// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: BSD-2-Clause
 /*
  * Ported from the DbC work of Hiroki Sato for FreeBSD (xhci_dbc.c and the
  * loader's xhci_dbc_cons.c, branch stable-14-hrs-usbdbc), reworked into one

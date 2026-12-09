@@ -924,7 +924,7 @@ static inline bool
 VM_MAP_POLICY_WX_FAIL(
 	vm_map_t map __unused)
 {
-	if (VM_MAP_IS_ALIEN(map)) {
+	if (map->pd_wx_ok || VM_MAP_IS_ALIEN(map)) {
 		return false;
 	}
 	return true;
@@ -934,6 +934,9 @@ static inline bool
 VM_MAP_POLICY_WX_STRIP_X(
 	vm_map_t map __unused)
 {
+	if (map->pd_wx_ok) {
+		return false;
+	}
 	if (VM_MAP_IS_ALIEN(map)) {
 		return true;
 	}

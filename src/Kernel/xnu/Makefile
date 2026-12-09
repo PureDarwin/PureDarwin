@@ -37,6 +37,10 @@ UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Linux)
 	export SYSCTL_HW_PHYSICALCPU := $(shell grep -E '^core id' /proc/cpuinfo | sort -u | wc -l)
 	export SYSCTL_HW_LOGICALCPU  := $(shell grep -E '^processor' /proc/cpuinfo | sort -u | wc -l)
+	# arm64 Linux has no core id lines, a zero here makes the stripe grouping recurse forever
+	ifeq ($(SYSCTL_HW_PHYSICALCPU),0)
+		export SYSCTL_HW_PHYSICALCPU := $(SYSCTL_HW_LOGICALCPU)
+	endif
 else
 	export SYSCTL_HW_PHYSICALCPU := $(shell /usr/sbin/sysctl -n hw.physicalcpu)
 	export SYSCTL_HW_LOGICALCPU  := $(shell /usr/sbin/sysctl -n hw.logicalcpu)

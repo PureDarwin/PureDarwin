@@ -19,7 +19,11 @@
 #define __ARM_VFP__               4
 #define __ARM_COHERENT_CACHE__    1
 #define __ARM_DEBUG__             7
-#if !ARM_LARGE_MEMORY
+#ifndef PD_VIRT_4K
+/* 4KB user maps on the 16KB kernel, for Wine and FEX: the pmap reprograms TCR per map, which rules out the subpage L1 */
+#define ARM_PARAMETERIZED_PMAP    1
+#define __ARM_MIXED_PAGE_SIZE__   1
+#elif !ARM_LARGE_MEMORY
 #define __ARM64_PMAP_SUBPAGE_L1__ 1
 #endif
 #ifndef PD_VIRT_4K

@@ -9,6 +9,8 @@ target_compile_definitions(libfirehose_kernel PRIVATE
     KERNEL=1 DISPATCH_USE_DTRACE=0 OS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1
     OS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 OS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0)
 target_compile_options(libfirehose_kernel PRIVATE -mkernel -Wno-packed -Wno-error=implicit-function-declaration -Wno-implicit-function-declaration)
+# DWARF 2 like the rest of the kernel, the CTF tools stop at the first DWARF 5 unit in the dSYM
+target_compile_options(libfirehose_kernel PRIVATE -gdwarf-2)
 
 # XNU proper is compiled with the per-SoC MACHINE_FLAGS; this library is not,
 # so it takes the toolchain's default arm64 CPU, which is a much later core

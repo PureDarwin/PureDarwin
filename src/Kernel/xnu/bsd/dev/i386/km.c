@@ -77,6 +77,10 @@ kminit(void)
 	km_tty[0] = ttymalloc();
 	km_tty[0]->t_dev = makedev(12, 0);
 	initialized = 1;
+	// the console and km are struct tty drivers whose select records on the tty, so kevent
+	// EVFILT_READ/EVFILT_WRITE on a serial or framebuffer login works as it does on a pty
+	cdevsw_setkqueueok(0, &cdevsw[0], 0);
+	cdevsw_setkqueueok(12, &cdevsw[12], 0);
 }
 
 /*
