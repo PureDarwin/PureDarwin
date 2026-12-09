@@ -3,7 +3,7 @@
 , vanilla-dmz
 }:
 
-runCommand "puredarwin-cursor-theme" { } ''
+runCommand "puredarwin-cursor-theme" { meta.license = vanilla-dmz.meta.license; } ''
   mkdir -p "$out/usr/share/icons"
   cp -a ${vanilla-dmz}/share/icons/DMZ-White "$out/usr/share/icons/"
   chmod -R u+w "$out/usr/share/icons"

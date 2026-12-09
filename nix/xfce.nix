@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # XFCE desktop: the session manager, window manager, panel, settings daemon
 # and the applications that ship with them.
 #

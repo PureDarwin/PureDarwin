@@ -27,7 +27,7 @@
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
-# apple's Metal sample code (MIT, downloaded from developer.apple.com, sources unchanged) built for PureDarwin: storyboards read by AppKit's NSStoryboard, MTKView and MTKTextureLoader from PD's MetalKit,
+# apple's Metal sample code (Apple sample code licence, each zip's LICENSE.txt, downloaded from developer.apple.com, sources unchanged) built for PureDarwin: storyboards read by AppKit's NSStoryboard, MTKView and MTKTextureLoader from PD's MetalKit,
 # shaders compiled here by mslc, the MSL compiler Metal.framework uses for newLibraryWithSource:
 let
   sdk = "${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
@@ -54,6 +54,7 @@ stdenv.mkDerivation {
     root = ../../../src;
     fileset = lib.fileset.unions [
       ../../../src/Tools/pdmtl/objc/samples/source
+      ../../../src/Tools/pdmtl/objc/samples/damage
     ];
   };
 
@@ -121,6 +122,10 @@ stdenv.mkDerivation {
     # newLibraryWithSource: through the source cache and mslc
     $CC $OBJC -c Tools/pdmtl/objc/samples/source/main.m -o source.o
     $CXX $LINK source.o -o metal-source-test
+
+    # partial render target updates and shifted copies, checked against a CPU model
+    $CC $OBJC -c Tools/pdmtl/objc/samples/damage/main.m -o damage.o
+    $CXX $LINK damage.o -o metal-damage-test
     runHook postBuild
   '';
 
@@ -144,23 +149,33 @@ stdenv.mkDerivation {
     install -Dm644 tex-default.metallib $S/BasicTexturing.app/Contents/Resources/default.metallib
     install -Dm644 tex/Renderer/Image.tga $S/BasicTexturing.app/Contents/Resources/Image.tga
 
+    # each sample's licence as distributed in its zip (it covers the bundled meshes and textures too), and where it came from
+    origin() { # APP DIR TITLE URL
+      install -Dm644 $2/LICENSE.txt $S/$1.app/Contents/Resources/LICENSE.txt
+      printf '%s\nApple sample code "%s", unchanged\nSource: %s\nLicence: LICENSE.txt, as distributed with the sample\n' \
+        "$1" "$3" "$4" > $S/$1.app/Contents/Resources/ORIGIN.txt
+    }
+    origin OpenGLToMetal gl "Migrating OpenGL Code to Metal" ${openGLToMetal.url}
+    origin BasicTexturing tex "Creating and Sampling Textures" ${basicTexturing.url}
+
     # metal-source-test, its source compiled by mslc on the first newLibraryWithSource:
     install -Dm755 metal-source-test $S/MetalSourceTest.app/Contents/MacOS/metal-source-test
     install -Dm644 Tools/pdmtl/objc/samples/source/add.metal $S/MetalSourceTest.app/Contents/Resources/add.metal
 
+    install -Dm755 metal-damage-test $S/MetalDamageTest.app/Contents/MacOS/metal-damage-test
+
     # runners: venus, the window on Wayland when WAYLAND_DISPLAY is set
     mkdir -p $out/usr/local/bin
     for r in OpenGLToMetal:OpenGLToMetal:metal-opengl-to-metal BasicTexturing:BasicTexturing:metal-basic-texturing \
-             MetalSourceTest:metal-source-test:metal-source-test; do
+             MetalSourceTest:metal-source-test:metal-source-test \
+             MetalDamageTest:metal-damage-test:metal-damage-test; do
       IFS=: read -r name exe cmd <<< "$r"
       cat > $out/usr/local/bin/$cmd <<EOF
     #!/bin/sh
     # apple's Metal sample $name on PD (venus, AppKit window)
-    export AIRJITD_VULKAN=1 MESA_VK_WSI_DEBUG=sw
+    export AIRJITD_VULKAN=1
     export AIRJITD_CACHE=\''${AIRJITD_CACHE:-/var/tmp/metal-pd-cache}
     mkdir -p "\$AIRJITD_CACHE"
-    icd=/usr/share/vulkan/icd.d
-    [ -z "\$VK_DRIVER_FILES" ] && [ -f \$icd/virtio_icd.x86_64.json ] && export VK_DRIVER_FILES=\$icd/virtio_icd.x86_64.json
     exec $S/$name.app/Contents/MacOS/$exe "\$@"
     EOF
       sed -i "s|$out||" $out/usr/local/bin/$cmd
@@ -172,7 +187,7 @@ stdenv.mkDerivation {
   dontFixup = true;
 
   meta = with lib; {
-    description = "Apple's Metal sample code (MIT) built unchanged for PureDarwin's Metal, MetalKit and AppKit";
+    description = "Apple's Metal sample code (Apple sample code licence) built unchanged for PureDarwin's Metal, MetalKit and AppKit";
     license = licenses.mit;
     platforms = platforms.unix;
   };

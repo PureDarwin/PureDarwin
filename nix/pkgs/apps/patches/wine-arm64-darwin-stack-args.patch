@@ -1,0 +1,690 @@
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index 97ad705..aeaf35b 100644
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -343,7 +343,7 @@ ALL_SYSCALLS
+ DEFINE_SYSCALL(NtAcceptConnectPort, (HANDLE *handle, ULONG id, LPC_MESSAGE *msg, BOOLEAN accept, LPC_SECTION_WRITE *write, LPC_SECTION_READ *read))
+ DEFINE_SYSCALL(NtAccessCheck, (PSECURITY_DESCRIPTOR descr, HANDLE token, ACCESS_MASK access, GENERIC_MAPPING *mapping, PRIVILEGE_SET *privs, ULONG *retlen, ULONG *access_granted, NTSTATUS *access_status))
+ DEFINE_SYSCALL(NtAccessCheckAndAuditAlarm, (UNICODE_STRING *subsystem, HANDLE handle, UNICODE_STRING *typename, UNICODE_STRING *objectname, PSECURITY_DESCRIPTOR descr, ACCESS_MASK access, GENERIC_MAPPING *mapping, BOOLEAN creation, ACCESS_MASK *access_granted, NTSTATUS *access_status, BOOLEAN *onclose))
+-DEFINE_SYSCALL(NtAccessCheckByTypeAndAuditAlarm, (UNICODE_STRING *subsystem, HANDLE handle, UNICODE_STRING *typename, UNICODE_STRING *objectname, PSECURITY_DESCRIPTOR descr, PSID sid, ACCESS_MASK access, AUDIT_EVENT_TYPE audit_type, ULONG flags, OBJECT_TYPE_LIST *obj_list, ULONG list_len, GENERIC_MAPPING *mapping, BOOLEAN creation, ACCESS_MASK *access_granted, NTSTATUS *access_status, BOOLEAN *onclose))
++DEFINE_SYSCALL(NtAccessCheckByTypeAndAuditAlarm, (UNICODE_STRING *subsystem, HANDLE handle, UNICODE_STRING *typename, UNICODE_STRING *objectname, PSECURITY_DESCRIPTOR descr, PSID sid, ACCESS_MASK access, AUDIT_EVENT_TYPE audit_type, ULONG_PTR flags, OBJECT_TYPE_LIST *obj_list, ULONG_PTR list_len, GENERIC_MAPPING *mapping, ULONG_PTR creation, ACCESS_MASK *access_granted, NTSTATUS *access_status, BOOLEAN *onclose))
+ DEFINE_SYSCALL(NtAddAtom, (const WCHAR *name, ULONG length, RTL_ATOM *atom))
+ DEFINE_SYSCALL(NtAdjustGroupsToken, (HANDLE token, BOOLEAN reset, TOKEN_GROUPS *groups, ULONG length, TOKEN_GROUPS *prev, ULONG *retlen))
+ DEFINE_SYSCALL(NtAdjustPrivilegesToken, (HANDLE token, BOOLEAN disable, TOKEN_PRIVILEGES *privs, DWORD length, TOKEN_PRIVILEGES *prev, DWORD *retlen))
+@@ -378,7 +378,7 @@ DEFINE_SYSCALL(NtConvertBetweenAuxiliaryCounterAndPerformanceCounter, (ULONG fla
+ DEFINE_SYSCALL(NtCreateDebugObject, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, ULONG flags))
+ DEFINE_SYSCALL(NtCreateDirectoryObject, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr))
+ DEFINE_SYSCALL(NtCreateEvent, (HANDLE *handle, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr, EVENT_TYPE type, BOOLEAN state))
+-DEFINE_SYSCALL(NtCreateFile, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, LARGE_INTEGER *alloc_size, ULONG attributes, ULONG sharing, ULONG disposition, ULONG options, void *ea_buffer, ULONG ea_length))
++DEFINE_SYSCALL(NtCreateFile, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, LARGE_INTEGER *alloc_size, ULONG attributes, ULONG sharing, ULONG disposition, ULONG_PTR options, void *ea_buffer, ULONG_PTR ea_length))
+ DEFINE_SYSCALL(NtCreateIoCompletion, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, ULONG threads))
+ DEFINE_SYSCALL(NtCreateJobObject, (HANDLE *handle, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr))
+ DEFINE_SYSCALL(NtCreateKey, (HANDLE *key, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr, ULONG index, const UNICODE_STRING *class, ULONG options, ULONG *dispos))
+@@ -387,7 +387,7 @@ DEFINE_SYSCALL(NtCreateKeyedEvent, (HANDLE *handle, ACCESS_MASK access, const OB
+ DEFINE_SYSCALL(NtCreateLowBoxToken, (HANDLE *token_handle, HANDLE token, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, SID *sid, ULONG count, SID_AND_ATTRIBUTES *capabilities, ULONG handle_count, HANDLE *handle))
+ DEFINE_SYSCALL(NtCreateMailslotFile, (HANDLE *handle, ULONG access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, ULONG options, ULONG quota, ULONG msg_size, LARGE_INTEGER *timeout))
+ DEFINE_SYSCALL(NtCreateMutant, (HANDLE *handle, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr, BOOLEAN owned))
+-DEFINE_SYSCALL(NtCreateNamedPipeFile, (HANDLE *handle, ULONG access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, ULONG sharing, ULONG dispo, ULONG options, ULONG pipe_type, ULONG read_mode, ULONG completion_mode, ULONG max_inst, ULONG inbound_quota, ULONG outbound_quota, LARGE_INTEGER *timeout))
++DEFINE_SYSCALL(NtCreateNamedPipeFile, (HANDLE *handle, ULONG access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, ULONG sharing, ULONG dispo, ULONG options, ULONG pipe_type, ULONG_PTR read_mode, ULONG_PTR completion_mode, ULONG_PTR max_inst, ULONG_PTR inbound_quota, ULONG_PTR outbound_quota, LARGE_INTEGER *timeout))
+ DEFINE_SYSCALL(NtCreatePagingFile, (UNICODE_STRING *name, LARGE_INTEGER *min_size, LARGE_INTEGER *max_size, LARGE_INTEGER *actual_size))
+ DEFINE_SYSCALL(NtCreatePort, (HANDLE *handle, OBJECT_ATTRIBUTES *attr, ULONG info_len, ULONG data_len, ULONG *reserved))
+ DEFINE_SYSCALL(NtCreateProcessEx, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, HANDLE parent, ULONG flags, HANDLE section, HANDLE debug, HANDLE token, ULONG reserved))
+@@ -408,7 +408,7 @@ DEFINE_SYSCALL(NtDeleteAtom, (RTL_ATOM atom))
+ DEFINE_SYSCALL(NtDeleteFile, (OBJECT_ATTRIBUTES *attr))
+ DEFINE_SYSCALL(NtDeleteKey, (HANDLE key))
+ DEFINE_SYSCALL(NtDeleteValueKey, (HANDLE key, const UNICODE_STRING *name))
+-DEFINE_SYSCALL(NtDeviceIoControlFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG out_size))
++DEFINE_SYSCALL(NtDeviceIoControlFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG_PTR out_size))
+ DEFINE_SYSCALL(NtDisplayString, (UNICODE_STRING *string))
+ DEFINE_SYSCALL(NtDuplicateObject, (HANDLE source_process, HANDLE source, HANDLE dest_process, HANDLE *dest, ACCESS_MASK access, ULONG attributes, ULONG options))
+ DEFINE_SYSCALL(NtDuplicateToken, (HANDLE token, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, BOOLEAN effective_only, TOKEN_TYPE type, HANDLE *handle))
+@@ -423,7 +423,7 @@ DEFINE_SYSCALL(NtFlushKey, (HANDLE key))
+ DEFINE_SYSCALL(NtFlushProcessWriteBuffers, (void))
+ DEFINE_SYSCALL(NtFlushVirtualMemory, (HANDLE process, LPCVOID *addr_ptr, SIZE_T *size_ptr, ULONG unknown))
+ DEFINE_WRAPPED_SYSCALL(NtFreeVirtualMemory, (HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr, ULONG type))
+-DEFINE_SYSCALL(NtFsControlFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG out_size))
++DEFINE_SYSCALL(NtFsControlFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG_PTR out_size))
+ DEFINE_WRAPPED_SYSCALL(NtGetContextThread, (HANDLE handle, ARM64_NT_CONTEXT *context))
+ DEFINE_SYSCALL_(ULONG, NtGetCurrentProcessorNumber, (void))
+ DEFINE_SYSCALL(NtGetNextProcess, (HANDLE process, ACCESS_MASK access, ULONG attributes, ULONG flags, HANDLE *handle))
+@@ -440,7 +440,7 @@ DEFINE_SYSCALL(NtLoadDriver, (const UNICODE_STRING *name))
+ DEFINE_SYSCALL(NtLoadKey, (const OBJECT_ATTRIBUTES *attr, OBJECT_ATTRIBUTES *file))
+ DEFINE_SYSCALL(NtLoadKey2, (const OBJECT_ATTRIBUTES *attr, OBJECT_ATTRIBUTES *file, ULONG flags))
+ DEFINE_SYSCALL(NtLoadKeyEx, (const OBJECT_ATTRIBUTES *attr, OBJECT_ATTRIBUTES *file, ULONG flags, HANDLE trustkey, HANDLE event, ACCESS_MASK access, HANDLE *roothandle, IO_STATUS_BLOCK *iostatus))
+-DEFINE_SYSCALL(NtLockFile, (HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, void* apc_user, IO_STATUS_BLOCK *io_status, LARGE_INTEGER *offset, LARGE_INTEGER *count, ULONG *key, BOOLEAN dont_wait, BOOLEAN exclusive))
++DEFINE_SYSCALL(NtLockFile, (HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, void* apc_user, IO_STATUS_BLOCK *io_status, LARGE_INTEGER *offset, LARGE_INTEGER *count, ULONG *key, ULONG_PTR dont_wait, ULONG_PTR exclusive))
+ DEFINE_SYSCALL(NtLockVirtualMemory, (HANDLE process, PVOID *addr, SIZE_T *size, ULONG unknown))
+ DEFINE_SYSCALL(NtMakePermanentObject, (HANDLE handle))
+ DEFINE_SYSCALL(NtMakeTemporaryObject, (HANDLE handle))
+@@ -448,8 +448,8 @@ DEFINE_SYSCALL(NtMapUserPhysicalPagesScatter, (void **addr, SIZE_T count, ULONG_
+ DEFINE_WRAPPED_SYSCALL(NtMapViewOfSection, (HANDLE handle, HANDLE process, PVOID *addr_ptr, ULONG_PTR zero_bits, SIZE_T commit_size, const LARGE_INTEGER *offset_ptr, SIZE_T *size_ptr, SECTION_INHERIT inherit, ULONG alloc_type, ULONG protect))
+ DEFINE_WRAPPED_SYSCALL(NtMapViewOfSectionEx, (HANDLE handle, HANDLE process, PVOID *addr_ptr, const LARGE_INTEGER *offset_ptr, SIZE_T *size_ptr, ULONG alloc_type, ULONG protect, MEM_EXTENDED_PARAMETER *parameters, ULONG count))
+ DEFINE_SYSCALL(NtNotifyChangeDirectoryFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *iosb, void *buffer, ULONG buffer_size, ULONG filter, BOOLEAN subtree))
+-DEFINE_SYSCALL(NtNotifyChangeKey, (HANDLE key, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG filter, BOOLEAN subtree, void *buffer, ULONG length, BOOLEAN async))
+-DEFINE_SYSCALL(NtNotifyChangeMultipleKeys, (HANDLE key, ULONG count, OBJECT_ATTRIBUTES *attr, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG filter, BOOLEAN subtree, void *buffer, ULONG length, BOOLEAN async))
++DEFINE_SYSCALL(NtNotifyChangeKey, (HANDLE key, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG filter, BOOLEAN subtree, void *buffer, ULONG_PTR length, ULONG_PTR async))
++DEFINE_SYSCALL(NtNotifyChangeMultipleKeys, (HANDLE key, ULONG count, OBJECT_ATTRIBUTES *attr, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG filter, ULONG_PTR subtree, void *buffer, ULONG_PTR length, ULONG_PTR async))
+ DEFINE_SYSCALL(NtOpenDirectoryObject, (HANDLE *handle, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr))
+ DEFINE_SYSCALL(NtOpenEvent, (HANDLE *handle, ACCESS_MASK access, const OBJECT_ATTRIBUTES *attr))
+ DEFINE_SYSCALL(NtOpenFile, (HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, ULONG sharing, ULONG options))
+@@ -478,7 +478,7 @@ DEFINE_SYSCALL(NtPulseEvent, (HANDLE handle, LONG *prev_state))
+ DEFINE_SYSCALL(NtQueryAttributesFile, (const OBJECT_ATTRIBUTES *attr, FILE_BASIC_INFORMATION *info))
+ DEFINE_SYSCALL(NtQueryDefaultLocale, (BOOLEAN user, LCID *lcid))
+ DEFINE_SYSCALL(NtQueryDefaultUILanguage, (LANGID *lang))
+-DEFINE_SYSCALL(NtQueryDirectoryFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc_routine, void *apc_context, IO_STATUS_BLOCK *io, void *buffer, ULONG length, FILE_INFORMATION_CLASS info_class, BOOLEAN single_entry, UNICODE_STRING *mask, BOOLEAN restart_scan))
++DEFINE_SYSCALL(NtQueryDirectoryFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc_routine, void *apc_context, IO_STATUS_BLOCK *io, void *buffer, ULONG length, FILE_INFORMATION_CLASS info_class, ULONG_PTR single_entry, UNICODE_STRING *mask, ULONG_PTR restart_scan))
+ DEFINE_SYSCALL(NtQueryDirectoryObject, (HANDLE handle, DIRECTORY_BASIC_INFORMATION *buffer, ULONG size, BOOLEAN single_entry, BOOLEAN restart, ULONG *context, ULONG *ret_size))
+ DEFINE_SYSCALL(NtQueryEaFile, (HANDLE handle, IO_STATUS_BLOCK *io, void *buffer, ULONG length, BOOLEAN single_entry, void *list, ULONG list_len, ULONG *index, BOOLEAN restart))
+ DEFINE_SYSCALL(NtQueryEvent, (HANDLE handle, EVENT_INFORMATION_CLASS class, void *info, ULONG len, ULONG *ret_len))
+@@ -729,8 +729,8 @@ static void notify_map_view_of_section( HANDLE handle, void *addr, SIZE_T size,
+ NTSTATUS SYSCALL_API NtMapViewOfSection( HANDLE handle, HANDLE process, PVOID *addr_ptr,
+                                          ULONG_PTR zero_bits, SIZE_T commit_size,
+                                          const LARGE_INTEGER *offset, SIZE_T *size_ptr,
+-                                         SECTION_INHERIT inherit, ULONG alloc_type, ULONG protect )
+-{
++                                         SECTION_INHERIT inherit, ULONG_PTR alloc_type, ULONG_PTR protect )
++{ alloc_type = (ULONG)alloc_type; protect = (ULONG)protect;
+     NTSTATUS status = syscall_NtMapViewOfSection( handle, process, addr_ptr, zero_bits, commit_size,
+                                                   offset, size_ptr, inherit, alloc_type, protect );
+ 
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 42c8253..d22fe73 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2853,9 +2853,9 @@ static unsigned int get_cached_dir_data( HANDLE handle, struct dir_data **data_r
+  */
+ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc_routine,
+                                       void *apc_context, IO_STATUS_BLOCK *io, void *buffer, ULONG length,
+-                                      FILE_INFORMATION_CLASS info_class, BOOLEAN single_entry,
+-                                      UNICODE_STRING *mask, BOOLEAN restart_scan )
+-{
++                                      FILE_INFORMATION_CLASS info_class, ULONG_PTR single_entry,
++                                      UNICODE_STRING *mask, ULONG_PTR restart_scan )
++{ single_entry = (ULONG)single_entry; restart_scan = (ULONG)restart_scan;
+     int cwd, fd, needs_close;
+     enum server_fd_type type;
+     struct dir_data *data;
+@@ -4588,8 +4588,8 @@ NTSTATUS open_unix_file( HANDLE *handle, const char *unix_name, ACCESS_MASK acce
+ NTSTATUS WINAPI NtCreateFile( HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr,
+                               IO_STATUS_BLOCK *io, LARGE_INTEGER *alloc_size,
+                               ULONG attributes, ULONG sharing, ULONG disposition,
+-                              ULONG options, void *ea_buffer, ULONG ea_length )
+-{
++                              ULONG_PTR options, void *ea_buffer, ULONG_PTR ea_length )
++{ options = (ULONG)options; ea_length = (ULONG)ea_length;
+     OBJECT_ATTRIBUTES new_attr;
+     UNICODE_STRING nt_name;
+     char *unix_name = NULL;
+@@ -4736,10 +4736,10 @@ NTSTATUS WINAPI NtCreateMailslotFile( HANDLE *handle, ULONG access, OBJECT_ATTRI
+  */
+ NTSTATUS WINAPI NtCreateNamedPipeFile( HANDLE *handle, ULONG access, OBJECT_ATTRIBUTES *attr,
+                                        IO_STATUS_BLOCK *io, ULONG sharing, ULONG dispo, ULONG options,
+-                                       ULONG pipe_type, ULONG read_mode, ULONG completion_mode,
+-                                       ULONG max_inst, ULONG inbound_quota, ULONG outbound_quota,
++                                       ULONG pipe_type, ULONG_PTR read_mode, ULONG_PTR completion_mode,
++                                       ULONG_PTR max_inst, ULONG_PTR inbound_quota, ULONG_PTR outbound_quota,
+                                        LARGE_INTEGER *timeout )
+-{
++{ read_mode = (ULONG)read_mode; completion_mode = (ULONG)completion_mode; max_inst = (ULONG)max_inst; inbound_quota = (ULONG)inbound_quota; outbound_quota = (ULONG)outbound_quota;
+     unsigned int status;
+     data_size_t len;
+     struct object_attributes *objattr;
+@@ -6564,8 +6564,8 @@ NTSTATUS WINAPI NtWriteFileGather( HANDLE file, HANDLE event, PIO_APC_ROUTINE ap
+  */
+ NTSTATUS WINAPI NtDeviceIoControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+                                        IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size,
+-                                       void *out_buffer, ULONG out_size )
+-{
++                                       void *out_buffer, ULONG_PTR out_size )
++{ out_size = (ULONG)out_size;
+     ULONG device = (code >> 16);
+     NTSTATUS status = STATUS_NOT_SUPPORTED;
+ 
+@@ -6650,8 +6650,8 @@ static void ignore_server_ioctl_struct_holes( ULONG code, const void *in_buffer,
+  */
+ NTSTATUS WINAPI NtFsControlFile( HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+                                  IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size,
+-                                 void *out_buffer, ULONG out_size )
+-{
++                                 void *out_buffer, ULONG_PTR out_size )
++{ out_size = (ULONG)out_size;
+     unsigned int options;
+     int fd, needs_close;
+     ULONG_PTR size = 0;
+@@ -6903,8 +6903,8 @@ NTSTATUS WINAPI NtCancelSynchronousIoFile( HANDLE handle, IO_STATUS_BLOCK *io, I
+  */
+ NTSTATUS WINAPI NtLockFile( HANDLE file, HANDLE event, PIO_APC_ROUTINE apc, void* apc_user,
+                             IO_STATUS_BLOCK *io_status, LARGE_INTEGER *offset,
+-                            LARGE_INTEGER *count, ULONG *key, BOOLEAN dont_wait, BOOLEAN exclusive )
+-{
++                            LARGE_INTEGER *count, ULONG *key, ULONG_PTR dont_wait, ULONG_PTR exclusive )
++{ dont_wait = (ULONG)dont_wait; exclusive = (ULONG)exclusive;
+     static int warn;
+     unsigned int ret;
+     HANDLE handle;
+diff --git a/dlls/ntdll/unix/registry.c b/dlls/ntdll/unix/registry.c
+index 24515d4..4cae95a 100644
+--- a/dlls/ntdll/unix/registry.c
++++ b/dlls/ntdll/unix/registry.c
+@@ -622,9 +622,9 @@ NTSTATUS WINAPI NtDeleteValueKey( HANDLE key, const UNICODE_STRING *name )
+  */
+ NTSTATUS WINAPI NtNotifyChangeMultipleKeys( HANDLE key, ULONG count, OBJECT_ATTRIBUTES *attr,
+                                             HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+-                                            IO_STATUS_BLOCK *io, ULONG filter, BOOLEAN subtree,
+-                                            void *buffer, ULONG length, BOOLEAN async )
+-{
++                                            IO_STATUS_BLOCK *io, ULONG filter, ULONG_PTR subtree,
++                                            void *buffer, ULONG_PTR length, ULONG_PTR async )
++{ subtree = (ULONG)subtree; length = (ULONG)length; async = (ULONG)async;
+     unsigned int ret;
+ 
+     TRACE( "(%p,%u,%p,%p,%p,%p,%p,0x%08x, 0x%08x,%p,0x%08x,0x%08x)\n",
+@@ -666,8 +666,8 @@ NTSTATUS WINAPI NtNotifyChangeMultipleKeys( HANDLE key, ULONG count, OBJECT_ATTR
+  */
+ NTSTATUS WINAPI NtNotifyChangeKey( HANDLE key, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context,
+                                    IO_STATUS_BLOCK *io, ULONG filter, BOOLEAN subtree,
+-                                   void *buffer, ULONG length, BOOLEAN async )
+-{
++                                   void *buffer, ULONG_PTR length, ULONG_PTR async )
++{ length = (ULONG)length; async = (ULONG)async;
+     return NtNotifyChangeMultipleKeys( key, 0, NULL, event, apc, apc_context,
+                                        io, filter, subtree, buffer, length, async );
+ }
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+index 949af82..cfa101f 100644
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -960,12 +960,12 @@ NTSTATUS WINAPI NtAccessCheckAndAuditAlarm( UNICODE_STRING *subsystem, HANDLE ha
+ NTSTATUS WINAPI NtAccessCheckByTypeAndAuditAlarm( UNICODE_STRING *subsystem, HANDLE handle,
+                                                   UNICODE_STRING *typename, UNICODE_STRING *objectname,
+                                                   PSECURITY_DESCRIPTOR descr, PSID sid, ACCESS_MASK access,
+-                                                  AUDIT_EVENT_TYPE audit_type, ULONG flags,
+-                                                  OBJECT_TYPE_LIST *obj_list, ULONG list_len,
+-                                                  GENERIC_MAPPING *mapping, BOOLEAN creation,
++                                                  AUDIT_EVENT_TYPE audit_type, ULONG_PTR flags,
++                                                  OBJECT_TYPE_LIST *obj_list, ULONG_PTR list_len,
++                                                  GENERIC_MAPPING *mapping, ULONG_PTR creation,
+                                                   ACCESS_MASK *access_granted, NTSTATUS *access_status,
+                                                   BOOLEAN *onclose )
+-{
++{ flags = (ULONG)flags; list_len = (ULONG)list_len; creation = (ULONG)creation;
+     FIXME( "(%s, %p, %s, %s, %p, 0x%08x, %u, %x, %p, %u, %p, %d, %p, %p, %p), stub\n",
+            debugstr_us(subsystem), handle, debugstr_us(typename), debugstr_us(objectname),
+            descr, access, audit_type, flags, obj_list, list_len,
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 111849d..255608c 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6206,8 +6206,8 @@ NTSTATUS WINAPI NtUnlockVirtualMemory( HANDLE process, PVOID *addr, SIZE_T *size
+  */
+ NTSTATUS WINAPI NtMapViewOfSection( HANDLE handle, HANDLE process, PVOID *addr_ptr, ULONG_PTR zero_bits,
+                                     SIZE_T commit_size, const LARGE_INTEGER *offset_ptr, SIZE_T *size_ptr,
+-                                    SECTION_INHERIT inherit, ULONG alloc_type, ULONG protect )
+-{
++                                    SECTION_INHERIT inherit, ULONG_PTR alloc_type, ULONG_PTR protect )
++{ alloc_type = (ULONG)alloc_type; protect = (ULONG)protect;
+     unsigned int res;
+     SIZE_T mask = granularity_mask;
+     LARGE_INTEGER offset;
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index 7721d3b..59c2194 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -574,8 +574,8 @@ BOOL WINAPI NtGdiPatBlt( HDC hdc, INT left, INT top, INT width, INT height, DWOR
+  *           NtGdiBitBlt    (win32u.@)
+  */
+ BOOL WINAPI NtGdiBitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT height,
+-                         HDC hdc_src, INT x_src, INT y_src, DWORD rop, DWORD bk_color, FLONG fl )
+-{
++                         HDC hdc_src, INT x_src, INT y_src, ULONG_PTR rop, ULONG_PTR bk_color, ULONG_PTR fl )
++{ rop = (DWORD)rop; bk_color = (DWORD)bk_color; fl = (FLONG)fl;
+     return NtGdiStretchBlt( hdc_dst, x_dst, y_dst, width, height,
+                             hdc_src, x_src, y_src, width, height, rop, bk_color );
+ }
+@@ -585,9 +585,9 @@ BOOL WINAPI NtGdiBitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT heigh
+  *           NtGdiStretchBlt    (win32u.@)
+  */
+ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT heightDst,
+-                             HDC hdcSrc, INT xSrc, INT ySrc, INT widthSrc, INT heightSrc,
+-                             DWORD rop, COLORREF bk_color )
+-{
++                             HDC hdcSrc, INT xSrc, INT ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                             ULONG_PTR rop, ULONG_PTR bk_color )
++{ widthSrc = (INT)widthSrc; heightSrc = (INT)heightSrc; rop = (DWORD)rop; bk_color = (COLORREF)bk_color;
+     BOOL ret = FALSE;
+     DC *dcDst, *dcSrc;
+ 
+@@ -646,8 +646,8 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+  */
+ BOOL WINAPI NtGdiMaskBlt( HDC hdcDest, INT nXDest, INT nYDest, INT nWidth, INT nHeight,
+                           HDC hdcSrc, INT nXSrc, INT nYSrc, HBITMAP hbmMask,
+-                          INT xMask, INT yMask, DWORD dwRop, DWORD bk_color )
+-{
++                          ULONG_PTR xMask, ULONG_PTR yMask, ULONG_PTR dwRop, ULONG_PTR bk_color )
++{ xMask = (INT)xMask; yMask = (INT)yMask; dwRop = (DWORD)dwRop; bk_color = (DWORD)bk_color;
+     HBITMAP hBitmap1, hOldBitmap1, hBitmap2, hOldBitmap2;
+     HDC hDC1, hDC2;
+     HBRUSH hbrMask, hbrDst, hbrTmp;
+@@ -842,9 +842,9 @@ BOOL WINAPI NtGdiMaskBlt( HDC hdcDest, INT nXDest, INT nYDest, INT nWidth, INT n
+  *           NtGdiTransparentBlt    (win32u.@)
+  */
+ BOOL WINAPI NtGdiTransparentBlt( HDC hdcDest, int xDest, int yDest, int widthDest, int heightDest,
+-                                 HDC hdcSrc, int xSrc, int ySrc, int widthSrc, int heightSrc,
+-                                 UINT crTransparent )
+-{
++                                 HDC hdcSrc, int xSrc, int ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                                 ULONG_PTR crTransparent )
++{ widthSrc = (int)widthSrc; heightSrc = (int)heightSrc; crTransparent = (UINT)crTransparent;
+     BOOL ret = FALSE;
+     HDC hdcWork;
+     HBITMAP bmpWork;
+@@ -960,9 +960,9 @@ error:
+  *           NtGdiAlphaBlend   (win32u.@)
+  */
+ BOOL WINAPI NtGdiAlphaBlend( HDC hdcDst, int xDst, int yDst, int widthDst, int heightDst,
+-                             HDC hdcSrc, int xSrc, int ySrc, int widthSrc, int heightSrc,
+-                             DWORD blend_func, HANDLE xform )
+-{
++                             HDC hdcSrc, int xSrc, int ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                             ULONG_PTR blend_func, HANDLE xform )
++{ widthSrc = (int)widthSrc; heightSrc = (int)heightSrc; blend_func = (DWORD)blend_func;
+     BLENDFUNCTION blendFunction = *(BLENDFUNCTION *)&blend_func;
+     BOOL ret = FALSE;
+     DC *dcDst, *dcSrc;
+@@ -1038,9 +1038,9 @@ BOOL WINAPI NtGdiAlphaBlend( HDC hdcDst, int xDst, int yDst, int widthDst, int h
+  *           NtGdiPlgBlt    (win32u.@)
+  */
+ BOOL WINAPI NtGdiPlgBlt( HDC hdcDest, const POINT *lpPoint, HDC hdcSrc, INT nXSrc, INT nYSrc,
+-                         INT nWidth, INT nHeight, HBITMAP hbmMask, INT xMask, INT yMask,
+-                         DWORD bk_color )
+-{
++                         INT nWidth, INT nHeight, HBITMAP hbmMask, ULONG_PTR xMask, ULONG_PTR yMask,
++                         ULONG_PTR bk_color )
++{ xMask = (INT)xMask; yMask = (INT)yMask; bk_color = (DWORD)bk_color;
+     DWORD prev_mode;
+     /* parallelogram coords */
+     POINT plg[3];
+diff --git a/dlls/win32u/dib.c b/dlls/win32u/dib.c
+index e803583..6cf864c 100644
+--- a/dlls/win32u/dib.c
++++ b/dlls/win32u/dib.c
+@@ -626,10 +626,10 @@ done:
+  *           NtGdiStretchDIBitsInternal   (win32u.@)
+  */
+ INT WINAPI NtGdiStretchDIBitsInternal( HDC hdc, INT xDst, INT yDst, INT widthDst, INT heightDst,
+-                                       INT xSrc, INT ySrc, INT widthSrc, INT heightSrc,
+-                                       const void *bits, const BITMAPINFO *bmi, UINT coloruse,
+-                                       DWORD rop, UINT max_info, UINT max_bits, HANDLE xform )
+-{
++                                       INT xSrc, INT ySrc, INT widthSrc, ULONG_PTR heightSrc,
++                                       const void *bits, const BITMAPINFO *bmi, ULONG_PTR coloruse,
++                                       ULONG_PTR rop, ULONG_PTR max_info, ULONG_PTR max_bits, HANDLE xform )
++{ heightSrc = (INT)heightSrc; coloruse = (UINT)coloruse; rop = (DWORD)rop; max_info = (UINT)max_info; max_bits = (UINT)max_bits;
+     char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     BITMAPINFO *info = (BITMAPINFO *)buffer;
+     PHYSDEV physdev;
+@@ -886,10 +886,10 @@ done:
+  */
+ INT WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT xDest, INT yDest, DWORD cx,
+                                            DWORD cy, INT xSrc, INT ySrc, UINT startscan,
+-                                           UINT lines, const void *bits, const BITMAPINFO *bmi,
+-                                           UINT coloruse, UINT max_bits, UINT max_info,
+-                                           BOOL xform_coords, HANDLE xform )
+-{
++                                           ULONG_PTR lines, const void *bits, const BITMAPINFO *bmi,
++                                           ULONG_PTR coloruse, ULONG_PTR max_bits, ULONG_PTR max_info,
++                                           ULONG_PTR xform_coords, HANDLE xform )
++{ lines = (UINT)lines; coloruse = (UINT)coloruse; max_bits = (UINT)max_bits; max_info = (UINT)max_info; xform_coords = (BOOL)xform_coords;
+     char buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     BITMAPINFO *info = (BITMAPINFO *)buffer;
+     PHYSDEV physdev;
+diff --git a/dlls/win32u/main.c b/dlls/win32u/main.c
+index c0482ba..f26749c 100644
+--- a/dlls/win32u/main.c
++++ b/dlls/win32u/main.c
+@@ -70,8 +70,8 @@ INT SYSCALL_API NtGdiAddFontResourceW( const WCHAR *str, ULONG size, ULONG files
+ }
+ 
+ BOOL SYSCALL_API NtGdiAlphaBlend( HDC hdcDst, int xDst, int yDst, int widthDst, int heightDst,
+-                                  HDC hdcSrc, int xSrc, int ySrc, int widthSrc, int heightSrc,
+-                                  DWORD blend_func, HANDLE xform )
++                                  HDC hdcSrc, int xSrc, int ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                                  ULONG_PTR blend_func, HANDLE xform )
+ {
+     SYSCALL_FUNC( NtGdiAlphaBlend );
+ }
+@@ -82,7 +82,7 @@ BOOL SYSCALL_API NtGdiAngleArc( HDC hdc, INT x, INT y, DWORD dwRadius, DWORD sta
+ }
+ 
+ BOOL SYSCALL_API NtGdiArcInternal( UINT type, HDC hdc, INT left, INT top, INT right,
+-                                   INT bottom, INT xstart, INT ystart, INT xend, INT yend )
++                                   INT bottom, INT xstart, INT ystart, ULONG_PTR xend, ULONG_PTR yend )
+ {
+     SYSCALL_FUNC( NtGdiArcInternal );
+ }
+@@ -93,7 +93,7 @@ BOOL SYSCALL_API NtGdiBeginPath( HDC hdc )
+ }
+ 
+ BOOL SYSCALL_API NtGdiBitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT height,
+-                              HDC hdc_src, INT x_src, INT y_src, DWORD rop, DWORD bk_color, FLONG fl )
++                              HDC hdc_src, INT x_src, INT y_src, ULONG_PTR rop, ULONG_PTR bk_color, ULONG_PTR fl )
+ {
+     SYSCALL_FUNC( NtGdiBitBlt );
+ }
+@@ -839,7 +839,7 @@ ULONG SYSCALL_API NtGdiMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const
+ 
+ BOOL SYSCALL_API NtGdiMaskBlt( HDC hdcDest, INT nXDest, INT nYDest, INT nWidth, INT nHeight,
+                                HDC hdcSrc, INT nXSrc, INT nYSrc, HBITMAP hbmMask,
+-                               INT xMask, INT yMask, DWORD dwRop, DWORD bk_color )
++                               ULONG_PTR xMask, ULONG_PTR yMask, ULONG_PTR dwRop, ULONG_PTR bk_color )
+ {
+     SYSCALL_FUNC( NtGdiMaskBlt );
+ }
+@@ -882,8 +882,8 @@ HRGN SYSCALL_API NtGdiPathToRegion( HDC hdc )
+ }
+ 
+ BOOL SYSCALL_API NtGdiPlgBlt( HDC hdcDest, const POINT *lpPoint, HDC hdcSrc, INT nXSrc, INT nYSrc,
+-                              INT nWidth, INT nHeight, HBITMAP hbmMask, INT xMask, INT yMask,
+-                              DWORD bk_color )
++                              INT nWidth, INT nHeight, HBITMAP hbmMask, ULONG_PTR xMask, ULONG_PTR yMask,
++                              ULONG_PTR bk_color )
+ {
+     SYSCALL_FUNC( NtGdiPlgBlt );
+ }
+@@ -1026,9 +1026,9 @@ BOOL SYSCALL_API NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca )
+ 
+ INT SYSCALL_API NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT xDest, INT yDest, DWORD cx,
+                                                 DWORD cy, INT xSrc, INT ySrc, UINT startscan,
+-                                                UINT lines, const void *bits, const BITMAPINFO *bmi,
+-                                                UINT coloruse, UINT max_bits, UINT max_info,
+-                                                BOOL xform_coords, HANDLE xform )
++                                                ULONG_PTR lines, const void *bits, const BITMAPINFO *bmi,
++                                                ULONG_PTR coloruse, ULONG_PTR max_bits, ULONG_PTR max_info,
++                                                ULONG_PTR xform_coords, HANDLE xform )
+ {
+     SYSCALL_FUNC( NtGdiSetDIBitsToDeviceInternal );
+ }
+@@ -1100,16 +1100,16 @@ INT SYSCALL_API NtGdiStartPage( HDC hdc )
+ }
+ 
+ BOOL SYSCALL_API NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT heightDst,
+-                                  HDC hdcSrc, INT xSrc, INT ySrc, INT widthSrc, INT heightSrc,
+-                                  DWORD rop, COLORREF bk_color )
++                                  HDC hdcSrc, INT xSrc, INT ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                                  ULONG_PTR rop, ULONG_PTR bk_color )
+ {
+     SYSCALL_FUNC( NtGdiStretchBlt );
+ }
+ 
+ INT SYSCALL_API NtGdiStretchDIBitsInternal( HDC hdc, INT xDst, INT yDst, INT widthDst, INT heightDst,
+-                                            INT xSrc, INT ySrc, INT widthSrc, INT heightSrc,
+-                                            const void *bits, const BITMAPINFO *bmi, UINT coloruse,
+-                                            DWORD rop, UINT max_info, UINT max_bits, HANDLE xform )
++                                            INT xSrc, INT ySrc, INT widthSrc, ULONG_PTR heightSrc,
++                                            const void *bits, const BITMAPINFO *bmi, ULONG_PTR coloruse,
++                                            ULONG_PTR rop, ULONG_PTR max_info, ULONG_PTR max_bits, HANDLE xform )
+ {
+     SYSCALL_FUNC( NtGdiStretchDIBitsInternal );
+ }
+@@ -1136,8 +1136,8 @@ BOOL SYSCALL_API NtGdiTransformPoints( HDC hdc, const POINT *points_in, POINT *p
+ }
+ 
+ BOOL SYSCALL_API NtGdiTransparentBlt( HDC hdcDest, int xDest, int yDest, int widthDest, int heightDest,
+-                                      HDC hdcSrc, int xSrc, int ySrc, int widthSrc, int heightSrc,
+-                                      UINT crTransparent )
++                                      HDC hdcSrc, int xSrc, int ySrc, ULONG_PTR widthSrc, ULONG_PTR heightSrc,
++                                      ULONG_PTR crTransparent )
+ {
+     SYSCALL_FUNC( NtGdiTransparentBlt );
+ }
+@@ -1338,9 +1338,9 @@ HMENU SYSCALL_API NtUserCreatePopupMenu(void)
+ 
+ HWND SYSCALL_API NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+                                        UNICODE_STRING *version, UNICODE_STRING *window_name,
+-                                       DWORD style, INT x, INT y, INT cx, INT cy,
++                                       DWORD style, INT x, INT y, INT cx, ULONG_PTR cy,
+                                        HWND parent, HMENU menu, HINSTANCE instance, void *params,
+-                                       DWORD flags, HINSTANCE client_instance, const WCHAR *class, BOOL ansi )
++                                       ULONG_PTR flags, HINSTANCE client_instance, const WCHAR *class, ULONG_PTR ansi )
+ {
+     SYSCALL_FUNC( NtUserCreateWindowEx );
+ }
+@@ -2500,7 +2500,7 @@ BOOL SYSCALL_API NtUserUpdateInputContext( HIMC handle, UINT attr, UINT_PTR valu
+ 
+ BOOL SYSCALL_API NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_dst, const SIZE *size,
+                                             HDC hdc_src, const POINT *pts_src, COLORREF key,
+-                                            const BLENDFUNCTION *blend, DWORD flags, const RECT *dirty )
++                                            const BLENDFUNCTION *blend, ULONG_PTR flags, const RECT *dirty )
+ {
+     SYSCALL_FUNC( NtUserUpdateLayeredWindow );
+ }
+diff --git a/dlls/win32u/painting.c b/dlls/win32u/painting.c
+index ee643b7..9bc0618 100644
+--- a/dlls/win32u/painting.c
++++ b/dlls/win32u/painting.c
+@@ -304,8 +304,8 @@ BOOL WINAPI NtGdiMoveTo( HDC hdc, INT x, INT y, POINT *pt )
+  *           NtGdiArcInternal    (win32u.@)
+  */
+ BOOL WINAPI NtGdiArcInternal( UINT type, HDC hdc, INT left, INT top, INT right,
+-                              INT bottom, INT xstart, INT ystart, INT xend, INT yend )
+-{
++                              INT bottom, INT xstart, INT ystart, ULONG_PTR xend, ULONG_PTR yend )
++{ xend = (INT)xend; yend = (INT)yend;
+     PHYSDEV physdev;
+     BOOL ret;
+     DC *dc;
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 4bceb90..f383eff 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2549,8 +2549,8 @@ BOOL WINAPI NtUserSetLayeredWindowAttributes( HWND hwnd, COLORREF key, BYTE alph
+  */
+ BOOL WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_dst, const SIZE *size,
+                                        HDC hdc_src, const POINT *pts_src, COLORREF key,
+-                                       const BLENDFUNCTION *blend, DWORD flags, const RECT *dirty )
+-{
++                                       const BLENDFUNCTION *blend, ULONG_PTR flags, const RECT *dirty )
++{ flags = (DWORD)flags;
+     DWORD swp_flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+     BYTE source_alpha = blend ? blend->SourceConstantAlpha : 0xff;
+     struct window_rects new_rects;
+@@ -5634,10 +5634,10 @@ static void map_dpi_create_struct( CREATESTRUCTW *cs, UINT dpi_to )
+  */
+ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+                                   UNICODE_STRING *version, UNICODE_STRING *window_name,
+-                                  DWORD style, INT x, INT y, INT cx, INT cy,
++                                  DWORD style, INT x, INT y, INT cx, ULONG_PTR cy,
+                                   HWND parent, HMENU menu, HINSTANCE class_instance, void *params,
+-                                  DWORD flags, HINSTANCE instance, const WCHAR *class, BOOL ansi )
+-{
++                                  ULONG_PTR flags, HINSTANCE instance, const WCHAR *class, ULONG_PTR ansi )
++{ cy = (INT)cy; flags = (DWORD)flags; ansi = (BOOL)ansi;
+     WCHAR base_nameW[MAX_ATOM_LEN + 1];
+     UINT win_dpi, context;
+     struct window_surface *surface;
+diff --git a/include/ntgdi.h b/include/ntgdi.h
+index 8d89b31..006d607 100644
+--- a/include/ntgdi.h
++++ b/include/ntgdi.h
+@@ -296,15 +296,15 @@ W32KAPI HANDLE   WINAPI NtGdiAddFontMemResourceEx( void *ptr, DWORD size, void *
+ W32KAPI INT      WINAPI NtGdiAddFontResourceW( const WCHAR *str, ULONG size, ULONG files, DWORD flags,
+                                                DWORD tid, void *dv );
+ W32KAPI BOOL     WINAPI NtGdiAlphaBlend( HDC hdc_dst, int x_dst, int y_dst, int width_dst, int height_dst,
+-                                         HDC hdc_src, int x_src, int y_src, int width_src, int height_src,
+-                                         DWORD blend_function, HANDLE xform );
++                                         HDC hdc_src, int x_src, int y_src, ULONG_PTR width_src, ULONG_PTR height_src,
++                                         ULONG_PTR blend_function, HANDLE xform );
+ W32KAPI BOOL     WINAPI NtGdiAngleArc( HDC hdc, INT x, INT y, DWORD radius, DWORD start_angle,
+                                        DWORD sweep_angle );
+ W32KAPI BOOL     WINAPI NtGdiArcInternal( UINT type, HDC hdc, INT left, INT top, INT right, INT bottom,
+-                                          INT xstart, INT ystart, INT xend, INT yend );
++                                          INT xstart, INT ystart, ULONG_PTR xend, ULONG_PTR yend );
+ W32KAPI BOOL     WINAPI NtGdiBeginPath( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiBitBlt( HDC hdc_dst, INT x_dst, INT y_dst, INT width, INT height, HDC hdc_src,
+-                                     INT x_src, INT y_src, DWORD rop, DWORD bk_color, FLONG fl );
++                                     INT x_src, INT y_src, ULONG_PTR rop, ULONG_PTR bk_color, ULONG_PTR fl );
+ W32KAPI BOOL     WINAPI NtGdiCancelDC( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiCloseFigure( HDC hdc );
+ W32KAPI INT      WINAPI NtGdiCombineRgn( HRGN dest, HRGN src1, HRGN src2, INT mode );
+@@ -431,7 +431,7 @@ W32KAPI BOOL     WINAPI NtGdiLineTo( HDC hdc, INT x, INT y );
+ W32KAPI ULONG    WINAPI NtGdiMakeFontDir( DWORD embed, BYTE *buffer, UINT size, const WCHAR *path, UINT len );
+ W32KAPI BOOL     WINAPI NtGdiMaskBlt( HDC hdc, INT x_dst, INT y_dst, INT width_dst, INT height_dst,
+                                       HDC hdc_src, INT x_src, INT y_src, HBITMAP mask,
+-                                      INT x_mask, INT y_mask, DWORD rop, DWORD bk_color );
++                                      ULONG_PTR x_mask, ULONG_PTR y_mask, ULONG_PTR rop, ULONG_PTR bk_color );
+ W32KAPI BOOL     WINAPI NtGdiModifyWorldTransform( HDC hdc, const XFORM *xform, DWORD mode );
+ W32KAPI BOOL     WINAPI NtGdiMoveTo( HDC hdc, INT x, INT y, POINT *pt );
+ W32KAPI INT      WINAPI NtGdiOffsetClipRgn( HDC hdc, INT x, INT y );
+@@ -442,8 +442,8 @@ W32KAPI HDC      WINAPI NtGdiOpenDCW( UNICODE_STRING *device, const DEVMODEW *de
+ W32KAPI BOOL     WINAPI NtGdiPatBlt( HDC hdc, INT left, INT top, INT width, INT height, DWORD rop );
+ W32KAPI HRGN     WINAPI NtGdiPathToRegion( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiPlgBlt( HDC hdc, const POINT *point, HDC hdc_src, INT x_src, INT y_src,
+-                                     INT width, INT height, HBITMAP mask, INT x_mask, INT y_mask,
+-                                     DWORD bk_color );
++                                     INT width, INT height, HBITMAP mask, ULONG_PTR x_mask, ULONG_PTR y_mask,
++                                     ULONG_PTR bk_color );
+ W32KAPI BOOL     WINAPI NtGdiPolyDraw(HDC hdc, const POINT *points, const BYTE *types, DWORD count );
+ W32KAPI ULONG    WINAPI NtGdiPolyPolyDraw( HDC hdc, const POINT *points, const ULONG *counts,
+                                            DWORD count, UINT function );
+@@ -478,9 +478,9 @@ W32KAPI UINT     WINAPI NtGdiSetBoundsRect( HDC hdc, const RECT *rect, UINT flag
+ W32KAPI BOOL     WINAPI NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca );
+ W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
+                                                         DWORD cy, INT x_src, INT y_src, UINT startscan,
+-                                                        UINT lines, const void *bits, const BITMAPINFO *bmi,
+-                                                        UINT coloruse, UINT max_bits, UINT max_info,
+-                                                        BOOL xform_coords, HANDLE xform );
++                                                        ULONG_PTR lines, const void *bits, const BITMAPINFO *bmi,
++                                                        ULONG_PTR coloruse, ULONG_PTR max_bits, ULONG_PTR max_info,
++                                                        ULONG_PTR xform_coords, HANDLE xform );
+ W32KAPI BOOL     WINAPI NtGdiSetDeviceGammaRamp( HDC hdc, void *ptr );
+ W32KAPI DWORD    WINAPI NtGdiSetLayout( HDC hdc, LONG wox, DWORD layout );
+ W32KAPI BOOL     WINAPI NtGdiSetMagicColors( HDC hdc, DWORD magic, ULONG index );
+@@ -496,19 +496,19 @@ W32KAPI BOOL     WINAPI NtGdiSetVirtualResolution( HDC hdc, DWORD horz_res, DWOR
+ W32KAPI INT      WINAPI NtGdiStartDoc( HDC hdc, const DOCINFOW *doc, BOOL *banding, INT job );
+ W32KAPI INT      WINAPI NtGdiStartPage( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiStretchBlt( HDC hdc, INT x_dst, INT y_dst, INT width_dst, INT height_dst,
+-                                         HDC hdc_src, INT x_src, INT y_src, INT width_src, INT height_src,
+-                                         DWORD rop, COLORREF bk_color );
++                                         HDC hdc_src, INT x_src, INT y_src, ULONG_PTR width_src, ULONG_PTR height_src,
++                                         ULONG_PTR rop, ULONG_PTR bk_color );
+ W32KAPI INT      WINAPI NtGdiStretchDIBitsInternal( HDC hdc, INT x_dst, INT y_dst, INT width_dst,
+                                                     INT height_dst, INT x_src, INT y_src, INT width_src,
+-                                                    INT height_src, const void *bits, const BITMAPINFO *bmi,
+-                                                    UINT coloruse, DWORD rop, UINT max_info, UINT max_bits,
++                                                    ULONG_PTR height_src, const void *bits, const BITMAPINFO *bmi,
++                                                    ULONG_PTR coloruse, ULONG_PTR rop, ULONG_PTR max_info, ULONG_PTR max_bits,
+                                                     HANDLE xform );
+ W32KAPI BOOL     WINAPI NtGdiStrokeAndFillPath( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiStrokePath( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiSwapBuffers( HDC hdc );
+ W32KAPI BOOL     WINAPI NtGdiTransparentBlt( HDC hdc, int x_dst, int y_dst, int width_dst, int height_dst,
+-                                             HDC hdc_src, int x_src, int y_src, int width_src, int height_src,
+-                                             UINT color );
++                                             HDC hdc_src, int x_src, int y_src, ULONG_PTR width_src, ULONG_PTR height_src,
++                                             ULONG_PTR color );
+ W32KAPI BOOL     WINAPI NtGdiTransformPoints( HDC hdc, const POINT *points_in, POINT *points_out,
+                                               INT count, UINT mode );
+ W32KAPI BOOL     WINAPI NtGdiUnrealizeObject( HGDIOBJ obj );
+diff --git a/include/ntuser.h b/include/ntuser.h
+index ce1b18f..ea6834b 100644
+--- a/include/ntuser.h
++++ b/include/ntuser.h
+@@ -793,9 +793,9 @@ W32KAPI HMENU   WINAPI NtUserCreateMenu(void);
+ W32KAPI HMENU   WINAPI NtUserCreatePopupMenu(void);
+ W32KAPI HWND    WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
+                                              UNICODE_STRING *version, UNICODE_STRING *window_name,
+-                                             DWORD style, INT x, INT y, INT cx, INT cy,
++                                             DWORD style, INT x, INT y, INT cx, ULONG_PTR cy,
+                                              HWND parent, HMENU menu, HINSTANCE instance, void *params,
+-                                             DWORD flags, HINSTANCE client_instance, const WCHAR *class, BOOL ansi );
++                                             ULONG_PTR flags, HINSTANCE client_instance, const WCHAR *class, ULONG_PTR ansi );
+ W32KAPI HWINSTA WINAPI NtUserCreateWindowStation( OBJECT_ATTRIBUTES *attr, ACCESS_MASK mask, ULONG arg3,
+                                                   ULONG arg4, ULONG arg5, ULONG arg6, ULONG arg7 );
+ W32KAPI HDWP    WINAPI NtUserDeferWindowPosAndBand( HDWP hdwp, HWND hwnd, HWND after, INT x, INT y,
+@@ -1055,7 +1055,7 @@ W32KAPI BOOL    WINAPI NtUserUnregisterHotKey( HWND hwnd, INT id );
+ W32KAPI BOOL    WINAPI NtUserUpdateInputContext( HIMC handle, UINT attr, UINT_PTR value );
+ W32KAPI BOOL    WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_dst, const SIZE *size,
+                                                   HDC hdc_src, const POINT *pts_src, COLORREF key,
+-                                                  const BLENDFUNCTION *blend, DWORD flags, const RECT *dirty );
++                                                  const BLENDFUNCTION *blend, ULONG_PTR flags, const RECT *dirty );
+ W32KAPI BOOL    WINAPI NtUserValidateRect( HWND hwnd, const RECT *rect );
+ W32KAPI BOOL    WINAPI NtUserValidateRgn( HWND hwnd, HRGN hrgn );
+ W32KAPI WORD    WINAPI NtUserVkKeyScanEx( WCHAR chr, HKL layout );
+diff --git a/include/winternl.h b/include/winternl.h
+index 80c295f..e714486 100644
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4557,7 +4557,7 @@ NTSYSAPI NTSTATUS  WINAPI LdrUnregisterDllNotification(void*);
+ NTSYSAPI NTSTATUS  WINAPI NtAcceptConnectPort(PHANDLE,ULONG,PLPC_MESSAGE,BOOLEAN,PLPC_SECTION_WRITE,PLPC_SECTION_READ);
+ NTSYSAPI NTSTATUS  WINAPI NtAccessCheck(PSECURITY_DESCRIPTOR,HANDLE,ACCESS_MASK,PGENERIC_MAPPING,PPRIVILEGE_SET,PULONG,PULONG,NTSTATUS*);
+ NTSYSAPI NTSTATUS  WINAPI NtAccessCheckAndAuditAlarm(UNICODE_STRING*,HANDLE,UNICODE_STRING*,UNICODE_STRING*,PSECURITY_DESCRIPTOR,ACCESS_MASK,GENERIC_MAPPING*,BOOLEAN,ACCESS_MASK*,NTSTATUS*,BOOLEAN*);
+-NTSYSAPI NTSTATUS  WINAPI NtAccessCheckByTypeAndAuditAlarm(UNICODE_STRING*,HANDLE,UNICODE_STRING*,UNICODE_STRING*,PSECURITY_DESCRIPTOR,PSID,ACCESS_MASK,AUDIT_EVENT_TYPE,ULONG,OBJECT_TYPE_LIST*,ULONG,GENERIC_MAPPING*,BOOLEAN,ACCESS_MASK*,NTSTATUS*,BOOLEAN*);
++NTSYSAPI NTSTATUS  WINAPI NtAccessCheckByTypeAndAuditAlarm(UNICODE_STRING*,HANDLE,UNICODE_STRING*,UNICODE_STRING*,PSECURITY_DESCRIPTOR,PSID,ACCESS_MASK,AUDIT_EVENT_TYPE,ULONG_PTR,OBJECT_TYPE_LIST*,ULONG_PTR,GENERIC_MAPPING*,ULONG_PTR,ACCESS_MASK*,NTSTATUS*,BOOLEAN*);
+ NTSYSAPI NTSTATUS  WINAPI NtAddAtom(const WCHAR*,ULONG,RTL_ATOM*);
+ NTSYSAPI NTSTATUS  WINAPI NtAdjustGroupsToken(HANDLE,BOOLEAN,PTOKEN_GROUPS,ULONG,PTOKEN_GROUPS,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtAdjustPrivilegesToken(HANDLE,BOOLEAN,PTOKEN_PRIVILEGES,DWORD,PTOKEN_PRIVILEGES,PDWORD);
+@@ -4592,7 +4592,7 @@ NTSYSAPI NTSTATUS  WINAPI NtCreateDebugObject(HANDLE*,ACCESS_MASK,OBJECT_ATTRIBU
+ NTSYSAPI NTSTATUS  WINAPI NtCreateDirectoryObject(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateEvent(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES *,EVENT_TYPE,BOOLEAN);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateEventPair(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES);
+-NTSYSAPI NTSTATUS  WINAPI NtCreateFile(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG,PVOID,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtCreateFile(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,PLARGE_INTEGER,ULONG,ULONG,ULONG,ULONG_PTR,PVOID,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateIoCompletion(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateJobObject(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES*);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateKey(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES*,ULONG,const UNICODE_STRING*,ULONG,PULONG);
+@@ -4601,7 +4601,7 @@ NTSYSAPI NTSTATUS  WINAPI NtCreateKeyedEvent(HANDLE*,ACCESS_MASK,const OBJECT_AT
+ NTSYSAPI NTSTATUS  WINAPI NtCreateLowBoxToken(HANDLE*,HANDLE,ACCESS_MASK,OBJECT_ATTRIBUTES*,SID*,ULONG,SID_AND_ATTRIBUTES*,ULONG,HANDLE*);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateMailslotFile(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG,ULONG,PLARGE_INTEGER);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateMutant(HANDLE*,ACCESS_MASK,const OBJECT_ATTRIBUTES*,BOOLEAN);
+-NTSYSAPI NTSTATUS  WINAPI NtCreateNamedPipeFile(PHANDLE,ULONG,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG,ULONG,ULONG,ULONG,ULONG,ULONG,ULONG,ULONG,PLARGE_INTEGER);
++NTSYSAPI NTSTATUS  WINAPI NtCreateNamedPipeFile(PHANDLE,ULONG,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,ULONG,ULONG,ULONG,ULONG,ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR,ULONG_PTR,PLARGE_INTEGER);
+ NTSYSAPI NTSTATUS  WINAPI NtCreatePagingFile(PUNICODE_STRING,PLARGE_INTEGER,PLARGE_INTEGER,PLARGE_INTEGER);
+ NTSYSAPI NTSTATUS  WINAPI NtCreatePort(PHANDLE,POBJECT_ATTRIBUTES,ULONG,ULONG,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtCreateProcess(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,HANDLE,BOOLEAN,HANDLE,HANDLE,HANDLE);
+@@ -4623,7 +4623,7 @@ NTSYSAPI NTSTATUS  WINAPI NtDeleteAtom(RTL_ATOM);
+ NTSYSAPI NTSTATUS  WINAPI NtDeleteFile(POBJECT_ATTRIBUTES);
+ NTSYSAPI NTSTATUS  WINAPI NtDeleteKey(HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtDeleteValueKey(HANDLE,const UNICODE_STRING *);
+-NTSYSAPI NTSTATUS  WINAPI NtDeviceIoControlFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,PVOID,ULONG,PVOID,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtDeviceIoControlFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,PVOID,ULONG,PVOID,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtDisplayString(PUNICODE_STRING);
+ NTSYSAPI NTSTATUS  WINAPI NtDuplicateObject(HANDLE,HANDLE,HANDLE,PHANDLE,ACCESS_MASK,ULONG,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtDuplicateToken(HANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,BOOLEAN,TOKEN_TYPE,PHANDLE);
+@@ -4640,7 +4640,7 @@ NTSYSAPI NTSTATUS  WINAPI NtFlushProcessWriteBuffers(void);
+ NTSYSAPI NTSTATUS  WINAPI NtFlushVirtualMemory(HANDLE,LPCVOID*,SIZE_T*,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtFlushWriteBuffer(VOID);
+ NTSYSAPI NTSTATUS  WINAPI NtFreeVirtualMemory(HANDLE,PVOID*,SIZE_T*,ULONG);
+-NTSYSAPI NTSTATUS  WINAPI NtFsControlFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,PVOID,ULONG,PVOID,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtFsControlFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,PVOID,ULONG,PVOID,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtGetContextThread(HANDLE,CONTEXT*);
+ NTSYSAPI ULONG     WINAPI NtGetCurrentProcessorNumber(void);
+ NTSYSAPI ULONG     WINAPI NtGetCurrentProcessorNumberEx(PROCESSOR_NUMBER*);
+@@ -4662,15 +4662,15 @@ NTSYSAPI NTSTATUS  WINAPI NtLoadDriver(const UNICODE_STRING *);
+ NTSYSAPI NTSTATUS  WINAPI NtLoadKey(const OBJECT_ATTRIBUTES *,OBJECT_ATTRIBUTES *);
+ NTSYSAPI NTSTATUS  WINAPI NtLoadKey2(const OBJECT_ATTRIBUTES *,OBJECT_ATTRIBUTES *,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtLoadKeyEx(const OBJECT_ATTRIBUTES *,OBJECT_ATTRIBUTES *,ULONG,HANDLE,HANDLE,ACCESS_MASK,HANDLE *,IO_STATUS_BLOCK *);
+-NTSYSAPI NTSTATUS  WINAPI NtLockFile(HANDLE,HANDLE,PIO_APC_ROUTINE,void*,PIO_STATUS_BLOCK,PLARGE_INTEGER,PLARGE_INTEGER,ULONG*,BOOLEAN,BOOLEAN);
++NTSYSAPI NTSTATUS  WINAPI NtLockFile(HANDLE,HANDLE,PIO_APC_ROUTINE,void*,PIO_STATUS_BLOCK,PLARGE_INTEGER,PLARGE_INTEGER,ULONG*,ULONG_PTR,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtLockVirtualMemory(HANDLE,PVOID*,SIZE_T*,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtMakePermanentObject(HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtMakeTemporaryObject(HANDLE);
+-NTSYSAPI NTSTATUS  WINAPI NtMapViewOfSection(HANDLE,HANDLE,PVOID*,ULONG_PTR,SIZE_T,const LARGE_INTEGER*,SIZE_T*,SECTION_INHERIT,ULONG,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtMapViewOfSection(HANDLE,HANDLE,PVOID*,ULONG_PTR,SIZE_T,const LARGE_INTEGER*,SIZE_T*,SECTION_INHERIT,ULONG_PTR,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtMapViewOfSectionEx(HANDLE,HANDLE,PVOID*,const LARGE_INTEGER*,SIZE_T*,ULONG,ULONG,MEM_EXTENDED_PARAMETER*,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeDirectoryFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,ULONG,BOOLEAN);
+-NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeKey(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,BOOLEAN,PVOID,ULONG,BOOLEAN);
+-NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeMultipleKeys(HANDLE,ULONG,OBJECT_ATTRIBUTES*,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,BOOLEAN,PVOID,ULONG,BOOLEAN);
++NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeKey(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,BOOLEAN,PVOID,ULONG_PTR,ULONG_PTR);
++NTSYSAPI NTSTATUS  WINAPI NtNotifyChangeMultipleKeys(HANDLE,ULONG,OBJECT_ATTRIBUTES*,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,ULONG_PTR,PVOID,ULONG_PTR,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtOpenDirectoryObject(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES*);
+ NTSYSAPI NTSTATUS  WINAPI NtOpenEvent(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES *);
+ NTSYSAPI NTSTATUS  WINAPI NtOpenEventPair(PHANDLE,ACCESS_MASK,const OBJECT_ATTRIBUTES*);
+@@ -4706,7 +4706,7 @@ NTSYSAPI NTSTATUS  WINAPI NtQueueApcThreadEx2(HANDLE,HANDLE,ULONG,PNTAPCFUNC,ULO
+ NTSYSAPI NTSTATUS  WINAPI NtQueryAttributesFile(const OBJECT_ATTRIBUTES*,FILE_BASIC_INFORMATION*);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryDefaultLocale(BOOLEAN,LCID*);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryDefaultUILanguage(LANGID*);
+-NTSYSAPI NTSTATUS  WINAPI NtQueryDirectoryFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS,BOOLEAN,PUNICODE_STRING,BOOLEAN);
++NTSYSAPI NTSTATUS  WINAPI NtQueryDirectoryFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS,ULONG_PTR,PUNICODE_STRING,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryDirectoryObject(HANDLE,PDIRECTORY_BASIC_INFORMATION,ULONG,BOOLEAN,BOOLEAN,PULONG,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryEaFile(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,BOOLEAN,PVOID,ULONG,PULONG,BOOLEAN);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryEvent(HANDLE,EVENT_INFORMATION_CLASS,PVOID,ULONG,PULONG);

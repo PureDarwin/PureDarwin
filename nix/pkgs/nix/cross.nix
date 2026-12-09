@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # Cross-compilation settings shared by Nix and its dependencies: one place for
 # the compiler, SDK and link flags, rendered for meson, CMake and autotools.
 { lib

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Tristan Ross, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , darwinCrossToolchain
 , nativeLd

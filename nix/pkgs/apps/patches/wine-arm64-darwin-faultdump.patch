@@ -1,0 +1,30 @@
+--- a/dlls/ntdll/unix/signal_arm64.c	2026-11-24 06:16:04.631829077 -0500
++++ b/dlls/ntdll/unix/signal_arm64.c	2026-11-24 06:16:04.631901975 -0500
+@@ -739,6 +739,27 @@
+     CONTEXT context;
+ 
+     rec->ExceptionAddress = (void *)PC_sig(sigcontext);
++#ifdef __APPLE__
++    if (getenv( "WINE_FAULTDUMP" ))
++    {
++        ULONG64 *fp = (ULONG64 *)FP_sig(sigcontext);
++        int i;
++
++        fprintf( stderr, "faultdump: far %p esr %08x\n", (void *)sigcontext->uc_mcontext->__es.__far, (int)sigcontext->uc_mcontext->__es.__esr );
++        fprintf( stderr, "faultdump: code %08x pc %p sp %p fp %p lr %p x18 %p\n", (int)rec->ExceptionCode,
++                 (void *)PC_sig(sigcontext), (void *)SP_sig(sigcontext), (void *)FP_sig(sigcontext),
++                 (void *)LR_sig(sigcontext), (void *)REGn_sig(18, sigcontext) );
++        for (i = 0; i < 29; i += 4)
++            fprintf( stderr, "faultdump: x%d %p %p %p %p\n", i, (void *)REGn_sig(i, sigcontext), (void *)REGn_sig(i+1, sigcontext),
++                     (void *)REGn_sig(i+2, sigcontext), (void *)REGn_sig(i+3, sigcontext) );
++        for (i = 0; i < 24 && fp && !((ULONG_PTR)fp & 7) && (ULONG_PTR)fp > 0x10000; i++)
++        {
++            fprintf( stderr, "faultdump:  frame %p ret %p\n", fp, (void *)fp[1] );
++            if (fp[0] <= (ULONG64)fp) break;
++            fp = (ULONG64 *)fp[0];
++        }
++    }
++#endif
+     save_context( &context, sigcontext );
+     setup_raise_exception( sigcontext, rec, &context );
+ }

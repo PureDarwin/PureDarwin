@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* <unistd.h> plus pipe2.
  *
  * pipe2 is Linux/FreeBSD's pipe with flags applied atomically at creation.

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -72,6 +73,7 @@ stdenv.mkDerivation {
 
   meta = with lib; {
     description = "libobjc smoke test binary (/usr/bin/objc-test)";
+    license = with licenses; [ mpl20 bsd2 ];
     platforms = platforms.unix;
   };
 }

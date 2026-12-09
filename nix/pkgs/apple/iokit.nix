@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -72,6 +73,7 @@ stdenv.mkDerivation {
   dontFixup = true;
 
   meta = with lib; {
+    license = licenses.apsl20;
     description = "Real CF-shaped IOKitLib (IOServiceGetMatchingService, IORegistryEntryCreateCFProperty, etc), linked against real CoreFoundation";
     platforms = platforms.unix;
   };

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # Neuter XFCE's xdt-gen-visibility. Every XFCE component vendors a copy and
 # generates a <lib>-visibility.{c,h} pair from its .symbols file, emitting glib's
 # internal-alias pattern:

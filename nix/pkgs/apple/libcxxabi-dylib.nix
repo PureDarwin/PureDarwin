@@ -19,6 +19,8 @@ let
     "cxa_personality" "cxa_virtual" "cxa_guard" "private_typeinfo"
     "stdlib_typeinfo" "stdlib_exception" "stdlib_stdexcept" "fallback_malloc"
     "abort_message" "pd_bootstrap_runtime" "cxa_vector"
+    # the typed operator new and delete that Apple builds of swift and clang call
+    "vendor/apple/shims"
   ];
 in
 stdenv.mkDerivation {
@@ -55,8 +57,9 @@ stdenv.mkDerivation {
     # the exception globals are per thread here, this dylib is the process's only c++ abi
     source ${../../lib/pcc.sh}
     for s in ${lib.concatStringsSep " " abiSrcs}; do
-      pcc ${cc} $ABI_FLAGS -c "$ABI/src/$s.cpp" -o "$s.o"
-      objs="$objs $s.o"
+      o="$(echo "$s" | tr / _).o"
+      pcc ${cc} $ABI_FLAGS -c "$ABI/src/$s.cpp" -o "$o"
+      objs="$objs $o"
     done
     pcc_wait
 

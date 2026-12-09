@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -8,12 +9,13 @@
 , corefoundation
 , foundation
 , metalObjc
+, mslc
 , src
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
 # MetalPerformanceShaders: the image kernels apps use, as compute kernels on PD's Metal. MPSKernels.metallib is
-# MPSKernels.metal compiled by Apple's metal and metallib tools (xcrun -sdk macosx metal, then metallib)
+# MPSKernels.metal compiled by mslc
 let
   fw = "/System/Library/Frameworks";
 in
@@ -40,6 +42,7 @@ stdenv.mkDerivation {
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${foundation}/usr/lib \
       MPSImageGaussianBlur.o ${metalObjc}${fw}/Metal.framework/Versions/A/Metal \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o MetalPerformanceShaders
+    ${mslc}/bin/mslc $src/MPSKernels.metal -o MPSKernels.metallib
     runHook postBuild
   '';
 
@@ -48,7 +51,7 @@ stdenv.mkDerivation {
     F=$out${fw}/MetalPerformanceShaders.framework
     install -Dm755 MetalPerformanceShaders $F/Versions/A/MetalPerformanceShaders
     install -Dm644 $src/MetalPerformanceShaders.h $F/Versions/A/Headers/MetalPerformanceShaders.h
-    install -Dm644 $src/MPSKernels.metallib $F/Versions/A/Resources/MPSKernels.metallib
+    install -Dm644 MPSKernels.metallib $F/Versions/A/Resources/MPSKernels.metallib
     cat > $F/Versions/A/Resources/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

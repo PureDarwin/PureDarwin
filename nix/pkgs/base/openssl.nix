@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -18,6 +19,9 @@ let
   opensslTarget =
     if lib.hasPrefix "arm64" targetTriple then "darwin64-arm64-cc"
     else "darwin64-x86_64-cc";
+  # x86_64 keeps its perlasm so AES-NI, PCLMUL, SHA-NI and AVX2 paths are used
+  # at run time via OPENSSL_ia32cap; arm64 is not yet tested with asm.
+  asmFlag = lib.optionalString (lib.hasPrefix "arm64" targetTriple) "no-asm";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-openssl${lib.optionalString withThreads "-threads"}";
@@ -41,7 +45,7 @@ stdenv.mkDerivation {
     export LDFLAGS="-isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -Wl,-undefined,dynamic_lookup -lSystem"
 
     perl ./Configure ${opensslTarget} \
-      no-asm no-shared no-tests no-async no-engine no-dso ${lib.optionalString (!withThreads) "no-threads"} \
+      ${asmFlag} no-shared no-tests no-async no-engine no-dso ${lib.optionalString (!withThreads) "no-threads"} \
       --prefix=$out \
       --openssldir=$out/etc/ssl \
       $CFLAGS

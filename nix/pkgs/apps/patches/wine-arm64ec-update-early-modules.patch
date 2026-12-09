@@ -1,0 +1,27 @@
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -182,6 +182,7 @@
+     NTSTATUS status = STATUS_SUCCESS;
+     CHPEV2_PROCESS_INFO *info = (CHPEV2_PROCESS_INFO *)(RtlGetCurrentPeb() + 1);
+     const IMAGE_ARM64EC_METADATA *metadata = arm64ec_get_module_metadata( module );
++    LIST_ENTRY *entry;
+ 
+     __os_arm64x_dispatch_call_no_redirect = RtlFindExportedRoutineByName( module, "ExitToX64" );
+     __os_arm64x_dispatch_fptr = RtlFindExportedRoutineByName( module, "DispatchJump" );
+@@ -208,6 +209,16 @@
+     GET_PTR( UpdateProcessorInformation );
+ #undef GET_PTR
+ 
++    /* modules loaded as dependencies of the emulator were set up before these pointers were known */
++    for (entry = RtlGetCurrentPeb()->LdrData->InMemoryOrderModuleList.Flink;
++         entry != &RtlGetCurrentPeb()->LdrData->InMemoryOrderModuleList; entry = entry->Flink)
++    {
++        LDR_DATA_TABLE_ENTRY *ldr = CONTAINING_RECORD( entry, LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks );
++        const IMAGE_ARM64EC_METADATA *ldr_metadata = arm64ec_get_module_metadata( ldr->DllBase );
++
++        if (ldr_metadata) arm64ec_update_hybrid_metadata( ldr->DllBase, RtlImageNtHeader( ldr->DllBase ), ldr_metadata );
++    }
++
+     RtlGetCurrentPeb()->ChpeV2ProcessInfo = info;
+     info->NativeMachineType = IMAGE_FILE_MACHINE_ARM64;
+     info->EmulatedMachineType = IMAGE_FILE_MACHINE_AMD64;

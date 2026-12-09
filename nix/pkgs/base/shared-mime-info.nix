@@ -10,6 +10,8 @@ stdenvNoCC.mkDerivation {
   inherit (shared-mime-info) version;
 
   dontUnpack = true;
+  # for the published sources
+  passthru.licenceSource = shared-mime-info.src;
 
   installPhase = ''
     runHook preInstall

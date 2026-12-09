@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -17,7 +18,7 @@
 }:
 
 let
-  installName = "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics";
+  installName = "/usr/lib/libCoreGraphicsObjC.dylib";
 
   excludedSrcs = [
     "CGLPixelSurface.m" "CGDirectDisplay.m"
@@ -91,7 +92,7 @@ stdenv.mkDerivation {
       -lOnyx2D -lFoundation -lCoreFoundation -lobjc \
       -lfreetype -lpng -ljpeg -lz \
       -lSystem \
-      -o CoreGraphics
+      -o libCoreGraphicsObjC.dylib
 
     runHook postBuild
   '';
@@ -100,8 +101,9 @@ stdenv.mkDerivation {
     runHook preInstall
 
     frameworkDir="$out/System/Library/Frameworks/CoreGraphics.framework"
-    mkdir -p "$frameworkDir/Versions/A/Headers" "$frameworkDir/Versions/A/Resources"
-    cp CoreGraphics "$frameworkDir/Versions/A/CoreGraphics"
+    mkdir -p "$frameworkDir/Versions/A/Headers" "$frameworkDir/Versions/A/Resources" "$out/usr/lib" "$out/usr/include"
+    cp libCoreGraphicsObjC.dylib "$out/usr/lib/libCoreGraphicsObjC.dylib"
+    ln -s "../../../../../../usr/lib/libCoreGraphicsObjC.dylib" "$frameworkDir/Versions/A/CoreGraphics"
     cp *.h "$frameworkDir/Versions/A/Headers/"
     cp Info.plist "$frameworkDir/Versions/A/Resources/"
 
@@ -110,9 +112,7 @@ stdenv.mkDerivation {
     ln -s Versions/Current/Headers "$frameworkDir/Headers"
     ln -s Versions/Current/Resources "$frameworkDir/Resources"
 
-    mkdir -p "$out/usr/lib" "$out/usr/include"
-    ln -s "../../System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" \
-      "$out/usr/lib/libCoreGraphics.dylib"
+    ln -s "libCoreGraphicsObjC.dylib" "$out/usr/lib/libCoreGraphics.dylib"
     ln -s "../../System/Library/Frameworks/CoreGraphics.framework/Versions/A/Headers" \
       "$out/usr/include/CoreGraphics"
 

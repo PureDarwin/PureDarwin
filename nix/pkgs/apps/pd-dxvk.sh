@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # DXVK for Wine prefixes on PureDarwin: Direct3D 8 to 11 over Vulkan. The DLLs go into a prefix the way DXVK's own
 # setup_dxvk.sh puts them, and single programs can keep Wine's own Direct3D (Steam's client does, its web helper not)
 set -e

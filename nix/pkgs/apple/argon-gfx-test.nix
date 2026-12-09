@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa

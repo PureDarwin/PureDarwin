@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef _PUREDARWIN_SDK_STDATOMIC_H_
 #define _PUREDARWIN_SDK_STDATOMIC_H_
 

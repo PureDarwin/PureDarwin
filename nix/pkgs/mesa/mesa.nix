@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , glslang
 , spirv-tools
@@ -49,6 +50,9 @@
 , withMsmDrm ? false
 # Gallium Asahi on a passed-through Linux render node.
 , withAsahiDrm ? false
+# gallium panfrost on PDDRMpanfrost through /dev/dri (mali bifrost), its precompiled kernels
+# built with the host's mesa_clc and panfrost_compile
+, withPanfrostDrm ? false
 # gallium nouveau on the nouveau kernel driver through /dev/dri, next to the amdgpu and intel drivers
 , withNouveauDrm ? false
 # virgl next to the drm drivers
@@ -70,7 +74,7 @@ let
   pythonEnv = python3.withPackages (ps: [ ps.mako ps.pyyaml ps.setuptools ]);
 
   # /dev/dri drivers: Darwin is a drm system, libdrm comes from PD's /dev/dri build
-  drm = withAmdgpuDrm || withMsmDrm || withNouveauDrm || withAsahiDrm;
+  drm = withAmdgpuDrm || withMsmDrm || withNouveauDrm || withAsahiDrm || withPanfrostDrm;
   virgl = withVirgl || !drm;
 
   depIncludes = lib.optionals withAmdgpuDrm [
@@ -108,7 +112,7 @@ let
     + lib.optionalString withAmdgpuDrm ":${libelf}/usr/lib/pkgconfig";
 in
 stdenv.mkDerivation rec {
-  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString withAsahiDrm "-asahi"}${lib.optionalString (withVirgl && drm) "-virgl"}";
+  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString withAsahiDrm "-asahi"}${lib.optionalString withPanfrostDrm "-panfrost"}${lib.optionalString (withVirgl && drm) "-virgl"}";
   version = "26.1.6";
 
   # archive.mesa3d.org and the rest of freedesktop have been unreachable, so
@@ -124,7 +128,7 @@ stdenv.mkDerivation rec {
   };
 
   nativeBuildInputs = [ meson ninja pkg-config pythonEnv bison flex glslang spirv-tools waylandScanner ]
-    ++ lib.optional (withIntelDrm || withAsahiDrm) mesaClcTools;
+    ++ lib.optional (withIntelDrm || withAsahiDrm || withPanfrostDrm) mesaClcTools;
   buildInputs = [ zlib expat ];
 
   postPatch = ''
@@ -499,18 +503,21 @@ EOF
     # the X server loads for AIGLX is Mesa's "dril" stub, whose
     # createNewContext returns NULL by design, so an indirect context cannot be
     # created at all (and the server then crashes destroying it)
+    # the sandbox has no network: an optional dependency meson would fetch a wrap for (freedreno's
+    # libarchive) is left out instead of failing the configure
     meson setup build \
+      --wrap-mode=nodownload \
       --cross-file puredarwin-cross.ini \
       --prefix=$out/usr \
       --libdir=lib \
       --buildtype=release \
       -Ddefault_library=shared \
-      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
+      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
       -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
-      ${lib.optionalString (withIntelDrm || withAsahiDrm) "-Dmesa-clc=system"} \
-      ${lib.optionalString withAsahiDrm "-Dprecomp-compiler=system --wrap-mode=nodownload"} \
+      ${lib.optionalString (withIntelDrm || withAsahiDrm || withPanfrostDrm) "-Dmesa-clc=system"} \
+      ${lib.optionalString (withAsahiDrm || withPanfrostDrm) "-Dprecomp-compiler=system --wrap-mode=nodownload"} \
       -Dplatforms=${if withX11 then "x11,wayland" else "wayland"} \
       -Dopengl=true \
       -Dgles1=disabled \

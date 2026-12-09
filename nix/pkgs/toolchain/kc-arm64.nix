@@ -1,4 +1,6 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
+, python3
 , lib
 , kcTools
 , kernel
@@ -27,7 +29,7 @@ let
     "PDTegraUSB"
     "PDPowerVR"
     "PDSun60iDisplay"
-    "PDSg2002SD"
+    "PDSun50iSD"
     "RavynAHCIPort"
     "ext4"
     "AppleFileSystemDriver"
@@ -50,6 +52,7 @@ let
     "AppleUSBEHCI"
     "AppleUSBOHCI"
     "PDTegraXUSB"
+    "PDUSBNCM"
     "RavynXHCIPort"
     "IOGraphicsFamily"
     "IOVirtIOFamily"
@@ -57,7 +60,6 @@ let
     "IOGOPFramebuffer"
     "PDTegraDisplay"
     "IONetworkingFamily"
-    "PDSg2002Eth"
     "IOVirtIOBlock"
     "IOVirtIONet"
     "PDFBSDem"
@@ -109,6 +111,8 @@ stdenv.mkDerivation {
       ${lib.concatMapStrings (k: "-kext \"${k}\" \\\n      ") extraKexts}\
       "''${codeless[@]}" \
       -o kernel
+    # a collection whose kexts outgrow the window below the kernel overwrites the kernel at boot
+    ${python3}/bin/python3 ${./kc-check.py} kernel
     runHook postBuild
   '';
 

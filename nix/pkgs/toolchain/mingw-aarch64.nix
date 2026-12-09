@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { pkgs
 , system
 , llvmVersion ? "21"
@@ -114,8 +115,19 @@ let
       fi
     done
   '';
+  arm64ecSysroot = pkgs.callPackage ./mingw-arm64ec-sysroot.nix {
+    llvmPackages = pkgs."llvmPackages_${llvmVersion}";
+    mingwHeaders = crossPkgs.windows.mingw_w64_headers;
+    mingwSrc = crossPkgs.windows.mingw_w64.src;
+  };
+  # only the compilers: a package with an include directory would be put on the build machine's C path too
+  arm64ecBin = pkgs.runCommand "arm64ec-w64-mingw32-bin" { } ''
+    mkdir -p $out
+    ln -s ${arm64ecSysroot}/bin $out/bin
+  '';
 in
 {
+  inherit arm64ecSysroot arm64ecBin;
   cc = crossPkgs.stdenv.cc;
   mingw = crossPkgs.windows.mingw_w64;
   inherit pthreads;

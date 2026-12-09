@@ -558,6 +558,8 @@ EOF
   finderMsmArm64Build = mkArm64Build ./pkgs/apps/finder.nix ({
     librsvg = pkgs.librsvg;
     src = ../src/Userspace/Finder;
+    appinstallSrc = ../src/Userspace/AppInstall;
+    security = securityArm64Build;
   } // argonAppDeps);
   calculatorMsmArm64Build = mkArm64Build ./pkgs/apps/calculator.nix ({
     iokit = iokitArm64Build;

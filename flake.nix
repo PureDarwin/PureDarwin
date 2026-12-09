@@ -40,7 +40,11 @@
             migcom = sdkMigcom;
           };
           appleSdkXcode = basePkgs.callPackage ./nix/pkgs/toolchain/apple-sdk-xcode.nix { inherit appleSdk; };
-          pkgs = basePkgs.extend (_: _: { inherit appleSdk; });
+          # pdSourceRevision: the commit an image's install manifest names (image.nix)
+          pkgs = basePkgs.extend (_: _: {
+            inherit appleSdk;
+            pdSourceRevision = self.shortRev or self.dirtyShortRev or "unknown";
+          });
           isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
           # Component source trees (see nix/sources.nix).
           sources = import ./nix/sources.nix {

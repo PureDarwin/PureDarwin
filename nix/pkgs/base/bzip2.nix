@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # bzip2 1.0.8: libbz2.a plus bzip2/bunzip2/bzcat, from the upstream Makefile rather
 # than nixpkgs' autoconfiscated variant, which only exists for the shared library
 { stdenv

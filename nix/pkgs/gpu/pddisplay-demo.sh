@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # scanout demo: the cube through VK_KHR_display at three sizes and vkcube on the display wsi, then
 # Xorg scanning out of its own buffer with vkcube over the x11 software wsi, fps goes to the console
 sleep ${PDDISPLAY_DELAY:-20}

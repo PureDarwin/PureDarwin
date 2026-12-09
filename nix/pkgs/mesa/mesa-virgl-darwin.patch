@@ -1,32 +1,3 @@
-diff -ruN a/src/gallium/drivers/virgl/meson.build b/src/gallium/drivers/virgl/meson.build
---- a/src/gallium/drivers/virgl/meson.build	2026-07-31 16:30:52.855428039 -0400
-+++ b/src/gallium/drivers/virgl/meson.build	2026-07-31 16:31:27.914349893 -0400
-@@ -21,11 +21,11 @@
-   [ files_libvirgl ],
-   gnu_symbol_visibility : 'hidden',
-   include_directories : [inc_include, inc_src, inc_gallium, inc_gallium_aux, inc_virtio],
--  dependencies : [dep_libdrm, idep_mesautil, idep_xmlconfig, idep_nir],
-+  dependencies : [idep_mesautil, idep_xmlconfig, idep_nir],
- )
- 
- virgl_deps = [libvirgl]
--if not with_platform_windows
-+if not with_platform_windows and host_machine.system() != 'darwin'
-   virgl_deps += libvirgldrm
-   virgl_deps += libvirglvtest
- endif
-diff -ruN a/src/gallium/drivers/virgl/virgl_context.c b/src/gallium/drivers/virgl/virgl_context.c
---- a/src/gallium/drivers/virgl/virgl_context.c	2026-07-31 16:33:50.281303304 -0400
-+++ b/src/gallium/drivers/virgl/virgl_context.c	2026-07-31 16:33:50.292628569 -0400
-@@ -22,7 +22,7 @@
-  */
- 
- #include <string.h>
--#ifndef _WIN32
-+#if !defined(_WIN32) && !defined(__APPLE__)
- #include <libsync.h>
- #endif
- 
 diff -ruN a/src/gallium/drivers/virgl/virgl_screen.c b/src/gallium/drivers/virgl/virgl_screen.c
 --- a/src/gallium/drivers/virgl/virgl_screen.c	2026-07-31 16:30:52.847347847 -0400
 +++ b/src/gallium/drivers/virgl/virgl_screen.c	2026-07-31 17:16:42.992188009 -0400
@@ -49,18 +20,6 @@ diff -ruN a/src/gallium/drivers/virgl/virgl_screen.c b/src/gallium/drivers/virgl
                               nboxes == 1 ? sub_box : NULL);
     }
  }
-diff -ruN a/src/gallium/meson.build b/src/gallium/meson.build
---- a/src/gallium/meson.build	2026-07-31 16:30:52.864881107 -0400
-+++ b/src/gallium/meson.build	2026-07-31 16:31:27.914424083 -0400
-@@ -170,7 +170,7 @@
- endif
- if with_gallium_virgl
-   subdir('winsys/virgl/common')
--  if not with_platform_windows
-+  if not with_platform_windows and host_machine.system() != 'darwin'
-     subdir('winsys/virgl/drm')
-     subdir('winsys/virgl/vtest')
-   endif
 diff -ruN a/src/mesa/state_tracker/st_manager.c b/src/mesa/state_tracker/st_manager.c
 --- a/src/mesa/state_tracker/st_manager.c	2026-07-31 16:30:52.873047864 -0400
 +++ b/src/mesa/state_tracker/st_manager.c	2026-07-31 16:31:27.914498754 -0400

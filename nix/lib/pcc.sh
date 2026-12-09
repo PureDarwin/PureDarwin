@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # pcc.sh - compile jobs for nix builders, $NIX_BUILD_CORES of them at once
 # pcc CMD... runs CMD in the background, pcc_wait waits for them all and fails if any one failed
 

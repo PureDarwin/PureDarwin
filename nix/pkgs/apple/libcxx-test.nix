@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -84,6 +85,7 @@ stdenv.mkDerivation {
   dontFixup = true;
 
   meta = with lib; {
+    license = [ licenses.mpl20 licenses.bsd2 ];
     description = "libc++.dylib STL smoke test binary (/usr/bin/cxx-test)";
     platforms = platforms.unix;
   };

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , src
@@ -17,6 +18,8 @@
 , libcxxabiDylib
 , zlib
 , libdrmVirtgpu
+  # mesa on the stock libdrm and the virtio-gpu drm node (PDDRMvirtio), libdrmVirtgpu is then PD's libdrm
+, directDrm ? false
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
   # x11 wsi over the shared guest x libraries, no dri3 on PD, so frames go through the software path
@@ -91,12 +94,13 @@ stdenv.mkDerivation {
     open(p, 'w').write(s)
 
     # mesa maps blobs with mmap on the drm fd, on PD that goes through the user client
-    p = 'src/virtio/vulkan/vn_renderer_virtgpu.c'
-    s = open(p).read()
-    old = '#include <xf86drm.h>\n'
-    assert s.count(old) == 1
-    s = s.replace(old, old + '#ifdef __APPLE__\n#include "pd_virtgpu_drm.h"\n#define mmap pd_drm_mmap\n#define munmap pd_drm_munmap\n#endif\n')
-    open(p, 'w').write(s)
+    if ${if directDrm then "False" else "True"}:
+        p = 'src/virtio/vulkan/vn_renderer_virtgpu.c'
+        s = open(p).read()
+        old = '#include <xf86drm.h>\n'
+        assert s.count(old) == 1
+        s = s.replace(old, old + '#ifdef __APPLE__\n#include "pd_virtgpu_drm.h"\n#define mmap pd_drm_mmap\n#define munmap pd_drm_munmap\n#endif\n')
+        open(p, 'w').write(s)
 
     # darwin has no SOCK_CLOEXEC, the vtest socket is only used with VN_DEBUG=vtest
     p = 'src/virtio/vulkan/vn_renderer_vtest.c'
@@ -250,8 +254,11 @@ EOF
       "$INSTALL_NAME_TOOL" -change "@rpath/$(basename $dylib)" "/lib/$(basename $dylib)" "$out"/usr/lib/libvulkan_virtio.dylib 2>/dev/null || true
     done
     ''}
-    # the shim travels with the driver
-    cp ${libdrmVirtgpu}/usr/lib/libdrm_virtgpu.dylib $out/usr/lib/
+    ${lib.optionalString directDrm ''
+    "$INSTALL_NAME_TOOL" -change @rpath/libdrm.2.dylib /usr/lib/libdrm.2.dylib "$out"/usr/lib/libvulkan_virtio.dylib
+    ''}
+    # the shim travels with the driver, the stock libdrm is in the image already
+    ${lib.optionalString (!directDrm) "cp ${libdrmVirtgpu}/usr/lib/libdrm_virtgpu.dylib $out/usr/lib/"}
     runHook postInstall
   '';
 

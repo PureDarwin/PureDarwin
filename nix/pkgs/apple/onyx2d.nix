@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -54,7 +55,7 @@ stdenv.mkDerivation {
       -isysroot $DARWIN_SDK_ROOT
       -mmacosx-version-min=26.5
       -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
-      -fno-stack-protector
+      -O2 -fno-stack-protector
       -fobjc-arc-exceptions -fblocks
       -Wno-deprecated-objc-isa-usage -Wno-objc-root-class
       -I$PWD/staged

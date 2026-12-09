@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # uigallery.nix - the AppKit control gallery used to compare PureDarwin's drawing with macOS, and the file panel probe
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore

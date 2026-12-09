@@ -3296,14 +3296,19 @@
  #endif
  
  #if DARLING_METAL_ENABLED
-@@ -465,6 +550,19 @@
+@@ -465,6 +550,24 @@
  			return [self newLibraryWithURL: [NSURL fileURLWithPath: path] error: error];
  	}
  
-+	// compile it here and return the library from this call, the cache only speeds up later launches
++	// compile it and return the library from this call, the cache only speeds up later launches: mtlcompilerd does
++	// it when it answers (a sandboxed process cannot run mslc), else this process runs mslc itself
++	extern NSData* PDMetalCompileViaService(NSString*, NSDictionary*, NSString**, BOOL*);
 +	NSString* log = nil;
++	BOOL served = NO;
 +	NSString* built = [userCacheDirectory() stringByAppendingPathComponent: name];
-+	NSData* metallib = compileSource(source ?: @"", options, built, &log);
++	NSData* metallib = PDMetalCompileViaService(source ?: @"", options.preprocessorMacros, &log, &served);
++	if (!served)
++		metallib = compileSource(source ?: @"", options, built, &log);
 +	if (metallib) {
 +		auto lib = _device->newLibrary(metallib.bytes, metallib.length);
 +		if (lib)

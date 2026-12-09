@@ -1,9 +1,11 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, fetchurl, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
-, librsvg
+, librsvg, security
 
 , src ? ../../../src/Userspace/Finder
+, appinstallSrc ? ../../../src/Userspace/AppInstall
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 stdenv.mkDerivation {
@@ -22,6 +24,11 @@ stdenv.mkDerivation {
 
     mkdir -p objs png
     source ${../../lib/pcc.sh}
+    # the install helper's client (asks an administrator, then has the root service copy into /Applications)
+    cp ${appinstallSrc}/pdai.c ${appinstallSrc}/pdai.h .
+    pcc $cc $common -fblocks -Wall -I. -I${libSystem}/usr/include -I${corefoundation}/include \
+      -F${security}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
+      -c pdai.c -o objs/pdai.o
     for f in main.m FinderView.m; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. \
@@ -31,6 +38,7 @@ stdenv.mkDerivation {
         -I${coregraphics}/usr/include -I${coreservices}/usr/include \
         -I${windowserver}/usr/include -I${mesa}/usr/include \
         -F${appkit}/System/Library/Frameworks -F${openglFramework}/System/Library/Frameworks \
+        -F${security}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
         -c "$f" -o "objs/$(basename "$f" .m).o"
     done
     pcc_wait
@@ -40,12 +48,12 @@ stdenv.mkDerivation {
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib \
       -L${foundation}/usr/lib -L${appkit}/usr/lib -L${onyx2d}/usr/lib \
       -L${coretext}/usr/lib -L${quartzcore}/usr/lib -L${coregraphics}/usr/lib \
-      -L${windowserver}/usr/lib \
+      -L${windowserver}/usr/lib -F${security}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       objs/*.o \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
-      -lFoundation -lCoreFoundation -lobjc -lSystem \
+      -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem \
       -o Finder
 
     # grid icons are 64px and sidebar ones 16px, both rendered at twice that

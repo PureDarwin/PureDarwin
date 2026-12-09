@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , cmake
@@ -6,8 +7,6 @@
 , darwinCrossToolchain
 , nativeLd
 , libSystem
-, libcxxDylib
-, libcxxabiDylib
 , nativeMesonTools
 , ldid
 , llvm
@@ -62,7 +61,7 @@ stdenv.mkDerivation {
     ninja -C nativebuild clang-tblgen
 
     commonFlags="-isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -I${libSystem}/usr/include"
-    linkFlags="-isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${libcxxDylib}/usr/lib -L${libcxxabiDylib}/usr/lib -L${llvm}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-platform_version,macos,26.5,26.5 -lc++ -lc++abi -lSystem"
+    linkFlags="-isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -L${llvm}/usr/lib -Wl,-platform_version,macos,26.5,26.5 -lc++ -lc++abi -lSystem"
 
     cmake -S clang -B build -G Ninja \
       -DCMAKE_SYSTEM_NAME=Darwin \
@@ -73,7 +72,7 @@ stdenv.mkDerivation {
       -DCMAKE_RANLIB=${darwinCrossToolchain}/bin/${targetTriple}-ranlib \
       -DCMAKE_INSTALL_NAME_TOOL=${nativeMesonTools}/bin/install_name_tool \
       -DCMAKE_C_FLAGS="$commonFlags" \
-      -DCMAKE_CXX_FLAGS="$commonFlags -nostdinc++ -I${libcxxDylib}/usr/include/c++/v1" \
+      -DCMAKE_CXX_FLAGS="$commonFlags -nostdinc++ -I$DARWIN_SDK_ROOT/usr/include/c++/v1" \
       -DCMAKE_EXE_LINKER_FLAGS="$linkFlags" \
       -DCMAKE_SHARED_LINKER_FLAGS="$linkFlags" \
       -DCMAKE_INSTALL_PREFIX=$out/usr \

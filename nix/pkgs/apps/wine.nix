@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , pkg-config
@@ -6,8 +7,8 @@
 , bison
 , darwinCrossToolchain
 , nativeLd
-, libSystem
 , wine
+, ldid ? null
 , wineTools
 , mingwGcc
 , mingwBintools
@@ -47,6 +48,8 @@
 , foundation ? null
 , appkit ? null
 , carbon ? null
+, libSystem
+, linkStubs ? null
 , corevideo ? null
 , quartzcore ? null
 , coregraphics ? null
@@ -80,18 +83,38 @@
 
 assert targetArch == "arm64" -> mingwAarch64Cc != null;
 assert targetArch == "arm64" -> fexWow64 != null;
+assert targetArch == "arm64" -> ldid != null;
+assert targetArch == "arm64" -> mingwArm64ecCc != null;
 
 let
   isArm64 = targetArch == "arm64";
+  # Wine keeps the Windows TEB in x18. xnu zeroes x18 on exception return unless the task carries
+  # com.apple.private.custom-x18-abi, and Wine wants the 64 GB address space the extended-virtual-addressing
+  # entitlement grants, and FEX's translated code needs memory that is writable and executable at once (com.apple.security.cs.allow-unsigned-executable-memory,
+  # read by xnu at exec), so the arm64 loader is signed with all three
+  x18Entitlements = builtins.toFile "wine-x18.entitlements" ''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.private.custom-x18-abi</key>
+	<true/>
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>
+'';
   # wine-tools.nix configures for the build machine's own PE arch.
   toolsPeArch = if stdenv.buildPlatform.isAarch64 then "aarch64" else "x86_64";
-  peArchs = if isArm64 then "aarch64,x86_64" else "i386,x86_64";
+  # arm64: new WoW64, 32-bit x86 programs run through FEX (libwow64fex.dll)
+  peArchs = if isArm64 then "arm64ec,aarch64,i386" else "i386,x86_64";
 
   # The PE compilers. Both run on the build host and emit Windows binaries, so
   # neither ever touches PureDarwin.
   peCompilers =
     if isArm64
-    then [ mingwAarch64Cc mingwGcc ]
+    then [ mingwAarch64Cc mingwArm64ecCc mingwGcc mingwGcc32 ]
     else [ mingwGcc mingwGcc32 ];
 
   xDeps = [
@@ -122,6 +145,15 @@ let
     foundation appkit carbon corevideo quartzcore coregraphics coretext applicationservices
     audiotoolbox appFrameworks iosurface metalObjc openglFramework cocoa coredata
   ];
+  # With linkStubs the six system frameworks come from stubs (headers and export lists), so a change to their code does
+  # not rebuild Wine. The PD frameworks winemac links re-export the built ones by install name, so with winemac the
+  # built ones are still needed.
+  fwF = if enableMac || linkStubs == null
+    then "-F${coreservices}/System/Library/Frameworks -F${security}/System/Library/Frameworks -F${diskArbitration}/System/Library/Frameworks -F${systemConfiguration}/System/Library/Frameworks"
+    else "-F${linkStubs}/System/Library/Frameworks";
+  fwL = if enableMac || linkStubs == null
+    then "-F${coreservices}/System/Library/Frameworks -framework CoreServices -F${security}/System/Library/Frameworks -framework Security -F${diskArbitration}/System/Library/Frameworks -framework DiskArbitration -F${systemConfiguration}/System/Library/Frameworks -framework SystemConfiguration -F${iokit}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks"
+    else "-F${linkStubs}/System/Library/Frameworks -framework CoreServices -framework Security -framework DiskArbitration -framework SystemConfiguration";
   pdHeaderDirs = map (p: "-I${p}/usr/include") (lib.optionals enableMac [ libobjc foundation onyx2d coregraphics coretext quartzcore applicationservices corevideo windowserver ]);
 in
 stdenv.mkDerivation {
@@ -159,6 +191,7 @@ stdenv.mkDerivation {
     ./patches/wine-fault-handler-null-teb.patch
     ./patches/wine-arm64ec-import-lib.patch
     ./patches/wine-arm64ec-darwin-asm-section.patch
+    ./patches/wine-arm64ec-update-early-modules.patch
     ./patches/wine-arm64ec-vccorlib-rtti-naked.patch
     ./patches/wine-arm64-import-section-align.patch
     ./patches/wine-winemac-remote-gl.patch
@@ -169,6 +202,13 @@ stdenv.mkDerivation {
     ./patches/wine-default-font-replacements.patch
   ] ++ lib.optionals isArm64 [
     ./patches/wine-arm64ec-rtti-msvcp90.patch
+    # Darwin packs stack arguments by size, Windows uses 8 byte slots: the unix side read the wrong half
+    ./patches/wine-arm64-darwin-stack-args.patch
+    # the host address space ends at the 64 GB jumbo limit, not at a power of two
+    ./patches/wine-arm64-darwin-addr-limit.patch
+    ./patches/wine-arm64-darwin-sigsys.patch
+    ./patches/wine-arm64-darwin-sigbus.patch
+    ./patches/wine-arm64-darwin-faultdump.patch
   ];
 
   # mingwGcc builds Wine's PE-format modules. Like winebuild it runs on the
@@ -205,7 +245,7 @@ stdenv.mkDerivation {
     # The SDK should publish that one itself, a change that rebuilds everything, so only libkern/ is staged here
     mkdir -p "$TMPDIR/pd-libkern/libkern"
     ${lib.optionalString enableMac ''cp ${../../../src/Libraries/libSystem/libplatform/include/libkern}/*.h "$TMPDIR/pd-libkern/libkern/"''}
-    export CPPFLAGS="-I$TMPDIR/pd-libkern -F$pdfw ${lib.concatStringsSep " " pdHeaderDirs} -F${coreservices}/System/Library/Frameworks -F${security}/System/Library/Frameworks -F${diskArbitration}/System/Library/Frameworks -F${systemConfiguration}/System/Library/Frameworks -I${mesa}/usr/include -I${libSystem}/usr/include -I${../wayland/pd-compat-include} ${lib.concatMapStringsSep " " (dep: "-I${lib.getDev dep}/include") (xDeps ++ waylandDeps)}"
+    export CPPFLAGS="-I$TMPDIR/pd-libkern -F$pdfw ${lib.concatStringsSep " " pdHeaderDirs} ${fwF} -I${mesa}/usr/include -I${libSystem}/usr/include -I${../wayland/pd-compat-include} ${lib.concatMapStringsSep " " (dep: "-I${lib.getDev dep}/include") (xDeps ++ waylandDeps)}"
     export CFLAGS="-isysroot $DARWIN_SDK_ROOT -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector"
     # OpenGL.framework re-exports libGL and libGLU by their /usr/lib install names, which ld has to find,
     # and Carbon re-exports its HIToolbox subframework the same way
@@ -213,15 +253,21 @@ stdenv.mkDerivation {
     # the frameworks re-export CoreFoundation by /usr/lib/libCoreFoundation.dylib where it is built that way (arm64),
     # which the SDK sysroot doesn't have
     cfReexport=""
-    if [ -e ${corefoundation}/usr/lib/libCoreFoundation.dylib ]; then
+    ${lib.optionalString (enableMac || linkStubs == null) ''if [ -e ${corefoundation}/usr/lib/libCoreFoundation.dylib ]; then
       cfReexport="-Wl,-dylib_file,/usr/lib/libCoreFoundation.dylib:${corefoundation}/usr/lib/libCoreFoundation.dylib"
-    fi
+    fi''}
+    ${lib.optionalString (enableMac && coregraphics != null) ''if [ -e ${coregraphics}/usr/lib/libCoreGraphicsObjC.dylib ]; then
+      cfReexport="$cfReexport -Wl,-dylib_file,/usr/lib/libCoreGraphicsObjC.dylib:${coregraphics}/usr/lib/libCoreGraphicsObjC.dylib"
+    fi''}
+    ${lib.optionalString (enableMac && coredata != null) ''if [ -e ${coredata}/usr/lib/libCoreDataObjC.dylib ]; then
+      cfReexport="$cfReexport -Wl,-dylib_file,/usr/lib/libCoreDataObjC.dylib:${coredata}/usr/lib/libCoreDataObjC.dylib"
+    fi''}
     glReexports="${lib.optionalString enableMac "-Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib -Wl,-dylib_file,$hitoolbox:${carbon}$hitoolbox"}"
     # clang adds -lobjc for Objective-C links by itself, -nostdlib takes that away
     # and the SDK's tbds don't record that Carbon re-exports ApplicationServices and CoreServices re-exports
     # CoreFoundation, so ld can't follow them the way it does against Apple's SDK
     objcLib="${lib.optionalString enableMac "-L${libobjc}/usr/lib -lobjc -framework ApplicationServices -framework CoreFoundation"}"
-    export LDFLAGS="$glReexports $cfReexport $objcLib -F$pdfw -isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${mesa}/usr/lib ${lib.concatMapStringsSep " " (dep: "-L${dep}/lib") (xDeps ++ waylandDeps)} -Wl,-platform_version,macos,${if stockMac then "13.0" else "26.5"},26.5${lib.optionalString stockMac " -Wl,-headerpad_max_install_names"} -F${coreservices}/System/Library/Frameworks -framework CoreServices -F${security}/System/Library/Frameworks -framework Security -F${diskArbitration}/System/Library/Frameworks -framework DiskArbitration -F${systemConfiguration}/System/Library/Frameworks -framework SystemConfiguration -F${iokit}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks -lSystem"
+    export LDFLAGS="$glReexports $cfReexport $objcLib -F$pdfw -isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${mesa}/usr/lib ${lib.concatMapStringsSep " " (dep: "-L${dep}/lib") (xDeps ++ waylandDeps)} -Wl,-platform_version,macos,${if stockMac then "13.0" else "26.5"},26.5${lib.optionalString stockMac " -Wl,-headerpad_max_install_names"} ${fwL} -lSystem"
 
     # The cross build invokes widl for IDLs that import stdole2.tlb. The
     # native-tools derivation deliberately builds only the host tools, so its
@@ -244,6 +290,8 @@ stdenv.mkDerivation {
     mkdir -p dlls/stdole2.tlb/x86_64-windows
     cp "$wine_tools_build/dlls/stdole2.tlb/${toolsPeArch}-windows/stdole2.tlb" \
       dlls/stdole2.tlb/x86_64-windows/stdole2.tlb
+    mkdir -p dlls/stdole2.tlb/i386-windows
+    cp dlls/stdole2.tlb/x86_64-windows/stdole2.tlb dlls/stdole2.tlb/i386-windows/stdole2.tlb
     # widl normalizes ARM64EC's architecture directory to aarch64-windows.
     mkdir -p dlls/stdole2.tlb/aarch64-windows
     cp dlls/stdole2.tlb/x86_64-windows/stdole2.tlb \
@@ -333,6 +381,15 @@ ${lib.optionalString (!stockMac) ''
     export ac_cv_lib_soname_vulkan=/usr/lib/libvulkan.1.dylib
 ''}
 ${lib.optionalString isArm64 ''
+    # the ARM64 and ARM64EC halves are probed as gnu targets and miss the delay-load flag, which makes
+    # winebuild write ARM64X import libraries without dlltool and leave out the native members
+    export aarch64_DELAYLOADFLAG="-Wl,-delayload,"
+    export arm64ec_DELAYLOADFLAG="-Wl,-delayload,"
+    # the CPU backend for 32-bit x86 programs is FEX
+    sed -i -e 's|^\(HKLM,Software\\Microsoft\\Wow64\\x86,,2,\)"xtajit.dll"|\1"libwow64fex.dll"|' \
+           -e 's|^\(HKLM,Software\\Microsoft\\Wow64\\amd64,,2,\)"xtajit64.dll"|\1"libarm64ecfex.dll"|' loader/wine.inf.in
+    grep -q 'libwow64fex.dll' loader/wine.inf.in
+    grep -q 'libarm64ecfex.dll' loader/wine.inf.in
     export CROSSCFLAGS="-g -O1 -fno-unwind-tables"
     export aarch64_CFLAGS="-g -O1 -fno-unwind-tables -mno-unaligned-access"
     ln -sf ${mingwAarch64Cc}/resource-root/lib/windows/libclang_rt.builtins-aarch64.a libgcc.a
@@ -344,6 +401,7 @@ ${lib.optionalString isArm64 ''
       --prefix=/usr \
       --with-wine-tools="$wine_tools_build" \
       --enable-win64 \
+      ${lib.optionalString isArm64 "--disable-tests"} \
       --with-x \
       ${lib.optionalString (!enableMac) "--disable-winemac.drv --disable-winecoreaudio.drv"} \
       --with-mingw \
@@ -417,8 +475,12 @@ ${lib.optionalString isArm64 ''
     fi
 
     ${lib.optionalString isArm64 ''
+    # the loader sits in aarch64-unix here, the check above only looks in x86_64-unix
+    [ -e "$out/usr/bin/wine" ] || ln -s ../lib/wine/aarch64-unix/wine "$out/usr/bin/wine"
+    ${ldid}/bin/ldid -S${x18Entitlements} "$out/usr/lib/wine/aarch64-unix/wine"
     mkdir -p "$out/usr/lib/wine/aarch64-windows"
     cp "${fexWow64}/usr/lib/wine/aarch64-windows/libwow64fex.dll" \
+      "${fexWow64}/usr/lib/wine/aarch64-windows/libarm64ecfex.dll" \
       "$out/usr/lib/wine/aarch64-windows/"
     ''}
 
@@ -441,6 +503,8 @@ ${lib.optionalString isArm64 ''
       ${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool \
         -change /usr/lib/libFoundation.dylib /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
         -change /usr/lib/libCoreFoundation.dylib /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation \
+        -change /usr/lib/libCoreGraphicsObjC.dylib /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics \
+        -change /usr/lib/libCoreDataObjC.dylib /System/Library/Frameworks/CoreData.framework/Versions/A/CoreData \
         -change /usr/lib/libGLU.1.dylib /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLU.dylib \
         -change /System/Library/Frameworks/AppKit.framework/Versions/A/AppKit /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
         "$f" 2>/dev/null || true
@@ -478,9 +542,7 @@ PY
     ${lib.optionalString isArm64 ''
     strip_pe "$out/usr/lib/wine/aarch64-windows" ${toString mingwAarch64Cc}/bin/aarch64-w64-mingw32-strip
     ''}
-    ${lib.optionalString (!isArm64) ''
     strip_pe "$out/usr/lib/wine/i386-windows" ${mingwBintools32}/bin/i686-w64-mingw32-strip
-    ''}
 
     # Build logs live under usr/share, not $out root: image.nix copies each
     # package's tree verbatim into the image root, so anything at the top level

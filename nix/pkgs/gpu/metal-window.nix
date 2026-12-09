@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , llvmPackages_21
@@ -7,10 +8,11 @@
 , glfw
 , mesa
 , makeWrapper
+, mslc
 }:
 
-# the pdmtl window demo for Linux: Apple-compiled metallibs run by airjitd's executor (CPU JIT or
-# Vulkan via air2spv) and shown in a GLFW window. metal-window [--cpu|--copy|--lavapipe|--xcode13] [demo args]
+# the pdmtl window demo for Linux: its metallib, built by mslc, run by airjitd's executor (CPU JIT or
+# Vulkan via air2spv) and shown in a GLFW window. metal-window [--cpu|--copy|--lavapipe] [demo args]
 let
   llvm = llvmPackages_21.libllvm;
   cpu = stdenv.hostPlatform.parsed.cpu.name;
@@ -63,8 +65,8 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 metal-window $out/libexec/metal-window
-    install -Dm644 pdmtl/demo/demo-xcode26.metallib $out/share/metal-window/demo-xcode26.metallib
-    install -Dm644 pdmtl/demo/demo-xcode13.metallib $out/share/metal-window/demo-xcode13.metallib
+    ${mslc}/bin/mslc pdmtl/demo/demo.metal -o demo.metallib
+    install -Dm644 demo.metallib $out/share/metal-window/demo.metallib
     install -Dm644 ${mesa}/share/vulkan/icd.d/lvp_icd.${cpu}.json $out/share/metal-window/lvp_icd.json
     mkdir -p $out/bin
     cat > $out/bin/metal-window <<EOF
@@ -73,14 +75,13 @@ stdenv.mkDerivation {
     export LD_LIBRARY_PATH=${vulkan-loader}/lib\''${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}
     export AIRJITD_CACHE=\''${AIRJITD_CACHE:-\''${XDG_CACHE_HOME:-\$HOME/.cache}/metal-window}
     mkdir -p "\$AIRJITD_CACHE"
-    lib=$out/share/metal-window/demo-xcode26.metallib
+    lib=$out/share/metal-window/demo.metallib
     export AIRJITD_VULKAN=1
     while [ \$# -gt 0 ]; do
       case "\$1" in
         --cpu) unset AIRJITD_VULKAN ;;
         --copy) export PDMTL_PRESENT=copy ;;
         --lavapipe) export VK_ICD_FILENAMES=$out/share/metal-window/lvp_icd.json ;;
-        --xcode13) lib=$out/share/metal-window/demo-xcode13.metallib ;;
         *) break ;;
       esac
       shift

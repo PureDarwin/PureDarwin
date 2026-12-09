@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -16,6 +17,9 @@ stdenv.mkDerivation {
   pname = "puredarwin-openssh";
   inherit (openssh) version;
   src = openssh.src;
+
+  # people's accounts keep their password in dslocal, so sys_auth_passwd asks libpdaccounts first
+  patches = [ ../../patches/openssh-dslocal-passwd.patch ];
 
   postPatch = ''
     substituteInPlace openbsd-compat/bsd-setres_id.h \
@@ -150,9 +154,10 @@ int	setresuid(uid_t, uid_t, uid_t);
     cat >> $out/etc/ssh/sshd_config <<'EOF'
 
 # Root is the only real account on a PureDarwin image, so refusing its login
-# would leave nobody able to connect. Password auth needs a password set with
-# passwd(1) first: the shipped /etc/master.passwd has '*' for every account,
-# which no crypt(3) output can match.
+# would leave nobody able to connect. People made by Setup or dsuser log in
+# with their dslocal password, checked through libpdaccounts. Root needs one
+# set with passwd(1) first: the shipped /etc/master.passwd has '*' for every
+# account, which no crypt(3) output can match.
 PermitRootLogin yes
 PasswordAuthentication yes
 

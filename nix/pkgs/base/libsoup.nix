@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , meson
@@ -130,6 +131,7 @@ EOF
   dontFixup = true;
 
   meta = with lib; {
+    license = licenses.lgpl2Plus;
     description = "libsoup 3, cross-built for PureDarwin (WebKitGTK's network backend)";
     platforms = platforms.unix;
   };

@@ -57,6 +57,7 @@ stdenv.mkDerivation {
   dontFixup = true;
 
   meta = with lib; {
+    license = tinyxxd.meta.license;
     description = "Tiny xxd-compatible hex dump tool, cross-built for PureDarwin";
     platforms = platforms.unix;
   };

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , gnumake
@@ -121,6 +122,7 @@ EOF
   dontFixup = true;
 
   meta = with lib; {
+    license = libiconvReal.meta.license;
     platforms = platforms.unix;
   };
 }

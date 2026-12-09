@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , meson
@@ -120,20 +121,13 @@ EOF
       "$out/etc/sway/config"
     # Upstream's defaults name programs PureDarwin does not package yet: foot
     # (no Wayland terminal is built) and wmenu-run. Point them at what is
-    # actually on the image so the bindings are not silently dead, and add a
-    # browser binding so a fresh session has something launchable.
+    # actually on the image so the bindings are not silently dead.
     # foot is packaged, so $term is live. wmenu-run is not, so Mod+D would be a
     # dead key; point it at nothing rather than at a missing binary.
     sed -i \
       -e 's|^set \$term foot$|set $term /bin/foot|' \
       -e 's|^set \$menu wmenu-run.*$|# wmenu-run is not packaged; Mod+D is inert.\nset $menu true|' \
       "$out/etc/sway/config"
-    cat >> "$out/etc/sway/config" <<'CFGEOF'
-
-# PureDarwin: NetSurf is the one GUI client on the Wayland image, so give it a
-# binding. It is a GTK3 app and picks up GDK's Wayland backend automatically.
-bindsym $mod+Shift+b exec /bin/netsurf-gtk3
-CFGEOF
     cat > $out/bin/puredarwin-sway <<'EOF'
 #!/bin/sh
 :

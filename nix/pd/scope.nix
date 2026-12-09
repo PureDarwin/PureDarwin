@@ -9,11 +9,26 @@
 # overrides: this target's own choice for a package the shared definitions would build otherwise (a stub, a variant)
 { darwinCrossToolchain, targetTriple ? null, nativeLd, bridge ? { }, overrides ? { } }:
 
+let
+  # recipes that read libSystem's built products (static XPC libraries, guest headers, the dylib itself), the
+  # rest only link against it and see the SDK's tbd
+  needsLibSystemBuild = [ "cmake.nix" "openssh.nix" "airjitd.nix" "launchctl.nix" "launchd.nix" "systemstarter.nix" "swift-runtime.nix" "swift-supplemental.nix" "swift-sysroot.nix" "swift-tests.nix" "swift-foundation.nix" "swift-foundation-overlay.nix" "swift-frameworks.nix" "cryptokit.nix" "link-stub-check.nix" "link-stub-smoke.nix" ];
+  # the checked-in export list is the x86_64 one, other targets link the built libSystem
+  hasLinkStub = targetTriple == null || lib.hasPrefix "x86_64" targetTriple;
+in
 lib.makeScope pkgs.newScope (self:
+  let
+    fnArgs = f: lib.functionArgs (if lib.isFunction f then f else import f);
+    # a recipe that takes libSystem gets the link stub, so a change to libSystem's code does not rebuild it
+    linkCallPackage = f: args:
+      self.callPackage f ((lib.optionalAttrs
+        (hasLinkStub && (fnArgs f) ? libSystem && !(lib.isFunction f) && !(lib.elem (baseNameOf (toString f)) needsLibSystemBuild))
+        { libSystem = self.libSystemLink; }) // args);
+  in
   shared // bridge // {
     inherit darwinCrossToolchain nativeLd;
   }
   # x86_64 recipes take their default triple, an explicit one here would still be the same value
   // lib.optionalAttrs (targetTriple != null) { inherit targetTriple; }
-  // import ./packages.nix { inherit pkgs lib self; inherit (self) callPackage; }
+  // import ./packages.nix { inherit pkgs lib self; callPackage = linkCallPackage; }
   // overrides)

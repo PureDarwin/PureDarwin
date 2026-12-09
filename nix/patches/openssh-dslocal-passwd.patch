@@ -1,0 +1,51 @@
+--- a/auth-passwd.c	2026-12-08 15:28:43.219148082 +0000
++++ b/auth-passwd.c	2026-12-08 15:28:43.235730118 +0000
+@@ -188,12 +188,48 @@
+ 	}
+ }
+ #elif !defined(CUSTOM_SYS_AUTH_PASSWD)
++#ifdef __APPLE__
++#include <dlfcn.h>
++
++/*
++ * PureDarwin keeps people's accounts in dslocal with the password in
++ * ShadowHashData, where crypt(3) cannot see it. libpdaccounts checks it:
++ * 1 matches, 0 does not, -1 when dslocal has no such user, which then falls
++ * through to the passwd file. It is looked up at run time so images without
++ * dslocal accounts need not carry it.
++ */
++static int
++pd_dslocal_passwd(const char *name, const char *password)
++{
++	static int (*verify)(const char *, const char *);
++	static int looked;
++	void *h;
++
++	if (!looked) {
++		looked = 1;
++		if ((h = dlopen("/usr/lib/libpdaccounts.dylib",
++		    RTLD_NOW | RTLD_LOCAL)) != NULL)
++			verify = (int (*)(const char *, const char *))
++			    dlsym(h, "pda_verify_password");
++	}
++	return verify != NULL ? verify(name, password) : -1;
++}
++#endif
++
+ int
+ sys_auth_passwd(struct ssh *ssh, const char *password)
+ {
+ 	Authctxt *authctxt = ssh->authctxt;
+ 	struct passwd *pw = authctxt->pw;
+ 	char *encrypted_password, *salt = NULL;
++#ifdef __APPLE__
++	/* an unknown user still pays for one derivation, so time tells nothing */
++	int dslocal = pd_dslocal_passwd(authctxt->valid ?
++	    pw->pw_name : NULL, password);
++
++	if (dslocal >= 0)
++		return dslocal;
++#endif
+ 
+ 	/* Just use the supplied fake password if authctxt is invalid */
+ 	char *pw_password = authctxt->valid ? shadow_pw(pw) : pw->pw_passwd;

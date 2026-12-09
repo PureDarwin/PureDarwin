@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { lib
 , mkPureDarwinBuild
 , corefoundation
@@ -6,6 +7,8 @@
 , sqlite
 , openssl
 , libz
+, libcxxDylib
+, perl
 , src
 , pname ? "puredarwin-security"
 # Set both together for the arm64 flavour, the same way DiskArbitration and
@@ -30,7 +33,7 @@ in
 (mkPureDarwinBuild ({
   inherit pname src;
   version = "59754.120.12";
-  buildTargets = [ "Security" "trustd" "pdtlscheck" ];
+  buildTargets = [ "Security" "trustd" "pdtlscheck" "pdcodecheck" "security_tool" "secd" ];
   ninjaFlags = [ "-k" "0" ];
   enableProjects = false;
   enableKernel = false;
@@ -45,10 +48,14 @@ in
     "-DPUREDARWIN_SQLITE_PREFIX=${sqlite}"
     "-DPUREDARWIN_OPENSSL_PREFIX=${openssl}"
     "-DPUREDARWIN_ZLIB_PREFIX=${libz}"
+    "-DPUREDARWIN_LIBCXX_PREFIX=${libcxxDylib}"
   ];
 } // lib.optionalAttrs (puredarwinArch != null) {
   inherit puredarwinArch arm64CrossToolchain;
 })).overrideAttrs (old: {
+  # Apple's CDSA generators are perl scripts
+  nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ perl ];
+
   installPhase = ''
     runHook preInstall
 
@@ -60,9 +67,19 @@ in
     # trustd serves trust evaluation, pdtlscheck tests it
     install -Dm755 build-nix/src/Libraries/Security/trustd "$out/usr/libexec/trustd"
     install -Dm755 build-nix/src/Libraries/Security/pdtlscheck "$out/usr/bin/pdtlscheck"
-    # Apple's own launchd job for the system trustd, the per-user agent waits for LaunchAgents
+    install -Dm755 build-nix/src/Libraries/Security/pdcodecheck "$out/usr/bin/pdcodecheck"
+    # security(1): keychain passwords from the shell, how command line programs keep their logins
+    install -Dm755 build-nix/src/Libraries/Security/security "$out/usr/bin/security"
+    # secd keeps keychain items, the daemon behind SecItem and the SecKeychain password calls
+    install -Dm755 build-nix/src/Libraries/Security/secd "$out/usr/libexec/secd"
+    install -Dm644 src/Libraries/Security/secd/com.apple.secd.plist \
+      "$out/System/Library/LaunchDaemons/com.apple.secd.plist"
+    # Apple's own launchd jobs for trustd: the system daemon, and the agent that a user other than root asks
+    # for (com.apple.trustd.agent), which launchd starts in the gui domain
     install -Dm644 src/Libraries/Security/apple/trust/trustd/macOS/com.apple.trustd.plist \
       "$out/System/Library/LaunchDaemons/com.apple.trustd.plist"
+    install -Dm644 src/Libraries/Security/apple/trust/trustd/macOS/com.apple.trustd.agent.plist \
+      "$out/System/Library/LaunchAgents/com.apple.trustd.agent.plist"
 
     # Header set comes from nix/lib/security-headers.nix; see there for why
     # base/Security.h is excluded and what the second group is for.

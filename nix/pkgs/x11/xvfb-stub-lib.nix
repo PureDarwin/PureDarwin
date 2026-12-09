@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -65,6 +66,7 @@ EOF
   dontFixup = true;
 
   meta = with lib; {
+    license = [ licenses.mpl20 licenses.bsd2 ];
     platforms = platforms.unix;
   };
 }

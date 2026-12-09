@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -140,7 +141,7 @@ stdenv.mkDerivation {
       pd-window-position-protocol.o \
       pd-surface-host-protocol.o \
       pointer-constraints-protocol.o relative-pointer-protocol.o xdg-decoration-protocol.o \
-      ${libxcb}/lib/libxcb-dri3.a ${libxcb}/lib/libxcb-present.a ${libxcb}/lib/libxcb-xkb.a ${libxcb}/lib/libxcb-xfixes.a ${libxcb}/lib/libxcb-render.a ${libxcb}/lib/libxcb-shm.a ${libxcb}/lib/libxcb-randr.a ${libxcb}/lib/libxcb-xinerama.a ${libxcb}/lib/libxcb.a \
+      ${libxcb}/lib/libxcb-dri3.a ${libxcb}/lib/libxcb-present.a ${libxcb}/lib/libxcb-xkb.a ${libxcb}/lib/libxcb-xfixes.a ${libxcb}/lib/libxcb-render.a ${libxcb}/lib/libxcb-shm.a ${libxcb}/lib/libxcb-shape.a ${libxcb}/lib/libxcb-randr.a ${libxcb}/lib/libxcb-xinerama.a ${libxcb}/lib/libxcb.a \
       ${xkbcommon}/lib/libxkbcommon-x11.a ${libXau}/lib/libXau.a ${libXdmcp}/lib/libXdmcp.a \
       -lwayland-client -lwayland-cursor -lxkbcommon -lCoreGraphics -lCoreFoundation -lSystem \
       -o libWindowServer.dylib

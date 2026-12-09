@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -100,7 +101,7 @@ PLIST
 
     # libGL and libGLU where macOS keeps them, SDL opens Libraries/libGL.dylib and Wine links Libraries/libGLU.dylib
     mkdir -p "$frameworkDir/Versions/A/Libraries"
-    ln -s /usr/lib/libGL.1.dylib "$frameworkDir/Versions/A/Libraries/libGL.dylib"
+    ln -s ../OpenGL "$frameworkDir/Versions/A/Libraries/libGL.dylib"
     ln -s /usr/lib/libGLU.1.dylib "$frameworkDir/Versions/A/Libraries/libGLU.dylib"
     # The system tree can merge multiple providers into Libraries. Use
     # per-library links so the merged directory retains these entry points.
@@ -121,6 +122,7 @@ PLIST
   dontStrip = true;
 
   meta = with lib; {
+    license = [ licenses.mpl20 licenses.bsd2 ];
     description = "PureDarwin OpenGL.framework: CGL over GLX pbuffers, re-exporting the GL and GLU APIs";
     platforms = platforms.unix;
   };

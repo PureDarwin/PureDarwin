@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -41,12 +42,19 @@ stdenv.mkDerivation {
       -lclang-cpp -lLLVM-21 -lc++ -lc++abi -lSystem -o mslc-plugin.dylib
     $CXX $CXXFLAGS -c airify.cpp -o airify.o
     $CXX $LINK airify.o -lLLVM-21 -lc++ -lc++abi -lSystem -o mslc-airify
+    # the service that compiles for processes that may not run mslc
+    ${darwinCrossToolchain}/bin/${targetTriple}-clang -isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -I${libSystem}/usr/include -I. \
+      -fuse-ld=${nativeLd}/bin/ld -nostdlib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib mtlcompilerd.c -lSystem -o mtlcompilerd
     runHook postBuild
   '';
 
   installPhase = ''
     runHook preInstall
     install -Dm755 mslc.sh $out/usr/libexec/mslc
+    install -Dm755 mtlcompilerd $out/usr/libexec/mtlcompilerd
+    install -Dm644 org.puredarwin.mtlcompilerd.plist $out/System/Library/LaunchDaemons/org.puredarwin.mtlcompilerd.plist
     install -Dm755 mslc-airify $out/usr/libexec/mslc-airify
     install -Dm755 mslc-plugin.dylib $out/usr/lib/mslc-plugin.dylib
     install -Dm755 ${clang}/usr/bin/clang-21 $out/usr/libexec/mslc-clang

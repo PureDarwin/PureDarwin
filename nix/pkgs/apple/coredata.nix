@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -12,7 +13,7 @@
 }:
 
 let
-  installName = "/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData";
+  installName = "/usr/lib/libCoreDataObjC.dylib";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-coredata";
@@ -72,7 +73,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
       $objs -lFoundation -lCoreFoundation -lobjc -lSystem \
-      -o CoreData
+      -o libCoreDataObjC.dylib
 
     runHook postBuild
   '';
@@ -81,8 +82,9 @@ stdenv.mkDerivation {
     runHook preInstall
 
     frameworkDir="$out/System/Library/Frameworks/CoreData.framework"
-    mkdir -p "$frameworkDir/Versions/A/Headers" "$frameworkDir/Versions/A/Resources"
-    cp CoreData "$frameworkDir/Versions/A/CoreData"
+    mkdir -p "$frameworkDir/Versions/A/Headers" "$frameworkDir/Versions/A/Resources" "$out/usr/lib" "$out/usr/include"
+    cp libCoreDataObjC.dylib "$out/usr/lib/libCoreDataObjC.dylib"
+    ln -s "../../../../../../usr/lib/libCoreDataObjC.dylib" "$frameworkDir/Versions/A/CoreData"
     cp *.h "$frameworkDir/Versions/A/Headers/"
     cp Info.plist "$frameworkDir/Versions/A/Resources/"
     if [ -d English.lproj ]; then
@@ -94,9 +96,7 @@ stdenv.mkDerivation {
     ln -s Versions/Current/Headers "$frameworkDir/Headers"
     ln -s Versions/Current/Resources "$frameworkDir/Resources"
 
-    mkdir -p "$out/usr/lib" "$out/usr/include"
-    ln -s "../../System/Library/Frameworks/CoreData.framework/Versions/A/CoreData" \
-      "$out/usr/lib/libCoreData.dylib"
+    ln -s "libCoreDataObjC.dylib" "$out/usr/lib/libCoreData.dylib"
     ln -s "../../System/Library/Frameworks/CoreData.framework/Versions/A/Headers" \
       "$out/usr/include/CoreData"
 

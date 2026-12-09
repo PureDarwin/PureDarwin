@@ -1,0 +1,37 @@
+diff --git a/tools/cctools/misc/ctf_insert.c b/tools/cctools/misc/ctf_insert.c
+index c0de1840e..60f42e576 100644
+--- a/tools/cctools/misc/ctf_insert.c
++++ b/tools/cctools/misc/ctf_insert.c
+@@ -259,7 +259,6 @@ struct object *object)
+ 	 */
+ 	if((flags & MH_DYLDLINK) == MH_DYLDLINK ||
+ 	   object->dyld_info != NULL ||
+-	   object->split_info_cmd != NULL ||
+ 	   object->hints_cmd != NULL)
+ 	     fatal_arch(arch, member, "file is input for the dynamic linker so "
+ 			"not a valid input for this program to process: ");
+@@ -375,6 +374,15 @@ struct object *object)
+ 		object->dyst->nlocrel *
+ 		    sizeof(struct relocation_info);
+ 	}
++	/* PureDarwin: the kernel keeps its split info for the KC builder, it moves with the rest */
++	if(object->split_info_cmd != NULL){
++	    object->output_split_info_data = object->object_addr +
++		object->split_info_cmd->dataoff;
++	    object->output_split_info_data_size =
++		object->split_info_cmd->datasize;
++	    object->input_sym_info_size +=
++		object->split_info_cmd->datasize;
++	}
+ 	if(object->func_starts_info_cmd != NULL){
+ 	    object->output_func_start_info_data = object->object_addr +
+ 		object->func_starts_info_cmd->dataoff;
+@@ -431,6 +439,8 @@ struct object *object)
+ 	    if(object->dyst->nlocrel != 0)
+ 		object->dyst->locreloff += move_size;
+ 	}
++	if(object->split_info_cmd != NULL)
++	    object->split_info_cmd->dataoff += move_size;
+ 	if(object->func_starts_info_cmd != NULL)
+ 	    object->func_starts_info_cmd->dataoff += move_size;
+ 	if(object->data_in_code_cmd != NULL)

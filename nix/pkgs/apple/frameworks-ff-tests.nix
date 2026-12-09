@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -17,6 +18,7 @@
 , iosurface
 , audiotoolbox
 , appFrameworks
+, javascriptcore
 , ldid
 , src
 , targetTriple ? "x86_64-apple-darwin20.4"
@@ -46,6 +48,7 @@ stdenv.mkDerivation {
       -I${corevideo}/usr/include -I${audiotoolbox}/usr/include -I$src"
     LDFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-dylib_file,/usr/lib/libCoreGraphicsObjC.dylib:${coregraphics}/usr/lib/libCoreGraphicsObjC.dylib \
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -L${libobjc}/usr/lib \
       -L${foundation}/usr/lib -F${iokit}/System/Library/Frameworks"
     # re-exported and linked frameworks, found by install name
@@ -77,6 +80,32 @@ stdenv.mkDerivation {
     $CC $LDFLAGS misc_test.o -lCoreFoundation -lSystem -o misc_test
     $CC $CFLAGS -c $src/audio_test.c -o audio_test.o
     $CC $LDFLAGS audio_test.o $(fw ${audiotoolbox} AudioToolbox) $(fw ${audiotoolbox} CoreAudio) -lCoreFoundation -lSystem -o audio_test
+    $CC $CFLAGS -c $src/tokenizer_test.c -o tokenizer_test.o
+    $CC $LDFLAGS tokenizer_test.o -lCoreFoundation -lSystem -o tokenizer_test
+    $CC $CFLAGS -c $src/music_test.c -o music_test.o
+    $CC $LDFLAGS music_test.o $(fw ${audiotoolbox} AudioToolbox) $(fw ${audiotoolbox} CoreAudio) -lCoreFoundation -lSystem -o music_test
+    $CC $CFLAGS -c $src/ae_test.c -o ae_test.o
+    $CC $LDFLAGS ae_test.o $(fw ${coreservices} CoreServices) -lCoreFoundation -lSystem -o ae_test
+    $CC $CFLAGS -c $src/shape_test.c -o shape_test.o
+    $CC $LDFLAGS shape_test.o $(fw ${appFrameworks} ApplicationServices) -lCoreFoundation -lSystem -o shape_test
+    $CC $CFLAGS -c $src/gradient_test.c -o gradient_test.o
+    $CC $LDFLAGS gradient_test.o $(fw ${coregraphics} CoreGraphics) -lCoreFoundation -lSystem -o gradient_test
+    $CC $CFLAGS -c $src/bitmap_test.c -o bitmap_test.o
+    $CC $LDFLAGS bitmap_test.o $(fw ${coregraphics} CoreGraphics) -lCoreFoundation -lSystem -o bitmap_test
+    $CC $CFLAGS -I${coretext}/usr/include -c $src/glyph_test.c -o glyph_test.o
+    $CC $LDFLAGS glyph_test.o $(fw ${coregraphics} CoreGraphics) $(fw ${coretext} CoreText) -lCoreFoundation -lSystem -o glyph_test
+    $CC $CFLAGS -c $src/vscode_test.c -o vscode_test.o
+    $CC $LDFLAGS vscode_test.o -lCoreFoundation -lobjc -lSystem -o vscode_test
+    $CC $CFLAGS -c $src/hitheme_test.c -o hitheme_test.o
+    $CC $LDFLAGS hitheme_test.o $(fw ${coregraphics} CoreGraphics) -lCoreFoundation -lSystem -o hitheme_test
+    $CC $CFLAGS -x objective-c -c $src/fnd_test.m -o fnd_test.o
+    $CC $LDFLAGS fnd_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnd_test
+    $CC $CFLAGS -c $src/jrs_test.c -o jrs_test.o
+    $CC $LDFLAGS jrs_test.o -lCoreFoundation -lSystem -o jrs_test
+    $CC $CFLAGS -c $src/fscat_test.c -o fscat_test.o
+    $CC $LDFLAGS fscat_test.o -lCoreFoundation -lSystem -o fscat_test
+    $CC $CFLAGS -F${javascriptcore}/$FW -c $src/jsc_test.c -o jsc_test.o
+    $CC $LDFLAGS jsc_test.o $(fw ${javascriptcore} JavaScriptCore) -lCoreFoundation -lSystem -o jsc_test
     runHook postBuild
   '';
 
@@ -84,6 +113,7 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out/usr/local/libexec/fwtests $out/System/Library/LaunchDaemons
     install -m755 *_test $src/run.sh $out/usr/local/libexec/fwtests/
+    install -m644 $src/jsc_test.expected $out/usr/local/libexec/fwtests/
     install -m644 $src/org.puredarwin.fwtests.plist $out/System/Library/LaunchDaemons/
     runHook postInstall
   '';

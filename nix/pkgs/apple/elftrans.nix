@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -31,7 +32,7 @@ stdenv.mkDerivation {
       -I$DARWIN_SDK_ROOT/usr/include -user /dev/null -server mig/mach_excServer.c -sheader mig/mach_exc_server.h \
       -header mig/mach_exc.h "$DARWIN_SDK_ROOT/usr/include/mach/mach_exc.defs"
 
-    for f in elftrans syscalls signals procfs events net; do
+    for f in elftrans syscalls signals procfs procpeer events net; do
       ${cc} -isysroot "$DARWIN_SDK_ROOT" -mmacosx-version-min=26.5 \
         -I${libSystem}/usr/include -I${../../../src/Tools/elftrans} -Imig \
         -O2 -Wall -Wextra \
@@ -48,7 +49,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-pagezero_size,0x1000 \
       -Wl,-image_base,0x100000000000 -Wl,-no_pie -Wl,-segaddr,__GUEST,0x10000 \
-      -o elftrans elftrans.o syscalls.o signals.o procfs.o events.o net.o mach_excServer.o -lSystem
+      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o mach_excServer.o -lSystem
 
     as ${../../../src/Tools/elftrans/hello-linux.S} -o hello-linux.o
     ld -static -nostdlib -e _start -o hello-static hello-linux.o
@@ -116,8 +117,12 @@ stdenv.mkDerivation {
   '';
 
   dontFixup = true;
+  # the musl test programs carry musl statically, elfaot comes from elfaot-darwin
+  passthru.licenceSrcs = [ pkgsMusl.musl.src ];
+  passthru.licenceComponents = [ elfaotDarwin ];
   meta = with lib; {
     description = "Run a freestanding Linux x86-64 ELF under PureDarwin";
+    license = with licenses; [ mpl20 bsd2 mit ];
     platforms = platforms.unix;
   };
 }

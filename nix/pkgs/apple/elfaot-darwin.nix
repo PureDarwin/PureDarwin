@@ -1,7 +1,8 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , capstone
-, glibc
+, musl
 , gnumake
 , darwinCrossToolchain
 , nativeLd
@@ -23,7 +24,8 @@ stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    ln -s ${glibc.dev}/include/elf.h elf.h
+    # the ELF definitions from musl (MIT), macOS has no elf.h
+    ln -s ${musl.dev}/include/elf.h elf.h
     CFLAGS="-O2 -isysroot ${sdk} -mmacosx-version-min=26.5" \
       make -C ${capstone.src} CAPSTONE_ARCHS=x86 \
         CAPSTONE_STATIC=yes CAPSTONE_SHARED=no CAPSTONE_BUILD_CORE_ONLY=yes \
@@ -50,8 +52,11 @@ stdenv.mkDerivation {
   '';
 
   dontFixup = true;
+  # capstone is linked in statically, elf.h is musl's
+  passthru.licenceSrcs = [ capstone.src musl.src ];
   meta = with lib; {
     description = "Prepare Linux x86-64 ELF for relocated PureDarwin execution";
+    license = with licenses; [ mpl20 bsd2 bsd3 mit ];
     platforms = platforms.unix;
   };
 }

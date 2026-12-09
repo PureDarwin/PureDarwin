@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* <stdlib.h> plus reallocarray.
  *
  * reallocarray is OpenBSD's overflow-checked realloc, picked up by glibc and

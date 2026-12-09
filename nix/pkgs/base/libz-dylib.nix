@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -65,6 +66,7 @@ stdenv.mkDerivation {
   dontFixup = true;
 
   meta = with lib; {
+    license = zlib.meta.license;
     description = "Real /usr/lib/libz.1.dylib for PureDarwin, matching the SDK's libz.tbd stub so SDK-linked -lz binaries actually resolve at runtime";
     platforms = platforms.unix;
   };

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # source edits that build debugserver for PureDarwin without Foundation, libcompression or Security
 # usage: debugserver-pd.py SRCDIR, or debugserver-pd.py extract USER.c OUT.c ROUTINE...
 import os

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -24,6 +25,12 @@
 , libz
 , zlibHeaders
 , bzip2
+# the Swift halves of Network and StoreKit, and the Swift dylibs they link
+, swiftAppObjects
+, swiftRuntime
+, swiftSupplemental
+, swiftFoundation
+, swiftFoundationOverlay
 # the framework source directories by name, e.g. CoreMedia = ./src/Frameworks/CoreMedia
 , srcs
 , targetTriple ? "x86_64-apple-darwin20.4"
@@ -35,9 +42,10 @@ let
   frameworks = [ "CoreMedia" "UniformTypeIdentifiers" "ImageIO" "UserNotifications" "ScreenCaptureKit" "GameKit" "ModelIO"
     "VideoToolbox" "AVFoundation" "MediaPlayer" "CoreMIDI" "AuthenticationServices" "LocalAuthentication" "CoreLocation"
     "Vision" "ServiceManagement" "IOBluetooth" "Accessibility" "AddressBook" "CFNetwork" "GSS" "ColorSync" "WebKit"
-    "GameController" "ForceFeedback" "CoreHaptics" "Accelerate" "AVFAudio" "CoreBluetooth" "CoreImage" "CoreMediaIO" "CoreML"
+    "GameController" "ForceFeedback" "OpenAL" "CoreHaptics" "Accelerate" "AVFAudio" "CoreBluetooth" "CoreImage" "CoreMediaIO" "CoreML"
     "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "ImageCaptureCore" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
-    "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" ];
+    "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" "CloudKit"
+    "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" "AVKit" "PDFKit" "SpriteKit" "WidgetKit" ];
 in
 stdenv.mkDerivation {
   pname = "puredarwin-app-frameworks";
@@ -74,6 +82,8 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 -compatibility_version 1 -current_version 1"
     echo "// re-exports only" > empty.c
     $CC $CFLAGS -c empty.c -o empty.o
+    # the Swift objects name their runtime dylibs by autolink, found here
+    SWIFTLIBS="-L${swiftRuntime}/usr/lib/swift -L${swiftSupplemental}/usr/lib/swift -L${swiftFoundation}/usr/lib/swift -L${swiftFoundationOverlay}/usr/lib/swift -F${swiftFoundationOverlay}/System/Library/Frameworks"
     fw() { echo "-install_name /System/Library/Frameworks/$1.framework/Versions/A/$1"; }
 
     $CC $CFLAGS -c ${srcs.CoreMedia}/CMTime.c -o CMTime.o
@@ -85,9 +95,10 @@ stdenv.mkDerivation {
 
     $CC $CFLAGS -c ${srcs.ImageIO}/ImageIOKeys.c -o ImageIOKeys.o
     $CC $CFLAGS -c ${srcs.ImageIO}/ImageIOMetadata.c -o ImageIOMetadata.o
+    $CC $CFLAGS -c ${srcs.ImageIO}/ImageIOSource.c -o ImageIOSource.o
     $CC $LDFLAGS $(fw ImageIO) \
       -Wl,-reexport_library,${coregraphics}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics \
-      ImageIOKeys.o ImageIOMetadata.o -lCoreFoundation -lSystem -o ImageIO
+      ImageIOKeys.o ImageIOMetadata.o ImageIOSource.o -lCoreFoundation -lSystem -o ImageIO
 
     # UserNotifications loads Intents and CoreSpotlight loads UniformTypeIdentifiers, as on macOS: modules look up
     # INPerson and UTTypeContact in the flat namespace and find them only when something has loaded them
@@ -117,15 +128,22 @@ stdenv.mkDerivation {
     # VideoToolbox finds no codecs, AVFoundation no cameras, voices or demuxers, its microphones are the HAL input devices
     $CC $CFLAGS -c ${srcs.VideoToolbox}/VideoToolbox.c -o VideoToolbox.o
     $CC $LDFLAGS $(fw VideoToolbox) VideoToolbox.o -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreFoundation -lSystem -o VideoToolbox
+    # CoreMediaIO: the cameras PDUSBVideo drives, with the kext's JPEG table helper for the frames it hands up
+    $CC $CFLAGS -c ${srcs.CoreMediaIO}/CoreMediaIO.c -o CoreMediaIO.o
+    $CC $CFLAGS -c ${srcs.PDUSBVideo}/UVCCore.c -o UVCCore.o
+    $CC $LDFLAGS $(fw CoreMediaIO) CoreMediaIO.o UVCCore.o -lCoreFoundation -lSystem -o CoreMediaIO
+    ln -s CoreMediaIO libCoreMediaIO.dylib
     $CC $CFLAGS -x objective-c -c ${srcs.AVFoundation}/AVFoundation.m -o AVFoundation.o
+    $CC $CFLAGS -c ${srcs.AVFoundation}/AVCaptureConvert.c -o AVCaptureConvert.o
     # linked to VideoToolbox as on macOS, modules look its symbols up by name once AVFoundation is loaded
-    $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o VideoToolbox -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \
+    $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o AVCaptureConvert.o VideoToolbox -lCoreMediaIO -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \
       -lCoreFoundation -lobjc -lSystem -o AVFoundation
     $CC $CFLAGS -x objective-c -c ${srcs.MediaPlayer}/MediaPlayer.m -o MediaPlayer.o
     $CC $LDFLAGS $(fw MediaPlayer) MediaPlayer.o -lFoundation -lCoreFoundation -lobjc -lSystem -o MediaPlayer
     # CFNetwork: the proxy API, over SystemConfiguration's proxy settings, and Foundation's URL loading classes re-exported
     $CC $CFLAGS -c ${srcs.CFNetwork}/CFProxySupport.c -o CFProxySupport.o
-    $CC $LDFLAGS $(fw CFNetwork) CFProxySupport.o -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib \
+    $CC $CFLAGS -c ${srcs.CFNetwork}/CFHTTPMessage.c -o CFHTTPMessage.o
+    $CC $LDFLAGS $(fw CFNetwork) CFProxySupport.o CFHTTPMessage.o -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib \
       -lCoreFoundation -lSystem -o CFNetwork
     # GSS: no security mechanisms, ColorSync: display UUIDs, WebKit: views that load nothing
     $CC $CFLAGS -c ${srcs.GSS}/GSS.c -o GSS.o
@@ -137,12 +155,21 @@ stdenv.mkDerivation {
     # game controllers that never connect, no force feedback devices, haptics that never play
     $CC $CFLAGS -c ${srcs.ForceFeedback}/ForceFeedback.c -o ForceFeedback.o
     $CC $LDFLAGS $(fw ForceFeedback) ForceFeedback.o -lSystem -o ForceFeedback
+    # OpenAL with no devices to open
+    $CC $CFLAGS -c ${srcs.OpenAL}/OpenAL.c -o OpenAL.o
+    $CC $LDFLAGS $(fw OpenAL) OpenAL.o -lSystem -o OpenAL
     $CC $CFLAGS -c ${srcs.CoreMIDI}/CoreMIDI.c -o CoreMIDI.o
     $CC $LDFLAGS $(fw CoreMIDI) CoreMIDI.o -lCoreFoundation -lSystem -o CoreMIDI
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "AuthenticationServices" "LocalAuthentication" "CoreLocation" "Vision" "IOBluetooth" "GameController" "CoreHaptics" ]}
+    '') [ "AuthenticationServices" "LocalAuthentication" "CoreLocation" "Vision" "IOBluetooth" "GameController" "CoreHaptics" "CloudKit"
+      "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" ]}
+    # views with nothing to play, documents that cannot be opened, scenes that are not drawn
+    ${lib.concatMapStringsSep "\n" (f: ''
+      $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
+      $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lCoreGraphics -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
+    '') [ "AVKit" "PDFKit" "SpriteKit" ]}
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -c ${srcs.${f}}/${f}.c -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lCoreFoundation -lSystem -o ${f}
@@ -178,7 +205,7 @@ stdenv.mkDerivation {
 
     $CC $CFLAGS -F${security}/System/Library/Frameworks -c ${srcs.Network}/Network.m -o Network.o
     $CC $LDFLAGS $(fw Network) Network.o -F${security}/System/Library/Frameworks \
-      -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem -o Network
+      ${swiftAppObjects}/lib/Network.o $SWIFTLIBS -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem -o Network
 
     # frameworks Chromium-based apps link: vDSP in C, and services with no backend here (speech, Bluetooth LE, Wi-Fi,
     # smart cards, directory nodes, the store, ML models), CoreImage over QuartzCore's CIImage
@@ -187,7 +214,11 @@ stdenv.mkDerivation {
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "ImageCaptureCore" "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "StoreKit" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    '') [ "ImageCaptureCore" "CoreBluetooth" "CoreML" "CoreWLAN" "CryptoTokenKit" "OpenDirectory" "SafariServices" "QuickLookUI" "Photos" "ExceptionHandling" "OSAKit" "QTKit" "GLKit" ]}
+    $CC $CFLAGS -x objective-c -c ${srcs.StoreKit}/StoreKit.m -o StoreKit.o
+    $CC $LDFLAGS $(fw StoreKit) StoreKit.o ${swiftAppObjects}/lib/StoreKit.o $SWIFTLIBS -lFoundation -lCoreFoundation -lobjc -lSystem -o StoreKit
+    # WidgetKit: Swift only
+    $CC $LDFLAGS $(fw WidgetKit) ${swiftAppObjects}/lib/WidgetKit.o $SWIFTLIBS -lFoundation -lobjc -lSystem -o WidgetKit
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
@@ -198,8 +229,6 @@ stdenv.mkDerivation {
     $CC $LDFLAGS $(fw CoreImage) CoreImage.o \
       -Wl,-reexport_library,${quartzcore}/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o CoreImage
-    $CC $CFLAGS -c ${srcs.CoreMediaIO}/CoreMediaIO.c -o CoreMediaIO.o
-    $CC $LDFLAGS $(fw CoreMediaIO) CoreMediaIO.o -lSystem -o CoreMediaIO
     $CC $CFLAGS -c ${srcs.MediaAccessibility}/MediaAccessibility.c -o MediaAccessibility.o
     $CC $LDFLAGS $(fw MediaAccessibility) MediaAccessibility.o -lCoreText -lCoreGraphics -lCoreFoundation -lSystem -o MediaAccessibility
     # umbrellas with nothing of their own
@@ -296,6 +325,7 @@ EOF
   dontFixup = true;
 
   meta = {
+    license = [ lib.licenses.mpl20 lib.licenses.bsd2 ];
     description = "CoreMedia, UniformTypeIdentifiers, ImageIO, UserNotifications, ScreenCaptureKit and GameKit for PureDarwin";
     platforms = lib.platforms.unix;
   };

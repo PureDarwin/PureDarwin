@@ -1,5 +1,6 @@
 { stdenv
 , lib
+, fetchFromGitHub
 , darwinCrossToolchain
 , nativeLd
 , targetTriple ? "x86_64-apple-darwin20.4"
@@ -20,15 +21,33 @@
 , fontconfig
 , mesa
 , glu
+  # a static zlib for the target, for deflated asset catalog renditions
+, zlib
 , src
 , appleSdk
+  # renders the Trenta folder icons the file panels show, left out where there is no rasteriser
+, librsvg ? null
 }:
 
 let
   installName = "/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit";
 
+  # the compiler line, also what the rebuild recipe swaps for its recorder
+  ccLine = "cc=\"${darwinCrossToolchain}/bin/${targetTriple}-clang\"";
+
+  # sources that are knowingly left out of the build when they do not compile, none today: any other failure fails the build
+  allowedSkips = [ ];
+
   # CoreData_/  needs CoreData, which we don't have yet
   excludedDirs = [ "CoreData_" ];
+
+  # Apple's LZFSE reference coder, BSD-3-Clause, for the compressed images in asset catalogs
+  lzfseSrc = fetchFromGitHub {
+    owner = "lzfse";
+    repo = "lzfse";
+    rev = "lzfse-1.0";
+    sha256 = "1mfh6y6vpvxsdwmqmfbkqkwvxc0pz2dqqc72c6fk9sbsrxxaghd5";
+  };
 in
 stdenv.mkDerivation {
   pname = "puredarwin-appkit";
@@ -47,7 +66,7 @@ stdenv.mkDerivation {
     find . -name '*.h' -not -path './staged/*' -exec cp -n {} staged/AppKit/ \;
     ln -s ${corefoundation}/include cf-headers/CoreFoundation
 
-    cc="${darwinCrossToolchain}/bin/${targetTriple}-clang"
+    ${ccLine}
     cflags="
       -isysroot $DARWIN_SDK_ROOT
       -mmacosx-version-min=26.5
@@ -73,12 +92,14 @@ stdenv.mkDerivation {
       -I${fontconfig}/include
       -I${fontconfig}/include/fontconfig
       -I${mesa}/usr/include
+      -I${lzfseSrc}/src
+      -I${zlib}/include
       -F${openglFramework}/System/Library/Frameworks
     "
 
     objects=""
     failed=""
-    # a source that does not compile is skipped, each job leaves its log and an ok mark beside its object
+    # a source that does not compile fails the build unless it is in allowedSkips, each job leaves its log and an ok mark beside its object
     compile_one() {
       if $cc $cflags -c "$1" -o "$2" 2> "$2.log"; then
         touch "$2.ok"
@@ -99,6 +120,11 @@ stdenv.mkDerivation {
       pcc compile_one "$source" "$object"
       sources="$sources $source"
     done
+    # the LZFSE coder is linked in whole, its symbols kept out of AppKit's exports below
+    for f in ${lzfseSrc}/src/lzfse_*.c ${lzfseSrc}/src/lzvn_*.c; do
+      [ "$(basename $f)" = lzfse_main.c ] && continue
+      $cc $cflags -Wno-unused-variable -c "$f" -o objs/lzfse-$(basename "$f" .c).o
+    done
     pcc_wait
     for source in $sources; do
       object="objs/$(echo "$source" | tr '/' '_')"
@@ -106,13 +132,22 @@ stdenv.mkDerivation {
       if [ -e "$object.ok" ]; then
         objects="$objects $object"
       else
-        echo "  SKIP $source"
-        sed 's/^/      /' "$object.log" | grep -m2 "error:" || true
-        failed="$failed $source"
+        case " ${lib.concatStringsSep " " allowedSkips} " in
+          *" $source "*) echo "  SKIP $source (allowed)" ;;
+          *)
+            echo "  FAILED $source"
+            sed 's/^/      /' "$object.log" | grep -m4 "error:" || true
+            failed="$failed $source"
+            ;;
+        esac
       fi
     done
 
-    echo "AppKit: $(echo $objects | wc -w) objects, $(echo $failed | wc -w) skipped"
+    echo "AppKit: $(echo $objects | wc -w) objects, $(echo $failed | wc -w) failed"
+    if [ -n "$failed" ]; then
+      echo "AppKit: sources that do not compile:$failed" >&2
+      exit 1
+    fi
 
     # NSLayoutConstraint lives in Foundation, apps built for macOS bind it from AppKit too
     printf '%s\n' '_OBJC_CLASS_$_NSLayoutConstraint' '_OBJC_METACLASS_$_NSLayoutConstraint' > reexported.txt
@@ -140,7 +175,9 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
-      $objects \
+      $objects objs/lzfse-*.o \
+      -Wl,-unexported_symbol,'_lzfse_*' -Wl,-unexported_symbol,'_lzvn_*' \
+      -L${zlib}/lib -Wl,-hidden-lz \
       -framework OpenGL \
       -framework CoreServices \
       -framework HIToolbox \
@@ -170,6 +207,19 @@ stdenv.mkDerivation {
     # (+[NSKeyboardBindingManager defaultKeyBindingManager] finds them through the same bundle)
     cp "$src/NSKeyboardBinding/StandardKeyBindings.keyBindings" "$frameworkDir/Versions/A/Resources/"
 
+    ${if librsvg != null then ''
+    # the folder icons NSWorkspace answers with, Trenta artwork rasterised once here
+    for icon in folder user-home user-desktop folder-documents folder-download; do
+      ${librsvg}/bin/rsvg-convert -w 64 -h 64 ${../../../src/Userspace/Finder/Resources}/$icon.svg \
+        -o "$frameworkDir/Versions/A/Resources/Trenta-$icon.png"
+    done
+    # the generic application icon and the caution badge NSAlert draws over it
+    for icon in missing-app-icon splat-warning; do
+      ${librsvg}/bin/rsvg-convert -w 128 -h 128 ${../../../src/Frameworks/AppKit/Trenta}/$icon.svg \
+        -o "$frameworkDir/Versions/A/Resources/Trenta-$icon.png"
+    done
+    cp ${../../../src/Frameworks/AppKit/Trenta/TRENTA-LICENSE} "$frameworkDir/Versions/A/Resources/TRENTA-LICENSE"
+    '' else ""}
     # the string tables, so menus and panels follow AppleLanguages
     for l in "$src"/*.lproj; do
       install -Dm644 -t "$frameworkDir/Versions/A/Resources/$(basename "$l")" "$l/Localizable.strings"
@@ -199,6 +249,8 @@ stdenv.mkDerivation {
 
   dontFixup = true;
   dontStrip = true;
+
+  passthru = { inherit ccLine; };
 
   meta = with lib; {
     description = "Cocotron/ravynOS AppKit for PureDarwin";

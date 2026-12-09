@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , gnumake
@@ -8,18 +9,22 @@
 , zlib
 , curl
 , openssl
+, corefoundation
+, systemConfiguration
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:
 
 let
 
+  # libcurl.a calls SCDynamicStoreCopyProxies (curl.nix leaves it on) and -undefined dynamic_lookup binds an
+  # unlinked symbol to NULL, so git-remote-http died calling address 0 on its first https request
   makeFlags = "uname_S=Darwin uname_R=25.5.0 uname_M=x86_64 uname_O=Darwin prefix=/usr"
     + " NO_GETTEXT=YesPlease NO_TCLTK=YesPlease NO_PYTHON=YesPlease NO_PERL=YesPlease"
     + " NO_ICONV=YesPlease NO_UNIX_SOCKETS=YesPlease NO_OPENSSL=YesPlease NO_EXPAT=YesPlease"
     + " NO_APPLE_COMMON_CRYPTO=YesPlease NO_INSTALL_HARDLINKS=YesPlease"
     + '' CURL_CFLAGS="-I${curl}/include" ''
-    + '' CURL_LIBCURL="-Wl,-force_load,${curl}/lib/libcurl.a -Wl,-force_load,${openssl}/lib/libssl.a -Wl,-force_load,${openssl}/lib/libcrypto.a" ''
+    + '' CURL_LIBCURL="-Wl,-force_load,${curl}/lib/libcurl.a -Wl,-force_load,${openssl}/lib/libssl.a -Wl,-force_load,${openssl}/lib/libcrypto.a -F${corefoundation}/System/Library/Frameworks -F${systemConfiguration}/System/Library/Frameworks -framework CoreFoundation -framework SystemConfiguration" ''
     + " PTHREAD_LIBS= SANE_TOOL_PATH=";
 in
 stdenv.mkDerivation {

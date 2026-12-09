@@ -1,4 +1,6 @@
 { stdenv
+  # the SDK the build compiles against, the guest's Mach userland headers come from it
+, appleSdk
 , lib
 , baseSystem
 , extraPackages ? [ ]
@@ -29,7 +31,7 @@
 , rootfsTarball ? false
 , testAudioFile ? null
 , imageFileName ? "puredarwin.img"
-# the release version in SystemVersion.plist, the one release file names carry (nix/version.nix)
+# the versions in SystemVersion.plist, its release is the one release file names carry (nix/version.nix)
 , pdRelease ? import ./nix/version.nix
 , efiBinary ? "BOOTX64.EFI"
 , extraLoaders ? [ ]
@@ -42,12 +44,16 @@
 # fixed uuid for the ext4 root partition and filesystem, for loaders that cannot scan the disk
 # and take boot-uuid from boot-args (xnu-loader turns that into an IOMedia UUID root match)
 , rootUUID ? null
-# a first person for test images, { name, password, realName ? name, uid ? 501 }, an administrator as on
-# macOS with root locked, and the password lands in the Nix store, so test images only
-, defaultUser ? null
+# the first person, { name, password ? null, realName ? name, uid ? 501 }, an administrator as on macOS with
+# root locked. A password lands in the Nix store, without one loginwindow asks for it at first boot
+, defaultUser ? { name = "user"; realName = "User"; }
+# log the first person in at boot, on the desktop and the console, in place of root
+, autoLogin ? defaultUser != null
 # a device tree for xnu-loader to use in place of the firmware's, installed as EFI/BOOT/board.dtb
 , boardDtb ? null
 , python3 ? null
+# the commit the image is built from, named in its install manifest
+, pdSourceRevision ? "unknown"
 # 4096 for disks read in 4 KiB blocks, Apple's NVMe: the GPT is rewritten for them once the image is written
 , gptBlockSize ? 512
 # put the system tree in /nix/store and reach the Apple paths through /run/current-system
@@ -58,6 +64,10 @@
 , auxLoad ? [ ]
 , closureInfo
 , runCommand
+, callPackage
+# a dyld shared cache over the staged system libraries, built on the build host by pd-cache-builder
+, sharedCache ? false
+, pdCacheBuilder ? null
 , nix
 , bootArgs ? "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress gen9_debug=1 serial_video_mirror=1 vgpu_debug=1 pdnouveau=1"
 }:
@@ -73,11 +83,19 @@ assert grubProtocol == "multiboot2" || grubProtocol == "linux";
 # Both occupy the gap between the GPT entries and the ESP
 assert legacyBoot == null || grubMultiboot == null;
 assert rootFsType == "ext4" || rootFsType == "hfs" || rootFsType == "apfs";
+assert sharedCache -> (pdCacheBuilder != null && !nixStore);
 assert rootFsType == "hfs" -> (hfsprogs != null && libdmg-hfsplus != null);
 assert rootFsType == "apfs" -> (apfsprogs != null && libapfsrw != null);
 assert nixStore -> !useRamdisk;
 
 let
+
+  # /usr/share/licenses and the GPL source bundle, from the packages the image carries
+  licenceSet = callPackage ./nix/licences {
+    packages = [ baseSystem ] ++ extraPackages;
+    name = lib.removePrefix "puredarwin-" (lib.removeSuffix ".img" imageFileName);
+    version = pdRelease.release;
+  };
 
   # the root filesystem as the image installs it, a store path of its own so the image can also place it in /nix/store
   systemTree = stdenv.mkDerivation {
@@ -128,6 +146,7 @@ let
     ${lib.concatMapStringsSep "\n" (package: ''
       copyPackage "${package}";
     '') extraPackages}
+    copyPackage "${licenceSet.licences}"
     for dir in \
       System/Library/StartupItems \
       usr \
@@ -145,6 +164,7 @@ let
       etc/fonts \
       private/tmp \
       private/var/tmp \
+      private/var/folders/pd \
       private/tmp/.X11-unix \
       var \
       var/cache \
@@ -174,6 +194,11 @@ let
       fi
       ln -sfn "$target" "$link"
     done
+    # /var is private/var as on macOS, so a path through either one finds the same files
+    rm "$staging/var/tmp"
+    cp -a "$staging/var"/. "$staging/private/var"/
+    rm -rf "$staging/var"
+    ln -s private/var "$staging/var"
 
     for dylib in "$staging"/lib/*.dylib; do
       [ -e "$dylib" ] || continue
@@ -223,7 +248,7 @@ LOADERS
       echo "warning: SVG pixbuf loader not staged; symbolic icons will not render" >&2
     fi
 
-    for compat in libc libm libpthread libdl libinfo; do
+    for compat in libSystem libc libm libpthread libdl libinfo; do
       ln -sf libSystem.B.dylib "$staging/usr/lib/$compat.dylib"
     done
     # libresolv and libbsm are built into libSystem, clients linked against the separate
@@ -246,6 +271,29 @@ LOADERS
       cp -a "$staging/pd-guest-headers" "$staging/.pd-guest-headers-tmp"
       cp -a "$staging/.pd-guest-headers-tmp"/. "$staging/usr/include/"
       rm -rf "$staging/.pd-guest-headers-tmp" "$staging/pd-guest-headers"
+      # the Mach userland headers as the build's SDK has them, the MIG interfaces (task.h, clock.h, ...) and
+      # libsystem_kernel's own (vm_page_size.h, mach_init.h), over the raw xnu ones
+      cp -RL ${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/mach/. "$staging/usr/include/mach/"
+      chmod -R u+w "$staging/usr/include/mach"
+      sdkInclude=${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+      # the rest of what the SDK has that frameworks compile against, so a guest clang needs no sysroot
+      for h in libproc.h ptrcheck.h; do
+        cp -L "$sdkInclude/usr/include/$h" "$staging/usr/include/"
+      done
+      if [ -d "$staging/System/Library/Frameworks/IOKit.framework/Versions/A/Headers/graphics" ]; then
+        cp -L "$sdkInclude/System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsTypes.h" \
+          "$staging/System/Library/Frameworks/IOKit.framework/Versions/A/Headers/graphics/"
+      fi
+    fi
+    # libxpc's public headers, the build's copy stays in /pd-xpc-dev for the private ones
+    if [ -d "$staging/pd-xpc-dev/include/xpc" ]; then
+      mkdir -p "$staging/usr/include/servers"
+      cp -RL "$staging/pd-xpc-dev/include/xpc" "$staging/usr/include/"
+      cp -L "$staging/pd-xpc-dev/include/servers/bootstrap.h" "$staging/usr/include/servers/"
+      for h in bootstrap.h launch.h vproc.h; do
+        cp -L "$staging/pd-xpc-dev/include/$h" "$staging/usr/include/"
+      done
+      chmod -R u+w "$staging/usr/include"
     fi
 
     cat > $staging/etc/passwd <<'EOF'
@@ -254,6 +302,8 @@ daemon:*:1:1:System Services:/var/root:/usr/bin/false
 sshd:*:74:74:Privilege-separated SSH:/var/empty:/usr/bin/false
 messagebus:*:96:96:D-Bus Message Daemon User:/var/empty:/usr/bin/false
 _trustd:*:282:282:trustd:/var/empty:/usr/bin/false
+_securityagent:*:92:92:SecurityAgent:/var/empty:/usr/bin/false
+_fingerprintd:*:260:260:Fingerprint Service:/var/empty:/usr/bin/false
 nobody:*:-2:-2:Unprivileged User:/var/empty:/usr/bin/false
 EOF
     # Darwin's libinfo file_module reads /etc/master.passwd when euid==0 (it is
@@ -268,25 +318,30 @@ daemon:*:1:1::0:0:System Services:/var/root:/usr/bin/false
 sshd:*:74:74::0:0:Privilege-separated SSH:/var/empty:/usr/bin/false
 messagebus:*:96:96::0:0:D-Bus Message Daemon User:/var/empty:/usr/bin/false
 _trustd:*:282:282::0:0:trustd:/var/empty:/usr/bin/false
+_securityagent:*:92:92::0:0:SecurityAgent:/var/empty:/usr/bin/false
+_fingerprintd:*:260:260::0:0:Fingerprint Service:/var/empty:/usr/bin/false
 nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
 EOF
     chmod 600 $staging/etc/master.passwd
 ${lib.optionalString (defaultUser != null) ''
     # the first person, kept the macOS way in dslocal with a SALTED-SHA512-PBKDF2 hash
     ${python3}/bin/python3 - "$staging" ${lib.escapeShellArg defaultUser.name} ${lib.escapeShellArg (defaultUser.realName or defaultUser.name)} \
-      ${toString (defaultUser.uid or 501)} ${lib.escapeShellArg defaultUser.password} <<'PYEOF'
+      ${toString (defaultUser.uid or 501)} ${lib.optionalString ((defaultUser.password or null) != null) (lib.escapeShellArg defaultUser.password)} <<'PYEOF'
 import hashlib, os, plistlib, sys, uuid
-root, name, real, uid, password = sys.argv[1:6]
+root, name, real, uid = sys.argv[1:5]
+password = sys.argv[5] if len(sys.argv) > 5 else None
 node = os.path.join(root, "var/db/dslocal/nodes/Default")
 for d, mode in (("users", 0o700), ("groups", 0o755)):
     os.makedirs(os.path.join(node, d), exist_ok=True)
     os.chmod(os.path.join(node, d), mode)
-salt = os.urandom(32)
-entropy = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 40000, 128)
-shadow = plistlib.dumps({"SALTED-SHA512-PBKDF2": {"entropy": entropy, "salt": salt, "iterations": 40000}}, fmt=plistlib.FMT_BINARY)
 home = "/Users/" + name
 record = {"name": [name], "uid": [uid], "gid": ["20"], "realname": [real], "home": [home], "shell": ["/bin/zsh"],
-          "generateduid": [str(uuid.uuid4()).upper()], "ShadowHashData": [shadow]}
+          "generateduid": [str(uuid.uuid4()).upper()]}
+if password is not None:
+    salt = os.urandom(32)
+    entropy = hashlib.pbkdf2_hmac("sha512", password.encode(), salt, 40000, 128)
+    record["ShadowHashData"] = [plistlib.dumps({"SALTED-SHA512-PBKDF2": {"entropy": entropy, "salt": salt, "iterations": 40000}},
+                                               fmt=plistlib.FMT_BINARY)]
 path = os.path.join(node, "users", name + ".plist")
 with open(path, "wb") as f:
     plistlib.dump(record, f, fmt=plistlib.FMT_XML)
@@ -297,7 +352,7 @@ for d in ("", "/Desktop", "/Documents", "/Downloads", "/Library", "/Library/Pref
     os.makedirs(root + home + d, exist_ok=True)
 admin = os.path.join(node, "groups", "admin.plist")
 with open(admin, "wb") as f:
-    plistlib.dump({"name": ["admin"], "gid": ["80"], "passwd": ["*"], "users": [name]}, f, fmt=plistlib.FMT_XML)
+    plistlib.dump({"name": ["admin"], "gid": ["80"], "passwd": ["*"], "users": ["root", name]}, f, fmt=plistlib.FMT_XML)
 os.chmod(admin, 0o644)
 PYEOF
 ''}
@@ -308,6 +363,8 @@ daemon:*:1:root
 sshd:*:74:
 messagebus:*:96:
 _trustd:*:282:
+_securityagent:*:92:
+_fingerprintd:*:260:
 nogroup:*:-1:
 nobody:*:-2:
 staff:*:20:root
@@ -338,12 +395,17 @@ EOF
 #
 EOF
     cat > $staging/etc/profile <<'EOF'
-export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH="/bin:/sbin:/usr/bin:/usr/sbin''${PD_SHELL_PATH:+:$PD_SHELL_PATH}"
 export TERM=''${TERM:-vt220}
 export SHELL=''${SHELL:-/bin/zsh}
-export HOME=''${HOME:-/var/root}
+# login sets these, a shell started without them takes them from the user it runs as
+_pd_uid=$(id -u 2>/dev/null)
+[ -n "$USER" ] || USER=$(id -un 2>/dev/null)
 export USER=''${USER:-root}
-export LOGNAME=''${LOGNAME:-root}
+export LOGNAME=''${LOGNAME:-$USER}
+[ -n "$HOME" ] || eval "HOME=~$USER"
+case $HOME in ""|"~"*) HOME=/ ;; esac
+export HOME
 export FONTCONFIG_FILE=''${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}
 export XDG_CONFIG_DIRS=''${XDG_CONFIG_DIRS:-/etc}
 export XDG_DATA_DIRS=''${XDG_DATA_DIRS:-/usr/share:/share}
@@ -353,16 +415,22 @@ export XCURSOR_THEME=''${XCURSOR_THEME:-DMZ-White}
 export NO_AT_BRIDGE=''${NO_AT_BRIDGE:-1}
 export GDK_PIXBUF_MODULE_FILE=''${GDK_PIXBUF_MODULE_FILE:-/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache}
 export GTK_A11Y=''${GTK_A11Y:-none}
-export XDG_RUNTIME_DIR=''${XDG_RUNTIME_DIR:-/var/run/user/0}
-export PS1='# '
+# root's runtime directory is made by whatever needs it, a user's by loginwindow
+if [ -z "$XDG_RUNTIME_DIR" ] && [ -n "$_pd_uid" ] && { [ "$_pd_uid" = 0 ] || [ -d "/var/run/user/$_pd_uid" ]; }; then
+  export XDG_RUNTIME_DIR=/var/run/user/$_pd_uid
+fi
+if [ "$_pd_uid" = 0 ]; then PS1='# '; else PS1='$ '; fi
+unset _pd_uid
 EOF
     cat > $staging/etc/zshenv <<'EOF'
 export PATH=''${PATH:-/bin:/sbin:/usr/bin:/usr/sbin}
 export TERM=''${TERM:-vt220}
 export SHELL=''${SHELL:-/bin/zsh}
-export HOME=''${HOME:-/var/root}
-export USER=''${USER:-root}
-export LOGNAME=''${LOGNAME:-root}
+export USER=''${USER:-''${USERNAME:-root}}
+export LOGNAME=''${LOGNAME:-$USER}
+[[ -n $HOME ]] || eval "HOME=~$USER"
+[[ $HOME == /* ]] || HOME=/
+export HOME
 export FONTCONFIG_FILE=''${FONTCONFIG_FILE:-/etc/fonts/fonts.conf}
 export XDG_CONFIG_DIRS=''${XDG_CONFIG_DIRS:-/etc}
 export XDG_DATA_DIRS=''${XDG_DATA_DIRS:-/usr/share:/share}
@@ -372,10 +440,19 @@ export XCURSOR_THEME=''${XCURSOR_THEME:-DMZ-White}
 export NO_AT_BRIDGE=''${NO_AT_BRIDGE:-1}
 export GDK_PIXBUF_MODULE_FILE=''${GDK_PIXBUF_MODULE_FILE:-/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache}
 export GTK_A11Y=''${GTK_A11Y:-none}
-export XDG_RUNTIME_DIR=''${XDG_RUNTIME_DIR:-/var/run/user/0}
+if [[ -z $XDG_RUNTIME_DIR && ( $UID == 0 || -d /var/run/user/$UID ) ]]; then
+  export XDG_RUNTIME_DIR=/var/run/user/$UID
+fi
 EOF
     cat > $staging/etc/zprofile <<'EOF'
 test -r /etc/profile && . /etc/profile
+# login does not make a runtime directory, the desktop's session does. A console or ssh login makes the
+# same one loginwindow would, /var/run/user is sticky and world-writable for that (pd-dbus-launch)
+if (( UID != 0 )) && [[ ! -w ''${XDG_RUNTIME_DIR:-/nonexistent} ]]; then
+  XDG_RUNTIME_DIR=/var/run/user/$UID
+  mkdir -m 700 $XDG_RUNTIME_DIR 2>/dev/null
+  if [[ -O $XDG_RUNTIME_DIR && -w $XDG_RUNTIME_DIR ]]; then export XDG_RUNTIME_DIR; else unset XDG_RUNTIME_DIR; fi
+fi
 EOF
     cat > $staging/etc/zshrc <<'EOF'
 # /etc/zshrc: interactive zsh setup for every user
@@ -441,15 +518,30 @@ fi
 
 PROMPT='%F{green}%n@%m%f %B%F{blue}%1~%f%b %# '
 EOF
-    cat > $staging/etc/resolv.conf <<'EOF'
-nameserver 10.0.2.3
-EOF
+    # configd writes the DHCP servers to /var/run/resolv.conf, as on macOS
+    ln -sfn /var/run/resolv.conf $staging/etc/resolv.conf
     cat > $staging/etc/shells <<'EOF'
 /bin/sh
 /bin/zsh
 EOF
+    # the console runs getty, which runs login, as on macOS (launchd keeps it alive through
+    # com.apple.getty). launchd reads no ttys file, so the entry only gives login its terminal type and
+    # lets root log in on the console
     cat > $staging/etc/ttys <<'EOF'
-/dev/console /bin/zsh -l
+#
+# name	getty				type	status		comments
+#
+console	"/usr/libexec/getty std.9600"	vt100	on secure
+EOF
+    # getty's terminal settings. "ap" names the program that decides whether the console logs somebody in
+    # without a password (the first person, while that account has none), see pd_autologin.c. No speed is
+    # set, the console is not a modem line
+    cat > $staging/etc/gettytab <<'EOF'
+default:\
+	:cb:ce:ck:lc:fd#1000:im=\r\n%s/%m (%h) (%t)\r\n\r\n:
+
+std.9600|9600-baud:\
+	:nc:ap=/usr/libexec/pd-autologin:
 EOF
     mkdir -p $staging/System/Library/LaunchDaemons $staging/usr/libexec
 
@@ -505,9 +597,14 @@ EOF
 # dbus-daemon fails to bind /var/run/dbus/system_bus_socket. Recreate it here.
 # 1777 (sticky, world-writable) matches the image staging perms: dbus-daemon
 # --system drops to the messagebus user after binding and needs to write its
-# pidfile/socket here, and this project has no per-file chown yet. (toybox has
-# no chmod applet, so set the mode via mkdir -m.)
-/bin/mkdir -p -m 1777 /var/run/dbus
+# pidfile/socket here, and this project has no per-file chown yet. mkdir(2)
+# drops the sticky bit like on macOS, so chmod sets it afterwards.
+/bin/mkdir -p /var/run/dbus
+/bin/chmod 1777 /var/run/dbus
+# the per-user runtime directories: loginwindow makes one for a desktop session, a console or ssh login
+# makes its own (/etc/zprofile), so the parent is sticky like /tmp
+/bin/mkdir -p /var/run/user
+/bin/chmod 1777 /var/run/user
 # D-Bus refuses to spawn a bus without a machine ID, and glib looks for it at
 # /etc/machine-id or the compiled-in $prefix/var/lib/dbus/machine-id - which for a
 # store-prefixed glib is a path that does not exist in the guest. Without one
@@ -614,6 +711,34 @@ EOF
       chmod 755 "$staging/var/root/.config" "$staging/var/root/.config/i3"
       chmod 644 "$staging/var/root/.config/i3/config"
     fi
+${lib.optionalString (defaultUser != null) ''
+    # the first home starts from root's shell files, PD has no User Template
+    home="$staging/Users/${defaultUser.name}"
+    cp $staging/var/root/.profile $staging/var/root/.zprofile $staging/var/root/.zshrc "$home/"
+    [ ! -d "$staging/var/root/.config" ] || cp -a "$staging/var/root/.config" "$home/"
+    chmod 755 "$home"
+''}${lib.optionalString autoLogin ''
+    mkdir -p $staging/Library/Preferences
+    cat > $staging/Library/Preferences/com.apple.loginwindow.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>autoLoginUser</key>
+	<string>${defaultUser.name}</string>
+</dict>
+</plist>
+EOF
+    chmod 644 $staging/Library/Preferences/com.apple.loginwindow.plist
+''}
+    # admins run anything through sudo without a password
+    if [ -e "$staging/usr/bin/sudo" ]; then
+      mkdir -p $staging/etc/sudoers.d
+      printf '%s\n' 'Defaults !lecture, !mail_badpass' 'root ALL=(ALL) ALL' '@includedir /etc/sudoers.d' > $staging/etc/sudoers
+      printf '%s\n' '%admin ALL=(ALL) NOPASSWD: ALL' > $staging/etc/sudoers.d/admin
+      chmod 440 $staging/etc/sudoers $staging/etc/sudoers.d/admin
+      chmod 755 $staging/etc/sudoers.d
+    fi
     # master.passwd stays root-only, as set where it is written
     chmod 644 \
       $staging/etc/passwd \
@@ -622,9 +747,9 @@ EOF
       $staging/etc/zshenv \
       $staging/etc/zprofile \
       $staging/etc/zshrc \
-      $staging/etc/resolv.conf \
       $staging/etc/shells \
       $staging/etc/ttys \
+      $staging/etc/gettytab \
       $staging/var/root/.profile \
       $staging/var/root/.zprofile \
       $staging/var/root/.zshrc
@@ -655,7 +780,7 @@ EOF
 	<key>ProductName</key>
 	<string>PureDarwin</string>
 	<key>ProductUserVisibleVersion</key>
-	<string>${pdRelease.version}</string>
+	<string>${pdRelease.release}</string>
 	<key>ProductVersion</key>
 	<string>${pdRelease.version}</string>
 </dict>
@@ -754,7 +879,6 @@ EOF
       touch \
       truncate \
       tty \
-      vi \
       which \
       whoami \
       xargs
@@ -764,7 +888,7 @@ EOF
     # the rest of the configured toybox applets, only where no real command of that name is installed
     for applet in \
       basename cat cksum cut dirname echo false head hostname kill md5sum pwd seq sha1sum sha256sum sha512sum \
-      sleep tail test tr true uname uniq wc yes
+      sleep tail test timeout tr true uname uniq vi wc yes
     do
       [ -e "$staging/bin/toybox" ] || break
       if [ ! -e "$staging/bin/$applet" ] && [ ! -e "$staging/usr/bin/$applet" ] &&
@@ -784,6 +908,23 @@ EOF
 
     # Scripts widely assume `#!/usr/bin/env foo` works, not just `/bin/foo`.
     ln -sf ../../bin/env "$staging/usr/bin/env"
+
+    # macOS keeps these in /usr/bin (and chown, sysctl in /usr/sbin) where the image puts them in /bin; installers
+    # and scripts such as Homebrew's name the /usr/bin path (/usr/bin/uname -m, /usr/bin/curl), so leave the link
+    for tool in awk basename cut curl dirname false file find grep gzip head id mktemp printf readlink realpath \
+      scp sed sftp sort ssh ssh-add ssh-agent ssh-keygen ssh-keyscan stat stty sw_vers tail tee touch tr true \
+      uname uniq wc which xargs xz
+    do
+      if [ -e "$staging/bin/$tool" ] && [ ! -e "$staging/usr/bin/$tool" ]; then
+        ln -s "../../bin/$tool" "$staging/usr/bin/$tool"
+      fi
+    done
+    for tool in chown sysctl; do
+      if [ -e "$staging/bin/$tool" ] && [ ! -e "$staging/usr/sbin/$tool" ]; then
+        mkdir -p "$staging/usr/sbin"
+        ln -s "../../bin/$tool" "$staging/usr/sbin/$tool"
+      fi
+    done
 
     # Create a cc compat for the image clang
     if [ -e "$staging/usr/bin/clang" ]; then
@@ -830,6 +971,19 @@ ${lib.optionalString nixStore ''
 
   systemClosure = closureInfo { rootPaths = [ system ]; };
 
+  # owners and modes the store cannot keep, set under fakeroot after everything is given to root:
+  # the first home is its person's, sudo is setuid. /Applications is root:admin 0755, not macOS's 0775: launchd
+  # starts an app's root XPC services only when every folder above them is root-only, so installing an app
+  # takes root (sudo, the installer), not just membership in admin
+  ownership = lib.optionalString (defaultUser != null) ''
+    chown -R ${toString (defaultUser.uid or 501)}:20 "$staging/Users/${defaultUser.name}"
+  '' + ''
+    if [ -d "$staging/Applications" ]; then chgrp 80 "$staging/Applications"; chmod 755 "$staging/Applications"; fi
+    if [ -f "$staging/usr/bin/sudo" ]; then chmod 4755 "$staging/usr/bin/sudo"; fi
+  '' + lib.optionalString nixStore ''
+    if [ -f "$staging/usr/local/bin/sudo" ]; then chmod 4755 "$staging/usr/local/bin/sudo"; fi
+  '';
+
 in
 stdenv.mkDerivation {
   pname = "puredarwin-image";
@@ -856,13 +1010,30 @@ stdenv.mkDerivation {
     if [ "$netboot_only" -eq 0 ]; then
     img=puredarwin.img
     esp_sectors=$((${toString espMB} * 2048))
-    root_sectors=$((${toString rootMB} * 2048))
+    # rootMB is a floor, the partition grows to the tree that gets staged (the system tree and,
+    # for a nix image, the store closure) plus a quarter and 64 MiB, and to an inode per 16 KiB
+    # (mke2fs's ratio) for every path in it
+    root_mb=${toString rootMB}
+    root_src=(${systemTree})
+${lib.optionalString nixStore ''
+    mapfile -t -O 1 root_src < ${systemClosure}/store-paths
+    root_src[0]=${systemTree}
+''}    staged_mb=$(du -s -m -c "''${root_src[@]}" | tail -1 | cut -f1)
+    staged_paths=$(find "''${root_src[@]}" | wc -l)
+    need_mb=$((staged_mb + staged_mb / 4 + 64))
+    inode_mb=$((staged_paths * 16 / 1024 + 64))
+    [ "$need_mb" -lt "$inode_mb" ] && need_mb=$inode_mb
+    if [ "$need_mb" -gt "$root_mb" ]; then
+      echo "root partition: $root_mb MiB is too small for $staged_mb MiB in $staged_paths paths, using $need_mb MiB"
+      root_mb=$need_mb
+    fi
+    root_sectors=$((root_mb * 2048))
 ${if rootFsType == "apfs" then ''
     img_sectors=$((2048 + esp_sectors + root_sectors + 2048))
     truncate -s $((img_sectors * 512)) $img
     sgdisk \
       -n 1:2048:+${toString espMB}M -t 1:EF00       -c 1:"EFI System Partition" \
-      -n 2:0:+${toString rootMB}M   -t 2:$APFS_GUID -c 2:"Darwin APFS Root" \
+      -n 2:0:+''${root_mb}M   -t 2:$APFS_GUID -c 2:"Darwin APFS Root" \
       $img >/dev/null
 
     read -r root_start root_size <<<"$(sfdisk -d $img | grep -i type=$APFS_GUID \
@@ -872,7 +1043,7 @@ ${if rootFsType == "apfs" then ''
     truncate -s $((img_sectors * 512)) $img
     sgdisk \
       -n 1:2048:+${toString espMB}M -t 1:EF00       -c 1:"EFI System Partition" \
-      -n 2:0:+${toString rootMB}M   -t 2:$HFS_GUID  -c 2:"Darwin HFS Root" \
+      -n 2:0:+''${root_mb}M   -t 2:$HFS_GUID  -c 2:"Darwin HFS Root" \
       $img >/dev/null
 
     read -r root_start root_size <<<"$(sfdisk -d $img | grep -i type=$HFS_GUID \
@@ -882,7 +1053,7 @@ ${if rootFsType == "apfs" then ''
     truncate -s $((img_sectors * 512)) $img
     sgdisk \
       -n 1:2048:+${toString espMB}M -t 1:EF00            -c 1:"EFI System Partition" \
-      -n 2:0:+${toString rootMB}M   -t 2:$LINUX_FS_GUID  -c 2:"Darwin ext4 Root"${lib.optionalString (rootUUID != null) " -u 2:${rootUUID}"} \
+      -n 2:0:+''${root_mb}M   -t 2:$LINUX_FS_GUID  -c 2:"Darwin ext4 Root"${lib.optionalString (rootUUID != null) " -u 2:${rootUUID}"} \
       $img >/dev/null
 
     read -r root_start root_size <<<"$(sfdisk -d $img | grep -i type=$LINUX_FS_GUID \
@@ -957,7 +1128,9 @@ ${if grubProtocol == "linux" then ''
     # the store strips write bits and special modes: u+w gives back the staged 644 and 755, the rest is set again
     chmod -R u+w "$staging"
     chmod 444  "$staging/etc/services" "$staging/etc/protocols"
-    chmod 1777 "$staging/private/tmp" "$staging/private/var/tmp" "$staging/private/tmp/.X11-unix" "$staging/var/run/dbus"
+    # var/folders/pd holds the per-user folders confstr hands out: libSystem's dirhelper runs in each process, so
+    # the shared parent is sticky and world-writable like /tmp and each user makes their own
+    chmod 1777 "$staging/private/tmp" "$staging/private/var/tmp" "$staging/private/var/folders/pd" "$staging/private/tmp/.X11-unix" "$staging/var/run/dbus"
     chmod 700  "$staging/var/root"
 ${lib.optionalString bootFilesInTree ''
     mkdir -p "$staging/usr/standalone/PureDarwin"
@@ -993,8 +1166,18 @@ ${lib.optionalString bootFilesInTree ''
       rm -rf "$staging/$d"
       ln -s "/run/current-system/sw/$d" "$staging/$d"
     done
+    # the store keeps no setuid bit, so sudo gets a real copy outside it, made setuid with the ownership below
+    if [ -e "${systemTree}/usr/bin/sudo" ]; then
+      mkdir -p "$staging/usr/local/bin"
+      cp "${systemTree}/usr/bin/sudo" "$staging/usr/local/bin/sudo"
+    fi
 ''}
 
+${lib.optionalString sharedCache ''
+    # dyld maps it from /System/Library/dyld, the dylibs it holds stay on disk too
+    ${pdCacheBuilder}/bin/pd-cache-builder -root "$staging" -output "$staging"
+    ${pdCacheBuilder}/bin/dyld_shared_cache_util -info "$staging/System/Library/dyld/dyld_shared_cache_x86_64" >/dev/null
+''}
 ${lib.optionalString useRamdisk ''
     # Build the netboot-style RAMDisk from the same minimal staging tree used
     # for the normal root image. The loader reads this file from the ESP and
@@ -1025,7 +1208,7 @@ ${lib.optionalString (ramdiskPrune != []) ''
       "$ramdisk_img" $(( ${toString ramdiskMB} * 256 )) >/dev/null
 FAKESCRIPT
     cat > ramdisk-debugfs.cmds <<'EOF'
-set_inode_field /var/empty mode 040755
+set_inode_field /private/var/empty mode 040755
 EOF
 ${lib.optionalString (auxLoad != [ ]) ''
     # with SIP on the kernel maps only an aux KC carrying SF_RESTRICTED, ext4 keeps it in trusted.bsdflags
@@ -1062,6 +1245,17 @@ ${lib.optionalString (auxLoad != [ ]) ''
         echo "warning: $executable was not installed into the image" >&2
       fi
     done
+
+    # the install manifest: every path the root ships with owner, mode and sha256, and the ESP's files, for an
+    # updater to tell the system from a person's data. Made last, under the same fakeroot ownership as the
+    # filesystem below, and it is in the tree before the filesystem is made from it
+    fakeroot bash <<FAKESCRIPT
+    chown -R 0:0 "$staging"
+${ownership}    if [ -d "$staging/private/var/empty" ]; then chmod 755 "$staging/private/var/empty"; fi
+    ${python3}/bin/python3 ${./tools/pd-install-manifest.py} --root "$staging" --esp esp.img \
+      --release ${pdRelease.release} --version ${pdRelease.version} --build ${pdRelease.build} \
+      --commit ${pdSourceRevision}
+FAKESCRIPT
 
     truncate -s $((root_size * 512)) root.img
 
@@ -1120,7 +1314,7 @@ ${lib.optionalString (rootFsType == "apfs") ''
     mkapfs -L PDROOT root.img
     fakeroot bash <<FAKESCRIPT
     chown -R 0:0 "$staging"
-    apfsrw populate root.img "$staging"
+${ownership}    apfsrw populate root.img "$staging"
 FAKESCRIPT
     # the boot volume has to be the System role, mkapfs leaves it None and nothing matches boot-uuid
     apfsrw role root.img system
@@ -1133,9 +1327,7 @@ ${lib.optionalString (rootFsType == "ext4") ''
     # not root. That breaks anything that checks for root ownership. This fixes that issue.
     fakeroot bash <<FAKESCRIPT
     chown -R 0:0 "$staging"
-${lib.optionalString (defaultUser != null) ''
-    chown -R ${toString (defaultUser.uid or 501)}:20 "$staging/Users/${defaultUser.name}"
-''}    mke2fs -q -F -t ext4 \
+${ownership}    mke2fs -q -F -t ext4 \
       -b 4096 \
       -O ^orphan_file \
       -L darwin-ext4 ${lib.optionalString (rootUUID != null) "-U ${rootUUID} "}\
@@ -1145,9 +1337,9 @@ ${lib.optionalString rootfsTarball ''
     tar --numeric-owner --sort=name --mtime=@1 -C "$staging" -czf rootfs.tar.gz .
 ''}
 FAKESCRIPT
-    # /var/empty must be 0755 (mke2fs -d may have staged it u+rwX-only).
+    # /private/var/empty must be 0755 (mke2fs -d may have staged it u+rwX-only).
     cat > root-debugfs.cmds <<'EOF'
-set_inode_field /var/empty mode 040755
+set_inode_field /private/var/empty mode 040755
 EOF
 ${lib.optionalString (auxLoad != [ ]) ''
     printf '\000\000\010\000' > restricted.bin
@@ -1219,7 +1411,7 @@ ${lib.optionalString rootfsTarball ''
     runHook postInstall
   '';
 
-  passthru = { inherit systemTree system; };
+  passthru = { inherit systemTree system baseSystem extraPackages; inherit (licenceSet) licences sources; };
 
   meta = with lib; {
     description = "Bootable PureDarwin GPT disk image (xnu-loader ESP + kc-tools kernel collection + ext4 BaseSystem root + APFS test container)";

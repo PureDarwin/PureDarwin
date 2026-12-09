@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -35,13 +36,14 @@ stdenv.mkDerivation {
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall \
       -I${libSystem}/usr/include -I${corefoundation}/include \
       -c $src/KeyLayouts.c -o KeyLayouts.o
+    $CC -isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -c $src/SpeechRecognition.c -o SpeechRecognition.o
     LD="$CC -fuse-ld=${nativeLd}/bin/ld -nostdlib -isysroot $SDK -mmacosx-version-min=26.5 \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${coregraphics}/usr/lib -dynamiclib"
     $LD -install_name ${hitoolboxName} -compatibility_version 1 -current_version 2000 \
       -Wl,-reexport_library,${coreservices}/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \
-      Carbon.o KeyLayouts.o -lCoreGraphics -lCoreFoundation -lobjc -lSystem -o HIToolbox
+      Carbon.o KeyLayouts.o SpeechRecognition.o -lCoreGraphics -lCoreFoundation -lobjc -lSystem -o HIToolbox
     echo > umbrella.c
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -c umbrella.c -o umbrella.o
     $LD -install_name /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon \

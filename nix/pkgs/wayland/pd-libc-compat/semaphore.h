@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* <semaphore.h> with working unnamed semaphores.
  *
  * Darwin ships sem_init/sem_destroy as deprecated stubs that always fail with

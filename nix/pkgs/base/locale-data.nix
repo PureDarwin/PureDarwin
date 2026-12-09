@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, fetchurl, bison, flex, db
 
 # PureDarwin's libc headers, for the ctype bits and rune magic the tools write
@@ -113,5 +114,7 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
+  # FreeBSD's locale sources
+  meta.license = lib.licenses.bsd2;
   meta.description = "Locale data for PureDarwin's libc and the default language preferences";
 }

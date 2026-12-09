@@ -1,0 +1,29 @@
+--- a/dlls/ntdll/unix/virtual.c	2026-11-24 03:46:51.581793515 -0500
++++ b/dlls/ntdll/unix/virtual.c	2026-11-24 03:46:51.582026115 -0500
+@@ -2775,6 +2775,26 @@
+         else if (errno == EEXIST) break;
+         addr >>= 1;
+     }
++#ifdef __APPLE__
++    /* the limit need not be a power of two, a host with a jumbo address space ends just below 64 GB */
++    if (addr >> 32)
++    {
++        UINT_PTR lo = addr, hi = addr << 1;
++
++        while (hi - lo > granularity_mask + 1)
++        {
++            UINT_PTR mid = (lo + (hi - lo) / 2) & ~(UINT_PTR)granularity_mask;
++            void *ret = mmap( (void *)mid, host_page_size, PROT_NONE, flags, -1, 0 );
++            if (ret != MAP_FAILED)
++            {
++                munmap( ret, host_page_size );
++                if (ret == (void *)mid) { lo = mid; continue; }
++            }
++            hi = mid;
++        }
++        return (void *)(lo + (granularity_mask + 1) - (granularity_mask + 1));
++    }
++#endif
+     return (void *)((addr << 1) - (granularity_mask + 1));
+ }
+ 

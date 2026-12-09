@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , openssl
@@ -11,7 +12,7 @@ let
 
   otoolSrcs = [
     "main.c" "ofile_print.c" "m68k_disasm.c" "m88k_disasm.c" "i386_disasm.c"
-    "i860_disasm.c" "ppc_disasm.c" "hppa_disasm.c" "sparc_disasm.c"
+    "ppc_disasm.c"
     "arm_disasm.c" "arm64_disasm.c"
     # print_objc*.c need Apple's real objc/runtime.h and are only ever
     # called under #if USE_LIBOBJC (undefined here) - skip them entirely.

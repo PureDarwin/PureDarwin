@@ -1,7 +1,9 @@
 { stdenvNoCC
 , lib
 , fetchurl
+, runCommandLocal
 , zstd
+, libglvnd
 }:
 
 # NVIDIA's 580 Linux driver package, unmodified, laid out for PDNVLoader and elftrans: the resource manager and
@@ -17,7 +19,7 @@ let
     "libcuda" "libnvidia-ptxjitcompiler"
   ];
 in
-stdenvNoCC.mkDerivation {
+stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "nvidia-linux-pd";
   inherit version;
 
@@ -67,10 +69,31 @@ stdenvNoCC.mkDerivation {
 
   dontFixup = true;
 
+  # for the image's licence tree: NVIDIA's LICENSE as the package has it, and the licence section of the
+  # README of libglvnd, whose libEGL and libGLdispatch the package carries
+  passthru.licenceSrcs = [
+    (runCommandLocal "nvidia-linux-${version}" { } ''
+      mkdir $out
+      cp ${finalAttrs.finalPackage}/usr/share/nvidia/${version}/LICENSE $out/LICENSE
+      sed -n '/^### libglvnd ###$/,$p' ${libglvnd.src}/README.md > $out/COPYING.libglvnd
+      [ -s $out/COPYING.libglvnd ]
+    '')
+  ];
+
   meta = {
     description = "NVIDIA 580 driver objects and userland, unmodified, for PDNVLoader and elftrans";
     homepage = "https://www.nvidia.com/";
     # the payload is x86_64, unpacking it runs on any Linux build host
     platforms = lib.platforms.linux;
   };
-}
+  # redistributable unmodified for use with kernels under an OSI-approved licence, with the agreement (its 1.1 d),
+  # see the LICENSE beside it. Not meta.license: nixpkgs refuses to evaluate an unfree one without allowUnfree
+  passthru.unfreeLicense = [
+    (lib.licenses.unfreeRedistributable // {
+      shortName = "nvidia-driver";
+      fullName = "NVIDIA Driver License Agreement (v. February 25, 2025)";
+      url = null;
+    })
+    lib.licenses.mit
+  ];
+})

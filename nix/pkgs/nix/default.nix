@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # Nix, cross-built for PureDarwin, with every dependency it needs as a static
 # archive so the result is one self-contained binary.
 { lib

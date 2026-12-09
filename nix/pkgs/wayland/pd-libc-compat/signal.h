@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* <signal.h> plus the realtime-signal bounds.
  *
  * Darwin has no POSIX realtime signals, so SIGRTMIN/SIGRTMAX do not exist.

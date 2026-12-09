@@ -322,6 +322,7 @@ let
     libbz2-dylib = pd.libbz2Dylib;
     libncurses-dylib = pd.libncursesDylib;
     libxcselect = pd.libxcselect;
+    clt-sdk = pd.cltSdk;
     libpanel-dylib = pd.libpanelDylib;
     libform-dylib = pd.libformDylib;
     libutil-dylib = pd.libutilDylib;
@@ -370,6 +371,9 @@ let
     fonts = pd.xvfbFonts;
     libiconv = pd.libiconv;
     nano = pd.nano;
+    less = pd.less;
+    vim = pd.vim;
+    stty = pd.stty;
     bmake = pd.bmake;
     gnumake = pd.gnumake;
     ninja = pd.ninja;

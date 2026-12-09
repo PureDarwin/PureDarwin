@@ -1,10 +1,10 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # Source trees for the components built from this repository, plus the
 # upstream tarballs that need patching before use.
 #
 # sourceWith filters the repo down to just the prefixes a component needs, so
 # editing an unrelated file does not invalidate its build.
-{ fbdoomExternalSrcEnv
-, frameworkHeadersOnly
+{ frameworkHeadersOnly
 , libSystemSourcePaths
 , pkgs
 , sourceWith
@@ -34,24 +34,6 @@ let
         in
           !isOsfmkImpl;
     };
-  fbdoomExternalSrc =
-    if fbdoomExternalSrcEnv == "" then null
-    else builtins.path { path = /. + fbdoomExternalSrcEnv; name = "fbdoom-external-src"; };
-
-  chocolateDoomPatchedSrc = pkgs.runCommand "puredarwin-chocolate-doom-patched" { } ''
-    mkdir -p $out
-    cp -r ${pkgs.chocolate-doom.src}/opl $out/opl
-    cp ${pkgs.chocolate-doom.src}/src/midifile.c ${pkgs.chocolate-doom.src}/src/midifile.h \
-       ${pkgs.chocolate-doom.src}/src/mus2mid.c ${pkgs.chocolate-doom.src}/src/mus2mid.h \
-       $out/
-    chmod -R u+w $out
-    cd $out
-    patch -p1 < ${../src/Userspace/fbdoom/patches/midifile.c.patch}
-    patch -p1 < ${../src/Userspace/fbdoom/patches/midifile.h.patch}
-    patch -p1 < ${../src/Userspace/fbdoom/patches/mus2mid.c.patch}
-    patch -p1 < ${../src/Userspace/fbdoom/patches/opl.c.patch}
-    patch -p1 < ${../src/Userspace/fbdoom/patches/opl_internal.h.patch}
-  '';
   kernelSource = sourceWith "puredarwin-kernel-source" [
     "projects"
     "src/Kernel/CMakeLists.txt"
@@ -152,6 +134,10 @@ let
     "src/Kernel/Extensions/PDPowerVR/include/pd_pvr_uapi.h"
     # the apple80211 request ABI, shared with IO80211Family, used by wifiutil
     "src/Kernel/Extensions/IO80211Family/apple80211_ioctl.h"
+    # sandbox-exec builds libsandbox's SBPL compiler into itself
+    "src/Libraries/libsandbox/sbpl.c"
+    "src/Libraries/libsandbox/sbpl.h"
+    "src/Libraries/libsandbox/sandbox_profile.h"
     # the PDUSBBluetooth user-client ABI, shared with the kext, used by pdbluetoothd
     "src/Kernel/Extensions/PDUSBBluetooth/PDBluetoothHCI.h"
     "src/Libraries/CommonCrypto/include"
@@ -162,45 +148,6 @@ let
     "src/Libraries/mDNSResponder"
     "src/Userspace"
     "tools/mig"
-  ]);
-  fbdoomSource = stripOsfmkImpl (sourceWith "puredarwin-fbdoom-source" [
-    "src/Kernel/xnu/EXTERNAL_HEADERS"
-    "src/Kernel/xnu/osfmk"
-    "src/Kernel/xnu/libkern/libkern"
-    "src/Kernel/xnu/libkern/os"
-    # os/log_private.h includes <firehose/tracepoint_private.h>
-    "src/Kernel/xnu/libkern/firehose"
-    "src/Kernel/xnu/bsd/i386"
-    # machine/_types.h selects the target arch header, so an arm64 build
-    # of anything in this tree needs bsd/arm as well as bsd/i386.
-    "src/Kernel/xnu/bsd/arm"
-    "src/Kernel/xnu/bsd/bsm"
-    "src/Kernel/xnu/bsd/machine"
-    "src/Kernel/xnu/bsd/net"
-    "src/Kernel/xnu/bsd/netinet"
-    "src/Kernel/xnu/bsd/netinet6"
-    "src/Kernel/xnu/bsd/pthread"
-    "src/Kernel/xnu/bsd/sys"
-    "src/Kernel/xnu/bsd/sys_private"
-    "src/Kernel/xnu/bsd/uuid"
-    "src/Kernel/xnu/bsd/kern/makesyscalls.sh"
-    "src/Kernel/xnu/bsd/kern/syscalls.master"
-    # IOKit.framework, which PDGOP links
-    "src/Kernel/xnu/iokit"
-    "src/Kernel/Extensions/IOHIDFamily/include"
-    "src/Kernel/Extensions/IOHIDFamily/IOHIDFamily"
-    "src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit"
-    "src/Libraries"
-    "src/Libraries/libSystem/libmalloc/compat-include"
-    "src/Userspace"
-    "tools/mig"
-    # libobjc needs the mach-o getsection helpers compiled into libSystem.
-    "tools/cctools/libmacho/getsecbyname.c"
-    # NXGetArchInfo* is part of libSystem on Darwin, same libmacho source.
-    "tools/cctools/libmacho/arch.c"
-    "tools/cctools/include/mach-o/arch.h"
-    "tools/cctools/include/stuff/openstep_mach.h"
-    "tools/cctools/include/mach/machine.h"
   ]);
   cctoolsSource = stripOsfmkImpl (sourceWith "puredarwin-cctools-source" [
     "src/Kernel/xnu/osfmk"
@@ -316,6 +263,27 @@ let
   objcSource = sourceWith "puredarwin-objc-source" [
     "src/Libraries/objc4"
     "src/Libraries/libunwind"
+    # the private headers objc4 includes (libobjc.nix collects them)
+    "src/Libraries/dyld/upstream/include/objc-shared-cache.h"
+    "src/Libraries/dyld/upstream/include/mach-o/dyld_priv.h"
+    "src/Libraries/libSystem/libplatform/private/_simple.h"
+    "src/Libraries/libSystem/libplatform/private/os/lock_private.h"
+    "src/Libraries/libSystem/pthread/compat-include/os/base_private.h"
+    "src/Libraries/libSystem/libc/include/crt_externs.h"
+    "src/Libraries/libSystem/libc/os/linker_set.h"
+    "src/Libraries/libSystem/libc/os/variant_private.h"
+    "src/Libraries/libSystem/libsystem_kernel/os/tsd.h"
+    "src/Libraries/libSystem/pthread/private"
+    "src/Kernel/xnu/libkern/libkern/Block_private.h"
+    "src/Kernel/xnu/osfmk/kern/restartable.h"
+    "src/Kernel/xnu/osfmk/mach/shared_region.h"
+    "src/Libraries/libSystem/libmalloc/compat-include/System"
+    "src/Kernel/xnu/osfmk/i386/cpu_capabilities.h"
+    "src/Kernel/xnu/osfmk/arm/cpu_capabilities.h"
+    "src/Kernel/xnu/osfmk/riscv/cpu_capabilities.h"
+    "src/Kernel/xnu/libkern/os/reason_private.h"
+    "src/Kernel/xnu/bsd/sys/reason.h"
+    "tools/dyld-cache-builder/include/CrashReporterClient.h"
   ];
   libcxxDylibSource = sourceWith "puredarwin-libcxx-dylib-source" [
     "src/Libraries/libcxxabi"
@@ -389,8 +357,6 @@ let
   };
 in {
   inherit
-    fbdoomExternalSrc
-    chocolateDoomPatchedSrc
     kernelSource
     libSystemSource
     kextsSource
@@ -398,7 +364,6 @@ in {
     kextsOnlyFiles
     kextsOnlySource
     userlandSource
-    fbdoomSource
     cctoolsSource
     coreFoundationSource
     coreServicesSource

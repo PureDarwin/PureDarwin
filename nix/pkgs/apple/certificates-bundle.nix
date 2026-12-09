@@ -15,6 +15,7 @@ let
   version = num 0 * 1000000 + num 1 * 1000 + num 2;
 in
 runCommand "puredarwin-certificates-bundle-${cacert.version}" {
+  meta.license = cacert.meta.license;
   nativeBuildInputs = [ python3 openssl ];
 } ''
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /dev/null \

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, capstone }:
 
 stdenv.mkDerivation {
@@ -22,6 +23,7 @@ stdenv.mkDerivation {
 
   meta = with lib; {
     description = "Prepare static Linux x86-64 ELF for relocated PureDarwin execution";
+    license = with licenses; [ mpl20 bsd2 ];
     platforms = platforms.linux;
   };
 }

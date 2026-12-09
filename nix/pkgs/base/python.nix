@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , gnumake
@@ -9,11 +10,18 @@
 , zlib
 , openssl
 , libffi
+, bzip2
+, xz
+, sqlite
+, ncurses
+, libedit
+, systemConfigurationInclude
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:
 
 let
+  libDeps = [ zlib openssl libffi bzip2 xz sqlite libedit ];
 in
 stdenv.mkDerivation {
   pname = "puredarwin-python";
@@ -52,11 +60,13 @@ stdenv.mkDerivation {
     export AR="${darwinCrossToolchain}/bin/${targetTriple}-ar"
     export RANLIB="${darwinCrossToolchain}/bin/${targetTriple}-ranlib"
     export STRIP="${darwinCrossToolchain}/bin/${targetTriple}-strip"
-    export PKG_CONFIG_LIBDIR="${zlib}/lib/pkgconfig:${openssl}/lib/pkgconfig:${libffi}/lib/pkgconfig"
-    export CPPFLAGS="-I${libSystem}/usr/include -I${zlib}/include -I${openssl}/include -I${libffi}/include"
+    export PKG_CONFIG_LIBDIR="${lib.concatMapStringsSep ":" (p: "${p}/lib/pkgconfig") libDeps}"
+    export CPPFLAGS="-I${libSystem}/usr/include ${lib.concatMapStringsSep " " (p: "-I${p}/include") libDeps} -I${ncurses}/include/ncursesw -I${ncurses}/include"
     export CFLAGS="-isysroot $DARWIN_SDK_ROOT -Qunused-arguments -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0"
     export CXXFLAGS="$CFLAGS"
-    export LDFLAGS="-isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib -L${zlib}/lib -L${openssl}/lib -L${libffi}/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -Wl,-undefined,dynamic_lookup -lSystem"
+    # configure puts -framework CoreFoundation in LIBS (taken out of the Makefile below), the SDK stub lets its
+    # link tests, the OpenSSL one among them, find it
+    export LDFLAGS="-F$DARWIN_SDK_ROOT/System/Library/Frameworks -isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib ${lib.concatMapStringsSep " " (p: "-L${p}/lib") (libDeps ++ [ ncurses ])} -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -Wl,-undefined,dynamic_lookup -lSystem"
 
     export ac_cv_file__dev_ptmx=yes
     export ac_cv_file__dev_ptc=no
@@ -106,13 +116,23 @@ stdenv.mkDerivation {
     export ac_cv_func_explicit_memset=no
     export ac_cv_func_sem_timedwait=no
 
-    # Every curses header check fails, but the update_panels link test passes
-    # against -lSystem, so configure still enables these two.
-    export py_cv_module__curses=n/a
-    export py_cv_module__curses_panel=n/a
-    # _scproxy wants SystemConfiguration headers, and the framework flags it
-    # asks for were being stripped from the link anyway.
-    export py_cv_module__scproxy=n/a
+    # -undefined dynamic_lookup lets every link test pass, so name the
+    # static libraries each module needs instead of letting configure guess.
+    export CURSES_CFLAGS="-I${ncurses}/include/ncursesw"
+    export CURSES_LIBS="-lncursesw"
+    export PANEL_CFLAGS="$CURSES_CFLAGS"
+    export PANEL_LIBS="-lpanelw -lncursesw"
+    export LIBEDIT_CFLAGS="-I${libedit}/include"
+    export LIBEDIT_LIBS="-ledit -lncursesw"
+    export BZIP2_CFLAGS="-I${bzip2}/include"
+    export BZIP2_LIBS="-lbz2"
+    export LIBLZMA_CFLAGS="-I${xz}/include"
+    export LIBLZMA_LIBS="-llzma"
+    export LIBSQLITE3_CFLAGS="-I${sqlite}/include"
+    export LIBSQLITE3_LIBS="-lsqlite3"
+    # urllib.request imports _scproxy on Darwin, without it meson, pip and anything else that fetches breaks.
+    # The SDK has SystemConfiguration's stub but not its headers, those come from the tree.
+    export CPPFLAGS="$CPPFLAGS -F$DARWIN_SDK_ROOT/System/Library/Frameworks -I${systemConfigurationInclude}"
 
     ./configure \
       --host=${targetTriple} \
@@ -125,18 +145,22 @@ stdenv.mkDerivation {
       --disable-shared \
       --with-system-ffi \
       --with-openssl=${openssl} \
-      --with-openssl-rpath=no
+      --with-openssl-rpath=no \
+      --with-readline=editline
 
     substituteInPlace Makefile \
       --replace-quiet ' -framework CoreFoundation' "" \
       --replace-quiet '-framework SystemConfiguration' "" \
-      --replace-fail 'LIBS=		 -latomic' 'LIBS=' \
+      --replace-quiet 'LIBS=		 -latomic' 'LIBS=' \
       --replace-fail \
         'MODULE_PYEXPAT_LDFLAGS=-lm $(LIBEXPAT_A)' \
         'MODULE_PYEXPAT_LDFLAGS=$(LIBEXPAT_A)' \
       --replace-fail \
         'MODULE__DECIMAL_LDFLAGS=-lm $(LIBMPDEC_A)' \
         'MODULE__DECIMAL_LDFLAGS=$(LIBMPDEC_A)'
+    # the frameworks went out of every link line above, _scproxy is the one module that needs them
+    sed -i 's|^MODULE__SCPROXY_LDFLAGS=.*|MODULE__SCPROXY_LDFLAGS=-framework SystemConfiguration -framework CoreFoundation|' Makefile
+    grep -q '^MODULE__SCPROXY_STATE=yes' Makefile
 
     runHook postConfigure
   '';
@@ -150,6 +174,16 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     make install DESTDIR="$out"
+    # pip preinstalled, as macOS's python3 has it: the wheel ensurepip bundles, unpacked for the system
+    # interpreter, with the commands pip would have written
+    site=$out/usr/lib/python${lib.versions.majorMinor python3.version}/site-packages
+    ${python3}/bin/python3 -m zipfile -e Lib/ensurepip/_bundled/pip-*.whl $site
+    echo ensurepip > "$(echo $site/pip-*.dist-info)/INSTALLER"
+    for n in pip pip3 pip${lib.versions.majorMinor python3.version}; do
+      printf '#!/usr/bin/python3\nimport sys\nfrom pip._internal.cli.main import main\nif __name__ == "__main__":\n    sys.exit(main())\n' > $out/usr/bin/$n
+      chmod 755 $out/usr/bin/$n
+    done
+    test -e $out/usr/lib/python${lib.versions.majorMinor python3.version}/lib-dynload/_scproxy.cpython-*-darwin.so
     runHook postInstall
   '';
 
@@ -157,6 +191,7 @@ stdenv.mkDerivation {
   dontStrip = true;
 
   meta = with lib; {
+    license = python3.meta.license;
     description = "CPython, cross-built for PureDarwin";
     platforms = platforms.unix;
   };

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # waits for Xorg :0, then shows xeyes and times vkcube over the software x11 wsi
 n=0
 while [ ! -S /tmp/.X11-unix/X0 ] && [ $n -lt 300 ]; do

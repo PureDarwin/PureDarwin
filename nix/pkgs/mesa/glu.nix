@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , fetchurl
@@ -101,6 +102,7 @@ EOF
   dontStrip = true;
 
   meta = with lib; {
+    license = licenses.sgi-b-20;
     description = "Mesa GLU, cross-built for PureDarwin's OpenGL.framework";
     homepage = "https://gitlab.freedesktop.org/mesa/glu";
     platforms = platforms.unix;

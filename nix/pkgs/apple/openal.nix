@@ -6,7 +6,7 @@
 , openal
 , ioAudioTypes
 , darwinCrossToolchain
-, targetTriple
+, targetTriple ? "x86_64-apple-darwin20.4"
 , nativeLd
 , appleSdk
 , libSystem

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -5,6 +6,7 @@
 , nativeLd
 , libSystem
 , corefoundation
+, foundation
 , src
 , appleSdk
 }:
@@ -46,6 +48,11 @@ stdenv.mkDerivation {
       src/Libraries/CoreServices/UTType.c \
       src/Libraries/CoreServices/SharedFileList.c \
       src/Libraries/CoreServices/UnicodeUtilities.c \
+      src/Libraries/CoreServices/AEDescriptors.c \
+      src/Libraries/CoreServices/CarbonCoreExtras.c \
+      src/Libraries/CoreServices/TextEncodings.c \
+      src/Libraries/CoreServices/LaunchServicesPrivate.c \
+      -L${foundation}/usr/lib -lFoundation \
       -Wl,-reexport-lCoreFoundation -lSystem \
       -o CoreServices
 

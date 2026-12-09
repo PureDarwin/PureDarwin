@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , fetchFromGitHub
@@ -21,10 +22,13 @@
 , objcApinotes
 , dispatchModulemap
 , cfModulemap
+  # src/Frameworks/Combine, built here because libswiftDispatch's DispatchQueue scheduler stands on it
+, combineSrc
 }:
 
 # the Swift 6.3.3 runtime (stdlib, Concurrency, Onone) built from swift.org
 # sources with ObjC interop, plus the Darwin-platform overlays, as /usr/lib/swift.
+# The Foundation module is swift-foundation-overlay.nix.
 let
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   sdk = "${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
@@ -57,7 +61,7 @@ let
   # strong /usr/lib/swift dependencies of real apps that only need to exist for now
   placeholders = [
     "AVFoundation" "CoreAudio" "CoreImage" "CoreMIDI" "CoreMedia" "DataDetection"
-    "IOKit" "Metal" "OSLog" "QuartzCore" "XPC" "_Builtin_float" "_errno" "_math"
+    "IOKit" "Metal" "OSLog" "QuartzCore" "XPC" "_Builtin_float" "_math"
     "_signal" "_stdio" "_time" "simd" "sys_time" "unistd"
   ];
 in
@@ -87,6 +91,8 @@ stdenv.mkDerivation {
     cp -rL ${corefoundation}/usr/lib/. ${foundation}/usr/lib/. $R/usr/lib/
     chmod -R u+w $R
     rm -f $R/usr/lib/libSystem.tbd $R/usr/lib/libc++.tbd $R/usr/lib/libc++abi.tbd
+    # the real libSystem, its /usr/lib/system re-exports resolve in this root
+    ln -sf libSystem.B.dylib $R/usr/lib/libSystem.dylib
     cp -rL ${foundation}/usr/include/Foundation $R/usr/include/
     F=$R/System/Library/Frameworks
     rm -rf $F/CoreFoundation.framework
@@ -183,27 +189,42 @@ stdenv.mkDerivation {
     D=$O54/Darwin
     $B Darwin "$P/Platform.swift $P/POSIXError.swift $P/MachError.swift $P/TiocConstants.swift $P/Darwin.swift.gyb $P/tgmath.swift.gyb"
     $B ObjectiveC "$D/ObjectiveC/ObjectiveC.swift" -lobjc
+    # Combine before Dispatch, and in the sysroot for the overlays that import Dispatch
+    CF=$W/fw/Combine.framework/Versions/A
+    mkdir -p $CF/Modules/Combine.swiftmodule
+    $SWIFTC -target ${arch}-apple-macosx13.0 -sdk $R -resource-dir $RES \
+      -parse-as-library -enable-library-evolution -O -swift-version 5 -Xcc -U__OPTIMIZE__ ${platdef} \
+      -Xfrontend -disable-objc-attr-requires-foundation-module -Xfrontend -disable-availability-checking -no-verify-emitted-module-interface \
+      -module-cache-path $W/mcache-combine -I $OUT -L $OUT -ld-path=${nativeLd}/bin/ld -module-name Combine \
+      -emit-module -emit-module-path $CF/Modules/Combine.swiftmodule/${arch}-apple-macos.swiftmodule \
+      -emit-library -o $CF/Combine -Xlinker -install_name -Xlinker /System/Library/Frameworks/Combine.framework/Versions/A/Combine \
+      -Xlinker -compatibility_version -Xlinker 1.0.0 ${combineSrc}/*.swift
+    ln -s A $W/fw/Combine.framework/Versions/Current
+    ln -s Versions/Current/Combine $W/fw/Combine.framework/Combine
+    ln -s Versions/Current/Modules $W/fw/Combine.framework/Modules
+    cp -a $W/fw/Combine.framework $R/System/Library/Frameworks/
     # CoreFoundation makes blocks Objective-C objects, which libdispatch messages, so Dispatch users load it as on macOS
-    UNDERLYING=1 OBJCFLAGS="-fobjc-arc ${platdef}" $B Dispatch "$D/Dispatch/Dispatch.swift $D/Dispatch/Dispatch.mm $D/Dispatch/Block.swift $D/Dispatch/Data.swift $D/Dispatch/IO.swift $D/Dispatch/Private.swift $D/Dispatch/Queue.swift $D/Dispatch/Source.swift $D/Dispatch/Time.swift" \
-      -framework CoreFoundation
-    $B CoreFoundation "$D/CoreFoundation/CoreFoundation.swift" -framework CoreFoundation
-
-    # foundation: a subset of the 5.4.3 overlay, patched for PD's headers, plus PD's own files
-    FO=$W/foundation
-    mkdir -p $FO
-    for f in Foundation String Date ReferenceConvertible Boxing NSStringEncodings NSArray NSFastEnumeration; do
-      cp $D/Foundation/$f.swift $FO/
-    done
-    chmod u+w $FO/*
-    (cd $FO && patch -p1 < ${overlaySrc}/Foundation/swift-5.4.3-foundation.patch)
-    cp ${overlaySrc}/Foundation/NSString.swift ${overlaySrc}/Foundation/NSDictionary.swift ${overlaySrc}/Foundation/PDSwiftStringBridge.m $FO/
-    UNDERLYING=1 $B Foundation "$FO/Foundation.swift $FO/String.swift $FO/Date.swift $FO/ReferenceConvertible.swift $FO/Boxing.swift $FO/NSStringEncodings.swift $FO/NSString.swift $FO/NSArray.swift $FO/NSDictionary.swift $FO/NSFastEnumeration.swift $FO/PDSwiftStringBridge.m" \
-      -framework Foundation -framework CoreFoundation
+    # macOS also has a designated init(flags:block:), which apps inline the allocation for and call directly
+    sed -e 's|^\tinternal var _block: _DispatchBlock$|&\n\n\tpublic init(flags: DispatchWorkItemFlags, block: @escaping @convention(block) () -> ()) {\n\t\t_block = _swift_dispatch_block_create_with_qos_class(__dispatch_block_flags_t(rawValue: flags.rawValue), DispatchQoS.QoSClass.unspecified.rawValue, 0, block)\n\t}|' \
+      $D/Dispatch/Block.swift > $W/Block.swift
+    grep -q 'public init(flags: DispatchWorkItemFlags, block' $W/Block.swift
+    UNDERLYING=1 OBJCFLAGS="-fobjc-arc ${platdef}" $B Dispatch "$D/Dispatch/Dispatch.swift $D/Dispatch/Dispatch.mm $W/Block.swift $D/Dispatch/Data.swift $D/Dispatch/IO.swift $D/Dispatch/Private.swift $D/Dispatch/Queue.swift $D/Dispatch/Source.swift $D/Dispatch/Time.swift $D/Dispatch/Schedulers+DispatchQueue.swift" \
+      -framework CoreFoundation -F $W/fw -framework Combine
+    # CGFloat lives in the CoreFoundation overlay with its CoreGraphics symbol names, as on macOS 15 where apps bind it
+    # here, and the importer looks for it in CoreFoundation when CoreGraphics has none
+    sed -e 's/^@_exported import CoreGraphics$//' \
+      -e 's/^public struct CGFloat {$/@available(macOS 10.0, *) @_originallyDefinedIn(module: "CoreGraphics", macOS 14.0)\npublic struct CGFloat {/' \
+      -e 's/^extension CGFloat *:/@available(macOS 10.0, *) @_originallyDefinedIn(module: "CoreGraphics", macOS 14.0)\n&/' \
+      $D/CoreGraphics/CGFloat.swift.gyb > $W/CGFloat.swift.gyb
+    $B CoreFoundation "$D/CoreFoundation/CoreFoundation.swift $W/CGFloat.swift.gyb" -framework CoreFoundation
 
     for m in ${lib.concatStringsSep " " placeholders}; do
       echo '// placeholder overlay, exports the force-load symbol only' > $W/$m.swift
       $B $m "$W/$m.swift"
     done
+    # macOS 15 keeps POSIXErrorCode and errno in _errno, where apps (plutil) bind them, PD's are in Darwin
+    echo '// _errno: the Darwin errno calls apps bind here are in PDErrno.c' > $W/_errno.swift
+    $B _errno "$W/_errno.swift ${overlaySrc}/errno/PDErrno.c"
 
     runHook postBuild
   '';
@@ -214,11 +235,15 @@ stdenv.mkDerivation {
     # out is what an image carries, dev the modules for building against it
     mkdir -p $out/usr/lib/swift $dev/usr/lib/swift
     cp -a $W/stage/usr/lib/swift/*.dylib $out/usr/lib/swift/
+    mkdir -p $out/System/Library/Frameworks
+    cp -a $W/fw/Combine.framework $out/System/Library/Frameworks/
     cp -a $W/stage/usr/lib/swift/. $dev/usr/lib/swift/
     rm -f $dev/usr/lib/swift/*.dylib
     runHook postInstall
   '';
 
+  # the upstream sources it is built from, for their licence and NOTICE files
+  passthru.licenceSrcs = [ swiftSrc ];
   meta = {
     description = "Swift 6.3.3 runtime and Darwin overlays for PureDarwin (/usr/lib/swift)";
     license = lib.licenses.asl20;

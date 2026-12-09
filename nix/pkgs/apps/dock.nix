@@ -1,7 +1,10 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, fetchurl, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , librsvg, libjpeg
+# the desktop pictures, rendered from DesktopPictures/gradients.js (desktop-pictures.nix)
+, desktopPictures
 
 , src ? ../../../src/Userspace/Dock
 , targetTriple ? "x86_64-apple-darwin20.4" }:
@@ -65,10 +68,10 @@ stdenv.mkDerivation {
     for l in *.lproj; do install -Dm644 -t "$app/Resources/$l" $l/*.strings; done
     install -Dm644 -t "$app/Resources" png/*.png
     install -Dm644 Resources/TRENTA-LICENSE "$app/Resources/TRENTA-LICENSE"
-    install -Dm644 -t "$out/System/Library/Desktop Pictures" DesktopPictures/*.jpg
+    install -Dm644 -t "$out/System/Library/Desktop Pictures" ${desktopPictures}/*.jpg
     # an eighth of the size for pickers, in the hidden folder macOS keeps its thumbnails in
     mkdir -p "$out/System/Library/Desktop Pictures/.thumbnails"
-    for jpg in DesktopPictures/*.jpg; do
+    for jpg in ${desktopPictures}/*.jpg; do
       ${libjpeg.bin or libjpeg}/bin/djpeg -scale 1/8 "$jpg" | ${libjpeg.bin or libjpeg}/bin/cjpeg -quality 88 \
         > "$out/System/Library/Desktop Pictures/.thumbnails/$(basename "$jpg")"
     done

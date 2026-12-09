@@ -317,8 +317,17 @@ EOF
   '' + lib.optionalString installLibSystem ''
     mkdir -p $out/usr/lib/system
     cp build-nix/src/Libraries/libSystem/stub/libSystem.B.dylib $out/usr/lib/
-    cp -P build-nix/src/Libraries/libSystem/stub/libSystem.dylib $out/usr/lib/
+    # an umbrella build has libSystem.tbd to link against instead, image.nix links libSystem.dylib
+    if [ -e build-nix/src/Libraries/libSystem/stub/libSystem.tbd ]; then
+      cp build-nix/src/Libraries/libSystem/stub/libSystem.tbd $out/usr/lib/
+    else
+      cp -P build-nix/src/Libraries/libSystem/stub/libSystem.dylib $out/usr/lib/
+    fi
     cp build-nix/src/Libraries/libSystem/libdyld/libdyld.dylib $out/usr/lib/system/
+    # the components libSystem.B.dylib re-exports, where the target builds it as an umbrella
+    if [ -d build-nix/src/Libraries/libSystem/stub/system ]; then
+      cp build-nix/src/Libraries/libSystem/stub/system/*.dylib $out/usr/lib/system/
+    fi
     if [ -e build-nix/src/Libraries/libSystem/libsystem_kernel/libsystem_kernel.a ]; then
       cp build-nix/src/Libraries/libSystem/libsystem_kernel/libsystem_kernel.a $out/usr/lib/system/
     fi
@@ -360,6 +369,7 @@ EOF
              XPC/libxpc/libXPC_libxpc_static.a \
              XPC/libinfo/libXPC_libinfo_static.a \
              XPC/libnv/libXPC_libnv_static.a \
+             XPC/libignition/libXPC_libignition_static.a \
              CrashReporterClient/libCrashReporterClient.a; do
       if [ -e "build-nix/src/Libraries/$a" ]; then
         cp "build-nix/src/Libraries/$a" $out/pd-xpc-dev/lib/
@@ -391,6 +401,15 @@ EOF
       cp -L src/Libraries/libSystem/libc/include/pwd.h $out/pd-guest-headers/
       cp -L src/Libraries/libSystem/libc/include/grp.h $out/pd-guest-headers/
       cp -L src/Libraries/libSystem/libplatform/include/setjmp.h $out/pd-guest-headers/
+      # <ucontext.h> is libplatform's, <fenv.h> is openlibm's, which libSystem implements.
+      cp -L src/Libraries/libSystem/libplatform/include/ucontext.h $out/pd-guest-headers/
+      cp -L src/Libraries/libSystem/libc/libm/openlibm/include/openlibm_fenv.h $out/pd-guest-headers/fenv.h
+      for h in cdefs-compat types-compat; do
+        cp -L src/Libraries/libSystem/libc/libm/openlibm/src/$h.h $out/pd-guest-headers/
+      done
+      for h in amd64 arm; do
+        cp -L src/Libraries/libSystem/libc/libm/openlibm/include/openlibm_fenv_$h.h $out/pd-guest-headers/
+      done
       cp -L src/Libraries/dyld/upstream/include/dlfcn.h $out/pd-guest-headers/
       cp -L src/Libraries/libSystem/libsystem_kernel/include/gethostuuid.h $out/pd-guest-headers/
       # Same for <sched.h>, which libc++'s __threading_support includes.

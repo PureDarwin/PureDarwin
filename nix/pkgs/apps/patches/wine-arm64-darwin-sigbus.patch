@@ -1,0 +1,17 @@
+--- a/dlls/ntdll/unix/signal_arm64.c	2026-11-24 14:55:53.134817414 -0500
++++ b/dlls/ntdll/unix/signal_arm64.c	2026-11-24 14:55:53.134916421 -0500
+@@ -1121,6 +1121,14 @@
+ {
+     EXCEPTION_RECORD rec = { EXCEPTION_DATATYPE_MISALIGNMENT };
+ 
++#ifdef __APPLE__
++    /* Darwin reports protection faults, such as a touch of reserved memory, as SIGBUS too: only an alignment fault (DFSC 0x21) is one */
++    if ((get_fault_esr( sigcontext ) & 0x3f) != 0x21)
++    {
++        segv_handler( signal, siginfo, sigcontext );
++        return;
++    }
++#endif
+     setup_exception( sigcontext, &rec );
+ }
+ 

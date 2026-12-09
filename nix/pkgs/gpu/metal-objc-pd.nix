@@ -30,6 +30,7 @@
 , mesa
   # ModelIO, which MTKMesh and the MDLTexture loader sit on
 , appFrameworks
+, mslc
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
@@ -126,6 +127,7 @@ stdenv.mkDerivation {
       -lglfw -lFoundation -lCoreFoundation -lobjc -lc++ -lc++abi -lSystem -o MetalKit
 
     R=$D/examples/triangle/Renderer
+    ${mslc}/bin/mslc $R/AAPLShaders.metal -o triangle-default.metallib
     $CC $OBJC $APPKIT -I$R -c $R/AAPLRenderer.m -o AAPLRenderer.o
     $CC $OBJC $APPKIT -I$R -c $O/samples/triangle/main.m -o triangle-main.o
     $CC $LINK $APPKITLIBS triangle-main.o AAPLRenderer.o MetalKit Metal -lFoundation -lCoreFoundation -lobjc -lSystem -o triangle
@@ -177,7 +179,7 @@ stdenv.mkDerivation {
 
     A=$out/usr/local/share/metal-pd/Triangle.app/Contents
     install -Dm755 triangle $A/MacOS/triangle
-    install -Dm644 objc/samples/triangle/default.metallib $A/Resources/default.metallib
+    install -Dm644 triangle-default.metallib $A/Resources/default.metallib
     install -Dm755 metal-cpp-triangle $out/usr/local/libexec/metal-pd/metal-cpp-triangle
     B=$out/usr/local/share/metal-pd/TriangleAppKit.app/Contents
     install -Dm755 triangle-appkit $B/MacOS/triangle-appkit
@@ -185,7 +187,7 @@ stdenv.mkDerivation {
     C=$out/usr/local/share/metal-pd/TexCube.app/Contents
     install -Dm755 texcube $C/MacOS/texcube
     install -Dm644 ${indium}/test/texturing/shaders.metallib $C/Resources/default.metallib
-    install -Dm644 objc/samples/triangle/default.metallib $B/Resources/default.metallib
+    install -Dm644 triangle-default.metallib $B/Resources/default.metallib
     mkdir -p $out/usr/local/bin
     install -Dm755 metal-iosurface-test $out/usr/local/bin/metal-iosurface-test
     cat > $out/usr/local/bin/metal-objc-triangle <<'EOF'

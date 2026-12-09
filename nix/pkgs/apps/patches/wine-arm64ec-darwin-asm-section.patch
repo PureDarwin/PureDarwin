@@ -1,13 +1,14 @@
 --- a/include/wine/asm.h
 +++ b/include/wine/asm.h
-@@ -75,8 +75,8 @@
+@@ -75,7 +75,10 @@
  #endif
  
  #ifdef __arm64ec_x64__
 -# define __ASM_FUNC_SECTION(name) ".section .text,\"xr\",discard," name
--# define __ASM_FUNC_ALIGN ".balign 16"
-+# define __ASM_FUNC_SECTION(name) ".text"
-+# define __ASM_FUNC_ALIGN ".align 4"
++# define __ASM_FUNC_SECTION_STR2(x) #x
++# define __ASM_FUNC_SECTION_STR(x) __ASM_FUNC_SECTION_STR2(x)
++/* gas has no comdat name operand, one numbered section per function gives lld its own chunk for each */
++# define __ASM_FUNC_SECTION(name) ".section \".text$f" __ASM_FUNC_SECTION_STR(__COUNTER__) "\",\"xr\"\n\t.linkonce discard"
+ # define __ASM_FUNC_ALIGN ".balign 16"
  #else
  # define __ASM_FUNC_SECTION(name) ".text"
- # define __ASM_FUNC_ALIGN ".align 4"

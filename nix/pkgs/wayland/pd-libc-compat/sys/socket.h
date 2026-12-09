@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* <sys/socket.h> plus Linux's accept4 and the SOCK_* creation flags.
  *
  * Linux folds O_CLOEXEC/O_NONBLOCK into socket() and accept4() so the flags

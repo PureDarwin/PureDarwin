@@ -260,6 +260,19 @@ let
       case $f in */CFXMLNode.c|*/CFXMLParser.c|*/CFURLBookmark_PureDarwin.c|*/CFURLResources_PureDarwin.c) continue ;; esac
       emcc $flags -c $f -o obj/$(basename $(dirname $f))_$(basename $f .c).o 2> err.log || { bad=1; grep error: err.log; }
     done
+    # the page has no file system with resource properties, so these report none
+    cat > urlres.c <<'EOF'
+    #include <CoreFoundation/CoreFoundation.h>
+    Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *value, CFErrorRef *error)
+    { if (value) *(CFTypeRef *)value = NULL; if (error) *error = NULL; return false; }
+    CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
+    { if (error) *error = NULL; return NULL; }
+    Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef values, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    EOF
+    emcc $flags -c urlres.c -o obj/wasm_urlres.o 2> err.log || { bad=1; grep error: err.log; }
     [ $bad = 0 ]
     emar rcs $out/lib/libCoreFoundation.a obj/*.o
     cp -L inc/CoreFoundation/*.h $out/include/CoreFoundation/
@@ -355,6 +368,19 @@ let
       cc cf objective-c $f -std=gnu11 -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF=1 -DU_SHOW_DRAFT_API=1 \
         -include $cf/Base.subproj/CoreFoundation_Prefix.h -Iinc -Iinc/CoreFoundation -I$compat/include
     done
+    # the page has no file system with resource properties, so these report none
+    cat > urlres.c <<'EOF'
+    #include <CoreFoundation/CoreFoundation.h>
+    Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *value, CFErrorRef *error)
+    { if (value) *(CFTypeRef *)value = NULL; if (error) *error = NULL; return false; }
+    CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
+    { if (error) *error = NULL; return NULL; }
+    Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef values, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    EOF
+    cc cf c $PWD/urlres.c -Iinc -Iinc/CoreFoundation -I$compat/include
     srcs=$(sed -n '/mmSrcs = \[/,/\];/p' $top/nix/pkgs/apple/foundation.nix | grep -o '"[^"]*"' | tr -d '"')
     for s in $srcs String.subproj/NSConstantString; do
       case $s in RunLoop.subproj/NSPort|RunLoop.subproj/NSPortMessage|URL.subproj/NSNetServices|XML.subproj/*|*/NSAppleEvent*) continue ;; esac
@@ -475,6 +501,19 @@ let
       case $f in */CFXMLNode.c|*/CFXMLParser.c|*/CFURLBookmark_PureDarwin.c|*/CFURLResources_PureDarwin.c) continue ;; esac
       try cf objective-c $f $cfflags
     done
+    # the page has no file system with resource properties, so these report none
+    cat > urlres.c <<'EOF'
+    #include <CoreFoundation/CoreFoundation.h>
+    Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *value, CFErrorRef *error)
+    { if (value) *(CFTypeRef *)value = NULL; if (error) *error = NULL; return false; }
+    CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
+    { if (error) *error = NULL; return NULL; }
+    Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef value, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef values, CFErrorRef *error)
+    { if (error) *error = NULL; return false; }
+    EOF
+    cc cf c $PWD/urlres.c -Iinc -Iinc/CoreFoundation -I$compat/include
     srcs=$(sed -n '/mmSrcs = \[/,/\];/p' $top/nix/pkgs/apple/foundation.nix | grep -o '"[^"]*"' | tr -d '"')
     for s in $srcs String.subproj/NSConstantString; do
       # Argon's Darwin-only skips, plus XML (libxml2 is not built for wasm yet) and Apple events
@@ -682,6 +721,7 @@ let
     cc WindowServer $fw/WindowServer rpc_web.c
     cc CGL $fw/OpenGL CGL_web.c
     cc CoreServices $top/src/Libraries/CoreServices LaunchServices.c
+    cc CoreServices $top/src/Libraries/CoreServices UTType.c
     cc CoreServices $top/src/Libraries/CoreServices MultiprocessingCompat.c
     for f in $(cd $fw/AppKit && find . -name '*.m' | sed 's|^\./||' | grep -v '^CoreData_/' | sort); do cc AppKit $fw/AppKit $f; done
     [ $bad = 0 ]

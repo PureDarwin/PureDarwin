@@ -20,6 +20,10 @@ stdenv.mkDerivation rec {
     sha256 = "1dfj5fxvlsqa88rcyxpl88pyqjzvydi7bp8mf8w984pjzj8lbwa4";
   };
 
+  # the header only names x86 for Apple targets
+  archDefs = lib.optionalString (lib.hasPrefix "arm64" targetTriple)
+    "-DLIBELF_ARCH=EM_AARCH64 -DLIBELF_BYTEORDER=ELFDATA2LSB -DLIBELF_CLASS=ELFCLASS64";
+
   nativeBuildInputs = [ gnum4 ];
   dontConfigure = true;
 
@@ -36,7 +40,7 @@ stdenv.mkDerivation rec {
     for f in $srcs; do
       ${darwinCrossToolchain}/bin/${targetTriple}-clang -c -O2 -fPIC \
         -isysroot "$SDK" -mmacosx-version-min=26.5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
-        -fno-stack-protector -I${libSystem}/usr/include -I. -I../common \
+        -fno-stack-protector ${archDefs} -I${libSystem}/usr/include -I. -I../common \
         -Wno-error "$f" -o "''${f%.c}.o"
       objs="$objs ''${f%.c}.o"
     done

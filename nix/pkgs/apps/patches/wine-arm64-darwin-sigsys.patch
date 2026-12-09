@@ -1,0 +1,14 @@
+--- a/dlls/ntdll/unix/signal_arm64.c	2026-11-24 05:34:16.504042325 -0500
++++ b/dlls/ntdll/unix/signal_arm64.c	2026-11-24 05:34:16.504192359 -0500
+@@ -1419,6 +1419,11 @@
+     if (sigaction( SIGILL, &sig_act, NULL ) == -1) goto error;
+     sig_act.sa_sigaction = bus_handler;
+     if (sigaction( SIGBUS, &sig_act, NULL ) == -1) goto error;
++#ifdef __APPLE__
++    /* a system call number the kernel does not know: report it as an exception with its pc */
++    sig_act.sa_sigaction = ill_handler;
++    if (sigaction( SIGSYS, &sig_act, NULL ) == -1) goto error;
++#endif
+     return;
+ 
+  error:

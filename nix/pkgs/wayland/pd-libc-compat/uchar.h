@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /* C11 <uchar.h> over Darwin's wide-character functions.
  *
  * Darwin never shipped this header, but it does not need a new implementation:

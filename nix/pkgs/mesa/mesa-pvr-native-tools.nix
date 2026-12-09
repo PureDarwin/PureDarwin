@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , src
@@ -22,10 +23,10 @@
 let
   pythonEnv = python3.withPackages (ps: [ ps.mako ps.pyyaml ps.packaging ]);
   clangLib = lib.getLib llvmPackages.clang-unwrapped;
-  precompiler = if driver == "asahi" then "asahi_clc" else "pco_clc";
+  precompiler = if driver == "asahi" then "asahi_clc" else if driver == "panfrost" then "panfrost_compile" else "pco_clc";
 in
 stdenv.mkDerivation {
-  pname = if driver == "asahi" then "mesa-asahi-native-tools" else "mesa-pvr-native-tools";
+  pname = if driver == "imagination" then "mesa-pvr-native-tools" else "mesa-${driver}-native-tools";
   inherit version src;
 
   nativeBuildInputs = [

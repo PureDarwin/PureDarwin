@@ -1,4 +1,6 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
+, python3
 , lib
 , kcTools
 , kernel
@@ -47,6 +49,8 @@ stdenv.mkDerivation {
       "''${codeless[@]}" \
       ${lib.optionalString (kcBase != null) "-kc-base ${kcBase}"} \
       -o kernel
+    # a collection whose kexts outgrow the window below the kernel overwrites the kernel at boot
+    ${python3}/bin/python3 ${./kc-check.py} kernel
     runHook postBuild
   '';
 

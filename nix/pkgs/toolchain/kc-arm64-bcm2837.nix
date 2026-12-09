@@ -1,4 +1,6 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
+, python3
 , lib
 , kcTools
 , kernel
@@ -28,7 +30,6 @@ stdenv.mkDerivation {
       -kext "$KEXTS/corecrypto.kext" \
       -kext "$KEXTS/PDArmPlatformExpert.kext" \
       -kext "$KEXTS/IOStorageFamily.kext" \
-      -kext "$KEXTS/PDBcm2835SD.kext" \
       -kext "$KEXTS/ext4.kext" \
       -kext "$KEXTS/Ext4FileSystemDriver.kext" \
       -kext "$KEXTS/IOPCIFamily.kext" \
@@ -36,6 +37,8 @@ stdenv.mkDerivation {
       -kext "$KEXTS/IOGOPFramebuffer.kext" \
       "''${codeless[@]}" \
       -o kernel
+    # a collection whose kexts outgrow the window below the kernel overwrites the kernel at boot
+    ${python3}/bin/python3 ${./kc-check.py} kernel
     runHook postBuild
   '';
 

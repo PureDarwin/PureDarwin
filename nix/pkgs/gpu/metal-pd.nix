@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , fetchFromGitHub
@@ -17,6 +18,7 @@
 , glm
 , stb
 , xxd
+, mslc
 , mesa
 , spirvCross
 , targetTriple ? "x86_64-apple-darwin20.4"
@@ -129,17 +131,22 @@ stdenv.mkDerivation {
     for t in ${lib.concatStringsSep " " tests}; do
       install -Dm755 indium-test-$t $L/indium-test-$t
     done
-    install -Dm644 pdmtl/demo/demo-xcode26.metallib $out/usr/local/share/metal-pd/demo-xcode26.metallib
-    install -Dm644 pdmtl/demo/demo-xcode13.metallib $out/usr/local/share/metal-pd/demo-xcode13.metallib
+    ${mslc}/bin/mslc pdmtl/demo/demo.metal -o demo.metallib
+    install -Dm644 demo.metallib $out/usr/local/share/metal-pd/demo.metallib
     mkdir -p $out/usr/local/bin
     cat > $out/usr/local/bin/metal-pd <<'EOF'
     #!/bin/sh
-    # metal-pd window|basic-compute|triangle|sampler|cube|lighting|texturing|cubemap [--cpu|--copy|--lavapipe|--xcode13] [args]
-    # Vulkan on venus by default, frames reach X or Wayland through Mesa's software wsi (no DRI3/dmabuf on PD)
+    # metal-pd window|basic-compute|triangle|sampler|cube|lighting|texturing|cubemap [options] [args]
+    #   --cpu | --lavapipe | --opengl   the executor: the CPU, Vulkan on lavapipe, or OpenGL
+    #   --sw        Mesa's software window system path, frames are copied through shared memory
+    #   --copy      the frame goes through a staging copy
+    #   --mailbox   present in mailbox mode, unpaced, in place of FIFO (vsync)
+    # Vulkan runs on the GPU there is: venus in a PureDarwin VM (its frames take the software window system path,
+    # no DRI3 or dma-buf there), the host's GPU driver under pdlinux (frames go by dma-buf), lavapipe when neither
     L=/usr/local/libexec/metal-pd
     S=/usr/local/share/metal-pd
     name=$1
-    [ -n "$name" ] || { echo "usage: metal-pd window|basic-compute|triangle|sampler|cube|lighting|texturing|cubemap [opts]"; exit 2; }
+    [ -n "$name" ] || { echo "usage: metal-pd window|basic-compute|triangle|sampler|cube|lighting|texturing|cubemap [options]"; exit 2; }
     shift
     # wayland when a compositor is named, else Xorg on :0
     if [ -n "$WAYLAND_DISPLAY" ]; then
@@ -148,23 +155,46 @@ stdenv.mkDerivation {
       : ''${DISPLAY:=:0}
       export DISPLAY XDG_SESSION_TYPE=x11
     fi
-    export AIRJITD_VULKAN=1 MESA_VK_WSI_DEBUG=sw
+    export AIRJITD_VULKAN=1
     export AIRJITD_CACHE=''${AIRJITD_CACHE:-/var/tmp/metal-pd-cache}
     mkdir -p "$AIRJITD_CACHE"
     icd=/usr/share/vulkan/icd.d
-    [ -z "$VK_DRIVER_FILES" ] && [ -f $icd/virtio_icd.x86_64.json ] && export VK_DRIVER_FILES=$icd/virtio_icd.x86_64.json
-    lib=$S/demo-xcode26.metallib
+    # the driver files that exist, in order of preference: the host's GPU drivers first under pdlinux, venus first in a VM
+    pick() {
+      out=
+      for f in "$@"; do
+        [ -f "$icd/$f" ] && out="$out''${out:+:}$icd/$f"
+      done
+      echo "$out"
+    }
+    hw=$(pick radeon_icd.x86_64.json intel_icd.x86_64.json nouveau_icd.x86_64.json)
+    venus=$(pick virtio_icd.x86_64.json)
+    lvp=$(pick lvp_icd.x86_64.json)
+    sw=
+    if [ -z "$VK_DRIVER_FILES" ]; then
+      if uname -v 2>/dev/null | grep -q pdlinux; then
+        drivers="$hw:$lvp"
+      else
+        drivers="$venus:$hw:$lvp"
+        [ -n "$venus" ] && sw=1
+      fi
+      drivers=$(echo "$drivers" | sed 's/::*/:/g; s/^://; s/:$//')
+      [ -n "$drivers" ] && export VK_DRIVER_FILES=$drivers
+    fi
+    lib=$S/demo.metallib
     while [ $# -gt 0 ]; do
       case "$1" in
         --cpu) export AIRJITD_BACKEND=cpu ;;
         --opengl) export AIRJITD_BACKEND=gl ;;
         --copy) export PDMTL_PRESENT=copy ;;
-        --lavapipe) export AIRJITD_BACKEND=vk VK_DRIVER_FILES=$(ls $icd/lvp_icd*.json | head -1) ;;
-        --xcode13) lib=$S/demo-xcode13.metallib ;;
+        --sw) sw=1 ;;
+        --mailbox) export PDMTL_PRESENT_MODE=mailbox ;;
+        --lavapipe) export AIRJITD_BACKEND=vk VK_DRIVER_FILES=$lvp ;;
         *) break ;;
       esac
       shift
     done
+    [ -n "$sw" ] && export MESA_VK_WSI_DEBUG=sw
     case $name in
       native) exec $L/metal-native "$@" ;;
       window) exec $L/metal-window -l "$lib" "$@" ;;

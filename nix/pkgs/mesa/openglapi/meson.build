@@ -1,4 +1,4 @@
-# Copyright © 2026 PureDarwin Project
+# Copyright (c) 2026 The PureDarwin Project
 # SPDX-License-Identifier: MIT
 #
 # libGL without GLX. gen_gldispatch_mapi.py's "opengl" target is libglvnd's

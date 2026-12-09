@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -41,7 +42,7 @@ stdenv.mkDerivation {
       LS MKDIR MKNOD MORE MV NETCAT PATCH PRINTF PWD READLINK REALPATH \
       RESET RM RMDIR SED SEQ SH SLEEP SORT STAT \
       TAIL TAR TEST TOUCH TR TRUE \
-      TRUNCATE TTY UNAME UNIQ VI WC WHICH WHOAMI XARGS YES \
+      TIMEOUT TRUNCATE TTY UNAME UNIQ VI WC WHICH WHOAMI XARGS YES \
       MD5SUM CKSUM SHA1SUM SHA256SUM SHA512SUM; do
       if LC_ALL=C grep -q "^CONFIG_''${opt}=" .config 2>/dev/null; then
         sed -i "s/^CONFIG_''${opt}=.*/CONFIG_''${opt}=y/" .config
@@ -70,7 +71,58 @@ stdenv.mkDerivation {
       | tr 'A-Z' 'a-z' > $out/applets.txt
     # toybox answers to nc as netcat, scripts call it by that name
     grep -qx netcat $out/applets.txt && echo nc >> $out/applets.txt
+    # Mac programs spawn tar by its /usr/bin path and pass bsdtar's metadata switch, which toybox tar does not know
+    mkdir -p $out/usr/bin
+    cat > $out/usr/bin/tar <<'WRAP'
+#!/bin/sh
+n=$#
+while [ $n -gt 0 ]; do
+  a=$1; shift; n=$((n - 1))
+  case $a in
+    --disable-copyfile|--no-mac-metadata) ;;
+    *) set -- "$@" "$a" ;;
+  esac
+done
+exec /bin/toybox tar "$@"
+WRAP
+    chmod 755 $out/usr/bin/tar
+    # Mac scripts check downloads with shasum -a N (Claude Code's install.sh for one), toybox only has shaNsum
+    cat > $out/usr/bin/shasum <<'WRAP'
+#!/bin/sh
+a=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    -a) a=$2; shift 2 ;;
+    -a*) a=''${1#-a}; shift ;;
+    --algorithm=*) a=''${1#*=}; shift ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+case $a in
+  1|256|512) exec /bin/toybox sha''${a}sum "$@" ;;
+  *) echo "shasum: algorithm $a is not supported" >&2; exit 1 ;;
+esac
+WRAP
+    chmod 755 $out/usr/bin/shasum
     runHook postInstall
+  '';
+
+  # the wrapper runs on the build host against a stand-in toybox that prints what it was asked
+  doInstallCheck = true;
+  installCheckPhase = ''
+    printf '#!/bin/sh\necho "$@"\n' > fake-toybox
+    chmod +x fake-toybox
+    sed "s#/bin/toybox#$PWD/fake-toybox#" $out/usr/bin/shasum > shasum-test
+    check() { r=$(sh shasum-test "$@" 2>/dev/null) || r="exit $?"; echo "shasum $*: $r"; }
+    [ "$(check -a 256 f)" = "shasum -a 256 f: sha256sum f" ]
+    [ "$(check -a512 -c f)" = "shasum -a512 -c f: sha512sum -c f" ]
+    [ "$(check --algorithm=1 f)" = "shasum --algorithm=1 f: sha1sum f" ]
+    [ "$(check f g)" = "shasum f g: sha1sum f g" ]
+    [ "$(check -a 384 f)" = "shasum -a 384 f: exit 1" ]
+    grep -qx sha256sum $out/applets.txt
+    grep -qx sha512sum $out/applets.txt
+    grep -qx sha1sum $out/applets.txt
   '';
 
   dontFixup = true;

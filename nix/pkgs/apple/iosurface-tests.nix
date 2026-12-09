@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -57,6 +58,15 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
       -lCoreFoundation -lSystem -o calayer-test
     $CC $common -Igl-headers \
+      -I${mesa}/usr/include $src/calayer-golden.c \
+      ${openglFramework}/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL \
+      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib \
+      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
+      -lCoreFoundation -lSystem -o calayer-golden
+    $CC $common $src/iosurface-dmabuf-test.c \
+      ${iosurface}/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface \
+      -lCoreFoundation -lSystem -o iosurface-dmabuf-test
+    $CC $common -Igl-headers \
       -I${mesa}/usr/include $src/cgl-zink-test.c \
       ${iosurface}/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface \
       ${openglFramework}/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL \
@@ -72,6 +82,8 @@ stdenv.mkDerivation {
     install -Dm755 iosurface-gl-test $out/usr/local/bin/iosurface-gl-test
     install -Dm755 iosurface-yuv-test $out/usr/local/bin/iosurface-yuv-test
     install -Dm755 calayer-test $out/usr/local/bin/calayer-test
+    install -Dm755 calayer-golden $out/usr/local/bin/calayer-golden
+    install -Dm755 iosurface-dmabuf-test $out/usr/local/bin/iosurface-dmabuf-test
     install -Dm755 cgl-zink-test $out/usr/local/bin/cgl-zink-test
     runHook postInstall
   '';

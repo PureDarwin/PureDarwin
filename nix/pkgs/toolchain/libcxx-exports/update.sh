@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # regenerates the libc++ and libc++abi export lists from the built dylibs of every arch
 # run from the PureDarwin root, pass extra nix flags (e.g. --override-input) as arguments
 set -euo pipefail

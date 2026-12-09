@@ -22,6 +22,8 @@
 , extraLinkFlags ? [ ]
 , nativeMesonTools ? null
 , appleSdk
+# meta.license, when nixpkgs has no package of the same name to take it from
+, license ? null
 }:
 
 assert shared -> nativeMesonTools != null;
@@ -188,5 +190,5 @@ PDCCEOF
 
   meta = with lib; {
     platforms = platforms.unix;
-  };
+  } // lib.optionalAttrs (license != null) { inherit license; };
 }

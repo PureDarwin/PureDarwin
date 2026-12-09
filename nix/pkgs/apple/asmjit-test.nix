@@ -1,3 +1,4 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
 , darwinCrossToolchain
@@ -81,8 +82,11 @@ stdenv.mkDerivation {
   '';
 
   dontFixup = true;
+  passthru.licenceSrcs = [ asmjitSrc ];
   meta = with lib; {
     description = "asmjit smoke test (/usr/bin/asmjit-test): a real JIT library assembling and running code";
+    # asmjit is linked in statically, the test itself is PureDarwin's
+    license = with licenses; [ zlib mpl20 bsd2 ];
     platforms = platforms.unix;
   };
 }
