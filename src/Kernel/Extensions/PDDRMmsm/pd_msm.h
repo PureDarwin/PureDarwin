@@ -27,6 +27,9 @@ struct pd_msm_bo {
     // seqno of the last submit that used it. gpu.lock while live, stable at final release
 	u32			last_fence;
 	char			name[32];
+	// MSM_INFO_SET_METADATA's blob, what an importer of the bo reads back (turnip: the image layout); vm_lock
+	void			*metadata;
+	u32			metadata_len;
 };
 
 #define to_pd_msm_bo(obj)	container_of((obj), struct pd_msm_bo, base)

@@ -61,6 +61,9 @@ static const struct pd_msm_info a690_info = {
     .funcs = &pd_msm_a6xx_funcs,
 };
 
+// MSM_INFO_SET_METADATA's largest blob: turnip's image metadata is a few dozen bytes
+#define PD_MSM_METADATA_MAX	(64 * 1024)
+
 struct pd_msm_file {
 	u32	next_queue;
 	bool	has_vm;		// its own gpu address space (pd_msm_has_vms), else the shared one
@@ -206,8 +209,49 @@ gem_info(struct drm_device *drm, void *data, struct drm_file *file)
 		req->len = n;
 		break;
 	}
+	case MSM_INFO_SET_METADATA: {
+		// an opaque blob for whoever imports the bo (turnip: the image's layout), replaced whole
+		struct pd_msm_dev *mdev = to_pd_msm(drm);
+		void *blob = NULL;
+
+		if (req->len > PD_MSM_METADATA_MAX) {
+			error = -EINVAL;
+			break;
+		}
+		if (req->len != 0 && (blob = kvmalloc(req->len, GFP_KERNEL)) == NULL) {
+			error = -ENOMEM;
+			break;
+		}
+		if (req->len != 0 && copy_from_user(blob, u64_to_user_ptr(req->value), req->len) != 0) {
+			kvfree(blob);
+			error = -EFAULT;
+			break;
+		}
+		mutex_lock(&mdev->gpu.vm_lock);
+		kvfree(bo->metadata);
+		bo->metadata = blob;
+		bo->metadata_len = req->len;
+		mutex_unlock(&mdev->gpu.vm_lock);
+		break;
+	}
+	case MSM_INFO_GET_METADATA: {
+		// none set is an error, so an importer never reads a buffer nothing filled
+		struct pd_msm_dev *mdev = to_pd_msm(drm);
+
+		mutex_lock(&mdev->gpu.vm_lock);
+		if (bo->metadata == NULL)
+			error = -EINVAL;
+		else if (req->value != 0 && req->len >= bo->metadata_len &&
+		    copy_to_user(u64_to_user_ptr(req->value), bo->metadata, bo->metadata_len) != 0)
+			error = -EFAULT;
+		else if (req->value != 0 && req->len < bo->metadata_len)
+			error = -EINVAL;
+		if (bo->metadata != NULL)
+			req->len = bo->metadata_len;
+		mutex_unlock(&mdev->gpu.vm_lock);
+		break;
+	}
 	default:
-		// metadata is not offered by this version of the uapi
 		error = -EINVAL;
 	}
 	drm_gem_object_put(obj);

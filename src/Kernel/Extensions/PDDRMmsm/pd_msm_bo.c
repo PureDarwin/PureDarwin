@@ -84,6 +84,7 @@ bo_free(struct drm_gem_object *obj)
 		pd_msm_vm_bo_free(mdev, bo);
 		drm_gem_free_mmap_offset(obj);
 		drm_gem_object_release(obj);
+		kvfree(bo->metadata);
 		kvfree(bo->chunks);
 		kfree(bo);
 		return;
@@ -93,6 +94,7 @@ bo_free(struct drm_gem_object *obj)
 		pd_msm_iommu_unmap(mdev, NULL, bo->iova, obj->size);
 	drm_gem_free_mmap_offset(obj);
 	drm_gem_object_release(obj);
+	kvfree(bo->metadata);
 	if (bo->cpu != NULL)
 		pd_msm_dma_free(bo->cpu, bo->chunks[0].alloc, obj->size);
 	else
