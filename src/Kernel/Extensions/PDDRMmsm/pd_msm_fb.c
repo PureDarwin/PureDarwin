@@ -290,6 +290,28 @@ fb_memory(int display, int index)
     return memory;
 }
 
+static int
+fb_cursor_image(int display, const uint32_t *pixels, uint32_t width, uint32_t height)
+{
+    if (display != 0)
+        return -EINVAL;
+    mutex_lock(&sfb.lock);
+    int err = sfb.active ? sfb.display->cursor_image(pixels, width, height) : -ENODEV;
+    mutex_unlock(&sfb.lock);
+    return err;
+}
+
+static int
+fb_cursor_move(int display, int32_t x, int32_t y)
+{
+    if (display != 0)
+        return -EINVAL;
+    mutex_lock(&sfb.lock);
+    int err = sfb.active ? sfb.display->cursor_move(x, y) : -ENODEV;
+    mutex_unlock(&sfb.lock);
+    return err;
+}
+
 static struct pd_drm_fb_ops pd_msm_fb_ops = {
     .setup = fb_setup,
     .display_count = fb_display_count,
@@ -340,6 +362,10 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
     sfb.info.pitch = pitch;
     sfb.info.refresh = sfb.display ? sfb.display->refresh : 60;
     pd_msm_fb_ops.buffer_memory = sfb.display ? fb_memory : NULL;
+    if (sfb.display && sfb.display->cursor_image && sfb.display->cursor_move) {
+        pd_msm_fb_ops.cursor_image = fb_cursor_image;
+        pd_msm_fb_ops.cursor_move = fb_cursor_move;
+    }
     pd_drm_fb = &pd_msm_fb_ops;
 }
 

@@ -92,7 +92,7 @@ TEST(page_tables_cover_only_pixels)
 
 TEST(retire_only_after_matching_callback)
 {
-    struct fake_win *dpu = fake_win_new("mdss", 0x40000);
+    struct fake_win *dpu = fake_win_new("mdss", SC8280XP_MDSS_BYTES);
     mdss = dpu->mem;
     smmu = fake_win_new("sys-smmu", 0x100000)->mem;
     CHECK(layout(&panel_config));
@@ -142,10 +142,16 @@ static void context_write(struct fake_win *win, u32 reg, u32 value)
         fake_reg_set(win, reg, value | 0x60);
 }
 
-TEST(handoff_and_restore)
+// The inherited state of sections 12 and 13, and a flip pair.
+static struct fake_win *handoff_setup(struct pd_msm_bo *pair[2])
 {
+    // A test may have set the driver's state by hand; fake_reset freed its windows.
+    mdss = smmu = NULL;
+    tables = NULL;
+    translating = attached = pending = false;
+    memset(&cursor, 0, sizeof(cursor));
     CHECK(layout(&panel_config));
-    panel = fake_win_new("mdss", 0x40000);
+    panel = fake_win_new("mdss", SC8280XP_MDSS_BYTES);
     struct fake_win *system = fake_win_new("system smmu", 0x100000);
     fake_phys_region(0xae00000, panel->mem, panel->size);
     fake_phys_region(0x15000000, system->mem, system->size);
@@ -165,13 +171,26 @@ TEST(handoff_and_restore)
     fake_reg_set(system, 0x1810, 1);
     fake_reg_set(system, CB, 0xe0);
     fake_reg_set(system, CB + 0x10, 0x60);
-    struct pd_msm_chunk chunks[2] = {
+    static struct pd_msm_chunk chunks[2];
+    chunks[0] = (struct pd_msm_chunk){ .phys = 0x110000000, .size = mapped_bytes };
+    chunks[1] = (struct pd_msm_chunk){ .phys = 0x120000000, .size = mapped_bytes };
+    struct pd_msm_chunk unused[2] = {
         { .phys = 0x110000000, .size = mapped_bytes },
         { .phys = 0x120000000, .size = mapped_bytes },
     };
-    struct pd_msm_bo first = {.chunks = chunks, .nchunks = 1};
-    struct pd_msm_bo second = {.chunks = chunks + 1, .nchunks = 1};
-    struct pd_msm_bo *pair[] = {&first, &second};
+    (void)unused;
+    static struct pd_msm_bo first, second;
+    first = (struct pd_msm_bo){.chunks = chunks, .nchunks = 1};
+    second = (struct pd_msm_bo){.chunks = chunks + 1, .nchunks = 1};
+    pair[0] = &first;
+    pair[1] = &second;
+    return system;
+}
+
+TEST(handoff_and_restore)
+{
+    struct pd_msm_bo *pair[2];
+    struct fake_win *system = handoff_setup(pair);
 
     // A competing route in the final group disqualifies the context.
     fake_reg_set(system, 0x800 + 161 * 4, 1u << 31);
@@ -200,5 +219,107 @@ TEST(handoff_and_restore)
     CHECK_EQ(fake_live.dma, 0);
 }
 
+// sc8280xp-display.md 22.8: the cursor reaches the hardware only at a vblank,
+// with section 22's registers, clipped to the panel, and leaves with the console.
+TEST(cursor_shows_clips_and_hides)
+{
+    struct pd_msm_bo *pair[2];
+    (void)handoff_setup(pair);
+    // the firmware's single-mixer staging (22.9)
+    fake_reg_set(panel, CTL0, 0x01000005);
+    fake_reg_set(panel, LM0 + 0x20, 0x400);
+    fake_reg_set(panel, LM0 + 0x24, 0x00ff0000);
+    fake_reg_set(panel, LM0 + 0x38, 0x400);
+    fake_reg_set(panel, LM0 + 0x3c, 0x00ff0000);
+    fake_tick = vblank;
+    CHECK_EQ(sc8280xp_dpu_cursor_move(0, 0), -ENODEV);
+    CHECK_EQ(sc8280xp_dpu_start(pair), 0);
+    CHECK(cursor.cpu != NULL);
+    u32 image[32 * 32];
+    for (u32 i = 0; i < 32 * 32; i++)
+        image[i] = 0xff000000 | i;
+    CHECK_EQ(sc8280xp_dpu_cursor_image(image, 32, 32), 0);
+    CHECK_EQ(sc8280xp_dpu_cursor_move(100, 200), 0);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x14), 0);
+    vblank();
+    u32 base = fake_reg(panel, CURSOR_PIPE + 0x14);
+    CHECK(base >= address[3] && base < address[3] + CURSOR_BYTES &&
+          (base - address[3]) % CURSOR_SLOT_BYTES == 0);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x24), CURSOR_PITCH);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x00), 32 << 16 | 32);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x0c), 32 << 16 | 32);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x10), 200 << 16 | 100);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x30), 0x237ff);
+    // LM0 moves to Linux's staging, primary 2 and cursor 3; LM1 is left alone
+    CHECK_EQ(fake_reg(panel, CTL0), 0x01000002);
+    CHECK_EQ(fake_reg(panel, LM0), 0x6);
+    CHECK_EQ(fake_reg(panel, LM0 + 0x20), 0x100);
+    CHECK_EQ(fake_reg(panel, LM0 + 0x38), 0x600);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 3);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x74), 0);
+    CHECK_EQ(fake_reg(panel, LM1), 0);
+    CHECK_EQ(fake_reg(panel, LM1 + 0x38), 0);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0xfc) & 4, 4);
+    CHECK_EQ(fake_reg(panel, FLUSH), REQUEST | CURSOR_FLUSH);
+    unsigned slot = (base - address[3]) / CURSOR_SLOT_BYTES;
+    CHECK_EQ(cursor.cpu[slot * CURSOR_DIM * CURSOR_DIM + 1 * CURSOR_DIM + 2], image[1 * 32 + 2]);
+    // a flip while the cursor is staged flushes both pipes
+    u64 seq, ns;
+    CHECK_EQ(sc8280xp_dpu_flip(0, &seq, &ns), 0);
+    CHECK_EQ(flush_bits(), REQUEST | CURSOR_FLUSH);
+    // left and top: a shifted copy in a free slot, at the panel's corner
+    CHECK_EQ(sc8280xp_dpu_cursor_move(-5, -3), 0);
+    vblank();
+    u32 shifted = fake_reg(panel, CURSOR_PIPE + 0x14);
+    CHECK(shifted != base);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x10), 0);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x08), 0);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x00), 29 << 16 | 27);
+    slot = (shifted - address[3]) / CURSOR_SLOT_BYTES;
+    CHECK_EQ(cursor.cpu[slot * CURSOR_DIM * CURSOR_DIM], image[3 * 32 + 5]);
+    // right and bottom: a smaller size from the unshifted slot, which is reused
+    CHECK_EQ(sc8280xp_dpu_cursor_move(1910, 1190), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x14), base);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x00), 10 << 16 | 10);
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x10), 1190 << 16 | 1910);
+    // only the last of several moves in a frame reaches the hardware
+    CHECK_EQ(sc8280xp_dpu_cursor_move(10, 10), 0);
+    CHECK_EQ(sc8280xp_dpu_cursor_move(20, 30), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, CURSOR_PIPE + 0x10), 30 << 16 | 20);
+    // entirely off the panel: unstaged, and flushes drop the cursor's bit
+    CHECK_EQ(sc8280xp_dpu_cursor_move(1920, 0), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, LM0), 0x2);
+    CHECK_EQ(fake_reg(panel, CTL0), 0x01000002);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 0);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0xfc) & 4, 0);
+    CHECK_EQ(fake_reg(panel, FLUSH), REQUEST);
+    CHECK_EQ(flush_bits(), REQUEST);
+    // back on, then removed by an empty image
+    CHECK_EQ(sc8280xp_dpu_cursor_move(50, 50), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 3);
+    CHECK_EQ(sc8280xp_dpu_cursor_image(NULL, 0, 0), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 0);
+    CHECK_EQ(sc8280xp_dpu_cursor_image(image, CURSOR_DIM + 1, 1), -EINVAL);
+    // stop unstages a shown cursor in the console's transaction and frees its slots
+    CHECK_EQ(sc8280xp_dpu_cursor_image(image, 32, 32), 0);
+    vblank();
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 3);
+    CHECK_EQ(sc8280xp_dpu_stop(), 0);
+    CHECK_EQ(fake_reg(panel, CTL0 + 0x70), 0);
+    // the firmware's staging is back for the console
+    CHECK_EQ(fake_reg(panel, CTL0), 0x01000005);
+    CHECK_EQ(fake_reg(panel, LM0), 0);
+    CHECK_EQ(fake_reg(panel, LM0 + 0x20), 0x400);
+    CHECK_EQ(fake_reg(panel, LM0 + 0x38), 0x400);
+    CHECK_EQ(fake_reg(panel, SOURCE), panel_config.console_phys);
+    CHECK_EQ(fake_live.dma, 0);
+    CHECK_EQ(sc8280xp_dpu_cursor_move(0, 0), -ENODEV);
+}
+
 TEST_MAIN("display", T(vblank_timestamp_uses_mode_timing), T(reject_invalid_modes), T(page_tables_cover_only_pixels), T(handoff_and_restore),
-    T(retire_only_after_matching_callback))
+    T(retire_only_after_matching_callback), T(cursor_shows_clips_and_hides))

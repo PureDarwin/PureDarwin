@@ -35,6 +35,10 @@ struct pd_msm_display_device {
     int (*flip)(unsigned slot, uint64_t *sequence, uint64_t *ns);
     void (*interrupt)(void);
     void (*panic)(void);
+    // Optional hardware cursor: an ARGB8888 premultiplied image with a tight pitch (NULL or a
+    // zero size for none), and its top left in panel coordinates. Neither waits for a vblank.
+    int (*cursor_image)(const uint32_t *pixels, uint32_t width, uint32_t height);
+    int (*cursor_move)(int32_t x, int32_t y);
 };
 extern const struct pd_msm_display_device pd_msm_x13s_display;
 const struct pd_msm_display_device *pd_msm_display_match(struct device_node *gpu,

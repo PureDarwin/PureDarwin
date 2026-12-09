@@ -58,6 +58,11 @@ struct pd_drm_fb_ops {
 	void *changed_context[PD_DRM_FB_MAX_DISPLAYS];
 	void *(*buffer_memory)(int display, int index); // optional retained IOMemoryDescriptor
 	int (*restore_console)(int display); // when the console is separate from the flip pair
+	// optional hardware cursor, applied at a following vblank without waiting for it: an
+	// ARGB8888 premultiplied image with a tight pitch (NULL or a zero size for none), and its
+	// top left in display coordinates, which may lie partly off the display
+	int (*cursor_image)(int display, const uint32_t *pixels, uint32_t width, uint32_t height);
+	int (*cursor_move)(int display, int32_t x, int32_t y);
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

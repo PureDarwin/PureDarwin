@@ -1,6 +1,6 @@
 # SC8280XP / ThinkPad X13s display observations
 
-Version 0.7, 25 November 2026. This is an evidence-backed partial specification.
+Version 0.8, 9 December 2026. This is an evidence-backed partial specification.
 It establishes the Linux runtime display path, physical scanout/flush/interrupt
 register accesses and observed flip ordering. It also records PureDarwin
 experiments on the inherited panel pipeline: vsync delivery, translated scanout
@@ -1286,8 +1286,270 @@ Argon never asks Mesa to allocate scanout memory. neuswc renders through GL
 into the flip pair that the kernel exports as dma-bufs (`gpu_try_flip_pair`
 in `libswc/fb.c`). neuwld imports each buffer with an explicit modifier of
 0, which is LINEAR (`gl.c` `wld_gl_set_scanout_dmabufs`). If that import is
-refused, it retries without a modifier. PDDRMmsm implements no buffer
-metadata, so that import is linear as well. neuswc advertises only LINEAR to
+refused, it retries without a modifier. Neither import carries buffer
+metadata (PDDRMmsm stores MSM_INFO_SET_METADATA blobs, but neuwld sets none),
+so that import is linear as well. neuswc advertises only LINEAR to
 Wayland clients (`libswc/dmabuf.c`). The scanout layout is therefore chosen
 by the display driver, and linear XR24 by construction (12). UBWC and other
 layouts are not reachable through this path.
+
+## 22. Hardware cursor: a second pipe blended above the primary (pass 4)
+
+### 22.1 Evidence
+
+Three archives, all captured under the observation kernel `7.0.14-a690obs`
+with GDM stopped, by the collector of pass 3 extended with a
+`--modetest-args` option and a 32 MB per-CPU trace ring:
+
+* [CUR4] `x13s-display-results-4.tar.gz`, SHA-256
+  `54d6116476aab1351b24dffe4838195927fa741959186d608a1f9957185989e1`.
+  `01-cursor` traces MDSS and DPU MMIO for 10 s while
+  `modetest -M msm -s 39@88:1920x1200 -C` runs: a hardware cursor moving over
+  a static mode, with no page flips. All files verify against its manifest.
+  Every CPU reports zero overrun, commit overrun and dropped events. The run
+  parses to 100641 writes and 33667 post-reads, in 425 flush-terminated
+  transactions. `00-cursor-overrun` is an earlier 20 s run whose 4 MB ring
+  overran on one CPU; it is not used.
+* [KMS4] `x13s-display-results-4c.tar.gz`, SHA-256
+  `9ce0b48689c23cce7e05fe47c95fa6d4bc6fb595938a98d4437351c836edf35a`.
+  `03-cursor-kms-live` holds the driver's `kms` register dump before, twice
+  during and after the same cursor test, and the DRM atomic state during it.
+* `x13s-display-results-4b.tar.gz` repeats [KMS4] with `modetest` exiting at
+  once (its stdin was not held open). The cursor was never on, so its dumps
+  show only state left by [CUR4]. It is not used.
+
+Physical addresses follow 10.1: DPU offset = physical − 0x0ae01000. Caller
+labels are runtime trace symbols, as in pass 3.
+
+### 22.2 Planes and pipes
+
+Linux exposes eight planes on CRTC 88 [KMS4 state]:
+
+| Plane | Type | Pipe in state output | Formats |
+| --- | --- | --- | --- |
+| 40, 46, 52 | primary | `sspp_0`, `sspp_1`, `sspp_2` | RGB and YUV |
+| 58 | overlay | `sspp_3` | RGB and YUV |
+| 64, 70, 82 | overlay | `sspp_8`, `sspp_9`, `sspp_11` | RGB only |
+| 76 | cursor | `sspp_10` | RGB only |
+
+The legacy cursor test drives plane 76. During the test the atomic state
+reports for it an AR24 (ARGB8888) linear framebuffer, 512×512, pitch 2048.
+
+`sspp_10` is the block at **DPU +0x28000** (physical 0x0ae29000). Its dump
+during the test holds the source address 0x1000 at +0x14, the pitch 0x800 at
++0x24 and the format word 0x237ff at +0x30. The trace writes the same values
+to DPU +0x28014, +0x28024 and +0x28030 and to no other pipe. [CUR4, KMS4]
+
+### 22.3 Cursor pipe registers written per commit
+
+Every transaction that shows the cursor writes the following to the cursor
+pipe, in this order. Offsets are within the block at DPU +0x28000. The same
+set and values recur in all 410 transactions that touch the pipe; only the
+rectangle words vary. [CUR4]
+
+| Offset | Observed value | Observed use |
+| --- | --- | --- |
+| +0x14 | 0x00001000 | Source plane-0 address (a display IOVA) |
+| +0x18, +0x1c, +0x20 | 0 | Remaining source address slots |
+| +0x24 | 0x00000800 | Pitch 2048 bytes |
+| +0x28 | 0 | Additional stride setup |
+| +0x00 | (h << 16) \| w | Source size |
+| +0x08 | 0 | Source origin; never nonzero in the run |
+| +0x0c | same as +0x00 | Output size |
+| +0x10 | (y << 16) \| x | Output position, in whole-screen coordinates |
+| +0x100, +0x104, +0x110, +0x114, +0x120, +0x124 | 0 | Written with the size words |
+| +0x108, +0x118, +0x128 | same as +0x00 | Written with the size words |
+| +0x170 | 0 | Written with the size words |
+| +0x30 | 0x000237ff | Format, AR24 linear |
+| +0x34 | 0x03020001 | Format, AR24 linear |
+| +0x38 | 0x80000000 | Format; read, then the same value written |
+| +0x138 | 0x80000000 | Format |
+| +0x134 | 0x00000009 | Written with the format words |
+| +0x60, +0x64, +0x74, +0x78, +0x6c | 0xf, 0xfe00, 0, 0, 1 | Written last, in this order |
+
+The primary pipe's equivalents of +0x30/+0x34/+0x38 are 0x236ff, 0x03020001
+and 0x80000000 for XR24 (10.2, and again in this run). The cursor's AR24 word
+at +0x30 differs from the primary's XR24 word only in bit 8. Whether that bit
+alone selects the use of alpha is not established.
+
+Sizes and positions in the run. The commonest size word is 0x02000200
+(512×512). Near the right and bottom edges the size shrinks so that the
+rectangle ends at the panel edge, and the source origin stays 0. For example
+size 0x020000c9 (201 wide) at position 0x011606b7 (x = 1719, y = 278), where
+1719 + 201 = 1920. Or size 0x00270200 (39 high) at y = 1161, where
+1161 + 39 = 1200 [KMS4 during]. Positions run across the whole panel,
+including both sides of x = 960, with the same register set. **No left or
+top clipping, and so no nonzero source origin, occurs in the run.** The
+behaviour of +0x08 is unobserved.
+
+### 22.4 Mixer and CTL state with the cursor shown
+
+The following change when the cursor appears and revert when it goes. The
+dumps before, during and after the test agree with the trace. [CUR4, KMS4]
+
+| Register | DPU offset | Without cursor | With cursor |
+| --- | --- | --- | --- |
+| LM0 +0x00 | 0x44000 | 0x00000002 | 0x00000006 |
+| LM1 +0x00 | 0x45000 | 0x80000002 | 0x80000006 |
+| LM0, LM1 +0x38 | 0x44038, 0x45038 | not written | 0x00000600 |
+| LM0, LM1 +0x3c | 0x4403c, 0x4503c | not written | 0x00ff0000 |
+| CTL0 +0x70 | 0x15070 | 0 | 0x00000003 |
+| CTL0 +0x74 | 0x15074 | 0 | 0x00000003 |
+| CTL0 +0xfc | 0x150fc | 0x00010000 | 0x00010004 |
+| CTL0 flush | 0x15018 | 0x000200c1 | 0x010200c1 |
+
+Unchanged throughout, and rewritten in every transaction: LM0/LM1 +0x04 =
+0x04b003c0 (960×1200), +0x20 = 0x100, +0x24 = 0x00ff0000; CTL0 +0x00 and
++0x04 = 0x01000002 (the primary's staging in LM0 and LM1).
+
+The pipe is staged in **both** mixers, with the same value, wherever the
+cursor is. Its position word is in whole-screen coordinates. No per-mixer
+position is written. A cursor entirely left of x = 960 and one entirely
+right of it produce the same mixer and CTL values. LM1's +0x00 high bit
+(9.3) is preserved.
+
+The +0x38/+0x3c pair sits 0x18 above the +0x20/+0x24 pair, which the
+primary uses. The stride suggests per-stage blend registers, but stage
+numbering is not established. The pair is rewritten only while the cursor
+is shown. On removal it is left as it was, and LM +0x00 and the CTL staging
+revert.
+
+Bit 2 of CTL0 +0xfc and bit 24 of the flush appear exactly when the cursor
+pipe is staged. Bit 16 of +0xfc and the flush bits of 0x200c1 belong to the
+existing primary path (10.3).
+
+### 22.5 Clock-control writes around pipe programming
+
+Each pass that programs a pipe ends with a pair of writes to one of two DPU
+registers, labelled `dpu_hw_clk_force_ctrl` [CUR4]:
+
+* after the primary pipe: +0x2ac = 0x405, then 0x404 (read back as 0x404 and
+  0x405);
+* after the cursor pipe: +0x2bc = 0x04440104, then 0x04440004. Reads return
+  0x04440004 outside the pair.
+
+That is, bit 0 of +0x2ac or bit 8 of +0x2bc is set and then cleared, with
+the other bits kept, after the pipe's other registers are written. Whether
+the pair is needed, and what holds between the two writes, is not
+established.
+
+### 22.6 Sequences
+
+Enable. The first transaction staging the cursor, in write order [CUR4 txn 3]:
+
+1. CTL0 staging and fetch registers zeroed (`clear_all_blendstages`, 25
+   registers in the CTL0 window, twice), then +0xfc = 0 twice.
+2. LM0/LM1 +0x24, +0x20 (primary stage), then +0x3c, +0x38 (cursor stage).
+3. CTL0 +0xfc = 0x00010004.
+4. LM0 +0x04, +0x00; LM1 +0x04, +0x00, the +0x00 words still without bit 2.
+5. LM0 +0x00 = 0x6, CTL0 +0x00, +0x40, +0x70 = 3, +0xa0; LM1 +0x00 =
+   0x80000006, CTL0 +0x04, +0x44, +0x74 = 3, +0xa4.
+6. The primary pipe's registers (10.2), then +0x2ac 0x405/0x404.
+7. The cursor pipe's registers (22.3), then +0x2bc 0x04440104/0x04440004.
+8. CTL0 flush = 0x010200c1.
+
+Move. Steps 1–5 and 7–8 with the new rectangle. In 359 of the 410
+transactions that program the cursor, the primary pipe is not reprogrammed
+and the flush is still 0x010200c1. [CUR4]
+
+Disable. The last transaction [CUR4 txn 424] repeats steps 1–6 with +0x38/+0x3c
+not written, +0xfc = 0x00010000, LM +0x00 = 0x2 and 0x80000002, CTL0
++0x70/+0x74 = 0, and the flush 0x000200c1. The cursor pipe's own registers
+are not written.
+
+Coalescing. Most flushes follow more than one full programming pass: of the
+425 transactions, 26 have one pass, 330 two, 60 three and 9 four [CUR4]. Repeating the register writes
+before a single flush is therefore normal for this hardware. The flush
+register reads back the written mask while pending and 0 after consumption,
+as in 10.3 (1020 reads of 0x010200c1 and 2734 of 0). One transaction flushed
+0x010200c0 with the cursor's stage value 2. It is not interpreted here.
+
+### 22.7 Cursor pipe state not written in the run
+
+The pipe's dump during the test [KMS4] holds nonzero values the trace never
+writes. They were set before the capture, at Linux's initialisation or by an
+earlier client. They are recorded for comparison with the state PureDarwin
+finds:
+
+```
++0x044 c0000101  +0x048 00000087  +0x04c 00000707  +0x0a4 00001000
++0x0f0 000f000f  +0x13c 0000000f  +0x194 00001001  +0x198 00ff0000
++0x19c 00400040  +0x1a0 000000ff  +0x1a4 00000024  +0x1a8 00ffffff
++0x1bc 00000010  +0x1c0 c0000000  +0x1f0 00070502  +0x1f4 00070502
+```
+
+Between the dumps, +0xd0, +0xe0, +0xf4, +0xf8 and +0xfc change although the
+trace never writes them. They are treated as status, not configuration.
+
+Not captured: VBIF (outside the trace window, 10.1), the system SMMU and the
+eDP block. The cursor's fetches use the MDSS stream set. SMR4's
+SID 0x1000 with mask 0x402 is the only route to bank 4 (20.1). That route
+covering this pipe is consistent with the DT, but no fault-free PureDarwin
+fetch has shown it yet.
+
+### 22.8 Contract for a first PureDarwin cursor (design, not measured)
+
+On the inherited pipeline of 18.1:
+
+* A cursor image is AR24 linear, at most 64×64, in a buffer mapped into
+  bank 4's page table at an IOVA below 4 GB. The source is 512×512 in the
+  run, so these sizes are a choice, not a limit found.
+* Show or move: write 22.3's cursor registers with the clipped rectangle,
+  and the 22.4 "with cursor" values for LM0/LM1 and CTL0. Rewrite the
+  primary's CTL staging (+0x00, +0x04 = 0x01000002) and blend
+  (+0x20/+0x24) unchanged. Bracket the cursor pipe with 22.5's +0x2bc pair,
+  then flush 0x010200c1.
+* Hide: the 22.4 "without cursor" values, then flush 0x000200c1.
+* Keep the source origin at 0. Clip at the right and bottom by shrinking the
+  size (observed). Clip at the left and top by other means, e.g. a shifted
+  copy of the image, since +0x08 is unobserved.
+* While the cursor is shown, a page flip flushes 0x010200c1 rather than
+  0x000200c1, as Linux does for transactions where both pipes are staged.
+* Completion and retirement of page flips (17.5, 18.1) are unchanged. A
+  cursor update only adds flush bits. It never makes the flush register read
+  0 early, so it cannot retire a flip early. It can delay a retirement to the
+  next vblank.
+
+Open, to be checked in PureDarwin's first run: the state of the 22.7
+registers at takeover, bank 4 faults while the cursor is fetched, underruns,
+and whether a transaction without the +0x2bc pair takes effect.
+
+### 22.9 PureDarwin's first cursor run: the firmware pipeline differs
+
+Source: owner-supplied `cursor-dmesg.txt`, SHA-256
+`ff8b9fe83d6883af3fb24e393630581f2fd491528386a7e6ce34eb9cdcd7ab81`, and
+the boot's `dmesg-boot.0.txt`
+(`0a5c1ca7b79fb07dfc1ff166a90004bb4601585ca7ab3f7c8f0cd617d533d14e`).
+A driver following 22.8 logged the state it found at takeover:
+
+| Register | At takeover | Linux (22.4) |
+| --- | --- | --- |
+| CTL0 +0x00 | 0x01000005 | 0x01000002 |
+| CTL0 +0x04 | 0 | 0x01000002 |
+| CTL0 +0x70, +0x74 | 0, 0 | 0, 0 without cursor |
+| CTL0 +0xfc | 0x00010000 | 0x00010000 |
+| LM0 +0x00 | 0 | 0x00000002 |
+| LM0 +0x20, +0x24 | 0x400, 0x00ff0000 | 0x100, 0x00ff0000 |
+| LM0 +0x38, +0x3c | 0x400, 0x00ff0000 | 0x600, 0x00ff0000 with cursor |
+| LM1 +0x00, +0x20, +0x24, +0x38, +0x3c | all 0 | configured |
+| DPU +0x2bc | 0x04440004 | 0x04440004 |
+
+The cursor pipe's 22.7 registers matched Linux's values exactly.
+
+The firmware stages nothing in LM1, and stages the primary in LM0 at value 5,
+not 2. LM0's size register was not sampled, so whether LM0 alone spans the
+panel is not established here.
+
+With the cursor programmed as in 22.8, at stage value 3 in CTL0 +0x70 and
++0x74, nothing showed on the panel. Pointer input still reached the
+compositor, flips continued (`PDDRMFramebuffer: flip` lines), and no fault or
+underrun was reported. This is consistent with the cursor being staged below
+the opaque primary, if a larger value is a higher stage. That ordering is
+inferred from Linux's values (primary 2, cursor 3, cursor on top), not shown
+directly.
+
+Revised contract for the next run: when the cursor is first shown, move LM0 to
+Linux's observed values: CTL0 +0x00 = 0x01000002, LM0 +0x20 = 0x100,
++0x24 = 0x00ff0000, LM0 +0x00 = 0x2 (0x6 with the cursor). Stage the cursor
+at value 3 in CTL0 +0x70 only. Leave LM1 and CTL0 +0x74 alone. Restore the
+values found at takeover before the console returns.

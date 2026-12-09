@@ -61,7 +61,7 @@ static bool sc8280xp_resources(struct device_node *mdss, struct sc8280xp_scanout
         index = of_property_match_string(dpu, "reg-names", "mdp");
         if (index < 0 || of_address_to_resource(dpu, index, &core) ||
             core.start != top.end + 1 || core.end < core.start ||
-            core.end - core.start < 0x3efff)
+            core.end - core.start < SC8280XP_MDSS_BYTES - 0x1000 - 1)
             continue;
         config->mdss = top.start;
         config->smmu = mmu.start;
@@ -102,4 +102,6 @@ const struct pd_msm_display_device pd_msm_x13s_display = {
     .flip = sc8280xp_dpu_flip,
     .interrupt = sc8280xp_dpu_interrupt,
     .panic = sc8280xp_dpu_panic,
+    .cursor_image = sc8280xp_dpu_cursor_image,
+    .cursor_move = sc8280xp_dpu_cursor_move,
 };

@@ -379,8 +379,15 @@ enum {
 	kPDDRMPresenterGetInfo = 0,	// out: width, height, pitch, buffer count
 	kPDDRMPresenterFlip = 1,	// in: buffer, out: vblank sequence, time in ns
 	kPDDRMPresenterExport = 2,	// in: buffer, out: a dma-buf fd of the caller
+	// 3 to 5 are other presenters' methods (neuswc's fb_darwin.c), unsupported here
+	kPDDRMPresenterCursorImage = 6,	// in: width, height, struct: ARGB8888 premultiplied pixels,
+					// pitch width * 4; a zero size removes the cursor
+	kPDDRMPresenterCursorMove = 7,	// in: x, y of the image's top left, signed
 	kPDDRMPresenterMethodCount
 };
+
+// the largest cursor image a presenter takes
+#define kPDDRMPresenterCursorMax	64
 
 class PDDRMPresenter : public IOUserClient
 {
@@ -391,6 +398,9 @@ class PDDRMPresenter : public IOUserClient
 	static IOReturn getInfo(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn flip(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn exportBuffer(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn unsupported(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args);
 
 public:
 	bool start(IOService *provider) override;
@@ -420,6 +430,9 @@ PDDRMPresenter::clientClose(void)
 	uint64_t sequence, ns;
 
 	int error = 0;
+	// a cursor the presenter left would stay over the console
+	if (pd_drm_fb && pd_drm_fb->cursor_image)
+		(void)pd_drm_fb->cursor_image(fFramebuffer->display(), NULL, 0, 0);
 	if (pd_drm_fb && pd_drm_fb->restore_console)
 		error = pd_drm_fb->restore_console(fFramebuffer->display());
 	else if (pd_drm_fb != NULL)
@@ -502,6 +515,64 @@ PDDRMPresenter::exportBuffer(OSObject *target, void *reference, IOExternalMethod
 }
 
 IOReturn
+PDDRMPresenter::unsupported(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	return kIOReturnUnsupported;
+}
+
+// the pixels come inline up to 4 KB and in a memory descriptor above that
+IOReturn
+PDDRMPresenter::cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	if (pd_drm_fb->cursor_image == NULL)
+		return kIOReturnUnsupported;
+	uint64_t width = args->scalarInput[0], height = args->scalarInput[1];
+	int display = ((PDDRMPresenter *)target)->fFramebuffer->display();
+	if (width == 0 || height == 0)
+		return pd_drm_fb->cursor_image(display, NULL, 0, 0) ? kIOReturnError : kIOReturnSuccess;
+	if (width > kPDDRMPresenterCursorMax || height > kPDDRMPresenterCursorMax)
+		return kIOReturnBadArgument;
+	IOByteCount bytes = (IOByteCount)(width * height * 4);
+	IOMemoryDescriptor *descriptor = args->structureInputDescriptor;
+	if ((descriptor ? descriptor->getLength() : args->structureInputSize) != bytes)
+		return kIOReturnBadArgument;
+	const uint32_t *pixels = (const uint32_t *)args->structureInput;
+	void *copy = NULL;
+	if (descriptor != NULL) {
+		copy = IOMalloc(bytes);
+		if (copy == NULL)
+			return kIOReturnNoMemory;
+		IOReturn ret = descriptor->prepare(kIODirectionOut);
+		if (ret == kIOReturnSuccess) {
+			if (descriptor->readBytes(0, copy, bytes) != bytes)
+				ret = kIOReturnVMError;
+			descriptor->complete(kIODirectionOut);
+		}
+		if (ret != kIOReturnSuccess) {
+			IOFree(copy, bytes);
+			return ret;
+		}
+		pixels = (const uint32_t *)copy;
+	}
+	int error = pd_drm_fb->cursor_image(display, pixels, (uint32_t)width, (uint32_t)height);
+	if (copy != NULL)
+		IOFree(copy, bytes);
+	return error ? kIOReturnError : kIOReturnSuccess;
+}
+
+IOReturn
+PDDRMPresenter::cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	if (pd_drm_fb->cursor_move == NULL)
+		return kIOReturnUnsupported;
+	int64_t x = (int64_t)args->scalarInput[0], y = (int64_t)args->scalarInput[1];
+	if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX)
+		return kIOReturnBadArgument;
+	return pd_drm_fb->cursor_move(((PDDRMPresenter *)target)->fFramebuffer->display(),
+		(int32_t)x, (int32_t)y) ? kIOReturnError : kIOReturnSuccess;
+}
+
+IOReturn
 PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
 {
@@ -509,6 +580,14 @@ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *arg
 		{ &PDDRMPresenter::getInfo, 0, 0, 4, 0 },
 		{ &PDDRMPresenter::flip, 1, 0, 2, 0 },
 		{ &PDDRMPresenter::exportBuffer, 1, 0, 1, 0 },
+		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
+		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
+		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
+		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
+		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
+		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
+		{ &PDDRMPresenter::cursorImage, 2, kIOUCVariableStructureSize, 0, 0 },
+		{ &PDDRMPresenter::cursorMove, 2, 0, 0, 0 },
 	};
 
 	if (selector >= kPDDRMPresenterMethodCount || pd_drm_fb == NULL)
