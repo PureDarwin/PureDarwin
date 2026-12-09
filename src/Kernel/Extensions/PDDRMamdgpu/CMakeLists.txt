@@ -69,6 +69,12 @@ _fbsdkpi_objects(PDDRMamdgpu_amd SOURCES ${amd}
     INCLUDES ${lkpiinc} ${coreinc} ${amdinc}
     DEFINITIONS ${amddefs}
     OPTIONS ${names} ${lkpiopt})
+# unoptimized, calculate_bandwidth in dce_calcs.c keeps every fixed-point temporary in its own stack slot:
+# a 17 KB frame, larger than a RELEASE kernel's 16 KB stack. dc runs it to validate modes on dce 11 and 12 gpus.
+# optimized, clang may zero and copy those temporaries in sse registers, which xnu does not save for kernel code
+# outside kernel_fpu_begin, so -mno-implicit-float keeps it to general registers
+set_source_files_properties("${drmkmod}/drivers/gpu/drm/amd/display/dc/basics/dce_calcs.c"
+    PROPERTIES COMPILE_OPTIONS "-O2;-mno-implicit-float")
 # dc's display mode library computes in floating point between kernel_fpu_begin
 # and kernel_fpu_end
 # linux's cc_stack_align4 is 2^4 bytes, the fp code calls into dc code that keeps sse values on the stack
