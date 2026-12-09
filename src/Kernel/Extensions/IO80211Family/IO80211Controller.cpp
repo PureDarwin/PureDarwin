@@ -119,11 +119,13 @@ IOReturn IO80211Controller::disable(IONetworkInterface *interface)
 
 UInt32 IO80211Controller::outputPacket(mbuf_t m, void *param)
 {
-    if (fIC == NULL) {
+    // With no output queue this value reaches the stack as an errno, where
+    // kIOReturnOutputDropped reads as EPERM; drop silently like IOOutputQueue.
+    if (fIC == NULL)
         mbuf_freem(m);
-        return kIOReturnOutputDropped;
-    }
-    return pd80211_output(fIC, m) == 0 ? kIOReturnOutputSuccess : kIOReturnOutputDropped;
+    else
+        pd80211_output(fIC, m);
+    return kIOReturnOutputSuccess;
 }
 
 IOReturn IO80211Controller::getHardwareAddress(IOEthernetAddress *addr)
