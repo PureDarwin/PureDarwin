@@ -91,6 +91,7 @@ _audit_session_self(void)
 #include "runtime.h"
 #include "core.h"
 #include "ipc.h"
+#include "ignition.h"
 
 #define LAUNCHD_CONF ".launchd.conf"
 
@@ -110,7 +111,6 @@ static void handle_pid1_crashes_separately(void);
 static void do_pid1_crash_diagnosis_mode(const char *msg);
 static int basic_fork(void);
 static bool do_pid1_crash_diagnosis_mode2(const char *msg);
-static void pd_pid1_prepare_legacy_ipc(void);
 
 static void *update_thread(void *nothing);
 
@@ -282,15 +282,13 @@ main(int argc, char *const *argv)
 
 	monitor_networking_state();
 	if (pid1_magic) {
-		pd_pid1_prepare_legacy_ipc();
+		// devfs, /var and the OS version, before the IPC socket and any job
+		if (ignition_boot() != 0) {
+			launchd_syslog(LOG_ERR | LOG_CONSOLE, "ignition: some boot volume steps failed");
+		}
 		ipc_server_init();
 	}
 	jobmgr_init(sflag);
-	if (pid1_magic) {
-		/* PureDarwin: mount /dev before launchctl bootstraps the system domain. */
-		extern void pd_launchd_boot(void);
-		pd_launchd_boot();
-	}
 	launchd_runtime_init2();
 	launchd_runtime();
 }
@@ -312,16 +310,6 @@ handle_pid1_crashes_separately(void)
 	(void)posix_assumes_zero(sigaction(SIGSEGV, &fsa, NULL));
 }
 
-void
-pd_pid1_prepare_legacy_ipc(void)
-{
-	if (mkdir("/var", 0755) < 0 && errno != EEXIST) {
-		launchd_syslog(LOG_ERR | LOG_CONSOLE, "mkdir(\"/var\"): %s", strerror(errno));
-	}
-	if (mkdir(_PATH_VARTMP, 01777) < 0 && errno != EEXIST) {
-		launchd_syslog(LOG_ERR | LOG_CONSOLE, "mkdir(\"%s\"): %s", _PATH_VARTMP, strerror(errno));
-	}
-}
 
 void *
 update_thread(void *nothing __attribute__((unused)))

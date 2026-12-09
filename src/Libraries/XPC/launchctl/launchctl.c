@@ -413,6 +413,28 @@ main(int argc, char *const argv[])
 	exit(EXIT_SUCCESS);
 }
 
+extern bool launchctl_domain_demux(int argc, char *const argv[], int *result);
+extern void launchctl_domain_help(void);
+
+// domain.c loads and unloads plist paths through the legacy loader
+int
+launchctl_legacy_load(int argc, char *const argv[])
+{
+	optind = 1;
+	optreset = 1;
+	return load_and_unload_cmd(argc, argv);
+}
+
+char *
+pd_launchctl_version_string(void)
+{
+	return "Darwin Bootstrapper Version 7.0.0: PureDarwin launchd";
+}
+
+// what the last load hit, domain.c turns it into bootstrap's exit code
+int launchctl_job_error;
+size_t launchctl_jobs_submitted;
+
 int
 demux_cmd(int argc, char *const argv[])
 {
@@ -420,6 +442,11 @@ demux_cmd(int argc, char *const argv[])
 
 	optind = 1;
 	optreset = 1;
+
+	int result;
+	if (launchctl_domain_demux(argc, argv, &result)) {
+		return result;
+	}
 
 	for (i = 0; i < (sizeof cmds / sizeof cmds[0]); i++) {
 		if (!strcmp(cmds[i].name, argv[0])) {
@@ -2079,6 +2106,7 @@ help_cmd(int argc, char *const argv[])
 	for (i = 0; i < (sizeof cmds / sizeof cmds[0]); i++) {
 		launchctl_log(level, "\t%-*s\t%s", (int)cmdwidth, cmds[i].name, cmds[i].desc);
 	}
+	launchctl_domain_help();
 
 	return 0;
 }
@@ -2700,7 +2728,7 @@ load_and_unload_cmd(int argc, char *const argv[])
 	int dbfd = -1;
 	vproc_err_t verr = vproc_swap_string(NULL, VPROC_GSK_JOB_OVERRIDES_DB, NULL, &_launchctl_job_overrides_db_path);
 	if (verr) {
-		if (_launchctl_system_bootstrap || getenv(LAUNCH_ENV_BOOTSTRAPPINGSYSTEM)) {
+		if (_launchctl_system_bootstrap || getenv(LAUNCH_ENV_BOOTSTRAPPINGSYSTEM) || geteuid() == 0) {
 			mkdir(_PATH_VARDB, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
 			mkdir(LAUNCHD_DB_PREFIX, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
 			mkdir(PUREDARWIN_LAUNCHD_DB_DIR, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
@@ -2710,6 +2738,14 @@ load_and_unload_cmd(int argc, char *const argv[])
 		}
 	}
 	if (_launchctl_job_overrides_db_path) {
+		// the database directory may not exist yet on a fresh volume
+		char dbdir[PATH_MAX];
+		strlcpy(dbdir, _launchctl_job_overrides_db_path, sizeof(dbdir));
+		for (char *p = dbdir + 1; (p = strchr(p, '/')) != NULL; p++) {
+			*p = '\0';
+			(void)mkdir(dbdir, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
+			*p = '/';
+		}
 		dbfd = open(_launchctl_job_overrides_db_path, O_RDONLY | O_EXLOCK | O_CREAT, S_IRUSR | S_IWUSR);
 		if (dbfd == -1 && (errno == ENOTSUP
 #ifdef EOPNOTSUPP
@@ -2975,16 +3011,7 @@ submit_job_pass(launch_data_t jobs)
 
 	if (launch_data_array_get_count(jobs) == 0)
 		return;
-
-	launchctl_log(LOG_NOTICE, "PureDarwin launchctl: submit_job_pass count=%zu",
-			launch_data_array_get_count(jobs));
-	for (i = 0; i < launch_data_array_get_count(jobs); i++) {
-		launch_data_t job = launch_data_array_get_index(jobs, i);
-		launch_data_t label = job ? launch_data_dict_lookup(job, LAUNCH_JOBKEY_LABEL) : NULL;
-		launchctl_log(LOG_NOTICE, "PureDarwin launchctl: submit job[%zu]=%s type=%d",
-				i, label ? launch_data_get_string(label) : "(no label)",
-				job ? launch_data_get_type(job) : -1);
-	}
+	launchctl_jobs_submitted += launch_data_array_get_count(jobs);
 
 	msg = launch_data_alloc(LAUNCH_DATA_DICTIONARY);
 
@@ -2995,8 +3022,10 @@ submit_job_pass(launch_data_t jobs)
 	if (resp) {
 		switch (launch_data_get_type(resp)) {
 		case LAUNCH_DATA_ERRNO:
-			if ((e = launch_data_get_errno(resp)))
+			if ((e = launch_data_get_errno(resp))) {
 				launchctl_log(LOG_ERR, "%s", strerror(e));
+				launchctl_job_error = e;
+			}
 			break;
 		case LAUNCH_DATA_ARRAY:
 			for (i = 0; i < launch_data_array_get_count(jobs); i++) {
@@ -3005,6 +3034,9 @@ submit_job_pass(launch_data_t jobs)
 				const char *lab4job = launch_data_get_string(launch_data_dict_lookup(jatind, LAUNCH_JOBKEY_LABEL));
 				if (LAUNCH_DATA_ERRNO == launch_data_get_type(obatind)) {
 					e = launch_data_get_errno(obatind);
+					if (e) {
+						launchctl_job_error = e;
+					}
 					switch (e) {
 					case EEXIST:
 						launchctl_log(LOG_ERR, "%s: %s", lab4job, "Already loaded");
@@ -3029,6 +3061,7 @@ submit_job_pass(launch_data_t jobs)
 		launch_data_free(resp);
 	} else {
 		launchctl_log(LOG_ERR, "launch_msg(): %s", strerror(errno));
+		launchctl_job_error = errno ? errno : EIO;
 	}
 
 	launch_data_free(msg);

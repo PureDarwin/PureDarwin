@@ -37,6 +37,7 @@
 
 
 
+#define PD_XPC_LOOKUP_FLAG (1 << 8) /* BOOTSTRAP_XPC_SERVICE in launchd's pd_xpc_lookup.h */
 #define debugf(msg, ...) \
 	do { \
 		os_log(_pd_xpc_log(), msg, ##__VA_ARGS__); \
@@ -207,6 +208,9 @@ __private_extern__ void xpc_api_misuse(const char *info, ...) __attribute__((nor
 _os_object_t _pd_xpc_object_alloc(const void *cls, size_t size);
 void *_pd_xpc_retain(void *obj);
 void _pd_xpc_release(void *obj);
+
+/* XPC service bundles, xpc_service.c */
+bool _xpc_service_resolve(const char *name, mach_port_t *port);
 
 /* The process-wide libxpc log object. See debugf() above. */
 os_log_t _pd_xpc_log(void);

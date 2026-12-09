@@ -24,6 +24,9 @@
 
 #include "config.h"
 #include "ipc.h"
+#if HAVE_SANDBOX
+#include <sandbox.h>
+#endif
 
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -227,7 +230,69 @@ ipc_listen_callback(void *obj __attribute__((unused)), struct kevent *kev)
 	}
 
 	ipc_open(cfd, NULL);
+
+	// the peer's audit token, for the sandbox check of job-changing requests (ipc_peer_may_change_jobs)
+	struct conncb *c = LIST_FIRST(&connections);
+	socklen_t tl = sizeof(c->peer_token);
+	c->has_peer_token = getsockopt(cfd, SOL_LOCAL, LOCAL_PEERTOKEN, &c->peer_token, &tl) == 0 &&
+	    tl == sizeof(c->peer_token);
 }
+
+/*
+ * A sandboxed process that can reach this socket (a profile allowing unix-socket connects under
+ * /private/tmp) must not get a job started outside its sandbox: privileged requests need the
+ * peer to pass the same job-creation check the Mach routines make. A peer whose token is unknown
+ * or that is gone (the kext answers deny) is refused, except on a kernel that gives no peer tokens at all.
+ */
+#if HAVE_SANDBOX
+// Whether this kernel reports LOCAL_PEERTOKEN at all, asked on a socketpair of launchd's own. Only
+// ENOPROTOOPT, EOPNOTSUPP or ENOTSUP ("no such option here"; pdlinux answers ENOTSUP, 45, which is how it
+// passes on Linux's EOPNOTSUPP) settles it as no, and a success as yes; both are kept. Any other failure (no socketpair, a transient error) is not kept and counts as yes,
+// so the request without a token is refused and the next one asks again.
+static bool
+ipc_kernel_has_peer_tokens(void)
+{
+	static int answer = -1;
+	if (answer >= 0) {
+		return answer != 0;
+	}
+	int sv[2];
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+		return true;
+	}
+	audit_token_t token;
+	socklen_t tl = sizeof(token);
+	int r = getsockopt(sv[0], SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tl);
+	int e = errno;
+	(void)close(sv[0]);
+	(void)close(sv[1]);
+	if (r == 0 && tl == sizeof(token)) {
+		answer = 1;
+	} else if (r != 0 && (e == ENOPROTOOPT || e == EOPNOTSUPP || e == ENOTSUP)) {
+		answer = 0;
+	} else {
+		launchd_syslog(LOG_NOTICE, "Peer token probe failed (errno %d), refusing a request without a token", r ? e : 0);
+		return true;
+	}
+	return answer != 0;
+}
+
+static bool
+ipc_peer_may_change_jobs(struct conncb *c)
+{
+	if (!c->has_peer_token) {
+		// no token: refused, unless this kernel gives no peer tokens to anyone (pdlinux), where the check
+		// cannot be made and a missing token says nothing about the peer
+		return !ipc_kernel_has_peer_tokens();
+	}
+	if (sandbox_check_by_audit_token(c->peer_token, "job-creation", SANDBOX_FILTER_NONE) > 0) {
+		launchd_syslog(LOG_NOTICE, "Sandbox: refused a launchctl socket request from sandboxed pid %u",
+		    c->peer_token.val[5]);
+		return false;
+	}
+	return true;
+}
+#endif
 
 void
 ipc_callback(void *obj, struct kevent *kev)
@@ -379,6 +444,11 @@ ipc_readmsg2(launch_data_t data, const char *cmd, void *context)
 	bool allow_privileged_ops = (!rmc->c->j || job_is_god(rmc->c->j));
 #else
 	bool allow_privileged_ops = !rmc->c->j;
+#endif
+#if HAVE_SANDBOX
+	if (allow_privileged_ops && !rmc->c->j) {
+		allow_privileged_ops = ipc_peer_may_change_jobs(rmc->c);
+	}
 #endif
 
 	if (rmc->c->j && strcmp(cmd, LAUNCH_KEY_CHECKIN) == 0) {

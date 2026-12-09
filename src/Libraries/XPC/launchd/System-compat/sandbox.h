@@ -14,14 +14,14 @@ int sandbox_check(pid_t pid, const char *operation, sandbox_filter_type_t type, 
 
 /* notifyd's pathwatch.c: real per-audit-token sandbox check variant. */
 #include <mach/message.h>
-#define SANDBOX_CHECK_NO_REPORT 0x0001
 /*
- * diskarbitrationd passes this to sandbox_check_by_audit_token(). The numeric
- * value is inert here - the PureDarwin sandbox_check* report "allowed"
- * regardless of flags, because there is no Sandbox.kext policy to consult - so
- * this is a distinct bit rather than a verified copy of Apple's value.
+ * Flags are ORed into the filter type, so they sit above its low 16 bits, which the
+ * check strips off (pd_sandbox_check.c). Neither changes an answer here. NO_REPORT is the
+ * value Security's compat header uses, ALLOW_APPROVAL (diskarbitrationd) is a distinct
+ * bit, not a verified copy of Apple's value.
  */
-#define SANDBOX_CHECK_ALLOW_APPROVAL 0x0002
+#define SANDBOX_CHECK_NO_REPORT 0x40000000
+#define SANDBOX_CHECK_ALLOW_APPROVAL 0x00010000
 int sandbox_check_by_audit_token(audit_token_t audit, const char *operation, sandbox_filter_type_t type, ...);
 
 /*

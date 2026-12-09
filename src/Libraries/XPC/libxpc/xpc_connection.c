@@ -45,8 +45,24 @@ static void xpc_connection_deliver_invalid(struct xpc_connection *conn);
 
 OS_OBJECT_OBJC_CLASS_DECL(xpc_connection);
 
+static xpc_connection_t _xpc_connection_alloc(const char *name, dispatch_queue_t targetq);
+
+// a named connection is an XPC service in the caller's bundle
 xpc_connection_t
 xpc_connection_create(const char *name, dispatch_queue_t targetq)
+{
+	struct xpc_connection *conn = _xpc_connection_alloc(name, targetq);
+	if (conn != NULL && name != NULL) {
+		if (!_xpc_service_resolve(name, &conn->xc_remote_port)) {
+			conn->xc_remote_port = MACH_PORT_NULL;
+			conn->xc_invalid = true;
+		}
+	}
+	return (conn);
+}
+
+static xpc_connection_t
+_xpc_connection_alloc(const char *name, dispatch_queue_t targetq)
 {
 	kern_return_t kr;
 	char *qname;
@@ -108,7 +124,7 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 	kern_return_t kr;
 	struct xpc_connection *conn;
 
-	conn = xpc_connection_create(name, targetq);
+	conn = _xpc_connection_alloc(name, targetq);
 	if (conn == NULL)
 		return (NULL);
 
@@ -421,13 +437,6 @@ xpc_endpoint_create(xpc_connection_t connection)
 	return (xpc_endpoint_t)_xpc_prim_create(XPC_TYPE_ENDPOINT, val, 0);
 }
 
-void
-xpc_main(xpc_connection_handler_t handler)
-{
-	(void)handler;
-
-	dispatch_main();
-}
 
 static _Atomic bool xpc_exit_when_clean;
 

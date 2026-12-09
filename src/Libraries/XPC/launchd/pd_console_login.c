@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * PureDarwin console login helper.
  *
@@ -15,6 +16,8 @@
 #include <sys/ioctl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +33,32 @@ ctrace(const char *msg)
 	if (g_trace_fd >= 0) {
 		(void)write(g_trace_fd, msg, strlen(msg));
 	}
+}
+
+/* The desktop's startup account, loginwindow's autoLoginUser, gets the console too. */
+static struct passwd *
+autologin_user(void)
+{
+	static const char key[] = "<key>autoLoginUser</key>";
+	char buf[4096], name[256], *p, *e;
+	ssize_t n;
+	int fd = open("/Library/Preferences/com.apple.loginwindow.plist", O_RDONLY);
+
+	if (fd < 0)
+		return NULL;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return NULL;
+	buf[n] = '\0';
+	if ((p = strstr(buf, key)) == NULL || (p = strstr(p + sizeof(key) - 1, "<string>")) == NULL)
+		return NULL;
+	p += 8;
+	if ((e = strstr(p, "</string>")) == NULL || e == p || (size_t)(e - p) >= sizeof(name))
+		return NULL;
+	memcpy(name, p, (size_t)(e - p));
+	name[e - p] = '\0';
+	return getpwnam(name);
 }
 
 int
@@ -84,9 +113,24 @@ main(void)
 		(void)close(fd);
 	}
 
-	setenv("HOME", "/var/root", 1);
-	setenv("USER", "root", 1);
-	setenv("LOGNAME", "root", 1);
+	struct passwd *pw = autologin_user();
+
+	if (pw != NULL && pw->pw_uid != 0) {
+		if (setgid(pw->pw_gid) != 0 || initgroups(pw->pw_name, (int)pw->pw_gid) != 0 ||
+		    setuid(pw->pw_uid) != 0) {
+			ctrace("pd-console-login: cannot become the startup account\n");
+			_exit(126);
+		}
+		setenv("HOME", pw->pw_dir, 1);
+		setenv("USER", pw->pw_name, 1);
+		setenv("LOGNAME", pw->pw_name, 1);
+		if (chdir(pw->pw_dir) != 0)
+			(void)chdir("/");
+	} else {
+		setenv("HOME", "/var/root", 1);
+		setenv("USER", "root", 1);
+		setenv("LOGNAME", "root", 1);
+	}
 	setenv("SHELL", "/bin/zsh", 1);
 	setenv("PATH", "/bin:/sbin:/usr/bin:/usr/sbin", 1);
 	setenv("TERM", "vt220", 0);

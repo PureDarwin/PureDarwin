@@ -1,3 +1,5 @@
+// Apple's launchd 842.92.1 src/ktrace.c, which carries no header there. Copyright (c) Apple Inc.
+// SPDX-License-Identifier: Apache-2.0
 #include "ktrace.h"
 #include <sys/kdebug_signpost.h>
 

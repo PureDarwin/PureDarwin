@@ -21,6 +21,9 @@ mig(helper.defs
 target_sources(XPC_libxpc_static PRIVATE
     xpc_array.c
     xpc_connection.c
+    xpc_service.c
+    xpc_service_instance.c
+    xpc_shmem.c
     xpc_debug.c
     xpc_dictionary.c
     xpc_errors.c

@@ -114,6 +114,9 @@ xpc_object_destroy(struct xpc_object *xo)
 	if (xo->xo_xpc_type == XPC_TYPE_DATA)
 		free((void *)xo->xo_u.ptr);
 
+	if (xo->xo_xpc_type == XPC_TYPE_SHMEM && MACH_PORT_VALID(xo->xo_u.port))
+		mach_port_deallocate(mach_task_self(), xo->xo_u.port);
+
 	if (xo->xo_audit_token != NULL)
 		free(xo->xo_audit_token);
 }
@@ -234,6 +237,13 @@ xpc_copy_entitlement_for_token(const char *key __unused, audit_token_t *token __
 
 	val.b = true;
 	return (_xpc_prim_create(XPC_TYPE_BOOL, val,0));
+}
+
+// the process holds no entitlements of its own
+xpc_object_t
+xpc_copy_entitlement_for_self(const char *key __unused)
+{
+	return (NULL);
 }
 
 extern kern_return_t
@@ -374,6 +384,9 @@ xpc_pipe_send_local(xpc_object_t xobj, mach_port_t dst, mach_port_t local,
 		}
 
 		kern_return_t kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+		// a fileport or a received port is only a send right, the message moves one more reference of it
+		if (kr != KERN_SUCCESS)
+			kr = mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1);
 		xpc_assert(kr == KERN_SUCCESS, "mach_port_insert_right() failed");
 
 		port_set.buffer[port_index] = port;

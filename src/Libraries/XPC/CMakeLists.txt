@@ -7,6 +7,7 @@ foreach(_puredarwin_xpc_dir
     libnv
     libinfo
     libxpc
+    libignition
     launchd
     notify
     logd

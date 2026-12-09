@@ -10,6 +10,7 @@
 
 const char *xpc_strerror(int error);
 xpc_object_t xpc_copy_entitlement_for_token(const char *, audit_token_t *);
+xpc_object_t xpc_copy_entitlement_for_self(const char *);
 int xpc_pipe_routine_reply(xpc_object_t);
 int xpc_pipe_try_receive(mach_port_t, xpc_object_t *, mach_port_t *,
     boolean_t (*)(mach_msg_header_t *, mach_msg_header_t *), mach_msg_size_t, int);

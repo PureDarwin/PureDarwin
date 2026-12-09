@@ -1,3 +1,5 @@
+// Apple's launchd 842.92.1 src/log.c, which carries no header there. Copyright (c) Apple Inc.
+// SPDX-License-Identifier: Apache-2.0
 #include <dispatch/dispatch.h>
 #include <os/assumes.h>
 #include "job_reply.h"

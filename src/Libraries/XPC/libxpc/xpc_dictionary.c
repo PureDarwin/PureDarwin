@@ -327,6 +327,12 @@ xpc_dictionary_create(const char * const *keys, const xpc_object_t *values,
 }
 
 xpc_object_t
+xpc_dictionary_create_empty(void)
+{
+	return (xpc_dictionary_create(NULL, NULL, 0));
+}
+
+xpc_object_t
 xpc_dictionary_create_reply(xpc_object_t original)
 {
 	struct xpc_object *xo, *xo_orig;

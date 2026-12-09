@@ -32,6 +32,9 @@ struct conncb {
 	LIST_ENTRY(conncb) sle;
 	launch_t conn;
 	job_t j;
+	/* the connecting peer, for its sandbox check (LOCAL_PEERTOKEN) */
+	audit_token_t peer_token;
+	bool has_peer_token;
 };
 
 extern char *sockpath;

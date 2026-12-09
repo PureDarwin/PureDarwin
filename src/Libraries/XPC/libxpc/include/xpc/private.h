@@ -61,7 +61,9 @@ typedef enum {
 	XPC_PROCESS_SERVICE_ATTACH,
 	XPC_PROCESS_SERVICE_DETACH,
 	XPC_PROCESS_SERVICE_GET_PROPERTIES,
-	XPC_PROCESS_SERVICE_KILL
+	XPC_PROCESS_SERVICE_KILL,
+	// PureDarwin: start an app's bundled service that asks for _RoleAccount root, launchd/pd_role_root.c
+	XPC_PROCESS_PD_ROLE_ROOT = 0x50440001
 } xpc_process_command_t;
 
 

@@ -97,23 +97,15 @@ target_sources(XPC_launchd_static PRIVATE
     core.c
     launchd.c
     pd_sandbox_check.c
-    pd_job_forward_server.c
-    pd_launchd_boot.c
-    pd_launchd_plist.c
+    pd_role_root.c
+    forward.c
 )
-target_compile_definitions(XPC_launchd_static PRIVATE __DARWIN_ONLY_UNIX_CONFORMANCE=1)
+target_compile_definitions(XPC_launchd_static PRIVATE __DARWIN_ONLY_UNIX_CONFORMANCE=1 PD_SANDBOX_CHECK_IN_LAUNCHD=1)
 target_compile_options(XPC_launchd_static PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-include${CMAKE_CURRENT_SOURCE_DIR}/../../libSystem/libplatform/pd_bridgeos_compat.h>
     -isysroot ${PUREDARWIN_MACOSX_SDK}
     -I${PUREDARWIN_MACOSX_SDK}/usr/include
-    # pd_launchd_plist.c's <CoreFoundation/CFData.h>-style includes need
-    # real framework-header resolution (CF's own headers are written the
-    # same self-referential way, e.g. CFDictionary.h includes
-    # <CoreFoundation/CFBase.h>). -nostdinc (added by
-    # add_darwin_static_library() above) only suppresses clang's *implicit*
-    # default search paths, not explicitly-added ones, so this -F is
-    # unaffected by it and doesn't touch core.c/launchd.c's carefully
-    # isolated host-include setup.
+    # framework-style includes resolve here, -nostdinc only drops the implicit paths
     -F${PUREDARWIN_MACOSX_SDK}/System/Library/Frameworks
     -ferror-limit=0)
 target_include_directories(XPC_launchd_static PRIVATE
@@ -125,6 +117,7 @@ target_include_directories(XPC_launchd_static PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../libxpc/include
     ${CMAKE_BINARY_DIR}/src/Libraries/XPC/libxpc
     ${CMAKE_CURRENT_SOURCE_DIR}/../libnv
+    ${CMAKE_CURRENT_SOURCE_DIR}/../libignition
     ${CMAKE_CURRENT_SOURCE_DIR}/../../libSystem/libc
     ${CMAKE_CURRENT_SOURCE_DIR}/../../libSystem/libc/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../../libSystem/libc/darwin

@@ -79,32 +79,6 @@ struct pd_launch_xpc_object {
 	pd_launch_xpc_u xo_u;
 };
 
-/* Boot tracing to /dev/console, off unless PD_LIBLAUNCH_TRACE is set in the
- * environment. Chatty enough to change launchd's timing when it is on. */
-static void
-pd_liblaunch_phase(const char *fmt, ...)
-{
-	int fd;
-	va_list ap;
-	char buf[1024];
-
-	if (getenv("PD_LIBLAUNCH_TRACE") == NULL) {
-		return;
-	}
-
-	fd = open("/dev/console", O_WRONLY | O_NOCTTY);
-	if (fd < 0) {
-		return;
-	}
-	dprintf(fd, "PureDarwin liblaunch: ");
-	va_start(ap, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, ap);
-	va_end(ap);
-	write(fd, buf, strlen(buf));
-	dprintf(fd, "\n");
-	close(fd);
-}
-
 static const char *
 pd_launch_xpc_type_name(launch_data_t d)
 {
@@ -132,6 +106,39 @@ pd_launch_xpc_type_is(launch_data_t d, xpc_type_t local_type, const char *type_n
 
 	name = _xpc_get_type_name(d);
 	return name && strcmp(name, type_name) == 0;
+}
+
+// A file descriptor is a one-key dictionary so it survives the nvlist wire
+#define PD_LAUNCH_FD_KEY "__launch_fd"
+
+static bool
+pd_launch_is_fd_box(launch_data_t d)
+{
+	if (!pd_launch_xpc_type_is(d, XPC_TYPE_DICTIONARY, "dictionary") || xpc_dictionary_get_count(d) != 1) {
+		return false;
+	}
+	xpc_object_t v = xpc_dictionary_get_value(d, PD_LAUNCH_FD_KEY);
+	return v && pd_launch_xpc_type_is(v, XPC_TYPE_INT64, "int64");
+}
+
+static void
+pd_launch_walk_fds(launch_data_t d, void (^cb)(launch_data_t box))
+{
+	if (pd_launch_is_fd_box(d)) {
+		cb(d);
+	} else if (pd_launch_xpc_type_is(d, XPC_TYPE_DICTIONARY, "dictionary")) {
+		xpc_dictionary_apply(d, ^bool(const char *key, xpc_object_t value) {
+			(void)key;
+			pd_launch_walk_fds(value, cb);
+			return true;
+		});
+	} else if (pd_launch_xpc_type_is(d, XPC_TYPE_ARRAY, "array")) {
+		xpc_array_apply(d, ^bool(size_t idx, xpc_object_t value) {
+			(void)idx;
+			pd_launch_walk_fds(value, cb);
+			return true;
+		});
+	}
 }
 
 #ifdef __LP64__
@@ -288,6 +295,9 @@ _launch_globals_impl(void)
 }
 #endif
 
+// whether launch_msg's socket reaches the launchd behind bootstrap_port
+static bool _launch_socket_is_bootstrap_launchd;
+
 void
 launch_client_init(void)
 {
@@ -319,6 +329,8 @@ launch_client_init(void)
 	 */
 	if (where && where[0] != '\0') {
 		strncpy(sun.sun_path, where, sizeof(sun.sun_path));
+		_launch_socket_is_bootstrap_launchd = _vprocmgr_getsocket(spath) == 0 &&
+		    strncmp(spath, where, sizeof(spath)) == 0;
 	} else {
 		if (_vprocmgr_getsocket(spath) == 0) {
 			if ((getenv("SUDO_COMMAND") || getenv("__USE_SYSTEM_LAUNCHD")) && geteuid() == 0) {
@@ -331,6 +343,7 @@ launch_client_init(void)
 				min_len = sizeof(sun.sun_path) < sizeof(spath) ? sizeof(sun.sun_path) : sizeof(spath);
 
 				strncpy(sun.sun_path, spath, min_len);
+				_launch_socket_is_bootstrap_launchd = true;
 			}
 		} else if ((getenv("SUDO_COMMAND") || getenv("__USE_SYSTEM_LAUNCHD")) && geteuid() == 0) {
 			/* Early PID 1 bootstrappers may not be able to ask vproc for the
@@ -348,7 +361,6 @@ launch_client_init(void)
 	(void)vproc_swap_integer(NULL, VPROC_GSK_EMBEDDEDROOTEQUIVALENT, NULL, &globals->s_am_embedded_god);
 #endif
 	if (-1 == connect(lfd, (struct sockaddr *)&sun, sizeof(sun))) {
-		pd_liblaunch_phase("connect %s failed errno=%d", sun.sun_path, errno);
 		if (cifd != -1 || globals->s_am_embedded_god) {
 			/* There is NO security enforced by this check. This is just a hint to our
 			 * library that we shouldn't error out due to failing to open this socket. If
@@ -403,7 +415,11 @@ launch_data_alloc(launch_data_type_t t)
 	 * the kernel panics on launchd's death. The list path only ever stores
 	 * MACH_PORT_NULL / a placeholder fd, so back both with a plain int64. */
 	else if (t == LAUNCH_DATA_MACHPORT) return xpc_int64_create(0);
-	else if (t == LAUNCH_DATA_FD) return xpc_int64_create(-1);
+	else if (t == LAUNCH_DATA_FD) {
+		xpc_object_t box = xpc_dictionary_create(NULL, NULL, 0);
+		xpc_dictionary_set_int64(box, PD_LAUNCH_FD_KEY, -1);
+		return box;
+	}
 	else xpc_api_misuse("You cannot create a launch_data_t of type %d anymore", t);
 }
 
@@ -413,7 +429,8 @@ launch_data_get_type(launch_data_t d)
 	xpc_type_t type = xpc_get_type(d);
 	const char *name = pd_launch_xpc_type_name(d);
 
-	if (type == XPC_TYPE_DICTIONARY || strcmp(name, "dictionary") == 0) return LAUNCH_DATA_DICTIONARY;
+	if (pd_launch_is_fd_box(d)) return LAUNCH_DATA_FD;
+	else if (type == XPC_TYPE_DICTIONARY || strcmp(name, "dictionary") == 0) return LAUNCH_DATA_DICTIONARY;
 	else if (type == XPC_TYPE_ARRAY || strcmp(name, "array") == 0) return LAUNCH_DATA_ARRAY;
 	else if (type == XPC_TYPE_FD || strcmp(name, "file descriptor") == 0) return LAUNCH_DATA_FD;
 	else if (type == XPC_TYPE_INT64 || strcmp(name, "int64") == 0) return LAUNCH_DATA_INTEGER;
@@ -426,8 +443,6 @@ launch_data_get_type(launch_data_t d)
 	else if (type == XPC_TYPE_ERROR || strcmp(name, "error") == 0) return LAUNCH_DATA_ERRNO;
 	else if (type == XPC_TYPE_ENDPOINT || strcmp(name, "endpoint") == 0) return LAUNCH_DATA_MACHPORT;
 
-	pd_liblaunch_phase("launch_data_get_type unknown object=%p type=%p name=%s", d, type,
-	    name);
 	xpc_api_misuse("Unknown xpc_type_t %p, this should not happen", type);
 }
 
@@ -451,8 +466,6 @@ bool
 launch_data_dict_insert(launch_data_t dict, launch_data_t what, const char *key)
 {
 	if (!pd_launch_xpc_type_is(dict, XPC_TYPE_DICTIONARY, "dictionary")) {
-		pd_liblaunch_phase("launch_data_dict_insert skipped non-dictionary object=%p type=%s key=%s",
-				dict, pd_launch_xpc_type_name(dict), key ? key : "(null)");
 		errno = EINVAL;
 		return false;
 	}
@@ -498,8 +511,6 @@ bool
 launch_data_array_set_index(launch_data_t where, launch_data_t what, size_t ind)
 {
 	if (!pd_launch_xpc_type_is(where, XPC_TYPE_ARRAY, "array")) {
-		pd_liblaunch_phase("launch_data_array_set_index skipped non-array object=%p type=%s ind=%zu",
-				where, pd_launch_xpc_type_name(where), ind);
 		errno = EINVAL;
 		return false;
 	}
@@ -558,9 +569,7 @@ launch_data_set_errno(launch_data_t d, int e)
 bool
 launch_data_set_fd(launch_data_t d, int fd)
 {
-	/* See launch_data_alloc: FD launch_data is backed by an int64 placeholder
-	 * for the legacy `launchctl list` reply path. */
-	xpc_int64_set_value(d, fd);
+	xpc_dictionary_set_int64(d, PD_LAUNCH_FD_KEY, fd);
 	return true;
 }
 
@@ -628,7 +637,7 @@ launch_data_get_errno(launch_data_t d)
 int
 launch_data_get_fd(launch_data_t d)
 {
-	return xpc_fd_dup(d);
+	return (int)xpc_dictionary_get_int64(d, PD_LAUNCH_FD_KEY);
 }
 
 extern mach_port_t xpc_object_get_machport(xpc_object_t obj);
@@ -774,20 +783,52 @@ launchd_close(launch_t lh, typeof(close) closefunc)
 
 #define ROUND_TO_64BIT_WORD_SIZE(x)	((x + 7) & ~7)
 
+#define PD_LAUNCH_SCALAR_KEY "__launch_scalar"
+
 size_t
 launch_data_pack(launch_data_t d, void *where, size_t len, int *fd_where, size_t *fd_cnt)
 {
+	// nvlists carry containers only, a bare errno or string reply rides in a wrapper
+	xpc_object_t wrap = NULL;
 	if (!pd_launch_xpc_type_is(d, XPC_TYPE_DICTIONARY, "dictionary") &&
 			!pd_launch_xpc_type_is(d, XPC_TYPE_ARRAY, "array")) {
-		pd_liblaunch_phase("launch_data_pack refused non-container object=%p type=%s",
-				d, pd_launch_xpc_type_name(d));
-		errno = EINVAL;
-		return 0;
+		wrap = xpc_dictionary_create(NULL, NULL, 0);
+		xpc_dictionary_set_value(wrap, PD_LAUNCH_SCALAR_KEY, (xpc_object_t)d);
+		d = (launch_data_t)wrap;
+	}
+
+	// descriptors go out of band, the box carries the index
+	__block size_t nfds = 0;
+	int saved_storage[1024];
+	launch_data_t boxes_storage[1024];
+	int *saved = saved_storage;
+	launch_data_t *boxes = boxes_storage;
+	if (fd_where) {
+		pd_launch_walk_fds(d, ^(launch_data_t box) {
+			int fd = (int)xpc_dictionary_get_int64(box, PD_LAUNCH_FD_KEY);
+			if (fd < 0 || nfds >= 1024) {
+				return;
+			}
+			saved[nfds] = fd;
+			boxes[nfds] = box;
+			fd_where[nfds] = fd;
+			xpc_dictionary_set_int64(box, PD_LAUNCH_FD_KEY, (int64_t)nfds);
+			nfds++;
+		});
 	}
 
 	nvlist_t *nvl = xpc2nv((struct xpc_object *)d, ^int64_t(mach_port_t port) {
 		xpc_api_misuse("Cannot currently serialize mach ports in launch_data_pack()");
 	});
+	for (size_t i = 0; i < nfds; i++) {
+		xpc_dictionary_set_int64(boxes[i], PD_LAUNCH_FD_KEY, saved[i]);
+	}
+	if (fd_cnt) {
+		*fd_cnt = nfds;
+	}
+	if (wrap) {
+		xpc_release(wrap);
+	}
 
 	size_t size;
 	void *data = nvlist_pack(nvl, &size);
@@ -817,11 +858,33 @@ launch_data_unpack(void *data, size_t data_size, int *fds, size_t fd_cnt, size_t
 		xpc_api_misuse("Should not be called");
 	});
 	nvlist_destroy(nvl);
+	if (xo && xpc_get_type(xo) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_count(xo) == 1) {
+		xpc_object_t inner = xpc_dictionary_get_value(xo, PD_LAUNCH_SCALAR_KEY);
+		if (inner) {
+			xpc_retain(inner);
+			xpc_release(xo);
+			xo = inner;
+		}
+	}
+	__block size_t used = 0;
+	if (xo) {
+		pd_launch_walk_fds((launch_data_t)xo, ^(launch_data_t box) {
+			int64_t idx = xpc_dictionary_get_int64(box, PD_LAUNCH_FD_KEY);
+			if (fds && idx >= 0 && (size_t)idx < fd_cnt) {
+				xpc_dictionary_set_int64(box, PD_LAUNCH_FD_KEY, fds[idx]);
+				if ((size_t)idx + 1 > used) {
+					used = (size_t)idx + 1;
+				}
+			} else {
+				xpc_dictionary_set_int64(box, PD_LAUNCH_FD_KEY, -1);
+			}
+		});
+	}
 	if (data_offset) {
 		*data_offset = data_size;
 	}
 	if (fdoffset) {
-		*fdoffset = 0;
+		*fdoffset = used;
 	}
 	return xo;
 }
@@ -1007,6 +1070,13 @@ launch_msg(launch_data_t d)
 	return r;
 }
 
+// launchctl's second entry point, it sends the request the way launch_msg does
+launch_data_t
+_launch_msg2(launch_data_t d)
+{
+	return launch_msg(d);
+}
+
 extern kern_return_t vproc_mig_set_security_session(mach_port_t, uuid_t, mach_port_t);
 
 static inline bool
@@ -1022,6 +1092,70 @@ uuid_data_is_null(launch_data_t d)
 	}
 
 	return result;
+}
+
+// Names already handed out, a second activation of one is EALREADY
+static char **_launch_activated_names;
+static size_t _launch_activated_count;
+static pthread_mutex_t _launch_activated_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int
+launch_activate_socket(const char *name, int **fds, size_t *cnt)
+{
+	*fds = NULL;
+	*cnt = 0;
+
+	pthread_mutex_lock(&_launch_activated_lock);
+	for (size_t i = 0; i < _launch_activated_count; i++) {
+		if (strcmp(_launch_activated_names[i], name) == 0) {
+			pthread_mutex_unlock(&_launch_activated_lock);
+			return EALREADY;
+		}
+	}
+	pthread_mutex_unlock(&_launch_activated_lock);
+
+	launch_data_t msg = launch_data_new_string(LAUNCH_KEY_CHECKIN);
+	launch_data_t resp = launch_msg(msg);
+	launch_data_free(msg);
+	if (resp == NULL) {
+		return ESRCH;
+	}
+	if (launch_data_get_type(resp) != LAUNCH_DATA_DICTIONARY) {
+		int err = launch_data_get_type(resp) == LAUNCH_DATA_ERRNO ? launch_data_get_errno(resp) : ESRCH;
+		launch_data_free(resp);
+		return err == EACCES || err == EPERM ? ESRCH : err;
+	}
+
+	launch_data_t socks = launch_data_dict_lookup(resp, LAUNCH_JOBKEY_SOCKETS);
+	launch_data_t arr = socks ? launch_data_dict_lookup(socks, name) : NULL;
+	if (arr == NULL || launch_data_get_type(arr) != LAUNCH_DATA_ARRAY) {
+		launch_data_free(resp);
+		return ENOENT;
+	}
+
+	size_t n = launch_data_array_get_count(arr);
+	int *out = calloc(n ? n : 1, sizeof(int));
+	if (out == NULL) {
+		launch_data_free(resp);
+		return ENOMEM;
+	}
+	for (size_t i = 0; i < n; i++) {
+		launch_data_t fd = launch_data_array_get_index(arr, i);
+		out[i] = launch_data_get_type(fd) == LAUNCH_DATA_FD ? launch_data_get_fd(fd) : -1;
+	}
+	launch_data_free(resp);
+
+	pthread_mutex_lock(&_launch_activated_lock);
+	char **grown = realloc(_launch_activated_names, (_launch_activated_count + 1) * sizeof(char *));
+	if (grown) {
+		_launch_activated_names = grown;
+		_launch_activated_names[_launch_activated_count++] = strdup(name);
+	}
+	pthread_mutex_unlock(&_launch_activated_lock);
+
+	*fds = out;
+	*cnt = n;
+	return 0;
 }
 
 launch_data_t
@@ -1060,22 +1194,20 @@ launch_msg_internal(launch_data_t d)
 	uuid_t uuid;
 	launch_data_t uuid_d = NULL;
 	size_t jobs_that_need_sessions = 0;
-	if (d && launch_data_get_type(d) == LAUNCH_DATA_DICTIONARY) {
+	uuid_clear(uuid);
+	// the session is handed over on bootstrap_port, a job sent to another launchd would wait for it forever
+	if (d && _launch_socket_is_bootstrap_launchd && launch_data_get_type(d) == LAUNCH_DATA_DICTIONARY) {
 		launch_data_t v = launch_data_dict_lookup(d, LAUNCH_KEY_SUBMITJOB);
 
 		if (v && launch_data_get_type(v) == LAUNCH_DATA_ARRAY) {
 			size_t cnt = launch_data_array_get_count(v);
 			size_t i = 0;
 
-			pd_liblaunch_phase("SubmitJob array count=%zu before uuid", cnt);
 			uuid_generate(uuid);
 			for (i = 0; i < cnt; i++) {
 				launch_data_t ji = launch_data_array_get_index(v, i);
 				launch_data_type_t ji_type = ji ? launch_data_get_type(ji) : 0;
 				launch_data_t label = ji_type == LAUNCH_DATA_DICTIONARY ? launch_data_dict_lookup(ji, LAUNCH_JOBKEY_LABEL) : NULL;
-				pd_liblaunch_phase("SubmitJob job[%zu]=%s type=%d before uuid insert",
-						i, label ? launch_data_get_string(label) : "(no label)",
-						ji ? ji_type : -1);
 				if (ji_type == LAUNCH_DATA_DICTIONARY) {
 					launch_data_t existing_v = launch_data_dict_lookup(ji, LAUNCH_JOBKEY_SECURITYSESSIONUUID);
 					if (!existing_v) {
@@ -1104,25 +1236,20 @@ launch_msg_internal(launch_data_t d)
 
 	pthread_mutex_lock(&globals->lc_mtx);
 
-	pd_liblaunch_phase("before launchd_msg_send d=%p", d);
 	if (d && launchd_msg_send(globals->l, d) == -1) {
-		pd_liblaunch_phase("launchd_msg_send failed errno=%d", errno);
 		do {
 			if (errno != EAGAIN)
 				goto out;
 		} while (launchd_msg_send(globals->l, NULL) == -1);
 	}
-	pd_liblaunch_phase("after launchd_msg_send");
 
 	while (resp == NULL) {
-		pd_liblaunch_phase("before launchd_msg_recv");
 		if (d == NULL && launch_data_array_get_count(globals->async_resp) > 0) {
 			resp = launch_data_array_pop_first(globals->async_resp);
 			goto out;
 		}
 		if (launchd_msg_recv(globals->l, launch_msg_getmsgs, &resp) == -1) {
 			if (errno != EAGAIN) {
-				pd_liblaunch_phase("launchd_msg_recv failed errno=%d", errno);
 				goto out;
 			} else if (d == NULL) {
 				errno = 0;
@@ -1137,7 +1264,6 @@ launch_msg_internal(launch_data_t d)
 			}
 		}
 	}
-	pd_liblaunch_phase("after launchd_msg_recv resp=%p", resp);
 
 out:
 #if !TARGET_OS_EMBEDDED
