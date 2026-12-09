@@ -91,6 +91,7 @@ extern void *dlsym(void *handle, const char *symbol);
 extern int __pthread_init(const struct _libpthread_functions *pthread_funcs,
     const char *envp[], const char *apple[], const struct ProgramVars *vars);
 static void __libdarwin_init(void) { }
+extern void _libtrace_init_statics(void);
 
 /*
  * The main executable's mach header, for when dyld hands us no ProgramVars (or
@@ -103,9 +104,20 @@ static void __libdarwin_init(void) { }
  * without the entry yields NULL instead of a call through a NULL pointer. Image
  * 0 is the main executable.
  */
+#if PD_DYLD4
+extern void _dyld_initializer(void);
+extern void _dyld_fork_child(void);
+extern void _dyld_atfork_prepare(void);
+extern void _dyld_atfork_parent(void);
+extern const struct mach_header *_dyld_get_image_header(uint32_t image_index);
+#endif
+
 static void *
 pd_main_executable_header(void)
 {
+#if PD_DYLD4
+	return (void *)_dyld_get_image_header(0);
+#else
 	void *(*prog_header)(void) = NULL;
 	void *(*indexed_header)(unsigned) = NULL;
 
@@ -119,6 +131,7 @@ pd_main_executable_header(void)
 	    && indexed_header != NULL)
 		return indexed_header(0);
 	return NULL;
+#endif
 }
 
 extern void libdispatch_init(void);
@@ -146,6 +159,10 @@ extern void _notify_fork_child(void);
 static void
 pd_atfork_prepare(void)
 {
+#if PD_DYLD4
+	// dyld holds its loader lock across fork, the child resets it
+	_dyld_atfork_prepare();
+#endif
 	dispatch_atfork_prepare();
 	_malloc_fork_prepare();
 	_pthread_fork_prepare();
@@ -157,12 +174,18 @@ pd_atfork_parent(void)
 	_pthread_fork_parent();
 	_malloc_fork_parent();
 	dispatch_atfork_parent();
+#if PD_DYLD4
+	_dyld_atfork_parent();
+#endif
 }
 
 static void
 pd_atfork_child(void)
 {
 	_mach_fork_child();
+#if PD_DYLD4
+	_dyld_fork_child();
+#endif
 	_pthread_fork_child();
 	_malloc_fork_child();
 	_libc_fork_child();
@@ -174,6 +197,7 @@ pd_atfork_child(void)
 	_pthread_fork_child_postinit();
 }
 
+#if !PD_DYLD4
 static pthread_mutex_t sGlobalDyldLock = PTHREAD_MUTEX_INITIALIZER;
 static void acquireGlobalDyldLock(void) { pthread_mutex_lock(&sGlobalDyldLock); }
 static void releaseGlobalDyldLock(void) { pthread_mutex_unlock(&sGlobalDyldLock); }
@@ -216,6 +240,7 @@ static struct LibSystemHelpers sHelpers = {
 	.mmap                        = &mmap,
 	.cxa_finalize_ranges         = &__cxa_finalize_ranges,
 };
+#endif
 
 __attribute__((constructor))
 static void pd_libSystem_initializer(int argc, const char *argv[], const char *envp[],
@@ -264,6 +289,7 @@ static void pd_libSystem_initializer(int argc, const char *argv[], const char *e
 			.pthread_current_stack_contains_np = pthread_current_stack_contains_np,
 		};
 		__libkernel_init(&libkernel_funcs, envp, apple, vars);
+#if !PD_DYLD4
 		/*
 		 * libdyld.dylib has a separate, private copy of the same table (hidden
 		 * visibility), which the call above does not reach. Hand it the real
@@ -271,6 +297,7 @@ static void pd_libSystem_initializer(int argc, const char *argv[], const char *e
 		 * pool it has been using since image loading.
 		 */
 		pd_libdyld_libkernel_init(&libkernel_funcs, envp, apple, vars);
+#endif
 	}
 
 	/* Real dyld seeds this minimal TSD itself, in its own separately-linked
@@ -304,7 +331,12 @@ static void pd_libSystem_initializer(int argc, const char *argv[], const char *e
 	}
 
 	__malloc_init(apple);
+#if PD_DYLD4
+	// dyld can use libSystem from here on, as Apple's libSystem_initializer has it
+	_dyld_initializer();
+#endif
 	__libdarwin_init();
+	_libtrace_init_statics();
 
 	/* Apple order: malloc -> (keymgr) -> dyld -> pthread_late -> libdispatch.
 	 * PD lacks the intermediate OSX-only steps, so right after malloc is the
@@ -322,6 +354,7 @@ static void pd_libSystem_initializer(int argc, const char *argv[], const char *e
 	 * guaranteed to have already resolved for every caller by this point in
 	 * PD's merged single-dylib boot). Real risk for zero real benefit here. */
 
+#if !PD_DYLD4
 	sHelpers.startGlueToCallExit = pd_libdyld_getStartGlueToCallExit();
 
 	typedef void (*register_fn)(struct LibSystemHelpers *);
@@ -340,6 +373,7 @@ static void pd_libSystem_initializer(int argc, const char *argv[], const char *e
 	 * pthread_key_create); registering here also fires the notification
 	 * immediately for every already-mapped dylib (e.g. libOSMesa's glapi TLS). */
 	pd_libdyld_tlv_initializer();
+#endif
 
 	/* C99 7.5(3) / rdar://11588042: errno is zero at program startup and is
 	 * never set to zero by any library function - so clear whatever the init

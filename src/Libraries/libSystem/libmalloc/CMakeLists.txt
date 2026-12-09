@@ -17,6 +17,7 @@ add_library(libmalloc_static STATIC EXCLUDE_FROM_ALL
     src/nano_malloc.c
     src/nano_malloc_common.c
     src/nanov2_malloc.c
+    src/pd_malloc_type.c
     src/pd_nanov2_fallback.c
     src/purgeable_malloc.c
     src/pguard_malloc.c

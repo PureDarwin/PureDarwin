@@ -86,7 +86,7 @@ int vm_page_shift = 0;
 int mach_init(void);
 int _mach_fork_child(void);
 
-static void mach_init_doit(void);
+static void mach_init_doit(bool fork_child);
 
 extern void _pthread_set_self(void *);
 extern void _init_cpu_capabilities(void);
@@ -107,7 +107,7 @@ mach_init(void)
 {
 	static bool mach_init_inited = false;
 	if (!mach_init_inited) {
-		mach_init_doit();
+		mach_init_doit(false);
 		mach_init_inited = true;
 	}
 	return 0;
@@ -117,7 +117,7 @@ mach_init(void)
 int
 _mach_fork_child(void)
 {
-	mach_init_doit();
+	mach_init_doit(true);
 	return 0;
 }
 
@@ -134,8 +134,10 @@ _mach_fork_child(void)
 #define COMM_PAGE_KERNEL_PAGE_SHIFT_MIN_VERSION 3
 #endif
 
+extern int __sysctl(int *, unsigned int, void *, size_t *, void *, size_t);
+
 void
-mach_init_doit(void)
+mach_init_doit(bool fork_child)
 {
 	// Initialize cached mach ports defined in mach_init.h
 	mach_task_self_ = task_self_trap();
@@ -172,5 +174,26 @@ mach_init_doit(void)
 	}
 
 	_init_cpu_capabilities();
-	_pthread_set_self(0);
+	/* a fork child keeps the forking thread: seeding the main thread here would swap its TSD base
+	 * (TLS, pthread_self) for the main thread's whenever a secondary thread forked */
+	if (!fork_child) {
+		_pthread_set_self(0);
+	}
+
+#if defined(__arm64__)
+	// the commpage has one user page shift for every task, but a task whose map has smaller pages than the
+	// kernel (a page zero under 4 GiB on a 16 KiB kernel) must size and round its allocations in those pages
+	{
+		int mib[2] = { 6 /* CTL_HW */, 7 /* HW_PAGESIZE */ };
+		int map_page_size = 0;
+		size_t len = sizeof(map_page_size);
+
+		if (__sysctl(mib, 2, &map_page_size, &len, NULL, 0) == 0 && map_page_size > 0 &&
+		    (map_page_size & (map_page_size - 1)) == 0 && (vm_size_t)map_page_size < vm_page_size) {
+			vm_page_size = (vm_size_t)map_page_size;
+			vm_page_shift = __builtin_ctz((unsigned)map_page_size);
+			vm_page_mask = vm_page_size - 1;
+		}
+	}
+#endif
 }

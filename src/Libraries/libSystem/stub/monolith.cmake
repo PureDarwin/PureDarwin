@@ -82,14 +82,18 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
     #   nexttoward,
     #   scalbnl,
     #   *roundl,
-    #   floorl, frexpl - openlibm builds these from its ld80/ tree, which is
+    #   floorl         - openlibm builds these from its ld80/ tree, which is
     #                    80-bit x87 long double; on arm64 long double is double
     #   fe*except      - openlibm's fenv is the x86 SSE/x87 implementation
-    #   *context       - libplatform builds ucontext for x86_64 only so far
     list(FILTER _libsystem_export_lines EXCLUDE REGEX
-        "^_(i386_set_ldt|i386_get_ldt|nexttoward|nexttowardf|scalbnl|roundl|lroundl|llroundl|floorl|frexpl|getfsstat|stat64|lstat64|fstat64|fstatat64|fstatfs64|getfsstat64)$")
-    # riscv64 builds the ucontext family, arm does not yet
-    if(NOT PUREDARWIN_RISCV64)
+        "^_(i386_set_ldt|i386_get_ldt|nexttoward|nexttowardf|scalbnl|roundl|lroundl|llroundl|floorl|getfsstat|stat64|lstat64|fstat64|fstatat64|fstatfs64|getfsstat64)$")
+    # pd_arm64.c maps frexpl onto frexp and has fesetround and fegetexceptflag
+    if(NOT PUREDARWIN_ARM64)
+        list(FILTER _libsystem_export_lines EXCLUDE REGEX "^_(frexpl|fesetround|fegetexceptflag)$")
+    endif()
+    # libplatform builds the ucontext family on arm64 and riscv64, armv6 has
+    # armv6 does not have it
+    if(PUREDARWIN_ARM32)
         list(FILTER _libsystem_export_lines EXCLUDE REGEX
             "^_(getcontext|setcontext|makecontext|swapcontext)$")
     endif()
@@ -108,7 +112,7 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
             "^_(fetestexcept|feholdexcept|fesetexceptflag|fesetenv|fegetenv|feupdateenv)$")
     endif()
     if(PUREDARWIN_ARM64)
-        list(APPEND _libsystem_export_lines __FE_DFL_ENV _fegetexceptflag _fesetround)
+        list(APPEND _libsystem_export_lines __FE_DFL_ENV)
     endif()
     if(PUREDARWIN_ARM32)
         # The ARMv6 bootstrap runtime does not provide the x86-only long

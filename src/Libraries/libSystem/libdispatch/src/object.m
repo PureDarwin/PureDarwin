@@ -471,6 +471,15 @@ DISPATCH_UNAVAILABLE_INIT()
 @end
 
 
+#pragma mark os_log
+
+// PD: the class of os_log_t, which Swift code built against macOS links by name, the logs themselves are not its instances yet
+@interface OS_OBJECT_CLASS(os_log) : OS_OBJECT_CLASS(object)
+@end
+
+@implementation OS_OBJECT_CLASS(os_log)
+@end
+
 #pragma mark vouchers
 
 OS_OBJECT_NONLAZY_CLASS

@@ -1,3 +1,9 @@
+# x86_64 and arm64 run dyld4's libdyld (src/Libraries/dyld4), the other targets this one
+if(PUREDARWIN_ARCH STREQUAL "x86_64" OR PUREDARWIN_ARCH STREQUAL "arm64")
+    include(${CMAKE_SOURCE_DIR}/src/Libraries/dyld4/libdyld.cmake)
+    return()
+endif()
+
 set(DYLD_SRC_DIR ${CMAKE_SOURCE_DIR}/src/Libraries/dyld/upstream)
 
 add_darwin_shared_library(libdyld

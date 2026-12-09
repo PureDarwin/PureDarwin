@@ -36,13 +36,7 @@ mach_host_self(void)
 	return host_self_trap();
 }
 
-#undef mach_task_self
-
-mach_port_t
-mach_task_self(void)
-{
-	return task_self_trap();
-}
+// mach_task_self() is mach_init.c's, returning the cached port
 
 mach_port_t
 mach_thread_self(void)

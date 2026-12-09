@@ -21,3 +21,67 @@ __ZTSN10__cxxabiv1*
 __ZTVN10__cxxabiv1*
 __ZTI[a-zP]*
 __ZTS[a-zP]*
+# libdyld links its own copies of these from the libsystem_kernel, libc, libmacho
+# and sandbox archives. The /usr/lib/system component is the one exporter, with
+# two a self bind in the umbrella reached the libdyld copy nothing initializes
+_bootstrap_port
+_ccdigest_final
+_dispatch_once_f
+_environ
+___error
+_fls
+_host_page_size
+_mach_task_self
+_mach_task_self_
+_memchr
+_mig_dealloc_reply_port
+_mig_get_reply_port
+_mig_put_reply_port
+_nanl
+_NDR_record
+__os_xbs_chrooted
+_sandbox_check
+_strcpy
+_strncpy
+___sysctlbyname
+_vm_kernel_page_mask
+_vm_kernel_page_shift
+_vm_kernel_page_size
+_vm_page_mask
+_vm_page_shift
+_vm_page_size
+_voucher_mach_msg_adopt
+_voucher_mach_msg_revert
+_vproc_swap_integer
+_NXFindBestFatArch
+_NXGetLocalArchInfo
+___libkernel_init
+___libkernel_init_late
+___libkernel_platform_init
+___libkernel_voucher_init
+__cpu_capabilities
+__cpu_has_altivec
+__get_cpu_capabilities
+__init_cpu_capabilities
+__mach_fork_child
+_cerror
+_cerror_nocancel
+_errno
+_mach_init
+_os_fault_with_payload
+_voucher_mach_msg_clear
+_voucher_mach_msg_set
+# libc++ type info the * patterns above miss
+__ZTID*
+__ZTSD*
+__ZTINSt3__1*
+__ZTSNSt3__1*
+__ZTVNSt3__1*
+# the libSystem glue in libsystem_c wraps these with a dlerror() that still answers when
+# dyld has nothing to say, as the single libSystem had it (tests/dlfail)
+_dlopen
+_dlsym
+_dlclose
+_dlerror
+_dlopen_preflight
+__dyld_is_memory_immutable

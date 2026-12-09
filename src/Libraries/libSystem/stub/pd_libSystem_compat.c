@@ -418,24 +418,7 @@ __pd_popen_extsn(const char *command, const char *type)
     return fdopen(read_side, want_read ? "r" : "w");
 }
 
-/*
- * sigwait: the SDK headers asm-rename sigwait to the UNIX 03 variant, so our
- * pthread source compiles its definition as _sigwait$UNIX2003 and libSystem
- * ends up with no plain _sigwait at all. Binaries built against a real macOS
- * SDK (rustc is one) reference the unsuffixed name, so forward it to the
- * variant we do have. The definition needs its own explicit asm label,
- * otherwise the header rename would apply here too and we would just be
- * redefining _sigwait$UNIX2003.
- */
-extern int __pd_sigwait_unix2003(const sigset_t *set, int *sig)
-    __asm("_sigwait$UNIX2003");
-extern int __pd_sigwait(const sigset_t *set, int *sig) __asm("_sigwait");
-
-int
-__pd_sigwait(const sigset_t *set, int *sig)
-{
-    return __pd_sigwait_unix2003(set, sig);
-}
+// plain sigwait comes from pthread_cancelable.c
 
 /*
  * select$1050: xterm's SDK <sys/select.h> asm-renames select to the 10.5
@@ -1403,4 +1386,78 @@ fegetround(void)
 #else
     return 0;
 #endif
+}
+
+#if defined(__x86_64__) || defined(__i386__)
+// the same for fesetround and fegetexceptflag, x87 and SSE kept in step
+int fesetround(int mode);
+int
+fesetround(int mode)
+{
+    unsigned short control;
+    unsigned int mxcsr;
+
+    if (mode & ~0x0c00)
+        return -1;
+    __asm__ volatile("fnstcw %0" : "=m"(control));
+    control = (unsigned short)((control & ~0x0c00) | mode);
+    __asm__ volatile("fldcw %0" : : "m"(control));
+    __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
+    mxcsr = (mxcsr & ~(0x0c00u << 3)) | ((unsigned int)mode << 3);
+    __asm__ volatile("ldmxcsr %0" : : "m"(mxcsr));
+    return 0;
+}
+
+int fegetexceptflag(unsigned short *flagp, int excepts);
+int
+fegetexceptflag(unsigned short *flagp, int excepts)
+{
+    unsigned short status;
+    unsigned int mxcsr;
+
+    __asm__ volatile("fnstsw %0" : "=am"(status));
+    __asm__ volatile("stmxcsr %0" : "=m"(mxcsr));
+    *flagp = (unsigned short)((mxcsr | status) & excepts & 0x3f);
+    return 0;
+}
+#endif
+
+#if defined(__x86_64__) || defined(__i386__)
+// the environment fesetenv(FE_DFL_ENV) restores: round to nearest, all exceptions masked
+const struct { unsigned short control, status; unsigned int mxcsr; char reserved[8]; } _FE_DFL_ENV = { 0x037f, 0, 0x1f80, { 0 } };
+
+// the instruction cache follows stores on x86, so there is nothing to invalidate
+void pd_sys_icache_invalidate(void *start, size_t len) __asm__("_sys_icache_invalidate");
+void
+pd_sys_icache_invalidate(void *start, size_t len)
+{
+    (void)start;
+    (void)len;
+}
+#endif
+
+// whether a wide character is in the ASCII range, the function form of the wctype.h inline
+int pd_iswascii(int wc) __asm__("_iswascii");
+int
+pd_iswascii(int wc)
+{
+    return (wc & ~0x7f) == 0;
+}
+
+// the old timeb clock, from gettimeofday
+struct pd_timeb { time_t time; unsigned short millitm; short timezone, dstflag; };
+int pd_ftime(struct pd_timeb *tp) __asm__("_ftime");
+int
+pd_ftime(struct pd_timeb *tp)
+{
+    struct timeval tv;
+    struct timezone tz;
+
+    if (gettimeofday(&tv, &tz) != 0)
+        return -1;
+    tp->time = tv.tv_sec;
+    tp->millitm = (unsigned short)(tv.tv_usec / 1000);
+    tp->timezone = (short)tz.tz_minuteswest;
+    tp->dstflag = (short)tz.tz_dsttime;
+    return 0;
 }

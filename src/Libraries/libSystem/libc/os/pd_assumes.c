@@ -51,13 +51,8 @@ _os_assert_log_ctx(void *callout, void *ctx, uint64_t code)
     fprintf(stderr, "PureDarwin: os_assert failure with context (code 0x%llx)\n", (unsigned long long)code);
 }
 
-void
-_os_crash(const char *message)
-{
-    fprintf(stderr, "PureDarwin: fatal: %s\n", message);
-    CRSetCrashLogMessage(message);
-    abort();
-}
+// _os_crash() is darwin/pd_os_crash.c
+extern void _os_crash(const char *message);
 
 /*
  * The os_crash() variant that takes format arguments (os/assumes.h's
@@ -65,7 +60,7 @@ _os_crash(const char *message)
  * message into an os_log_pack and calls this. Real assumes.c renders the pack
  * through os_log_pack_send_and_compose(); the format string is the part that
  * reaches a customer crash log either way, so report that and abort as
- * _os_crash() above does.
+ * _os_crash() does.
  */
 void
 _os_crash_fmt(os_log_pack_t pack, size_t pack_size)

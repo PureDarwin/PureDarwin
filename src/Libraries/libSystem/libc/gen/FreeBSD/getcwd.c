@@ -207,12 +207,12 @@ __private_getcwd(pt, size, usegetpath)
 			return (NULL);
 		ept = pt + ptsize;
 	}
-	if (usegetpath) {
-		if (__getcwd(pt, ept - pt) == 0) {
-			return (pt);
-		} else if (errno == ERANGE) /* failed because buffer too small */
-			return NULL;
-	}
+	/* PureDarwin: a walk up ".." never reaches a guest root that is a directory of the host, F_GETPATH always goes first */
+	(void)usegetpath;
+	if (__getcwd(pt, ept - pt) == 0) {
+		return (pt);
+	} else if (errno == ERANGE) /* failed because buffer too small */
+		return NULL;
 	bpt = ept - 1;
 	*bpt = '\0';
 

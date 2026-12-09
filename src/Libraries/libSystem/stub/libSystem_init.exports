@@ -1,0 +1,41 @@
+# libSystem_init.exports - what libSystem.B.dylib's initializer calls in its components
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+___malloc_init
+___pthread_init
+__dirhelper
+__libc_fork_child
+__libc_initializer
+__libtrace_init_statics
+__malloc_fork_child
+__malloc_fork_parent
+__malloc_fork_prepare
+__pthread_fork_child
+__pthread_fork_child_postinit
+__pthread_fork_parent
+__pthread_fork_prepare
+_dispatch_atfork_child
+_dispatch_atfork_parent
+_dispatch_atfork_prepare
+_libdispatch_init
+___libkernel_init
+__mach_fork_child
+__notify_fork_child
+__pthread_set_self
+_bootstrap_port
+_mach_task_self_
+_task_get_special_port
+# libdyld no longer exports its copies of these, the component that defines them does
+___libkernel_init_late
+___libkernel_platform_init
+___libkernel_voucher_init
+__cpu_capabilities
+__cpu_has_altivec
+__get_cpu_capabilities
+__init_cpu_capabilities
+_cerror
+_cerror_nocancel
+_errno
+_mach_init
+_os_fault_with_payload
+_voucher_mach_msg_clear
+_voucher_mach_msg_set

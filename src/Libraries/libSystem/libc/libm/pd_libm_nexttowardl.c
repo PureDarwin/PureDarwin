@@ -1,5 +1,5 @@
 /*
- * nexttowardl(3). openlibm aliases it to nextafterl with __strong_reference,
+ * nexttowardl(3), and nexttoward(3) on arm64. openlibm aliases it to nextafterl with __strong_reference,
  * which emits nothing on Mach-O; for long double the two are identical.
  */
 #include <float.h>
@@ -14,3 +14,11 @@ long double nexttowardl(long double x, long double y)
     return nextafterl(x, y);
 #endif
 }
+
+#if LDBL_MANT_DIG == DBL_MANT_DIG
+// openlibm's nexttoward lives in ld80/, which arm64 does not build
+double nexttoward(double x, long double y)
+{
+    return nextafter(x, (double)y);
+}
+#endif
