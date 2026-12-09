@@ -13,6 +13,7 @@ target_sources(PDArmPlatformExpert PRIVATE
     PDTegraWatchdog.cpp
     PDPerfControl.cpp
     PDSun60iDVFS.cpp
+    PDQcomEPSS.cpp
     PDSun60iSDIO.cpp
 )
 

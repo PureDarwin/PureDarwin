@@ -15,6 +15,7 @@
 #include "PDSun50iWatchdog.h"
 #include "PDTegraWatchdog.h"
 #include "PDPerfControl.h"
+#include "PDQcomEPSS.h"
 #include "PDSun60iDVFS.h"
 #include "PDSun60iSDIO.h"
 
@@ -128,6 +129,7 @@ PDArmPlatformExpert::start(IOService *provider)
 #if defined(__arm64__)
 	pd_perfcontrol_start();
 	PDSun60iDVFS_start();
+	PDQcomEPSS_start();
 	PE_halt_restart = pdArmHaltRestart;
 	if (PDSun50i_isPlatform()) {
 		PDSun50iWatchdog_start();
