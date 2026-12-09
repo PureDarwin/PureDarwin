@@ -1,0 +1,27 @@
+This directory holds a driver ported to the PureDarwin kernel from FreeBSD (or from the
+OpenBSD, NetBSD, Linux or vendor code the file headers name). The driver is the work of
+the people named below. The glue that adapts it to PureDarwin is PureDarwin's own and
+is marked with a PureDarwin copyright line.
+
+Each file carries its own copyright and licence notice, and where it differs from this
+file the file wins. This file keeps the licence text and the holders named in those
+headers together in one place.
+
+Copyright holders named in the file headers:
+  Copyright (c) 2013 Cedric GROSS
+  Copyright (c) 2011 Intel Corporation
+  Copyright (c) 2008 Sam Leffler, Errno Consulting
+  Copyright (c) 2007-2008 *	Damien Bergamini
+  Copyright (c) 2007-2009 *      Damien Bergamini
+  Copyright (c) 2007-2009 Damien Bergamini
+  Copyright (c) 2008 *      Benjamin Close
+  Copyright (c) 2008 Benjamin Close
+  Copyright (c) 2013-2014 Adrian Chadd
+
+------------------------------------------------------------------------
+ISC
+------------------------------------------------------------------------
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

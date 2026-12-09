@@ -1,3 +1,6 @@
+// PDPowerVR.h - PowerVR BXM-4-64 on the allwinner A733
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #ifndef _PUREDARWIN_PDPOWERVR_H
 #define _PUREDARWIN_PDPOWERVR_H
 

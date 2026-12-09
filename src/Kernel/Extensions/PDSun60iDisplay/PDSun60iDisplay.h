@@ -1,3 +1,6 @@
+// PDSun60iDisplay.h - allwinner A733 scanout declarations
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #ifndef _PUREDARWIN_PDSUN60IDISPLAY_H
 #define _PUREDARWIN_PDSUN60IDISPLAY_H
 
@@ -9,7 +12,7 @@
 
 #include "pd_display.h"
 
-// scanout on the allwinner a733 display engine: the firmware (vendor u-boot) has the mixer, tv tcon and hdmi running, so this only takes over layer 0's buffer address.
+// scanout on the allwinner a733 display engine: the board firmware has the mixer, tv tcon and hdmi running, so this only takes over layer 0's buffer address.
 // flips are written from the tcon's vblank interrupt, so a buffer changes only between frames
 
 class PDSun60iDisplay : public IOService

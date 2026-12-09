@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #ifndef _PDECAMPCI_H
 #define _PDECAMPCI_H
 

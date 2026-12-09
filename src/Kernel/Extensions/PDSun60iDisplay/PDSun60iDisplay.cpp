@@ -1,3 +1,6 @@
+// PDSun60iDisplay.cpp - allwinner A733 scanout, flips from the tv tcon's vblank
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #include "PDSun60iDisplay.h"
 
 #include <IOKit/IOLib.h>
@@ -7,18 +10,19 @@
 #define super IOService
 OSDefineMetaClassAndStructors(PDSun60iDisplay, IOService);
 
-// the a733 user manual (v1.00, allwinner gitlab tina5.0_aiot/product/docs) has no display engine registers,
-// so the layer ones are our own reads of the layer the firmware scans out of de block: the vendor device tree's de@5000000 reg
+// the a733 user manual v1.00 gives the display engine only as DE0 at 0x05000000 in the memory map (p. 8) and a feature
+// list (14.3, p. 641), with no mixer or layer registers. the layer ones below are our own readbacks from the board of
+// the layer the firmware scans out, and so is the 0x100000 offset of the mixer inside DE0. they are not in the manual
 #define kDEPhys			0x05000000ULL
 #define kDEMapOffset		0x100000ULL
 #define kDEMapSize		0x2000
-// board reads: 0xff008003 while scanning, nonzero is all that is relied on
+// board readback: 0xff008003 while scanning, nonzero is all that is relied on
 #define kDE_LAY_ATTR		0x1000
-// board reads: 0x0437077f, (height - 1) << 16 | (width - 1) for 1920x1080
+// board readback: 0x0437077f, (height - 1) << 16 | (width - 1) for 1920x1080
 #define kDE_LAY_SIZE		0x1004
-// board reads: 0x1e00, the 7680-byte stride of the boot framebuffer
+// board readback: 0x1e00, the 7680-byte stride of the boot framebuffer
 #define kDE_LAY_PITCH		0x100c
-// board reads hold the scanout address, boot.cmd's write here moves the picture
+// board readback: holds the scanout address, boot.cmd's write here moves the picture
 #define kDE_LAY_ADDR		0x1018
 
 // tv tcon, a733 user manual v1.00 section 15.2.10, base 0x05730000 from the memory map (p. 8)

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * ext4_vnops.c - vnode operations for read-only ext4
  */
@@ -2421,9 +2422,19 @@ ext4_vnop_open(__unused struct vnop_open_args *ap)
 	return 0;
 }
 
+// a file rewritten after truncation goes to disk at close: the journal has its new size within
+// a second but the data waits for the periodic sync, and a crash between leaves zeroes
 static int
-ext4_vnop_close(__unused struct vnop_close_args *ap)
+ext4_vnop_close(struct vnop_close_args *ap)
 {
+	vnode_t vp = ap->a_vp;
+	struct ext4node *ep = VTOE(vp);
+
+	if (ep == NULL || !ep->e_replaced || !(ap->a_fflag & FWRITE) || !vnode_isreg(vp))
+		return 0;
+	ep->e_replaced = 0;
+	if (ubc_pages_resident(vp))
+		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
 	return 0;
 }
 
@@ -2454,11 +2465,13 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
 
-	if (ep == NULL)
+	if (ep == NULL || ep->e_freed)
 		return 0;
 	if (vnode_isreg(vp) && ubc_pages_resident(vp))
 		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
 		    UBC_PUSHDIRTY | UBC_SYNC);
+	if (vnode_isrecycled(vp))
+		return 0;
 	ext4_fs_lock(ep->e_mount);
 	(void)ext4_jnl_commit(ep->e_mount);
 	ep->e_mount->em_lock_depth--;
@@ -2638,6 +2651,8 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
 
 		IORWLockWrite((IORWLock *)ep->e_tlock);
+		if (new_size == 0 && ext4_size_snapshot(ep) != 0)
+			ep->e_replaced = 1;
 		if (new_size < (off_t)ext4_size_snapshot(ep)) {
 			// push the page that will hold the new EOF so its disk tail can be zeroed
 			if ((new_size & (off_t)PAGE_MASK) != 0 && ubc_pages_resident(ap->a_vp))
@@ -2706,6 +2721,9 @@ ext4_vnop_rename(struct vnop_rename_args *ap)
 	struct ext4mount *emp = VTOE(ap->a_fdvp)->e_mount;
 	int error;
 
+	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
+	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp) && ubc_pages_resident(ap->a_fvp))
+		(void)ubc_msync(ap->a_fvp, 0, ubc_getsize(ap->a_fvp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
 	// a file this rename replaces loses its blocks
 	if (ap->a_tvp != NULL && vnode_isreg(ap->a_tvp) &&
 	    le16(VTOE(ap->a_tvp)->e_raw.i_links_count) == 1 && !vnode_isinuse(ap->a_tvp, 0))
@@ -2714,6 +2732,25 @@ ext4_vnop_rename(struct vnop_rename_args *ap)
 	error = ext4_vnop_rename_impl(ap);
 	ext4_fs_unlock(emp);
 	return error;
+}
+
+// renamex_np: RENAME_EXCL is a rename that may not replace anything, which the VFS has already
+// checked (an existing target is EEXIST before this is called), the swap and seclude modes are not supported
+static int
+ext4_vnop_renamex(struct vnop_renamex_args *ap)
+{
+	struct vnop_rename_args a = {
+		.a_desc = &vnop_rename_desc,
+		.a_fdvp = ap->a_fdvp, .a_fvp = ap->a_fvp, .a_fcnp = ap->a_fcnp,
+		.a_tdvp = ap->a_tdvp, .a_tvp = ap->a_tvp, .a_tcnp = ap->a_tcnp,
+		.a_context = ap->a_context,
+	};
+
+	if (ap->a_flags & ~VFS_RENAME_EXCL)
+		return ENOTSUP;
+	if ((ap->a_flags & VFS_RENAME_EXCL) && ap->a_tvp != NULL)
+		return EEXIST;
+	return ext4_vnop_rename(&a);
 }
 
 static int
@@ -2944,6 +2981,7 @@ static const struct vnodeopv_entry_desc ext4_vnodeop_entries[] = {
 	{ &vnop_write_desc,    (VOPFUNC)ext4_vnop_write },
 	{ &vnop_remove_desc,   (VOPFUNC)ext4_vnop_remove },
 	{ &vnop_rename_desc,   (VOPFUNC)ext4_vnop_rename },
+	{ &vnop_renamex_desc,  (VOPFUNC)ext4_vnop_renamex },
 	{ &vnop_symlink_desc,  (VOPFUNC)ext4_vnop_symlink },
 	{ &vnop_link_desc,     (VOPFUNC)ext4_vnop_link },
 	{ &vnop_readdir_desc,  (VOPFUNC)ext4_vnop_readdir },

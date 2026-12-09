@@ -3,7 +3,7 @@
  * (bulk-only transport / SCSI) devices behind RavynXHCIPort.
  *
  * Copyright (C) 2026 ravynOS Project. All rights reserved.
- * Copyright (c) 2026 The PureDarwin Project (Vali0004). Written for PureDarwin
+ * Copyright (c) 2026 The PureDarwin Project. Written for PureDarwin
  * from the structure of ravynOS's RavynAHCIPort, and contributed to ravynOS.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -42,6 +42,8 @@ OSDefineMetaClassAndStructors(RavynXHCIMassStorageDisk, IOBlockStorageDevice);
 #define SCSI_REQUEST_SENSE    0x03
 #define SCSI_INQUIRY          0x12
 #define SCSI_READ_CAPACITY10  0x25
+#define SCSI_MODE_SENSE6      0x1A
+#define SCSI_MODE_SENSE10     0x5A
 #define SCSI_READ10           0x28
 #define SCSI_WRITE10          0x2A
 
@@ -54,6 +56,7 @@ RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
     fMscIndex = mscIndex;
     fSlotId = parent->fMSC[mscIndex].slotId;
     fCapacityBlocks = 0;
+    fWriteProtected = false;
     fBlockSize = 512;
     strlcpy(fVendorStr, "USB", sizeof(fVendorStr));
     strlcpy(fProductStr, "Mass Storage", sizeof(fProductStr));
@@ -82,13 +85,17 @@ RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
             XHCI_Log("usbdisk%u: READ CAPACITY(10) failed", mscIndex);
     }
 
+    if (!scsiModeSenseWP(&fWriteProtected))
+        XHCI_Log("usbdisk%u: MODE SENSE failed, taking it as writable", mscIndex);
+
     // IOBlockStorageDriver splits larger requests, so each fits the port's reusable bot buffer
     UInt64 maxBlocks = maxTransferBlocks();
     setProperty(kIOMaximumBlockCountReadKey, maxBlocks, 64);
     setProperty(kIOMaximumBlockCountWriteKey, maxBlocks, 64);
 
-    XHCI_Log("usbdisk%u init slot=%u vendor=%s product=%s blocks=%llu blksz=%u maxblocks=%llu",
-            mscIndex, fSlotId, fVendorStr, fProductStr, fCapacityBlocks, fBlockSize, maxBlocks);
+    XHCI_Log("usbdisk%u init slot=%u vendor=%s product=%s blocks=%llu blksz=%u maxblocks=%llu%s",
+            mscIndex, fSlotId, fVendorStr, fProductStr, fCapacityBlocks, fBlockSize, maxBlocks,
+            fWriteProtected ? " write-protected" : "");
     parent->logBOTState("usbdisk init");
     return true;
 }
@@ -110,6 +117,31 @@ RavynXHCIMassStorageDisk::free()
 {
     fParent = NULL;
     super::free();
+}
+
+// MODE SENSE header only, the write-protect bit is bit 7 of the device-specific parameter.
+// Some devices only take the 10-byte form
+bool
+RavynXHCIMassStorageDisk::scsiModeSenseWP(bool *wp)
+{
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut, 8);
+    if (!buf) return false;
+    const UInt8 *data = (const UInt8 *)buf->getBytesNoCopy();
+
+    bzero(buf->getBytesNoCopy(), 8);
+    UInt8 cdb6[6] = { SCSI_MODE_SENSE6, 0, 0x3F, 0, 4, 0 };
+    bool ok = (fParent->botTransfer(fSlotId, cdb6, sizeof(cdb6), 4, true, buf, 0) == kIOReturnSuccess);
+    if (ok) {
+        *wp = (data[2] & 0x80) != 0;
+    } else {
+        bzero(buf->getBytesNoCopy(), 8);
+        UInt8 cdb10[10] = { SCSI_MODE_SENSE10, 0, 0x3F, 0, 0, 0, 0, 0, 8, 0 };
+        ok = (fParent->botTransfer(fSlotId, cdb10, sizeof(cdb10), 8, true, buf, 0) == kIOReturnSuccess);
+        if (ok) *wp = (data[3] & 0x80) != 0;
+    }
+    buf->release();
+    return ok;
 }
 
 bool
@@ -353,6 +385,10 @@ RavynXHCIMassStorageDisk::reportRemovability(bool *isRemovable)
 IOReturn
 RavynXHCIMassStorageDisk::reportWriteProtection(bool *isWriteProtected)
 {
-    *isWriteProtected = false;
+    // asked again when media arrives, so a changed switch is picked up
+    bool wp;
+    if (scsiModeSenseWP(&wp))
+        fWriteProtected = wp;
+    *isWriteProtected = fWriteProtected;
     return kIOReturnSuccess;
 }

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * Runtime for the OpenBSD interfaces in pd80211_compat.h: the lock, the
  * timeout and task thread, mbuf helpers and queues, and the ifnet glue that
@@ -17,8 +18,10 @@ static TAILQ_HEAD(, timeout) pd_timeouts = TAILQ_HEAD_INITIALIZER(pd_timeouts);
 static TAILQ_HEAD(, task) pd_tasks = TAILQ_HEAD_INITIALIZER(pd_tasks);
 static int pd_qwake;
 static int pd_thread_started;
-// the timeout or task pd_worker is running, for pd80211_purge
+// the timeout or task pd_worker is running, for pd80211_purge, and whether a purge took it back
 static const void *pd_running;
+static int pd_running_purged;
+static thread_t pd_worker_thread;
 static mbuf_tag_id_t pd_cookie_tag;
 
 struct taskq { int dummy; };
@@ -44,6 +47,7 @@ pd80211_init(void)
 	mbuf_tag_id_find("org.puredarwin.80211.node", &pd_cookie_tag);
 	if (kernel_thread_start(pd_worker, NULL, &t) == KERN_SUCCESS) {
 		pd_thread_started = 1;
+		pd_worker_thread = t;
 		thread_deallocate(t);
 	}
 }
@@ -184,10 +188,12 @@ pd_worker(void *arg, wait_result_t wr)
 			TAILQ_REMOVE(&pd_timeouts, due, to_list);
 			due->to_flags &= ~TIMEOUT_ONQUEUE;
 			pd_running = due;
+			pd_running_purged = 0;
 		} else if ((t = TAILQ_FIRST(&pd_tasks)) != NULL) {
 			TAILQ_REMOVE(&pd_tasks, t, t_entry);
 			t->t_flags &= ~TASK_ONQUEUE;
 			pd_running = t;
+			pd_running_purged = 0;
 		}
 		if (!due && !t) {
 			if (!pd_qwake) {
@@ -208,9 +214,12 @@ pd_worker(void *arg, wait_result_t wr)
 		IOLockUnlock(pd_qlock);
 
 		pd80211_lock();
-		if (due)
+		IOLockLock(pd_qlock);
+		int purged = pd_running_purged;
+		IOLockUnlock(pd_qlock);
+		if (!purged && due)
 			due->to_func(due->to_arg);
-		else
+		else if (!purged)
 			t->t_func(t->t_arg);
 		pd80211_unlock();
 
@@ -222,8 +231,11 @@ pd_worker(void *arg, wait_result_t wr)
 }
 
 // a driver about to free [base, base + len) takes every timeout and task in it off the queues,
-// and waits (up to a second) for the one pd_worker may be running there. OpenBSD drivers keep
-// their softc for the life of the device; ours free it when attach fails, with timeouts armed
+// and cancels or waits out the one pd_worker has taken from there. OpenBSD drivers keep their
+// softc for the life of the device; ours free it when attach fails, with timeouts armed.
+// the worker takes pd80211_lock before it runs a callback, so a caller holding that lock is
+// never waited on: the worker is at most blocked before the callback and is told to skip it.
+// called from that callback itself, the memory is in use below us, and that panics
 void
 pd80211_purge(const void *base, size_t len)
 {
@@ -247,12 +259,15 @@ pd80211_purge(const void *base, size_t len)
 			dropped++;
 		}
 	}
-	for (int i = 0; i < 100 && (uintptr_t)pd_running >= lo && (uintptr_t)pd_running < hi; i++) {
-		uint64_t deadline;
-
-		nanoseconds_to_absolutetime(10 * 1000 * 1000, &deadline);
-		deadline += mach_absolute_time();
-		IOLockSleepDeadline(pd_qlock, &pd_running, deadline, THREAD_UNINT);
+	if ((uintptr_t)pd_running >= lo && (uintptr_t)pd_running < hi) {
+		if (current_thread() == pd_worker_thread)
+			panic("pd80211: purge of %p from inside its own callback", pd_running);
+		pd_running_purged = 1;
+		// with pd80211_lock held the worker cannot be inside the callback, and waiting would deadlock
+		if (!pd80211_locked()) {
+			while ((uintptr_t)pd_running >= lo && (uintptr_t)pd_running < hi)
+				IOLockSleep(pd_qlock, &pd_running, THREAD_UNINT);
+		}
 	}
 	IOLockUnlock(pd_qlock);
 	if (dropped)
@@ -520,13 +535,13 @@ m_clget(struct mbuf *m, int how, u_int len)
 			return NULL;
 		return mm;
 	}
-    // xnu has clusters of 2, 4 and 16KiB only and mbuf_getcluster takes no other size, so a
-    // length between them gets the next one up. Past 16KiB there is none, the mbuf stays bare
+	// xnu has clusters of 2, 4 and 16KiB only and mbuf_getcluster takes no other size, so a
+	// length between them gets the next one up. Past 16KiB there is none, the mbuf stays bare
 	if (len <= MCLBYTES)
 		mbuf_mclget(how, mbuf_type(m), &mm);
 	else if (len <= 4096)
-        mbuf_getcluster(how, mbuf_type(m), 4096, &mm);
-    else if (len <= 16384)
+		mbuf_getcluster(how, mbuf_type(m), 4096, &mm);
+	else if (len <= 16384)
 		mbuf_getcluster(how, mbuf_type(m), 16384, &mm);
 	return mm;
 }

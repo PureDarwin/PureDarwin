@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 // Stand-in for the AppleKeyStore service. Keeps keybags in memory and answers the
 // selectors the way a macOS 26 guest does during Setup Assistant and login
 #include <IOKit/IOService.h>

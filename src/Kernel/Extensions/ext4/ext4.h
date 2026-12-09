@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * ext4.h - ext2/3/4 on-disk format + in-core structures
  *
@@ -353,6 +354,8 @@ struct ext4node {
 	int               e_pending_free; /* unlinked while still open; free at reclaim */
 	// extents and inode released, a late pageout must not allocate into it again
 	int               e_freed;
+	// truncated to zero from a non-zero size, its data goes to disk at the next close for writing
+	int               e_replaced;
 	uint32_t          e_xflags;     // BSD flags ext4 has no inode bit for, kept in trusted.bsdflags
 	uint32_t          e_dbg_last_lblk; /* diagnostic: last logical block logged */
 	void             *e_lock;       /* IOLock*: guards e_raw/e_size/e_vtype against

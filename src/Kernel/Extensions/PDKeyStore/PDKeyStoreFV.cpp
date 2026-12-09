@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 // FileVault verifiers for the AppleKeyStore stand-in. The blob layout and the sel 85 reply follow
 // a macOS 26 VM byte for byte; what is inside the blob is our own: the volume key wrapped
 // (RFC 3394) under a PBKDF2 password key, with an HMAC so foreign blobs are rejected

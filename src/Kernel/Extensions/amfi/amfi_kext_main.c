@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * PureDarwin does not enforce Apple code signing, so this is a permissive
  * stand-in for AppleMobileFileIntegrity.kext
@@ -14,6 +15,8 @@
 extern int copyin(const user_addr_t uaddr, void *kaddr, size_t len);
 extern int copyout(const void *kaddr, user_addr_t udaddr, size_t len);
 #include <kern/cs_blobs.h>
+#include <libkern/OSByteOrder.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/codesign.h>
 #include <pexpert/device_tree.h>
@@ -474,6 +477,55 @@ static const amfi_t pd_amfi_interface = {
 
 static const struct { int unused; } pd_core_entitlements_storage;
 
+// Apple's certificate-type OIDs (1.2.840.113635.100.6.x.y) in DER: the marker a code signature's CMS carries
+// for each kind of signing certificate, the same ones codesign requirements test with certificate[field...]
+static const uint8_t pd_oid_developer_id_leaf[] = { 0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x01, 0x0d };
+static const uint8_t pd_oid_app_store_leaf[] = { 0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x01, 0x09 };
+static const uint8_t pd_oid_development_ca[] = { 0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x02, 0x01 };
+
+static bool
+pd_bytes_contain(const uint8_t *hay, size_t length, const uint8_t *needle, size_t needle_length)
+{
+	for (size_t i = 0; i + needle_length <= length; i++) {
+		if (memcmp(hay + i, needle, needle_length) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// the validation category the real AMFI reports through csops: platform for trust cache code, none for
+// ad-hoc, and for certificate-signed code the kind of certificate it was signed with. Signatures are not verified
+static unsigned int
+pd_amfi_validation_category(struct cs_blob *cs_blob, bool platform_binary)
+{
+	if (platform_binary) {
+		return CS_VALIDATION_CATEGORY_PLATFORM;
+	}
+	if (csblob_get_flags(cs_blob) & CS_ADHOC) {
+		return CS_VALIDATION_CATEGORY_NONE;
+	}
+
+	const CS_GenericBlob *wrapper = csblob_find_blob_bytes((const uint8_t *)csblob_get_addr(cs_blob),
+	    csblob_get_size(cs_blob), CSSLOT_SIGNATURESLOT, CSMAGIC_BLOBWRAPPER);
+	if (wrapper == NULL) {
+		return CS_VALIDATION_CATEGORY_NONE;
+	}
+	const uint8_t *cms = (const uint8_t *)wrapper->data;
+	size_t cms_length = OSSwapBigToHostInt32(wrapper->length) - sizeof(*wrapper);
+
+	if (pd_bytes_contain(cms, cms_length, pd_oid_developer_id_leaf, sizeof(pd_oid_developer_id_leaf))) {
+		return CS_VALIDATION_CATEGORY_DEVELOPER_ID;
+	}
+	if (pd_bytes_contain(cms, cms_length, pd_oid_app_store_leaf, sizeof(pd_oid_app_store_leaf))) {
+		return CS_VALIDATION_CATEGORY_APP_STORE;
+	}
+	if (pd_bytes_contain(cms, cms_length, pd_oid_development_ca, sizeof(pd_oid_development_ca))) {
+		return CS_VALIDATION_CATEGORY_DEVELOPMENT;
+	}
+	return CS_VALIDATION_CATEGORY_NONE;
+}
+
 // AMFI marks every checked image CS_SIGNED. Without it posix_spawn upcalls taskgated for each exec,
 // and taskgated's own exec deadlocks on that upcall
 static int
@@ -486,9 +538,11 @@ pd_amfi_vnode_check_signature(struct vnode *vp, struct label *label, cpu_type_t 
 	*cs_flags |= CS_SIGNED;
 	// platform binaries are the ones Apple's trust caches list, as with the real AMFI
 	const uint8_t *cdhash = csblob_get_cdhash(cs_blob);
-	if (cdhash != NULL && pd_tc_find(cdhash) != NULL) {
+	bool platform_binary = cdhash != NULL && pd_tc_find(cdhash) != NULL;
+	if (platform_binary) {
 		*cs_flags |= CS_PLATFORM_BINARY;
 	}
+	csblob_set_validation_category(cs_blob, pd_amfi_validation_category(cs_blob, platform_binary));
 	return 0;
 }
 

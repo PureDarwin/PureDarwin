@@ -38,6 +38,13 @@ static bool sSlotUsed[PD_DRI_SLOTS];
 static lck_grp_t *sLockGroup;
 static lck_mtx_t *sLock;
 static const struct pd_dri_ops *sProviders[PD_DRI_PROVIDERS];
+// sys/conf.h keeps these to the kernel itself
+#ifndef CDEVSW_SELECT_KQUEUE
+#define CDEVSW_SELECT_KQUEUE	0x01
+extern "C" int cdevsw_setkqueueok(int, const struct cdevsw *, int);
+#endif
+// the select and kqueue waiters of each open
+static struct selinfo sSel[PD_DRI_SLOTS];
 // for each system-wide minor, the kext that owns it and its own number for it
 static struct {
 	const struct pd_dri_ops *ops;
@@ -109,6 +116,7 @@ dri_close(dev_t dev, int flags, int devtype, proc_t p)
 	if (cookie != NULL) {
 		owner_ops(dev)->close(cookie);
 		sSlots[PD_DRI_SLOT(dev)] = NULL;
+		selthreadclear(&sSel[PD_DRI_SLOT(dev)]);
 	}
 	return 0;
 }
@@ -154,7 +162,18 @@ dri_select(dev_t dev, int which, void *wql, proc_t p)
 
 	if (cookie == NULL)
 		return 0;
-	return owner_ops(dev)->poll(cookie, which, wql);
+	// recorded first, so an event between the check and the sleep still wakes it
+	selrecord(p, &sSel[PD_DRI_SLOT(dev)], wql);
+	return owner_ops(dev)->poll(cookie, which, (void *)(uintptr_t)PD_DRI_SLOT(dev));
+}
+
+extern "C" void
+pd_dri_wakeup(void *waker)
+{
+	uintptr_t slot = (uintptr_t)waker;
+
+	if (slot > 0 && slot < PD_DRI_SLOTS)
+		selwakeup(&sSel[slot]);
 }
 
 static int
@@ -196,6 +215,8 @@ pd_dri_register(const struct pd_dri_ops *ops)
 		sMajor = cdevsw_add(-1, &sDriCdevsw);
 		if (sMajor < 0)
 			return ENXIO;
+		// kqueue on a node goes through select, as wayland's event loop watches the drm fd
+		cdevsw_setkqueueok(sMajor, &sDriCdevsw, CDEVSW_SELECT_KQUEUE);
 		pd_cdev_mmap_register(sMajor, dri_mmap_pages);
 		IOLog("pd_dri: character major %d\n", sMajor);
 	}

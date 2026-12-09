@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include "PDRiscvCPU.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>

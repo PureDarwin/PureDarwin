@@ -32,6 +32,8 @@
 		<string>11.2</string>
 		<key>com.apple.kpi.mach</key>
 		<string>11.2</string>
+		<key>com.apple.kpi.private</key>
+		<string>11.2</string>
 	</dict>
 </dict>
 </plist>

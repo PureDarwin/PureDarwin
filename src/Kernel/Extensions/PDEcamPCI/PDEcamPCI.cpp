@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #include "PDEcamPCI.h"
 
 #include <IOKit/IOLib.h>

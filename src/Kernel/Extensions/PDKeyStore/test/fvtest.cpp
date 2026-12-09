@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 // host tests for PDKeyStoreFV: DER shapes against a macOS 26 VM, key wrap and PBKDF2 against OpenSSL
 // build: c++ -I shim -I .. fvtest.cpp ../PDKeyStoreFV.cpp -lcrypto -o fvtest
 #include <stdio.h>

@@ -54,6 +54,7 @@ extern "C" {
 #include <IOKit/IOBSD.h>
 #include <IOKit/network/IONetworkInterface.h>
 #include <IOKit/network/IONetworkController.h>
+#include <IOKit/network/IOOutputQueue.h>
 #include "IONetworkUserClient.h"
 #include "IONetworkStack.h"
 #include "IONetworkTypesPrivate.h"
@@ -1507,8 +1508,22 @@ int IONetworkInterface::if_output( ifnet_t ifp, mbuf_t m )
 	if(self->_outputFilterFunc)
 		self->feedPacketOutputTap(m);
 
-	// Forward the packet to the registered output packet handler.
-	return ((self->_outTarget)->*(self->_outAction))(m, 0);
+	// Forward the packet to the registered output packet handler. Its result is an
+	// IOOutputQueue status, not an errno: returned as is, a dropped packet (1) reached
+	// the socket as EPERM and reset TCP connections. A drop is a lost packet TCP recovers
+	// from. A stall without an output queue leaves the mbuf with us, so free it and
+	// report ENOBUFS, which TCP also treats as transient.
+	UInt32 status = ((self->_outTarget)->*(self->_outAction))(m, 0);
+	switch (status & kIOOutputStatusMask) {
+	case kIOOutputStatusAccepted:
+	case kIOOutputStatusDropped:
+		return 0;
+	case kIOOutputStatusRetry:
+		mbuf_freem(m);
+		return ENOBUFS;
+	default:
+		return 0;
+	}
 }
 
 //------------------------------------------------------------------------------

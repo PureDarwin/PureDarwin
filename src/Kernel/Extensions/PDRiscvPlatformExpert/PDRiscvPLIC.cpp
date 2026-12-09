@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the risc-v platform-level interrupt controller as an IOInterruptController
 // register layout from the risc-v plic specification
 

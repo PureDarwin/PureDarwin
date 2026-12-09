@@ -8,5 +8,7 @@
 void PDSun50iWatchdog_start(void);
 // the same for a board whose imported device tree names an allwinner wdt-v103 (a733)
 void PDSun50iWatchdog_startFromDeviceTree(void);
+void PDSun50iWatchdog_reset(void);
+void PDSun50iWatchdog_arm(void);
 
 #endif

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 /*
  * Qualcomm TLMM (top-level mode mux)
  */

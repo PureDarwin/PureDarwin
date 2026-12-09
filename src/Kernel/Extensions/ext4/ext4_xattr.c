@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * Extended attributes, the Linux ext4 layout. In the inode, after the 128 byte
  * base inode and i_extra_isize, sits a 4 byte magic, then the entries, with

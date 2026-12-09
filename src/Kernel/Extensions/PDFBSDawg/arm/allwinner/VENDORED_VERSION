@@ -1,0 +1,4 @@
+freebsd-src b50c2ed425e85abfc652f7c5b7d6e2f8537727a1 (main, 2026-12-05)
+https://github.com/freebsd/freebsd-src/tree/b50c2ed425e85abfc652f7c5b7d6e2f8537727a1/sys/arm/allwinner
+files: sys/arm/allwinner/if_awg.c if_awgreg.h, unmodified
+last commit touching sys/arm/allwinner/if_awg.c at that point: 512342998935242b65352654191e6f6f3ca7c78f

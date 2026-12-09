@@ -86,6 +86,7 @@ private:
     IOInterruptEventSource * fInterruptSource;
     bool                  fInterruptsEnabled;  /* false => issueCommand falls back to pure polling */
     uint32_t              fWaitChannel;        /* IOLockSleep/Wakeup event address, no real content */
+    bool                  fS64A;               /* CAP.S64A: PRDs may point above 4 GiB */
     bool                  fCommandBusy;        /* a command owns slot 0 + dmaBuf, even while its issuer sleeps */
     /* One nub per populated SATA port (indexed like fPorts) -- the storage
      * stack (GPT scheme + AppleFileSystemDriver's boot-uuid match) picks the
@@ -111,13 +112,23 @@ private:
     bool rebasePort(PortState &portState);
     bool waitWhileBusy(uint32_t port, uint32_t timeoutMs);
 
+    /* With sg/nsg the HBA moves the data straight to or from those physical
+     * ranges and buffer must be NULL, otherwise it goes through the port's
+     * 16 KiB bounce area. */
     bool issueCommand(PortState  &portState,
                       uint8_t     ataCommand,
                       uint64_t    lba,
                       uint16_t    sectorCount,
                       void      * buffer,
                       uint32_t    byteCount,
-                      bool        write);
+                      bool        write,
+                      const AHCIPhysRegionDesc *sg = NULL,
+                      uint32_t    nsg = 0);
+
+    uint32_t buildSG(IOMemoryDescriptor *buffer, uint64_t offset, uint32_t bytes,
+                     AHCIPhysRegionDesc *sg, uint32_t *nsg) const;
+    IOReturn doTransfer(uint32_t portIndex, uint64_t lba, uint32_t sectors,
+                        IOMemoryDescriptor *buffer, uint64_t bufOff, bool write);
 
     bool identifyDevice(PortState &portState, uint16_t *identifyWords512);
 

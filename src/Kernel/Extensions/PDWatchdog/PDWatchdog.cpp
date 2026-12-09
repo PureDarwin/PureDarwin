@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // IOWatchdog service for watchdogd. The client interface is being learned by observation:
 // every external method call is logged and answered with success
 

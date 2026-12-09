@@ -61,6 +61,8 @@ private:
     char fRevisionStr[5];
 
     bool scsiInquiry();
+    bool scsiModeSenseWP(bool *wp);
+    bool fWriteProtected;
     bool scsiReadCapacity10();
     bool scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
                          UInt64 bufOff, bool write);

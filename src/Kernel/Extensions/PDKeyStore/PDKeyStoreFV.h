@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 // FileVault verifier blobs as opendirectoryd sees them: DER, the volume key wrapped under a
 // password key. No IOKit here so the host tests can build it
 #ifndef PDKEYSTOREFV_H

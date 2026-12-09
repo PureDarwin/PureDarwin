@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 #ifndef PD_QCOM_GENI_I2C_H
 #define PD_QCOM_GENI_I2C_H
 

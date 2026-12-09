@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 #include "apfs.h"
 #include "apfs_kpi.h"
@@ -86,6 +86,58 @@ apfs_init(__unused struct vfsconf *vfsp)
 	return 0;
 }
 
+// an unclean end can leave chunk counts behind the bitmaps: rebuild them before anything allocates.
+// Called with the container lock held
+static void
+apfs_reconcile(struct apfs_mount *amp)
+{
+	uint32_t fixed = 0;
+	int64_t delta = 0;
+	int rerr;
+
+	if (amp->rw == NULL || amp->rdonly || amp->cont->c_reconciled)
+		return;
+	rerr = apfsrw_spaceman_reconcile(amp->rw, &fixed, &delta);
+	amp->cont->c_reconciled = 1;
+	if (rerr != APFSRW_OK || fixed != 0)
+		printf("apfs: space manager reconcile: %s, %u chunks corrected, free count %+lld\n",
+		    apfsrw_strerror(rerr), fixed, (long long)delta);
+}
+
+// a read-only mount made writable, as the root volume is once boot has checked it
+static int
+apfs_upgrade(struct mount *mp, vfs_context_t ctx)
+{
+	struct apfs_mount *amp = vfs_fsprivate(mp);
+	struct apfsrw *rw = NULL;
+	uint32_t writable = 1;
+	int error;
+
+	if (amp == NULL || !amp->rdonly)
+		return 0;
+	if (VNOP_IOCTL(amp->devvp, DKIOCISWRITABLE, (caddr_t)&writable, 0, ctx) == 0 && !writable)
+		return EROFS;
+	error = VNOP_OPEN(amp->devvp, FREAD | FWRITE, ctx);
+	if (error)
+		return error;
+	apfs_lock_enter(amp->cont);
+	if (apfsrw_open_kernel(&amp->cont->c_rw_dev, amp->block_count, 1, 0, amp->vol_slot, &rw) != 0) {
+		apfs_lock_exit(amp->cont);
+		(void)VNOP_CLOSE(amp->devvp, FREAD | FWRITE, ctx);
+		return EIO;
+	}
+	if (amp->rw != NULL)
+		apfsrw_close(amp->rw);
+	amp->rw = rw;
+	amp->rdonly = 0;
+	apfs_reconcile(amp);
+	apfs_lock_exit(amp->cont);
+	(void)VNOP_CLOSE(amp->devvp, amp->dev_oflags, ctx);
+	amp->dev_oflags = FREAD | FWRITE;
+	APFSLOG("volume slot %u now read-write", amp->vol_slot);
+	return 0;
+}
+
 static int
 apfs_mount(struct mount *mp, vnode_t devvp, user_addr_t data,
     vfs_context_t ctx)
@@ -93,7 +145,7 @@ apfs_mount(struct mount *mp, vnode_t devvp, user_addr_t data,
 	int error;
 
 	if (vfs_isupdate(mp))
-		return 0;
+		return vfs_iswriteupgrade(mp) ? apfs_upgrade(mp, ctx) : 0;
 	if (devvp != NULLVP)
 		return apfs_mount_dev(mp, devvp, 0, ctx);
 	error = apfs_open_fspec(data, &devvp, ctx);
@@ -183,9 +235,18 @@ apfs_mount_dev_ref(struct mount *mp, vnode_t devvp, int own_devvp_ref,
 	amp->own_devvp = own_devvp_ref;
 	amp->io_devvp = devvp;
 	amp->dev = vnode_specrdev(devvp);
-	error = VNOP_OPEN(devvp, FREAD | FWRITE, ctx);
+	// read-only when asked, or when the media takes no writes, such as a compressed disk image.
+	// The root volume comes in read-only and nothing at boot upgrades it, so it stays writable
+	{
+		uint32_t writable = 1;
+
+		amp->rdonly = (vfs_isrdonly(mp) && !(vfs_flags(mp) & MNT_ROOTFS)) ||
+		    (VNOP_IOCTL(devvp, DKIOCISWRITABLE, (caddr_t)&writable, 0, ctx) == 0 && !writable);
+	}
+	amp->dev_oflags = amp->rdonly ? FREAD : FREAD | FWRITE;
+	error = VNOP_OPEN(devvp, amp->dev_oflags, ctx);
 	if (error) {
-		APFSLOG("device open for write failed: %d", error);
+		APFSLOG("device open failed: %d", error);
 		goto fail;
 	}
 	amp->dev_opened = 1;
@@ -215,22 +276,13 @@ apfs_mount_dev_ref(struct mount *mp, vnode_t devvp, int own_devvp_ref,
 		error = apfs_probe_container(amp, ctx);
 	if (error == 0)
 		error = apfs_load_volume(amp, ctx);
-	if (error == 0 && apfsrw_open_kernel(&amp->cont->c_rw_dev, amp->block_count, 1, 0,
+	if (error == 0 && apfsrw_open_kernel(&amp->cont->c_rw_dev, amp->block_count, !amp->rdonly, 0,
 	    amp->vol_slot, &amp->rw) != 0) {
 		APFSLOG("apfsrw_open_kernel failed");
 		amp->rw = NULL;
 	}
-	// an unclean end can leave chunk counts behind the bitmaps: rebuild them before anything allocates
-	if (error == 0 && amp->rw != NULL && !amp->cont->c_reconciled) {
-		uint32_t fixed = 0;
-		int64_t delta = 0;
-		int rerr = apfsrw_spaceman_reconcile(amp->rw, &fixed, &delta);
-
-		amp->cont->c_reconciled = 1;
-		if (rerr != APFSRW_OK || fixed != 0)
-			printf("apfs: space manager reconcile: %s, %u chunks corrected, free count %+lld\n",
-			    apfsrw_strerror(rerr), fixed, (long long)delta);
-	}
+	if (error == 0)
+		apfs_reconcile(amp);
 	amp->seen_generation = amp->cont->c_generation;
 	apfs_lock_exit(amp->cont);
 	if (error)
@@ -253,7 +305,10 @@ apfs_mount_dev_ref(struct mount *mp, vnode_t devvp, int own_devvp_ref,
 	vfs_setflags(mp, MNT_LOCAL);
 	// Advisory locks are handled in the VFS (lf_advlock)
 	vfs_setlocklocal(mp);
-	vfs_clearflags(mp, MNT_RDONLY);
+	if (amp->rdonly)
+		vfs_setflags(mp, MNT_RDONLY);
+	else
+		vfs_clearflags(mp, MNT_RDONLY);
 
 	sfs = vfs_statfs(mp);
 	sfs->f_bsize = amp->block_size;
@@ -302,7 +357,7 @@ apfs_mount_dev_ref(struct mount *mp, vnode_t devvp, int own_devvp_ref,
 	sfs->f_fsid.val[1] = (int32_t)vfs_typenum(mp);
 	strlcpy(sfs->f_fstypename, APFS_MODULE_NAME, sizeof(sfs->f_fstypename));
 
-	APFSLOG("mounted volume slot %u read-write%s", amp->vol_slot,
+	APFSLOG("mounted volume slot %u %s%s", amp->vol_slot, amp->rdonly ? "read-only" : "read-write",
 	    amp->vol_group ? ", volume group" : "");
 	return 0;
 
@@ -312,7 +367,7 @@ fail:
 	if (amp->cont != NULL)
 		apfs_container_detach(amp);
 	if (amp->dev_opened) {
-		(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
+		(void)VNOP_CLOSE(devvp, amp->dev_oflags, ctx);
 		amp->dev_opened = 0;
 	}
 	IOLockFree(amp->am_hash_lock);
@@ -843,7 +898,7 @@ apfs_view_sync(struct apfs_mount *amp, int write)
 		c->c_st_reload_abs += mach_absolute_time() - t0;
 		c->c_st_reloads++;
 	}
-	if (write && c->c_batch_amp == NULL && amp->rw != NULL &&
+	if (write && c->c_batch_amp == NULL && amp->rw != NULL && !amp->rdonly &&
 	    apfsrw_batch_begin(amp->rw) == APFSRW_OK)
 		c->c_batch_amp = amp;
 }
@@ -1496,7 +1551,7 @@ apfs_unmount(struct mount *mp, int mntflags, vfs_context_t ctx)
 		APFS_HALT_STEP(mp, "container detached");
 		if (amp->devvp) {
 			if (amp->dev_opened) {
-				(void)VNOP_CLOSE(amp->devvp, FREAD | FWRITE, ctx);
+				(void)VNOP_CLOSE(amp->devvp, amp->dev_oflags, ctx);
 				amp->dev_opened = 0;
 			}
 			if (amp->own_devvp)

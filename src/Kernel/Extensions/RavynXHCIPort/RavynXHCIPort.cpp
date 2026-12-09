@@ -3,7 +3,7 @@
  * (bulk-only transport) enumeration.
  *
  * Copyright (C) 2026 ravynOS Project. All rights reserved.
- * Copyright (c) 2026 The PureDarwin Project (Vali0004). Written for PureDarwin
+ * Copyright (c) 2026 The PureDarwin Project. Written for PureDarwin
  * from the structure of ravynOS's RavynAHCIPort, and contributed to ravynOS.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -317,10 +317,11 @@ mapBARFromConfig(IOPCIDevice         * provider,
     return true;
 }
 
-#define kA733Compatible     "allwinner,sunxi-plat-dwc3"
 // a dwc3 core, published by the platform expert from inside its vendor wrapper
 #define kDWC3Compatible     "snps,dwc3"
 #define kTegraXHCIName      "pd,tegra210-xhci"
+// the allwinner a733's usb3.1 wrapper node, its dwc3 is a child the platform expert does not publish
+#define kA733DWC3Compatible "allwinner,sunxi-plat-dwc3"
 
 static bool
 isCompatible(IOService *provider, const char *compat)
@@ -336,58 +337,13 @@ IOService *
 RavynXHCIPort::probe(IOService *provider, SInt32 *score)
 {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
-    if (!pci && !isCompatible(provider, kA733Compatible) && !isCompatible(provider, kDWC3Compatible) &&
+    if (!pci && !isCompatible(provider, kDWC3Compatible) &&
+        !isCompatible(provider, kA733DWC3Compatible) &&
         strcmp(provider->getName(), kTegraXHCIName) != 0)
         return NULL;
     if (score) *score += 1000;
     return super::probe(provider, score);
 }
-
-// a733 soc blocks used to bring up dwc3 in host mode, values read back from the bsp kernel
-#define kA733CCUPhys        0x02002000ULL
-#define kA733PCKPhys        0x07060000ULL   // pck-600, one ppu per domain at domain << 12
-#define kPCK_PCIE           7               // the usb/pcie bus master sits in this one
-#define kPCK_USB2           8
-#define kA733RPIOPhys       0x07025000ULL
-#define kA733RCCUPhys       0x07010000ULL
-#define kRCCU_VDD_GATING    0x250           // bit 3 isolates sys from usb, bit 8 usb from cpus
-#define kA733DWC3Phys       0x06a00000ULL
-#define kA733DWC3Len        0x00100000ULL
-#define kA733U2PHYPhys      0x06b00000ULL
-#define kA733SerdesPhys     0x06c00000ULL   // hsi subsystem top: the usb3.1 controller's bus clocks
-#define kSUBSYS_USB3P1_BGR  0x0008
-#define kUSB3P1_PIPE_SEL    (1U << 20)      // usb2-only: pipe clock from the ccu's usb2-u2-pipe
-#define kUSB3P1_ACLK_EN     (1U << 17)
-#define kUSB3P1_HCLK_EN     (1U << 16)
-#define kUSB3P1_U2PHY_RSTN  (1U << 4)
-#define kCCU_SERDES_CFG     0x13c0
-#define kCCU_SERDES_RST     0x13c4
-
-#define kCCU_AHB_GATE       0x5c0
-#define kCCU_AHB_KEY        0x010000ffU
-#define kCCU_AHB_USB        (1U << 9)
-#define kCCU_MBUS_GATE      0x5e0
-#define kCCU_MBUS_KEY       0x41055800U
-#define kCCU_MBUS_USB       (3U << 28)
-#define kCCU_MSI_LITE2      0x5a4
-#define kCCU_MSI_LITE2_RST  (3U << 16)
-#define kCCU_USB_REF        0x1340
-#define kCCU_USB2_U2_REF    0x1348
-#define kCCU_USB2_SUSPEND   0x1350
-#define kCCU_USB2_MF        0x1354
-#define kCCU_USB2_RST       0x135c
-#define kCCU_USB2_U2_PIPE   0x1364
-#define kCCU_CLK_ON         (1U << 31)
-
-#define kPPU_PWPR           0x000
-#define kPPU_PWSR           0x008
-#define kPPU_ON             0x8U
-
-#define kU2PHY_PHYCTL       0x10
-#define kU2PHY_SIDDQ        (1U << 3)
-#define kU2PHY_VBUSVLDEXT   (1U << 5)
-#define kU2PHY_OTGDISABLE   (1U << 10)
-#define kU2PHY_PHYTUNE      0x18
 
 #define kDWC3_GCTL          0xc110
 #define kDWC3_GCTL_PRTCAP(v)    (((v) >> 12) & 3)   // port compat direction, 1 = host
@@ -395,163 +351,6 @@ RavynXHCIPort::probe(IOService *provider, SInt32 *score)
 #define kDWC3_USB31_ID      0x3331                  // GSNPSID[31:16] of a DWC_usb31 core
 #define kDWC3_GUSB2PHYCFG   0xc200
 #define kDWC3_GUSB3PIPECTL  0xc2c0
-#define kDWC3_DCTL          0xc704
-#define kDWC3_DCTL_CSFTRST  (1U << 30)
-
-volatile UInt32 *RavynXHCIPort::mapSoC(UInt64 phys, UInt64 len, int idx)
-{
-    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(phys, len, kIODirectionInOut);
-
-    if (!md) return NULL;
-    fSoCMaps[idx] = md->map(kIOMapAnywhere | kIOMapInhibitCache);
-    md->release();
-    if (!fSoCMaps[idx]) return NULL;
-    return (volatile UInt32 *)fSoCMaps[idx]->getVirtualAddress();
-}
-
-// power domain, clocks, reset, vbus and the usb2 phy, then dwc3 in host mode. the
-// combo phy (superspeed) stays off, so devices link at high speed on the usb2 port
-bool RavynXHCIPort::startA733(IOService *provider)
-{
-    volatile UInt32 *ccu = mapSoC(kA733CCUPhys, 0x2000, 0);
-    volatile UInt32 *pck = mapSoC(kA733PCKPhys, 0xb000, 1);
-    volatile UInt32 *rpio = mapSoC(kA733RPIOPhys, 0x1000, 2);
-    volatile UInt32 *u2 = mapSoC(kA733U2PHYPhys, 0x1000, 3);
-    volatile UInt32 *rccu = mapSoC(kA733RCCUPhys, 0x1000, 4);
-
-    if (!ccu || !pck || !rpio || !u2 || !rccu) {
-        XHCI_Log("a733: cannot map the soc blocks");
-        return false;
-    }
-    XHCI_Log("a733: before pcie ppu %08x usb2 ppu %08x ahb=%08x mbus=%08x mf=%08x rst=%08x pl8 cfg=%08x dat=%08x",
-            pck[((kPCK_PCIE << 12) + kPPU_PWSR) / 4], pck[((kPCK_USB2 << 12) + kPPU_PWSR) / 4],
-            ccu[kCCU_AHB_GATE / 4], ccu[kCCU_MBUS_GATE / 4],
-            ccu[kCCU_USB2_MF / 4], ccu[kCCU_USB2_RST / 4], rpio[1], rpio[4]);
-
-    XHCI_Log("a733: r-ccu vdd gating %08x", rccu[kRCCU_VDD_GATING / 4]);
-    rccu[kRCCU_VDD_GATING / 4] = rccu[kRCCU_VDD_GATING / 4] & ~((1U << 3) | (1U << 8));
-
-    // usb0-vbus is PL8, an output driven high
-    rpio[1] = (rpio[1] & ~0xfU) | 0x1U;
-    rpio[4] |= (1U << 8);
-    fVbusOnAt = mach_absolute_time();
-
-    for (int d = kPCK_PCIE; d <= kPCK_USB2; d++) {
-        volatile UInt32 *ppu = pck + ((d << 12) / 4);
-
-        if ((ppu[kPPU_PWSR / 4] & 0xf) != kPPU_ON) {
-            ppu[0x170 / 4] = 0x1f1f1f;
-            ppu[0x174 / 4] = 0x1f1f;
-            ppu[0xc00 / 4] = 0x8080808;
-            ppu[0xc04 / 4] = 0x808;
-            ppu[0xc10 / 4] = 0x8;
-            ppu[kPPU_PWPR / 4] = (ppu[kPPU_PWPR / 4] & ~0xfU) | kPPU_ON;
-            for (int i = 0; i < 100 && (ppu[kPPU_PWSR / 4] & 0xf) != kPPU_ON; i++) {
-                IODelay(10);
-            }
-        }
-        if ((ppu[kPPU_PWSR / 4] & 0xf) != kPPU_ON) {
-            XHCI_Log("a733: power domain %d stays off, status %08x", d, ppu[kPPU_PWSR / 4]);
-            return false;
-        }
-    }
-
-    // the controller's bus path: msi-lite2 resets, the usb ahb and mbus gates, then its clocks
-    ccu[kCCU_MSI_LITE2 / 4] = ccu[kCCU_MSI_LITE2 / 4] | kCCU_MSI_LITE2_RST;
-    ccu[kCCU_AHB_GATE / 4] = ccu[kCCU_AHB_GATE / 4] | kCCU_AHB_KEY | kCCU_AHB_USB;
-    ccu[kCCU_MBUS_GATE / 4] = ccu[kCCU_MBUS_GATE / 4] | kCCU_MBUS_KEY | kCCU_MBUS_USB;
-    ccu[kCCU_USB_REF / 4] = kCCU_CLK_ON;
-    ccu[kCCU_USB2_U2_REF / 4] = kCCU_CLK_ON;
-    ccu[kCCU_USB2_SUSPEND / 4] = kCCU_CLK_ON | (1U << 24);
-    ccu[kCCU_USB2_MF / 4] = kCCU_CLK_ON;
-    IODelay(10);
-    ccu[kCCU_USB2_RST / 4] = ccu[kCCU_USB2_RST / 4] | (1U << 16);
-
-    // serdes cfg clock (pll-peri0-600m / 6) and reset, then the controller's gates in its top block
-    ccu[kCCU_SERDES_CFG / 4] = kCCU_CLK_ON | (1U << 24) | 5;
-    IODelay(10);
-    ccu[kCCU_SERDES_RST / 4] = ccu[kCCU_SERDES_RST / 4] | (1U << 16);
-    IODelay(100);
-    volatile UInt32 *hsi = mapSoC(kA733SerdesPhys, 0x1000, 5);
-    if (!hsi) {
-        XHCI_Log("a733: cannot map the serdes top");
-        return false;
-    }
-    // no combo phy: the controller's pipe clock comes from pll-peri0-480m / 4
-    ccu[kCCU_USB2_U2_PIPE / 4] = kCCU_CLK_ON | (1U << 24) | 3;
-    IODelay(10);
-    // the usb2 phy stays in reset until it is powered up below
-    hsi[kSUBSYS_USB3P1_BGR / 4] = (hsi[kSUBSYS_USB3P1_BGR / 4] & ~kUSB3P1_U2PHY_RSTN) | kUSB3P1_ACLK_EN |
-                                  kUSB3P1_HCLK_EN | kUSB3P1_PIPE_SEL;
-    IODelay(100);
-    XHCI_Log("a733: serdes clk %08x rst %08x, usb3p1 bgr %08x", ccu[kCCU_SERDES_CFG / 4],
-            ccu[kCCU_SERDES_RST / 4], hsi[kSUBSYS_USB3P1_BGR / 4]);
-
-    fBARDesc = IOMemoryDescriptor::withPhysicalAddress(kA733DWC3Phys, kA733DWC3Len, kIODirectionInOut);
-    fBARMap = fBARDesc ? fBARDesc->map(kIOMapAnywhere | kIOMapInhibitCache) : NULL;
-    if (!fBARMap) {
-        XHCI_Log("a733: cannot map dwc3");
-        return false;
-    }
-    volatile UInt32 *dwc = (volatile UInt32 *)fBARMap->getVirtualAddress();
-    // a host left running across a reset keeps walking its rings in memory this kernel now owns
-    {
-        UInt32 capLen = dwc[0] & 0xff;
-
-        if (capLen >= 0x20 && capLen < 0x100) {
-            volatile UInt32 *op = (volatile UInt32 *)((volatile UInt8 *)dwc + capLen);
-
-            if (op[XHCI_USBCMD / 4] & XHCI_USBCMD_RS) {
-                op[XHCI_USBCMD / 4] = op[XHCI_USBCMD / 4] & ~(XHCI_USBCMD_RS | XHCI_USBCMD_INTE);
-                for (int i = 0; i < 2000 && !(op[XHCI_USBSTS / 4] & XHCI_USBSTS_HCH); i++) {
-                    IODelay(10);
-                }
-                XHCI_Log("a733: host found running, halted (USBSTS %08x)", op[XHCI_USBSTS / 4]);
-            }
-        }
-    }
-    XHCI_Log("a733: msi-lite %08x %08x %08x ref %08x %08x suspend %08x mf %08x rst %08x GSNPSID=%08x",
-            ccu[0x594 / 4], ccu[0x59c / 4], ccu[kCCU_MSI_LITE2 / 4], ccu[kCCU_USB_REF / 4],
-            ccu[kCCU_USB2_U2_REF / 4], ccu[kCCU_USB2_SUSPEND / 4], ccu[kCCU_USB2_MF / 4],
-            ccu[kCCU_USB2_RST / 4], dwc[0xc120 / 4]);
-    if (dwc[0xc120 / 4] == 0) {
-        XHCI_Log("a733: dwc3 does not answer, leaving it alone");
-        return false;
-    }
-
-    u2[kU2PHY_PHYCTL / 4] = (u2[kU2PHY_PHYCTL / 4] & ~kU2PHY_SIDDQ) | kU2PHY_OTGDISABLE | kU2PHY_VBUSVLDEXT;
-    u2[kU2PHY_PHYTUNE / 4] = 0x143338d6;
-    IOSleep(1);
-    hsi[kSUBSYS_USB3P1_BGR / 4] = hsi[kSUBSYS_USB3P1_BGR / 4] | kUSB3P1_U2PHY_RSTN;
-    IOSleep(10);
-
-    // linux's values: utmi 8-bit and no phy suspend on either port
-    dwc[kDWC3_GUSB2PHYCFG / 4] = 0x02102400;
-    dwc[kDWC3_GUSB3PIPECTL / 4] = 0x01001102;
-    IOSleep(10);
-
-    // core soft reset through DCTL, then the host role
-    XHCI_Log("a733: u2 pipe clk %08x, u2phy iscr %08x phyctl %08x tune %08x",
-            ccu[kCCU_USB2_U2_PIPE / 4], u2[0], u2[kU2PHY_PHYCTL / 4], u2[kU2PHY_PHYTUNE / 4]);
-    dwc[kDWC3_DCTL / 4] = dwc[kDWC3_DCTL / 4] | kDWC3_DCTL_CSFTRST;
-    for (int i = 0; i < 100 && (dwc[kDWC3_DCTL / 4] & kDWC3_DCTL_CSFTRST); i++) {
-        IOSleep(1);
-    }
-    if (dwc[kDWC3_DCTL / 4] & kDWC3_DCTL_CSFTRST) {
-        // the core leaves reset only once the usb2 phy's utmi clock runs
-        XHCI_Log("a733: soft reset stuck, no utmi clock (DCTL %08x GSTS %08x iscr %08x)",
-                dwc[kDWC3_DCTL / 4], dwc[0xc118 / 4], u2[0]);
-        return false;
-    }
-    IOSleep(10);
-    dwc[kDWC3_GCTL / 4] = 0x30c11005;
-    IOSleep(10);
-
-    XHCI_Log("a733: u2phy=%08x GCTL=%08x GUSB2PHYCFG=%08x GUSB3PIPECTL=%08x DCTL=%08x GSTS=%08x LTSSM=%08x",
-            u2[kU2PHY_PHYCTL / 4], dwc[kDWC3_GCTL / 4], dwc[kDWC3_GUSB2PHYCFG / 4],
-            dwc[kDWC3_GUSB3PIPECTL / 4], dwc[kDWC3_DCTL / 4], dwc[0xc118 / 4], dwc[0xc164 / 4]);
-    return true;
-}
 
 #define kInterruptControllerWaitNS (5ULL * 1000 * 1000 * 1000)
 
@@ -613,6 +412,171 @@ bool RavynXHCIPort::startDWC3(IOService *provider)
     else
         fPlatformInterrupt = true;
     return true;
+}
+
+// allwinner a733 usb3.1 drd (dwc3) as a usb2-only host. register facts: A733 user manual v1.00
+// (UM) and the arm pck-600 trm r0p4 (PPU registers). dwc3 global bits: FreeBSD dwc3.h (BSD-2).
+// order: power domain, serdes subsystem reset and config clock, the controller's ccu clocks and
+// reset, the subsystem's bus clocks and pipe clock select, usb2 phy power-up, phy reset release,
+// then a dwc3 core soft reset into host mode. reset before gate follows UM 4.1.4.4
+#define kA733DRDPhys        0x06A00000ULL   // UM 18.4.4.1 USB3P1_DRD, xhci at +0, dwc3 globals at +0xc100
+#define kA733DRDLen         0x00100000ULL
+#define kA733U2PHYPhys      0x06B00000ULL   // UM 18.4.5, usb2 phy application registers
+#define kA733SubsysPhys     0x06C00000ULL   // UM 18.2.5 SERDES_SUBSYS_APP
+#define kA733CCUPhys        0x02002000ULL
+#define kA733PPUPhys        0x07060000ULL   // UM memory map, one pck-600 ppu per 4 KB
+// the dwc3 node's power-domains cell in the board's device tree is 8
+#define kA733PPUDomain      8
+#define kPPU_PWPR           0x000           // pck-600 trm table 3-1
+#define kPPU_PWSR           0x008
+#define kPPU_ON             0x8u            // read back on the board for powered domains
+// ccu, UM 4.1.6.199-209 and 4.1.6.82/83
+#define kCCU_AHB_MAT        0x05c0
+#define kAHB_SERDES         (1u << 8)
+#define kCCU_MBUS_MAT       0x05e0
+#define kMBUS_SERDES        (1u << 28)
+#define kCCU_USB2_U2_REF    0x1348          // 31 gate, 26:24 src 0 = 24 MHz
+#define kCCU_USB2_SUSPEND   0x1350          // 31 gate, 24 src 1 = 24 MHz
+#define kCCU_USB2_MF        0x1354          // 31 gate, 26:24 src 0 = 24 MHz
+#define kCCU_USB2_BGR       0x135c          // 16 reset, 1 = deassert
+#define kCCU_USB2_U2_PIPE   0x1364          // 31 gate, 26:24 src 0 = 24 MHz
+#define kCCU_SERDES_CFG     0x13c0          // 31 gate, 26:24 src 0 = 24 MHz
+#define kCCU_SERDES_BGR     0x13c4          // 16 reset, 1 = deassert
+#define kCCU_GATE           (1u << 31)
+#define kCCU_RST            (1u << 16)
+// SUBSYS_USB3P1_BGR, UM 18.2.6.2
+#define kSUBSYS_USB3P1_BGR  0x0008
+#define kUSB3P1_PIPE_CCU    (1u << 20)      // pipe clock from the ccu, the usb2-only case
+#define kUSB3P1_ACLK_EN     (1u << 17)
+#define kUSB3P1_HCLK_EN     (1u << 16)
+#define kUSB3P1_U2PHY_RSTN  (1u << 4)
+// U2P0_PHYCTL, UM 18.4.5.2 (default 0x0002_2418)
+#define kU2PHY_PHYCTL       0x10
+#define kU2PHY_OTGDISABLE   (1u << 10)
+#define kU2PHY_VBUSVLDEXT   (1u << 5)
+#define kU2PHY_VBUSVLDSEL   (1u << 4)
+#define kU2PHY_SIDDQ        (1u << 3)
+// dwc3 globals, FreeBSD dwc3.h
+#define kDWC3_GCTL_CORESOFTRESET (1u << 11)
+#define kDWC3_GCTL_PRTCAPDIR_MASK (3u << 12)
+#define kDWC3_GCTL_PRTCAP_HOST (1u << 12)
+#define kDWC3_GUSB2PHYCFG_SUSPHY (1u << 6)
+#define kDWC3_GUSB2PHYCFG_ENBLSLPM (1u << 8)
+#define kDWC3_GUSB3PIPECTL_SUSPHY (1u << 17)
+
+static IOMemoryMap *
+a733Map(UInt64 phys, UInt64 len)
+{
+    IODeviceMemory *mem = IODeviceMemory::withRange(phys, len);
+    if (!mem) return NULL;
+    IOMemoryMap *map = mem->map(kIOMapInhibitCache);
+    mem->release();
+    return map;
+}
+
+#define A733_RD(b, o)       (((volatile UInt32 *)(b))[(o) / 4])
+#define A733_WR(b, o, v)    (((volatile UInt32 *)(b))[(o) / 4] = (v))
+
+bool RavynXHCIPort::startA733(IOService *provider)
+{
+    IOMemoryMap *ccuMap = a733Map(kA733CCUPhys, 0x2000);
+    IOMemoryMap *ppuMap = a733Map(kA733PPUPhys + kA733PPUDomain * 0x1000, 0x1000);
+    IOMemoryMap *subMap = a733Map(kA733SubsysPhys, 0x1000);
+    IOMemoryMap *phyMap = a733Map(kA733U2PHYPhys, 0x1000);
+    bool ok = false;
+
+    if (!ccuMap || !ppuMap || !subMap || !phyMap) {
+        XHCI_Log("a733: cannot map the ccu, ppu, subsystem or phy");
+        goto out;
+    }
+    {
+    volatile UInt8 *ccu = (volatile UInt8 *)ccuMap->getVirtualAddress();
+    volatile UInt8 *ppu = (volatile UInt8 *)ppuMap->getVirtualAddress();
+    volatile UInt8 *sub = (volatile UInt8 *)subMap->getVirtualAddress();
+    volatile UInt8 *phy = (volatile UInt8 *)phyMap->getVirtualAddress();
+
+    XHCI_Log("a733: before: ppu%u %08x/%08x ahb %08x mbus %08x serdes %08x/%08x usb2 bgr %08x subsys %08x phyctl %08x",
+             kA733PPUDomain, A733_RD(ppu, kPPU_PWPR), A733_RD(ppu, kPPU_PWSR), A733_RD(ccu, kCCU_AHB_MAT),
+             A733_RD(ccu, kCCU_MBUS_MAT), A733_RD(ccu, kCCU_SERDES_CFG), A733_RD(ccu, kCCU_SERDES_BGR),
+             A733_RD(ccu, kCCU_USB2_BGR), A733_RD(sub, kSUBSYS_USB3P1_BGR), A733_RD(phy, kU2PHY_PHYCTL));
+
+    if ((A733_RD(ppu, kPPU_PWSR) & 0xf) != kPPU_ON) {
+        A733_WR(ppu, kPPU_PWPR, (A733_RD(ppu, kPPU_PWPR) & ~0xfu) | kPPU_ON);
+        for (int i = 0; i < 1000 && (A733_RD(ppu, kPPU_PWSR) & 0xf) != kPPU_ON; i++) IODelay(10);
+        if ((A733_RD(ppu, kPPU_PWSR) & 0xf) != kPPU_ON) {
+            XHCI_Log("a733: power domain %u stays off (%08x)", kA733PPUDomain, A733_RD(ppu, kPPU_PWSR));
+            goto out;
+        }
+    }
+    if ((A733_RD(ccu, kCCU_AHB_MAT) & kAHB_SERDES) == 0 || (A733_RD(ccu, kCCU_MBUS_MAT) & kMBUS_SERDES) == 0) {
+        XHCI_Log("a733: serdes ahb or mbus gate is off, not touching the controller");
+        goto out;
+    }
+
+    // serdes subsystem: reset released, then its config clock (UM 4.1.4.4: reset first, then the gate)
+    A733_WR(ccu, kCCU_SERDES_BGR, A733_RD(ccu, kCCU_SERDES_BGR) | kCCU_RST);
+    A733_WR(ccu, kCCU_SERDES_CFG, kCCU_GATE);
+    // the controller's clocks from 24 MHz, then its reset
+    A733_WR(ccu, kCCU_USB2_U2_REF, kCCU_GATE);
+    A733_WR(ccu, kCCU_USB2_SUSPEND, kCCU_GATE | (1u << 24));
+    A733_WR(ccu, kCCU_USB2_MF, kCCU_GATE);
+    A733_WR(ccu, kCCU_USB2_U2_PIPE, kCCU_GATE);
+    A733_WR(ccu, kCCU_USB2_BGR, A733_RD(ccu, kCCU_USB2_BGR) | kCCU_RST);
+    IODelay(10);
+
+    // subsystem bus clocks with the pipe clock from the ccu, the phy still in reset
+    A733_WR(sub, kSUBSYS_USB3P1_BGR, (A733_RD(sub, kSUBSYS_USB3P1_BGR) & ~((1u << 21) | kUSB3P1_U2PHY_RSTN)) |
+            kUSB3P1_PIPE_CCU | kUSB3P1_ACLK_EN | kUSB3P1_HCLK_EN);
+    IODelay(10);
+
+    // usb2 phy: host, vbus valid from the external comparator source, powered up, then out of reset
+    UInt32 ctl = A733_RD(phy, kU2PHY_PHYCTL);
+    ctl |= kU2PHY_OTGDISABLE | kU2PHY_VBUSVLDEXT | kU2PHY_VBUSVLDSEL;
+    ctl &= ~kU2PHY_SIDDQ;
+    A733_WR(phy, kU2PHY_PHYCTL, ctl);
+    IODelay(100);
+    A733_WR(sub, kSUBSYS_USB3P1_BGR, A733_RD(sub, kSUBSYS_USB3P1_BGR) | kUSB3P1_U2PHY_RSTN);
+    IODelay(1000);
+
+    XHCI_Log("a733: after: serdes %08x/%08x usb2 bgr %08x u2ref %08x pipe %08x subsys %08x phyctl %08x",
+             A733_RD(ccu, kCCU_SERDES_CFG), A733_RD(ccu, kCCU_SERDES_BGR), A733_RD(ccu, kCCU_USB2_BGR),
+             A733_RD(ccu, kCCU_USB2_U2_REF), A733_RD(ccu, kCCU_USB2_U2_PIPE), A733_RD(sub, kSUBSYS_USB3P1_BGR),
+             A733_RD(phy, kU2PHY_PHYCTL));
+    }
+
+    fBARMap = a733Map(kA733DRDPhys, kA733DRDLen);
+    if (!fBARMap) {
+        XHCI_Log("a733: cannot map the controller");
+        goto out;
+    }
+    {
+    volatile UInt32 *dwc = (volatile UInt32 *)fBARMap->getVirtualAddress();
+    UInt32 id = dwc[kDWC3_GSNPSID / 4];
+    XHCI_Log("a733: GSNPSID=%08x GCTL=%08x GUSB2PHYCFG=%08x GUSB3PIPECTL=%08x", id, dwc[kDWC3_GCTL / 4],
+             dwc[kDWC3_GUSB2PHYCFG / 4], dwc[kDWC3_GUSB3PIPECTL / 4]);
+    if ((id >> 16) != kDWC3_USB31_ID) {
+        XHCI_Log("a733: no usb31 core answering");
+        goto out;
+    }
+    // core soft reset into host mode, the phys kept out of suspend
+    dwc[kDWC3_GCTL / 4] |= kDWC3_GCTL_CORESOFTRESET;
+    IODelay(100);
+    dwc[kDWC3_GUSB2PHYCFG / 4] &= ~(kDWC3_GUSB2PHYCFG_SUSPHY | kDWC3_GUSB2PHYCFG_ENBLSLPM);
+    dwc[kDWC3_GUSB3PIPECTL / 4] &= ~kDWC3_GUSB3PIPECTL_SUSPHY;
+    dwc[kDWC3_GCTL / 4] = (dwc[kDWC3_GCTL / 4] & ~(kDWC3_GCTL_PRTCAPDIR_MASK | kDWC3_GCTL_CORESOFTRESET)) |
+                          kDWC3_GCTL_PRTCAP_HOST;
+    IODelay(1000);
+    XHCI_Log("a733: host mode: GCTL=%08x GUSB2PHYCFG=%08x GUSB3PIPECTL=%08x", dwc[kDWC3_GCTL / 4],
+             dwc[kDWC3_GUSB2PHYCFG / 4], dwc[kDWC3_GUSB3PIPECTL / 4]);
+    }
+    XHCI_Log("a733: polled (the dwc3 child node's interrupt is not published)");
+    ok = true;
+out:
+    OSSafeReleaseNULL(ccuMap);
+    OSSafeReleaseNULL(ppuMap);
+    OSSafeReleaseNULL(subMap);
+    OSSafeReleaseNULL(phyMap);
+    return ok;
 }
 
 // tegra x1: PDTegraXUSB has powered the host, set up the pads and started the falcon, its
@@ -716,10 +680,10 @@ bool RavynXHCIPort::start(IOService *provider)
         if (!fBARMap) mapBARFromConfig(fPCI, &fBARDesc, &fBARMap);
     } else if (isCompatible(provider, kDWC3Compatible)) {
         if (!startDWC3(provider)) return false;
+    } else if (isCompatible(provider, kA733DWC3Compatible)) {
+        if (!startA733(provider)) return false;
     } else if (strcmp(provider->getName(), kTegraXHCIName) == 0) {
         if (!startTegra(provider)) return false;
-    } else if (!startA733(provider)) {
-        return false;
     }
     if (!fBARMap) {
         XHCI_Log("Failed to map BAR0!");
@@ -884,7 +848,7 @@ void RavynXHCIPort::stop(IOService *provider)
     super::stop(provider);
 }
 
-// run/stop off, wait for halted, then a host controller reset, and on the a733 vbus goes off too
+// run/stop off, wait for halted, then a host controller reset
 void RavynXHCIPort::quiesce(const char *why)
 {
     UInt32 sts = 0;
@@ -904,11 +868,6 @@ void RavynXHCIPort::quiesce(const char *why)
         }
         dbcResetEnd(dbc);
         sts = opRead32(XHCI_USBSTS);
-    }
-    if (!fPCI && fSoCMaps[2]) {
-        volatile UInt32 *rpio = (volatile UInt32 *)fSoCMaps[2]->getVirtualAddress();
-
-        rpio[4] &= ~(1U << 8);
     }
     IOLog("RavynXHCIPort: quiesced for %s, USBCMD=%08x USBSTS=%08x\n", why,
           fOpRegs ? opRead32(XHCI_USBCMD) : 0, sts);
@@ -956,9 +915,6 @@ void RavynXHCIPort::free()
     if (fEventLock) { IOLockFree(fEventLock); fEventLock = NULL; }
     if (fBARMap) { fBARMap->release(); fBARMap = NULL; }
     if (fBARDesc) { fBARDesc->release(); fBARDesc = NULL; }
-    for (int i = 0; i < 6; i++) {
-        if (fSoCMaps[i]) { fSoCMaps[i]->release(); fSoCMaps[i] = NULL; }
-    }
     if (fProvider) { fProvider->release(); fProvider = NULL; }
     super::free();
 }
@@ -3703,7 +3659,8 @@ UInt32 RavynXHCIPort::microframeIndex()
 
 // endpoint context for isochronous (xhci 1.2 6.2.3): no error count, the interval is a power of two
 // in 125 us steps, a full-speed bInterval counts frames of eight of those
-bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, UInt8 bInterval, UInt8 usbSpeed)
+bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, UInt8 bInterval, UInt8 usbSpeed,
+                                      UInt8 epMult, UInt8 maxBurst, UInt16 bytesPerInterval)
 {
     if (!slotId || slotId >= 64 || !epNum || epNum >= 16)
         return false;
@@ -3711,7 +3668,20 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     if (!sr.inputCtxMem || !sr.deviceCtxMem)
         return false;
     UInt32 dci = epNum * 2 + (in ? 1 : 0);
-    UInt32 size = maxPkt & 0x7ff, mult = (maxPkt >> 11) & 3;
+    UInt32 size = maxPkt & 0x7ff, mult = (maxPkt >> 11) & 3, burst = 0;
+    // the pipe's size already counts a high-speed endpoint's transactions, its mult and burst come apart
+    if (bytesPerInterval && maxPkt) {
+        mult = epMult & 3;
+        burst = usbSpeed == kUSBDeviceSpeedSuper ? maxBurst & 15 : 0;
+        size = usbSpeed == kUSBDeviceSpeedSuper ? maxPkt : maxPkt / (mult + 1);
+        if (size > 1024)
+            size = 1024;
+    }
+    // a high-speed endpoint's extra transactions go in Max Burst Size, Mult is SuperSpeed only (xhci 1.2 6.2.3.4)
+    if (usbSpeed != kUSBDeviceSpeedSuper) {
+        burst = mult;
+        mult = 0;
+    }
 
     // a new alternate setting reopens the pipe, the old ring and its transfers go first
     IOLockLock(fEventLock);
@@ -3752,6 +3722,7 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     be->slotId = slotId;
     be->dci = dci;
     be->maxPkt = size;
+    be->maxBurst = burst;
     be->cycle = 1;
     be->ring[kRingTRBs - 1].param = be->ringMem->getPhysicalAddress();
     be->ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -3761,7 +3732,9 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     if (usbSpeed == kUSBDeviceSpeedFull || usbSpeed == kUSBDeviceSpeedLow)
         interval += 3;
     if (interval > 15) interval = 15;
-    UInt32 esit = size * (mult + 1);
+    UInt32 esit = size * (mult + 1) * (burst + 1);
+    if (bytesPerInterval && bytesPerInterval < esit)
+        esit = bytesPerInterval;
 
     void *ic = sr.inputCtxMem->getBytesNoCopy();
     bzero(ic, inputCtxBytes());
@@ -3771,11 +3744,11 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     if (dci > entries) entries = dci;
     inputSlot(ic)->dword0 = (inputSlot(ic)->dword0 & ~(0x1fU << SLOT_CTX_ENTRIES_SHIFT)) |
                            (entries << SLOT_CTX_ENTRIES_SHIFT);
-    inputEp(ic, dci)->dword0 = (interval << 16) | (mult << 8);
+    inputEp(ic, dci)->dword0 = (interval << 16) | (mult << 8) | ((esit >> 16) << 24);
     inputEp(ic, dci)->dword1 = ((in ? EP_TYPE_ISOCH_IN : EP_TYPE_ISOCH_OUT) << EP_CTX_TYPE_SHIFT) |
-        (size << EP_CTX_MAXPKT_SHIFT);
+        (size << EP_CTX_MAXPKT_SHIFT) | (burst << 8);
     inputEp(ic, dci)->trDequeuePtr = be->ringMem->getPhysicalAddress() | 1;
-    inputEp(ic, dci)->avgTrbLen_maxEsitLo = (esit << 16) | esit;
+    inputEp(ic, dci)->avgTrbLen_maxEsitLo = ((esit & 0xffff) << 16) | (esit & 0xffff);
 
     UInt8 cc = 0;
     UInt32 slotOut = 0;
@@ -3791,7 +3764,8 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     fBulk[slotId][dci] = be;
     OSIncrementAtomic(&fIsochOpen);
     IOLockUnlock(fEventLock);
-    XHCI_Log("isoch: slot=%u ep=%u in=%d maxPkt=%u mult=%u interval=%u ready", slotId, epNum, in, size, mult, interval);
+    XHCI_Log("isoch: slot=%u ep=%u in=%d maxPkt=%u mult=%u burst=%u esit=%u interval=%u ready", slotId, epNum, in, size, mult,
+             burst, esit, interval);
 
     if (!fBulkThreadStarted) {
         thread_t t;
@@ -3856,8 +3830,13 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
         frames[f].frActCount = 0;
         frames[f].frStatus = kIOReturnNotReady;
         td.trbPhys[f] = be->ringMem->getPhysicalAddress() + (UInt64)be->enqueue * sizeof(XHCITRB);
+        // the TD's packets in bursts (xhci 1.2 4.11.2.3): burst count less one, and the last burst's packets less one
+        UInt32 packets = be->maxPkt ? (n + be->maxPkt - 1) / be->maxPkt : 1, per = be->maxBurst + 1u;
+        if (!packets)
+            packets = 1;
+        UInt32 tbc = (packets + per - 1) / per - 1, tlbpc = packets % per ? packets % per - 1 : per - 1;
         pushTRB(be->ring, be->enqueue, be->cycle, kRingTRBs, phys, n,
-                TRB_SET_TYPE(TRB_TYPE_ISOCH) | TRB_IOC | TRB_SIA | (in ? TRB_ISP : 0));
+                TRB_SET_TYPE(TRB_TYPE_ISOCH) | TRB_IOC | TRB_SIA | (in ? TRB_ISP : 0) | ((tbc & 3) << 7) | ((tlbpc & 15) << 16));
         phys += n;
     }
     be->count++;

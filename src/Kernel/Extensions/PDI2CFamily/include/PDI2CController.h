@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 #ifndef PD_I2C_CONTROLLER_H
 #define PD_I2C_CONTROLLER_H
 

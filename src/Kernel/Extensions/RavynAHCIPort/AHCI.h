@@ -150,9 +150,15 @@ struct AHCIPhysRegionDesc {
                                    + AHCI_CMD_TABLE_ACMD_SIZE \
                                    + AHCI_CMD_TABLE_RSVD_SIZE)
 
-/* We use 1 PRD per command during bring-up */
+/* PRDT entries per command table (AHCI 1.3.1 section 4.2.3: up to 65535,
+ * the table follows the 128-byte header). 64 covers a 128 KiB transfer
+ * even when every 4 KiB page of the buffer is physically apart. */
+#define AHCI_MAX_PRDS               64
 #define AHCI_CMD_TABLE_SIZE         (AHCI_CMD_TABLE_PRDT_OFFSET \
-                                   + sizeof(AHCIPhysRegionDesc))
+                                   + AHCI_MAX_PRDS * sizeof(AHCIPhysRegionDesc))
+
+/* Largest single READ/WRITE DMA EXT issued straight from the caller's pages */
+#define AHCI_SG_MAX_BYTES           (128 * 1024)
 
 /* H2D Register FIS */
 struct AHCIFIS_H2D {
@@ -210,7 +216,7 @@ struct AHCIFIS_H2D {
 enum {
     kPortCLBOffset = 0x000,    // Command List: 1 KiB
     kPortFISOffset = 0x400,    // FIS Receive Area: 256 B
-    kPortCTOffset  = 0x800,    // Command Table: aligned to 128 B
+    kPortCTOffset  = 0x800,    // Command Table: aligned to 128 B, 0x480 bytes with 64 PRDs
     kPortDMAOffset = 0x1000,   // DMA bounce buffer: page-aligned
     kPortMemBytes  = 0x5000    // 0x1000 fixed overhead + 16 KiB DMA = 20 KiB
 };

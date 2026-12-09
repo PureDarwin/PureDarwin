@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // single block aes for ccmp, cmac and key wrap, a one block cbc with a zero iv is ecb
 #include "pd80211_compat.h"
 #include <crypto/aes.h>

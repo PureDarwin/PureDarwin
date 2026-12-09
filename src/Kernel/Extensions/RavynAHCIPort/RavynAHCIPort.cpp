@@ -357,6 +357,8 @@ bool RavynAHCIPort::start(IOService *provider)
         ghc = hbaRead32(AHCI_GHC);
     }
 
+    fS64A = (hbaRead32(AHCI_CAP) & AHCI_CAP_S64A) != 0;
+
     /* Try to set up MSI-driven command completion: IOPCIFamily's
      * resolveMSIInterrupts() already ran at nub publish and, if MSI
      * allocation succeeded, wired an interrupt source at index 0 to the
@@ -778,6 +780,12 @@ RavynAHCIPort::rebasePort(PortState &portState)
     uint32_t cmd = portRead32(portState.port, PORT_CMD);
     portWrite32(portState.port, PORT_CMD, cmd | PORT_CMD_ST);
 
+    /* The PxIE=0 above masks the port while it is reset. Without turning it
+     * back on no completion ever raises the MSI, and issueCommand() sleeps
+     * out its full 1 ms deadline for every command. */
+    if (fInterruptsEnabled)
+        portWrite32(portState.port, PORT_IE, 0xFFFFFFFFU);
+
     return true;
 }
 
@@ -804,10 +812,13 @@ RavynAHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
     }
     hbaWrite32(AHCI_IS, is);
 
-    /* issueCommand() re-checks CI/IS itself on wake, so a plain broadcast
-     * (no lock held here) is sufficient - this only ever shortens the
-     * existing 1ms polling cadence, never changes correctness. */
+    /* issueCommand() re-checks CI/IS itself on wake. The wakeup is posted
+     * under fCommandLock: the issuer holds it from its CI check until
+     * IOLockSleepDeadline() drops it, so a completion landing in between
+     * waits for the sleep instead of being lost and costing a full 1 ms. */
+    IOLockLock(fCommandLock);
     IOLockWakeup(fCommandLock, &fWaitChannel, true);
+    IOLockUnlock(fCommandLock);
 }
 
 /*
@@ -839,7 +850,9 @@ RavynAHCIPort::issueCommand(PortState &portState,
                             uint16_t     sectorCount,
                             void     * buffer,
                             uint32_t     byteCount,
-                            bool       write)
+                            bool       write,
+                            const AHCIPhysRegionDesc *sg,
+                            uint32_t     nsg)
 {
     /*
      * byteCount == 0 is a non-data command (FLUSH CACHE EXT and friends): it
@@ -850,7 +863,8 @@ RavynAHCIPort::issueCommand(PortState &portState,
     const bool nonData = (byteCount == 0);
 
     if (!portState.memVirt) return false;
-    if (!nonData && !buffer) return false;
+    if (sg && (nsg == 0 || nsg > AHCI_MAX_PRDS || buffer)) return false;
+    if (!nonData && !buffer && !sg) return false;
 
     /*
      * IOLockSleepDeadline() below drops fCommandLock while a command is in
@@ -883,13 +897,13 @@ RavynAHCIPort::issueCommand(PortState &portState,
     volatile uint8_t *dmaBuf = portState.memVirt + kPortDMAOffset;
 
     const uint32_t dmaCapacity = kPortMemBytes - kPortDMAOffset;
-    if (!nonData && byteCount > dmaCapacity) {
+    if (!nonData && !sg && byteCount > dmaCapacity) {
         AHCI_Log("Command buffer too big: %u (max %u)", byteCount, dmaCapacity);
         unlock();
         return false;
     }
 
-    if (!nonData) {
+    if (!nonData && !sg) {
         if (write)
             bcopy(buffer, (void *)dmaBuf, byteCount);
         else
@@ -902,12 +916,18 @@ RavynAHCIPort::issueCommand(PortState &portState,
     hdr[0].cfl_flags = CMD_HDR_CFL(sizeof(AHCIFIS_H2D) / sizeof(uint32_t));
     if (write)
         hdr[0].cfl_flags |= CMD_HDR_WRITE;
-    hdr[0].prdtl = nonData ? 0 : 1;
+    hdr[0].prdtl = nonData ? 0 : (sg ? nsg : 1);
     hdr[0].prdbc = 0;
     hdr[0].ctba  = (uint32_t)(portState.memPhys + kPortCTOffset);
     hdr[0].ctbau = (uint32_t)((uint64_t)(portState.memPhys + kPortCTOffset) >> 32);
 
-    if (!nonData) {
+    if (sg) {
+        for (uint32_t i = 0; i < nsg; i++) {
+            prd[i].dba  = sg[i].dba;
+            prd[i].dbau = sg[i].dbau;
+            prd[i].dbc  = sg[i].dbc | (i == nsg - 1 ? PRD_DBC_INT : 0);
+        }
+    } else if (!nonData) {
         prd[0].dba  = (uint32_t)(portState.memPhys + kPortDMAOffset);
         prd[0].dbau = (uint32_t)((uint64_t)(portState.memPhys + kPortDMAOffset) >> 32);
         prd[0].dbc  = (byteCount - 1) | PRD_DBC_INT;
@@ -972,10 +992,19 @@ RavynAHCIPort::issueCommand(PortState &portState,
         }
 
         if ((ciNow & 1U) == 0) {
-            if (!nonData && !write)
+            if (!nonData && !write && !sg)
                 bcopy((const void *)dmaBuf, buffer, byteCount);
             unlock();
             return true;
+        }
+
+        /* QEMU and fast SSDs finish most commands within tens of
+         * microseconds: look again briefly before paying for a sleep. */
+        if (i == 0) {
+            for (uint32_t s = 0; s < 25 && (portRead32(portState.port, PORT_CI) & 1U); s++)
+                ahciSpinMicros(2);
+            if ((portRead32(portState.port, PORT_CI) & 1U) == 0)
+                continue;
         }
 
         if (fInterruptsEnabled) {
@@ -1125,113 +1154,148 @@ RavynAHCIPort::flushCache(PortState &portState)
 }
 
 
-/* Transfers larger than the 128 KiB port DMA area are split into multiple
- * commands through a heap bounce buffer (IOMemoryDescriptor may not be
- * physically contiguous, so we can't hand its pages to the HBA directly). */
+/*
+ * Physical ranges of buffer[offset, offset + bytes) as PRD entries (AHCI 1.3.1
+ * section 4.2.3.3: DBA word aligned, DBC = byte count - 1 with bit 0 set, so
+ * an even count, 4 MiB at most). Returns how many bytes the entries cover,
+ * rounded down to whole sectors, or 0 when the buffer cannot go to the HBA
+ * directly and the caller must bounce.
+ */
+uint32_t
+RavynAHCIPort::buildSG(IOMemoryDescriptor *buffer, uint64_t offset, uint32_t bytes,
+                       AHCIPhysRegionDesc *sg, uint32_t *nsg) const
+{
+    uint32_t n = 0, done = 0;
+
+    while (done < bytes && n < AHCI_MAX_PRDS) {
+        IOByteCount len = 0;
+        addr64_t pa = buffer->getPhysicalSegment(offset + done, &len, kIOMemoryMapperNone);
+
+        if (pa == 0 || len == 0)
+            return 0;
+        if (len > bytes - done)
+            len = bytes - done;
+        if (len > PRD_MAX_BYTES)
+            len = PRD_MAX_BYTES;
+        if ((pa & 1) || (len & 1))
+            return 0;
+        if (!fS64A && (pa + len - 1) > 0xFFFFFFFFULL)
+            return 0;
+        sg[n].dba  = (uint32_t)pa;
+        sg[n].dbau = (uint32_t)(pa >> 32);
+        sg[n].rsvd = 0;
+        sg[n].dbc  = (uint32_t)(len - 1);
+        n++;
+        done += (uint32_t)len;
+    }
+
+    /* out of entries: issue what fits, cut back to a sector boundary */
+    uint32_t covered = done & ~511U;
+    if (covered == 0)
+        return 0;
+    while (done > covered) {
+        uint32_t last = sg[n - 1].dbc + 1;
+        uint32_t cut  = done - covered;
+        if (cut >= last) {
+            n--;
+            done -= last;
+        } else {
+            if ((last - cut) & 1)
+                return 0;
+            sg[n - 1].dbc = last - cut - 1;
+            done -= cut;
+        }
+    }
+    *nsg = n;
+    return covered;
+}
+
+/*
+ * Each command moves up to 128 KiB straight between the disk and the
+ * caller's pages through a PRD list. A chunk whose pages the HBA cannot
+ * address (odd address or length, above 4 GiB without S64A) goes through
+ * the 16 KiB bounce area instead.
+ */
 IOReturn
-RavynAHCIPort::doRead(uint32_t               portIndex,
-                      uint64_t               lba,
-                      uint32_t               sectors,
-                      IOMemoryDescriptor * buffer,
-                      uint64_t               bufOff)
+RavynAHCIPort::doTransfer(uint32_t               portIndex,
+                          uint64_t               lba,
+                          uint32_t               sectors,
+                          IOMemoryDescriptor   * buffer,
+                          uint64_t               bufOff,
+                          bool                   write)
 {
     if (portIndex >= 32 || !fPorts[portIndex].valid)
         return kIOReturnNoDevice;
 
     PortState &portState = fPorts[portIndex];
-    const uint32_t maxSectors = (kPortMemBytes - kPortDMAOffset) / 512u;
+    const uint8_t  cmd          = write ? ATA_CMD_WRITE_DMA_EX : ATA_CMD_READ_DMA_EX;
+    const uint32_t bounceSectors = (kPortMemBytes - kPortDMAOffset) / 512u;
+    AHCIPhysRegionDesc sg[AHCI_MAX_PRDS];
+    uint8_t *bounce = NULL;
     uint32_t remaining = sectors;
     uint64_t curLBA    = lba;
     uint64_t curOff    = bufOff;
-
-    uint32_t chunkBytes = maxSectors * 512u;
-    uint8_t *bounce = (uint8_t *)IOMalloc(chunkBytes);
-    if (!bounce) return kIOReturnNoMemory;
-
     IOReturn ret = kIOReturnSuccess;
 
     while (remaining > 0) {
-        uint32_t chunk = (remaining > maxSectors) ? maxSectors : remaining;
-        uint32_t bytes = chunk * 512u;
+        uint32_t want = remaining * 512u;
+        uint32_t nsg  = 0;
+        if (want > AHCI_SG_MAX_BYTES)
+            want = AHCI_SG_MAX_BYTES;
 
-        if (!issueCommand(portState,
-                          ATA_CMD_READ_DMA_EX,
-                          curLBA,
-                          (uint16_t)chunk,
-                          bounce,
-                          bytes,
-                          false))
-        {
-            ret = kIOReturnIOError;
-            break;
+        uint32_t bytes = buildSG(buffer, curOff, want, sg, &nsg);
+        if (bytes) {
+            if (!issueCommand(portState, cmd, curLBA, (uint16_t)(bytes / 512u),
+                              NULL, bytes, write, sg, nsg)) {
+                ret = kIOReturnIOError;
+                break;
+            }
+        } else {
+            if (!bounce) {
+                bounce = (uint8_t *)IOMalloc(bounceSectors * 512u);
+                if (!bounce) {
+                    ret = kIOReturnNoMemory;
+                    break;
+                }
+            }
+            bytes = (remaining > bounceSectors ? bounceSectors : remaining) * 512u;
+            if (write && buffer->readBytes(curOff, bounce, bytes) != bytes) {
+                ret = kIOReturnUnderrun;
+                break;
+            }
+            if (!issueCommand(portState, cmd, curLBA, (uint16_t)(bytes / 512u),
+                              bounce, bytes, write)) {
+                ret = kIOReturnIOError;
+                break;
+            }
+            if (!write && buffer->writeBytes(curOff, bounce, bytes) != bytes) {
+                ret = kIOReturnUnderrun;
+                break;
+            }
         }
 
-        IOByteCount written = buffer->writeBytes(curOff, bounce, bytes);
-        if (written != bytes) {
-            ret = kIOReturnUnderrun;
-            break;
-        }
-
-        curLBA    += chunk;
+        curLBA    += bytes / 512u;
         curOff    += bytes;
-        remaining -= chunk;
+        remaining -= bytes / 512u;
     }
 
-    IOFree(bounce, chunkBytes);
+    if (bounce)
+        IOFree(bounce, bounceSectors * 512u);
     return ret;
 }
 
 IOReturn
-RavynAHCIPort::doWrite(uint32_t               portIndex,
-                       uint64_t               lba,
-                       uint32_t               sectors,
-                       IOMemoryDescriptor * buffer,
-                       uint64_t               bufOff)
+RavynAHCIPort::doRead(uint32_t portIndex, uint64_t lba, uint32_t sectors,
+                      IOMemoryDescriptor *buffer, uint64_t bufOff)
 {
-    if (portIndex >= 32 || !fPorts[portIndex].valid)
-        return kIOReturnNoDevice;
+    return doTransfer(portIndex, lba, sectors, buffer, bufOff, false);
+}
 
-    PortState &portState = fPorts[portIndex];
-    const uint32_t maxSectors = (kPortMemBytes - kPortDMAOffset) / 512u;
-    uint32_t remaining = sectors;
-    uint64_t curLBA    = lba;
-    uint64_t curOff    = bufOff;
-
-    uint32_t chunkBytes = maxSectors * 512u;
-    uint8_t *bounce = (uint8_t *)IOMalloc(chunkBytes);
-    if (!bounce) return kIOReturnNoMemory;
-
-    IOReturn ret = kIOReturnSuccess;
-
-    while (remaining > 0) {
-        uint32_t chunk = (remaining > maxSectors) ? maxSectors : remaining;
-        uint32_t bytes = chunk * 512u;
-
-        IOByteCount got = buffer->readBytes(curOff, bounce, bytes);
-        if (got != bytes) {
-            ret = kIOReturnUnderrun;
-            break;
-        }
-
-        if (!issueCommand(portState,
-                          ATA_CMD_WRITE_DMA_EX,
-                          curLBA,
-                          (uint16_t)chunk,
-                          bounce,
-                          bytes,
-                          true))
-        {
-            ret = kIOReturnIOError;
-            break;
-        }
-
-        curLBA    += chunk;
-        curOff    += bytes;
-        remaining -= chunk;
-    }
-
-    IOFree(bounce, chunkBytes);
-    return ret;
+IOReturn
+RavynAHCIPort::doWrite(uint32_t portIndex, uint64_t lba, uint32_t sectors,
+                       IOMemoryDescriptor *buffer, uint64_t bufOff)
+{
+    return doTransfer(portIndex, lba, sectors, buffer, bufOff, true);
 }
 
 IOReturn

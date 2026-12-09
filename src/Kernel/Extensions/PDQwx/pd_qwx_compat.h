@@ -76,7 +76,8 @@ typedef struct pd_qwx_dma *bus_dma_tag_t;
 typedef struct {
 	bus_addr_t	ds_addr;
 	bus_size_t	ds_len;
-	void		*_ds_mem;
+	void		*_ds_mem;	// the IOBufferMemoryDescriptor, NULL for dma32
+	void		*_ds_va;	// the dma32 pool's mapping, NULL otherwise
 } bus_dma_segment_t;
 
 struct bus_dmamap {
@@ -86,13 +87,13 @@ struct bus_dmamap {
 	bus_size_t	_dm_size;
 	void		*_dm_cmd;
 	void		*_dm_md;
-    // dma32: the buffer below 4GiB the device sees and what was loaded into it
-    void        *_dm_bounce;
-    bus_addr_t  _dm_bounce_pa;
-    bus_size_t  _dm_bounce_len;
-    void        *_dm_buf;
-    void        *_dm_mbuf;
-    int         _dm_flags;
+	// dma32: the buffer below 4GiB the device sees and what was loaded into it
+	void		*_dm_bounce;
+	bus_addr_t	_dm_bounce_pa;
+	bus_size_t	_dm_bounce_len;
+	void		*_dm_buf;
+	void		*_dm_mbuf;
+	int		_dm_flags;
 	bus_dma_segment_t dm_segs[1];
 };
 typedef struct bus_dmamap *bus_dmamap_t;

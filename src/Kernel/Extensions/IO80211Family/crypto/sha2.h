@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // openbsd's sha256 names over libkern's
 #ifndef PD80211_SHA2_H
 #define PD80211_SHA2_H

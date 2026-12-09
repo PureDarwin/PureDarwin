@@ -1,3 +1,6 @@
+// pd_display.h - the PDSun60iDisplay scanout interface
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #ifndef _PD_DISPLAY_H
 #define _PD_DISPLAY_H
 

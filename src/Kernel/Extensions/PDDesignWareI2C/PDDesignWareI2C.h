@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef PD_DESIGNWARE_I2C_H
 #define PD_DESIGNWARE_I2C_H
 

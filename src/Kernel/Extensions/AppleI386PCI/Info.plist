@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>AppleI386PCI</string>
 	<key>CFBundleGetInfoString</key>
-	<string>1.4, Copyright PureDarwin Project. 2003-2008</string>
+	<string>1.4, Copyright Apple Inc. 2003-2008</string>
 	<key>CFBundleIconFile</key>
 	<string></string>
 	<key>CFBundleIdentifier</key>
@@ -57,7 +57,7 @@
 		</dict>
 	</dict>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright PureDarwin Project</string>
+	<string>Copyright Apple Inc. 2003-2008</string>
 	<key>OSBundleCompatibleVersion</key>
 	<string>1.0.0</string>
 	<key>OSBundleLibraries</key>

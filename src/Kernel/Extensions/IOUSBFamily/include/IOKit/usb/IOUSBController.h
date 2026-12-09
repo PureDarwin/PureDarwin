@@ -37,6 +37,11 @@ public:
         UInt8  transferType;   /* kUSBControl / kUSBBulk / kUSBInterrupt / kUSBIsoc */
         UInt16 maxPacketSize;
         UInt8  interval;
+        /* isochronous: transactions per microframe less one (high speed) or the companion's Mult
+         * (SuperSpeed), the companion's bMaxBurst, and the bytes per service interval, 0 when unknown */
+        UInt8  mult;
+        UInt8  maxBurst;
+        UInt16 bytesPerInterval;
     };
 
     virtual bool init(OSDictionary *propTable) APPLE_KEXT_OVERRIDE;

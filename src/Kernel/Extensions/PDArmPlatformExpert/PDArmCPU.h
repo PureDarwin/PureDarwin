@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #ifndef _PUREDARWIN_PDARMCPU_H
 #define _PUREDARWIN_PDARMCPU_H
 

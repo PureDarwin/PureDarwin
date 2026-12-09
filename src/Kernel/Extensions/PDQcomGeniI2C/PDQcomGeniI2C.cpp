@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 // I2C on a Qualcomm GENI serial engine
 #include "PDQcomGeniI2C.h"
 #include "geni_regs.h"

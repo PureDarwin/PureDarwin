@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 #ifndef _PUREDARWIN_APFS_H_
 #define _PUREDARWIN_APFS_H_
@@ -460,6 +460,8 @@ struct apfs_mount {
 	vnode_t root_vp;
 	dev_t dev;
 	int dev_opened;
+	int dev_oflags;			// how devvp was opened, FREAD alone for a read-only mount
+	int rdonly;			// MNT_RDONLY or media that takes no writes: nothing is ever written
 	// devvp came from bdevvp: its FREAD open is ours to close at unmount
 	int own_devvp;
 	uint32_t block_size;

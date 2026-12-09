@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // openbsd's aes interface over libkern's
 #ifndef PD80211_AES_H
 #define PD80211_AES_H

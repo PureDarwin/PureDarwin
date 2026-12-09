@@ -105,8 +105,13 @@ void IOUSBHIDKeyboard::stop(IOService *provider)
         fLEDHandler = false;
     }
     // a read waits for the next report: abort it until the poll thread has left its loop, then once
-    // more for one queued between its check of fRunning and its Read
-    while (fPolling) {
+    // more for one queued between its check of fRunning and its Read. Reads have no timeout, so give
+    // up after 2 s: the thread holds a reference and leaves once its read ends
+    for (int i = 0; fPolling; i++) {
+        if (i == 200) {
+            IOLog("IOUSBHIDKeyboard: the poll thread did not stop, going on\n");
+            break;
+        }
         if (fInterruptPipe) fInterruptPipe->Abort();
         IOSleep(10);
     }

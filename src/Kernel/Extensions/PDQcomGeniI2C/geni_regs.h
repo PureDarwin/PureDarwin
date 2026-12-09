@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 // Qualcomm GENI serial engine
 #ifndef PD_GENI_REGS_H
 #define PD_GENI_REGS_H

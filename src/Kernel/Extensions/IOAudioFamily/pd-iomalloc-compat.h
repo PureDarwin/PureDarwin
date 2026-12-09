@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
  *
  * The typed/data IOKit allocators over the ones this XNU has.
  *

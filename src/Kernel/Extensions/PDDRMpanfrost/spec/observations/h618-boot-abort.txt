@@ -1,0 +1,32 @@
+Orange Pi Zero 3 (H618, 4 GB): early boot data abort, tally as of 2026-12-05
+
+Signature, the same every time
+  panic(cpu 3): Kernel data abort, esr 0x96000047 (write, translation fault)
+  pc 0xfffffff0078cfda0 = memset (stnp loop), lr 0xfffffff00607c064 = corecrypto cc_clear wrapper
+  far page aligned and unmapped, hit around "publishing the devices on soc"
+  xnu prints MACH Reboot and no backtrace
+
+Boot series, each boot from a cold U-Boot through fastboot and bootefi
+  pdpanfrost=1 (st4 image, 320 MB ramdisk)           1 abort in 8
+  pdpanfrost=0 (same image)                          0 aborts in 8
+  awg image, panfrost on                             1 abort in 5
+  awg image, pdpanfrost=0 pdawg_debug=1              1 abort in 2
+  160 MB ramdisk, panfrost on                        1 abort in 3
+
+Reading
+  2 aborts with panfrost on in the series and the first awg runs, then 1 with
+  pdpanfrost=0 on the awg image. The abort is not tied to PDDRMpanfrost alone.
+  The 320 MB ramdisk is not the cause either, it hits with 160 MB.
+  Not fixed by moving the panfrost L3 pointer array into kvcalloc.
+
+Cause, found 2026-12-05 (not panfrost)
+  Frame chain: IOService matching, IOCatalogue::findDrivers, uuid_generate_random,
+  read_frandom, cckprng_generate, ccdrbg_init, ccdrbg_nistctr_init, cc_clear.
+  The first random request on cpu 3 sets up that cpu's drbg. corecrypto gave each
+  generator a 0x510 byte slot, but the nistctr state it lays out needs 0x548, so the
+  clear of the last context ran 0x38 bytes past the slot. cpu 3 owns the last slot, so
+  its spill left the block. It faulted only when the block ended on a page boundary with
+  an unmapped page after it, and on other boots it zeroed the next heap object.
+  The page tables and the cpu agreed the page was unmapped, and a pmap watch saw no unmap.
+  Fixed in the corecrypto fork: DRBG_STATE_SIZE now matches the layout, and init refuses
+  a state too small for it. The generator stride reads 0x550 on the board afterwards.

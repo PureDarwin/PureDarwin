@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #ifndef PD_PERFCONTROL_H
 #define PD_PERFCONTROL_H
 

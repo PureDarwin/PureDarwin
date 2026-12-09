@@ -3,7 +3,7 @@
  * (bulk-only transport / SCSI) devices behind RavynXHCIPort.
  *
  * Copyright (C) 2026 ravynOS Project. All rights reserved.
- * Copyright (c) 2026 The PureDarwin Project (Vali0004). Written for PureDarwin
+ * Copyright (c) 2026 The PureDarwin Project. Written for PureDarwin
  * from the structure of ravynOS's RavynAHCIPort, and contributed to ravynOS.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -86,6 +86,8 @@ private:
     char    fRevisionStr[5];
 
     bool scsiInquiry();
+    bool scsiModeSenseWP(bool *wp);
+    bool fWriteProtected;
     bool scsiTestUnitReady();
     bool scsiRequestSense(UInt8 *senseKey, UInt8 *asc, UInt8 *ascq);
     bool waitUnitReady();

@@ -176,7 +176,6 @@ private:
     uint32_t     fPresentedRes[kMaxDisplays];
     // a framebuffer for every scanout past the first the host has on, and news of the rest
     void     updateDisplays();
-    bool     gpuCreateResource2D(uint32_t resourceId, uint32_t width, uint32_t height);
     bool     gpuSetScanout(uint32_t scanoutId, uint32_t resourceId, uint32_t width, uint32_t height);
     bool     gpuTransferToHost2D(uint32_t resourceId, uint32_t x, uint32_t y,
                                  uint32_t width, uint32_t height);
@@ -200,6 +199,8 @@ private:
     static void flushCallback(thread_call_param_t self, thread_call_param_t);
 
 public:
+    // a linear B8G8R8X8 resource, for drm dumb buffers among others
+    bool     gpuCreateResource2D(uint32_t resourceId, uint32_t width, uint32_t height);
     bool     gpuPresent(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 
     // Hand the pixel-push cadence back to the driver. A client that presents
@@ -218,12 +219,14 @@ public:
     bool     gpu3DDestroyContext(uint32_t ctxId);
     bool     gpu3DCreateResource(uint32_t resId, uint32_t target, uint32_t format,
                                  uint32_t bind, uint32_t width, uint32_t height);
+    // every field of RESOURCE_CREATE_3D, for the drm node's virgl resources
+    bool     gpu3DCreateResourceEx(uint32_t resId, const uint32_t fields[10]);
     bool     gpu3DCtxAttachResource(uint32_t ctxId, uint32_t resId);
     bool     gpu3DTransfer(bool toHost, uint32_t ctxId, uint32_t resId,
                            uint32_t x, uint32_t y, uint32_t z,
                            uint32_t w, uint32_t h, uint32_t d,
                            uint32_t level, uint32_t stride, uint64_t offset,
-                           uint64_t fenceId);
+                           uint64_t fenceId, uint32_t layerStride = 0);
     bool     gpu3DTransferToHost(uint32_t ctxId, uint32_t resId, uint32_t width,
                                  uint32_t height, uint32_t stride, uint64_t fenceId);
     bool     gpu3DSubmit(uint32_t ctxId, IOBufferMemoryDescriptor *cmd, uint32_t cmdLen,

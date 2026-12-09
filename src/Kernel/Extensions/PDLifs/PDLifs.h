@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the kernel half of FSKit (lifs): fskitd hands it the port LiveFS requests go to and extensions
 // get their volume port from it, but the LiveFS VFS is not here, so mounts are refused
 

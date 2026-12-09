@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * OpenBSD kernel interfaces that net80211 and its drivers use, built on the
  * xnu kext KPIs. Every net80211 entry point runs under one recursive lock,

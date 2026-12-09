@@ -211,8 +211,13 @@ PDUSBHIDDevice::handleStop(IOService *provider)
 		fLEDHandler = false;
 	}
 	// a read waits for the next report, abort it until the reader has left its loop,
-	// then once more for one queued between its check of fRunning and its Read
-	while (fPolling) {
+	// then once more for one queued between its check of fRunning and its Read. Reads have no
+	// timeout, so give up after 2 s: the reader holds a reference and leaves once its read ends
+	for (int i = 0; fPolling; i++) {
+		if (i == 200) {
+			IOLog("PDUSBHIDDevice: the reader did not stop, going on\n");
+			break;
+		}
 		if (fInPipe != NULL)
 			fInPipe->Abort();
 		IOSleep(10);

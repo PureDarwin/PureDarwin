@@ -1,3 +1,6 @@
+// PDPerfControl.cpp - edge scheduler policy for the A733 clusters
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 // edge scheduler policy for an E and a P cluster (the A733's A55s and A76s). without Apple's performance
 // controller every thread group prefers the boot cluster and the edges stay closed, so the P cores sit idle
 

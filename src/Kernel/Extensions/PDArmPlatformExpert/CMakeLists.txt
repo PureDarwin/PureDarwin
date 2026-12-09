@@ -11,9 +11,9 @@ target_sources(PDArmPlatformExpert PRIVATE
     PDSun50iUSB.cpp
     PDSun50iWatchdog.cpp
     PDTegraWatchdog.cpp
-    PDSg2002.cpp
     PDPerfControl.cpp
     PDSun60iDVFS.cpp
+    PDSun60iSDIO.cpp
 )
 
 install(TARGETS PDArmPlatformExpert DESTINATION System/Library/Extensions COMPONENT BaseSystem)

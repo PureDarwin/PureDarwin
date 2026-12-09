@@ -1,4 +1,4 @@
-# PDUSBNCM: USB CDC NCM Ethernet, from the USB-IF CDC 1.2 and NCM 1.0 specifications
+# PDUSBNCM: USB CDC NCM and ECM Ethernet, from the USB-IF CDC 1.2, ECM 1.2 and NCM 1.0 specifications
 add_kext_bundle(PDUSBNCM.kext INFO_PLIST Info.plist KERNEL_PRIVATE
     BUNDLE_IDENTIFIER org.puredarwin.driver.PDUSBNCM BUNDLE_VERSION 1.0.0)
 set_property(TARGET PDUSBNCM.kext PROPERTY OUTPUT_NAME PDUSBNCM)

@@ -1259,6 +1259,20 @@ IOVirtIOGPU::gpu3DCreateResource(uint32_t resId, uint32_t target, uint32_t forma
     return sent && resp.type == VIRTIO_GPU_RESP_OK_NODATA;
 }
 
+// fields: target, format, bind, width, height, depth, array_size, last_level, nr_samples, flags
+bool
+IOVirtIOGPU::gpu3DCreateResourceEx(uint32_t resId, const uint32_t fields[10])
+{
+    VGpuResourceCreate3D req; bzero(&req, sizeof(req));
+    req.hdr.type = VIRTIO_GPU_CMD_RESOURCE_CREATE_3D;
+    req.resource_id = resId;
+    memcpy(&req.target, fields, 10 * sizeof(uint32_t));
+
+    VGpuCtrlHdr resp; bzero(&resp, sizeof(resp));
+    return sendCommand(&req, sizeof(req), &resp, sizeof(resp)) &&
+           resp.type == VIRTIO_GPU_RESP_OK_NODATA;
+}
+
 bool
 IOVirtIOGPU::gpu3DCtxAttachResource(uint32_t ctxId, uint32_t resId)
 {
@@ -1277,7 +1291,7 @@ IOVirtIOGPU::gpu3DTransfer(bool toHost, uint32_t ctxId, uint32_t resId,
                            uint32_t x, uint32_t y, uint32_t z,
                            uint32_t w, uint32_t h, uint32_t d,
                            uint32_t level, uint32_t stride, uint64_t offset,
-                           uint64_t fenceId)
+                           uint64_t fenceId, uint32_t layerStride)
 {
     VGpuTransferHost3D req; bzero(&req, sizeof(req));
     req.hdr.type = toHost ? VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D
@@ -1293,6 +1307,7 @@ IOVirtIOGPU::gpu3DTransfer(bool toHost, uint32_t ctxId, uint32_t resId,
     req.resource_id = resId;
     req.level = level;
     req.stride = stride;
+    req.layer_stride = layerStride;
 
     VGpuCtrlHdr resp; bzero(&resp, sizeof(resp));
     return sendCommand(&req, sizeof(req), &resp, sizeof(resp)) &&

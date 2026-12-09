@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 #include "PDI2CController.h"
 #include "IOKit/IOReturn.h"
 #include "libkern/OSTypes.h"

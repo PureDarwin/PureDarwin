@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOKitKeys.h>
@@ -13,9 +14,9 @@
 #include "PDSun50iUSB.h"
 #include "PDSun50iWatchdog.h"
 #include "PDTegraWatchdog.h"
-#include "PDSg2002.h"
 #include "PDPerfControl.h"
 #include "PDSun60iDVFS.h"
+#include "PDSun60iSDIO.h"
 
 class PDArmPlatformExpert : public IODTPlatformExpert
 {
@@ -23,7 +24,6 @@ class PDArmPlatformExpert : public IODTPlatformExpert
 
 private:
 	PDArmCPU *bootCPU;
-	IOService *fEMMCNub;
 	IOService *fFramebufferNub;
 	IOMemoryMap *fRTCMap;
 	volatile uint32_t *fRTC;
@@ -48,7 +48,6 @@ protected:
 	virtual bool initPlatformInterrupts(void);
 	virtual void initPlatformInterruptsLate(void);
 	virtual const char *platformModelName(void);
-	void publishBcm2835EMMC(void);
 	void publishBcm283xFramebuffer(void);
 	void startQemuRTC(void);
 	static void publishRTC(thread_call_param_t self, thread_call_param_t);
@@ -68,8 +67,13 @@ pdArmHaltRestart(unsigned int type)
 
 	if (PE_parse_boot_argn("pdhaltlog", &log, sizeof(log)) && log != 0)
 		IOLog("pdhaltlog: psci handler, type %u\n", type);
-	if (type == kPERestartCPU) return PDArmCPU::systemReset(false);
 	if (type == kPEHaltCPU) return PDArmCPU::systemReset(true);
+	if (type != kPERestartCPU && type != kPEPanicRestartCPU && type != kPEPanicRestartCPUNoCallouts)
+		return -1;
+	PDSun50iWatchdog_arm();
+	PDArmCPU::systemReset(false);
+	// psci returned: an allwinner watchdog, when the board has one, resets it instead
+	PDSun50iWatchdog_reset();
 	return -1;
 }
 #endif
@@ -118,10 +122,6 @@ PDArmPlatformExpert::start(IOService *provider)
 
 	initPlatformInterruptsLate();
 
-#if defined(__arm__) && !defined(__arm64__)
-	publishBcm2835EMMC();
-#endif
-
 	publishBcm283xFramebuffer();
 	startQemuRTC();
 
@@ -134,13 +134,11 @@ PDArmPlatformExpert::start(IOService *provider)
 		PDSun50iMMC_publish(this);
 		if (PDSun50iUSB_init())
 			PDSun50iUSB_publish(this);
-	} else if (PDSg2002_isPlatform()) {
-		PDSg2002Watchdog_start();
-		PDSg2002_publish(this);
 	} else {
 		publishSocNubs();
 		PDSun50iWatchdog_startFromDeviceTree();
 		PDTegraWatchdog_startFromDeviceTree();
+		PDSun60iSDIO_start();
 	}
 #endif
 
@@ -348,37 +346,6 @@ fail:
 	IOLog("PDArmPlatformExpert: could not publish the framebuffer nub\n");
 	OSSafeReleaseNULL(nub);
 }
-
-#if defined(__arm__) && !defined(__arm64__)
-// The Pi's bootloader device tree describes only gpio and uart, so nothing ever
-// provides for the SD host controller. Publish the nub ourselves; PDBcm2835SD
-// hardcodes the register address and needs the provider only to match against.
-//
-// Service plane only: matching uses IOProviderClass/IONameMatch, and a nub in
-// the device-tree plane would be fed to IODTPlatformExpert::getNubResources()
-// to have a "reg" property resolved that this one does not have.
-void
-PDArmPlatformExpert::publishBcm2835EMMC(void)
-{
-	if (fEMMCNub != NULL) return;
-
-	IOService *nub = OSTypeAlloc(IOPlatformDevice);
-	if (nub == NULL) goto fail;
-
-	if (!nub->init()) goto fail;
-	nub->setName("emmc");
-	if (!nub->attach(this)) goto fail;
-
-	fEMMCNub = nub;
-	nub->registerService();
-	IOLog("PDArmPlatformExpert: published emmc nub for the SD host\n");
-	return;
-
-fail:
-	IOLog("PDArmPlatformExpert: could not publish the emmc nub\n");
-	OSSafeReleaseNULL(nub);
-}
-#endif
 
 static bool pd_platform_is_bcm283x(void);
 static bool sPDVirtualMac;

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // an example kext built outside the boot KC, it says hello from the auxiliary KC it was linked into
 #include <mach/mach_types.h>
 #include <libkern/libkern.h>

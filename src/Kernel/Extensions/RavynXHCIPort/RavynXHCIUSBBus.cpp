@@ -1,5 +1,5 @@
 // RavynXHCIUSBBus.cpp - IOUSBController over RavynXHCIPort for USB devices the port does not handle itself
-// Copyright (c) 2026 The PureDarwin Project (Vali0004), SPDX-License-Identifier: MIT
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #include "RavynXHCIUSBBus.h"
 #include "RavynXHCIPort.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -38,7 +38,8 @@ IOReturn RavynXHCIUSBBus::UIMOpenPipe(USBDeviceAddress address, UInt8 speed, End
 
         case kUSBIsoc:
             return fPort->openIsochEndpoint(slotId, endpoint->number, endpoint->direction == kUSBIn,
-                                            endpoint->maxPacketSize, endpoint->interval, speed)
+                                            endpoint->maxPacketSize, endpoint->interval, speed, endpoint->mult,
+                                            endpoint->maxBurst, endpoint->bytesPerInterval)
                        ? kIOReturnSuccess : kIOReturnNoBandwidth;
 
         default:

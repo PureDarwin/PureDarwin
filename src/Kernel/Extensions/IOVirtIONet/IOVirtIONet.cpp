@@ -85,7 +85,8 @@ void IOVirtIONet::postRxBuffer(unsigned slot)
 
 bool IOVirtIONet::initRxRing()
 {
-    for (int i = 0; i < kVNetRxCount; i++) {
+    fRxCount = fRxQ.queueSize < kVNetRxCount ? fRxQ.queueSize : kVNetRxCount;
+    for (int i = 0; i < fRxCount; i++) {
         fRxBuf[i] = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
             kVNetHdrSize + kVNetMaxPacket, 0xFFFFFFFFULL);
@@ -165,6 +166,8 @@ bool IOVirtIONet::start(IOService *provider)
         IOLog("IOVirtIONet: failed to create poll timer\n");
         return false;
     }
+    if (!setupInterrupt())
+        IOLog("IOVirtIONet: no msi-x, receive is polled\n");
 
     if (!publishLinkMedium())
         return false;
@@ -199,6 +202,10 @@ void IOVirtIONet::stop(IOService *provider)
     }
     if (fWorkLoop && fPollTimer)
         fWorkLoop->removeEventSource(fPollTimer);
+    if (fWorkLoop && fIrqSource) {
+        fIrqSource->disable();
+        fWorkLoop->removeEventSource(fIrqSource);
+    }
 
     super::stop(provider);
 }
@@ -215,6 +222,7 @@ void IOVirtIONet::free()
     fTransport.detach();
 
     if (fPollTimer) { fPollTimer->release(); fPollTimer = NULL; }
+    OSSafeReleaseNULL(fIrqSource);
     if (fTxLock) { IOSimpleLockFree(fTxLock); fTxLock = NULL; }
 
     if (fPCIDevice) {
@@ -287,7 +295,47 @@ void IOVirtIONet::pollTimerAction(OSObject *owner, IOTimerEventSource *sender)
         return;
     self->pollReceive();
     if (self->fEnabled)
-        sender->setTimeoutMS(5);
+        sender->setTimeoutMS(self->fIrqSource ? 100 : 5); // with msi-x only a backstop
+}
+
+// rx completions on an msi-x vector of their own (VIRTIO 1.1, 4.1.4.3 and 4.1.5.1.2), on the controller's
+// work loop so they serialize with the backstop timer. intx stays masked
+bool IOVirtIONet::setupInterrupt()
+{
+    int type = 0, source = -1;
+
+    for (int i = 1; i < 8 && fPCIDevice->getInterruptType(i, &type) == kIOReturnSuccess; i++) {
+        if (type & kIOInterruptTypePCIMessaged) {
+            source = i;
+            break;
+        }
+    }
+    if (source < 0)
+        return false;
+
+    fIrqSource = IOInterruptEventSource::interruptEventSource(this,
+        OSMemberFunctionCast(IOInterruptEventAction, this, &IOVirtIONet::interruptOccurred), fPCIDevice, source);
+    if (!fIrqSource || fWorkLoop->addEventSource(fIrqSource) != kIOReturnSuccess) {
+        OSSafeReleaseNULL(fIrqSource);
+        return false;
+    }
+    // enabling a messaged source turns msi-x on, after which each queue needs its vector
+    fIrqSource->enable();
+    if (!fTransport.setMsixVectors(&fRxQ, (uint16_t)(source - 1), IOVirtIOTransport::kNoVector) ||
+        !fTransport.setMsixVectors(&fTxQ, IOVirtIOTransport::kNoVector, IOVirtIOTransport::kNoVector)) {
+        fIrqSource->disable();
+        fWorkLoop->removeEventSource(fIrqSource);
+        OSSafeReleaseNULL(fIrqSource);
+        return false;
+    }
+    IOLog("IOVirtIONet: rx completions on msi-x, %u buffers\n", fRxCount);
+    return true;
+}
+
+void IOVirtIONet::interruptOccurred(IOInterruptEventSource *, int)
+{
+    if (fEnabled)
+        pollReceive();
 }
 
 void IOVirtIONet::pollReceive()
@@ -296,7 +344,7 @@ void IOVirtIONet::pollReceive()
     uint32_t len; uint16_t id;
 
     while (fTransport.pollForCompletion(&fRxQ, 0, &len, &id)) {
-        if (id < kVNetRxCount && len > kVNetHdrSize && len <= kVNetHdrSize + kVNetMaxPacket) {
+        if (id < fRxCount && len > kVNetHdrSize && len <= kVNetHdrSize + kVNetMaxPacket) {
             size_t pktLen = len - kVNetHdrSize;
             uint8_t *payload = (uint8_t *)fRxBuf[id]->getBytesNoCopy() + kVNetHdrSize;
 
@@ -311,7 +359,7 @@ void IOVirtIONet::pollReceive()
                     fInterface->inputPacket(m, (UInt32)pktLen, IONetworkInterface::kInputOptionQueuePacket);
             }
         }
-        if (id < kVNetRxCount)
+        if (id < fRxCount)
             postRxBuffer(id); // hand the same buffer back to the device
         reposted = true;
     }
@@ -399,12 +447,12 @@ void IOVirtIONet::receivePacket(void *pkt, UInt32 *pktSize, UInt32 timeout)
         uint32_t len;
         uint16_t id;
         if (fTransport.pollForCompletion(&fRxQ, 0, &len, &id)) {
-            if (id < kVNetRxCount && len > kVNetHdrSize && len <= kVNetHdrSize + kVNetMaxPacket) {
+            if (id < fRxCount && len > kVNetHdrSize && len <= kVNetHdrSize + kVNetMaxPacket) {
                 UInt32 n = (UInt32)(len - kVNetHdrSize);
                 bcopy((uint8_t *)fRxBuf[id]->getBytesNoCopy() + kVNetHdrSize, pkt, n);
                 *pktSize = n;
             }
-            if (id < kVNetRxCount)
+            if (id < fRxCount)
                 postRxBuffer(id);
             fTransport.notify(&fRxQ);
             if (*pktSize)

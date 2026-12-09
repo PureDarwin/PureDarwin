@@ -148,6 +148,22 @@ IOUSBPipe::InitToEndpoint(const IOUSBEndpointDescriptor *ed, UInt8 speed, USBDev
 		USBLog(1,"IOUSBPipe[%p]::InitToEndpoint (%s, EP: 0x%x) -- HS mult for wMaxPacketSize is illegal (3), setting to 2", this, device ? device->getName() : "Unnamed Device", (uint32_t)ed->bEndpointAddress);
 	}
 	_endpoint.maxPacketSize = baseMPS * (mult + 1);
+	_endpoint.mult = 0;
+	_endpoint.maxBurst = 0;
+	_endpoint.bytesPerInterval = 0;
+	if (_endpoint.transferType == kUSBIsoc)
+	{
+		const UInt8 *companion = (const UInt8 *)ed + ed->bLength;
+		_endpoint.mult = mult;
+		_endpoint.bytesPerInterval = baseMPS * (mult + 1);
+		// a SuperSpeed endpoint's burst and interval size are in the companion right after it (usb 3.2 9.6.7)
+		if (speed == kUSBDeviceSpeedSuper && companion[0] >= 6 && companion[1] == 0x30)
+		{
+			_endpoint.maxBurst = companion[2];
+			_endpoint.mult = companion[3] & 3;
+			_endpoint.bytesPerInterval = companion[4] | (companion[5] << 8);
+		}
+	}
 	
     _endpoint.interval = ed->bInterval;
 	

@@ -46,6 +46,7 @@ extern "C" int pd_sync_bounded(void);
 #define CCU_BASE        0x02002000ULL
 #define CCU_THS0_BGR    0x0FE4
 #define THS_BASE        0x02522000ULL
+#define THS_CTRL        0x00
 #define THS_EN          0x04
 #define THS_PER         0x08
 #define THS_FILTER      0x30
@@ -274,12 +275,20 @@ on_cluster(cluster_type_t type)
 	return false;
 }
 
-// relock with interrupts off on a core of the other cluster, the cluster parked on the 26 MHz crystal meanwhile
-// so the core never runs from a PLL that is relocking
+// PLL bits (5.1.10.18): 29 LOCK_ENABLE, 28 LOCK, 27 PLL_OUTPUT_GATE, 26 PLL_UPDATE, [15:8] N
+#define PLL_LOCK_EN     (1U << 29)
+#define PLL_LOCK        (1U << 28)
+#define PLL_OUT_GATE    (1U << 27)
+#define PLL_UPDATE      (1U << 26)
+// CPU_SLOW_CLK_SEL_REG (5.1.10.42): [1:0] 00 = DCXO
+#define PLL_SLOW_SEL    0x3034
+
+// relock with interrupts off on a core of the other cluster. the cluster runs on CPU_SLOW_CLK meanwhile
+// (CLK_REG [26:24] 0, glitch-free and dynamic, 5.1.10.25), and the PLL follows 5.1.4.2 p.244-245
 static bool
 pll_relock_here(const struct pd_cluster *c, uint32_t ctrl)
 {
-	uint32_t clk = rd(sPll, c->clkReg);
+	uint32_t clk = rd(sPll, c->clkReg), w;
 	bool locked = false;
 	boolean_t intr = ml_set_interrupts_enabled(FALSE);
 
@@ -287,14 +296,37 @@ pll_relock_here(const struct pd_cluster *c, uint32_t ctrl)
 		ml_set_interrupts_enabled(intr);
 		return false;
 	}
+	// CPU_SLOW_CLK must be the DCXO (5.1.10.42)
+	if ((rd(sPll, PLL_SLOW_SEL) & 3) != 0) {
+		wr(sPll, PLL_SLOW_SEL, rd(sPll, PLL_SLOW_SEL) & ~3U);
+		if ((rd(sPll, PLL_SLOW_SEL) & 3) != 0) {
+			ml_set_interrupts_enabled(intr);
+			return false;
+		}
+	}
 	wr(sPll, c->clkReg, clk & ~(7U << 24));
 	IODelay(1);
-	wr(sPll, c->ctrlReg, ctrl | (1U << 26));
+	// steps 1-2: output gate off, then LOCK_ENABLE off
+	w = rd(sPll, c->ctrlReg) & ~PLL_UPDATE & ~PLL_OUT_GATE;
+	wr(sPll, c->ctrlReg, w);
+	w &= ~PLL_LOCK_EN;
+	wr(sPll, c->ctrlReg, w);
+	// step 3: the new N (and M1, M0, P as given)
+	w = ctrl & ~PLL_UPDATE & ~PLL_OUT_GATE & ~PLL_LOCK_EN;
+	wr(sPll, c->ctrlReg, w);
+	// steps 4-6: LOCK_ENABLE on, then PLL_UPDATE
+	w |= PLL_LOCK_EN;
+	wr(sPll, c->ctrlReg, w);
+	wr(sPll, c->ctrlReg, w | PLL_UPDATE);
+	// step 7: wait for the update to apply and LOCK to read 1
 	for (int i = 0; i < 1000 && !locked; i++) {
 		IODelay(10);
-		locked = (rd(sPll, c->ctrlReg) & (1U << 28)) != 0 && (rd(sPll, c->ctrlReg) & (1U << 26)) == 0;
+		uint32_t r = rd(sPll, c->ctrlReg);
+		locked = (r & PLL_LOCK) != 0 && (r & PLL_UPDATE) == 0;
 	}
+	// steps 8-9: 20 us, then output gate on
 	IODelay(20);
+	wr(sPll, c->ctrlReg, w | PLL_OUT_GATE);
 	wr(sPll, c->clkReg, clk);
 	ml_set_interrupts_enabled(intr);
 	return locked;
@@ -584,17 +616,24 @@ PDSun60iDVFS_start(void)
 		IOLog("PDSun60iDVFS: register mapping failed\n");
 		return;
 	}
-	// sensors brought up when firmware left them off, H6-style block as in FreeBSD's aw_thermal.c. calibration: this board's fused values
+	// THS init when firmware left the sensors off, query mode steps 1-9 of 7.1.6.1 (p.343-344)
 	if ((rd(sThs, THS_EN) & 0x1f) != 0x1f) {
-		wr(ccu, CCU_THS0_BGR & 0xfff, rd(ccu, CCU_THS0_BGR & 0xfff) | (1U << 16) | 1U);
+		wr(ccu, CCU_THS0_BGR & 0xfff, rd(ccu, CCU_THS0_BGR & 0xfff) | (1U << 16));	// step 1: de-assert reset
+		wr(ccu, CCU_THS0_BGR & 0xfff, rd(ccu, CCU_THS0_BGR & 0xfff) | 1U);		// step 2: clock on
 		IODelay(10);
+		// steps 3-4: acquire time 0x2F in [15:0], divider 0x1DF in [31:16] (7.1.8.1)
+		wr(sThs, THS_CTRL, 0x01df002f);
+		// step 5: THERMAL_PER [31:12] = 0x3A, 4096 * (n + 1) / CLK_IN = 10 ms (7.1.8.3)
+		wr(sThs, THS_PER, 0x3aU << 12);
+		// steps 6-7: filter on (bit 2), filter type 1 ([1:0])
+		wr(sThs, THS_FILTER, 0x5);
+		// step 8: calibration read from the SID, here this board's fused values when firmware left them unset
 		if (rd(sThs, THS_CDATA0) == 0) {
 			wr(sThs, THS_CDATA0, 0x07db07d5);
 			wr(sThs, THS_CDATA0 + 4, 0x07df07da);
 			wr(sThs, THS_CDATA0 + 8, 0x000007d2);
 		}
-		wr(sThs, THS_PER, 0x0001c000);
-		wr(sThs, THS_FILTER, 0x5);
+		// step 9: enable all five sensors (7.1.8.2)
 		wr(sThs, THS_EN, 0x1f);
 	}
 	// wait for the first sample of both CPU sensors, up to 1 s

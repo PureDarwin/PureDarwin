@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * Ext4FileSystemDriver.cpp - publish boot-uuid-media for an ext4 boot volume.
  * Structured after AppleFileSystemDriver, minus the HFS/APFS specifics: ext4's

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 #include "PDArmGIC.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -304,7 +305,7 @@ PDArmGIC_init(void)
 		return true;
 	}
 
-	// The H616/H618 and SG2002 GIC-400 is driven by the kernel itself (sleh.c): the timer
+	// The H616/H618 GIC-400 is driven by the kernel itself (sleh.c): the timer
 	// arrives as a non-secure IRQ long before this kext loads, and virt's GIC addresses are not there
 	uint64_t gicd_phys, gicc_phys;
 	if (kernel_owned_gic(&gicd_phys, &gicc_phys)) {

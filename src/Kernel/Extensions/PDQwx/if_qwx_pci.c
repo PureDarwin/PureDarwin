@@ -4073,6 +4073,12 @@ qwx_pci_intr_data_event_tx(struct qwx_pci_softc *psc, struct qwx_mhi_ring_elemen
 			qwx_mhi_ring_doorbell(sc, ring->db_addr, ring->wp);
 		}
 		break;
+	case MHI_EV_CC_OVERFLOW:
+		// a message past the 16 KiB buffer, which openbsd's 0xffff would have held
+		printf("%s: channel %u message overflowed the %d byte "
+		    "transfer buffer, dropped\n", __func__, chid,
+		    QWX_PCI_XFER_MAX_DATA_SIZE);
+		break;
 	default:
 		printf("%s: unhandled event code 0x%x\n",
 		    __func__, code);

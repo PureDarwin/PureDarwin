@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef _PD_IONVME_DISK_H
 #define _PD_IONVME_DISK_H
 

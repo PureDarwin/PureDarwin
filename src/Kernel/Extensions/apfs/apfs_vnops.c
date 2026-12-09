@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 #include "apfs.h"
 #include "apfsrw/apfsrw.h"
@@ -611,6 +611,12 @@ out:
 #define APFS_RW_LOCK(amp)	apfs_rw_lock_write(amp)
 #define APFS_RW_UNLOCK(amp)	apfs_rw_unlock(amp)
 
+// EROFS on a read-only mount, ENOTSUP when the volume has no writer
+static int apfs_wcheck(struct apfs_mount *amp)
+{
+	return amp->rdonly ? EROFS : amp->rw == NULL ? ENOTSUP : 0;
+}
+
 static int apfsrw_to_errno(int err)
 {
 	switch (err) {
@@ -682,8 +688,8 @@ apfs_vnop_pageout(struct vnop_pageout_args *ap)
 		error = EINVAL;
 		goto out;
 	}
-	if (node->type != VREG || node->amp->rw == NULL) {
-		error = ENOTSUP;
+	if (node->type != VREG || apfs_wcheck(node->amp) != 0) {
+		error = node->type != VREG ? ENOTSUP : apfs_wcheck(node->amp);
 		goto out;
 	}
 	if (f_offset < 0 || (uint64_t)f_offset >= node->size)
@@ -743,8 +749,8 @@ apfs_vnop_write(struct vnop_write_args *ap)
 		return EISDIR;
 	if (node->type != VREG)
 		return ENOTSUP;
-	if (node->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(node->amp) != 0)
+		return apfs_wcheck(node->amp);
 	if (ap->a_ioflag & IO_APPEND)
 		uio_setoffset(uio, (off_t)node->size);
 	if (uio_offset(uio) < 0)
@@ -794,8 +800,8 @@ apfs_truncate(struct apfs_node *node, uint64_t size, vfs_context_t ctx)
 		return EISDIR;
 	if (size == node->size)
 		return 0;
-	if (node->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(node->amp) != 0)
+		return apfs_wcheck(node->amp);
 	error = apfs_vol_path(node->vp, path, &plen);
 	if (error)
 		return error;
@@ -879,8 +885,8 @@ apfs_vnop_setattr(struct vnop_setattr_args *ap)
 		VATTR_SET_SUPPORTED(vap, va_access_time);
 		return 0;
 	}
-	if (node->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(node->amp) != 0)
+		return apfs_wcheck(node->amp);
 	error = apfs_vol_path(ap->a_vp, path, &len);
 	if (error)
 		return error;
@@ -983,8 +989,8 @@ apfs_vnop_mkdir(struct vnop_mkdir_args *ap)
 		return EINVAL;
 	if (dnode->type != VDIR)
 		return ENOTDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 	if (ap->a_cnp->cn_namelen == 0 || ap->a_cnp->cn_namelen > NAME_MAX)
 		return ENAMETOOLONG;
 	if (VATTR_IS_ACTIVE(vap, va_mode))
@@ -1038,8 +1044,8 @@ apfs_delete_entry(vnode_t dvp, vnode_t vp, struct componentname *cnp,
 		return ENOTDIR;
 	if (!want_dir && node->type == VDIR)
 		return EISDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 
 	error = apfs_child_path(dvp, cnp, path, sizeof(path));
 	if (error)
@@ -1099,8 +1105,8 @@ apfs_vnop_link(struct vnop_link_args *ap)
 		return EPERM;
 	if (dnode->type != VDIR)
 		return ENOTDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 	if (ap->a_cnp->cn_namelen == 0 || ap->a_cnp->cn_namelen > NAME_MAX)
 		return ENAMETOOLONG;
 	error = apfs_vol_path(ap->a_vp, from, &flen);
@@ -1140,8 +1146,8 @@ apfs_vnop_symlink(struct vnop_symlink_args *ap)
 		return EINVAL;
 	if (dnode->type != VDIR)
 		return ENOTDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 	if (ap->a_cnp->cn_namelen == 0 || ap->a_cnp->cn_namelen > NAME_MAX)
 		return ENAMETOOLONG;
 	if (ap->a_target == NULL || ap->a_target[0] == '\0')
@@ -1182,8 +1188,8 @@ apfs_vnop_rename(struct vnop_rename_args *ap)
 
 	if (fdnode == NULL || fdnode->amp == NULL)
 		return EINVAL;
-	if (fdnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(fdnode->amp) != 0)
+		return apfs_wcheck(fdnode->amp);
 
 	error = apfs_child_path(ap->a_fdvp, ap->a_fcnp, from, sizeof(from));
 	if (error)
@@ -1243,8 +1249,8 @@ apfs_vnop_renamex(struct vnop_renamex_args *ap)
 		return EINVAL;
 	if (tnode == NULL)
 		return ENOENT;
-	if (fdnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(fdnode->amp) != 0)
+		return apfs_wcheck(fdnode->amp);
 
 	error = apfs_child_path(ap->a_fdvp, ap->a_fcnp, from, sizeof(from));
 	if (error)
@@ -1300,8 +1306,8 @@ apfs_vnop_mknod(struct vnop_mknod_args *ap)
 		return EINVAL;
 	if (dnode->type != VDIR)
 		return ENOTDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 
 	switch (VATTR_IS_ACTIVE(vap, va_type) ? vap->va_type : VSOCK) {
 	case VSOCK:	ftype = APFSRW_DT_SOCK; mode = 0140000; break;
@@ -1358,8 +1364,8 @@ apfs_vnop_create(struct vnop_create_args *ap)
 		return EINVAL;
 	if (dnode->type != VDIR)
 		return ENOTDIR;
-	if (dnode->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(dnode->amp) != 0)
+		return apfs_wcheck(dnode->amp);
 	if (VATTR_IS_ACTIVE(vap, va_type) && vap->va_type != VREG)
 		return ENOTSUP;
 	if (ap->a_cnp->cn_namelen == 0 || ap->a_cnp->cn_namelen > NAME_MAX)
@@ -1544,8 +1550,8 @@ apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
 
 	if (node == NULL || ap->a_name == NULL || ap->a_uio == NULL)
 		return EINVAL;
-	if (node->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(node->amp) != 0)
+		return apfs_wcheck(node->amp);
 	if (strcmp(ap->a_name, APFS_XATTR_SYMLINK_NAME) == 0)
 		return EPERM;
 	n = (size_t)uio_resid(ap->a_uio);
@@ -1592,8 +1598,8 @@ apfs_vnop_removexattr(struct vnop_removexattr_args *ap)
 
 	if (node == NULL || ap->a_name == NULL)
 		return EINVAL;
-	if (node->amp->rw == NULL)
-		return ENOTSUP;
+	if (apfs_wcheck(node->amp) != 0)
+		return apfs_wcheck(node->amp);
 	if (strcmp(ap->a_name, APFS_XATTR_SYMLINK_NAME) == 0)
 		return EPERM;
 	// rootless-init strips its xattr from every file on the volume.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 /*
  * PDBcm2835IC - the BCM2835 ARMCTRL interrupt controller, as an
  * IOInterruptController.

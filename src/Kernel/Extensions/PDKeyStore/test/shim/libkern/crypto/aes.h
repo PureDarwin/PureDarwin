@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 // host stand-in for the kernel AES-CBC API over OpenSSL
 #include <openssl/aes.h>
 #include <string.h>

@@ -1,4 +1,4 @@
-# Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 
 add_kext_bundle(apfs.kext INFO_PLIST Info.plist KERNEL_PRIVATE
     BUNDLE_IDENTIFIER com.apple.filesystems.apfs BUNDLE_VERSION 0.1

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // uACPI's full-mode kernel interface over IOKit and xnu: allocation, semaphores, port and pci
 // config access, timing, deferred work and the SCI. Table mapping and logging stay in PDACPIGlue.cpp.
 

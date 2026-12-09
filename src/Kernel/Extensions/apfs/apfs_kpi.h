@@ -1,4 +1,4 @@
-/* Copyright (c) 2026 PureDarwin contributors. SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT */
 
 #ifndef _PUREDARWIN_APFS_KPI_H_
 #define _PUREDARWIN_APFS_KPI_H_

@@ -4,7 +4,7 @@
  * AHCI/SATA disk is present. One host controller covers USB 1.1/2.0/3.x.
  *
  * Copyright (C) 2026 ravynOS Project. All rights reserved.
- * Copyright (c) 2026 The PureDarwin Project (Vali0004). Written for PureDarwin
+ * Copyright (c) 2026 The PureDarwin Project. Written for PureDarwin
  * from the structure of ravynOS's RavynAHCIPort, and contributed to ravynOS.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -121,6 +121,7 @@ private:
         IsocTD                   * itd;
         UInt32                     slotId, dci;
         UInt16                     maxPkt;
+        UInt8                      maxBurst;
         IOBufferMemoryDescriptor * ringMem;
         volatile XHCITRB          * ring;
         UInt32                     enqueue;
@@ -137,11 +138,10 @@ private:
 
     IOService          * fProvider;
     IOPCIDevice        * fPCI;
-    // dma below this mask, the a733 dwc3 gets 32-bit buffers
+    // dma below this mask, soc cores get 32-bit buffers
     UInt64                fDMAMask;
-    // set when the controller is a non-coherent soc block (dwc3 on the a733)
+    // set when the controller is a non-coherent soc block (a dwc3 on a soc)
     bool                  fNonCoherent;
-    IOMemoryMap         * fSoCMaps[6];
     IOMemoryDescriptor * fBARDesc;
     IOMemoryMap         * fBARMap;
     UInt64                fBARLength;
@@ -354,13 +354,12 @@ private:
             *(volatile UInt32 *)(fDBRegs + slot * 4) = target;
         }
 
-    bool startA733(IOService *provider);
     bool startDWC3(IOService *provider);
     bool startTegra(IOService *provider);
+    bool startA733(IOService *provider);
     void quiesce(const char *why);
     static IOReturn restartHandler(void *target, void *refCon, UInt32 messageType,
                                    IOService *provider, void *messageArgument, vm_size_t argSize);
-    volatile UInt32 *mapSoC(UInt64 phys, UInt64 len, int idx);
     // clean and invalidate cpu lines for memory the controller reads or writes
     void dmaFlush(const volatile void *va, UInt64 len) const;
     void dmaFlushContexts();
@@ -457,7 +456,8 @@ public:
     // a synchronous transfer's completion, it wakes the caller waiting in bulkSync
     void bulkSyncDone(volatile UInt32 *result, IOReturn status, UInt32 remaining);
     // isochronous endpoints share the bulk rings and thread, each frame of a transfer is its own TD
-    bool openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, UInt8 bInterval, UInt8 usbSpeed);
+    bool openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt16 maxPkt, UInt8 bInterval, UInt8 usbSpeed,
+                           UInt8 mult = 0, UInt8 maxBurst = 0, UInt16 bytesPerInterval = 0);
     IOReturn submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemoryDescriptor *buffer, UInt32 numFrames,
                          IOUSBIsocFrame *frames, IOUSBCompletion *completion);
     // the controller's microframe index, a 14-bit counter of 125 us steps

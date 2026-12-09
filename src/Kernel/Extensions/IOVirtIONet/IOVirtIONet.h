@@ -11,6 +11,7 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/network/IOKernelDebugger.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/pci/IOPCIDevice.h>
@@ -18,7 +19,8 @@
 #include <IOKit/network/IOEthernetInterface.h>
 #include "IOVirtIOTransport.h"
 
-#define kVNetRxCount     32
+// QEMU's default rx queue size, 32 buffers on a 5 ms poll capped receive near 9 MB/s
+#define kVNetRxCount     256
 #define kVNetTxCount     32
 #define kVNetMaxPacket   2048
 #define kVNetHdrSize     12   // struct virtio_net_hdr_v1 (VERSION_1 always negotiated)
@@ -58,6 +60,8 @@ private:
     IOVirtIOTransport  fTransport;
     IOWorkLoop        *fWorkLoop;
     IOTimerEventSource *fPollTimer;
+    IOInterruptEventSource *fIrqSource; // msi-x rx completions, NULL when polled
+    uint16_t  fRxCount; // buffers on the rx ring, the queue may be shorter than kVNetRxCount
     IOEthernetInterface *fInterface;
     IOKernelDebugger  *fDebugger;
     IOSimpleLock      *fTxLock;   // the tx ring, between the stack's output and the polled sender
@@ -79,6 +83,8 @@ private:
     bool     initRxRing();
     void     postRxBuffer(unsigned slot);
     void     pollReceive();
+    bool     setupInterrupt();
+    void     interruptOccurred(IOInterruptEventSource *src, int count);
     UInt32   queueTx(const void *data, size_t len);
     bool     publishLinkMedium();
     static void pollTimerAction(OSObject *owner, IOTimerEventSource *sender);

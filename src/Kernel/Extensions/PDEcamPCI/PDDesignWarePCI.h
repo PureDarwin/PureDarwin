@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 #ifndef _PDDESIGNWAREPCI_H
 #define _PDDESIGNWAREPCI_H
 

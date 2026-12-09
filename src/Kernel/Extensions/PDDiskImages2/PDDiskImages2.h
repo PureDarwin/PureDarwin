@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // DiskImages2's kernel side for RAM images: diskimagescontroller creates a device through
 // AppleDiskImagesController, diskimagesiod hands it the memory that backs the image
 

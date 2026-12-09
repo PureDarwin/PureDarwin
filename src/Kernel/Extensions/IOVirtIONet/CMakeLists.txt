@@ -1,7 +1,7 @@
 # IOVirtIONet: minimal IOEthernetController for QEMU's virtio-net-pci.
 # Written from scratch against the public VIRTIO 1.1 spec (no Apple
-# source exists for this device class). Polling-only, matching PDE1000's
-# shape: no MSI-X/interrupts, RX is timer-polled.
+# source exists for this device class). RX completions on MSI-X, with a
+# timer poll as the fallback.
 add_kext_bundle(IOVirtIONet.kext INFO_PLIST Info.plist KERNEL_PRIVATE
     BUNDLE_IDENTIFIER org.puredarwin.driver.IOVirtIONet BUNDLE_VERSION 1.0.0)
 set_property(TARGET IOVirtIONet.kext PROPERTY OUTPUT_NAME IOVirtIONet)

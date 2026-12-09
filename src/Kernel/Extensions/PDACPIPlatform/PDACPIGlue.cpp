@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * The uacpi_kernel_* layer on XNU. Only the early-table subset so far: uACPI
  * calls just get_rsdp, map, unmap and log before AML starts executing.

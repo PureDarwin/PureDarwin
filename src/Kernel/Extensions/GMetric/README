@@ -1,0 +1,10 @@
+GMetric
+
+These files come from Apple's published IOGraphics open source release
+(https://github.com/apple-oss-distributions/IOGraphics, the GMetric/ directory), which Apple
+distributes under the Apple Public Source License 2.0. The text of that licence is in
+APPLE_LICENSE here, as the release ships it.
+
+Some headers carry a "CONFIDENTIAL ... Apple Inc. as an unpublished work" banner. That
+banner is Apple's own and came with the published release, so these are not leaked or
+private files. The banner is kept as it is.

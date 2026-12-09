@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // Entitlement queries answered from the process's own code signature:
 // the embedded XML entitlements blob, validated against its special slot by xnu
 

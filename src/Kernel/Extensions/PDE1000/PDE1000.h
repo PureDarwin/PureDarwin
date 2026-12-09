@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * PDE1000: minimal IOEthernetController driver for the Intel 8254x family,
  * targeting QEMU's "e1000-82545em" emulated NIC (vendor 0x8086, device

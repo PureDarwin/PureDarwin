@@ -1,3 +1,6 @@
+// PDPowerVR.cpp - PowerVR BXM-4-64 on the allwinner A733
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
+
 #include "PDPowerVR.h"
 #include "pvr_port.h"
 #include "pvr_gem.h"
@@ -17,8 +20,9 @@ extern "C" {
 #define super IOService
 OSDefineMetaClassAndStructors(PDPowerVR, IOService);
 
-// the bsp driver's insmod sequence, read back from the board: gpu_top domain, pll-gpu, gpu0 from
-// pll-gpu /1, bus gate, reset deassert. gpu_core powers on by itself once the core leaves reset
+// power up, in the A733 user manual v1.00's order: gpu_top power domain, pll-gpu (4.1.4.1 pll enable,
+// method 2), gpu0 module clock from pll-gpu, then the bus reset deasserted before the bus gate
+// (4.1.4.4 generic configuration). gpu_core then reports on by itself, seen on the board 2026-12-05
 
 #define kA733GPUPhys		0x01800000ULL
 #define kA733CCUPhys		0x02002000ULL
@@ -32,7 +36,8 @@ OSDefineMetaClassAndStructors(PDPowerVR, IOService);
 #define kPLL_LOCK		(1u << 28)
 #define kPLL_OUTPUT		(1u << 27)
 #define kPLL_CTRL_BITS		0xf8000000u
-// n = 70, m = 2 from the 24 mhz reference: 840 mhz, the factors linux keeps
+// n = 70, p0 = 2 from the 24 mhz reference: 840 mhz. the manual's reset default factors
+// (4.1.6.16, 0x4010_4500 with n = field + 1), with p0 = 2 (field 1)
 #define kPLL_GPU_FACTORS	0x01104500u
 #define kCCU_GPU0_CLK		0xb20
 #define kGPU0_CLK_ENABLE	(1u << 31)
@@ -47,19 +52,20 @@ OSDefineMetaClassAndStructors(PDPowerVR, IOService);
 #define kCCU_MBUS_GATE		0x5e0
 #define kMBUS_GPU0		(1u << 16)
 
-// pck-600 ppu per domain at domain << 12: policy, status, and the delays linux programs
+// the PPU window (A733 manual memory map, 0x07060000-0x07078fff) holds one arm pck-600 ppu per 4 KB
+// (pck-600 trm 101150 r0p4, 3.2: a ppu occupies a 4 KB region, and on the board every slot from 0
+// to 8 reads PPU_AIDR 0x11 and PPU_IIDR 0x0b61143b). arm ppu architecture spec DEN0051E v1.1, 5.2:
+// PPU_PWPR 0x000 PWR_POLICY [3:0] and PPU_PWSR 0x008 PWR_STATUS [3:0], with ON = 0b1000 (table 3-2).
+// domains 5 and 6 as gpu_top and gpu_core are a board observation: both read on (0x8/0x8) when the
+// driver starts and the gpu's core id reads back (6 read status off in fel straight after power-on)
 #define kPCK_DOMAIN(d)		((d) << 12)
 #define kPPU_PWPR		0x000
 #define kPPU_PWSR		0x008
-#define kPPU_DEV_CTRL0_DELAY	0x170
-#define kPPU_DEV_CTRL1_DELAY	0x174
-#define kPPU_LOGIC_SW0_DELAY	0xc00
-#define kPPU_LOGIC_SW1_DELAY	0xc04
-#define kPPU_OFF2ON_DELAY	0xc10
 #define kPPU_POLICY_MASK	0xfu
 #define kPPU_ON			0x8u
 #define kPCK_GPU_TOP		5
 #define kPCK_GPU_CORE		6
+// domains 0 to 6, inside the 100 KB window
 #define kPCKMapSize		0x7000
 
 extern "C" const uint8_t *pd_pvr_fw_blob(uint32_t *size);
@@ -373,7 +379,9 @@ PDPowerVR::logPowerState(const char *when)
 	    ccu(kCCU_PLL_GPU), ccu(kCCU_GPU0_CLK), ccu(kCCU_GPU0_BGR), ccu(kCCU_AHB_GATE), ccu(kCCU_MBUS_GATE));
 }
 
-// what the pck-600 genpd does for a domain that is off: program the delays, ask for on, wait
+// a domain that is off: ask for on through the policy and wait for the status. the ppu's delay
+// registers keep their reset values. boot firmware leaves both gpu domains on (0x8/0x8 before
+// power up on the board), so this path has not run on hardware
 bool
 PDPowerVR::powerDomainOn(uint32_t domain)
 {
@@ -381,11 +389,6 @@ PDPowerVR::powerDomainOn(uint32_t domain)
 
 	if ((pck(base + kPPU_PWSR) & kPPU_POLICY_MASK) == kPPU_ON)
 		return true;
-	pckWrite(base + kPPU_DEV_CTRL0_DELAY, 0x1f1f1f);
-	pckWrite(base + kPPU_DEV_CTRL1_DELAY, 0x1f1f);
-	pckWrite(base + kPPU_LOGIC_SW0_DELAY, 0x8080808);
-	pckWrite(base + kPPU_LOGIC_SW1_DELAY, 0x808);
-	pckWrite(base + kPPU_OFF2ON_DELAY, 0x8);
 	pckWrite(base + kPPU_PWPR, (pck(base + kPPU_PWPR) & ~kPPU_POLICY_MASK) | kPPU_ON);
 	for (int i = 0; i < 1000; i++) {
 		if ((pck(base + kPPU_PWSR) & kPPU_POLICY_MASK) == kPPU_ON) {
@@ -405,21 +408,27 @@ PDPowerVR::enableGpuPll(void)
 
 	if ((v & (kPLL_ENABLE | kPLL_LOCK | kPLL_OUTPUT)) != (kPLL_ENABLE | kPLL_LOCK | kPLL_OUTPUT)) {
 		if ((v & ~kPLL_CTRL_BITS) != kPLL_GPU_FACTORS) {
-			IOLog("PDPowerVR: pll-gpu 0x%08x has factors linux never set, leaving it\n", v);
+			IOLog("PDPowerVR: pll-gpu 0x%08x has other factors, leaving it\n", v);
 			return false;
 		}
+		// manual 4.1.4.1 pll enable, method 2: ldo, factors (already set), enable, lock enable,
+		// lock read three times (4.1.4.2), 20 us, then the output gate
 		v |= kPLL_LDO_EN;
 		ccuWrite(kCCU_PLL_GPU, v);
-		IODelay(5);
-		v |= kPLL_ENABLE | kPLL_LOCK_EN;
+		v |= kPLL_ENABLE;
 		ccuWrite(kCCU_PLL_GPU, v);
-		for (int i = 0; i < 1000 && (ccu(kCCU_PLL_GPU) & kPLL_LOCK) == 0; i++) {
-			IODelay(10);
+		v |= kPLL_LOCK_EN;
+		ccuWrite(kCCU_PLL_GPU, v);
+		int locked = 0;
+		for (int i = 0; i < 1000 && locked < 3; i++) {
+			IODelay(3);
+			locked = (ccu(kCCU_PLL_GPU) & kPLL_LOCK) ? locked + 1 : 0;
 		}
-		if ((ccu(kCCU_PLL_GPU) & kPLL_LOCK) == 0) {
+		if (locked < 3) {
 			IOLog("PDPowerVR: pll-gpu never locked, 0x%08x\n", ccu(kCCU_PLL_GPU));
 			return false;
 		}
+		IODelay(20);
 		ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) | kPLL_OUTPUT);
 	}
 
@@ -428,15 +437,18 @@ PDPowerVR::enableGpuPll(void)
 	return true;
 }
 
-// the reverse of powerUp() as linux's power_off sequence: reset, bus gate, gpu0, pll-gpu
+// powerUp() in reverse: bus gate off, reset asserted, gpu0 clock off, then pll-gpu off in the
+// manual's 4.1.4.1 pll disable order (output gate, lock enable, enable, ldo)
 void
 PDPowerVR::powerDownGpu(void)
 {
-	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) & ~kGPU0_BGR_RESET);
-	IODelay(1);
 	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) & ~kGPU0_BGR_GATE);
+	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) & ~kGPU0_BGR_RESET);
 	ccuWrite(kCCU_GPU0_CLK, kGPU0_CLK_UPD_KEY);
-	ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) & ~(kPLL_ENABLE | kPLL_LOCK_EN | kPLL_OUTPUT));
+	ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) & ~kPLL_OUTPUT);
+	ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) & ~kPLL_LOCK_EN);
+	ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) & ~kPLL_ENABLE);
+	ccuWrite(kCCU_PLL_GPU, ccu(kCCU_PLL_GPU) & ~kPLL_LDO_EN);
 }
 
 // stop everything that can write memory: the firmware is idled and stopped through the kccb
@@ -509,7 +521,8 @@ PDPowerVR::powerUp(void)
 
 	if (!powerDomainOn(kPCK_GPU_TOP))
 		return false;
-	// the ahb and mbus master gates are critical clocks linux never touches, they must already be on
+	// the ahb (0x5c0 bit 7) and mbus (0x5e0 bit 16) gpu master gates: boot firmware leaves them on
+	// (ahb 0x110103ff, mbus 0xf1055803 on the board 2026-12-05), and this driver does not own them
 	if ((ccu(kCCU_AHB_GATE) & kAHB_GPU0) == 0 || (ccu(kCCU_MBUS_GATE) & kMBUS_GPU0) == 0) {
 		IOLog("PDPowerVR: gpu ahb or mbus master gate is off, not touching the gpu\n");
 		return false;
@@ -520,10 +533,9 @@ PDPowerVR::powerUp(void)
 	// gpu0 from pll-gpu undivided, every write to this register carries the update key
 	ccuWrite(kCCU_GPU0_CLK, kGPU0_CLK_UPD_KEY | kGPU0_CLK_SRC_PLL_GPU | kGPU0_CLK_DIV1);
 	ccuWrite(kCCU_GPU0_CLK, kGPU0_CLK_UPD_KEY | kGPU0_CLK_ENABLE | kGPU0_CLK_SRC_PLL_GPU | kGPU0_CLK_DIV1);
-	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) | kGPU0_BGR_GATE);
-	// at least 32 gpu clocks between the clock and the reset
-	IODelay(1);
+	// manual 4.1.4.4: reset deasserted first, then the bus gate
 	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) | kGPU0_BGR_RESET);
+	ccuWrite(kCCU_GPU0_BGR, ccu(kCCU_GPU0_BGR) | kGPU0_BGR_GATE);
 
 	for (int i = 0; i < 1000; i++) {
 		if ((pck(kPCK_DOMAIN(kPCK_GPU_CORE) + kPPU_PWSR) & kPPU_POLICY_MASK) == kPPU_ON)

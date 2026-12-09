@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * PDE1000: minimal Intel 8254x (e1000) driver. See PDE1000.h for scope notes.
  * Register offsets/bits below are from the public Intel 8254x GbE Controller

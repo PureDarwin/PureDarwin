@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 /*
  * ext4_jbd.c - JBD2 journal: replay on mount, write-ahead commit per vnop.
  */

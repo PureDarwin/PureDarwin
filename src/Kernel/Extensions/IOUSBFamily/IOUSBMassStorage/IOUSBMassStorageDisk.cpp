@@ -26,6 +26,8 @@ MSD_Log(const char *fmt, ...)
 #define kMaxTransferBytes     (512U * 1024U)
 #define SCSI_INQUIRY          0x12
 #define SCSI_READ_CAPACITY10  0x25
+#define SCSI_MODE_SENSE6      0x1A
+#define SCSI_MODE_SENSE10     0x5A
 #define SCSI_READ10           0x28
 #define SCSI_WRITE10          0x2A
 
@@ -37,6 +39,7 @@ IOUSBMassStorageDisk::initWithTransport(IOUSBBOTTransport *transport, UInt32 uni
     fTransport = transport;
     fUnit = unit;
     fCapacityBlocks = 0;
+    fWriteProtected = false;
     fBlockSize = 512;
     strlcpy(fVendorStr, "USB", sizeof(fVendorStr));
     strlcpy(fProductStr, "Mass Storage", sizeof(fProductStr));
@@ -57,9 +60,12 @@ IOUSBMassStorageDisk::initWithTransport(IOUSBBOTTransport *transport, UInt32 uni
         MSD_Log("usbdisk%u: INQUIRY failed (continuing)", unit);
     if (!scsiReadCapacity10())
         MSD_Log("usbdisk%u: READ CAPACITY(10) failed", unit);
+    if (!scsiModeSenseWP(&fWriteProtected))
+        MSD_Log("usbdisk%u: MODE SENSE failed, taking it as writable", unit);
 
-    MSD_Log("usbdisk%u init vendor=%s product=%s blocks=%llu blksz=%u",
-            unit, fVendorStr, fProductStr, fCapacityBlocks, fBlockSize);
+    MSD_Log("usbdisk%u init vendor=%s product=%s blocks=%llu blksz=%u%s",
+            unit, fVendorStr, fProductStr, fCapacityBlocks, fBlockSize,
+            fWriteProtected ? " write-protected" : "");
     return true;
 }
 
@@ -80,6 +86,31 @@ IOUSBMassStorageDisk::free()
 {
     fTransport = NULL;
     super::free();
+}
+
+// MODE SENSE header only, the write-protect bit is bit 7 of the device-specific parameter.
+// Some devices only take the 10-byte form
+bool
+IOUSBMassStorageDisk::scsiModeSenseWP(bool *wp)
+{
+    IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut, 8);
+    if (!buf) return false;
+    const UInt8 *data = (const UInt8 *)buf->getBytesNoCopy();
+
+    bzero(buf->getBytesNoCopy(), 8);
+    UInt8 cdb6[6] = { SCSI_MODE_SENSE6, 0, 0x3F, 0, 4, 0 };
+    bool ok = (fTransport->botTransfer(cdb6, sizeof(cdb6), 4, true, buf, 0) == kIOReturnSuccess);
+    if (ok) {
+        *wp = (data[2] & 0x80) != 0;
+    } else {
+        bzero(buf->getBytesNoCopy(), 8);
+        UInt8 cdb10[10] = { SCSI_MODE_SENSE10, 0, 0x3F, 0, 0, 0, 0, 0, 8, 0 };
+        ok = (fTransport->botTransfer(cdb10, sizeof(cdb10), 8, true, buf, 0) == kIOReturnSuccess);
+        if (ok) *wp = (data[3] & 0x80) != 0;
+    }
+    buf->release();
+    return ok;
 }
 
 bool
@@ -273,6 +304,10 @@ IOUSBMassStorageDisk::reportRemovability(bool *isRemovable)
 IOReturn
 IOUSBMassStorageDisk::reportWriteProtection(bool *isWriteProtected)
 {
-    *isWriteProtected = false;
+    // asked again when media arrives, so a changed switch is picked up
+    bool wp;
+    if (scsiModeSenseWP(&wp))
+        fWriteProtected = wp;
+    *isWriteProtected = fWriteProtected;
     return kIOReturnSuccess;
 }

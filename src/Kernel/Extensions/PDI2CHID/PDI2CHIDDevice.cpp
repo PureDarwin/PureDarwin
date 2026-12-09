@@ -1,3 +1,4 @@
+// Copyright (c) 2026 TheNightmanCodeth, SPDX-License-Identifier: MIT
 // HID over I2C, from the Microsoft HID over I2C Protocol Specification 1.0
 #include "PDI2CHIDDevice.h"
 #include "IOKit/IOReturn.h"

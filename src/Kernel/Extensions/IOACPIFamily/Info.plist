@@ -21,9 +21,9 @@
 	<key>IOKitPersonalities</key>
 	<dict/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2019 PureDarwin Project. All rights reserved.</string>
+	<string>Copyright (c) 2019 The PureDarwin Project. All rights reserved.</string>
 	<key>CFBundleGetInfoString</key>
-	<string>Copyright © 2019 PureDarwin Project. All rights reserved.</string>
+	<string>Copyright (c) 2019 The PureDarwin Project. All rights reserved.</string>
 	<key>OSBundleLibraries</key>
 	<dict>
 		<key>com.apple.kpi.iokit</key>
