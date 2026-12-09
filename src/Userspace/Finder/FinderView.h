@@ -13,6 +13,7 @@
 @protocol FinderViewDelegate
 - (void)finderView:(FinderView *)view didChangePath:(NSString *)path;
 - (void)finderView:(FinderView *)view openApplication:(NSString *)path;
+- (void)finderView:(FinderView *)view openFolder:(NSString *)path;
 @end
 
 @interface FinderView : NSView {
@@ -22,7 +23,11 @@
     NSMutableArray *_back;
     NSMutableArray *_forward;
     NSArray *_places;
+    NSArray *_volumes;
+    NSTimer *_volumeTimer;
     BOOL _sidebarHidden;
+    BOOL _mayDrag;
+    NSPoint _dragStart;
     CGFloat _scroll;
     id<FinderViewDelegate> _delegate;
 }
@@ -43,12 +48,40 @@
 - (IBAction)putBack:(id)sender;
 - (IBAction)renameSelection:(id)sender;
 - (IBAction)duplicate:(id)sender;
+- (IBAction)makeAlias:(id)sender;
 - (IBAction)copy:(id)sender;
 - (IBAction)paste:(id)sender;
 - (IBAction)moveItemsHere:(id)sender;
 - (IBAction)getInfo:(id)sender;
+- (IBAction)eject:(id)sender;
 - (void)reload;
 @end
+
+// the desktop: the Desktop folder's items and the disks, drawn over the desktop picture
+@interface FinderDesktopView : FinderView {
+    NSMutableDictionary *_positions;
+    NSMutableDictionary *_slots;
+    NSImage *_picture;
+    NSString *_pictureName;
+    NSString *_prefState;
+    NSPoint _bandStart;
+    NSRect _band;
+    BOOL _banding;
+    NSArray *_laidOut;
+    NSSize _laidOutSize;
+    NSPoint _dropPoint;
+    BOOL _haveDrop;
+    NSArray *_moved;
+}
+- (instancetype)initWithFrame:(NSRect)frame delegate:(id<FinderViewDelegate>)delegate;
+- (IBAction)cleanUp:(id)sender;
+- (IBAction)sortBy:(id)sender;
+- (IBAction)changeDesktopBackground:(id)sender;
+@end
+
+// Finder's own preferences, read fresh so Settings and the Finder settings window agree
+id FinderPref(NSString *key);
+void FinderSetPref(NSString *key, id value);
 
 // the Trash every Finder window shares, made on first use
 NSString *FinderTrashPath(void);

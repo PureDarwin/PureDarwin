@@ -26,6 +26,8 @@ static void crashed(int sig)
 
 @interface FinderController : NSObject <FinderViewDelegate> {
     NSMutableArray *_windows;
+    NSWindow *_desktop;
+    NSPanel *_settings;
 }
 @end
 
@@ -34,7 +36,7 @@ static void crashed(int sig)
 // the app quits with its last window, which macOS asks the delegate for
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app
 {
-    return YES;
+    return _desktop == nil;
 }
 
 static NSMenuItem *addItem(NSMenu *menu, NSString *title, SEL action, NSString *key, NSUInteger mods)
@@ -71,7 +73,7 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     NSMenu *app = addMenu(mainMenu, NSLocalizedString(@"Finder", @""));
     addDisabled(app, NSLocalizedString(@"About Finder", @""), @"", 0);
     [app addItem:[NSMenuItem separatorItem]];
-    addDisabled(app, NSLocalizedString(@"Settings…", @""), @",", 0);
+    [addItem(app, NSLocalizedString(@"Settings…", @""), @selector(showSettings:), @",", 0) setTarget:self];
     [app addItem:[NSMenuItem separatorItem]];
     [addItem(app, NSLocalizedString(@"Empty Trash…", @""), @selector(emptyTrash:), @"\b", shift) setTarget:self];
     [app addItem:[NSMenuItem separatorItem]];
@@ -90,6 +92,8 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     addItem(file, NSLocalizedString(@"Move to Trash", @""), @selector(moveToTrash:), @"\b", 0);
     addItem(file, NSLocalizedString(@"Delete Immediately…", @""), @selector(deleteImmediately:), @"\b", cmd | NSAlternateKeyMask);
     addItem(file, NSLocalizedString(@"Put Back", @""), @selector(putBack:), @"", 0);
+    [file addItem:[NSMenuItem separatorItem]];
+    addItem(file, NSLocalizedString(@"Eject", @""), @selector(eject:), @"e", 0);
     [file addItem:[NSMenuItem separatorItem]];
     addItem(file, NSLocalizedString(@"Close Window", @""), @selector(performClose:), @"w", 0);
 
@@ -178,6 +182,95 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     [window makeKeyAndOrderFront:nil];
 }
 
+- (void)finderView:(FinderView *)view openFolder:(NSString *)path
+{
+    [self openWindowAtPath:path];
+}
+
+// the desktop sits at the desktop icon level over the whole screen, retried until the screen has a size
+- (void)placeDesktop:(id)sender
+{
+    NSRect screen = [[NSScreen mainScreen] frame];
+
+    if (NSWidth(screen) < 100) {
+        [self performSelector:@selector(placeDesktop:) withObject:nil afterDelay:0.25];
+        return;
+    }
+    if (_desktop == nil) {
+        FinderDesktopView *view;
+
+        _desktop = [[NSClassFromString(@"FinderDesktopWindow") alloc] initWithContentRect:screen styleMask:NSBorderlessWindowMask
+                                                                                    backing:NSBackingStoreBuffered defer:NO];
+        [_desktop setLevel:CGWindowLevelForKey(kCGDesktopIconWindowLevelKey)];
+        [_desktop setReleasedWhenClosed:NO];
+        [_desktop setHasShadow:NO];
+        view = [[FinderDesktopView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen)) delegate:self];
+        [_desktop setContentView:view];
+        [view release];
+    }
+    [_desktop setFrame:screen display:YES];
+    [_desktop orderFront:nil];
+}
+
+- (void)toggleSetting:(NSButton *)sender
+{
+    FinderSetPref([sender alternateTitle], @([sender state] == NSOnState));
+    [(FinderView *)[_desktop contentView] reload];
+}
+
+// Finder Settings: which items show on the desktop, as macOS's General tab
+- (IBAction)showSettings:(id)sender
+{
+    NSArray *rows = @[
+        @[ NSLocalizedString(@"Hard disks", @""), @"ShowHardDrivesOnDesktop", @NO ],
+        @[ NSLocalizedString(@"External disks", @""), @"ShowExternalHardDrivesOnDesktop", @YES ],
+        @[ NSLocalizedString(@"Removable media", @""), @"ShowRemovableMediaOnDesktop", @YES ],
+        @[ NSLocalizedString(@"Connected servers", @""), @"ShowMountedServersOnDesktop", @NO ],
+    ];
+    CGFloat y;
+
+    if (_settings == nil) {
+        NSRect screen = [[NSScreen mainScreen] visibleFrame];
+        NSTextField *title;
+
+        _settings = [[NSPanel alloc] initWithContentRect:NSMakeRect(floor(NSMidX(screen) - 170), floor(NSMaxY(screen) - 260), 340, 180)
+                                               styleMask:NSTitledWindowMask | NSClosableWindowMask backing:NSBackingStoreBuffered defer:NO];
+        [_settings setTitle:NSLocalizedString(@"Finder Settings", @"")];
+        [_settings setReleasedWhenClosed:NO];
+        title = [[[NSTextField alloc] initWithFrame:NSMakeRect(24, 136, 300, 20)] autorelease];
+        [title setStringValue:NSLocalizedString(@"Show these items on the desktop:", @"")];
+        [title setBezeled:NO];
+        [title setDrawsBackground:NO];
+        [title setEditable:NO];
+        [title setSelectable:NO];
+        [[_settings contentView] addSubview:title];
+        y = 108;
+        for (NSArray *row in rows) {
+            NSButton *box = [[[NSButton alloc] initWithFrame:NSMakeRect(40, y, 280, 22)] autorelease];
+
+            [box setButtonType:NSSwitchButton];
+            [box setTitle:row[0]];
+            // the preference the box writes rides along in its alternate title
+            [box setAlternateTitle:row[1]];
+            [box setTarget:self];
+            [box setAction:@selector(toggleSetting:)];
+            [[_settings contentView] addSubview:box];
+            y -= 26;
+        }
+    }
+    for (NSButton *box in [[_settings contentView] subviews]) {
+        if (![box isKindOfClass:[NSButton class]])
+            continue;
+        for (NSArray *row in rows) {
+            if ([[box alternateTitle] isEqualToString:row[1]]) {
+                id v = FinderPref(row[1]);
+                [box setState:[v respondsToSelector:@selector(boolValue)] ? [v boolValue] : [row[2] boolValue]];
+            }
+        }
+    }
+    [_settings makeKeyAndOrderFront:nil];
+}
+
 - (IBAction)newWindow:(id)sender
 {
     [self openWindowAtPath:NSHomeDirectory()];
@@ -205,7 +298,12 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
 // Finder stays running with no windows, as on macOS, the Dock or a launch brings a window back
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible
 {
-    if (!visible)
+    BOOL shown = NO;
+
+    // the desktop is always up, so only a browser window counts
+    for (NSWindow *w in _windows)
+        shown = shown || [w isVisible];
+    if (!shown)
         [self newWindow:nil];
     return YES;
 }
@@ -272,7 +370,28 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     _windows = [[NSMutableArray alloc] init];
     [self buildMenu];
     [self makeHomeFolders];
-    [self newWindow:nil];
+    // the desktop unless CreateDesktop is off, as on macOS
+    id create = FinderPref(@"CreateDesktop");
+    if (create == nil || [create boolValue]) {
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placeDesktop:)
+                                                     name:NSApplicationDidChangeScreenParametersNotification object:nil];
+        [self placeDesktop:nil];
+    }
+    // a folder passed by open or LaunchServices gets the first window, a file its folder
+    NSArray *args = [[NSProcessInfo processInfo] arguments];
+    BOOL opened = NO;
+    for (NSUInteger i = 1; i < [args count]; i++) {
+        NSString *path = [args objectAtIndex:i];
+        BOOL dir = NO;
+
+        if ([path hasPrefix:@"-"] || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir])
+            continue;
+        [self openWindowAtPath:dir ? path : [path stringByDeletingLastPathComponent]];
+        opened = YES;
+    }
+    // the session starts Finder with -desktop, for the desktop alone
+    if (!opened && ![args containsObject:@"-desktop"])
+        [self newWindow:nil];
 }
 
 @end
