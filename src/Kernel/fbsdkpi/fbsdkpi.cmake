@@ -200,6 +200,8 @@ function(add_fbsdkpi_library name)
     target_sources(${name}.kext PRIVATE "${FBSDKPI_DIR}/xnu/pd_fbsd_os.cpp"
         $<TARGET_OBJECTS:${name}_core> $<TARGET_OBJECTS:${name}_iflib>)
     _fbsdkpi_xnu_target(${name} ${name})
+    # pd_fbsd_os.cpp hands out acpi tables, such as the vbios in VFCT, only when it finds these headers
+    target_include_directories(${name}.kext PRIVATE "${FBSDKPI_DIR}/../Extensions/IOACPIFamily/include")
     install(TARGETS ${name}.kext DESTINATION System/Library/Extensions COMPONENT BaseSystem)
 endfunction()
 
