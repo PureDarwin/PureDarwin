@@ -1,0 +1,130 @@
+# Nullability table. Each entry follows the Swift declaration on the cited developer.apple.com page.
+# Only entries whose page was fetched and shows an Optional are listed.
+# https://developer.apple.com/documentation/foundation/nsstring/init(data:encoding:)  |  convenience init?(data: Data, encoding: UInt)
+NSString initWithData:encoding: return
+# https://developer.apple.com/documentation/foundation/nsstring/init(bytes:length:encoding:)  |  convenience init?(bytes: UnsafeRawPointer, length len: Int, encoding: UInt)
+NSString initWithBytes: return
+# https://developer.apple.com/documentation/foundation/nsstring/cstring(using:)  |  func cString(using encoding: UInt) -> UnsafePointer<CChar>?
+NSString cStringUsingEncoding: return
+# https://developer.apple.com/documentation/foundation/nsstring/utf8string  |  var utf8String: UnsafePointer<CChar>? { get }
+NSString UTF8String return
+# https://developer.apple.com/documentation/foundation/nsstring/data(using:allowlossyconversion:)  |  func data(using encoding: UInt, allowLossyConversion lossy: Bool) -> Data?
+NSString dataUsingEncoding: return
+# https://developer.apple.com/documentation/foundation/nsstring/addingpercentencoding(withallowedcharacters:)  |  func addingPercentEncoding(withAllowedCharacters allowedCharacters: CharacterSet) -> String?
+NSString stringByAddingPercentEncodingWithAllowedCharacters: return
+# https://developer.apple.com/documentation/foundation/nsstring/removingpercentencoding  |  var removingPercentEncoding: String? { get }
+NSString stringByRemovingPercentEncoding return
+# https://developer.apple.com/documentation/foundation/nsstring/applyingtransform(_:reverse:)  |  func applyingTransform(_ transform: StringTransform, reverse: Bool) -> String?
+NSString stringByApplyingTransform: return
+# https://developer.apple.com/documentation/foundation/nsdictionary/object(forkey:)  |  func object(forKey aKey: Any) -> Any?
+NSDictionary objectForKey: return
+# https://developer.apple.com/documentation/foundation/nsdictionary/value(forkey:)  |  func value(forKey key: String) -> Any?
+NSDictionary valueForKey: return
+# https://developer.apple.com/documentation/foundation/nsdictionary/init(contentsof:)  |  convenience init?(contentsOf url: URL)
+NSDictionary initWithContentsOf return
+# https://developer.apple.com/documentation/foundation/nsarray/firstobjectcommon(with:)  |  func firstObjectCommon(with otherArray: [Any]) -> Any?
+NSArray firstObjectCommonWithArray: return
+# https://developer.apple.com/documentation/foundation/nsarray/init(contentsof:)  |  convenience init?(contentsOf url: URL)
+NSArray initWithContentsOf return
+# https://developer.apple.com/documentation/foundation/nsset/anyobject()  |  func anyObject() -> Any?
+NSSet anyObject return
+# https://developer.apple.com/documentation/foundation/nsset/member(_:)  |  func member(_ object: Any) -> Any?
+NSSet member: return
+# https://developer.apple.com/documentation/foundation/nsenumerator/nextobject()  |  func nextObject() -> Any?
+NSEnumerator nextObject return
+# https://developer.apple.com/documentation/foundation/nsdata/init(contentsoffile:)  |  init?(contentsOfFile path: String)
+NSData initWithContentsOf return
+# https://developer.apple.com/documentation/foundation/nsurl/init(string:)  |  convenience init?(string URLString: String)
+NSURL initWithString: return
+# https://developer.apple.com/documentation/foundation/nsurl/init(string:)  |  convenience init?(string URLString: String)
+NSURL URLWithString: return
+# https://developer.apple.com/documentation/foundation/nsurl/scheme  |  var scheme: String? { get }
+NSURL scheme return
+# https://developer.apple.com/documentation/foundation/nsurl/host  |  var host: String? { get }
+NSURL host return
+# https://developer.apple.com/documentation/foundation/nsurl/path  |  var path: String? { get }
+NSURL path return
+# https://developer.apple.com/documentation/foundation/nsurl/query  |  var query: String? { get }
+NSURL query return
+# https://developer.apple.com/documentation/foundation/nsurl/fragment  |  var fragment: String? { get }
+NSURL fragment return
+# https://developer.apple.com/documentation/foundation/nsurl/user  |  var user: String? { get }
+NSURL user return
+# https://developer.apple.com/documentation/foundation/nsurl/password  |  var password: String? { get }
+NSURL password return
+# https://developer.apple.com/documentation/foundation/nsurl/baseurl  |  var baseURL: URL? { get }
+NSURL baseURL return
+# https://developer.apple.com/documentation/foundation/nsurl/port  |  @NSCopying var port: NSNumber? { get }
+NSURL port return
+# https://developer.apple.com/documentation/foundation/bundle/init(path:)  |  init?(path: String)
+NSBundle bundleWithPath: return
+# https://developer.apple.com/documentation/foundation/bundle/init(identifier:)  |  init?(identifier: String)
+NSBundle bundleWithIdentifier: return
+# https://developer.apple.com/documentation/foundation/bundle/init(path:)  |  init?(path: String)
+NSBundle initWithPath: return
+# https://developer.apple.com/documentation/foundation/bundle/path(forresource:oftype:)  |  func path(forResource name: String?, ofType ext: String?) -> String?
+NSBundle pathForResource: return
+# https://developer.apple.com/documentation/foundation/bundle/url(forresource:withextension:)  |  func url(forResource name: String?, withExtension ext: String?) -> URL?
+NSBundle URLForResource: return
+# https://developer.apple.com/documentation/foundation/bundle/object(forinfodictionarykey:)  |  func object(forInfoDictionaryKey key: String) -> Any?
+NSBundle objectForInfoDictionaryKey: return
+# https://developer.apple.com/documentation/foundation/bundle/bundleidentifier  |  var bundleIdentifier: String? { get }
+NSBundle bundleIdentifier return
+# https://developer.apple.com/documentation/foundation/bundle/resourcepath  |  var resourcePath: String? { get }
+NSBundle resourcePath return
+# https://developer.apple.com/documentation/foundation/bundle/executablepath  |  var executablePath: String? { get }
+NSBundle executablePath return
+# https://developer.apple.com/documentation/foundation/bundle/infodictionary  |  var infoDictionary: [String : Any]? { get }
+NSBundle infoDictionary return
+# https://developer.apple.com/documentation/foundation/filemanager/contents(atpath:)  |  func contents(atPath path: String) -> Data?
+NSFileManager contentsAtPath: return
+# https://developer.apple.com/documentation/foundation/dateformatter/date(from:)  |  func date(from string: String) -> Date?
+NSDateFormatter dateFromString: return
+# https://developer.apple.com/documentation/foundation/numberformatter/number(from:)  |  func number(from string: String) -> NSNumber?
+NSNumberFormatter numberFromString: return
+# https://developer.apple.com/documentation/foundation/userdefaults/object(forkey:)  |  func object(forKey defaultName: String) -> Any?
+NSUserDefaults objectForKey: return
+# https://developer.apple.com/documentation/foundation/userdefaults/string(forkey:)  |  func string(forKey defaultName: String) -> String?
+NSUserDefaults stringForKey: return
+# https://developer.apple.com/documentation/foundation/userdefaults/array(forkey:)  |  func array(forKey defaultName: String) -> [Any]?
+NSUserDefaults arrayForKey: return
+# https://developer.apple.com/documentation/foundation/userdefaults/dictionary(forkey:)  |  func dictionary(forKey defaultName: String) -> [String : Any]?
+NSUserDefaults dictionaryForKey: return
+# https://developer.apple.com/documentation/foundation/userdefaults/data(forkey:)  |  func data(forKey defaultName: String) -> Data?
+NSUserDefaults dataForKey: return
+# https://developer.apple.com/documentation/foundation/userdefaults/url(forkey:)  |  func url(forKey defaultName: String) -> URL?
+NSUserDefaults URLForKey: return
+# https://developer.apple.com/documentation/foundation/nsnotification/userinfo  |  var userInfo: [AnyHashable : Any]? { get }
+NSNotification userInfo return
+# https://developer.apple.com/documentation/foundation/nsnotification/object  |  var object: Any? { get }
+NSNotification object return
+# https://developer.apple.com/documentation/foundation/nserror/localizedfailurereason  |  var localizedFailureReason: String? { get }
+NSError localizedFailureReason return
+# https://developer.apple.com/documentation/foundation/nserror/localizedrecoverysuggestion  |  var localizedRecoverySuggestion: String? { get }
+NSError localizedRecoverySuggestion return
+# https://developer.apple.com/documentation/foundation/nserror/helpanchor  |  var helpAnchor: String? { get }
+NSError helpAnchor return
+# https://developer.apple.com/documentation/foundation/nslocale/object(forkey:)  |  func object(forKey key: NSLocale.Key) -> Any?
+NSLocale objectForKey: return
+# https://developer.apple.com/documentation/foundation/nstimezone/init(name:)  |  init?(name tzName: String)
+NSTimeZone timeZoneWithName: return
+# https://developer.apple.com/documentation/foundation/nstimezone/init(name:)  |  init?(name tzName: String)
+NSTimeZone initWithName: return
+# https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(_:selector:name:object:)  |  func addObserver(_ observer: Any, selector aSelector: Selector, name aName: NSNotification.Name?, object anObj
+NSNotificationCenter addObserver:selector:name:object: param:name
+# https://developer.apple.com/documentation/foundation/notificationcenter/post(name:object:)  |  func post(name aName: NSNotification.Name, object anObject: Any?)
+NSNotificationCenter postNotificationName:object: param:object
+# https://developer.apple.com/documentation/foundation/nsdata/init(bytes:length:)  |  init(bytes: UnsafeRawPointer?, length: Int)
+NSData initWithBytes:length: param:initWithBytes
+# https://developer.apple.com/documentation/foundation/bundle/localizedstring(forkey:value:table:)  |  func localizedString(forKey key: String, value: String?, table tableName: String?) -> String
+NSBundle localizedStringForKey:value:table: param:table
+# https://developer.apple.com/documentation/foundation/nsstring/compare(_:options:range:locale:)  |  func compare(_ string: String, options mask: NSString.CompareOptions = [], range rangeOfReceiverToCompare: NSR
+NSString compare:options:range:locale: param:locale
+# https://developer.apple.com/documentation/foundation/filemanager/createfile(atpath:contents:attributes:)  |  func createFile(atPath path: String, contents data: Data?, attributes attr: [FileAttributeKey : Any]? = nil) -
+NSFileManager createFileAtPath:contents:attributes: param:contents
+# https://developer.apple.com/documentation/foundation/nscalendar/date(from:)  |  func date(from comps: DateComponents) -> Date?
+NSCalendar dateFromComponents: return
+# https://developer.apple.com/documentation/foundation/uuid/init(uuidstring:)  |  init?(uuidString string: String)
+NSUUID initWithUUIDString: return
+# https://developer.apple.com/documentation/foundation/nskeyedunarchiver/unarchiveobject(with:)  |  class func unarchiveObject(with data: Data) -> Any?
+NSKeyedUnarchiver unarchiveObjectWithData: return

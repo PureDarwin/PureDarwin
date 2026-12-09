@@ -1,0 +1,24 @@
+{
+ "_comment": "apps.json - the app list for compat.py: open-source macOS apps across toolkits, fetched from their release pages, and the hand-tested ones. Format: schema/apps.schema.json",
+ "schema": "puredarwin-compat-apps/1",
+ "apps": [
+  {"name": "HexFiend", "toolkit": "AppKit/ObjC", "github": "HexFiend/HexFiend", "asset": "\\.dmg$", "bundle": "Hex Fiend.app"},
+  {"name": "TextMate", "toolkit": "AppKit/ObjC++", "github": "textmate/textmate", "asset": "\\.tbz$", "bundle": "TextMate.app", "env": "PD_OBJC_UNRECOGNIZED=continue", "args": ["/tmp/demo/hello.c"], "setup": ["mkdir -p /tmp/demo", "printf '%s\\n' '#include <stdio.h>' > /tmp/demo/hello.c", "printf '%s\\n' '/* print a greeting */' >> /tmp/demo/hello.c", "printf '%s\\n' 'int main(void) { printf(\"hello\\n\"); return 0; }' >> /tmp/demo/hello.c", "mkdir -p $HOME/Library/Preferences", "printf '%s\\n' '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' '<plist version=\"1.0\"><dict><key>disableNewDocumentAtStartup</key><true/><key>disableNewDocumentAtReactivation</key><true/></dict></plist>' > $HOME/Library/Preferences/com.macromates.TextMate.plist"]},
+  {"name": "Rectangle", "toolkit": "Swift/AppKit", "github": "rxhanson/Rectangle", "asset": "\\.dmg$", "bundle": "Rectangle.app"},
+  {"name": "Maccy", "toolkit": "SwiftUI", "github": "p0deje/Maccy", "asset": "Maccy\\.app\\.zip$", "bundle": "Maccy.app"},
+  {"name": "VSCodium", "toolkit": "Electron", "github": "VSCodium/vscodium", "asset": "VSCodium-darwin-x64-[0-9.]+\\.zip$", "bundle": "VSCodium.app"},
+  {"name": "KeePassXC", "toolkit": "Qt", "github": "keepassxreboot/keepassxc", "asset": "x86_64\\.dmg$", "bundle": "KeePassXC.app"},
+  {"name": "JOSM", "toolkit": "Java", "url": "https://josm.openstreetmap.de/download/macosx/josm-macos-19678-java21.zip", "bundle": "JOSM.app", "env": "PD_OBJC_UNRECOGNIZED=continue"},
+  {"name": "Thonny", "toolkit": "Tk/Python", "github": "thonny/thonny", "asset": "x64\\.pkg$", "bundle": "Thonny.app"},
+  {"name": "SuperTux", "toolkit": "SDL2", "github": "SuperTux/supertux", "asset": "Darwin-x86_64\\.dmg$", "bundle": "SuperTux.app"},
+  {"name": "OpenTTD", "toolkit": "SDL/Cocoa", "url": "https://cdn.openttd.org/openttd-releases/14.1/openttd-14.1-macos-universal.zip", "bundle": "OpenTTD.app"},
+  {"name": "ripgrep", "toolkit": "CLI/Rust", "github": "BurntSushi/ripgrep", "asset": "x86_64-apple-darwin\\.tar\\.gz$", "exe": "rg", "args": ["--version"], "cli": true},
+  {"name": "jq", "toolkit": "CLI/C", "github": "jqlang/jq", "asset": "jq-macos-amd64$", "exe": "jq-macos-amd64", "args": ["--version"], "cli": true},
+  {"name": "hugo", "toolkit": "CLI/Go", "github": "gohugoio/hugo", "asset": "^hugo_[0-9.]+_darwin-universal\\.pkg$", "exe": "hugo", "args": ["version"], "cli": true},
+  {"name": "fd", "toolkit": "CLI/Rust", "github": "sharkdp/fd", "asset": "x86_64-apple-darwin\\.tar\\.gz$", "exe": "fd", "args": ["--version"], "cli": true},
+  {"name": "Google Chrome", "toolkit": "Chromium", "url": "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg", "bundle": "Google Chrome.app", "args": ["--no-first-run", "--no-default-browser-check"], "notes": "the official build, the URL always serves the current stable release, the version tested is read from the bundle"},
+  {"name": "Firefox", "toolkit": "Gecko", "url": "https://ftp.mozilla.org/pub/firefox/releases/161.0.1/mac/en-US/Firefox%20161.0.1.dmg", "version": "161.0.1", "bundle": "Firefox.app"},
+  {"name": "Microsoft Word", "toolkit": "AppKit/SwiftUI", "build": "binary", "backends": ["pdlinux"], "manual": {"script": "pd-word/next.sh", "how": "the macOS release run on pdlinux with a shell root built from the pdlinux shell tree, by hand"}},
+  {"name": "Steam", "toolkit": "SDL3/CEF", "build": "binary", "backends": ["pdlinux"], "manual": {"script": "pd-steam-test10.sh", "how": "the macOS client run on pdlinux on Xvfb, by hand, until its sign-in window shows"}}
+ ]
+}

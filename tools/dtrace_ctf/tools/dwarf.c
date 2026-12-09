@@ -433,6 +433,19 @@ die_unsigned(dwarf_t *dw, Dwarf_Die die, Dwarf_Half name, Dwarf_Unsigned *valp,
 		}
 	}
 
+	/*
+	 * clang writes some of these as sdata, a bitfield straddling its unit even has a
+	 * negative DW_AT_bit_offset, which the unsigned bit arithmetic below still gets right
+	 */
+	if (die_attr_form(dw, attr) == DW_FORM_sdata) {
+		Dwarf_Signed sval;
+		if (dwarf_formsdata(attr, &sval, &dw->dw_err) == DW_DLV_OK) {
+			dwarf_dealloc(dw->dw_dw, attr, DW_DLA_ATTR);
+			*valp = (Dwarf_Unsigned)sval;
+			return (1);
+		}
+	}
+
 	if (dwarf_formudata(attr, &val, &dw->dw_err) != DW_DLV_OK) {
 		terminate("die %llu: failed to get unsigned (form 0x%x)\n",
 		    die_off(dw, die), die_attr_form(dw, attr));

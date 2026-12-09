@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the client: calls into the dylib, reads its data and tls through imports
 extern int foo_counter;
 extern const char *foo_name;

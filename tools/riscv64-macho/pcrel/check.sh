@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # %pcrel_lo reach on mach-o: near users share one auipc, far ones get their own, and all
 # of them still read and write the right place when run in qemu
 # usage: check.sh <clang> <ld> <srcdir> <hellodir> <macho2bin.py> <qemu-system-riscv64> <llc>

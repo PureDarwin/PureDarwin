@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // every ctz copy against a bit loop, over each bit position and a spread of values
 int ctz64_a(unsigned long long), ctz32_a(unsigned), ctz64_b(unsigned long long), ctz32_b(unsigned);
 int ctz64_c(unsigned long long), ctz32_c(unsigned);

@@ -4,10 +4,7 @@ set(_otool_selfhost_sources
     ../otool/m68k_disasm.c
     ../otool/m88k_disasm.c
     ../otool/i386_disasm.c
-    ../otool/i860_disasm.c
     ../otool/ppc_disasm.c
-    ../otool/hppa_disasm.c
-    ../otool/sparc_disasm.c
     ../otool/arm_disasm.c
     ../otool/arm64_disasm.c
     ../otool/print_bitcode.c

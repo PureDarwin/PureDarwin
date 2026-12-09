@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // the objc-test shape: selector and class refs held in callee-saved registers across 4KB
 __attribute__((objc_root_class))
 @interface Obj

@@ -1,0 +1,134 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "puredarwin-compat-apps/1",
+ "title": "The app list compat.py tests",
+ "type": "object",
+ "required": [
+  "apps"
+ ],
+ "properties": {
+  "schema": {
+   "const": "puredarwin-compat-apps/1"
+  },
+  "apps": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "name",
+     "toolkit"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "toolkit": {
+      "type": "string"
+     },
+     "build": {
+      "enum": [
+       "binary",
+       "source"
+      ],
+      "default": "binary"
+     },
+     "backends": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "default": [
+       "pd-vm",
+       "pdlinux"
+      ],
+      "description": "the backends compat.py runs it on, pd-vm and pdlinux"
+     },
+     "github": {
+      "type": "string",
+      "description": "binary: owner/repo, the latest release's asset matching asset is fetched"
+     },
+     "asset": {
+      "type": "string",
+      "description": "binary: a regular expression for the release asset"
+     },
+     "url": {
+      "type": "string",
+      "description": "binary: a fixed download instead of github"
+     },
+     "version": {
+      "type": "string",
+      "description": "the version when the url or source does not say"
+     },
+     "source": {
+      "type": "object",
+      "description": "source: how PureDarwin builds it",
+      "properties": {
+       "nix": {
+        "type": "string",
+        "description": "a flake attr, built with nix build FLAKE#attr"
+       },
+       "recipe": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "build steps for entries not in the flake yet, run by hand"
+       },
+       "path": {
+        "type": "string",
+        "description": "the bundle or executable inside the build output"
+       },
+       "upstream": {
+        "type": "string",
+        "description": "the upstream source"
+       }
+      }
+     },
+     "bundle": {
+      "type": "string",
+      "description": "the .app inside the download"
+     },
+     "exe": {
+      "type": "string",
+      "description": "the executable, for command line tools"
+     },
+     "cli": {
+      "type": "boolean"
+     },
+     "env": {
+      "type": "string",
+      "description": "NAME=value pairs for the run"
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "setup": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "guest shell lines run before the app"
+     },
+     "notes": {
+      "type": "string"
+     },
+     "manual": {
+      "type": "object",
+      "description": "tested by a hand-run script, compat.py --record stores its results",
+      "properties": {
+       "script": {
+        "type": "string"
+       },
+       "how": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

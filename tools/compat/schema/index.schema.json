@@ -1,0 +1,139 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "puredarwin-compat-index/1",
+ "title": "The aggregated index of a compatibility database",
+ "description": "DB/index.json, rebuilt by compatdb.build_index from the result files and apps.json.",
+ "type": "object",
+ "required": [
+  "schema",
+  "generated",
+  "apps"
+ ],
+ "properties": {
+  "schema": {
+   "const": "puredarwin-compat-index/1"
+  },
+  "generated": {
+   "type": "string",
+   "format": "date-time"
+  },
+  "statuses": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "every status, best first"
+  },
+  "backends": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "apps": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "app",
+     "slug",
+     "toolkit",
+     "build",
+     "latest",
+     "history"
+    ],
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "slug": {
+      "type": "string"
+     },
+     "toolkit": {
+      "type": "string"
+     },
+     "build": {
+      "enum": [
+       "source",
+       "binary"
+      ]
+     },
+     "manual": {
+      "type": "boolean",
+      "description": "tested by a hand-run script"
+     },
+     "latest": {
+      "type": "object",
+      "description": "backend kind to its newest result",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "status": {
+         "type": "string"
+        },
+        "version": {
+         "type": "string"
+        },
+        "run": {
+         "type": "string"
+        },
+        "date": {
+         "type": "string"
+        },
+        "build": {
+         "type": "string"
+        },
+        "screenshot": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "file": {
+         "type": "string"
+        },
+        "missing_symbols": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "missing_frameworks": {
+         "type": "integer"
+        }
+       }
+      }
+     },
+     "history": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "result files, newest first"
+     }
+    }
+   }
+  },
+  "commits": {
+   "type": "array",
+   "description": "every tested PureDarwin commit, oldest first",
+   "items": {
+    "type": "object",
+    "properties": {
+     "commit": {
+      "type": "string"
+     },
+     "date": {
+      "type": "string"
+     },
+     "runs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  }
+ }
+}

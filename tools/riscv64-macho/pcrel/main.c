@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // runs every near and far user and checks the values they read and wrote
 int near_load(void), far_load(void), far_ext(void), far_code(void);
 void near_store(int), far_store(int);

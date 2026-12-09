@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause */
 // direct pc-relative address of an import, which no dylib can bind
 	.text
 	.globl _bar

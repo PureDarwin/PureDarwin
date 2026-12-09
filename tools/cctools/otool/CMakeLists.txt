@@ -5,10 +5,7 @@ target_sources(host_otool PRIVATE
     m68k_disasm.c
     m88k_disasm.c
     i386_disasm.c
-    i860_disasm.c
     ppc_disasm.c
-    hppa_disasm.c
-    sparc_disasm.c
     arm_disasm.c
     arm64_disasm.c
     print_objc.c

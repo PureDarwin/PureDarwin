@@ -1,3 +1,4 @@
+/* Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause */
 // two functions with a gap the linker pads, which must be nops for riscv
 	.text
 	.globl _pad_a

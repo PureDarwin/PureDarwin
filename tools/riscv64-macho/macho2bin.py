@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # flat image of a 64-bit mach-o, every segment's file bytes at vmaddr minus the lowest vmaddr
 # usage: macho2bin.py <in> <out>
 import struct, sys

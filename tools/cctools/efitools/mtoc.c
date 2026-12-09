@@ -45,6 +45,11 @@
 #include "coff/bytesex.h"
 
 #include "coff/base_relocs.h"
+
+/* Default alignments and linker version stamp (2.56) written to the PE header */
+#define SECTIONALIGNMENT 0x1000
+#define FILEALIGNMENT 0x200
+#define VSTAMP 0x3802
 #include "mach-o/x86_64/reloc.h"
 #include "mach-o/arm64/reloc.h"
 

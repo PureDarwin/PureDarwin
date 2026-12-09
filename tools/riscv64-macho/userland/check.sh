@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # userland mach-o shape for riscv64: two-level dylibs and executables with chained fixups,
 # non-lazy stubs through __got, tlv descriptors, dwarf-only unwind and a self-rebasing dyld
 # usage: check.sh <clang> <ld> <llvm-objdump> <srcdir>

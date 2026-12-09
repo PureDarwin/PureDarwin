@@ -1,0 +1,238 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "puredarwin-compat-result/1",
+ "title": "One app tested once on one backend",
+ "description": "Written by tools/compat/compat.py to DB/apps/<slug>/<run>-<backend>.json. A new major version changes the schema string.",
+ "type": "object",
+ "required": [
+  "schema",
+  "app",
+  "version",
+  "toolkit",
+  "build",
+  "backend",
+  "status",
+  "run",
+  "date",
+  "tested_by"
+ ],
+ "properties": {
+  "schema": {
+   "const": "puredarwin-compat-result/1"
+  },
+  "app": {
+   "type": "string",
+   "description": "the apps.json name"
+  },
+  "version": {
+   "type": "string",
+   "description": "the release tag or version tested, empty when unknown"
+  },
+  "toolkit": {
+   "type": "string",
+   "description": "AppKit/ObjC, SwiftUI, Electron, Qt, Java, Tk/Python, SDL2, CLI/Rust and so on"
+  },
+  "build": {
+   "enum": [
+    "source",
+    "binary"
+   ],
+   "description": "source: built from source for PureDarwin, binary: the unmodified macOS release"
+  },
+  "backend": {
+   "type": "object",
+   "required": [
+    "kind"
+   ],
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "the runtime tested on, a free string. Known: pd-vm (a PureDarwin image booted in QEMU), pdlinux (PureDarwin's userland on a Linux host), brackish (Brackish, a Mac app runtime for Linux), static (only the static check against a system tree, from backfill.py)"
+    },
+    "puredarwin_commit": {
+     "type": "string",
+     "description": "the PureDarwin revision, absent for runtimes that do not use PureDarwin"
+    },
+    "image": {
+     "type": "string",
+     "description": "pd-vm: the flake attr of the image, such as image-wayland"
+    },
+    "image_path": {
+     "type": "string"
+    },
+    "pdlinux_commit": {
+     "type": "string",
+     "description": "pdlinux: the pdlinux revision"
+    },
+    "tree": {
+     "type": "string",
+     "description": "pdlinux: the system tree it ran on"
+    },
+    "commit_date": {
+     "type": "string",
+     "description": "the PureDarwin commit's author date, ISO 8601, for ordering a series (a rebase resets committer dates)"
+    },
+    "systree": {
+     "type": "string",
+     "description": "static: the system tree checked"
+    },
+    "reported_by": {
+     "type": "string",
+     "description": "who reported a result that was not run here"
+    }
+   }
+  },
+  "status": {
+   "enum": [
+    "ok",
+    "launches",
+    "no-window",
+    "hang",
+    "exited",
+    "exception",
+    "crashed",
+    "dyld-error",
+    "install-failed",
+    "fetch-failed",
+    "skipped"
+   ]
+  },
+  "run": {
+   "type": "string",
+   "description": "the run id, YYYYMMDD-HHMMSS"
+  },
+  "date": {
+   "type": "string",
+   "format": "date-time"
+  },
+  "tested_by": {
+   "enum": [
+    "compat.py",
+    "manual"
+   ]
+  },
+  "source_url": {
+   "type": "string"
+  },
+  "static": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "description": "the static check: the app's strong imports that the system tree does not provide",
+   "properties": {
+    "macho_files": {
+     "type": "integer"
+    },
+    "missing_libraries": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "missing_frameworks": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "short names of the missing libraries"
+    },
+    "missing_symbols": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "description": "framework or library short name to the symbols it lacks"
+    },
+    "missing_symbol_count": {
+     "type": "integer"
+    }
+   }
+  },
+  "runtime": {
+   "type": [
+    "object",
+    "null"
+   ],
+   "properties": {
+    "exit": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "alive_after": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "description": "seconds it was still running after, null when it exited"
+    },
+    "first_dyld": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "dyld": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "unrecognized": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "exceptions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "changed": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "percent of the screen that differs from the bare desktop"
+    },
+    "window": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
+    "mapped_windows": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "description": "pdlinux: top-level windows the X server had mapped after the settle time"
+    }
+   }
+  },
+  "screenshot": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "path relative to the database root"
+  },
+  "log": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "path relative to the database root"
+  },
+  "notes": {
+   "type": "string"
+  }
+ }
+}

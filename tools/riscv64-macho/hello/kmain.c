@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // bare-metal riscv64 mach-o smoke test: prints over the sbi console, then waits forever
 static long sbi_call(long ext, long fid, long a0)
 {

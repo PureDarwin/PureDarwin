@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // a c++ dylib: exported functions and data, a thread local, a polymorphic class with rtti and exceptions
 extern "C" int printf(const char *, ...);
 struct Error { int code; };

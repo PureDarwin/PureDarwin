@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # every auipc/addi or auipc/ld in each _ctz function must land on the 64-bit de Bruijn constant
 # or on a byte-identical copy of the table that function needs
 # usage: check_tables.py <image.macho>

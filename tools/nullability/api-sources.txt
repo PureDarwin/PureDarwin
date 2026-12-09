@@ -1,0 +1,45 @@
+# Swift API surface added for Outliner, each line is the documentation page the shape follows and the declaration found there
+https://developer.apple.com/documentation/foundation/nsitemprovider/init(object:) | convenience init(object: any NSItemProviderWriting)
+https://developer.apple.com/documentation/foundation/nsitemprovider/init(item:typeidentifier:) | init(item: (any NSSecureCoding)?, typeIdentifier: String?)
+https://developer.apple.com/documentation/foundation/nsitemprovider/registeredtypeidentifiers | var registeredTypeIdentifiers: [String] { get }
+https://developer.apple.com/documentation/foundation/nsitemprovider/hasitemconformingtotypeidentifier(_:) | func hasItemConformingToTypeIdentifier(_ typeIdentifier: String) -> Bool
+https://developer.apple.com/documentation/foundation/nsitemprovider/loaditem(fortypeidentifier:options:completionhandler:) | func loadItem(forTypeIdentifier typeIdentifier: String, options: [AnyHashable : Any]? = nil, completionHandler: NSItemProvider.CompletionHandler? = nil)
+https://developer.apple.com/documentation/foundation/nsitemprovider/registeritem(fortypeidentifier:loadhandler:) | func registerItem(forTypeIdentifier typeIdentifier: String, loadHandler: @escaping NSItemProvider.LoadHandler)
+https://developer.apple.com/documentation/foundation/nsitemprovider/suggestedname | var suggestedName: String? { get set }
+https://developer.apple.com/documentation/foundation/nsitemproviderwriting | protocol NSItemProviderWriting : NSObjectProtocol
+https://developer.apple.com/documentation/foundation/nsitemproviderreading | protocol NSItemProviderReading : NSObjectProtocol
+https://developer.apple.com/documentation/foundation/userdefaults/integer(forkey:) | func integer(forKey defaultName: String) -> Int
+https://developer.apple.com/documentation/foundation/userdefaults/register(defaults:) | func register(defaults registrationDictionary: [String : Any])
+https://developer.apple.com/documentation/foundation/userdefaults/url(forkey:) | func url(forKey defaultName: String) -> URL?
+https://developer.apple.com/documentation/foundation/userdefaults/removeobject(forkey:) | func removeObject(forKey defaultName: String)
+https://developer.apple.com/documentation/foundation/xmldocument | class XMLDocument
+https://developer.apple.com/documentation/foundation/xmlelement | class XMLElement
+https://developer.apple.com/documentation/foundation/xmlnode | class XMLNode
+https://developer.apple.com/documentation/appkit/nsimage/init(systemsymbolname:accessibilitydescription:) | convenience init?(systemSymbolName name: String, accessibilityDescription description: String?)
+https://developer.apple.com/documentation/appkit/nsimage/withsymbolconfiguration(_:) | func withSymbolConfiguration(_ configuration: NSImage.SymbolConfiguration) -> NSImage?
+https://developer.apple.com/documentation/appkit/nsfont/weight | struct Weight
+https://developer.apple.com/documentation/appkit/nsapplication/activate(ignoringotherapps:) | func activate(ignoringOtherApps ignoreOtherApps: Bool)
+https://developer.apple.com/documentation/appkit/nsapplication/modalresponse | struct ModalResponse
+https://developer.apple.com/documentation/appkit/nsapplication/windows | var windows: [NSWindow] { get }
+https://developer.apple.com/documentation/appkit/nsview/subviews | var subviews: [NSView] { get set }
+https://developer.apple.com/documentation/appkit/nsview/allowsvibrancy | var allowsVibrancy: Bool { get }
+https://developer.apple.com/documentation/quartzcore/camediatimingfunction/init(name:) | convenience init(name: CAMediaTimingFunctionName)
+https://developer.apple.com/documentation/quartzcore/camediatimingfunctionname | struct CAMediaTimingFunctionName
+https://developer.apple.com/documentation/coregraphics/cgcontext | class CGContext
+https://developer.apple.com/documentation/swiftui/view/onappear(perform:) | nonisolated func onAppear(perform action: (() -> Void)? = nil) -> some View 
+https://developer.apple.com/documentation/swiftui/view/onchange(of:initial:_:) | nonisolated func onChange<V>(of value: V, initial: Bool = false, _ action: @escaping () -> Void) -> some View where V : Equatable 
+https://developer.apple.com/documentation/swiftui/textfieldstyle | protocol TextFieldStyle
+https://developer.apple.com/documentation/swiftui/view/textfieldstyle(_:) | nonisolated func textFieldStyle<S>(_ style: S) -> some View where S : TextFieldStyle 
+https://developer.apple.com/documentation/swiftui/view/contentshape(_:eofill:) | nonisolated func contentShape<S>(_ shape: S, eoFill: Bool = false) -> some View where S : Shape 
+https://developer.apple.com/documentation/swiftui/view/onhover(perform:) | nonisolated func onHover(perform action: @escaping (Bool) -> Void) -> some View 
+https://developer.apple.com/documentation/foundation/nsitemprovider/canloadobject(ofclass:) | func canLoadObject(ofClass: any NSItemProviderReading.Type) -> Bool
+https://developer.apple.com/documentation/foundation/nsitemprovider/loadobject(ofclass:completionhandler:) | func loadObject(ofClass: any NSItemProviderReading.Type, completionHandler: ((any NSItemProviderReading)?, (any Error)?) -> Void) -> Progress
+https://developer.apple.com/documentation/foundation/userdefaults/set(_:forkey:) | func set(Any?, forKey: String) and the Int, Float, Double, Bool and URL? overloads
+https://developer.apple.com/documentation/appkit/nsimage/symbolconfiguration-swift.class | class SymbolConfiguration
+https://developer.apple.com/documentation/appkit/nsimage/withsymbolconfiguration(_:) | func withSymbolConfiguration(NSImage.SymbolConfiguration) -> NSImage?
+https://developer.apple.com/documentation/foundation/nsattributedstring/documenttype | struct DocumentType with plain, rtf, rtfd, html, docFormat and others
+https://developer.apple.com/documentation/foundation/nsattributedstring/documentreadingoptionkey | struct DocumentReadingOptionKey with documentType, characterEncoding, baseURL, fileType and others
+https://developer.apple.com/documentation/swiftui/text/init(_:) | init(_ attributedContent: AttributedString)
+https://developer.apple.com/documentation/swiftui/view/task(id:name:priority:file:line:_:) | func task<T>(id: T, name: String? = nil, priority: TaskPriority = .userInitiated, file: String = #fileID, line: Int = #line, _ action: ...) -> some View where T : Equatable
+https://developer.apple.com/documentation/appkit/nsworkspace/selectfile(_:infileviewerrootedatpath:) | func selectFile(_ fullPath: String?, inFileViewerRootedAtPath rootFullPath: String) -> Bool
+https://developer.apple.com/documentation/appkit/nsworkspace/activatefileviewerselecting(_:) | func activateFileViewerSelecting(_ fileURLs: [URL])

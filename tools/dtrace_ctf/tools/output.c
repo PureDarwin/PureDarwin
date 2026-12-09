@@ -84,7 +84,10 @@ gelf_getsym_macho(Elf_Data * data, int ndx, int nent, GElf_Sym * dst, const char
 	} else if ((N_ABS | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) ||
 		(N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT))) {
 
-		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_desc)); 
+		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_desc));
+		/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+		if ((N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) && (nsym->n_desc & 0xf) == 0)
+			dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 	} else if ((N_UNDF | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) &&
 				nsym->n_sect == NO_SECT) {
 		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */
@@ -128,7 +131,10 @@ gelf_getsym_macho_64(Elf_Data * data, int ndx, int nent, GElf_Sym * dst, const c
 	} else if ((N_ABS | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) ||
 		(N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT))) {
 
-		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_desc)); 
+		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_desc));
+		/* PureDarwin: ld64 leaves n_desc clear, the first section is __TEXT,__text */
+		if ((N_SECT | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) && (nsym->n_desc & 0xf) == 0)
+			dst->st_info = GELF_ST_INFO((STB_GLOBAL), (nsym->n_sect == 1 ? STT_FUNC : STT_OBJECT));
 	} else if ((N_UNDF | N_EXT) == (nsym->n_type & (N_TYPE | N_EXT)) &&
 				nsym->n_sect == NO_SECT) {
 		dst->st_info = GELF_ST_INFO((STB_GLOBAL), (STT_OBJECT)); /* Common */

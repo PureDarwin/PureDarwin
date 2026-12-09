@@ -40,6 +40,13 @@
 
 static const char	armag[] = ARMAG;
 
+#if defined(__linux__)
+/* a Linux build host converts PD's own binaries, the fat member to take is the x86_64 one */
+#include <mach-o/loader.h>
+#include <mach-o/fat.h>
+static cpu_type_t current_program_arch(void) { return CPU_TYPE_X86_64; }
+static cpu_type_t current_kernel_arch(void) { return CPU_TYPE_X86_64; }
+#else
 #include <crt_externs.h>
 #include <mach/mach.h>
 #include <mach-o/loader.h>
@@ -84,6 +91,8 @@ static cpu_type_t current_kernel_arch(void)
         }
         return current_arch;
 }
+
+#endif
 
 static Elf *
 _elf_regular(int fd, unsigned flags)		/* initialize regular file */

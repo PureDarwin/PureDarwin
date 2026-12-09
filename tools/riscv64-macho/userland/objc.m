@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // an objc image: a root class, a category ld64 merges into it, a message send and a class ref
 __attribute__((objc_root_class))
 @interface A

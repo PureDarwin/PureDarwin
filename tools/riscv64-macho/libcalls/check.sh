@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # libcalls llvm invents on riscv64 darwin carry the libSystem names arm64 darwin uses, and they
 # resolve against the real riscv64 libSystem
 # usage: check.sh <clang> <ld> <llvm-objdump> <srcdir> <libSystem prefix>

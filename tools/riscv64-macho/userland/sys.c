@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // stand-in libSystem: just the entry points a c++ dylib and its client reference
 typedef unsigned long size_t;
 int puts(const char *s) { return 0; }

@@ -1,0 +1,390 @@
+# AppKit nullability table. Each entry follows the Swift declaration on the cited developer.apple.com page.
+# Only entries whose page was fetched and shows an Optional are listed.
+# https://developer.apple.com/documentation/appkit/nscolor/init(named:)  |  init?(named name: NSColor.Name)
+NSColor colorNamed: return
+# https://developer.apple.com/documentation/appkit/nscolor/usingcolorspace(_:)  |  func usingColorSpace(_ space: NSColorSpace) -> NSColor?
+NSColor colorUsingColorSpace: return
+# https://developer.apple.com/documentation/appkit/nscolor/usingcolorspacename(_:)  |  func usingColorSpaceName(_ name: NSColorSpaceName) -> NSColor?
+NSColor colorUsingColorSpaceName: return
+# https://developer.apple.com/documentation/appkit/nscolor/init(catalogname:colorname:)  |  init?(catalogName listName: NSColorList.Name, colorName: NSColor.Name)
+NSColor colorWithCatalogName: return
+# https://developer.apple.com/documentation/appkit/nsfont/init(name:size:)  |  init?(name fontName: String, size fontSize: CGFloat)
+NSFont fontWithName: return
+# https://developer.apple.com/documentation/appkit/nsfont/init(descriptor:size:)  |  init?(descriptor fontDescriptor: NSFontDescriptor, size fontSize: CGFloat)
+NSFont fontWithDescriptor: return
+# https://developer.apple.com/documentation/appkit/nsfont/init(name:matrix:)  |  init?(name fontName: String, matrix fontMatrix: UnsafePointer<CGFloat>)
+NSFont fontWithName:matrix: return
+# https://developer.apple.com/documentation/appkit/nsfont/familyname  |  var familyName: String? { get }
+NSFont familyName return
+# https://developer.apple.com/documentation/appkit/nsfont/displayname  |  var displayName: String? { get }
+NSFont displayName return
+# https://developer.apple.com/documentation/appkit/nsimage/init(named:)  |  init?(named name: NSImage.Name)
+NSImage imageNamed: return
+# https://developer.apple.com/documentation/appkit/nsimage/init(contentsoffile:)  |  convenience init?(contentsOfFile fileName: String)
+NSImage initWithContentsOfFile: return
+# https://developer.apple.com/documentation/appkit/nsimage/init(contentsof:)  |  convenience init?(contentsOf url: URL)
+NSImage initWithContentsOfURL: return
+# https://developer.apple.com/documentation/appkit/nsimage/init(data:)  |  convenience init?(data: Data)
+NSImage initWithData: return
+# https://developer.apple.com/documentation/appkit/nsimage/init(byreferencingfile:)  |  convenience init?(byReferencingFile fileName: String)
+NSImage initByReferencingFile: return
+# https://developer.apple.com/documentation/appkit/nsimage/init(pasteboard:)  |  convenience init?(pasteboard: NSPasteboard)
+NSImage initWithPasteboard: return
+# https://developer.apple.com/documentation/appkit/nsimage/tiffrepresentation  |  var tiffRepresentation: Data? { get }
+NSImage TIFFRepresentation return
+# https://developer.apple.com/documentation/appkit/nsimage/name()  |  func name() -> NSImage.Name?
+NSImage name return
+# https://developer.apple.com/documentation/appkit/nsimage/delegate  |  weak var delegate: (any NSImageDelegate)? { get set }
+NSImage delegate return
+# https://developer.apple.com/documentation/appkit/nsmenu/item(withtitle:)  |  func item(withTitle title: String) -> NSMenuItem?
+NSMenu itemWithTitle: return
+# https://developer.apple.com/documentation/appkit/nsmenu/item(withtag:)  |  func item(withTag tag: Int) -> NSMenuItem?
+NSMenu itemWithTag: return
+# https://developer.apple.com/documentation/appkit/nsmenu/supermenu  |  unowned(unsafe) var supermenu: NSMenu? { get set }
+NSMenu supermenu return
+# https://developer.apple.com/documentation/appkit/nsmenu/delegate  |  weak var delegate: (any NSMenuDelegate)? { get set }
+NSMenu delegate return
+# https://developer.apple.com/documentation/appkit/nsmenu/highlighteditem  |  var highlightedItem: NSMenuItem? { get }
+NSMenu highlightedItem return
+# https://developer.apple.com/documentation/appkit/nsmenu/popup(positioning:at:in:)  |  func popUp(positioning item: NSMenuItem?, at location: NSPoint, in view: NSView?) -> Bool
+NSMenu popUpMenuPositioningItem:atLocation:inView: param:inView
+# https://developer.apple.com/documentation/appkit/nsmenuitem/submenu  |  var submenu: NSMenu? { get set }
+NSMenuItem submenu return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/target  |  weak var target: AnyObject? { get set }
+NSMenuItem target return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/action  |  var action: Selector? { get set }
+NSMenuItem action return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/image  |  var image: NSImage? { get set }
+NSMenuItem image return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/representedobject  |  var representedObject: Any? { get set }
+NSMenuItem representedObject return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/menu  |  unowned(unsafe) var menu: NSMenu? { get set }
+NSMenuItem menu return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/tooltip  |  var toolTip: String? { get set }
+NSMenuItem toolTip return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/attributedtitle  |  @NSCopying var attributedTitle: NSAttributedString? { get set }
+NSMenuItem attributedTitle return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/offstateimage  |  var offStateImage: NSImage? { get set }
+NSMenuItem offStateImage return
+# https://developer.apple.com/documentation/appkit/nsmenuitem/view  |  var view: NSView? { get set }
+NSMenuItem view return
+# https://developer.apple.com/documentation/appkit/nsview/window  |  unowned(unsafe) var window: NSWindow? { get }
+NSView window return
+# https://developer.apple.com/documentation/appkit/nsview/superview  |  unowned(unsafe) var superview: NSView? { get }
+NSView superview return
+# https://developer.apple.com/documentation/appkit/nsview/enclosingscrollview  |  var enclosingScrollView: NSScrollView? { get }
+NSView enclosingScrollView return
+# https://developer.apple.com/documentation/appkit/nsview/nextkeyview  |  unowned(unsafe) var nextKeyView: NSView? { get set }
+NSView nextKeyView return
+# https://developer.apple.com/documentation/appkit/nsview/previouskeyview  |  unowned(unsafe) var previousKeyView: NSView? { get }
+NSView previousKeyView return
+# https://developer.apple.com/documentation/appkit/nsview/layer  |  var layer: CALayer? { get set }
+NSView layer return
+# https://developer.apple.com/documentation/appkit/nsview/tooltip  |  var toolTip: String? { get set }
+NSView toolTip return
+# https://developer.apple.com/documentation/appkit/nsview/hittest(_:)  |  func hitTest(_ point: NSPoint) -> NSView?
+NSView hitTest: return
+# https://developer.apple.com/documentation/appkit/nsview/menu(for:)  |  func menu(for event: NSEvent) -> NSMenu?
+NSView menuForEvent: return
+# https://developer.apple.com/documentation/appkit/nsview/ancestorshared(with:)  |  func ancestorShared(with view: NSView) -> NSView?
+NSView ancestorSharedWithView: return
+# https://developer.apple.com/documentation/appkit/nsview/opaqueancestor  |  unowned(unsafe) var opaqueAncestor: NSView? { get }
+NSView opaqueAncestor return
+# https://developer.apple.com/documentation/appkit/nsview/viewwithtag(_:)  |  func viewWithTag(_ tag: Int) -> NSView?
+NSView viewWithTag: return
+# https://developer.apple.com/documentation/appkit/nsview/enclosingmenuitem  |  var enclosingMenuItem: NSMenuItem? { get }
+NSView enclosingMenuItem return
+# https://developer.apple.com/documentation/appkit/nsview/nextvalidkeyview  |  unowned(unsafe) var nextValidKeyView: NSView? { get }
+NSView nextValidKeyView return
+# https://developer.apple.com/documentation/appkit/nsview/previousvalidkeyview  |  unowned(unsafe) var previousValidKeyView: NSView? { get }
+NSView previousValidKeyView return
+# https://developer.apple.com/documentation/appkit/nsview/shadow  |  @NSCopying var shadow: NSShadow? { get set }
+NSView shadow return
+# https://developer.apple.com/documentation/appkit/nsview/superview  |  unowned(unsafe) var superview: NSView? { get }
+NSView superview return
+# https://developer.apple.com/documentation/appkit/nswindow/contentview  |  var contentView: NSView? { get set }
+NSWindow contentView return
+# https://developer.apple.com/documentation/appkit/nswindow/delegate  |  weak var delegate: (any NSWindowDelegate)? { get set }
+NSWindow delegate return
+# https://developer.apple.com/documentation/appkit/nswindow/firstresponder  |  weak var firstResponder: NSResponder? { get }
+NSWindow firstResponder return
+# https://developer.apple.com/documentation/appkit/nswindow/screen  |  var screen: NSScreen? { get }
+NSWindow screen return
+# https://developer.apple.com/documentation/appkit/nswindow/deepestscreen  |  var deepestScreen: NSScreen? { get }
+NSWindow deepestScreen return
+# https://developer.apple.com/documentation/appkit/nswindow/parent  |  weak var parent: NSWindow? { get set }
+NSWindow parentWindow return
+# https://developer.apple.com/documentation/appkit/nswindow/sheetparent  |  var sheetParent: NSWindow? { get }
+NSWindow sheetParent return
+# https://developer.apple.com/documentation/appkit/nswindow/attachedsheet  |  var attachedSheet: NSWindow? { get }
+NSWindow attachedSheet return
+# https://developer.apple.com/documentation/appkit/nswindow/toolbar  |  var toolbar: NSToolbar? { get set }
+NSWindow toolbar return
+# https://developer.apple.com/documentation/appkit/nswindow/initialfirstresponder  |  weak var initialFirstResponder: NSView? { get set }
+NSWindow initialFirstResponder return
+# https://developer.apple.com/documentation/appkit/nswindow/defaultbuttoncell  |  var defaultButtonCell: NSButtonCell? { get set }
+NSWindow defaultButtonCell return
+# https://developer.apple.com/documentation/appkit/nswindow/representedurl  |  var representedURL: URL? { get set }
+NSWindow representedURL return
+# https://developer.apple.com/documentation/appkit/nswindow/miniwindowimage  |  var miniwindowImage: NSImage? { get set }
+NSWindow miniwindowImage return
+# https://developer.apple.com/documentation/appkit/nswindow/windowcontroller  |  weak var windowController: NSWindowController? { get set }
+NSWindow windowController return
+# https://developer.apple.com/documentation/appkit/nswindow/currentevent  |  var currentEvent: NSEvent? { get }
+NSWindow currentEvent return
+# https://developer.apple.com/documentation/appkit/nswindow/nextevent(matching:)  |  func nextEvent(matching mask: NSEvent.EventTypeMask) -> NSEvent?
+NSWindow nextEventMatchingMask: return
+# https://developer.apple.com/documentation/appkit/nswindow/fieldeditor(_:for:)  |  func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText?
+NSWindow fieldEditor:forObject: return
+# https://developer.apple.com/documentation/appkit/nswindow/childwindows  |  var childWindows: [NSWindow]? { get }
+NSWindow childWindows return
+# https://developer.apple.com/documentation/appkit/nswindow/tabbedwindows  |  var tabbedWindows: [NSWindow]? { get }
+NSWindow tabbedWindows return
+# https://developer.apple.com/documentation/appkit/nswindow/tabgroup  |  weak var tabGroup: NSWindowTabGroup? { get }
+NSWindow tabGroup return
+# https://developer.apple.com/documentation/appkit/nsapplication/delegate  |  weak var delegate: (any NSApplicationDelegate)? { get set }
+NSApplication delegate return
+# https://developer.apple.com/documentation/appkit/nsapplication/mainwindow  |  weak var mainWindow: NSWindow? { get }
+NSApplication mainWindow return
+# https://developer.apple.com/documentation/appkit/nsapplication/keywindow  |  weak var keyWindow: NSWindow? { get }
+NSApplication keyWindow return
+# https://developer.apple.com/documentation/appkit/nsapplication/mainmenu  |  var mainMenu: NSMenu? { get set }
+NSApplication mainMenu return
+# https://developer.apple.com/documentation/appkit/nsapplication/windowsmenu  |  var windowsMenu: NSMenu? { get set }
+NSApplication windowsMenu return
+# https://developer.apple.com/documentation/appkit/nsapplication/servicesmenu  |  var servicesMenu: NSMenu? { get set }
+NSApplication servicesMenu return
+# https://developer.apple.com/documentation/appkit/nsapplication/helpmenu  |  var helpMenu: NSMenu? { get set }
+NSApplication helpMenu return
+# https://developer.apple.com/documentation/appkit/nsapplication/currentevent  |  var currentEvent: NSEvent? { get }
+NSApplication currentEvent return
+# https://developer.apple.com/documentation/appkit/nsapplication/modalwindow  |  var modalWindow: NSWindow? { get }
+NSApplication modalWindow return
+# https://developer.apple.com/documentation/appkit/nsapplication/window(withwindownumber:)  |  func window(withWindowNumber windowNum: Int) -> NSWindow?
+NSApplication windowWithWindowNumber: return
+# https://developer.apple.com/documentation/appkit/nsapplication/target(foraction:)  |  func target(forAction action: Selector) -> Any?
+NSApplication targetForAction: return
+# https://developer.apple.com/documentation/appkit/nsapplication/nextevent(matching:until:inmode:dequeue:)  |  func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?, inMode mode: RunLoop.Mode, deque
+NSApplication nextEventMatchingMask: return
+# https://developer.apple.com/documentation/appkit/nsapplication/sendaction(_:to:from:)  |  func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool
+NSApplication sendAction:to:from: param:to
+# https://developer.apple.com/documentation/appkit/nsapplication/sendaction(_:to:from:)  |  func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool
+NSApplication sendAction:to:from: param:from
+# https://developer.apple.com/documentation/appkit/nstextview/delegate  |  weak var delegate: (any NSTextViewDelegate)? { get set }
+NSTextView delegate return
+# https://developer.apple.com/documentation/appkit/nstextview/textstorage  |  unowned(unsafe) var textStorage: NSTextStorage? { get }
+NSTextView textStorage return
+# https://developer.apple.com/documentation/appkit/nstextview/layoutmanager  |  unowned(unsafe) var layoutManager: NSLayoutManager? { get }
+NSTextView layoutManager return
+# https://developer.apple.com/documentation/appkit/nstextview/textcontainer  |  unowned(unsafe) var textContainer: NSTextContainer? { get set }
+NSTextView textContainer return
+# https://developer.apple.com/documentation/appkit/nstextview/shouldchangetext(in:replacementstring:)  |  func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool
+NSTextView shouldChangeTextInRange:replacementString: param:replacementString
+# https://developer.apple.com/documentation/appkit/nstextview/validrequestor(forsendtype:returntype:)  |  func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardTyp
+NSTextView validRequestorForSendType:returnType: return
+# https://developer.apple.com/documentation/appkit/nstextview/linktextattributes  |  var linkTextAttributes: [NSAttributedString.Key : Any]? { get set }
+NSTextView linkTextAttributes return
+# https://developer.apple.com/documentation/appkit/nstextview/markedtextattributes  |  var markedTextAttributes: [NSAttributedString.Key : Any]? { get set }
+NSTextView markedTextAttributes return
+# https://developer.apple.com/documentation/appkit/nstext/delegate  |  unowned(unsafe) var delegate: (any NSTextDelegate)? { get set }
+NSText delegate return
+# https://developer.apple.com/documentation/appkit/nstext/font  |  var font: NSFont? { get set }
+NSText font return
+# https://developer.apple.com/documentation/appkit/nstext/textcolor  |  @NSCopying var textColor: NSColor? { get set }
+NSText textColor return
+# https://developer.apple.com/documentation/appkit/nstableview/datasource  |  weak var dataSource: (any NSTableViewDataSource)? { get set }
+NSTableView dataSource return
+# https://developer.apple.com/documentation/appkit/nstableview/delegate  |  weak var delegate: (any NSTableViewDelegate)? { get set }
+NSTableView delegate return
+# https://developer.apple.com/documentation/appkit/nstableview/headerview  |  var headerView: NSTableHeaderView? { get set }
+NSTableView headerView return
+# https://developer.apple.com/documentation/appkit/nstableview/cornerview  |  var cornerView: NSView? { get set }
+NSTableView cornerView return
+# https://developer.apple.com/documentation/appkit/nstableview/tablecolumn(withidentifier:)  |  func tableColumn(withIdentifier identifier: NSUserInterfaceItemIdentifier) -> NSTableColumn?
+NSTableView tableColumnWithIdentifier: return
+# https://developer.apple.com/documentation/appkit/nstableview/view(atcolumn:row:makeifnecessary:)  |  func view(atColumn column: Int, row: Int, makeIfNecessary: Bool) -> NSView?
+NSTableView viewAtColumn:row:makeIfNecessary: return
+# https://developer.apple.com/documentation/appkit/nstableview/rowview(atrow:makeifnecessary:)  |  func rowView(atRow row: Int, makeIfNecessary: Bool) -> NSTableRowView?
+NSTableView rowViewAtRow:makeIfNecessary: return
+# https://developer.apple.com/documentation/appkit/nstableview/makeview(withidentifier:owner:)  |  func makeView(withIdentifier identifier: NSUserInterfaceItemIdentifier, owner: Any?) -> NSView?
+NSTableView makeViewWithIdentifier:owner: return
+# https://developer.apple.com/documentation/appkit/nstableview/highlightedtablecolumn  |  weak var highlightedTableColumn: NSTableColumn? { get set }
+NSTableView highlightedTableColumn return
+# https://developer.apple.com/documentation/appkit/nsoutlineview/datasource  |  weak var dataSource: (any NSOutlineViewDataSource)? { get set }
+NSOutlineView dataSource return
+# https://developer.apple.com/documentation/appkit/nsoutlineview/delegate  |  weak var delegate: (any NSOutlineViewDelegate)? { get set }
+NSOutlineView delegate return
+# https://developer.apple.com/documentation/appkit/nsoutlineview/outlinetablecolumn  |  unowned(unsafe) var outlineTableColumn: NSTableColumn? { get set }
+NSOutlineView outlineTableColumn return
+# https://developer.apple.com/documentation/appkit/nsoutlineview/parent(foritem:)  |  func parent(forItem item: Any?) -> Any?
+NSOutlineView parentForItem: return
+# https://developer.apple.com/documentation/appkit/nsoutlineview/item(atrow:)  |  func item(atRow row: Int) -> Any?
+NSOutlineView itemAtRow: return
+# https://developer.apple.com/documentation/appkit/nstableview/view(atcolumn:row:makeifnecessary:)  |  func view(atColumn column: Int, row: Int, makeIfNecessary: Bool) -> NSView?
+NSOutlineView viewAtColumn:row:makeIfNecessary: return
+# https://developer.apple.com/documentation/appkit/nsscrollview/documentview  |  var documentView: NSView? { get set }
+NSScrollView documentView return
+# https://developer.apple.com/documentation/appkit/nsscrollview/horizontalscroller  |  var horizontalScroller: NSScroller? { get set }
+NSScrollView horizontalScroller return
+# https://developer.apple.com/documentation/appkit/nsscrollview/verticalscroller  |  var verticalScroller: NSScroller? { get set }
+NSScrollView verticalScroller return
+# https://developer.apple.com/documentation/appkit/nscontrol/target  |  weak var target: AnyObject? { get set }
+NSControl target return
+# https://developer.apple.com/documentation/appkit/nscontrol/action  |  var action: Selector? { get set }
+NSControl action return
+# https://developer.apple.com/documentation/appkit/nscontrol/cell  |  var cell: NSCell? { get set }
+NSControl cell return
+# https://developer.apple.com/documentation/appkit/nscontrol/font  |  @NSCopying var font: NSFont? { get set }
+NSControl font return
+# https://developer.apple.com/documentation/appkit/nscontrol/formatter  |  var formatter: Formatter? { get set }
+NSControl formatter return
+# https://developer.apple.com/documentation/appkit/nscontrol/objectvalue  |  var objectValue: Any? { get set }
+NSControl objectValue return
+# https://developer.apple.com/documentation/appkit/nsbutton/image  |  var image: NSImage? { get set }
+NSButton image return
+# https://developer.apple.com/documentation/appkit/nsbutton/alternateimage  |  var alternateImage: NSImage? { get set }
+NSButton alternateImage return
+# https://developer.apple.com/documentation/appkit/nsbutton/contenttintcolor  |  @NSCopying var contentTintColor: NSColor? { get set }
+NSButton contentTintColor return
+# https://developer.apple.com/documentation/appkit/nsbutton/bezelcolor  |  @NSCopying var bezelColor: NSColor? { get set }
+NSButton bezelColor return
+# https://developer.apple.com/documentation/appkit/nsbutton/sound  |  var sound: NSSound? { get set }
+NSButton sound return
+# https://developer.apple.com/documentation/appkit/nstextfield/delegate  |  weak var delegate: (any NSTextFieldDelegate)? { get set }
+NSTextField delegate return
+# https://developer.apple.com/documentation/appkit/nstextfield/textcolor  |  @NSCopying var textColor: NSColor? { get set }
+NSTextField textColor return
+# https://developer.apple.com/documentation/appkit/nstextfield/backgroundcolor  |  @NSCopying var backgroundColor: NSColor? { get set }
+NSTextField backgroundColor return
+# https://developer.apple.com/documentation/appkit/nstextfield/placeholderstring  |  var placeholderString: String? { get set }
+NSTextField placeholderString return
+# https://developer.apple.com/documentation/appkit/nstextfield/placeholderattributedstring  |  @NSCopying var placeholderAttributedString: NSAttributedString? { get set }
+NSTextField placeholderAttributedString return
+# https://developer.apple.com/documentation/appkit/nscontrol/formatter  |  var formatter: Formatter? { get set }
+NSTextField formatter return
+# https://developer.apple.com/documentation/appkit/nspopupbutton/selecteditem  |  var selectedItem: NSMenuItem? { get }
+NSPopUpButton selectedItem return
+# https://developer.apple.com/documentation/appkit/nspopupbutton/menu  |  var menu: NSMenu? { get set }
+NSPopUpButton menu return
+# https://developer.apple.com/documentation/appkit/nspopupbutton/item(withtitle:)  |  func item(withTitle title: String) -> NSMenuItem?
+NSPopUpButton itemWithTitle: return
+# https://developer.apple.com/documentation/appkit/nspopupbutton/lastitem  |  var lastItem: NSMenuItem? { get }
+NSPopUpButton lastItem return
+# https://developer.apple.com/documentation/appkit/nspopupbutton/titleofselecteditem  |  var titleOfSelectedItem: String? { get }
+NSPopUpButton titleOfSelectedItem return
+# https://developer.apple.com/documentation/appkit/nssavepanel/allowedfiletypes  |  var allowedFileTypes: [String]? { get set }
+NSSavePanel allowedFileTypes return
+# https://developer.apple.com/documentation/appkit/nssavepanel/directoryurl  |  var directoryURL: URL? { get set }
+NSSavePanel directoryURL return
+# https://developer.apple.com/documentation/appkit/nssavepanel/url  |  var url: URL? { get }
+NSSavePanel URL return
+# https://developer.apple.com/documentation/appkit/nssavepanel/delegate  |  weak var delegate: (any NSOpenSavePanelDelegate)? { get set }
+NSSavePanel delegate return
+# https://developer.apple.com/documentation/appkit/nssavepanel/accessoryview  |  var accessoryView: NSView? { get set }
+NSSavePanel accessoryView return
+# https://developer.apple.com/documentation/appkit/nsalert/accessoryview  |  var accessoryView: NSView? { get set }
+NSAlert accessoryView return
+# https://developer.apple.com/documentation/appkit/nsalert/helpanchor  |  var helpAnchor: NSHelpManager.AnchorName? { get set }
+NSAlert helpAnchor return
+# https://developer.apple.com/documentation/appkit/nsalert/delegate  |  weak var delegate: (any NSAlertDelegate)? { get set }
+NSAlert delegate return
+# https://developer.apple.com/documentation/appkit/nsviewcontroller/representedobject  |  var representedObject: Any? { get set }
+NSViewController representedObject return
+# https://developer.apple.com/documentation/appkit/nsviewcontroller/parent  |  var parent: NSViewController? { get }
+NSViewController parentViewController return
+# https://developer.apple.com/documentation/appkit/nsviewcontroller/nibname  |  var nibName: NSNib.Name? { get }
+NSViewController nibName return
+# https://developer.apple.com/documentation/appkit/nsviewcontroller/nibbundle  |  var nibBundle: Bundle? { get }
+NSViewController nibBundle return
+# https://developer.apple.com/documentation/appkit/nsviewcontroller/storyboard  |  var storyboard: NSStoryboard? { get }
+NSViewController storyboard return
+# https://developer.apple.com/documentation/appkit/nswindowcontroller/window  |  var window: NSWindow? { get set }
+NSWindowController window return
+# https://developer.apple.com/documentation/appkit/nswindowcontroller/document  |  unowned(unsafe) var document: AnyObject? { get set }
+NSWindowController document return
+# https://developer.apple.com/documentation/appkit/nswindowcontroller/owner  |  weak var owner: AnyObject? { get }
+NSWindowController owner return
+# https://developer.apple.com/documentation/appkit/nswindow/contentviewcontroller  |  var contentViewController: NSViewController? { get set }
+NSWindowController contentViewController return
+# https://developer.apple.com/documentation/appkit/nsresponder/nextresponder  |  unowned(unsafe) var nextResponder: NSResponder? { get set }
+NSResponder nextResponder return
+# https://developer.apple.com/documentation/appkit/nsresponder/menu  |  var menu: NSMenu? { get set }
+NSResponder menu return
+# https://developer.apple.com/documentation/appkit/nsresponder/undomanager  |  var undoManager: UndoManager? { get }
+NSResponder undoManager return
+# https://developer.apple.com/documentation/appkit/nsresponder/validrequestor(forsendtype:returntype:)  |  func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardTyp
+NSResponder validRequestorForSendType:returnType: return
+# https://developer.apple.com/documentation/appkit/nsevent/window  |  weak var window: NSWindow? { get }
+NSEvent window return
+# https://developer.apple.com/documentation/appkit/nsevent/characters  |  var characters: String? { get }
+NSEvent characters return
+# https://developer.apple.com/documentation/appkit/nsevent/charactersignoringmodifiers  |  var charactersIgnoringModifiers: String? { get }
+NSEvent charactersIgnoringModifiers return
+# https://developer.apple.com/documentation/appkit/nsevent/trackingarea  |  var trackingArea: NSTrackingArea? { get }
+NSEvent trackingArea return
+# https://developer.apple.com/documentation/appkit/nsevent/context  |  var context: NSGraphicsContext? { get }
+NSEvent context return
+# https://developer.apple.com/documentation/appkit/nsevent/userdata  |  var userData: UnsafeMutableRawPointer? { get }
+NSEvent userData return
+# https://developer.apple.com/documentation/appkit/nsevent/eventref  |  var eventRef: UnsafeRawPointer? { get }
+NSEvent eventRef return
+# https://developer.apple.com/documentation/appkit/nspasteboard/string(fortype:)  |  func string(forType dataType: NSPasteboard.PasteboardType) -> String?
+NSPasteboard stringForType: return
+# https://developer.apple.com/documentation/appkit/nspasteboard/data(fortype:)  |  func data(forType dataType: NSPasteboard.PasteboardType) -> Data?
+NSPasteboard dataForType: return
+# https://developer.apple.com/documentation/appkit/nspasteboard/propertylist(fortype:)  |  func propertyList(forType dataType: NSPasteboard.PasteboardType) -> Any?
+NSPasteboard propertyListForType: return
+# https://developer.apple.com/documentation/appkit/nspasteboard/availabletype(from:)  |  func availableType(from types: [NSPasteboard.PasteboardType]) -> NSPasteboard.PasteboardType?
+NSPasteboard availableTypeFromArray: return
+# https://developer.apple.com/documentation/appkit/nspasteboard/types  |  var types: [NSPasteboard.PasteboardType]? { get }
+NSPasteboard types return
+# https://developer.apple.com/documentation/appkit/nspasteboard/pasteboarditems  |  var pasteboardItems: [NSPasteboardItem]? { get }
+NSPasteboard pasteboardItems return
+# https://developer.apple.com/documentation/appkit/nspasteboard/readobjects(forclasses:options:)  |  func readObjects(forClasses classArray: [AnyClass], options: [NSPasteboard.ReadingOptionKey : Any]? = nil) -> 
+NSPasteboard readObjectsForClasses:options: return
+# https://developer.apple.com/documentation/appkit/nsscreen/main  |  class var main: NSScreen? { get }
+NSScreen mainScreen return
+# https://developer.apple.com/documentation/appkit/nsscreen/deepest  |  class var deepest: NSScreen? { get }
+NSScreen deepestScreen return
+# https://developer.apple.com/documentation/appkit/nsworkspace/fullpath(forapplication:)  |  func fullPath(forApplication appName: String) -> String?
+NSWorkspace fullPathForApplication: return
+# https://developer.apple.com/documentation/appkit/nsworkspace/urlforapplication(withbundleidentifier:)  |  func urlForApplication(withBundleIdentifier bundleIdentifier: String) -> URL?
+NSWorkspace URLForApplicationWithBundleIdentifier: return
+# https://developer.apple.com/documentation/appkit/nsworkspace/frontmostapplication  |  var frontmostApplication: NSRunningApplication? { get }
+NSWorkspace frontmostApplication return
+# https://developer.apple.com/documentation/appkit/nstextstorage/delegate  |  weak var delegate: (any NSTextStorageDelegate)? { get set }
+NSTextStorage delegate return
+# https://developer.apple.com/documentation/appkit/nslayoutmanager/delegate  |  weak var delegate: (any NSLayoutManagerDelegate)? { get set }
+NSLayoutManager delegate return
+# https://developer.apple.com/documentation/appkit/nslayoutmanager/textstorage  |  unowned(unsafe) var textStorage: NSTextStorage? { get set }
+NSLayoutManager textStorage return
+# https://developer.apple.com/documentation/appkit/nslayoutmanager/firsttextview  |  unowned(unsafe) var firstTextView: NSTextView? { get }
+NSLayoutManager firstTextView return
+# https://developer.apple.com/documentation/appkit/nslayoutmanager/textviewforbeginningofselection  |  unowned(unsafe) var textViewForBeginningOfSelection: NSTextView? { get }
+NSLayoutManager textViewForBeginningOfSelection return
+# https://developer.apple.com/documentation/appkit/nstextcontainer/textview  |  weak var textView: NSTextView? { get set }
+NSTextContainer textView return
+# https://developer.apple.com/documentation/appkit/nstextcontainer/layoutmanager  |  unowned(unsafe) var layoutManager: NSLayoutManager? { get set }
+NSTextContainer layoutManager return
+# https://developer.apple.com/documentation/appkit/nscontrol/performclick(_:)  |  func performClick(_ sender: Any?)
+NSControl performClick: param:performClick
+# https://developer.apple.com/documentation/appkit/nsview/addsubview(_:positioned:relativeto:)  |  func addSubview(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo otherView: NSView?)
+NSView addSubview:positioned:relativeTo: param:relativeTo
+# https://developer.apple.com/documentation/appkit/nswindow/makefirstresponder(_:)  |  func makeFirstResponder(_ responder: NSResponder?) -> Bool
+NSWindow makeFirstResponder: param:makeFirstResponder
+# https://developer.apple.com/documentation/appkit/nswindow/makekeyandorderfront(_:)  |  func makeKeyAndOrderFront(_ sender: Any?)
+NSWindow makeKeyAndOrderFront: param:makeKeyAndOrderFront
+# https://developer.apple.com/documentation/appkit/nswindow/orderfront(_:)  |  func orderFront(_ sender: Any?)
+NSWindow orderFront: param:orderFront
+# https://developer.apple.com/documentation/appkit/nsapplication/terminate(_:)  |  func terminate(_ sender: Any?)
+NSApplication terminate: param:terminate
+# https://developer.apple.com/documentation/appkit/nsapplication/stop(_:)  |  func stop(_ sender: Any?)
+NSApplication stop: param:stop
+# https://developer.apple.com/documentation/appkit/nsgraphicscontext/current  |  class var current: NSGraphicsContext? { get set }
+NSGraphicsContext currentContext return
+# https://developer.apple.com/documentation/appkit/nsgraphicscontext/init(bitmapimagerep:)  |  init?(bitmapImageRep bitmapRep: NSBitmapImageRep)
+NSGraphicsContext graphicsContextWithBitmapImageRep: return
+# https://developer.apple.com/documentation/appkit/nsfontmanager/font(withfamily:traits:weight:size:)  |  func font(withFamily family: String, traits: NSFontTraitMask, weight: Int, size: CGFloat) -> NSFont?
+NSFontManager fontWithFamily:traits:weight:size: return
+# https://developer.apple.com/documentation/appkit/nsfontmanager/selectedfont  |  var selectedFont: NSFont? { get }
+NSFontManager selectedFont return

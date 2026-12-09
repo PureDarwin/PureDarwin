@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // every kind of %pcrel_lo user, near its auipc and more than 2KB away from it
 #define FILL __asm__ volatile(".fill 1100, 4, 0x00000013")
 #define R10(x) x x x x x x x x x x

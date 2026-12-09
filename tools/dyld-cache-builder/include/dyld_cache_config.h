@@ -1,0 +1,11 @@
+// dyld_cache_config.h - the shared region bounds, as xnu's osfmk/mach/shared_region.h defines them
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#pragma once
+#define X86_64_SHARED_REGION_START 0x00007FF800000000ULL
+#define X86_64_SHARED_REGION_SIZE 0x00000007FE000000ULL
+#define ARM_SHARED_REGION_START 0x40000000ULL
+#define ARM_SHARED_REGION_SIZE 0x40000000ULL
+#define ARM64_SHARED_REGION_START 0x180000000ULL
+#define ARM64_SHARED_REGION_SIZE 0x180000000ULL
+#define ARM64_32_SHARED_REGION_START 0x1A000000ULL
+#define ARM64_32_SHARED_REGION_SIZE 0x88000000ULL

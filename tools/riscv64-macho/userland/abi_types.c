@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // riscv darwin's c types and layout follow arm64 darwin, only architectural macros may differ
 #define SAME(t, u) _Generic((t)0, u: 1, default: 0)
 _Static_assert((char)-1 < 0, "plain char is signed");

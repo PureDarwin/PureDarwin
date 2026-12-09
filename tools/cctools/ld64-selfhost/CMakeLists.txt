@@ -34,6 +34,8 @@ else()
     set(_ld_target_flags)
 endif()
 
+# the ld64 release the vendored tree is built from (ld64-609, platform versions from 711), for ld -v
+set(_ld_version 609)
 set(_ld_src "${CMAKE_CURRENT_SOURCE_DIR}/../ld64/src")
 set(_ld_libcxx "${CMAKE_SOURCE_DIR}/src/Libraries/libcxx")
 set(_ld_libcxx_config "${CMAKE_SOURCE_DIR}/src/Libraries/libcxxabi/config")
@@ -71,7 +73,7 @@ set(_ld_cxx_flags
     ${_ld_target_flags}
     -isysroot ${_ld_sdk}
     -std=c++17 -nostdinc++ -fblocks -fexceptions -Os -DNDEBUG
-    -D__DARWIN_UNIX03
+    -D__DARWIN_UNIX03 -DLD64_VERSION_NUM=${_ld_version}
     -Wno-deprecated "-Wno-#warnings"
     ${_ld_includes}
 )
@@ -86,7 +88,7 @@ endif()
 set(_ld_c_flags
     ${_ld_target_flags}
     -isysroot ${_ld_sdk}
-    -D__DARWIN_UNIX03 -fblocks -Os -DNDEBUG
+    -D__DARWIN_UNIX03 -DLD64_VERSION_NUM=${_ld_version} -fblocks -Os -DNDEBUG
     ${_ld_includes}
 )
 

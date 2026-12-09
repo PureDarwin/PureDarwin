@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # the objc dylib must keep __objc_imageinfo, fold its category into the class and point
 # every method list entry and selector ref at the right name and implementation
 # usage: check_objc.py <dylib>

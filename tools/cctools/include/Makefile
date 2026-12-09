@@ -32,7 +32,7 @@ LOCFILES = mach-o/rld_state.h mach-o/rld.h mach-o/sarld.h mach-o/kld.h \
 
 # Note that OTHER_SRCS do NOT get installed
 GAS_OTHER_SRCS = stuff/bytesex.h stuff/bool.h stuff/rnd.h stuff/errors.h \
-		 stuff/openstep_mach.h opcode/arm.h
+		 stuff/openstep_mach.h
 OTHER_SRCS = notes gnu/symseg.h \
 	     stuff/allocate.h stuff/arch.h stuff/execute.h \
 	     stuff/ofile.h stuff/lto.h stuff/llvm.h \
@@ -46,7 +46,7 @@ OTHER_SRCS = notes gnu/symseg.h \
 	     stuff/write64.h \
 	     coff/base_relocs.h coff/bytesex.h coff/ms_dos_stub.h \
 	     coff/filehdr.h coff/aouthdr.h coff/scnhdr.h coff/syment.h \
-	     coff/debug_directory.h elf/dwarf2.h llvm-c/Disassembler.h \
+	     coff/debug_directory.h llvm-c/Disassembler.h \
 	     xar/xar.h $(GAS_OTHER_SRCS)
 
 ENCUMBERED_SRCS = gnu/a.out.h gnu/exec.h
