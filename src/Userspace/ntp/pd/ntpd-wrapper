@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+# Copyright (c) 2026 The PureDarwin Project
+# ntpd-wrapper - what org.ntp.ntpd runs, the way macOS started ntpd: step the clock once with sntp as
+# soon as a server answers (boards without a battery clock start in 1970, which breaks TLS), then hand
+# over to ntpd, which keeps the clock in step. -g lets ntpd make the first large correction itself if
+# no server answered within the minute.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+CONF=/etc/ntp.conf
+LOG=/var/log/sntp.log
+
+# the network may still be coming up: try every server every 5 seconds, for up to a minute
+i=0
+stepped=0
+while [ $i -lt 12 ] && [ $stepped -eq 0 ]; do
+	for server in $(awk '/^server/ { print $2 }' $CONF); do
+		if sntp -K /dev/null -S -t 5 "$server" > $LOG 2>&1; then
+			stepped=1
+			break
+		fi
+	done
+	[ $stepped -eq 0 ] && sleep 5
+	i=$((i + 1))
+done
+
+exec /usr/sbin/ntpd -c /etc/ntp-restrict.conf -n -g -p /var/run/ntpd.pid -f /var/db/ntp.drift

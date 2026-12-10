@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.ntp.ntpd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/ntpd-wrapper</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- runs while /etc/ntp.conf exists: removing it turns network time off -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>/etc/ntp.conf</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/var/log/ntpd.log</string>
+</dict>
+</plist>
