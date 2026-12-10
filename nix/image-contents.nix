@@ -1198,8 +1198,6 @@ let
           pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
-          # the web browser: WebKitGTK and its MiniBrowser, the Dock's Web tile
-          pd.webkitgtk pd."minibrowser-app"
           # Inter and the other system faces the window chrome and menu bar are drawn in
           pd.systemFonts
           # the mime database glib reads, so gtk and webkit can tell what a file or response is
@@ -1220,8 +1218,9 @@ let
       imageWaylandBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemWayland;
         # the same desktop session as image-wayland-minimal, over the full userland
+        # the web browser, WebKitGTK and its MiniBrowser, only here where the GTK stack is
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet ++ waylandDesktopPackages
-          ++ gpuDefaultPackages ++ [ pdkextFiles ]);
+          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd."minibrowser-app" ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
