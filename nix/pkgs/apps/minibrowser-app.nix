@@ -3,7 +3,8 @@
 # it is a bundle around the binary the webkitgtk package installs in /usr/libexec, which keeps a change here from rebuilding webkit
 { lib, runCommand }:
 
-runCommand "puredarwin-minibrowser-app" { } ''
+# the launcher is a guest script: its #!/bin/sh must not become a store path
+runCommand "puredarwin-minibrowser-app" { dontPatchShebangs = true; } ''
   app=$out/Applications/MiniBrowser.app/Contents
   mkdir -p $app/MacOS
 
