@@ -3,7 +3,8 @@ name: Release
 # A release from a tag: the sources tarball first, then the release images, then one GitHub
 # release with all of them. The sources tarball is required: when it does not build, no image
 # is published. Hydra (hydra.lab004.dev) enforces the same with hydraJobs.release-gate and is the
-# binary cache, so this mostly downloads what Hydra built.
+# binary cache, so this mostly downloads what Hydra built. The release is a draft: tools/release/tag-release.sh
+# signs its SHA256SUMS with the release key, which never comes near CI, and then publishes it.
 
 on:
   push:
@@ -56,7 +57,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       matrix:
-        target: [full, minimal, wayland, nvidia-580, arm64-virt-minimal]
+        target: [full, minimal, wayland, nvidia-580, arm64-virt-minimal, arm64-x13s]
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -97,4 +98,4 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "PureDarwin $GITHUB_REF_NAME. The GPL and LGPL sources are in the sources tarball." files/*
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "PureDarwin $GITHUB_REF_NAME. The GPL and LGPL sources are in the sources tarball." files/*
