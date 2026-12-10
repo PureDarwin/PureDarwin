@@ -35,7 +35,7 @@
             <key>IOPCIClassMatch</key>
             <string>0x03000000&amp;0xff000000</string>
             <key>IOPCIPrimaryMatch</key>
-            <string>0x67201002&amp;0xffe0ffff 0x67401002&amp;0xffe0ffff 0x67601002&amp;0xffe0ffff</string>
+            <string>0x94801002&amp;0xffe0ffff 0x67201002&amp;0xffe0ffff 0x67401002&amp;0xffe0ffff 0x67601002&amp;0xffe0ffff</string>
             <key>IOProbeScore</key>
             <integer>7000</integer>
             <key>IOProviderClass</key>

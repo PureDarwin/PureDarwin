@@ -2524,13 +2524,14 @@
           };
           # the images built on image-wayland-minimal bring their own aux KC instead of the default one
           dropGpuDefaults = builtins.filter (p: !(builtins.elem p gpuDefaultPackages));
-          # the radeon microcode northern islands asks for (pfp, me, mc, smc, rlc and uvd), into
+          # the radeon microcode northern islands and rv730 ask for (pfp, me, mc, smc, rlc and uvd), into
           # /Library/Firmware/radeon. AMD's licence allows redistribution, LICENSE.radeon goes along.
           radeonFirmware = pkgs.runCommand "puredarwin-radeon-firmware" (linuxFirmwareLicence [ "LICENSE.radeon" ]) ''
             fw=$out/Library/Firmware/radeon
             mkdir -p $fw
             for n in BARTS_pfp BARTS_me BARTS_mc BARTS_smc TURKS_pfp TURKS_me TURKS_mc TURKS_smc \
-              CAICOS_pfp CAICOS_me CAICOS_mc CAICOS_smc BTC_rlc SUMO_uvd; do
+              CAICOS_pfp CAICOS_me CAICOS_mc CAICOS_smc BTC_rlc SUMO_uvd \
+              RV730_pfp RV730_me RV730_smc R700_rlc RV710_uvd; do
               for src in ${pkgs.linux-firmware}/lib/firmware/radeon/$n.bin*; do
                 [ -e "$src" ] || continue
                 case "$src" in
