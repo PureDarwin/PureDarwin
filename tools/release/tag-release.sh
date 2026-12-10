@@ -11,6 +11,13 @@
 # of draft once the signature is there.
 #
 #   tools/release/tag-release.sh find                    # print the gated revision and its eval
+#
+# Without Hydra (a release built before its source is public, so nothing reaches the public cache):
+#   tools/release/tag-release.sh build-local 2026.12 REV # build every release file at REV on this machine
+#   tools/release/tag-release.sh tag 2026.12 REV         # then tag and push, as below
+#   tools/release/tag-release.sh draft 2026.12           # draft GitHub release from the local build
+#   (then sign-sb, sign and publish as usual)
+#
 #   tools/release/tag-release.sh tag 2026.12 [REV]       # signed tag vVERSION at REV (default: found)
 #   tools/release/tag-release.sh sign-sb 2026.12         # sign the Secure Boot image's loaders, add it to the draft
 #   tools/release/tag-release.sh sign 2026.12            # SHA256SUMS + SHA256SUMS.sig on the draft
@@ -270,6 +277,60 @@ report_otp_budget() {
     fi
 }
 
+# ---- local release build, no Hydra ----
+# the release files of VERSION live under OUT_ROOT/release-VERSION, one out-link per job (also GC roots), with
+# REV in rev.txt so draft can check the tag points at what was built
+OUT_ROOT=${OUT_ROOT:-$HOME/puredarwin-worktrees/out}
+
+cmd_build_local() {
+    local version=$1 rev=${2:-} top dir flake targets t
+    check_version "$version"
+    need nix; need git
+    [ -n "$rev" ] || die "usage: $0 build-local VERSION REV (the commit to release, full or short hash)"
+    top=$(git rev-parse --show-toplevel)
+    rev=$(git rev-parse --verify "$rev^{commit}") || die "$rev is not a commit here"
+    git merge-base --is-ancestor "$rev" "$REMOTE/main" || die "$rev is not on $REMOTE/main"
+    dir=$OUT_ROOT/release-$version
+    mkdir -p "$dir"
+    echo "$rev" > "$dir/rev.txt"
+    flake="git+file://$top?rev=$rev&submodules=1"
+    targets=$(nix eval --json "$flake#hydraJobs.release" --apply builtins.attrNames | tr -d '[]"' | tr ',' ' ')
+    echo "building release $version at ${rev:0:12} on $(hostname): $targets sources-tarball"
+    # one job at a time keeps the machine usable, every out-link is a GC root until publish
+    for t in $targets; do
+        nix build --max-jobs "${MAX_JOBS:-2}" -o "$dir/$t" "$flake#hydraJobs.release.$t"
+    done
+    nix build --max-jobs "${MAX_JOBS:-2}" -o "$dir/sources-tarball" "$flake#hydraJobs.sources-tarball"
+    # the Secure Boot image is signed by sign-sb, which builds it at the tag; building it here warms the store
+    nix build --max-jobs "${MAX_JOBS:-2}" -o "$dir/sb-unsigned" "$flake#image-sb-unsigned" \
+        || echo "(no image-sb-unsigned at this revision, skipping)"
+    ls -l "$dir"/*/puredarwin-* 2>/dev/null || true
+    echo "built. Next: $0 tag $version $rev, then $0 draft $version"
+}
+
+cmd_draft() {
+    local version=$1 tag dir rev tagrev files=()
+    check_version "$version"
+    need gh; need git
+    tag=v$version
+    dir=$OUT_ROOT/release-$version
+    [ -f "$dir/rev.txt" ] || die "no local build for $version, run: $0 build-local $version REV"
+    rev=$(cat "$dir/rev.txt")
+    tagrev=$(git rev-parse "refs/tags/$tag^{commit}") || die "no tag $tag, run: $0 tag $version $rev"
+    [ "$tagrev" = "$rev" ] || die "$tag is at ${tagrev:0:12} but the local build is of ${rev:0:12}"
+    gh release view "$tag" -R "$GH_REPO" >/dev/null 2>&1 && die "a release $tag already exists on $GH_REPO"
+    mapfile -t files < <(find -L "$dir" -mindepth 2 -maxdepth 2 -type f -name 'puredarwin-*' \
+        \( -name '*.zst' -o -name '*.sha256' \) ! -path '*/sb-unsigned/*' | sort)
+    [ "${#files[@]}" -gt 0 ] || die "no release files under $dir"
+    printf '%s\n' "${files[@]##*/}" | grep -q -- '-sources\.tar\.zst$' || die "no sources tarball, no release without it"
+    printf '  %s\n' "${files[@]##*/}"
+    read -r -p "Create the draft $tag on $GH_REPO with these ${#files[@]} files? [y/N] " ok
+    [ "$ok" = y ] || die "stopped"
+    gh release create "$tag" -R "$GH_REPO" --draft --verify-tag --title "$tag" \
+        --notes "PureDarwin $tag. The GPL and LGPL sources are in the sources tarball." "${files[@]}"
+    echo "draft created. Next: $0 sign-sb $version, then $0 sign $version"
+}
+
 cmd_sign() {
     local version=$1 tag dir
     check_version "$version"
@@ -322,6 +383,8 @@ cmd_verify() {
 case ${1:-} in
     find) cmd_find ;;
     tag) shift; cmd_tag "$@" ;;
+    build-local) shift; cmd_build_local "$@" ;;
+    draft) shift; cmd_draft "$@" ;;
     sign-sb) shift; cmd_sign_sb "$@" ;;
     sign-sb-image) shift; cmd_sign_sb_image "$@" ;;
     sign) shift; cmd_sign "$@" ;;
