@@ -37,7 +37,8 @@
 #                  ssh-agent (a hardware token added with ssh-add -s), or a private key file.
 #                  Default: tools/release/release-key.pub
 #   GH_REPO        default PureDarwin/PureDarwin
-#   PDKEY_PKCS11   the pdkey PKCS#11 module, default: built from ../pdkey next to this repository
+#   PKCS11_MODULE  the PKCS#11 module that holds the Secure Boot key (PDKEY_PKCS11 is the old name). Default:
+#                  pdkey-pkcs11.so built from ../pdkey. For a YubiKey (PIV) libykcs11.so, for a TPM libtpm2_pkcs11.so
 #   PKCS11_PROVIDER  OpenSSL 3 pkcs11-provider module, default: nixpkgs#pkcs11-provider
 #   SBSIGN         systemd-sbsign, default: from nixpkgs#systemd
 #   PDKEY_SERIAL   the stick to use when more than one is plugged in (pdkey list shows the serials)
@@ -218,9 +219,9 @@ sb_tools() {
     local top=$1
     need nix; need mcopy; need sbverify; need openssl
     if [ -z "${SB_KEY_FILE:-}" ]; then
-        PDKEY_PKCS11=${PDKEY_PKCS11:-$(nix build --no-link --print-out-paths "$top/../pdkey#pdkey-host")/lib/pdkey-pkcs11.so}
+        PDKEY_PKCS11=${PKCS11_MODULE:-${PDKEY_PKCS11:-$(nix build --no-link --print-out-paths "$top/../pdkey#pdkey-host")/lib/pdkey-pkcs11.so}}
         PKCS11_PROVIDER=${PKCS11_PROVIDER:-$(nix build --no-link --print-out-paths nixpkgs#pkcs11-provider)/lib/ossl-modules/pkcs11.so}
-        [ -r "$PDKEY_PKCS11" ] || die "no pdkey PKCS#11 module at $PDKEY_PKCS11, set PDKEY_PKCS11"
+        [ -r "$PDKEY_PKCS11" ] || die "no PKCS#11 module at $PDKEY_PKCS11, set PKCS11_MODULE"
         [ -r "$PKCS11_PROVIDER" ] || die "no pkcs11-provider at $PKCS11_PROVIDER, set PKCS11_PROVIDER"
     fi
     SBSIGN=${SBSIGN:-$(nix build --no-link --print-out-paths nixpkgs#systemd.out)/lib/systemd/systemd-sbsign}
