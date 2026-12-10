@@ -12,6 +12,7 @@
 #
 #   tools/release/tag-release.sh find                    # print the gated revision and its eval
 #   tools/release/tag-release.sh tag 2026.12 [REV]       # signed tag vVERSION at REV (default: found)
+#   tools/release/tag-release.sh sign-sb 2026.12         # sign the Secure Boot image's loaders, add it to the draft
 #   tools/release/tag-release.sh sign 2026.12            # SHA256SUMS + SHA256SUMS.sig on the draft
 #   tools/release/tag-release.sh publish 2026.12         # draft -> released
 #   tools/release/tag-release.sh verify 2026.12 [DIR]    # what a user runs, against the published key
@@ -26,7 +27,18 @@
 #                  ssh-agent (a hardware token added with ssh-add -s), or a private key file.
 #                  Default: tools/release/release-key.pub
 #   GH_REPO        default PureDarwin/PureDarwin
+#   PDKEY_PKCS11   the pdkey PKCS#11 module, default: built from ../pdkey next to this repository
+#   PKCS11_PROVIDER  OpenSSL 3 pkcs11-provider module, default: nixpkgs#pkcs11-provider
+#   SBSIGN         systemd-sbsign, default: from nixpkgs#systemd
+#   SB_KEY_URI     the Secure Boot key on the token,
+#                  default pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private
 #   REMOTE         git remote the tag is pushed to, default origin
+#
+# The Secure Boot image (hydraJobs.sb-unsigned, flake output image-sb-unsigned) is built with its loaders
+# unsigned, because the MOK key is on the hardware key and the build cannot reach it. sign-sb builds or
+# fetches it at the tag, signs EFI/BOOT/grubx64.efi and grubia32.efi with systemd-sbsign through the token,
+# checks them against nix/secureboot/PUREDARWIN.cer, compresses the image under the release name and uploads
+# it with its .sha256 to the draft. Run it before sign, so SHA256SUMS covers it.
 #
 # Signatures are OpenSSH SSHSIG with namespace "puredarwin-release". Users verify with
 # tools/release/allowed_signers, which is in the tree and on the docs site.
@@ -111,6 +123,121 @@ cmd_tag() {
     echo "pushed $tag. The Release workflow now builds the draft, then run: $0 sign $version"
 }
 
+# runs a command with OpenSSL set up to reach the token through pkcs11-provider, the PIN asked once
+with_token() {
+    local dir pin rc=0
+    dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/pdkey.XXXXXX")
+    chmod 700 "$dir"
+    # the PIN file lives only for this command, in a private directory, on tmpfs where there is one
+    read -r -s -p "pdkey PIN: " pin; echo
+    ( umask 077; printf '%s' "$pin" > "$dir/pin" )
+    pin=
+    cat > "$dir/openssl.cnf" <<EOF
+openssl_conf = openssl_init
+[openssl_init]
+providers = provider_sect
+[provider_sect]
+default = default_sect
+pkcs11 = pkcs11_sect
+[default_sect]
+activate = 1
+[pkcs11_sect]
+module = $PKCS11_PROVIDER
+pkcs11-module-path = $PDKEY_PKCS11
+pkcs11-module-token-pin = file:$dir/pin
+activate = 1
+EOF
+    OPENSSL_CONF=$dir/openssl.cnf "$@" || rc=$?
+    rm -rf "$dir"
+    return "$rc"
+}
+
+# signs one loader: through the token, or with SB_KEY_FILE, a PEM private key, for testing the steps without one
+sb_sign() {
+    if [ -n "${SB_KEY_FILE:-}" ]; then
+        "$SBSIGN" sign --private-key="$SB_KEY_FILE" --certificate="$3" --output="$2" "$1"
+    else
+        with_token "$SBSIGN" sign --private-key-source=provider:pkcs11 --private-key="$SB_KEY_URI" \
+            --certificate="$3" --output="$2" "$1"
+    fi
+}
+
+# signs the loaders on the ESP of an unsigned Secure Boot image in place: sign_sb_image IMAGE CERT.der
+sign_sb_image() {
+    local image=$1 work f esp signed=0
+    work=$(mktemp -d)
+    openssl x509 -inform DER -in "$2" -out "$work/mok.pem"
+    # the ESP is the first partition, at 1 MiB in every PureDarwin image
+    esp="$image@@1048576"
+    for f in grubx64.efi grubia32.efi; do
+        mcopy -n -i "$esp" "::/EFI/BOOT/$f" "$work/$f" 2>/dev/null || continue
+        if sbverify --cert "$work/mok.pem" "$work/$f" >/dev/null 2>&1; then
+            rm -rf "$work"
+            die "$f is already signed, this is not an image-sb-unsigned image"
+        fi
+        echo "signing $f: press the button on the key when it blinks"
+        sb_sign "$work/$f" "$work/$f.signed" "$work/mok.pem"
+        sbverify --cert "$work/mok.pem" "$work/$f.signed"
+        mcopy -o -i "$esp" "$work/$f.signed" "::/EFI/BOOT/$f"
+        signed=$((signed + 1))
+    done
+    rm -rf "$work"
+    [ "$signed" -gt 0 ] || die "no loader found on the image's ESP"
+    echo "signed $signed loader(s)"
+}
+
+sb_tools() {
+    local top=$1
+    need nix; need mcopy; need sbverify; need openssl
+    if [ -z "${SB_KEY_FILE:-}" ]; then
+        PDKEY_PKCS11=${PDKEY_PKCS11:-$(nix build --no-link --print-out-paths "$top/../pdkey#pdkey-host")/lib/pdkey-pkcs11.so}
+        PKCS11_PROVIDER=${PKCS11_PROVIDER:-$(nix build --no-link --print-out-paths nixpkgs#pkcs11-provider)/lib/ossl-modules/pkcs11.so}
+        [ -r "$PDKEY_PKCS11" ] || die "no pdkey PKCS#11 module at $PDKEY_PKCS11, set PDKEY_PKCS11"
+        [ -r "$PKCS11_PROVIDER" ] || die "no pkcs11-provider at $PKCS11_PROVIDER, set PKCS11_PROVIDER"
+    fi
+    SBSIGN=${SBSIGN:-$(nix build --no-link --print-out-paths nixpkgs#systemd.out)/lib/systemd/systemd-sbsign}
+    SB_KEY_URI=${SB_KEY_URI:-pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private}
+}
+
+cmd_sign_sb() {
+    local version=$1 tag top rev dir img name wayland
+    check_version "$version"
+    need gh; need zstd
+    tag=v$version
+    top=$(git rev-parse --show-toplevel)
+    rev=$(git rev-parse "refs/tags/$tag^{commit}") || die "no tag $tag, run: $0 tag $version"
+    [ -f "$top/nix/secureboot/PUREDARWIN.cer" ] || die "no nix/secureboot/PUREDARWIN.cer, the release MOK certificate"
+    [ "$(gh release view "$tag" -R "$GH_REPO" --json isDraft -q .isDraft)" = true ] || die "$tag is not a draft release"
+    sb_tools "$top"
+
+    # the release file name follows the wayland image's: same version, date, time and commit
+    wayland=$(gh release view "$tag" -R "$GH_REPO" --json assets -q '.assets[].name' | grep -E '^puredarwin-wayland-.*\.img\.zst$' | head -n 1)
+    [ -n "$wayland" ] || die "the draft has no puredarwin-wayland image to take the release name from"
+    name=${wayland/puredarwin-wayland-/puredarwin-sb-}
+    name=${name%.zst}
+
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    echo "building the unsigned Secure Boot image at ${rev:0:12} (from the Hydra cache when it has it)"
+    img=$(nix build --no-link --print-out-paths "git+file://$top?rev=$rev&submodules=1#image-sb-unsigned")
+    cp "$(find "$img" -maxdepth 1 -name '*.img' | head -n 1)" "$dir/$name"
+    chmod u+w "$dir/$name"
+    sign_sb_image "$dir/$name" "$top/nix/secureboot/PUREDARWIN.cer"
+    zstd -T0 -19 --long -q "$dir/$name" -o "$dir/$name.zst"
+    (cd "$dir" && sha256sum "$name.zst" > "$name.zst.sha256")
+    gh release upload "$tag" -R "$GH_REPO" --clobber "$dir/$name.zst" "$dir/$name.zst.sha256"
+    echo "uploaded $name.zst. Next: $0 sign $version"
+}
+
+# signs a local unsigned Secure Boot image in place, outside a release: sign-sb-image IMAGE [CERT.der]
+cmd_sign_sb_image() {
+    local top
+    top=$(git rev-parse --show-toplevel)
+    [ -f "${1:-}" ] || die "usage: $0 sign-sb-image IMAGE [CERT.der]"
+    sb_tools "$top"
+    sign_sb_image "$1" "${2:-$top/nix/secureboot/PUREDARWIN.cer}"
+}
+
 cmd_sign() {
     local version=$1 tag dir
     check_version "$version"
@@ -162,6 +289,8 @@ cmd_verify() {
 case ${1:-} in
     find) cmd_find ;;
     tag) shift; cmd_tag "$@" ;;
+    sign-sb) shift; cmd_sign_sb "$@" ;;
+    sign-sb-image) shift; cmd_sign_sb_image "$@" ;;
     sign) shift; cmd_sign "$@" ;;
     publish) shift; cmd_publish "$@" ;;
     verify) shift; cmd_verify "$@" ;;
