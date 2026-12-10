@@ -436,12 +436,43 @@ extern O2FontRef O2FontCreateWithDataProvider_platform(O2DataProviderRef provide
 
 static char O2FontRequestedNameKey;
 
+// an O2Font is size independent, so one per name is shared. Without this every NSFont size made its
+// own O2Font, and on PureDarwin each one holds its font file open through FreeType: a game drawing text
+// at many sizes ran out of file descriptors with the same few font files open over and over
+static NSMutableDictionary *O2FontNameCache;
+
 O2FontRef O2FontCreateWithFontName(NSString *name) {
-   O2FontRef font=O2FontCreateWithFontName_platform(name);
+   O2FontRef font=nil;
+
+   if(name!=nil){
+    @synchronized([O2Font class]){
+     font=[[O2FontNameCache objectForKey:name] retain];
+    }
+    if(font!=nil)
+     return font;
+   }
+
+   font=O2FontCreateWithFontName_platform(name);
 
    // the face goes by its own name from here on, the name it was asked for is kept for the callers that need it
-   if(font!=nil && name!=nil)
+   if(font!=nil && name!=nil){
     objc_setAssociatedObject(font,&O2FontRequestedNameKey,name,OBJC_ASSOCIATION_COPY_NONATOMIC);
+    @synchronized([O2Font class]){
+     O2FontRef existing=[O2FontNameCache objectForKey:name];
+
+     // another thread made the same font meanwhile: use the cached one, drop ours
+     if(existing!=nil){
+      [existing retain];
+      [font release];
+      font=existing;
+     }
+     else {
+      if(O2FontNameCache==nil)
+       O2FontNameCache=[[NSMutableDictionary alloc] init];
+      [O2FontNameCache setObject:font forKey:name];
+     }
+    }
+   }
    return font;
 }
 
