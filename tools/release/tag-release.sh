@@ -124,16 +124,18 @@ cmd_tag() {
     echo "pushed $tag. The Release workflow now builds the draft, then run: $0 sign $version"
 }
 
-# runs a command with OpenSSL set up to reach the token through pkcs11-provider, the PIN asked once
-with_token() {
-    local dir pin rc=0
-    dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/pdkey.XXXXXX")
-    chmod 700 "$dir"
-    # the PIN file lives only for this command, in a private directory, on tmpfs where there is one
-    read -r -s -p "pdkey PIN: " pin; echo
-    ( umask 077; printf '%s' "$pin" > "$dir/pin" )
+# token_open asks the passphrase once and writes an OpenSSL config that reaches the token through
+# pkcs11-provider, token_close destroys both. The PIN file lives in a private directory in /dev/shm, never on disk
+TOKEN_DIR=
+token_open() {
+    local pin
+    [ -n "$TOKEN_DIR" ] && return 0
+    TOKEN_DIR=$(mktemp -d /dev/shm/pdkey.XXXXXX)
+    chmod 700 "$TOKEN_DIR"
+    read -r -s -p "pdkey passphrase: " pin; echo
+    ( umask 077; printf '%s' "$pin" > "$TOKEN_DIR/pin" )
     pin=
-    cat > "$dir/openssl.cnf" <<EOF
+    cat > "$TOKEN_DIR/openssl.cnf" <<EOF
 openssl_conf = openssl_init
 [openssl_init]
 providers = provider_sect
@@ -145,12 +147,18 @@ activate = 1
 [pkcs11_sect]
 module = $PKCS11_PROVIDER
 pkcs11-module-path = $PDKEY_PKCS11
-pkcs11-module-token-pin = file:$dir/pin
+pkcs11-module-token-pin = file:$TOKEN_DIR/pin
 activate = 1
 EOF
-    OPENSSL_CONF=$dir/openssl.cnf "$@" || rc=$?
-    rm -rf "$dir"
-    return "$rc"
+}
+token_close() {
+    [ -n "$TOKEN_DIR" ] || return 0
+    rm -rf "$TOKEN_DIR"
+    TOKEN_DIR=
+}
+with_token() {
+    token_open
+    OPENSSL_CONF=$TOKEN_DIR/openssl.cnf "$@"
 }
 
 # signs one loader: through the token, or with SB_KEY_FILE, a PEM private key, for testing the steps without one
@@ -167,6 +175,8 @@ sb_sign() {
 sign_sb_image() {
     local image=$1 work f esp signed=0
     work=$(mktemp -d)
+    # one passphrase for every loader, the PIN file goes when this function returns
+    trap token_close RETURN
     openssl x509 -inform DER -in "$2" -out "$work/mok.pem"
     # the ESP is the first partition, at 1 MiB in every PureDarwin image
     esp="$image@@1048576"
@@ -176,7 +186,7 @@ sign_sb_image() {
             rm -rf "$work"
             die "$f is already signed, this is not an image-sb-unsigned image"
         fi
-        echo "signing $f: press the button on the key when it blinks"
+        echo "signing $f (a button-mode stick blinks: press its button)"
         sb_sign "$work/$f" "$work/$f.signed" "$work/mok.pem"
         sbverify --cert "$work/mok.pem" "$work/$f.signed"
         mcopy -o -i "$esp" "$work/$f.signed" "::/EFI/BOOT/$f"
