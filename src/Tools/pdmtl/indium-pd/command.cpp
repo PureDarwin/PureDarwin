@@ -7,6 +7,7 @@
 #include <indium/pd-tile.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -210,6 +211,8 @@ namespace IndiumPD {
 	struct Binding {
 		std::shared_ptr<Buffer> buffer;
 		uint32_t off = 0, size = 0;
+		// the attributeStride a bind gave, for layouts whose stride is MTLBufferLayoutStrideDynamic
+		uint32_t stride = 0;
 	};
 
 	static void bindBuffer(Binding *slots, size_t n, std::shared_ptr<Indium::Buffer> buffer, size_t offset, size_t index) {
@@ -217,6 +220,7 @@ namespace IndiumPD {
 			return;
 		auto b = asBuffer(buffer);
 		slots[index].buffer = b;
+		slots[index].stride = 0;
 		slots[index].off = b ? b->offset() + (uint32_t)offset : 0;
 		slots[index].size = b ? (uint32_t)(b->length() - offset) : 0;
 	}
@@ -225,6 +229,7 @@ namespace IndiumPD {
 		if (index >= n)
 			return;
 		slots[index].buffer = nullptr;
+		slots[index].stride = 0;
 		slots[index].off = heap.scratch(bytes, length);
 		slots[index].size = (uint32_t)length;
 	}
@@ -395,6 +400,11 @@ namespace IndiumPD {
 			}
 		}
 		void setVertexBufferOffset(size_t offset, size_t index) override { setOffset(_vbuf, PD_METAL_BUFS, offset, index); }
+		// the attributeStride variants: the stride a dynamic-stride layout reads at the next draw
+		void setVertexStride(size_t stride, size_t index) {
+			if (index < PD_METAL_BUFS)
+				_vbuf[index].stride = (uint32_t)stride;
+		}
 		void setVertexSamplerState(std::shared_ptr<Indium::SamplerState> s, size_t index) override {
 			auto p = std::dynamic_pointer_cast<SamplerState>(s);
 			if (index < 16)
@@ -548,7 +558,9 @@ namespace IndiumPD {
 					for (auto &l: desc.vertexDescriptor->layouts) {
 						if (l.first >= PD_VERTEX_ATTRS)
 							continue;
-						x->layout[l.first].stride = (uint32_t)l.second.stride, x->layout[l.first].step = (uint8_t)l.second.stepFunction;
+						// MTLBufferLayoutStrideDynamic (all ones): the stride bound with the buffer, so every executor sees a fixed one
+						uint32_t stride = l.second.stride >= UINT32_MAX ? _vbuf[l.first].stride : (uint32_t)l.second.stride;
+						x->layout[l.first].stride = stride, x->layout[l.first].step = (uint8_t)l.second.stepFunction;
 						x->layout[l.first].rate = (uint32_t)l.second.stepRate;
 					}
 					remapVertexBuffers(r, x);
@@ -1112,6 +1124,11 @@ namespace IndiumPD {
 	void setStoreAction(std::shared_ptr<Indium::RenderCommandEncoder> encoder, int attachment, Indium::StoreAction action) {
 		if (auto r = dynamic_cast<RenderEncoder *>(encoder.get()))
 			r->setStoreAction(attachment, action);
+	}
+
+	void setVertexStride(std::shared_ptr<Indium::RenderCommandEncoder> encoder, size_t stride, size_t index) {
+		if (auto r = dynamic_cast<RenderEncoder *>(encoder.get()))
+			r->setVertexStride(stride, index);
 	}
 
 	static RenderEncoder *tileEncoder(const std::shared_ptr<Indium::RenderCommandEncoder> &e) {
