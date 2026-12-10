@@ -178,7 +178,16 @@ struct group_lookup {
 	bool found;
 	int rssi;
 	uint8_t best[IEEE80211_ADDR_LEN];
+	// an ap that did not take the last join is only used when no other carries the ssid
+	const uint8_t *avoid;
+	bool avoided;
 };
+
+// the ap of the last join that never reached RUN, and when, so a refusing ap is not picked again
+static uint8_t sJoinFailed[IEEE80211_ADDR_LEN];
+static int sJoinFailedTicks;
+static uint8_t sJoinLast[IEEE80211_ADDR_LEN];
+static bool sJoinPending;
 
 static void
 find_group_cipher(void *arg, const struct ieee80211_scan_entry *se)
@@ -197,6 +206,10 @@ find_group_cipher(void *arg, const struct ieee80211_scan_entry *se)
 		return;
 	if (band == 5 && !IEEE80211_IS_CHAN_5GHZ(se->se_chan))
 		return;
+	if (lookup->avoid != NULL && memcmp(se->se_macaddr, lookup->avoid, IEEE80211_ADDR_LEN) == 0) {
+		lookup->avoided = true;
+		return;
+	}
 	if (lookup->found && se->se_rssi <= lookup->rssi)
 		return;
 	lookup->found = true;
@@ -229,7 +242,18 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 	pd_wpa_reset(vap);
 	wlan_set(ifp, IEEE80211_IOC_ROAMING, IEEE80211_ROAMING_MANUAL, NULL, 0);
 
+	// the last join never reached RUN: that ap refused or never answered, try the others for a minute
+	if (sJoinPending && vap->iv_state != IEEE80211_S_RUN) {
+		memcpy(sJoinFailed, sJoinLast, IEEE80211_ADDR_LEN);
+		sJoinFailedTicks = ticks;
+	}
+	sJoinPending = false;
+	static const uint8_t none[IEEE80211_ADDR_LEN];
+	bool avoid = bssid == NULL && memcmp(sJoinFailed, none, IEEE80211_ADDR_LEN) != 0
+		&& ticks - sJoinFailedTicks < 60 * hz;
+
 	struct group_lookup lookup = { ssid, ssid_len, bssid, 4 };
+	lookup.avoid = avoid ? sJoinFailed : NULL;
 	ieee80211_scan_iterate(vap, find_group_cipher, &lookup);
 	// leaving takes the vap to INIT, which flushes the scan cache: a join right after a leave,
 	// or from an old list, scans for the network first, up to 20 seconds
@@ -237,6 +261,12 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 		pause("pdjscan", hz / 2);
 		for (int i = 0; i < 200 && (vap->iv_ic->ic_flags & IEEE80211_F_SCAN) != 0; i++)
 			pause("pdjscan", hz / 10 > 0 ? hz / 10 : 1);
+		ieee80211_scan_iterate(vap, find_group_cipher, &lookup);
+	}
+	// only the avoided ap carries the ssid: try it again rather than fail
+	if (!lookup.found && lookup.avoided) {
+		lookup.avoid = NULL;
+		lookup.avoided = false;
 		ieee80211_scan_iterate(vap, find_group_cipher, &lookup);
 	}
 	if (!lookup.found) {
@@ -273,6 +303,8 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 	mlme.im_ssid_len = ssid_len;
 	memcpy(mlme.im_ssid, ssid, ssid_len);
 	memcpy(mlme.im_macaddr, lookup.best, 6);
+	memcpy(sJoinLast, lookup.best, IEEE80211_ADDR_LEN);
+	sJoinPending = true;
 	if_printf(ifp, "join: %02x:%02x:%02x:%02x:%02x:%02x, rssi %d\n", lookup.best[0],
 		lookup.best[1], lookup.best[2], lookup.best[3], lookup.best[4], lookup.best[5],
 		lookup.rssi);
@@ -286,6 +318,12 @@ pd_wlan_leave(void *cookie)
 	struct ieee80211vap *vap = ifp->if_softc;
 	struct ieee80211req_mlme mlme;
 
+	// pdwifi leaves when a join timed out: an ap that never let us run counts as failed
+	if (sJoinPending && vap->iv_state != IEEE80211_S_RUN) {
+		memcpy(sJoinFailed, sJoinLast, IEEE80211_ADDR_LEN);
+		sJoinFailedTicks = ticks;
+	}
+	sJoinPending = false;
 	pd_wpa_reset(vap);
 	memset(&mlme, 0, sizeof(mlme));
 	mlme.im_op = IEEE80211_MLME_DISASSOC;
@@ -305,6 +343,9 @@ pd_wlan_get_status(void *cookie, struct pd_wlan_status *status)
 
 	memset(status, 0, sizeof(*status));
 	status->state = vap->iv_state;
+	// joins are polled through here until they run, a running link means the last join worked
+	if (vap->iv_state == IEEE80211_S_RUN)
+		sJoinPending = false;
 
 	ni = ieee80211_ref_node(vap->iv_bss);
 	if (ni == NULL)
