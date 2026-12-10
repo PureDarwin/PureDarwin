@@ -8,6 +8,7 @@
 ___chkstk_darwin
 ____chkstk_darwin
 _access
+_adjtime
 _close
 ___error
 _execv
@@ -21,6 +22,10 @@ _kill
 _killpg
 _creat
 _mkdir
+_inet_lnaof
+_inet_netof
+_ntp_adjtime
+_ntp_gettime
 _pause
 _perror
 _reboot
