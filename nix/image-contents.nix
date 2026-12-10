@@ -1234,9 +1234,9 @@ let
       imageWaylandBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemWayland;
         # the same desktop session as image-wayland-minimal, over the full userland
-        # the web browser, WebKitGTK and its MiniBrowser, only here where the GTK stack is
+        # the minimal built-in browser Web on WebKitGTK, only here where the GTK stack is
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet ++ waylandDesktopPackages
-          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd."minibrowser-app" ]);
+          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd.web ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
