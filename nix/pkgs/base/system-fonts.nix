@@ -9,6 +9,7 @@
 , liberation_ttf
 , courier-prime
 , noto-fonts-monochrome-emoji
+, noto-fonts-cjk-sans
 }:
 
 let
@@ -108,6 +109,11 @@ stdenvNoCC.mkDerivation {
     install -m644 ${noto-fonts-monochrome-emoji}/share/fonts/noto/NotoEmoji.ttf "$fonts/NotoEmoji/"
     install -m644 ${noto-fonts-monochrome-emoji.src}/ofl/notoemoji/OFL.txt "$fonts/NotoEmoji/OFL.txt"
 
+    # Chinese, Japanese and Korean, the variable collection, for web pages and file names in those scripts
+    mkdir -p "$fonts/NotoSansCJK"
+    install -m644 ${noto-fonts-cjk-sans}/share/fonts/opentype/noto-cjk/NotoSansCJK-VF.otf.ttc "$fonts/NotoSansCJK/"
+    install -m644 ${noto-fonts-cjk-sans.src}/LICENSE "$fonts/NotoSansCJK/OFL.txt"
+
     # Nerd Fonts' icons for prompts and file listings, Terminal falls back to it for private-use characters.
     # The README lists each glyph set with its upstream and licence, the attribution CC BY 4.0 asks for
     mkdir -p "$fonts/SymbolsNerdFont"
@@ -119,7 +125,7 @@ stdenvNoCC.mkDerivation {
   passthru.licenceSrcs = nerdLicenceSrcs;
 
   meta = {
-    description = "PureDarwin system fonts: Inter, Liberation, TeX Gyre, Source Code Pro, Courier Prime, Noto Emoji and Symbols Nerd Font Mono";
+    description = "PureDarwin system fonts: Inter, Liberation, TeX Gyre, Source Code Pro, Courier Prime, Noto Emoji, Noto Sans CJK and Symbols Nerd Font Mono";
     # Symbols Nerd Font Mono is MIT, its glyph sets MIT, CC BY 4.0, Apache 2.0, OFL and the Unlicense
     license = with lib.licenses; [ ofl lppl13c mit cc-by-40 asl20 unlicense ];
     platforms = lib.platforms.all;
