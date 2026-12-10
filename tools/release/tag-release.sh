@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# tag-release.sh - tag a PureDarwin release at the revision Hydra proved, and sign its checksums
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#
+# The way NixOS releases: a release is never "whatever main is now", it is the revision of the
+# newest Hydra evaluation whose release-gate aggregate (hydraJobs.release-gate in flake.nix) went
+# green. This script finds that revision, makes a signed tag there and pushes it. The tag starts
+# .github/workflows/release.yml, which collects the release files (from the Hydra binary cache)
+# and creates the GitHub release as a draft. Then "sign" downloads the draft's checksum files,
+# writes SHA256SUMS, signs it with the release key and uploads both. "publish" takes the draft out
+# of draft once the signature is there.
+#
+#   tools/release/tag-release.sh find                    # print the gated revision and its eval
+#   tools/release/tag-release.sh tag 2026.12 [REV]       # signed tag vVERSION at REV (default: found)
+#   tools/release/tag-release.sh sign 2026.12            # SHA256SUMS + SHA256SUMS.sig on the draft
+#   tools/release/tag-release.sh publish 2026.12         # draft -> released
+#   tools/release/tag-release.sh verify 2026.12 [DIR]    # what a user runs, against the published key
+#
+# Settings, from the environment:
+#   HYDRA_URL      Hydra base URL, default https://hydra.lab004.dev
+#   HYDRA_PROJECT  default puredarwin
+#   HYDRA_JOBSET   default main
+#   HYDRA_JOB      default release-gate
+#   HYDRA_CURL     extra curl arguments, e.g. a cookie or header to get past a bot check
+#   SIGNING_KEY    what ssh-keygen -Y sign gets with -f: a public key file whose private half is in
+#                  ssh-agent (a hardware token added with ssh-add -s), or a private key file.
+#                  Default: tools/release/release-key.pub
+#   GH_REPO        default PureDarwin/PureDarwin
+#   REMOTE         git remote the tag is pushed to, default origin
+#
+# Signatures are OpenSSH SSHSIG with namespace "puredarwin-release". Users verify with
+# tools/release/allowed_signers, which is in the tree and on the docs site.
+
+set -euo pipefail
+
+HYDRA_URL=${HYDRA_URL:-https://hydra.lab004.dev}
+HYDRA_PROJECT=${HYDRA_PROJECT:-puredarwin}
+HYDRA_JOBSET=${HYDRA_JOBSET:-main}
+HYDRA_JOB=${HYDRA_JOB:-release-gate}
+GH_REPO=${GH_REPO:-PureDarwin/PureDarwin}
+REMOTE=${REMOTE:-origin}
+NAMESPACE=puredarwin-release
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SIGNING_KEY=${SIGNING_KEY:-$HERE/release-key.pub}
+ALLOWED_SIGNERS=$HERE/allowed_signers
+SIGNER_ID=release@puredarwin.org
+
+die() { echo "tag-release: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "$1 is not installed"; }
+
+hydra() {
+    # shellcheck disable=SC2086
+    curl -fsSL -H 'Accept: application/json' ${HYDRA_CURL:-} "$HYDRA_URL$1"
+}
+
+check_version() {
+    [[ ${1:-} =~ ^[0-9]{4}\.[0-9]{1,2}(\.[0-9]+)?$ ]] || die "version must look like 2026.12 or 2026.12.1, not '${1:-}'"
+}
+
+# the newest finished release-gate build that succeeded, its evaluation, and the git revision of that evaluation
+find_rev() {
+    need curl; need jq
+    local build status evals eval rev
+    build=$(hydra "/job/$HYDRA_PROJECT/$HYDRA_JOBSET/$HYDRA_JOB/latest") \
+        || die "no succeeded $HYDRA_JOB build in $HYDRA_PROJECT:$HYDRA_JOBSET (or $HYDRA_URL refused the request)"
+    status=$(jq -r '.buildstatus' <<<"$build")
+    [ "$status" = 0 ] || die "the latest $HYDRA_JOB build has status $status, not 0 (succeeded)"
+    evals=$(jq -r '.jobsetevals | max' <<<"$build")
+    [ "$evals" != null ] || die "the $HYDRA_JOB build belongs to no evaluation"
+    eval=$(hydra "/eval/$evals") || die "cannot read evaluation $evals"
+    # a flake jobset records the locked flake URL, a legacy one its git input
+    rev=$(jq -r '(try (.flake | capture("[?&]rev=(?<r>[0-9a-f]{40})").r) catch empty), (.jobsetevalinputs // {} | to_entries[] | select(.value.type == "git") | .value.revision)' <<<"$eval" | head -n 1)
+    [ -n "$rev" ] || die "evaluation $evals has no git revision"
+    echo "$rev $evals $(jq -r '.id' <<<"$build")"
+}
+
+cmd_find() {
+    read -r rev eval build < <(find_rev)
+    echo "revision   $rev"
+    echo "evaluation $HYDRA_URL/eval/$eval"
+    echo "gate build $HYDRA_URL/build/$build"
+}
+
+cmd_tag() {
+    local version=$1 rev=${2:-} tag
+    check_version "$version"
+    need git; need ssh-keygen
+    tag=v$version
+    if [ -z "$rev" ]; then
+        read -r rev eval build < <(find_rev)
+        echo "Hydra evaluation $eval passed $HYDRA_JOB (build $build) at $rev"
+    else
+        echo "using the revision given: $rev (not checked against Hydra)"
+    fi
+    git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
+    git fetch -q "$REMOTE"
+    git cat-file -e "$rev^{commit}" 2>/dev/null || die "$rev is not in this repository, fetch it first"
+    git merge-base --is-ancestor "$rev" "$REMOTE/main" || die "$rev is not on $REMOTE/main"
+    [ -f "$SIGNING_KEY" ] || die "no signing key at $SIGNING_KEY"
+
+    echo
+    git log -1 --format='  %h %s%n  %an, %ad' "$rev"
+    echo
+    read -r -p "Tag $tag at ${rev:0:12} and push it to $REMOTE? [y/N] " ok
+    [ "$ok" = y ] || die "stopped"
+
+    git -c gpg.format=ssh -c user.signingkey="$SIGNING_KEY" \
+        tag -s "$tag" "$rev" -m "PureDarwin $version"
+    git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$tag"
+    git push "$REMOTE" "refs/tags/$tag"
+    echo "pushed $tag. The Release workflow now builds the draft, then run: $0 sign $version"
+}
+
+cmd_sign() {
+    local version=$1 tag dir
+    check_version "$version"
+    need gh; need ssh-keygen; need sha256sum
+    tag=v$version
+    [ "$(gh release view "$tag" -R "$GH_REPO" --json isDraft -q .isDraft)" = true ] \
+        || die "$tag is not a draft release (already published, or the workflow has not finished)"
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    gh release download "$tag" -R "$GH_REPO" -D "$dir" -p '*.sha256'
+    ls "$dir"/*.sha256 >/dev/null 2>&1 || die "the draft has no .sha256 files"
+    ls "$dir"/puredarwin-*-sources.tar.zst.sha256 >/dev/null 2>&1 || die "the draft has no sources tarball, no release without it"
+    # one line per file, in name order, the same format sha256sum -c reads
+    (cd "$dir" && cat ./*.sha256 | sort -k2 > SHA256SUMS)
+    # the draft's own assets must be exactly the files SHA256SUMS names, plus the .sha256 files
+    gh release view "$tag" -R "$GH_REPO" --json assets -q '.assets[].name' | grep -v -e '\.sha256$' -e '^SHA256SUMS' | sort > "$dir/assets"
+    awk '{print $2}' "$dir/SHA256SUMS" | sed 's/^\*//' | sort > "$dir/listed"
+    diff -u "$dir/listed" "$dir/assets" || die "the draft's files and its checksums do not match"
+    echo "SHA256SUMS:"; cat "$dir/SHA256SUMS"
+    ssh-keygen -Y sign -n "$NAMESPACE" -f "$SIGNING_KEY" "$dir/SHA256SUMS"
+    ssh-keygen -Y verify -n "$NAMESPACE" -f "$ALLOWED_SIGNERS" -I "$SIGNER_ID" \
+        -s "$dir/SHA256SUMS.sig" < "$dir/SHA256SUMS"
+    gh release upload "$tag" -R "$GH_REPO" --clobber "$dir/SHA256SUMS" "$dir/SHA256SUMS.sig"
+    echo "signed. Check the draft, then run: $0 publish $version"
+}
+
+cmd_publish() {
+    local version=$1 tag
+    check_version "$version"
+    need gh
+    tag=v$version
+    gh release view "$tag" -R "$GH_REPO" --json assets -q '.assets[].name' | grep -qx 'SHA256SUMS.sig' \
+        || die "$tag has no SHA256SUMS.sig, run: $0 sign $version"
+    read -r -p "Publish $tag? [y/N] " ok
+    [ "$ok" = y ] || die "stopped"
+    gh release edit "$tag" -R "$GH_REPO" --draft=false --latest
+}
+
+# what the docs tell users to run in the directory with their download
+cmd_verify() {
+    local version=$1 dir=${2:-.}
+    check_version "$version"
+    need ssh-keygen; need sha256sum
+    ssh-keygen -Y verify -n "$NAMESPACE" -f "$ALLOWED_SIGNERS" -I "$SIGNER_ID" \
+        -s "$dir/SHA256SUMS.sig" < "$dir/SHA256SUMS"
+    (cd "$dir" && sha256sum -c --ignore-missing SHA256SUMS)
+}
+
+case ${1:-} in
+    find) cmd_find ;;
+    tag) shift; cmd_tag "$@" ;;
+    sign) shift; cmd_sign "$@" ;;
+    publish) shift; cmd_publish "$@" ;;
+    verify) shift; cmd_verify "$@" ;;
+    *) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

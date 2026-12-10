@@ -1,0 +1,5 @@
+# The keys that sign PureDarwin releases: git tags (git verify-tag with gpg.ssh.allowedSignersFile)
+# and SHA256SUMS (ssh-keygen -Y verify -n puredarwin-release -I release@puredarwin.org).
+# One line per key, the format ssh-keygen(1) ALLOWED SIGNERS describes. A key that is retired keeps its
+# line with valid-before, so old releases still verify.
+# No key yet: the release key is added here, and as release-key.pub, before the first signed release.
