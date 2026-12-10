@@ -14,9 +14,12 @@
 #
 # Without Hydra (a release built before its source is public, so nothing reaches the public cache):
 #   tools/release/tag-release.sh build-local 2026.12 REV # build every release file at REV on this machine
-#   tools/release/tag-release.sh tag 2026.12 REV         # then tag and push, as below
-#   tools/release/tag-release.sh draft 2026.12           # draft GitHub release from the local build
-#   (then sign-sb, sign and publish as usual)
+#   tools/release/tag-release.sh tag 2026.12 REV         # signed tag, LOCAL ONLY
+#   tools/release/tag-release.sh draft 2026.12           # private draft release from the local build
+#   tools/release/tag-release.sh sign-sb 2026.12         # into the private draft
+#   tools/release/tag-release.sh sign 2026.12            # into the private draft
+#   (the announcement goes up)
+#   tools/release/tag-release.sh publish 2026.12         # sends the tag and publishes: the one public step
 #
 #   tools/release/tag-release.sh tag 2026.12 [REV]       # signed tag vVERSION at REV (default: found)
 #   tools/release/tag-release.sh sign-sb 2026.12         # sign the Secure Boot image's loaders, add it to the draft
@@ -122,15 +125,16 @@ cmd_tag() {
     echo
     git log -1 --format='  %h %s%n  %an, %ad' "$rev"
     echo
-    read -r -p "Tag $tag at ${rev:0:12} and push it to $REMOTE? [y/N] " ok
+    read -r -p "Make the signed tag $tag at ${rev:0:12} (local only, publish pushes it)? [y/N] " ok
     [ "$ok" = y ] || die "stopped"
 
     git -c gpg.format=ssh -c user.signingkey="$SIGNING_KEY" \
         tag -s "$tag" "$rev" -m "PureDarwin $version"
     git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$tag"
-    git push "$REMOTE" "refs/tags/$tag"
     report_otp_budget
-    echo "pushed $tag. The Release workflow now builds the draft, then run: $0 sign $version"
+    # the tag stays local: sending it to the remote is what makes the release public, and that is publish's job,
+    # after the announcement
+    echo "tagged $tag locally, not on $REMOTE yet. Next: $0 draft $version"
 }
 
 # token_open asks the passphrase once and writes an OpenSSL config that reaches the token through
@@ -326,7 +330,9 @@ cmd_draft() {
     printf '  %s\n' "${files[@]##*/}"
     read -r -p "Create the draft $tag on $GH_REPO with these ${#files[@]} files? [y/N] " ok
     [ "$ok" = y ] || die "stopped"
-    gh release create "$tag" -R "$GH_REPO" --draft --verify-tag --title "$tag" \
+    # a draft is visible only to people with access to the repository, and it points at the commit: the tag
+    # itself goes to the remote at publish
+    gh release create "$tag" -R "$GH_REPO" --draft --target "$rev" --title "$tag" \
         --notes "PureDarwin $tag. The GPL and LGPL sources are in the sources tarball." "${files[@]}"
     echo "draft created. Next: $0 sign-sb $version, then $0 sign $version"
 }
@@ -365,9 +371,16 @@ cmd_publish() {
     tag=v$version
     gh release view "$tag" -R "$GH_REPO" --json assets -q '.assets[].name' | grep -qx 'SHA256SUMS.sig' \
         || die "$tag has no SHA256SUMS.sig, run: $0 sign $version"
-    read -r -p "Publish $tag? [y/N] " ok
+    git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no local tag $tag, run: $0 tag $version REV"
+    git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$tag" || die "$tag does not verify"
+    echo "This makes $tag public: it sends the signed tag to $REMOTE and publishes the release."
+    echo "Do it after the announcement is up."
+    read -r -p "Publish $tag now? [y/N] " ok
     [ "$ok" = y ] || die "stopped"
+    # the signed tag first, so the release attaches to it rather than GitHub making an unsigned one
+    git push "$REMOTE" "refs/tags/$tag"
     gh release edit "$tag" -R "$GH_REPO" --draft=false --latest
+    echo "published $tag."
 }
 
 # what the docs tell users to run in the directory with their download
