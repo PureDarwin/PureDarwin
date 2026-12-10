@@ -20,6 +20,8 @@ extern int (*pd_fbsd_post_attach)(device_t dev);
 extern int pd_fbsd_frames_on_transmit;
 extern void (*pd_fbsd_settle)(void *ifp);
 
+int pdos_bootarg_int(const char *name, int def);
+
 static int sVapUnit;
 
 static void
@@ -35,6 +37,11 @@ create_missing_vap(void *arg, struct ieee80211com *ic)
 		ic_printf(ic, "could not create a station vap\n");
 		return;
 	}
+	// net80211 starts a vap on auto roaming, which joins the best open network the first time
+	// it comes up: only join what the user picked
+	vap->iv_roaming = IEEE80211_ROAMING_MANUAL;
+	// net80211 debug categories (IEEE80211_MSG_*), what wlandebug sets on FreeBSD
+	vap->iv_debug = pdos_bootarg_int("pd_wlan_debug", 0);
 	sVapUnit++;
 	(*made)++;
 	if_printf(vap->iv_ifp, "station vap on %s\n", ic->ic_name);
@@ -50,11 +57,33 @@ lkpi_wlan_post_attach(device_t dev)
 }
 
 // a vap's queued state changes and its radio's up or down, finished before pd_fbsd_up brings it up again
+struct vap_lookup {
+	struct ifnet *ifp;
+	struct ieee80211vap *vap;
+};
+
+static void
+find_vap(void *arg, struct ieee80211com *ic)
+{
+	struct vap_lookup *lookup = arg;
+	struct ieee80211vap *vap;
+
+	TAILQ_FOREACH(vap, &ic->ic_vaps, iv_next) {
+		if (vap->iv_ifp == lookup->ifp)
+			lookup->vap = vap;
+	}
+}
+
+// the hook runs for every freebsd interface, an ethernet one beside the wifi has no vap behind it
 static void
 lkpi_wlan_settle(void *cookie)
 {
-	struct ifnet *ifp = cookie;
-	struct ieee80211vap *vap = ifp->if_softc;
+	struct vap_lookup lookup = { cookie, NULL };
+
+	ieee80211_iterate_coms(find_vap, &lookup);
+	if (lookup.vap == NULL)
+		return;
+	struct ieee80211vap *vap = lookup.vap;
 	struct ieee80211com *ic = vap->iv_ic;
 
 	for (int i = 0; i < NET80211_IV_NSTATE_NUM; i++)

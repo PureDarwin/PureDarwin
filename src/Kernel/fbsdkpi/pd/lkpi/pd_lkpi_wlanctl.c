@@ -231,6 +231,14 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 
 	struct group_lookup lookup = { ssid, ssid_len, bssid, 4 };
 	ieee80211_scan_iterate(vap, find_group_cipher, &lookup);
+	// leaving takes the vap to INIT, which flushes the scan cache: a join right after a leave,
+	// or from an old list, scans for the network first, up to 20 seconds
+	if (!lookup.found && pd_wlan_scan(cookie, ssid, ssid_len) == 0) {
+		pause("pdjscan", hz / 2);
+		for (int i = 0; i < 200 && (vap->iv_ic->ic_flags & IEEE80211_F_SCAN) != 0; i++)
+			pause("pdjscan", hz / 10 > 0 ? hz / 10 : 1);
+		ieee80211_scan_iterate(vap, find_group_cipher, &lookup);
+	}
 	if (!lookup.found) {
 		if_printf(ifp, "join: no scanned ap carries that ssid\n");
 		return ENOENT;

@@ -77,7 +77,10 @@ PDFBSD_CLASS::apple80211Request(bool set, int type, int value, void *data, uint3
 		case APPLE80211_IOC_POWER: {
 			NEED(struct apple80211_power_data);
 			struct apple80211_power_data *power = (struct apple80211_power_data *)data;
-			return power->power_state ? pd_fbsd_up(fIfp) : pd_fbsd_down(fIfp);
+			// the same path as the interface going up or down, so the power state reads back and
+			// output is not dropped as if the controller were still disabled
+			return (power->power_state ? enable((IONetworkInterface *)NULL) : disable((IONetworkInterface *)NULL))
+				== kIOReturnSuccess ? 0 : EIO;
 		}
 		default:
 			return EOPNOTSUPP;
