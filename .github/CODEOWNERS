@@ -5,3 +5,4 @@
 /tools/release/ @Vali0004
 /nix/secureboot/ @Vali0004
 /.github/CODEOWNERS @Vali0004
+/.github/workflows/protected-paths.yml @Vali0004

@@ -1,0 +1,91 @@
+name: Protected paths
+
+# Release signing keys, the Secure Boot certificate and the release tooling are changed by the
+# maintainer only. A pull request or push from anyone else that touches them fails here. See
+# tools/release/README.md: adding a signing key without permission gets you banned from
+# contributing. Pair this with branch protection that requires this check and code owner review.
+#
+# pull_request_target runs this file as it is on the base branch, so a pull request cannot edit
+# the check to pass. It only compares file names and never runs code from the pull request.
+
+on:
+  pull_request_target:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  MAINTAINER: Vali0004
+  PROTECTED: |
+    tools/release/
+    nix/secureboot/
+    .github/CODEOWNERS
+    .github/workflows/protected-paths.yml
+
+jobs:
+  check:
+    name: Release signing paths are maintainer-only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the base
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find changed protected files
+        id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request_target ]; then
+            # the pull request's commits, fetched as data only, never checked out or run
+            git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/remotes/pr/head"
+            base=$(git merge-base "$PR_BASE" refs/remotes/pr/head)
+            head=refs/remotes/pr/head
+          else
+            base=$PUSH_BEFORE
+            head=$PUSH_HEAD
+            # a new branch push has no "before", compare with the parent then
+            if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ]; then
+              base=$(git rev-parse "$head^")
+            fi
+          fi
+          git diff --name-only "$base" "$head" > changed.txt
+          : > hit.txt
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            awk -v p="$p" 'index($0, p) == 1' changed.txt >> hit.txt
+          done <<< "$PROTECTED"
+          sort -u -o hit.txt hit.txt
+          if [ -s hit.txt ]; then
+            echo "Protected files changed:"
+            cat hit.txt
+            echo "hit=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "No protected files changed."
+            echo "hit=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Only the maintainer may change them
+        if: steps.changed.outputs.hit == '1'
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          who=${PR_AUTHOR:-$ACTOR}
+          if [ "$who" = "$MAINTAINER" ]; then
+            echo "Changed by $who, the maintainer: allowed."
+            exit 0
+          fi
+          echo "::error::$who changed release signing files (see the list above). Only $MAINTAINER may change them."
+          echo "::error::Adding a signing key without permission gets you banned from contributing. See tools/release/README.md."
+          exit 1
