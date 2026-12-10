@@ -1029,6 +1029,29 @@ static id pdDefaultCaptureScope;
 }
 @end
 
+// vertex buffers with an attribute stride, read by layouts whose stride is MTLBufferLayoutStrideDynamic
+// (MoltenVK binds this way for VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE). Each bind sets the stride
+// the next draw substitutes for the dynamic one
+@implementation MTLRenderCommandEncoderInternal (PDDynamicStride)
+- (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index {
+  [self setVertexBuffer:buffer offset:offset atIndex:index];
+  IndiumPD::setVertexStride(self.encoder, stride, index);
+}
+- (void)setVertexBuffers:(const id<MTLBuffer> *)buffers offsets:(const NSUInteger *)offsets attributeStrides:(const NSUInteger *)strides withRange:(NSRange)range {
+  [self setVertexBuffers:buffers offsets:offsets withRange:range];
+  for (NSUInteger i = 0; i < range.length; i++)
+    IndiumPD::setVertexStride(self.encoder, strides[i], range.location + i);
+}
+- (void)setVertexBufferOffset:(NSUInteger)offset attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index {
+  [self setVertexBufferOffset:offset atIndex:index];
+  IndiumPD::setVertexStride(self.encoder, stride, index);
+}
+- (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length attributeStride:(NSUInteger)stride atIndex:(NSUInteger)index {
+  [self setVertexBytes:bytes length:length atIndex:index];
+  IndiumPD::setVertexStride(self.encoder, stride, index);
+}
+@end
+
 // store actions given at the end of a pass (MTLStoreActionUnknown in its descriptor). Options only matter to
 // custom sample positions, which this device has none of
 @implementation MTLRenderCommandEncoderInternal (PDStoreActions)
