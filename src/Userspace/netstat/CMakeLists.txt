@@ -46,4 +46,4 @@ target_link_options(netstat PRIVATE
 
 add_dependencies(netstat libSystem_B_stub dyld)
 
-install(TARGETS netstat DESTINATION sbin COMPONENT BaseSystem)
+install(TARGETS netstat DESTINATION usr/sbin COMPONENT BaseSystem)
