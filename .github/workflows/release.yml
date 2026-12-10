@@ -6,9 +6,9 @@ name: Release
 # binary cache, so this mostly downloads what Hydra built. The release is a draft: tools/release/tag-release.sh
 # signs its SHA256SUMS with the release key, which never comes near CI, and then publishes it.
 
+# Run by hand only: releases are built locally with tools/release/tag-release.sh build-local and draft, so
+# nothing is built in public before the source is. Re-enable the tag trigger when Hydra builds releases again.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
