@@ -305,7 +305,7 @@ void pdwifi_forget(const char *ssid)
 }
 
 // associates with the key given, then waits for the link to run
-static pdwifi_result associate(const char *ssid, const uint8_t *pmk)
+static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk)
 {
 	struct apple80211_assoc_data a;
 	int state = -1, furthest = -1;
@@ -342,6 +342,17 @@ static pdwifi_result associate(const char *ssid, const uint8_t *pmk)
 	if (pmk != NULL && furthest >= STATE_ASSOCIATING)
 		return PDWIFI_BAD_PASSWORD;
 	return furthest >= 2 ? PDWIFI_TIMEOUT : PDWIFI_NOT_FOUND;
+}
+
+// a network with several access points can refuse on one (band steering, a full ap): the kernel
+// then picks another one, so a join that never got past authenticating is tried once more
+static pdwifi_result associate(const char *ssid, const uint8_t *pmk)
+{
+	pdwifi_result r = associate_once(ssid, pmk);
+
+	if (r == PDWIFI_NOT_FOUND || r == PDWIFI_TIMEOUT)
+		r = associate_once(ssid, pmk);
+	return r;
 }
 
 static int parse_pmk(const char *hex, uint8_t *pmk)
