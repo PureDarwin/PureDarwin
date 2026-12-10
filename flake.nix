@@ -2705,6 +2705,11 @@
             inherit image;
             key = builtins.path { path = pd-sb-key; name = "pd-sb-key"; };
           };
+          # the public half of the release MOK key, the private half is on the release hardware key
+          mkSecureBootImageUnsigned = image: pkgs.callPackage ./nix/lib/secureboot.nix { shim = shimBuild; shimIa32 = shimIa32Build; } {
+            inherit image;
+            cert = ./nix/secureboot/PUREDARWIN.cer;
+          };
           # iwlwifi asks for bare names, the kext also looks in /Library/Firmware/iwlwifi.
           # the newest three api versions of each family the matched cards use, plus pnvm
           iwlwifiFirmwareBuild = pkgs.runCommand "puredarwin-iwlwifi-firmware" (linuxFirmwareLicence [ "LICENCE.iwlwifi_firmware" ]) ''
@@ -2815,6 +2820,10 @@
             # the one x86 image: every gpu and wifi driver, BIOS, 64-bit and 32-bit UEFI on the same disk
             image = imageGpuBuild;
             image-sb = mkSecureBootImage imageGpuBuild;
+          } // lib.optionalAttrs (builtins.pathExists ./nix/secureboot/PUREDARWIN.cer) {
+            # the release Secure Boot image with its loaders unsigned, for tag-release.sh sign-sb and the hardware key
+            image-sb-unsigned = mkSecureBootImageUnsigned imageGpuBuild;
+          } // {
             image-virtio-drm = imageVirtioDrmBuild;
             # the same plus the Onyx2D GLES test programs (o2test, calayer-golden) under /usr/local/libexec/o2tests, for benchmarks in a VM
             image-virtio-drm-o2tests = imageVirtioDrmBuild.override (old: { extraPackages = old.extraPackages ++ [ pd.x86_64.o2gles-tests ]; });
@@ -2883,6 +2892,11 @@
           # the source of every GPL and LGPL component of each release image
           sources = builtins.mapAttrs (target: r: out.packages.${r.image}.sources) releases;
           sources-tarball = sourcesTarball;
+          # the Secure Boot release image with unsigned loaders, signed after the build with the release hardware
+          # key (tools/release/tag-release.sh sign-sb). Present once nix/secureboot/PUREDARWIN.cer is committed
+        } // lib.optionalAttrs (out.packages ? image-sb-unsigned) {
+          sb-unsigned = out.packages.image-sb-unsigned;
+        } // {
           # green only when every release image and the sources tarball build, a release waits for it
           release-gate = pkgs.releaseTools.aggregate {
             name = "puredarwin-release";
