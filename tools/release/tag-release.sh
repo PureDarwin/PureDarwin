@@ -30,6 +30,7 @@
 #   PDKEY_PKCS11   the pdkey PKCS#11 module, default: built from ../pdkey next to this repository
 #   PKCS11_PROVIDER  OpenSSL 3 pkcs11-provider module, default: nixpkgs#pkcs11-provider
 #   SBSIGN         systemd-sbsign, default: from nixpkgs#systemd
+#   PDKEY_SERIAL   the stick to use when more than one is plugged in (pdkey list shows the serials)
 #   SB_KEY_URI     the Secure Boot key on the token,
 #                  default pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private
 #   REMOTE         git remote the tag is pushed to, default origin
@@ -196,7 +197,8 @@ sb_tools() {
         [ -r "$PKCS11_PROVIDER" ] || die "no pkcs11-provider at $PKCS11_PROVIDER, set PKCS11_PROVIDER"
     fi
     SBSIGN=${SBSIGN:-$(nix build --no-link --print-out-paths nixpkgs#systemd.out)/lib/systemd/systemd-sbsign}
-    SB_KEY_URI=${SB_KEY_URI:-pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private}
+    # with two sticks plugged in, token=pdkey alone is ambiguous: PDKEY_SERIAL names the one to use
+    SB_KEY_URI=${SB_KEY_URI:-pkcs11:token=pdkey${PDKEY_SERIAL:+;serial=$PDKEY_SERIAL};object=pdkey%20secure%20boot%20rsa2048;type=private}
 }
 
 cmd_sign_sb() {
