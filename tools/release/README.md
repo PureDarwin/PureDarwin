@@ -81,8 +81,12 @@ signature asks for a touch, and `verify-required` makes it ask for the FIDO2 PIN
 
 A TPM key lives in one machine, so it only suits a signer who always releases from that machine.
 
-**Adding your key.** Send the maintainer the public key line. It goes into `allowed_signers`
-as one more line:
+**Adding your key.** Only I add keys to `allowed_signers`, and only keys I've agreed to. Send me
+your public key line and I'll add it myself. If I see anyone adding a key to it without my
+permission, in a commit, a pull request or anywhere else, they're banned from contributing to
+PureDarwin, without further notice.
+
+The line looks like this:
 
     release@puredarwin.org namespaces="puredarwin-release" <key type> <base64 key>
 
