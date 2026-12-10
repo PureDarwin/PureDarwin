@@ -31,6 +31,7 @@
 #   PKCS11_PROVIDER  OpenSSL 3 pkcs11-provider module, default: nixpkgs#pkcs11-provider
 #   SBSIGN         systemd-sbsign, default: from nixpkgs#systemd
 #   PDKEY_SERIAL   the stick to use when more than one is plugged in (pdkey list shows the serials)
+#   OTP_WARN       warn when the stick has fewer lifetime PIN attempts left than this, default 1000
 #   SB_KEY_URI     the Secure Boot key on the token,
 #                  default pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private
 #   REMOTE         git remote the tag is pushed to, default origin
@@ -121,6 +122,7 @@ cmd_tag() {
         tag -s "$tag" "$rev" -m "PureDarwin $version"
     git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$tag"
     git push "$REMOTE" "refs/tags/$tag"
+    report_otp_budget
     echo "pushed $tag. The Release workflow now builds the draft, then run: $0 sign $version"
 }
 
@@ -238,6 +240,7 @@ cmd_sign_sb() {
     zstd -T0 -19 --long -q "$dir/$name" -o "$dir/$name.zst"
     (cd "$dir" && sha256sum "$name.zst" > "$name.zst.sha256")
     gh release upload "$tag" -R "$GH_REPO" --clobber "$dir/$name.zst" "$dir/$name.zst.sha256"
+    report_otp_budget
     echo "uploaded $name.zst. Next: $0 sign $version"
 }
 
@@ -248,6 +251,23 @@ cmd_sign_sb_image() {
     [ -f "${1:-}" ] || die "usage: $0 sign-sb-image IMAGE [CERT.der]"
     sb_tools "$top"
     sign_sb_image "$1" "${2:-$top/nix/secureboot/PUREDARWIN.cer}"
+}
+
+# the stick's lifetime PIN attempt budget: every unlock burns one OTP bit, and in passphrase mode every signature
+# is an unlock. Printed after each signing step, with a warning when it runs low. Read with the pdkey CLI as the
+# user running the release: Hydra never touches the stick
+OTP_WARN=${OTP_WARN:-1000}
+report_otp_budget() {
+    local left
+    command -v pdkey >/dev/null || { echo "(pdkey CLI not on PATH, OTP budget not checked)"; return 0; }
+    left=$(pdkey status 2>/dev/null | sed -n 's/^OTP counter: *\([0-9]*\) PIN attempts left.*/\1/p')
+    if [ -z "$left" ]; then
+        echo "(could not read the stick's OTP budget)"
+    elif [ "$left" -lt "$OTP_WARN" ]; then
+        echo "WARNING: the stick has $left lifetime PIN attempts left. Plan a replacement stick (import from the backup stick)."
+    else
+        echo "OTP budget: $left lifetime PIN attempts left on the stick."
+    fi
 }
 
 cmd_sign() {
@@ -273,6 +293,7 @@ cmd_sign() {
     ssh-keygen -Y verify -n "$NAMESPACE" -f "$ALLOWED_SIGNERS" -I "$SIGNER_ID" \
         -s "$dir/SHA256SUMS.sig" < "$dir/SHA256SUMS"
     gh release upload "$tag" -R "$GH_REPO" --clobber "$dir/SHA256SUMS" "$dir/SHA256SUMS.sig"
+    report_otp_budget
     echo "signed. Check the draft, then run: $0 publish $version"
 }
 
