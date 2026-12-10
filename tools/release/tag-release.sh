@@ -44,7 +44,8 @@
 #   OTP_WARN       warn when the stick has fewer lifetime PIN attempts left than this, default 1000
 #   SB_KEY_URI     the Secure Boot key on the token,
 #                  default pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private
-#   REMOTE         git remote the tag is pushed to, default origin
+#   REMOTE         the public remote the tag goes to at publish, default origin
+#   BUILD_REMOTE   the private remote release commits must be on before build-local and tag, default staging
 #
 # The Secure Boot image (hydraJobs.sb-unsigned, flake output image-sb-unsigned) is built with its loaders
 # unsigned, because the MOK key is on the hardware key and the build cannot reach it. sign-sb builds or
@@ -63,6 +64,9 @@ HYDRA_JOBSET=${HYDRA_JOBSET:-main}
 HYDRA_JOB=${HYDRA_JOB:-release-gate}
 GH_REPO=${GH_REPO:-PureDarwin/PureDarwin}
 REMOTE=${REMOTE:-origin}
+# where unreleased work lives: release commits are checked against BUILD_REMOTE/main, because they are not on the
+# public REMOTE/main until the release goes out
+BUILD_REMOTE=${BUILD_REMOTE:-staging}
 NAMESPACE=puredarwin-release
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SIGNING_KEY=${SIGNING_KEY:-$HERE/release-key.pub}
@@ -117,9 +121,9 @@ cmd_tag() {
         echo "using the revision given: $rev (not checked against Hydra)"
     fi
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
-    git fetch -q "$REMOTE"
+    git fetch -q "$BUILD_REMOTE"
     git cat-file -e "$rev^{commit}" 2>/dev/null || die "$rev is not in this repository, fetch it first"
-    git merge-base --is-ancestor "$rev" "$REMOTE/main" || die "$rev is not on $REMOTE/main"
+    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/main" || die "$rev is not on $BUILD_REMOTE/main"
     [ -f "$SIGNING_KEY" ] || die "no signing key at $SIGNING_KEY"
 
     echo
@@ -293,7 +297,8 @@ cmd_build_local() {
     [ -n "$rev" ] || die "usage: $0 build-local VERSION REV (the commit to release, full or short hash)"
     top=$(git rev-parse --show-toplevel)
     rev=$(git rev-parse --verify "$rev^{commit}") || die "$rev is not a commit here"
-    git merge-base --is-ancestor "$rev" "$REMOTE/main" || die "$rev is not on $REMOTE/main"
+    git fetch -q "$BUILD_REMOTE"
+    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/main" || die "$rev is not on $BUILD_REMOTE/main"
     dir=$OUT_ROOT/release-$version
     mkdir -p "$dir"
     echo "$rev" > "$dir/rev.txt"
@@ -330,9 +335,9 @@ cmd_draft() {
     printf '  %s\n' "${files[@]##*/}"
     read -r -p "Create the draft $tag on $GH_REPO with these ${#files[@]} files? [y/N] " ok
     [ "$ok" = y ] || die "stopped"
-    # a draft is visible only to people with access to the repository, and it points at the commit: the tag
-    # itself goes to the remote at publish
-    gh release create "$tag" -R "$GH_REPO" --draft --target "$rev" --title "$tag" \
+    # a draft is visible only to people with access to the repository. It names the branch, not the commit, because
+    # the commit is not in the public repository yet: the signed tag sent at publish decides what it points at
+    gh release create "$tag" -R "$GH_REPO" --draft --target main --title "$tag" \
         --notes "PureDarwin $tag. The GPL and LGPL sources are in the sources tarball." "${files[@]}"
     echo "draft created. Next: $0 sign-sb $version, then $0 sign $version"
 }
@@ -373,6 +378,9 @@ cmd_publish() {
         || die "$tag has no SHA256SUMS.sig, run: $0 sign $version"
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "no local tag $tag, run: $0 tag $version REV"
     git -c gpg.ssh.allowedSignersFile="$ALLOWED_SIGNERS" verify-tag "$tag" || die "$tag does not verify"
+    git fetch -q "$REMOTE"
+    git merge-base --is-ancestor "$(git rev-parse "refs/tags/$tag^{commit}")" "$REMOTE/main" \
+        || die "the $tag commit is not on $REMOTE/main yet: put main on $REMOTE first, then publish"
     echo "This makes $tag public: it sends the signed tag to $REMOTE and publishes the release."
     echo "Do it after the announcement is up."
     read -r -p "Publish $tag now? [y/N] " ok
