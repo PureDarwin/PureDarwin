@@ -1784,6 +1784,12 @@ in
     appleSdk = pkgs.appleSdk;
     gnumake = pkgs.gnumake;
   };
+  # the ThinkPad X13s's device tree, which xnu-loader reads as EFI/BOOT/board.dtb, so the X13s image boots as is
+  dtbSc8280xpX13s = callPackage ../pkgs/boot/linux-dtb.nix {
+    linuxSrc = self.linux614Src;
+    dts = "qcom/sc8280xp-lenovo-thinkpad-x13s.dts";
+    xz = pkgs.xz;
+  };
   dtbTegra210P2371_2180 = callPackage ../pkgs/boot/linux-dtb.nix {
     linuxSrc = self.linux614Src;
     dts = "nvidia/tegra210-p2371-2180.dts";

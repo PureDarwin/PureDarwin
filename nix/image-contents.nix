@@ -56,6 +56,8 @@
 , nouveauFirmwareGm20b ? null
 , tegra210XusbFirmware ? null
 , tegra210Dtb ? null
+# the ThinkPad X13s's device tree, installed on the esp of its image
+, x13sDtb ? null
 , tx1GlRootArm64Bundle ? null
 , tx1DesktopArm64Bundle ? null
 , a690GlArm64Bundle ? null
@@ -1111,6 +1113,8 @@ let
         rootMB = 2048;
         inherit rootUUID;
         imageFileName = "puredarwin-arm64-sc8280xp.img";
+        # the device tree goes on the esp as EFI/BOOT/board.dtb, an all in one image with nothing to copy by hand
+        boardDtb = x13sDtb;
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
