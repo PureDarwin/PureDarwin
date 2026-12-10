@@ -360,7 +360,7 @@ static BOOL magnify = YES;
 {
     NSArray *spec = @[
         @[ NSLocalizedString(@"Files", @""), @"files", @"/System/Library/CoreServices/Finder.app" ],
-        @[ NSLocalizedString(@"Web", @""), @"web", @"/Applications/Web.app" ],
+        @[ NSLocalizedString(@"Web", @""), @"web", @"/Applications/MiniBrowser.app" ],
         @[ NSLocalizedString(@"Calculator", @""), @"calculator", @"/Applications/Calculator.app" ],
         @[ NSLocalizedString(@"Maps", @""), @"maps", @"/Applications/Maps.app" ],
         @[ NSLocalizedString(@"Settings", @""), @"settings", @"/Applications/Settings.app" ],
