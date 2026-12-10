@@ -1,0 +1,7 @@
+# Changes to these paths need the maintainer review before they can merge
+# (with branch protection requiring code owner review).
+
+# Release signing: who may sign releases, and the Secure Boot certificate
+/tools/release/ @Vali0004
+/nix/secureboot/ @Vali0004
+/.github/CODEOWNERS @Vali0004
