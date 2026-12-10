@@ -1,0 +1,68 @@
+name: App compatibility
+description: A macOS app that doesn't run on PureDarwin, runs wrong, or works fine
+title: "app-compat: <app name> <version>"
+labels: ["app-compat"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per app. Search the open app-compat issues first, a comment with your details on an
+        existing one helps just as much. Apps that work are worth reporting too.
+  - type: input
+    id: app
+    attributes:
+      label: App, version and where you got it
+      placeholder: "Example 2.3.1, https://example.org/download"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: What happens
+      options:
+        - It doesn't start
+        - It starts, then crashes
+        - It runs, but something is wrong
+        - It works
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Which PureDarwin
+      options:
+        - x86_64
+        - arm64
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Release and image file name
+      placeholder: "2026.12, puredarwin-wayland-2026.12.YYYYMMDD.HHMM.COMMIT-x86_64.img.zst"
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine, or the virtual machine you used
+      placeholder: "QEMU 11 with KVM, or ThinkPad X13s"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What you did and what went wrong
+      description: Screenshots help for anything you can see.
+  - type: textarea
+    id: output
+    attributes:
+      label: What it printed when run from Terminal
+      description: /Applications/AppName.app/Contents/MacOS/AppName
+      render: text
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash report
+      description: Attach the .ips file from ~/Library/Logs/DiagnosticReports, or paste it here.
+      render: text
