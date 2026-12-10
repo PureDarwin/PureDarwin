@@ -71,6 +71,9 @@ enum {
   PD_FMT_R32I = 52,
   PD_FMT_RG32I = 53,
   PD_FMT_RGBA32I = 54,
+  // ASTC 4x4, 16 bytes a block: only a GPU that decodes it takes these (no CPU decoder)
+  PD_FMT_ASTC_4X4 = 55,
+  PD_FMT_ASTC_4X4_SRGB = 56,
   PD_FMT_COUNT
 };
 

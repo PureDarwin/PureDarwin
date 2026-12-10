@@ -1529,6 +1529,20 @@ pdos_dt_prop(void *node, const char *name, const void **data, uint32_t *len)
 	return 0;
 }
 
+int
+pdos_nub_set_string(void *nub, const char *key, const char *value)
+{
+    IORegistryEntry *e = (IORegistryEntry *)nub;
+    if (nub == NULL || key == NULL || value == NULL)
+        return -1;
+    OSData *d = OSData::withBytes(value, (unsigned int)strlen(value) + 1);
+    if (d == NULL)
+        return -1;
+    bool ok = e->setProperty(key, d);
+    d->release();
+    return ok ? 0 : 1;
+}
+
 void *
 pdos_dt_parent(void *node)
 {

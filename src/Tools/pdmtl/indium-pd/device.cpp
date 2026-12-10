@@ -214,6 +214,8 @@ namespace IndiumPD {
 		{ Indium::PixelFormat::R16Sint, 49, 2 },         { Indium::PixelFormat::RG16Sint, 50, 4 },
 		{ Indium::PixelFormat::RGBA16Sint, 51, 8 },      { Indium::PixelFormat::R32Sint, 52, 4 },
 		{ Indium::PixelFormat::RG32Sint, 53, 8 },        { Indium::PixelFormat::RGBA32Sint, 54, 16 },
+		// ASTC 4x4: bytes per 4x4 block, as the BC formats (airjitd/texture.h 55-56)
+		{ Indium::PixelFormat::ASTC_4x4_LDR, 55, 16 },   { Indium::PixelFormat::ASTC_4x4_sRGB, 56, 16 },
 	};
 
 	int pdFormat(Indium::PixelFormat format) {
@@ -235,7 +237,7 @@ namespace IndiumPD {
 	// texels a block spans each way: 4 for the block compressed formats, else 1 (formatBytes is then per block)
 	size_t formatBlock(Indium::PixelFormat format) {
 		int f = pdFormat(format);
-		return f >= 29 && f <= 42 ? 4 : 1;
+		return (f >= 29 && f <= 42) || f == 55 || f == 56 ? 4 : 1;
 	}
 
 	size_t formatRowBytes(Indium::PixelFormat format, size_t width) {

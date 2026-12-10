@@ -129,6 +129,7 @@ int pdos_intr_remove(void *cookie);
 // device tree, a node is an opaque IORegistryEntry in the device tree plane
 // property data stays valid while the node does, returns 0 when found
 int pdos_dt_prop(void *node, const char *name, const void **data, uint32_t *len);
+int pdos_nub_set_string(void *nub, const char *key, const char *value);
 void *pdos_dt_parent(void *node);
 // children in order, NULL past the last one
 void *pdos_dt_child(void *node, int index);

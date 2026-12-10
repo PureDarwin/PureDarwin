@@ -1124,6 +1124,7 @@ _res_9_ns_sprintrr
 _res_9_ns_sprintrrf
 _res_9_init
 _res_9_dn_expand
+_res_9_dn_skipname
 _res_9_query
 _res_query
 _res_search
@@ -2236,6 +2237,7 @@ ___invert_f4
 ___invert_d2
 ___invert_d3
 ___invert_d4
+__simd_pow_f4
 _matrix_identity_float2x2
 _matrix_identity_float3x3
 _matrix_identity_float4x4

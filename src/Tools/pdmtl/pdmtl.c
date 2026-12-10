@@ -190,16 +190,53 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
   siglongjmp(g->jmp, 1);
 }
 
+// blocks handed back (a window's swapchain images, which go with every resize): the arena below the heap is a bump
+// allocator, and without these a window resized a few times used up its 64 MB
+#define RELEASED_MAX 32
+static struct {
+  uint32_t off;
+  size_t len;
+} released[RELEASED_MAX];
+static unsigned nreleased;
+
 uint32_t pdmtl_try_alloc(size_t len) {
   pthread_mutex_lock(&arena_lock);
   size_t off = (arena_top + 255) & ~(size_t)255;
+  unsigned best = nreleased;
 
-  if (arena && off <= arena_size && len <= arena_size - off && off <= UINT32_MAX)
+  // the smallest released block that holds len, whole
+  for (unsigned i = 0; i < nreleased; i++)
+    if (released[i].len >= len && (best == nreleased || released[i].len < released[best].len))
+      best = i;
+  if (best < nreleased) {
+    off = released[best].off;
+    released[best] = released[--nreleased];
+  } else if (arena && off <= arena_size && len <= arena_size - off && off <= UINT32_MAX)
     arena_top = off + len;
   else
     off = 0;
   pthread_mutex_unlock(&arena_lock);
   return (uint32_t)off;
+}
+
+void pdmtl_release(uint32_t off, size_t len) {
+  if (!off || !len)
+    return;
+  pthread_mutex_lock(&arena_lock);
+  if (nreleased < RELEASED_MAX) {
+    released[nreleased].off = off, released[nreleased].len = len;
+    nreleased++;
+  } else {
+    // full: the smallest goes, the bigger block is the likelier fit
+    unsigned small = 0;
+
+    for (unsigned i = 1; i < RELEASED_MAX; i++)
+      if (released[i].len < released[small].len)
+        small = i;
+    if (released[small].len < len)
+      released[small].off = off, released[small].len = len;
+  }
+  pthread_mutex_unlock(&arena_lock);
 }
 
 static uint32_t alloc(size_t len, const char *operation) {

@@ -274,7 +274,7 @@ target_sources(libc_static PRIVATE
     stdtime/FreeBSD/asctime.c    # _asctime
     stdtime/timezone_unix03.c    # _st_get_timezone / _st_set_timezone (strftime %z)
     libm/pd_libm_sincos_stret.c  # __sincos*_stret / __sincospi*_stret (Apple-only wrappers, not in openlibm; -fno-builtin below)
-    libm/pd_libm_simd.c  # <simd/matrix.h> inverses and identity matrices
+    libm/pd_libm_simd.c  # <simd/matrix.h> inverses and identity matrices, <simd/math.h>'s _simd_pow_f4
     libm/pd_libm_exp10.c         # __exp10 / __exp10f (Apple-only base-10 exp, not in openlibm)
     libm/pd_libm_errhandling.c   # __math_errhandling (math.h's math_errhandling macro)
     libm/pd_libm_nexttowardl.c   # nexttowardl (openlibm's alias emits nothing on Mach-O)

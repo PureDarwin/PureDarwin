@@ -89,6 +89,8 @@ uint32_t pdmtl_arena_size(void);
 uint32_t pdmtl_alloc(size_t len);
 // Return zero if the arena cannot hold the allocation.
 uint32_t pdmtl_try_alloc(size_t len);
+// hands a pdmtl_try_alloc block back: the next allocation it is big enough for takes it again
+void pdmtl_release(uint32_t off, size_t len);
 void pdmtl_fn_ref(const struct pdmtl_fn *fn, uint32_t *id, uint32_t *off, uint32_t *size);
 int pdmtl_exec_compute(void *req);
 int pdmtl_exec_draw(void *req);

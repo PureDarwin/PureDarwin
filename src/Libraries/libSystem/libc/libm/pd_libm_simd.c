@@ -1,4 +1,5 @@
-// pd_libm_simd.c - the out-of-line half of <simd/matrix.h>, inverses and identity matrices
+// pd_libm_simd.c - the out-of-line half of <simd/matrix.h>, inverses and identity matrices, and of
+// <simd/math.h>, the functions it calls out to
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 // matrices are column-major structs of clang vectors, the layout the header gives them
@@ -93,3 +94,16 @@ INVERT(__invert_f4, pd_float4x4, 4)
 INVERT(__invert_d2, pd_double2x2, 2)
 INVERT(__invert_d3, pd_double3x3, 3)
 INVERT(__invert_d4, pd_double4x4, 4)
+
+float powf(float, float);
+
+// <simd/math.h>'s simd_pow for float4 calls this: pow lane by lane. A float4 ext vector is passed and
+// returned in one NEON register, as simd_float4 is (MoltenVK imports it)
+pd_float4 _simd_pow_f4(pd_float4 x, pd_float4 y)
+{
+    pd_float4 r;
+
+    for (int i = 0; i < 4; i++)
+        r[i] = powf(x[i], y[i]);
+    return r;
+}

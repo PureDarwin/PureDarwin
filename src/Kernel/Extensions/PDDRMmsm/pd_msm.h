@@ -97,6 +97,7 @@ struct pd_msm_gpu_funcs {
 // one chip, from the compatible's match data: what userspace is told and how it is driven
 struct pd_msm_info {
 	const char		*name;
+	const char      *model;
 	u32			gpu_id;
 	u64			chip_id;
 	u32			gmem_size;

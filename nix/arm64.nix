@@ -565,7 +565,49 @@ EOF
     iokit = iokitArm64Build;
     src = ../src/Userspace/Calculator;
   } // argonAppDeps);
-  # argon's desktop for the stick, on top of argonMsmArm64Bundle and pdroot's own Foundation
+  # the apps the msm desktop had no build of, as the generic desktop has them
+  settingsMsmArm64Build = mkArm64Build ./pkgs/apps/settings.nix ({
+    librsvg = pkgs.librsvg;
+    iokit = iokitArm64Build;
+    audiotoolbox = audiotoolboxArm64Build;
+    carbon = carbonArm64Build;
+    src = ../src/Userspace/Settings;
+  } // argonAppDeps);
+  systemInformationMsmArm64Build = mkArm64Build ./pkgs/apps/system-information.nix ({
+    iokit = iokitArm64Build;
+    src = ../src/Userspace/SystemInformation;
+  } // argonAppDeps);
+  loginwindowMsmArm64Build = mkArm64Build ./pkgs/apps/loginwindow.nix ({
+    iokit = iokitArm64Build;
+    systemConfiguration = systemConfigurationArm64Build;
+    python3 = pkgs.python3;
+    src = ../src/Userspace/loginwindow;
+  } // argonAppDeps);
+  # the x13s's desktop: argonDesktopArm64Packages with the msm build of everything that draws through mesa
+  # (neuswc, the AppKit stack and the apps). The generic ones link virgl's mesa, and pdVirglShim is virtio's
+  # alone. vulkanLoaderNox is vulkanLoaderArm64Build here (pdArm64 is built with it), and the a690 vulkan
+  # bundle installs its libraries. The image installs the a690 bundles after this
+  argonDesktopSc8280xpArm64Packages = with pdArm64; [
+    localeData foundation freetype2 fontconfig libpng libjpeg zlib
+    xvfbFonts pdsurface iosurface audiotoolbox fluidSoundfont onyx2d coregraphics coretext
+    wayland xkbcommonNox xkeyboardConfig neuswcMsmArm64Build
+    quartzcoreMsmArm64Build corevideoMsmArm64Build applicationservices windowserver appkitMsmArm64Build coredata
+    cocoaMsmArm64Build appFrameworks carbon
+    openglFrameworkNox gluMsmArm64Build
+    terminalMsmArm64Build menubarMsmArm64Build pddecorMsmArm64Build loginwindowMsmArm64Build libpdaccounts
+    dockMsmArm64Build finderMsmArm64Build systemInformationMsmArm64Build calculatorMsmArm64Build
+    settingsMsmArm64Build argon-session
+    systemFonts shared-mime-info ncurses nano
+    metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
+    framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
+    coreaudiod crashreporterd
+    # what the generic list leaves to the root it goes on: ApplicationServices and the rest link CoreServices,
+    # wine DiskArbitration, and framework-compat's framework shims re-export the swift overlays; the
+    # security tools (security, secd, trustd) and libcompression link libz.1, which zlib's static build lacks
+    coreServicesArm64Build diskArbitrationArm64Build swiftFrameworks libzDylibArm64Build
+  ];
+  # argon's desktop for the stick, on top of argonMsmArm64Bundle and pdroot's own Foundation. CoreAudio and
+  # AudioToolbox because MenuBar links them: without them dyld refused it at every launch
   argonDesktopMsmArm64Bundle = pkgs.runCommand "puredarwin-argon-desktop-msm-arm64" { } ''
     mkdir -p $out
     for d in ${onyx2dArm64Build} ${coregraphicsArm64Build} ${coretextArm64Build} \
@@ -575,7 +617,7 @@ EOF
              ${coreServicesArm64Build} ${appkitMsmArm64Build} ${coredataArm64Build} ${cocoaMsmArm64Build} \
              ${carbonArm64Build} ${pddecorMsmArm64Build} ${dockMsmArm64Build} ${menubarMsmArm64Build} \
              ${terminalMsmArm64Build} ${finderMsmArm64Build} ${calculatorMsmArm64Build} \
-             ${systemFontsBuild} ${waylandSessionBuild}; do
+             ${audiotoolboxArm64Build} ${systemFontsBuild} ${waylandSessionBuild}; do
       cp -rL --no-preserve=mode $d/. $out/ 2>/dev/null || cp -rL --no-preserve=mode $d/. $out/ || true
     done
     # what only a build needs, and what the stick has already
@@ -2033,6 +2075,15 @@ EOF
   imageExtraPackagesArm64Nox = [
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
   ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages;
+  # the generic image's extra set for the x13s, all but sway (with wlroots) and the virtio gpu stack: virgl's
+  # mesa, its gbm, demos and libdrm (the a690 bundle has msm's), pd-virgl-shim, and fastfetch's gl build
+  # with sqlite as a dylib too, the set's sqlite is static and its sqlite3 tool alone
+  # mslc for Metal.framework's newLibraryWithSource: (MoltenVK hands Metal shader source at run time)
+  imageExtraPackagesArm64Sc8280xp = [ asmjitTestArm64Build pdArm64.libsqlite3Dylib pdArm64."mslc-pd" ] ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
+    "puredarwin-sway-nox" "puredarwin-wlroots-nox" "puredarwin-mesa-nox" "puredarwin-mesa-demos-nox"
+    "puredarwin-libgbm" "puredarwin-libdrm" "puredarwin-libXxf86vm" "puredarwin-pd-virgl-shim-arm64"
+    "puredarwin-fastfetch"
+  ])) (lib.attrValues imageExtraPackageSetArm64Nox);
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
     localeData foundation freetype2 fontconfig libpng libjpeg zlib
@@ -2665,6 +2716,10 @@ in
     finderMsmArm64Build
     calculatorMsmArm64Build
     argonDesktopMsmArm64Bundle
+    settingsMsmArm64Build
+    systemInformationMsmArm64Build
+    loginwindowMsmArm64Build
+    argonDesktopSc8280xpArm64Packages
     pdgltriMsmArm64Build
     a690GlArm64Bundle
     vulkanToolsNoxArm64Build
@@ -2753,6 +2808,7 @@ in
     imageExtraPackageSetArm64
     imageExtraPackagesArm64
     imageExtraPackageSetArm64Nox
+    imageExtraPackagesArm64Sc8280xp
     imageExtraPackagesArm64Nox
     imageExtraPackagesArm64Configd
     sudoArm64Build

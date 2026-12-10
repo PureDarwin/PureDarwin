@@ -684,7 +684,8 @@ static int find_driver_manifest(char *path, size_t size, const char *name) {
 static void choose_drivers(void) {
 #ifdef __APPLE__
 #if defined(__aarch64__)
-  static const char *const hardware[] = { "asahi_icd.arm64.json" };
+  // asahi on Apple silicon, turnip on Qualcomm (the X13s's A690)
+  static const char *const hardware[] = { "asahi_icd.arm64.json", "freedreno_icd.arm64.json" };
   static const char software[] = "lvp_icd.arm64.json";
 #else
   static const char *const hardware[] = { "radeon_icd.x86_64.json", "intel_icd.x86_64.json", "nouveau_icd.x86_64.json" };
@@ -924,6 +925,9 @@ static int vk_init(void) {
     want.shaderStorageImageArrayDynamicIndexing = lim.dyn_image_index;
     want.imageCubeArray = lim.cube_array, want.depthClamp = lim.depth_clamp, want.depthBiasClamp = lim.bias_clamp;
     want.textureCompressionBC = f2.features.textureCompressionBC;
+    // ASTC as MoltenVK offers it on an Apple family GPU: Turnip (Adreno) and others decode it; without it new_img_l
+    // finds the formats unsampled and declines
+    want.textureCompressionASTC_LDR = f2.features.textureCompressionASTC_LDR;
     want.samplerAnisotropy = f2.features.samplerAnisotropy;
     f2.features = want;
     f12 = (VkPhysicalDeviceVulkan12Features){ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
@@ -1136,6 +1140,8 @@ static const struct {
   { VK_FORMAT_R16_SINT, 2, 'i' },             { VK_FORMAT_R16G16_SINT, 4, 'i' },
   { VK_FORMAT_R16G16B16A16_SINT, 8, 'i' },    { VK_FORMAT_R32_SINT, 4, 'i' },
   { VK_FORMAT_R32G32_SINT, 8, 'i' },          { VK_FORMAT_R32G32B32A32_SINT, 16, 'i' },
+  // ASTC 4x4 (texture.h 55-56), block compressed as the BC formats: what MoltenVK offers on an Apple family GPU
+  { VK_FORMAT_ASTC_4x4_UNORM_BLOCK, 16, 'c' }, { VK_FORMAT_ASTC_4x4_SRGB_BLOCK, 16, 'c' },
 };
 // fmts[] entry of R8G8B8A8_UNORM
 #define FMT_RGBA8 4

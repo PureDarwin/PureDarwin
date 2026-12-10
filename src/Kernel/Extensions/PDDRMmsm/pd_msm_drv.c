@@ -25,6 +25,7 @@
 // (observations/msm-uapi-params.txt). adding one is an entry here and a compatible below
 static const struct pd_msm_info a306_info = {
 	.name = "adreno 306",
+	.model = "Qualcomm Adreno 306",
 	.gpu_id = 307,
 	.chip_id = 0x03000600ull,
 	.gmem_size = 0x20000,
@@ -40,6 +41,7 @@ static const struct pd_msm_info a306_info = {
 // the a690 on sc8280xp (thinkpad x13s). observed no gpu id, mesa matches the chip id instead
 static const struct pd_msm_info a690_info = {
     .name = "adreno 690",
+    .model = "Qualcomm Adreno 690",
     .gpu_id = 0,
     .chip_id = 0xffff06090000ull,
     .gmem_size = 0x400000,
@@ -606,6 +608,8 @@ pd_msm_probe(struct platform_device *pdev)
 		return (PTR_ERR(mdev));
 	mdev->pdev = pdev;
 	mdev->info = of_device_get_match_data(&pdev->dev);
+	if (mdev->info != NULL && mdev->info->model != NULL)
+	    (void)pdos_nub_set_string(pdev->pd_nub, "model", mdev->info->model);
 	if (mdev->info == NULL)
 		return (-ENODEV);
     if (mdev->info->dma_max != 0)

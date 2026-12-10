@@ -277,6 +277,10 @@ static int make_swapchain(struct pdmtl_window *w) {
   if (w->glfw)
     glfwGetFramebufferSize(w->glfw, &fw, &fh);
   if (fw <= 0 || fh <= 0) {
+    static unsigned told;
+
+    if (told++ < 8)
+      fprintf(stderr, "pdmtl: no swapchain for a %dx%d window\n", fw, fh);
     retire_swapchain(w->dev, old);
     return -1;
   }
@@ -343,13 +347,21 @@ static int make_swapchain(struct pdmtl_window *w) {
         ? (pitch * w->h + 255) & ~(uint64_t)255 : 0;
 
     if (!stride || !w->nimages || stride > UINT32_MAX / w->nimages) {
+      fprintf(stderr, "pdmtl: no swapchain storage for %u %ux%u images\n", w->nimages, w->w, w->h);
       retire_swapchain(w->dev, release_swapchain(w));
       return -1;
     }
     uint32_t bytes = (uint32_t)(stride * w->nimages);
     if (bytes > w->swapchain_capacity) {
+      // the old images' block goes back first: the new one may be it again
+      pdmtl_release(w->swapchain_storage, w->swapchain_capacity);
+      w->swapchain_storage = 0, w->swapchain_capacity = 0;
       uint32_t off = pdmtl_try_alloc(bytes);
       if (!off) {
+        static unsigned told;
+
+        if (told++ < 8)
+          fprintf(stderr, "pdmtl: no swapchain: the arena has no %u bytes for %u %ux%u images\n", bytes, w->nimages, w->w, w->h);
         retire_swapchain(w->dev, release_swapchain(w));
         return -1;
       }
@@ -905,6 +917,8 @@ void pdmtl_window_destroy(struct pdmtl_window *w) {
     }
   pthread_mutex_unlock(&surface_windows_lock);
   if (!w->gl) destroy_swapchain(w);
+  // the images' block, for the window that replaces this one (a resize makes a new window on the same surface)
+  pdmtl_release(w->swapchain_storage, w->swapchain_capacity);
   if (w->surface && w->own_surface)
     vkDestroySurfaceKHR(w->inst, w->surface, 0);
   if (w->glfw && w->own_glfw) {

@@ -18,6 +18,7 @@
 , garconBuild
 , imageExtraPackagesArm64
 , imageExtraPackagesArm64Nox
+, imageExtraPackagesArm64Sc8280xp ? [ ]
 , imageExtraPackagesArm64Configd
 , sudoArm64Build ? null
 , iographicsBuild
@@ -63,6 +64,7 @@
 , a690CtsArm64Bundle ? null
 , argonMsmArm64Bundle ? null
 , argonDesktopMsmArm64Bundle
+, argonDesktopSc8280xpArm64Packages ? [ ]
 , kextsBuild
 , lib
 , nixPortPackages
@@ -1091,13 +1093,16 @@ let
         # sudo: the default account is an admin with no root password to su to (image.nix sudoers)
         extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
           ++ lib.optional (sudoArm64Build != null) sudoArm64Build
+          # the generic image's tools and libraries (toolchain, networking, gtk), then the whole argon
+          # desktop, msm builds where they draw; the a690 bundles below go in after both
+          ++ imageExtraPackagesArm64Sc8280xp
+          ++ argonDesktopSc8280xpArm64Packages
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
           # the vulkan drivers, loader and vulkaninfo: the disk image only, the ramdisk has no room (V4)
           ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
           # the vulkan cts (deqp-vk) and its runner, v5-cts.sh, 455 MB
           ++ lib.optional (a690CtsArm64Bundle != null) a690CtsArm64Bundle
-          ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle
-          ++ [ argonDesktopMsmArm64Bundle ];
+          ++ lib.optional (argonMsmArm64Bundle != null) argonMsmArm64Bundle;
         kc = kcArm64Sc8280xpReleaseBuild;
         xnuLoader = xnuLoaderArm64Sc8280xp;
         apfsprogs = pkgs.apfsprogs;

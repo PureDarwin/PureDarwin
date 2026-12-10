@@ -28,6 +28,19 @@ int IOBluetoothPreferenceSetControllerPowerState(int state)
     return 0;
 }
 
+// a device address as IOBluetooth prints one, "00-1b-dc-0f-2a-3c" (SuperTuxKart's Wii remote code takes its address)
+typedef struct BluetoothDeviceAddress {
+    uint8_t data[6];
+} BluetoothDeviceAddress;
+
+NSString *IOBluetoothNSStringFromDeviceAddress(const BluetoothDeviceAddress *deviceAddress)
+{
+    if (deviceAddress == NULL)
+        return nil;
+    const uint8_t *d = deviceAddress->data;
+    return [NSString stringWithFormat:@"%02x-%02x-%02x-%02x-%02x-%02x", d[0], d[1], d[2], d[3], d[4], d[5]];
+}
+
 @interface IOBluetoothHostController : IOBluetoothObject
 @end
 @implementation IOBluetoothHostController

@@ -42,6 +42,7 @@ unsigned tex_bpp(unsigned fmt) {
     [PD_FMT_R8UI] = 1,      [PD_FMT_RG8UI] = 2,     [PD_FMT_RGBA32UI] = 16, [PD_FMT_R8I] = 1,
     [PD_FMT_RG8I] = 2,      [PD_FMT_RGBA8I] = 4,    [PD_FMT_R16I] = 2,     [PD_FMT_RG16I] = 4,
     [PD_FMT_RGBA16I] = 8,   [PD_FMT_R32I] = 4,      [PD_FMT_RG32I] = 8,    [PD_FMT_RGBA32I] = 16,
+    [PD_FMT_ASTC_4X4] = 16, [PD_FMT_ASTC_4X4_SRGB] = 16,
   };
 
   return fmt < PD_FMT_COUNT ? bpp[fmt] : 4;
@@ -416,7 +417,7 @@ int pd_fmt_is_int(unsigned fmt) {
 }
 
 int pd_fmt_is_compressed(unsigned fmt) {
-  return fmt >= PD_FMT_BC1 && fmt <= PD_FMT_BC7_SRGB;
+  return (fmt >= PD_FMT_BC1 && fmt <= PD_FMT_BC7_SRGB) || fmt == PD_FMT_ASTC_4X4 || fmt == PD_FMT_ASTC_4X4_SRGB;
 }
 
 int pd_fmt_cpu_decodes(unsigned fmt) {
