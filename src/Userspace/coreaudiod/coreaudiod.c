@@ -780,7 +780,10 @@ static void *ioThread(void *arg)
         return pipeThread(e);
     uint64_t next = 0;
     bool primed = false;
-    uint32_t lead = e->sampleOffset + PERIOD_FRAMES;
+    // three periods of slack past the family's offset: a late wakeup, or the jump in the head estimate when a
+    // wrap stamp lands (the head is extrapolated at the nominal rate between wraps), would otherwise make a
+    // period late, and a skipped period plays as a gap of silence
+    uint32_t lead = e->sampleOffset + 3 * PERIOD_FRAMES;
     uint64_t interval;
 
     if (e->hiResInterval)
