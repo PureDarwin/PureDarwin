@@ -30,7 +30,7 @@
 # Settings, from the environment:
 #   HYDRA_URL      Hydra base URL, default https://hydra.lab004.dev
 #   HYDRA_PROJECT  default puredarwin
-#   HYDRA_JOBSET   default main
+#   HYDRA_JOBSET   default ci-hydra
 #   HYDRA_JOB      default release-gate
 #   HYDRA_CURL     extra curl arguments, e.g. a cookie or header to get past a bot check
 #   SIGNING_KEY    what ssh-keygen -Y sign gets with -f: a public key file whose private half is in
@@ -61,7 +61,7 @@ set -euo pipefail
 
 HYDRA_URL=${HYDRA_URL:-https://hydra.lab004.dev}
 HYDRA_PROJECT=${HYDRA_PROJECT:-puredarwin}
-HYDRA_JOBSET=${HYDRA_JOBSET:-main}
+HYDRA_JOBSET=${HYDRA_JOBSET:-ci-hydra}
 HYDRA_JOB=${HYDRA_JOB:-release-gate}
 GH_REPO=${GH_REPO:-PureDarwin/PureDarwin}
 REMOTE=${REMOTE:-origin}
