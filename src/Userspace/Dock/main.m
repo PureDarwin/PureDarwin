@@ -386,6 +386,10 @@ static BOOL magnify = YES;
         } else {
             NSString *png = [[NSBundle mainBundle] pathForResource:entry[1] ofType:@"png"];
 
+            // an image without the app gets no tile for it
+            if ([entry[2] length] > 0 && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]])
+                continue;
+
             item->label = [entry[0] retain];
             item->path = [entry[2] retain];
             item->icon = [[NSImage alloc] initWithContentsOfFile:png];
