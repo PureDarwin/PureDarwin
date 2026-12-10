@@ -2221,6 +2221,16 @@ in
     meson = pkgs.meson;
     ninja = pkgs.ninja;
   };
+  # the minimal built-in browser, compiled against the same libraries webkitgtk was
+  web = callPackage ../pkgs/apps/web.nix {
+    src = ../../src/Userspace/Web;
+    icon = ../../src/Userspace/Dock/Resources/web.svg;
+    webkitgtk = self.webkitgtk;
+    deps = self.webkitgtk.buildInputs;
+    appleSdk = pkgs.appleSdk;
+    librsvg = pkgs.librsvg;
+    inherit (pkgs) pkg-config;
+  };
   webkitgtk = callPackage ../pkgs/apps/webkitgtk.nix {
     nativeMesonTools = self.nativeMesonToolsDir;
     glibNative = pkgs.glib.dev;

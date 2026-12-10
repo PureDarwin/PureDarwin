@@ -471,6 +471,7 @@
           systemFontsBuild = pd.x86_64.systemFonts;
           sharedMimeInfoBuild = pd.x86_64.shared-mime-info;
           minibrowserAppBuild = pd.x86_64.minibrowser-app;
+          webAppBuild = pd.x86_64.web;
           # Wayland-only image: cairo/dbus/mesa each bake an libX11 path into
           # their output unless their X11 backends are configured out.
           cairoNoxBuild = pd.x86_64.cairoNox;
@@ -2365,6 +2366,7 @@
             gtk3-nox = gtk3NoxBuild;
             shared-mime-info = sharedMimeInfoBuild;
             minibrowser-app = minibrowserAppBuild;
+            web = webAppBuild;
             harfbuzz-arm64 = harfbuzzArm64Build;
             i3-arm64 = i3Arm64Build;
             ioreg-arm64 = ioregArm64Build;
