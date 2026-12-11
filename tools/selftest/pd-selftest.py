@@ -114,7 +114,8 @@ def check_gpu():
             vid, did = dev.get("vendor-id", b"\0\0"), dev.get("device-id", b"\0\0")
             gpus.append("%s %04x:%04x" % (dev.get("IOName", "?"), int.from_bytes(vid[:2], "little"), int.from_bytes(did[:2], "little")))
     dri = sorted(os.listdir("/dev/dri")) if os.path.isdir("/dev/dri") else []
-    comp = [l for l in compositor_lines() if "composit" in l]
+    # the renderer line, not the last one: GL is followed by "compositing straight into the display's flip pair"
+    comp = [l for l in compositor_lines() if "compositing with GL on" in l or "on the CPU" in l]
     mode = comp[-1] if comp else ""
     d = {"pci_display": gpus, "dri": dri, "compositor": mode}
     # arm64 GPUs such as the X13s's Adreno are platform devices, so no PCI display device is normal there
@@ -123,7 +124,7 @@ def check_gpu():
         return "PASS", f"{where}. {mode}", d
     if "on the CPU" in mode:
         return "WARN", f"{where}. {mode}", d
-    # no line is missing evidence, not a failed GPU: the log may be elsewhere on this image
+    # no line is missing evidence, not a failed GPU
     return "INFO", f"{where}. could not tell GL from CPU compositing, no compositor line in the logs", d
 
 
