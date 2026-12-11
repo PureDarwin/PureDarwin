@@ -19,6 +19,8 @@
 #include <CoreServices/FileManager.h>
 #include <CoreServices/UTType.h>
 #include <spawn.h>
+#include <signal.h>
+#include <errno.h>
 #include <sys/wait.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -661,6 +663,56 @@ static void reopenInstance(pid_t pid)
 }
 
 
+/* Run launchctl export and read its output. A caller that ignores SIGCHLD (the Dock does) makes the kernel reap its
+ * children itself, and waiting on one then blocks until every child has quit, so pclose would hang until all apps exit */
+static FILE *openLaunchctlExport(pid_t *outPid)
+{
+    extern char **environ;
+    char *argv[] = { "launchctl", "export", NULL };
+    posix_spawn_file_actions_t actions;
+    int fds[2];
+    FILE *f;
+
+    *outPid = -1;
+    if (pipe(fds) != 0)
+        return NULL;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return NULL;
+    }
+    posix_spawn_file_actions_adddup2(&actions, fds[1], 1);
+    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addclose(&actions, fds[0]);
+    posix_spawn_file_actions_addclose(&actions, fds[1]);
+    int rc = posix_spawn(outPid, "/bin/launchctl", &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(fds[1]);
+    if (rc != 0) {
+        *outPid = -1;
+        close(fds[0]);
+        return NULL;
+    }
+    f = fdopen(fds[0], "r");
+    if (f == NULL)
+        close(fds[0]);
+    return f;
+}
+
+static void closeLaunchctlExport(FILE *f, pid_t pid)
+{
+    struct sigaction sa;
+
+    fclose(f);
+    if (pid <= 0)
+        return;
+    // the kernel already reaps it when SIGCHLD is ignored, a wait would block on the caller's other children
+    if (sigaction(SIGCHLD, NULL, &sa) == 0 && (sa.sa_handler == SIG_IGN || (sa.sa_flags & SA_NOCLDWAIT)))
+        return;
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+}
+
 /* The environment an app gets: the caller's, and what the user's session holds that the caller lacks. An app opened
  * through LaunchServices comes from the session, so a caller with a bare environment still passes it the display */
 char **_LSSessionEnvironment(void)
@@ -679,7 +731,8 @@ char **_LSSessionEnvironment(void)
         return environ;
     for (size_t i = 0; i < have; i++)
         out[i] = environ[i];
-    if ((f = popen("/bin/launchctl export 2>/dev/null", "r")) == NULL)
+    pid_t exportPid;
+    if ((f = openLaunchctlExport(&exportPid)) == NULL)
         return out;
     // KEY="value"; export KEY;
     while (have + 1 < cap && fgets(line, sizeof(line), f) != NULL) {
@@ -698,7 +751,7 @@ char **_LSSessionEnvironment(void)
         snprintf(kv, n, "%s=%s", line, eq + 2);
         out[have++] = kv;
     }
-    pclose(f);
+    closeLaunchctlExport(f, exportPid);
     struct passwd *pw = getpwuid(getuid());
     if (pw != NULL) {
         const char *names[3] = { "HOME", "USER", "LOGNAME" }, *vals[3] = { pw->pw_dir, pw->pw_name, pw->pw_name };
