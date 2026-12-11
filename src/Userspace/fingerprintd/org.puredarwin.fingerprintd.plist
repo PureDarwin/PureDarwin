@@ -4,6 +4,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- off in 2026.12: it worked in VMs, but on a Dell laptop the ControlVault reader stalled the mouse, fixed in 2027.1 -->
+    <!-- to try it: sudo launchctl load -w /System/Library/LaunchDaemons/org.puredarwin.fingerprintd.plist -->
+    <key>Disabled</key>
+    <true/>
     <key>Label</key>
     <string>org.puredarwin.fingerprintd</string>
     <key>ProgramArguments</key>
