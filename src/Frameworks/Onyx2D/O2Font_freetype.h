@@ -19,6 +19,12 @@
 
 FT_Face O2FontFreeTypeFace(O2Font_freetype *self);
 
+// FreeType faces and the library are not thread safe: apps draw text from several threads at once
+void O2FreeTypeLock(void);
+void O2FreeTypeUnlock(void);
+void O2FreeTypeGuardEnd(int *unused);
+#define O2FreeTypeGuard() int _o2FreeTypeGuard __attribute__((cleanup(O2FreeTypeGuardEnd), unused)) = (O2FreeTypeLock(), 0)
+
 @end
 
 #endif

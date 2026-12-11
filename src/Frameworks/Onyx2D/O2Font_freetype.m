@@ -1,3 +1,4 @@
+#include <pthread.h>
 #import <Onyx2D/O2Context_gles.h>
 #import <Onyx2D/O2Font_freetype.h>
 #ifdef FREETYPE_PRESENT
@@ -37,6 +38,31 @@ static NSString *copyFullNameOfFace(FT_Face face) {
    return [[NSString alloc] initWithFormat:@"%s %s",face->family_name,face->style_name];
 }
 
+static pthread_mutex_t freeTypeLock;
+static pthread_once_t freeTypeLockOnce = PTHREAD_ONCE_INIT;
+
+static void freeTypeLockInit(void) {
+   pthread_mutexattr_t attr;
+
+   pthread_mutexattr_init(&attr);
+   pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+   pthread_mutex_init(&freeTypeLock, &attr);
+   pthread_mutexattr_destroy(&attr);
+}
+
+void O2FreeTypeLock(void) {
+   pthread_once(&freeTypeLockOnce, freeTypeLockInit);
+   pthread_mutex_lock(&freeTypeLock);
+}
+
+void O2FreeTypeUnlock(void) {
+   pthread_mutex_unlock(&freeTypeLock);
+}
+
+void O2FreeTypeGuardEnd(int *unused) {
+   O2FreeTypeUnlock();
+}
+
 @implementation O2Font_freetype
 
 FT_Library freeTypeLibrary;
@@ -53,6 +79,7 @@ FT_Library freeTypeLibrary;
 
 
 -initWithDataProvider:(O2DataProviderRef)provider {
+   O2FreeTypeGuard();
    if([super initWithDataProvider:provider]==nil)
     return nil;
 
@@ -134,6 +161,7 @@ FT_Library freeTypeLibrary;
 }
 
 -(void)dealloc {
+   O2FreeTypeGuard();
    O2GLESAtlasForgetFace(_face);
    FT_Done_Face(_face);
    [_macRomanEncoding release];
@@ -147,10 +175,14 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 }
 
 -(FT_Face)face {
+   O2FreeTypeGuard();
    return _face;
 }
 
 -(void)fetchAdvances {
+   O2FreeTypeGuard();
+   if(_advances!=NULL)
+    return;
    O2Glyph glyph;
 
    FT_Set_Char_Size(_face,0,_unitsPerEm*64,72,72);
@@ -165,6 +197,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 }
 
 -(NSData *)copyTableForTag:(uint32_t)tag {
+   O2FreeTypeGuard();
    FT_ULong length=0;
 
    if(FT_Load_Sfnt_Table(_face,tag,0,NULL,&length)!=0 || length==0)
@@ -180,6 +213,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 }
 
 -(NSString *)copyPostScriptName {
+   O2FreeTypeGuard();
    const char *name=FT_Get_Postscript_Name(_face);
 
    return name!=NULL ? [[NSString alloc] initWithUTF8String:name] : nil;
@@ -187,6 +221,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 
 // the tags are NSNumbers here, CoreGraphics turns them into bare values
 -(NSArray *)copyTableTags {
+   O2FreeTypeGuard();
    NSMutableArray *result=[[NSMutableArray alloc] init];
    FT_ULong count=0;
 
@@ -207,6 +242,7 @@ static double fixedToDouble(FT_Fixed value) {
 }
 
 -(NSArray *)copyVariationAxes {
+   O2FreeTypeGuard();
    FT_MM_Var *mm=NULL;
 
    if(!FT_HAS_MULTIPLE_MASTERS(_face) || FT_Get_MM_Var(_face,&mm)!=0)
@@ -232,6 +268,7 @@ static double fixedToDouble(FT_Fixed value) {
 
 // keyed by axis name, as Apple's CGFontCopyVariations is
 -(NSDictionary *)copyVariations {
+   O2FreeTypeGuard();
    FT_MM_Var *mm=NULL;
 
    if(!FT_HAS_MULTIPLE_MASTERS(_face) || FT_Get_MM_Var(_face,&mm)!=0)
@@ -254,6 +291,7 @@ static double fixedToDouble(FT_Fixed value) {
 
 // keys are axis names or axis tags as numbers, unnamed axes keep their current value
 -(O2Font *)createCopyWithVariations:(NSDictionary *)variations {
+   O2FreeTypeGuard();
    FT_MM_Var *mm=NULL;
 
    if(!FT_HAS_MULTIPLE_MASTERS(_face) || FT_Get_MM_Var(_face,&mm)!=0)
@@ -296,6 +334,7 @@ static double fixedToDouble(FT_Fixed value) {
 
 // boxes in font units, as CGFontGetGlyphBBoxes reports them
 -(BOOL)getGlyphBBoxes:(const O2Glyph *)glyphs count:(size_t)count bboxes:(O2Rect *)bboxes {
+   O2FreeTypeGuard();
    BOOL ok=YES;
 
    for(size_t i=0;i<count;i++){
@@ -313,10 +352,12 @@ static double fixedToDouble(FT_Fixed value) {
 }
 
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {
+   O2FreeTypeGuard();
    return FT_Get_Name_Index(_face,(char *)[name cString]);
 }
 
 -(void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length {
+   O2FreeTypeGuard();
    int i;
    
    for(i=0;i<length;i++)
@@ -385,6 +426,7 @@ static double fixedToDouble(FT_Fixed value) {
 }
 
 -(O2Encoding *)createEncodingForTextEncoding:(O2TextEncoding)encoding {
+   O2FreeTypeGuard();
    if(_ftEncoding==FT_ENCODING_APPLE_ROMAN)
     return [self MacRoman_createEncodingForTextEncoding:encoding];
     

@@ -43,7 +43,8 @@ static pthread_mutex_t memoryFontsLock = PTHREAD_MUTEX_INITIALIZER;
 
 char *CTMemoryFontAdd(CFDataRef data) {
     static unsigned long next;
-    CFDataRef copy = CFDataCreateCopy(NULL, data);
+    // a real copy: CFDataCreateCopy can hand back the caller's own object, whose bytes the app may free later
+    CFDataRef copy = CFDataCreate(NULL, CFDataGetBytePtr(data), CFDataGetLength(data));
     char *path = NULL;
     CFStringRef key;
 

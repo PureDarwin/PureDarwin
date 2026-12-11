@@ -1249,6 +1249,8 @@ static O2GlyphCacheEntry *cachedGlyph(FT_Face face,FT_F26Dot6 size,FT_F26Dot6 si
 }
 
 -(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
+   // the glyph cache is shared by every context and the face sizes change per call: one thread at a time
+   O2FreeTypeGuard();
 #ifdef FREETYPE_PRESENT
    O2AffineTransform transform=O2ContextGetUserSpaceToDeviceSpaceTransform(self);
    O2GState         *gState=O2ContextCurrentGState(self);
