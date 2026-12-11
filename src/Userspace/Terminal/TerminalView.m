@@ -416,6 +416,10 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         close(master);
         if (login_tty(slave) < 0)
             _exit(126);
+        // the shell gets the tty and nothing else of Terminal: its GPU and Wayland descriptors
+        // otherwise filled every command's open file limit
+        for (int fd = getdtablesize() - 1; fd > 2; fd--)
+            close(fd);
 
         // the shell starts with every signal at its default, whatever this process inherited
         for (int sig = 1; sig < NSIG; sig++) {

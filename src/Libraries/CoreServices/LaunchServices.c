@@ -796,20 +796,35 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     // an app's output goes to its own log where PD_APP_LOG_DIR names a directory, not to the launcher's terminal
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_t *actionsPtr = NULL;
+    posix_spawnattr_t attr;
+    posix_spawnattr_t *attrPtr = NULL;
     const char *logDir = getenv("PD_APP_LOG_DIR");
 
-    if (logDir != NULL && logDir[0] != 0 && posix_spawn_file_actions_init(&actions) == 0) {
-        char logPath[PATH_MAX];
-        const char *base = strrchr(executable, '/');
-
-        snprintf(logPath, sizeof(logPath), "%s/%s.log", logDir, base ? base + 1 : executable);
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        posix_spawn_file_actions_adddup2(&actions, 1, 2);
+    if (posix_spawn_file_actions_init(&actions) == 0) {
         actionsPtr = &actions;
+        if (logDir != NULL && logDir[0] != 0) {
+            char logPath[PATH_MAX];
+            const char *base = strrchr(executable, '/');
+
+            snprintf(logPath, sizeof(logPath), "%s/%s.log", logDir, base ? base + 1 : executable);
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+            posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+            posix_spawn_file_actions_adddup2(&actions, 1, 2);
+        } else {
+            for (int fd = 0; fd <= 2; fd++)
+                posix_spawn_file_actions_addinherit_np(&actions, fd);
+        }
+        // only stdin, stdout and stderr go to the app: a launcher holding hundreds of descriptors,
+        // the Dock with its GPU and Wayland ones, otherwise left every app at its open file limit
+        if (posix_spawnattr_init(&attr) == 0) {
+            posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+            attrPtr = &attr;
+        }
     }
-    int status = posix_spawn(&pid, executable, actionsPtr, NULL, argv,
+    int status = posix_spawn(&pid, executable, actionsPtr, attrPtr, argv,
                              environment ? environment : _LSSessionEnvironment());
+    if (attrPtr != NULL)
+        posix_spawnattr_destroy(&attr);
     if (actionsPtr != NULL)
         posix_spawn_file_actions_destroy(&actions);
 
