@@ -2545,6 +2545,19 @@ in
                 withX11 = false;
                 libxcb = null; libXau = null; libXdmcp = null;
               };
+  # pd-selftest: system checks and app launches on the machine itself, compat.py's app runs on its local backend.
+  # Python only, the same files on every architecture
+  pd-selftest = pkgs.runCommand "puredarwin-pd-selftest" { meta.license = [ lib.licenses.mpl20 lib.licenses.bsd2 ]; } ''
+                d=$out/usr/share/pd-selftest
+                mkdir -p $d/compat $d/appsweep $d/selftest $out/usr/bin
+                cp ${../../tools/compat/compat.py} $d/compat/compat.py
+                cp ${../../tools/compat/compatdb.py} $d/compat/compatdb.py
+                cp ${../../tools/compat/apps.json} $d/compat/apps.json
+                cp ${../../tools/appsweep/appsweep.py} $d/appsweep/appsweep.py
+                cp ${../../tools/selftest/pd-selftest.py} $d/selftest/pd-selftest.py
+                printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 /usr/share/pd-selftest/selftest/pd-selftest.py "$@"' > $out/usr/bin/pd-selftest
+                chmod 755 $out/usr/bin/pd-selftest
+              '';
   activity = self.utilityApp { appName = "Activity"; appDir = "Activity"; installDir = "Applications/Utilities"; iconSvg = "activity.svg"; description = "PureDarwin Activity: processes, cores and memory"; };
   argon-session = pkgs.runCommand "puredarwin-argon-session" { meta.license = [ lib.licenses.mpl20 lib.licenses.bsd2 ]; } ''
                 install -Dm755 ${../../src/Userspace/argon-session/argon-session} \

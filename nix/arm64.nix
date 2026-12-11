@@ -2441,6 +2441,8 @@ EOF
     bison = bisonArm64Build;
     flex = flexArm64Build;
     python = pythonArm64Build;
+    # on-device test runner, /usr/bin/pd-selftest, Python only
+    pd-selftest = pdArm64."pd-selftest";
     #perl = perlBuild;
     zsh = zshArm64Build;
     toybox = toyboxArm64Build;
