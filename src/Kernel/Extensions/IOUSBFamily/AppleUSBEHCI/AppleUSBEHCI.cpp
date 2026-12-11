@@ -1,5 +1,6 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IODMACommand.h>
+#include <libkern/OSAtomic.h>
 #include <kern/thread.h>
 #include "AppleUSBEHCI.h"
 #include "../USBDMAAlias.h"
@@ -28,6 +29,7 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
 
     _device = NULL;
     _transferLock = NULL;
+    _asyncWaiters = 0;
     _bulkDMA = NULL;
     _barDesc = NULL;
     _deviceBase = NULL;
@@ -680,6 +682,14 @@ namespace {
 struct EHCITransferGuard {
     IOLock *lock;
     explicit EHCITransferGuard(IOLock *l) : lock(l) { if (lock) IOLockLock(lock); }
+    // a control or bulk caller is counted while it waits, so interrupt polling can step aside for it
+    EHCITransferGuard(IOLock *l, volatile SInt32 *waiters) : lock(l)
+    {
+        OSIncrementAtomic(waiters);
+        if (lock)
+            IOLockLock(lock);
+        OSDecrementAtomic(waiters);
+    }
     ~EHCITransferGuard() { if (lock) IOLockUnlock(lock); }
 };
 }
@@ -728,7 +738,7 @@ UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address, bool periodic)
 IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
                                        IOUSBDevRequest *request)
 {
-    EHCITransferGuard guard(_transferLock);
+    EHCITransferGuard guard(_transferLock, &_asyncWaiters);
     // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
         return kIOReturnNoDevice;
@@ -877,6 +887,11 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
                                          USBDeviceAddress address,
                                          Endpoint *endpoint)
 {
+    // An interrupt read holds the lock while it waits out a NAK, and a few HID pollers back to back
+    // kept enumeration, hub polling and device setup waiting for seconds. Let a waiting control or
+    // bulk transfer go first, for at most 100 ms
+    for (int i = 0; _asyncWaiters > 0 && i < 100; i++)
+        IOSleep(1);
     EHCITransferGuard guard(_transferLock);
     // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
@@ -1130,7 +1145,7 @@ fail:
 IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                     Endpoint *endpoint, bool isWrite)
 {
-    EHCITransferGuard guard(_transferLock);
+    EHCITransferGuard guard(_transferLock, &_asyncWaiters);
     // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
         return kIOReturnNoDevice;
@@ -1649,9 +1664,10 @@ void AppleUSBEHCI::removeDevice(UInt8 address)
     IOUSBDevice *dev = _addrDevice[a];
     _addrDevice[a] = NULL;
     // under the transfer lock, so once this returns no transfer to the address is in flight or starts
-    IOLockLock(_transferLock);
-    _addrState[a] = kEHCIAddrFree;
-    IOLockUnlock(_transferLock);
+    {
+        EHCITransferGuard guard(_transferLock, &_asyncWaiters);
+        _addrState[a] = kEHCIAddrFree;
+    }
     _addrParent[a] = 0;
     _addrParentPort[a] = 0;
     EHCI_Log("device %u removed", a);

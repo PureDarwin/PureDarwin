@@ -174,6 +174,8 @@ protected:
     // pdehcitrace=1 logs every bulk transfer
     UInt32 _bulkTrace;
     IOLock *_transferLock;
+    // control and bulk callers waiting for _transferLock, interrupt polling yields to them
+    volatile SInt32 _asyncWaiters;
     IODMACommand *_bulkDMA;
     UInt8 _nextAddress;
     bool _enumRunning;
