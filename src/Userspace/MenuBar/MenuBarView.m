@@ -1020,6 +1020,14 @@ static NSImage *loadImage(NSString *name)
     NSMenu *menu;
     CGFloat left;
 
+    // a click anywhere else on the bar closes an open extras menu, as on macOS
+    BOOL onVolume = [_status count] == 3 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad;
+    BOOL onWifi = [PDWiFi shared].hardware && p.x >= [self wifiX] && p.x < [self wifiX] + IconSize + 2 * ItemPad;
+    if (!onVolume && [[SoundMenu shared] isOpen])
+        [[SoundMenu shared] close];
+    if (!onWifi && [[WiFiMenu shared] isOpen])
+        [[WiFiMenu shared] close];
+
     // Lookout is the first status icon to the left of the clock.
     CGFloat searchX = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO]
                     - (IconSize + 2 * ItemPad);

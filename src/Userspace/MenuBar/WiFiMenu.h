@@ -13,4 +13,5 @@
 // opens under the glyph whose left edge is at x in screen points, or closes when it is already open
 - (void)toggleAtX:(CGFloat)x;
 - (BOOL)isOpen;
+- (void)close;
 @end

@@ -11,6 +11,7 @@ extern NSString *const SoundChangedNotification;
 // opens under the glyph whose left edge is at x in screen points, or closes when it is already open
 - (void)toggleAtX:(CGFloat)x;
 - (BOOL)isOpen;
+- (void)close;
 // the default output is muted or at no level, the bar draws the speaker faint then
 - (BOOL)silent;
 - (BOOL)hasOutput;
