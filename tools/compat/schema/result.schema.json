@@ -47,7 +47,7 @@
    "properties": {
     "kind": {
      "type": "string",
-     "description": "the runtime tested on, a free string. Known: pd-vm (a PureDarwin image booted in QEMU), pdlinux (PureDarwin's userland on a Linux host), brackish (Brackish, a Mac app runtime for Linux), static (only the static check against a system tree, from backfill.py)"
+     "description": "the runtime tested on, a free string. Known: pd-vm (a PureDarwin image booted in QEMU), pdlinux (PureDarwin's userland on a Linux host), brackish (Brackish, a Mac app runtime for Linux), static (only the static check against a system tree, from backfill.py), pd-hw (pd-selftest on a real machine, puredarwin_commit unknown, release and build from SystemVersion.plist)"
     },
     "puredarwin_commit": {
      "type": "string",
