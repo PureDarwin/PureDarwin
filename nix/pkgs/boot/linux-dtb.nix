@@ -34,7 +34,7 @@ runCommand name {
   mkdir -p $out/licenses
   dtc -I dts -O dtb -q -o $out/board.dtb board.dts.tmp
 ${lib.concatMapStrings (f: ''
-  fdtput -t ${f.type or "s"} $out/board.dtb ${f.node} ${f.prop} ${lib.escapeShellArg f.value}
+  fdtput -t ${f.type or "s"} $out/board.dtb ${f.node} ${f.prop} ${lib.escapeShellArgs (lib.toList f.value)}
 '') fixups}
 
   # every input file with its spdx line, resolved through the include-prefixes symlinks
@@ -67,7 +67,7 @@ ${lib.optionalString (fixups != [ ]) ''
   cat >> $out/SOURCE <<NOTE
 
 PureDarwin changed these properties after building, with fdtput:
-${lib.concatMapStrings (f: "  ${f.node} ${f.prop} = ${f.value}
+${lib.concatMapStrings (f: "  ${f.node} ${f.prop} = ${toString f.value}
 ") fixups}NOTE
 ''}
 
