@@ -1,20 +1,28 @@
 #include "IOGOPFramebuffer.h"
 
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/IOUserClient.h>
 
 #include <miscfs/devfs/devfs.h>
 #include <kern/thread_call.h>
+#include <kern/clock.h>
+#include <mach/mach_time.h>
 #include <sys/conf.h>
 #include <sys/errno.h>
 #include <sys/uio.h>
 
 #define kDisplayModeID 1
+#define kScaledModeID  2
 #define kDepth         0
 #if defined(__i386__) || defined(__x86_64__)
 #define kIOGOPFBMapCacheMode kIOMapWriteCombineCache
+#define kIOGOPFBCacheMode    kIOWriteCombineCache
 #else
 #define kIOGOPFBMapCacheMode kIOMapInhibitCache
+#define kIOGOPFBCacheMode    kIOInhibitCache
 #endif
+// where IOMemoryDescriptor keeps a descriptor's own cache mode (kIOMemoryBufferCacheShift, not in the kext headers)
+#define kIOGOPFBDescriptorCacheShift 28
 
 extern "C" int switch_to_video_console(void);
 extern "C" void vc_progress_set(boolean_t enable, uint32_t vc_delay);
@@ -470,6 +478,11 @@ IOGOPFramebuffer::start(IOService *provider)
 {
     DEBUG("start provider=%p\n", provider);
 
+    fMode = kDisplayModeID;
+    fScaleLock = IOLockAlloc();
+    if (fScaleLock == NULL)
+        return false;
+
     if (!super::start(provider)) {
         DEBUG("super::start failed\n");
         return false;
@@ -523,6 +536,11 @@ IOGOPFramebuffer::stop(IOService *provider)
         drmTimeout = NULL;
     }
     fb0_unpublish();
+    freeScaled();
+    if (fScaleLock != NULL) {
+        IOLockFree(fScaleLock);
+        fScaleLock = NULL;
+    }
     super::stop(provider);
 }
 
@@ -565,11 +583,153 @@ IOGOPFramebuffer::getPixelFormats()
     return (ret);
 }
 
+// the firmware's mode, from the boot console until start() has kept it
+void
+IOGOPFramebuffer::nativeGeometry(uint32_t *w, uint32_t *h, uint32_t *rowBytes)
+{
+    PE_Video bootDisplay;
+
+    if (width != 0) {
+        *w = width;
+        *h = height;
+        *rowBytes = pitch;
+        return;
+    }
+    getPlatform()->getConsoleInfo(&bootDisplay);
+    *w = static_cast<uint32_t>(bootDisplay.v_width);
+    *h = static_cast<uint32_t>(bootDisplay.v_height);
+    *rowBytes = bootDisplay.v_rowBytes & 0x7fff;
+}
+
+// a retina panel's firmware mode is too dense to read at 1:1, half of it each way is offered as a second mode
+bool
+IOGOPFramebuffer::scaledAvailable()
+{
+    return fbBase != NULL && bpp == 32 && width >= 2560 && (width & 1) == 0 && (height & 1) == 0;
+}
+
+bool
+IOGOPFramebuffer::scaledActive()
+{
+    return fMode == kScaledModeID;
+}
+
+void
+IOGOPFramebuffer::scaledInfo(uint64_t *w, uint64_t *h, uint64_t *rowBytes)
+{
+    *w = width / 2;
+    *h = height / 2;
+    *rowBytes = (uint64_t)(width / 2) * 4;
+}
+
+bool
+IOGOPFramebuffer::allocateScaled()
+{
+    const vm_size_t size = (vm_size_t)(width / 2) * 4 * (height / 2);
+
+    if (fShown != NULL)
+        return true;
+    for (int i = 0; i < 2; i++)
+        fScaled[i] = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+            kIODirectionInOut | kIOMemoryKernelUserShared, size, PAGE_SIZE);
+    fScaledAperture = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+        kIODirectionInOut | kIOMemoryKernelUserShared, size, PAGE_SIZE);
+    fShown = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, size, PAGE_SIZE);
+    fVRAM = IOMemoryDescriptor::withAddressRange((mach_vm_address_t)fbBase, (mach_vm_size_t)pitch * height,
+        kIODirectionInOut | kIOMemoryMapperNone | (kIOGOPFBCacheMode << kIOGOPFBDescriptorCacheShift), NULL);
+    if (fVRAM != NULL)
+        fVRAMMap = fVRAM->map(kIOMapAnywhere | kIOGOPFBMapCacheMode);
+    if (fScaled[0] == NULL || fScaled[1] == NULL || fScaledAperture == NULL || fShown == NULL || fVRAMMap == NULL) {
+        freeScaled();
+        return false;
+    }
+    for (int i = 0; i < 2; i++)
+        bzero(fScaled[i]->getBytesNoCopy(), size);
+    bzero(fScaledAperture->getBytesNoCopy(), size);
+    return true;
+}
+
+void
+IOGOPFramebuffer::freeScaled()
+{
+    OSSafeReleaseNULL(fScaled[0]);
+    OSSafeReleaseNULL(fScaled[1]);
+    OSSafeReleaseNULL(fScaledAperture);
+    OSSafeReleaseNULL(fShown);
+    OSSafeReleaseNULL(fVRAMMap);
+    OSSafeReleaseNULL(fVRAM);
+}
+
+IOBufferMemoryDescriptor *
+IOGOPFramebuffer::scaledBuffer(uint32_t index)
+{
+    IOBufferMemoryDescriptor *buffer = NULL;
+
+    IOLockLock(fScaleLock);
+    if (fMode == kScaledModeID && index < 2 && fScaled[index] != NULL) {
+        buffer = fScaled[index];
+        buffer->retain();
+    }
+    IOLockUnlock(fScaleLock);
+    return buffer;
+}
+
+// shows buffer index: each row that differs from what is on screen is doubled into vram, from its first to
+// its last changed pixel, so a frame costs one compare of the half-size image plus the pixels that changed
+IOReturn
+IOGOPFramebuffer::presentScaled(uint32_t index, uint64_t *sequence)
+{
+    const uint32_t sw = width / 2, sh = height / 2;
+
+    if (index > 1)
+        return kIOReturnBadArgument;
+    IOLockLock(fScaleLock);
+    if (fMode != kScaledModeID || fScaled[index] == NULL || fVRAMMap == NULL) {
+        IOLockUnlock(fScaleLock);
+        return kIOReturnNotReady;
+    }
+    const uint32_t *source = (const uint32_t *)fScaled[index]->getBytesNoCopy();
+    uint32_t *shown = (uint32_t *)fShown->getBytesNoCopy();
+    uint8_t *vram = (uint8_t *)fVRAMMap->getVirtualAddress();
+
+    for (uint32_t y = 0; y < sh; y++) {
+        const uint32_t *from = source + (size_t)y * sw;
+        uint32_t *was = shown + (size_t)y * sw;
+        uint32_t first = 0, end = sw;
+
+        if (fShownValid) {
+            if (memcmp(was, from, (size_t)sw * 4) == 0)
+                continue;
+            while (first < end && was[first] == from[first])
+                first++;
+            while (end > first && was[end - 1] == from[end - 1])
+                end--;
+        }
+        uint64_t *top = (uint64_t *)(vram + (size_t)(2 * y) * pitch) + first;
+        uint64_t *bottom = (uint64_t *)(vram + (size_t)(2 * y + 1) * pitch) + first;
+        for (uint32_t x = first; x < end; x++) {
+            uint64_t pair = from[x] | ((uint64_t)from[x] << 32);
+            top[x - first] = pair;
+            bottom[x - first] = pair;
+        }
+        memcpy(was + first, from + first, (size_t)(end - first) * 4);
+    }
+    fShownValid = true;
+#if defined(__i386__) || defined(__x86_64__)
+    __asm__ volatile("sfence" ::: "memory");
+#else
+    __sync_synchronize();
+#endif
+    *sequence = ++fFlips;
+    IOLockUnlock(fScaleLock);
+    return kIOReturnSuccess;
+}
+
 IOReturn
 IOGOPFramebuffer::getCurrentDisplayMode(IODisplayModeID * displayMode,
                                         IOIndex         * depth)
 {
-    *displayMode = kDisplayModeID;
+    *displayMode = fMode == kScaledModeID ? kScaledModeID : kDisplayModeID;
     *depth = kDepth;
     return kIOReturnSuccess;
 }
@@ -578,15 +738,44 @@ IOReturn
 IOGOPFramebuffer::setDisplayMode(IODisplayModeID displayMode,
                                  IOIndex depth)
 {
+    if (displayMode == kScaledModeID) {
+        if (!scaledAvailable() || fScaleLock == NULL)
+            return kIOReturnUnsupportedMode;
+        IOLockLock(fScaleLock);
+        bool ready = allocateScaled();
+        if (ready) {
+            fMode = kScaledModeID;
+            fShownValid = false;
+        }
+        IOLockUnlock(fScaleLock);
+        IOLog("IOGOPFramebuffer: %ux%u drawn at %ux%u and doubled%s\n", width, height, width / 2, height / 2,
+              ready ? "" : ", no memory for it");
+        return ready ? kIOReturnSuccess : kIOReturnNoMemory;
+    }
+    if (fScaleLock != NULL) {
+        IOLockLock(fScaleLock);
+        fMode = kDisplayModeID;
+        fShownValid = false;
+        IOLockUnlock(fScaleLock);
+    }
     return kIOReturnSuccess;
 }
 
+// the descriptor carries write-combining itself: IOUserClient::mapClientMemory64 replaces the cache mode a
+// user client asks for with the caller's map flags, and a compositor mapping with kIOMapAnywhere alone would
+// otherwise get uncached vram, at a few MB/s
 IODeviceMemory *
 IOGOPFramebuffer::getApertureRange(IOPixelAperture)
 {
-    return IODeviceMemory::withRange(
+    if (fMode == kScaledModeID && fScaledAperture != NULL) {
+        fScaledAperture->retain();
+        return (IODeviceMemory *)fScaledAperture;
+    }
+    return (IODeviceMemory *)IOMemoryDescriptor::withAddressRange(
         (mach_vm_address_t)fbBase,
-        pitch * height
+        (mach_vm_size_t)pitch * height,
+        kIODirectionNone | kIOMemoryMapperNone | (kIOGOPFBCacheMode << kIOGOPFBDescriptorCacheShift),
+        NULL
     );
 }
 
@@ -597,13 +786,15 @@ IOGOPFramebuffer::getVRAMRange(void)
 }
 
 IOReturn
-IOGOPFramebuffer::getInformationForDisplayMode(IODisplayModeID,
+IOGOPFramebuffer::getInformationForDisplayMode(IODisplayModeID displayMode,
                                                IODisplayModeInformation * info)
 {
+    bool scaled = displayMode == kScaledModeID && scaledAvailable();
+
     bzero(info, sizeof(*info));
 
-    info->nominalWidth  = width;
-    info->nominalHeight = height;
+    info->nominalWidth  = scaled ? width / 2 : width;
+    info->nominalHeight = scaled ? height / 2 : height;
     info->refreshRate   = 60 << 16;
 
     info->maxDepthIndex = kDepth;
@@ -621,13 +812,15 @@ IOGOPFramebuffer::getPixelFormatsForDisplayMode(IODisplayModeID,
 IOItemCount
 IOGOPFramebuffer::getDisplayModeCount(void)
 {
-    return 1;
+    return scaledAvailable() ? 2 : 1;
 }
 
 IOReturn
 IOGOPFramebuffer::getDisplayModes(IODisplayModeID * allDisplayModes)
 {
-    *allDisplayModes = kDisplayModeID;
+    allDisplayModes[0] = kDisplayModeID;
+    if (scaledAvailable())
+        allDisplayModes[1] = kScaledModeID;
     return kIOReturnSuccess;
 }
 
@@ -638,19 +831,27 @@ IOGOPFramebuffer::getPixelInformation(IODisplayModeID      displayMode,
                                       IOPixelInformation * info)
 {
     PE_Video    bootDisplay;
+    uint32_t    w, h, rowBytes;
 
-    if (aperture || depth || (displayMode != kDisplayModeID))
+    if (aperture || depth || (displayMode != kDisplayModeID &&
+                              !(displayMode == kScaledModeID && scaledAvailable())))
     {
         return (kIOReturnUnsupportedMode);
     }
 
     getPlatform()->getConsoleInfo( &bootDisplay);
+    nativeGeometry(&w, &h, &rowBytes);
+    if (displayMode == kScaledModeID) {
+        w /= 2;
+        h /= 2;
+        rowBytes = w * 4;
+    }
 
     bzero( info, sizeof(*info));
 
-    info->activeWidth           = static_cast<UInt32>(bootDisplay.v_width);
-    info->activeHeight          = static_cast<UInt32>(bootDisplay.v_height);
-    info->bytesPerRow           = bootDisplay.v_rowBytes & 0x7fff;
+    info->activeWidth           = w;
+    info->activeHeight          = h;
+    info->bytesPerRow           = rowBytes;
     info->bytesPerPlane         = 0;
 
     switch (bootDisplay.v_depth)
@@ -691,12 +892,124 @@ IOGOPFramebuffer::getPixelInformation(IODisplayModeID      displayMode,
     return (kIOReturnSuccess);
 }
 
+// the presenter neuswc knows from PDDRMFramebuffer (type 'pdpf'), in the half-size mode only: the compositor
+// draws into the mapped buffer 0 or 1 and flips it, which doubles it into vram
+#define kGOPPresenterType 'pdpf'
+
+enum {
+    kGOPPresenterGetInfo = 0,   // out: width, height, pitch, buffer count
+    kGOPPresenterFlip = 1,      // in: buffer, out: flip count, time in ns
+    kGOPPresenterMethodCount
+};
+
+class IOGOPPresenter : public IOUserClient
+{
+    OSDeclareDefaultStructors(IOGOPPresenter);
+
+    IOGOPFramebuffer *fFramebuffer;
+
+    static IOReturn getInfo(OSObject *target, void *reference, IOExternalMethodArguments *args);
+    static IOReturn flip(OSObject *target, void *reference, IOExternalMethodArguments *args);
+
+public:
+    bool start(IOService *provider) override;
+    IOReturn clientClose(void) override;
+    IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) override;
+    IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+        IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) override;
+};
+
+OSDefineMetaClassAndStructors(IOGOPPresenter, IOUserClient);
+
+bool
+IOGOPPresenter::start(IOService *provider)
+{
+    fFramebuffer = OSDynamicCast(IOGOPFramebuffer, provider);
+    return fFramebuffer != NULL && IOUserClient::start(provider);
+}
+
+IOReturn
+IOGOPPresenter::clientClose(void)
+{
+    terminate();
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOGOPPresenter::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
+{
+    IOBufferMemoryDescriptor *buffer = fFramebuffer->scaledBuffer(type);
+
+    if (buffer == NULL)
+        return kIOReturnBadArgument;
+    *memory = buffer;
+    *options = 0;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOGOPPresenter::getInfo(OSObject *target, void *, IOExternalMethodArguments *args)
+{
+    IOGOPFramebuffer *fb = ((IOGOPPresenter *)target)->fFramebuffer;
+
+    if (!fb->scaledActive())
+        return kIOReturnNotReady;
+    fb->scaledInfo(&args->scalarOutput[0], &args->scalarOutput[1], &args->scalarOutput[2]);
+    args->scalarOutput[3] = 2;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOGOPPresenter::flip(OSObject *target, void *, IOExternalMethodArguments *args)
+{
+    uint64_t sequence = 0, ns;
+    IOReturn err = ((IOGOPPresenter *)target)->fFramebuffer->presentScaled((uint32_t)args->scalarInput[0], &sequence);
+
+    if (err != kIOReturnSuccess)
+        return err;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    args->scalarOutput[0] = sequence;
+    args->scalarOutput[1] = ns;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOGOPPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
+{
+    static const IOExternalMethodDispatch methods[kGOPPresenterMethodCount] = {
+        { &IOGOPPresenter::getInfo, 0, 0, 4, 0 },
+        { &IOGOPPresenter::flip, 1, 0, 2, 0 },
+    };
+
+    if (selector >= kGOPPresenterMethodCount)
+        return kIOReturnBadArgument;
+    return IOUserClient::externalMethod(selector, args,
+        (IOExternalMethodDispatch *)&methods[selector], this, reference);
+}
+
 // a drm driver (PDDRMFramebuffer) that drives this gpu has reprogrammed the planes
 // and the aperture, so drawing into the firmware buffer no longer reaches the screen
 IOReturn
 IOGOPFramebuffer::newUserClient(task_t owningTask, void *security_id, UInt32 type,
     IOUserClient **clientH)
 {
+    if (type == kGOPPresenterType) {
+        if (!scaledActive())
+            return kIOReturnUnsupported;
+        IOGOPPresenter *client = OSTypeAlloc(IOGOPPresenter);
+        if (client == NULL)
+            return kIOReturnNoMemory;
+        if (!client->initWithTask(owningTask, security_id, type) || !client->attach(this) ||
+            !client->start(this)) {
+            client->detach(this);
+            client->release();
+            return kIOReturnError;
+        }
+        *clientH = client;
+        return kIOReturnSuccess;
+    }
+
     IOService *gpu = getProvider();
     OSDictionary *match = serviceMatching("IOFramebuffer");
     OSIterator *it = match != NULL ? getMatchingServices(match) : NULL;
