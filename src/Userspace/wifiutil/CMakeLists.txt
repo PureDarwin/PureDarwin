@@ -27,3 +27,7 @@ install(TARGETS wifiutil DESTINATION usr/sbin COMPONENT BaseSystem)
 # joins a remembered network at boot, and again while the radio has none
 install(FILES org.puredarwin.wifi-autojoin.plist
         DESTINATION System/Library/LaunchDaemons COMPONENT BaseSystem)
+# DHCP for wired interfaces that appear after boot, a replugged or late USB adapter
+install(PROGRAMS pd-net-hotplug DESTINATION usr/libexec COMPONENT BaseSystem)
+install(FILES org.puredarwin.net-hotplug.plist
+        DESTINATION System/Library/LaunchDaemons COMPONENT BaseSystem)
