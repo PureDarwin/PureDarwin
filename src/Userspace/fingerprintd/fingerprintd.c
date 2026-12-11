@@ -20,6 +20,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
 #include <pwd.h>
@@ -47,6 +48,25 @@
 
 static const struct fp_backend *be;
 static int dev_broken, dev_wedged;
+// Starts in a row where the reader didn't answer, kept across restarts in a root-owned file opened before
+// dropping root. Each failed try is a USB transfer that times out, and on a shared EHCI controller that
+// stalls everything else on it, the mouse too, so after FAILED_TRIES_MAX the reader is left alone until it
+// goes away.
+#define FAILED_TRIES_FILE "/var/run/fingerprintd.failed"
+#define FAILED_TRIES_MAX 2
+static int failed_fd = -1, failed_tries;
+
+static void failed_tries_save(int n)
+{
+	char buf[16];
+	int len = snprintf(buf, sizeof(buf), "%d\n", n);
+
+	failed_tries = n;
+	if (failed_fd < 0)
+		return;
+	if (ftruncate(failed_fd, 0) == 0)
+		(void)pwrite(failed_fd, buf, (size_t)len, 0);
+}
 // the machine secret and the pinned key, in locked memory
 static struct {
 	uint8_t secret[FP_SECRET_LEN];
@@ -516,6 +536,12 @@ main(void)
 		say("can't listen on %s, errno %d", FP_SOCKET, errno);
 		return 1;
 	}
+	if ((failed_fd = open(FAILED_TRIES_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0600)) >= 0) {
+		char buf[16] = "";
+
+		if (pread(failed_fd, buf, sizeof(buf) - 1, 0) > 0)
+			failed_tries = atoi(buf);
+	}
 	if (drop_to(pw) != 0) {
 		say("can't give up root, not starting");
 		return 1;
@@ -527,7 +553,11 @@ main(void)
 	if (be != NULL && be->hello() != 0) {
 		say("the reader did not answer");
 		dev_broken = 1;
-	}
+		failed_tries_save(failed_tries + 1);
+		if (failed_tries >= FAILED_TRIES_MAX)
+			say("the reader did not answer %d times, leaving it alone until it goes away", failed_tries);
+	} else if (be != NULL)
+		failed_tries_save(0);
 	if (be == NULL)
 		say("running as %s, no reader", SERVICE_USER);
 	else
@@ -538,7 +568,10 @@ main(void)
 
 		// readers open only as root: when one comes, goes or fails, start over through launchd;
 		// a reader that needs a power cycle is left alone until it goes away
-		if ((be == NULL && reader_present()) || (be != NULL && (be->lost() || (dev_broken && !dev_wedged)))) {
+		// a reader that goes away gets a fresh count when it comes back
+		if (be != NULL && be->lost())
+			failed_tries_save(0);
+		if ((be == NULL && reader_present()) || (be != NULL && (be->lost() || (dev_broken && !dev_wedged && failed_tries < FAILED_TRIES_MAX)))) {
 			say("the reader changed, restarting");
 			sleep(2);
 			return 0;
