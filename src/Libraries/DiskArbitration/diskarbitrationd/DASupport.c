@@ -98,6 +98,18 @@ DAReturn DAAuthorize( DASessionRef        session,
 
     status = kDAReturnNotPrivileged;
 
+    /*
+     * The caller's uid comes from its audit token, so it cannot be forged. Root holds every
+     * right, as authd grants it, but the authorization a root client hands over arrives here
+     * as an external form that pdauthd recorded no rights for. Without this a root service
+     * such as diskimagesd could never unmount or eject a disk owned by another user.
+     */
+
+    if ( userUID == ___UID_ROOT )
+    {
+        status = kDAReturnSuccess;
+    }
+
     if ( status )
     {
         if ( ( options & _kDAAuthorizeOptionIsOwner ) )
