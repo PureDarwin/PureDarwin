@@ -1785,10 +1785,51 @@ in
     gnumake = pkgs.gnumake;
   };
   # the ThinkPad X13s's device tree, which xnu-loader reads as EFI/BOOT/board.dtb, so the X13s image boots as is
-  dtbSc8280xpX13s = callPackage ../pkgs/boot/linux-dtb.nix {
+  # the X13s tree xnu-loader reads from EFI/BOOT/board.dtb, with the fixups its dtb-sc8280xp-x13s makes:
+  # 0x7ff00002 is the loader's /arm-io/gic (one interrupt cell, the GIC INTID), so the devices PD drives
+  # take their interrupts from it
+  dtbSc8280xpX13s = let
+    tlmm = "/soc@0/pinctrl@f100000";
+    i2c21 = "/soc@0/geniqup@8c0000/i2c@894000";
+    i2c4 = "/soc@0/geniqup@9c0000/i2c@990000";        # touchscreen
+    i2c11 = "/soc@0/geniqup@ac0000/i2c@a8c000";       # pm8008
+    usb2 = "/soc@0/usb@a4f8800/usb@a400000";          # the multiport controller's core
+    usb0 = "/soc@0/usb@a6f8800/usb@a600000";
+    usb1 = "/soc@0/usb@a8f8800/usb@a800000";
+    gpu = "/soc@0/gpu@3d00000";
+    gmu = "/soc@0/gmu@3d6a000";
+    gpusmmu = "/soc@0/iommu@3da0000";
+    pcie4 = "/soc@0/pcie@1c00000";                    # the WCN6855 wifi
+    gic = { type = "x"; value = "0x7ff00002"; };
+    irq = node: value: [ (gic // { inherit node; prop = "interrupt-parent"; }) { inherit node value; prop = "interrupts"; type = "u"; } ];
+  in callPackage ../pkgs/boot/linux-dtb.nix {
     linuxSrc = self.linux614Src;
     dts = "qcom/sc8280xp-lenovo-thinkpad-x13s.dts";
     xz = pkgs.xz;
+    fixups = [
+      # PDQcomTLMM counts pins from ngpios, the tree says it with gpio-ranges
+      { node = tlmm; prop = "ngpios"; type = "u"; value = "230"; }
+    ]
+    ++ irq tlmm "240"                 # SPI 208
+    ++ irq i2c21 "619"                # SPI 587
+    ++ irq i2c4 "637"                 # SPI 605
+    ++ irq i2c11 "388"                # SPI 356
+    ++ irq usb2 "165"                 # SPI 133
+    ++ irq usb0 "835"                 # SPI 803
+    ++ irq usb1 "842"                 # SPI 810
+    # PDDRMmsm's a690 (src/Kernel/Extensions/PDDRMmsm/spec/a690-sc8280xp-bringup.md section 2)
+    ++ irq gpu "332"                  # SPI 300
+    ++ irq gmu [ "336" "337" ]        # SPI 304 hfi, 305 gmu
+    # 2 global SPIs 672-673, then the 12 context SPIs 678-689
+    ++ irq gpusmmu ([ "704" "705" ] ++ map toString (pkgs.lib.range 710 721))
+    ++ [
+      # probing pcie3a (the wwan slot) reset the machine right after its root port was read
+      { node = "/soc@0/pcie@1c10000"; prop = "status"; value = "disabled"; }
+    ]
+    # PDDesignWarePCI's iMSI for the WCN6855: msi0-3 (SPI 141-144) as GIC INTIDs, and 64MiB below 4GiB for
+    # its 32-bit dma, which the loader allocates at boot (puredarwin,dma32)
+    ++ irq pcie4 [ "173" "174" "175" "176" ]
+    ++ [ { node = pcie4; prop = "puredarwin,dma32-size"; type = "x"; value = "0x4000000"; } ];
   };
   dtbTegra210P2371_2180 = callPackage ../pkgs/boot/linux-dtb.nix {
     linuxSrc = self.linux614Src;
