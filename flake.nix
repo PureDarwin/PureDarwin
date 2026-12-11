@@ -2683,7 +2683,9 @@
               ++ (with pd.x86_64; [ webkitgtk web gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
                 atspi2CoreNox dbusNox glib pcre2 libffi gettext libsoup sqlite libpsl nghttp2 libgcrypt
                 libgpg-error libtasn1 libwebp gdkPixbuf libxml2 pixman fribidi expat gnutls nettle-shared
-                glib-networking ]);
+                glib-networking ])
+              # sshd, as on image-wayland: the stripped base system leaves it out
+              ++ [ pd.x86_64.openssh ];
             imageFileName = "puredarwin.img";
             # one disk for every x86 firmware: BIOS through the MBR stages, 64-bit UEFI by BOOTX64.EFI and 32-bit
             # UEFI by BOOTIA32.EFI on the same ESP, each picks its own; the kernel and KC are x86_64 either way
