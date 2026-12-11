@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <CommonCrypto/CommonKeyDerivation.h>
 #include "apple80211_ioctl.h"
@@ -21,9 +22,45 @@
 #define STATE_ASSOCIATING 3
 #define STATE_RUNNING 4
 // left by a disconnect, so autojoin waits for the next join or restart
-#define LEFT_PATH "/var/run/org.puredarwin.wifi.left"
+// the markers the autojoin job reads, written by the menu and Settings too
+#define STATE_DIR "/var/run/org.puredarwin.wifi"
+#define LEFT_PATH STATE_DIR "/left"
 // held while a join runs, a scan from any process would retune the radio under it
-#define JOINING_PATH "/var/run/org.puredarwin.wifi.joining"
+#define JOINING_PATH STATE_DIR "/joining"
+#define OLD_KNOWN_PATH "/Library/Preferences/SystemConfiguration/org.puredarwin.wifi.known"
+#define ADMIN_GID 80
+
+// root makes the shared folders, owned by the admin group, and moves the old remembered list in
+static void prepare_state(void)
+{
+	const char *dirs[] = { STATE_DIR, PDWIFI_KNOWN_DIR };
+
+	if (geteuid() != 0)
+		return;
+	for (int i = 0; i < 2; i++) {
+		mkdir(dirs[i], 0770);
+		chown(dirs[i], 0, ADMIN_GID);
+		chmod(dirs[i], 0770);
+	}
+	if (access(PDWIFI_KNOWN_PATH, F_OK) != 0 && access(OLD_KNOWN_PATH, F_OK) == 0)
+		rename(OLD_KNOWN_PATH, PDWIFI_KNOWN_PATH);
+	if (access(PDWIFI_KNOWN_PATH, F_OK) == 0) {
+		chown(PDWIFI_KNOWN_PATH, 0, ADMIN_GID);
+		chmod(PDWIFI_KNOWN_PATH, 0660);
+	}
+}
+
+// a marker in the shared folder: never through a link, group writable, its time the moment it was set
+static void mark(const char *path)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0660);
+
+	if (fd < 0)
+		return;
+	fchmod(fd, 0660);
+	futimes(fd, NULL);
+	close(fd);
+}
 
 static char ifname[16];
 // a name given with -i is never swapped for another interface
@@ -117,8 +154,6 @@ static int by_rssi(const void *a, const void *b)
 int pdwifi_scan(pdwifi_network *out, int max)
 {
 	struct apple80211_scan_data req = { APPLE80211_VERSION };
-	struct apple80211_scan_result r;
-	int n = 0;
 
 	if (!pdwifi_interface() || !pdwifi_power())
 		return 0;
@@ -129,6 +164,16 @@ int pdwifi_scan(pdwifi_network *out, int max)
 		return 0;
 	// the radio hops every channel, give it a few seconds
 	sleep(4);
+	return pdwifi_scan_results(out, max);
+}
+
+int pdwifi_scan_results(pdwifi_network *out, int max)
+{
+	struct apple80211_scan_result r;
+	int n = 0;
+
+	if (!pdwifi_interface())
+		return 0;
 	for (int i = 0; request(0, APPLE80211_IOC_SCAN_RESULT, i, &r, sizeof(r)) == 0; i++) {
 		pdwifi_network *net = NULL;
 		char ssid[33] = { 0 };
@@ -235,11 +280,12 @@ static int load_known(known_entry *e, int max)
 static void save_known(const known_entry *e, int n)
 {
 	char tmp[] = PDWIFI_KNOWN_PATH ".new";
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0660);
 	FILE *f;
 
 	if (fd < 0)
 		return;
+	fchmod(fd, 0660);
 	f = fdopen(fd, "w");
 	for (int i = 0; i < n; i++)
 		fprintf(f, "%s\t%s\n", e[i].ssid, e[i].pmk);
@@ -305,7 +351,7 @@ void pdwifi_forget(const char *ssid)
 }
 
 // associates with the key given, then waits for the link to run
-static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk)
+static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk, int strongest)
 {
 	struct apple80211_assoc_data a;
 	int state = -1, furthest = -1;
@@ -314,12 +360,25 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk)
 	a.version = APPLE80211_VERSION;
 	a.ad_ssid_len = (uint32_t)strlen(ssid);
 	memcpy(a.ad_ssid, ssid, a.ad_ssid_len);
+	// a network with several access points: the strongest one in the last scan first, as the kernel
+	// left to choose tried far ones that never answered, about 20 seconds each
+	if (strongest) {
+		pdwifi_network nets[PDWIFI_MAX_NETWORKS];
+		int n = pdwifi_scan_results(nets, PDWIFI_MAX_NETWORKS);
+
+		for (int i = 0; i < n; i++) {
+			if (strcmp(nets[i].ssid, ssid) == 0) {
+				memcpy(a.ad_bssid, nets[i].bssid, sizeof(a.ad_bssid));
+				break;
+			}
+		}
+	}
 	if (pmk != NULL) {
 		memcpy(a.ad_key, pmk, 32);
 		a.ad_key_len = 32;
 		a.ad_auth_type = APPLE80211_AUTHTYPE_WPA2_PSK;
 	}
-	close(open(JOINING_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644));
+	mark(JOINING_PATH);
 	if (request(1, APPLE80211_IOC_ASSOCIATE, 0, &a, sizeof(a)) < 0) {
 		unlink(JOINING_PATH);
 		return PDWIFI_FAILED;
@@ -334,6 +393,10 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk)
 		}
 		if (state > furthest)
 			furthest = state;
+		// the strongest access point of the last scan can be gone or far by now: give it six seconds
+		// to start associating, then leave it so the kernel avoids it and picks another
+		if (strongest && i >= 24 && furthest < STATE_ASSOCIATING)
+			break;
 	}
 	request(1, APPLE80211_IOC_DISASSOCIATE, 0, NULL, 0);
 	unlink(JOINING_PATH);
@@ -348,10 +411,11 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk)
 // then picks another one, so a join that never got past authenticating is tried once more
 static pdwifi_result associate(const char *ssid, const uint8_t *pmk)
 {
-	pdwifi_result r = associate_once(ssid, pmk);
+	pdwifi_result r = associate_once(ssid, pmk, 1);
 
+	// the strongest access point refused or went away: let the kernel pick among the others
 	if (r == PDWIFI_NOT_FOUND || r == PDWIFI_TIMEOUT)
-		r = associate_once(ssid, pmk);
+		r = associate_once(ssid, pmk, 0);
 	return r;
 }
 
@@ -376,6 +440,7 @@ pdwifi_result pdwifi_join(const char *ssid, const char *password, int keep)
 	size_t slen = strlen(ssid);
 	pdwifi_result r;
 
+	prepare_state();
 	if (!pdwifi_interface())
 		return PDWIFI_NO_HARDWARE;
 	if (!pdwifi_power())
@@ -426,9 +491,10 @@ pdwifi_result pdwifi_join_known(const char *ssid)
 
 pdwifi_result pdwifi_leave(void)
 {
+	prepare_state();
 	if (!pdwifi_interface())
 		return PDWIFI_NO_HARDWARE;
-	close(open(LEFT_PATH, O_WRONLY | O_CREAT, 0644));
+	mark(LEFT_PATH);
 	return request(1, APPLE80211_IOC_DISASSOCIATE, 0, NULL, 0) < 0 ? PDWIFI_FAILED : PDWIFI_OK;
 }
 
@@ -438,6 +504,7 @@ pdwifi_result pdwifi_autojoin(void)
 	pdwifi_network nets[PDWIFI_MAX_NETWORKS], cur;
 	int n;
 
+	prepare_state();
 	if (!pdwifi_interface())
 		return PDWIFI_NO_HARDWARE;
 	if (!pdwifi_power())

@@ -96,6 +96,7 @@ static PDWiFiNetwork *wrap(const pdwifi_network *n)
     w.rssi = n->rssi;
     w.channel = n->channel;
     w.known = pdwifi_is_known(n->ssid) != 0;
+    w.seen = [NSDate timeIntervalSinceReferenceDate];
     return w;
 }
 
@@ -139,6 +140,7 @@ static PDWiFiNetwork *wrap(const pdwifi_network *n)
     _known = [[NSArray alloc] init];
     notify_register_dispatch(kNotifyName, &_token, dispatch_get_main_queue(), ^(int t) {
         [self refresh];
+        [self reloadScan];
     });
     [self refresh];
     return self;
@@ -185,6 +187,45 @@ static PDWiFiNetwork *wrap(const pdwifi_network *n)
     });
 }
 
+// each scan request empties the kernel's list, so a rescan only shows what it caught: the new results
+// update the list, and networks this scan missed stay for a minute
+static NSArray *merged(NSArray *old, NSArray *found)
+{
+    NSMutableArray *out = [NSMutableArray arrayWithArray:found];
+    NSMutableSet *names = [NSMutableSet set];
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+
+    for (PDWiFiNetwork *n in found)
+        [names addObject:n.ssid];
+    for (PDWiFiNetwork *n in old) {
+        if (![names containsObject:n.ssid] && now - n.seen < 60)
+            [out addObject:n];
+    }
+    [out sortUsingComparator:^NSComparisonResult(PDWiFiNetwork *a, PDWiFiNetwork *b) {
+        return a.rssi > b.rssi ? NSOrderedAscending : a.rssi < b.rssi ? NSOrderedDescending : NSOrderedSame;
+    }];
+    return out;
+}
+
+// the list another process's scan left in the kernel, so the menu and Settings agree
+- (void)reloadScan
+{
+    if (_scanning)
+        return;
+    dispatch_async(_queue, ^{
+        pdwifi_network nets[PDWIFI_MAX_NETWORKS];
+        int n = pdwifi_scan_results(nets, PDWIFI_MAX_NETWORKS);
+        NSMutableArray *found = [NSMutableArray array];
+
+        for (int i = 0; i < n; i++)
+            [found addObject:wrap(&nets[i])];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.inRange = merged(self.inRange, found);
+            [self changed];
+        });
+    });
+}
+
 - (void)scan
 {
     if (_scanning)
@@ -199,9 +240,10 @@ static PDWiFiNetwork *wrap(const pdwifi_network *n)
         for (int i = 0; i < n; i++)
             [found addObject:wrap(&nets[i])];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.inRange = found;
+            self.inRange = merged(self.inRange, found);
             self.scanning = NO;
             [self refresh];
+            [self tellOthers];
         });
     });
 }

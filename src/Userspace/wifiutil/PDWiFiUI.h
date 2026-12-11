@@ -18,6 +18,8 @@ extern NSString *const PDWiFiChangedNotification;
 @property int rssi;
 @property unsigned channel;
 @property BOOL known;
+// when a scan last saw it, a rescan keeps networks it missed for a minute
+@property NSTimeInterval seen;
 - (int)bars;
 @end
 
