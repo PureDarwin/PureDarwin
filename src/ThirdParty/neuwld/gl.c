@@ -463,10 +463,19 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 		EGL_CONTEXT_MINOR_VERSION, 2, EGL_CONTEXT_OPENGL_PROFILE_MASK,
 		EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE };
 	r->display = open_display(r, gpu);
-	if (r->display == EGL_NO_DISPLAY || !eglInitialize(r->display, NULL, NULL) ||
-	    !eglBindAPI(EGL_OPENGL_API) ||
-	    !eglChooseConfig(r->display, config_attr, &config, 1, &count) || !count)
+	// each step says why it failed, so a machine that falls back to the CPU leaves the reason in the log
+	if (r->display == EGL_NO_DISPLAY) {
+		fprintf(stderr, "neuwld: no EGL display, error 0x%x\n", eglGetError());
 		return false;
+	}
+	if (!eglInitialize(r->display, NULL, NULL)) {
+		fprintf(stderr, "neuwld: eglInitialize failed, error 0x%x\n", eglGetError());
+		return false;
+	}
+	if (!eglBindAPI(EGL_OPENGL_API) || !eglChooseConfig(r->display, config_attr, &config, 1, &count) || !count) {
+		fprintf(stderr, "neuwld: no EGL config for desktop GL, error 0x%x\n", eglGetError());
+		return false;
+	}
 	r->surface = eglCreatePbufferSurface(r->display, config, surface_attr);
 	r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, context_attr);
 	// a gpu with core 3.1 but not 3.2 (freedreno's a3xx): the same renderer, glsl 1.40
@@ -485,8 +494,11 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 		if (glsl_120)
 			fprintf(stderr, "neuwld: no gl 3.1, compositing on a gl 2.1 context with glsl 1.20\n");
 	}
-	if (r->surface == EGL_NO_SURFACE || r->context == EGL_NO_CONTEXT ||
-	    !make_current(r)) return false;
+	if (r->surface == EGL_NO_SURFACE || r->context == EGL_NO_CONTEXT || !make_current(r)) {
+		fprintf(stderr, "neuwld: no GL %s, error 0x%x\n", r->surface == EGL_NO_SURFACE ? "surface" :
+		        r->context == EGL_NO_CONTEXT ? "context" : "current context", eglGetError());
+		return false;
+	}
 	GLuint vs = compile(GL_VERTEX_SHADER, vertex_source);
 	GLuint fs = compile(GL_FRAGMENT_SHADER, fragment_source);
 	if (!vs || !fs) return false;

@@ -20,6 +20,9 @@
 #include <wld/wld.h>
 #ifdef PD_VIRTIO_CURSOR
 #include <pd_virgl_shim.h>
+
+// how many times GL is tried on the display's own GPU before the session settles for the CPU
+#define GL_START_TRIES 5
 #endif
 
 struct swc_fb swc_fb;
@@ -340,7 +343,16 @@ gpu_renderer(void)
 	char display_gpu[16];
 	renderer = NULL;
 	if (framebuffer_gpu_scanout_available() && framebuffer_gpu_pci_id(display_gpu, sizeof(display_gpu))) {
-		renderer = wld_gl_create_renderer_on(display_gpu);
+		// the display can come up before its GPU can make a GL context: on an Ivy Bridge laptop the first try
+		// sometimes failed and the whole session stayed on the CPU, so give it a few seconds before giving up
+		for (int try = 1; try <= GL_START_TRIES; try++) {
+			renderer = wld_gl_create_renderer_on(display_gpu);
+			if (renderer || try == GL_START_TRIES)
+				break;
+			fprintf(stderr, "neuswc: GL on %s failed, try %d of %d, trying again in a second\n",
+			        display_gpu, try, GL_START_TRIES);
+			sleep(1);
+		}
 		fprintf(stderr, "neuswc: the display is on %s, GL %s there\n", display_gpu, renderer ? "started" : "failed");
 	}
 	if (!renderer)
