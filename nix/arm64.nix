@@ -603,6 +603,8 @@ EOF
     metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
+    # hdiutil, diskimagesd, DiskImageMounter and the rest of disk image, package and archive handling
+    appinstall
     # what the generic list leaves to the root it goes on: ApplicationServices and the rest link CoreServices,
     # wine DiskArbitration, and framework-compat's framework shims re-export the swift overlays; the
     # security tools (security, secd, trustd) and libcompression link libz.1, which zlib's static build lacks
