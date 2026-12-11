@@ -728,9 +728,10 @@ UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address, bool periodic)
 IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
                                        IOUSBDevRequest *request)
 {
+    EHCITransferGuard guard(_transferLock);
+    // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
         return kIOReturnNoDevice;
-    EHCITransferGuard guard(_transferLock);
     if (!_asyncQH || !_qTDPool || !request)
         return kIOReturnNotReady;
     if (request->wLength && !request->pData)
@@ -876,9 +877,10 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
                                          USBDeviceAddress address,
                                          Endpoint *endpoint)
 {
+    EHCITransferGuard guard(_transferLock);
+    // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
         return kIOReturnNoDevice;
-    EHCITransferGuard guard(_transferLock);
     if (!_intrQH || !_intrTDPool || !buffer || !endpoint)
         return kIOReturnBadArgument;
     if (endpoint->direction != kUSBIn || endpoint->transferType != kUSBInterrupt)
@@ -1128,9 +1130,10 @@ fail:
 IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                     Endpoint *endpoint, bool isWrite)
 {
+    EHCITransferGuard guard(_transferLock);
+    // checked under the lock: a request can wait here while the device is removed
     if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
         return kIOReturnNoDevice;
-    EHCITransferGuard guard(_transferLock);
     if (!_asyncQH || !_qTDPool || !buffer || !endpoint)
         return kIOReturnBadArgument;
     if (endpoint->transferType != kUSBBulk)
@@ -1645,7 +1648,10 @@ void AppleUSBEHCI::removeDevice(UInt8 address)
 
     IOUSBDevice *dev = _addrDevice[a];
     _addrDevice[a] = NULL;
+    // under the transfer lock, so once this returns no transfer to the address is in flight or starts
+    IOLockLock(_transferLock);
     _addrState[a] = kEHCIAddrFree;
+    IOLockUnlock(_transferLock);
     _addrParent[a] = 0;
     _addrParentPort[a] = 0;
     EHCI_Log("device %u removed", a);
