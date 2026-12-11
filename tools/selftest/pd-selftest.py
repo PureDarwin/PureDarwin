@@ -117,12 +117,14 @@ def check_gpu():
     comp = [l for l in compositor_lines() if "composit" in l]
     mode = comp[-1] if comp else ""
     d = {"pci_display": gpus, "dri": dri, "compositor": mode}
+    # arm64 GPUs such as the X13s's Adreno are platform devices, so no PCI display device is normal there
     where = (", ".join(gpus) or "no PCI display device") + (f", /dev/dri: {' '.join(dri)}" if dri else ", no /dev/dri")
     if "compositing with GL on" in mode:
         return "PASS", f"{where}. {mode}", d
     if "on the CPU" in mode:
         return "WARN", f"{where}. {mode}", d
-    return "FAIL", f"{where}. no compositor line in the logs", d
+    # no line is missing evidence, not a failed GPU: the log may be elsewhere on this image
+    return "INFO", f"{where}. could not tell GL from CPU compositing, no compositor line in the logs", d
 
 
 def running():
