@@ -575,6 +575,20 @@ EOF
     carbon = carbonArm64Build;
     src = ../src/Userspace/Settings;
   } // argonAppDeps);
+  # the built-in utility apps x86 ships, built with UtilityKit against the msm AppKit
+  utilityAppMsmArm64 = args: mkArm64Build ./pkgs/apps/utility-app.nix ({
+    librsvg = pkgs.librsvg;
+    iokit = iokitArm64Build;
+    src = ../src/Userspace;
+  } // argonAppDeps // args);
+  utilityAppMsmArm64Builds = map utilityAppMsmArm64 [
+    { appName = "Text Editor"; appDir = "TextEditor"; iconSvg = "texteditor.svg"; description = "PureDarwin Text Editor: plain text documents"; }
+    { appName = "Image Viewer"; appDir = "ImageViewer"; iconSvg = "imageviewer.svg"; description = "PureDarwin Image Viewer: pictures and their folder"; }
+    { appName = "Activity"; appDir = "Activity"; installDir = "Applications/Utilities"; iconSvg = "activity.svg"; description = "PureDarwin Activity: processes, cores and memory"; }
+    { appName = "Disks"; appDir = "Disks"; installDir = "Applications/Utilities"; iconSvg = "disks.svg"; description = "PureDarwin Disks: drives, partitions and volumes"; }
+    { appName = "Logs"; appDir = "Logs"; installDir = "Applications/Utilities"; iconSvg = "logs.svg"; description = "PureDarwin Logs: the kernel buffer and /var/log, followed live"; }
+    { appName = "Screenshot"; appDir = "Screenshot"; installDir = "Applications/Utilities"; iconSvg = "screenshot.svg"; description = "PureDarwin Screenshot: capture the screen or a selection"; }
+  ];
   systemInformationMsmArm64Build = mkArm64Build ./pkgs/apps/system-information.nix ({
     iokit = iokitArm64Build;
     src = ../src/Userspace/SystemInformation;
@@ -599,6 +613,7 @@ EOF
     terminalMsmArm64Build menubarMsmArm64Build pddecorMsmArm64Build loginwindowMsmArm64Build libpdaccounts
     dockMsmArm64Build finderMsmArm64Build systemInformationMsmArm64Build calculatorMsmArm64Build
     settingsMsmArm64Build argon-session
+  ] ++ utilityAppMsmArm64Builds ++ [
     systemFonts shared-mime-info ncurses nano
     metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
