@@ -1963,7 +1963,12 @@ let
             --db "$db" "''${extra[@]}" "$@" || rc=$?
           python3 ${../tools/compat}/inventory.py --sdk ${pkgs.apple-sdk_26.src} --root ${imageWaylandBuild.systemTree} \
             --json "$db/inventory.json" > "$db/framework-inventory.md"
-          python3 ${../tools/compat}/site.py --db "$db" --out "$out"
+          # DOCS_URL makes the header links absolute, for a site hosted away from the docs (cdn.lab004.dev/compat/)
+          docs=()
+          if [ -n "''${DOCS_URL:-}" ]; then
+            docs+=(--docs-url "$DOCS_URL")
+          fi
+          python3 ${../tools/compat}/site.py --db "$db" --out "$out" "''${docs[@]}"
           # 1 means a regression against the last run, the site is still written
           exit "$rc"
         '';
