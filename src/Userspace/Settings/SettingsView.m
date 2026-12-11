@@ -432,10 +432,33 @@ static NSArray *renderChoices;
         [[PDWiFi shared] scan];
 }
 
+// a change from another process arrives without an event, so the pane draws now, and a join in
+// progress keeps redrawing so its spinner turns
+static NSTimer *wifiSpin;
+// where the spinner was last drawn: only that is redrawn while it turns, the whole pane flickered
+static NSRect wifiSpinRect;
+
+- (void)wifiSpinTick:(NSTimer *)t
+{
+    if ([_pane isEqualToString:@"network"] && !NSIsEmptyRect(wifiSpinRect))
+        [self displayRect:NSInsetRect(wifiSpinRect, -2, -2)];
+}
+
 - (void)wifiChanged:(NSNotification *)note
 {
+    BOOL busy = [PDWiFi shared].busy != nil;
+
+    if (busy && wifiSpin == nil)
+        wifiSpin = [[NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(wifiSpinTick:)
+                                                  userInfo:nil repeats:YES] retain];
+    else if (!busy && wifiSpin != nil) {
+        [wifiSpin invalidate];
+        [wifiSpin release];
+        wifiSpin = nil;
+        wifiSpinRect = NSZeroRect;
+    }
     if ([_pane isEqualToString:@"network"])
-        [self setNeedsDisplay:YES];
+        [self display];
 }
 
 // a change from another process arrives without an event, so the pane draws now
@@ -1316,6 +1339,12 @@ static NSString *shortName(NSString *real)
     }];
 }
 
+// a block literal starts on the stack: an array keeps only a retain, so it is copied to the heap first
+static id heap(id block)
+{
+    return [[block copy] autorelease];
+}
+
 - (CGFloat)drawUsersAt:(CGFloat)y
 {
     NSDictionary *me = [self me];
@@ -1342,8 +1371,8 @@ static NSString *shortName(NSString *real)
     if (me != nil) {
         y = [self title:NSLocalizedString(@"Current User", @"") at:y];
         y = [self card:@[ [self userRow:me actions:@[
-            @[ NSLocalizedString(@"Picture…", @""), @NO, ^{ [self changePicture:me]; } ],
-            @[ NSLocalizedString(@"Change Password…", @""), @YES, ^{ [self changePassword:me]; } ],
+            @[ NSLocalizedString(@"Picture…", @""), @NO, heap(^{ [self changePicture:me]; }) ],
+            @[ NSLocalizedString(@"Change Password…", @""), @YES, heap(^{ [self changePassword:me]; }) ],
         ]] ] at:y];
     }
     for (NSDictionary *a in _accounts) {
@@ -1353,10 +1382,10 @@ static NSString *shortName(NSString *real)
             continue;
         if (open) {
             acts = @[
-                @[ [a[@"admin"] boolValue] ? NSLocalizedString(@"Make Standard", @"") : NSLocalizedString(@"Make Admin", @""), @NO, ^{ [self setAdmin:a on:![a[@"admin"] boolValue]]; } ],
-                @[ NSLocalizedString(@"Picture…", @""), @NO, ^{ [self changePicture:a]; } ],
-                @[ NSLocalizedString(@"Reset Password…", @""), @NO, ^{ [self changePassword:a]; } ],
-                @[ NSLocalizedString(@"Delete…", @""), @YES, ^{ [self deleteUser:a]; } ],
+                @[ [a[@"admin"] boolValue] ? NSLocalizedString(@"Make Standard", @"") : NSLocalizedString(@"Make Admin", @""), @NO, heap(^{ [self setAdmin:a on:![a[@"admin"] boolValue]]; }) ],
+                @[ NSLocalizedString(@"Picture…", @""), @NO, heap(^{ [self changePicture:a]; }) ],
+                @[ NSLocalizedString(@"Reset Password…", @""), @NO, heap(^{ [self changePassword:a]; }) ],
+                @[ NSLocalizedString(@"Delete…", @""), @YES, heap(^{ [self deleteUser:a]; }) ],
             ];
         }
         [others addObject:[self userRow:a actions:acts]];
@@ -1784,7 +1813,8 @@ static NSString *shortName(NSString *real)
         for (NSArray *act in [actions reverseObjectEnumerator])
             right = [self wifiControl:act[0] button:[act[1] boolValue] right:right mid:NSMidY(r) action:act[2]];
         if ([w.busy isEqualToString:name]) {
-            PDDrawWiFiSpinner(NSMakeRect(right - 12, NSMidY(r) - 7, 14, 14), accent());
+            wifiSpinRect = NSMakeRect(right - 12, NSMidY(r) - 7, 14, 14);
+            PDDrawWiFiSpinner(wifiSpinRect, accent());
             [self setNeedsDisplay:YES];
         }
         [self drawLabel:name sub:sub in:NSMakeRect(x, NSMinY(r), right - x - 30, NSHeight(r)) code:NO];
@@ -1825,8 +1855,9 @@ static NSString *shortName(NSString *real)
         if (cur) {
             NSString *sub = cur.security ? [NSString stringWithFormat:NSLocalizedString(@"Connected · %@ Personal", @""), cur.security] : NSLocalizedString(@"Connected", @"");
             [rows addObject:[self wifiRow:cur.ssid sub:sub level:[cur bars] on:YES lock:NO actions:@[
-                @[ _wifiDetails ? NSLocalizedString(@"Hide Details", @"") : NSLocalizedString(@"Details…", @""), @NO, ^{ _wifiDetails = !_wifiDetails; [self setNeedsDisplay:YES]; } ],
-                @[ NSLocalizedString(@"Disconnect", @""), @YES, ^{ [w leave]; } ],
+                @[ _wifiDetails ? NSLocalizedString(@"Hide Details", @"") : NSLocalizedString(@"Details…", @""), @NO, heap(^{ _wifiDetails = !_wifiDetails; [self setNeedsDisplay:YES]; }) ],
+                @[ NSLocalizedString(@"Forget", @""), @NO, heap(^{ [w forget:cur.ssid]; }) ],
+                @[ NSLocalizedString(@"Disconnect", @""), @YES, heap(^{ [w leave]; }) ],
             ]]];
             if (_wifiDetails) {
                 NSArray *facts = @[
@@ -1857,11 +1888,11 @@ static NSString *shortName(NSString *real)
                 inRange[n.ssid] = n;
             for (NSString *k in w.known) {
                 PDWiFiNetwork *n = inRange[k];
-                NSMutableArray *acts = [NSMutableArray arrayWithObject:@[ NSLocalizedString(@"Forget", @""), @NO, ^{ [w forget:k]; } ]];
+                NSMutableArray *acts = [NSMutableArray arrayWithObject:@[ NSLocalizedString(@"Forget", @""), @NO, heap(^{ [w forget:k]; }) ]];
                 if (cur && [cur.ssid isEqualToString:k])
                     continue;
                 if (n)
-                    [acts addObject:@[ NSLocalizedString(@"Join", @""), @YES, ^{ [w pick:n accent:tint]; } ]];
+                    [acts addObject:@[ NSLocalizedString(@"Join", @""), @YES, heap(^{ [w pick:n accent:tint]; }) ]];
                 [known addObject:[self wifiRow:k sub:n ? NSLocalizedString(@"In range", @"") : NSLocalizedString(@"Not in range", @"") level:n ? [n bars] : 0 on:NO lock:NO actions:acts]];
             }
             if ([known count]) {
@@ -1872,7 +1903,7 @@ static NSString *shortName(NSString *real)
                 if (n.known || (cur && [cur.ssid isEqualToString:n.ssid]))
                     continue;
                 [other addObject:[self wifiRow:n.ssid sub:nil level:[n bars] on:NO lock:n.security != nil actions:@[
-                    @[ NSLocalizedString(@"Join", @""), @YES, ^{ [w pick:n accent:tint]; } ],
+                    @[ NSLocalizedString(@"Join", @""), @YES, heap(^{ [w pick:n accent:tint]; }) ],
                 ]]];
             }
             if ([other count] == 0)
@@ -1880,6 +1911,12 @@ static NSString *shortName(NSString *real)
             [other addObject:[self row:ROW_MIN draw:^(NSRect r) {
                 [self wifiControl:NSLocalizedString(@"Other Network…", @"") button:NO right:NSMinX(r) + 12 + [NSLocalizedString(@"Other Network…", @"") sizeWithAttributes:attrs(@"Inter-Regular", 12, accent())].width
                               mid:NSMidY(r) action:^{ [w joinOther:tint]; }];
+                // a scan on demand, the list otherwise refreshes when the pane opens and the radio turns on
+                [self wifiControl:w.scanning ? NSLocalizedString(@"Scanning…", @"") : NSLocalizedString(@"Scan Again", @"")
+                           button:NO right:NSMaxX(r) - 12 mid:NSMidY(r) action:^{
+                    if (!w.scanning)
+                        [w scan];
+                }];
             }]];
             y = [self title:NSLocalizedString(@"Other Networks", @"") at:y];
             y = [self card:other at:y];
