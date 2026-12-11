@@ -15,7 +15,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.environ.get("PD_COMPAT_DIR", ""))
 import compat
 from compat import VM, TEST_BOOT_ARGS, GUI_ENV, GUI_LAUNCH, read_ppm
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
+try:
+    from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
+except ImportError:
+    # pd-selftest uses the app list and the process helpers on PureDarwin itself, which has no PIL
+    Image = None
 
 APP_DIRS = ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"]
 CRASH_DIRS = "/Library/Logs/DiagnosticReports ~/Library/Logs/DiagnosticReports"

@@ -433,6 +433,39 @@ class VM:
         log("VM stopped")
 
 
+class Local:
+    """The machine itself as the guest: VM's run() and screendump() for a test run on PureDarwin, pd-selftest's
+    backend. Screenshots come from the compositor through swcsnap, None when it is not there or fails."""
+    def __init__(self, work):
+        self.work = work
+        os.makedirs(work, exist_ok=True)
+
+    def run(self, cmd, timeout=60):
+        """cmd in /bin/sh, its output back, None on timeout. The output goes to a file, not a pipe: run_app starts
+        the app in the background, and a pipe would stay open as long as the app runs."""
+        out = os.path.join(self.work, "run.out")
+        with open(out, "wb") as f:
+            p = subprocess.Popen(["/bin/sh", "-c", cmd], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+            try:
+                p.wait(timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+                return None
+        return open(out, "rb").read().decode(errors="replace")
+
+    def screendump(self, path):
+        if os.path.exists(path):
+            os.remove(path)
+        self.run(f"env {GUI_ENV} swcsnap image '{path}'", 30)
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            try:
+                return read_ppm(path)
+            except (AttributeError, ValueError, IndexError):
+                return None
+        return None
+
+
 # ---- images
 
 def read_ppm(path):
@@ -588,7 +621,7 @@ def classify(app, r, alive, code):
     return "exited"
 
 
-def run_app(vm, app, path, outdir, base, settle):
+def run_app(vm, app, path, outdir, base, settle, remove=True):
     n = app["name"]
     exe = path if app.get("cli") else f"{path}/Contents/MacOS/{app['_exe']}"
     args = " ".join(f"'{a}'" for a in app.get("args", []))
@@ -624,7 +657,8 @@ def run_app(vm, app, path, outdir, base, settle):
         r.update(window_check(base, img, top=img[1] * 4 // 100, bottom=img[1] * 10 // 100, least=0.03))
     r["status"] = classify(app, r, alive, code)
     # helpers that left the app's process group (browsers start many) would stay on screen for the next app
-    vm.run(f"pkill -9 -f '{path}/'; sleep 2; sudo -n rm -rf '{path}'", 60)
+    # an app that was already installed (pd-selftest) stays, only what was installed for the run is removed
+    vm.run(f"pkill -9 -f '{path}/'; sleep 2" + (f"; sudo -n rm -rf '{path}'" if remove else ""), 60)
     return r
 
 
