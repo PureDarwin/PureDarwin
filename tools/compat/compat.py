@@ -973,7 +973,7 @@ def main():
             # the compositor sometimes never comes up at boot (argon-session times out waiting for wayland-0),
             # a fresh boot gets past it
             for attempt in range(3):
-                vm = VM(a.image, os.path.join(outdir, "vm"), boot_args=TEST_BOOT_ARGS)
+                vm = VM(a.image, os.path.join(outdir, "vm"), boot_args=TEST_BOOT_ARGS + " serial=3")
                 if not vm.wait_shell(a.boot_timeout):
                     raise RuntimeError("no shell on the serial console")
                 up = False
