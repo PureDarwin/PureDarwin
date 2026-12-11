@@ -81,9 +81,20 @@ static int mountMedia(DASessionRef s, const char *bsd, const char *mountRoot, in
         struct mountWait w = { 0, 0 };
         CFStringRef args[] = { nobrowse ? CFSTR("nobrowse") : NULL, NULL };
 
-        if (mountRoot == NULL && volumePath(disk, out, len) == 0) {
-            ret = 0;
-            break;
+        if (volumePath(disk, out, len) == 0) {
+            char want[PATH_MAX];
+
+            if (mountRoot == NULL || (realpath(mountRoot, want) != NULL && strcmp(want, out) == 0)) {
+                ret = 0;
+                break;
+            }
+            // mounted for the console user already, under /Volumes: move it where it was asked for
+            DADiskUnmount(disk, kDADiskUnmountOptionDefault, mounted, &w);
+            while (!w.done)
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1, true);
+            if (w.status != kDAReturnSuccess)
+                break;
+            w.done = 0;
         }
         DADiskMountWithArguments(disk, where, kDADiskMountOptionDefault, mounted, &w, args);
         while (!w.done)
