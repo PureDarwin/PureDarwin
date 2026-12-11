@@ -59,6 +59,12 @@ static UInt32 gKbdSequence;
 static UInt32 gKbdReadIndex;
 static UInt32 gKbdWriteIndex;
 static PDHIDKbdEvent gKbdEvents[64];
+// Every keyboard source pushes here, and one key can come from more than one of them: most keyboards with
+// extra USB interfaces (gaming keyboards, ones with media keys or n-key rollover) report the same key on
+// two interfaces, and each interface is its own HID device. The queue keeps one down state per key for all
+// of them and passes on only real changes, so a key held on two interfaces is one press. Repeats are not
+// lost: the PS/2 driver drops its own, and the compositor makes key repeat itself.
+static UInt8 gKbdDown[256 / 8];
 
 // console side, guarded by gKbdLock and drained by gConsoleCall
 static thread_call_t gConsoleCall;
@@ -544,12 +550,19 @@ PDHIDPushKeyboardEvent(UInt8 usage, bool down)
     if (!gKbdLock) PDHIDPublishKeyboardDevice();
     if (!pd_hid_kbd_setup()) return;
 
+    IOLockLock(gKbdLock);
+    if (((gKbdDown[usage >> 3] >> (usage & 7)) & 1) == (down ? 1 : 0)) {
+        IOLockUnlock(gKbdLock);
+        return;
+    }
+    if (down)
+        gKbdDown[usage >> 3] |= (UInt8)(1U << (usage & 7));
+    else
+        gKbdDown[usage >> 3] &= (UInt8)~(1U << (usage & 7));
     event.sequence = ++gKbdSequence;
     event.usage = usage;
     event.down = down ? 1 : 0;
     event.reserved[0] = event.reserved[1] = 0;
-
-    IOLockLock(gKbdLock);
     slot = gKbdWriteIndex % (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0]));
     gKbdEvents[slot] = event;
     gKbdWriteIndex++;
