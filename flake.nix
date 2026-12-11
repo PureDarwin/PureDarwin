@@ -2602,12 +2602,15 @@
             chmod +x $out/usr/bin/pd-gfxinfo
           '';
           # neuswc composites with gles on crocus into the presenter's flip pair, argon_gfx=cpu
-          # in the boot-args picks the cpu path for comparison, argon_trace=1 logs each present
+          # in the boot-args picks the cpu path for comparison, argon_trace=1 logs each present and
+          # argon_stats=1 the frame statistics: off by default, the log is written from the compositor's
+          # main thread and a slow disk stalled the desktop
           i915GlNeuswcEnv = pdNeuswcEnv ''
             args=$(sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n')
             gfx=$(echo "$args" | sed -n 's/^argon_gfx=//p')
             trace=$(echo "$args" | grep -qx argon_trace=1 && echo ARGON_GFX_TRACE=1 MESA_DEBUG=1)
-            NEUSWC_ENV="DYLD_LIBRARY_PATH=/usr/lib/pd-i915-mesa ARGON_GFX=''${gfx:-gles} ARGON_GFX_STATS=1 $trace SWC_WAIT_HW_FB=30"
+            stats=$(echo "$args" | grep -qx argon_stats=1 && echo ARGON_GFX_STATS=1)
+            NEUSWC_ENV="DYLD_LIBRARY_PATH=/usr/lib/pd-i915-mesa ARGON_GFX=''${gfx:-gles} $stats $trace SWC_WAIT_HW_FB=30"
             # the serial console in test vms, else where pd-gfxinfo reads it
             NEUSWC_LOG=/var/log/neuswc.log
             echo "$args" | grep -q '^serial=' && NEUSWC_LOG=/dev/console
