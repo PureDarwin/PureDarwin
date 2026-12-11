@@ -260,8 +260,64 @@ def app_version(bundle):
         return ""
 
 
+COMPAT_EXTRACT = compat.extract
+
+
+class DmgError(Exception):
+    """A disk image that would not attach or held no app, recorded as install-failed."""
+
+
+def is_dmg(path):
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(os.path.getsize(path) - 512, 0))
+            return f.read(4) == b"koly"
+    except OSError:
+        return False
+
+
+def dmg_extract(path, dest):
+    """A dmg through PureDarwin's own stack: hdiutil attaches it read-only through diskimagesd, the app is copied
+    out, and the image is detached again whatever happened. The host path keeps 7z."""
+    hd = shutil.which("hdiutil")
+    if not hd:
+        raise DmgError("dmg: no hdiutil on this image")
+    mnt = os.path.join(dest, ".mnt")
+    os.makedirs(mnt, exist_ok=True)
+    r = subprocess.run([hd, "attach", "-readonly", "-nobrowse", "-mountpoint", mnt, path], capture_output=True,
+                       text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    # each disk it attached is a line "/dev/diskN<TAB>content<TAB>mount point", the mount point empty when not mounted
+    rows = [l.split("\t") for l in r.stdout.splitlines() if l.startswith("/dev/")]
+    disks = sorted({re.sub(r"s\d+$", "", x[0].strip()) for x in rows})
+    mounts = [x[2].strip() for x in rows if len(x) > 2 and x[2].strip()]
+    try:
+        if r.returncode or not mounts:
+            raise DmgError("dmg: would not attach: " + ((r.stderr or r.stdout).strip() or "no volume mounted")[-300:])
+        for m in mounts:
+            for dp, ds, _ in os.walk(m):
+                for x in sorted(ds):
+                    if x.endswith(".app"):
+                        shutil.copytree(os.path.join(dp, x), os.path.join(dest, x), symlinks=True)
+                ds[:] = [x for x in ds if not x.endswith(".app")]
+    finally:
+        for dk in disks:
+            subprocess.run([hd, "detach", "-force", dk], capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+        try:
+            os.rmdir(mnt)
+        except OSError:
+            pass
+
+
+def extract(path, dest):
+    """compat.extract, with dmg files attached with hdiutil instead of unpacked with 7z."""
+    if is_dmg(path):
+        os.makedirs(dest, exist_ok=True)
+        return dmg_extract(path, dest)
+    return COMPAT_EXTRACT(path, dest)
+
+
 def folder_apps(d, cache):
-    """.app bundles in d, and archives in d unpacked with compat.extract (zip and tar here, dmg needs 7z)."""
+    """.app bundles in d, and archives in d unpacked with extract (zip, tar and dmg)."""
     out = []
     for f in sorted(os.listdir(d)):
         p = os.path.join(d, f)
@@ -271,9 +327,11 @@ def folder_apps(d, cache):
             dest = os.path.join(cache, re.sub(r"[^A-Za-z0-9._-]", "_", f))
             app = {"name": re.sub(r"\.(zip|dmg|pkg|tar(\.[a-z0-9]+)?|tgz)$", "", f, flags=re.I), "url": "file://" + p}
             try:
-                compat.extract(p, dest)
+                extract(p, dest)
                 b = next((os.path.join(dp, x) for dp, ds, _ in os.walk(dest) for x in sorted(ds) if x.endswith(".app")), None)
                 out.append((app, b, None if b else "no .app in the archive"))
+            except DmgError as e:
+                out.append((app, None, str(e)))
             except Exception as e:
                 out.append((app, None, f"could not unpack: {e}"[:300]))
     return out
@@ -294,6 +352,8 @@ def main():
 
     if os.uname().sysname != "Darwin":
         sys.exit("pd-selftest: runs on PureDarwin itself, use compat.py or appsweep.py from a host")
+    # compat.fetch calls compat.extract, on the device that is the dmg-aware one (only in this process)
+    compat.extract = extract
     host = socket.gethostname().split(".")[0] or "puredarwin"
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = os.path.abspath(a.out or os.path.expanduser(f"~/pd-selftest-{host}-{stamp}"))
@@ -359,6 +419,8 @@ def main():
                 print(f"pd-selftest: fetching {app['name']}", flush=True)
                 try:
                     tests.append((app, compat.fetch(app, os.path.join(work, "fetch")), None))
+                except DmgError as e:
+                    tests.append((app, None, str(e)))
                 except Exception as e:
                     tests.append((app, None, f"fetch: {e}"[:300]))
 
@@ -370,7 +432,7 @@ def main():
         n = app["name"]
         r = {"name": n, "toolkit": app.get("toolkit", ""), "status": "skipped"}
         if err or not bundle:
-            r.update(status="fetch-failed", error=err or "no bundle")
+            r.update(status="install-failed" if (err or "").startswith("dmg:") else "fetch-failed", error=err or "no bundle")
         elif any(bundle.rstrip("/") + "/" in c for c in mine):
             r.update(status="skipped", error="this app is running pd-selftest, it is not killed by its own test")
         else:
