@@ -59,7 +59,14 @@ bool AppleUSBEHCI::init(OSDictionary *propTable)
     _intrTDMem = NULL;
     _intrTDPool = NULL;
     _intrTDPoolPhys = 0;
-    bzero(_portDevices, sizeof(_portDevices));
+    bzero(_portAddress, sizeof(_portAddress));
+    bzero(_addrState, sizeof(_addrState));
+    bzero(_addrDevice, sizeof(_addrDevice));
+    bzero(_addrParent, sizeof(_addrParent));
+    bzero(_addrParentPort, sizeof(_addrParentPort));
+    bzero(_hubPortCount, sizeof(_hubPortCount));
+    bzero(_hubPowerGoodMs, sizeof(_hubPowerGoodMs));
+    bzero(_hubPortRetries, sizeof(_hubPortRetries));
     bzero(_addrMaxPacket, sizeof(_addrMaxPacket));
     bzero(_intrDataToggle, sizeof(_intrDataToggle));
     _nextAddress = 1;
@@ -721,6 +728,8 @@ UInt32 AppleUSBEHCI::qhSplitCaps(USBDeviceAddress address, bool periodic)
 IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
                                        IOUSBDevRequest *request)
 {
+    if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
     EHCITransferGuard guard(_transferLock);
     if (!_asyncQH || !_qTDPool || !request)
         return kIOReturnNotReady;
@@ -845,9 +854,11 @@ IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
         request->wLenDone = 0;
     }
 
-    EHCI_Log("control addr=%u req=%u type=%02x len=%u ret=%08x done=%u td=%08x/%08x/%08x",
-             address, request->bRequest, request->bmRequestType, request->wLength,
-             ret, request->wLenDone, setupToken, dataToken, statusToken);
+    // the enum thread polls every hub port with GET_PORT_STATUS, so successful ones stay quiet
+    if (ret != kIOReturnSuccess || request->bmRequestType != 0xA3 || request->bRequest != kUSBRqGetStatus)
+        EHCI_Log("control addr=%u req=%u type=%02x len=%u ret=%08x done=%u td=%08x/%08x/%08x",
+                 address, request->bRequest, request->bmRequestType, request->wLength,
+                 ret, request->wLenDone, setupToken, dataToken, statusToken);
 
     _asyncQH->nextqTDPtr = HostToUSBLong(kEHCIqTDTerminate);
     _asyncQH->qTDFlags = HostToUSBLong(kEHCIqTDStatusHalted);
@@ -865,6 +876,8 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
                                          USBDeviceAddress address,
                                          Endpoint *endpoint)
 {
+    if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
     EHCITransferGuard guard(_transferLock);
     if (!_intrQH || !_intrTDPool || !buffer || !endpoint)
         return kIOReturnBadArgument;
@@ -1115,6 +1128,8 @@ fail:
 IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                     Endpoint *endpoint, bool isWrite)
 {
+    if ((address & 0x7fU) && _addrState[address & 0x7fU] == kEHCIAddrFree)
+        return kIOReturnNoDevice;
     EHCITransferGuard guard(_transferLock);
     if (!_asyncQH || !_qTDPool || !buffer || !endpoint)
         return kIOReturnBadArgument;
@@ -1275,7 +1290,7 @@ void AppleUSBEHCI::portWrite32(UInt32 port, UInt32 value)
 }
 
 // USB 2.0 chapter 11 hub class: descriptor type, port features and the
-// wPortStatus bits we act on.
+// wPortStatus and wPortChange bits we act on.
 enum {
     kUSBHubDescriptorType         = 0x29,
     kUSBHubClassCode              = 0x09,
@@ -1283,13 +1298,27 @@ enum {
     kUSBHubPortFeatureReset       = 4,
     kUSBHubPortFeaturePower       = 8,
     kUSBHubPortFeatureCConnection = 16,
+    kUSBHubPortFeatureCEnable     = 17,
+    kUSBHubPortFeatureCSuspend    = 18,
+    kUSBHubPortFeatureCOverCurrent = 19,
     kUSBHubPortFeatureCReset      = 20,
 
     kUSBHubPortStatusConnection   = 0x0001,
     kUSBHubPortStatusEnable       = 0x0002,
+    kUSBHubPortStatusOverCurrent  = 0x0008,
+    kUSBHubPortStatusPower        = 0x0100,
     kUSBHubPortStatusLowSpeed     = 0x0200,
     kUSBHubPortStatusHighSpeed    = 0x0400,
+
+    kUSBHubPortChangeConnection   = 0x0001,
+    kUSBHubPortChangeEnable       = 0x0002,
+    kUSBHubPortChangeSuspend      = 0x0004,
+    kUSBHubPortChangeOverCurrent  = 0x0008,
+    kUSBHubPortChangeReset        = 0x0010,
 };
+
+// how often a hub port whose device fails to enumerate is retried before waiting for a new connect
+#define kEHCIHubPortRetries 3
 
 void AppleUSBEHCI::enumThreadEntry(void *arg, wait_result_t)
 {
@@ -1307,14 +1336,21 @@ void AppleUSBEHCI::enumThreadLoop(void)
                 portWrite32(port, status);
 
             bool connected = (status & kEHCIPortSCConnect) != 0;
-            if (connected && !_portDevices[port]) {
+            if (connected && !_portAddress[port]) {
                 enumeratePort(port);
-            } else if (!connected && _portDevices[port]) {
+            } else if (!connected && _portAddress[port]) {
                 EHCI_Log("port %u disconnect", port);
-                _portDevices[port]->terminate();
-                _portDevices[port]->release();
-                _portDevices[port] = NULL;
+                UInt8 a = _portAddress[port];
+                _portAddress[port] = 0;
+                removeDevice(a);
             }
+        }
+
+        // Nothing else watches the ports of an external hub, so every hub found is polled
+        // here at the root-port cadence. Hubs set up during this pass are picked up next time
+        for (UInt32 a = 1; a < 128 && _enumRunning; a++) {
+            if (_addrState[a] == kEHCIAddrLive && _hubPortCount[a])
+                pollHubPorts((USBDeviceAddress)a);
         }
         IOSleep(256);
     }
@@ -1350,16 +1386,49 @@ void AppleUSBEHCI::enumeratePort(UInt32 port)
     _addrTTHub[0] = 0;
     _addrTTPort[0] = 0;
     UInt8 devClass = 0;
-    IOUSBDevice *dev = addressAndPublishDevice("port", port, &devClass);
+    IOUSBDevice *dev = addressAndPublishDevice("port", port, 0, &devClass);
     if (!dev)
         return;
 
-    _portDevices[port] = dev;
+    _portAddress[port] = (UInt8)dev->GetAddress();
 
     // Intel PCH root ports all hang off an internal rate-matching hub, so on
     // that hardware this recursion is the only way anything else is seen.
     if (devClass == kUSBHubClassCode)
         enumerateHub(dev->GetAddress());
+}
+
+IOReturn AppleUSBEHCI::hubPortRequest(USBDeviceAddress hubAddr, UInt8 request, UInt16 feature,
+                                      UInt8 port)
+{
+    IOUSBDevRequest req;
+    bzero(&req, sizeof(req));
+    req.bmRequestType = 0x23;                 /* host-to-device, class, other */
+    req.bRequest = request;
+    req.wValue = feature;
+    req.wIndex = port;
+    return controlTransfer(hubAddr, &req);
+}
+
+bool AppleUSBEHCI::hubPortStatus(USBDeviceAddress hubAddr, UInt8 port, UInt16 *status,
+                                 UInt16 *change)
+{
+    UInt8 st[4];
+    IOUSBDevRequest req;
+    bzero(st, sizeof(st));
+    bzero(&req, sizeof(req));
+    req.bmRequestType = 0xA3;                 /* device-to-host, class, other */
+    req.bRequest = kUSBRqGetStatus;
+    req.wValue = 0;
+    req.wIndex = port;
+    req.wLength = sizeof(st);
+    req.pData = st;
+    if (controlTransfer(hubAddr, &req) != kIOReturnSuccess || req.wLenDone < 4)
+        return false;
+    *status = (UInt16)(st[0] | (st[1] << 8));
+    if (change)
+        *change = (UInt16)(st[2] | (st[3] << 8));
+    return true;
 }
 
 void AppleUSBEHCI::enumerateHub(USBDeviceAddress hubAddr)
@@ -1390,105 +1459,204 @@ void AppleUSBEHCI::enumerateHub(USBDeviceAddress hubAddr)
     EHCI_Log("hub %u has %u ports, pwr2good %u ms", hubAddr, nports, powerGoodMs);
 
     for (UInt8 p = 1; p <= nports; p++) {
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0x23;             /* host-to-device, class, other */
-        req.bRequest = kUSBRqSetFeature;
-        req.wValue = kUSBHubPortFeaturePower;
-        req.wIndex = p;
-        if (controlTransfer(hubAddr, &req) != kIOReturnSuccess)
+        if (hubPortRequest(hubAddr, kUSBRqSetFeature, kUSBHubPortFeaturePower, p) != kIOReturnSuccess)
             EHCI_Log("hub %u port %u PORT_POWER failed", hubAddr, p);
     }
     IOSleep(powerGoodMs + 100);
 
+    UInt8 h = hubAddr & 0x7fU;
+    _hubPowerGoodMs[h] = (UInt8)(powerGoodMs > 255 ? 255 : powerGoodMs);
     for (UInt8 p = 1; p <= nports; p++) {
-        UInt8 st[4];
-        bzero(st, sizeof(st));
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0xA3;             /* device-to-host, class, other */
-        req.bRequest = kUSBRqGetStatus;
-        req.wValue = 0;
-        req.wIndex = p;
-        req.wLength = sizeof(st);
-        req.pData = st;
-        if (controlTransfer(hubAddr, &req) != kIOReturnSuccess || req.wLenDone < 4)
+        _hubPortRetries[h][p] = kEHCIHubPortRetries;
+        enumerateHubPort(hubAddr, p);
+    }
+
+    /* From here on the enum thread polls the ports for connect and enable changes. */
+    _hubPortCount[h] = nports;
+}
+
+// Resets the device on one hub port and publishes it. Returns false when a connected device could
+// not be brought up, so the caller can count retries
+bool AppleUSBEHCI::enumerateHubPort(USBDeviceAddress hubAddr, UInt8 p)
+{
+    UInt16 portStatus = 0;
+    if (!hubPortStatus(hubAddr, p, &portStatus, NULL))
+        return false;
+    if (!(portStatus & kUSBHubPortStatusConnection))
+        return true;
+
+    (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCConnection, p);
+
+    if (hubPortRequest(hubAddr, kUSBRqSetFeature, kUSBHubPortFeatureReset, p) != kIOReturnSuccess) {
+        EHCI_Log("hub %u port %u PORT_RESET failed", hubAddr, p);
+        return false;
+    }
+    IOSleep(60);
+
+    (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCReset, p);
+    IOSleep(20);
+
+    if (!hubPortStatus(hubAddr, p, &portStatus, NULL))
+        return false;
+
+    if (!(portStatus & kUSBHubPortStatusEnable)) {
+        EHCI_Log("hub %u port %u not enabled after reset status=%04x",
+                 hubAddr, p, portStatus);
+        return false;
+    }
+    // a full- or low-speed device talks through the nearest high-speed hub's transaction translator
+    UInt8 h = hubAddr & 0x7fU;
+    if (portStatus & kUSBHubPortStatusHighSpeed) {
+        _addrSpeed[0] = kUSBDeviceSpeedHigh;
+        _addrTTHub[0] = 0;
+        _addrTTPort[0] = 0;
+    } else {
+        _addrSpeed[0] = (portStatus & kUSBHubPortStatusLowSpeed) ? kUSBDeviceSpeedLow : kUSBDeviceSpeedFull;
+        bool hubIsHigh = _addrSpeed[h] == kUSBDeviceSpeedHigh;
+        _addrTTHub[0] = hubIsHigh ? h : _addrTTHub[h];
+        _addrTTPort[0] = hubIsHigh ? (UInt8)p : _addrTTPort[h];
+        EHCI_Log("hub %u port %u %s-speed, split through hub %u port %u", hubAddr, p,
+                 _addrSpeed[0] == kUSBDeviceSpeedLow ? "low" : "full", _addrTTHub[0], _addrTTPort[0]);
+    }
+
+    UInt8 devClass = 0;
+    IOUSBDevice *dev = addressAndPublishDevice("hub port", p, h, &devClass);
+    if (!dev)
+        return false;
+
+    /* Hubs behind hubs are legal; recursion depth is bounded by the USB
+     * spec's 5-tier limit and in practice by the address space. */
+    if (devClass == kUSBHubClassCode)
+        enumerateHub(dev->GetAddress());
+    return true;
+}
+
+UInt8 AppleUSBEHCI::childOnHubPort(UInt8 hubAddr, UInt8 port)
+{
+    for (UInt32 a = 1; a < 128; a++) {
+        if (_addrState[a] != kEHCIAddrFree && _addrParent[a] == hubAddr && _addrParentPort[a] == port)
+            return (UInt8)a;
+    }
+    return 0;
+}
+
+// One pass over a hub's ports (USB 2.0 11.24.2.7). Every change bit seen is acknowledged. A connect
+// change, a port the hub disabled (a device that reset itself or babbled, 11.8.1) or a lost
+// connection takes the old device down, and a connected port without a device is enumerated
+void AppleUSBEHCI::pollHubPorts(USBDeviceAddress hubAddr)
+{
+    UInt8 h = hubAddr & 0x7fU;
+    UInt8 nports = _hubPortCount[h];
+    for (UInt8 p = 1; p <= nports; p++) {
+        if (_addrState[h] != kEHCIAddrLive)
+            return;
+
+        UInt16 status = 0, change = 0;
+        if (!hubPortStatus(hubAddr, p, &status, &change))
             continue;
 
-        UInt16 portStatus = (UInt16)(st[0] | (st[1] << 8));
-        if (!(portStatus & kUSBHubPortStatusConnection))
-            continue;
+        if (change & kUSBHubPortChangeConnection)
+            (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCConnection, p);
+        if (change & kUSBHubPortChangeEnable)
+            (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCEnable, p);
+        if (change & kUSBHubPortChangeSuspend)
+            (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCSuspend, p);
+        if (change & kUSBHubPortChangeOverCurrent)
+            (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCOverCurrent, p);
+        if (change & kUSBHubPortChangeReset)
+            (void)hubPortRequest(hubAddr, kUSBRqClearFeature, kUSBHubPortFeatureCReset, p);
 
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0x23;
-        req.bRequest = kUSBRqClearFeature;
-        req.wValue = kUSBHubPortFeatureCConnection;
-        req.wIndex = p;
-        (void)controlTransfer(hubAddr, &req);
+        bool connected = (status & kUSBHubPortStatusConnection) != 0;
+        UInt8 child = childOnHubPort(h, p);
 
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0x23;
-        req.bRequest = kUSBRqSetFeature;
-        req.wValue = kUSBHubPortFeatureReset;
-        req.wIndex = p;
-        if (controlTransfer(hubAddr, &req) != kIOReturnSuccess) {
-            EHCI_Log("hub %u port %u PORT_RESET failed", hubAddr, p);
+        if (change)
+            EHCI_Log("hub %u port %u status=%04x change=%04x device %u", hubAddr, p, status, change, child);
+
+        if (child && ((change & kUSBHubPortChangeConnection) || !connected ||
+                      !(status & kUSBHubPortStatusEnable))) {
+            EHCI_Log("hub %u port %u device %u gone (%s)", hubAddr, p, child,
+                     !connected ? "disconnect" :
+                     (change & kUSBHubPortChangeConnection) ? "reconnect" : "port disabled");
+            removeDevice(child);
+            child = 0;
+        }
+
+        // Over-current switches the port off. Once the condition has cleared the port has to be
+        // powered again by the host (11.11, 11.12.5), and a device behind it comes back as a connect
+        if ((change & kUSBHubPortChangeOverCurrent) && !(status & kUSBHubPortStatusOverCurrent) &&
+            !(status & kUSBHubPortStatusPower)) {
+            EHCI_Log("hub %u port %u over-current cleared, powering the port again", hubAddr, p);
+            (void)hubPortRequest(hubAddr, kUSBRqSetFeature, kUSBHubPortFeaturePower, p);
+            IOSleep((UInt32)_hubPowerGoodMs[h] + 100);
             continue;
         }
-        IOSleep(60);
 
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0x23;
-        req.bRequest = kUSBRqClearFeature;
-        req.wValue = kUSBHubPortFeatureCReset;
-        req.wIndex = p;
-        (void)controlTransfer(hubAddr, &req);
-        IOSleep(20);
+        if (change & kUSBHubPortChangeConnection)
+            _hubPortRetries[h][p] = kEHCIHubPortRetries;
 
-        bzero(st, sizeof(st));
-        bzero(&req, sizeof(req));
-        req.bmRequestType = 0xA3;
-        req.bRequest = kUSBRqGetStatus;
-        req.wValue = 0;
-        req.wIndex = p;
-        req.wLength = sizeof(st);
-        req.pData = st;
-        if (controlTransfer(hubAddr, &req) != kIOReturnSuccess || req.wLenDone < 4)
-            continue;
-        portStatus = (UInt16)(st[0] | (st[1] << 8));
-
-        if (!(portStatus & kUSBHubPortStatusEnable)) {
-            EHCI_Log("hub %u port %u not enabled after reset status=%04x",
-                     hubAddr, p, portStatus);
-            continue;
+        if (connected && !child && _hubPortRetries[h][p]) {
+            // the connect debounce interval, USB 2.0 7.1.7.3
+            if (change & kUSBHubPortChangeConnection)
+                IOSleep(100);
+            if (enumerateHubPort(hubAddr, p)) {
+                _hubPortRetries[h][p] = kEHCIHubPortRetries;
+            } else if (--_hubPortRetries[h][p] == 0) {
+                EHCI_Log("hub %u port %u giving up until the device is plugged in again", hubAddr, p);
+            }
         }
-        // a full- or low-speed device talks through the nearest high-speed hub's transaction translator
-        UInt8 h = hubAddr & 0x7fU;
-        if (portStatus & kUSBHubPortStatusHighSpeed) {
-            _addrSpeed[0] = kUSBDeviceSpeedHigh;
-            _addrTTHub[0] = 0;
-            _addrTTPort[0] = 0;
-        } else {
-            _addrSpeed[0] = (portStatus & kUSBHubPortStatusLowSpeed) ? kUSBDeviceSpeedLow : kUSBDeviceSpeedFull;
-            bool hubIsHigh = _addrSpeed[h] == kUSBDeviceSpeedHigh;
-            _addrTTHub[0] = hubIsHigh ? h : _addrTTHub[h];
-            _addrTTPort[0] = hubIsHigh ? (UInt8)p : _addrTTPort[h];
-            EHCI_Log("hub %u port %u %s-speed, split through hub %u port %u", hubAddr, p,
-                     _addrSpeed[0] == kUSBDeviceSpeedLow ? "low" : "full", _addrTTHub[0], _addrTTPort[0]);
-        }
+    }
+}
 
-        UInt8 devClass = 0;
-        IOUSBDevice *dev = addressAndPublishDevice("hub port", p, &devClass);
-        if (!dev)
+// Round-robin over free addresses, so a just-freed address is the last to be handed out again
+// and stale I/O from a driver still tearing down cannot reach a new device
+UInt8 AppleUSBEHCI::allocAddress(void)
+{
+    for (UInt32 i = 0; i < 127; i++) {
+        UInt8 a = _nextAddress++;
+        if (_nextAddress > 127)
+            _nextAddress = 1;
+        if (_addrState[a] != kEHCIAddrFree)
             continue;
+        _addrState[a] = kEHCIAddrReserved;
+        _addrDevice[a] = NULL;
+        _addrParent[a] = 0;
+        _addrParentPort[a] = 0;
+        _hubPortCount[a] = 0;
+        bzero(_intrDataToggle[a], sizeof(_intrDataToggle[a]));
+        bzero(_bulkDataToggle[a], sizeof(_bulkDataToggle[a]));
+        return a;
+    }
+    return 0;
+}
 
-        /* Hubs behind hubs are legal; recursion depth is bounded by the USB
-         * spec's 5-tier limit and in practice by the address space. */
-        if (devClass == kUSBHubClassCode)
-            enumerateHub(dev->GetAddress());
+// Takes a device and everything behind it off the bus. The address is marked free before the
+// device is terminated so a driver still polling it gets kIOReturnNoDevice instead of retrying
+void AppleUSBEHCI::removeDevice(UInt8 address)
+{
+    UInt8 a = address & 0x7fU;
+    if (!a || _addrState[a] == kEHCIAddrFree)
+        return;
+
+    _hubPortCount[a] = 0;
+    for (UInt32 c = 1; c < 128; c++) {
+        if (c != a && _addrState[c] != kEHCIAddrFree && _addrParent[c] == a)
+            removeDevice((UInt8)c);
+    }
+
+    IOUSBDevice *dev = _addrDevice[a];
+    _addrDevice[a] = NULL;
+    _addrState[a] = kEHCIAddrFree;
+    _addrParent[a] = 0;
+    _addrParentPort[a] = 0;
+    EHCI_Log("device %u removed", a);
+    if (dev) {
+        dev->terminate();
+        dev->release();
     }
 }
 
 IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 port,
-                                                   UInt8 *outDeviceClass)
+                                                   UInt8 parentHub, UInt8 *outDeviceClass)
 {
     _addrMaxPacket[0] = _addrSpeed[0] == kUSBDeviceSpeedLow ? 8 : 64;
     IOUSBDeviceDescriptor devdesc;
@@ -1507,9 +1675,13 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     }
 
     UInt8 maxPkt0 = devdesc.bMaxPacketSize0 ? devdesc.bMaxPacketSize0 : 64;
-    UInt8 newAddr = _nextAddress++;
-    if (_nextAddress > 127)
-        _nextAddress = 1;
+    UInt8 newAddr = allocAddress();
+    if (!newAddr) {
+        EHCI_Log("%s %u no free address", where, port);
+        return NULL;
+    }
+    _addrParent[newAddr] = parentHub;
+    _addrParentPort[newAddr] = parentHub ? (UInt8)port : 0;
 
     bzero(&req, sizeof(req));
     req.bmRequestType = 0x00;
@@ -1517,6 +1689,7 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     req.wValue = newAddr;
     if (controlTransfer(0, &req) != kIOReturnSuccess) {
         EHCI_Log("%s %u SET_ADDRESS(%u) failed", where, port, newAddr);
+        _addrState[newAddr] = kEHCIAddrFree;
         return NULL;
     }
     IOSleep(2);
@@ -1528,17 +1701,22 @@ IOUSBDevice *AppleUSBEHCI::addressAndPublishDevice(const char *where, UInt32 por
     IOUSBDevice *dev = CreateAndConfigureDevice(newAddr, _addrSpeed[0], maxPkt0);
     if (!dev) {
         EHCI_Log("%s %u CreateAndConfigureDevice failed", where, port);
+        _addrState[newAddr] = kEHCIAddrFree;
         return NULL;
     }
     if (!dev->attach(this)) {
         dev->release();
+        _addrState[newAddr] = kEHCIAddrFree;
         return NULL;
     }
     if (!dev->start(this)) {
         dev->detach(this);
         dev->release();
+        _addrState[newAddr] = kEHCIAddrFree;
         return NULL;
     }
+    _addrDevice[newAddr] = dev;
+    _addrState[newAddr] = kEHCIAddrLive;
     dev->registerService();
 
     if (dev->SetConfiguration(dev, 1) != kIOReturnSuccess)

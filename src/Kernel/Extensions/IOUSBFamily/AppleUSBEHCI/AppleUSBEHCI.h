@@ -39,6 +39,13 @@ struct EHCISplitIsochTransferDescriptor
     IOPhysicalAddress pPhysical;
 };
 
+// allocation state of a USB address on this controller
+enum {
+    kEHCIAddrFree     = 0,
+    kEHCIAddrReserved = 1,
+    kEHCIAddrLive     = 2,
+};
+
 class AppleUSBEHCI : public IOUSBControllerV3
 {
     OSDeclareDefaultStructors(AppleUSBEHCI)
@@ -142,13 +149,24 @@ protected:
     IOBufferMemoryDescriptor *_intrTDMem;
     EHCIGeneralTransferDescriptorSharedPtr _intrTDPool;
     USBPhysicalAddress32 _intrTDPoolPhys;
-    IOUSBDevice *_portDevices[16];
+    // address of the device on each root port, 0 when none
+    UInt8 _portAddress[16];
     UInt8 _addrMaxPacket[128];
     // per address: kUSBDeviceSpeed*, and for a full- or low-speed device the high-speed hub whose
     // transaction translator carries its split transactions. Address 0 holds the device being addressed
     UInt8 _addrSpeed[128];
     UInt8 _addrTTHub[128];
     UInt8 _addrTTPort[128];
+    // per address: kEHCIAddr* allocation state, the published device (retained), and the hub and
+    // port it hangs off, hub 0 meaning a root port. _hubPortCount is non-zero once a hub is set up
+    UInt8 _addrState[128];
+    IOUSBDevice *_addrDevice[128];
+    UInt8 _addrParent[128];
+    UInt8 _addrParentPort[128];
+    UInt8 _hubPortCount[128];
+    UInt8 _hubPowerGoodMs[128];
+    // enumeration attempts left on a hub port whose device failed to enumerate, refilled on a connect change
+    UInt8 _hubPortRetries[128][16];
     UInt8 _intrDataToggle[128][16];
     // Bulk IN and OUT with the same endpoint number are distinct endpoints with
     // independent toggles, so the direction is part of the key.
@@ -197,8 +215,15 @@ protected:
     void enumThreadLoop(void);
     void enumeratePort(UInt32 port);
     IOUSBDevice *addressAndPublishDevice(const char *where, UInt32 port,
-                                         UInt8 *outDeviceClass);
+                                         UInt8 parentHub, UInt8 *outDeviceClass);
     void enumerateHub(USBDeviceAddress hubAddr);
+    bool enumerateHubPort(USBDeviceAddress hubAddr, UInt8 port);
+    IOReturn hubPortRequest(USBDeviceAddress hubAddr, UInt8 request, UInt16 feature, UInt8 port);
+    bool hubPortStatus(USBDeviceAddress hubAddr, UInt8 port, UInt16 *status, UInt16 *change);
+    void pollHubPorts(USBDeviceAddress hubAddr);
+    UInt8 allocAddress(void);
+    UInt8 childOnHubPort(UInt8 hubAddr, UInt8 port);
+    void removeDevice(UInt8 address);
     UInt32 qhSpeedCaps(USBDeviceAddress address, bool control);
     UInt32 qhSplitCaps(USBDeviceAddress address, bool periodic);
     UInt32 portRead32(UInt32 port);
