@@ -2677,7 +2677,13 @@
               (dropGpuDefaults old.extraPackages) ++ [ mesaVenusDrmBuild userlandBuild gpuAuxFiles
               (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
               radvFiles libdrmAmdgpuBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
-              radeonFirmware iwlwifiFirmwareBuild ];
+              radeonFirmware iwlwifiFirmwareBuild ]
+              # the built-in browser Web on WebKitGTK, with the Nox GTK stack image-wayland has and the libraries
+              # WebKit and GTK load that the stripped base system leaves out, TLS through glib-networking
+              ++ (with pd.x86_64; [ webkitgtk web gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
+                atspi2CoreNox dbusNox glib pcre2 libffi gettext libsoup sqlite libpsl nghttp2 libgcrypt
+                libgpg-error libtasn1 libwebp gdkPixbuf libxml2 pixman fribidi expat gnutls nettle-shared
+                glib-networking ]);
             imageFileName = "puredarwin.img";
             # one disk for every x86 firmware: BIOS through the MBR stages, 64-bit UEFI by BOOTX64.EFI and 32-bit
             # UEFI by BOOTIA32.EFI on the same ESP, each picks its own; the kernel and KC are x86_64 either way
