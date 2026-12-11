@@ -263,6 +263,20 @@ def app_version(bundle):
 COMPAT_EXTRACT = compat.extract
 
 
+# notes on unpacked dmgs by the directory they went to, such as an image that would not detach
+DMG_NOTES = {}
+
+
+def dmg_mounts(disks):
+    """Mount points of the attached disks' volumes, from mount(8): "/dev/disk1s1 on /Volumes/X (hfs, ...)"."""
+    out = []
+    for l in sh(["mount"]).splitlines():
+        m = re.match(r"^(/dev/disk\d+)(s\d+)? on (.+) \([^()]*\)$", l)
+        if m and m.group(1) in disks:
+            out.append(m.group(3))
+    return out
+
+
 class DmgError(Exception):
     """A disk image that would not attach or held no app, recorded as install-failed."""
 
@@ -290,6 +304,12 @@ def dmg_extract(path, dest):
     rows = [l.split("\t") for l in r.stdout.splitlines() if l.startswith("/dev/")]
     disks = sorted({re.sub(r"s\d+$", "", x[0].strip()) for x in rows})
     mounts = [x[2].strip() for x in rows if len(x) > 2 and x[2].strip()]
+    # diskarbitrationd can mount the volume itself under /Volumes first, then hdiutil prints no mount point
+    for _ in range(20):
+        if mounts or r.returncode or not disks:
+            break
+        time.sleep(0.5)
+        mounts = dmg_mounts(disks)
     try:
         if r.returncode or not mounts:
             raise DmgError("dmg: would not attach: " + ((r.stderr or r.stdout).strip() or "no volume mounted")[-300:])
@@ -300,8 +320,14 @@ def dmg_extract(path, dest):
                         shutil.copytree(os.path.join(dp, x), os.path.join(dest, x), symlinks=True)
                 ds[:] = [x for x in ds if not x.endswith(".app")]
     finally:
+        left = []
         for dk in disks:
-            subprocess.run([hd, "detach", "-force", dk], capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+            d = subprocess.run([hd, "detach", "-force", dk], capture_output=True, text=True, errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=120)
+            if d.returncode:
+                left.append(f"{dk} ({(d.stderr or d.stdout).strip()[-120:]})")
+        if left:
+            DMG_NOTES[dest] = "dmg left attached: " + ", ".join(left)
         try:
             os.rmdir(mnt)
         except OSError:
@@ -352,6 +378,9 @@ def main():
 
     if os.uname().sysname != "Darwin":
         sys.exit("pd-selftest: runs on PureDarwin itself, use compat.py or appsweep.py from a host")
+    # the image's Python looks for CA certificates in its build's store path, the system's are in /etc/ssl
+    if os.path.exists("/etc/ssl/cert.pem"):
+        os.environ.setdefault("SSL_CERT_FILE", "/etc/ssl/cert.pem")
     # compat.fetch calls compat.extract, on the device that is the dmg-aware one (only in this process)
     compat.extract = extract
     host = socket.gethostname().split(".")[0] or "puredarwin"
@@ -447,6 +476,9 @@ def main():
                     r["error"] = "crash reports: " + ", ".join(new)
             except Exception as e:
                 r.update(status="skipped", error=f"run failed: {e!r}"[:300])
+        for d, note in DMG_NOTES.items():
+            if bundle and bundle.startswith(d + "/"):
+                r["error"] = (r.get("error", "") + ", " if r.get("error") else "") + note
         results.append(r)
         rec = compat.to_record(app, r, backend, run, date)
         shot = os.path.join(out, r["screenshot"]) if r.get("screenshot") else None
