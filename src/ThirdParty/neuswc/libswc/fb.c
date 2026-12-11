@@ -20,10 +20,10 @@
 #include <wld/wld.h>
 #ifdef PD_VIRTIO_CURSOR
 #include <pd_virgl_shim.h>
+#endif
 
 // how many times GL is tried on the display's own GPU before the session settles for the CPU
 #define GL_START_TRIES 5
-#endif
 
 struct swc_fb swc_fb;
 
