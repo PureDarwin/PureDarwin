@@ -1631,6 +1631,8 @@ let
         cp "$(find ${pd.userlandNox} -name org.puredarwin.wifi-autojoin.plist | head -n 1)" $out/System/Library/LaunchDaemons/
         # DHCP for wired interfaces that appear after boot
         cp "$(find ${pd.userlandNox} -path '*/usr/libexec/pd-net-hotplug' | head -n 1)" $out/usr/libexec/pd-net-hotplug
+        mkdir -p $out/sbin
+        cp "$(find ${pd.userlandNox} -path '*/sbin/ifconfig' | head -n 1)" $out/sbin/ifconfig
         cp "$(find ${pd.userlandNox} -name org.puredarwin.net-hotplug.plist | head -n 1)" $out/System/Library/LaunchDaemons/
       '';
       # the stripped base has zsh but no /bin/sh, which the session script and launchd jobs run under
