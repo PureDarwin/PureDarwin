@@ -238,6 +238,19 @@ def check_launchd():
     return ("PASS" if not bad else "WARN"), (", ".join(f"{b['label']} ({b['status']})" for b in bad) or "no service exited with an error") + f" [{d['domain']} domain]", d
 
 
+def check_sshd():
+    plist = "/System/Library/LaunchDaemons/org.puredarwin.sshd.plist"
+    d = {"installed": os.path.exists("/sbin/sshd"), "job": os.path.exists(plist),
+         "running": "sshd" in running()}
+    d["listening"] = bool(re.search(r"[.:]22\s.*LISTEN", sh(["netstat", "-an", "-p", "tcp"])))
+    if not d["installed"] and not d["job"]:
+        return "FAIL", "no sshd on this image (/sbin/sshd and its launchd job missing)", d
+    if d["running"] and d["listening"]:
+        return "PASS", "sshd running, listening on port 22", d
+    missing = [k for k in ("installed", "job", "running", "listening") if not d[k]]
+    return "FAIL", "sshd not " + ", not ".join(missing), d
+
+
 # ---- apps
 
 def ancestors():
@@ -418,6 +431,7 @@ def main():
     record("boot", check_boot)
     record("crashes", check_crashes, sweep)
     record("launchd", check_launchd)
+    record("sshd", check_sshd)
 
     base = local.screendump(os.path.join(work, "base.ppm"))
     if base:
