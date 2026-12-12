@@ -1,6 +1,7 @@
 // main.m - Image Viewer: a picture on a dark stage, its folder as a strip of thumbnails
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+#include <notify.h>
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
 
@@ -357,6 +358,7 @@ static BOOL isImage(NSString *name)
         return;
     CFPreferencesSetAppValue(CFSTR("DesktopPicture"), (CFStringRef)[self current], CFSTR("org.puredarwin.Dock"));
     CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
+    notify_post("org.puredarwin.Dock.prefs");
 }
 
 - (IBAction)showInFiles:(id)sender

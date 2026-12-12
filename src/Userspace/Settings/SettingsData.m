@@ -51,6 +51,9 @@ void PDSetPref(NSString *domain, NSString *key, id value)
 {
     CFPreferencesSetAppValue((CFStringRef)key, (CFPropertyListRef)value, (CFStringRef)domain);
     CFPreferencesAppSynchronize((CFStringRef)domain);
+    // the Dock re-reads its prefs only when told
+    if ([domain isEqualToString:PDDockDomain])
+        notify_post("org.puredarwin.Dock.prefs");
 }
 
 id PDGlobalPref(NSString *key)

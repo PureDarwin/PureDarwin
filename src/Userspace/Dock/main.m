@@ -25,6 +25,7 @@ uint32_t notify_post(const char *name);
 uint32_t notify_register_check(const char *name, int *out_token);
 uint32_t notify_set_state(int token, uint64_t state64);
 uint32_t notify_cancel(int token);
+uint32_t notify_check(int token, int *check);
 #endif
 
 @interface NSWindow (PDBlur)
@@ -263,15 +264,21 @@ static BOOL magnify = YES;
 
 @implementation DockTipView
 
+// built once: looking a font up by name can read the font files, which a hover must never wait on
 + (NSDictionary *)attributes
 {
-    NSFont *font = [NSFont fontWithName:@"Inter-Regular" size:12];
+    static NSDictionary *attributes;
 
-    if (font == nil)
-        font = [NSFont systemFontOfSize:12];
-    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) {
-        return [NSColor colorWithCalibratedWhite:[a _isDark] ? 0.93 : 0.1 alpha:1];
-    }] };
+    if (attributes == nil) {
+        NSFont *font = [NSFont fontWithName:@"Inter-Regular" size:12];
+
+        if (font == nil)
+            font = [NSFont systemFontOfSize:12];
+        attributes = [@{ NSFontAttributeName: font, NSForegroundColorAttributeName: [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) {
+            return [NSColor colorWithCalibratedWhite:[a _isDark] ? 0.93 : 0.1 alpha:1];
+        }] } retain];
+    }
+    return attributes;
 }
 
 - (void)setText:(NSString *)text
@@ -310,16 +317,16 @@ static BOOL magnify = YES;
     NSArray *_items;
     NSString *_picture;
     NSArray *_extra;
+    int _prefsToken;
 }
 - (void)reopenProcess:(pid_t)pid;
 @end
 
 @implementation DockController
 
-// read fresh each time, Settings writes these from its own process
+// the values as last synchronized, checkPrefs re-reads the file when another process says it changed
 - (id)pref:(NSString *)key
 {
-    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, CFSTR("org.puredarwin.Dock")) autorelease];
 }
 
@@ -453,8 +460,18 @@ static BOOL magnify = YES;
             fixed |= item->path != nil && [item->path isEqualToString:app] && ![_extra containsObject:app];
         if (fixed || [apps containsObject:app] || [app hasPrefix:@"/System/Library/CoreServices/"])
             continue;
-        NSDictionary *info = [[NSBundle bundleWithPath:app] infoDictionary];
-        if ([[info objectForKey:@"LSUIElement"] boolValue] || [[info objectForKey:@"LSBackgroundOnly"] boolValue])
+        // read once per bundle, this runs every second on the thread that draws the bar
+        static NSMutableDictionary *hidden;
+        NSNumber *hide;
+
+        if (hidden == nil)
+            hidden = [[NSMutableDictionary alloc] init];
+        if ((hide = [hidden objectForKey:app]) == nil) {
+            NSDictionary *info = [[NSBundle bundleWithPath:app] infoDictionary];
+            hide = @([[info objectForKey:@"LSUIElement"] boolValue] || [[info objectForKey:@"LSBackgroundOnly"] boolValue]);
+            [hidden setObject:hide forKey:app];
+        }
+        if ([hide boolValue])
             continue;
         [apps addObject:app];
     }
@@ -503,6 +520,7 @@ static BOOL magnify = YES;
 
 - (void)checkPrefs
 {
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
     NSString *picture = [self pref:@"DesktopPicture"] ?: @"Sunset";
     id size = [self pref:@"TileSize"], mag = [self pref:@"Magnify"];
     CGFloat tile = size != nil ? MIN(MAX([size doubleValue], 32), 72) : 48;
@@ -540,6 +558,9 @@ static BOOL magnify = YES;
 
     [self updateRunning:nil];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateRunning:) userInfo:nil repeats:YES];
+
+    // Settings and Image Viewer post this after writing the Dock's prefs, the timer checks it without touching the file
+    notify_register_check("org.puredarwin.Dock.prefs", &_prefsToken);
 }
 
 // a tile shows its dot while a process with the bundle's executable name is alive
@@ -548,12 +569,13 @@ static BOOL magnify = YES;
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
     struct kinfo_proc *procs = NULL;
 
-    if (timer != nil)
-        [self checkPrefs];
     size_t len = 0;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     BOOL changed = NO;
+    int prefsChanged = 0;
 
+    if (timer != nil && _prefsToken != 0 && notify_check(_prefsToken, &prefsChanged) == NOTIFY_STATUS_OK && prefsChanged)
+        [self checkPrefs];
     if (sysctl(mib, 3, NULL, &len, NULL, 0) == 0 && (procs = malloc(len + 16 * sizeof(*procs))) != NULL) {
         len += 16 * sizeof(*procs);
         if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
