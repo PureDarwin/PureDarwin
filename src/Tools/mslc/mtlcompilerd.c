@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // mtlcompilerd: compiles Metal source with mslc for the processes that may not run one themselves (a sandboxed GPU
-// process asks, this daemon does the exec). It keeps the metallibs it builds, one directory per mslc build
+// process asks, this daemon does the exec). It keeps the metallibs it builds and the logs of sources that failed, one
+// directory per mslc build, so a source is compiled once per compiler whatever the outcome
+#include <dirent.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <spawn.h>
@@ -59,6 +62,17 @@ static int slurp(const char *path, uint8_t **data, size_t *length) {
     return 0;
 }
 
+static int unlink_one(const char *path, const struct stat *st, int type, struct FTW *ftw) {
+    (void)st, (void)type, (void)ftw;
+    remove(path);
+    return 0;
+}
+
+// a work directory and whatever mslc left in it
+static void remove_tree(const char *path) {
+    nftw(path, unlink_one, 8, FTW_DEPTH | FTW_PHYS);
+}
+
 static int spit(const char *path, const void *data, size_t length) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     size_t done = 0;
@@ -78,7 +92,7 @@ static int spit(const char *path, const void *data, size_t length) {
 // the metallib for the source, from the cache or from mslc. On failure the text says why
 static kern_return_t compile(const uint8_t *source, size_t source_length, const uint8_t *macros, size_t macros_length,
                              uint8_t **out, size_t *out_length) {
-    char key[33], path[512], dir[300], src[330], mac[330], lib[330], errs[330];
+    char key[33], path[512], failed[512], dir[300], src[330], mac[330], lib[330], errs[330];
     uint8_t *all = malloc(source_length + 1 + macros_length);
     pid_t pid;
     int status = 0, rc, ok = 0;
@@ -96,6 +110,10 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
     snprintf(path, sizeof(path), "%s/%s.metallib", cache, key);
     if (slurp(path, out, out_length) == 0)
         return KERN_SUCCESS;
+    // this mslc failed on it before: the same messages, no new compile
+    snprintf(failed, sizeof(failed), "%s/%s.failed", cache, key);
+    if (slurp(failed, out, out_length) == 0)
+        return KERN_FAILURE;
 
     snprintf(dir, sizeof(dir), "%s/work.XXXXXX", ROOT);
     if (!mkdtemp(dir)) {
@@ -113,6 +131,8 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 1, errs, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    // mslc's temporaries go in the work directory, which goes when the compile is done
+    setenv("TMPDIR", dir, 1);
     rc = posix_spawn(&pid, argv[0], &fa, NULL, (char *const *)argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     *out = NULL;
@@ -139,8 +159,13 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
     }
     if (!ok) {
         // what failed stays in ROOT/failed for whoever fixes mslc: the source, its macros and the messages
-        char kept[400];
+        char kept[400], part[560];
 
+        if (*out) {
+            snprintf(part, sizeof(part), "%s.%d", failed, (int)getpid());
+            if (spit(part, *out, *out_length) == 0 && rename(part, failed) != 0)
+                unlink(part);
+        }
         mkdir(ROOT "/failed", 0755);
         snprintf(kept, sizeof(kept), ROOT "/failed/%s.metal", key);
         spit(kept, source, source_length);
@@ -149,7 +174,7 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
         snprintf(kept, sizeof(kept), ROOT "/failed/%s.log", key);
         spit(kept, *out, *out_length);
     }
-    unlink(src), unlink(mac), unlink(lib), unlink(errs), rmdir(dir);
+    remove_tree(dir);
     return ok ? KERN_SUCCESS : KERN_FAILURE;
 }
 
@@ -225,6 +250,20 @@ int main(void) {
     mkdir(ROOT, 0755);
     snprintf(cache, sizeof(cache), "%s/%s", ROOT, name);
     mkdir(cache, 0755);
+    // work directories a killed compile left, and the caches of older mslc builds, which nothing reads again
+    DIR *d = opendir(ROOT);
+    struct dirent *e;
+
+    while (d && (e = readdir(d))) {
+        char old[400];
+
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "failed") || !strcmp(e->d_name, name))
+            continue;
+        snprintf(old, sizeof(old), "%s/%s", ROOT, e->d_name);
+        remove_tree(old);
+    }
+    if (d)
+        closedir(d);
     for (;;) {
         memset(&msg.head, 0, sizeof(msg.head));
         if (mach_msg(&msg.head, MACH_RCV_MSG, 0, sizeof(msg), service, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) !=

@@ -1609,6 +1609,19 @@ NSData *PDMetalCompileViaService(NSString *source, NSDictionary *macros, NSStrin
     mach_port_deallocate(mach_task_self(), service);
     return nil;
   }
+  // a source the service failed on before in this process fails again without another request
+  static NSMutableDictionary *failures;
+  NSMutableData *request = [NSMutableData dataWithData:src];
+  [request appendData:mac];
+  @synchronized([NSData class]) {
+    if (NSString *known = failures[request]) {
+      *log = known;
+      vm_deallocate(mach_task_self(), buffer, size);
+      mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+      mach_port_deallocate(mach_task_self(), service);
+      return nil;
+    }
+  }
   memcpy((void *)buffer, src.bytes, src.length);
   memcpy((char *)buffer + src.length, mac.bytes, mac.length);
 
@@ -1644,8 +1657,14 @@ NSData *PDMetalCompileViaService(NSString *source, NSDictionary *macros, NSStrin
       vm_deallocate(mach_task_self(), (vm_address_t)m.reply.data.address, m.reply.data.size);
     if (m.reply.result == KERN_SUCCESS)
       result = data;
-    else
+    else {
       *log = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] ?: @"mtlcompilerd: compile failed";
+      @synchronized([NSData class]) {
+        if (!failures)
+          failures = [[NSMutableDictionary alloc] init];
+        failures[request] = *log;
+      }
+    }
   }
   mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
   mach_port_deallocate(mach_task_self(), service);
