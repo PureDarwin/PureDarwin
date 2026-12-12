@@ -6,7 +6,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
-#import <AppKit/NSAlertPanel.h>
+#import <AppKit/NSAlert.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSApplication.h>
 #import <CoreGraphics/CGWindow.h>
 
@@ -71,89 +72,144 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @end
 
+// The legacy alert functions build an NSAlert so they look like every other alert.
+// Buttons are added default, alternate, other; a nil default title means OK.
+static NSAlert *legacyAlert(NSAlertStyle style,NSString *title,NSString *message,NSString *defaultButton,NSString *alternateButton,NSString *otherButton) {
+   NSAlert *alert=[[[NSAlert alloc] init] autorelease];
+
+   [alert setAlertStyle:style];
+   [alert setMessageText:(title!=nil)?title:@""];
+   [alert setInformativeText:(message!=nil)?message:@""];
+   if(defaultButton==nil)
+    defaultButton=NSLocalizedStringFromTableInBundle(@"OK", nil, [NSBundle bundleForClass:[NSAlert class]], @"Default button title for NSAlert");
+   [[alert addButtonWithTitle:defaultButton] setKeyEquivalent:@"\r"];
+   if(alternateButton!=nil)
+    [alert addButtonWithTitle:alternateButton];
+   if(otherButton!=nil)
+    [alert addButtonWithTitle:otherButton];
+   return alert;
+}
+
+// NSAlertFirstButtonReturn and the next two map to the legacy default, alternate and other codes
+static int legacyReturn(NSAlert *alert,NSInteger code) {
+   NSInteger index=code-NSAlertFirstButtonReturn;
+
+   if(index==0)
+    return NSAlertDefaultReturn;
+   if(index==1)
+    return ([[alert buttons] count]==2 || [[alert buttons] count]==3) ? NSAlertAlternateReturn : NSAlertErrorReturn;
+   if(index==2)
+    return NSAlertOtherReturn;
+   return NSAlertErrorReturn;
+}
+
+static int runLegacyAlert(NSAlertStyle style,NSString *title,NSString *message,NSString *defaultButton,NSString *alternateButton,NSString *otherButton) {
+   NSAlert *alert=legacyAlert(style,title,message,defaultButton,alternateButton,otherButton);
+
+   return legacyReturn(alert,[alert runModal]);
+}
+
 int NSRunAlertPanel(NSString *title, NSString *format, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
-   va_list          arguments;
-   NSString        *message;
-   NSPanel         *panel;
-   int              result;
+   va_list   arguments;
+   NSString *message;
 
    va_start(arguments,otherButton);
-
-   message=[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease];
-
-   panel=[[NSAlertPanel alloc] initWithTitle:title message:message defaultButton:defaultButton alternateButton:alternateButton otherButton:otherButton sheet:NO];
-
-   result=[NSApp runModalForWindow:panel];
-
-   [panel release];
-
-   return result;
+   message=(format!=nil)?[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   return runLegacyAlert(NSWarningAlertStyle,title,message,defaultButton,alternateButton,otherButton);
 }
 
 int NSRunInformationalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
+   va_list   arguments;
+   NSString *message;
 
-    // FIXME: should have a different icon
-	va_list          arguments;
-	NSString        *message;
-    
-	va_start(arguments,otherButton);
-	
-	message=[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease];
-    
-    return NSRunAlertPanel(title, msgFormat, defaultButton, alternateButton, otherButton);
+   va_start(arguments,otherButton);
+   message=(msgFormat!=nil)?[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   return runLegacyAlert(NSInformationalAlertStyle,title,message,defaultButton,alternateButton,otherButton);
 }
 
 int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
-    
-    // FIXME: should have a different icon
-    va_list          arguments;
-    NSString        *message;
+   va_list   arguments;
+   NSString *message;
 
-    va_start(arguments,otherButton);
+   va_start(arguments,otherButton);
+   message=(msgFormat!=nil)?[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   return runLegacyAlert(NSCriticalAlertStyle,title,message,defaultButton,alternateButton,otherButton);
+}
 
-    message=[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease];
+// keeps the legacy sheet contract: the delegate gets the sheet window and a legacy return code,
+// didEnd first, then didDismiss once the sheet is off screen
+@interface NSLegacyAlertSheet : NSObject {
+   id    _delegate;
+   SEL   _didEnd;
+   SEL   _didDismiss;
+}
+@end
 
-    return NSRunAlertPanel(title, msgFormat, defaultButton, alternateButton, otherButton);
+@implementation NSLegacyAlertSheet
+
+-initWithDelegate:delegate didEnd:(SEL)didEnd didDismiss:(SEL)didDismiss {
+   [super init];
+   _delegate=delegate;
+   _didEnd=didEnd;
+   _didDismiss=didDismiss;
+   return self;
+}
+
+-(void)alertDidEnd:(NSAlert *)alert returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo {
+   typedef void (*sheetEnd)(id,SEL,NSWindow *,int,void *);
+   NSWindow *sheet=[alert window];
+   int       code=legacyReturn(alert,returnCode);
+
+   if(_didEnd!=NULL && [_delegate respondsToSelector:_didEnd])
+    ((sheetEnd)[_delegate methodForSelector:_didEnd])(_delegate,_didEnd,sheet,code,contextInfo);
+   [sheet orderOut:nil];
+   if(_didDismiss!=NULL && [_delegate respondsToSelector:_didDismiss])
+    ((sheetEnd)[_delegate methodForSelector:_didDismiss])(_delegate,_didDismiss,sheet,code,contextInfo);
+   [self release];
+}
+
+@end
+
+static void beginLegacySheet(NSAlertStyle style,NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window,id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *message) {
+   NSAlert            *alert=legacyAlert(style,title,message,defaultButton,alternateButton,otherButton);
+   NSLegacyAlertSheet *helper=[[NSLegacyAlertSheet alloc] initWithDelegate:modalDelegate didEnd:didEndSelector didDismiss:didDismissSelector];
+
+   if(window==nil){
+    [helper alertDidEnd:alert returnCode:[alert runModal] contextInfo:contextInfo];
+    return;
+   }
+   [alert beginSheetModalForWindow:window modalDelegate:helper didEndSelector:@selector(alertDidEnd:returnCode:contextInfo:) contextInfo:contextInfo];
 }
 
 void NSBeginAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...) {
-   va_list          arguments;
-   NSString        *message;
-   NSPanel         *panel;
+   va_list   arguments;
+   NSString *message;
 
    va_start(arguments,format);
-
-   message=[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease];
-
-   panel=[[[NSAlertPanel alloc] initWithTitle:title message:message defaultButton:defaultButton alternateButton:alternateButton otherButton:otherButton sheet:YES] autorelease];
-
-   [NSApp beginSheet:panel modalForWindow:window modalDelegate:modalDelegate didEndSelector:didEndSelector contextInfo:contextInfo];
+   message=(format!=nil)?[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   beginLegacySheet(NSWarningAlertStyle,title,defaultButton,alternateButton,otherButton,window,modalDelegate,didEndSelector,didDismissSelector,contextInfo,message);
 }
 
-void NSBeginCriticalAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...)
-{
-	// FIXME: should probably have different icon or so
-	
-	va_list          arguments;
-	NSString        *message;
+void NSBeginCriticalAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...) {
+   va_list   arguments;
+   NSString *message;
 
-	va_start(arguments,format);
-	
-	message=[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease];
-	
-	NSBeginAlertSheet(title, defaultButton, alternateButton,otherButton,window, modalDelegate, didEndSelector,didDismissSelector,contextInfo,message);
+   va_start(arguments,format);
+   message=(format!=nil)?[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   beginLegacySheet(NSCriticalAlertStyle,title,defaultButton,alternateButton,otherButton,window,modalDelegate,didEndSelector,didDismissSelector,contextInfo,message);
 }
 
-void NSBeginInformationalAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...)
-{
-	// FIXME: should probably have different icon or so
-	
-	va_list          arguments;
-	NSString        *message;
-	
-	va_start(arguments,format);
-	
-	message=[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease];
-	
-	NSBeginAlertSheet(title, defaultButton, alternateButton,otherButton,window, modalDelegate, didEndSelector,didDismissSelector,contextInfo,message);
+void NSBeginInformationalAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...) {
+   va_list   arguments;
+   NSString *message;
+
+   va_start(arguments,format);
+   message=(format!=nil)?[[[NSString alloc] initWithFormat:format arguments:arguments] autorelease]:nil;
+   va_end(arguments);
+   beginLegacySheet(NSInformationalAlertStyle,title,defaultButton,alternateButton,otherButton,window,modalDelegate,didEndSelector,didDismissSelector,contextInfo,message);
 }

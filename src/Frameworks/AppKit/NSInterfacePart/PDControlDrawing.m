@@ -21,6 +21,10 @@ BOOL PDContextIsFlipped(void) {
    return [[NSGraphicsContext currentContext] isFlipped];
 }
 
+@interface NSWindow (PDKeyAppearance)
+-(BOOL)hasKeyAppearance;
+@end
+
 PDDrawContext PDCurrentDrawContext(NSView *controlView) {
    PDDrawContext c;
    NSWindow *window=[controlView window];
@@ -29,7 +33,8 @@ PDDrawContext PDCurrentDrawContext(NSView *controlView) {
    // the view's own appearance counts too, a toolkit may set it without making it the drawing appearance
    c.dark=[[NSAppearance currentDrawingAppearance] _isDark] || (controlView!=nil && [[controlView effectiveAppearance] _isDark]);
    // a window that is not key draws its controls in grey, a cell outside any window draws as active
-   c.active=(window==nil || [window isKeyWindow] || [window isMainWindow]);
+   // hasKeyAppearance is isKeyWindow unless a subclass says otherwise, an offscreen cell window may claim the active look
+   c.active=(window==nil || [window hasKeyAppearance] || [window isMainWindow]);
    return c;
 }
 
