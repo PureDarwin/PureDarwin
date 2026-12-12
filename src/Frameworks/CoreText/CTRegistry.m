@@ -100,8 +100,9 @@ static bool addAppFont(FcConfig *cfg, const char *path) {
         return FcConfigAppFontAddFile(cfg, (const FcChar8 *)path) == FcTrue;
     set = FcConfigGetFonts(cfg, FcSetApplication);
     if (set == NULL) {
-        // adding a folder makes the application set even when the folder is missing, this one always is
-        FcConfigAppFontAddDir(cfg, (const FcChar8 *)CT_MEMORY_FONT_PREFIX);
+        // adding a file makes the application set even when the file is missing, this one always is. Not a
+        // folder: fontconfig would scan it and try to write a cache for it, which fails in a sandbox
+        FcConfigAppFontAddFile(cfg, (const FcChar8 *)CT_MEMORY_FONT_PREFIX);
         set = FcConfigGetFonts(cfg, FcSetApplication);
     }
     if (set == NULL || CTOpenFTFace(path, -1, &ft) != 0)
@@ -345,13 +346,18 @@ static FcConfig *config(void) {
         registryConfig = FcInitLoadConfigAndFonts();
         if (registryConfig == NULL)
             registryConfig = FcConfigCreate();
+        struct stat st;
+
+        // only folders that exist: fontconfig writes a cache even for a missing one
         for (int i = 0; i < 2; i++)
-            FcConfigAppFontAddDir(registryConfig, (const FcChar8 *)dirs[i]);
+            if (stat(dirs[i], &st) == 0)
+                FcConfigAppFontAddDir(registryConfig, (const FcChar8 *)dirs[i]);
         if (home != NULL) {
             char user[1024];
 
             snprintf(user, sizeof(user), "%s/Library/Fonts", home);
-            FcConfigAppFontAddDir(registryConfig, (const FcChar8 *)user);
+            if (stat(user, &st) == 0)
+                FcConfigAppFontAddDir(registryConfig, (const FcChar8 *)user);
         }
     }
     return registryConfig;
