@@ -20,9 +20,9 @@ static vfstable_t ext4_vfsconf;
 
 /*
  * Mount-wide metadata lock. See the em_fs_lock comment in ext4.h for the
- * recursion/deadlock rules. Unlocking the outermost hold commits the open
- * journal transaction, so a whole vnop's metadata writes become one atomic
- * journal record.
+ * recursion/deadlock rules. Unlocking the outermost hold hands a due journal
+ * transaction to the committer, so a whole vnop's metadata writes stay one
+ * atomic journal record.
  */
 void
 ext4_fs_lock_tagged(struct ext4mount *emp, const char *who)
@@ -36,20 +36,26 @@ ext4_fs_lock_tagged(struct ext4mount *emp, const char *who)
 	if (emp->em_lock_depth == 1) {
 		emp->em_lock_owner = IOThreadSelf();
 		emp->em_lock_owner_tag = who;
+		ext4_jnl_make_room(emp);
 	}
 }
 
 static void
 ext4_fs_unlock_common(struct ext4mount *emp, int may_commit)
 {
-	if (may_commit && emp->em_lock_depth == 1 && ext4_jnl_should_commit(emp))
-		(void)ext4_jnl_commit(emp);
+	int kick = 0;
+
+	if (may_commit && emp->em_lock_depth == 1)
+		kick = ext4_jnl_rotate_if_due(emp);
 	emp->em_lock_depth--;
 	if (emp->em_lock_depth == 0) {
 		emp->em_lock_owner = NULL;
 		emp->em_lock_owner_tag = NULL;
 	}
 	IORecursiveLockUnlock((IORecursiveLock *)emp->em_fs_lock);
+	// the journal write runs unlocked so other vnops keep going meanwhile
+	if (kick)
+		ext4_jnl_kick(emp);
 }
 
 void
@@ -233,6 +239,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	sfs->f_fsid.val[1] = (int32_t)vfs_typenum(mp);
 	strlcpy(sfs->f_fstypename, "ext4", sizeof(sfs->f_fstypename));
 
+	ext4_jnl_start(emp);
 	E4LOG("mount ok, dev 0x%x", emp->em_dev);
 	return 0;
 
@@ -383,10 +390,7 @@ ext4_sync(struct mount *mp, int waitfor, vfs_context_t ctx)
 	(void)vnode_iterate(mp, 0, ext4_sync_callback, &waitfor);
 	if (emp) {
 		/* periodic syncer: flush the batched journal txn too */
-		ext4_fs_lock(emp);
 		(void)ext4_jnl_commit(emp);
-		emp->em_lock_depth--;
-		IORecursiveLockUnlock((IORecursiveLock *)emp->em_fs_lock);
 	}
 	if (emp && emp->em_devvp)
 		(void)VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE, NULL, FWRITE, ctx);

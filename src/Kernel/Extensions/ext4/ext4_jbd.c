@@ -10,6 +10,10 @@
 #include <sys/vnode.h>
 #include <sys/errno.h>
 #include <sys/kernel.h>
+#include <kern/thread.h>
+#include <kern/clock.h>
+#include <IOKit/IOLocks.h>
+#include <IOKit/IOLib.h>
 #include <string.h>
 
 #define JBD2_MAGIC              0xc03b3998u
@@ -97,32 +101,45 @@ struct jbd2_revoke_header {
 	uint32_t r_count;
 } __attribute__((packed));
 
-/* one deferred metadata block in the open transaction */
+/* one deferred metadata block in a transaction */
 struct e4j_txblk {
 	uint64_t pblk;
 	char    *data;          /* em_blocksize bytes */
 };
 
-#define E4J_MAX_TX_BLOCKS 128   /* per-vnop metadata writes; loudly enforced */
-
+/* Open txn j_tx (under em_fs_lock) and committing txn j_ctx, written without em_fs_lock and immutable until
+ * cleared. Lock order em_fs_lock -> j_cmtx -> j_ctx_lock; the committer never takes em_fs_lock or a cached buf. */
 struct e4jnl {
 	struct ext4_inode j_inode;   /* journal inode (s_journal_inum) */
 	ino_t     j_ino;
 	uint32_t  j_maxlen;          /* journal length in fs blocks */
 	uint32_t  j_first;           /* first log block (usually 1) */
-	uint32_t  j_sequence;        /* next transaction sequence */
+	uint32_t  j_sequence;        /* next on-disk sequence (j_cmtx) */
 	uint32_t  j_features;        /* jsb s_feature_incompat */
 	uint32_t  j_csum_seed;       /* crc32c(~0, jsb uuid) */
 	int       j_csum3;           /* CSUM_V3 in effect */
 	uint64_t *j_map;             /* journal lblk -> fs pblk (j_maxlen entries) */
-	/* open transaction */
-	struct e4j_txblk j_tx[E4J_MAX_TX_BLOCKS];
-	uint32_t  j_tx_count;
+	char     *j_sb;              /* in-core journal superblock (j_cmtx) */
+	uint32_t  j_sb_start;        /* jsb (start,seq) last written to disk */
+	uint32_t  j_sb_seq;
+	int       j_sb_unflushed;    /* that jsb write may still sit in the device cache */
+	uint32_t  j_tx_limit;        /* most blocks one txn can hold in the log */
+	/* open transaction (em_fs_lock) */
+	struct e4j_txblk *j_tx;
+	uint32_t  j_tx_count, j_tx_cap;
 	uint64_t  j_tx_first_us;     /* microuptime when the txn opened */
-	uint32_t  j_sb_start;        /* jsb (start,seq) last written to disk - */
-	uint32_t  j_sb_seq;          /*   lets commit skip the redundant re-mark */
-	int       j_tx_overflow;     /* txn exceeded E4J_MAX_TX_BLOCKS: fall back
-	                                to write-through for the rest (logged) */
+	/* committing transaction (membership under j_ctx_lock) */
+	struct e4j_txblk *j_ctx;
+	uint32_t  j_ctx_count, j_ctx_cap;
+	uint64_t  j_last_tid;        /* tid given to the last rotated txn */
+	uint64_t  j_ctx_tid;         /* tid of j_ctx */
+	uint64_t  j_done_tid;        /* every tid <= this is on disk */
+	IOLock   *j_ctx_lock;
+	IOLock   *j_cmtx;            /* serialises commits */
+	/* commit thread: vnops only wake it, so no syscall pays for a commit it did not ask for */
+	IOLock   *j_kick_lock;       /* leaf lock for the three flags below */
+	int       j_kick, j_exit, j_exited;
+	int       j_has_thread;
 };
 
 static int e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j,
@@ -138,44 +155,86 @@ e4j_flush_device(struct ext4mount *emp)
 	vfs_context_rele(ctx);
 }
 
-/* Read/write one journal block (journal-file logical block jlblk). */
+/* Journal and checkpoint I/O on private bufs, outside the devvp buffer cache. */
+#define E4J_IO_BATCH 2
+
+struct e4j_io {
+	buf_t  bp[E4J_IO_BATCH];
+	char  *own[E4J_IO_BATCH];    /* scratch block freed when its I/O is done */
+	int    n;
+	int    error;
+};
+
+static int
+e4j_io_wait(struct ext4mount *emp, struct e4j_io *io)
+{
+	int i;
+
+	for (i = 0; i < io->n; i++) {
+		int e = buf_biowait(io->bp[i]);
+		if (e != 0 && io->error == 0)
+			io->error = e;
+		buf_free(io->bp[i]);
+		if (io->own[i] != NULL)
+			_FREE(io->own[i], M_TEMP);
+	}
+	(void)emp;
+	io->n = 0;
+	return io->error;
+}
+
+static void
+e4j_io_start(struct ext4mount *emp, struct e4j_io *io, uint64_t pblk,
+    char *data, char *own, int rd)
+{
+	daddr64_t devblk = (daddr64_t)(pblk *
+	    ((uint64_t)emp->em_blocksize / emp->em_dev_bsize));
+	buf_t bp;
+
+	if (io->n == E4J_IO_BATCH)
+		(void)e4j_io_wait(emp, io);
+	bp = buf_alloc(emp->em_devvp);
+	buf_setblkno(bp, devblk);
+	buf_setlblkno(bp, devblk);
+	buf_setcount(bp, emp->em_blocksize);
+	buf_setsize(bp, emp->em_blocksize);
+	buf_setdataptr(bp, (uintptr_t)data);
+	if (rd)
+		buf_setflags(bp, B_READ);
+	else
+		vnode_startwrite(emp->em_devvp);
+	(void)VNOP_STRATEGY(bp);   /* failures complete through biodone */
+	io->bp[io->n] = bp;
+	io->own[io->n] = own;
+	io->n++;
+}
+
+/* Read one journal block (journal-file logical block jlblk). */
 static int
 e4j_read(struct ext4mount *emp, struct e4jnl *j, uint32_t jlblk, char *out)
 {
-	buf_t bp = NULL;
-	int error;
+	struct e4j_io io = { .n = 0, .error = 0 };
 
 	if (jlblk >= j->j_maxlen || j->j_map[jlblk] == 0)
 		return EIO;
-	error = ext4_blkread(emp, j->j_map[jlblk], &bp);
-	if (error)
-		return error;
-	memcpy(out, (char *)buf_dataptr(bp), emp->em_blocksize);
-	buf_brelse(bp);
+	e4j_io_start(emp, &io, j->j_map[jlblk], out, NULL, 1);
+	return e4j_io_wait(emp, &io);
+}
+
+// queue a journal block write; own (may be NULL) is freed after the I/O
+static int
+e4j_write(struct ext4mount *emp, struct e4jnl *j, struct e4j_io *io,
+    uint32_t jlblk, char *data, char *own)
+{
+	if (jlblk >= j->j_maxlen || j->j_map[jlblk] == 0) {
+		if (own != NULL)
+			_FREE(own, M_TEMP);
+		return EIO;
+	}
+	e4j_io_start(emp, io, j->j_map[jlblk], data, own, 0);
 	return 0;
 }
 
-static int
-e4j_write(struct ext4mount *emp, struct e4jnl *j, uint32_t jlblk,
-    const char *data)
-{
-	buf_t bp = NULL;
-	int error;
-
-	if (jlblk >= j->j_maxlen || j->j_map[jlblk] == 0)
-		return EIO;
-	error = ext4_blkread(emp, j->j_map[jlblk], &bp);
-	if (error)
-		return error;
-	memcpy((char *)buf_dataptr(bp), data, emp->em_blocksize);
-	/* async issue: commit's DKIOCSYNCHRONIZECACHE is the ordering
-	 * barrier (the AHCI path executes queued writes before the flush),
-	 * so there is no reason to stall per block. jsb writes (e4j_write_jsb
-	 * -> e4j_write) share this: the flush after them orders them too. */
-	return buf_bawrite(bp);
-}
-
-/* Write a whole fs block in place (used by replay and checkpoint). */
 static int
 e4j_write_fs_block(struct ext4mount *emp, uint64_t pblk, const char *data)
 {
@@ -186,7 +245,8 @@ e4j_write_fs_block(struct ext4mount *emp, uint64_t pblk, const char *data)
 	if (error)
 		return error;
 	memcpy((char *)buf_dataptr(bp), data, emp->em_blocksize);
-	return buf_bawrite(bp);   /* async; flush after the batch is the barrier */
+	// synchronous: the jsb that marks the journal clean goes out on a private buf after these
+	return buf_bwrite(bp);
 }
 
 struct e4j_revoke {
@@ -392,23 +452,16 @@ out:
 	return error;
 }
 
+// write the in-core jsb with a new (start, sequence) and wait for it
 static int
 e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
     uint32_t sequence)
 {
+	struct e4j_io io = { .n = 0, .error = 0 };
+	struct jbd2_superblock *sb = (struct jbd2_superblock *)j->j_sb;
 	char *blk;
-	struct jbd2_superblock *sb;
 	int error;
 
-	blk = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
-	if (blk == NULL)
-		return ENOMEM;
-	error = e4j_read(emp, j, 0, blk);
-	if (error) {
-		_FREE(blk, M_TEMP);
-		return error;
-	}
-	sb = (struct jbd2_superblock *)blk;
 	sb->s_start = to_be32(start);
 	sb->s_sequence = to_be32(sequence);
 	sb->s_errno = 0;
@@ -417,9 +470,77 @@ e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 		sb->s_checksum = 0;
 		sb->s_checksum = to_be32(ext4_crc32c(~0u, sb, sizeof(*sb)));
 	}
-	error = e4j_write(emp, j, 0, blk);
-	_FREE(blk, M_TEMP);
+	blk = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
+	if (blk == NULL)
+		return ENOMEM;
+	memcpy(blk, j->j_sb, emp->em_blocksize);
+	error = e4j_write(emp, j, &io, 0, blk, blk);
+	if (error == 0)
+		error = e4j_io_wait(emp, &io);
+	if (error == 0) {
+		j->j_sb_start = start;
+		j->j_sb_seq = sequence;
+	}
+	j->j_sb_unflushed = 1;
 	return error;
+}
+
+static int e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j);
+
+// the commit thread: writes each rotated txn, never holds em_fs_lock
+static void
+e4j_thread(void *arg, wait_result_t wr)
+{
+	struct ext4mount *emp = (struct ext4mount *)arg;
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	(void)wr;
+	for (;;) {
+		uint64_t deadline;
+
+		IOLockLock(j->j_kick_lock);
+		// a kick, or once a second to commit a txn that aged while no vnop came to rotate it
+		clock_interval_to_deadline(1, NSEC_PER_SEC, &deadline);
+		if (!j->j_kick && !j->j_exit)
+			(void)IOLockSleepDeadline(j->j_kick_lock, &j->j_kick, deadline, THREAD_UNINT);
+		if (j->j_exit) {
+			j->j_exited = 1;
+			IOLockWakeup(j->j_kick_lock, &j->j_exited, false);
+			IOLockUnlock(j->j_kick_lock);
+			break;
+		}
+		j->j_kick = 0;
+		IOLockUnlock(j->j_kick_lock);
+		if (j->j_tx_count != 0 && j->j_ctx_count == 0) {
+			ext4_fs_lock(emp);
+			(void)ext4_jnl_rotate_if_due(emp);
+			ext4_fs_unlock_nocommit(emp);
+		}
+		IOLockLock(j->j_cmtx);
+		(void)e4j_commit_ctx(emp, j);
+		IOLockUnlock(j->j_cmtx);
+	}
+	thread_terminate(current_thread());
+}
+
+static void
+e4j_free(struct e4jnl *j)
+{
+	if (j->j_map)
+		_FREE(j->j_map, M_TEMP);
+	if (j->j_sb)
+		_FREE(j->j_sb, M_TEMP);
+	if (j->j_tx)
+		_FREE(j->j_tx, M_TEMP);
+	if (j->j_ctx)
+		_FREE(j->j_ctx, M_TEMP);
+	if (j->j_ctx_lock)
+		IOLockFree(j->j_ctx_lock);
+	if (j->j_cmtx)
+		IOLockFree(j->j_cmtx);
+	if (j->j_kick_lock)
+		IOLockFree(j->j_kick_lock);
+	_FREE(j, M_TEMP);
 }
 
 int
@@ -484,7 +605,9 @@ ext4_jnl_mount(struct ext4mount *emp)
 	error = e4j_read(emp, j, 0, blk);
 	if (error)
 		goto fail;
-	jsb = (struct jbd2_superblock *)blk;
+	j->j_sb = blk;
+	blk = NULL;
+	jsb = (struct jbd2_superblock *)j->j_sb;
 	if (be32(jsb->s_header.h_magic) != JBD2_MAGIC ||
 	    (be32(jsb->s_header.h_blocktype) != JBD2_SUPERBLOCK_V1 &&
 	     be32(jsb->s_header.h_blocktype) != JBD2_SUPERBLOCK_V2)) {
@@ -531,9 +654,35 @@ ext4_jnl_mount(struct ext4mount *emp)
 			E4LOG("journal replay failed: %d", error);
 			goto fail;
 		}
+		// the superblock read before replay is stale: counts and the orphan list head come from the replayed one
+		error = ext4_read_super(emp);
+		if (error)
+			goto fail;
 	}
 
-	_FREE(blk, M_TEMP);
+	/* the largest txn whose descriptors, data and commit block fit the log */
+	{
+		uint32_t per = (emp->em_blocksize - sizeof(struct jbd2_header) - 16 -
+		    (j->j_csum3 ? 4 : 0)) / (uint32_t)e4j_tag_size(j);
+		uint32_t usable = j->j_maxlen - j->j_first - 1;
+
+		j->j_tx_limit = usable - (usable + per) / (per + 1) - 1;
+	}
+#ifdef E4J_TX_LIMIT_TEST
+	j->j_tx_limit = E4J_TX_LIMIT_TEST;   // the crash harness forces the journal-full path
+#endif
+	j->j_tx_cap = j->j_ctx_cap = 64;
+	j->j_tx = (struct e4j_txblk *)_MALLOC(sizeof(*j->j_tx) * j->j_tx_cap,
+	    M_TEMP, M_WAITOK | M_ZERO);
+	j->j_ctx = (struct e4j_txblk *)_MALLOC(sizeof(*j->j_ctx) * j->j_ctx_cap,
+	    M_TEMP, M_WAITOK | M_ZERO);
+	j->j_ctx_lock = IOLockAlloc();
+	j->j_cmtx = IOLockAlloc();
+	j->j_kick_lock = IOLockAlloc();
+	if (!j->j_tx || !j->j_ctx || !j->j_ctx_lock || !j->j_cmtx || !j->j_kick_lock) {
+		error = ENOMEM;
+		goto fail;
+	}
 
 	/* Mark the fs "journal in use" the way real ext4 does: the RECOVER
 	 * incompat flag tells e2fsck/other implementations to run journal
@@ -550,14 +699,26 @@ ext4_jnl_mount(struct ext4mount *emp)
 fail:
 	if (blk)
 		_FREE(blk, M_TEMP);
-	if (j) {
-		if (j->j_map)
-			_FREE(j->j_map, M_TEMP);
-		_FREE(j, M_TEMP);
-	}
+	if (j)
+		e4j_free(j);
 	return error;
 }
 
+// start the commit thread once mount-time repairs, which run without em_fs_lock, are done
+void
+ext4_jnl_start(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	thread_t thr;
+
+	// without the thread a kick commits on the unlocking thread, as before
+	if (j != NULL && !j->j_has_thread && kernel_thread_start(e4j_thread, emp, &thr) == KERN_SUCCESS) {
+		j->j_has_thread = 1;
+		thread_deallocate(thr);
+	}
+}
+
+/* Commit everything (no concurrency at unmount), then mark the journal clean. */
 void
 ext4_jnl_unmount(struct ext4mount *emp)
 {
@@ -566,7 +727,14 @@ ext4_jnl_unmount(struct ext4mount *emp)
 
 	if (j == NULL)
 		return;
-	/* flush any still-open batched txn, then mark the journal clean */
+	if (j->j_has_thread) {
+		IOLockLock(j->j_kick_lock);
+		j->j_exit = 1;
+		IOLockWakeup(j->j_kick_lock, &j->j_kick, false);
+		while (!j->j_exited)
+			IOLockSleep(j->j_kick_lock, &j->j_exited, THREAD_UNINT);
+		IOLockUnlock(j->j_kick_lock);
+	}
 	(void)ext4_jnl_commit(emp);
 	(void)e4j_write_jsb(emp, j, 0, j->j_sequence);
 	/* clean unmount: drop the RECOVER flag (write-through, journal off) */
@@ -574,15 +742,14 @@ ext4_jnl_unmount(struct ext4mount *emp)
 	emp->em_sb.s_feature_incompat =
 	    le32(le32(emp->em_sb.s_feature_incompat) & ~EXT4_FEATURE_INCOMPAT_RECOVER);
 	(void)ext4_write_super(emp);
-	emp->em_jnl = j;
 	e4j_flush_device(emp);
 	for (i = 0; i < j->j_tx_count; i++)
 		if (j->j_tx[i].data)
 			_FREE(j->j_tx[i].data, M_TEMP);
-	if (j->j_map)
-		_FREE(j->j_map, M_TEMP);
-	_FREE(j, M_TEMP);
-	emp->em_jnl = NULL;
+	for (i = 0; i < j->j_ctx_count; i++)
+		if (j->j_ctx[i].data)
+			_FREE(j->j_ctx[i].data, M_TEMP);
+	e4j_free(j);
 }
 
 /*
@@ -595,19 +762,383 @@ ext4_jnl_unmount(struct ext4mount *emp)
 #define E4J_COMMIT_BLOCKS   64
 #define E4J_COMMIT_AGE_US   1000000ull
 
+static uint64_t
+e4j_now_us(void)
+{
+	struct timeval tv;
+
+	microuptime(&tv);
+	return (uint64_t)tv.tv_sec * 1000000ull + (uint64_t)tv.tv_usec;
+}
+
+// caller holds em_fs_lock; a commit still in flight defers the next one
 int
 ext4_jnl_should_commit(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
-	struct timeval tv;
 
-	if (j == NULL || (j->j_tx_count == 0 && !j->j_tx_overflow))
+	if (j == NULL || j->j_tx_count == 0 || j->j_ctx_count != 0)
 		return 0;
-	if (j->j_tx_overflow || j->j_tx_count >= E4J_COMMIT_BLOCKS)
+	if (j->j_tx_count >= E4J_COMMIT_BLOCKS)
 		return 1;
-	microuptime(&tv);
-	return ((uint64_t)tv.tv_sec * 1000000ull + (uint64_t)tv.tv_usec) -
-	    j->j_tx_first_us >= E4J_COMMIT_AGE_US;
+	return e4j_now_us() - j->j_tx_first_us >= E4J_COMMIT_AGE_US;
+}
+
+// caller holds em_fs_lock: the open txn becomes the committing one; 1 if it did
+static int
+e4j_rotate(struct e4jnl *j)
+{
+	struct e4j_txblk *t;
+	uint32_t cap;
+
+	if (j->j_tx_count == 0)
+		return 0;
+	IOLockLock(j->j_ctx_lock);
+	if (j->j_ctx_count != 0) {
+		IOLockUnlock(j->j_ctx_lock);
+		return 0;
+	}
+	t = j->j_ctx;
+	cap = j->j_ctx_cap;
+	j->j_ctx = j->j_tx;
+	j->j_ctx_cap = j->j_tx_cap;
+	j->j_ctx_count = j->j_tx_count;
+	j->j_ctx_tid = ++j->j_last_tid;
+	j->j_tx = t;
+	j->j_tx_cap = cap;
+	j->j_tx_count = 0;
+	IOLockUnlock(j->j_ctx_lock);
+	return 1;
+}
+
+/* Write j_ctx: jsb -> descriptors + data -> flush -> commit block -> flush -> checkpoint -> flush -> jsb seq+1.
+ * The caller holds j_cmtx only. */
+static int
+e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
+{
+	struct e4j_io io = { .n = 0, .error = 0 };
+	struct e4j_txblk *tx = j->j_ctx;
+	uint32_t count = j->j_ctx_count;
+	uint32_t bs = emp->em_blocksize;
+	uint32_t seq, jblk, i, done;
+	char *blk;
+	int error = 0;
+
+	if (count == 0)
+		return 0;
+	seq = j->j_sequence;
+
+	/* mark journal dirty: expect txn `seq` at j_first */
+	if (j->j_sb_start != j->j_first || j->j_sb_seq != seq) {
+		error = e4j_write_jsb(emp, j, j->j_first, seq);
+		if (error)
+			goto out;
+	}
+	// the jsb must be stable before the log is overwritten: a cached jsb naming the older txn
+	// would replay that txn over a half-written new one
+	if (j->j_sb_unflushed) {
+		e4j_flush_device(emp);
+		j->j_sb_unflushed = 0;
+	}
+
+	/* descriptor(s) + data */
+	jblk = j->j_first;
+	done = 0;
+	while (done < count) {
+		struct jbd2_header *h;
+		uint32_t limit = bs - (j->j_csum3 ? 4 : 0);
+		uint32_t p = sizeof(struct jbd2_header);
+		uint32_t first_in_desc = done;
+		uint32_t ntags = 0;
+		int tagsz = e4j_tag_size(j);
+
+		blk = (char *)_MALLOC(bs, M_TEMP, M_WAITOK | M_ZERO);
+		if (blk == NULL) {
+			error = ENOMEM;
+			goto out;
+		}
+		h = (struct jbd2_header *)blk;
+		h->h_magic = to_be32(JBD2_MAGIC);
+		h->h_blocktype = to_be32(JBD2_DESCRIPTOR_BLOCK);
+		h->h_sequence = to_be32(seq);
+
+		/* fill tags (first tag carries a 16-byte null uuid) */
+		while (done < count) {
+			uint32_t need = (uint32_t)tagsz + (ntags == 0 ? 16 : 0);
+			uint32_t flags;
+			uint64_t tgt;
+			int escape;
+
+			if (p + need > limit)
+				break;
+			tgt = tx[done].pblk;
+			escape = (be32(*(uint32_t *)tx[done].data) == JBD2_MAGIC);
+			flags = (ntags == 0 ? 0 : JBD2_FLAG_SAME_UUID) |
+			    (escape ? JBD2_FLAG_ESCAPE : 0);
+			if (done + 1 == count ||
+			    p + need + (uint32_t)tagsz > limit)
+				flags |= JBD2_FLAG_LAST_TAG;
+
+			if (j->j_csum3) {
+				struct jbd2_block_tag3 *t = (void *)(blk + p);
+				uint32_t seq_be = to_be32(seq);
+				uint32_t csum;
+
+				t->t_blocknr = to_be32((uint32_t)tgt);
+				t->t_blocknr_high = to_be32((uint32_t)(tgt >> 32));
+				t->t_flags = to_be32(flags);
+				csum = ext4_crc32c(j->j_csum_seed, &seq_be, 4);
+				if (escape) {
+					/* checksum covers the escaped (zeroed-
+					 * magic) image that lands on disk */
+					char tmp[4] = {0, 0, 0, 0};
+					csum = ext4_crc32c(csum, tmp, 4);
+					csum = ext4_crc32c(csum, tx[done].data + 4,
+					    bs - 4);
+				} else {
+					csum = ext4_crc32c(csum, tx[done].data, bs);
+				}
+				t->t_checksum = to_be32(csum);
+			} else {
+				struct jbd2_block_tag *t = (void *)(blk + p);
+				t->t_blocknr = to_be32((uint32_t)tgt);
+				t->t_checksum = 0;
+				t->t_flags = OSSwapHostToBigInt16((uint16_t)flags);
+				if (j->j_features & JBD2_FEATURE_INCOMPAT_64BIT)
+					*(uint32_t *)(blk + p + sizeof(*t)) =
+					    to_be32((uint32_t)(tgt >> 32));
+			}
+			p += (uint32_t)tagsz;
+			if (ntags == 0)
+				p += 16;   /* null uuid already zeroed */
+			ntags++;
+			done++;
+			if (flags & JBD2_FLAG_LAST_TAG)
+				break;
+		}
+
+		if (j->j_csum3) {
+			uint32_t csum;
+			*(uint32_t *)(blk + bs - 4) = 0;
+			csum = ext4_crc32c(j->j_csum_seed, blk, bs);
+			*(uint32_t *)(blk + bs - 4) = to_be32(csum);
+		}
+
+		error = e4j_write(emp, j, &io, jblk, blk, blk);
+		if (error)
+			goto out;
+		jblk = e4j_wrap(j, jblk + 1);
+
+		/* data blocks for this descriptor */
+		for (i = first_in_desc; i < done; i++) {
+			char *src = tx[i].data;
+			if (be32(*(uint32_t *)src) == JBD2_MAGIC) {
+				char *esc = (char *)_MALLOC(bs, M_TEMP, M_WAITOK);
+				if (esc == NULL) {
+					error = ENOMEM;
+					goto out;
+				}
+				memcpy(esc, src, bs);
+				memset(esc, 0, 4);
+				error = e4j_write(emp, j, &io, jblk, esc, esc);
+			} else {
+				error = e4j_write(emp, j, &io, jblk, src, NULL);
+			}
+			if (error)
+				goto out;
+			jblk = e4j_wrap(j, jblk + 1);
+		}
+	}
+	error = e4j_io_wait(emp, &io);
+	if (error)
+		goto out;
+	e4j_flush_device(emp);
+
+	/* commit block, only once everything it vouches for is stable */
+	{
+		struct jbd2_commit_header *c;
+
+		blk = (char *)_MALLOC(bs, M_TEMP, M_WAITOK | M_ZERO);
+		if (blk == NULL) {
+			error = ENOMEM;
+			goto out;
+		}
+		c = (struct jbd2_commit_header *)blk;
+		c->h_header.h_magic = to_be32(JBD2_MAGIC);
+		c->h_header.h_blocktype = to_be32(JBD2_COMMIT_BLOCK);
+		c->h_header.h_sequence = to_be32(seq);
+		if (j->j_csum3 ||
+		    (j->j_features & JBD2_FEATURE_INCOMPAT_CSUM_V2)) {
+			c->h_chksum[0] = 0;
+			c->h_chksum[0] = to_be32(
+			    ext4_crc32c(j->j_csum_seed, blk, bs));
+		}
+		error = e4j_write(emp, j, &io, jblk, blk, blk);
+		if (error == 0)
+			error = e4j_io_wait(emp, &io);
+		if (error)
+			goto out;
+	}
+	e4j_flush_device(emp);
+
+	/* checkpoint: apply in place */
+	for (i = 0; i < count; i++)
+		e4j_io_start(emp, &io, tx[i].pblk, tx[i].data, NULL, 0);
+	error = e4j_io_wait(emp, &io);
+	if (error) {
+		E4LOG("checkpoint failed: %d (journal has the data; replay "
+		    "will repair)", error);
+		goto out;
+	}
+	e4j_flush_device(emp);
+
+	/* advance sequence; s_start stays j_first (replay decides by
+	 * sequence match, and re-applying a checkpointed txn is idempotent) */
+	j->j_sequence = seq + 1;
+	(void)e4j_write_jsb(emp, j, j->j_first, j->j_sequence);
+
+	emp->em_stats.jnl_commits++;
+
+out:
+	(void)e4j_io_wait(emp, &io);
+	IOLockLock(j->j_ctx_lock);
+	for (i = 0; i < count; i++) {
+		_FREE(tx[i].data, M_TEMP);
+		tx[i].data = NULL;
+	}
+	j->j_ctx_count = 0;
+	j->j_done_tid = j->j_ctx_tid;
+	IOLockUnlock(j->j_ctx_lock);
+	if (error)
+		E4LOG("journal commit failed: %d", error);
+	return error;
+}
+
+// a txn was rotated: the commit thread writes it, the caller (without em_fs_lock) goes on
+void
+ext4_jnl_kick(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	if (j == NULL)
+		return;
+	if (!j->j_has_thread) {
+		IOLockLock(j->j_cmtx);
+		(void)e4j_commit_ctx(emp, j);
+		IOLockUnlock(j->j_cmtx);
+		return;
+	}
+	IOLockLock(j->j_kick_lock);
+	j->j_kick = 1;
+	IOLockWakeup(j->j_kick_lock, &j->j_kick, false);
+	IOLockUnlock(j->j_kick_lock);
+}
+
+// caller holds em_fs_lock at depth 1: rotate if due, then ext4_jnl_kick after unlocking
+int
+ext4_jnl_rotate_if_due(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	if (!ext4_jnl_should_commit(emp))
+		return 0;
+	return e4j_rotate(j);
+}
+
+/* Make every metadata change logged so far durable, waiting without em_fs_lock; a caller that already
+ * holds it commits under it, safe because the committer never needs em_fs_lock or a cached buf. */
+int
+ext4_jnl_commit(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	uint64_t target, done;
+	int error = 0, e, idle;
+
+	if (j == NULL)
+		return 0;
+	if (emp->em_lock_owner == IOThreadSelf()) {
+		IOLockLock(j->j_cmtx);
+		error = e4j_commit_ctx(emp, j);
+		if (e4j_rotate(j)) {
+			e = e4j_commit_ctx(emp, j);
+			if (error == 0)
+				error = e;
+		}
+		IOLockUnlock(j->j_cmtx);
+		return error;
+	}
+
+	ext4_fs_lock(emp);
+	IOLockLock(j->j_ctx_lock);
+	if (j->j_tx_count != 0)
+		target = j->j_last_tid + 1;
+	else if (j->j_ctx_count != 0)
+		target = j->j_ctx_tid;
+	else
+		target = j->j_done_tid;
+	IOLockUnlock(j->j_ctx_lock);
+	(void)e4j_rotate(j);
+	ext4_fs_unlock_nocommit(emp);
+
+	for (;;) {
+		IOLockLock(j->j_cmtx);
+		e = e4j_commit_ctx(emp, j);
+		if (e != 0 && error == 0)
+			error = e;
+		IOLockLock(j->j_ctx_lock);
+		done = j->j_done_tid;
+		IOLockUnlock(j->j_ctx_lock);
+		IOLockUnlock(j->j_cmtx);
+		if (done >= target)
+			break;
+		ext4_fs_lock(emp);
+		// forget can empty the txn the target was given to: then nothing is left to wait for
+		IOLockLock(j->j_ctx_lock);
+		idle = j->j_tx_count == 0 && j->j_ctx_count == 0;
+		IOLockUnlock(j->j_ctx_lock);
+		if (!idle)
+			(void)e4j_rotate(j);
+		ext4_fs_unlock_nocommit(emp);
+		if (idle)
+			break;
+	}
+	return error;
+}
+
+/* Headroom one vnop may log: a txn nearer the log's capacity than this is committed when the
+ * next vnop starts, so no vnop has to be split across two txns. */
+#define E4J_VNOP_RESERVE 128
+
+// caller just took em_fs_lock at depth 1, nothing of its vnop is logged yet
+void
+ext4_jnl_make_room(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	uint32_t room;
+
+	if (j == NULL)
+		return;
+	room = j->j_tx_limit > 2 * E4J_VNOP_RESERVE ? j->j_tx_limit - E4J_VNOP_RESERVE : j->j_tx_limit / 2;
+	if (j->j_tx_count >= room)
+		(void)ext4_jnl_commit(emp);
+}
+
+// grow the open txn's array; caller holds em_fs_lock
+static int
+e4j_tx_grow(struct e4jnl *j)
+{
+	uint32_t ncap = j->j_tx_cap * 2;
+	struct e4j_txblk *n;
+
+	n = (struct e4j_txblk *)_MALLOC(sizeof(*n) * ncap, M_TEMP,
+	    M_WAITOK | M_ZERO);
+	if (n == NULL)
+		return ENOMEM;
+	memcpy(n, j->j_tx, sizeof(*n) * j->j_tx_count);
+	_FREE(j->j_tx, M_TEMP);
+	j->j_tx = n;
+	j->j_tx_cap = ncap;
+	return 0;
 }
 
 int
@@ -627,19 +1158,20 @@ ext4_jnl_log_block(struct ext4mount *emp, uint64_t pblk, const void *data)
 			return 0;
 		}
 	}
-	// a full txn is committed and a new one started: writing this block through while an older
-	// copy of another block waits in the txn would let the commit replay stale metadata
-	if (j->j_tx_count >= E4J_MAX_TX_BLOCKS) {
+	// last resort for one vnop bigger than the headroom: commit mid-vnop rather than write through,
+	// which would let the commit replay stale metadata over this block
+	if (j->j_tx_count >= j->j_tx_limit) {
 		int cerr = ext4_jnl_commit(emp);
 		if (cerr)
 			return cerr;
 	}
-	if (j->j_tx_count == 0) {
-		struct timeval tv;
-		microuptime(&tv);
-		j->j_tx_first_us = (uint64_t)tv.tv_sec * 1000000ull +
-		    (uint64_t)tv.tv_usec;
+	if (j->j_tx_count == j->j_tx_cap) {
+		int gerr = e4j_tx_grow(j);
+		if (gerr)
+			return gerr;
 	}
+	if (j->j_tx_count == 0)
+		j->j_tx_first_us = e4j_now_us();
 	copy = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
 	if (copy == NULL)
 		return ENOMEM;
@@ -669,11 +1201,34 @@ ext4_jnl_forget(struct ext4mount *emp, uint64_t pblk)
 	}
 }
 
+// 1 if pblk is in the committing txn: its checkpoint write may still land, do not reuse it yet
+int
+ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	uint32_t i;
+	int busy = 0;
+
+	if (j == NULL || j->j_ctx_count == 0)
+		return 0;
+	IOLockLock(j->j_ctx_lock);
+	for (i = 0; i < j->j_ctx_count; i++) {
+		if (j->j_ctx[i].pblk == pblk) {
+			busy = 1;
+			break;
+		}
+	}
+	IOLockUnlock(j->j_ctx_lock);
+	return busy;
+}
+
+// newest copy wins: open txn, then the committing one, then the disk
 int
 ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 	uint32_t i;
+	int hit = 0;
 
 	if (j == NULL)
 		return 0;
@@ -683,193 +1238,16 @@ ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out)
 			return 1;
 		}
 	}
-	return 0;
-}
-
-int
-ext4_jnl_commit(struct ext4mount *emp)
-{
-	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
-	uint32_t bs = emp->em_blocksize;
-	uint32_t seq, jblk, i, done;
-	char *blk = NULL;
-	int error = 0;
-
-	if (j == NULL || (j->j_tx_count == 0 && !j->j_tx_overflow))
+	if (j->j_ctx_count == 0)
 		return 0;
-	if (j->j_tx_count == 0) {
-		j->j_tx_overflow = 0;
-		return 0;
-	}
-
-	seq = j->j_sequence;
-	blk = (char *)_MALLOC(bs, M_TEMP, M_WAITOK);
-	if (blk == NULL) {
-		error = ENOMEM;
-		goto out;
-	}
-
-	/* mark journal dirty: expect txn `seq` at j_first */
-	error = e4j_write_jsb(emp, j, j->j_first, seq);
-	if (error)
-		goto out;
-
-	/* descriptor(s) + data + commit */
-	jblk = j->j_first;
-	done = 0;
-	while (done < j->j_tx_count) {
-		struct jbd2_header *h;
-		uint32_t limit = bs - (j->j_csum3 ? 4 : 0);
-		uint32_t p = sizeof(struct jbd2_header);
-		uint32_t first_in_desc = done;
-		uint32_t ntags = 0;
-		int tagsz = e4j_tag_size(j);
-
-		memset(blk, 0, bs);
-		h = (struct jbd2_header *)blk;
-		h->h_magic = to_be32(JBD2_MAGIC);
-		h->h_blocktype = to_be32(JBD2_DESCRIPTOR_BLOCK);
-		h->h_sequence = to_be32(seq);
-
-		/* fill tags (first tag carries a 16-byte null uuid) */
-		while (done < j->j_tx_count) {
-			uint32_t need = (uint32_t)tagsz + (ntags == 0 ? 16 : 0);
-			uint32_t flags;
-			uint64_t tgt;
-			int escape;
-
-			if (p + need > limit)
-				break;
-			tgt = j->j_tx[done].pblk;
-			escape = (be32(*(uint32_t *)j->j_tx[done].data) == JBD2_MAGIC);
-			flags = (ntags == 0 ? 0 : JBD2_FLAG_SAME_UUID) |
-			    (escape ? JBD2_FLAG_ESCAPE : 0);
-			if (done + 1 == j->j_tx_count ||
-			    p + need + (uint32_t)tagsz > limit)
-				flags |= JBD2_FLAG_LAST_TAG;
-
-			if (j->j_csum3) {
-				struct jbd2_block_tag3 *t = (void *)(blk + p);
-				uint32_t seq_be = to_be32(seq);
-				uint32_t csum;
-
-				t->t_blocknr = to_be32((uint32_t)tgt);
-				t->t_blocknr_high = to_be32((uint32_t)(tgt >> 32));
-				t->t_flags = to_be32(flags);
-				csum = ext4_crc32c(j->j_csum_seed, &seq_be, 4);
-				if (escape) {
-					/* checksum covers the escaped (zeroed-
-					 * magic) image that lands on disk */
-					char tmp[4] = {0, 0, 0, 0};
-					csum = ext4_crc32c(csum, tmp, 4);
-					csum = ext4_crc32c(csum,
-					    j->j_tx[done].data + 4, bs - 4);
-				} else {
-					csum = ext4_crc32c(csum,
-					    j->j_tx[done].data, bs);
-				}
-				t->t_checksum = to_be32(csum);
-			} else {
-				struct jbd2_block_tag *t = (void *)(blk + p);
-				t->t_blocknr = to_be32((uint32_t)tgt);
-				t->t_checksum = 0;
-				t->t_flags = OSSwapHostToBigInt16((uint16_t)flags);
-				if (j->j_features & JBD2_FEATURE_INCOMPAT_64BIT)
-					*(uint32_t *)(blk + p + sizeof(*t)) =
-					    to_be32((uint32_t)(tgt >> 32));
-			}
-			p += (uint32_t)tagsz;
-			if (ntags == 0)
-				p += 16;   /* null uuid already zeroed */
-			ntags++;
-			done++;
-			if (flags & JBD2_FLAG_LAST_TAG)
-				break;
-		}
-
-		if (j->j_csum3) {
-			uint32_t csum;
-			*(uint32_t *)(blk + bs - 4) = 0;
-			csum = ext4_crc32c(j->j_csum_seed, blk, bs);
-			*(uint32_t *)(blk + bs - 4) = to_be32(csum);
-		}
-
-		error = e4j_write(emp, j, jblk, blk);
-		if (error)
-			goto out;
-		jblk = e4j_wrap(j, jblk + 1);
-
-		/* data blocks for this descriptor */
-		for (i = first_in_desc; i < done; i++) {
-			char *src = j->j_tx[i].data;
-			if (be32(*(uint32_t *)src) == JBD2_MAGIC) {
-				memcpy(blk, src, bs);
-				memset(blk, 0, 4);
-				error = e4j_write(emp, j, jblk, blk);
-			} else {
-				error = e4j_write(emp, j, jblk, src);
-			}
-			if (error)
-				goto out;
-			jblk = e4j_wrap(j, jblk + 1);
+	IOLockLock(j->j_ctx_lock);
+	for (i = 0; i < j->j_ctx_count; i++) {
+		if (j->j_ctx[i].pblk == pblk) {
+			memcpy(out, j->j_ctx[i].data, emp->em_blocksize);
+			hit = 1;
+			break;
 		}
 	}
-
-	/* commit block */
-	{
-		struct jbd2_commit_header *c;
-
-		memset(blk, 0, bs);
-		c = (struct jbd2_commit_header *)blk;
-		c->h_header.h_magic = to_be32(JBD2_MAGIC);
-		c->h_header.h_blocktype = to_be32(JBD2_COMMIT_BLOCK);
-		c->h_header.h_sequence = to_be32(seq);
-		if (j->j_csum3 ||
-		    (j->j_features & JBD2_FEATURE_INCOMPAT_CSUM_V2)) {
-			c->h_chksum[0] = 0;
-			c->h_chksum[0] = to_be32(
-			    ext4_crc32c(j->j_csum_seed, blk, bs));
-		}
-		error = e4j_write(emp, j, jblk, blk);
-		if (error)
-			goto out;
-	}
-
-	e4j_flush_device(emp);
-
-	/* checkpoint: apply in place */
-	for (i = 0; i < j->j_tx_count; i++) {
-		error = e4j_write_fs_block(emp, j->j_tx[i].pblk, j->j_tx[i].data);
-		if (error) {
-			E4LOG("checkpoint write pblk=%llu failed: %d "
-			    "(journal has the data; replay will repair)",
-			    (unsigned long long)j->j_tx[i].pblk, error);
-			goto out;
-		}
-	}
-
-	e4j_flush_device(emp);
-
-	/* advance sequence; s_start stays j_first (replay decides by
-	 * sequence match, and re-applying a checkpointed txn is idempotent) */
-	j->j_sequence = seq + 1;
-	(void)e4j_write_jsb(emp, j, j->j_first, j->j_sequence);
-	j->j_sb_start = j->j_first;
-	j->j_sb_seq = j->j_sequence;
-
-	emp->em_stats.jnl_commits++;
-
-out:
-	for (i = 0; i < j->j_tx_count; i++) {
-		if (j->j_tx[i].data)
-			_FREE(j->j_tx[i].data, M_TEMP);
-		j->j_tx[i].data = NULL;
-	}
-	j->j_tx_count = 0;
-	j->j_tx_overflow = 0;
-	if (blk)
-		_FREE(blk, M_TEMP);
-	if (error)
-		E4LOG("journal commit failed: %d", error);
-	return error;
+	IOLockUnlock(j->j_ctx_lock);
+	return hit;
 }

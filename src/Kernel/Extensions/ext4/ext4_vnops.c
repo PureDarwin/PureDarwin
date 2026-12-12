@@ -2472,10 +2472,7 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 		    UBC_PUSHDIRTY | UBC_SYNC);
 	if (vnode_isrecycled(vp))
 		return 0;
-	ext4_fs_lock(ep->e_mount);
 	(void)ext4_jnl_commit(ep->e_mount);
-	ep->e_mount->em_lock_depth--;
-	IORecursiveLockUnlock((IORecursiveLock *)ep->e_mount->em_fs_lock);
 	return 0;
 }
 
@@ -2505,9 +2502,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 		if (vnode_isreg(vp) && ubc_pages_resident(vp))
 			(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
 			    UBC_PUSHDIRTY | UBC_SYNC);
-		ext4_fs_lock(emp);
 		(void)ext4_jnl_commit(emp);
-		ext4_fs_unlock_nocommit(emp);
 		/*
 		 * What separates this from plain fsync: the caller is asking for
 		 * the data to be on the media, and buf_bwrite only gets it as far

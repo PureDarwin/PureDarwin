@@ -890,6 +890,8 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 
 			if (pblk < emp->em_first_data_block || ext4_bitmap_test(map, i))
 				continue;
+			if (ext4_jnl_block_busy(emp, pblk))
+				continue;
 			if (ext4_block_is_metadata(emp, pblk)) {
 				E4LOG("alloc_block: refusing metadata pblk=%llu "
 				    "grp=%u bit=%u", (unsigned long long)pblk,
