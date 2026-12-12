@@ -28,16 +28,43 @@ void
 ext4_fs_lock_tagged(struct ext4mount *emp, const char *who)
 {
 	IORecursiveLock *l = (IORecursiveLock *)emp->em_fs_lock;
+	int tries = 0;
 
-	if (!IORecursiveLockTryLock(l))
-		IORecursiveLockLock(l);
-
-	emp->em_lock_depth++;
-	if (emp->em_lock_depth == 1) {
+	for (;;) {
+		if (!IORecursiveLockTryLock(l))
+			IORecursiveLockLock(l);
+		emp->em_lock_depth++;
+		if (emp->em_lock_depth != 1)
+			return;
 		emp->em_lock_owner = IOThreadSelf();
 		emp->em_lock_owner_tag = who;
-		ext4_jnl_make_room(emp);
+		// log nearly full: commit with the lock dropped so other vnops do not wait on the log write
+		if (tries++ >= 2 || !ext4_jnl_room_low(emp))
+			break;
+		emp->em_lock_depth--;
+		emp->em_lock_owner = NULL;
+		emp->em_lock_owner_tag = NULL;
+		IORecursiveLockUnlock(l);
+		(void)ext4_jnl_commit(emp);
 	}
+	ext4_jnl_make_room(emp);
+}
+
+int
+ext4_fs_lock_meta(struct ext4mount *emp, int try)
+{
+	IORecursiveLock *l = (IORecursiveLock *)emp->em_fs_lock;
+
+	if (!IORecursiveLockTryLock(l)) {
+		if (try)
+			return 0;
+		IORecursiveLockLock(l);
+	}
+	if (++emp->em_lock_depth == 1) {
+		emp->em_lock_owner = IOThreadSelf();
+		emp->em_lock_owner_tag = "journal";
+	}
+	return 1;
 }
 
 static void

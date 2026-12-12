@@ -827,7 +827,7 @@ ext4_block_is_metadata(struct ext4mount *emp, uint64_t pblk)
 
 static int
 ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
-    uint64_t *pblk_out)
+    uint64_t *pblk_out, int zero)
 {
 	uint32_t start_grp = 0;
 	uint32_t pass;
@@ -914,6 +914,11 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 			error = ext4_write_super(emp);
 			if (error)
 				return error;
+			if (!zero) {
+				emp->em_stats.alloc_blocks++;
+				*pblk_out = pblk;
+				return 0;
+			}
 			// no read first, the old contents are dead. The buffer is dropped after the write,
 			// file data reaches the device behind the buffer cache
 			error = ext4_blkget(emp, pblk, &zbp);
@@ -955,9 +960,71 @@ ext4_alloc_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out)
 		return EIO;
 
 	IOLockLock(lock);
-	error = ext4_alloc_block_locked(emp, goal, pblk_out);
+	error = ext4_alloc_block_locked(emp, goal, pblk_out, 1);
 	IOLockUnlock(lock);
 
+	return error;
+}
+
+int
+ext4_alloc_block_nozero(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out)
+{
+	IOLock *lock = (IOLock *)emp->em_alloc_lock;
+	int error;
+
+	if (lock == NULL)
+		return EIO;
+	IOLockLock(lock);
+	error = ext4_alloc_block_locked(emp, goal, pblk_out, 0);
+	IOLockUnlock(lock);
+	return error;
+}
+
+#define E4_ZERO_MAX 64
+
+/*
+ * Zero count fresh data blocks from pblk with one device write per E4_ZERO_MAX blocks,
+ * write-through like the per-block zero-fill in ext4_alloc_block. A cached copy of a
+ * block from an earlier life is dropped first so no stale buf outlives the zeroes.
+ */
+int
+ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count)
+{
+	uint32_t bs = emp->em_blocksize, scale = bs / emp->em_dev_bsize, i;
+	char *zero;
+	int error = 0;
+
+	if (count == 0)
+		return 0;
+	for (i = 0; i < count; i++) {
+		buf_t bp = buf_getblk(emp->em_devvp, (daddr64_t)((pblk + i) * scale), (int)bs, 0, 0,
+		    BLK_META | BLK_ONLYVALID);
+
+		if (bp != NULL) {
+			buf_markinvalid(bp);
+			buf_brelse(bp);
+		}
+	}
+	zero = (char *)_MALLOC((size_t)bs * (count < E4_ZERO_MAX ? count : E4_ZERO_MAX), M_TEMP, M_WAITOK | M_ZERO);
+	if (zero == NULL)
+		return ENOMEM;
+	while (count > 0 && error == 0) {
+		uint32_t n = count < E4_ZERO_MAX ? count : E4_ZERO_MAX;
+		buf_t bp = buf_alloc(emp->em_devvp);
+
+		buf_setblkno(bp, (daddr64_t)(pblk * scale));
+		buf_setlblkno(bp, (daddr64_t)(pblk * scale));
+		buf_setcount(bp, n * bs);
+		buf_setsize(bp, n * bs);
+		buf_setdataptr(bp, (uintptr_t)zero);
+		vnode_startwrite(emp->em_devvp);
+		(void)VNOP_STRATEGY(bp);
+		error = buf_biowait(bp);
+		buf_free(bp);
+		pblk += n;
+		count -= n;
+	}
+	_FREE(zero, M_TEMP);
 	return error;
 }
 

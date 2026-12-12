@@ -337,11 +337,15 @@ ext4_vnop_getattr_impl(struct vnop_getattr_args *ap)
 	struct vnode_attr *vap = ap->a_vap;
 	struct ext4_inode *ri = &ep->e_raw;
 	struct ext4mount *emp = ep->e_mount;
+	uint64_t size;
 
+	IOLockLock((IOLock *)ep->e_lock);
+	size = ep->e_size;
+	IOLockUnlock((IOLock *)ep->e_lock);
 	VATTR_RETURN(vap, va_rdev, (ep->e_vtype == VCHR || ep->e_vtype == VBLK) ? ext4_inode_rdev(ri) : 0);
 	VATTR_RETURN(vap, va_nlink, le16(ri->i_links_count));
-	VATTR_RETURN(vap, va_data_size, ep->e_size);
-	VATTR_RETURN(vap, va_total_size, ep->e_size);
+	VATTR_RETURN(vap, va_data_size, size);
+	VATTR_RETURN(vap, va_total_size, size);
 	VATTR_RETURN(vap, va_total_alloc, (uint64_t)le32(ri->i_blocks_lo) * 512);
 	VATTR_RETURN(vap, va_iosize, emp->em_blocksize);
 	VATTR_RETURN(vap, va_uid, le16(ri->i_uid));
@@ -1177,8 +1181,8 @@ ext4_drop_inode_ino(struct ext4mount *emp, ino_t ino)
 }
 
 static int
-ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
-    bool *allocated)
+ext4_ensure_block_alloc_z(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
+    bool *allocated, int zero)
 {
 	struct ext4mount *emp = ep->e_mount;
 	uint64_t pblk = 0;
@@ -1230,13 +1234,14 @@ ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
 			goal = nb + 1;
 		else if (ep->e_last_pblk != 0)
 			goal = ep->e_last_pblk + 1;
-		error = ext4_alloc_block(emp, goal, &pblk);
+		error = zero ? ext4_alloc_block(emp, goal, &pblk) : ext4_alloc_block_nozero(emp, goal, &pblk);
 	}
 	if (error)
 		return error;
 	ep->e_last_pblk = pblk;
 	error = ext4_inode_append_extent(emp, ep->e_ino, &ep->e_raw, lblk, pblk);
 	if (error) {
+		// never mapped, so it needs no zeroes
 		(void)ext4_free_block(emp, pblk);
 		return error;
 	}
@@ -1246,6 +1251,13 @@ ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
 	if (allocated != NULL)
 		*allocated = true;
 	return 0;
+}
+
+static int
+ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
+    bool *allocated)
+{
+	return ext4_ensure_block_alloc_z(ep, lblk, pblk_out, allocated, 1);
 }
 
 static int
@@ -1281,13 +1293,38 @@ ext4_alloc_range(struct ext4node *ep, uint32_t lblk, uint32_t count, bool *grew,
 			return EIO;
 		}
 		if (pblk == 0) {
+			// fresh blocks are zeroed in contiguous runs, one write per run instead of one per
+			// block, before em_fs_lock drops and so before any commit can make them reachable
+			uint64_t zstart = 0, np = 0;
+			uint32_t zn = 0;
+
 			for (i = 0; i < run; i++) {
-				error = ext4_ensure_block_alloc(ep, lblk + i, &pblk, NULL);
+				bool alloc = false;
+
+				error = ext4_ensure_block_alloc_z(ep, lblk + i, &np, &alloc, 0);
 				if (error)
-					return error;
+					break;
 				*grew = true;
 				*done = lblk + i + 1 - first;
+				if (!alloc)
+					continue;
+				if (zn != 0 && np == zstart + zn) {
+					zn++;
+					continue;
+				}
+				if (zn != 0 && (error = ext4_zero_blocks(emp, zstart, zn)) != 0)
+					break;
+				zstart = np;
+				zn = 1;
 			}
+			if (zn != 0) {
+				int zerr = ext4_zero_blocks(emp, zstart, zn);
+
+				if (error == 0)
+					error = zerr;
+			}
+			if (error)
+				return error;
 		}
 		lblk += run;
 		count -= run;
@@ -1309,6 +1346,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	user_ssize_t resid, unwritten_resid = 0;
 	int ioflag = ap->a_ioflag, lflag;
 	uint32_t lblk, last_lblk;
+	bool grew_size = false;
 	int error = 0;
 
 	if (vnode_isdir(vp))
@@ -1349,8 +1387,21 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 			n = 64;
 		ext4_fs_lock(emp);
 		error = ext4_alloc_range(ep, lblk, n, &grew, &done);
-		if (grew)
+		if (grew) {
+			grew_size = true;
+			// i_size covers the new blocks in the same txn that maps them, else a commit between
+			// here and the size update below leaves blocks past EOF; they read as zeroes until written
+			uint64_t rs = le32(ep->e_raw.i_size_lo) | ((uint64_t)le32(ep->e_raw.i_size_high) << 32);
+			uint64_t ne = (uint64_t)(lblk + done) * bs;
+
+			if (ne > end)
+				ne = end;
+			if (ne > rs) {
+				ep->e_raw.i_size_lo = le32((uint32_t)ne);
+				ep->e_raw.i_size_high = le32((uint32_t)(ne >> 32));
+			}
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		}
 		ext4_fs_unlock(emp);
 		if (error) {
 			// the blocks this step did back before the filesystem filled up are written too:
@@ -1405,6 +1456,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	if (error == 0 || uio_offset(uio) != offset) {
 		struct timeval tv;
 
+		grew_size = false;
 		microtime(&tv);
 		ext4_fs_lock(emp);
 		ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
@@ -1415,6 +1467,14 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		ext4_fs_unlock(emp);
 	}
 out:
+	// a failed write takes back the size the allocation steps gave i_size
+	if (grew_size && (le32(ep->e_raw.i_size_lo) | ((uint64_t)le32(ep->e_raw.i_size_high) << 32)) > ep->e_size) {
+		ext4_fs_lock(emp);
+		ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
+		ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
+		(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		ext4_fs_unlock(emp);
+	}
 	IORWLockUnlock((IORWLock *)ep->e_tlock);
 	return error;
 }
@@ -2622,16 +2682,15 @@ ext4_vnop_symlink(struct vnop_symlink_args *ap)
 	return error;
 }
 
+/*
+ * No em_fs_lock: everything comes from the in-core inode, which stays put while the vnode
+ * has an iocount, so stat and fstat never wait behind another vnop's disk I/O. Fields are
+ * aligned words updated in place, a racing change shows as its old or new value.
+ */
 static int
 ext4_vnop_getattr(struct vnop_getattr_args *ap)
 {
-	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
-	int error;
-
-	ext4_fs_lock(emp);
-	error = ext4_vnop_getattr_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	return ext4_vnop_getattr_impl(ap);
 }
 
 static int
@@ -2673,9 +2732,8 @@ ext4_vnop_read(struct vnop_read_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
 
-	ext4_fs_lock(emp);
-	emp->em_stats.reads++;
-	ext4_fs_unlock_nocommit(emp);
+	// a counter only: no mount lock, so a read never queues behind another vnop
+	__atomic_fetch_add(&emp->em_stats.reads, 1, __ATOMIC_RELAXED);
 	return ext4_vnop_read_impl(ap);
 }
 
@@ -2689,9 +2747,8 @@ ext4_vnop_write(struct vnop_write_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
 
-	ext4_fs_lock(emp);
-	emp->em_stats.writes++;
-	ext4_fs_unlock_nocommit(emp);
+	// a counter only: no mount lock, so a read never queues behind another vnop
+	__atomic_fetch_add(&emp->em_stats.writes, 1, __ATOMIC_RELAXED);
 	return ext4_vnop_write_impl(ap);
 }
 
@@ -2775,8 +2832,20 @@ ext4_vnop_readdir(struct vnop_readdir_args *ap)
 static int
 ext4_vnop_readlink(struct vnop_readlink_args *ap)
 {
-	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
+	struct ext4node *ep = VTOE(ap->a_vp);
+	struct ext4mount *emp = ep->e_mount;
+	char fast[60];
+	uint64_t size = ep->e_size;
 	int error;
+
+	// a fast symlink keeps its fixed target in the inode: copy it out with no lock and no I/O.
+	// Only the plain case, no blocks and no xattr block, the rest goes the locked way
+	if (vnode_islnk(ap->a_vp) && size < sizeof(fast) && le32(ep->e_raw.i_blocks_lo) == 0 &&
+	    !ext4_inode_xattr_block(emp, &ep->e_raw)) {
+		memcpy(fast, ep->e_raw.i_block, (size_t)size);
+		if (le32(ep->e_raw.i_blocks_lo) == 0)
+			return uiomove(fast, (int)size, ap->a_uio);
+	}
 
 	ext4_fs_lock(emp);
 	error = ext4_vnop_readlink_impl(ap);

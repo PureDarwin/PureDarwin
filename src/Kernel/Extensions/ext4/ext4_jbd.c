@@ -511,8 +511,8 @@ e4j_thread(void *arg, wait_result_t wr)
 		}
 		j->j_kick = 0;
 		IOLockUnlock(j->j_kick_lock);
-		if (j->j_tx_count != 0 && j->j_ctx_count == 0) {
-			ext4_fs_lock(emp);
+		// only if the lock is free: a holder rotates a due txn itself when it unlocks
+		if (j->j_tx_count != 0 && j->j_ctx_count == 0 && ext4_fs_lock_meta(emp, 1)) {
 			(void)ext4_jnl_rotate_if_due(emp);
 			ext4_fs_unlock_nocommit(emp);
 		}
@@ -1068,7 +1068,7 @@ ext4_jnl_commit(struct ext4mount *emp)
 		return error;
 	}
 
-	ext4_fs_lock(emp);
+	(void)ext4_fs_lock_meta(emp, 0);
 	IOLockLock(j->j_ctx_lock);
 	if (j->j_tx_count != 0)
 		target = j->j_last_tid + 1;
@@ -1091,7 +1091,7 @@ ext4_jnl_commit(struct ext4mount *emp)
 		IOLockUnlock(j->j_cmtx);
 		if (done >= target)
 			break;
-		ext4_fs_lock(emp);
+		(void)ext4_fs_lock_meta(emp, 0);
 		// forget can empty the txn the target was given to: then nothing is left to wait for
 		IOLockLock(j->j_ctx_lock);
 		idle = j->j_tx_count == 0 && j->j_ctx_count == 0;
@@ -1109,17 +1109,24 @@ ext4_jnl_commit(struct ext4mount *emp)
  * next vnop starts, so no vnop has to be split across two txns. */
 #define E4J_VNOP_RESERVE 128
 
-// caller just took em_fs_lock at depth 1, nothing of its vnop is logged yet
-void
-ext4_jnl_make_room(struct ext4mount *emp)
+int
+ext4_jnl_room_low(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 	uint32_t room;
 
 	if (j == NULL)
-		return;
+		return 0;
 	room = j->j_tx_limit > 2 * E4J_VNOP_RESERVE ? j->j_tx_limit - E4J_VNOP_RESERVE : j->j_tx_limit / 2;
-	if (j->j_tx_count >= room)
+	return j->j_tx_count >= room;
+}
+
+// caller just took em_fs_lock at depth 1, nothing of its vnop is logged yet; last resort,
+// ext4_fs_lock_tagged already tried committing with the lock dropped
+void
+ext4_jnl_make_room(struct ext4mount *emp)
+{
+	if (ext4_jnl_room_low(emp))
 		(void)ext4_jnl_commit(emp);
 }
 

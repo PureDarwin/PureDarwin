@@ -385,6 +385,9 @@ int  ext4_free_inode(struct ext4mount *emp, ino_t ino, enum vtype type);
 // orphan list (ext4_vnops.c): frees what a crash left on it, run after journal replay
 int  ext4_orphan_cleanup(struct ext4mount *emp);
 int  ext4_alloc_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out);
+/* Same, but the caller zeroes the block with ext4_zero_blocks before dropping em_fs_lock. */
+int  ext4_alloc_block_nozero(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out);
+int  ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count);
 int  ext4_free_block(struct ext4mount *emp, uint64_t pblk);
 void ext4_inode_init_extent_header(struct ext4_inode *inode);
 int  ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
@@ -455,6 +458,8 @@ int  ext4_init_block_bitmap(struct ext4mount *emp, uint32_t grp,
 /* mount-wide metadata lock (ext4_vfsops.c) */
 void ext4_fs_lock_tagged(struct ext4mount *emp, const char *who);
 #define ext4_fs_lock(emp) ext4_fs_lock_tagged((emp), __func__)
+/* The journal's own short holds: never commits on the way in. With try set, 0 if the lock is busy. */
+int  ext4_fs_lock_meta(struct ext4mount *emp, int try);
 void ext4_fs_unlock(struct ext4mount *emp);
 void ext4_fs_unlock_nocommit(struct ext4mount *emp);
 
@@ -479,6 +484,8 @@ int  ext4_jnl_should_commit(struct ext4mount *emp);
 int  ext4_jnl_rotate_if_due(struct ext4mount *emp);
 /* At vnop start under em_fs_lock: commit first if the open txn is near the log's capacity. */
 void ext4_jnl_make_room(struct ext4mount *emp);
+/* 1 if the open txn is near the log's capacity (racy hint, read before taking em_fs_lock). */
+int  ext4_jnl_room_low(struct ext4mount *emp);
 void ext4_jnl_kick(struct ext4mount *emp);
 /* 1 if pblk is still being committed and must not be reallocated yet. */
 int  ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk);
