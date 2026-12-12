@@ -75,6 +75,8 @@ struct compiler {
 	bool has_transport;
 	bool supports_iokit_open;
 	bool has_iokit_open;
+	// the profile lets the process open the GPU (IOAccelerator), see compile_system_rules
+	bool gpu;
 	// sandbox-exec: refuse whatever the kernel cannot enforce instead of dropping it, see SBPL_STRICT
 	bool strict;
 	char *error;
@@ -2209,6 +2211,28 @@ deny_is_noop(const char *name)
 	return strcmp(name, "lsopen") == 0 || strcmp(name, "appleevent-send") == 0;
 }
 
+/* An iokit-connection or iokit-user-client-class filter naming the GPU, at any depth of a rule's filters. */
+static bool
+names_gpu(const struct node *n, bool in_iokit)
+{
+	if (n->type == NODE_STRING) {
+		return in_iokit && (strcmp(n->text, "IOAccelerator") == 0 || strcmp(n->text, "IOAccelerationUserClient") == 0);
+	}
+	if (n->type != NODE_LIST || n->count == 0) {
+		return false;
+	}
+	if (n->items[0]->type == NODE_SYMBOL) {
+		in_iokit = strcmp(n->items[0]->text, "iokit-connection") == 0 ||
+		    strcmp(n->items[0]->text, "iokit-user-client-class") == 0;
+	}
+	for (size_t i = 1; i < n->count; i++) {
+		if (names_gpu(n->items[i], in_iokit)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void
 compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 {
@@ -2240,6 +2264,12 @@ compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 		    !deny_is_noop(form->items[i]->text)) {
 			fail(c, form->items[i]->line, "cannot enforce a deny of '%s'", form->items[i]->text);
 			return;
+		}
+		// what Mesa needs for the GPU follows the profile's intent, whether or not the kernel checks iokit-open
+		if (action == SB_ACTION_ALLOW && strcmp(form->items[i]->text, "iokit-open") == 0) {
+			for (size_t f = 1; f < form->count; f++) {
+				c->gpu |= names_gpu(form->items[f], false);
+			}
 		}
 		if (!c->supports_iokit_open)
 			bits &= ~SB_OP_IOKIT_OPEN;
@@ -2820,6 +2850,61 @@ layer_rules(struct compiler *c)
 	free(sorted);
 }
 
+/*
+ * What PureDarwin's own frameworks read inside any sandbox, appended after the profile. Read only, but
+ * for the iosurfaced lookup below.
+ * CoreText reads fontconfig's configuration and caches itself, where macOS asks a font daemon: without
+ * them fontconfig falls back to a broken built-in config and rescans every font. Metal reads mslc's
+ * version and headers and the airjitd code cache. The user's font cache is the one the apps outside the
+ * sandbox write at login.
+ *
+ * A profile that lets the process open the GPU on macOS (an IOAccelerator connection, which Firefox's
+ * and Chrome's GPU processes have) also gets what Mesa needs for it: the Vulkan and DRI drivers' files
+ * and the DRM render nodes, opened read-write for their ioctls. Without them Mesa and airjitd fall back
+ * to llvmpipe. Card nodes (mode setting) stay closed.
+ */
+static void
+compile_system_rules(struct compiler *c)
+{
+	static const char rules[] =
+	    "(allow file-read-metadata (literal \"/etc\") (literal \"/private/etc\") (literal \"/var/cache\")"
+	    " (literal \"/private/var/cache\") (literal \"/System/Library\") (literal \"/Library\") (literal \"/share\")"
+	    " (literal \"/usr\") (literal \"/usr/share\") (literal \"/private/var/db\"))"
+	    "(allow file-read* (subpath \"/etc/fonts\") (subpath \"/private/etc/fonts\")"
+	    " (subpath \"/var/cache/fontconfig\") (subpath \"/private/var/cache/fontconfig\")"
+	    " (subpath \"/System/Library/Fonts\") (subpath \"/Library/Fonts\") (subpath \"/usr/share/fonts\")"
+	    // fonts.conf includes conf.d, whose links lead to /share/fontconfig/conf.avail
+	    " (subpath \"/share/fontconfig\") (subpath \"/share/fonts\") (subpath \"/usr/share/fontconfig\")"
+	    " (subpath \"/usr/share/mslc\") (subpath \"/private/var/db/airjitd\"))";
+	static const char gpu[] =
+	    "(allow file-read-metadata (literal \"/dev\"))"
+	    "(allow file-read* (subpath \"/dev/dri\") (subpath \"/usr/share/vulkan\") (subpath \"/usr/lib/vulkan\")"
+	    " (subpath \"/etc/vulkan\") (subpath \"/usr/share/drirc.d\") (subpath \"/usr/lib/dri\"))"
+	    "(allow file-write-data (regex #\"^/dev/dri/renderD[0-9]+$\"))";
+	const char *home = getenv("HOME");
+	char *user = NULL;
+
+	compile_source(c, rules, "pd-system", 0);
+	// IOSurface IDs and ports cross processes through iosurfaced, where macOS has the IOSurfaceRoot user client
+	// every process may open. Only where the profile filters lookups already: a first mach rule would start
+	// enforcing them for a profile that never named one
+	if (!c->failed && c->has_mach_lookup) {
+		compile_source(c, "(allow mach-lookup (global-name \"org.puredarwin.iosurfaced\"))", "pd-system", 0);
+	}
+	if (!c->failed && c->gpu) {
+		compile_source(c, gpu, "pd-system", 0);
+	}
+	if (c->failed || home == NULL || home[0] != '/' || strpbrk(home, "\"\\") != NULL) {
+		return;
+	}
+	if (asprintf(&user, "(allow file-read-metadata (literal \"%s\") (literal \"%s/.cache\"))"
+	        "(allow file-read* (subpath \"%s/.cache/fontconfig\") (subpath \"%s/Library/Fonts\"))",
+	        home, home, home, home) > 0) {
+		compile_source(c, user, "pd-system", 0);
+	}
+	free(user);
+}
+
 int
 sbpl_compile_flags(const char *source, const char *const parameters[], const char *import_dir,
     unsigned flags, void **profile, size_t *size, char **error)
@@ -2840,6 +2925,9 @@ sbpl_compile_flags(const char *source, const char *const parameters[], const cha
 	    version >= SB_PROFILE_VERSION_IOKIT_OPEN;
 
 	compile_source(&c, source, NULL, 0);
+	if (!c.failed) {
+		compile_system_rules(&c);
+	}
 	if (!c.failed && c.window_server_socket != NULL) {
 		emit_rule(&c, c.window_server_line, SB_OP_NETWORK_OUTBOUND, SB_ACTION_ALLOW, SB_FILTER_UNIX_LITERAL,
 		    c.window_server_socket);
