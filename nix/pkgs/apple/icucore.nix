@@ -102,7 +102,8 @@ stdenv.mkDerivation {
         ${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool \
           -change "$dep" "/usr/lib/$dep" "$f" 2>/dev/null || true
       done
-      ${ldid}/bin/ldid -S "$f"
+      # ldid has no riscv64 cpu type and aborts on those files, that kernel does not check signatures
+      case "${targetTriple}" in riscv64*) ;; *) ${ldid}/bin/ldid -S "$f" ;; esac
     done
     ln -s libicuuc.76.1.dylib $out/usr/lib/libicuuc.76.dylib
     ln -s libicudata.76.1.dylib $out/usr/lib/libicudata.76.dylib

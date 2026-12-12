@@ -56,7 +56,8 @@ let
     "_NSInternalInconsistencyException" "_NSInvalidArgumentException" "_NSRangeException"
     "_NSSystemTimeZoneDidChangeNotification" "___CFConstantStringClassReference"
   ];
-  tbdArch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
+  tbdArch = if lib.hasPrefix "arm64" targetTriple then "arm64"
+    else if lib.hasPrefix "riscv64" targetTriple then "riscv64" else "x86_64";
   reexportList = lib.concatStringsSep "\n" (nsReexportSymbols
     ++ map (c: "_OBJC_CLASS_$_" + c) nsReexportClasses
     ++ map (c: "_OBJC_METACLASS_$_" + c) nsReexportClasses
