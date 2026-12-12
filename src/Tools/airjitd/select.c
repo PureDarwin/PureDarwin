@@ -80,14 +80,6 @@ static int try_opengl(int need_hardware) {
   return 0;
 }
 
-// with no Vulkan device at all, lavapipe included, OpenGL is the last executor before the CPU, and a software renderer may serve it
-static int try_opengl_without_vulkan(void) {
-#ifdef AIRJITD_OPENGL
-  pd_gl_allow_software();
-#endif
-  return try_opengl(0);
-}
-
 enum pd_backend_kind pd_backend_choose(void) {
   static enum pd_backend_kind chosen = PD_BACKEND_NONE;
   static int choosing;
@@ -105,18 +97,8 @@ enum pd_backend_kind pd_backend_choose(void) {
   else if (f == PD_BACKEND_CPU)
     chosen = f;
   else {
-    const int vulkan = !env_off("AIRJITD_VULKAN") && try_vulkan();
-    const int opengl = !env_off("AIRJITD_OPENGL");
-    int vulkan_hardware = 0;
-#ifdef AIRJITD_VULKAN
-    vulkan_hardware = vulkan && pd_vk_hardware();
-#endif
-    if (vulkan_hardware)
-      chosen = PD_BACKEND_VULKAN;
-    else if (opengl && (vulkan ? try_opengl(1) : try_opengl_without_vulkan()))
-      chosen = PD_BACKEND_OPENGL;
-    else
-      chosen = vulkan ? PD_BACKEND_VULKAN : PD_BACKEND_CPU;
+    // Vulkan whenever it comes up, software or not, then the CPU: OpenGL is not on par yet and runs only when forced
+    chosen = !env_off("AIRJITD_VULKAN") && try_vulkan() ? PD_BACKEND_VULKAN : PD_BACKEND_CPU;
   }
   choosing = 0;
   logmsg("AIRJITD: %s backend%s", pd_backend_name(chosen), f && f != chosen ? " (the forced one did not come up)" : "");
