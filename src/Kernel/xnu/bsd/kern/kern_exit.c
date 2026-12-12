@@ -1997,6 +1997,13 @@ proc_handle_critical_exit(proc_t p, int rv)
 	const char *prefix_str;
 	char prefix_str_buf[128];
 
+#if defined(__riscv)
+	if (p == initproc) {
+		extern void pd_riscv_dump_initproc_stack(void);
+		pd_riscv_dump_initproc_stack();
+	}
+#endif
+
 	if (p == initproc) {
 		if (strnstr(p->p_name, "preinit", sizeof(p->p_name))) {
 			prefix_str = "LTE preinit process exited";
