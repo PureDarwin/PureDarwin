@@ -477,14 +477,20 @@ resize_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 		return true;
 	}
 
+	// a dragged left or top edge is measured from the fixed opposite edge, not the moving origin,
+	// which fed each step's growth back into the next and ran the window off the screen
 	if (window->resize.edges & SWC_WINDOW_EDGE_LEFT) {
-		width -= wl_fixed_to_int(fx) + window->resize.offset.x - geometry->x;
+		int32_t w = window->resize.anchor_right -
+		            (wl_fixed_to_int(fx) + window->resize.offset.x);
+		width = w > 1 ? w : 1;
 	} else if (window->resize.edges & SWC_WINDOW_EDGE_RIGHT) {
 		width = wl_fixed_to_int(fx) + window->resize.offset.x - geometry->x;
 	}
 
 	if (window->resize.edges & SWC_WINDOW_EDGE_TOP) {
-		height -= wl_fixed_to_int(fy) + window->resize.offset.y - geometry->y;
+		int32_t h = window->resize.anchor_bottom -
+		            (wl_fixed_to_int(fy) + window->resize.offset.y);
+		height = h > 1 ? h : 1;
 	} else if (window->resize.edges & SWC_WINDOW_EDGE_BOTTOM) {
 		height = wl_fixed_to_int(fy) + window->resize.offset.y - geometry->y;
 	}
@@ -548,11 +554,12 @@ handle_resize(struct view_handler *handler, uint32_t old_width,
 		const struct swc_rectangle *geometry = &window->view->base.geometry;
 		int32_t x = geometry->x, y = geometry->y;
 
+		// keep the opposite edges where the drag started, whatever size the client chose
 		if (window->resize.edges & SWC_WINDOW_EDGE_LEFT) {
-			x += old_width - geometry->width;
+			x = window->resize.anchor_right - (int32_t)geometry->width;
 		}
 		if (window->resize.edges & SWC_WINDOW_EDGE_TOP) {
-			y += old_height - geometry->height;
+			y = window->resize.anchor_bottom - (int32_t)geometry->height;
 		}
 
 		view_move(&window->view->base, x, y);
@@ -761,6 +768,8 @@ window_begin_resize(struct window *window, uint32_t edges,
 	window->resize.offset.y =
 	    geometry->y - py +
 	    ((edges & SWC_WINDOW_EDGE_BOTTOM) ? geometry->height : 0);
+	window->resize.anchor_right = geometry->x + (int32_t)geometry->width;
+	window->resize.anchor_bottom = geometry->y + (int32_t)geometry->height;
 	window->resize.edges = edges;
 }
 

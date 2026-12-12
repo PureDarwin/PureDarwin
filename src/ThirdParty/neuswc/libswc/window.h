@@ -76,6 +76,8 @@ struct window {
 		struct {
 			int32_t x, y;
 		} offset;
+		// the right and bottom edges, fixed while a left or top edge is dragged
+		int32_t anchor_right, anchor_bottom;
 		uint32_t edges;
 		uint32_t last_time;
 	} resize;
