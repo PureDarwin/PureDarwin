@@ -2098,7 +2098,8 @@ EOF
   # mesa, its gbm, demos and libdrm (the a690 bundle has msm's), pd-virgl-shim, and fastfetch's gl build
   # with sqlite as a dylib too, the set's sqlite is static and its sqlite3 tool alone
   # mslc for Metal.framework's newLibraryWithSource: (MoltenVK hands Metal shader source at run time)
-  imageExtraPackagesArm64Sc8280xp = [ asmjitTestArm64Build pdArm64.libsqlite3Dylib pdArm64."mslc-pd" ] ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
+  # dtrace(1) and libdtrace, the kernel half is config_dtrace in MASTER.arm64.sc8280xp
+  imageExtraPackagesArm64Sc8280xp = [ asmjitTestArm64Build pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.dtrace ] ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
     "puredarwin-sway-nox" "puredarwin-wlroots-nox" "puredarwin-mesa-nox" "puredarwin-mesa-demos-nox"
     "puredarwin-libgbm" "puredarwin-libdrm" "puredarwin-libXxf86vm" "puredarwin-pd-virgl-shim-arm64"
     "puredarwin-fastfetch"

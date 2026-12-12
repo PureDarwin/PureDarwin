@@ -3,6 +3,8 @@
 #ifndef PD_DTRACE_PREFIX_H
 #define PD_DTRACE_PREFIX_H
 
+// libproc.c asserts but only gets assert.h through the x86 headers
+#include <assert.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 #include <dispatch/dispatch.h>

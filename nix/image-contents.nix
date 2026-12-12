@@ -1117,7 +1117,9 @@ let
         imageFileName = "puredarwin-arm64-sc8280xp.img";
         # the device tree goes on the esp as EFI/BOOT/board.dtb, an all in one image with nothing to copy by hand
         boardDtb = x13sDtb;
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1";
+        # csr-active-config=0x20 (xnu-loader's lp-sip0) opens dtrace up to fbt/sdt, dtrace_kernel_symbol_mode=1
+        # has the kernel give fbt its own symbols
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
