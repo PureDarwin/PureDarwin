@@ -398,6 +398,9 @@ static int air_sample(struct a2s *a, struct call *c) {
 
   v4 = a2s_op(a, mask & (SpvImageOperandsLodMask | SpvImageOperandsGradMask) ? SpvOpImageSampleExplicitLod : SpvOpImageSampleImplicitLod,
               spv_t_vec(&a->s, elem_type(a, tex), 4), w, n);
+  // a signed image's texels as unsigned lanes, as reads give them
+  if (tex.res >= 0 && a->r->res[tex.res].elem == 's')
+    v4 = a2s_op1(a, SpvOpBitcast, spv_t_vec(&a->s, spv_t_uint(&a->s), 4), v4);
   texel_result(a, c, v4, texel_type(c));
   return 1;
 }
