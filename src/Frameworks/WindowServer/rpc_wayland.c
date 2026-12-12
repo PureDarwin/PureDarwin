@@ -545,6 +545,28 @@ static int dmabufSupported(uint32_t format, uint64_t modifier) {
     return 0;
 }
 
+
+static void queuePush(const struct mach_event *event);
+
+// the screen less the dock and menu bar, AppKit's visibleFrame and so its zoomed frame follow it
+static void positionUsableArea(void *data, struct pd_window_position_manager_v1 *manager,
+                               int32_t x, int32_t y, int32_t width, int32_t height) {
+    struct mach_event event = {0};
+
+    if (x == ws.usableX && y == ws.usableY && width == ws.usableW && height == ws.usableH)
+        return;
+    ws.usableX = x;
+    ws.usableY = y;
+    ws.usableW = width;
+    ws.usableH = height;
+    event.code = WS_EVENT_USABLE_AREA;
+    queuePush(&event);
+}
+
+static const struct pd_window_position_manager_v1_listener positionManagerListener = {
+    .usable_area = positionUsableArea,
+};
+
 static void registryGlobal(void *data, struct wl_registry *registry, uint32_t name,
                            const char *interface, uint32_t version) {
     if (strcmp(interface, wl_compositor_interface.name) == 0) {
@@ -587,6 +609,8 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, pd_window_position_manager_v1_interface.name) == 0) {
         ws.positionVersion = version < 2 ? version : 2;
         ws.positionManager = wl_registry_bind(registry, name, &pd_window_position_manager_v1_interface, ws.positionVersion);
+        if (ws.positionVersion >= 2)
+            pd_window_position_manager_v1_add_listener(ws.positionManager, &positionManagerListener, NULL);
     } else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0) {
         ws.decorationManager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(interface, pd_surface_host_manager_v1_interface.name) == 0) {
@@ -2434,6 +2458,8 @@ static void toplevelConfigure(void *data, struct xdg_toplevel *toplevel,
     wl_array_for_each(state, states)
         if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN)
             fullscreen = 1;
+    if (getenv("PD_WS_TRACE") != NULL || getenv("PD_FS_TRACE") != NULL)
+        fprintf(stderr, "WindowServer: toplevel %d configure %dx%d fullscreen %d\n", window->windowID, width, height, fullscreen);
     if (fullscreen != window->compositorFullscreen) {
         struct mach_event change = {0};
         window->compositorFullscreen = fullscreen;

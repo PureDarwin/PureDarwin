@@ -2976,13 +2976,16 @@ standardAboutPanel] retain];
             }
         }
     }
-    [self activateIgnoringOtherApps:YES];
+    // a Dock click brings the window forward with its keyboard focus, not only the active state
+    [self _activateApplicationFromDock];
     if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)])
         doReopen=[_delegate applicationShouldHandleReopen:self hasVisibleWindows:visible];
     if(!doReopen)
         return;
-    if(_isHidden)
+    if(_isHidden) {
         [self unhide:nil];
+        [self _activateApplicationFromDock];
+    }
     if(visible)
         return;
 

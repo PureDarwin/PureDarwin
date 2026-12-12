@@ -523,6 +523,13 @@ static NSApplicationPresentationOptions PDPresentationOptions;
 // hiding the menu bar lets a window covering its screen go full screen, over the dock and menu bar
 - (void)setPresentationOptions:(NSApplicationPresentationOptions)options
 {
+    extern BOOL PDEmulatedFullScreenArmed;
+    if (getenv("PD_FS_TRACE"))
+        fprintf(stderr, "PD-FS setPresentationOptions %lx -> %lx\n", (unsigned long)PDPresentationOptions, (unsigned long)options);
+    if ((options & NSApplicationPresentationHideMenuBar) && !(PDPresentationOptions & NSApplicationPresentationHideMenuBar))
+        PDEmulatedFullScreenArmed = YES;
+    else if (!(options & NSApplicationPresentationHideMenuBar))
+        PDEmulatedFullScreenArmed = NO;
     PDPresentationOptions = options;
     for (NSWindow *window in [self windows])
         if ([window respondsToSelector:@selector(_pdPresentationOptionsChanged)])
