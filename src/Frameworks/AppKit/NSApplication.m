@@ -391,12 +391,6 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                                  withObject:[NSValue valueWithSize:NSMakeSize(me.dx, me.dy)]
                                                               waitUntilDone:NO];
                                     break;
-                                case WS_EVENT_FULLSCREEN:
-                                    if(window != nil)
-                                        [window performSelectorOnMainThread:@selector(_serverDidSetFullScreen:)
-                                                                 withObject:[NSNumber numberWithBool:me.dx != 0]
-                                                              waitUntilDone:NO];
-                                    break;
                                 case WS_EVENT_MOVED:
                                     if(window != nil)
                                         [window performSelectorOnMainThread:@selector(_serverDidMoveTo:)
@@ -409,7 +403,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                     break;
                                 // visibleFrame follows the compositor's usable area, as macOS follows the dock
                                 case WS_EVENT_USABLE_AREA:
-                                    [_display performSelectorOnMainThread:@selector(_usableAreaChanged)
+                                    [_display performSelectorOnMainThread:@selector(_screenParametersChanged)
                                                                withObject:nil
                                                             waitUntilDone:NO];
                                     break;
@@ -2976,16 +2970,13 @@ standardAboutPanel] retain];
             }
         }
     }
-    // a Dock click brings the window forward with its keyboard focus, not only the active state
-    [self _activateApplicationFromDock];
+    [self activateIgnoringOtherApps:YES];
     if ([_delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)])
         doReopen=[_delegate applicationShouldHandleReopen:self hasVisibleWindows:visible];
     if(!doReopen)
         return;
-    if(_isHidden) {
+    if(_isHidden)
         [self unhide:nil];
-        [self _activateApplicationFromDock];
-    }
     if(visible)
         return;
 

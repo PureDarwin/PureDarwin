@@ -142,18 +142,6 @@ static void displayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummar
     [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidChangeScreenParametersNotification object:NSApp];
 }
 
-// only the usable area moved, the mode is unchanged and is not asked of the display again
--(void)_usableAreaChanged {
-    NSScreen *screen = [_screens objectAtIndex:0];
-    NSRect frame = [screen frame];
-    NSRect visFrame = visibleFrameForFrame(frame);
-
-    if (NSEqualRects(visFrame, [screen visibleFrame]))
-        return;
-    [screen _setFrame:frame visibleFrame:visFrame];
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidChangeScreenParametersNotification object:NSApp];
-}
-
 -(NSArray *)screens {
     return [NSArray arrayWithArray:_screens];
 }

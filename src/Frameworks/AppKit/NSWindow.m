@@ -69,7 +69,6 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSDocument.h>
-#import <AppKit/NSModernAppKit.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
 
@@ -568,8 +567,6 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
 }
 
 -(void)setStyleMask:(NSUInteger)mask {
-    if(getenv("PD_FS_TRACE"))
-        fprintf(stderr,"PD-FS %d setStyleMask %lx -> %lx\n",_number,(unsigned long)_styleMask,(unsigned long)mask);
     _styleMask=mask;
     [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
     [_backgroundView setNeedsDisplay:YES]; // FIXME: verify this is done
@@ -913,10 +910,6 @@ static char dockTileKey;
     { NSWindowWillCloseNotification,@selector(windowWillClose:) },
     { NSWindowWillMiniaturizeNotification,@selector(windowWillMiniaturize:) },
     { NSWindowWillMoveNotification,@selector(windowWillMove:) },
-    { NSWindowWillEnterFullScreenNotification,@selector(windowWillEnterFullScreen:) },
-    { NSWindowDidEnterFullScreenNotification,@selector(windowDidEnterFullScreen:) },
-    { NSWindowWillExitFullScreenNotification,@selector(windowWillExitFullScreen:) },
-    { NSWindowDidExitFullScreenNotification,@selector(windowDidExitFullScreen:) },
     { nil, NULL }
    };
    int i;
@@ -1125,12 +1118,6 @@ static BOOL _inServerConfigure;
           newFrame.size.height = MIN(NSHeight(newFrame), [self maxSize].height);
     }
 
-    if(getenv("PD_FS_TRACE")) {
-       NSRect sf=[[self screen] frame];
-       fprintf(stderr,"PD-FS %d setFrame {%g,%g %gx%g} screen {%g,%g %gx%g} tellWS %d server %d opts %lx\n",_number,
-        newFrame.origin.x,newFrame.origin.y,newFrame.size.width,newFrame.size.height,
-        sf.origin.x,sf.origin.y,sf.size.width,sf.size.height,tellWS,_inServerConfigure,(unsigned long)[NSApp presentationOptions]);
-    }
     BOOL didSize=NSEqualSizes(newFrame.size,_frame.size)?NO:YES;
     BOOL didMove=NSEqualPoints(newFrame.origin,_frame.origin)?NO:YES;
 
@@ -1151,9 +1138,6 @@ static BOOL _inServerConfigure;
         [self saveFrameUsingName:_autosaveFrameName];
         [self postNotificationName:NSWindowDidMoveNotification];
     }
-
-    if(tellWS && !_inServerConfigure)
-        [self _pdUpdateEmulatedFullScreen:YES];
 
     // Sync WS to our new geometry & position before redisplaying
     if(tellWS){
@@ -2184,7 +2168,7 @@ static char sentSizesKey;
 // a configure that repeats a size the window had before and no longer has is the compositor catching up
 // a zoomed window asked the compositor for its size, so zooming a second time takes the size it left before
 -(BOOL)_pdIsStaleConfigureSize:(NSSize)size {
-   if(NSEqualSizes(size,_frame.size) || _isZoomed || (_styleMask&NSFullScreenWindowMask))
+   if(NSEqualSizes(size,_frame.size) || _isZoomed)
     return NO;
    for(NSValue *sent in objc_getAssociatedObject(self,&sentSizesKey))
     if(NSEqualSizes([sent sizeValue],size))
@@ -2219,8 +2203,6 @@ static char sentSizesKey;
 
    frame.origin.y+=frame.size.height-size.height;
    frame.size=size;
-   if((_styleMask&NSFullScreenWindowMask) && NSEqualSizes(size,[[self screen] frame].size))
-    frame=[[self screen] frame];
    // a maximised window fills the usable area, which is the zoomed frame
    if(_isZoomed && NSEqualSizes(size,[self zoomedFrame].size))
     frame=[self zoomedFrame];
@@ -2810,13 +2792,6 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
     }
    }
 
-   // zoomed before it showed, the usable area may have been unknown then, the dock and menu bar stay clear
-   if(place!=NSWindowOut && !wasVisible && _isZoomed) {
-    NSRect zoomed=[self zoomedFrame];
-    if(!NSEqualRects(zoomed,_frame))
-     [self setFrame:zoomed display:NO];
-   }
-
    switch(place){
     case NSWindowAbove:
      [self update];
@@ -3352,7 +3327,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
    return [self isVisible] && ![self isMiniaturized] ? NSWindowOcclusionStateVisible : 0;
 }
 
-static char restorableKey, fullScreenFrameKey, restorationClassKey, emulatedFullScreenKey;
+static char restorableKey, fullScreenFrameKey, restorationClassKey;
 
 -(BOOL)isRestorable {
    NSNumber *value=objc_getAssociatedObject(self,&restorableKey);
@@ -3374,43 +3349,8 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey, emulatedFull
    objc_setAssociatedObject(self,&restorationClassKey,value,OBJC_ASSOCIATION_ASSIGN);
 }
 
--(BOOL)_pdIsEmulatedFullScreen {
-   return objc_getAssociatedObject(self,&emulatedFullScreenKey)!=nil;
-}
-
-// an app that hides the menu bar and covers the screen, as Firefox does for video, gets compositor full screen
-// set when the app's presentation options start hiding the menu bar, cleared when they stop
-BOOL PDEmulatedFullScreenArmed;
-
-// only a frame set to the whole screen after the menu bar was hidden enters, as Gecko does, never a restored frame
--(BOOL)_pdUpdateEmulatedFullScreen:(BOOL)fromFrame {
-   NSApplicationPresentationOptions opts=[NSApp presentationOptions];
-   BOOL wants=PDEmulatedFullScreenArmed && (opts&NSApplicationPresentationHideMenuBar) && _isVisible &&
-              !(_styleMask&NSFullScreenWindowMask) && [self screen]!=nil && NSEqualRects(_frame,[[self screen] frame]);
-   if(wants==[self _pdIsEmulatedFullScreen] || (wants && !fromFrame))
-    return NO;
-   objc_setAssociatedObject(self,&emulatedFullScreenKey,wants?@YES:nil,OBJC_ASSOCIATION_RETAIN);
-   return YES;
-}
-
--(void)_pdPresentationOptionsChanged {
-   if([self _pdUpdateEmulatedFullScreen:NO])
-    [self _updateWSState];
-}
-
-// the compositor left full screen on its own, a shortcut for example
--(void)_serverDidSetFullScreen:(NSNumber *)value {
-   BOOL on=[value boolValue];
-   if(!on && (_styleMask&NSFullScreenWindowMask))
-    [self toggleFullScreen:nil];
-   else if(!on && [self _pdIsEmulatedFullScreen])
-    objc_setAssociatedObject(self,&emulatedFullScreenKey,nil,OBJC_ASSOCIATION_RETAIN);
-}
-
-// full screen is the compositor's, its configure sizes the window, the old frame is kept to come back to
+// full screen is the screen's whole frame with the size it had before kept to come back to
 -(void)toggleFullScreen:sender {
-   if(getenv("PD_FS_TRACE"))
-    fprintf(stderr,"PD-FS %d toggleFullScreen mask %lx\n",_number,(unsigned long)_styleMask);
    NSValue *saved=objc_getAssociatedObject(self,&fullScreenFrameKey);
    NSNotificationCenter *center=[NSNotificationCenter defaultCenter];
 
@@ -3418,18 +3358,15 @@ BOOL PDEmulatedFullScreenArmed;
     [center postNotificationName:NSWindowWillEnterFullScreenNotification object:self];
     objc_setAssociatedObject(self,&fullScreenFrameKey,[NSValue valueWithRect:[self frame]],OBJC_ASSOCIATION_RETAIN);
     _styleMask|=NSFullScreenWindowMask;
-    objc_setAssociatedObject(self,&emulatedFullScreenKey,nil,OBJC_ASSOCIATION_RETAIN);
-    [self setFrame:[[self screen] frame] display:YES animate:NO tellWS:NO];
-    [self _updateWSState];
-    [center postNotificationName:NSWindowDidEnterFullScreenNotification object:self];
+    [self setFrame:[[self screen] frame] display:YES];
+    [center postNotificationName:@"NSWindowDidEnterFullScreenNotification" object:self];
    }
    else {
     [center postNotificationName:NSWindowWillExitFullScreenNotification object:self];
     _styleMask&=~(NSUInteger)NSFullScreenWindowMask;
-    [self _updateWSState];
     [self setFrame:[saved rectValue] display:YES];
     objc_setAssociatedObject(self,&fullScreenFrameKey,nil,OBJC_ASSOCIATION_RETAIN);
-    [center postNotificationName:NSWindowDidExitFullScreenNotification object:self];
+    [center postNotificationName:@"NSWindowDidExitFullScreenNotification" object:self];
    }
 }
 
@@ -4173,10 +4110,6 @@ BOOL PDEmulatedFullScreenArmed;
             if(![self isZoomed])
                 [self zoom:self];
             break;
-        case FULLSCREEN:
-            if(!(_styleMask&NSFullScreenWindowMask) && ![self _pdIsEmulatedFullScreen])
-                [self toggleFullScreen:self];
-            return;
         case MINIMIZED:
             if(![self isMiniaturized])
                 [self miniaturize:self];
@@ -4257,15 +4190,14 @@ BOOL PDEmulatedFullScreenArmed;
     strncpy(data.title, [_title UTF8String], sizeof(data.title));
     if(_isMiniaturized == YES)
         data.state = MINIMIZED;
-    else if((_styleMask & NSFullScreenWindowMask) || [self _pdIsEmulatedFullScreen])
+    else if(_styleMask & NSFullScreenWindowMask)
         data.state = FULLSCREEN;
     else if(_isZoomed == YES)
         data.state = MAXIMIZED;
     else if(_isVisible == NO)
         data.state = HIDDEN;
-    if(getenv("PD_WS_TRACE") || getenv("PD_FS_TRACE"))
-        fprintf(stderr,"AppKit: window %d state %d, visible %d zoomed %d mask %lx frame {%g,%g %gx%g}\n",_number,data.state,_isVisible,
-                _isZoomed,(unsigned long)_styleMask,_frame.origin.x,_frame.origin.y,_frame.size.width,_frame.size.height);
+    if(getenv("PD_WS_TRACE"))
+        fprintf(stderr,"AppKit: window %d state %d, visible %d\n",_number,data.state,_isVisible);
     NSMutableArray *ordered = [NSApp _orderedWindowNumbers];
     NSNumber *number = @(_number);
     if (!_isVisible || _isMiniaturized)

@@ -1485,14 +1485,6 @@ raise_window(struct compositor_view *view)
 	if (!view || !view->visible) {
 		return;
 	}
-	// a fullscreen window stays in its own layer, above the panels
-	if (view->stack_layer > STACK_LAYER_NORMAL) {
-		restack_view_for_layer(view, true);
-		raise_children(view);
-		damage_view(view);
-		schedule_updates(view->base.screens);
-		return;
-	}
 
 	top_window = NULL;
 	insert_after = &compositor.views;

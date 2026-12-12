@@ -305,8 +305,6 @@ swc_window_set_fullscreen(struct swc_window *base, struct swc_screen *screen)
 	}
 	window->mode = WINDOW_MODE_FULLSCREEN;
 	swc_window_set_geometry(base, &screen->geometry);
-	// over the dock and menu bar, a menu opened later still maps above it
-	compositor_view_set_stack_layer(window->view, STACK_LAYER_OVERLAY, true);
 }
 
 EXPORT void
@@ -323,7 +321,6 @@ swc_window_unset_fullscreen(struct swc_window *base)
 	}
 	window->mode = window->prev.mode;
 	swc_window_set_geometry(base, &window->prev.geom);
-	compositor_view_set_stack_layer(window->view, STACK_LAYER_NORMAL, true);
 }
 
 EXPORT void
