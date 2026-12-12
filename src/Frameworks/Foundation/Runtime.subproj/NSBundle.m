@@ -19,10 +19,13 @@
 #include <CoreFoundation/CFBundle.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFURL.h>
-#include <mach-o/dyld.h>
 #include <objc/runtime.h>
 #include <pthread.h>
+// the WebAssembly build has no dyld, so allFrameworks finds none there
+#if __has_include(<mach-o/dyld.h>)
 #include <mach-o/dyld.h>
+#define PD_HAVE_DYLD 1
+#endif
 
 // a non-owning method hands back an autoreleased object, CF creates are owned and may be NULL
 static inline id __NSAutoreleaseCF(CFTypeRef cf) {
@@ -112,6 +115,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
 // every framework with a binary loaded in this process, found through the loaded images
 + (NSArray *)allFrameworks {
     NSMutableArray *result = [NSMutableArray array];
+#if PD_HAVE_DYLD
     uint32_t count = _dyld_image_count();
     for (uint32_t i = 0; i < count; i++) {
         const char *image = _dyld_get_image_name(i);
@@ -138,6 +142,7 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
         if (bundle != nil && ![result containsObject:bundle])
             [result addObject:bundle];
     }
+#endif
     return result;
 }
 
