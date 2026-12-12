@@ -44,13 +44,56 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mslc.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
 # [[threadgroup(n)]] would expand the threadgroup address space macro,
-# constexpr sampler takes the literal sampler type, which converts to sampler where one is used
+# constexpr sampler takes the literal sampler type, which converts to sampler where one is used,
+# boolN x = e; goes through boolN(e) as a short or char compare gives a mask of its own lane width
+# static_cast<float2>(v) and an indented float2 v(a, b); go through the float2(...) constructor macros
+# unsuffixed float literals get an f: clang still makes them double inside a template instantiation
 sed -E -e 's/\[\[[[:space:]]*threadgroup[[:space:]]*\(/[[threadgroup_buffer(/g' \
-  -e 's/constexpr([[:space:]]+)(metal::)?sampler([[:space:]])/constexpr\1::metal::__pd_csampler\3/g' "$in" > "$tmp/in.metal"
-"$CLANG" -x clcpp -cl-std=clc++2021 -cl-no-stdinc -target spirv64 -Xclang -cl-ext=-cl_khr_fp64,-__opencl_c_fp64 \
-  -cl-fast-relaxed-math -ffp-contract=off -fplugin="$PLUGIN" -I"$inc" "$@" -O0 -Xclang -disable-O0-optnone \
-  -S -emit-llvm -Wno-ignored-attributes -Wno-unknown-attributes -Wno-unused-command-line-argument \
-  -Wno-duplicate-decl-specifier "$tmp/in.metal" -o "$tmp/front.ll"
+  -e 's/constexpr([[:space:]]+)(metal::)?sampler([[:space:]])/constexpr\1::metal::__pd_csampler\3/g' \
+  -e 's/(^|[^[:alnum:]_])(bool[234])([[:space:]]+[[:alpha:]_][[:alnum:]_]*[[:space:]]*=[[:space:]]*)([^{;][^;]*);/\1\2\3\2(\4);/' \
+  -e 's/static_cast<[[:space:]]*((u?(char|short|int|long)|float|half|bool)[234])[[:space:]]*>[[:space:]]*\(/\1(/g' \
+  -e 's/^([[:space:]]+)((u?(char|short|int|long)|float|half|bool)[234])[[:space:]]+([[:alpha:]_][[:alnum:]_]*)\(([^;]*)\);[[:space:]]*$/\1\2 \5 = \2(\6);/' \
+  -e ':f' -e 's/(^|[^[:alnum:]_.])([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?([^[:alnum:]_.]|$)/\1\2\3f\4/' -e 'tf' \
+  "$in" > "$tmp/in.metal"
+front() {
+  "$CLANG" -x clcpp -cl-std=clc++2021 -cl-no-stdinc -target spirv64 -Xclang -cl-ext=-cl_khr_fp64,-__opencl_c_fp64 \
+    -cl-fast-relaxed-math -cl-single-precision-constant -ffp-contract=off -fplugin="$PLUGIN" -I"$inc" "$@" -O0 \
+    -Xclang -disable-O0-optnone -S -emit-llvm -Wno-ignored-attributes -Wno-unknown-attributes \
+    -Wno-unused-command-line-argument -Wno-duplicate-decl-specifier -fdiagnostics-print-source-range-info \
+    -fno-crash-diagnostics "$tmp/in.metal" -o "$tmp/front.ll" 2> "$tmp/err"
+}
+# OpenCL rejects a vector op with a scalar of higher rank (int4 / uint), MSL converts the scalar to the element
+# type: the scalar operands clang names are wrapped in __pd_sw() and the source compiled once more
+if ! front "$@"; then
+  grep -q "error: scalar operand type has greater rank" "$tmp/err" || { cat "$tmp/err" >&2; exit 1; }
+  awk -v src="$tmp/in.metal" '
+    FNR == NR {
+      if ($0 !~ /error: scalar operand type has greater rank/ || index($0, src ":") != 1) next
+      r = substr($0, length(src) + 2)
+      n = split(r, part, /[{}]/)
+      if (n < 4) next
+      # the vector side is named first when its type is followed by its vector description
+      v = index($0, " (vector of"); a = index($0, " and ")
+      k = (v && v < a) ? part[4] : part[2]
+      split(k, ab, "-"); split(ab[1], s, ":"); split(ab[2], e, ":")
+      if (s[1] != e[1] || (s[1] SUBSEP s[2]) in seen) next
+      seen[s[1], s[2]] = 1
+      cnt[s[1]]++; c0[s[1], cnt[s[1]]] = s[2]; c1[s[1], cnt[s[1]]] = e[2]
+      next
+    }
+    FNR in cnt {
+      # right to left so earlier columns stay valid
+      for (i = 1; i <= cnt[FNR]; i++) for (j = i + 1; j <= cnt[FNR]; j++) if (c0[FNR, j] > c0[FNR, i]) {
+        t = c0[FNR, i]; c0[FNR, i] = c0[FNR, j]; c0[FNR, j] = t; t = c1[FNR, i]; c1[FNR, i] = c1[FNR, j]; c1[FNR, j] = t
+      }
+      for (i = 1; i <= cnt[FNR]; i++)
+        $0 = substr($0, 1, c0[FNR, i] - 1) "::metal::__pd_sw(" substr($0, c0[FNR, i], c1[FNR, i] - c0[FNR, i]) ")" substr($0, c1[FNR, i])
+    }
+    { print }' "$tmp/err" "$tmp/in.metal" > "$tmp/in2.metal"
+  mv "$tmp/in2.metal" "$tmp/in.metal"
+  front "$@" || { cat "$tmp/err" >&2; exit 1; }
+fi
+cat "$tmp/err" >&2
 if [ -n "$entry" ]; then
   "$AIRIFY" "$tmp/front.ll" -m "$out" -e "$entry" ${ll:+-S "$ll"}
 else

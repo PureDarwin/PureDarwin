@@ -92,6 +92,54 @@ template <class A> struct is_same<A, A> {
   static constexpr bool value = true;
 };
 
+// <metal_type_traits> from the spec: scalar and vector type queries
+template <class T, T v> struct integral_constant {
+  static constexpr T value = v;
+  typedef T value_type;
+  typedef integral_constant type;
+  constexpr operator value_type() const { return value; }
+};
+typedef integral_constant<bool, true> true_type;
+typedef integral_constant<bool, false> false_type;
+template <bool B, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { typedef T type; };
+template <bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template <bool B, class T, class F> struct conditional { typedef T type; };
+template <class T, class F> struct conditional<false, T, F> { typedef F type; };
+template <bool B, class T, class F> using conditional_t = typename conditional<B, T, F>::type;
+template <class T> struct remove_const { typedef T type; };
+template <class T> struct remove_const<const T> { typedef T type; };
+template <class T> struct remove_volatile { typedef T type; };
+template <class T> struct remove_volatile<volatile T> { typedef T type; };
+template <class T> struct remove_cv { typedef typename remove_volatile<typename remove_const<T>::type>::type type; };
+template <class T> using remove_cv_t = typename remove_cv<T>::type;
+template <class A, class B> constexpr bool is_same_v = is_same<A, B>::value;
+template <class T> struct is_vector : integral_constant<bool, (__pd_info<T>::lanes > 0)> {};
+template <class T> struct vec_elements : integral_constant<int, (__pd_info<T>::lanes > 0 ? __pd_info<T>::lanes : 1)> {};
+template <class T> struct make_scalar { typedef typename __pd_info<T>::elem type; };
+template <class T> using __pd_scalar = typename remove_cv<typename __pd_info<typename remove_cv<T>::type>::elem>::type;
+template <class T> struct __pd_int : false_type {};
+#define PD_TRAIT(T, U) template <> struct __pd_int<T> : true_type { typedef U sign; };
+PD_TRAIT(bool, bool) PD_TRAIT(char, char) PD_TRAIT(signed char, signed char) PD_TRAIT(unsigned char, signed char)
+PD_TRAIT(short, short) PD_TRAIT(ushort, short) PD_TRAIT(int, int) PD_TRAIT(uint, int) PD_TRAIT(long, long)
+PD_TRAIT(ulong, long)
+#undef PD_TRAIT
+template <class T> struct is_integral : __pd_int<__pd_scalar<T>> {};
+template <class T> struct is_floating_point
+    : integral_constant<bool, is_same<__pd_scalar<T>, float>::value || is_same<__pd_scalar<T>, half>::value> {};
+template <class T> struct is_arithmetic : integral_constant<bool, is_integral<T>::value || is_floating_point<T>::value> {};
+template <class T> struct is_scalar : integral_constant<bool, is_arithmetic<T>::value && !is_vector<T>::value> {};
+template <class T> struct is_signed
+    : integral_constant<bool, is_arithmetic<T>::value && (__pd_scalar<T>)(-1) < (__pd_scalar<T>)0> {};
+template <class T> struct is_unsigned
+    : integral_constant<bool, is_integral<T>::value && !is_same<__pd_scalar<T>, bool>::value && !is_signed<T>::value> {};
+template <class T> constexpr bool is_integral_v = is_integral<T>::value;
+template <class T> constexpr bool is_floating_point_v = is_floating_point<T>::value;
+template <class T> constexpr bool is_signed_v = is_signed<T>::value;
+template <class T> constexpr bool is_unsigned_v = is_unsigned<T>::value;
+template <class T> constexpr bool is_scalar_v = is_scalar<T>::value;
+template <class T> constexpr bool is_vector_v = is_vector<T>::value;
+
 template <class V, class A> inline void __pd_put(__private V &v, __private int &i, A a) {
   typedef typename __pd_info<V>::elem E;
 
@@ -136,6 +184,27 @@ template <class V, class... A> inline V __pd_make(A... a) {
     return v;
   }
 }
+
+// a scalar operand mslc.sh wrapped: converted to the vector's element type, as MSL does
+template <class U> struct __pd_swt {
+  U v;
+};
+template <class U> inline __pd_swt<U> __pd_sw(U u) {
+  return __pd_swt<U>{ u };
+}
+template <class V> using __pd_vec_elem = typename enable_if<(__pd_info<V>::lanes > 0), typename __pd_info<V>::elem>::type;
+#define PD_SWOP(op)                                                                                                 \
+  template <class V, class U> inline V operator op(V a, __pd_swt<U> b) {                                            \
+    return a op (__pd_vec_elem<V>)b.v;                                                                              \
+  }                                                                                                                 \
+  template <class V, class U> inline V operator op(__pd_swt<U> a, V b) {                                            \
+    return (__pd_vec_elem<V>)a.v op b;                                                                              \
+  }                                                                                                                 \
+  template <class V, class U> inline __private V &operator op##=(__private V &a, __pd_swt<U> b) {                   \
+    return a = a op (__pd_vec_elem<V>)b.v;                                                                          \
+  }
+PD_SWOP(+) PD_SWOP(-) PD_SWOP(*) PD_SWOP(/) PD_SWOP(%) PD_SWOP(&) PD_SWOP(|) PD_SWOP(^)
+#undef PD_SWOP
 
 template <class T, class U> inline T as_type(U u) {
   return __builtin_bit_cast(T, u);
@@ -785,8 +854,14 @@ template <class T, access A = access::sample> struct texture2d {
   vec<T, 4> read(uint2 c, uint lod = 0) const {
     return __pd_tex2d<T>::read(__h, c, lod, (int)A);
   }
+  vec<T, 4> read(ushort2 c, uint lod = 0) const {
+    return __pd_tex2d<T>::read(__h, __builtin_convertvector(c, uint2), lod, (int)A);
+  }
   void write(vec<T, 4> v, uint2 c, uint lod = 0) const {
     __pd_tex2d<T>::write(__h, c, v, lod, (int)A);
+  }
+  void write(vec<T, 4> v, ushort2 c, uint lod = 0) const {
+    __pd_tex2d<T>::write(__h, __builtin_convertvector(c, uint2), v, lod, (int)A);
   }
   uint get_width(uint lod = 0) const {
     return __pd_width_2d(__h, lod);
@@ -845,8 +920,14 @@ template <class T, access A = access::sample> struct texture2d_array {
   vec<T, 4> read(uint2 c, uint i, uint lod = 0) const {
     return __pd_tex2da<T>::read(__h, c, i, lod, (int)A);
   }
+  vec<T, 4> read(ushort2 c, uint i, uint lod = 0) const {
+    return __pd_tex2da<T>::read(__h, __builtin_convertvector(c, uint2), i, lod, (int)A);
+  }
   void write(vec<T, 4> v, uint2 c, uint i, uint lod = 0) const {
     __pd_tex2da<T>::write(__h, c, i, v, lod, (int)A);
+  }
+  void write(vec<T, 4> v, ushort2 c, uint i, uint lod = 0) const {
+    __pd_tex2da<T>::write(__h, __builtin_convertvector(c, uint2), i, v, lod, (int)A);
   }
   uint get_width(uint lod = 0) const {
     return __pd_width_2da(__h, lod);
@@ -909,8 +990,14 @@ template <class T, access A = access::sample> struct texturecube {
   vec<T, 4> read(uint2 c, uint face, uint lod = 0) const {
     return __pd_texc<T>::read(__h, c, face, lod, (int)A);
   }
+  vec<T, 4> read(ushort2 c, uint face, uint lod = 0) const {
+    return __pd_texc<T>::read(__h, __builtin_convertvector(c, uint2), face, lod, (int)A);
+  }
   void write(vec<T, 4> v, uint2 c, uint face, uint lod = 0) const {
     __pd_texc<T>::write(__h, c, face, v, lod, (int)A);
+  }
+  void write(vec<T, 4> v, ushort2 c, uint face, uint lod = 0) const {
+    __pd_texc<T>::write(__h, __builtin_convertvector(c, uint2), face, v, lod, (int)A);
   }
   uint get_width(uint lod = 0) const {
     return __pd_width_cube(__h, lod);
@@ -994,6 +1081,9 @@ template <class T, access A = access::read> struct texture2d_ms {
   vec<T, 4> read(uint2 c, uint smp) const {
     return __pd_tex2dms<T>::read(__h, c, smp, (int)A);
   }
+  vec<T, 4> read(ushort2 c, uint smp) const {
+    return __pd_tex2dms<T>::read(__h, __builtin_convertvector(c, uint2), smp, (int)A);
+  }
   uint get_width() const {
     return __pd_width_2dms(__h);
   }
@@ -1010,6 +1100,9 @@ template <class T, access A = access::read> struct texture2d_ms_array {
 
   vec<T, 4> read(uint2 c, uint i, uint smp) const {
     return __pd_tex2dms<T>::read(__h, c, i, smp, (int)A);
+  }
+  vec<T, 4> read(ushort2 c, uint i, uint smp) const {
+    return __pd_tex2dms<T>::read(__h, __builtin_convertvector(c, uint2), i, smp, (int)A);
   }
 };
 
@@ -1128,6 +1221,27 @@ inline uint pack_half_to_unorm2x16(half2 x) {
 inline uint pack_half_to_snorm2x16(half2 x) {
   return pack_float_to_snorm2x16(__pd_make<float2>(x));
 }
+// sRGB packing from the spec's conversion rules: rgb through the sRGB curve, alpha linear
+inline float __pd_to_srgb(float c) {
+  c = clamp(c, 0.0f, 1.0f);
+  return c <= 0.0031308f ? c * 12.92f : 1.055f * powr(c, 1.0f / 2.4f) - 0.055f;
+}
+inline float __pd_from_srgb(float c) {
+  return c <= 0.04045f ? c / 12.92f : powr((c + 0.055f) / 1.055f, 2.4f);
+}
+inline uint pack_float_to_srgb_unorm4x8(float4 v) {
+  return pack_float_to_unorm4x8((float4)(__pd_to_srgb(v.x), __pd_to_srgb(v.y), __pd_to_srgb(v.z), v.w));
+}
+inline uint pack_half_to_srgb_unorm4x8(half4 x) {
+  return pack_float_to_srgb_unorm4x8(__pd_make<float4>(x));
+}
+inline float4 unpack_unorm4x8_srgb_to_float(uint p) {
+  float4 v = unpack_unorm4x8_to_float(p);
+  return (float4)(__pd_from_srgb(v.x), __pd_from_srgb(v.y), __pd_from_srgb(v.z), v.w);
+}
+inline half4 unpack_unorm4x8_srgb_to_half(uint p) {
+  return __pd_make<half4>(unpack_unorm4x8_srgb_to_float(p));
+}
 
 struct _texture_3d_t;
 struct _depth_2d_t;
@@ -1190,8 +1304,14 @@ template <class T, access A = access::sample> struct texture3d {
   vec<T, 4> read(uint3 c, uint lod = 0) const {
     return __pd_tex3<T>::read(__h, c, lod, (int)A);
   }
+  vec<T, 4> read(ushort3 c, uint lod = 0) const {
+    return __pd_tex3<T>::read(__h, __builtin_convertvector(c, uint3), lod, (int)A);
+  }
   void write(vec<T, 4> v, uint3 c, uint lod = 0) const {
     __pd_tex3<T>::write(__h, c, v, lod, (int)A);
+  }
+  void write(vec<T, 4> v, ushort3 c, uint lod = 0) const {
+    __pd_tex3<T>::write(__h, __builtin_convertvector(c, uint3), v, lod, (int)A);
   }
   uint get_width(uint lod = 0) const {
     return __pd_width_3d(__h, lod);
@@ -1280,5 +1400,9 @@ __attribute__((const, nothrow)) bool __pd_fc_defined(const __global void *) __as
 #define bool2(...) (-::metal::__pd_make<::bool2>(__VA_ARGS__) != 0)
 #define bool3(...) (-::metal::__pd_make<::bool3>(__VA_ARGS__) != 0)
 #define bool4(...) (-::metal::__pd_make<::bool4>(__VA_ARGS__) != 0)
+// shader asserts are compiled out, as with NDEBUG
+#ifndef assert
+#define assert(...) ((void)0)
+#endif
 
 #endif

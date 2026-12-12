@@ -63,7 +63,9 @@ std::string attr_text(Sema &S, const ParsedAttr &A) {
           t += std::to_string(ec->getInitVal().getExtValue());
           continue;
         }
-        if (auto *vd = dyn_cast<VarDecl>(lr.getFoundDecl())) {
+        // a function constant has no initialiser: evaluating it would crash, its name is kept instead
+        auto *vd = dyn_cast<VarDecl>(lr.getFoundDecl());
+        if (vd && vd->hasInit() && !vd->getInit()->isValueDependent() && vd->getType().isConstQualified()) {
           if (const APValue *v = vd->evaluateValue(); v && v->isInt()) {
             t += std::to_string(v->getInt().getExtValue());
             continue;
@@ -138,8 +140,28 @@ struct MslAttr : public ParsedAttrInfo {
   }
 };
 
-bool has_attr(const Decl *D, const std::string &prefix, std::string *out = nullptr) {
+// a member or parameter of a template instantiation: its attributes sit on the template's own declaration
+static std::map<const Decl *, std::vector<std::string>>::iterator find_attrs(const Decl *D) {
   auto it = attrs.find(D);
+  if (it != attrs.end())
+    return it;
+  if (auto *fd = dyn_cast<FieldDecl>(D)) {
+    if (auto *rd = dyn_cast<CXXRecordDecl>(fd->getParent()))
+      if (const CXXRecordDecl *p = rd->getTemplateInstantiationPattern(); p && p != rd)
+        for (const FieldDecl *f : p->fields())
+          if (f->getFieldIndex() == fd->getFieldIndex())
+            return attrs.find(f);
+  } else if (auto *pd = dyn_cast<ParmVarDecl>(D)) {
+    if (auto *f = dyn_cast_or_null<FunctionDecl>(pd->getDeclContext()))
+      if (const FunctionDecl *p = f->getTemplateInstantiationPattern(); p && p != f &&
+          pd->getFunctionScopeIndex() < p->getNumParams())
+        return attrs.find(p->getParamDecl(pd->getFunctionScopeIndex()));
+  }
+  return attrs.end();
+}
+
+bool has_attr(const Decl *D, const std::string &prefix, std::string *out = nullptr) {
+  auto it = find_attrs(D);
 
   if (it == attrs.end())
     return false;
@@ -156,7 +178,7 @@ bool has_attr(const Decl *D, const std::string &prefix, std::string *out = nullp
 
 std::string join_attrs(const Decl *D) {
   std::string r;
-  auto it = attrs.find(D);
+  auto it = find_attrs(D);
 
   if (it == attrs.end())
     return r;

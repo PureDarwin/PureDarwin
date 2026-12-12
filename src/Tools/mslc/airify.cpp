@@ -817,6 +817,37 @@ static void run(Module &m, const std::string &pipeline) {
 
 // pd.const_sampler(state) calls: one internal __air_sampler_state global per state, listed in
 // !air.sampler_states, as Apple's compiler emits constexpr samplers
+// instcombine turns trunc (extractelement v, i) into a lane of v bitcast to a wider vector (<4 x i32> to
+// <16 x i8>), which AIR consumers with 4 lane vectors cannot hold: back to one lane, shifted and truncated
+static void narrow_lane_extracts(Module &m) {
+  std::vector<ExtractElementInst *> work;
+
+  for (Function &f : m)
+    for (Instruction &in : instructions(f))
+      if (auto *ee = dyn_cast<ExtractElementInst>(&in))
+        if (auto *bc = dyn_cast<BitCastInst>(ee->getVectorOperand()))
+          if (isa<FixedVectorType>(bc->getSrcTy()) && cast<FixedVectorType>(bc->getDestTy())->getNumElements() > 4 &&
+              isa<ConstantInt>(ee->getIndexOperand()) && ee->getType()->isIntegerTy())
+            work.push_back(ee);
+  for (ExtractElementInst *ee : work) {
+    auto *bc = cast<BitCastInst>(ee->getVectorOperand());
+    auto *st = cast<FixedVectorType>(bc->getSrcTy());
+    unsigned w = st->getElementType()->getPrimitiveSizeInBits(), v = ee->getType()->getIntegerBitWidth();
+    if (!w || w % v || w / v < 2)
+      continue;
+    uint64_t k = cast<ConstantInt>(ee->getIndexOperand())->getZExtValue();
+    IRBuilder<> b(ee);
+    Value *lane = b.CreateExtractElement(bc->getOperand(0), b.getInt32((unsigned)(k / (w / v))));
+    if (!lane->getType()->isIntegerTy())
+      lane = b.CreateBitCast(lane, b.getIntNTy(w));
+    Value *sh = b.CreateLShr(lane, (uint64_t)(k % (w / v)) * v);
+    ee->replaceAllUsesWith(b.CreateTrunc(sh, ee->getType()));
+    ee->eraseFromParent();
+    if (bc->use_empty())
+      bc->eraseFromParent();
+  }
+}
+
 static void const_samplers(Module &m) {
   Function *f = m.getFunction("pd.const_sampler");
   LLVMContext &c = m.getContext();
@@ -1062,6 +1093,7 @@ int main(int argc, char **argv) {
   run(*m, "function(instcombine<no-verify-fixpoint>,simplifycfg,adce),globaldce");
   lower_intrinsics(*m);
   lower_converts(*m);
+  narrow_lane_extracts(*m);
   const_samplers(*m);
   function_constants(*m);
 

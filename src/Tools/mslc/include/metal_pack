@@ -1,0 +1,4 @@
+// metal_pack - metal_pack for mslc, the packing functions live in metal_stdlib
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+
+#include <metal_stdlib>
