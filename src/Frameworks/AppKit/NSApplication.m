@@ -409,7 +409,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                     break;
                                 // visibleFrame follows the compositor's usable area, as macOS follows the dock
                                 case WS_EVENT_USABLE_AREA:
-                                    [_display performSelectorOnMainThread:@selector(_screenParametersChanged)
+                                    [_display performSelectorOnMainThread:@selector(_usableAreaChanged)
                                                                withObject:nil
                                                             waitUntilDone:NO];
                                     break;
