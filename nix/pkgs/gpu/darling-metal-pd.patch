@@ -1589,10 +1589,13 @@
  - (id<MTLLibrary>)newDefaultLibrary
  {
  	return [self newDefaultLibraryWithBundle: [NSBundle mainBundle] error: nil];
-@@ -283,6 +449,60 @@
+@@ -283,6 +449,64 @@
  	return [[MTLLibraryInternal alloc] initWithLibrary: lib device: self];
  }
  
++// libSystem's: 1 when this process runs under a sandbox profile
++extern "C" int sandbox_check(pid_t pid, const char* operation, int type, ...);
++
 +- (id<MTLLibrary>)newLibraryWithSource: (NSString*)source
 +                               options: (MTLCompileOptions*)options
 +                                 error: (NSError**)error
@@ -1601,7 +1604,8 @@
 +	NSString* key = sourceKey(bytes);
 +	NSString* name = [key stringByAppendingPathExtension: @"metallib"];
 +	NSFileManager* fm = [NSFileManager defaultManager];
-+	NSString* missing = @"/var/tmp/metal-pd-missing";
++	// no source kept from inside a sandbox (a browser's GPU process): the profile denies the write
++	NSString* missing = sandbox_check(getpid(), NULL, 0) ? nil : @"/var/tmp/metal-pd-missing";
 +
 +	for (NSString* dir in sourceCacheDirectories()) {
 +		NSString* path = [dir stringByAppendingPathComponent: name];
