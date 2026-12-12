@@ -37,8 +37,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSMenuItem *)_trackFromEvent:(NSEvent *)event;
 @end
 
+// the WebAssembly build maps these to argon_storeWeak with macros
+#ifndef objc_storeWeak
 OBJC_EXPORT id objc_storeWeak(id *location, id obj);
 OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
+#endif
 
 @implementation NSMenu
 

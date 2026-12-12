@@ -425,6 +425,11 @@ id NSThreadSharedInstanceDoNotCreate(NSString *className) {
 @implementation NSThread (PDThreadPriority)
 
 static BOOL PDApplyPriority(double priority) {
+#ifdef __EMSCRIPTEN__
+    // the browser has no thread priorities
+    (void)priority;
+    return NO;
+#endif
     struct sched_param param;
     int policy;
     if (pthread_getschedparam(pthread_self(), &policy, &param) != 0)

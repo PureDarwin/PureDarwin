@@ -119,3 +119,12 @@ void argon_clearWeak(id object)
     }
     pthread_mutex_unlock(&lock);
 }
+
+// objc4's objc_destructInstance, which libobjc2 lacks: CoreFoundation calls it on a bridged object before freeing it,
+// here it zeroes the weak references, C++ ivar destructors are not run
+void *objc_destructInstance(id object)
+{
+    if (object)
+        argon_clearWeak(object);
+    return object;
+}

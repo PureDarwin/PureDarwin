@@ -21,14 +21,19 @@ NSString *const NSURLContentTypeKey = @"NSURLContentTypeKey";
 NSString *const NSURLEffectiveIconKey = @"NSURLEffectiveIconKey";
 NSString *const NSURLFileSecurityKey = @"NSURLFileSecurityKey";
 NSString *const NSURLFileSizeKey = @"NSURLFileSizeKey";
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLHasHiddenExtensionKey = @"NSURLHasHiddenExtensionKey";
+#endif
 NSString *const NSURLIsExcludedFromBackupKey = @"NSURLIsExcludedFromBackupKey";
 // the browser links CoreFoundation statically, and its CFURL.c already defines this one
 #ifndef __EMSCRIPTEN__
 NSString *const NSURLIsWritableKey = @"NSURLIsWritableKey";
 #endif
 NSString *const NSURLLocalizedNameKey = @"NSURLLocalizedNameKey";
+// CoreFoundation defines this too, and the WebAssembly build links both into one program
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLQuarantinePropertiesKey = @"NSURLQuarantinePropertiesKey";
+#endif
 NSString *const NSURLTypeIdentifierKey = @"NSURLTypeIdentifierKey";
 
 // file security objects are never produced here, so there is nothing to read or change

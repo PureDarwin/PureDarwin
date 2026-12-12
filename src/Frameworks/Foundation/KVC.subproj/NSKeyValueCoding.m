@@ -228,6 +228,12 @@ static BOOL _pdArrayIsActuallyMutable(id val) {
 - (instancetype)initWithTarget:(id)target key:(NSString *)key;
 @end
 
+// a void method taking one object, sent through its IMP: libobjc2 has no objc_msgSend for WebAssembly
+static inline void PDKVCSend(id target, SEL sel, id object)
+{
+    ((void (*)(id, SEL, id))[target methodForSelector:sel])(target, sel, object);
+}
+
 @implementation _PDKVMutableSetProxy
 - (instancetype)initWithTarget:(id)target key:(NSString *)key {
     self = [super init];
@@ -275,26 +281,26 @@ static BOOL _pdArrayIsActuallyMutable(id val) {
 }
 - (void)addObject:(id)object {
     if (!object) return;
-    if (_addObjSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _addObjSel, object); return; }
-    if (_addSetSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _addSetSel, [NSSet setWithObject:object]); return; }
+    if (_addObjSel) { PDKVCSend(_target, _addObjSel, object); return; }
+    if (_addSetSel) { PDKVCSend(_target, _addSetSel, [NSSet setWithObject:object]); return; }
     [self _mutateWithBlock:^(NSMutableSet *s) { [s addObject:object]; }];
 }
 - (void)removeObject:(id)object {
     if (!object) return;
-    if (_remObjSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _remObjSel, object); return; }
-    if (_remSetSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _remSetSel, [NSSet setWithObject:object]); return; }
+    if (_remObjSel) { PDKVCSend(_target, _remObjSel, object); return; }
+    if (_remSetSel) { PDKVCSend(_target, _remSetSel, [NSSet setWithObject:object]); return; }
     [self _mutateWithBlock:^(NSMutableSet *s) { [s removeObject:object]; }];
 }
 - (void)unionSet:(NSSet *)other {
-    if (_addSetSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _addSetSel, other); return; }
+    if (_addSetSel) { PDKVCSend(_target, _addSetSel, other); return; }
     [self _mutateWithBlock:^(NSMutableSet *s) { [s unionSet:other]; }];
 }
 - (void)minusSet:(NSSet *)other {
-    if (_remSetSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _remSetSel, other); return; }
+    if (_remSetSel) { PDKVCSend(_target, _remSetSel, other); return; }
     [self _mutateWithBlock:^(NSMutableSet *s) { [s minusSet:other]; }];
 }
 - (void)removeAllObjects {
-    if (_remSetSel) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _remSetSel, [NSSet setWithSet:[self _currentSet]]); return; }
+    if (_remSetSel) { PDKVCSend(_target, _remSetSel, [NSSet setWithSet:[self _currentSet]]); return; }
     [self _mutateWithBlock:^(NSMutableSet *s) { [s removeAllObjects]; }];
 }
 - (void)setSet:(NSSet *)other {

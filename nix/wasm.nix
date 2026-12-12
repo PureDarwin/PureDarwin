@@ -686,6 +686,13 @@ let
 
   # the graphics frameworks and AppKit for the page on Argon's graphics recipe (linux/nix/packages.nix), as static
   # libraries. WindowServer is rpc_web.c, a canvas per window. CGL and the Wayland pieces have no page counterpart.
+  # Apple's LZFSE reference coder, BSD-3-Clause, the same source the native AppKit uses for asset catalogs
+  lzfseSrc = pkgs.fetchFromGitHub {
+    owner = "lzfse";
+    repo = "lzfse";
+    rev = "lzfse-1.0";
+    sha256 = "1mfh6y6vpvxsdwmqmfbkqkwvxc0pz2dqqc72c6fk9sbsrxxaghd5";
+  };
   appkitWasm = pkgs.runCommand "puredarwin-appkit-wasm" { nativeBuildInputs = [ emcc pkgs.python3 ]; } ''
     ${emSetup}
     top=${lib.fileset.toSource { root = ../.; fileset = lib.fileset.unions [ ../src/Frameworks/Onyx2D ../src/Frameworks/CoreGraphics
@@ -707,7 +714,7 @@ let
       -Iinc/Onyx2D -Iinc/CoreGraphics -I${libobjc2Wasm}/include -I${dispatchWebWasm}/include \
       -I${freetypeWasm}/include/freetype2 -I${harfbuzzWasm}/include/harfbuzz -I${pngWasm}/include -I${jpegWasm}/include \
       -I${zlibWasm}/include -I${fontconfigWasm}/include -I${fontconfigWasm}/include/fontconfig -I${tiffWasm}/include \
-      -I${fribidiWasm}/include/fribidi -I${icuWasm}/include -Wno-everything"
+      -I${fribidiWasm}/include/fribidi -I${icuWasm}/include -I${lzfseSrc}/src -Wno-everything"
     # every file is tried, so one build shows every error left
     bad=0
     cc() { lib=$1; dir=$2; f=$3; mkdir -p obj/$lib
@@ -724,6 +731,7 @@ let
     cc CoreServices $top/src/Libraries/CoreServices UTType.c
     cc CoreServices $top/src/Libraries/CoreServices MultiprocessingCompat.c
     for f in $(cd $fw/AppKit && find . -name '*.m' | sed 's|^\./||' | grep -v '^CoreData_/' | sort); do cc AppKit $fw/AppKit $f; done
+    for f in $(cd ${lzfseSrc}/src && ls lzfse_*.c lzvn_*.c | grep -vx lzfse_main.c); do cc AppKit ${lzfseSrc}/src $f; done
     [ $bad = 0 ]
     for l in Onyx2D CoreGraphics CoreText QuartzCore WindowServer CGL CoreServices AppKit; do emar rcs $out/lib/lib$l.a obj/$l/*.o; done
     cp -r inc $out/include

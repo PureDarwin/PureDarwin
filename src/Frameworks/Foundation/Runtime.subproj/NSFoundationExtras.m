@@ -245,16 +245,25 @@ NSDictionary *_NSDictionaryOfVariableBindings(NSString *names, ...)
     return d;
 }
 
+// CoreFoundation defines this too, and the WebAssembly build links both into one program
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLFileResourceTypeKey = @"NSURLFileResourceTypeKey";
+#endif
 NSString *const NSURLFileResourceTypeSymbolicLink = @"NSURLFileResourceTypeSymbolicLink";
 NSString *const NSURLIsApplicationKey = @"NSURLIsApplicationKey";
 NSString *const NSURLIsExecutableKey = @"NSURLIsExecutableKey";
 NSString *const NSURLIsHiddenKey = @"NSURLIsHiddenKey";
 NSString *const NSURLIsPackageKey = @"NSURLIsPackageKey";
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLIsVolumeKey = @"NSURLIsVolumeKey";
+#endif
 NSString *const NSURLParentDirectoryURLKey = @"NSURLParentDirectoryURLKey";
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLVolumeIsInternalKey = @"NSURLVolumeIsInternalKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString *const NSURLVolumeIsLocalKey = @"NSURLVolumeIsLocalKey";
+#endif
 
 NSString *const NSURLIsRegularFileKey = @"NSURLIsRegularFileKey";
 
