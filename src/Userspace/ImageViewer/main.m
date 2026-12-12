@@ -1,7 +1,13 @@
 // main.m - Image Viewer: a picture on a dark stage, its folder as a strip of thumbnails
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+#if __has_include(<notify.h>)
 #include <notify.h>
+#else
+// libSystem exports notify(3) but this sdk does not ship its header
+#include <stdint.h>
+uint32_t notify_post(const char *name);
+#endif
 #import <AppKit/AppKit.h>
 #import "PDUtility.h"
 
