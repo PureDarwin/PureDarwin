@@ -15,6 +15,23 @@
 #include <math.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+// libSystem exports notify(3), the sdk ships no header
+#define NOTIFY_STATUS_OK 0
+uint32_t notify_post(const char *name);
+uint32_t notify_register_check(const char *name, int *out_token);
+uint32_t notify_set_state(int token, uint64_t state64);
+uint32_t notify_cancel(int token);
+
+// the key loginwindow gave this session, 0 outside one, a root desktop say
+static uint64_t powerKey(void)
+{
+    const char *mark = getenv("PD_LOGIN_SESSION");
+
+    return mark != NULL && strlen(mark) == 16 ? strtoull(mark, NULL, 16) : 0;
+}
 
 @interface NSMenu (PDCancelTracking)
 + (void)_pdSetTrackingExitRects:(NSArray *)rects;
@@ -934,8 +951,14 @@ static NSImage *loadImage(NSString *name)
     item = [menu addItemWithTitle:@"Terminal" action:@selector(openTerminal:) keyEquivalent:@""];
     [item setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
-    for (NSString *title in @[ NSLocalizedString(@"Sleep", @""), NSLocalizedString(@"Restart\u2026", @""), NSLocalizedString(@"Shut Down\u2026", @"") ])
-        [[menu addItemWithTitle:title action:NULL keyEquivalent:@""] setEnabled:NO];
+    // no sleep state yet, Restart and Shut Down go through loginwindow, which needs the session's key
+    [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:NULL keyEquivalent:@""] setEnabled:NO];
+    item = [menu addItemWithTitle:NSLocalizedString(@"Restart\u2026", @"") action:@selector(restart:) keyEquivalent:@""];
+    [item setTarget:self];
+    [item setEnabled:powerKey() != 0];
+    item = [menu addItemWithTitle:NSLocalizedString(@"Shut Down\u2026", @"") action:@selector(shutDown:) keyEquivalent:@""];
+    [item setTarget:self];
+    [item setEnabled:powerKey() != 0];
 
     // a session loginwindow started belongs to a person, the root desktop has nobody to log out
     if (getuid() != 0) {
@@ -949,6 +972,27 @@ static NSImage *loadImage(NSString *name)
         [item setTarget:self];
     }
     return menu;
+}
+
+static void askLoginWindow(const char *name)
+{
+    int token;
+
+    if (notify_register_check(name, &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, powerKey());
+    notify_post(name);
+    notify_cancel(token);
+}
+
+- (void)restart:(id)sender
+{
+    askLoginWindow("org.puredarwin.loginwindow.restart");
+}
+
+- (void)shutDown:(id)sender
+{
+    askLoginWindow("org.puredarwin.loginwindow.shutdown");
 }
 
 // the session is one process group, so ending the group ends every app in it and loginwindow comes back

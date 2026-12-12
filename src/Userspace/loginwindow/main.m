@@ -37,6 +37,12 @@
 // the running session: who, its setsid and its mark
 #define SESSION_FILE "/var/run/org.puredarwin.loginwindow.session"
 #define SESSION_KEY "PD_LOGIN_SESSION="
+// the menu bar's Restart and Shut Down: posted with the session key's number as state, so only the
+// person at the console, whose processes carry the key, can ask
+#define POWER_RESTART_NOTIFY "org.puredarwin.loginwindow.restart"
+#define POWER_SHUTDOWN_NOTIFY "org.puredarwin.loginwindow.shutdown"
+uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
+uint32_t notify_get_state(int token, uint64_t *state64);
 
 extern char **environ;
 
@@ -1303,6 +1309,44 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_view setNeedsDisplay:YES];
 }
 
+// Restart or Shut Down from the session: its apps are asked to quit as on Log Out, then the machine goes down
+- (void)powerRequest:(int)token flag:(const char *)flag
+{
+    uint64_t state = 0;
+    unsigned long long key;
+    char *end;
+
+    if (_session == 0 || _ending != NULL || notify_get_state(token, &state) != 0)
+        return;
+    key = strtoull(_mark + strlen(SESSION_KEY), &end, 16);
+    if (state == 0 || state != (uint64_t)key)
+        return;
+    if (_watch != NULL) {
+        dispatch_source_cancel(_watch);
+        dispatch_release(_watch);
+        _watch = NULL;
+    }
+    [self endSessionOf:_sessionUid sid:_session mark:_mark then:^{
+        _session = 0;
+        _mark[0] = '\0';
+        unlink(SESSION_FILE);
+        sync();
+        [self power:flag];
+    }];
+}
+
+- (void)watchPowerRequests
+{
+    int token;
+
+    notify_register_dispatch(POWER_RESTART_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        [self powerRequest:t flag:"-r"];
+    });
+    notify_register_dispatch(POWER_SHUTDOWN_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
+        [self powerRequest:t flag:"-h"];
+    });
+}
+
 // every add, delete and rewrite renames a plist into the users folder, which writes the folder
 - (void)watchUsers
 {
@@ -1345,6 +1389,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_window setContentView:_view];
     [_window makeFirstResponder:_view];
     [self watchUsers];
+    [self watchPowerRequests];
     _fpCancel[0] = _fpCancel[1] = -1;
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];
     [self endLeftoverSession];
