@@ -864,13 +864,17 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
             posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
             posix_spawn_file_actions_adddup2(&actions, 1, 2);
         } else {
+#ifndef __EMSCRIPTEN__
             for (int fd = 0; fd <= 2; fd++)
                 posix_spawn_file_actions_addinherit_np(&actions, fd);
+#endif
         }
         // only stdin, stdout and stderr go to the app: a launcher holding hundreds of descriptors,
         // the Dock with its GPU and Wayland ones, otherwise left every app at its open file limit
         if (posix_spawnattr_init(&attr) == 0) {
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
             posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+#endif
             attrPtr = &attr;
         }
     }

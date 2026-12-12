@@ -147,6 +147,10 @@ static CFAbsoluteTime pdMenuRetryLogged;
 // the session runs a menu bar when the user has a MenuBar process, whether or not it answers yet
 static BOOL pdSessionHasMenuBar(void)
 {
+#ifndef KERN_PROC_UID
+    // the WebAssembly build has no process table
+    return NO;
+#else
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_UID, (int)getuid() };
     size_t size = 0;
     BOOL found = NO;
@@ -163,6 +167,7 @@ static BOOL pdSessionHasMenuBar(void)
     }
     free(procs);
     return found;
+#endif
 }
 // what the menu bar last got, so an item refreshed to the same state is not sent again
 static NSDictionary *pdMenuLastPublished;

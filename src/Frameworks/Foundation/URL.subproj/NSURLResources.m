@@ -25,13 +25,24 @@ NSURLResourceKey const NSURLPathKey = @"_NSURLPathKey";
 // the browser links CoreFoundation statically, and its CFURL.c already defines these three
 #ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
+// CoreFoundation defines these too, and the WebAssembly build links both into one program
+#ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLIsSymbolicLinkKey = @"NSURLIsSymbolicLinkKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLIsReadableKey = @"NSURLIsReadableKey";
 #endif
+#endif
+#ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLFileAllocatedSizeKey = @"NSURLFileAllocatedSizeKey";
+#endif
 NSURLResourceKey const NSURLTotalFileSizeKey = @"NSURLTotalFileSizeKey";
+#ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLLinkCountKey = @"NSURLLinkCountKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSURLResourceKey const NSURLCreationDateKey = @"NSURLCreationDateKey";
+#endif
 NSURLResourceKey const NSURLContentModificationDateKey = @"NSURLContentModificationDateKey";
 NSURLResourceKey const NSURLContentAccessDateKey = @"NSURLContentAccessDateKey";
 NSURLResourceKey const NSURLAttributeModificationDateKey = @"NSURLAttributeModificationDateKey";

@@ -442,14 +442,37 @@ NSString * const NSLoadedClasses = @"NSLoadedClasses";
 NSString * const NSFileBusy = @"NSFileBusy";
 NSString * const NSFileHandleOperationException = @"NSFileHandleOperationException";
 NSString * const NSHelpAnchorErrorKey = @"NSHelpAnchor";
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLCustomIconKey = @"NSURLCustomIconKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLFileResourceIdentifierKey = @"NSURLFileResourceIdentifierKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLIsUserImmutableKey = @"NSURLIsUserImmutableKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLLabelColorKey = @"NSURLLabelColorKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLLabelNumberKey = @"NSURLLabelNumberKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLLocalizedLabelKey = @"NSURLLocalizedLabelKey";
+#endif
+// CoreFoundation defines this too, and the WebAssembly build links both into one program
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLTotalFileAllocatedSizeKey = @"NSURLTotalFileAllocatedSizeKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLVolumeIsRootFileSystemKey = @"NSURLVolumeIsRootFileSystemKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLVolumeLocalizedFormatDescriptionKey = @"NSURLVolumeLocalizedFormatDescriptionKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLVolumeResourceCountKey = @"NSURLVolumeResourceCountKey";
+#endif
+#ifndef __EMSCRIPTEN__
 NSString * const NSURLVolumeTotalCapacityKey = @"NSURLVolumeTotalCapacityKey";
+#endif
