@@ -1368,7 +1368,9 @@ backtrace_symbols_fd(void *const *buffer, int size, int fd)
 }
 
 // openlibm only has fegetround as an inline in its fenv header, so callers that bind it
-// by name get it here: the rounding-mode bits of the x87 control word or of FPCR
+// by name get it here: the rounding-mode bits of the x87 control word or of FPCR.
+// riscv64's openlibm fenv already defines it out of line.
+#if !(defined(__riscv) && __riscv_xlen == 64)
 int fegetround(void);
 int
 fegetround(void)
@@ -1387,6 +1389,7 @@ fegetround(void)
     return 0;
 #endif
 }
+#endif
 
 #if defined(__x86_64__) || defined(__i386__)
 // the same for fesetround and fegetexceptflag, x87 and SSE kept in step
@@ -1420,6 +1423,11 @@ fegetexceptflag(unsigned short *flagp, int excepts)
     *flagp = (unsigned short)((mxcsr | status) & excepts & 0x3f);
     return 0;
 }
+#endif
+
+#if defined(__riscv) && __riscv_xlen == 64
+// the environment fesetenv(FE_DFL_ENV) restores on riscv64: fcsr zero, round to nearest, no flags
+const unsigned int _FE_DFL_ENV = 0;
 #endif
 
 #if defined(__x86_64__) || defined(__i386__)

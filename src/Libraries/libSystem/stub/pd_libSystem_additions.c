@@ -185,6 +185,18 @@ void swap_linkedit_data_command(struct linkedit_data_command *ld, int order)
 	swap32s((uint32_t *)ld, sizeof(*ld) / 4);
 }
 
+// a section is 16+16 name bytes, then 32-bit fields only
+void swap_section(struct section *s, uint32_t nsects, int order)
+{
+	for (uint32_t i = 0; i < nsects; i++)
+		swap32s(&s[i].addr, 9);
+}
+
+void swap_dylib_command(struct dylib_command *dl, int order)
+{
+	swap32s((uint32_t *)dl, sizeof(*dl) / 4);
+}
+
 // feature flags: no domain has any turned on, so every caller takes its default path
 bool _os_feature_enabled_impl(const char *domain, const char *feature)
 {

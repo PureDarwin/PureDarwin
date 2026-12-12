@@ -111,9 +111,11 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
         list(FILTER _libsystem_export_lines EXCLUDE REGEX
             "^_(fetestexcept|feholdexcept|fesetexceptflag|fesetenv|fegetenv|feupdateenv)$")
     endif()
-    if(PUREDARWIN_ARM64)
+    if(PUREDARWIN_ARM64 OR PUREDARWIN_RISCV64)
         list(APPEND _libsystem_export_lines __FE_DFL_ENV)
     endif()
+    # the signpost entry points are __os_signpost_emit_*impl in C, so their symbols carry three underscores
+    list(TRANSFORM _libsystem_export_lines REPLACE "^__os_signpost_emit(_unreliably)?_impl$" "_\\0")
     if(PUREDARWIN_ARM32)
         # The ARMv6 bootstrap runtime does not provide the x86-only long
         # double/fenv entry points, 64-bit integer builtins, generic DWARF
