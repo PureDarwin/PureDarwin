@@ -411,6 +411,12 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 - (void)setFont:(NSFont *)font;
 @end
 
+// a menu can carry its own appearance like a window or view, nil follows the application's
+@interface NSMenu (MenuAppearance) <NSAppearanceCustomization>
+@property(retain) NSAppearance *appearance;
+@property(readonly, retain) NSAppearance *effectiveAppearance;
+@end
+
 @interface NSBundle (ImageResources)
 - (NSImage *)imageForResource:(NSString *)name;
 @end

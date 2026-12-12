@@ -2096,6 +2096,31 @@ static char PDMaxLinesKey, PDPrefMaxLayoutWidthKey, PDAllowsTighteningKey, PDLin
 
 @end
 
+static char PDMenuAppearanceKey;
+
+@implementation NSMenu (MenuAppearance)
+
+- (NSAppearance *)appearance
+{
+    return PDGet(self, &PDMenuAppearanceKey);
+}
+
+- (void)setAppearance:(NSAppearance *)appearance
+{
+    PDSet(self, &PDMenuAppearanceKey, appearance);
+}
+
+- (NSAppearance *)effectiveAppearance
+{
+    NSAppearance *appearance = [self appearance];
+
+    if (appearance == nil)
+        appearance = [NSApp effectiveAppearance];
+    return appearance ? appearance : [NSAppearance currentAppearance];
+}
+
+@end
+
 @implementation NSBundle (ImageResources)
 
 // a named image from the bundle's asset catalog or its resources, nil when none matches
