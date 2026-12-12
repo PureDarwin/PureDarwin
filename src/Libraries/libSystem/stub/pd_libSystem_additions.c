@@ -90,7 +90,9 @@ int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *actions, const
 	return posix_spawn_file_actions_addchdir_np(actions, path);
 }
 
-// the x86_64 stat with 32-bit inode numbers, filled from the 64-bit one
+// the x86_64 stat with 32-bit inode numbers, filled from the 64-bit one. Only x86_64 has it: elsewhere
+// stat is already _stat, and this wrapper would replace it and call itself
+#if defined(__x86_64__)
 struct stat_ino32 {
 	dev_t st_dev;
 	uint32_t st_ino;
@@ -133,6 +135,7 @@ int pd_stat_ino32(const char *path, struct stat_ino32 *out)
 	out->st_gen = st.st_gen;
 	return 0;
 }
+#endif
 
 // Mach-O header structures between byte orders, every field is swapped whatever order is named
 static void swap32s(uint32_t *p, size_t n)
