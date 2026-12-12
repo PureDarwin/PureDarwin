@@ -71,6 +71,8 @@ struct wsWindow {
     struct pd_window_position_v1 *position;
     // the size of the last configure, until the app has resized to it
     int configureW, configureH;
+    // the last configure carried the fullscreen state
+    int compositorFullscreen;
     struct zwlr_layer_surface_v1 *layerSurface;
     int level;
     // the backing store AppKit maps by path and draws into, never attached to the surface itself
@@ -2427,7 +2429,21 @@ static void toplevelConfigure(void *data, struct xdg_toplevel *toplevel,
     if (getenv("PD_WS_TRACE") != NULL)
         fprintf(stderr, "WindowServer: toplevel %d configure %dx%d (now %gx%g)\n",
                 window->windowID, width, height, window->w, window->h);
-    if (height > 0)
+    int fullscreen = 0;
+    uint32_t *state;
+    wl_array_for_each(state, states)
+        if (*state == XDG_TOPLEVEL_STATE_FULLSCREEN)
+            fullscreen = 1;
+    if (fullscreen != window->compositorFullscreen) {
+        struct mach_event change = {0};
+        window->compositorFullscreen = fullscreen;
+        change.windowID = window->windowID;
+        change.code = WS_EVENT_FULLSCREEN;
+        change.dx = fullscreen;
+        queuePush(&change);
+    }
+    // a fullscreen window has no title bar from the compositor
+    if (height > 0 && !fullscreen)
         height += window->titleTop;
     if (width <= 0 || height <= 0 || (width == (int32_t)window->w && height == (int32_t)window->h))
         return;

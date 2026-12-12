@@ -154,6 +154,8 @@ struct wsRPCWindowAlpha {
 #define WS_EVENT_USABLE_AREA  1009
 // the compositor closed a menu's popup, a click outside the application or its grab ending
 #define WS_EVENT_POPUP_DONE   1010
+// the compositor's fullscreen state for a toplevel changed, dx is 1 on and 0 off
+#define WS_EVENT_FULLSCREEN   1011
 
 struct mach_event {
     int windowID;

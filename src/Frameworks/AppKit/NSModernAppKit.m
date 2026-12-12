@@ -520,10 +520,13 @@ static NSApplicationPresentationOptions PDPresentationOptions;
     return PDPresentationOptions;
 }
 
-// the options are kept for the app to read back, the shell has no dock or menu bar to hide
+// hiding the menu bar lets a window covering its screen go full screen, over the dock and menu bar
 - (void)setPresentationOptions:(NSApplicationPresentationOptions)options
 {
     PDPresentationOptions = options;
+    for (NSWindow *window in [self windows])
+        if ([window respondsToSelector:@selector(_pdPresentationOptionsChanged)])
+            [window performSelector:@selector(_pdPresentationOptionsChanged)];
 }
 
 - (NSApplicationPresentationOptions)currentSystemPresentationOptions

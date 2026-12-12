@@ -391,6 +391,12 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                                  withObject:[NSValue valueWithSize:NSMakeSize(me.dx, me.dy)]
                                                               waitUntilDone:NO];
                                     break;
+                                case WS_EVENT_FULLSCREEN:
+                                    if(window != nil)
+                                        [window performSelectorOnMainThread:@selector(_serverDidSetFullScreen:)
+                                                                 withObject:[NSNumber numberWithBool:me.dx != 0]
+                                                              waitUntilDone:NO];
+                                    break;
                                 case WS_EVENT_MOVED:
                                     if(window != nil)
                                         [window performSelectorOnMainThread:@selector(_serverDidMoveTo:)
