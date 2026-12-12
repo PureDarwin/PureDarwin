@@ -139,6 +139,8 @@ static NSString *pdMenuClientName;
 static BOOL pdMenuNeedsPublish = YES;
 static BOOL pdMenuRetryPending;
 static unsigned pdMenuRetryCount;
+// a window that took focus while the menu bar could not be reached, sent to the bar once it answers
+static uint32_t pdMenuPendingActivation;
 static CFAbsoluteTime pdMenuRetryLogged;
 #define PD_MENU_SERVER_RETRY 0.25
 
@@ -1135,18 +1137,44 @@ static NSWindow *serverFocusWindow;
         return;
     if (pdMenuServerProxy == nil)
         pdMenuNeedsPublish = YES;
+    // kept until the bar has it, a launch that missed the bar once left the previous app's menus up
+    pdMenuPendingActivation = (uint32_t)[window windowNumber];
     if (pdMenuNeedsPublish)
         [self _publishMainMenu];
-    if (![self _connectToMenuServer])
+    [self _pdSendPendingActivation];
+}
+
+- (void)_pdSendPendingActivation
+{
+    if (pdMenuPendingActivation == 0)
         return;
+    if (![self _connectToMenuServer]) {
+        // a session without a menu bar has no one to tell
+        if (pdSessionHasMenuBar())
+            [self _pdScheduleMenuRetry];
+        else
+            pdMenuPendingActivation = 0;
+        return;
+    }
     NS_DURING
         [(id<PDMenuServer>)pdMenuServerProxy
             activateClient:pdMenuClientName
-                 forWindow:[NSNumber numberWithUnsignedLong:(unsigned long)(uint32_t)[window windowNumber]]];
+                 forWindow:[NSNumber numberWithUnsignedLong:(unsigned long)pdMenuPendingActivation]];
+        pdMenuPendingActivation = 0;
     NS_HANDLER
         [pdMenuServerProxy release];
         pdMenuServerProxy = nil;
+        [self _pdScheduleMenuRetry];
     NS_ENDHANDLER
+}
+
+- (void)_pdScheduleMenuRetry
+{
+    pdMenuNeedsPublish = YES;
+    if (!pdMenuRetryPending) {
+        pdMenuRetryPending = YES;
+        [self performSelector:@selector(_pdRetryPublishMainMenu) withObject:nil afterDelay:PD_MENU_SERVER_RETRY];
+    }
 }
 
 // without a menu bar service the main menu is a strip inside each ordinary window
@@ -1185,14 +1213,13 @@ static NSWindow *serverFocusWindow;
             }
             // a process with no window on screen or no menu of its own, a GPU helper say, waits for one to activate
             // the run loop stops asking too, a window taking focus asks again
-            if ([self activationPolicy] != NSApplicationActivationPolicyRegular || ![self _pdHasVisibleWindow]) {
+            // a window that took focus meanwhile keeps it asking
+            if (pdMenuPendingActivation == 0 &&
+                ([self activationPolicy] != NSApplicationActivationPolicyRegular || ![self _pdHasVisibleWindow])) {
                 pdMenuNeedsPublish = NO;
                 return;
             }
-            if (!pdMenuRetryPending) {
-                pdMenuRetryPending = YES;
-                [self performSelector:@selector(_pdRetryPublishMainMenu) withObject:nil afterDelay:PD_MENU_SERVER_RETRY];
-            }
+            [self _pdScheduleMenuRetry];
             return;
         }
         if (!pdMenuLoggedWaitingForServer) {
@@ -1253,6 +1280,7 @@ static NSWindow *serverFocusWindow;
         pdMenuLastPublished = [menuData copy];
         pdMenuLastWindowCount = [_windows count];
         pdMenuNeedsPublish = NO;
+        [self _pdSendPendingActivation];
     }
 }
 
@@ -1274,6 +1302,8 @@ static NSWindow *serverFocusWindow;
     pdMenuRetryPending = NO;
     pdMenuNeedsPublish = YES;
     [self _publishMainMenu];
+    // the menus first, so the bar has them when the window becomes the active one
+    [self _pdSendPendingActivation];
 }
 
 // the old connection points at a menu bar that is gone, the key window app is the active one

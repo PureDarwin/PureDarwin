@@ -32,6 +32,7 @@ uint32_t notify_cancel(int token);
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
 
@@ -50,6 +51,8 @@ uint32_t notify_cancel(int token);
     NSMutableDictionary *_windows;
     NSString *_active;
     NSNumber *_activeWindow;
+    // Finder's client, whose menus the bar shows when no other app is in front, as on macOS
+    NSString *_finder;
     NSWindow *_window;
     MenuBarView *_view;
     NSTimer *_clock;
@@ -129,25 +132,72 @@ static void pushWindowStyle(void)
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
 }
 
-// an app that exits without a word, killed or crashed, takes its menus with it
-- (void)dropExitedClients:(NSTimer *)timer
+static pid_t clientPID(NSString *client)
 {
     NSString *prefix = [PDMenuClientNameFormat stringByReplacingOccurrencesOfString:@"%d" withString:@""];
 
-    for (NSString *client in [_menus allKeys]) {
-        pid_t pid = [client hasPrefix:prefix] ? (pid_t)[[client substringFromIndex:[prefix length]] intValue] : 0;
+    return [client hasPrefix:prefix] ? (pid_t)[[client substringFromIndex:[prefix length]] intValue] : 0;
+}
 
-        if (pid <= 0 || kill(pid, 0) == 0 || errno != ESRCH)
+// the process behind a client, NO once it has exited, a zombie its parent has not reaped yet included
+static BOOL clientProcess(NSString *client, struct kinfo_proc *info)
+{
+    pid_t pid = clientPID(client);
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    size_t size = sizeof(*info);
+
+    if (pid <= 0)
+        return NO;
+    memset(info, 0, sizeof(*info));
+    if (sysctl(mib, 4, info, &size, NULL, 0) != 0)
+        return errno != ESRCH;
+    return size == sizeof(*info) && info->kp_proc.p_pid == pid && info->kp_proc.p_stat != SZOMB;
+}
+
+static BOOL clientIsFinder(NSString *client)
+{
+    struct kinfo_proc info;
+
+    return clientProcess(client, &info) && strcmp(info.kp_proc.p_comm, "Finder") == 0;
+}
+
+// with no app in front the bar shows Finder's menus, the desktop's owner, rather than nothing
+- (void)fallBackToFinder
+{
+    [_active release];
+    [_activeWindow release];
+    _active = nil;
+    _activeWindow = nil;
+    if (_finder != nil && [_menus objectForKey:_finder] != nil) {
+        _active = [_finder copy];
+        _activeWindow = [[[_windows allKeysForObject:_finder] lastObject] retain];
+    }
+    [self showActive];
+}
+
+- (void)dropClient:(NSString *)client
+{
+    [client retain];
+    [_menus removeObjectForKey:client];
+    [_windows removeObjectsForKeys:[_windows allKeysForObject:client]];
+    if ([_finder isEqualToString:client]) {
+        [_finder release];
+        _finder = nil;
+    }
+    if ([_active isEqualToString:client])
+        [self fallBackToFinder];
+    [client release];
+}
+
+// an app that exits without a word, quit, killed or crashed, takes its menus with it
+- (void)dropExitedClients:(NSTimer *)timer
+{
+    for (NSString *client in [_menus allKeys]) {
+        struct kinfo_proc info;
+
+        if (clientPID(client) <= 0 || clientProcess(client, &info))
             continue;
-        [_menus removeObjectForKey:client];
-        [_windows removeObjectsForKeys:[_windows allKeysForObject:client]];
-        if ([_active isEqualToString:client]) {
-            [_active release];
-            [_activeWindow release];
-            _active = nil;
-            _activeWindow = nil;
-            [self showActive];
-        }
+        [self dropClient:client];
     }
 }
 
@@ -169,12 +219,22 @@ static void pushWindowStyle(void)
     }
     if (clientName == nil || menuData == nil)
         return;
+    BOOL first = [_menus objectForKey:clientName] == nil;
+    BOOL finder = first && clientIsFinder(clientName);
+
     NSLog(@"MenuBar: %@ published %lu menus", clientName, (unsigned long)[[menuData objectForKey:@"items"] count]);
     [_menus setObject:menuData forKey:clientName];
     [_windows setObject:clientName forKey:windowId];
+    if (finder) {
+        [_finder release];
+        _finder = [clientName copy];
+    }
 
-    // the first app to publish owns the bar until something takes focus
-    if (_active == nil) {
+    // an app just launched comes to the front as on macOS, its own focus message may be late or lost,
+    // Finder only takes an empty bar
+    if (_active == nil || (first && !finder)) {
+        [_active release];
+        [_activeWindow release];
         _active = [clientName copy];
         _activeWindow = [windowId retain];
     }
@@ -214,10 +274,7 @@ static void pushWindowStyle(void)
         [(id<PDMenuClient>)client activateMenuItemAtPath:path forWindow:_activeWindow];
     NS_HANDLER
         // the app has gone, so drop its menus
-        [_menus removeObjectForKey:_active];
-        [_active release];
-        _active = nil;
-        [self showActive];
+        [self dropClient:_active];
     NS_ENDHANDLER
 }
 

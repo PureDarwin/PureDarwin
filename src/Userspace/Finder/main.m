@@ -135,6 +135,9 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     addItem(window, NSLocalizedString(@"Minimize", @""), @selector(performMiniaturize:), @"m", 0);
     addItem(window, NSLocalizedString(@"Zoom", @""), @selector(performZoom:), @"", 0);
 
+    NSMenu *help = addMenu(mainMenu, NSLocalizedString(@"Help", @""));
+    addDisabled(help, NSLocalizedString(@"Finder Help", @""), @"", 0);
+
     [NSApp setMainMenu:mainMenu];
     [mainMenu release];
 }
