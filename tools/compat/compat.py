@@ -328,8 +328,9 @@ class VM:
             self.connect()
         self.seq += 1
         tag = f"__pd{os.getpid()}_{self.seq}"
-        # the marker is printed in two halves so the echoed command line never matches it
-        self.sock.sendall(f"{cmd}; printf '%s_%s\\n' {tag} end\n".encode())
+        # the marker is printed in two halves so the echoed command line never matches it, on a line of its own so
+        # output without a trailing newline (curl -w %{http_code}) can't hide it
+        self.sock.sendall(f"{cmd}; printf '\\n%s_%s\\n' {tag} end\n".encode())
         buf, end = b"", time.time() + timeout
         self.sock.settimeout(1)
         want = f"{tag}_end".encode()
@@ -344,6 +345,9 @@ class VM:
             lines = buf.replace(b"\r", b"").split(b"\n")
             if want in lines:
                 body = [l for l in lines[:lines.index(want)] if tag.encode() not in l]
+                # the newline printed before the marker
+                if body and body[-1] == b"":
+                    body.pop()
                 txt = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(B", "", b"\n".join(body).decode(errors="replace"))
                 return txt
         # a command that never finished keeps the shell busy and everything after it queued: interrupt it and wait
@@ -379,7 +383,9 @@ class VM:
         slog = os.path.join(self.work, "serial.log")
         while time.time() < end:
             try:
-                if b"Kernel boot args" in open(slog, "rb").read():
+                # images without serial=3 in their boot-args never print the kernel's line, the loader's comes first
+                log = open(slog, "rb").read()
+                if b"Kernel boot args" in log or b"jumping to kernel" in log:
                     break
             except OSError:
                 pass
