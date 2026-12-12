@@ -645,7 +645,10 @@ static int ensureConnected(void) {
         usleep(50000);
     }
     if (ws.display == NULL) {
-        fprintf(stderr, "WindowServer: timed out waiting for the Wayland display\n");
+        /* a sandboxed helper (a browser content process) has no window server on macOS either: quiet */
+        if (errno != EPERM && errno != EACCES) {
+            fprintf(stderr, "WindowServer: timed out waiting for the Wayland display\n");
+        }
         return 0;
     }
 
