@@ -24,6 +24,8 @@
 , audiotoolbox
 , libz
 , zlibHeaders
+, vulkanHeaders
+, libvaHeaders
 , bzip2
 # the Swift halves of Network and StoreKit, and the Swift dylibs they link
 , swiftAppObjects
@@ -127,7 +129,9 @@ stdenv.mkDerivation {
 
     # VideoToolbox finds no codecs, AVFoundation no cameras, voices or demuxers, its microphones are the HAL input devices
     $CC $CFLAGS -c ${srcs.VideoToolbox}/VideoToolbox.c -o VideoToolbox.o
-    $CC $LDFLAGS $(fw VideoToolbox) VideoToolbox.o -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreFoundation -lSystem -o VideoToolbox
+    $CC $CFLAGS -I${libvaHeaders}/include -c ${srcs.VideoToolbox}/vt_vaapi.c -o vt_vaapi.o
+    $CC $CFLAGS -I${vulkanHeaders}/include -c ${srcs.VideoToolbox}/vt_vulkan.c -o vt_vulkan.o
+    $CC $LDFLAGS $(fw VideoToolbox) VideoToolbox.o vt_vaapi.o vt_vulkan.o -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreFoundation -lSystem -o VideoToolbox
     # CoreMediaIO: the cameras PDUSBVideo drives, with the kext's JPEG table helper for the frames it hands up
     $CC $CFLAGS -c ${srcs.CoreMediaIO}/CoreMediaIO.c -o CoreMediaIO.o
     $CC $CFLAGS -c ${srcs.PDUSBVideo}/UVCCore.c -o UVCCore.o

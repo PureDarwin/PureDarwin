@@ -18,6 +18,8 @@
 , amdgpu ? false
 # libdrm_nouveau for mesa's nouveau driver, built with the amdgpu library
 , nouveau ? false
+# libdrm_radeon for mesa's r600 and radeonsi drivers (PDDRMradeon / pre-GCN UVD)
+, radeon ? false
 }:
 
 let
@@ -90,7 +92,7 @@ EOF
       -Damdgpu=${if amdgpu then "enabled" else "disabled"} \
       -Dintel=disabled \
       -Dnouveau=${if nouveau then "enabled" else "disabled"} \
-      -Dradeon=disabled \
+      -Dradeon=${if radeon then "enabled" else "disabled"} \
       -Dvmwgfx=disabled \
       -Dtests=false \
       -Dman-pages=disabled

@@ -503,6 +503,7 @@
           libgbmBuild = pd.x86_64.libgbm;
           libdrmBuild = pd.x86_64.libdrm;
           libdrmAmdgpuBuild = pd.x86_64.libdrmAmdgpu;
+          libvaBuild = pd.x86_64.libva;
           libelfBuild = pd.x86_64.libelf;
           jsoncBuild = pd.x86_64.jsonc;
           xwaylandBuild = pd.x86_64.xwayland;
@@ -2679,7 +2680,7 @@
             extraPackages = builtins.filter (p: p != mesaVenusWaylandBuild && p != libdrmVirtgpuBuild)
               (dropGpuDefaults old.extraPackages) ++ [ mesaVenusDrmBuild userlandBuild gpuAuxFiles
               (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
-              radvFiles libdrmAmdgpuBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
+              radvFiles libdrmAmdgpuBuild libvaBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
               radeonFirmware iwlwifiFirmwareBuild ]
               # the built-in browser Web on WebKitGTK, with the Nox GTK stack image-wayland has and the libraries
               # WebKit and GTK load that the stripped base system leaves out, TLS through glib-networking

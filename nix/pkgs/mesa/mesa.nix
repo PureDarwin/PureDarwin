@@ -63,6 +63,7 @@
 # host mesa_clc and vtn_bindgen2, crocus precompiles its CL kernels with them
 , mesaClcTools ? null
 , libdrmAmdgpu ? null
+, libva ? null
 , libelf ? null
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
@@ -501,7 +502,7 @@ EOF
 
     mkdir -p sdk
     export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
-    export PKG_CONFIG_PATH="${lib.getDev zlib}/lib/pkgconfig:${lib.getDev expat}/lib/pkgconfig:${xPkgConfigPath}"
+    export PKG_CONFIG_PATH="${lib.getDev zlib}/lib/pkgconfig:${lib.getDev expat}/lib/pkgconfig:${xPkgConfigPath}${lib.optionalString (libva != null) ":${libva}/usr/lib/pkgconfig"}"
     export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
     # meson asks for wayland-scanner as a native dependency, so it resolves
     # through the build machine's pkg-config rather than the cross one above.
@@ -552,7 +553,7 @@ EOF
       --libdir=lib \
       --buildtype=release \
       -Ddefault_library=shared \
-      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
+      -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,r600,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
       -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
@@ -568,7 +569,9 @@ EOF
       -Dgbm=disabled \
       -Dllvm=enabled \
       -Dshared-llvm=enabled \
-      -Dgallium-va=disabled \
+      ${lib.optionalString withAmdgpuDrm "-Dvideo-codecs=all"} \
+      -Dgallium-va=${if (withAmdgpuDrm && libva != null) then "enabled" else "disabled"} \
+      ${lib.optionalString (withAmdgpuDrm && libva != null) "-Dva-libs-path=lib/dri"} \
       -Dgallium-rusticl=false \
       -Dglvnd=false \
       -Dlmsensors=disabled \

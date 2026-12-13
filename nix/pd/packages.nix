@@ -44,6 +44,8 @@ in
   };
   appFrameworks = callPackage ../pkgs/apple/app-frameworks.nix {
     zlibHeaders = pkgs.zlib.dev;
+    vulkanHeaders = pkgs.vulkan-headers;
+    libvaHeaders = pkgs.libva-minimal.dev;
     srcs = {
                     CoreMedia = ../../src/Frameworks/CoreMedia;
                     UniformTypeIdentifiers = ../../src/Frameworks/UniformTypeIdentifiers;
@@ -2449,7 +2451,15 @@ in
                 libXfixes = null; libXcursor = null; xorgproto = null;
               };
   harfbuzzNox = self.harfbuzz.override { cairo = self.cairoNox; };
-  libdrmAmdgpu = self.libdrm.override { amdgpu = true; nouveau = true; };
+  libdrmAmdgpu = self.libdrm.override { amdgpu = true; nouveau = true; radeon = true; };
+  libva = callPackage ../pkgs/gpu/libva.nix {
+    nativeMesonTools = self.nativeMesonToolsDir;
+    appleSdk = pkgs.appleSdk;
+    libdrm = self.libdrmAmdgpu;
+    src = pkgs.libva-minimal.src;
+    version = pkgs.libva-minimal.version;
+    inherit (pkgs) meson ninja pkg-config;
+  };
   libepoxyNox = self.libepoxy.override {
                 withX11 = false;
                 mesa = self.mesaNox;
@@ -2467,6 +2477,7 @@ in
                 withAmdgpuDrm = true;
                 libdrmAmdgpu = self.libdrmAmdgpu;
                 libelf = self.libelf;
+                libva = self.libva;
               };
   mesaDemosNox = self.mesaDemos.override {
                 withX11 = false;
