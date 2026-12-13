@@ -5,4 +5,4 @@
 # The key lives on the release hardware keys (pdkey), from 2026.12 on.
 # Only the maintainer adds keys here. Adding a key without the maintainer's permission gets you
 # banned from contributing to PureDarwin, without further notice. See tools/release/README.md.
-release@puredarwin.org namespaces="puredarwin-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH/burPlWhIXD9Qg6kTmNXjSdwdBT2dUy/xY6nKcfqH6
+release@puredarwin.org namespaces="git,puredarwin-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH/burPlWhIXD9Qg6kTmNXjSdwdBT2dUy/xY6nKcfqH6
