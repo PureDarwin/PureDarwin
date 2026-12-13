@@ -1736,6 +1736,41 @@ let
       # backslash-continued command: an option that contributes no arguments
       # would otherwise leave a blank line mid-continuation, which ends the
       # command early and makes the next flag look like a command name.
+      # Zero-initialize H.264 VA-API param structs in virglrenderer (uninitialized stack caused vaEndPicture 0x1)
+      virglrendererVideo = pkgs.virglrenderer.overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace src/vrend/virgl_video.c \
+            --replace-fail "VAPictureParameterBufferH264 pic_param;" "VAPictureParameterBufferH264 pic_param = {0};" \
+            --replace-fail "VAIQMatrixBufferH264 iq_matrix;" "VAIQMatrixBufferH264 iq_matrix = {0};" \
+            --replace-fail "VASliceParameterBufferH264 slice_param;" "VASliceParameterBufferH264 slice_param = {0};" \
+            --replace-fail "//vapp->picture_width_in_mbs_minus1  = (codec->width - 1) / 16;" "vapp->picture_width_in_mbs_minus1  = (codec->width - 1) / 16;" \
+            --replace-fail "//vapp->picture_height_in_mbs_minus1 = (codec->height - 1) / 16;" "vapp->picture_height_in_mbs_minus1 = (codec->height - 1) / 16;" \
+            --replace-fail "//vasp->slice_type;" "vasp->slice_type = (desc->num_ref_frames == 0) ? 2 : 0;"
+          substituteInPlace src/vrend/virgl_video.c \
+            --replace-fail "va_stat = vaCreateSurfaces(va_dpy, format," "uint64_t pd_linear_mod = DRM_FORMAT_MOD_LINEAR; VADRMFormatModifierList pd_mod_list = { 1, &pd_linear_mod }; VASurfaceAttrib pd_attrib = { VASurfaceAttribDRMFormatModifiers, VA_SURFACE_ATTRIB_SETTABLE, { VAGenericValueTypePointer, { .p = &pd_mod_list } } }; va_stat = vaCreateSurfaces(va_dpy, format," \
+            --replace-fail "args->width, args->height, &sfc, 1, NULL, 0);" "args->width, args->height, &sfc, 1, &pd_attrib, 1); if (VA_STATUS_SUCCESS != va_stat) va_stat = vaCreateSurfaces(va_dpy, format, args->width, args->height, &sfc, 1, NULL, 0);"
+        '';
+      });
+
+      # Enable virglrenderer's VA-API video decode forwarding in virtio-gpu-gl
+      qemuVirglVideo = if pkgs.stdenv.isLinux then (pkgs.qemu_kvm.override { virglrenderer = virglrendererVideo; }).overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace hw/display/virtio-gpu-virgl.c \
+            --replace-fail "static struct virgl_renderer_callbacks virtio_gpu_3d_cbs = {" \
+                           "static int pd_virgl_get_drm_fd(void *opaque) {
+              const char *node = getenv(\"PUREDARWIN_VM_RENDERNODE\");
+              return open(node && node[0] ? node : \"/dev/dri/renderD128\", O_RDWR | O_CLOEXEC);
+          }
+
+          static struct virgl_renderer_callbacks virtio_gpu_3d_cbs = {" \
+            --replace-fail "ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);" \
+                           "if (virtio_gpu_3d_cbs.get_drm_fd == NULL)
+              virtio_gpu_3d_cbs.get_drm_fd = pd_virgl_get_drm_fd;
+          flags |= (1u << 11); /* VIRGL_RENDERER_USE_VIDEO */
+          ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);"
+        '';
+      }) else pkgs.qemu;
+
       mkRunner =
         { name
         , imageNames            # candidates looked for in $PWD and result/
@@ -1792,7 +1827,7 @@ let
         in
         pkgs.writeShellApplication {
           inherit name;
-          runtimeInputs = [ pkgs.qemu ];
+          runtimeInputs = [ qemuVirglVideo ];
           text = ''
             set -euo pipefail
 
@@ -1905,6 +1940,7 @@ let
             if [ -z "''${PUREDARWIN_VM_SYSTEMGL:-}" ]; then
               export __EGL_VENDOR_LIBRARY_DIRS="${pkgs.mesa}/share/glvnd/egl_vendor.d"
               export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+              export LIBVA_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
               export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
               export __GLX_VENDOR_LIBRARY_NAME=mesa
               export VK_DRIVER_FILES="${pkgs.mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json:${pkgs.mesa}/share/vulkan/icd.d/intel_icd.x86_64.json:${pkgs.mesa}/share/vulkan/icd.d/nouveau_icd.x86_64.json"
