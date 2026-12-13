@@ -2452,6 +2452,15 @@ in
               };
   harfbuzzNox = self.harfbuzz.override { cairo = self.cairoNox; };
   libdrmAmdgpu = self.libdrm.override { amdgpu = true; nouveau = true; radeon = true; };
+  ffmpeg = callPackage ../pkgs/apps/ffmpeg.nix {
+    nativeMesonTools = self.nativeMesonToolsDir;
+    appleSdk = pkgs.appleSdk;
+    libdrm = self.libdrmAmdgpu;
+    vulkanHeaders = pkgs.vulkan-headers;
+    src = pkgs.ffmpeg.src;
+    version = pkgs.ffmpeg.version;
+    inherit (pkgs) pkg-config nasm gnumake perl;
+  };
   libva = callPackage ../pkgs/gpu/libva.nix {
     nativeMesonTools = self.nativeMesonToolsDir;
     appleSdk = pkgs.appleSdk;

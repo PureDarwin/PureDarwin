@@ -65,7 +65,7 @@ stdenv.mkDerivation {
     ${lib.concatMapStringsSep "\n" (f: ''
       mkdir -p include/${f}
       cp ${srcs.${f}}/*.h include/${f}/ 2>/dev/null || true
-      rm -f include/${f}/MDLPrivate.h include/${f}/USDCrate.h
+      rm -f include/${f}/MDLPrivate.h include/${f}/USDCrate.h include/${f}/pdvideod_proto.h include/${f}/vt_h264_parse.h include/${f}/vt_hwdec.h
     '') frameworks}
 
     CFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -Wno-deprecated-declarations \

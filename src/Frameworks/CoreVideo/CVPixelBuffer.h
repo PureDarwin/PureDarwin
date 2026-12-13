@@ -40,6 +40,10 @@ enum {
     kCVPixelFormatType_420YpCbCr8PlanarFullRange = 'f420',
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange = '420v',
     kCVPixelFormatType_420YpCbCr8BiPlanarFullRange = '420f',
+    kCVPixelFormatType_422YpCbCr8BiPlanarFullRange = '422f',
+    kCVPixelFormatType_444YpCbCr8BiPlanarFullRange = '444f',
+    kCVPixelFormatType_4444AYpCbCr8 = 'y408',
+    kCVPixelFormatType_4444AYpCbCr16 = 'y416',
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange = 'x420',
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange = 'xf20',
     kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange = '422v',
@@ -79,6 +83,7 @@ COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_P22;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_DCI_P3;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_P3_D65;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferColorPrimaries_ITU_R_2020;
+COREVIDEO_EXPORT const CFStringRef kCVImageBufferGammaLevelKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferTransferFunctionKey;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferTransferFunction_ITU_R_709_2;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferTransferFunction_SMPTE_240M_1995;
@@ -159,6 +164,22 @@ COREVIDEO_EXPORT size_t CVPixelBufferGetBytesPerRowOfPlane(CVPixelBufferRef buff
 COREVIDEO_EXPORT struct __IOSurface *CVPixelBufferGetIOSurface(CVPixelBufferRef buffer);
 COREVIDEO_EXPORT CGSize CVImageBufferGetEncodedSize(CVImageBufferRef buffer);
 COREVIDEO_EXPORT CGSize CVImageBufferGetDisplaySize(CVImageBufferRef buffer);
+
+typedef CFDictionaryRef CVPixelBufferPoolRef;
+
+COREVIDEO_EXPORT const CFStringRef kCVPixelBufferPoolAllocationThresholdKey;
+
+COREVIDEO_EXPORT CVReturn CVPixelBufferPoolCreate(CFAllocatorRef allocator, CFDictionaryRef poolAttributes,
+                                                  CFDictionaryRef pixelBufferAttributes, CVPixelBufferPoolRef *poolOut);
+COREVIDEO_EXPORT CVReturn CVPixelBufferPoolCreatePixelBuffer(CFAllocatorRef allocator, CVPixelBufferPoolRef pool,
+                                                             CVPixelBufferRef *bufferOut);
+COREVIDEO_EXPORT CVReturn CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(CFAllocatorRef allocator, CVPixelBufferPoolRef pool,
+                                                                              CFDictionaryRef auxAttributes, CVPixelBufferRef *bufferOut);
+COREVIDEO_EXPORT void CVPixelBufferPoolFlush(CVPixelBufferPoolRef pool, uint64_t options);
+COREVIDEO_EXPORT CVPixelBufferPoolRef CVPixelBufferPoolRetain(CVPixelBufferPoolRef pool);
+COREVIDEO_EXPORT void CVPixelBufferPoolRelease(CVPixelBufferPoolRef pool);
+COREVIDEO_EXPORT CFDictionaryRef CVPixelBufferPoolGetPixelBufferAttributes(CVPixelBufferPoolRef pool);
+COREVIDEO_EXPORT CFDictionaryRef CVPixelBufferPoolGetAttributes(CVPixelBufferPoolRef pool);
 
 CF_EXTERN_C_END
 

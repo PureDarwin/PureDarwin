@@ -54,6 +54,17 @@ enum {
     kCMVideoCodecType_HEVC = 'hvc1',
     kCMVideoCodecType_VP9 = 'vp09',
     kCMVideoCodecType_AV1 = 'av01',
+    kCMVideoCodecType_MPEG1Video = 'mp1v',
+    kCMVideoCodecType_MPEG2Video = 'mp2v',
+    kCMVideoCodecType_MPEG4Video = 'mp4v',
+    kCMVideoCodecType_H263 = 'h263',
+    kCMVideoCodecType_JPEG = 'jpeg',
+    kCMVideoCodecType_AppleProRes4444XQ = 'ap4x',
+    kCMVideoCodecType_AppleProRes4444 = 'ap4h',
+    kCMVideoCodecType_AppleProRes422HQ = 'apch',
+    kCMVideoCodecType_AppleProRes422 = 'apcn',
+    kCMVideoCodecType_AppleProRes422LT = 'apcs',
+    kCMVideoCodecType_AppleProRes422Proxy = 'apco',
 };
 
 enum {

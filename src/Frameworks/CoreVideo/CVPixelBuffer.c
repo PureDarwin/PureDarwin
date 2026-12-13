@@ -683,7 +683,6 @@ CFArrayRef CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes(CFAllocato
 }
 
 // a pool is its buffer attributes, each buffer it hands out is a fresh one made from them
-typedef CFDictionaryRef CVPixelBufferPoolRef;
 
 static long numberIn(CFDictionaryRef d, CFStringRef key)
 {
