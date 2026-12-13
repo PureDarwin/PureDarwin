@@ -16,8 +16,25 @@ static IOPhysicalAddress sECAMBase = 0x4010000000ULL;
 static IOPhysicalLength sECAMLength = 0x10000000ULL;
 static UInt32 sECAMBuses = 256;
 
-static void pd_pci_pick_ecam(void)
+static void pd_pci_pick_ecam(IOService *provider)
 {
+    /* the loader copies the host bridge's ecam from the firmware's fdt as pd-ecam (base, size),
+     * the one source that is right whatever highmem setting the vm was started with */
+    OSData *ecam = provider ? OSDynamicCast(OSData, provider->getProperty("pd-ecam")) : 0;
+    if (ecam && ecam->getLength() == 2 * sizeof(UInt64)) {
+        const UInt64 *v = (const UInt64 *)ecam->getBytesNoCopy();
+        UInt64 buses = v[1] >> 20;
+        if (v[0] && buses) {
+            sECAMBase = v[0];
+            sECAMBuses = buses > 256 ? 256 : (UInt32)buses;
+            sECAMLength = (IOPhysicalLength)sECAMBuses << 20;
+            IOLog("PureDarwin PDArmPCI: ECAM 0x%llx, %u buses (from the loader)\n",
+                  (unsigned long long)sECAMBase, (unsigned)sECAMBuses);
+            return;
+        }
+    }
+
+    /* an older loader: guess from the cpu's physical address size */
     uint64_t mmfr0 = __builtin_arm_rsr64("ID_AA64MMFR0_EL1");
     static const UInt8 kPABits[] = { 32, 36, 40, 42, 44, 48, 52 };
     UInt32 pa = (mmfr0 & 0xf) < sizeof(kPABits) ? kPABits[mmfr0 & 0xf] : 52;
@@ -45,7 +62,7 @@ bool PDArmPCI::start(IOService *provider)
 {
     IOLog("PureDarwin PDArmPCI: start provider=%s\n",
           provider ? provider->getName() : "(null)");
-    pd_pci_pick_ecam();
+    pd_pci_pick_ecam(provider);
     ecamMemory = IODeviceMemory::withRange(sECAMBase, sECAMLength);
     if (!ecamMemory)
         return false;
