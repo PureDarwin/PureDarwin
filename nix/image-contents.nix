@@ -1376,7 +1376,7 @@ let
       rtw89FirmwareBuild = pkgs.runCommand "puredarwin-rtw89-firmware" (linuxFirmwareLicence [ "LICENCE.rtlwifi_firmware.txt" ]) ''
         fw=$out/Library/Firmware/rtw89
         mkdir -p $fw
-        for f in rtw8852b_fw-1 rtw8852c_fw-2; do
+        for f in rtw8852b_fw-1 rtw8852bt_fw rtw8852c_fw-2; do
           src=${pkgs.linux-firmware}/lib/firmware/rtw89/$f.bin
           if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f.bin
           elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f.bin
