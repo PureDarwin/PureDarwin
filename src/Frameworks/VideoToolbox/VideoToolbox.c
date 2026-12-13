@@ -1,13 +1,23 @@
-// VideoToolbox.c - sessions over the codecs this system has, which is none
+// VideoToolbox.c - hardware-accelerated video decompression via pdvideod (NVDEC) and CGImage conversion
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// callers learn there is no decoder or encoder for their format and use their own software codecs
-
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreFoundation/CFRuntime.h>
 #include <CoreMedia/CMSampleBuffer.h>
+#include <CoreVideo/CVPixelBuffer.h>
 #include <CoreGraphics/CGImage.h>
 #include <CoreGraphics/CGDataProvider.h>
+#include <errno.h>
 #include <limits.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "pdvideod_proto.h"
 
 typedef CFTypeRef VTSessionRef;
 typedef struct OpaqueVTDecompressionSession *VTDecompressionSessionRef;
@@ -16,11 +26,44 @@ typedef uint32_t VTDecodeFrameFlags, VTDecodeInfoFlags, VTEncodeInfoFlags;
 
 enum {
     kVTPropertyNotSupportedErr = -12900,
+    kVTPropertyReadOnlyErr = -12901,
     kVTParameterErr = -12902,
     kVTInvalidSessionErr = -12903,
+    kVTAllocationFailedErr = -12904,
+    kVTPixelTransferNotSupportedErr = -12905,
     kVTCouldNotFindVideoDecoderErr = -12906,
+    kVTCouldNotCreateInstanceErr = -12907,
     kVTCouldNotFindVideoEncoderErr = -12908,
+    kVTVideoDecoderBadDataErr = -12909,
+    kVTVideoDecoderUnsupportedDataFormatErr = -12910,
+    kVTVideoDecoderMalfunctionErr = -12911,
 };
+
+enum {
+    kVTDecodeFrame_EnableAsynchronousDecompression = 1u << 0,
+    kVTDecodeFrame_DoNotOutputFrame = 1u << 1,
+};
+
+typedef void (*VTDecompressionOutputCallback)(void *decompressionOutputRefCon, void *sourceFrameRefCon,
+                                              OSStatus status, VTDecodeInfoFlags infoFlags,
+                                              CVImageBufferRef imageBuffer, CMTime presentationTimeStamp,
+                                              CMTime presentationDuration);
+
+typedef struct VTDecompressionOutputCallbackRecord {
+    VTDecompressionOutputCallback decompressionOutputCallback;
+    void *decompressionOutputRefCon;
+} VTDecompressionOutputCallbackRecord;
+
+typedef void (^VTDecompressionOutputHandler)(OSStatus status, VTDecodeInfoFlags infoFlags,
+                                             CVImageBufferRef imageBuffer, CMTime presentationTimeStamp,
+                                             CMTime presentationDuration);
+
+// CoreMedia HEVC parameter set helper (defined in CoreMedia)
+extern OSStatus CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(CMFormatDescriptionRef videoDesc, size_t parameterSetIndex,
+                                                                   const uint8_t **parameterSetPointerOut,
+                                                                   size_t *parameterSetSizeOut,
+                                                                   size_t *parameterSetCountOut,
+                                                                   int *NALUnitHeaderLengthOut);
 
 #define KEY(name) const CFStringRef name = CFSTR(#name);
 KEY(kVTCompressionPropertyKey_AllowFrameReordering)
@@ -79,16 +122,478 @@ KEY(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder)
 KEY(kVTVideoEncoderSpecification_EnableLowLatencyRateControl)
 KEY(kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder)
 
-Boolean VTIsHardwareDecodeSupported(CMVideoCodecType codecType)
+// --- pdvideod Unix-socket transport helpers ---
+
+static const char *pdvd_socket_path(void)
 {
-    (void)codecType;
-    return false;
+    const char *env = getenv("PDVIDEOD_SOCKET");
+    return (env != NULL && env[0] != 0) ? env : PDVD_SOCKET_DEFAULT;
 }
 
-// there are no supplemental decoders to register, VP9 and AV1 included
+static int pdvd_connect(void)
+{
+    const char *path = pdvd_socket_path();
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(sa.sun_path))
+        return -1;
+    strcpy(sa.sun_path, path);
+
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        return -1;
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int pdvd_read_full(int fd, void *buf, size_t n)
+{
+    uint8_t *p = (uint8_t *)buf;
+    while (n > 0) {
+        ssize_t r = read(fd, p, n);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        if (r == 0)
+            return -1;
+        p += r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+static int pdvd_write_full(int fd, const void *buf, size_t n)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static int pdvd_send_req(int fd, uint32_t op, uint32_t session_id,
+                         const void *hdr_extra, size_t hdr_extra_len,
+                         const void *data, size_t data_len)
+{
+    size_t total = hdr_extra_len + data_len;
+    if (total > PDVD_MAX_PAYLOAD)
+        return -1;
+    pdvd_req_hdr_t req;
+    req.magic = PDVD_MAGIC;
+    req.op = op;
+    req.session_id = session_id;
+    req.payload_len = (uint32_t)total;
+    if (pdvd_write_full(fd, &req, sizeof(req)) < 0)
+        return -1;
+    if (hdr_extra_len > 0 && pdvd_write_full(fd, hdr_extra, hdr_extra_len) < 0)
+        return -1;
+    if (data_len > 0 && pdvd_write_full(fd, data, data_len) < 0)
+        return -1;
+    return 0;
+}
+
+static uint32_t codec_to_mask_bit(CMVideoCodecType codecType)
+{
+    switch (codecType) {
+    case kCMVideoCodecType_H264:
+        return PDVD_CODEC_H264;
+    case kCMVideoCodecType_HEVC:
+    case 0x68657631u: /* hev1 */
+        return PDVD_CODEC_HEVC;
+    case 0x76703039u: /* vp09 */
+        return PDVD_CODEC_VP9;
+    case 0x61763031u: /* av01 */
+        return PDVD_CODEC_AV1;
+    case 0x6d703276u: /* mp2v */
+        return PDVD_CODEC_MPEG2;
+    case 0x6d703476u: /* mp4v */
+        return PDVD_CODEC_MPEG4;
+    default:
+        return 0;
+    }
+}
+
+static Boolean pdvd_query_caps(pdvd_caps_t *capsOut)
+{
+    int fd = pdvd_connect();
+    if (fd < 0)
+        return false;
+    pdvd_resp_hdr_t resp;
+    Boolean ok = false;
+    if (pdvd_send_req(fd, PDVD_OP_QUERY_CAPS, 0, NULL, 0, NULL, 0) == 0 &&
+        pdvd_read_full(fd, &resp, sizeof(resp)) == 0 &&
+        resp.magic == PDVD_MAGIC && resp.status == 0 &&
+        resp.payload_len >= sizeof(pdvd_caps_t)) {
+        if (pdvd_read_full(fd, capsOut, sizeof(*capsOut)) == 0)
+            ok = true;
+    }
+    close(fd);
+    return ok;
+}
+
+// --- NV12 -> 32BGRA color conversion (BT.601 limited/full range) ---
+
+static inline uint8_t clamp_u8(int v)
+{
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+static void nv12_to_bgra(const uint8_t *yPlane, size_t yStride,
+                         const uint8_t *uvPlane, size_t uvStride,
+                         uint8_t *bgra, size_t bgraStride,
+                         size_t width, size_t height, Boolean fullRange)
+{
+    for (size_t row = 0; row < height; row++) {
+        const uint8_t *yRow = yPlane + row * yStride;
+        const uint8_t *uvRow = uvPlane + (row >> 1) * uvStride;
+        uint8_t *dst = bgra + row * bgraStride;
+        for (size_t col = 0; col < width; col++) {
+            int Y = (int)yRow[col];
+            int U = (int)uvRow[(col & ~(size_t)1)] - 128;
+            int V = (int)uvRow[(col & ~(size_t)1) + 1] - 128;
+            int C = fullRange ? (Y << 8) : (298 * (Y - 16));
+            int R, G, B;
+            if (fullRange) {
+                R = (C + 359 * V + 128) >> 8;
+                G = (C - 88 * U - 183 * V + 128) >> 8;
+                B = (C + 454 * U + 128) >> 8;
+            } else {
+                R = (C + 409 * V + 128) >> 8;
+                G = (C - 100 * U - 208 * V + 128) >> 8;
+                B = (C + 516 * U + 128) >> 8;
+            }
+            dst[col * 4 + 0] = clamp_u8(B);
+            dst[col * 4 + 1] = clamp_u8(G);
+            dst[col * 4 + 2] = clamp_u8(R);
+            dst[col * 4 + 3] = 255;
+        }
+    }
+}
+
+// --- VTDecompressionSession CFRuntime type ---
+
+#define VT_PENDING_RING 64
+
+typedef struct {
+    int64_t seq;
+    CMTime pts;
+    CMTime dur;
+    void *refcon;
+    Boolean doNotOutput;
+} vt_pending_frame_t;
+
+struct OpaqueVTDecompressionSession {
+    CFRuntimeBase base;
+    pthread_mutex_t lock;
+    int fd;
+    uint32_t session_id;
+    CMVideoCodecType codec;
+    int32_t width;
+    int32_t height;
+    int nal_len_size;
+    OSType dest_pixel_format;
+    VTDecompressionOutputCallbackRecord callback;
+    Boolean invalidated;
+    int64_t next_seq;
+    vt_pending_frame_t pending[VT_PENDING_RING];
+};
+
+static CFTypeID sDecompressionSessionType;
+
+static void vt_session_close_locked(struct OpaqueVTDecompressionSession *s)
+{
+    if (s->fd >= 0) {
+        if (s->session_id != 0) {
+            pdvd_send_req(s->fd, PDVD_OP_DESTROY_SESSION, s->session_id, NULL, 0, NULL, 0);
+            pdvd_resp_hdr_t resp;
+            pdvd_read_full(s->fd, &resp, sizeof(resp));
+            s->session_id = 0;
+        }
+        close(s->fd);
+        s->fd = -1;
+    }
+    s->invalidated = true;
+}
+
+static void vt_session_finalize(CFTypeRef cf)
+{
+    struct OpaqueVTDecompressionSession *s = (struct OpaqueVTDecompressionSession *)cf;
+    pthread_mutex_lock(&s->lock);
+    vt_session_close_locked(s);
+    pthread_mutex_unlock(&s->lock);
+    pthread_mutex_destroy(&s->lock);
+}
+
+static const CFRuntimeClass sDecompressionSessionClass = {
+    0,
+    "VTDecompressionSession",
+    NULL,
+    NULL,
+    vt_session_finalize,
+    NULL,
+    NULL,
+    NULL,
+    NULL
+};
+
+static void registerDecompressionSessionClass(void)
+{
+    sDecompressionSessionType = _CFRuntimeRegisterClass(&sDecompressionSessionClass);
+}
+
+CFTypeID VTDecompressionSessionGetTypeID(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, registerDecompressionSessionClass);
+    return sDecompressionSessionType;
+}
+
+static Boolean is_valid_decompression_session(VTDecompressionSessionRef session)
+{
+    return session != NULL && CFGetTypeID(session) == VTDecompressionSessionGetTypeID();
+}
+
+static uint8_t *build_extradata_annexb(CMVideoFormatDescriptionRef desc, CMVideoCodecType codec,
+                                       size_t *lenOut, int *nalLenOut)
+{
+    *lenOut = 0;
+    *nalLenOut = 0;
+    size_t count = 0;
+    int nalLen = 4;
+
+    if (codec == kCMVideoCodecType_H264) {
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(desc, 0, NULL, NULL, &count, &nalLen) != noErr || count == 0)
+            return NULL;
+    } else if (codec == kCMVideoCodecType_HEVC || codec == 0x68657631u) {
+        if (CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(desc, 0, NULL, NULL, &count, &nalLen) != noErr || count == 0)
+            return NULL;
+    } else {
+        return NULL;
+    }
+    *nalLenOut = (nalLen == 1 || nalLen == 2 || nalLen == 4) ? nalLen : 4;
+
+    size_t total = 0;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *ptr = NULL;
+        size_t sz = 0;
+        OSStatus st = (codec == kCMVideoCodecType_H264)
+            ? CMVideoFormatDescriptionGetH264ParameterSetAtIndex(desc, i, &ptr, &sz, NULL, NULL)
+            : CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(desc, i, &ptr, &sz, NULL, NULL);
+        if (st == noErr && ptr != NULL && sz > 0)
+            total += 4 + sz;
+    }
+    if (total == 0)
+        return NULL;
+
+    uint8_t *buf = malloc(total);
+    if (buf == NULL)
+        return NULL;
+    size_t off = 0;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *ptr = NULL;
+        size_t sz = 0;
+        OSStatus st = (codec == kCMVideoCodecType_H264)
+            ? CMVideoFormatDescriptionGetH264ParameterSetAtIndex(desc, i, &ptr, &sz, NULL, NULL)
+            : CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(desc, i, &ptr, &sz, NULL, NULL);
+        if (st == noErr && ptr != NULL && sz > 0) {
+            buf[off++] = 0x00;
+            buf[off++] = 0x00;
+            buf[off++] = 0x00;
+            buf[off++] = 0x01;
+            memcpy(buf + off, ptr, sz);
+            off += sz;
+        }
+    }
+    *lenOut = off;
+    return buf;
+}
+
+// Convert length-prefixed AVCC/HVCC NALUs into Annex-B start codes if valid; otherwise copy raw bytes
+static uint8_t *convert_to_annexb(const uint8_t *src, size_t srcLen, int nalLenSize, size_t *outLen)
+{
+    if (nalLenSize == 1 || nalLenSize == 2 || nalLenSize == 4) {
+        size_t pos = 0;
+        size_t outTotal = 0;
+        Boolean valid = true;
+        while (pos < srcLen) {
+            if (srcLen - pos < (size_t)nalLenSize) {
+                valid = false;
+                break;
+            }
+            uint32_t n = 0;
+            for (int i = 0; i < nalLenSize; i++)
+                n = (n << 8) | src[pos + i];
+            pos += (size_t)nalLenSize;
+            if (n == 0 || n > srcLen - pos) {
+                valid = false;
+                break;
+            }
+            outTotal += 4 + n;
+            pos += n;
+        }
+        if (valid && pos == srcLen && outTotal > 0) {
+            uint8_t *dst = malloc(outTotal);
+            if (dst == NULL)
+                return NULL;
+            size_t rpos = 0, wpos = 0;
+            while (rpos < srcLen) {
+                uint32_t n = 0;
+                for (int i = 0; i < nalLenSize; i++)
+                    n = (n << 8) | src[rpos + i];
+                rpos += (size_t)nalLenSize;
+                dst[wpos++] = 0x00;
+                dst[wpos++] = 0x00;
+                dst[wpos++] = 0x00;
+                dst[wpos++] = 0x01;
+                memcpy(dst + wpos, src + rpos, n);
+                wpos += n;
+                rpos += n;
+            }
+            *outLen = wpos;
+            return dst;
+        }
+    }
+    uint8_t *copy = malloc(srcLen);
+    if (copy == NULL)
+        return NULL;
+    memcpy(copy, src, srcLen);
+    *outLen = srcLen;
+    return copy;
+}
+
+static CVPixelBufferRef make_pixel_buffer_from_nv12(const pdvd_frame_hdr_t *fh, const uint8_t *nv12, OSType dstFmt)
+{
+    size_t w = fh->width;
+    size_t h = fh->height;
+    size_t ySize = (size_t)fh->y_stride * h;
+    size_t uvSize = (size_t)fh->uv_stride * (h / 2);
+    if (w == 0 || h == 0 || fh->data_len < ySize + uvSize)
+        return NULL;
+
+    const uint8_t *ySrc = nv12;
+    const uint8_t *uvSrc = nv12 + ySize;
+
+    CVPixelBufferRef pb = NULL;
+    OSType outFmt = (dstFmt == kCVPixelFormatType_32BGRA ||
+                     dstFmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+                     dstFmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        ? dstFmt : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+
+    if (CVPixelBufferCreate(NULL, w, h, outFmt, NULL, &pb) != kCVReturnSuccess || pb == NULL)
+        return NULL;
+
+    if (CVPixelBufferLockBaseAddress(pb, 0) != kCVReturnSuccess) {
+        CVPixelBufferRelease(pb);
+        return NULL;
+    }
+
+    if (outFmt == kCVPixelFormatType_32BGRA) {
+        uint8_t *dst = CVPixelBufferGetBaseAddress(pb);
+        size_t dstStride = CVPixelBufferGetBytesPerRow(pb);
+        nv12_to_bgra(ySrc, fh->y_stride, uvSrc, fh->uv_stride, dst, dstStride, w, h, false);
+    } else {
+        uint8_t *yDst = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+        size_t yDstStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+        uint8_t *uvDst = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+        size_t uvDstStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+        for (size_t r = 0; r < h; r++)
+            memcpy(yDst + r * yDstStride, ySrc + r * fh->y_stride, w);
+        for (size_t r = 0; r < h / 2; r++)
+            memcpy(uvDst + r * uvDstStride, uvSrc + r * fh->uv_stride, w);
+    }
+
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    return pb;
+}
+
+static OSStatus read_and_deliver_frames(struct OpaqueVTDecompressionSession *s,
+                                        VTDecompressionOutputHandler handler)
+{
+    pdvd_resp_hdr_t resp;
+    if (pdvd_read_full(s->fd, &resp, sizeof(resp)) < 0 || resp.magic != PDVD_MAGIC)
+        return kVTVideoDecoderMalfunctionErr;
+    if (resp.payload_len > PDVD_MAX_PAYLOAD)
+        return kVTVideoDecoderMalfunctionErr;
+
+    uint8_t *payload = NULL;
+    if (resp.payload_len > 0) {
+        payload = malloc(resp.payload_len);
+        if (payload == NULL)
+            return kVTAllocationFailedErr;
+        if (pdvd_read_full(s->fd, payload, resp.payload_len) < 0) {
+            free(payload);
+            return kVTVideoDecoderMalfunctionErr;
+        }
+    }
+
+    OSStatus ret = (resp.status == 0) ? noErr : kVTVideoDecoderMalfunctionErr;
+    uint32_t numFrames = resp.aux;
+    size_t off = 0;
+
+    for (uint32_t i = 0; i < numFrames; i++) {
+        if (resp.payload_len - off < sizeof(pdvd_frame_hdr_t))
+            break;
+        pdvd_frame_hdr_t fh;
+        memcpy(&fh, payload + off, sizeof(fh));
+        off += sizeof(fh);
+        if (fh.data_len > resp.payload_len - off)
+            break;
+        const uint8_t *frameBytes = payload + off;
+        off += fh.data_len;
+
+        vt_pending_frame_t *meta = &s->pending[(uint64_t)fh.pts % VT_PENDING_RING];
+        CMTime pts = (meta->seq == fh.pts) ? meta->pts : kCMTimeInvalid;
+        CMTime dur = (meta->seq == fh.pts) ? meta->dur : kCMTimeInvalid;
+        void *refcon = (meta->seq == fh.pts) ? meta->refcon : NULL;
+        Boolean skip = (meta->seq == fh.pts) ? meta->doNotOutput : false;
+
+        if (skip)
+            continue;
+
+        CVPixelBufferRef pb = make_pixel_buffer_from_nv12(&fh, frameBytes, s->dest_pixel_format);
+        OSStatus cbStatus = pb ? noErr : kVTAllocationFailedErr;
+        if (handler != NULL) {
+            handler(cbStatus, 0, pb, pts, dur);
+        } else if (s->callback.decompressionOutputCallback != NULL) {
+            s->callback.decompressionOutputCallback(s->callback.decompressionOutputRefCon, refcon,
+                                                    cbStatus, 0, pb, pts, dur);
+        }
+        if (pb != NULL)
+            CVPixelBufferRelease(pb);
+    }
+
+    free(payload);
+    return ret;
+}
+
+// --- Public VideoToolbox API ---
+
+Boolean VTIsHardwareDecodeSupported(CMVideoCodecType codecType)
+{
+    uint32_t bit = codec_to_mask_bit(codecType);
+    if (bit == 0)
+        return false;
+    pdvd_caps_t caps;
+    if (!pdvd_query_caps(&caps))
+        return false;
+    return (caps.codec_mask & bit) != 0;
+}
+
 void VTRegisterProfessionalVideoWorkflowVideoDecoders(void)
 {
-    // This system has no professional codec providers to register.
 }
 
 void VTRegisterSupplementalVideoDecoderIfAvailable(CMVideoCodecType codecType)
@@ -100,37 +605,203 @@ OSStatus VTDecompressionSessionCreate(CFAllocatorRef allocator, CMVideoFormatDes
                                       CFDictionaryRef videoDecoderSpecification, CFDictionaryRef destinationImageBufferAttributes,
                                       const void *outputCallback, VTDecompressionSessionRef *decompressionSessionOut)
 {
-    (void)allocator;
     (void)videoDecoderSpecification;
-    (void)destinationImageBufferAttributes;
-    (void)outputCallback;
     if (decompressionSessionOut == NULL || videoFormatDescription == NULL)
         return kVTParameterErr;
     *decompressionSessionOut = NULL;
-    return kVTCouldNotFindVideoDecoderErr;
+
+    CMVideoCodecType codec = CMFormatDescriptionGetMediaSubType(videoFormatDescription);
+    if (codec_to_mask_bit(codec) == 0)
+        return kVTCouldNotFindVideoDecoderErr;
+
+    CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(videoFormatDescription);
+
+    int fd = pdvd_connect();
+    if (fd < 0)
+        return kVTCouldNotFindVideoDecoderErr;
+
+    size_t extraLen = 0;
+    int nalLen = 0;
+    uint8_t *extra = build_extradata_annexb(videoFormatDescription, codec, &extraLen, &nalLen);
+
+    pdvd_create_req_t cr;
+    cr.fourcc = (uint32_t)codec;
+    cr.width = dims.width > 0 ? (uint32_t)dims.width : 0;
+    cr.height = dims.height > 0 ? (uint32_t)dims.height : 0;
+    cr.extradata_len = (uint32_t)extraLen;
+
+    pdvd_resp_hdr_t resp;
+    int ok = (pdvd_send_req(fd, PDVD_OP_CREATE_SESSION, 0, &cr, sizeof(cr), extra, extraLen) == 0 &&
+              pdvd_read_full(fd, &resp, sizeof(resp)) == 0 &&
+              resp.magic == PDVD_MAGIC && resp.status == 0 && resp.aux != 0);
+    free(extra);
+    if (!ok) {
+        close(fd);
+        return kVTCouldNotFindVideoDecoderErr;
+    }
+
+    size_t extraSize = sizeof(struct OpaqueVTDecompressionSession) - sizeof(CFRuntimeBase);
+    struct OpaqueVTDecompressionSession *s = (struct OpaqueVTDecompressionSession *)
+        _CFRuntimeCreateInstance(allocator, VTDecompressionSessionGetTypeID(), (CFIndex)extraSize, NULL);
+    if (s == NULL) {
+        pdvd_send_req(fd, PDVD_OP_DESTROY_SESSION, resp.aux, NULL, 0, NULL, 0);
+        close(fd);
+        return kVTAllocationFailedErr;
+    }
+
+    memset((uint8_t *)s + sizeof(CFRuntimeBase), 0, extraSize);
+    pthread_mutex_init(&s->lock, NULL);
+    s->fd = fd;
+    s->session_id = resp.aux;
+    s->codec = codec;
+    s->width = dims.width;
+    s->height = dims.height;
+    s->nal_len_size = nalLen;
+    s->dest_pixel_format = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    s->next_seq = 1;
+
+    if (destinationImageBufferAttributes != NULL &&
+        CFGetTypeID(destinationImageBufferAttributes) == CFDictionaryGetTypeID()) {
+        CFNumberRef fmtNum = CFDictionaryGetValue(destinationImageBufferAttributes, kCVPixelBufferPixelFormatTypeKey);
+        if (fmtNum != NULL && CFGetTypeID(fmtNum) == CFNumberGetTypeID()) {
+            int32_t fmtVal = 0;
+            if (CFNumberGetValue(fmtNum, kCFNumberSInt32Type, &fmtVal) && fmtVal != 0)
+                s->dest_pixel_format = (OSType)fmtVal;
+        }
+    }
+
+    if (outputCallback != NULL)
+        memcpy(&s->callback, outputCallback, sizeof(s->callback));
+
+    *decompressionSessionOut = s;
+    return noErr;
 }
 
-// no session is ever created, so every session handed in is not one of ours
+static OSStatus decode_frame_common(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                    VTDecodeFrameFlags decodeFlags, void *sourceFrameRefCon,
+                                    VTDecodeInfoFlags *infoFlagsOut, VTDecompressionOutputHandler handler)
+{
+    if (infoFlagsOut != NULL)
+        *infoFlagsOut = 0;
+    if (!is_valid_decompression_session(session))
+        return kVTInvalidSessionErr;
+    if (sampleBuffer == NULL)
+        return kVTParameterErr;
+
+    CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sampleBuffer);
+    if (bb == NULL)
+        return kVTParameterErr;
+    size_t rawLen = CMBlockBufferGetDataLength(bb);
+    if (rawLen == 0 || rawLen > PDVD_MAX_PAYLOAD)
+        return kVTVideoDecoderBadDataErr;
+
+    uint8_t *raw = malloc(rawLen);
+    if (raw == NULL)
+        return kVTAllocationFailedErr;
+    if (CMBlockBufferCopyDataBytes(bb, 0, rawLen, raw) != kCMBlockBufferNoErr) {
+        free(raw);
+        return kVTVideoDecoderBadDataErr;
+    }
+
+    pthread_mutex_lock(&session->lock);
+    if (session->invalidated || session->fd < 0) {
+        pthread_mutex_unlock(&session->lock);
+        free(raw);
+        return kVTInvalidSessionErr;
+    }
+
+    size_t pktLen = 0;
+    uint8_t *pkt = convert_to_annexb(raw, rawLen, session->nal_len_size, &pktLen);
+    free(raw);
+    if (pkt == NULL) {
+        pthread_mutex_unlock(&session->lock);
+        return kVTAllocationFailedErr;
+    }
+
+    int64_t seq = session->next_seq++;
+    vt_pending_frame_t *slot = &session->pending[(uint64_t)seq % VT_PENDING_RING];
+    slot->seq = seq;
+    slot->pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+    slot->dur = CMSampleBufferGetDuration(sampleBuffer);
+    slot->refcon = sourceFrameRefCon;
+    slot->doNotOutput = (decodeFlags & kVTDecodeFrame_DoNotOutputFrame) != 0;
+
+    pdvd_decode_req_t dr;
+    dr.pts = seq;
+    dr.flags = 0;
+    dr.data_len = (uint32_t)pktLen;
+
+    OSStatus st;
+    if (pdvd_send_req(session->fd, PDVD_OP_DECODE, session->session_id, &dr, sizeof(dr), pkt, pktLen) < 0) {
+        st = kVTVideoDecoderMalfunctionErr;
+    } else {
+        st = read_and_deliver_frames(session, handler);
+    }
+    free(pkt);
+    pthread_mutex_unlock(&session->lock);
+    return st;
+}
+
 OSStatus VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
                                            VTDecodeFrameFlags decodeFlags, void *sourceFrameRefCon, VTDecodeInfoFlags *infoFlagsOut)
 {
-    (void)session;
-    (void)sampleBuffer;
-    (void)decodeFlags;
-    (void)sourceFrameRefCon;
-    if (infoFlagsOut)
-        *infoFlagsOut = 0;
-    return kVTInvalidSessionErr;
+    return decode_frame_common(session, sampleBuffer, decodeFlags, sourceFrameRefCon, infoFlagsOut, NULL);
+}
+
+OSStatus VTDecompressionSessionDecodeFrameWithOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
+                                                            VTDecodeFrameFlags decodeFlags, VTDecodeInfoFlags *infoFlagsOut,
+                                                            VTDecompressionOutputHandler outputHandler)
+{
+    return decode_frame_common(session, sampleBuffer, decodeFlags, NULL, infoFlagsOut, outputHandler);
+}
+
+OSStatus VTDecompressionSessionFinishDelayedFrames(VTDecompressionSessionRef session)
+{
+    if (session == NULL)
+        return kVTParameterErr;
+    if (!is_valid_decompression_session(session))
+        return kVTInvalidSessionErr;
+
+    pthread_mutex_lock(&session->lock);
+    if (session->invalidated || session->fd < 0) {
+        pthread_mutex_unlock(&session->lock);
+        return kVTInvalidSessionErr;
+    }
+    OSStatus st;
+    if (pdvd_send_req(session->fd, PDVD_OP_FLUSH, session->session_id, NULL, 0, NULL, 0) < 0)
+        st = kVTVideoDecoderMalfunctionErr;
+    else
+        st = read_and_deliver_frames(session, NULL);
+    pthread_mutex_unlock(&session->lock);
+    return st;
 }
 
 OSStatus VTDecompressionSessionWaitForAsynchronousFrames(VTDecompressionSessionRef session)
 {
-    return session ? kVTInvalidSessionErr : kVTParameterErr;
+    return VTDecompressionSessionFinishDelayedFrames(session);
 }
 
 void VTDecompressionSessionInvalidate(VTDecompressionSessionRef session)
 {
-    (void)session;
+    if (!is_valid_decompression_session(session))
+        return;
+    pthread_mutex_lock(&session->lock);
+    vt_session_close_locked(session);
+    pthread_mutex_unlock(&session->lock);
+}
+
+Boolean VTDecompressionSessionCanAcceptFormatDescription(VTDecompressionSessionRef session, CMFormatDescriptionRef newFormatDesc)
+{
+    if (!is_valid_decompression_session(session) || newFormatDesc == NULL)
+        return false;
+    CMVideoCodecType codec = CMFormatDescriptionGetMediaSubType(newFormatDesc);
+    CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(newFormatDesc);
+    pthread_mutex_lock(&session->lock);
+    Boolean ok = !session->invalidated && session->codec == codec &&
+                 (dims.width == 0 || session->width == 0 || dims.width == session->width) &&
+                 (dims.height == 0 || session->height == 0 || dims.height == session->height);
+    pthread_mutex_unlock(&session->lock);
+    return ok;
 }
 
 OSStatus VTCompressionSessionCreate(CFAllocatorRef allocator, int32_t width, int32_t height, CMVideoCodecType codecType,
@@ -191,25 +862,42 @@ void VTCompressionSessionInvalidate(VTCompressionSessionRef session)
 
 OSStatus VTSessionSetProperty(VTSessionRef session, CFStringRef propertyKey, CFTypeRef propertyValue)
 {
-    (void)propertyKey;
     (void)propertyValue;
-    return session ? kVTInvalidSessionErr : kVTParameterErr;
+    if (session == NULL || propertyKey == NULL)
+        return kVTParameterErr;
+    if (is_valid_decompression_session((VTDecompressionSessionRef)session))
+        return kVTPropertyNotSupportedErr;
+    return kVTInvalidSessionErr;
 }
 
 OSStatus VTSessionCopyProperty(VTSessionRef session, CFStringRef propertyKey, CFAllocatorRef allocator, void *propertyValueOut)
 {
-    (void)propertyKey;
     (void)allocator;
     if (propertyValueOut)
         *(CFTypeRef *)propertyValueOut = NULL;
-    return session ? kVTInvalidSessionErr : kVTParameterErr;
+    if (session == NULL || propertyKey == NULL || propertyValueOut == NULL)
+        return kVTParameterErr;
+    if (!is_valid_decompression_session((VTDecompressionSessionRef)session))
+        return kVTInvalidSessionErr;
+    if (CFEqual(propertyKey, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder)) {
+        *(CFTypeRef *)propertyValueOut = CFRetain(kCFBooleanTrue);
+        return noErr;
+    }
+    return kVTPropertyNotSupportedErr;
 }
 
 OSStatus VTSessionCopySupportedPropertyDictionary(VTSessionRef session, CFDictionaryRef *supportedPropertyDictionaryOut)
 {
     if (supportedPropertyDictionaryOut)
         *supportedPropertyDictionaryOut = NULL;
-    return session ? kVTInvalidSessionErr : kVTParameterErr;
+    if (session == NULL || supportedPropertyDictionaryOut == NULL)
+        return kVTParameterErr;
+    if (!is_valid_decompression_session((VTDecompressionSessionRef)session))
+        return kVTInvalidSessionErr;
+    *supportedPropertyDictionaryOut = CFDictionaryCreate(NULL, NULL, NULL, 0,
+                                                         &kCFTypeDictionaryKeyCallBacks,
+                                                         &kCFTypeDictionaryValueCallBacks);
+    return *supportedPropertyDictionaryOut ? noErr : kVTAllocationFailedErr;
 }
 
 KEY(kVTCompressionPropertyKey_CalculateMeanSquaredError)
@@ -233,16 +921,11 @@ KEY(kVTSampleAttachmentQualityMetricsKey_ChromaBlueMeanSquaredError)
 KEY(kVTSampleAttachmentQualityMetricsKey_ChromaRedMeanSquaredError)
 KEY(kVTScalingMode_CropSourceToCleanAperture)
 
-Boolean VTDecompressionSessionCanAcceptFormatDescription(VTDecompressionSessionRef session, CMFormatDescriptionRef newFormatDesc)
-{
-    return false;
-}
-
-// no pixel transfer either: callers convert and scale images themselves
 typedef struct OpaqueVTPixelTransferSession *VTPixelTransferSessionRef;
 
 OSStatus VTPixelTransferSessionCreate(CFAllocatorRef allocator, VTPixelTransferSessionRef *sessionOut)
 {
+    (void)allocator;
     if (sessionOut == NULL)
         return kVTParameterErr;
     *sessionOut = NULL;
@@ -251,35 +934,30 @@ OSStatus VTPixelTransferSessionCreate(CFAllocatorRef allocator, VTPixelTransferS
 
 OSStatus VTPixelTransferSessionTransferImage(VTPixelTransferSessionRef session, CVPixelBufferRef source, CVPixelBufferRef destination)
 {
+    (void)session;
+    (void)source;
+    (void)destination;
     return kVTInvalidSessionErr;
 }
 
 void VTPixelTransferSessionInvalidate(VTPixelTransferSessionRef session)
 {
+    (void)session;
 }
 
-// no encoder is installed, so the list is empty
 OSStatus VTCopyVideoEncoderList(CFDictionaryRef options, CFArrayRef *listOfVideoEncodersOut)
 {
+    (void)options;
     if (listOfVideoEncodersOut == NULL)
         return kVTParameterErr;
     *listOfVideoEncodersOut = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
     return 0;
 }
 
-// no compression session is ever made, so none has a pool
 CFTypeRef VTCompressionSessionGetPixelBufferPool(VTCompressionSessionRef session)
 {
+    (void)session;
     return NULL;
-}
-
-OSStatus VTDecompressionSessionDecodeFrameWithOutputHandler(VTDecompressionSessionRef session, CMSampleBufferRef sampleBuffer,
-                                                            VTDecodeFrameFlags decodeFlags, VTDecodeInfoFlags *infoFlagsOut,
-                                                            void *outputHandler)
-{
-    if (infoFlagsOut)
-        *infoFlagsOut = 0;
-    return kVTInvalidSessionErr;
 }
 
 OSStatus VTCreateCGImageFromCVPixelBuffer(CVPixelBufferRef buffer, CFDictionaryRef options, CGImageRef *imageOut)
@@ -291,27 +969,53 @@ OSStatus VTCreateCGImageFromCVPixelBuffer(CVPixelBufferRef buffer, CFDictionaryR
         return kVTParameterErr;
 
     OSType format = CVPixelBufferGetPixelFormatType(buffer);
-    CGBitmapInfo bitmap;
-    if (format == kCVPixelFormatType_32BGRA)
-        bitmap = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
-    else if (format == kCVPixelFormatType_32ARGB)
-        bitmap = kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedFirst;
-    else
-        return -12905; // kVTPixelTransferNotSupportedErr
-
     size_t width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer);
-    size_t stride = CVPixelBufferGetBytesPerRow(buffer);
-    if (!width || !height || width > stride / 4 || height > (size_t)LONG_MAX / stride)
+    if (!width || !height)
         return kVTParameterErr;
 
-    CVReturn result = CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
-    if (result != kCVReturnSuccess)
-        return result;
-    const UInt8 *base = CVPixelBufferGetBaseAddress(buffer);
-    CFDataRef data = base ? CFDataCreate(NULL, base, (CFIndex)(stride * height)) : NULL;
-    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    CGBitmapInfo bitmap;
+    size_t stride;
+    CFDataRef data = NULL;
+
+    if (format == kCVPixelFormatType_32BGRA || format == kCVPixelFormatType_32ARGB) {
+        bitmap = (format == kCVPixelFormatType_32BGRA ? kCGBitmapByteOrder32Little : kCGBitmapByteOrder32Big)
+                 | kCGImageAlphaPremultipliedFirst;
+        stride = CVPixelBufferGetBytesPerRow(buffer);
+        if (width > stride / 4 || height > (size_t)LONG_MAX / stride)
+            return kVTParameterErr;
+        CVReturn result = CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        if (result != kCVReturnSuccess)
+            return result;
+        const UInt8 *base = CVPixelBufferGetBaseAddress(buffer);
+        data = base ? CFDataCreate(NULL, base, (CFIndex)(stride * height)) : NULL;
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    } else if (format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+               format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+        bitmap = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+        stride = width * 4;
+        if (height > (size_t)LONG_MAX / stride)
+            return kVTParameterErr;
+        CVReturn result = CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        if (result != kCVReturnSuccess)
+            return result;
+        const uint8_t *yBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 0);
+        size_t yStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+        const uint8_t *uvBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 1);
+        size_t uvStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1);
+        uint8_t *bgra = (yBase && uvBase) ? malloc(stride * height) : NULL;
+        if (bgra != NULL) {
+            nv12_to_bgra(yBase, yStride, uvBase, uvStride, bgra, stride, width, height,
+                         format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+            data = CFDataCreate(NULL, bgra, (CFIndex)(stride * height));
+            free(bgra);
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    } else {
+        return kVTPixelTransferNotSupportedErr;
+    }
+
     if (!data)
-        return -12904; // kVTAllocationFailedErr
+        return kVTAllocationFailedErr;
 
     CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
     CFRelease(data);
@@ -322,5 +1026,5 @@ OSStatus VTCreateCGImageFromCVPixelBuffer(CVPixelBufferRef buffer, CFDictionaryR
         CGDataProviderRelease(provider);
     if (space)
         CGColorSpaceRelease(space);
-    return *imageOut ? noErr : -12904;
+    return *imageOut ? noErr : kVTAllocationFailedErr;
 }

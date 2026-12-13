@@ -70,7 +70,7 @@ stdenv.mkDerivation {
     ldid -S$src/hid_test.entitlements hid_test
     $CC $CFLAGS -c $src/media_test.c -o media_test.o
     $CC $LDFLAGS media_test.o $(fw ${appFrameworks} CoreMedia) $(fw ${appFrameworks} VideoToolbox) $(fw ${corevideo} CoreVideo) \
-      -lCoreFoundation -lSystem -o media_test
+      $(fw ${coregraphics} CoreGraphics) -lCoreFoundation -lSystem -o media_test
     $CC $CFLAGS -x objective-c -c $src/objc_test.m -o objc_test.o
     $CC $LDFLAGS objc_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o objc_test
     # CoreFoundation first, so the literals' isa binds from it the way Firefox's does
