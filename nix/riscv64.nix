@@ -276,11 +276,18 @@ let
         chmod u+w "$image"
       fi
 
+      # PUREDARWIN_RISCV64_GPU=1 adds a virtio-gpu and a display (PUREDARWIN_VM_DISPLAY, gtk by default),
+      # the serial console stays on this terminal
+      display_args=(-nographic)
+      if [ "''${PUREDARWIN_RISCV64_GPU:-0}" = 1 ]; then
+        display_args=(-device virtio-gpu-pci -serial mon:stdio -display "''${PUREDARWIN_VM_DISPLAY:-gtk}")
+      fi
+
       exec qemu-system-riscv64 \
         -M virt \
         -smp "''${PUREDARWIN_VM_SMP:-2}" \
         -m "''${PUREDARWIN_VM_MEMORY:-2G}" \
-        -nographic \
+        "''${display_args[@]}" \
         -bios default \
         -kernel "$loader" \
         -initrd "$initrd" \

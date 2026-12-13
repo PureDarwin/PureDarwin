@@ -2875,6 +2875,11 @@
               type = "app";
               program = "${arm64Packages.metal-window}/bin/metal-window";
             };
+            # the riscv64 qemu virt image on the serial console: nix run .#riscv64-virt
+            riscv64-virt = {
+              type = "app";
+              program = "${probePackages.riscv64-virt-runner}/bin/puredarwin-riscv64-virt";
+            };
           });
           devShells = {
             kernel = devShell;
