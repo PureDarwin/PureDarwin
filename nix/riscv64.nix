@@ -260,7 +260,7 @@ let
   # boots the minimal image on qemu virt, the disk is a writable copy in the state dir
   runRiscv64Virt = pkgs.writeShellApplication {
     name = "puredarwin-riscv64-virt";
-    runtimeInputs = [ pkgs.qemu pkgs.coreutils ];
+    runtimeInputs = [ pkgs.qemu pkgs.coreutils pkgs.cpio pkgs.findutils ];
     text = ''
       state_dir="''${PUREDARWIN_RISCV64_VM_STATE_DIR:-$PWD/.puredarwin-riscv64-virt}"
       image="''${PUREDARWIN_IMAGE:-$state_dir/puredarwin-riscv64-virt-minimal.img}"
@@ -281,6 +281,18 @@ let
       display_args=(-nographic)
       if [ "''${PUREDARWIN_RISCV64_GPU:-0}" = 1 ]; then
         display_args=(-device virtio-gpu-pci -serial mon:stdio -display "''${PUREDARWIN_VM_DISPLAY:-gtk}")
+        # the console follows the virtio-gpu framebuffer only with gopconsole=1, so the
+        # stock initrd is copied with that arg added, unless PUREDARWIN_INITRD was given
+        if [ -z "''${PUREDARWIN_INITRD:-}" ]; then
+          gpu_root="$state_dir/initrd-gpu"
+          rm -rf "$gpu_root"
+          mkdir -p "$gpu_root"
+          (cd "$gpu_root" && cpio -id --quiet < "$initrd" && chmod -R u+w EFI \
+            && printf '%s gopconsole=1' "$(cat EFI/BOOT/boot-args.txt)" > EFI/BOOT/boot-args.txt \
+            && find EFI | sort | cpio -o -H newc --quiet > "$state_dir/initrd-gpu.cpio")
+          rm -rf "$gpu_root"
+          initrd="$state_dir/initrd-gpu.cpio"
+        fi
       fi
 
       exec qemu-system-riscv64 \
