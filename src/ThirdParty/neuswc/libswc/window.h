@@ -80,6 +80,9 @@ struct window {
 		int32_t anchor_right, anchor_bottom;
 		uint32_t edges;
 		uint32_t last_time;
+		// a configure sent by the drag is not acknowledged yet, its buffer keeps the anchors after the release
+		bool settling;
+		uint32_t settle_width, settle_height;
 	} resize;
 
 	struct {
