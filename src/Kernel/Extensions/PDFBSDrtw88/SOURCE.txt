@@ -1,0 +1,6 @@
+rtw88/ is FreeBSD's sys/contrib/dev/rtw88 from freebsd-src main at commit
+7bba48094a79b91c0423bc59fe2d557ca734fde1 (2026-12-13), unmodified.
+Realtek's files are "GPL-2.0 OR BSD-3-Clause" and are used here under BSD-3-Clause.
+Only the core and the PCI chips (8723DE, 8821CE, 8822BE, 8822CE) are taken, the USB and
+SDIO parts are left out, and so is the 8814AE: rtw8814a.c reaches into the
+linuxkpi usb device, which fbsdkpi does not build.

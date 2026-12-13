@@ -119,6 +119,8 @@ in
   # links against IO80211Family, so it must come after it
   { name = "PDFBSDrtw89.kext"; dir = "PDFBSDrtw89"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = x86; }
+  { name = "PDFBSDrtw88.kext"; dir = "PDFBSDrtw88"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
   { name = "PDFBSDiwlwifi.kext"; dir = "PDFBSDiwlwifi"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   # loaded from the gpu images' aux KC, with net80211 and linuxkpi it would push the boot KC past the loader's limit

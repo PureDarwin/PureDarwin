@@ -1385,6 +1385,18 @@ let
         done
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.rtlwifi_firmware.txt $fw/LICENCE.rtlwifi_firmware.txt
       '';
+      rtw88FirmwareBuild = pkgs.runCommand "puredarwin-rtw88-firmware" (linuxFirmwareLicence [ "LICENCE.rtlwifi_firmware.txt" ]) ''
+        fw=$out/Library/Firmware/rtw88
+        mkdir -p $fw
+        for f in rtw8723d_fw rtw8821c_fw rtw8822b_fw rtw8822c_fw rtw8822c_wow_fw; do
+          src=${pkgs.linux-firmware}/lib/firmware/rtw88/$f.bin
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f.bin
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f.bin
+          else cp -L "$src" $fw/$f.bin
+          fi
+        done
+        cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.rtlwifi_firmware.txt $fw/LICENCE.rtlwifi_firmware.txt
+      '';
       # realtek usb wifi firmware for PDFBSDrtwn from linux-firmware, under the names rtwn asks for
       rtwnFirmwareBuild = pkgs.runCommand "puredarwin-rtwn-firmware" (linuxFirmwareLicence [ "LICENCE.rtlwifi_firmware.txt" ]) ''
         fw=$out/Library/Firmware
@@ -1486,6 +1498,7 @@ let
       strippedExtraPackages = lib.filter lib.isDerivation (
         [
           rtw89FirmwareBuild
+          rtw88FirmwareBuild
           rtwnFirmwareBuild
           iwnFirmwareBuild
           runFirmwareBuild
