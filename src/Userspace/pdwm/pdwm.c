@@ -22,6 +22,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ucontext.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <wayland-server.h>
 #include <swc.h>
 
@@ -256,6 +258,31 @@ crashed(int sig, siginfo_t *info, void *context)
 	raise(sig);
 }
 
+// shutdown and logout stop the compositor with a signal: the handler only wakes the event loop, which
+// leaves wl_display_run so swc_finalize closes the framebuffer and the kernel console gets the display back
+static int stop_pipe[2] = { -1, -1 };
+
+static void
+stop_signal(int sig)
+{
+	unsigned char byte = (unsigned char)sig;
+
+	(void)write(stop_pipe[1], &byte, 1);
+}
+
+static int
+stop_requested(int fd, uint32_t mask, void *data)
+{
+	unsigned char byte = 0;
+
+	(void)mask;
+	(void)data;
+	(void)read(fd, &byte, 1);
+	fprintf(stderr, "neuswc: signal %d, giving the display back\n", byte);
+	wl_display_terminate(display);
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -297,7 +324,35 @@ main(int argc, char *argv[])
 	/* Deliberately no swc_add_binding calls: every key belongs to the
 	 * focused application. */
 
+	// a pipe and a plain handler, not wl_event_loop_add_signal: that blocks the signal, and the
+	// signalfd PureDarwin's epoll shim offers only hears signals that are delivered
+	struct wl_event_source *stop_source = NULL;
+	if (pipe(stop_pipe) == 0) {
+		for (int i = 0; i < 2; i++) {
+			fcntl(stop_pipe[i], F_SETFD, FD_CLOEXEC);
+			fcntl(stop_pipe[i], F_SETFL, fcntl(stop_pipe[i], F_GETFL) | O_NONBLOCK);
+		}
+		stop_source = wl_event_loop_add_fd(wl_display_get_event_loop(display), stop_pipe[0],
+		                                   WL_EVENT_READABLE, stop_requested, NULL);
+	}
+	if (stop_source) {
+		struct sigaction stop = { 0 };
+
+		stop.sa_handler = stop_signal;
+		sigemptyset(&stop.sa_mask);
+		sigaction(SIGTERM, &stop, NULL);
+		sigaction(SIGINT, &stop, NULL);
+		sigaction(SIGHUP, &stop, NULL);
+	}
+
 	wl_display_run(display);
+	if (stop_source) {
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		signal(SIGHUP, SIG_DFL);
+		wl_event_source_remove(stop_source);
+	}
+	swc_finalize();
 	wl_display_destroy(display);
 
 	return EXIT_SUCCESS;
