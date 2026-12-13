@@ -782,6 +782,8 @@ extern const uintptr_t objc_debug_isa_class_mask;
 
 // true for the classes CF stamps on its own instances (bridged classes, __NSCFType, the static-object classes)
 CF_PRIVATE Boolean __CFIsCFOwnedClass(uintptr_t cls);
+// true for an instance whose isa is CF-owned, or a libobjc2 hidden subclass (@synchronized, associated objects) of one
+CF_PRIVATE Boolean __CFIsCFOwnedInstance(const void *object, uintptr_t cls);
 
 /*
  * Objective-C is a weird ABI.
@@ -818,7 +820,7 @@ CF_INLINE Boolean CF_IS_OBJC(CFTypeID typeId, const void *obj)
                 }
 #endif
                 // a CF instance can still carry another CF-owned class (__NSCFType before Foundation bridges its type)
-                return !__CFIsCFOwnedClass(objIsa);
+                return !__CFIsCFOwnedInstance(obj, objIsa);
             }
         } else {
             return false;
