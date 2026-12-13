@@ -20,6 +20,7 @@
 #include <IOKit/audio/IOAudioDevice.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/IOTimerEventSource.h>
 
 class RavynHDAudioEngine;
 
@@ -85,6 +86,16 @@ private:
     bool  programWidgets(uint8_t codecAddr, uint16_t afgNid);
     void  unmuteOutAmp(uint8_t codecAddr, uint16_t nid, uint16_t afgNid);
     void  setDacAmp();
+    // output pins from their default configuration (hda 7.3.3.31): the speaker or line out, and the headphone
+    // jack, both fed by the same dac; the jack is polled on the device work loop and switches between them
+    uint16_t dacFor(uint8_t codecAddr, uint16_t pin, uint16_t wantDac, uint8_t *index);
+    bool  pinPresent(uint16_t pin);
+    void  applyJack(bool present);
+    static void jackTimerFired(OSObject *owner, IOTimerEventSource *sender);
+    uint16_t            fSpkPin;
+    uint16_t            fHpPin;
+    int                 fHpPresent;   // -1 before the first check
+    IOTimerEventSource *fJackTimer;
     static IOReturn volumeChanged(OSObject *target, IOAudioControl *control, SInt32 oldValue, SInt32 newValue);
     static IOReturn muteChanged(OSObject *target, IOAudioControl *control, SInt32 oldValue, SInt32 newValue);
 
