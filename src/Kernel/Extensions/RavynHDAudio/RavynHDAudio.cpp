@@ -69,6 +69,12 @@ OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
 #define VERB_SET_STREAM_FORMAT_ID4  0x2   // 4-bit form: (0x2<<16)|format16
 #define VERB_SET_AMP_GAIN_MUTE_ID4  0x3   // 4-bit form: (0x3<<16)|payload16
 
+#define VERB_GET_CONFIG_DEFAULT     0xF1C
+#define VERB_GET_CONNECT_LIST       0xF02
+#define VERB_GET_PIN_SENSE          0xF09
+#define VERB_SET_PIN_SENSE          0x709
+#define VERB_SET_UNSOLICITED        0x708
+#define PARAM_CONN_LIST_LEN    0x0E
 #define PARAM_NODE_COUNT       0x04
 #define PARAM_FUNCTION_GROUP   0x05
 #define PARAM_AUDIO_WIDGET_CAP 0x09
@@ -109,6 +115,9 @@ bool RavynHDAudio::init(OSDictionary *properties)
     fDacAmpCaps = 0;
     fGain = 0;
     fMuted = false;
+    fSpkPin = fHpPin = 0;
+    fHpPresent = -1;
+    fJackTimer = 0;
     return true;
 }
 
@@ -158,33 +167,34 @@ uint32_t RavynHDAudio::sendVerb(uint8_t codecAddr, uint16_t nid, uint32_t verb, 
     // Poll RIRBWP for a new response. This is a simple synchronous
     // command interface (one outstanding verb at a time) - fine for
     // one-time enumeration/setup, not meant for a hot audio path.
+    // Unsolicited responses (a jack event, say) arrive in the same ring, flagged by bit 4 of the upper
+    // word (hda 4.4.2.1), and a codec another OS set up may still send them: skip them, the reply is next.
     uint16_t rirbWp;
+    uint64_t entry = 0;
     int spins = 0;
-    do {
-        rirbWp = reg16(HDA_RIRBWP) & 0xFF;
-        if (rirbWp != fRirbRp)
+    for (;;) {
+        do {
+            rirbWp = reg16(HDA_RIRBWP) & 0xFF;
+            if (rirbWp != fRirbRp)
+                break;
+            IODelay(50);
+        } while (++spins < 20000);
+        if (rirbWp == fRirbRp)
             break;
-        IODelay(50);
-    } while (++spins < 20000);
-
-    if (rirbWp == fRirbRp) {
-        IOLog("RavynHDAudio: sendVerb timeout cmd=0x%08x CORBRP=0x%04x CORBWP=0x%04x "
-              "RIRBWP=0x%04x CORBCTL=0x%02x RIRBCTL=0x%02x CORBSTS=0x%02x RIRBSTS=0x%02x\n",
-              cmd, reg16(HDA_CORBRP), reg16(HDA_CORBWP), reg16(HDA_RIRBWP),
-              reg8(HDA_CORBCTL), reg8(HDA_RIRBCTL), reg8(HDA_CORBSTS), reg8(HDA_RIRBSTS));
-        return 0;   // timed out; caller should treat 0 as "unknown"
+        fRirbRp = (fRirbRp + 1) % kHDARirbEntries;
+        entry = fRirb[fRirbRp];
+        // RIRBSTS.RINTFL (RW1C): on QEMU this resets the response counter RINTCNT gates CORB
+        // processing on (see setupCorbRirb()), else CORB fetching stops after one response
+        wreg8(HDA_RIRBSTS, 0x01);
+        if (!((entry >> 32) & 0x10))
+            return (uint32_t)(entry & 0xFFFFFFFFu);
     }
 
-    fRirbRp = (fRirbRp + 1) % kHDARirbEntries;
-    uint64_t entry = fRirb[fRirbRp];
-
-    // Clear RIRBSTS.RINTFL (RW1C, bit0). On QEMU this is what resets the
-    // internal response counter that RINTCNT gates CORB processing on
-    // (see the comment in setupCorbRirb()) - without it, CORB fetching
-    // stops dead again after the first response.
-    wreg8(HDA_RIRBSTS, 0x01);
-
-    return (uint32_t)(entry & 0xFFFFFFFFu);
+    IOLog("RavynHDAudio: sendVerb timeout cmd=0x%08x CORBRP=0x%04x CORBWP=0x%04x "
+          "RIRBWP=0x%04x CORBCTL=0x%02x RIRBCTL=0x%02x CORBSTS=0x%02x RIRBSTS=0x%02x\n",
+          cmd, reg16(HDA_CORBRP), reg16(HDA_CORBWP), reg16(HDA_RIRBWP),
+          reg8(HDA_CORBCTL), reg8(HDA_RIRBCTL), reg8(HDA_CORBSTS), reg8(HDA_RIRBSTS));
+    return 0;   // timed out; caller should treat 0 as "unknown"
 }
 
 bool RavynHDAudio::resetController()
@@ -382,6 +392,64 @@ void RavynHDAudio::addControls(IOAudioEngine *engine)
           (int)(quarterDB / 4), (int)(quarterDB % 4) * 25, (fDacAmpCaps & (1u << 31)) ? ", mute" : "");
 }
 
+// the connection list (hda 7.3.3.3, short form, four entries a response): the index of wantDac, or of the
+// first output converter when wantDac is 0. Returns the dac, 0 when there is none or the list is the long form
+uint16_t RavynHDAudio::dacFor(uint8_t codecAddr, uint16_t pin, uint16_t wantDac, uint8_t *index)
+{
+    uint32_t len = sendVerb(codecAddr, pin, VERB_GET_PARAM, PARAM_CONN_LIST_LEN);
+    if (len & 0x80)
+        return 0;
+    uint32_t count = len & 0x7F;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t entries = sendVerb(codecAddr, pin, VERB_GET_CONNECT_LIST, i & ~3u);
+        uint16_t nid = (entries >> ((i & 3) * 8)) & 0x7F;
+        if (wantDac) {
+            if (nid != wantDac)
+                continue;
+        } else {
+            uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+            if (((caps >> 20) & 0xF) != AW_TYPE_OUTPUT)
+                continue;
+        }
+        *index = (uint8_t)i;
+        return nid;
+    }
+    return 0;
+}
+
+// presence detect (hda 7.3.3.15): pin caps bit 2 says the pin can sense, bit 1 that it needs a trigger first
+bool RavynHDAudio::pinPresent(uint16_t pin)
+{
+    uint32_t pincap = sendVerb(fCodecAddr, pin, VERB_GET_PARAM, PARAM_PIN_CAP);
+    if (!(pincap & (1u << 2)))
+        return false;
+    if (pincap & (1u << 1))
+        sendVerb(fCodecAddr, pin, VERB_SET_PIN_SENSE, 0);
+    return (sendVerb(fCodecAddr, pin, VERB_GET_PIN_SENSE, 0) >> 31) & 1;
+}
+
+// headphones in: the jack on, the speaker off. Out: the other way round
+void RavynHDAudio::applyJack(bool present)
+{
+    if (!fHpPin || fHpPresent == (int)present)
+        return;
+    fHpPresent = present;
+    sendVerb(fCodecAddr, fHpPin, VERB_SET_PIN_WIDGET_CTL, present ? 0xC0 : 0x00);
+    sendVerb(fCodecAddr, fSpkPin, VERB_SET_PIN_WIDGET_CTL, present ? 0x00 : 0x40);
+    IOLog("RavynHDAudio: headphones %s, output on pin nid=0x%x\n", present ? "in" : "out",
+          present ? fHpPin : fSpkPin);
+}
+
+// runs on the device work loop, the same one the volume and mute controls use, so verbs never overlap
+void RavynHDAudio::jackTimerFired(OSObject *owner, IOTimerEventSource *sender)
+{
+    RavynHDAudio *self = OSDynamicCast(RavynHDAudio, owner);
+    if (!self || !self->fHpPin || !self->fRegs)
+        return;
+    self->applyJack(self->pinPresent(self->fHpPin));
+    sender->setTimeoutMS(500);
+}
+
 bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
 {
     uint32_t nc = sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_NODE_COUNT);
@@ -392,16 +460,53 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         return false;
     }
 
-    uint16_t dacNid = 0, pinNid = 0;
+    // the pins the board wired up, by their default configuration: port connectivity 31:30 (1 is no connection),
+    // default device 23:20 (0 line out, 1 speaker, 2 headphone)
+    uint16_t spkNid = 0, lineNid = 0, hpNid = 0;
     for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
         uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
-        uint32_t type = (caps >> 20) & 0xF;
-        if (type == AW_TYPE_OUTPUT && !dacNid) {
-            dacNid = nid;
-        } else if (type == AW_TYPE_PIN && !pinNid) {
-            uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
-            if (pincap & (1u << 4))   // Output Capable
-                pinNid = nid;
+        if (((caps >> 20) & 0xF) != AW_TYPE_PIN)
+            continue;
+        uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
+        if (!(pincap & (1u << 4)))
+            continue;
+        uint32_t cfg = sendVerb(codecAddr, nid, VERB_GET_CONFIG_DEFAULT, 0);
+        if ((cfg >> 30) == 1)
+            continue;
+        uint32_t dev = (cfg >> 20) & 0xF;
+        if (dev == 1 && !spkNid)
+            spkNid = nid;
+        else if (dev == 2 && !hpNid)
+            hpNid = nid;
+        else if (dev == 0 && !lineNid)
+            lineNid = nid;
+    }
+
+    uint16_t dacNid = 0, pinNid = 0;
+    uint8_t pinSel = 0, hpSel = 0;
+    uint16_t mainNid = spkNid ? spkNid : lineNid;
+    if (!mainNid && hpNid) {
+        mainNid = hpNid;   // headphones are the only output
+        hpNid = 0;
+    }
+    if (mainNid && (dacNid = dacFor(codecAddr, mainNid, 0, &pinSel)) != 0)
+        pinNid = mainNid;
+    if (pinNid && hpNid && dacFor(codecAddr, hpNid, dacNid, &hpSel) != dacNid)
+        hpNid = 0;   // the jack can't reach the same dac, it stays off
+    if (!pinNid) {
+        // no usable pin configuration (qemu's codecs): the first dac and the first output-capable pin
+        hpNid = 0;
+        pinSel = 0;
+        for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
+            uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+            uint32_t type = (caps >> 20) & 0xF;
+            if (type == AW_TYPE_OUTPUT && !dacNid) {
+                dacNid = nid;
+            } else if (type == AW_TYPE_PIN && !pinNid) {
+                uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
+                if (pincap & (1u << 4))   // Output Capable
+                    pinNid = nid;
+            }
         }
     }
 
@@ -410,7 +515,9 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         return false;
     }
 
-    IOLog("RavynHDAudio: using DAC nid=0x%x -> pin nid=0x%x\n", dacNid, pinNid);
+    IOLog("RavynHDAudio: using DAC nid=0x%x -> pin nid=0x%x (connection %u)\n", dacNid, pinNid, pinSel);
+    if (hpNid)
+        IOLog("RavynHDAudio: headphone jack pin nid=0x%x (connection %u)\n", hpNid, hpSel);
 
     // Power both widgets to D0 (full power).
     sendVerb(codecAddr, dacNid, VERB_SET_POWER_STATE, 0);
@@ -420,7 +527,7 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
     // (including QEMU's emulated one) have exactly one entry in the pin's
     // connection list, so index 0 is correct without walking
     // GET_CONNECT_LIST.
-    sendVerb(codecAddr, pinNid, VERB_SET_CONNECT_SELECT, 0);
+    sendVerb(codecAddr, pinNid, VERB_SET_CONNECT_SELECT, pinSel);
 
     // Enable the pin as an analog output (OUT bit) and turn on the
     // external amp (EAPD) if the codec has one - harmless no-op if not.
@@ -431,6 +538,20 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
     fDacNid = dacNid;
     unmuteOutAmp(codecAddr, dacNid, afgNid);
     unmuteOutAmp(codecAddr, pinNid, afgNid);
+
+    fSpkPin = pinNid;
+    fHpPin = hpNid;
+    // the driver polls the jack itself, so no unsolicited responses from these pins or the function group
+    sendVerb(codecAddr, afgNid, VERB_SET_UNSOLICITED, 0);
+    sendVerb(codecAddr, pinNid, VERB_SET_UNSOLICITED, 0);
+    if (hpNid) {
+        sendVerb(codecAddr, hpNid, VERB_SET_POWER_STATE, 0);
+        sendVerb(codecAddr, hpNid, VERB_SET_UNSOLICITED, 0);
+        sendVerb(codecAddr, hpNid, VERB_SET_CONNECT_SELECT, hpSel);
+        sendVerb(codecAddr, hpNid, VERB_SET_EAPD_BTL, 0x02);
+        unmuteOutAmp(codecAddr, hpNid, afgNid);
+        applyJack(pinPresent(hpNid));
+    }
 
     // Route stream tag 1 (matches SD_CTL's stream number field, set in
     // setupOutputStream) / channel 0 to the DAC, and program its format.
@@ -756,6 +877,17 @@ bool RavynHDAudio::initHardware(IOService *provider)
     }
     IOLog("RavynHDAudio: IOAudioFamily engine active\n");
 
+    if (fHpPin) {
+        IOWorkLoop *wl = getWorkLoop();
+        fJackTimer = IOTimerEventSource::timerEventSource(this, jackTimerFired);
+        if (wl && fJackTimer && wl->addEventSource(fJackTimer) == kIOReturnSuccess) {
+            fJackTimer->setTimeoutMS(500);
+        } else if (fJackTimer) {
+            fJackTimer->release();
+            fJackTimer = 0;
+        }
+    }
+
     registerService();
     IOLog("RavynHDAudio: ready\n");
     return true;
@@ -763,6 +895,13 @@ bool RavynHDAudio::initHardware(IOService *provider)
 
 void RavynHDAudio::stop(IOService *provider)
 {
+    if (fJackTimer) {
+        fJackTimer->cancelTimeout();
+        if (getWorkLoop())
+            getWorkLoop()->removeEventSource(fJackTimer);
+        fJackTimer->release();
+        fJackTimer = 0;
+    }
     if (fEngine) { fEngine->release(); fEngine = 0; }
     if (fInEngine) { fInEngine->release(); fInEngine = 0; }
     if (fRegs) {
