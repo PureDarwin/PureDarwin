@@ -374,7 +374,7 @@ struct argon_cf_hooks {
 };
 extern struct argon_cf_hooks argon_cf;
 static int __CFArgonOwns(const void *object) {
-    return object != NULL && ((uintptr_t)object & 7) == 0 && __CFIsCFOwnedClass(((const CFRuntimeBase *)object)->_cfisa);
+    return object != NULL && ((uintptr_t)object & 7) == 0 && __CFIsCFOwnedInstance(object, ((const CFRuntimeBase *)object)->_cfisa);
 }
 // a CF-owned class is not ObjC to CFRetain, so these take CF's own path
 static const void *__CFArgonRetain(const void *object) { return CFRetain((CFTypeRef)object); }
@@ -389,6 +389,19 @@ CF_PRIVATE Boolean __CFIsCFOwnedClass(uintptr_t cls) {
         if (atomic_load(&__CFOwnedClasses[i]) == cls)
             return true;
     }
+    return false;
+}
+
+// cls is the instance's isa. libobjc2 gives an object a hidden subclass of its class for @synchronized and for
+// associated objects, a CF instance with one is still CF's: its visible class is the bridged one under the hidden one
+CF_PRIVATE Boolean __CFIsCFOwnedInstance(const void *object, uintptr_t cls) {
+    if (__CFIsCFOwnedClass(cls))
+        return true;
+#if ARGON_LIBOBJC2
+    uintptr_t visible = (uintptr_t)object_getClass((id)object);
+    if (visible != cls)
+        return __CFIsCFOwnedClass(visible);
+#endif
     return false;
 }
 
