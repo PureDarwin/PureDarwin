@@ -71,6 +71,8 @@ struct wsWindow {
     struct pd_window_position_v1 *position;
     // the size of the last configure, until the app has resized to it
     int configureW, configureH;
+    // that configure went to AppKit, whose buffer at the new size is the commit that acknowledges it
+    int configureQueued;
     struct zwlr_layer_surface_v1 *layerSurface;
     int level;
     // the backing store AppKit maps by path and draws into, never attached to the surface itself
@@ -707,11 +709,18 @@ static int ensureConnected(void) {
 static void xdgSurfaceConfigure(void *data, struct xdg_surface *surface, uint32_t serial) {
     struct wsWindow *window = data;
 
+    // a mapped window resized by the compositor acknowledges with the commit of its new size: committing the
+    // old frame here as well gave the compositor a commit that answered the configure at the old size
+    int resizing = window->configureQueued && window->acked && window->hasAttachedBuffer;
+
+    window->configureQueued = 0;
     xdg_surface_ack_configure(surface, serial);
     window->acked = 1;
     // a rebuilt role starts unmapped: put the last finished frame back, or wait for the first flush
-    windowShowFront(window);
-    wl_surface_commit(window->surface);
+    if (!resizing) {
+        windowShowFront(window);
+        wl_surface_commit(window->surface);
+    }
 
     pthread_mutex_lock(&ws.queueLock);
     window->configured = 1;
@@ -2434,6 +2443,7 @@ static void toplevelConfigure(void *data, struct xdg_toplevel *toplevel,
 
     window->configureW = width;
     window->configureH = height;
+    window->configureQueued = 1;
     event.windowID = window->windowID;
     event.code = WS_EVENT_CONFIGURE;
     event.dx = width;
