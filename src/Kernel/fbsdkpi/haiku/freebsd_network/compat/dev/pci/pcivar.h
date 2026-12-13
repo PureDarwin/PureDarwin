@@ -17,6 +17,9 @@
 #define	PCI_POWERSTATE_D1	1
 #define	PCI_POWERSTATE_D2	2
 #define	PCI_POWERSTATE_D3	3
+// the newer freebsd names linuxkpi PCI_D3hot and PCI_D3cold use, drm has them too
+#define	PCI_POWERSTATE_D3_HOT	3
+#define	PCI_POWERSTATE_D3_COLD	4
 #define	PCI_POWERSTATE_UNKNOWN	-1
 
 

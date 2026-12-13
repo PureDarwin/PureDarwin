@@ -92,6 +92,7 @@ copyout(const void * __restrict kaddr, void * __restrict udaddr,
 
 
 static inline void log(int level, const char *fmt, ...) { }
+static inline void vlog(int level, const char *fmt, va_list ap) { }
 
 
 int snprintf(char *, size_t, const char *, ...) __printflike(3, 4);

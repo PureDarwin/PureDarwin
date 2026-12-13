@@ -51,6 +51,13 @@ flsll(long long mask)
 		8 * sizeof(mask) - __builtin_clzll((unsigned long long)mask));
 }
 
+/* freebsd's libkern takes it from a table, linuxkpi's linux/bcd.h wraps it */
+static __inline int
+bcd2bin(int bcd)
+{
+	return ((bcd >> 4) * 10 + (bcd & 0xf));
+}
+
 __END_DECLS
 
 #endif /* _FBSD_COMPAT_SYS_LIBKERN_H_ */
