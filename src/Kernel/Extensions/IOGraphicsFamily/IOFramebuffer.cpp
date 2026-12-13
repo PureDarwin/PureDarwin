@@ -8511,6 +8511,12 @@ IOReturn IOFramebuffer::systemPowerChange( void * target, void * refCon,
                         FB_END(setAttribute,0,__LINE__,0);
 						fb->__private->closed = true;
 					}
+					else
+					{
+						// paging off is the first word of a shutdown, before the kernel prints
+						// its last lines: a driver can hand the screen back to the console here
+						fb->setAttribute( kIOSystemPowerAttribute, messageType );
+					}
                 }
 				if (kIOMessageSystemPagingOff == messageType) saveGammaTables();
             }

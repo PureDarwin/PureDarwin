@@ -421,6 +421,7 @@ IOGOPFramebuffer::drmPublished(void *target, void *, IOService *fb, IONotifier *
     if (driver == NULL || driver->getProvider() != self->getProvider() || !self->drmWaiting)
         return true;
     self->drmWaiting = false;
+    self->drmHandedOver = true;
     if (self->drmTimeout != NULL && thread_call_cancel(self->drmTimeout))
         self->release();
     IOLog("IOGOPFramebuffer: %s lit a display, handing the gpu over\n", self->drmName);
@@ -542,6 +543,58 @@ IOGOPFramebuffer::stop(IOService *provider)
         fScaleLock = NULL;
     }
     super::stop(provider);
+}
+
+// the firmware framebuffer goes back to the kernel's text console, whatever the compositor left on it
+void
+IOGOPFramebuffer::restoreConsole()
+{
+    IOPlatformExpert *pe = getPlatform();
+    PE_Video video;
+    uint32_t w, h, rowBytes;
+
+    if (pe == NULL || fbBase == NULL || drmHandedOver || consoleRestored)
+        return;
+    // the half-size mode stops doubling frames into vram from here on
+    if (fScaleLock != NULL)
+        IOLockLock(fScaleLock);
+    consoleRestored = true;
+    if (fScaleLock != NULL)
+        IOLockUnlock(fScaleLock);
+
+    nativeGeometry(&w, &h, &rowBytes);
+    bzero(&video, sizeof(video));
+    // bit 0 marks a physical address, the console maps it itself
+    video.v_baseAddr = (unsigned long)fbBase | 1;
+    video.v_rowBytes = rowBytes;
+    video.v_width = w;
+    video.v_height = h;
+    video.v_depth = bpp ? bpp : 32;
+    video.v_display = kPEGraphicsMode;
+    video.v_scale = kPEScaleFactor1x;
+
+    // forget the compositor's claim, come back as text and take the console off the serial line
+    vc_progress_set(FALSE, 0);
+    pe->setConsoleInfo(&video, kPEReleaseScreen);
+    pe->setConsoleInfo(NULL, kPETextMode);
+    pe->setConsoleInfo(NULL, kPEAcquireScreen);
+    pe->setConsoleInfo(NULL, kPEEnableScreen);
+    switch_to_video_console();
+    // unpausing brings back a progress bar paused earlier, it would draw over the text
+    vc_progress_set(FALSE, 0);
+    IOLog("IOGOPFramebuffer: the text console has the screen back\n");
+}
+
+IOReturn
+IOGOPFramebuffer::setAttribute(IOSelect attribute, uintptr_t value)
+{
+    if (attribute == kIOSystemPowerAttribute &&
+        (value == kIOMessageSystemPagingOff || value == kIOMessageSystemWillPowerOff ||
+         value == kIOMessageSystemWillRestart)) {
+        restoreConsole();
+        return kIOReturnSuccess;
+    }
+    return super::setAttribute(attribute, value);
 }
 
 void * IOGOPFramebuffer::getBaseAddress(void) { return fbBase; }
@@ -684,7 +737,7 @@ IOGOPFramebuffer::presentScaled(uint32_t index, uint64_t *sequence)
     if (index > 1)
         return kIOReturnBadArgument;
     IOLockLock(fScaleLock);
-    if (fMode != kScaledModeID || fScaled[index] == NULL || fVRAMMap == NULL) {
+    if (fMode != kScaledModeID || fScaled[index] == NULL || fVRAMMap == NULL || consoleRestored) {
         IOLockUnlock(fScaleLock);
         return kIOReturnNotReady;
     }

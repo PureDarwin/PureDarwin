@@ -18,6 +18,10 @@ private:
     bool          drmWaiting;
     const char   *drmName;
     int           drmChecks;
+    bool          drmHandedOver;
+    bool          consoleRestored;
+
+    void restoreConsole();
 
     static bool drmPublished(void *target, void *ref, IOService *fb, IONotifier *notifier);
     static void drmTimedOut(thread_call_param_t self, thread_call_param_t);
@@ -50,6 +54,8 @@ public:
     virtual uint32_t getDepth();
 
     virtual IOReturn enableController() override;
+    // shutdown and restart give the screen back to the text console
+    virtual IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
     // refuses clients once a gpu driver's framebuffer runs the same gpu
     virtual IOReturn newUserClient(task_t owningTask, void *security_id, UInt32 type,
                                    IOUserClient **clientH) override;

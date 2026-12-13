@@ -4,6 +4,7 @@
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <kern/thread_call.h>
 #include <pexpert/pexpert.h>
@@ -11,6 +12,11 @@
 #include "pd_drm_fb.h"
 
 extern "C" const char *pd_driver_last_error(void);
+extern "C" int switch_to_video_console(void);
+extern "C" void vc_progress_set(boolean_t enable, uint32_t vc_delay);
+
+// set at power-off and restart once the console has the screen back, a presenter flips no more after it
+static volatile bool pd_drm_console_back;
 
 
 
@@ -36,6 +42,7 @@ class PDDRMFramebuffer : public IOFramebuffer
 	static void displayChanged(void *context);
 	static void switchTest(thread_call_param_t self, thread_call_param_t);
 	void spawnDisplays();
+	void restoreConsole();
 
 public:
 	int display() const { return fDisplay; }
@@ -60,6 +67,8 @@ public:
 		IOPixelAperture aperture, IOPixelInformation *info) override;
 	IOReturn getDisplayModes(IODisplayModeID *allDisplayModes) override;
 	IOItemCount getDisplayModeCount(void) override;
+	// shutdown and restart give the screen back to the text console
+	IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
 };
 
 OSDefineMetaClassAndStructors(PDDRMFramebuffer, IOFramebuffer);
@@ -221,6 +230,63 @@ PDDRMFramebuffer::displayChanged(void *context)
 	// a monitor that was plugged in gets its framebuffer
 	if (self->fDisplay == 0)
 		self->spawnDisplays();
+}
+
+// the display shows the buffer that lit it again and the kernel's text console draws there
+void
+PDDRMFramebuffer::restoreConsole()
+{
+	IOPlatformExpert *pe = getPlatform();
+	struct pd_drm_fb_info info;
+	uint64_t sequence, ns;
+	PE_Video video;
+
+	if (pe == NULL || pd_drm_fb == NULL || pd_drm_console_back)
+		return;
+	pd_drm_console_back = true;
+	if (pd_drm_fb->cursor_image)
+		(void)pd_drm_fb->cursor_image(fDisplay, NULL, 0, 0);
+	if (pd_drm_fb->restore_console)
+		(void)pd_drm_fb->restore_console(fDisplay);
+	else
+		(void)pd_drm_fb->flip(fDisplay, 0, &sequence, &ns);
+	if (pd_drm_fb->on_screen(fDisplay, &info) != 0 || info.phys == 0)
+		return;
+
+	bzero(&video, sizeof(video));
+	// bit 0 marks a physical address, the console maps it itself
+	video.v_baseAddr = (unsigned long)info.phys | 1;
+	video.v_rowBytes = info.pitch;
+	video.v_width = info.width;
+	video.v_height = info.height;
+	video.v_depth = 32;
+	video.v_display = kPEGraphicsMode;
+	video.v_scale = kPEScaleFactor1x;
+
+	// forget the compositor's claim, come back as text and take the console off the serial line
+	vc_progress_set(FALSE, 0);
+	pe->setConsoleInfo(&video, kPEReleaseScreen);
+	pe->setConsoleInfo(NULL, kPETextMode);
+	pe->setConsoleInfo(NULL, kPEAcquireScreen);
+	pe->setConsoleInfo(NULL, kPEEnableScreen);
+	switch_to_video_console();
+	// unpausing brings back a progress bar paused earlier, it would draw over the text
+	vc_progress_set(FALSE, 0);
+	IOLog("PDDRMFramebuffer: the text console has the screen back on display %d\n", fDisplay);
+}
+
+IOReturn
+PDDRMFramebuffer::setAttribute(IOSelect attribute, uintptr_t value)
+{
+	if (attribute == kIOSystemPowerAttribute &&
+	    (value == kIOMessageSystemPagingOff || value == kIOMessageSystemWillPowerOff ||
+	     value == kIOMessageSystemWillRestart)) {
+		// the console lives on the first display
+		if (fDisplay == 0)
+			restoreConsole();
+		return kIOReturnSuccess;
+	}
+	return IOFramebuffer::setAttribute(attribute, value);
 }
 
 IOReturn
@@ -485,6 +551,8 @@ PDDRMPresenter::flip(OSObject *target, void *reference, IOExternalMethodArgument
 
 	int display = ((PDDRMPresenter *)target)->fFramebuffer->display();
 
+	if (pd_drm_console_back)
+		return kIOReturnNotReady;
 	if (pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns) != 0)
 		return kIOReturnError;
 	// a sign of life: the first flips, then one line per thousand
@@ -524,7 +592,7 @@ PDDRMPresenter::unsupported(OSObject *target, void *reference, IOExternalMethodA
 IOReturn
 PDDRMPresenter::cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args)
 {
-	if (pd_drm_fb->cursor_image == NULL)
+	if (pd_drm_fb->cursor_image == NULL || pd_drm_console_back)
 		return kIOReturnUnsupported;
 	uint64_t width = args->scalarInput[0], height = args->scalarInput[1];
 	int display = ((PDDRMPresenter *)target)->fFramebuffer->display();
