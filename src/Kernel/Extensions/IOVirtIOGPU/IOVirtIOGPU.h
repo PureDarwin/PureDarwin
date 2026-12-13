@@ -209,6 +209,13 @@ public:
 
 private:
     bool         fConsolePaused;
+    bool         fConsoleRestored;
+    void         restoreConsole();
+    // the compositor talks to this driver through its own clients, never IOFramebuffer::open(), so
+    // IOGraphics does not list it for shutdown messages and it listens to the root domain itself
+    IONotifier  *fShutdownNotifier;
+    static IOReturn systemShutdown(void *target, void *refCon, UInt32 messageType, IOService *provider,
+                                   void *messageArgument, vm_size_t argSize);
     // Stop/resume the kernel graphics console, which draws into the very same
     // framebuffer pages a client composites into.
     void     setConsoleDrawing(bool enable);
@@ -311,6 +318,8 @@ public:
     virtual void stop(IOService * provider) override;
 
     virtual IOReturn enableController() override;
+    // shutdown and restart give the screen back to the text console
+    virtual IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
 
     virtual const char * getPixelFormats() override;
     virtual IOReturn getCurrentDisplayMode(IODisplayModeID * displayMode,

@@ -15,6 +15,7 @@
 #include "IOVirtIOGPUPresenter.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #include <kern/thread_call.h>
 #include <sys/errno.h>
 #include <sys/random.h>
@@ -729,7 +730,7 @@ IOVirtIOGPU::gpuSetScanoutResource(uint32_t resourceId, uint32_t width,
         width = fWidth;
         height = fHeight;
     }
-    if (width == 0 || height == 0 || width > fWidth || height > fHeight)
+    if (width == 0 || height == 0 || width > fWidth || height > fHeight || fConsoleRestored)
         return false;
 
     if (!gpuSetScanout(0, resourceId, width, height))
@@ -790,7 +791,7 @@ IOVirtIOGPU::presenterShow(uint32_t scanout, uint32_t resourceId, uint32_t width
     uint32_t w = 0, h = 0;
 
     if (scanout >= kMaxDisplays || !fPresenting[scanout] || !scanoutSize(scanout, &w, &h) ||
-        w != width || h != height)
+        w != width || h != height || (scanout == 0 && fConsoleRestored))
         return false;
     if (!gpuTransferToHost2D(resourceId, 0, 0, width, height) ||
         !gpuSetScanout(scanout, resourceId, width, height) ||
@@ -1025,6 +1026,81 @@ IOVirtIOGPU::setConsoleDrawing(bool enable)
     DEBUG("kernel console %s\n", enable ? "resumed" : "paused for client");
 }
 
+// the scanout goes back to the driver's own framebuffer and the kernel's text console draws there again
+void
+IOVirtIOGPU::restoreConsole()
+{
+    IOPlatformExpert *pe = getPlatform();
+
+    if (pe == NULL || fFbBase == NULL || fConsoleRestored)
+        return;
+    IOLockLock(fCtrlLock);
+    fConsoleRestored = true;
+    fNativePresent = false;
+    fPresentPending = false;
+    IOLockUnlock(fCtrlLock);
+
+    if (gpuSetScanout(0, fResourceId, fWidth, fHeight)) {
+        IOLockLock(fCtrlLock);
+        fScanoutResourceId = fResourceId;
+        fScanoutWidth = fWidth;
+        fScanoutHeight = fHeight;
+        IOLockUnlock(fCtrlLock);
+    }
+
+    PE_Video video;
+    bzero(&video, sizeof(video));
+    video.v_baseAddr = (unsigned long)fFbBase;
+    video.v_rowBytes = fPitch;
+    video.v_width = fWidth;
+    video.v_height = fHeight;
+    video.v_depth = 32;
+    video.v_display = kPEGraphicsMode;
+    video.v_scale = kPEScaleFactor1x;
+
+    // forget the compositor's claim, come back as text and take the console off the serial line
+    vc_progress_set(FALSE, 0);
+    pe->setConsoleInfo(&video, kPEReleaseScreen);
+    pe->setConsoleInfo(NULL, kPETextMode);
+    pe->setConsoleInfo(NULL, kPEAcquireScreen);
+    pe->setConsoleInfo(NULL, kPEEnableScreen);
+    fConsolePaused = false;
+    switch_to_video_console();
+    // unpausing brings back a progress bar paused earlier, it would draw over the text
+    vc_progress_set(FALSE, 0);
+    // the periodic flush pushes what the console draws from here on
+    gpuTransferToHost2D(fResourceId, 0, 0, fWidth, fHeight);
+    gpuResourceFlush(fResourceId, 0, 0, fWidth, fHeight);
+    IOLog("IOVirtIOGPU: the text console has the screen back\n");
+}
+
+IOReturn
+IOVirtIOGPU::systemShutdown(void *target, void *, UInt32 messageType, IOService *,
+                            void *messageArgument, vm_size_t)
+{
+    IOVirtIOGPU *self = (IOVirtIOGPU *)target;
+
+    if (messageType != kIOMessageSystemPagingOff && messageType != kIOMessageSystemWillPowerOff &&
+        messageType != kIOMessageSystemWillRestart)
+        return kIOReturnUnsupported;
+    self->restoreConsole();
+    if (messageArgument != NULL)
+        ((IOPowerStateChangeNotification *)messageArgument)->returnValue = 0;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::setAttribute(IOSelect attribute, uintptr_t value)
+{
+    if (attribute == kIOSystemPowerAttribute &&
+        (value == kIOMessageSystemPagingOff || value == kIOMessageSystemWillPowerOff ||
+         value == kIOMessageSystemWillRestart)) {
+        restoreConsole();
+        return kIOReturnSuccess;
+    }
+    return super::setAttribute(attribute, value);
+}
+
 void
 IOVirtIOGPU::releasePresentOwnership()
 {
@@ -1039,7 +1115,7 @@ IOVirtIOGPU::releasePresentOwnership()
 bool
 IOVirtIOGPU::gpuPresent(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
 {
-    if (!fFbBase || x >= fWidth || y >= fHeight)
+    if (!fFbBase || x >= fWidth || y >= fHeight || fConsoleRestored)
         return false;
     if (width > fWidth - x)
         width = fWidth - x;
@@ -2195,6 +2271,9 @@ IOVirtIOGPU::start(IOService *provider)
     if (fFlushCall)
         scheduleFlush();
 
+    fShutdownNotifier = getPMRootDomain()->registerInterest(gIOPriorityPowerStateInterest,
+                                                            systemShutdown, this, NULL);
+
     registerService();
     updateDisplays();
     return true;
@@ -2208,6 +2287,10 @@ IOVirtIOGPU::stop(IOService *provider)
             fDisplays[i]->gpuGone();
     }
     DEBUG("stop %p\n", provider);
+    if (fShutdownNotifier != NULL) {
+        fShutdownNotifier->remove();
+        fShutdownNotifier = NULL;
+    }
 
     // Leaving the console parked would take the machine's last output path
     // with the driver.
