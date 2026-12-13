@@ -15,8 +15,8 @@ let
   libs = [
     "libnvidia-ml" "libGLX_nvidia" "libnvidia-glcore" "libnvidia-glsi" "libnvidia-tls" "libnvidia-gpucomp"
     "libnvidia-glvkspirv" "libEGL_nvidia" "libnvidia-eglcore"
-    # the CUDA driver and its PTX JIT
-    "libcuda" "libnvidia-ptxjitcompiler"
+    # the CUDA driver, its PTX JIT, and the NVDEC hardware video decoder
+    "libcuda" "libnvidia-ptxjitcompiler" "libnvcuvid"
   ];
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
@@ -57,6 +57,8 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     ln -s libEGL_nvidia.so.${version} $out/${nv}/libEGL_nvidia.so.0
     ln -s libcuda.so.${version} $out/${nv}/libcuda.so.1
     ln -s libnvidia-ptxjitcompiler.so.${version} $out/${nv}/libnvidia-ptxjitcompiler.so.1
+    ln -s libnvcuvid.so.${version} $out/${nv}/libnvcuvid.so.1
+    ln -s libnvcuvid.so.1 $out/${nv}/libnvcuvid.so
     # glvnd's EGL dispatcher as the package ships it, the Vulkan driver loads libEGL.so.1
     install -Dm755 libEGL.so.1.1.0 $out/${nv}/libEGL.so.1.1.0
     install -Dm755 libGLdispatch.so.0 $out/${nv}/libGLdispatch.so.0

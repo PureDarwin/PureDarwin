@@ -3,6 +3,7 @@
 , glslang
 , vulkan-headers
 , vulkan-loader
+, nv-codec-headers-12
 }:
 
 # Linux Vulkan checks run under elftrans on NVIDIA's driver: pdvkhead (devices, memory, a buffer),
@@ -14,7 +15,7 @@ stdenv.mkDerivation {
   src = ../../../src/Tools/pdnvvk;
 
   nativeBuildInputs = [ glslang ];
-  buildInputs = [ vulkan-headers vulkan-loader ];
+  buildInputs = [ vulkan-headers vulkan-loader nv-codec-headers-12 ];
 
   buildPhase = ''
     runHook preBuild
@@ -24,6 +25,7 @@ stdenv.mkDerivation {
     $CC -O2 -Wall pdvkfill.c -lvulkan -o pdvkfill
     $CC -O2 -Wall -I. pdvktri.c -lvulkan -o pdvktri
     $CC -O2 -Wall pdcuda.c -ldl -o pdcuda
+    $CC -O2 -Wall pdnvdec.c -ldl -lpthread -o pdnvdec
     runHook postBuild
   '';
 
@@ -33,6 +35,7 @@ stdenv.mkDerivation {
     install -Dm755 pdvkfill $out/bin/pdvkfill
     install -Dm755 pdvktri $out/bin/pdvktri
     install -Dm755 pdcuda $out/bin/pdcuda
+    install -Dm755 pdnvdec $out/bin/pdnvdec
     runHook postInstall
   '';
 
