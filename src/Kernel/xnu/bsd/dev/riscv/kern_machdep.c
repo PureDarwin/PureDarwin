@@ -105,12 +105,15 @@ pd_riscv_dump_initproc_stack(void)
 	base = pd_rv_image_of(ss->x[1], name, sizeof(name));
 	printf("initproc: ra in %s at 0x%llx+0x%llx\n", name, base, ss->x[1] - base);
 
-	// the recursion fills the stack from sp upward, so the words nearest sp show the cycle
+	// a recursion fills the stack from sp upward, so the words nearest sp show the cycle
 	int shown = 0;
-	for (uint64_t a = sp; a < sp + 0x8000 && shown < 48; a += 8) {
+	// an overflow leaves sp in the guard page, so an unreadable page is skipped, not the end
+	for (uint64_t a = sp; a < sp + 0x10000 && shown < 48; a += 8) {
 		uint64_t w;
 		if (copyin((user_addr_t)a, &w, sizeof(w)) != 0) {
-			break;
+			a |= 0xfff;
+			a -= 7;
+			continue;
 		}
 		if (w < 0x100000000ULL || w >= 0x800000000ULL) {
 			continue;
