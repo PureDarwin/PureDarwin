@@ -247,7 +247,7 @@ cmd_sign_sb() {
     name=${name%.zst}
 
     dir=$(mktemp -d)
-    trap 'rm -rf "$dir"' EXIT
+    trap "rm -rf '$dir'" EXIT
     echo "building the unsigned Secure Boot image at ${rev:0:12} (from the Hydra cache when it has it)"
     img=$(nix build --no-link --print-out-paths "git+file://$top?rev=$rev&submodules=1#image-sb-unsigned")
     cp "$(find "$img" -maxdepth 1 -name '*.img' | head -n 1)" "$dir/$name"
@@ -351,7 +351,7 @@ cmd_sign() {
     [ "$(gh release view "$tag" -R "$GH_REPO" --json isDraft -q .isDraft)" = true ] \
         || die "$tag is not a draft release (already published, or the workflow has not finished)"
     dir=$(mktemp -d)
-    trap 'rm -rf "$dir"' EXIT
+    trap "rm -rf '$dir'" EXIT
     gh release download "$tag" -R "$GH_REPO" -D "$dir" -p '*.sha256'
     ls "$dir"/*.sha256 >/dev/null 2>&1 || die "the draft has no .sha256 files"
     ls "$dir"/puredarwin-*-sources.tar.zst.sha256 >/dev/null 2>&1 || die "the draft has no sources tarball, no release without it"
