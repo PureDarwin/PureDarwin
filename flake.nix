@@ -2698,7 +2698,7 @@
             ];
             # every drm firmware family no longer fits the wayland-minimal root
             rootMB = old.rootMB + 600;
-            bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1 pdnouveau=1";
+            bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1 pdnouveau=1";
           });
           # the gpu image with the kernel and a shell on the serial port, for the virtio-gpu drm checks
           # with venus on the stock libdrm beside the shim one, picked by VK_ICD_FILENAMES, and vdrmsmoke
@@ -2719,7 +2719,6 @@
             EOF
           '';
           imageVirtioDrmBuild = imageGpuBuild.override (old: {
-            bootArgs = old.bootArgs + " serial=3";
             extraPackages = old.extraPackages ++ [ vdrmTestFiles ];
           });
           # Fedora's Microsoft-signed shim and the step that turns an image into its Secure Boot twin
