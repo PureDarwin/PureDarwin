@@ -43,8 +43,8 @@
 # radv on the amdgpu kernel driver through /dev/dri, instead of the IOKit
 # virgl path; Darwin is treated as a drm system for this build
 , withAmdgpuDrm ? false
-# crocus (gen4-7) and iris (gen8+) for i915, their CL kernels compile with the host's
-# mesa_clc (anv and hasvk need dl_iterate_phdr, which PD's libc lacks)
+# crocus (gen4-7), iris (gen8+) and anv (gen9+ vulkan + vulkan video) for i915,
+# their CL kernels compile with the host's mesa_clc
 , withIntelDrm ? false
 # freedreno on the msm kernel driver through /dev/dri (adreno), the same drm platform as amdgpu
 , withMsmDrm ? false
@@ -301,6 +301,60 @@ stdenv.mkDerivation rec {
     substituteInPlace src/amd/vulkan/meson.build \
       --replace-fail "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args," \
                      "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args, '-Wl,-undefined,dynamic_lookup',"
+    '' + lib.optionalString withIntelDrm ''
+    # Implement util/futex on Darwin using XNU __ulock_wait / __ulock_wake for ANV
+    substituteInPlace src/util/futex.h \
+      --replace-fail "#elif defined(__OpenBSD__)" "#elif defined(__OpenBSD__) || defined(__APPLE__)"
+    python3 -c '
+import sys
+p = sys.argv[1]
+s = open(p).read()
+darwin = """#elif defined(__APPLE__)
+#include <errno.h>
+#include <stdint.h>
+#include <time.h>
+
+extern int __ulock_wait(uint32_t op, void *addr, uint64_t val, uint32_t timeout_us);
+extern int __ulock_wake(uint32_t op, void *addr, uint64_t wake_val);
+
+int futex_wake(uint32_t *addr, int32_t count)
+{
+   return __ulock_wake(1u /* UL_COMPARE_AND_WAIT */ | (count == 1 ? 0u : 0x100u /* ULF_WAKE_ALL */), addr, 0);
+}
+
+int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout)
+{
+   uint32_t us = 0;
+   if (timeout != NULL) {
+      struct timespec now;
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      int64_t diff_us = (int64_t)(timeout->tv_sec - now.tv_sec) * 1000000 +
+                        (int64_t)(timeout->tv_nsec - now.tv_nsec) / 1000;
+      if (diff_us <= 0) { errno = ETIMEDOUT; return -1; }
+      us = diff_us > 0xffffffffLL ? 0xffffffffu : (uint32_t)diff_us;
+   }
+   return __ulock_wait(1u /* UL_COMPARE_AND_WAIT */, addr, (uint64_t)value, us);
+}
+
+#elif defined(_WIN32)"""
+assert "#elif defined(_WIN32)" in s
+open(p, "w").write(s.replace("#elif defined(_WIN32)", darwin, 1))
+' src/util/futex.c
+    # PureDarwin is a DRM system; ANV uses vk_image.drm_format_mod
+    substituteInPlace src/vulkan/runtime/vk_image.h src/vulkan/runtime/vk_image.c \
+      --replace-fail "#if DETECT_OS_LINUX || DETECT_OS_BSD" "#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE"
+    # Mach-O LC_UUID is 16 bytes (vs ELF SHA1 20 bytes), same as Honeykrisp
+    substituteInPlace src/intel/vulkan/anv_physical_device.c \
+      --replace-fail "if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)" \
+                     "if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))"
+    # Mach-O uses LC_UUID in src/util/build_id.c instead of ELF dl_iterate_phdr
+    substituteInPlace meson.build \
+      --replace-fail "elif with_intel_vk or with_intel_hasvk" \
+                     "elif (with_intel_vk or with_intel_hasvk) and host_machine.system() != 'darwin'"
+    substituteInPlace src/intel/vulkan/meson.build \
+      --replace-fail "link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections]," \
+                     "link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, '-Wl,-undefined,dynamic_lookup'],"
+    
   '' + ''
     # darwin traps EL0 reads of CTR_EL0 (SCTLR_EL1.UCT clear, as Apple's kernel has it): the cache
     # geometry comes from hw.cachelinesize instead. Turnip read it at device creation and died of SIGILL
@@ -554,7 +608,7 @@ EOF
       --buildtype=release \
       -Ddefault_library=shared \
       -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,r600,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
-      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
+      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd${lib.optionalString withIntelDrm ",intel"}" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
       ${lib.optionalString (withIntelDrm || withAsahiDrm || withPanfrostDrm) "-Dmesa-clc=system"} \

@@ -2759,6 +2759,8 @@
             mkdir -p $out/usr/lib $out/usr/share/vulkan/icd.d
             cp ${mesaGpuBuild}/usr/lib/libvulkan_radeon.dylib $out/usr/lib/
             cp ${mesaGpuBuild}/usr/share/vulkan/icd.d/radeon_icd.x86_64.json $out/usr/share/vulkan/icd.d/
+            cp ${mesaGpuBuild}/usr/lib/libvulkan_intel.dylib $out/usr/lib/
+            cp ${mesaGpuBuild}/usr/share/vulkan/icd.d/intel_icd.x86_64.json $out/usr/share/vulkan/icd.d/
           '';
           pdnvprobeBuild = pd.x86_64.pdnvprobe;
           # NVIDIA's 580 driver on PDNVLoader: the unmodified package, the Linux programs elftrans runs it with,
