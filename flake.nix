@@ -2659,7 +2659,7 @@
             kexts = drmGpuKexts;
             kcTools = kc-tools.packages.${system}.default;
             # radeon takes the pre-GCN parts it lists at a higher score than amdgpu's catch-all, amdgpu the rest
-            auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDSerialHID.kext"
+            auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDSerialHID.kext"
               # the MacroSilicon MS9133 usb display, matched only when one is plugged in
               "PDMS9133.kext" ];
           };
