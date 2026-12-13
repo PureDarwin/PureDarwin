@@ -31,7 +31,7 @@
             <key>IOClass</key>
             <string>PDFBSDrtw89</string>
             <key>IOPCIPrimaryMatch</key>
-            <string>0xc85210ec 0xb85210ec</string>
+            <string>0xc85210ec 0xb85210ec 0xb52010ec</string>
             <key>IOProbeScore</key>
             <integer>6000</integer>
             <key>IOProviderClass</key>

@@ -7,7 +7,8 @@ foreach(src
     rtw8852c.c rtw8852c_table.c rtw8852c_rfk.c rtw8852c_rfk_table.c
     rtw8852b_common.c rtw8852b.c rtw8852b_table.c rtw8852b_rfk.c
     rtw8852b_rfk_table.c
-    pci.c pci_be.c rtw8852ce.c rtw8852be.c)
+    rtw8852bt.c rtw8852bt_rfk.c rtw8852bt_rfk_table.c
+    pci.c pci_be.c rtw8852ce.c rtw8852be.c rtw8852bte.c)
     list(APPEND PDFBSDRTW89_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rtw89/${src}")
 endforeach()
 
