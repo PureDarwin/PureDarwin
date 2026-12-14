@@ -40,7 +40,7 @@ arm_mvfp_info_t *machine_arm_mvfp_info(void);
 
 uint32_t machine_read_midr(void);
 uint32_t machine_read_clidr(void);
-uint32_t machine_read_ccsidr(void);
+uint64_t machine_read_ccsidr(void);
 
 // CSSELR_EL1.Level bits position 0b1110.
 typedef enum {

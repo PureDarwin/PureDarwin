@@ -73,6 +73,37 @@ typedef union {
 	uint32_t           value;
 } arm_cache_ccsidr_info_t;
 
+/*
+ * With FEAT_CCIDX (ID_AA64MMFR2_EL1.CCIDX, 23:20, nonzero) CCSIDR_EL1 is 64-bit:
+ * LineSize 2:0, Associativity 23:3, NumSets 55:32, and there is no cache type field.
+ */
+#define ID_AA64MMFR2_EL1_CCIDX_OFFSET   20
+#define ID_AA64MMFR2_EL1_CCIDX_MASK     (0xfull << ID_AA64MMFR2_EL1_CCIDX_OFFSET)
+
+typedef struct {
+	uint32_t linesz; /* bytes per line */
+	uint32_t assoc;  /* ways */
+	uint32_t nsets;  /* sets */
+} arm_cache_geometry_t;
+
+static arm_cache_geometry_t
+arm_cache_geometry(uint64_t ccsidr)
+{
+	arm_cache_geometry_t g;
+
+	g.linesz = 4 * (1 << ((ccsidr & 0x7) + 2));
+	if (__builtin_arm_rsr64("ID_AA64MMFR2_EL1") & ID_AA64MMFR2_EL1_CCIDX_MASK) {
+		g.assoc = (uint32_t)((ccsidr >> 3) & 0x1fffff) + 1;
+		g.nsets = (uint32_t)((ccsidr >> 32) & 0xffffff) + 1;
+	} else {
+		arm_cache_ccsidr_info_t info = { .value = (uint32_t)ccsidr };
+
+		g.assoc = info.bits.Assoc + 1;
+		g.nsets = info.bits.NumSets + 1;
+	}
+	return g;
+}
+
 /* Statics */
 
 static SECURITY_READ_ONLY_LATE(arm_cpu_info_t) cpuid_cpu_info;
@@ -432,6 +463,8 @@ do_cacheid(void)
 {
 	arm_cache_clidr_info_t arm_cache_clidr_info;
 	arm_cache_ccsidr_info_t arm_cache_ccsidr_info;
+	arm_cache_geometry_t geom;
+	uint64_t ccsidr;
 
 	/*
 	 * We only need to parse cache geometry parameters once per cluster type.
@@ -460,7 +493,10 @@ do_cacheid(void)
 	/* Select L1 data/unified cache */
 
 	machine_write_csselr(CSSELR_L1, CSSELR_DATA_UNIFIED);
-	arm_cache_ccsidr_info.value = machine_read_ccsidr();
+	ccsidr = machine_read_ccsidr();
+	geom = arm_cache_geometry(ccsidr);
+	/* the cache type field is gone with FEAT_CCIDX, its bits belong to Associativity */
+	arm_cache_ccsidr_info.value = (__builtin_arm_rsr64("ID_AA64MMFR2_EL1") & ID_AA64MMFR2_EL1_CCIDX_MASK) ? 0 : (uint32_t)ccsidr;
 
 	cpuid_cache_info_p->c_unified = (arm_cache_clidr_info.bits.Ctype1 == 0x4) ? 1 : 0;
 
@@ -481,14 +517,14 @@ do_cacheid(void)
 		cpuid_cache_info_p->c_type = CACHE_UNKNOWN;
 	}
 
-	cpuid_cache_info_p->c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
-	cpuid_cache_info_p->c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
+	cpuid_cache_info_p->c_linesz = geom.linesz;
+	cpuid_cache_info_p->c_assoc = geom.assoc;
 
 	/* I cache size */
-	cpuid_cache_info_p->c_isize = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+	cpuid_cache_info_p->c_isize = geom.nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
 
 	/* D cache size */
-	cpuid_cache_info_p->c_dsize = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+	cpuid_cache_info_p->c_dsize = geom.nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
 
 
 	if ((arm_cache_clidr_info.bits.Ctype3 == 0x4) ||
@@ -501,11 +537,11 @@ do_cacheid(void)
 			/* Select L2 data cache */
 			machine_write_csselr(CSSELR_L2, CSSELR_DATA_UNIFIED);
 		}
-		arm_cache_ccsidr_info.value = machine_read_ccsidr();
+		geom = arm_cache_geometry(machine_read_ccsidr());
 
-		cpuid_cache_info_p->c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
-		cpuid_cache_info_p->c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
-		cpuid_cache_info_p->c_l2size = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+		cpuid_cache_info_p->c_linesz = geom.linesz;
+		cpuid_cache_info_p->c_assoc = geom.assoc;
+		cpuid_cache_info_p->c_l2size = geom.nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
 		cpuid_cache_info_p->c_inner_cache_size = cpuid_cache_info_p->c_dsize;
 		cpuid_cache_info_p->c_bulksize_op = cpuid_cache_info_p->c_l2size;
 
@@ -523,7 +559,7 @@ do_cacheid(void)
 		 * TODO: Are there any special considerations for our unusual
 		 * cache geometries (3MB)?
 		 */
-		vm_cache_geometry_colors = ((arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz) / PAGE_SIZE;
+		vm_cache_geometry_colors = (geom.nsets * cpuid_cache_info_p->c_linesz) / PAGE_SIZE;
 		kprintf(" vm_cache_geometry_colors: %d\n", vm_cache_geometry_colors);
 	} else {
 		cpuid_cache_info_p->c_l2size = 0;
@@ -534,11 +570,9 @@ do_cacheid(void)
 
 	if (cpuid_cache_info_p->c_unified == 0) {
 		machine_write_csselr(CSSELR_L1, CSSELR_INSTR);
-		arm_cache_ccsidr_info.value = machine_read_ccsidr();
-		uint32_t c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
-		uint32_t c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
+		geom = arm_cache_geometry(machine_read_ccsidr());
 		/* I cache size */
-		cpuid_cache_info_p->c_isize = (arm_cache_ccsidr_info.bits.NumSets + 1) * c_linesz * c_assoc;
+		cpuid_cache_info_p->c_isize = geom.nsets * geom.linesz * geom.assoc;
 	}
 
 	if (cpuid_cache_info_p == cpuid_cache_info_boot_cpu) {

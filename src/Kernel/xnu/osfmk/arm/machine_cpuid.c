@@ -52,13 +52,14 @@ machine_read_clidr(void)
 	return (uint32_t)clidr;
 }
 
-uint32_t
+/* all 64 bits: with FEAT_CCIDX NumSets sits in 55:32 */
+uint64_t
 machine_read_ccsidr(void)
 {
 	uint64_t ccsidr;
 	__asm__ volatile ("mrs	%0, CCSIDR_EL1"  : "=r" (ccsidr));
 
-	return (uint32_t)ccsidr;
+	return ccsidr;
 }
 
 void
