@@ -199,6 +199,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     NSString *_placeholder;
 }
 - (void)loadLook;
+- (void)drawWallInRect:(NSRect)b;
 - (Person *)person;
 - (void)reset;
 @end
@@ -431,7 +432,11 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 
 - (void)drawWall
 {
-    NSRect b = [self bounds];
+    [self drawWallInRect:[self bounds]];
+}
+
+- (void)drawWallInRect:(NSRect)b
+{
 
     [rgba(0xd9, 0x77, 0x5a, 1) setFill];
     NSRectFill(b);
@@ -828,9 +833,29 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 }
 @end
 
+// the other screens show the login wall too, so nothing of the last session or the bare framebuffer shows there
+@interface LoginBackdrop : NSView {
+@public
+    LoginView *_login;
+}
+@end
+
+@implementation LoginBackdrop
+- (BOOL)isOpaque
+{
+    return YES;
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    [_login drawWallInRect:[self bounds]];
+}
+@end
+
 @interface LoginController : NSObject {
     NSWindow *_window;
     LoginView *_view;
+    NSMutableArray *_backdrops;
     pid_t _session;
     dispatch_source_t _watch, _usersWatch;
     uid_t _sessionUid;
@@ -1006,12 +1031,70 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     }];
 }
 
+// one backdrop window per screen the login window isn't on, rebuilt when screens come and go
+- (void)rebuildBackdrops
+{
+    BOOL shown = [_window isVisible];
+
+    for (NSWindow *w in _backdrops)
+        [w orderOut:nil];
+    [_backdrops removeAllObjects];
+    if (_backdrops == nil)
+        _backdrops = [[NSMutableArray alloc] init];
+    for (NSScreen *s in [NSScreen screens]) {
+        NSRect f = [s frame];
+        NSWindow *w;
+        LoginBackdrop *v;
+
+        if (NSWidth(f) < 100 || NSEqualRects(f, [_window frame]))
+            continue;
+        w = [[NSWindow alloc] initWithContentRect:f styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
+        v = [[LoginBackdrop alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(f), NSHeight(f))];
+        v->_login = _view;
+        // just under the login window's level: still over everything else, but not a screen saver level window,
+        // which would take the keyboard away from the password field
+        [w setLevel:NSScreenSaverWindowLevel - 1];
+        [w setContentView:v];
+        [w setReleasedWhenClosed:NO];
+        [v release];
+        [_backdrops addObject:w];
+        [w release];
+        if (shown)
+            [w orderFront:nil];
+    }
+}
+
+- (void)showBackdrops:(BOOL)show
+{
+    for (NSWindow *w in _backdrops) {
+        if (show) {
+            [[w contentView] setNeedsDisplay:YES];
+            [w orderFront:nil];
+        } else {
+            [w orderOut:nil];
+        }
+    }
+}
+
+- (void)screensChanged:(NSNotification *)note
+{
+    NSRect screen = [[NSScreen mainScreen] frame];
+
+    if (NSWidth(screen) >= 100 && !NSEqualRects(screen, [_window frame])) {
+        [_window setFrame:screen display:NO];
+        [_view setFrame:NSMakeRect(0, 0, NSWidth(screen), NSHeight(screen))];
+        [_view setNeedsDisplay:YES];
+    }
+    [self rebuildBackdrops];
+}
+
 - (void)showLogin
 {
     SCDynamicStoreSetConsoleUser(NULL, NULL, 0, 0);
     [self lendDisplayTo:0 gid:0];
     [_view reset];
     [_view loadLook];
+    [self showBackdrops:YES];
     [_window orderFront:nil];
     [_window makeKeyWindow];
     [_window makeFirstResponder:_view];
@@ -1088,6 +1171,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 - (void)finishLogin:(Person *)p
 {
     [_window orderOut:nil];
+    [self showBackdrops:NO];
     [_view->_fadeStart release];
     _view->_fadeStart = nil;
     // nothing animates on the hidden screen while the person works
@@ -1388,6 +1472,9 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_window setLevel:NSScreenSaverWindowLevel];
     [_window setContentView:_view];
     [_window makeFirstResponder:_view];
+    [self rebuildBackdrops];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screensChanged:)
+                                                 name:NSApplicationDidChangeScreenParametersNotification object:nil];
     [self watchUsers];
     [self watchPowerRequests];
     _fpCancel[0] = _fpCancel[1] = -1;
@@ -1413,6 +1500,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         fprintf(stderr, "loginwindow: ending the session left by the last loginwindow\n");
     [self endSessionOf:(uid_t)uid sid:(pid_t)sid mark:mark then:^{
         unlink(SESSION_FILE);
+        [self showBackdrops:YES];
         [_window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         [self autoLogin];
