@@ -43,6 +43,7 @@
 , kernelArm64Sc8280xpBuild
 , kernelArm64Sc8280xpDebugBuild
 , kernelArm64Sdm670Build
+, kernelArm64X1e80100DebugBuild
 , kernelArm64Virt4kDebugBuild
 , compilerRtArmv6Build
 , kernelBuild
@@ -827,6 +828,60 @@ let
           "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
         ];
+      };
+      yogaLoader = makeXnuLoaderHostBuild xnu-loader.packages.${system}.arm64-yoga-slim7x pkgs.pkgsCross.aarch64-multiplatform;
+      yogaDtb = pkgs.callPackage ./pkgs/boot/linux-dtb.nix {
+        linuxSrc = pd.linux614Src;
+        dts = "qcom/x1e80100-lenovo-yoga-slim7x.dts";
+        # The Yoga loader publishes /arm-io/gic with one INTID cell.
+        # The keyboard/touchpad controller uses SPI 373 and the touchscreen uses SPI 800.
+        fixups = lib.concatMap (bus: [
+          { inherit (bus) node; prop = "interrupt-parent"; type = "x"; value = "0x7ff00002"; }
+          { inherit (bus) node; prop = "interrupts"; type = "u"; value = toString (32 + bus.spi); }
+        ]) [
+          { node = "/soc@0/geniqup@bc0000/i2c@b80000"; spi = 373; }
+          { node = "/soc@0/geniqup@ac0000/i2c@a80000"; spi = 800; }
+          { node = "/soc@0/pinctrl@f100000"; spi = 208; }
+        ] ++ [
+          { node = "/soc@0/pinctrl@f100000"; prop = "ngpios"; type = "u"; value = "239"; }
+        ];
+      };
+      yogaKc = boardKc "x1e80100" kernelArm64X1e80100DebugBuild {
+        extraKexts = [
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
+        ];
+        omitKexts = [
+          "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
+          "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
+          "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
+          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem"
+        ];
+      };
+      # No display driver yet, so neuswc composites on the CPU into IOGOPFramebuffer
+      yogaNeuswcEnv = pkgs.runCommand "puredarwin-yoga-neuswc-env" { } ''
+        mkdir -p $out/etc
+        printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=cpu"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
+      '';
+      imageArm64YogaDesktopBuild = let rootUUID = "3f6b2d1a-8c4e-4b7f-9a2d-5e1c7b8f0a64"; in pkgs.callPackage ../image.nix {
+        baseSystem = splitBaseSystemArm64Sc8280xp;
+        extraPackages = imageExtraPackagesArm64Configd
+          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
+          ++ imageExtraPackagesArm64Sc8280xp
+          ++ argonDesktopSc8280xpArm64Packages
+          # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
+          ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
+          ++ [ yogaNeuswcEnv ];
+        kc = yogaKc;
+        xnuLoader = yogaLoader;
+        apfsprogs = pkgs.apfsprogs;
+        efiBinary = "BOOTAA64.EFI";
+        espMB = 256;
+        rootMB = 4096;
+        inherit rootUUID;
+        imageFileName = "puredarwin-arm64-yoga-slim7x-desktop.img";
+        boardDtb = yogaDtb;
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 cpus=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
       imageExtraPackages = lib.attrValues imageExtraPackageSet;
@@ -2579,6 +2634,18 @@ EOF
       ramdisk-arm64-tegra210-sd-mainline-dtb = ramdiskArm64Tegra210SdMainlineDtbBuild;
       ramdisk-arm64-sc8280xp = ramdiskArm64Sc8280xpBuild;
       ramdisk-arm64-sdm670 = ramdiskArm64Sdm670Build;
+      loader-arm64-yoga-slim7x = yogaLoader;
+      image-arm64-yoga-slim7x = ramdiskArm64T8010Build.override {
+        netbootOnly = false;
+        boardDtb = yogaDtb;
+        xnuLoader = yogaLoader;
+        kc = yogaKc;
+        espMB = 384;
+        rootMB = 512;
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsm=1 pdmsmfb=1 gopconsole=1 cpus=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
+        imageFileName = "puredarwin-arm64-yoga-slim7x.img";
+      };
+      image-arm64-yoga-slim7x-desktop = imageArm64YogaDesktopBuild;
       image-arm64-sc8280xp = imageArm64Sc8280xpBuild;
       bootimg-arm64-sdm670-sargo = bootimgArm64Sdm670 "sargo";
       bootimg-arm64-sdm670-bonito = bootimgArm64Sdm670 "bonito-tianma";
