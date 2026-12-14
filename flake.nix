@@ -2488,6 +2488,10 @@
             renoir = [ "renoir" "green_sardine" ];
             # rembrandt (radeon 680m and 660m) also predates ip discovery in its firmware names
             rembrandt = [ "yellow_carp" ];
+            # 780M and 760M (Phoenix, Hawk Point), RDNA 3 iGPUs
+            phoenix = [ "gc_11_0_1" "gc_11_0_4" "psp_13_0_4" "psp_13_0_11" "sdma_6_0_1" "dcn_3_1_4" "vcn_4_0_2" ];
+            # RDNA 3.5 iGPUs: 880M and 890M (Strix Point), Strix Halo, Krackan, psp_14_0_2 and 3 are RDNA 4 dGPUs
+            strix-point = [ "gc_11_5_" "psp_14_0_0" "psp_14_0_1" "psp_14_0_4" "psp_14_0_5" "sdma_6_1_" "dcn_3_5" "vcn_4_0_5" "vpe_6_1_" ];
             # navi 31 (radeon rx 7900 xt and xtx), its gc, psp, smu, sdma, dcn and vcn ip versions
             navi31 = [ "gc_11_0_0" "psp_13_0_0" "smu_13_0_0" "sdma_6_0_0" "dcn_3_2_0" "vcn_4_0_0" ];
             # navi 32 (radeon rx 7800 xt), the files the driver asked for on it
@@ -2665,7 +2669,7 @@
               "PDMS9133.kext" ];
           };
           # what every desktop image carries for the drm drivers: the combined aux KC and firmware
-          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware ];
+          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware ];
           gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" { meta.license = with lib.licenses; [ bsd3 mpl20 bsd2 mit ]; } ''
             mkdir -p $out/Library/KernelCollections
             cp ${kcGpuBuild}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc
@@ -2680,7 +2684,7 @@
             # venus on the stock libdrm and PDDRMvirtio's render node, in place of the libdrm-virtgpu one
             extraPackages = builtins.filter (p: p != mesaVenusWaylandBuild && p != libdrmVirtgpuBuild)
               (dropGpuDefaults old.extraPackages) ++ [ mesaVenusDrmBuild userlandBuild gpuAuxFiles
-              (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
+              (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
               radvFiles libdrmAmdgpuBuild libvaBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
               radeonFirmware iwlwifiFirmwareBuild ]
               # the built-in browser Web on WebKitGTK, with the Nox GTK stack image-wayland has and the libraries
