@@ -1983,7 +1983,8 @@ let
         name = "puredarwin-kvm";
         machine = "q35,accel=kvm";
         cpuVar = "PUREDARWIN_KVM_CPU";
-        cpuDefault = "host";
+        # PUREDARWIN_VM_CPU too, the name the other settings use, PUREDARWIN_KVM_CPU wins when both are set
+        cpuDefault = "\${PUREDARWIN_VM_CPU:-host}";
       };
 
       # app compatibility: fetch the apps in tools/compat/apps.json, check their imports, run each in the desktop image
@@ -2118,7 +2119,8 @@ let
         name = "puredarwin-kvm-ia32";
         machine = "q35,accel=kvm";
         cpuVar = "PUREDARWIN_KVM_CPU";
-        cpuDefault = "host";
+        # PUREDARWIN_VM_CPU too, the name the other settings use, PUREDARWIN_KVM_CPU wins when both are set
+        cpuDefault = "\${PUREDARWIN_VM_CPU:-host}";
       };
 
       runVmLegacy = pkgs.writeShellApplication {
