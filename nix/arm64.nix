@@ -573,6 +573,7 @@ EOF
     iokit = iokitArm64Build;
     audiotoolbox = audiotoolboxArm64Build;
     carbon = carbonArm64Build;
+    security = securityArm64Build;
     src = ../src/Userspace/Settings;
   } // argonAppDeps);
   # the built-in utility apps x86 ships, built with UtilityKit against the msm AppKit
