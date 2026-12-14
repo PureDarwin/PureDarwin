@@ -102,6 +102,7 @@
 , xnuHeadersArm64Build
 , xxdBuild
 , asmjitTestArm64Build
+, pdpolyglotArm64Build ? null
 , zshArm64Build
 , pdadbdArm64Build ? null
 # the drm drivers (amdgpu, i915) in the aux KC by default with their firmware, the GOP
@@ -952,6 +953,13 @@ let
         # root it finds on the boot disk instead. The netboot target below is
         # the one that really boots from a ramdisk.
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1";
+      };
+      # the minimal image with PDPolyglot, booted with pdpolyglot=1 so x86_64 programs run translated
+      imageArm64VirtPdpolyglotBuild = imageArm64VirtMinimalBuild.override {
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build
+          (pdpolyglotArm64Build.override { x86TestPrograms = [ "${pd.toybox}/bin/toybox" ]; x86Toolchain = darwinCrossToolchain; }) ];
+        imageFileName = "puredarwin-arm64-virt-pdpolyglot.img";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1 pdpolyglot=1";
       };
       netbootArm64VirtMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
@@ -2603,6 +2611,7 @@ EOF
       image-arm64-virt-debug = imageArm64VirtDebugBuild;
       image-arm64-bcm2837 = imageArm64Bcm2837Build;
       image-arm64-virt-minimal = imageArm64VirtMinimalBuild;
+      image-arm64-virt-pdpolyglot = imageArm64VirtPdpolyglotBuild;
       netboot-arm64-virt-minimal = netbootArm64VirtMinimalBuild;
       image-arm64-virt-minimal-release = imageArm64VirtMinimalReleaseBuild;
       image-arm64-virt-wayland = imageArm64VirtWaylandBuild;

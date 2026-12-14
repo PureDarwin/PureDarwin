@@ -315,6 +315,14 @@ let
     mesa = mesaArm64Build;
     inherit (pkgs) gtk-layer-shell xorgproto;
   };
+  # x86_64 programs through FEXCore, the runtime the kernel starts under pdpolyglot=1
+  pdpolyglotArm64Build = mkArm64Build ./pkgs/apps/pdpolyglot.nix {
+    fexSrc = fexWow64Build.src;
+    x86LibSystem = libSystemBuild;
+    x86Libraries = [ libobjcBuild libcxxDylibBuild libcxxabiDylibBuild ];
+    appleSdk = pkgs.appleSdk;
+    inherit (pkgs) cmake ninja python3;
+  };
   asmjitTestArm64Build = mkArm64Build ./pkgs/apple/asmjit-test.nix {
     inherit asmjitSrc;
     libcxxDylib = libcxxDylibArm64Build;
@@ -2681,6 +2689,7 @@ in
     compilerRtArm64Build
     wineArm64Build
     asmjitTestArm64Build
+    pdpolyglotArm64Build
     gtkLayerShellArm64Build
     libgbmArm64Build
     jsoncArm64Build
