@@ -1082,7 +1082,9 @@ let
         printf '%s' ${lib.escapeShellArg "-v debug=0x218 -nogzalloc_mode keepsyms=1 rd=md0 hid-legacy-shim=1"} > root/EFI/BOOT/boot-args.txt
         gzip -9n < ${ramdiskArm64Sdm670Build}/ramdisk.img > root/ramdisk.img.gz
         (cd root && find EFI ramdisk.img.gz | sort | cpio -o -H newc --reproducible --quiet) > initrd.cpio
-        gzip -9n < ${xnu-loader.packages.${system}.kernel-arm64-generic}/boot/xnu-loader.Image > Image.gz
+        # the sdm670 loader: its Image header says text_offset 0x80000, the 3a's ABL refuses a boot image whose
+        # kernel says 0 ("Error verifying the received boot.img: Invalid Parameter"), the v0 header is fine
+        gzip -9n < ${xnu-loader.packages.${system}.kernel-arm64-sdm670}/boot/xnu-loader.Image > Image.gz
         cat Image.gz ${sdm670Dtb board}/board.dtb > Image.gz-dtb
         mkbootimg --kernel Image.gz-dtb --ramdisk initrd.cpio --pagesize 4096 --base 0x00000000 \
           --kernel_offset 0x00008000 --ramdisk_offset 0x01000000 --second_offset 0x00000000 \
