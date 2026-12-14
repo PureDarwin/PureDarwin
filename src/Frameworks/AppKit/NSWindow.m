@@ -322,14 +322,33 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
    return self;
 }
 
+// the screen a frame covers most, the main one when it is on none of them
+static NSScreen *PDScreenForFrame(NSRect frame) {
+   NSScreen *result=nil;
+   CGFloat   most=0;
+
+   for(NSScreen *check in [NSScreen screens]){
+    NSRect intersect=NSIntersectionRect([check frame],frame);
+
+    if(intersect.size.width*intersect.size.height>most){
+     most=intersect.size.width*intersect.size.height;
+     result=check;
+    }
+   }
+   return result!=nil ? result : [NSScreen mainScreen];
+}
+
 -initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
     NSRect backgroundFrame;
     NSRect contentViewFrame;
 
     _number = (int)self;
     _styleMask=styleMask;
+    // as on macOS a given screen's rectangle is relative to that screen's bottom left
+    if(screen!=nil)
+     contentRect=NSOffsetRect(contentRect,NSMinX([screen frame]),NSMinY([screen frame]));
     _frame=[self frameRectForContentRect:contentRect];
-    _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
+    _frame=[self constrainFrameRect: _frame toScreen: screen!=nil ? screen : PDScreenForFrame(_frame)];
     _level=NSNormalWindowLevel;
     struct wsRPCWindow data = {
         { kWSWindowCreate, sizeof(struct wsRPCWindow) - sizeof(struct wsRPCBase) },
@@ -2215,7 +2234,8 @@ static char sentSizesKey;
 // only the local frame changes, telling the server would move it again
 -(void)_serverDidMoveTo:(NSValue *)value {
    NSPoint topLeft=[value pointValue];
-   NSRect screen=[[NSScreen mainScreen] frame];
+   // counted from the top of the display at 0,0, whichever screen the window is on
+   NSRect screen=[[[NSScreen screens] objectAtIndex:0] frame];
    NSPoint origin=NSMakePoint(topLeft.x,NSMaxY(screen)-topLeft.y-_frame.size.height);
 
    if(NSEqualPoints(origin,_frame.origin))

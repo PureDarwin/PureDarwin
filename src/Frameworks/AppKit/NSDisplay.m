@@ -57,6 +57,10 @@ static NSRect visibleFrameForFrame(NSRect frame) {
 -(NSSelectInputSource *)inputSource; // AppKit/NSApplication.m
 @end
 
+@interface NSDisplay (PDScreens)
+-(void)_updateScreens;
+@end
+
 @interface NSScreen (NSDisplayModeChange)
 -(void)_setFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame;
 @end
@@ -88,57 +92,82 @@ static void displayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummar
    return NSThreadSharedInstance(@"NSDisplay");
 }
 
+// a display's rectangle in AppKit's coordinates: CoreGraphics counts down from the top of the main display,
+// AppKit up from its bottom
+static NSRect frameForDisplay(CGDirectDisplayID display) {
+    CGRect bounds = CGDisplayBounds(display);
+    CGRect main = CGDisplayBounds(CGMainDisplayID());
+
+    return NSMakeRect(bounds.origin.x, NSMaxY(main) - bounds.origin.y - bounds.size.height,
+                      bounds.size.width, bounds.size.height);
+}
+
 -init {
     _eventQueue=[NSMutableArray new];
     pthread_mutex_init(&_eventQueueLock,NULL);
     _screens = [NSMutableArray new];
 
-    CGDirectDisplayID cgDisplays[8];
-    uint32_t count = 0;
-    CGDirectDisplayID mainDisplay = CGMainDisplayID();
-    CGGetActiveDisplayList(8, &cgDisplays, &count);
-
-    // make the main display first in our screen list
-    // the main display is the one that has an origin of 0,0
-    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(mainDisplay);
-    CGColorSpaceRef cs = CGDisplayCopyColorSpace(mainDisplay);
+    // the main display is first in our screen list, it is the one with an origin of 0,0
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
     if (mode == NULL) {
         return nil;
     }
-    NSRect frame = NSMakeRect(0, 0, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode));
-    NSRect visFrame = visibleFrameForFrame(frame);
-    NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] retain];
-    [screen _propertiesFromMode:mode colorSpace:cs displayID:mainDisplay];
     CGDisplayModeRelease(mode);
-    [_screens addObject:screen];
+    [self _updateScreens];
 
-    // now add any other displays as additional screens
-    for(int i = 0; i < count; ++i) {
-        if(cgDisplays[i] == mainDisplay)
-            continue;
-        mode = CGDisplayCopyDisplayMode(cgDisplays[i]);
-        cs = CGDisplayCopyColorSpace(mainDisplay);
-        if (mode == NULL)
-            continue;
-        frame = NSMakeRect(0, 0, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode));
-        NSScreen *screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:frame] retain];
-        [screen _propertiesFromMode:mode colorSpace:cs displayID:cgDisplays[i]];
-        CGDisplayModeRelease(mode);
-        [_screens addObject:screen];
-    }
-    
     _depth = 32;
     CGDisplayRegisterReconfigurationCallback(displayReconfigured, self);
     return self;
 }
 
--(void)_screenParametersChanged {
-    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
-    NSRect frame = NSMakeRect(0, 0, CGDisplayModeGetWidth(mode), CGDisplayModeGetHeight(mode));
-    NSRect visFrame = visibleFrameForFrame(frame);
+// one screen per display CoreGraphics lists, the main one first. A display that stays keeps its NSScreen,
+// moved or resized in place, so references apps hold stay valid; one that went is dropped
+-(void)_updateScreens {
+    CGDirectDisplayID cgDisplays[16];
+    uint32_t count = 0;
+    CGDirectDisplayID mainDisplay = CGMainDisplayID();
+    NSMutableArray *screens = [NSMutableArray array];
 
-    CGDisplayModeRelease(mode);
-    [[_screens objectAtIndex:0] _setFrame:frame visibleFrame:visFrame];
+    CGGetActiveDisplayList(16, cgDisplays, &count);
+    for (uint32_t i = 0; i < count; i++) {
+        CGDirectDisplayID display = cgDisplays[i];
+        NSRect frame = frameForDisplay(display);
+        NSRect visFrame = display == mainDisplay ? visibleFrameForFrame(frame) : frame;
+        NSScreen *screen = nil;
+
+        if (NSWidth(frame) <= 0 || NSHeight(frame) <= 0)
+            continue;
+        for (NSScreen *old in _screens) {
+            if ([[[old deviceDescription] objectForKey:@"NSScreenNumber"] unsignedIntValue] == display) {
+                screen = old;
+                break;
+            }
+        }
+        if (screen != nil) {
+            [screen _setFrame:frame visibleFrame:visFrame];
+        } else {
+            CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+            CGColorSpaceRef cs = CGDisplayCopyColorSpace(display);
+
+            if (mode == NULL) {
+                CGColorSpaceRelease(cs);
+                continue;
+            }
+            screen = [[[NSScreen alloc] initWithFrame:frame visibleFrame:visFrame] autorelease];
+            [screen _propertiesFromMode:mode colorSpace:cs displayID:display];
+            CGDisplayModeRelease(mode);
+            CGColorSpaceRelease(cs);
+        }
+        if (display == mainDisplay)
+            [screens insertObject:screen atIndex:0];
+        else
+            [screens addObject:screen];
+    }
+    [_screens setArray:screens];
+}
+
+-(void)_screenParametersChanged {
+    [self _updateScreens];
     [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidChangeScreenParametersNotification object:NSApp];
 }
 
