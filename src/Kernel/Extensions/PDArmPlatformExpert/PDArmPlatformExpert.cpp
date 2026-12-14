@@ -618,7 +618,14 @@ PDArmPlatformExpert::initPlatformInterrupts(void)
 		}
 		return true;
 	}
-	PDArmGIC_init();
+	if (!PDArmGIC_init()) {
+		IORegistryEntry *gic = IORegistryEntry::fromPath("/arm-io/gic", gIODTPlane);
+		if (gic != NULL) {
+			gic->release();
+			IOLog("PDArmPlatformExpert: failed to initialize /arm-io/gic\n");
+			return false;
+		}
+	}
 	return true;
 }
 
