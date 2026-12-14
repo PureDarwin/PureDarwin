@@ -351,6 +351,7 @@ fail:
 
 static bool pd_platform_is_bcm283x(void);
 static bool sPDVirtualMac;
+static char sPDAcpiModel[64];
 
 // a VirtualMac2,1's identity as a 26.6.2 Virtualization.framework guest shows it (pd-ref ioreg).
 // pad 32 is a fixed 32 byte field, 0 a plain C string, word a 32-bit value
@@ -407,14 +408,27 @@ pd_set_identity(IORegistryEntry *e, const PDIdentityProp *props, size_t n)
 	}
 }
 
-// QEMU virt: the loader's "ACPI" placeholder root, or a carried-over linux,dummy-virt
+// the loader's root on an ACPI boot: compatible "ACPI", model the SMBIOS machine name
+static bool
+pd_root_is_acpi(IORegistryEntry *root)
+{
+	OSData *c = OSDynamicCast(OSData, root->getProperty("compatible"));
+
+	return c != NULL && c->getLength() >= 5 && memcmp(c->getBytesNoCopy(), "ACPI", 5) == 0;
+}
+
+// QEMU virt: an ACPI root whose model is still the "ACPI" placeholder (QEMU's SMBIOS, or an
+// older loader), or a carried-over linux,dummy-virt
 static bool
 pd_root_is_qemu(IORegistryEntry *root)
 {
 	OSData *c = OSDynamicCast(OSData, root->getProperty("compatible"));
+	OSData *m = OSDynamicCast(OSData, root->getProperty("model"));
 
 	if (c == NULL || c->getLength() == 0) return false;
-	if (c->getLength() >= 5 && memcmp(c->getBytesNoCopy(), "ACPI", 5) == 0) return true;
+	if (pd_root_is_acpi(root))
+		return m == NULL || m->getLength() < 5 || memcmp(m->getBytesNoCopy(), "ACPI", 5) == 0 ||
+		    memcmp(m->getBytesNoCopy(), "QEMU", 4) == 0;
 	return pd_compat_has(c, "linux,dummy-virt");
 }
 
@@ -456,7 +470,7 @@ PDArmPlatformExpert::processTopLevel(IORegistryEntry *root)
 	if (root == NULL || pd_platform_is_bcm283x()) return;
 
 	// a real board keeps its tree's identity, target-type and /product name come from it too
-	if (!pd_root_is_qemu(root)) {
+	if (!pd_root_is_qemu(root) && !pd_root_is_acpi(root)) {
 		char name[64], first[64] = "";
 		OSData *c = OSDynamicCast(OSData, root->getProperty("compatible"));
 
@@ -475,8 +489,13 @@ PDArmPlatformExpert::processTopLevel(IORegistryEntry *root)
 		return;
 	}
 
+	// an ACPI machine (X13s, X Elite) is named by the loader's SMBIOS model, taken before the
+	// identity below replaces it, hw.model and /product's product-name show it
+	if (!pd_root_is_qemu(root)) pd_board_name(root, sPDAcpiModel, sizeof(sPDAcpiModel));
+
 	// QEMU virt stands in for Apple's virtual platform: MobileGestalt's hardware model (and
-	// mobileactivationd's hactivation) comes from the root target-type, as on a VMA2MACOS guest
+	// mobileactivationd's hactivation) comes from the root target-type, as on a VMA2MACOS guest.
+	// An ACPI machine keeps the same identity underneath, it has no product type of its own
 	if (root->getProperty("target-type") == NULL) pd_set_string(root, "target-type", "VMA2MACOS");
 
 	// MobileGestalt's ProductType is nil without the rest of a VirtualMac2,1's identity
@@ -494,6 +513,7 @@ PDArmPlatformExpert::processTopLevel(IORegistryEntry *root)
 		IORegistryEntry *product = IORegistryEntry::fromPath("/product", gIODTPlane);
 		if (product != NULL) {
 			pd_set_identity(product, kPDVirtualMacProduct, sizeof(kPDVirtualMacProduct) / sizeof(kPDVirtualMacProduct[0]));
+			if (sPDAcpiModel[0] != '\0') pd_set_string(product, "product-name", sPDAcpiModel);
 			product->release();
 		}
 		sPDVirtualMac = true;
@@ -623,6 +643,7 @@ PDArmPlatformExpert::platformModelName(void)
 	static char sModel[64];
 	IORegistryEntry *root;
 
+	if (sPDAcpiModel[0] != '\0') return sPDAcpiModel;
 	if (sPDVirtualMac) return "VirtualMac2,1";
 	if (sModel[0] != '\0') return sModel;
 
