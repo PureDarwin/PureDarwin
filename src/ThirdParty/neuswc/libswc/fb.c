@@ -651,6 +651,37 @@ fb_stats_add(unsigned long long pixels, const struct timespec *start)
 }
 
 #ifdef __PUREDARWIN__
+// GL renders, and the damage is read back and copied to the display: no buffer is shared between the display
+// and Mesa. ARGON_GFX_READBACK=1 asks for it, and it is the default on a machine with more than one render
+// node: there the flip pair's import can be rejected (amdgpu EBUSY, then Mesa aborts) when the display's gpu
+// is not the first one. ARGON_GFX_FLIP=1 keeps the flip pair and direct scanout there, to test them
+static bool
+gpu_read_back_only(void)
+{
+	static int only = -1;
+	int nodes = 0;
+
+	if (only >= 0)
+		return only;
+	for (int i = 128; i < 136; i++) {
+		char path[32];
+
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		if (access(path, F_OK) == 0)
+			nodes++;
+	}
+	if (getenv("ARGON_GFX_READBACK"))
+		only = 1;
+	else
+		only = nodes > 1 && !getenv("ARGON_GFX_FLIP");
+	if (only && !getenv("ARGON_GFX_READBACK"))
+		fprintf(stderr, "neuswc: %d render nodes, reading GL frames back instead of sharing the display's buffers\n",
+		        nodes);
+	return only;
+}
+#endif
+
+#ifdef __PUREDARWIN__
 // the display's flip pair imported as GL render targets, so frames are composited straight into scanout memory
 static void
 gpu_try_flip_pair(void)
@@ -802,7 +833,7 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 		        e->x1, e->y1, e->x2, e->y2, whole ? " whole" : "");
 	}
 
-	if (!gpu.direct_tried && !getenv("ARGON_GFX_READBACK"))
+	if (!gpu.direct_tried && !gpu_read_back_only())
 		gpu_try_flip_pair();
 	if (gpu.flip) {
 		bool ok = gpu_present_flip(buffer, cursor, cursor_x, cursor_y, &damage, whole, start);
@@ -832,8 +863,8 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 	}
 
 	if (!gpu.direct_tried) {
-		// ARGON_GFX_READBACK=1 skips direct scanout, to test reading the damage back
-		uint32_t resource = getenv("ARGON_GFX_READBACK") ? 0 : wld_gl_scanout_resource(swc_fb.backend.renderer);
+		// reading back skips direct scanout too, see gpu_read_back_only
+		uint32_t resource = gpu_read_back_only() ? 0 : wld_gl_scanout_resource(swc_fb.backend.renderer);
 
 		gpu.direct_tried = true;
 		gpu.direct = resource && framebuffer_set_scanout_resource(resource, buffer->width, buffer->height);
