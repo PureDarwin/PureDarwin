@@ -34,6 +34,7 @@
 #include <stdbool.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <pthread.h>
 #include <poll.h>
 #include <time.h>
@@ -689,6 +690,117 @@ static void dmabufModifier(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint3
 
 static const struct zwp_linux_dmabuf_v1_listener dmabufListener = { dmabufFormat, dmabufModifier };
 
+static int dmabufSupported(uint32_t format, uint64_t modifier);
+
+// version 4: the formats come as a table in a file, and the feedback names the compositor's GPU (main_device). A window's buffer from
+// another GPU is not shown (an RX 7800 XT compositor rejected its own next submission after importing an iGPU buffer), it goes as shm
+static struct {
+    const uint8_t *table;
+    uint32_t tableSize;
+    int haveDevice;
+    dev_t device;
+} dmaFeedback;
+
+static void feedbackDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback) {
+    if (getenv("PD_WS_TRACE") != NULL)
+        fprintf(stderr, "WindowServer: linux-dmabuf feedback: main device %#llx, %d formats\n", dmaFeedback.haveDevice ? (unsigned long long)dmaFeedback.device : 0ull,
+                dmaFormats.count);
+}
+
+static void feedbackFormatTable(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, int32_t fd, uint32_t size) {
+    void *table = size > 0 ? mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+
+    close(fd);
+    if (dmaFeedback.table != NULL)
+        munmap((void *)dmaFeedback.table, dmaFeedback.tableSize);
+    dmaFeedback.table = table != MAP_FAILED ? table : NULL;
+    dmaFeedback.tableSize = dmaFeedback.table != NULL ? size : 0;
+    dmaFormats.count = 0;
+}
+
+static void feedbackMainDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device) {
+    if (device->size == sizeof(dev_t)) {
+        memcpy(&dmaFeedback.device, device->data, sizeof(dev_t));
+        dmaFeedback.haveDevice = 1;
+    }
+}
+
+static void feedbackTrancheDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback) {}
+
+static void feedbackTrancheTargetDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device) {}
+
+// each tranche's entries of the table, the compositor's one tranche is its own GPU
+static void feedbackTrancheFormats(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *indices) {
+    const uint16_t *index;
+
+    if (dmaFeedback.table == NULL)
+        return;
+    wl_array_for_each(index, indices) {
+        uint32_t format;
+        uint64_t modifier;
+
+        if ((uint64_t)*index * 16 + 16 > dmaFeedback.tableSize || dmaFormats.count >= WS_DMA_FORMATS)
+            continue;
+        memcpy(&format, dmaFeedback.table + *index * 16, sizeof(format));
+        memcpy(&modifier, dmaFeedback.table + *index * 16 + 8, sizeof(modifier));
+        if (!dmabufSupported(format, modifier)) {
+            dmaFormats.format[dmaFormats.count] = format;
+            dmaFormats.modifier[dmaFormats.count++] = modifier;
+        }
+    }
+}
+
+static void feedbackTrancheFlags(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, uint32_t flags) {}
+
+static const struct zwp_linux_dmabuf_feedback_v1_listener feedbackListener = {
+    .done = feedbackDone,
+    .format_table = feedbackFormatTable,
+    .main_device = feedbackMainDevice,
+    .tranche_done = feedbackTrancheDone,
+    .tranche_target_device = feedbackTrancheTargetDevice,
+    .tranche_formats = feedbackTrancheFormats,
+    .tranche_flags = feedbackTrancheFlags,
+};
+
+static int renderNodeCount(void) {
+    int nodes = 0;
+
+    for (int i = 128; i < 136; i++) {
+        char path[32];
+
+        snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+        if (access(path, F_OK) == 0)
+            nodes++;
+    }
+    return nodes;
+}
+
+// whether the process's GPU buffers come from the compositor's GPU: the node Onyx2D's device draws on (looked up at run time, WindowServer does
+// not link Onyx2D) against the feedback's main device. Not known on either side is a match only with one GPU
+static int dmabufDeviceMatches(void) {
+    static int answer = -1;
+    void *(*shared)(void);
+    const char *(*renderNode)(void *);
+    const char *node = NULL;
+    struct stat st;
+
+    if (answer >= 0)
+        return answer;
+    shared = (void *(*)(void))dlsym(RTLD_DEFAULT, "O2GLESDeviceShared");
+    renderNode = (const char *(*)(void *))dlsym(RTLD_DEFAULT, "O2GLESDeviceRenderNode");
+    if (shared != NULL && renderNode != NULL)
+        node = renderNode(shared());
+    if (dmaFeedback.haveDevice && node != NULL)
+        answer = stat(node, &st) == 0 && st.st_rdev == dmaFeedback.device;
+    else
+        answer = renderNodeCount() <= 1;
+    if (!answer || getenv("PD_WS_TRACE") != NULL)
+        fprintf(stderr, "WindowServer: window buffers on %s, the compositor's GPU is %#llx%s: %s\n", node != NULL ? node : "an unknown GPU",
+                dmaFeedback.haveDevice ? (unsigned long long)dmaFeedback.device : 0ull, dmaFeedback.haveDevice ? "" : " (not named)",
+                answer ? "dma-buf" : "different or unknown GPU, windows use shm");
+    return answer;
+}
+
 // a descriptor of a kind the kernel will not send over a socket ends the whole Wayland connection when it is sent (EINVAL on Darwin for a dma-buf
 // before the kernel allowed it), so one is tried over a socketpair first
 static int descriptorTravels(int fd) {
@@ -745,12 +857,20 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, wl_subcompositor_interface.name) == 0) {
         ws.subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
     } else if (strcmp(interface, zwp_linux_dmabuf_v1_interface.name) == 0) {
-        /* Version 3 is the highest that still offers create_params/create_immed
-         * without requiring the dmabuf_feedback flow added in 4. */
-        uint32_t bind = (version < 3) ? version : 3;
+        /* Version 4 adds the feedback that names the compositor's GPU, the
+         * formats then come from its table. PD_WS_DMABUF_V3=1 stays on 3. */
+        uint32_t most = getenv("PD_WS_DMABUF_V3") != NULL ? 3 : 4;
+        uint32_t bind = (version < most) ? version : most;
 
         ws.dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, bind);
         zwp_linux_dmabuf_v1_add_listener(ws.dmabuf, &dmabufListener, NULL);
+        // its events come with the next roundtrip, before any window exists
+        if (bind >= 4) {
+            struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(ws.dmabuf);
+
+            if (feedback != NULL)
+                zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
+        }
     } else if (strcmp(interface, wl_seat_interface.name) == 0) {
         ws.seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
         /* wl_seat sends capabilities as soon as the bind is processed. Attach
@@ -3905,6 +4025,8 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
                 fprintf(stderr, "WindowServer: the compositor lists no dma-buf %.4s modifier %llx, windows use shm\n", (char *)&fourcc, (unsigned long long)modifier);
             return 0;
         }
+        if (!dmabufDeviceMatches())
+            return 0;
         if (!descriptorTravels(fd)) {
             if (getenv("PD_WS_STATS") != NULL)
                 fprintf(stderr, "WindowServer: this kernel will not send a dma-buf over a socket, windows use shm\n");
@@ -3984,8 +4106,24 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
         return 0;
     if (window->state == MINIMIZED || window->state == HIDDEN)
         return 1;
-    if ((windowHasRole(window)) && !window->acked)
-        return 0;
+    // a new window's first frame comes before the compositor's first configure, and a refusal here sends the window to the CPU for good
+    // (AppKit abandons the GPU where reads are slow), so the configure is waited for a little, the dispatch thread answers it
+    if (windowHasRole(window) && !window->acked) {
+        struct timespec until;
+
+        wl_display_flush(ws.display);
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += 250 * 1000000L;
+        if (until.tv_nsec >= 1000000000L)
+            until.tv_sec++, until.tv_nsec -= 1000000000L;
+        pthread_mutex_lock(&ws.queueLock);
+        while (!window->configured && ws.dispatchRunning)
+            if (pthread_cond_timedwait(&ws.queueReady, &ws.queueLock, &until) != 0)
+                break;
+        pthread_mutex_unlock(&ws.queueLock);
+        if (!window->acked)
+            return 0;
+    }
     return wsPresentDMABufOn(window, fd, width, height, stride, fourcc, modifier, bufferID, dx, dy, dw, dh, 1);
 }
 
