@@ -42,7 +42,8 @@ IOReturn
 PDI2CController::transfer(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx, UInt32 rxLen,
                           IOOptionBits options)
 {
-    UInt32 timeoutUs = 10000 + 50 * (txLen > rxLen ? txLen : rxLen);
+    // a byte takes about 90 us at 100 kHz, the slowest bus speed firmware sets
+    UInt32 timeoutUs = 10000 + 200 * (txLen > rxLen ? txLen : rxLen);
     IOReturn ret;
 
     if (fBusLock == NULL) {
