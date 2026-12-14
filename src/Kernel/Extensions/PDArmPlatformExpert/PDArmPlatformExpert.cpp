@@ -432,6 +432,23 @@ pd_root_is_qemu(IORegistryEntry *root)
 	return pd_compat_has(c, "linux,dummy-virt");
 }
 
+// the marketing name of the SoC an ACPI board's own tree lists, which xnu-loader carries as
+// pd,board-compatible because the root's compatible stays "ACPI"
+static const char *
+pd_board_soc_name(IORegistryEntry *root)
+{
+	static const struct { const char *compatible, *name; } socs[] = {
+		{ "qcom,x1e80100", "Snapdragon X Elite" },
+		{ "qcom,sc8280xp", "Snapdragon 8cx Gen 3" },
+	};
+	OSData *c = OSDynamicCast(OSData, root->getProperty("pd,board-compatible"));
+
+	for (size_t i = 0; c != NULL && i < sizeof(socs) / sizeof(socs[0]); i++) {
+		if (pd_compat_has(c, socs[i].compatible)) return socs[i].name;
+	}
+	return NULL;
+}
+
 static size_t
 pd_min(size_t a, size_t b)
 {
@@ -514,6 +531,7 @@ PDArmPlatformExpert::processTopLevel(IORegistryEntry *root)
 		if (product != NULL) {
 			pd_set_identity(product, kPDVirtualMacProduct, sizeof(kPDVirtualMacProduct) / sizeof(kPDVirtualMacProduct[0]));
 			if (sPDAcpiModel[0] != '\0') pd_set_string(product, "product-name", sPDAcpiModel);
+			if (const char *soc = pd_board_soc_name(root)) pd_set_string(product, "product-soc-name", soc);
 			product->release();
 		}
 		sPDVirtualMac = true;
