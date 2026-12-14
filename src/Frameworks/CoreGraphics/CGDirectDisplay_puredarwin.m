@@ -21,6 +21,7 @@
 #include <mach/mach.h>
 #endif
 #include <dlfcn.h>
+#include <pthread.h>
 #import <CoreFoundation/CFNumber.h>
 #import <CoreFoundation/CFRuntime.h>
 #include <dispatch/dispatch.h>
@@ -61,6 +62,33 @@ static struct reconfigurationCallback reconfigurationCallbacks[16];
 static int reconfigurationCallbackCount;
 
 static CGRect mainDisplayBounds = { { 0, 0 }, { 0, 0 } };
+
+// the displays past the main one in the order they came, the window server's thread writes them while
+// the app's threads read
+#define EXTRA_DISPLAY_CAPACITY 15
+static struct {
+    CGDirectDisplayID display;
+    CGRect bounds;
+} extraDisplays[EXTRA_DISPLAY_CAPACITY];
+static int extraDisplayCount;
+static pthread_mutex_t extraDisplayLock = PTHREAD_MUTEX_INITIALIZER;
+
+// false for the main display and one the window server never named
+static bool extraDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
+    bool found = false;
+
+    pthread_mutex_lock(&extraDisplayLock);
+    for (int i = 0; i < extraDisplayCount; i++) {
+        if (extraDisplays[i].display != display)
+            continue;
+        if (bounds != NULL)
+            *bounds = extraDisplays[i].bounds;
+        found = true;
+        break;
+    }
+    pthread_mutex_unlock(&extraDisplayLock);
+    return found;
+}
 
 // set once a caller got the guessed size, so the real one is announced as a change
 static bool guessedSizeHandedOut;
@@ -129,14 +157,14 @@ CFDictionaryRef CGSessionCopyCurrentDictionary(void) {
 }
 #endif
 
-static void notifyReconfiguration(CGDisplayChangeSummaryFlags flags) {
+static void notifyReconfiguration(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags) {
     // copied so a callback can remove itself while we walk the list
     struct reconfigurationCallback copy[16];
     int count = reconfigurationCallbackCount;
 
     memcpy(copy, reconfigurationCallbacks, sizeof(copy));
     for (int i = 0; i < count; i++) {
-        copy[i].callback(PUREDARWIN_MAIN_DISPLAY_ID, flags, copy[i].userInfo);
+        copy[i].callback(display, flags, copy[i].userInfo);
     }
 }
 
@@ -162,10 +190,62 @@ void CGDirectDisplaySetMainDisplayBounds(CGRect bounds) {
     bool announce = old.size.width > 0 || guessedSizeHandedOut;
 
     if (announce)
-        notifyReconfiguration(kCGDisplayBeginConfigurationFlag);
+        notifyReconfiguration(PUREDARWIN_MAIN_DISPLAY_ID, kCGDisplayBeginConfigurationFlag);
     mainDisplayBounds = bounds;
     if (announce)
-        notifyReconfiguration(kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
+        notifyReconfiguration(PUREDARWIN_MAIN_DISPLAY_ID, kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
+}
+
+void CGDirectDisplaySetDisplayBounds(uint32_t display, CGRect bounds) {
+    CGDisplayChangeSummaryFlags flags = 0;
+    int i;
+
+    if (display == kCGNullDirectDisplay || display == PUREDARWIN_MAIN_DISPLAY_ID)
+        return;
+    pthread_mutex_lock(&extraDisplayLock);
+    for (i = 0; i < extraDisplayCount; i++) {
+        if (extraDisplays[i].display == display)
+            break;
+    }
+    if (i == extraDisplayCount) {
+        if (extraDisplayCount < EXTRA_DISPLAY_CAPACITY) {
+            extraDisplays[extraDisplayCount].display = display;
+            extraDisplays[extraDisplayCount].bounds = bounds;
+            extraDisplayCount++;
+            flags = kCGDisplayAddFlag | kCGDisplayDesktopShapeChangedFlag;
+        }
+    } else if (!CGRectEqualToRect(extraDisplays[i].bounds, bounds)) {
+        if (!CGSizeEqualToSize(extraDisplays[i].bounds.size, bounds.size))
+            flags |= kCGDisplaySetModeFlag;
+        if (!CGPointEqualToPoint(extraDisplays[i].bounds.origin, bounds.origin))
+            flags |= kCGDisplayMovedFlag;
+        flags |= kCGDisplayDesktopShapeChangedFlag;
+        extraDisplays[i].bounds = bounds;
+    }
+    pthread_mutex_unlock(&extraDisplayLock);
+    if (flags == 0)
+        return;
+    notifyReconfiguration(display, kCGDisplayBeginConfigurationFlag);
+    notifyReconfiguration(display, flags);
+}
+
+void CGDirectDisplayRemoveDisplay(uint32_t display) {
+    bool removed = false;
+
+    pthread_mutex_lock(&extraDisplayLock);
+    for (int i = 0; i < extraDisplayCount; i++) {
+        if (extraDisplays[i].display != display)
+            continue;
+        memmove(&extraDisplays[i], &extraDisplays[i + 1], (extraDisplayCount - i - 1) * sizeof(extraDisplays[0]));
+        extraDisplayCount--;
+        removed = true;
+        break;
+    }
+    pthread_mutex_unlock(&extraDisplayLock);
+    if (!removed)
+        return;
+    notifyReconfiguration(display, kCGDisplayBeginConfigurationFlag);
+    notifyReconfiguration(display, kCGDisplayRemoveFlag | kCGDisplayDesktopShapeChangedFlag);
 }
 
 void CGDirectDisplaySetModeProvider(const struct CGDirectDisplayModeProvider *provider) {
@@ -221,11 +301,21 @@ CGDirectDisplayID CGMainDisplayID(void) {
 
 CGError CGGetActiveDisplayList(uint32_t maxDisplays, CGDirectDisplayID *activeDisplays,
                                uint32_t *displayCount) {
-    if (displayCount != NULL) {
-        *displayCount = 1;
-    }
+    uint32_t count = 1;
+
+    // the main display first, as on macOS, then the others in the order they came
     if (activeDisplays != NULL && maxDisplays >= 1) {
         activeDisplays[0] = PUREDARWIN_MAIN_DISPLAY_ID;
+    }
+    pthread_mutex_lock(&extraDisplayLock);
+    for (int i = 0; i < extraDisplayCount; i++) {
+        if (activeDisplays != NULL && count < maxDisplays)
+            activeDisplays[count] = extraDisplays[i].display;
+        count++;
+    }
+    pthread_mutex_unlock(&extraDisplayLock);
+    if (displayCount != NULL) {
+        *displayCount = (activeDisplays != NULL && count > maxDisplays) ? maxDisplays : count;
     }
     return kCGErrorSuccess;
 }
@@ -235,42 +325,66 @@ CGError CGGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *onlineDi
     return CGGetActiveDisplayList(maxDisplays, onlineDisplays, displayCount);
 }
 
-CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplayID *displays,
-                               uint32_t *matchingDisplayCount) {
-    uint32_t count = CGRectIntersectsRect(rect, currentBounds()) ? 1 : 0;
+// every display the test takes, the main one first
+static CGError displaysMatching(bool (*test)(CGRect bounds, const void *what), const void *what, uint32_t maxDisplays,
+                                CGDirectDisplayID *displays, uint32_t *matchingDisplayCount) {
+    uint32_t count = 0;
 
-    if (matchingDisplayCount != NULL) {
-        *matchingDisplayCount = count;
+    if (test(currentBounds(), what)) {
+        if (displays != NULL && count < maxDisplays)
+            displays[count] = PUREDARWIN_MAIN_DISPLAY_ID;
+        count++;
     }
-    if (count && displays != NULL && maxDisplays >= 1) {
-        displays[0] = PUREDARWIN_MAIN_DISPLAY_ID;
+    pthread_mutex_lock(&extraDisplayLock);
+    for (int i = 0; i < extraDisplayCount; i++) {
+        if (!test(extraDisplays[i].bounds, what))
+            continue;
+        if (displays != NULL && count < maxDisplays)
+            displays[count] = extraDisplays[i].display;
+        count++;
+    }
+    pthread_mutex_unlock(&extraDisplayLock);
+    if (matchingDisplayCount != NULL) {
+        *matchingDisplayCount = (displays != NULL && count > maxDisplays) ? maxDisplays : count;
     }
     return kCGErrorSuccess;
+}
+
+static bool boundsIntersectRect(CGRect bounds, const void *what) {
+    return CGRectIntersectsRect(bounds, *(const CGRect *)what);
+}
+
+static bool boundsContainPoint(CGRect bounds, const void *what) {
+    return CGRectContainsPoint(bounds, *(const CGPoint *)what);
+}
+
+CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays, CGDirectDisplayID *displays,
+                               uint32_t *matchingDisplayCount) {
+    return displaysMatching(boundsIntersectRect, &rect, maxDisplays, displays, matchingDisplayCount);
 }
 
 CGError CGGetDisplaysWithPoint(CGPoint point, uint32_t maxDisplays, CGDirectDisplayID *displays,
                                uint32_t *matchingDisplayCount) {
-    uint32_t count = CGRectContainsPoint(currentBounds(), point) ? 1 : 0;
-
-    if (matchingDisplayCount != NULL) {
-        *matchingDisplayCount = count;
-    }
-    if (count && displays != NULL && maxDisplays >= 1) {
-        displays[0] = PUREDARWIN_MAIN_DISPLAY_ID;
-    }
-    return kCGErrorSuccess;
+    return displaysMatching(boundsContainPoint, &point, maxDisplays, displays, matchingDisplayCount);
 }
 
+// an id no display has gets an empty rectangle, as on macOS
 CGRect CGDisplayBounds(CGDirectDisplayID display) {
-    return currentBounds();
+    CGRect bounds;
+
+    if (display == PUREDARWIN_MAIN_DISPLAY_ID)
+        return currentBounds();
+    if (extraDisplayBounds(display, &bounds))
+        return bounds;
+    return CGRectZero;
 }
 
 size_t CGDisplayPixelsWide(CGDirectDisplayID display) {
-    return (size_t)currentBounds().size.width;
+    return (size_t)CGDisplayBounds(display).size.width;
 }
 
 size_t CGDisplayPixelsHigh(CGDirectDisplayID display) {
-    return (size_t)currentBounds().size.height;
+    return (size_t)CGDisplayBounds(display).size.height;
 }
 
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
@@ -279,7 +393,7 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
 
 size_t CGDisplayBitsPerPixel(CGDirectDisplayID display) {
     // The same 32-bit BGRA scanout as CGDisplayModeCopyPixelEncoding.
-    return display == PUREDARWIN_MAIN_DISPLAY_ID ? 32 : 0;
+    return (display == PUREDARWIN_MAIN_DISPLAY_ID || extraDisplayBounds(display, NULL)) ? 32 : 0;
 }
 
 static CGDisplayModeRef newMode(size_t width, size_t height, double refresh, int32_t modeID) {
@@ -297,8 +411,17 @@ static CGDisplayModeRef newMode(size_t width, size_t height, double refresh, int
 
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID display) {
     struct CGDirectDisplayModeInfo modes[64];
-    CGRect bounds = currentBounds();
-    int count = modeProvider != NULL ? modeProvider->copyModes(modes, 64) : 0;
+    CGRect bounds;
+    int count;
+
+    // the window server lists and switches the main display's modes, another one has its current size
+    if (display != PUREDARWIN_MAIN_DISPLAY_ID) {
+        if (!extraDisplayBounds(display, &bounds))
+            return NULL;
+        return newMode((size_t)bounds.size.width, (size_t)bounds.size.height, 60.0, 0);
+    }
+    bounds = currentBounds();
+    count = modeProvider != NULL ? modeProvider->copyModes(modes, 64) : 0;
 
     // wl_output reports the new size before the head marks its mode current, the size decides
     for (int i = 0; i < count; i++) {
@@ -319,14 +442,15 @@ static void modeArrayRelease(CFAllocatorRef allocator, const void *value) {
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID display, CFDictionaryRef options) {
     CFArrayCallBacks callbacks = { 0, modeArrayRetain, modeArrayRelease, NULL, NULL };
     struct CGDirectDisplayModeInfo modes[64];
-    int count = modeProvider != NULL ? modeProvider->copyModes(modes, 64) : 0;
+    int count = modeProvider != NULL && display == PUREDARWIN_MAIN_DISPLAY_ID ? modeProvider->copyModes(modes, 64) : 0;
     CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorDefault, 0, &callbacks);
 
     // without a compositor that lists modes the current one is all there is
     if (count == 0) {
         CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
 
-        CFArrayAppendValue(result, mode);
+        if (mode != NULL)
+            CFArrayAppendValue(result, mode);
         CGDisplayModeRelease(mode);
     }
     for (int i = 0; i < count; i++) {
@@ -344,7 +468,7 @@ static int32_t permanentModeID = -1;
 CGError CGDisplaySetDisplayMode(CGDirectDisplayID display, CGDisplayModeRef mode, CFDictionaryRef options) {
     if (mode == NULL)
         return kCGErrorIllegalArgument;
-    if (modeProvider == NULL)
+    if (modeProvider == NULL || display != PUREDARWIN_MAIN_DISPLAY_ID)
         return kCGErrorNotImplemented;
     if (permanentModeID < 0) {
         CGDisplayModeRef current = CGDisplayCopyDisplayMode(display);
@@ -383,17 +507,17 @@ CFStringRef CGDisplayModeCopyPixelEncoding(CGDisplayModeRef mode) {
     return CFStringCreateWithCString(kCFAllocatorDefault, IO32BitDirectPixels, kCFStringEncodingASCII);
 }
 
-// one display, always on, never mirrored, no EDID to read numbers from
+// every display the window server named is on, none is mirrored, no EDID to read numbers from
 boolean_t CGDisplayIsMain(CGDirectDisplayID display) {
     return display == PUREDARWIN_MAIN_DISPLAY_ID;
 }
 
 boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
-    return display == PUREDARWIN_MAIN_DISPLAY_ID;
+    return display == PUREDARWIN_MAIN_DISPLAY_ID || extraDisplayBounds(display, NULL);
 }
 
 boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
-    return display == PUREDARWIN_MAIN_DISPLAY_ID;
+    return CGDisplayIsActive(display);
 }
 
 boolean_t CGDisplayIsAsleep(CGDirectDisplayID display) {
@@ -621,11 +745,7 @@ boolean_t CGDisplayIsBuiltin(CGDirectDisplayID display) {
 
 // no EDID reaches CoreGraphics yet, so the size assumes 96 dpi
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
-    if (display != PUREDARWIN_MAIN_DISPLAY_ID) {
-        return CGSizeMake(0, 0);
-    }
-
-    CGRect bounds = currentBounds();
+    CGRect bounds = CGDisplayBounds(display);
 
     return CGSizeMake(bounds.size.width * 25.4 / 96, bounds.size.height * 25.4 / 96);
 }
