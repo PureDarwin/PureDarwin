@@ -28,6 +28,8 @@
 #define BUTTON_WIDTH 124.
 #define BUTTON_HEIGHT 30.
 #define FACE_SIDE 64.
+// room around the panel for its shadow, the window itself has none: the compositor would shade its square corners
+#define MARGIN 28.
 // pdauthd takes a name under 256 bytes and a password under 512, both with their NUL
 #define NAME_MAX_BYTES 255
 #define PASSWORD_MAX_BYTES 511
@@ -119,6 +121,16 @@ static void wrapInto(NSMutableArray *lines, NSString *text, NSDictionary *attrs,
         [lines addObject:@[ [[line copy] autorelease], @(strong) ]];
 }
 
+// a repeating timer that also fires while the dialog runs modal
+static NSTimer *modalTimer(NSTimeInterval interval, id target, SEL action, BOOL repeats)
+{
+    NSTimer *t = [NSTimer timerWithTimeInterval:interval target:target selector:action userInfo:nil repeats:repeats];
+
+    [[NSRunLoop currentRunLoop] addTimer:t forMode:NSDefaultRunLoopMode];
+    [[NSRunLoop currentRunLoop] addTimer:t forMode:NSModalPanelRunLoopMode];
+    return t;
+}
+
 static BOOL utf8Fits(NSString *s, NSUInteger max)
 {
     return [s lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= max;
@@ -158,7 +170,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     _infoTop = y;
     y += [_info count] * 15;
     _hintTop = y + 10;
-    y += 10 + 16 + 10;
+    y += _hint != nil ? 10 + 16 + 14 : 16;
     _nameRect = NSMakeRect(cx - FIELD_WIDTH / 2, y, FIELD_WIDTH, FIELD_HEIGHT);
     y += FIELD_HEIGHT + 10;
     _passwordRect = NSMakeRect(cx - FIELD_WIDTH / 2, y, FIELD_WIDTH, FIELD_HEIGHT);
@@ -168,7 +180,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     _okRect = NSMakeRect(cx + 6, y, BUTTON_WIDTH, BUTTON_HEIGHT);
     y += BUTTON_HEIGHT + 22;
     _panel = NSMakeRect(0, 0, PANEL_WIDTH, y);
-    [self setFrame:_panel];
+    [self setFrame:NSInsetRect(_panel, -MARGIN, -MARGIN)];
     [_wall release];
     _wall = nil;
     (void)screen;
@@ -182,7 +194,24 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
 
     if (picture == nil && name != nil)
         picture = [[[NSImage alloc] initWithContentsOfFile:@"/System/Library/Desktop Pictures/Sunset.jpg"] autorelease];
-    _wall = [LWFrosted(picture, (int)NSWidth(_panel) / 2, (int)NSHeight(_panel) / 2) retain];
+    NSImage *frosted = LWFrosted(picture, (int)NSWidth(_panel) / 2, (int)NSHeight(_panel) / 2);
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(_panel, .5, .5) xRadius:18 yRadius:18];
+
+    // the panel composed once: its rounded shape, the picture inside it only, loginwindow's tint over that and
+    // a little more so the text reads (a path clip is not enough here, it would keep the square corners)
+    _wall = [[NSImage alloc] initWithSize:_panel.size];
+    [_wall lockFocus];
+    [[NSColor clearColor] set];
+    NSRectFillUsingOperation(_panel, NSCompositeCopy);
+    [LWRGBA(0xd9, 0x77, 0x5a, 1) setFill];
+    [shape fill];
+    if (frosted != nil) {
+        [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
+        [frosted drawInRect:NSInsetRect(_panel, -20, -20) fromRect:NSZeroRect operation:NSCompositeSourceAtop fraction:1];
+    }
+    [(_dark ? LWRGBA(10, 6, 8, .55) : LWRGBA(40, 18, 12, .28)) setFill];
+    NSRectFillUsingOperation(_panel, NSCompositeSourceAtop);
+    [_wall unlockFocus];
 }
 
 - (NSString *)faceName
@@ -262,20 +291,26 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     [[NSColor clearColor] set];
     NSRectFillUsingOperation([self bounds], NSCompositeCopy);
 
-    // the panel: the frosted desktop picture under loginwindow's tint, a little darker so the text reads
+    // everything below is in the panel's coordinates
+    NSAffineTransform *shift = [NSAffineTransform transform];
+    [shift translateXBy:MARGIN yBy:MARGIN];
+    [shift concat];
+
+    // the shadow loginwindow puts under the face, here under the whole panel
+    NSShadow *shadow = [[[NSShadow alloc] init] autorelease];
+    [shadow setShadowOffset:NSMakeSize(0, -8)];
+    [shadow setShadowBlurRadius:24];
+    [shadow setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:.35]];
     [NSGraphicsContext saveGraphicsState];
-    [panel addClip];
-    [LWRGBA(0xd9, 0x77, 0x5a, 1) setFill];
-    NSRectFill(_panel);
+    [shadow set];
+    [LWRGBA(0x60, 0x40, 0x38, 1) setFill];
+    [panel fill];
+    [NSGraphicsContext restoreGraphicsState];
+
+    // the panel: the frosted desktop picture under loginwindow's tint
     if (_wall == nil)
         [self loadPicture:nil];
-    if (_wall != nil) {
-        [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
-        [_wall drawInRect:NSInsetRect(_panel, -20, -20) fromRect:NSZeroRect operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
-    }
-    [(_dark ? LWRGBA(10, 6, 8, .55) : LWRGBA(40, 18, 12, .28)) setFill];
-    NSRectFillUsingOperation(_panel, NSCompositeSourceOver);
-    [NSGraphicsContext restoreGraphicsState];
+    [_wall drawInRect:_panel fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
     [LWWhite(_dark ? .18 : .35) setStroke];
     [panel setLineWidth:1];
     [panel stroke];
@@ -326,7 +361,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
 {
     _caret = YES;
     [_blink invalidate];
-    _blink = [NSTimer scheduledTimerWithTimeInterval:.55 target:self selector:@selector(blink:) userInfo:nil repeats:YES];
+    _blink = modalTimer(.55, self, @selector(blink:), YES);
     [self setNeedsDisplay:YES];
 }
 
@@ -354,7 +389,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     [_shakeStart release];
     _shakeStart = [[NSDate date] retain];
     if (_shakeTimer == nil)
-        _shakeTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 target:self selector:@selector(shakeStep:) userInfo:nil repeats:YES];
+        _shakeTimer = modalTimer(1.0 / 60, self, @selector(shakeStep:), YES);
 }
 
 - (void)finish:(NSInteger)code
@@ -378,6 +413,13 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
     [self finish:NSAlertFirstButtonReturn];
 }
 
+- (NSPoint)panelPoint:(NSEvent *)event
+{
+    NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
+
+    return NSMakePoint(p.x - MARGIN, p.y - MARGIN);
+}
+
 - (int)hitAt:(NSPoint)p
 {
     if ([_password length] && NSPointInRect(p, NSInsetRect(_submitRect, -4, -4)))
@@ -395,7 +437,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
 
 - (void)mouseDown:(NSEvent *)event
 {
-    int hit = [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+    int hit = [self hitAt:[self panelPoint:event]];
 
     [[self window] makeFirstResponder:self];
     if (hit == HitName)
@@ -416,7 +458,7 @@ static BOOL utf8Fits(NSString *s, NSUInteger max)
 
 - (void)mouseUp:(NSEvent *)event
 {
-    int pressed = _pressed, hit = [self hitAt:[self convertPoint:[event locationInWindow] fromView:nil]];
+    int pressed = _pressed, hit = [self hitAt:[self panelPoint:event]];
 
     _pressed = HitNone;
     [self setNeedsDisplay:YES];
@@ -526,6 +568,7 @@ main(int argc, char *argv[])
         [info addObject:@[ @"", @NO ]];
         wrapInto(info, @"Program (full path):", infoAttrs(NO), width, NO);
         wrapInto(info, program, infoAttrs(YES), width, YES);
+        [info addObject:@[ @"", @NO ]];
         wrapInto(info, @"Rights:", infoAttrs(NO), width, NO);
         for (int i = 3; i < argc; i++)
             wrapInto(info, [NSString stringWithUTF8String:argv[i]] ?: @"?", infoAttrs(YES), width, YES);
@@ -554,16 +597,19 @@ main(int argc, char *argv[])
                                                                backing:NSBackingStoreBuffered defer:NO];
         [window setOpaque:NO];
         [window setBackgroundColor:[NSColor clearColor]];
-        [window setHasShadow:YES];
-        [window setLevel:NSPopUpMenuWindowLevel];
+        [window setHasShadow:NO];
+        // the screen saver's level: above every window, and the compositor gives it the keyboard alone, so no
+        // other program sees the password typed (a popup menu's level would get no keyboard at all)
+        [window setLevel:NSScreenSaverWindowLevel];
         [window setContentView:view];
         [window setInitialFirstResponder:view];
         [NSApp activateIgnoringOtherApps:YES];
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:view];
         [view restartBlink];
+        // a wrong answer shakes the dialog, as the login screen does, once it is on screen
         if (attempt > 0)
-            [view shake];
+            modalTimer(.35, view, @selector(shake), NO);
 
         NSInteger answer = [NSApp runModalForWindow:window];
         [window orderOut:nil];
