@@ -2860,8 +2860,9 @@ layer_rules(struct compiler *c)
  *
  * A profile that lets the process open the GPU on macOS (an IOAccelerator connection, which Firefox's
  * and Chrome's GPU processes have) also gets what Mesa needs for it: the Vulkan and DRI drivers' files
- * and the DRM render nodes, opened read-write for their ioctls. Without them Mesa and airjitd fall back
- * to llvmpipe. Card nodes (mode setting) stay closed.
+ * and the DRM render nodes, opened read-write for their ioctls, and /dev/null, the node the virtio-gpu
+ * Venus shim hands Mesa. Without them Mesa and airjitd fall back to llvmpipe. Card nodes (mode setting)
+ * stay closed.
  */
 static void
 compile_system_rules(struct compiler *c)
@@ -2880,7 +2881,9 @@ compile_system_rules(struct compiler *c)
 	    "(allow file-read-metadata (literal \"/dev\"))"
 	    "(allow file-read* (subpath \"/dev/dri\") (subpath \"/usr/share/vulkan\") (subpath \"/usr/lib/vulkan\")"
 	    " (subpath \"/etc/vulkan\") (subpath \"/usr/share/drirc.d\") (subpath \"/usr/lib/dri\"))"
-	    "(allow file-write-data (regex #\"^/dev/dri/renderD[0-9]+$\"))";
+	    "(allow file-write-data (regex #\"^/dev/dri/renderD[0-9]+$\"))"
+	    // libdrm-virtgpu's Venus device node: Mesa opens it and the shim knows the fd, without it Venus finds no GPU
+	    "(allow file-read* file-write-data (literal \"/dev/null\"))";
 	const char *home = getenv("HOME");
 	char *user = NULL;
 
