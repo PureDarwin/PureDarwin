@@ -360,15 +360,21 @@
 
 #endif  /* ARM64_BOARD_CONFIG_VMAPPLE */
 
-#if defined(ARM64_BOARD_CONFIG_SC8280XP) || defined(ARM64_BOARD_CONFIG_SDM670)
-#ifdef ARM64_BOARD_CONFIG_SDM670
+#if defined(ARM64_BOARD_CONFIG_X1E80100) || defined(ARM64_BOARD_CONFIG_SC8280XP) || defined(ARM64_BOARD_CONFIG_SDM670)
+#if defined(ARM64_BOARD_CONFIG_X1E80100)
+#include <pexpert/arm64/X1E80100.h>
+#elif defined(ARM64_BOARD_CONFIG_SDM670)
 #include <pexpert/arm64/SDM670.h>
 #else
 #include <pexpert/arm64/SC8280XP.h>
 #endif
 
 #define MAX_L2_CLINE        6
+#ifdef ARM64_BOARD_CONFIG_X1E80100
+#define MAX_CPUS            12
+#else
 #define MAX_CPUS            8
+#endif
 #define MAX_CPU_CLUSTERS    1
 #define CORE_NCTRS          8
 #endif
