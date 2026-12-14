@@ -222,6 +222,14 @@ stdenv.mkDerivation rec {
       --replace "  with_dri_platform = 'apple'" \
                 "  with_dri_platform = 'pseudo-drm'"
   '') + ''
+    # __PAGEZERO makes mincore(0) succeed on darwin, misreading wl_egl_window.version (3) as a pointer
+    substituteInPlace src/egl/main/eglglobals.c \
+      --replace-fail "if (p == NULL)" "if (addr < page_size)"
+
+    # darwin eglplatform.h uses 32-bit int for EGLNativeDisplayType, truncating wl_display*
+    substituteInPlace include/EGL/eglplatform.h \
+      --replace-fail "typedef int   EGLNativeDisplayType;" \
+                     "typedef void *EGLNativeDisplayType;"
 
   '' + lib.optionalString (!withX11) ''
     # with_dri is what EGL requires, and Mesa only sets it from

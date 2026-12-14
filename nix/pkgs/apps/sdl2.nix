@@ -24,7 +24,7 @@
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
-# SDL2 (zlib license) with Wayland + EGL/GLES2 video and CoreAudio audio for PureDarwin (ffplay, games, etc.)
+# sdl2 with wayland, egl/gles2, and coreaudio
 let
   targetInfo = import ../../lib/target-info.nix targetTriple;
   fwDirs = [
@@ -49,7 +49,7 @@ stdenv.mkDerivation {
   nativeBuildInputs = [ cmake ninja pkg-config waylandScanner ];
 
   postPatch = ''
-    # Enable Wayland + EGL/GLES2 video drivers on Darwin (PureDarwin runs neuswc Wayland)
+    # enable wayland and egl/gles2 on darwin
     substituteInPlace CMakeLists.txt \
       --replace-fail "CheckCOCOA()" "CheckCOCOA()
       CheckEGL()
@@ -59,7 +59,18 @@ stdenv.mkDerivation {
       --replace-quiet "set(SDL_FRAMEWORK_CARBON 1)" "" \
       --replace-quiet "set(SDL_FRAMEWORK_COCOA 1)" "" \
       --replace-quiet "set(SDL_FRAMEWORK_COREVIDEO 1)" ""
-    # Darwin lacks Linux pipe2() and sigtimedwait() used by SDL_waylanddatamanager.c
+    # use darwin dylib names and 64-bit wayland display pointer for egl
+    substituteInPlace src/video/SDL_egl.c \
+      --replace-fail "#elif defined(SDL_VIDEO_DRIVER_COCOA)" "#elif defined(SDL_VIDEO_DRIVER_COCOA) || defined(__APPLE__)" \
+      --replace-fail "\"libEGL.dylib\"" "\"/usr/lib/libEGL.1.dylib\"" \
+      --replace-fail "\"libGLESv2.dylib\"" "\"/usr/lib/libGLESv2.2.dylib\"" \
+      --replace-fail "int SDL_EGL_LoadLibrary(_THIS, const char *egl_path, NativeDisplayType native_display, EGLenum platform)" "int SDL_EGL_LoadLibrary(_THIS, const char *egl_path, uintptr_t native_display, EGLenum platform)" \
+      --replace-fail "_this->egl_data->eglGetDisplay(native_display)" "_this->egl_data->eglGetDisplay((NativeDisplayType)native_display)"
+    substituteInPlace src/video/SDL_egl_c.h \
+      --replace-fail "extern int SDL_EGL_LoadLibrary(_THIS, const char *path, NativeDisplayType native_display, EGLenum platform);" "extern int SDL_EGL_LoadLibrary(_THIS, const char *path, uintptr_t native_display, EGLenum platform);"
+    substituteInPlace src/video/wayland/SDL_waylandopengles.c \
+      --replace-fail "(NativeDisplayType) data->display, 0" "(uintptr_t) data->display, 0x31D8 /* EGL_PLATFORM_WAYLAND_EXT */"
+    # darwin lacks pipe2 and sigtimedwait
     substituteInPlace src/video/wayland/SDL_waylanddatamanager.c \
       --replace-fail "#include <signal.h>" "#include <signal.h>
 #ifdef __APPLE__

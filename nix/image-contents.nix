@@ -1222,7 +1222,7 @@ let
       waylandDesktopPackages = lib.filter lib.isDerivation ([
           pd.localeData pd.foundation pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib
           pd.xvfbFonts pd.pdsurface pd.onyx2d pd.coregraphics pd.coretext
-          pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.neuswc
+          pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.xlibLocale pd.neuswc
           pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.carbon pd.mpsNox
           pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
           pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
