@@ -3030,7 +3030,8 @@ in
                   chmod -R u+w "$out/usr/share/X11/xkb"
                 fi
               '';
-  xlibLocale = pkgs.runCommand "puredarwin-libx11-locale" { } ''
+  # libX11's locale data, under libX11's own licence
+  xlibLocale = pkgs.runCommand "puredarwin-libx11-locale" { meta.license = pkgs.libX11.meta.license; } ''
                 mkdir -p "$out/usr/share/X11"
                 cp -a ${pkgs.libX11}/share/X11/locale "$out/usr/share/X11/locale"
                 chmod -R u+w "$out/usr/share/X11/locale"
