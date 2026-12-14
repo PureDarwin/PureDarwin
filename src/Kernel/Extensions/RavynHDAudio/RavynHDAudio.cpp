@@ -340,6 +340,13 @@ IOReturn RavynHDAudio::volumeChanged(OSObject *target, IOAudioControl *control, 
 
     if (!self)
         return kIOReturnBadArgument;
+    SInt32 offset = self->fDacAmpCaps & 0x7F;
+    SInt32 steps = (self->fDacAmpCaps >> 8) & 0x7F;
+    SInt32 maxStep = (offset > 0 && offset < steps) ? offset : steps;
+    if (newValue < 0)
+        newValue = 0;
+    else if (newValue > maxStep)
+        newValue = maxStep;
     self->fGain = newValue;
     self->setDacAmp();
     return kIOReturnSuccess;
@@ -366,10 +373,11 @@ void RavynHDAudio::addControls(IOAudioEngine *engine)
     SInt32 steps = (fDacAmpCaps >> 8) & 0x7F;
     SInt32 quarterDB = ((fDacAmpCaps >> 16) & 0x7F) + 1;
 
-    if (steps > 0) {
+    SInt32 maxStep = (offset > 0 && offset < steps) ? offset : steps;
+    if (maxStep > 0) {
         IOFixed minDB = -(offset * quarterDB) << 14;
-        IOFixed maxDB = ((steps - offset) * quarterDB) << 14;
-        IOAudioLevelControl *volume = IOAudioLevelControl::createVolumeControl(fGain, 0, steps, minDB, maxDB,
+        IOFixed maxDB = ((maxStep - offset) * quarterDB) << 14;
+        IOAudioLevelControl *volume = IOAudioLevelControl::createVolumeControl(fGain, 0, maxStep, minDB, maxDB,
             kIOAudioControlChannelIDAll, kIOAudioControlChannelNameAll, 0, kIOAudioControlUsageOutput);
 
         if (volume) {

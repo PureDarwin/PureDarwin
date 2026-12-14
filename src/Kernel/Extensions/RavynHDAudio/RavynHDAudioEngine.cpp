@@ -115,6 +115,8 @@ RavynHDAudioEngine::initHardware(IOService *provider)
 
     setSampleRate(&rate);
     setNumSampleFramesPerBuffer(numSampleFrames);
+    // clear played frames every ~42 ms across the 1.36 s DMA ring so an underrun plays silence
+    numErasesPerBuffer = 32;
     // how far ahead of the position register the controller fetches, so the HAL writes past it
     setSampleOffset(fDevice->sampleOffset(fStreamIndex));
     if (!fInput)

@@ -13,7 +13,7 @@
 #define SAMPLE_RATE     48000
 #define BYTES_PER_FRAME 4
 #define BYTES_PER_SEC   (SAMPLE_RATE * BYTES_PER_FRAME)
-#define NUM_BUFFERS     3
+#define NUM_BUFFERS     12
 #define BUFFER_BYTES    16384
 
 struct player {
@@ -140,7 +140,7 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&p.lock);
     }
 
-    AudioQueueStop(q, true);
+    AudioQueueStop(q, p.error ? true : false);
     AudioQueueDispose(q, true);
 
     if (!p.error)
