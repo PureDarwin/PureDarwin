@@ -86,6 +86,7 @@ static volatile uint8_t *gGicr;
 
 // the redistributor region, mapped once; each PE's frame is found by its affinity
 static uint64_t gGicdPhys = GIC_GICD_BASE_PHYS;
+static uint64_t gGicrStride;
 static uint64_t gGicrPhys = GIC_GICR_BASE_PHYS;
 static uint64_t gGicrSize = GIC_MAX_CPUS * GIC_GICR_FRAME_SIZE;
 static IOMemoryMap *gGicrAllMap;
@@ -226,6 +227,10 @@ gic_v3_locate(void)
 			uint64_t base = ((const uint64_t *)ranges->getBytesNoCopy())[1];
 			gGicdPhys = base + r[0];
 			gGicrPhys = base + r[2];
+			OSData *stride = OSDynamicCast(OSData, gic->getProperty("redistributor-stride"));
+			if (stride != NULL && stride->getLength() == sizeof(gGicrStride)) {
+				memcpy(&gGicrStride, stride->getBytesNoCopy(), sizeof(gGicrStride));
+			}
 			if (r[3] != 0) {
 				gGicrSize = r[3];
 			}
@@ -261,7 +266,12 @@ gicr_frame(uint64_t mpidr)
 		if (typer & GIC_GICR_TYPER_LAST) {
 			break;
 		}
-		off += (typer & GIC_GICR_TYPER_VLPIS) ? 2 * GIC_GICR_FRAME_SIZE : GIC_GICR_FRAME_SIZE;
+		// a device tree's redistributor-stride outranks the frame count GICR_TYPER implies
+		if (gGicrStride >= GIC_GICR_FRAME_SIZE) {
+			off += gGicrStride;
+		} else {
+			off += (typer & GIC_GICR_TYPER_VLPIS) ? 2 * GIC_GICR_FRAME_SIZE : GIC_GICR_FRAME_SIZE;
+		}
 	}
 	return NULL;
 }
