@@ -72,6 +72,7 @@ enum {
     VIRTIO_GPU_CMD_SUBMIT_3D             = 0x0207,
     VIRTIO_GPU_CMD_GET_CAPSET_INFO       = 0x0108,
     VIRTIO_GPU_CMD_GET_CAPSET            = 0x0109,
+    VIRTIO_GPU_CMD_GET_EDID              = 0x010a,
     VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB  = 0x010c,
     VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB     = 0x0208,
     VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB   = 0x0209,
@@ -85,12 +86,14 @@ enum {
     VIRTIO_GPU_RESP_OK_DISPLAY_INFO  = 0x1101,
     VIRTIO_GPU_RESP_OK_CAPSET_INFO   = 0x1102,
     VIRTIO_GPU_RESP_OK_CAPSET        = 0x1103,
+    VIRTIO_GPU_RESP_OK_EDID          = 0x1104,
     VIRTIO_GPU_RESP_OK_MAP_INFO      = 0x1106,
 };
 
 // virtio-gpu device feature bits (low word). VIRGL = 3D/OpenGL support.
 enum {
     VIRTIO_GPU_F_VIRGL         = (1u << 0),
+    VIRTIO_GPU_F_EDID          = (1u << 1),
     VIRTIO_GPU_F_RESOURCE_BLOB = (1u << 3),
     VIRTIO_GPU_F_CONTEXT_INIT  = (1u << 4),
 };
@@ -142,6 +145,9 @@ struct VGpuRespDisplayInfo {
     VGpuCtrlHdr hdr;
     VGpuDisplayOne pmodes[kMaxScanouts];
 };
+
+struct VGpuGetEdid { VGpuCtrlHdr hdr; uint32_t scanout; uint32_t padding; };
+struct VGpuRespEdid { VGpuCtrlHdr hdr; uint32_t size; uint32_t padding; uint8_t edid[1024]; };
 
 struct VGpuResourceCreate2D {
     VGpuCtrlHdr hdr;
@@ -2126,14 +2132,14 @@ IOVirtIOGPU::start(IOService *provider)
     // device clear FEATURES_OK. Plain virtio-gpu-pci offers no VIRGL and
     // still gets a clean 2D bring-up with driver features 0.
     uint32_t devFeat = fTransport.deviceFeaturesLow();
-    uint32_t drvFeat = devFeat & (VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_RESOURCE_BLOB |
+    uint32_t drvFeat = devFeat & (VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID | VIRTIO_GPU_F_RESOURCE_BLOB |
                                   VIRTIO_GPU_F_CONTEXT_INIT | VIRTIO_RING_F_INDIRECT_DESC);
     if (!fTransport.negotiateFeatures(drvFeat)) {
         DEBUG("device rejected feature negotiation\n");
         return false;
     }
     DEBUG("features: device=0x%08x acked=0x%08x (virgl %s)\n",
-          devFeat, drvFeat, drvFeat ? "on" : "off");
+          devFeat, drvFeat, (drvFeat & VIRTIO_GPU_F_VIRGL) ? "on" : "off");
 
     fFeatures = drvFeat;
     if (!fTransport.initQueue(&fControlQ, /*queue 0 = controlq*/ 0, 256)) {
@@ -2274,9 +2280,44 @@ IOVirtIOGPU::start(IOService *provider)
     fShutdownNotifier = getPMRootDomain()->registerInterest(gIOPriorityPowerStateInterest,
                                                             systemShutdown, this, NULL);
 
+    publishDisplayState();
     registerService();
     updateDisplays();
     return true;
+}
+
+// whether scanout 0 has a display, the same properties PDDRMFramebuffer sets, so neuswc can pick
+// the gpu with a monitor: the host turns the scanout on, and with the edid feature it answers an EDID
+void
+IOVirtIOGPU::publishDisplayState()
+{
+    VGpuCtrlHdr req; bzero(&req, sizeof(req));
+    req.type = VIRTIO_GPU_CMD_GET_DISPLAY_INFO;
+    VGpuRespDisplayInfo info; bzero(&info, sizeof(info));
+    bool connected = sendCommand(&req, sizeof(req), &info, sizeof(info)) &&
+                     info.hdr.type == VIRTIO_GPU_RESP_OK_DISPLAY_INFO && info.pmodes[0].enabled;
+    bool edid = false;
+
+    if (fFeatures & VIRTIO_GPU_F_EDID) {
+        static const uint8_t header[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
+        VGpuGetEdid get; bzero(&get, sizeof(get));
+        VGpuRespEdid *resp = IONew(VGpuRespEdid, 1);
+
+        get.hdr.type = VIRTIO_GPU_CMD_GET_EDID;
+        get.scanout = 0;
+        if (resp != NULL) {
+            bzero(resp, sizeof(*resp));
+            edid = sendCommand(&get, sizeof(get), resp, sizeof(*resp)) &&
+                   resp->hdr.type == VIRTIO_GPU_RESP_OK_EDID && resp->size >= 128 &&
+                   memcmp(resp->edid, header, sizeof(header)) == 0;
+            IODelete(resp, VGpuRespEdid, 1);
+        }
+    }
+    setProperty("PDDisplayConnectorType", "Virtual");
+    setProperty("PDDisplayConnected", connected);
+    setProperty("PDDisplayEDID", edid);
+    setProperty("PDDisplayInternal", false);
+    IOLog("IOVirtIOGPU: scanout 0 %s, %s\n", connected ? "on" : "off", edid ? "EDID read" : "no EDID");
 }
 
 void

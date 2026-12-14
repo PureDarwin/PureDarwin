@@ -169,6 +169,7 @@ private:
     bool     gpuGetDisplayInfo(uint32_t *outWidth, uint32_t *outHeight);
     // every scanout's size, 0x0 where the host has it off
     enum { kMaxDisplays = 16 };
+    void     publishDisplayState();
     bool     gpuGetScanouts(uint32_t widths[kMaxDisplays], uint32_t heights[kMaxDisplays]);
     IOVirtIOGPUDisplay *fDisplays[kMaxDisplays];
     // a presenter's flip pair per scanout, the resource it last flipped to or 0 before its first flip
