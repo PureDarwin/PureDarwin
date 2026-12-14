@@ -423,6 +423,34 @@ gpu_renderer(void)
 	return renderer;
 }
 
+// the render node the compositor draws on, for clients that look before they speak Wayland (Onyx2D, airjitd): one line,
+// the node's path, in $XDG_RUNTIME_DIR/argon-gpu. Wayland clients get the same from linux-dmabuf's feedback. NULL removes it
+static void
+gpu_publish_render_node(const char *node)
+{
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	char path[256], temporary[272];
+	FILE *file;
+
+	if (!dir || !*dir)
+		return;
+	snprintf(path, sizeof(path), "%s/argon-gpu", dir);
+	if (!node) {
+		unlink(path);
+		return;
+	}
+	snprintf(temporary, sizeof(temporary), "%s.%d", path, (int)getpid());
+	file = fopen(temporary, "w");
+	if (!file)
+		return;
+	fprintf(file, "%s\n", node);
+	if (fclose(file) != 0 || rename(temporary, path) != 0) {
+		unlink(temporary);
+		return;
+	}
+	fprintf(stderr, "neuswc: clients draw on %s, written to %s\n", node, path);
+}
+
 // the GPU path failed: back to pixman, the scanout back to the framebuffer, and one whole frame
 static void
 gpu_fall_back(const char *why)
@@ -430,6 +458,7 @@ gpu_fall_back(const char *why)
 	struct wld_renderer *pixman = wld_create_renderer(swc_fb.backend.context);
 
 	fprintf(stderr, "neuswc: GL compositing failed (%s), back to the CPU\n", why);
+	gpu_publish_render_node(NULL);
 	if (!pixman)
 		return;
 	if (gpu.direct)
@@ -471,14 +500,19 @@ fb_initialize(void)
 	if (framebuffer_gpu_scanout_available())
 		framebuffer_set_scanout_resource(0, 0, 0);
 	gpu.mode = gpu_mode();
+	// a compositor that crashed left its GPU's name behind
+	gpu_publish_render_node(NULL);
 	if (gpu.mode != GPU_OFF) {
 		swc_fb.backend.renderer = gpu_renderer();
 		if (swc_fb.backend.renderer) {
 			gpu.active = true;
 			// a GPU client's buffers then go to the screen with no copy through memory
 			// linux-dmabuf imported by this renderer (checked in a PD VM on virgl: AppKit windows reach the compositor without a read back), ARGON_DMABUF=0 turns it off
+			const char *node = wld_gl_renderer_render_node(swc_fb.backend.renderer);
+
+			gpu_publish_render_node(node);
 			if (!gpu.vtest && (!getenv("ARGON_DMABUF") || strcmp(getenv("ARGON_DMABUF"), "0") != 0))
-				swc_dmabuf_create_gl(swc.display, swc_fb.backend.renderer);
+				swc_dmabuf_create_gl(swc.display, swc_fb.backend.renderer, node);
 		}
 	}
 	if (!swc_fb.backend.renderer) {
@@ -518,6 +552,10 @@ fb_finalize(void)
 		fb_cursor_image_active = false;
 		fb_cursor_has_image = false;
 	}
+#endif
+#ifdef __PUREDARWIN__
+	if (gpu.active)
+		gpu_publish_render_node(NULL);
 #endif
 	wld_destroy_renderer(swc_fb.backend.renderer);
 	wld_destroy_context(swc_fb.backend.context);

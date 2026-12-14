@@ -1451,6 +1451,30 @@ EXPORT uint32_t wld_gl_scanout_resource(struct wld_renderer *base)
 	return resource;
 }
 
+// the render node the renderer draws on, so clients can draw on the same GPU: the node ARGON_GPU or the display named,
+// else the one EGL reports for the display (EGL_EXT_device_query), NULL with no node (software, vtest)
+EXPORT const char *wld_gl_renderer_render_node(struct wld_renderer *base)
+{
+	static char node[96];
+	struct gl_renderer *r=gl_renderer(base);
+	PFNEGLQUERYDISPLAYATTRIBEXTPROC query_display=(void *)eglGetProcAddress("eglQueryDisplayAttribEXT");
+	PFNEGLQUERYDEVICESTRINGEXTPROC query_string=(void *)eglGetProcAddress("eglQueryDeviceStringEXT");
+	EGLAttrib device=0;
+
+	if(!strncmp(r->device,"/dev/dri/renderD",16)) return r->device;
+	if(query_display && query_string && query_display(r->display,EGL_DEVICE_EXT,&device) && device) {
+		const char *ext=query_string((EGLDeviceEXT)device,EGL_EXTENSIONS);
+		const char *file=ext && strstr(ext,"EGL_EXT_device_drm_render_node") ?
+			query_string((EGLDeviceEXT)device,EGL_DRM_RENDER_NODE_FILE_EXT) : NULL;
+
+		if(file && !strncmp(file,"/dev/dri/renderD",16)) {
+			snprintf(node,sizeof(node),"%s",file);
+			return node;
+		}
+	}
+	return NULL;
+}
+
 // what the renderer runs on, for the log and to turn down software rasterisers
 EXPORT const char *wld_gl_renderer_name(struct wld_renderer *base)
 {

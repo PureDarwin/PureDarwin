@@ -314,6 +314,8 @@ enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *renderer,
                                                   struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                   const pixman_region32_t *damage, int index);
 const char *wld_gl_renderer_name(struct wld_renderer *renderer);
+// the render node the GL renderer draws on, NULL when it has none or it is not known
+const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);
 // a client's dma-buf (a DRM fourcc, one plane) as a buffer the renderer draws from without a copy, NULL when it cannot be imported
 struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, int fd, uint32_t width, uint32_t height, uint32_t format,
                                         uint32_t pitch, uint32_t offset, uint64_t modifier);
