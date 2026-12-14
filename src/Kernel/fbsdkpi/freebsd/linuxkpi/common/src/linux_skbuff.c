@@ -90,6 +90,19 @@ SYSCTL_INT(_compat_linuxkpi_skb, OID_AUTO, mem_limit, CTLFLAG_RDTUN,
 static MALLOC_DEFINE(M_LKPISKB, "lkpiskb", "Linux KPI skbuff compat");
 #endif
 
+/*
+ * PureDarwin has no loader tunables, so a driver that needs compat.linuxkpi.skb.mem_limit=1
+ * (rtw88's 32-bit single-segment DMA) turns it on itself before it allocates any skb.
+ */
+void
+pd_lkpi_skb_limit_dma32(void)
+{
+#ifdef	SKB_DMA32_MALLOC
+	if (linuxkpi_skb_memlimit == 0)
+		linuxkpi_skb_memlimit = 1;
+#endif
+}
+
 struct sk_buff *
 linuxkpi_alloc_skb(size_t size, gfp_t gfp)
 {
@@ -131,6 +144,7 @@ linuxkpi_alloc_skb(size_t size, gfp_t gfp)
 		len = roundup_pow_of_two(len);
 		p = contigmalloc(len, M_LKPISKB,
 		    linux_check_m_flags(gfp) | M_ZERO, 0, high, PAGE_SIZE, 0);
+		skb->_flags |= _SKB_FLAGS_PDCONTIG;
 	} else
 #endif
 	p = __kmalloc(len, linux_check_m_flags(gfp) | M_ZERO);
@@ -273,13 +287,14 @@ lkpi___skb_linearize(struct sk_buff *skb)
 	}
 
 #ifdef	SKB_DMA32_MALLOC
-	if (__predict_false(linuxkpi_skb_memlimit != 0))
+	if (__predict_false((skb->_flags & _SKB_FLAGS_PDCONTIG) != 0))
 		free(skb->head, M_LKPISKB);
 	else
 #endif
 	kfree(skb->head);
 
 	skb->head = new->head;
+	skb->_flags = (skb->_flags & ~_SKB_FLAGS_PDCONTIG) | (new->_flags & _SKB_FLAGS_PDCONTIG);
 	skb->data = new->data;
 	skb->tail = new->tail;
 	skb->end = new->end;
@@ -370,7 +385,7 @@ linuxkpi_kfree_skb(struct sk_buff *skb)
 	}
 
 #ifdef	SKB_DMA32_MALLOC
-	if (__predict_false(linuxkpi_skb_memlimit != 0))
+	if (__predict_false((skb->_flags & _SKB_FLAGS_PDCONTIG) != 0))
 		free(skb->head, M_LKPISKB);
 	else
 #endif
