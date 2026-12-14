@@ -125,11 +125,12 @@ PDArmGICController::initGIC(volatile uint8_t *gicd, bool v2)
 	fRoute = ((mpidr >> 32) & 0xff) << 32 | (mpidr & 0xffffff);
 	// ITARGETSR0 reads back the calling cpu's own interface bit. every spi is Group 1 from the start, as a per-vector
 	// read-modify-write races drivers enabling neighbours and a Group 0 spi is an fiq the timer path swallows
-	if (v2) {
+	// a gicv3 with one security state resets its spis to Group 0, where the secure firmware of
+	// the x13s had already moved them to Group 1
+	if (v2)
 		fRoute = fGicd[GICD_ITARGETSR];
-		for (uint32_t w = 1; w < fLines / 32; w++)
-			dwrite(GICD_IGROUPR + w * 4, 0xffffffffu);
-	}
+	for (uint32_t w = 1; w < fLines / 32; w++)
+		dwrite(GICD_IGROUPR + w * 4, 0xffffffffu);
 
 	vectors = (IOInterruptVector *)IOMalloc(fLines * sizeof(IOInterruptVector));
 	if (vectors == NULL)
