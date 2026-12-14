@@ -401,9 +401,12 @@ mDNSlocal void SocketDataReady(mDNS *const m, PosixNetworkInterface *intf, int s
         mDNSIPPort destPort = MulticastDNSPort;
         if (!intf)
         {
+            /* A question's LocalSocket is the IPv4 unicast socket whichever
+             * family its server has (mDNSPlatformUDPSocket), so a reply that
+             * reaches the IPv6 unicast socket is matched by that port too. */
             struct sockaddr_storage ss;
             socklen_t sslen = sizeof(ss);
-            if (getsockname(skt, (struct sockaddr *)&ss, &sslen) == 0)
+            if (getsockname(m->p->unicastSocket4, (struct sockaddr *)&ss, &sslen) == 0)
             {
                 if (ss.ss_family == AF_INET)
                     destPort.NotAnInteger = ((struct sockaddr_in *)&ss)->sin_port;
@@ -914,7 +917,7 @@ mDNSlocal void GetUserSpecifiedFriendlyComputerName(domainlabel *const namelabel
 mDNSexport int ParseDNSServers(mDNS *m, const char *filePath)
 {
     char line[256];
-    char nameserver[16];
+    char nameserver[64];
     char keyword[11];
     int numOfServers = 0;
     FILE *fp = fopen(filePath, "r");
@@ -922,17 +925,27 @@ mDNSexport int ParseDNSServers(mDNS *m, const char *filePath)
     while (fgets(line,sizeof(line),fp))
     {
         struct in_addr ina;
+        mDNSAddr DNSAddr;
         line[255]='\0';     // just to be safe
-        if (sscanf(line,"%10s %15s", keyword, nameserver) != 2) continue;   // it will skip whitespaces
+        if (sscanf(line,"%10s %63s", keyword, nameserver) != 2) continue;   // it will skip whitespaces
         if (strncasecmp(keyword,"nameserver",10)) continue;
         if (inet_aton(nameserver, (struct in_addr *)&ina) != 0)
         {
-            mDNSAddr DNSAddr;
             DNSAddr.type = mDNSAddrType_IPv4;
             DNSAddr.ip.v4.NotAnInteger = ina.s_addr;
-            mDNS_AddDNSServer(m, NULL, mDNSInterface_Any, 0, &DNSAddr, UnicastDNSPort, kScopeNone, 0, mDNSfalse, mDNSfalse, mDNSfalse, mDNSfalse, 0, mDNStrue, mDNStrue, mDNSfalse);
-            numOfServers++;
         }
+#if HAVE_IPV6
+        // configd lists IPv6 servers too, e.g. from router advertisements (RDNSS).
+        // A link-local one carries a %scope suffix, which the shared unicast socket
+        // cannot honour, so those are skipped.
+        else if (inet_pton(AF_INET6, nameserver, &DNSAddr.ip.v6) == 1)
+        {
+            DNSAddr.type = mDNSAddrType_IPv6;
+        }
+#endif
+        else continue;
+        mDNS_AddDNSServer(m, NULL, mDNSInterface_Any, 0, &DNSAddr, UnicastDNSPort, kScopeNone, 0, mDNSfalse, mDNSfalse, mDNSfalse, mDNSfalse, 0, mDNStrue, mDNStrue, mDNSfalse);
+        numOfServers++;
     }
     fclose(fp);
     return (numOfServers > 0) ? 0 : -1;
