@@ -21,6 +21,7 @@ uint32_t notify_get_state(int token, uint64_t *state64);
 uint32_t notify_cancel(int token);
 #endif
 #import "SettingsData.h"
+#include "amdgpu_ids.h"
 #include "pdsys.h"
 #include <errno.h>
 #include <sys/sysctl.h>
@@ -229,6 +230,16 @@ static void eachService(const char *cls, void (^visit)(io_service_t))
     IOObjectRelease(iter);
 }
 
+// an AMD gpu's marketing name from libdrm's list, by device and revision id: amdgpu sets no model
+static NSString *amdName(io_service_t d)
+{
+    char name[128];
+
+    if (!pd_amdgpu_name(NULL, wordProperty(d, "device-id") & 0xffff, wordProperty(d, "revision-id") & 0xff, name, sizeof(name)))
+        return nil;
+    return [NSString stringWithUTF8String:name];
+}
+
 NSString *PDGraphics(void)
 {
     __block NSString *result = nil;
@@ -244,7 +255,7 @@ NSString *PDGraphics(void)
             return;
         }
         switch (wordProperty(d, "vendor-id") & 0xffff) {
-            case 0x1002: result = @"AMD Radeon"; break;
+            case 0x1002: result = amdName(d) ?: @"AMD Radeon"; break;
             case 0x10de: result = @"NVIDIA"; break;
             case 0x8086: result = @"Intel Graphics"; break;
             case 0x1af4: result = @"Virtio GPU"; break;
@@ -552,7 +563,7 @@ static int run(NSArray *argv)
 
 static NSString * const PDArgonConf = @"/Library/Preferences/org.puredarwin.argon.conf";
 
-// a pci gpu's name from its registry model, or the vendor's
+// a pci gpu's name from its registry model, libdrm's list for AMD, or the vendor's with the device id
 static NSString *gpuName(unsigned vendor, unsigned device)
 {
     __block NSString *name = nil;
@@ -560,8 +571,12 @@ static NSString *gpuName(unsigned vendor, unsigned device)
     eachService("IOPCIDevice", ^(io_service_t d) {
         uint32_t ids = wordProperty(d, "vendor-id"), dev = wordProperty(d, "device-id");
 
-        if (name == nil && (ids & 0xffff) == vendor && (dev & 0xffff) == device && [stringProperty(d, "model") length] > 0)
+        if (name != nil || (ids & 0xffff) != vendor || (dev & 0xffff) != device)
+            return;
+        if ([stringProperty(d, "model") length] > 0)
             name = stringProperty(d, "model");
+        else if (vendor == 0x1002)
+            name = amdName(d);
     });
     if (name != nil)
         return name;
