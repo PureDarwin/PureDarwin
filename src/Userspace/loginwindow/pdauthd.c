@@ -535,6 +535,111 @@ session_display(uid_t requester)
 }
 
 /*
+ * Who asks, as the dialog shows it: the requester's short and full name from its dslocal record, found by the uid
+ * in its audit token, and the look of its own session (dark mode, accent color, desktop picture) from its own
+ * preference files. Nothing here comes from the requesting program. The files belong to the requester, so they are
+ * read without following a link, only when the requester owns them, and only a few checked values leave here.
+ */
+typedef struct {
+	char user[80], realname[200], picture[100];
+	int dark, accent;
+} agent_look;
+
+static CFDictionaryRef
+own_prefs(const char *home, const char *domain, uid_t uid)
+{
+	char path[1200];
+	struct stat sb;
+	UInt8 bytes[65536];
+	size_t got = 0;
+
+	snprintf(path, sizeof(path), "%s/Library/Preferences/%s.plist", home, domain);
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_uid != uid || sb.st_size > (off_t)sizeof(bytes)) {
+		close(fd);
+		return NULL;
+	}
+	while (got < sizeof(bytes)) {
+		ssize_t n = read(fd, bytes + got, sizeof(bytes) - got);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		got += (size_t)n;
+	}
+	close(fd);
+	CFDataRef data = CFDataCreate(NULL, bytes, (CFIndex)got);
+	CFPropertyListRef plist = data ? CFPropertyListCreateWithData(NULL, data, kCFPropertyListImmutable, NULL, NULL) : NULL;
+	if (data)
+		CFRelease(data);
+	if (plist != NULL && CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		plist = NULL;
+	}
+	return plist;
+}
+
+static void
+requester_look(uid_t uid, agent_look *look)
+{
+	char home[1024];
+
+	memset(look, 0, sizeof(*look));
+	look->accent = 4;
+	if (uid < PDA_FIRST_UID)
+		return;
+	CFMutableDictionaryRef rec = pda_copy_user_by_uid(uid);
+	if (rec == NULL)
+		return;
+	if (!pda_attr(rec, "name", look->user, sizeof(look->user)) || !pda_valid_name(look->user))
+		look->user[0] = '\0';
+	// a full name may be any text but control characters, as it would be on screen anyway
+	if (pda_attr(rec, "realname", look->realname, sizeof(look->realname))) {
+		for (const unsigned char *c = (const unsigned char *)look->realname; *c; c++)
+			if (*c < 0x20 || *c == 0x7f) {
+				look->realname[0] = '\0';
+				break;
+			}
+	} else {
+		look->realname[0] = '\0';
+	}
+	int have_home = pda_attr(rec, "home", home, sizeof(home)) && home[0] == '/';
+	CFRelease(rec);
+	if (!have_home)
+		return;
+
+	CFDictionaryRef global = own_prefs(home, ".GlobalPreferences", uid);
+	if (global != NULL) {
+		CFTypeRef style = CFDictionaryGetValue(global, CFSTR("AppleInterfaceStyle"));
+		CFTypeRef accent = CFDictionaryGetValue(global, CFSTR("AppleAccentColor"));
+		int v = 4;
+		look->dark = style != NULL;
+		if (accent != NULL && CFGetTypeID(accent) == CFNumberGetTypeID())
+			CFNumberGetValue(accent, kCFNumberIntType, &v);
+		else if (accent != NULL && CFGetTypeID(accent) == CFStringGetTypeID())
+			v = (int)CFStringGetIntValue(accent);
+		look->accent = v >= -1 && v <= 6 ? v : 4;
+		CFRelease(global);
+	}
+	// only one of the system's own pictures, by its bare name: the agent cannot read the requester's files
+	CFDictionaryRef dock = own_prefs(home, "org.puredarwin.Dock", uid);
+	if (dock != NULL) {
+		CFTypeRef pic = CFDictionaryGetValue(dock, CFSTR("DesktopPicture"));
+		if (pic != NULL && CFGetTypeID(pic) == CFStringGetTypeID() &&
+		    CFStringGetCString(pic, look->picture, sizeof(look->picture), kCFStringEncodingUTF8)) {
+			for (const unsigned char *c = (const unsigned char *)look->picture; *c; c++)
+				if (*c < 0x20 || *c > 0x7e || *c == '/')
+					look->picture[0] = '\0';
+			if (look->picture[0] == '.')
+				look->picture[0] = '\0';
+		}
+		CFRelease(dock);
+	}
+}
+
+/*
  * Runs SecurityAgent and reads its answer on a pipe only pdauthd holds. 1 with name and password filled in, 0 for
  * cancel, a closed dialog or no screen.
  *
@@ -577,6 +682,26 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 		}
 	}
 	envp[ne++] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
+	// who asks, for the name field and the face, and the requester's own look; looked up before the fork
+	agent_look look;
+	char lookbuf[5][300];
+	requester_look(p->uid, &look);
+	if (look.user[0]) {
+		snprintf(lookbuf[0], sizeof(lookbuf[0]), "PDAUTH_USER=%s", look.user);
+		envp[ne++] = lookbuf[0];
+	}
+	if (look.realname[0]) {
+		snprintf(lookbuf[1], sizeof(lookbuf[1]), "PDAUTH_REALNAME=%s", look.realname);
+		envp[ne++] = lookbuf[1];
+	}
+	if (look.picture[0]) {
+		snprintf(lookbuf[2], sizeof(lookbuf[2]), "PDAUTH_PICTURE=%s", look.picture);
+		envp[ne++] = lookbuf[2];
+	}
+	snprintf(lookbuf[3], sizeof(lookbuf[3]), "PDAUTH_ACCENT=%d", look.accent);
+	envp[ne++] = lookbuf[3];
+	snprintf(lookbuf[4], sizeof(lookbuf[4]), "PDAUTH_DARK=%d", look.dark);
+	envp[ne++] = lookbuf[4];
 	envp[ne] = NULL;
 	if (cloexec_pipe(fds) != 0) {
 		if (display >= 0)
