@@ -12,7 +12,9 @@
 #import "AccountSheet.h"
 #import "SoundPane.h"
 #include "pdaccounts_client.h"
+#include <errno.h>
 #include <pwd.h>
+#include <string.h>
 #include <Carbon/Carbon.h>
 #include <CoreGraphics/CGDirectDisplay_puredarwin.h>
 
@@ -1566,6 +1568,17 @@ static id heap(id block)
     return [self drawRenderDeviceAt:y];
 }
 
+- (NSString *)renderSaveMessage:(int)err
+{
+    switch (err) {
+        case 0: return NSLocalizedString(@"Saved. It applies when the session restarts.", @"");
+        case ECANCELED: return NSLocalizedString(@"Not changed: the password dialog was cancelled.", @"");
+        case EAUTH: return NSLocalizedString(@"Not changed: an administrator's name and password are needed.", @"");
+        case ENXIO: return NSLocalizedString(@"Not changed: the settings helper could not be started.", @"");
+    }
+    return [NSString stringWithFormat:NSLocalizedString(@"Could not save the setting (%s).", @""), strerror(err)];
+}
+
 // which GPU the compositor renders with, written for argon-session to read at the next start
 - (CGFloat)drawRenderDeviceAt:(CGFloat)y
 {
@@ -1587,9 +1600,27 @@ static id heap(id block)
     return [self card:@[
         [self popupRow:NSLocalizedString(@"Render with", @"") items:names selected:selected pick:^(NSUInteger i) {
             NSString *value = i < [renderChoices count] ? renderChoices[i][0] : current;
+            int err = PDSetRenderChoice(value);
 
-            [self setMessage:PDSetRenderChoice(value) ? NSLocalizedString(@"Saved. It applies when the session restarts.", @"")
-                                                      : NSLocalizedString(@"Could not write /Library/Preferences.", @"")];
+            if (err == EACCES) {
+                // a system-wide setting: the helper writes it once an administrator agreed in the password dialog
+                [self setMessage:NSLocalizedString(@"Waiting for an administrator's password...", @"")];
+                [self setNeedsDisplay:YES];
+                [self retain];
+                [value retain];
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    int e = PDSetRenderChoiceAsAdmin(value);
+
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self setMessage:[self renderSaveMessage:e]];
+                        [self setNeedsDisplay:YES];
+                        [value release];
+                        [self release];
+                    });
+                });
+                return;
+            }
+            [self setMessage:[self renderSaveMessage:err]];
             [self setNeedsDisplay:YES];
         }],
         [self buttonRow:NSLocalizedString(@"Restart Session", @"")

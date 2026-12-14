@@ -58,7 +58,9 @@ NSDictionary *PDAccount(void);
 NSArray *PDRenderChoices(void);
 NSString *PDRenderChoice(void);
 // writes GPU= to /Library/Preferences/org.puredarwin.argon.conf, "auto" removes it
-BOOL PDSetRenderChoice(NSString *value);
+// 0 or an errno, EACCES when only an administrator may: PDSetRenderChoiceAsAdmin then asks for a password
+int PDSetRenderChoice(NSString *value);
+int PDSetRenderChoiceAsAdmin(NSString *value);
 // ends the desktop session and has launchd start it again, from a process outside it
 BOOL PDRestartSession(void);
 

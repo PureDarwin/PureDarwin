@@ -21,6 +21,8 @@ uint32_t notify_get_state(int token, uint64_t *state64);
 uint32_t notify_cancel(int token);
 #endif
 #import "SettingsData.h"
+#include "pdsys.h"
+#include <errno.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <sys/mount.h>
@@ -626,9 +628,13 @@ NSString *PDRenderChoice(void)
     return value;
 }
 
-BOOL PDSetRenderChoice(NSString *value)
+// the GPU= line, written as the user when they may, else EACCES: then PDSetRenderChoiceAsAdmin asks
+int PDSetRenderChoice(NSString *value)
 {
     NSMutableArray *keep = [NSMutableArray array];
+    NSString *dir = [PDArgonConf stringByDeletingLastPathComponent];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL ok;
 
     for (NSString *line in argonLines()) {
         if ([line length] > 0 && ![line hasPrefix:@"GPU="])
@@ -636,13 +642,22 @@ BOOL PDSetRenderChoice(NSString *value)
     }
     if (![value isEqualToString:@"auto"])
         [keep addObject:[@"GPU=" stringByAppendingString:value]];
-    [[NSFileManager defaultManager] createDirectoryAtPath:[PDArgonConf stringByDeletingLastPathComponent]
-                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    // the file is replaced or removed, both change the folder
+    if (access([dir fileSystemRepresentation], W_OK) != 0)
+        return errno == ENOENT ? ENOENT : EACCES;
     if ([keep count] == 0)
-        return [[NSFileManager defaultManager] removeItemAtPath:PDArgonConf error:NULL] ||
-               ![[NSFileManager defaultManager] fileExistsAtPath:PDArgonConf];
-    return [[[keep componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:PDArgonConf atomically:YES
+        ok = [fm removeItemAtPath:PDArgonConf error:NULL] || ![fm fileExistsAtPath:PDArgonConf];
+    else
+        ok = [[[keep componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:PDArgonConf atomically:YES
                                                                                      encoding:NSUTF8StringEncoding error:NULL];
+    return ok ? 0 : EIO;
+}
+
+// the same through the root settings helper, after an administrator's password (the SecurityAgent dialog)
+int PDSetRenderChoiceAsAdmin(NSString *value)
+{
+    return pdsys_set([PDArgonConf fileSystemRepresentation], "GPU", [value UTF8String]);
 }
 
 static pid_t processID(const char *comm)
