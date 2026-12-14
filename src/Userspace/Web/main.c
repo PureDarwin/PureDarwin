@@ -574,11 +574,19 @@ static void on_back_clicked(GtkButton *b, Window *w) { (void)b; act_back(w); }
 static void on_forward_clicked(GtkButton *b, Window *w) { (void)b; act_forward(w); }
 static void on_newtab_clicked(GtkButton *b, Window *w) { (void)b; act_new_tab(w); }
 
+/* runs once: update_toolbar returns nothing, and cast to a GSourceFunc its stray return value kept the source
+   alive, a busy loop at high idle priority that starved the resize and redraw of GTK, so the page never got its width */
+static gboolean update_toolbar_once(gpointer data)
+{
+    update_toolbar(data);
+    return G_SOURCE_REMOVE;
+}
+
 static void on_switch_page(GtkNotebook *nb, GtkWidget *page, guint n, Window *w)
 {
     (void)nb; (void)page; (void)n;
     /* the notebook reports the old page as current inside this signal */
-    g_idle_add_full(G_PRIORITY_HIGH_IDLE, (GSourceFunc)(void (*)(void))update_toolbar, w, NULL);
+    g_idle_add_full(G_PRIORITY_HIGH_IDLE, update_toolbar_once, w, NULL);
 }
 
 static void on_page_count(GtkNotebook *nb, GtkWidget *child, guint n, Window *w)
