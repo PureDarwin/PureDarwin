@@ -4020,8 +4020,11 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
         off_t size = lseek(fd, 0, SEEK_END);
         if (size >= 0) {
             (void)lseek(fd, 0, SEEK_SET);
-            if ((uint64_t)size < (uint64_t)stride * height)
+            if ((uint64_t)size < (uint64_t)stride * height) {
+                if (getenv("PD_WS_STATS") != NULL)
+                    fprintf(stderr, "WindowServer: dma-buf of %lld bytes is short of %d rows of %d, windows use shm\n", (long long)size, height, stride);
                 return 0;
+            }
         }
 
         // a kind the compositor did not announce would be a protocol error, the caller presents memory instead
@@ -4104,8 +4107,11 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
         return 0;
     }
     window = windowForID(windowID);
-    if (window == NULL || !windowEnsureRole(window) || window->surface == NULL)
+    if (window == NULL || !windowEnsureRole(window) || window->surface == NULL) {
+        if (getenv("PD_WS_STATS") != NULL)
+            fprintf(stderr, "WindowServer: no dma-buf present: window %d has no surface yet\n", windowID);
         return 0;
+    }
     if (window->state == MINIMIZED || window->state == HIDDEN)
         return 1;
     // a new window's first frame comes before the compositor's first configure, and a refusal here sends the window to the CPU for good
@@ -4123,8 +4129,11 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
             if (pthread_cond_timedwait(&ws.queueReady, &ws.queueLock, &until) != 0)
                 break;
         pthread_mutex_unlock(&ws.queueLock);
-        if (!window->acked)
+        if (!window->acked) {
+            if (getenv("PD_WS_STATS") != NULL)
+                fprintf(stderr, "WindowServer: no dma-buf present: window %d not configured yet\n", windowID);
             return 0;
+        }
     }
     // blur and input state go out with this commit too: refusing here sent every new window (input region pending) to the CPU
     windowApplyPendingState(window);
