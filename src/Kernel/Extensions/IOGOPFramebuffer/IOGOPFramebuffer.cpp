@@ -14,13 +14,11 @@
 #define kDisplayModeID 1
 #define kScaledModeID  2
 #define kDepth         0
-#if defined(__i386__) || defined(__x86_64__)
+// write-combined everywhere: uncached is slow on x86, and on arm64 it is Device memory, where the unaligned
+// accesses and DC ZVA of an optimised memmove fault (SIGBUS in neuswc's copy on the X Elite), Normal
+// non-cacheable takes them
 #define kIOGOPFBMapCacheMode kIOMapWriteCombineCache
 #define kIOGOPFBCacheMode    kIOWriteCombineCache
-#else
-#define kIOGOPFBMapCacheMode kIOMapInhibitCache
-#define kIOGOPFBCacheMode    kIOInhibitCache
-#endif
 // where IOMemoryDescriptor keeps a descriptor's own cache mode (kIOMemoryBufferCacheShift, not in the kext headers)
 #define kIOGOPFBDescriptorCacheShift 28
 
