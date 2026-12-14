@@ -59,6 +59,7 @@ typedef union {
 #define CPU_VID_DEC      0x44 // Digital Equipment Corporation
 #define CPU_VID_MOTOROLA 0x4D // Motorola - Freescale Semiconductor Inc.
 #define CPU_VID_MARVELL  0x56 // Marvell Semiconductor Inc.
+#define CPU_VID_QUALCOMM 0x51 // Qualcomm Inc.
 #define CPU_VID_INTEL    0x69 // Intel ARM parts.
 #define CPU_VID_APPLE    0x61 // Apple Inc.
 

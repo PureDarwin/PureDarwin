@@ -285,6 +285,9 @@ make_brand_string SYSCTL_HANDLER_ARGS
 	case CPU_VID_ARM:
 		impl = "ARM";
 		break;
+	case CPU_VID_QUALCOMM:
+		impl = "Qualcomm";
+		break;
 	default:
 		impl = "ARM architecture";
 		break;
@@ -306,15 +309,22 @@ make_brand_string SYSCTL_HANDLER_ARGS
 		case 0xd44: core = "Cortex-X1"; break;
 		case 0xd46: core = "Cortex-A510"; break;
 		case 0xd47: core = "Cortex-A710"; break;
+		case 0xd4b: core = "Cortex-A78C"; break;
+		case 0xd4c: core = "Cortex-X1C"; break;
 		default: break;
 		}
+	}
+
+	if (cpuid_info()->arm_info.arm_implementor == CPU_VID_QUALCOMM &&
+	    cpuid_info()->arm_info.arm_part == 0x001) {
+		core = "Oryon";
 	}
 
 	char buf[80];
 	if (core != NULL) {
 		snprintf(buf, sizeof(buf), "%s %s", impl, core);
 	} else {
-		snprintf(buf, sizeof(buf), "%s processor", impl);
+		snprintf(buf, sizeof(buf), "%s processor (part 0x%03x)", impl, cpuid_info()->arm_info.arm_part);
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
