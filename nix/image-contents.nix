@@ -1962,7 +1962,9 @@ let
         };
 
       mkUefiRunner = args: mkRunner ({
-        imageNames = [ "puredarwin.img" ];
+        # the first one found wins: the full desktop image, then the minimal and wayland ones from their nix build
+        imageNames = [ "puredarwin.img" "puredarwin-minimal.img" "puredarwin-wayland.img" "puredarwin-wayland-minimal.img"
+          "puredarwin-wayland-dev.img" ];
         imageHint = ".#image";
         diskStyle = "switch";
         network = true;
