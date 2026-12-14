@@ -490,7 +490,8 @@ static int on_compositor_gpu(VkPhysicalDevice p) {
     return 0;
   pp.pNext = &drm;
   vkGetPhysicalDeviceProperties2(p, &pp);
-  return drm.hasRender && drm.renderMinor == minor;
+  // PD's dri nodes are clone devices whose stat minor carries per-open bits above the drm minor, the low byte names the node
+  return drm.hasRender && (drm.renderMinor & 0xff) == (minor & 0xff);
 }
 
 // prefers physical GPUs, then Mesa's lavapipe, and uses other CPU or layered devices only when forced
