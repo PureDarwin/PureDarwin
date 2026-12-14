@@ -225,8 +225,24 @@ static const struct xdg_wm_base_listener wmBaseListener = {
 
 static void relayoutLayerWindows(void);
 
+/* every output is bound, and only the one at 0,0 is the main display: with a second monitor its mode would
+ * otherwise overwrite the main display's size, and every window would be placed for the wrong screen. The
+ * compositor sends an output's geometry before its mode */
+struct wsOutput {
+    int32_t x, y;
+    int placed;
+};
+
+static int outputIsMain(void *data) {
+    struct wsOutput *o = data;
+
+    return o == NULL || !o->placed || (o->x == 0 && o->y == 0);
+}
+
 static void outputMode(void *data, struct wl_output *output, uint32_t flags,
                        int32_t width, int32_t height, int32_t refresh) {
+    if (!outputIsMain(data))
+        return;
     if (flags & WL_OUTPUT_MODE_CURRENT) {
         int resized = ws.screenW > 0 && (ws.screenW != width || ws.screenH != height);
 
@@ -244,6 +260,15 @@ static void outputMode(void *data, struct wl_output *output, uint32_t flags,
 static void outputGeometry(void *data, struct wl_output *output, int32_t x, int32_t y,
                            int32_t physWidth, int32_t physHeight, int32_t subpixel,
                            const char *make, const char *model, int32_t transform) {
+    struct wsOutput *o = data;
+
+    if (o != NULL) {
+        o->x = x;
+        o->y = y;
+        o->placed = 1;
+    }
+    if (!outputIsMain(data))
+        return;
     // horizontal RGB or BGR panels can take subpixel text, everything else draws grey-scale. An output that says
     // it has no subpixels (a 4:2:2 link) never takes it, whatever the user picked
     ws.outputSubpixel = subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_RGB ? 1 : subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_BGR ? 2 :
@@ -255,6 +280,8 @@ static void outputDone(void *data, struct wl_output *output) {
 }
 
 static void outputScale(void *data, struct wl_output *output, int32_t factor) {
+    if (!outputIsMain(data))
+        return;
     ws.outputScale = factor;
     CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, factor > 0 ? factor : 1);
 }
@@ -602,8 +629,12 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
         ws.relativeManager = wl_registry_bind(registry, name, &zwp_relative_pointer_manager_v1_interface, 1);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
-        ws.output = wl_registry_bind(registry, name, &wl_output_interface, 2);
-        wl_output_add_listener(ws.output, &outputListener, NULL);
+        struct wl_output *output = wl_registry_bind(registry, name, &wl_output_interface, 2);
+        struct wsOutput *o = calloc(1, sizeof(*o));
+
+        if (ws.output == NULL)
+            ws.output = output;
+        wl_output_add_listener(output, &outputListener, o);
     }
 }
 
