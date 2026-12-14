@@ -27,7 +27,10 @@
 			<key>IOClass</key>
 			<string>PDQcomTLMM</string>
 			<key>IONameMatch</key>
-			<string>qcom,sc8280xp-tlmm</string>
+			<array>
+				<string>qcom,sc8280xp-tlmm</string>
+				<string>qcom,x1e80100-tlmm</string>
+			</array>
 			<key>IOProbeScore</key>
 			<integer>5000</integer>
 			<key>IOProviderClass</key>

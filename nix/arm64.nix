@@ -2165,6 +2165,7 @@ EOF
   kernelArm64Bcm2837DebugBuild = boardKernels.bcm2837.debug;
   # VIRT with 4KB pages on a Cortex-A53 model (see MakeInc VIRT4K), the SUN50I
   # page-table geometry where QEMU can single-step it
+  kernelArm64X1e80100DebugBuild = boardKernels.x1e80100.debug;
   kernelArm64Virt4kDebugBuild = boardKernels.virt4k.debug;
   kernelArm64Sun50iBuild = boardKernels.sun50i.release;
   kernelArm64Sun50iDebugBuild = boardKernels.sun50i.debug;
@@ -2814,6 +2815,7 @@ in
     kernelArm64T8103DebugBuild
     kernelArm64Bcm2837Build
     kernelArm64Bcm2837DebugBuild
+    kernelArm64X1e80100DebugBuild
     kernelArm64Virt4kDebugBuild
     kernelArm64Sun50iBuild
     kernelArm64Sun50iDebugBuild
