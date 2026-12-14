@@ -436,6 +436,63 @@ static void find_drm_hint(void) {
 #endif
 }
 
+// the render node minor the compositor draws on, from PD_RENDER_NODE or the argon-gpu file neuswc writes in the runtime directory, -1 when
+// neither names one. Frames shown on the compositor's GPU never cross devices, which made an RX 7800 XT reject submissions on a two-GPU desktop
+static int compositor_minor_from(const char *path) {
+  char line[64];
+  FILE *f = fopen(path, "r");
+  int minor = -1;
+
+  if (!f)
+    return -1;
+  if (fgets(line, sizeof(line), f) && !strncmp(line, "/dev/dri/renderD", 16))
+    minor = atoi(line + 16);
+  fclose(f);
+  return minor >= 128 ? minor : -1;
+}
+
+static int compositor_minor(void) {
+  static int minor = -2;
+  const char *env = getenv("PD_RENDER_NODE"), *dir = getenv("XDG_RUNTIME_DIR");
+  char path[256];
+
+  if (minor != -2)
+    return minor;
+  minor = -1;
+  if (env && !strncmp(env, "/dev/dri/renderD", 16))
+    minor = atoi(env + 16);
+  if (minor < 0 && dir && *dir) {
+    snprintf(path, sizeof(path), "%s/argon-gpu", dir);
+    minor = compositor_minor_from(path);
+  }
+  if (minor < 0) {
+    snprintf(path, sizeof(path), "/var/run/user/%u/argon-gpu", (unsigned)getuid());
+    minor = compositor_minor_from(path);
+  }
+  if (minor < 0)
+    minor = compositor_minor_from("/var/run/user/0/argon-gpu");
+  return minor;
+}
+
+// whether the device draws on the compositor's render node, VK_EXT_physical_device_drm
+static int on_compositor_gpu(VkPhysicalDevice p) {
+  VkPhysicalDeviceDrmPropertiesEXT drm = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT };
+  VkPhysicalDeviceProperties2 pp = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+  VkExtensionProperties ext[256];
+  uint32_t n = 256, has = 0;
+  int minor = compositor_minor();
+
+  if (minor < 0 || vkEnumerateDeviceExtensionProperties(p, 0, &n, ext) < 0)
+    return 0;
+  for (uint32_t i = 0; i < n && !has; i++)
+    has = !strcmp(ext[i].extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+  if (!has)
+    return 0;
+  pp.pNext = &drm;
+  vkGetPhysicalDeviceProperties2(p, &pp);
+  return drm.hasRender && drm.renderMinor == minor;
+}
+
 // prefers physical GPUs, then Mesa's lavapipe, and uses other CPU or layered devices only when forced
 static int device_rank(VkPhysicalDevice p) {
   VkPhysicalDeviceDriverProperties drv = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
@@ -448,6 +505,9 @@ static int device_rank(VkPhysicalDevice p) {
     drv.driverID = 0;
   if (drv.driverID == VK_DRIVER_ID_MOLTENVK)
     return forced ? 1 : 0;
+  // the compositor's GPU first, whatever its kind
+  if (pp.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU && on_compositor_gpu(p))
+    return 6;
   switch (pp.properties.deviceType) {
   case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
     return 5;
@@ -477,6 +537,8 @@ static int pick_device(VkPhysicalDevice *out) {
     if (r > best)
       best = r, *out = all[i];
   }
+  if (best == 6)
+    logmsg("AIRJITD: vulkan on the compositor's GPU, renderD%d", compositor_minor());
   if (!best) {
     snprintf(reason, sizeof(reason), "no Vulkan GPU or lavapipe (other CPU or layered devices, AIRJITD_BACKEND=vk uses them)");
     return -1;
