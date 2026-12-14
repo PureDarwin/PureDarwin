@@ -2690,7 +2690,11 @@
                 libgpg-error libtasn1 libwebp gdkPixbuf libxml2 pixman fribidi expat gnutls nettle-shared
                 glib-networking ])
               # sshd, and open, hdiutil and diskimagesd from appinstall, as on image-wayland: the stripped base system leaves them out
-              ++ [ pd.x86_64.openssh pd.x86_64.appinstall ];
+              ++ [ pd.x86_64.openssh pd.x86_64.appinstall ]
+              # the command line and build tools image-wayland has: curl and git with their certificates, the editors, and make,
+              # cmake, meson and the autotools, so the image people download can fetch and build software
+              ++ (with pd.x86_64; [ curl openssl pd.x86_64."certificates-bundle" git bash file nano less vim
+                gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python ]);
             imageFileName = "puredarwin.img";
             # one disk for every x86 firmware: BIOS through the MBR stages, 64-bit UEFI by BOOTX64.EFI and 32-bit
             # UEFI by BOOTIA32.EFI on the same ESP, each picks its own; the kernel and KC are x86_64 either way
@@ -2698,8 +2702,8 @@
             extraLoaders = (old.extraLoaders or [ ]) ++ [
               { loader = linuxPackages.xnu-loader-ia32; efiBinary = "BOOTIA32.EFI"; }
             ];
-            # every drm firmware family no longer fits the wayland-minimal root
-            rootMB = old.rootMB + 600;
+            # every drm firmware family and the command line and build tools no longer fit the wayland-minimal root
+            rootMB = old.rootMB + 1400;
             bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1 pdnouveau=1";
           });
           # the gpu image with the kernel and a shell on the serial port, for the virtio-gpu drm checks
