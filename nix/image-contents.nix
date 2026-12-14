@@ -1224,7 +1224,7 @@ let
           pd.xvfbFonts pd.pdsurface pd.onyx2d pd.coregraphics pd.coretext
           pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.neuswc
           pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.carbon pd.mpsNox
-          pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
+          pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
           pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
