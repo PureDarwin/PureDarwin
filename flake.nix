@@ -2691,10 +2691,11 @@
                 glib-networking ])
               # sshd, and open, hdiutil and diskimagesd from appinstall, as on image-wayland: the stripped base system leaves them out
               ++ [ pd.x86_64.openssh pd.x86_64.appinstall ]
-              # the command line and build tools image-wayland has: curl and git with their certificates, the editors, and make,
+              # the command line and build tools image-wayland has: curl and git with their certificates, unzip, xz and bzip2 for
+              # Archive Utility, the editors, and make,
               # cmake, meson and the autotools, so the image people download can fetch and build software
               ++ (with pd.x86_64; [ curl openssl pd.x86_64."certificates-bundle" git bash file nano less vim
-                gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python ]);
+                unzip xz bzip2 gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python ]);
             imageFileName = "puredarwin.img";
             # one disk for every x86 firmware: BIOS through the MBR stages, 64-bit UEFI by BOOTX64.EFI and 32-bit
             # UEFI by BOOTIA32.EFI on the same ESP, each picks its own; the kernel and KC are x86_64 either way
