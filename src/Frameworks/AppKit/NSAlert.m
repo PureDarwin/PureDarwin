@@ -349,6 +349,9 @@ extern NSImage *PDCautionBadge(void);
    }
    height+=BOTTOM_MARGIN;
 
+   // an accessory wider than the column widens the panel, as on macOS, instead of hanging past its edges
+   float  panelWidth=MAX(PANEL_WIDTH,accessorySize.width+SIDE_MARGIN*2);
+
    NSView *content=[_window contentView];
    // a theme may give each alert style its own icon
    NSString *styleIcon=(_style==NSCriticalAlertStyle)?@"alertStop":((_style==NSInformationalAlertStyle)?@"alertNote":@"alertCaution");
@@ -357,14 +360,14 @@ extern NSImage *PDCautionBadge(void);
 
    y=ICON_TOP;
    if(icon!=nil){
-    NSImageView *imageView=[[[NSImageView alloc] initWithFrame:NSMakeRect((PANEL_WIDTH-ICON_SIDE)/2.,height-y-ICON_SIDE,ICON_SIDE,ICON_SIDE)] autorelease];
+    NSImageView *imageView=[[[NSImageView alloc] initWithFrame:NSMakeRect((panelWidth-ICON_SIDE)/2.,height-y-ICON_SIDE,ICON_SIDE,ICON_SIDE)] autorelease];
 
     [imageView setImage:icon];
     [content addSubview:imageView];
 
     // a critical alert wears the caution badge over the lower right of the application icon
     if(_icon==nil && themedIcon==nil && _style==NSCriticalAlertStyle && PDCautionBadge()!=nil){
-     NSImageView *badge=[[[NSImageView alloc] initWithFrame:NSMakeRect((PANEL_WIDTH-ICON_SIDE)/2.+ICON_SIDE/2.,height-y-ICON_SIDE,ICON_SIDE/2.,ICON_SIDE/2.)] autorelease];
+     NSImageView *badge=[[[NSImageView alloc] initWithFrame:NSMakeRect((panelWidth-ICON_SIDE)/2.+ICON_SIDE/2.,height-y-ICON_SIDE,ICON_SIDE/2.,ICON_SIDE/2.)] autorelease];
 
      [badge setImage:PDCautionBadge()];
      [content addSubview:badge];
@@ -373,7 +376,7 @@ extern NSImage *PDCautionBadge(void);
    y+=ICON_SIDE+ICON_MESSAGE_GAP;
 
    if(hasMessage){
-    NSRect frame=NSMakeRect((PANEL_WIDTH-messageWidth)/2.-TEXTFIELD_MARGIN,height-y-messageSize.height-TEXTFIELD_MARGIN,messageWidth+TEXTFIELD_MARGIN*2,messageSize.height+TEXTFIELD_MARGIN*2);
+    NSRect frame=NSMakeRect((panelWidth-messageWidth)/2.-TEXTFIELD_MARGIN,height-y-messageSize.height-TEXTFIELD_MARGIN,messageWidth+TEXTFIELD_MARGIN*2,messageSize.height+TEXTFIELD_MARGIN*2);
     NSTextField *textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
 
     [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_messageText attributes:messageAttributes] autorelease]];
@@ -389,7 +392,7 @@ extern NSImage *PDCautionBadge(void);
    }
 
    if(hasInformative){
-    NSRect frame=NSMakeRect((PANEL_WIDTH-TEXT_WIDTH)/2.-TEXTFIELD_MARGIN,height-y-informativeSize.height-TEXTFIELD_MARGIN,TEXT_WIDTH+TEXTFIELD_MARGIN*2,informativeSize.height+TEXTFIELD_MARGIN*2);
+    NSRect frame=NSMakeRect((panelWidth-TEXT_WIDTH)/2.-TEXTFIELD_MARGIN,height-y-informativeSize.height-TEXTFIELD_MARGIN,TEXT_WIDTH+TEXTFIELD_MARGIN*2,informativeSize.height+TEXTFIELD_MARGIN*2);
     NSTextField *textField=[[[NSTextField alloc] initWithFrame:frame] autorelease];
 
     [textField setAttributedStringValue:[[[NSAttributedString alloc] initWithString:_informativeText attributes:informativeAttributes] autorelease]];
@@ -406,7 +409,7 @@ extern NSImage *PDCautionBadge(void);
     NSRect frame=[_accessoryView frame];
 
     y+=ACCESSORY_GAP;
-    frame.origin.x=floor((PANEL_WIDTH-frame.size.width)/2.);
+    frame.origin.x=floor((panelWidth-frame.size.width)/2.);
     frame.origin.y=height-y-frame.size.height;
     [_accessoryView setFrame:frame];
     [content addSubview:_accessoryView];
@@ -414,7 +417,7 @@ extern NSImage *PDCautionBadge(void);
    }
 
    if(_showsSuppressionButton){
-    NSRect frame=NSMakeRect((PANEL_WIDTH-TEXT_WIDTH)/2.,0,MIN(suppressionSize.width,TEXT_WIDTH),suppressionSize.height);
+    NSRect frame=NSMakeRect((panelWidth-TEXT_WIDTH)/2.,0,MIN(suppressionSize.width,TEXT_WIDTH),suppressionSize.height);
 
     y+=ACCESSORY_GAP;
     frame.origin.y=height-y-frame.size.height;
@@ -427,14 +430,14 @@ extern NSImage *PDCautionBadge(void);
    for(i=0;i<count;i++){
     NSButton *button=[order objectAtIndex:i];
 
-    [button setFrame:NSMakeRect(SIDE_MARGIN,height-y-BUTTON_HEIGHT,PANEL_WIDTH-SIDE_MARGIN*2,BUTTON_HEIGHT)];
+    [button setFrame:NSMakeRect(SIDE_MARGIN,height-y-BUTTON_HEIGHT,panelWidth-SIDE_MARGIN*2,BUTTON_HEIGHT)];
     [content addSubview:button];
     y+=BUTTON_HEIGHT;
     if(i<count-1)
      y+=(order[i+1]==cancel && count>2)?CANCEL_GAP:BUTTON_GAP;
    }
 
-   NSRect contentRect={{0,0},{PANEL_WIDTH,height}};
+   NSRect contentRect={{0,0},{panelWidth,height}};
    NSRect frame=[[_window class] frameRectForContentRect:contentRect styleMask:[_window styleMask]];
 
    // This stops the platform window from trying to impose a different size on us
