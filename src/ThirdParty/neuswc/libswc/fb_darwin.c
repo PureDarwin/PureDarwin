@@ -274,10 +274,46 @@ gpu_driver_gave_up(void)
 	return gave_up;
 }
 
-// opens the first framebuffer that accepts, one left behind by a replaced driver refuses
+static bool
+display_flag(io_service_t service, CFStringRef key, bool *value)
+{
+	CFTypeRef property = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
+
+	if (!property)
+		return false;
+	*value = property == kCFBooleanTrue;
+	CFRelease(property);
+	return true;
+}
+
+// how sure the driver is that a monitor is behind the framebuffer: 3 a connected built-in panel,
+// 2 a connected display that answered with an EDID, 1 a driver that does not say or a display with no
+// EDID, 0 an output the driver says is not connected. On a machine with two gpus the one with the
+// monitor gets the desktop, not just the first one found
+static int
+display_score(io_service_t service)
+{
+	bool connected, edid = false, internal = false;
+
+	if (!display_flag(service, CFSTR("PDDisplayConnected"), &connected))
+		return 1;
+	display_flag(service, CFSTR("PDDisplayEDID"), &edid);
+	display_flag(service, CFSTR("PDDisplayInternal"), &internal);
+	if (!connected)
+		return 0;
+	if (internal)
+		return 3;
+	return edid ? 2 : 1;
+}
+
+// opens the framebuffer most likely to have a monitor, the first found among equals, that accepts,
+// one left behind by a replaced driver refuses. SWC_FRAMEBUFFER_PICK=first takes the first as before
+#define FB_MAX_CANDIDATES 16
 static io_service_t
 open_framebuffer(io_connect_t *connection)
 {
+	const char *pick = getenv("SWC_FRAMEBUFFER_PICK");
+	bool ranked = !pick || strcmp(pick, "first") != 0;
 	io_service_t service;
 	const char *framebuffer_class = getenv("SWC_FRAMEBUFFER_CLASS");
 	if (!framebuffer_class || !*framebuffer_class)
@@ -290,6 +326,9 @@ open_framebuffer(io_connect_t *connection)
 		io_iterator_t iterator;
 		CFMutableDictionaryRef matching = IOServiceMatching(framebuffer_class);
 
+		io_service_t candidates[FB_MAX_CANDIDATES];
+		int scores[FB_MAX_CANDIDATES], count = 0;
+
 		if (!matching || IOServiceGetMatchingServices(darwin_fb.master_port, matching, &iterator) != KERN_SUCCESS)
 			return IO_OBJECT_NULL;
 		while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
@@ -297,15 +336,38 @@ open_framebuffer(io_connect_t *connection)
 			IOObjectGetClass(service, name);
 			bool boot = !strcmp(name, "IOGOPFramebuffer") || !strcmp(name, "IOBootFramebuffer");
 
-			if (boot == (pass == 1)) {
-				kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, connection);
-				fb_note("neuswc: %s %s (0x%x)\n", name, kr == KERN_SUCCESS ? "opened" : "refused", kr);
-				if (kr == KERN_SUCCESS)
-					break;
+			if (boot != (pass == 1) || count == FB_MAX_CANDIDATES) {
+				IOObjectRelease(service);
+				continue;
 			}
-			IOObjectRelease(service);
+			// the registry order, then the best score first and the registry order among equals
+			int score = ranked ? display_score(service) : 1, at = count;
+			while (at > 0 && scores[at - 1] < score) {
+				candidates[at] = candidates[at - 1];
+				scores[at] = scores[at - 1];
+				at--;
+			}
+			candidates[at] = service;
+			scores[at] = score;
+			count++;
+			if (pass == 0 && ranked)
+				fb_note("neuswc: %s has display score %d\n", name, score);
 		}
 		IOObjectRelease(iterator);
+		service = IO_OBJECT_NULL;
+		for (int i = 0; i < count; i++) {
+			if (service == IO_OBJECT_NULL) {
+				io_name_t name = "";
+				IOObjectGetClass(candidates[i], name);
+				kern_return_t kr = IOServiceOpen(candidates[i], mach_task_self(), 0, connection);
+				fb_note("neuswc: %s %s (0x%x)\n", name, kr == KERN_SUCCESS ? "opened" : "refused", kr);
+				if (kr == KERN_SUCCESS) {
+					service = candidates[i];
+					continue;
+				}
+			}
+			IOObjectRelease(candidates[i]);
+		}
 		if (service != IO_OBJECT_NULL)
 			return service;
 		if (pass == 0 && wait_left > 0 && gpu_driver_gave_up()) {
