@@ -163,6 +163,8 @@ stdenv.mkDerivation {
 
   meta = with lib; {
     description = "WebKitGTK for PureDarwin with MiniBrowser";
+    # WebCore and WebKit under LGPL 2.1 or later, JavaScriptCore, WTF and others under BSD-2-Clause, as in upstream's licence files
+    license = with licenses; [ lgpl21Plus bsd2 ];
     platforms = platforms.unix;
   };
 }

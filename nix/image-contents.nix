@@ -1483,7 +1483,7 @@ let
           cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
       '';
       # adreno a690: a660 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
-      adrenoFirmwareBuild = pkgs.runCommand "puredarwin-adreno-firmware" { } ''
+      adrenoFirmwareBuild = pkgs.runCommand "puredarwin-adreno-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" ]) ''
         fw=$out/Library/Firmware/qcom
         mkdir -p $fw/sc8280xp/LENOVO/21BX
         for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn; do
