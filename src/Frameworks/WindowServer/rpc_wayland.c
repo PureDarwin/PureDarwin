@@ -4020,7 +4020,9 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
         off_t size = lseek(fd, 0, SEEK_END);
         if (size >= 0) {
             (void)lseek(fd, 0, SEEK_SET);
-            if ((uint64_t)size < (uint64_t)stride * height) {
+            // a virgl dma-buf on PD answers lseek with one page whatever its size (seen in a VM: 4096 for a 232x345 window), which says
+            // nothing and sent every window to the CPU, so only a larger answer is checked: the compositor's import refuses a short buffer anyway
+            if (size > getpagesize() && (uint64_t)size < (uint64_t)stride * height) {
                 if (getenv("PD_WS_STATS") != NULL)
                     fprintf(stderr, "WindowServer: dma-buf of %lld bytes is short of %d rows of %d, windows use shm\n", (long long)size, height, stride);
                 return 0;
