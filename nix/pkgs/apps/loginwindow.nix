@@ -43,6 +43,7 @@ stdenv.mkDerivation {
 
     mkdir -p objs
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c main.m -o objs/main.o
+    $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c LoginStyle.m -o objs/LoginStyle.o
     $cc $common -Wall $incs -c pdaccounts.c -o objs/pdaccounts.o
     $cc $common -Wall $incs -c dsuser.c -o objs/dsuser.o
     $cc $common -Wall $incs -c pdaccounts_client.c -o objs/pdaccounts_client.o
@@ -51,13 +52,13 @@ stdenv.mkDerivation {
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c SecurityAgent.m -o objs/SecurityAgent.o
     $cc $common -Wall $incs -c ${fingerprint}/fp_client.c -o objs/fp_client.o
 
-    $cc $link objs/main.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o \
+    $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -framework IOKit -framework SystemConfiguration -lCoreFoundation -lobjc -lSystem -o loginwindow
     $cc $link objs/dsuser.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o dsuser
     $cc $link objs/pdaccountsd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdaccountsd
     $cc $link objs/pdauthd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
-    $cc $link objs/SecurityAgent.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
+    $cc $link objs/SecurityAgent.o objs/LoginStyle.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o SecurityAgent
     python3 make-pictures.py pictures
     runHook postBuild
