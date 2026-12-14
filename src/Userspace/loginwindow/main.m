@@ -4,6 +4,7 @@
 // runs as root on the system compositor and starts the session in a child that has become the user
 
 #import <AppKit/AppKit.h>
+#import "LoginStyle.h"
 #include "pdaccounts.h"
 #include "fp_client.h"
 #include <SystemConfiguration/SCDynamicStoreSetSpecificPrivate.h>
@@ -45,68 +46,6 @@ uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_que
 uint32_t notify_get_state(int token, uint64_t *state64);
 
 extern char **environ;
-
-static NSColor *rgba(int r, int g, int b, CGFloat a)
-{
-    return [NSColor colorWithCalibratedRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
-}
-
-static NSColor *white(CGFloat a)
-{
-    return [NSColor colorWithCalibratedWhite:1 alpha:a];
-}
-
-static NSFont *font(NSString *name, CGFloat size)
-{
-    return [NSFont fontWithName:name size:size] ?: [NSFont systemFontOfSize:size];
-}
-
-// the shadow the demo puts under all text on the picture, 0 1px 3px at 25%
-static NSShadow *textShadow(CGFloat blur, CGFloat alpha)
-{
-    NSShadow *s = [[[NSShadow alloc] init] autorelease];
-
-    [s setShadowOffset:NSMakeSize(0, -1)];
-    [s setShadowBlurRadius:blur];
-    [s setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:alpha]];
-    return s;
-}
-
-// macOS's AppleAccentColor numbers, the demo's swatches, blue by default
-static NSColor *accentColor(id value)
-{
-    static const struct { int value; int r, g, b; } accents[] = {
-        { 4, 0x2f, 0x6f, 0xdb }, { 5, 0x9b, 0x4f, 0xd1 }, { 6, 0xe0, 0x45, 0x7b }, { 0, 0xe5, 0x48, 0x3f },
-        { 1, 0xf0, 0x8a, 0x24 }, { 2, 0xf2, 0xc2, 0x30 }, { 3, 0x4c, 0xae, 0x4f }, { -1, 0x8c, 0x8c, 0x8c },
-    };
-    int v = value != nil ? [value intValue] : 4;
-
-    for (unsigned i = 0; i < sizeof(accents) / sizeof(accents[0]); i++) {
-        if (accents[i].value == v)
-            return rgba(accents[i].r, accents[i].g, accents[i].b, 1);
-    }
-    return rgba(0x2f, 0x6f, 0xdb, 1);
-}
-
-static NSString *initials(NSString *name)
-{
-    NSArray *words = [[name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
-                      componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    NSMutableArray *parts = [NSMutableArray array];
-    NSString *first, *last;
-
-    for (NSString *w in words) {
-        if ([w length] > 0)
-            [parts addObject:w];
-    }
-    if ([parts count] == 0)
-        return @"?";
-    first = [[parts[0] substringToIndex:1] uppercaseString];
-    if ([parts count] == 1)
-        return first;
-    last = [[[parts lastObject] substringToIndex:1] uppercaseString];
-    return [first stringByAppendingString:last];
-}
 
 // one account as the screen needs it
 @interface Person : NSObject {
@@ -220,87 +159,10 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     return [_people count] ? _people[_current] : nil;
 }
 
-// one horizontal box blur pass over premultiplied rgba rows, a running sum keeps it linear in the radius
-static void boxRows(unsigned char *px, int w, int h, int stride, int r, unsigned char *tmp)
-{
-    for (int y = 0; y < h; y++) {
-        unsigned char *row = px + (size_t)y * stride;
-        int sum[4] = { 0, 0, 0, 0 }, n = 2 * r + 1;
-
-        for (int i = -r; i <= r; i++) {
-            int x = i < 0 ? 0 : i >= w ? w - 1 : i;
-            for (int c = 0; c < 4; c++)
-                sum[c] += row[x * 4 + c];
-        }
-        for (int x = 0; x < w; x++) {
-            int out = x + r + 1 >= w ? w - 1 : x + r + 1, in = x - r < 0 ? 0 : x - r;
-
-            for (int c = 0; c < 4; c++) {
-                tmp[x * 4 + c] = (unsigned char)(sum[c] / n);
-                sum[c] += row[out * 4 + c] - row[in * 4 + c];
-            }
-        }
-        memcpy(row, tmp, (size_t)w * 4);
-    }
-}
-
-// the same pass down the columns, through a transposed copy so it reuses the row code
-static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
-{
-    unsigned char *t = malloc((size_t)w * h * 4), *line = malloc((size_t)h * 4);
-
-    if (t == NULL || line == NULL) {
-        free(t);
-        free(line);
-        return;
-    }
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            memcpy(t + ((size_t)x * h + y) * 4, px + (size_t)y * stride + x * 4, 4);
-    boxRows(t, h, w, h * 4, r, line);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++)
-            memcpy(px + (size_t)y * stride + x * 4, t + ((size_t)x * h + y) * 4, 4);
-    free(t);
-    free(line);
-}
-
 // the desktop picture at half the screen's size, three box passes approach the demo's 28px gaussian
 - (NSImage *)frosted:(NSImage *)picture
 {
-    NSSize size = [picture size];
-    int w = MAX(64, (int)NSWidth([self bounds]) / 2), h = MAX(40, (int)NSHeight([self bounds]) / 2);
-    NSBitmapImageRep *rep;
-    NSImage *image;
-    unsigned char *tmp;
-    CGFloat scale;
-    NSRect from;
-
-    if (size.width <= 0 || size.height <= 0)
-        return nil;
-    rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4
-                                                     hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
-                                                  bytesPerRow:w * 4 bitsPerPixel:32] autorelease];
-    scale = MAX(w / size.width, h / size.height);
-    from.size = NSMakeSize(w / scale, h / scale);
-    from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
-    [NSGraphicsContext saveGraphicsState];
-    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
-    [picture drawInRect:NSMakeRect(0, 0, w, h) fromRect:from operation:NSCompositeCopy fraction:1];
-    [[NSGraphicsContext currentContext] flushGraphics];
-    [NSGraphicsContext restoreGraphicsState];
-
-    tmp = malloc((size_t)MAX(w, h) * 4);
-    if (tmp != NULL) {
-        for (int pass = 0; pass < 3; pass++) {
-            boxRows([rep bitmapData], w, h, (int)[rep bytesPerRow], 8, tmp);
-            boxColumns([rep bitmapData], w, h, (int)[rep bytesPerRow], 8);
-        }
-        free(tmp);
-    }
-    image = [[[NSImage alloc] initWithSize:NSMakeSize(w, h)] autorelease];
-    [image addRepresentation:rep];
-    return image;
+    return LWFrosted(picture, (int)NSWidth([self bounds]) / 2, (int)NSHeight([self bounds]) / 2);
 }
 
 - (void)loadLook
@@ -314,7 +176,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [_wall release];
     _wall = [[self frosted:picture] retain];
     [_accent release];
-    _accent = [accentColor(personPref(p, @".GlobalPreferences", @"AppleAccentColor")) retain];
+    _accent = [LWAccentColor(personPref(p, @".GlobalPreferences", @"AppleAccentColor")) retain];
     _dark = personPref(p, @".GlobalPreferences", @"AppleInterfaceStyle") != nil;
     _clock24 = [personPref(p, @"org.puredarwin.MenuBar", @"Clock24") boolValue];
     [self setNeedsDisplay:YES];
@@ -345,19 +207,13 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     BOOL running = NO;
 
     if (_shakeStart != nil) {
-        // the demo's keyframes: left at 15% and 55%, right at 35% and 75% of 0.4 s
-        CGFloat t = -[_shakeStart timeIntervalSinceNow] / 0.4;
-        static const CGFloat keys[][2] = { { 0, 0 }, { .15, -9 }, { .35, 9 }, { .55, -9 }, { .75, 9 }, { 1, 0 } };
+        NSTimeInterval t = -[_shakeStart timeIntervalSinceNow];
 
-        _shake = 0;
-        if (t >= 1) {
+        _shake = LWShakeOffset(t);
+        if (t >= LW_SHAKE_SECONDS) {
             [_shakeStart release];
             _shakeStart = nil;
         } else {
-            for (int i = 0; i < 5; i++) {
-                if (t >= keys[i][0] && t <= keys[i + 1][0])
-                    _shake = keys[i][1] + (keys[i + 1][1] - keys[i][1]) * (t - keys[i][0]) / (keys[i + 1][0] - keys[i][0]);
-            }
             running = YES;
         }
     }
@@ -422,25 +278,21 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 // frosted round control, the demo's glass with its half-pixel edge
 - (void)glass:(NSBezierPath *)path
 {
-    [(_dark ? white(.13) : white(.2)) setFill];
-    [path fill];
-    [(_dark ? white(.2) : white(.32)) setStroke];
-    [path setLineWidth:.5];
-    [path stroke];
+    LWGlass(path, _dark);
 }
 
 - (void)drawWall
 {
     NSRect b = [self bounds];
 
-    [rgba(0xd9, 0x77, 0x5a, 1) setFill];
+    [LWRGBA(0xd9, 0x77, 0x5a, 1) setFill];
     NSRectFill(b);
     if (_wall != nil) {
         [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
         // drawn past the edges like the demo's inset:-40px, so the soft edge never shows
         [_wall drawInRect:NSInsetRect(b, -20, -20) fromRect:NSZeroRect operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
     }
-    [(_dark ? rgba(10, 6, 8, .42) : rgba(40, 18, 12, .12)) setFill];
+    [(_dark ? LWRGBA(10, 6, 8, .42) : LWRGBA(40, 18, 12, .12)) setFill];
     NSRectFillUsingOperation(b, NSCompositeSourceOver);
 }
 
@@ -452,8 +304,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     NSBezierPath *p = [NSBezierPath bezierPath];
 
     [NSGraphicsContext saveGraphicsState];
-    [textShadow(2, .25) set];
-    [white(1) set];
+    [LWTextShadow(2, .25) set];
+    [LWWhite(1) set];
     // sound: a speaker and two waves
     [p moveToPoint:NSMakePoint(x, y - 3)];
     [p lineToPoint:NSMakePoint(x + 3, y - 3)];
@@ -498,10 +350,10 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [df setDateFormat:_clock24 ? @"H:mm" : @"h:mm"];
     time = [df stringFromDate:now];
 
-    dateAttrs = @{ NSFontAttributeName: font(@"Inter-Medium", 19), NSForegroundColorAttributeName: white(.92 * alpha),
-                   NSShadowAttributeName: textShadow(12, .18) };
-    timeAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", size), NSForegroundColorAttributeName: white(alpha),
-                   NSShadowAttributeName: textShadow(12, .18), NSKernAttributeName: @(-0.02 * size) };
+    dateAttrs = @{ NSFontAttributeName: LWFont(@"Inter-Medium", 19), NSForegroundColorAttributeName: LWWhite(.92 * alpha),
+                   NSShadowAttributeName: LWTextShadow(12, .18) };
+    timeAttrs = @{ NSFontAttributeName: LWFont(@"Inter-SemiBold", size), NSForegroundColorAttributeName: LWWhite(alpha),
+                   NSShadowAttributeName: LWTextShadow(12, .18), NSKernAttributeName: @(-0.02 * size) };
     [self drawCentered:date at:top attributes:dateAttrs];
     [self drawCentered:time at:top + 24 attributes:timeAttrs];
 }
@@ -509,39 +361,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 - (void)drawFace:(Person *)p in:(NSRect)r alpha:(CGFloat)alpha
 {
     NSImage *photo = p->picture ? [[[NSImage alloc] initWithContentsOfFile:p->picture] autorelease] : nil;
-    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:r];
-    NSShadow *s = [[[NSShadow alloc] init] autorelease];
 
-    // 0 6px 22px at 25% under the photo, then a 2px ring at 35% white
-    [NSGraphicsContext saveGraphicsState];
-    [s setShadowOffset:NSMakeSize(0, -6)];
-    [s setShadowBlurRadius:22];
-    [s setShadowColor:[NSColor colorWithCalibratedWhite:0 alpha:.25 * alpha]];
-    [s set];
-    [rgba(0xd9, 0x77, 0x5a, alpha) setFill];
-    [circle fill];
-    [NSGraphicsContext restoreGraphicsState];
-
-    [NSGraphicsContext saveGraphicsState];
-    [circle addClip];
-    if (photo != nil) {
-        NSSize size = [photo size];
-        CGFloat scale = MAX(NSWidth(r) / size.width, NSHeight(r) / size.height);
-        NSRect from = NSMakeRect(0, 0, NSWidth(r) / scale, NSHeight(r) / scale);
-
-        from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
-        [photo drawInRect:r fromRect:from operation:NSCompositeSourceOver fraction:alpha respectFlipped:YES hints:nil];
-    } else {
-        NSDictionary *a = @{ NSFontAttributeName: font(@"Inter-SemiBold", 34), NSForegroundColorAttributeName: white(alpha) };
-        NSString *letters = initials(p->realName);
-        NSSize ls = [letters sizeWithAttributes:a];
-
-        [letters drawAtPoint:NSMakePoint(floor(NSMidX(r) - ls.width / 2), floor(NSMidY(r) - ls.height / 2)) withAttributes:a];
-    }
-    [NSGraphicsContext restoreGraphicsState];
-    [white(.35 * alpha) setStroke];
-    [circle setLineWidth:2];
-    [circle stroke];
+    LWDrawFace(r, photo, p->realName, alpha);
 }
 
 // a round glass button with an arrow or the spinner, at the right end of the field
@@ -554,18 +375,18 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
         NSBezierPath *arc = [NSBezierPath bezierPath];
         CGFloat deg = _spin * 180 / M_PI;
 
-        [white(.35) setStroke];
+        [LWWhite(.35) setStroke];
         [ring setLineWidth:2];
         [ring stroke];
         [arc appendBezierPathWithArcWithCenter:NSMakePoint(NSMidX(r), NSMidY(r)) radius:NSWidth(r) / 2 - 5 startAngle:deg endAngle:deg + 90];
-        [white(1) setStroke];
+        [LWWhite(1) setStroke];
         [arc setLineWidth:2];
         [arc stroke];
         return;
     }
     if ([_password length] == 0)
         return;
-    [white(.28) setFill];
+    [LWWhite(.28) setFill];
     [circle fill];
     NSBezierPath *arrow = [NSBezierPath bezierPath];
     CGFloat cx = NSMidX(r), cy = NSMidY(r);
@@ -578,7 +399,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     [arrow setLineWidth:1.8];
     [arrow setLineCapStyle:NSRoundLineCapStyle];
     [arrow setLineJoinStyle:NSRoundLineJoinStyle];
-    [white(1) setStroke];
+    [LWWhite(1) setStroke];
     [arrow stroke];
 }
 
@@ -590,8 +411,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     // the demo's grid: face, name, field, hint with 12px between
     CGFloat block = 88 + 12 + 21 + 12 + 32 + 12 + 18, top = floor(NSHeight(b) - bottom - block);
     CGFloat cx = floor(NSMidX(b) + _shake);
-    NSDictionary *nameAttrs = @{ NSFontAttributeName: font(@"Inter-SemiBold", 17), NSForegroundColorAttributeName: white(alpha),
-                                 NSShadowAttributeName: textShadow(3, .25) };
+    NSDictionary *nameAttrs = @{ NSFontAttributeName: LWFont(@"Inter-SemiBold", 17), NSForegroundColorAttributeName: LWWhite(alpha),
+                                 NSShadowAttributeName: LWTextShadow(3, .25) };
     NSRect face = NSMakeRect(cx - 44, top, 88, 88), field;
     NSString *name;
     NSSize ns;
@@ -609,8 +430,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     // other people are a step away on either side of the photo
     _prevRect = _nextRect = NSZeroRect;
     if ([_people count] > 1) {
-        NSDictionary *chev = @{ NSFontAttributeName: font(@"Inter-SemiBold", 22), NSForegroundColorAttributeName: white(.7 * alpha),
-                                NSShadowAttributeName: textShadow(3, .25) };
+        NSDictionary *chev = @{ NSFontAttributeName: LWFont(@"Inter-SemiBold", 22), NSForegroundColorAttributeName: LWWhite(.7 * alpha),
+                                NSShadowAttributeName: LWTextShadow(3, .25) };
 
         _prevRect = NSMakeRect(cx - 44 - 52, top + 28, 32, 32);
         _nextRect = NSMakeRect(cx + 44 + 20, top + 28, 32, 32);
@@ -620,36 +441,15 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 
     field = NSMakeRect(cx - 110, top + 88 + 12 + 21 + 12, 220, 32);
     _fieldRect = field;
-    NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:field xRadius:16 yRadius:16];
-
-    [self glass:pill];
-    // the accent ring the field gets while it has focus, 3px at 55% just outside the pill
-    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(field, -1.5, -1.5) xRadius:17.5 yRadius:17.5];
-    [[_accent colorWithAlphaComponent:.55 * alpha] setStroke];
-    [ring setLineWidth:3];
-    [ring stroke];
-
-    NSString *shown = [_password length] ? [@"" stringByPaddingToLength:[_password length] withString:@"•" startingAtIndex:0] :
-                                           (_placeholder ?: NSLocalizedString(@"Enter Password", @""));
-    NSDictionary *fieldAttrs = @{ NSFontAttributeName: font(@"Inter-Regular", 14),
-                                  NSForegroundColorAttributeName: [_password length] ? white(alpha) : white(.78 * alpha),
-                                  NSKernAttributeName: @([_password length] ? 1.1 : 0) };
-    NSSize fs = [shown sizeWithAttributes:fieldAttrs];
-    NSRect clip = NSMakeRect(NSMinX(field) + 14, NSMinY(field), 220 - 14 - 32, 32);
-
-    [NSGraphicsContext saveGraphicsState];
-    NSRectClip(clip);
-    // a long password scrolls, the newest characters stay in view
-    [shown drawAtPoint:NSMakePoint(MIN(NSMinX(clip), NSMaxX(clip) - fs.width), floor(NSMidY(field) - fs.height / 2)) withAttributes:fieldAttrs];
-    [NSGraphicsContext restoreGraphicsState];
+    LWDrawField(field, _password, _placeholder ?: NSLocalizedString(@"Enter Password", @""), YES, _accent, _dark, alpha, 32);
 
     _submitRect = NSMakeRect(NSMaxX(field) - 4 - 24, NSMinY(field) + 4, 24, 24);
     [self drawSubmit:_submitRect];
 
     if (_hint != nil) {
-        NSDictionary *hintAttrs = @{ NSFontAttributeName: font(@"Inter-Regular", 12),
-                                     NSForegroundColorAttributeName: _hintBad ? rgba(0xff, 0xd0, 0xcc, alpha) : white(.78 * alpha),
-                                     NSShadowAttributeName: textShadow(2, .25) };
+        NSDictionary *hintAttrs = @{ NSFontAttributeName: LWFont(@"Inter-Regular", 12),
+                                     NSForegroundColorAttributeName: _hintBad ? LWRGBA(0xff, 0xd0, 0xcc, alpha) : LWWhite(.78 * alpha),
+                                     NSShadowAttributeName: LWTextShadow(2, .25) };
 
         [self drawCentered:_hint at:NSMaxY(field) + 12 attributes:hintAttrs];
     }
@@ -669,7 +469,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
         [moon appendBezierPathWithArcWithCenter:c radius:6.5 startAngle:-60 endAngle:240 clockwise:NO];
         [moon appendBezierPathWithArcWithCenter:NSMakePoint(c.x + 3.2, c.y - 2.6) radius:4.6 startAngle:200 endAngle:-20 clockwise:YES];
         [moon closePath];
-        [white(1) setFill];
+        [LWWhite(1) setFill];
         [moon fill];
         return;
     }
@@ -685,7 +485,7 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
         [p moveToPoint:NSMakePoint(c.x, c.y - 8.5)];
         [p lineToPoint:NSMakePoint(c.x, c.y - 1)];
     }
-    [white(1) setStroke];
+    [LWWhite(1) setStroke];
     [p stroke];
 }
 
@@ -693,8 +493,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
 {
     NSRect b = [self bounds];
     NSArray *labels = @[ NSLocalizedString(@"Sleep", @""), NSLocalizedString(@"Restart", @""), NSLocalizedString(@"Shut Down", @"") ];
-    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Regular", 12), NSForegroundColorAttributeName: white(1),
-                             NSShadowAttributeName: textShadow(2, .25) };
+    NSDictionary *attrs = @{ NSFontAttributeName: LWFont(@"Inter-Regular", 12), NSForegroundColorAttributeName: LWWhite(1),
+                             NSShadowAttributeName: LWTextShadow(2, .25) };
     CGFloat widths[3], total = 2 * 34, x, y = floor(NSHeight(b) * .95 - 36 - 6 - 15);
 
     // the demo's flex row: each button as wide as its label, 34px between them
@@ -722,8 +522,8 @@ static void boxColumns(unsigned char *px, int w, int h, int stride, int r)
     NSString *host = [[[NSProcessInfo processInfo] hostName] componentsSeparatedByString:@"."][0];
     NSString *text = [NSString stringWithFormat:@"%@ %@ · %@", sv[@"ProductName"] ?: @"PureDarwin",
                                                 sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"", host ?: @"puredarwin"];
-    NSDictionary *attrs = @{ NSFontAttributeName: font(@"Inter-Regular", 11), NSForegroundColorAttributeName: white(.78),
-                             NSShadowAttributeName: textShadow(2, .25) };
+    NSDictionary *attrs = @{ NSFontAttributeName: LWFont(@"Inter-Regular", 11), NSForegroundColorAttributeName: LWWhite(.78),
+                             NSShadowAttributeName: LWTextShadow(2, .25) };
 
     [text drawAtPoint:NSMakePoint(14, NSHeight([self bounds]) - 12 - 13) withAttributes:attrs];
 }
