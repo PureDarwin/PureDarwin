@@ -287,7 +287,7 @@ static struct {
 	bool active, direct, direct_tried;
 	// ARGON_GPU named a render device, which may not be the display's, so frames are read back
 	const char *device;
-	bool separate;
+	bool separate, vtest;
 	// rendering straight into the display's flip pair, and what each buffer still lacks
 	bool flip;
 	pixman_region32_t pending[2];
@@ -309,6 +309,50 @@ gpu_mode(void)
 	if (!strcmp(mode, "gles") || !strcmp(mode, "gl"))
 		return GPU_ON;
 	return GPU_AUTO;
+}
+
+// zink over venus-vtest for nvidia 580
+static struct wld_renderer *
+gpu_venus_vtest_renderer(void)
+{
+	const char *sock = getenv("VTEST_SOCKET_NAME");
+	const char *vn_debug = getenv("VN_DEBUG");
+	struct wld_renderer *renderer;
+	const char *name;
+
+	if (!sock || !*sock)
+		sock = "/tmp/.virgl_test";
+	for (int i = 0; i < 50 && access(sock, F_OK) != 0; i++)
+		usleep(100000);
+	if (access(sock, F_OK) != 0) {
+		fprintf(stderr, "neuswc: venus-vtest socket %s not ready, compositing on the CPU\n", sock);
+		return NULL;
+	}
+	if (!vn_debug || !*vn_debug)
+		setenv("VN_DEBUG", "vtest", 1);
+	else if (!strstr(vn_debug, "vtest")) {
+		char buf[256];
+		snprintf(buf, sizeof(buf), "%s,vtest", vn_debug);
+		setenv("VN_DEBUG", buf, 1);
+	}
+	if (!getenv("VK_DRIVER_FILES") && access("/usr/share/vulkan/icd.d/virtio_icd.x86_64.json", F_OK) == 0)
+		setenv("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/virtio_icd.x86_64.json", 1);
+	renderer = wld_gl_create_renderer_on("zink");
+	if (!renderer) {
+		fprintf(stderr, "neuswc: zink over venus-vtest failed, compositing on the CPU\n");
+		return NULL;
+	}
+	name = wld_gl_renderer_name(renderer);
+	if (strstr(name, "llvmpipe") || strstr(name, "softpipe") || strstr(name, "Software") ||
+	    strstr(name, "lavapipe")) {
+		fprintf(stderr, "neuswc: GL over venus-vtest is %s, a software rasteriser, compositing on the CPU\n", name);
+		wld_destroy_renderer(renderer);
+		return NULL;
+	}
+	gpu.direct_tried = true;
+	gpu.vtest = true;
+	fprintf(stderr, "neuswc: compositing with GL on %s (venus-vtest), read back into the framebuffer\n", name);
+	return renderer;
 }
 
 static struct wld_renderer *
@@ -337,6 +381,13 @@ gpu_renderer(void)
 	if (!framebuffer_gpu_scanout_available() && access("/dev/dri/renderD128", F_OK) != 0) {
 		fprintf(stderr, "neuswc: no GPU driver (no /dev/dri, no GPU scanout), compositing on the CPU\n");
 		return NULL;
+	}
+	// nvidia 580 has no mesa gl driver, use zink over venus-vtest
+	if (access("/dev/nvidiactl", F_OK) == 0 &&
+	    (access("/tmp/.virgl_test", F_OK) == 0 ||
+	     access("/System/Library/LaunchDaemons/org.puredarwin.venus-vtest.plist", F_OK) == 0)) {
+		fprintf(stderr, "neuswc: NVIDIA 580 detected, starting GL via zink over venus-vtest\n");
+		return gpu_venus_vtest_renderer();
 	}
 	fprintf(stderr, "neuswc: the framebuffer can scan out GPU resources, starting GL\n");
 	// with several GPUs mesa's default may be one with no display, so take the display's own
@@ -426,7 +477,7 @@ fb_initialize(void)
 			gpu.active = true;
 			// a GPU client's buffers then go to the screen with no copy through memory
 			// linux-dmabuf imported by this renderer (checked in a PD VM on virgl: AppKit windows reach the compositor without a read back), ARGON_DMABUF=0 turns it off
-			if (!getenv("ARGON_DMABUF") || strcmp(getenv("ARGON_DMABUF"), "0") != 0)
+			if (!gpu.vtest && (!getenv("ARGON_DMABUF") || strcmp(getenv("ARGON_DMABUF"), "0") != 0))
 				swc_dmabuf_create_gl(swc.display, swc_fb.backend.renderer);
 		}
 	}

@@ -440,7 +440,17 @@ static EGLDisplay open_display(struct gl_renderer *r, const char *gpu)
 		}
 		// virpipe, zink and the other sw-winsys drivers have no node
 		setenv("GALLIUM_DRIVER", gpu, 1);
-		snprintf(r->device, sizeof(r->device), "gallium %s", gpu);
+		if (!strcmp(gpu, "zink")) {
+			setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+			device = find_device(NULL, true);
+			snprintf(r->device, sizeof(r->device), "gallium zink (%s)", device ? "egl software device" : "surfaceless");
+			if (device) {
+				display = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, device, NULL);
+				if (display != EGL_NO_DISPLAY) return display;
+			}
+		} else {
+			snprintf(r->device, sizeof(r->device), "gallium %s", gpu);
+		}
 		return eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
 	}
 	device = find_device(node, false);
