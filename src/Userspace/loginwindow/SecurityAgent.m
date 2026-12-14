@@ -65,8 +65,11 @@ main(int argc, char *argv[])
 		NSAlert *alert = [[NSAlert alloc] init];
 		// the title never comes from the program: a program can be named anything (see the Finder exception below)
 		// only the system's own Finder, at the one path only root can put a program, is named in the title
+		// and Settings, at the path under /Applications only root can change
 		BOOL finder = [program isEqualToString:@"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"];
-		[alert setMessageText:finder ? @"Finder wants to make changes." : @"Administrator authorization"];
+		BOOL settings = [program isEqualToString:@"/Applications/Settings.app/Contents/MacOS/Settings"];
+		[alert setMessageText:finder ? @"Finder wants to make changes." :
+		    settings ? @"Settings wants to change a system-wide setting." : @"Administrator authorization"];
 		[alert setInformativeText:[NSString stringWithFormat:
 		    @"%@A program asks for an administrator's name and password to make changes.\n\nProgram (full path):\n%@\n\nRights:%@",
 		    attempt > 0 ? @"The name or password was not right. " : @"", program, list]];
