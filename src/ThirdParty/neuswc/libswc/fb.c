@@ -311,6 +311,27 @@ gpu_mode(void)
 	return GPU_AUTO;
 }
 
+// direct nvidia r580 egl/gl via pdnvgl daemon
+static struct wld_renderer *
+gpu_nvgl_renderer(void)
+{
+	const char *sock = getenv("PDNVGL_SOCK");
+	struct wld_renderer *renderer;
+
+	if (!sock || !*sock)
+		sock = "/var/run/pdnvgl.sock";
+	for (int i = 0; i < 150 && access(sock, F_OK) != 0; i++)
+		usleep(100000);
+	if (access(sock, F_OK) != 0)
+		return NULL;
+	renderer = wld_gl_create_renderer_nvgl();
+	if (!renderer)
+		return NULL;
+	gpu.vtest = true;
+	fprintf(stderr, "neuswc: compositing directly on NVIDIA R580 (%s)\n", wld_gl_renderer_name(renderer));
+	return renderer;
+}
+
 // zink over venus-vtest for nvidia 580
 static struct wld_renderer *
 gpu_venus_vtest_renderer(void)
@@ -382,12 +403,20 @@ gpu_renderer(void)
 		fprintf(stderr, "neuswc: no GPU driver (no /dev/dri, no GPU scanout), compositing on the CPU\n");
 		return NULL;
 	}
-	// nvidia 580 has no mesa gl driver, use zink over venus-vtest
-	if (access("/dev/nvidiactl", F_OK) == 0 &&
-	    (access("/tmp/.virgl_test", F_OK) == 0 ||
-	     access("/System/Library/LaunchDaemons/org.puredarwin.venus-vtest.plist", F_OK) == 0)) {
-		fprintf(stderr, "neuswc: NVIDIA 580 detected, starting GL via zink over venus-vtest\n");
-		return gpu_venus_vtest_renderer();
+	// nvidia 580 has no mesa gl driver, try direct pdnvgl first then zink over venus-vtest
+	if (access("/dev/nvidiactl", F_OK) == 0) {
+		if (access("/var/run/pdnvgl.sock", F_OK) == 0 ||
+		    access("/System/Library/LaunchDaemons/org.puredarwin.pdnvgl.plist", F_OK) == 0) {
+			fprintf(stderr, "neuswc: NVIDIA 580 detected, starting direct GL via pdnvgl\n");
+			renderer = gpu_nvgl_renderer();
+			if (renderer)
+				return renderer;
+		}
+		if (access("/tmp/.virgl_test", F_OK) == 0 ||
+		    access("/System/Library/LaunchDaemons/org.puredarwin.venus-vtest.plist", F_OK) == 0) {
+			fprintf(stderr, "neuswc: NVIDIA 580 detected, starting GL via zink over venus-vtest\n");
+			return gpu_venus_vtest_renderer();
+		}
 	}
 	fprintf(stderr, "neuswc: the framebuffer can scan out GPU resources, starting GL\n");
 	// with several GPUs mesa's default may be one with no display, so take the display's own

@@ -26,6 +26,7 @@ stdenv.mkDerivation {
     $CC -O2 -Wall -I. pdvktri.c -lvulkan -o pdvktri
     $CC -O2 -Wall pdcuda.c -ldl -o pdcuda
     $CC -O2 -Wall pdnvdec.c -ldl -lpthread -o pdnvdec
+    $CC -O2 -Wall pdnvgl.c -ldl -o pdnvgl
     runHook postBuild
   '';
 
@@ -36,6 +37,7 @@ stdenv.mkDerivation {
     install -Dm755 pdvktri $out/bin/pdvktri
     install -Dm755 pdcuda $out/bin/pdcuda
     install -Dm755 pdnvdec $out/bin/pdnvdec
+    install -Dm755 pdnvgl $out/bin/pdnvgl
     runHook postInstall
   '';
 

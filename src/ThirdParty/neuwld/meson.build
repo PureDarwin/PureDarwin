@@ -61,7 +61,7 @@ libwld_src = files(
 gl_headers = []
 gpu = get_option('gpu')
 if gpu.enabled()
-  libwld_src += 'gl.c'
+  libwld_src += ['gl.c', 'nvgl.c']
   # headers only, gl.c loads EGL and GL when a GPU renderer is made
   gl_headers = [dependency('egl').partial_dependency(compile_args: true),
                 dependency('gl').partial_dependency(compile_args: true)]

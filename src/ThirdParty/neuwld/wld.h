@@ -298,6 +298,7 @@ void wld_flush(struct wld_renderer *renderer);
 struct wld_renderer *wld_gl_create_renderer(void);
 // gpu is ARGON_GPU's syntax: NULL or "auto", "soft", a render node, a pci id or a gallium driver
 struct wld_renderer *wld_gl_create_renderer_on(const char *gpu);
+struct wld_renderer *wld_gl_create_renderer_nvgl(void);
 
 enum wld_gl_present_result {
 	WLD_GL_PRESENT_FAILED,

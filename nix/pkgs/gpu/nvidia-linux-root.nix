@@ -69,6 +69,8 @@ runCommand "puredarwin-nvidia-linux-root" {
   ${wrap "pdcuda" "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:${nv}" "${pdnvvk}/bin/pdcuda"}
   # NVDEC hardware video decode check and daemon over /var/run/pdvideod.sock
   ${wrap "pdnvdec" "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:${nv}" "${pdnvvk}/bin/pdnvdec"}
+  # direct nvidia egl/gl compositor daemon over /var/run/pdnvgl.sock
+  ${wrap "pdnvgl" "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:${nv}" "${pdnvvk}/bin/pdnvgl"}
   # the vtest server PD's venus driver reaches with VN_DEBUG=vtest: vulkan for darwin programs on NVIDIA's driver
   ${wrap "virgl_test_server" "${vkenv} LD_LIBRARY_PATH=${vulkan-loader}/lib:${nv}:${xlibs}" "${virglrenderer}/bin/virgl_test_server"}
 
@@ -98,6 +100,32 @@ runCommand "puredarwin-nvidia-linux-root" {
   	<string>/var/log/venus-vtest.log</string>
   	<key>StandardOutPath</key>
   	<string>/var/log/venus-vtest.log</string>
+  </dict>
+  </plist>
+  EOF
+
+  cat > $out/System/Library/LaunchDaemons/org.puredarwin.pdnvgl.plist <<EOF
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0">
+  <dict>
+  	<key>Label</key>
+  	<string>org.puredarwin.pdnvgl</string>
+  	<key>ProgramArguments</key>
+  	<array>
+  		<string>/usr/local/bin/pdnvgl</string>
+  		<string>--daemon</string>
+  	</array>
+  	<key>RunAtLoad</key>
+  	<true/>
+  	<key>KeepAlive</key>
+  	<true/>
+  	<key>ThrottleInterval</key>
+  	<integer>5</integer>
+  	<key>StandardErrorPath</key>
+  	<string>/var/log/pdnvgl.log</string>
+  	<key>StandardOutPath</key>
+  	<string>/var/log/pdnvgl.log</string>
   </dict>
   </plist>
   EOF

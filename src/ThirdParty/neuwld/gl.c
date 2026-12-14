@@ -1255,11 +1255,23 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 	return WLD_GL_PRESENT_FAILED;
 }
 
+extern bool wld_nvgl_is(struct wld_renderer *base);
+extern bool wld_nvgl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
+                                         uint32_t width, uint32_t height, uint32_t pitch);
+extern enum wld_gl_present_result wld_nvgl_present_damage(struct wld_renderer *base, struct wld_buffer *buffer,
+                                                          struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                          const pixman_region32_t *damage, uint32_t *pixels, size_t pitch);
+extern enum wld_gl_present_result wld_nvgl_present_scanout(struct wld_renderer *base, struct wld_buffer *buffer,
+                                                           struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                           const pixman_region32_t *damage, int index);
+extern const char *wld_nvgl_renderer_name(struct wld_renderer *base);
+
 EXPORT enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *base, struct wld_buffer *buffer,
                                                        struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                        const pixman_region32_t *damage,
                                                        uint32_t *pixels, size_t pitch)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_present_damage(base, buffer, cursor, cursor_x, cursor_y, damage, pixels, pitch);
 	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,pixels,pitch,true,0);
 }
 
@@ -1281,6 +1293,7 @@ static void drop_scanout(struct gl_renderer *r)
 EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
                                        uint32_t width, uint32_t height, uint32_t pitch)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
 	struct gl_renderer *r=gl_renderer(base);
 	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
 	PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC target_storage=
@@ -1331,6 +1344,7 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd, uint32_t width, uint32_t height, uint32_t format,
                                                uint32_t pitch, uint32_t offset, uint64_t modifier)
 {
+	if (wld_nvgl_is(base)) return NULL;
 	struct gl_renderer *r=gl_renderer(base);
 	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
 	PFNGLEGLIMAGETARGETTEXTURE2DOESPROC target=(PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)eglGetProcAddress("glEGLImageTargetTexture2DOES");
@@ -1401,6 +1415,7 @@ EXPORT enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *ba
                                                          struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                          const pixman_region32_t *damage, int index)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_present_scanout(base, buffer, cursor, cursor_x, cursor_y, damage, index);
 	struct gl_renderer *r=gl_renderer(base);
 
 	if(index<0 || index>=r->scanout_count || buffer->width!=r->scanout_width || buffer->height!=r->scanout_height) {
@@ -1431,6 +1446,7 @@ struct gl_interop_out {
 // the virtio-gpu resource behind the scanout copy, 0 when the driver can not say (not virgl)
 EXPORT uint32_t wld_gl_scanout_resource(struct wld_renderer *base)
 {
+	if (wld_nvgl_is(base)) return 0;
 	struct gl_renderer *r=gl_renderer(base);
 	int (*export_object)(EGLDisplay, EGLContext, struct gl_interop_in *, struct gl_interop_out *);
 	uint32_t resource=0;
@@ -1478,6 +1494,7 @@ EXPORT const char *wld_gl_renderer_render_node(struct wld_renderer *base)
 // what the renderer runs on, for the log and to turn down software rasterisers
 EXPORT const char *wld_gl_renderer_name(struct wld_renderer *base)
 {
+	if (wld_nvgl_is(base)) return wld_nvgl_renderer_name(base);
 	static char name[128];
 	struct gl_renderer *r=gl_renderer(base);
 
