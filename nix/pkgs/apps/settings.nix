@@ -32,7 +32,7 @@ stdenv.mkDerivation {
     source ${../../lib/pcc.sh}
     # the Users & Groups pane asks pdaccountsd, as passwd and dsuser do
     cp ${accountsSrc}/pdaccounts_client.c ${accountsSrc}/pdaccounts_client.h .
-    for f in main.m SettingsView.m SettingsData.m AccountSheet.m SoundPane.m pdwifi.c PDWiFiUI.m pdaccounts_client.c pdsys.c; do
+    for f in main.m SettingsView.m SettingsData.m AccountSheet.m SoundPane.m pdwifi.c PDWiFiUI.m pdaccounts_client.c pdsys.c amdgpu_ids.c; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. -I${wifiHeaders} -I${cryptoHeaders} \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \
