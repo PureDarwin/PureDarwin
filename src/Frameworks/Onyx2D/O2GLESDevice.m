@@ -17,6 +17,8 @@ typedef void *EGLConfig;
 typedef int EGLint;
 typedef unsigned EGLBoolean;
 typedef unsigned EGLenum;
+typedef void *EGLDeviceEXT;
+typedef intptr_t EGLAttrib;
 
 #define EGL_NONE 0x3038
 #define EGL_SURFACE_TYPE 0x3033
@@ -30,6 +32,9 @@ typedef unsigned EGLenum;
 #define EGL_CONTEXT_MAJOR_VERSION 0x3098
 #define EGL_CONTEXT_MINOR_VERSION 0x30FB
 #define EGL_PLATFORM_SURFACELESS_MESA 0x31DD
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
+#define EGL_DEVICE_EXT 0x322C
+#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
 #define GL_EXTENSIONS 0x1F03
@@ -40,6 +45,7 @@ struct O2GLESDevice {
     EGLContext context;
     EGLSurface pbuffer;
     char description[256];
+    char renderNode[64];
     EGLBoolean (*eglMakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
     EGLContext (*eglGetCurrentContext)(void);
     const unsigned char *(*glGetString)(unsigned);
@@ -87,19 +93,114 @@ static int hasCPURenderer(const char *renderer)
         strstr(renderer, "Software") != NULL;
 }
 
-// auto without anything a GPU needs is answered before any library is loaded: no usable render node, or software rendering asked for
-static int plausibleGPU(void)
+// how many render nodes this process can open
+static int renderNodes(void)
 {
-    if (getenv("LIBGL_ALWAYS_SOFTWARE") != NULL || getenv("GALLIUM_DRIVER") != NULL)
-        return 0;
+    int nodes = 0;
+
     for (int i = 128; i < 136; i++) {
         char path[32];
 
         snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
         if (access(path, R_OK | W_OK) == 0)
-            return 1;
+            nodes++;
     }
-    return 0;
+    return nodes;
+}
+
+// auto without anything a GPU needs is answered before any library is loaded: no usable render node, or software rendering asked for
+static int plausibleGPU(void)
+{
+    if (getenv("LIBGL_ALWAYS_SOFTWARE") != NULL || getenv("GALLIUM_DRIVER") != NULL)
+        return 0;
+    return renderNodes() > 0;
+}
+
+static int readNode(const char *file, char *node, unsigned long size)
+{
+    FILE *f = fopen(file, "r");
+    char line[64];
+    size_t length;
+
+    if (f == NULL)
+        return 0;
+    if (fgets(line, sizeof(line), f) == NULL) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    length = strcspn(line, "\r\n");
+    line[length] = 0;
+    if (strncmp(line, "/dev/dri/renderD", 16) != 0 || length >= size)
+        return 0;
+    memcpy(node, line, length + 1);
+    return 1;
+}
+
+const char *O2CompositorRenderNode(char *node, unsigned long size)
+{
+    const char *value = getenv("PD_RENDER_NODE");
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    char path[256];
+
+    if (node == NULL || size == 0)
+        return NULL;
+    if (value != NULL && strncmp(value, "/dev/dri/renderD", 16) == 0 && strlen(value) < size) {
+        memcpy(node, value, strlen(value) + 1);
+        return node;
+    }
+    if (dir != NULL && *dir) {
+        snprintf(path, sizeof(path), "%s/argon-gpu", dir);
+        if (readNode(path, node, size))
+            return node;
+    }
+    snprintf(path, sizeof(path), "/var/run/user/%u/argon-gpu", (unsigned)getuid());
+    if (readNode(path, node, size))
+        return node;
+    if (getuid() != 0 && readNode("/var/run/user/0/argon-gpu", node, size))
+        return node;
+    return NULL;
+}
+
+// the EGL device whose render node is node, through EGL_EXT_device_enumeration
+static EGLDeviceEXT findDevice(void *(*getProcAddress)(const char *), const char *node)
+{
+    EGLBoolean (*queryDevices)(EGLint, EGLDeviceEXT *, EGLint *) = getProcAddress("eglQueryDevicesEXT");
+    const char *(*queryDeviceString)(EGLDeviceEXT, EGLint) = getProcAddress("eglQueryDeviceStringEXT");
+    EGLDeviceEXT devices[16];
+    EGLint count = 0;
+
+    if (queryDevices == NULL || queryDeviceString == NULL || !queryDevices(16, devices, &count))
+        return NULL;
+    for (EGLint i = 0; i < count; i++) {
+        const char *extensions = queryDeviceString(devices[i], EGL_EXTENSIONS);
+        const char *file;
+
+        if (extensions == NULL || strstr(extensions, "EGL_EXT_device_drm_render_node") == NULL)
+            continue;
+        file = queryDeviceString(devices[i], EGL_DRM_RENDER_NODE_FILE_EXT);
+        if (file != NULL && strcmp(file, node) == 0)
+            return devices[i];
+    }
+    return NULL;
+}
+
+// the render node behind an initialized display, EGL_EXT_device_query
+static void learnRenderNode(void *(*getProcAddress)(const char *))
+{
+    EGLBoolean (*queryDisplayAttrib)(EGLDisplay, EGLint, EGLAttrib *) = getProcAddress("eglQueryDisplayAttribEXT");
+    const char *(*queryDeviceString)(EGLDeviceEXT, EGLint) = getProcAddress("eglQueryDeviceStringEXT");
+    EGLAttrib value = 0;
+    const char *extensions, *file;
+
+    if (device.renderNode[0] || queryDisplayAttrib == NULL || queryDeviceString == NULL || !queryDisplayAttrib(device.display, EGL_DEVICE_EXT, &value) || !value)
+        return;
+    extensions = queryDeviceString((EGLDeviceEXT)value, EGL_EXTENSIONS);
+    if (extensions == NULL || strstr(extensions, "EGL_EXT_device_drm_render_node") == NULL)
+        return;
+    file = queryDeviceString((EGLDeviceEXT)value, EGL_DRM_RENDER_NODE_FILE_EXT);
+    if (file != NULL && strncmp(file, "/dev/dri/renderD", 16) == 0)
+        snprintf(device.renderNode, sizeof(device.renderNode), "%s", file);
 }
 
 static int openDevice(void)
@@ -140,12 +241,37 @@ static int openDevice(void)
         queryString == NULL || getProcAddress == NULL || device.eglMakeCurrent == NULL || device.eglGetCurrentContext == NULL || (getPlatformDisplay == NULL && getDisplay == NULL))
         return refuse("libEGL lacks entry points%s", NULL);
 
+    // with several GPUs a window's dma-buf is only shown if it comes from the compositor's GPU: on a Ryzen iGPU plus RX 7800 XT
+    // surfaceless took the first node, the iGPU, and the 7800 XT rejected the compositor's next submission (amdgpu EBUSY, Mesa
+    // aborted). So the device is the compositor's render node, and auto draws on the CPU when that cannot be matched.
+    // PD_O2_BACKEND=gles takes surfaceless's choice then
+    if (renderNodes() > 1) {
+        char node[64];
+        EGLDeviceEXT match = NULL;
+
+        if (O2CompositorRenderNode(node, sizeof(node)) == NULL) {
+            if (O2GraphicsBackendMode() == kO2BackendAuto)
+                return refuse("several render nodes and the compositor names none%s", NULL);
+        } else if (getPlatformDisplay == NULL || (match = findDevice(getProcAddress, node)) == NULL) {
+            if (O2GraphicsBackendMode() == kO2BackendAuto)
+                return refuse("no EGL device for the compositor's %s", node);
+        } else {
+            device.display = getPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, match, NULL);
+            snprintf(device.renderNode, sizeof(device.renderNode), "%s", node);
+            if (device.display == NULL && O2GraphicsBackendMode() == kO2BackendAuto)
+                return refuse("no EGL display on the compositor's %s", node);
+        }
+    }
     // surfaceless needs no window system, so it works with no display server at all
-    device.display = getPlatformDisplay != NULL ? getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL) : NULL;
+    if (device.display == NULL && getPlatformDisplay != NULL) {
+        device.renderNode[0] = 0;
+        device.display = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
+    }
     if (device.display == NULL && getDisplay != NULL)
         device.display = getDisplay(NULL);
     if (device.display == NULL || !initialize(device.display, NULL, NULL))
         return refuse("no EGL display%s", NULL);
+    learnRenderNode(getProcAddress);
     if (!bindAPI(EGL_OPENGL_ES_API))
         return refuse("no OpenGL ES API%s", NULL);
     if (!chooseConfig(device.display, configAttributes, &config, 1, &configCount) || configCount < 1)
@@ -196,7 +322,7 @@ static int openDevice(void)
     if (O2GraphicsBackendMode() == kO2BackendAuto && hasCPURenderer(renderer))
         return refuse("a CPU renderer: %s", device.description);
     if (getenv("PD_O2_TRACE") != NULL)
-        fprintf(stderr, "Onyx2D: GLES device %s\n", device.description);
+        fprintf(stderr, "Onyx2D: GLES device %s on %s\n", device.description, device.renderNode[0] ? device.renderNode : "an unknown node");
     return 1;
 }
 
@@ -220,6 +346,11 @@ O2GLESDevice *O2GLESDeviceShared(void)
 {
     pthread_once(&once, initialize);
     return usable ? &device : NULL;
+}
+
+const char *O2GLESDeviceRenderNode(O2GLESDevice *self)
+{
+    return self != NULL && self->renderNode[0] ? self->renderNode : NULL;
 }
 
 const char *O2GLESDeviceDescription(void)

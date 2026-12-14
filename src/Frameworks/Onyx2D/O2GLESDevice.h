@@ -20,6 +20,13 @@ ONYX2D_EXPORT O2GLESDevice *O2GLESDeviceShared(void);
 // why the device is what it is: its renderer and version, or the reason there is none
 ONYX2D_EXPORT const char *O2GLESDeviceDescription(void);
 
+// the render node the device draws on ("/dev/dri/renderD129"), NULL when it is not known. Its dma-bufs are only shown on the same GPU
+ONYX2D_EXPORT const char *O2GLESDeviceRenderNode(O2GLESDevice *self);
+
+// the render node the compositor draws on, from PD_RENDER_NODE or the argon-gpu file neuswc writes in the runtime directory, NULL when
+// neither names one. Copied into node
+ONYX2D_EXPORT const char *O2CompositorRenderNode(char *node, unsigned long size);
+
 // makes the device's context current on the calling thread
 ONYX2D_EXPORT int O2GLESDeviceMakeCurrent(O2GLESDevice *self);
 
