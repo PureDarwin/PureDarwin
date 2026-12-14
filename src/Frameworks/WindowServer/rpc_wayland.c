@@ -3431,6 +3431,24 @@ static void windowApplyBlur(struct wsWindow *window) {
     wl_region_destroy(region);
 }
 
+// the blur and input region changes AppKit asked for, sent before the commit that shows the next frame
+static void windowApplyPendingState(struct wsWindow *window) {
+    if (window->blurDirty) {
+        windowApplyBlur(window);
+    }
+    // an empty input region keeps the compositor from ever giving this surface the pointer
+    if (window->inputDirty) {
+        struct wl_region *empty = window->ignoresMouse || window->titleTop > 0 ? wl_compositor_create_region(ws.compositor) : NULL;
+
+        if (!window->ignoresMouse && empty != NULL)
+            wl_region_add(empty, 0, window->titleTop, (int32_t)window->w, (int32_t)window->h - window->titleTop);
+        wl_surface_set_input_region(window->surface, empty);
+        if (empty != NULL)
+            wl_region_destroy(empty);
+        window->inputDirty = 0;
+    }
+}
+
 kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLen) {
     if (data == NULL || len < sizeof(struct wsRPCBase)) {
         return KERN_INVALID_ARGUMENT;
@@ -3480,20 +3498,7 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLe
             }
             int stateChanged = window->blurDirty || window->inputDirty;
 
-            if (window->blurDirty) {
-                windowApplyBlur(window);
-            }
-            // an empty input region keeps the compositor from ever giving this surface the pointer
-            if (window->inputDirty) {
-                struct wl_region *empty = window->ignoresMouse || window->titleTop > 0 ? wl_compositor_create_region(ws.compositor) : NULL;
-
-                if (!window->ignoresMouse && empty != NULL)
-                    wl_region_add(empty, 0, window->titleTop, (int32_t)window->w, (int32_t)window->h - window->titleTop);
-                wl_surface_set_input_region(window->surface, empty);
-                if (empty != NULL)
-                    wl_region_destroy(empty);
-                window->inputDirty = 0;
-            }
+            windowApplyPendingState(window);
             // hand the compositor a copy of the backing store, so it never reads a frame mid-draw
             if (window->state != MINIMIZED && window->state != HIDDEN) {
                 int presented;
@@ -4101,9 +4106,6 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
     window = windowForID(windowID);
     if (window == NULL || !windowEnsureRole(window) || window->surface == NULL)
         return 0;
-    // blur and input state go out with an ordinary flush
-    if (window->blurDirty || window->inputDirty)
-        return 0;
     if (window->state == MINIMIZED || window->state == HIDDEN)
         return 1;
     // a new window's first frame comes before the compositor's first configure, and a refusal here sends the window to the CPU for good
@@ -4124,6 +4126,8 @@ int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int 
         if (!window->acked)
             return 0;
     }
+    // blur and input state go out with this commit too: refusing here sent every new window (input region pending) to the CPU
+    windowApplyPendingState(window);
     return wsPresentDMABufOn(window, fd, width, height, stride, fourcc, modifier, bufferID, dx, dy, dw, dh, 1);
 }
 
