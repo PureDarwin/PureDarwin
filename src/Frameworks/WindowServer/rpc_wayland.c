@@ -69,6 +69,8 @@ struct wsWindow {
     unsigned int style;
     // where the compositor placed this window, NULL without pd_window_position
     struct pd_window_position_v1 *position;
+    // the display a layer surface was made on, its edges are the ones the anchors count from
+    uint32_t layerDisplayID;
     // the size of the last configure, until the app has resized to it
     int configureW, configureH;
     // that configure went to AppKit, whose buffer at the new size is the commit that acknowledges it
@@ -128,7 +130,10 @@ static struct {
     // NULL when the compositor cannot blur, windows that ask for it then just stay translucent
     struct ext_background_effect_manager_v1 *blurManager;
     struct wl_seat *seat;
-    struct wl_output *output;
+    // every wl_output, the one at 0,0 is the main display, guarded by outputsLock
+    struct wsOutput *outputs;
+    uint32_t nextDisplayID;
+    pthread_mutex_t outputsLock;
     struct wl_shm *shm;
     // metal's CAMetalLayer presents into subsurfaces of AppKit windows.
     struct wl_subcompositor *subcompositor;
@@ -184,7 +189,6 @@ static struct {
     // window->pixels is swapped on a configure from the dispatch thread while the main thread copies out of it
     pthread_mutex_t pixelsLock;
     struct wsMode *modes;
-    struct wsMode *currentMode;
     int32_t nextModeID;
     // mouse-look: CGAssociateMouseAndMouseCursorPosition(false) locks the pointer on one window
     struct zwp_pointer_constraints_v1 *constraints;
@@ -196,13 +200,30 @@ static struct {
     // the window holding keyboard focus now, 0 while another client has it
     int keyWindowID;
     pthread_mutex_t constraintLock;
-} ws = { .modesLock = PTHREAD_MUTEX_INITIALIZER, .constraintLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER };
+} ws = { .modesLock = PTHREAD_MUTEX_INITIALIZER, .outputsLock = PTHREAD_MUTEX_INITIALIZER,
+        .constraintLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER, .nextDisplayID = 1 };
 
+// one mode of one head, only the main display's head is listed to CoreGraphics and switched
 struct wsMode {
     struct zwlr_output_mode_v1 *proxy;
+    struct zwlr_output_head_v1 *head;
     int32_t width, height, refresh;
     int32_t modeID;
+    int current;
     struct wsMode *next;
+};
+
+// one display as wl_output describes it, in the compositor's global top-left coordinates
+struct wsOutput {
+    struct wl_output *proxy;
+    uint32_t name;
+    // CoreGraphics' id: 1 for the main display at 0,0, the others count up from 2 and are never reused
+    uint32_t displayID;
+    int x, y, width, height;
+    int subpixel, scale;
+    // the first done came, before it the output is only half described
+    int announced;
+    struct wsOutput *next;
 };
 
 static struct wsWindow *windowForID(int windowID) {
@@ -225,38 +246,75 @@ static const struct xdg_wm_base_listener wmBaseListener = {
 
 static void relayoutLayerWindows(void);
 
-static void outputMode(void *data, struct wl_output *output, uint32_t flags,
+static void outputMode(void *data, struct wl_output *proxy, uint32_t flags,
                        int32_t width, int32_t height, int32_t refresh) {
-    if (flags & WL_OUTPUT_MODE_CURRENT) {
-        int resized = ws.screenW > 0 && (ws.screenW != width || ws.screenH != height);
+    struct wsOutput *output = data;
 
-        /* CoreGraphics cannot discover displays itself; hand it the real
-         * geometry now that the compositor has told us. */
-        ws.screenW = width;
-        ws.screenH = height;
-        // panels are anchored to the nearest edges, so margins from the old size would move them
-        if (resized)
-            relayoutLayerWindows();
-        CGDirectDisplaySetMainDisplayBounds(CGRectMake(0, 0, width, height));
+    if (flags & WL_OUTPUT_MODE_CURRENT) {
+        pthread_mutex_lock(&ws.outputsLock);
+        output->width = width;
+        output->height = height;
+        pthread_mutex_unlock(&ws.outputsLock);
     }
 }
 
-static void outputGeometry(void *data, struct wl_output *output, int32_t x, int32_t y,
+static void outputGeometry(void *data, struct wl_output *proxy, int32_t x, int32_t y,
                            int32_t physWidth, int32_t physHeight, int32_t subpixel,
                            const char *make, const char *model, int32_t transform) {
+    struct wsOutput *output = data;
+
+    pthread_mutex_lock(&ws.outputsLock);
+    output->x = x;
+    output->y = y;
     // horizontal RGB or BGR panels can take subpixel text, everything else draws grey-scale. An output that says
     // it has no subpixels (a 4:2:2 link) never takes it, whatever the user picked
-    ws.outputSubpixel = subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_RGB ? 1 : subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_BGR ? 2 :
+    output->subpixel = subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_RGB ? 1 : subpixel == WL_OUTPUT_SUBPIXEL_HORIZONTAL_BGR ? 2 :
         subpixel == WL_OUTPUT_SUBPIXEL_NONE ? 3 : 0;
-    CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, ws.outputScale > 0 ? ws.outputScale : 1);
+    pthread_mutex_unlock(&ws.outputsLock);
 }
 
-static void outputDone(void *data, struct wl_output *output) {
+static void outputScale(void *data, struct wl_output *proxy, int32_t factor) {
+    struct wsOutput *output = data;
+
+    output->scale = factor;
 }
 
-static void outputScale(void *data, struct wl_output *output, int32_t factor) {
-    ws.outputScale = factor;
-    CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, factor > 0 ? factor : 1);
+/* CoreGraphics cannot discover displays itself; hand it the real geometry
+ * now that the compositor has told us all of it. The display at 0,0 is the
+ * main one, the rest are placed around it in the same global space. */
+static void outputDone(void *data, struct wl_output *proxy) {
+    struct wsOutput *output = data;
+
+    if (output->width <= 0 || output->height <= 0)
+        return;
+    output->announced = 1;
+    if (output->x == 0 && output->y == 0) {
+        int resized = ws.screenW > 0 && (ws.screenW != output->width || ws.screenH != output->height);
+        uint32_t former = output->displayID;
+
+        pthread_mutex_lock(&ws.outputsLock);
+        output->displayID = 1;
+        pthread_mutex_unlock(&ws.outputsLock);
+        if (former > 1)
+            CGDirectDisplayRemoveDisplay(former);
+        ws.screenW = output->width;
+        ws.screenH = output->height;
+        ws.outputSubpixel = output->subpixel;
+        ws.outputScale = output->scale;
+        CGDirectDisplaySetSubpixelLayout(ws.outputSubpixel, ws.outputScale > 0 ? ws.outputScale : 1);
+        // panels are anchored to the nearest edges, so margins from the old size would move them
+        if (resized)
+            relayoutLayerWindows();
+        CGDirectDisplaySetMainDisplayBounds(CGRectMake(0, 0, output->width, output->height));
+        return;
+    }
+    pthread_mutex_lock(&ws.outputsLock);
+    if (output->displayID <= 1)
+        output->displayID = ++ws.nextDisplayID;
+    pthread_mutex_unlock(&ws.outputsLock);
+    relayoutLayerWindows();
+    CGDirectDisplaySetDisplayBounds(output->displayID,
+                                    CGRectMake(output->x, output->y, output->width, output->height));
 }
 
 static const struct wl_output_listener outputListener = {
@@ -265,6 +323,99 @@ static const struct wl_output_listener outputListener = {
     .done = outputDone,
     .scale = outputScale,
 };
+
+static void outputAdd(struct wl_registry *registry, uint32_t name) {
+    struct wsOutput *output = calloc(1, sizeof(struct wsOutput));
+
+    if (output == NULL)
+        return;
+    output->name = name;
+    output->scale = 1;
+    output->proxy = wl_registry_bind(registry, name, &wl_output_interface, 2);
+    wl_output_add_listener(output->proxy, &outputListener, output);
+    pthread_mutex_lock(&ws.outputsLock);
+    output->next = ws.outputs;
+    ws.outputs = output;
+    pthread_mutex_unlock(&ws.outputsLock);
+}
+
+// an unplugged display leaves CoreGraphics' list, the main one keeps its last size until another takes 0,0
+static void outputRemove(uint32_t name) {
+    struct wsOutput *output = NULL;
+
+    pthread_mutex_lock(&ws.outputsLock);
+    for (struct wsOutput **link = &ws.outputs; *link != NULL; link = &(*link)->next) {
+        if ((*link)->name != name)
+            continue;
+        output = *link;
+        *link = output->next;
+        break;
+    }
+    pthread_mutex_unlock(&ws.outputsLock);
+    if (output == NULL)
+        return;
+    if (output->announced && output->displayID > 1)
+        CGDirectDisplayRemoveDisplay(output->displayID);
+    wl_output_destroy(output->proxy);
+    free(output);
+}
+
+// a display's rectangle in AppKit's coordinates, bottom-left of the main display at 0,0; false for an unknown id
+static int outputFrame(uint32_t displayID, double *x, double *y, double *width, double *height) {
+    int found = 0;
+
+    pthread_mutex_lock(&ws.outputsLock);
+    for (struct wsOutput *o = ws.outputs; o != NULL; o = o->next) {
+        if (!o->announced || o->displayID != displayID || displayID <= 1)
+            continue;
+        *x = o->x;
+        *y = ws.screenH - o->y - o->height;
+        *width = o->width;
+        *height = o->height;
+        found = 1;
+        break;
+    }
+    pthread_mutex_unlock(&ws.outputsLock);
+    if (!found) {
+        *x = 0;
+        *y = 0;
+        *width = ws.screenW;
+        *height = ws.screenH;
+    }
+    return found;
+}
+
+// the display past the main one that a window's frame covers most, 1 when that is the main display
+static uint32_t displayForWindow(struct wsWindow *window, struct wl_output **proxy) {
+    double best = 0;
+    uint32_t displayID = 1;
+
+    *proxy = NULL;
+    if (ws.screenW > 0 && ws.screenH > 0) {
+        double w = fmin(window->x + window->w, ws.screenW) - fmax(window->x, 0);
+        double h = fmin(window->y + window->h, ws.screenH) - fmax(window->y, 0);
+
+        if (w > 0 && h > 0)
+            best = w * h;
+    }
+    pthread_mutex_lock(&ws.outputsLock);
+    for (struct wsOutput *o = ws.outputs; o != NULL; o = o->next) {
+        double oy, w, h;
+
+        if (!o->announced || o->displayID <= 1)
+            continue;
+        oy = ws.screenH - o->y - o->height;
+        w = fmin(window->x + window->w, o->x + o->width) - fmax(window->x, o->x);
+        h = fmin(window->y + window->h, oy + o->height) - fmax(window->y, oy);
+        if (w > 0 && h > 0 && w * h > best) {
+            best = w * h;
+            displayID = o->displayID;
+            *proxy = o->proxy;
+        }
+    }
+    pthread_mutex_unlock(&ws.outputsLock);
+    return displayID;
+}
 
 static struct wsMode *modeForProxy(struct zwlr_output_mode_v1 *proxy) {
     for (struct wsMode *m = ws.modes; m != NULL; m = m->next) {
@@ -302,8 +453,6 @@ static void modeFinished(void *data, struct zwlr_output_mode_v1 *proxy) {
         *link = mode->next;
         break;
     }
-    if (ws.currentMode == mode)
-        ws.currentMode = NULL;
     pthread_mutex_unlock(&ws.modesLock);
     zwlr_output_mode_v1_destroy(proxy);
     free(mode);
@@ -330,6 +479,7 @@ static void headMode(void *data, struct zwlr_output_head_v1 *head, struct zwlr_o
     struct wsMode **tail;
 
     mode->proxy = proxy;
+    mode->head = head;
     zwlr_output_mode_v1_add_listener(proxy, &modeListener, mode);
     pthread_mutex_lock(&ws.modesLock);
     mode->modeID = ++ws.nextModeID;
@@ -344,12 +494,24 @@ static void headEnabled(void *data, struct zwlr_output_head_v1 *head, int32_t en
 }
 
 static void headCurrentMode(void *data, struct zwlr_output_head_v1 *head, struct zwlr_output_mode_v1 *proxy) {
+    struct wsMode *current;
+
     pthread_mutex_lock(&ws.modesLock);
-    ws.currentMode = modeForProxy(proxy);
+    current = modeForProxy(proxy);
+    for (struct wsMode *m = ws.modes; m != NULL; m = m->next) {
+        if (m->head == head)
+            m->current = (m == current);
+    }
     pthread_mutex_unlock(&ws.modesLock);
 }
 
+// the head at 0,0 drives the main display, the one CoreGraphics lists and switches modes on
 static void headPosition(void *data, struct zwlr_output_head_v1 *head, int32_t x, int32_t y) {
+    if (x == 0 && y == 0) {
+        pthread_mutex_lock(&ws.modesLock);
+        ws.head = head;
+        pthread_mutex_unlock(&ws.modesLock);
+    }
 }
 
 static void headTransform(void *data, struct zwlr_output_head_v1 *head, int32_t transform) {
@@ -359,8 +521,15 @@ static void headScale(void *data, struct zwlr_output_head_v1 *head, wl_fixed_t s
 }
 
 static void headFinished(void *data, struct zwlr_output_head_v1 *head) {
+    pthread_mutex_lock(&ws.modesLock);
     if (ws.head == head)
         ws.head = NULL;
+    // its modes are finished before it, any left over must not point at it
+    for (struct wsMode *m = ws.modes; m != NULL; m = m->next) {
+        if (m->head == head)
+            m->head = NULL;
+    }
+    pthread_mutex_unlock(&ws.modesLock);
     zwlr_output_head_v1_destroy(head);
 }
 
@@ -384,9 +553,11 @@ static const struct zwlr_output_head_v1_listener headListener = {
 };
 
 static void managerHead(void *data, struct zwlr_output_manager_v1 *manager, struct zwlr_output_head_v1 *head) {
-    // one display today, the first head is the main one
+    // the first head stands in for the main one until a head says it is at 0,0
+    pthread_mutex_lock(&ws.modesLock);
     if (ws.head == NULL)
         ws.head = head;
+    pthread_mutex_unlock(&ws.modesLock);
     zwlr_output_head_v1_add_listener(head, &headListener, NULL);
 }
 
@@ -425,11 +596,13 @@ static int copyDisplayModes(struct CGDirectDisplayModeInfo *modes, int max) {
 
     pthread_mutex_lock(&ws.modesLock);
     for (struct wsMode *m = ws.modes; m != NULL && count < max; m = m->next) {
+        if (m->head != ws.head)
+            continue;
         modes[count].width = m->width;
         modes[count].height = m->height;
         modes[count].refresh = m->refresh / 1000.0;
         modes[count].modeID = m->modeID;
-        modes[count].current = (m == ws.currentMode);
+        modes[count].current = m->current;
         count++;
     }
     pthread_mutex_unlock(&ws.modesLock);
@@ -439,20 +612,22 @@ static int copyDisplayModes(struct CGDirectDisplayModeInfo *modes, int max) {
 // the switch is asynchronous, the new size arrives as a wl_output mode event
 static bool setDisplayMode(int32_t modeID) {
     struct zwlr_output_mode_v1 *proxy = NULL;
+    struct zwlr_output_head_v1 *head;
 
     pthread_mutex_lock(&ws.modesLock);
+    head = ws.head;
     for (struct wsMode *m = ws.modes; m != NULL; m = m->next) {
-        if (m->modeID == modeID)
+        if (m->modeID == modeID && m->head == head)
             proxy = m->proxy;
     }
     pthread_mutex_unlock(&ws.modesLock);
-    if (proxy == NULL || ws.outputManager == NULL || ws.head == NULL)
+    if (proxy == NULL || ws.outputManager == NULL || head == NULL)
         return false;
 
     struct zwlr_output_configuration_v1 *config =
         zwlr_output_manager_v1_create_configuration(ws.outputManager, ws.outputSerial);
     struct zwlr_output_configuration_head_v1 *configHead =
-        zwlr_output_configuration_v1_enable_head(config, ws.head);
+        zwlr_output_configuration_v1_enable_head(config, head);
 
     zwlr_output_configuration_v1_add_listener(config, &configurationListener, NULL);
     zwlr_output_configuration_head_v1_set_mode(configHead, proxy);
@@ -602,12 +777,13 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
         ws.relativeManager = wl_registry_bind(registry, name, &zwp_relative_pointer_manager_v1_interface, 1);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
-        ws.output = wl_registry_bind(registry, name, &wl_output_interface, 2);
-        wl_output_add_listener(ws.output, &outputListener, NULL);
+        outputAdd(registry, name);
     }
 }
 
+// only displays come and go while a client runs
 static void registryGlobalRemove(void *data, struct wl_registry *registry, uint32_t name) {
+    outputRemove(name);
 }
 
 static const struct wl_registry_listener registryListener = {
@@ -851,11 +1027,15 @@ static void windowApplyLayerGeometry(struct wsWindow *window, uint32_t layer) {
     }
 
     /* AppKit frames are bottom-left origin, which is also the edge sense the
-     * anchor bits use, so the gaps map across directly. */
-    double leftGap   = window->x;
-    double rightGap  = (double)ws.screenW - (window->x + window->w);
-    double bottomGap = window->y;
-    double topGap    = (double)ws.screenH - (window->y + window->h);
+     * anchor bits use, so the gaps map across directly, from the edges of
+     * the display the surface is on. */
+    double outX, outY, outW, outH;
+
+    outputFrame(window->layerDisplayID, &outX, &outY, &outW, &outH);
+    double leftGap   = window->x - outX;
+    double rightGap  = (outX + outW) - (window->x + window->w);
+    double bottomGap = window->y - outY;
+    double topGap    = (outY + outH) - (window->y + window->h);
 
     /* A window is "against" an edge when it is nearer to it than to the
      * opposite one by more than a pixel; otherwise it wants centring. */
@@ -2653,8 +2833,12 @@ static void windowCreateRole(struct wsWindow *window, const char *title) {
     }
 
     if (layerForWindowLevel(window->level, &layer)) {
+        struct wl_output *output;
+
+        // a panel is made on the display its frame is on, NULL leaves the main one to the compositor
+        window->layerDisplayID = displayForWindow(window, &output);
         window->layerSurface = zwlr_layer_shell_v1_get_layer_surface(
-            ws.layerShell, window->surface, NULL, layer,
+            ws.layerShell, window->surface, output, layer,
             title != NULL && title[0] != '\0' ? title : "puredarwin");
         zwlr_layer_surface_v1_add_listener(window->layerSurface,
                                            &layerSurfaceListener, window);
