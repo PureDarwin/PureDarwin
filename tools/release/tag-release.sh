@@ -47,6 +47,8 @@
 #                  default pkcs11:token=pdkey;object=pdkey%20secure%20boot%20rsa2048;type=private
 #   REMOTE         the public remote the tag goes to at publish, default origin
 #   BUILD_REMOTE   the private remote release commits must be on before build-local and tag, default staging
+#   BUILD_BRANCH   the branch on BUILD_REMOTE they must be on, default main. A maintenance or emergency release
+#                  built from a release branch sets it, e.g. BUILD_REMOTE=origin BUILD_BRANCH=release-2026.12
 #
 # The Secure Boot image (hydraJobs.sb-unsigned, flake output image-sb-unsigned) is built with its loaders
 # unsigned, because the MOK key is on the hardware key and the build cannot reach it. sign-sb builds or
@@ -68,6 +70,7 @@ REMOTE=${REMOTE:-origin}
 # where unreleased work lives: release commits are checked against BUILD_REMOTE/main, because they are not on the
 # public REMOTE/main until the release goes out
 BUILD_REMOTE=${BUILD_REMOTE:-staging}
+BUILD_BRANCH=${BUILD_BRANCH:-main}
 NAMESPACE=puredarwin-release
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SIGNING_KEY=${SIGNING_KEY:-$HERE/release-key.pub}
@@ -124,7 +127,7 @@ cmd_tag() {
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "$tag already exists"
     git fetch -q "$BUILD_REMOTE"
     git cat-file -e "$rev^{commit}" 2>/dev/null || die "$rev is not in this repository, fetch it first"
-    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/main" || die "$rev is not on $BUILD_REMOTE/main"
+    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/$BUILD_BRANCH" || die "$rev is not on $BUILD_REMOTE/$BUILD_BRANCH"
     [ -f "$SIGNING_KEY" ] || die "no signing key at $SIGNING_KEY"
 
     echo
@@ -299,7 +302,7 @@ cmd_build_local() {
     top=$(git rev-parse --show-toplevel)
     rev=$(git rev-parse --verify "$rev^{commit}") || die "$rev is not a commit here"
     git fetch -q "$BUILD_REMOTE"
-    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/main" || die "$rev is not on $BUILD_REMOTE/main"
+    git merge-base --is-ancestor "$rev" "$BUILD_REMOTE/$BUILD_BRANCH" || die "$rev is not on $BUILD_REMOTE/$BUILD_BRANCH"
     dir=$OUT_ROOT/release-$version
     mkdir -p "$dir"
     echo "$rev" > "$dir/rev.txt"
