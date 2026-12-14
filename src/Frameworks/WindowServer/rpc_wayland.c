@@ -791,7 +791,9 @@ static int dmabufDeviceMatches(void) {
     if (shared != NULL && renderNode != NULL)
         node = renderNode(shared());
     if (dmaFeedback.haveDevice && node != NULL)
-        answer = stat(node, &st) == 0 && st.st_rdev == dmaFeedback.device;
+        // the dri nodes are clone devices: what stat gives has per-open bits above the drm minor (seen in a VM: renderD128 stat as
+        // minor 384 in one process and 640 in the compositor), so the major and the drm minor's low byte are what name the node
+        answer = stat(node, &st) == 0 && major(st.st_rdev) == major(dmaFeedback.device) && (minor(st.st_rdev) & 0xff) == (minor(dmaFeedback.device) & 0xff);
     else
         answer = renderNodeCount() <= 1;
     if (!answer || getenv("PD_WS_TRACE") != NULL)
