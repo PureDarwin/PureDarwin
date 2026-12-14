@@ -72,6 +72,8 @@ public:
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 
     IOReturn    handleInterrupt(void *refCon, IOService *nub, int source) APPLE_KEXT_OVERRIDE;
+    IOReturn    registerInterrupt(IOService *nub, int source, void *target, IOInterruptHandler handler,
+                              void *refCon) APPLE_KEXT_OVERRIDE;
     bool        vectorCanBeShared(IOInterruptVectorNumber vectorNumber, IOInterruptVector *vector) APPLE_KEXT_OVERRIDE;
     void        initVector(IOInterruptVectorNumber vectorNumber, IOInterruptVector *vector) APPLE_KEXT_OVERRIDE;
     int         getVectorType(IOInterruptVectorNumber vectorNumber, IOInterruptVector *vector) APPLE_KEXT_OVERRIDE;
@@ -409,6 +411,23 @@ bool
 PDQcomTLMM::vectorCanBeShared(IOInterruptVectorNumber /*vectorNumber*/, IOInterruptVector * /*vector*/)
 {
     return false;
+}
+
+// the trigger type comes from the nub's own specifier. The boot-time scan can run before
+// the consumers' nubs exist, and a level pin set up as an edge never fires once it is held
+IOReturn
+PDQcomTLMM::registerInterrupt(IOService *nub, int source, void *target, IOInterruptHandler handler, void *refCon)
+{
+    OSArray *specifiers = nub != NULL ? OSDynamicCast(OSArray, nub->getProperty("IOInterruptSpecifiers")) : NULL;
+    OSData *spec = specifiers != NULL ? OSDynamicCast(OSData, specifiers->getObject((unsigned int)source)) : NULL;
+
+    if (spec != NULL && spec->getLength() >= 8) {
+        const UInt32 *cells = (const UInt32 *)spec->getBytesNoCopy();
+        if (cells[0] < fPins && !reserved(cells[0])) {
+            fFlags[cells[0]] = (UInt8)cells[1];
+        }
+    }
+    return super::registerInterrupt(nub, source, target, handler, refCon);
 }
 
 void
