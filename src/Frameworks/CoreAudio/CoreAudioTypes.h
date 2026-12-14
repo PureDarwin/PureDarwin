@@ -109,6 +109,7 @@ enum {
 enum {
     kAudioFormatFlagIsFloat = 1U << 0,
     kAudioFormatFlagIsBigEndian = 1U << 1,
+    kLinearPCMFormatFlagIsBigEndian = 1U << 1,
     kAudioFormatFlagIsSignedInteger = 1U << 2,
     kAudioFormatFlagIsPacked = 1U << 3,
     kAudioFormatFlagIsAlignedHigh = 1U << 4,
@@ -137,6 +138,12 @@ enum {
     kAudioChannelLayoutTag_UseChannelDescriptions = (0U << 16) | 0,
     kAudioChannelLayoutTag_UseChannelBitmap = (1U << 16) | 0,
     kAudioChannelLayoutTag_Mono = (100U << 16) | 1,
+    kAudioChannelLayoutTag_Quadraphonic = (108U << 16) | 4,
+    kAudioChannelLayoutTag_DVD_4 = (133U << 16) | 3,
+    kAudioChannelLayoutTag_DVD_6 = (135U << 16) | 5,
+    kAudioChannelLayoutTag_DVD_12 = (141U << 16) | 6,
+    kAudioChannelLayoutTag_WAVE_6_1 = (188U << 16) | 7,
+    kAudioChannelLayoutTag_WAVE_7_1 = (189U << 16) | 8,
     kAudioChannelLayoutTag_Stereo = (101U << 16) | 2,
     kAudioChannelLayoutTag_Unknown = 0xFFFF0000,
 };

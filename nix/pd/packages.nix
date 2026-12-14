@@ -2452,6 +2452,13 @@ in
               };
   harfbuzzNox = self.harfbuzz.override { cairo = self.cairoNox; };
   libdrmAmdgpu = self.libdrm.override { amdgpu = true; nouveau = true; radeon = true; };
+  sdl2 = callPackage ../pkgs/apps/sdl2.nix {
+    nativeMesonTools = self.nativeMesonToolsDir;
+    appleSdk = pkgs.appleSdk;
+    xkbcommon = self.xkbcommonNox;
+    mesa = self.mesaNox;
+    inherit (pkgs) fetchFromGitHub cmake ninja pkg-config;
+  };
   ffmpeg = callPackage ../pkgs/apps/ffmpeg.nix {
     nativeMesonTools = self.nativeMesonToolsDir;
     appleSdk = pkgs.appleSdk;

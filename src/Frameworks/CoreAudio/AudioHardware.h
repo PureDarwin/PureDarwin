@@ -105,6 +105,7 @@ enum {
     kAudioDevicePropertyDataSourceNameForIDCFString = 'lscn',
     kAudioDevicePropertyVolumeScalar = 'volm',
     kAudioDevicePropertyMute = 'mute',
+    kAudioDevicePropertyHogMode = 'oink',
     kAudioDevicePropertyStreamFormat = 'sfmt',
 
     kAudioStreamPropertyDirection = 'sdir',
