@@ -881,7 +881,7 @@ let
         inherit rootUUID;
         imageFileName = "puredarwin-arm64-yoga-slim7x-desktop.img";
         boardDtb = yogaDtb;
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 cpus=1 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
       imageExtraPackages = lib.attrValues imageExtraPackageSet;
@@ -2642,7 +2642,7 @@ EOF
         kc = yogaKc;
         espMB = 384;
         rootMB = 512;
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsm=1 pdmsmfb=1 gopconsole=1 cpus=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsm=1 pdmsmfb=1 gopconsole=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
         imageFileName = "puredarwin-arm64-yoga-slim7x.img";
       };
       image-arm64-yoga-slim7x-desktop = imageArm64YogaDesktopBuild;
