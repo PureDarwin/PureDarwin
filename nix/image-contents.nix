@@ -2637,7 +2637,7 @@ EOF
       });
       # image-wayland plus AppKit's sources and recipe, so pd-rebuild can rebuild AppKit inside the VM, dev only
       image-wayland-dev = imageWaylandBuild.override (old: {
-        extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle ];
+        extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle pd.ffmpeg ];
         imageFileName = "puredarwin-wayland-dev.img";
       });
       image-wayland-minimal = imageWaylandMinimalBuild;
