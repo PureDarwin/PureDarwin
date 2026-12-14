@@ -167,7 +167,9 @@ new_screen(struct swc_screen *swc)
 	screen->swc = swc;
 	wl_list_init(&screen->windows);
 	swc_screen_set_handler(swc, &screen_handler, screen);
-	active_screen = screen;
+	// new windows start on the first screen, the main display, the client then puts them where it wants
+	if (!active_screen)
+		active_screen = screen;
 }
 
 static void
