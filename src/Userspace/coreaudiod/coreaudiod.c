@@ -519,7 +519,7 @@ static bool openEngine(struct engine *e)
     else
         e->info.outputChannels = e->channels;
     e->info.latencyFrames = e->sampleOffset + 2 * PERIOD_FRAMES;
-    e->info.volume = 1.0f;
+    e->info.volume = 0.75f;
     if (!e->input)
         findControls(e);
     deviceNames(e);
@@ -687,9 +687,9 @@ static void mixClients(struct engine *e, uint64_t engineFrame)
         gain = e->info.volume * e->info.volume;
     if (!e->muteControl && e->info.mute)
         gain = 0.0f;
-    if (gain != 1.0f) {
-        for (uint32_t s = 0; s < PERIOD_FRAMES * ch; s++)
-            out[s] *= gain;
+    for (uint32_t s = 0; s < PERIOD_FRAMES * ch; s++) {
+        float v = out[s] * gain;
+        out[s] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
     }
 }
 
