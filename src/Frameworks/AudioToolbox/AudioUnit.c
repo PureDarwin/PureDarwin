@@ -91,6 +91,7 @@ struct ComponentInstanceRecord {
     volatile Boolean running;
     OSStatus lastError;
     struct propertyListener *listeners;
+    AudioDeviceID outputDevice;
     AudioDeviceIOProcID ioProc;
     AudioStreamBasicDescription device;
     AudioConverterRef converter;
@@ -143,13 +144,26 @@ static AudioStreamBasicDescription inputDeviceFormat(AudioDeviceID device)
     return f;
 }
 
-static AudioStreamBasicDescription deviceFormat(void)
+static AudioDeviceID unitOutputDevice(AudioUnit u)
+{
+    return u->outputDevice ? u->outputDevice : kPDAudioOutputDevice;
+}
+
+static Boolean deviceHasStreams(AudioDeviceID device, AudioObjectPropertyScope scope)
+{
+    AudioObjectPropertyAddress a = { kAudioDevicePropertyStreams, scope, kAudioObjectPropertyElementMain };
+    UInt32 size = 0;
+
+    return AudioObjectGetPropertyDataSize(device, &a, 0, NULL, &size) == noErr && size > 0;
+}
+
+static AudioStreamBasicDescription deviceFormat(AudioDeviceID device)
 {
     AudioStreamBasicDescription f = floatStereo(PDAudioOutputSampleRate());
     AudioObjectPropertyAddress a = { kAudioDevicePropertyStreamFormat, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
     UInt32 size = sizeof(f);
 
-    AudioObjectGetPropertyData(kPDAudioOutputDevice, &a, 0, NULL, &size, &f);
+    AudioObjectGetPropertyData(device, &a, 0, NULL, &size, &f);
     return f;
 }
 
@@ -221,7 +235,8 @@ static OSStatus allocateClientBuffers(AudioUnit u)
 // they differ, and room for the largest capture buffer
 static OSStatus initializeInput(AudioUnit u)
 {
-    u->inputDevice = defaultInputDevice();
+    if (u->inputDevice == kAudioObjectUnknown)
+        u->inputDevice = defaultInputDevice();
     if (u->inputDevice == kAudioObjectUnknown)
         return kAudioUnitErr_NoConnection;
     u->inputFormat = inputDeviceFormat(u->inputDevice);
@@ -258,7 +273,7 @@ OSStatus AudioUnitInitialize(AudioUnit u)
     }
     if (!PDAudioOutputDeviceIsPresent())
         return kAudioUnitErr_NoConnection;
-    u->device = deviceFormat();
+    u->device = deviceFormat(unitOutputDevice(u));
     err = AudioConverterNew(&u->client, &u->device, &u->converter);
     if (err != noErr)
         return kAudioUnitErr_FormatNotSupported;
@@ -279,7 +294,7 @@ OSStatus AudioUnitUninitialize(AudioUnit u)
         return kAudio_ParamError;
     AudioOutputUnitStop(u);
     if (u->ioProc)
-        AudioDeviceDestroyIOProcID(kPDAudioOutputDevice, u->ioProc);
+        AudioDeviceDestroyIOProcID(unitOutputDevice(u), u->ioProc);
     u->ioProc = NULL;
     if (u->inputProc)
         AudioDeviceDestroyIOProcID(u->inputDevice, u->inputProc);
@@ -428,7 +443,7 @@ OSStatus AudioUnitGetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         else if (element == 1)
             f = scope == kAudioUnitScope_Output && u->inputClient.mSampleRate ? u->inputClient : inputDeviceFormat(defaultInputDevice());
         else
-            f = scope == kAudioUnitScope_Input ? u->client : deviceFormat();
+            f = scope == kAudioUnitScope_Input ? u->client : deviceFormat(unitOutputDevice(u));
         memcpy(out, &f, sizeof(f));
         break;
     }
@@ -443,7 +458,12 @@ OSStatus AudioUnitGetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         break;
     }
     case kAudioOutputUnitProperty_CurrentDevice:
-        value = PDAudioOutputDeviceIsPresent() ? kPDAudioOutputDevice : kAudioObjectUnknown;
+        if (u->outputDevice)
+            value = u->outputDevice;
+        else if (u->inputDevice)
+            value = u->inputDevice;
+        else
+            value = PDAudioOutputDeviceIsPresent() ? kPDAudioOutputDevice : kAudioObjectUnknown;
         break;
     case kAudioOutputUnitProperty_EnableIO:
         value = element == 0 ? u->outputEnabled : u->inputEnabled;
@@ -589,10 +609,21 @@ OSStatus AudioUnitSetProperty(AudioUnit u, AudioUnitPropertyID id, AudioUnitScop
         else
             u->client.mSampleRate = *(const Float64 *)data;
         break;
-    case kAudioOutputUnitProperty_CurrentDevice:
-        if (value != kPDAudioOutputDevice || !PDAudioOutputDeviceIsPresent())
+    case kAudioOutputUnitProperty_CurrentDevice: {
+        Boolean hasOut = deviceHasStreams(value, kAudioObjectPropertyScopeOutput);
+        Boolean hasIn = deviceHasStreams(value, kAudioObjectPropertyScopeInput);
+        if (u->running)
+            err = kAudioUnitErr_Initialized;
+        else if (!hasOut && !hasIn)
             err = kAudioUnitErr_InvalidPropertyValue;
+        else {
+            if (hasOut)
+                u->outputDevice = value;
+            if (hasIn)
+                u->inputDevice = value;
+        }
         break;
+    }
     case kAudioOutputUnitProperty_EnableIO:
         if (u->initialized)
             err = kAudioUnitErr_Initialized;
@@ -985,9 +1016,10 @@ OSStatus AudioOutputUnitStart(AudioUnit u)
             err = AudioDeviceStart(u->inputDevice, u->inputProc);
     }
     if (err == noErr && u->outputEnabled) {
-        err = u->ioProc ? noErr : AudioDeviceCreateIOProcID(kPDAudioOutputDevice, outputProc, u, &u->ioProc);
+        AudioDeviceID dev = unitOutputDevice(u);
+        err = u->ioProc ? noErr : AudioDeviceCreateIOProcID(dev, outputProc, u, &u->ioProc);
         if (err == noErr)
-            err = AudioDeviceStart(kPDAudioOutputDevice, u->ioProc);
+            err = AudioDeviceStart(dev, u->ioProc);
     }
     u->running = err == noErr;
     pthread_mutex_unlock(&u->lock);
@@ -1011,7 +1043,7 @@ OSStatus AudioOutputUnitStop(AudioUnit u)
     AudioDeviceIOProcID proc = u->ioProc, in = u->inputProc;
     pthread_mutex_unlock(&u->lock);
     if (proc)
-        AudioDeviceStop(kPDAudioOutputDevice, proc);
+        AudioDeviceStop(unitOutputDevice(u), proc);
     if (in)
         AudioDeviceStop(u->inputDevice, in);
     notifyListeners(u, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0);
