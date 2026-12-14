@@ -794,6 +794,24 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	return ok;
 }
 
+
+// SMJobBless and AuthorizationExecuteWithPrivileges always fail here: no privileged helper installer and no code
+// signature check to tie a helper to its app, so granting the right that asks for them achieves nothing
+static int
+right_unusable(const char *right)
+{
+	static const char *const unusable[] = {
+		"com.apple.ServiceManagement.blesshelper",
+		"system.privilege.admin",
+	};
+
+	for (size_t i = 0; i < sizeof(unusable) / sizeof(unusable[0]); i++) {
+		if (strcmp(right, unusable[i]) == 0)
+			return 1;
+	}
+	return 0;
+}
+
 static void
 op_authorize(int fd, const peer *p, request *m)
 {
@@ -824,6 +842,15 @@ op_authorize(int fd, const peer *p, request *m)
 		return;
 	}
 	fprintf(stderr, "pdauthd: uid %u pid %d asks for %d right(s), first %s\n", p->uid, p->pid, nrights, rights[0]);
+	// rights nothing on this system can use, refused before any dialog so nobody types a password for nothing
+	for (int i = 0; i < nrights; i++) {
+		if (right_unusable(rights[i])) {
+			fprintf(stderr, "pdauthd: refused %s to uid %u pid %d without a dialog, nothing here can use it\n",
+			    rights[i], p->uid, p->pid);
+			reply(fd, "denied", NULL, NULL);
+			return;
+		}
+	}
 
 	int ok = 0, cancelled = 0;
 	const char *user = get(m, "user"), *pass = get(m, "password");
