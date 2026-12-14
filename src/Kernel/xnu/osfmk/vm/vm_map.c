@@ -19548,6 +19548,28 @@ vm_map_set_tpro_range(
 }
 
 /*
+ * PureDarwin: a task run by the PDPolyglot runtime needs the x86_64 commpage at
+ * 0x7fffffe00000, past MACH_VM_MAX_ADDRESS on arm64. The 16K kernels translate
+ * 47 bits of user VA (T0SZ 17), in 4K maps too, so the map can grow to cover it.
+ */
+void
+vm_map_pdpolyglot_extend(
+	vm_map_t map)
+{
+#if defined(__arm64__) && __ARM_16K_PG__ && !__ARM64_PMAP_SUBPAGE_L1__
+	const vm_map_offset_t pdpolyglot_max = 0x00007FFFFFE02000ULL;
+
+	vm_map_ilk_lock(map);
+	if (map->max_offset < pdpolyglot_max) {
+		map->max_offset = pdpolyglot_max;
+	}
+	vm_map_ilk_unlock(map);
+#else
+	(void)map;
+#endif
+}
+
+/*
  * Expand the maximum size of an existing map.
  */
 void

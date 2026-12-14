@@ -1131,6 +1131,10 @@ extern void             vm_map_set_extra_jumbo(
 extern void             vm_map_set_jit_entitled(
 	vm_map_t                map);
 
+/* PureDarwin: open the top of the 47-bit user range for an x86_64 commpage */
+extern void             vm_map_pdpolyglot_extend(
+	vm_map_t                map);
+
 extern void             vm_map_set_max_addr(
 	vm_map_t                map,
 	vm_map_offset_t         new_max_offset,

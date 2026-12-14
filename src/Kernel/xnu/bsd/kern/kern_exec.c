@@ -736,6 +736,42 @@ exec_shell_imgact(struct image_params *imgp)
 	return -3;
 }
 
+#if defined(__arm64__)
+/*
+ * PureDarwin PDPolyglot: with the pdpolyglot=1 boot-arg, an x86_64 Mach-O that no
+ * arm64 slice can stand in for is run by the translator, the way a "#!" script
+ * is run by its interpreter: argv becomes [runtime, path, argv[1..]].
+ */
+#define PDPOLYGLOT_RUNTIME_PATH "/usr/libexec/pdpolyglot/runtime"
+
+static int pdpolyglot_enabled = -1;
+
+static bool
+pdpolyglot_redirect(struct image_params *imgp)
+{
+	if (pdpolyglot_enabled < 0) {
+		int arg = 0;
+		pdpolyglot_enabled = (PE_parse_boot_argn("pdpolyglot", &arg, sizeof(arg)) && arg != 0) ? 1 : 0;
+	}
+	if (!pdpolyglot_enabled ||
+	    imgp->ip_origcputype != CPU_TYPE_X86_64 ||
+	    (imgp->ip_flags & IMGPF_INTERPRET) != 0) {
+		return false;
+	}
+
+	imgp->ip_flags |= IMGPF_INTERPRET | IMGPF_PDPOLYGLOT;
+	imgp->ip_interp_sugid_fd = -1;
+	/* the runtime is graded as a fresh arm64 image */
+	imgp->ip_origcputype = 0;
+	imgp->ip_origcpusubtype = 0;
+	strlcpy(imgp->ip_interp_buffer, PDPOLYGLOT_RUNTIME_PATH, sizeof(imgp->ip_interp_buffer));
+
+	exec_reset_save_path(imgp);
+	exec_save_path(imgp, CAST_USER_ADDR_T(imgp->ip_interp_buffer), UIO_SYSSPACE, NULL);
+	return true;
+}
+#endif /* __arm64__ */
+
 
 
 /*
@@ -2016,6 +2052,12 @@ exec_mach_imgact(struct image_params *imgp)
 grade:
 	if (!grade_binary(imgp->ip_origcputype, imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK,
 	    imgp->ip_origcpusubtype & CPU_SUBTYPE_MASK, TRUE)) {
+#if defined(__arm64__)
+		if (pdpolyglot_redirect(imgp)) {
+			error = -3;
+			goto bad;
+		}
+#endif /* __arm64__ */
 		error = EBADARCH;
 		goto bad;
 	}
@@ -2100,6 +2142,12 @@ grade:
 	}
 
 	assert(imgp->ip_free_map == NULL);
+
+#if defined(__arm64__)
+	if (imgp->ip_flags & IMGPF_PDPOLYGLOT) {
+		vm_map_pdpolyglot_extend(map);
+	}
+#endif /* __arm64__ */
 
 	/*
 	 * ERROR RECOVERY
@@ -2304,6 +2352,12 @@ grade:
 
 #if CONFIG_ROSETTA
 	if (imgp->ip_flags & IMGPF_ROSETTA) {
+		OSBitOrAtomic(P_TRANSLATED, &p->p_flag);
+	} else if (p->p_flag & P_TRANSLATED) {
+		OSBitAndAtomic(~P_TRANSLATED, &p->p_flag);
+	}
+#elif defined(__arm64__)
+	if (imgp->ip_flags & IMGPF_PDPOLYGLOT) {
 		OSBitOrAtomic(P_TRANSLATED, &p->p_flag);
 	} else if (p->p_flag & P_TRANSLATED) {
 		OSBitAndAtomic(~P_TRANSLATED, &p->p_flag);

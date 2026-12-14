@@ -352,6 +352,20 @@ machine_task_process_signature(
 	if (platform == PLATFORM_MACOS && sdk < sdk_version(13, 0, 0)) {
 		task->preserve_x18_always = true;
 	}
+
+#if !CONFIG_ROSETTA
+	/*
+	 * PureDarwin PDPolyglot: FEXCore allocates x18 in the code it generates, so a
+	 * translated task keeps it across exceptions and context switches, as the
+	 * CONFIG_ROSETTA path does in machine_thread_state_initialize.
+	 */
+	{
+		extern boolean_t proc_is_translated(struct proc *p);
+		if (proc_is_translated(get_bsdtask_info(task))) {
+			task->preserve_x18_always = true;
+		}
+	}
+#endif /* !CONFIG_ROSETTA */
 #else /* !__ARM_KERNEL_PROTECT__ */
 	if (x18_entitled || x18_entitled_always) {
 		/*
