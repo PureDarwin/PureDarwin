@@ -1,9 +1,8 @@
-// AudioFormat.c - format and channel layout queries for linear PCM, and the file stream parser
+// AudioFormat.c - format and channel layout queries for linear PCM and compressed audio, plus file stream stubs
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// no compressed codec or container parser exists here, so those report their unsupported errors
-
 #include <AudioToolbox/AudioToolbox.h>
+#include "PDAudioCodec.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,50 +20,153 @@ static UInt32 channelsInLayout(const AudioChannelLayout *l)
     return AudioChannelLayoutTag_GetNumberOfChannels(l->mChannelLayoutTag);
 }
 
+static OSStatus fillFormatInfo(AudioStreamBasicDescription *f)
+{
+    if (f->mFormatID == kAudioFormatLinearPCM) {
+        if (f->mBitsPerChannel == 0)
+            f->mBitsPerChannel = (f->mFormatFlags & kAudioFormatFlagIsFloat) ? 32 : 16;
+        UInt32 sample = f->mBitsPerChannel / 8;
+        f->mFramesPerPacket = 1;
+        if (f->mBytesPerFrame == 0)
+            f->mBytesPerFrame = (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) ? sample : sample * f->mChannelsPerFrame;
+        f->mBytesPerPacket = f->mBytesPerFrame;
+        return noErr;
+    }
+    if (pd_is_supported_compressed_format(f->mFormatID)) {
+        pd_fill_compressed_asbd(f);
+        return noErr;
+    }
+    return kAudioFormatUnsupportedDataFormatError;
+}
+
 // a property's size for its specifier, and its value when out is given
 static OSStatus formatProperty(AudioFormatPropertyID id, UInt32 specSize, const void *spec, UInt32 *size, void *out)
 {
     switch (id) {
     case kAudioFormatProperty_FormatInfo: {
-        if (spec == NULL || specSize < sizeof(AudioStreamBasicDescription))
+        *size = sizeof(AudioStreamBasicDescription);
+        // Apple's API passes the partial ASBD in out (with spec == NULL, specSize == 0) and updates it in-place;
+        // also accept callers that pass the ASBD in spec.
+        if (spec != NULL) {
+            if (specSize < sizeof(AudioStreamBasicDescription))
+                return kAudioFormatBadSpecifierSizeError;
+            AudioStreamBasicDescription f = *(const AudioStreamBasicDescription *)spec;
+            OSStatus err = fillFormatInfo(&f);
+            if (err != noErr)
+                return err;
+            if (out)
+                memcpy(out, &f, sizeof(f));
+            return noErr;
+        }
+        if (specSize != 0)
             return kAudioFormatBadSpecifierSizeError;
-        AudioStreamBasicDescription f = *(const AudioStreamBasicDescription *)spec;
-        *size = sizeof(f);
-        if (f.mFormatID != kAudioFormatLinearPCM)
-            return kAudioFormatUnsupportedDataFormatError;
-        if (f.mBitsPerChannel == 0)
-            f.mBitsPerChannel = (f.mFormatFlags & kAudioFormatFlagIsFloat) ? 32 : 16;
-        UInt32 sample = f.mBitsPerChannel / 8;
-        f.mFramesPerPacket = 1;
-        if (f.mBytesPerFrame == 0)
-            f.mBytesPerFrame = (f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) ? sample : sample * f.mChannelsPerFrame;
-        f.mBytesPerPacket = f.mBytesPerFrame;
-        if (out)
+        if (out != NULL) {
+            AudioStreamBasicDescription f = *(const AudioStreamBasicDescription *)out;
+            OSStatus err = fillFormatInfo(&f);
+            if (err != noErr)
+                return err;
             memcpy(out, &f, sizeof(f));
+        }
         return noErr;
     }
-    case kAudioFormatProperty_FormatIsVBR:
+    case kAudioFormatProperty_FormatIsVBR: {
+        if (spec == NULL || specSize < sizeof(AudioStreamBasicDescription))
+            return kAudioFormatBadSpecifierSizeError;
+        const AudioStreamBasicDescription *f = spec;
+        *size = sizeof(UInt32);
+        if (f->mFormatID == kAudioFormatLinearPCM) {
+            if (out)
+                *(UInt32 *)out = 0;
+            return noErr;
+        }
+        if (pd_is_supported_compressed_format(f->mFormatID)) {
+            if (out)
+                *(UInt32 *)out = (f->mBytesPerPacket == 0) ? 1 : 0;
+            return noErr;
+        }
+        return kAudioFormatUnsupportedDataFormatError;
+    }
     case kAudioFormatProperty_FormatIsExternallyFramed: {
         if (spec == NULL || specSize < sizeof(AudioStreamBasicDescription))
             return kAudioFormatBadSpecifierSizeError;
         const AudioStreamBasicDescription *f = spec;
         *size = sizeof(UInt32);
-        if (f->mFormatID != kAudioFormatLinearPCM)
-            return kAudioFormatUnsupportedDataFormatError;
+        if (f->mFormatID == kAudioFormatLinearPCM || f->mFormatID == kAudioFormatMPEGLayer3) {
+            if (out)
+                *(UInt32 *)out = 0;
+            return noErr;
+        }
+        if (pd_is_supported_compressed_format(f->mFormatID)) {
+            if (out)
+                *(UInt32 *)out = 1;
+            return noErr;
+        }
+        return kAudioFormatUnsupportedDataFormatError;
+    }
+    case kAudioFormatProperty_DecodeFormatIDs: {
+        static const UInt32 kDecodeIds[] = {
+            kAudioFormatLinearPCM,
+            kAudioFormatMPEG4AAC,
+            kAudioFormatMPEG4AAC_HE,
+            kAudioFormatMPEG4AAC_HE_V2,
+            kAudioFormatMPEGLayer3,
+            kAudioFormatOpus,
+            kAudioFormatFLAC,
+            kAudioFormatAppleLossless,
+            kAudioFormatAC3,
+            kAudioFormatEnhancedAC3
+        };
+        *size = sizeof(kDecodeIds);
         if (out)
-            *(UInt32 *)out = 0;
+            memcpy(out, kDecodeIds, sizeof(kDecodeIds));
         return noErr;
     }
-    case kAudioFormatProperty_DecodeFormatIDs:
     case kAudioFormatProperty_EncodeFormatIDs:
         *size = sizeof(UInt32);
         if (out)
             *(UInt32 *)out = kAudioFormatLinearPCM;
         return noErr;
     case kAudioFormatProperty_FormatList:
-    case kAudioFormatProperty_OutputFormatList:
-        // the specifier is a compressed format's cookie, and no codec reads one
-        return kAudioFormatUnsupportedDataFormatError;
+    case kAudioFormatProperty_OutputFormatList: {
+        if (spec == NULL || specSize < sizeof(AudioFormatInfo))
+            return kAudioFormatBadSpecifierSizeError;
+        const AudioFormatInfo *fi = (const AudioFormatInfo *)spec;
+        AudioFormatListItem item;
+        memset(&item, 0, sizeof(item));
+        item.mASBD = fi->mASBD;
+
+        if (item.mASBD.mFormatID == kAudioFormatMPEG4AAC ||
+            item.mASBD.mFormatID == kAudioFormatMPEG4AAC_HE ||
+            item.mASBD.mFormatID == kAudioFormatMPEG4AAC_HE_V2 ||
+            item.mASBD.mFormatID == kAudioFormatMPEG4AAC_LD ||
+            item.mASBD.mFormatID == kAudioFormatMPEG4AAC_ELD) {
+            pd_aac_info_t aac;
+            if (fi->mMagicCookie && fi->mMagicCookieSize >= 2 &&
+                pd_parse_aac_cookie((const uint8_t *)fi->mMagicCookie, fi->mMagicCookieSize, &aac)) {
+                item.mASBD.mFormatID = aac.formatID;
+                item.mASBD.mSampleRate = aac.sampleRate;
+                item.mASBD.mChannelsPerFrame = aac.channels;
+                item.mASBD.mFramesPerPacket = aac.framesPerPacket;
+                item.mASBD.mBytesPerPacket = 0;
+                item.mASBD.mBytesPerFrame = 0;
+                item.mASBD.mBitsPerChannel = 0;
+            } else {
+                pd_fill_compressed_asbd(&item.mASBD);
+            }
+        } else if (pd_is_supported_compressed_format(item.mASBD.mFormatID)) {
+            pd_fill_compressed_asbd(&item.mASBD);
+        } else if (item.mASBD.mFormatID == kAudioFormatLinearPCM) {
+            fillFormatInfo(&item.mASBD);
+        } else {
+            return kAudioFormatUnsupportedDataFormatError;
+        }
+
+        item.mChannelLayoutTag = pd_channel_layout_tag_for_count(item.mASBD.mChannelsPerFrame);
+        *size = sizeof(AudioFormatListItem);
+        if (out)
+            memcpy(out, &item, sizeof(item));
+        return noErr;
+    }
     case kAudioFormatProperty_ChannelLayoutForTag: {
         if (spec == NULL || specSize < sizeof(AudioChannelLayoutTag))
             return kAudioFormatBadSpecifierSizeError;
@@ -120,6 +222,18 @@ OSStatus AudioFormatGetProperty(AudioFormatPropertyID id, UInt32 specSize, const
     UInt32 size = 0;
     if (ioSize == NULL)
         return kAudio_ParamError;
+    // FormatInfo with spec == NULL is an in-out property: read the caller's ASBD from out and update it in-place
+    if (id == kAudioFormatProperty_FormatInfo && spec == NULL && specSize == 0) {
+        if (out == NULL || *ioSize < sizeof(AudioStreamBasicDescription))
+            return kAudioFormatBadPropertySizeError;
+        AudioStreamBasicDescription f = *(const AudioStreamBasicDescription *)out;
+        OSStatus err = fillFormatInfo(&f);
+        if (err != noErr)
+            return err;
+        memcpy(out, &f, sizeof(f));
+        *ioSize = sizeof(f);
+        return noErr;
+    }
     OSStatus err = formatProperty(id, specSize, spec, &size, NULL);
     if (err != noErr)
         return err;
@@ -128,11 +242,13 @@ OSStatus AudioFormatGetProperty(AudioFormatPropertyID id, UInt32 specSize, const
     void *buffer = calloc(1, size);
     if (buffer == NULL)
         return kAudio_MemFullError;
-    formatProperty(id, specSize, spec, &size, buffer);
-    memcpy(out, buffer, size);
+    err = formatProperty(id, specSize, spec, &size, buffer);
+    if (err == noErr) {
+        memcpy(out, buffer, size);
+        *ioSize = size;
+    }
     free(buffer);
-    *ioSize = size;
-    return noErr;
+    return err;
 }
 
 // the parser accepts a stream, then finds no container it can read in the bytes

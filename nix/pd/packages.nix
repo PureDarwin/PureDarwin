@@ -190,6 +190,7 @@ in
   };
   fluidSoundfont = callPackage ../pkgs/base/fluid-soundfont.nix { };
   audiotoolbox = callPackage ../pkgs/apple/audiotoolbox.nix {
+    ffmpegHeaders = pkgs.ffmpeg.dev;
     src = ../../src/Frameworks/AudioToolbox;
     coreAudioSrc = ../../src/Frameworks/CoreAudio;
   };

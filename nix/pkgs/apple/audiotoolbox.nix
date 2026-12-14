@@ -9,6 +9,7 @@
 , libobjc
 , src
 , coreAudioSrc
+, ffmpegHeaders ? null
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
@@ -41,7 +42,7 @@ stdenv.mkDerivation {
     done
     ln -s ${corefoundation}/include cf-headers/CoreFoundation
 
-    CFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -Iinclude -Icf-headers -I${libSystem}/usr/include"
+    CFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -Iinclude -Icf-headers -I${libSystem}/usr/include ${lib.optionalString (ffmpegHeaders != null) "-I${ffmpegHeaders}/include -DPD_HAVE_LIBAVCODEC_HEADERS=1"}"
     LDFLAGS="-fuse-ld=${nativeLd}/bin/ld -nostdlib -isysroot $SDK -mmacosx-version-min=26.5 \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -L. \

@@ -104,6 +104,13 @@ enum {
     kAudioFormatMPEGLayer3 = '.mp3',
     kAudioFormatOpus = 'opus',
     kAudioFormatFLAC = 'flac',
+    kAudioFormatAppleLossless = 'alac',
+    kAudioFormatMPEG4AAC_HE = 'aach',
+    kAudioFormatMPEG4AAC_LD = 'aacl',
+    kAudioFormatMPEG4AAC_ELD = 'aace',
+    kAudioFormatMPEG4AAC_HE_V2 = 'aacp',
+    kAudioFormatAC3 = 'ac-3',
+    kAudioFormatEnhancedAC3 = 'ec-3',
 };
 
 enum {
@@ -144,6 +151,11 @@ enum {
     kAudioChannelLayoutTag_DVD_12 = (141U << 16) | 6,
     kAudioChannelLayoutTag_WAVE_6_1 = (188U << 16) | 7,
     kAudioChannelLayoutTag_WAVE_7_1 = (189U << 16) | 8,
+    kAudioChannelLayoutTag_MPEG_3_0_A = (113U << 16) | 3,
+    kAudioChannelLayoutTag_MPEG_4_0_A = (115U << 16) | 4,
+    kAudioChannelLayoutTag_MPEG_5_0_A = (117U << 16) | 5,
+    kAudioChannelLayoutTag_MPEG_5_1_A = (121U << 16) | 6,
+    kAudioChannelLayoutTag_MPEG_7_1_A = (126U << 16) | 8,
     kAudioChannelLayoutTag_Stereo = (101U << 16) | 2,
     kAudioChannelLayoutTag_Unknown = 0xFFFF0000,
 };

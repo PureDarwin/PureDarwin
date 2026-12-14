@@ -397,6 +397,22 @@ enum {
     kAudioFormatUnknownFormatError = '!fmt',
 };
 
+typedef struct AudioFormatInfo {
+    AudioStreamBasicDescription mASBD;
+    const void *mMagicCookie;
+    UInt32 mMagicCookieSize;
+} AudioFormatInfo;
+
+typedef struct AudioFormatListItem {
+    AudioStreamBasicDescription mASBD;
+    AudioChannelLayoutTag mChannelLayoutTag;
+} AudioFormatListItem;
+
+typedef struct AudioConverterPrimeInfo {
+    UInt32 leadingFrames;
+    UInt32 trailingFrames;
+} AudioConverterPrimeInfo;
+
 OSStatus AudioFormatGetPropertyInfo(AudioFormatPropertyID inPropertyID, UInt32 inSpecifierSize, const void *inSpecifier,
                                     UInt32 *outPropertyDataSize);
 OSStatus AudioFormatGetProperty(AudioFormatPropertyID inPropertyID, UInt32 inSpecifierSize, const void *inSpecifier,

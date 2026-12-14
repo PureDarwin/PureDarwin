@@ -1250,7 +1250,7 @@ let
         # the same desktop session as image-wayland-minimal, over the full userland
         # the minimal built-in browser Web on WebKitGTK, only here where the GTK stack is
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet ++ waylandDesktopPackages
-          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd.web ]);
+          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd.web pd.sdl2 pd.ffmpeg ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
@@ -2648,7 +2648,7 @@ EOF
       });
       # image-wayland plus AppKit's sources and recipe, so pd-rebuild can rebuild AppKit inside the VM, dev only
       image-wayland-dev = imageWaylandBuild.override (old: {
-        extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle pd.sdl2 pd.ffmpeg ];
+        extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle ];
         imageFileName = "puredarwin-wayland-dev.img";
       });
       image-wayland-minimal = imageWaylandMinimalBuild;
