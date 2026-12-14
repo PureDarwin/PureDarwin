@@ -88,8 +88,13 @@ static int hasCPURenderer(const char *renderer)
 }
 
 // auto without anything a GPU needs is answered before any library is loaded: no usable render node, or software rendering asked for
+// With more than one render node auto draws on the CPU too: surfaceless EGL takes the first node, which need not be the GPU the
+// compositor draws on, and a window's dma-buf from the other GPU made the compositor's submissions fail (amdgpu EBUSY, Mesa aborts).
+// PD_O2_BACKEND=gles still draws on the GPU there
 static int plausibleGPU(void)
 {
+    int nodes = 0;
+
     if (getenv("LIBGL_ALWAYS_SOFTWARE") != NULL || getenv("GALLIUM_DRIVER") != NULL)
         return 0;
     for (int i = 128; i < 136; i++) {
@@ -97,9 +102,13 @@ static int plausibleGPU(void)
 
         snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
         if (access(path, R_OK | W_OK) == 0)
-            return 1;
+            nodes++;
     }
-    return 0;
+    if (nodes > 1) {
+        refuse("%s render nodes, the first may not be the compositor's GPU", nodes > 2 ? "several" : "two");
+        return 0;
+    }
+    return nodes == 1;
 }
 
 static int openDevice(void)
