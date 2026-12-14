@@ -449,8 +449,40 @@ pd_fb_drop_silent_outputs(void)
 	mutex_unlock(&pdfb.client->modeset_mutex);
 }
 
+static bool
+pd_fb_internal_type(int type)
+{
+	return type == DRM_MODE_CONNECTOR_eDP || type == DRM_MODE_CONNECTOR_LVDS ||
+	    type == DRM_MODE_CONNECTOR_DSI;
+}
+
+// a lit output with a monitor behind it: connected with an EDID, or a built-in panel. An output that
+// is lit only because nothing better was found (status unknown, or no EDID) does not count
+static bool
+pd_fb_has_real_display(void)
+{
+	struct drm_mode_set *modeset;
+	bool found = false;
+
+	mutex_lock(&pdfb.client->modeset_mutex);
+	drm_client_for_each_modeset(modeset, pdfb.client) {
+		struct drm_connector *connector;
+
+		if (modeset->mode == NULL || modeset->num_connectors == 0)
+			continue;
+		connector = modeset->connectors[0];
+		if (connector->status == connector_status_connected &&
+		    (connector->edid_blob_ptr != NULL || pd_fb_internal_type(connector->connector_type)))
+			found = true;
+	}
+	mutex_unlock(&pdfb.client->modeset_mutex);
+	return found;
+}
+
+// strict leaves the device dark unless a real display is there, so a gpu with only a phantom
+// output does not take the screens from one with a monitor
 static int
-pd_fb_probe_and_light(void)
+pd_fb_probe_and_light(bool strict)
 {
 	struct drm_mode_set *modeset, *lit;
 	struct drm_display_mode *mode;
@@ -489,6 +521,10 @@ pd_fb_probe_and_light(void)
 	if (modeset == NULL) {
 		// this line becomes the handover reason IOGOPFramebuffer prints
 		drm_info(pdfb.dev, "no connected display: %s\n", summary);
+		return -ENODEV;
+	}
+	if (strict && !pd_fb_has_real_display()) {
+		drm_info(pdfb.dev, "pdfb: no monitor answered here (%s), trying the other gpus first\n", summary);
 		return -ENODEV;
 	}
 
@@ -555,7 +591,7 @@ pd_fb_hotplug(struct drm_client_dev *client)
 		return 0;
 	}
 	// the probe rebuilds the modesets, the old buffers stay until the new commit
-	ret = pd_fb_probe_and_light();
+	ret = pd_fb_probe_and_light(false);
 	count = pdfb.ndisplays;
 	mutex_unlock(&pdfb.lock);
 	drm_info(pdfb.dev, "pdfb: connector change handled (%d)\n", ret);
@@ -584,20 +620,26 @@ pd_amdgpu_fb_setup(struct pd_drm_fb_info *info)
 		mutex_unlock(&pdfb.lock);
 		return -EBUSY;
 	}
-	// the first device with a connected display wins, the monitors may sit on any of them
-	for (int i = 0; i < pd_fb_ndevs; i++) {
-		if (!pd_fb_client_inited[i]) {
-			if (drm_client_init(pd_fb_devs[i], &pd_fb_clients[i], "pdfb", &pd_fb_client_funcs) != 0)
+	// the first device with a monitor wins, the monitors may sit on any of them: an apu's output that
+	// claims a display without an EDID must not beat the discrete card's monitor, so the first pass
+	// takes only a real display and the second any lit output, as before
+	for (int i = 0; ret != 0 && i < 2 * pd_fb_ndevs; i++) {
+		int dev = i % pd_fb_ndevs;
+
+		// one device is the same either way, its second pass would only probe it again
+		if (pd_fb_ndevs == 1 && i == 1)
+			break;
+		if (!pd_fb_client_inited[dev]) {
+			if (drm_client_init(pd_fb_devs[dev], &pd_fb_clients[dev], "pdfb", &pd_fb_client_funcs) != 0)
 				continue;
-			pd_fb_client_inited[i] = true;
+			pd_fb_client_inited[dev] = true;
 		}
-		pdfb.dev = pd_fb_devs[i];
-		pdfb.client = &pd_fb_clients[i];
-		ret = pd_fb_probe_and_light();
+		pdfb.dev = pd_fb_devs[dev];
+		pdfb.client = &pd_fb_clients[dev];
+		ret = pd_fb_probe_and_light(pd_fb_ndevs > 1 && i < pd_fb_ndevs);
 		if (ret == 0) {
 			pdfb.client_ready = true;
 			registering = true;
-			break;
 		}
 	}
 	if (ret == 0)
@@ -850,7 +892,30 @@ pd_amdgpu_fb_export_fd(int display, int index, int *fd)
 	return 0;
 }
 
+static int
+pd_amdgpu_fb_connector(int display, struct pd_drm_fb_connector *out)
+{
+	struct pd_fb_display *d;
+	int ret = -ENODEV;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d != NULL && d->lit && d->nsets > 0 && d->sets[0]->num_connectors > 0) {
+		struct drm_connector *connector = d->sets[0]->connectors[0];
+
+		memset(out, 0, sizeof(*out));
+		snprintf(out->type, sizeof(out->type), "%s", drm_get_connector_type_name(connector->connector_type));
+		out->connected = connector->status == connector_status_connected;
+		out->edid = connector->edid_blob_ptr != NULL;
+		out->internal = pd_fb_internal_type(connector->connector_type);
+		ret = 0;
+	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
 static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
+	.connector = pd_amdgpu_fb_connector,
 	.setup = pd_amdgpu_fb_setup,
 	.display_count = pd_amdgpu_fb_display_count,
 	.on_screen = pd_amdgpu_fb_on_screen,

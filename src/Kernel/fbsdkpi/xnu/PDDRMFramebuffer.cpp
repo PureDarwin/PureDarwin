@@ -126,6 +126,14 @@ PDDRMFramebuffer::start(IOService *provider)
 	}
 	PDDRM_FB_LOG("PDDRMFramebuffer: display %d %ux%u@%u pitch %u at phys 0x%llx, %d modes\n", fDisplay,
 		fInfo.width, fInfo.height, fInfo.refresh, fInfo.pitch, fInfo.phys, pd_drm_fb->mode_count(fDisplay));
+	// neuswc picks the framebuffer with a monitor behind it when there are several gpus
+	struct pd_drm_fb_connector connector;
+	if (pd_drm_fb->connector != NULL && pd_drm_fb->connector(fDisplay, &connector) == 0) {
+		setProperty("PDDisplayConnectorType", connector.type);
+		setProperty("PDDisplayConnected", connector.connected != 0);
+		setProperty("PDDisplayEDID", connector.edid != 0);
+		setProperty("PDDisplayInternal", connector.internal != 0);
+	}
 	registerService();
 	if (fDisplay == 0)
 		spawnDisplays();
