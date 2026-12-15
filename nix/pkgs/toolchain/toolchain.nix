@@ -31,16 +31,7 @@ let
   # (A10), which is ARMv8.0 and traps those as undefined instructions: the
   # symptom is SIGILL in the first process to execute one. Note -march=armv8-a
   # does NOT prevent this on Apple targets; only -mcpu does.
-  #
-  # On x86_64 clang's Darwin default is Penryn, so plain C gets auto-vectorised with SSE4.1
-  # (pextrb in dyld's memset was the first hit). Bobcat, K8, K10 and pre-Penryn Core 2 have no
-  # SSE4.1 and died with SIGILL in dyld before launchd ran. x86-64 is SSE2 only, code that wants
-  # more checks the CPU at run time. An explicit -march later on the command line still wins. -mcx16
-  # keeps 16-byte atomics inline (libobjc needs them), every x86_64 Mac and PD target has cmpxchg16b.
-  baselineCpu = if lib.hasPrefix "arm64-" clangTarget then [ "-mcpu=apple-a10" ]
-    else if lib.hasPrefix "x86_64-" clangTarget then [ "-march=x86-64" "-mcx16" ]
-    else [ ];
-  baselineArch = builtins.head (lib.splitString "-" clangTarget);
+  baselineCpu = if lib.hasPrefix "arm64-" clangTarget then [ "-mcpu=apple-a10" ] else [ ];
 
   platformDefine = if lib.hasPrefix "arm64-" clangTarget || lib.hasPrefix "riscv64-" clangTarget then [ "-DXNU_PLATFORM_MacOSX=1" ] else [ ];
 
@@ -83,7 +74,7 @@ let
       # outright for a target it does not apply to. mig preprocesses its .defs
       # with -arch x86_64 whatever the real target is, so this is not
       # hypothetical.
-      if [ "$prev" = -arch ] && [ "$a" != ${baselineArch} ]; then
+      if [ "$prev" = -arch ] && [ "$a" != arm64 ]; then
         cpu=()
       fi
       prev="$a"
