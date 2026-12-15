@@ -174,6 +174,7 @@ let
   ];
   coreServicesSource = sourceWith "puredarwin-coreservices-source" [
     "src/Libraries/CoreServices"
+    "src/Frameworks/CFNetwork"
   ];
   securitySource = stripOsfmkImpl (sourceWith "puredarwin-security-source"
     (libSystemSourcePaths ++ [

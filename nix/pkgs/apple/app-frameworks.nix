@@ -43,7 +43,7 @@
 let
   frameworks = [ "CoreMedia" "UniformTypeIdentifiers" "ImageIO" "UserNotifications" "ScreenCaptureKit" "GameKit" "ModelIO"
     "VideoToolbox" "AVFoundation" "MediaPlayer" "CoreMIDI" "AuthenticationServices" "LocalAuthentication" "CoreLocation"
-    "Vision" "ServiceManagement" "IOBluetooth" "Accessibility" "AddressBook" "CFNetwork" "GSS" "ColorSync" "WebKit"
+    "Vision" "ServiceManagement" "IOBluetooth" "Accessibility" "AddressBook" "GSS" "ColorSync" "WebKit"
     "GameController" "ForceFeedback" "OpenAL" "CoreHaptics" "Accelerate" "AVFAudio" "CoreBluetooth" "CoreImage" "CoreMediaIO" "CoreML"
     "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "ImageCaptureCore" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
     "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" "CloudKit"
@@ -144,11 +144,6 @@ stdenv.mkDerivation {
       -lCoreFoundation -lobjc -lSystem -o AVFoundation
     $CC $CFLAGS -x objective-c -c ${srcs.MediaPlayer}/MediaPlayer.m -o MediaPlayer.o
     $CC $LDFLAGS $(fw MediaPlayer) MediaPlayer.o -lFoundation -lCoreFoundation -lobjc -lSystem -o MediaPlayer
-    # CFNetwork: the proxy API, over SystemConfiguration's proxy settings, and Foundation's URL loading classes re-exported
-    $CC $CFLAGS -c ${srcs.CFNetwork}/CFProxySupport.c -o CFProxySupport.o
-    $CC $CFLAGS -c ${srcs.CFNetwork}/CFHTTPMessage.c -o CFHTTPMessage.o
-    $CC $LDFLAGS $(fw CFNetwork) CFProxySupport.o CFHTTPMessage.o -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib \
-      -lCoreFoundation -lSystem -o CFNetwork
     # GSS: no security mechanisms, ColorSync: display UUIDs, WebKit: views that load nothing
     $CC $CFLAGS -c ${srcs.GSS}/GSS.c -o GSS.o
     $CC $LDFLAGS $(fw GSS) GSS.o -lSystem -o GSS

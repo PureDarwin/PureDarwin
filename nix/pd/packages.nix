@@ -49,7 +49,6 @@ in
     srcs = {
                     CoreMedia = ../../src/Frameworks/CoreMedia;
                     UniformTypeIdentifiers = ../../src/Frameworks/UniformTypeIdentifiers;
-                    CFNetwork = ../../src/Frameworks/CFNetwork;
                     GSS = ../../src/Frameworks/GSS;
                     ColorSync = ../../src/Frameworks/ColorSync;
                     WebKit = ../../src/Frameworks/WebKit;
