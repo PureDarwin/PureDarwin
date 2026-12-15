@@ -11,8 +11,14 @@
 
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
+#include <glib-unix.h>
 #include <mach-o/dyld.h>
+#include <libproc.h>
+#include <errno.h>
 #include <limits.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -917,6 +923,49 @@ static Window *window_new(gboolean private_window)
     return w;
 }
 
+/*
+ * WebKitGTK's network and web processes notice the UI process going away when
+ * their IPC socket reports a hangup. On xnu that socket is a datagram pair
+ * (AF_UNIX has no SOCK_SEQPACKET), which never reports one, so they would live
+ * on, reparented to launchd. Quitting ends them here instead.
+ */
+static void end_children(void)
+{
+    pid_t pids[64];
+    int n = proc_listchildpids(getpid(), pids, sizeof(pids)), i, tries;
+
+    if (n <= 0)
+        return;
+    if (n > (int)G_N_ELEMENTS(pids))
+        n = G_N_ELEMENTS(pids);
+    for (i = 0; i < n; i++)
+        kill(pids[i], SIGTERM);
+    for (tries = 0; tries < 20; tries++) {
+        int left = 0;
+        for (i = 0; i < n; i++) {
+            if (!pids[i])
+                continue;
+            if (waitpid(pids[i], NULL, WNOHANG) != 0 || (kill(pids[i], 0) && errno == ESRCH))
+                pids[i] = 0;
+            else
+                left++;
+        }
+        if (!left)
+            return;
+        g_usleep(50000);
+    }
+    for (i = 0; i < n; i++)
+        if (pids[i])
+            kill(pids[i], SIGKILL);
+}
+
+static gboolean on_quit_signal(gpointer data)
+{
+    (void)data;
+    gtk_main_quit();
+    return G_SOURCE_CONTINUE;
+}
+
 int main(int argc, char **argv)
 {
     Window *w;
@@ -926,6 +975,9 @@ int main(int argc, char **argv)
     g_set_application_name(APP_NAME);
     g_set_prgname("org.puredarwin.Web");
     find_start_page();
+    g_unix_signal_add(SIGTERM, on_quit_signal, NULL);
+    g_unix_signal_add(SIGINT, on_quit_signal, NULL);
+    g_unix_signal_add(SIGHUP, on_quit_signal, NULL);
 
     w = window_new(FALSE);
     for (i = 1; i < argc; i++) {
@@ -946,5 +998,6 @@ int main(int argc, char **argv)
     }
 
     gtk_main();
+    end_children();
     return 0;
 }
