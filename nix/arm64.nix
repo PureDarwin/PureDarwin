@@ -590,7 +590,18 @@ EOF
     iokit = iokitArm64Build;
     src = ../src/Userspace;
   } // argonAppDeps // args);
-  utilityAppMsmArm64Builds = map utilityAppMsmArm64 [
+  utilityAppMsmArm64Builds = map utilityAppMsmArm64 utilityAppArm64Specs;
+  # the same apps on the generic AppKit stack and virgl's mesa, for image-arm64-virt-full
+  utilityAppArm64Builds = map (args: mkArm64Build ./pkgs/apps/utility-app.nix ({
+    librsvg = pkgs.librsvg;
+    iokit = iokitArm64Build;
+    src = ../src/Userspace;
+  } // argonAppDeps // {
+    appkit = pdArm64.appkit;
+    quartzcore = pdArm64.quartzcore;
+    mesa = mesaArm64NoxBuild;
+  } // args)) utilityAppArm64Specs;
+  utilityAppArm64Specs = [
     { appName = "Text Editor"; appDir = "TextEditor"; iconSvg = "texteditor.svg"; description = "PureDarwin Text Editor: plain text documents"; }
     { appName = "Image Viewer"; appDir = "ImageViewer"; iconSvg = "imageviewer.svg"; description = "PureDarwin Image Viewer: pictures and their folder"; }
     { appName = "Activity"; appDir = "Activity"; installDir = "Applications/Utilities"; iconSvg = "activity.svg"; description = "PureDarwin Activity: processes, cores and memory"; }
@@ -627,6 +638,8 @@ EOF
     metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
+  ] ++ argonDesktopRootExtrasArm64;
+  argonDesktopRootExtrasArm64 = with pdArm64; [
     # hdiutil, diskimagesd, DiskImageMounter and the rest of disk image, package and archive handling
     appinstall
     # what the generic list leaves to the root it goes on: ApplicationServices and the rest link CoreServices,
@@ -2108,11 +2121,20 @@ EOF
   # with sqlite as a dylib too, the set's sqlite is static and its sqlite3 tool alone
   # mslc for Metal.framework's newLibraryWithSource: (MoltenVK hands Metal shader source at run time)
   # dtrace(1) and libdtrace, the kernel half is config_dtrace in MASTER.arm64.sc8280xp
-  imageExtraPackagesArm64Sc8280xp = [ asmjitTestArm64Build pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.dtrace ] ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
+  imageExtraPackagesArm64Sc8280xp = [ asmjitTestArm64Build ] ++ imageExtraPackagesArm64Tools ++ [ pdArm64.dtrace ] ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
     "puredarwin-sway-nox" "puredarwin-wlroots-nox" "puredarwin-mesa-nox" "puredarwin-mesa-demos-nox"
     "puredarwin-libgbm" "puredarwin-libdrm" "puredarwin-libXxf86vm" "puredarwin-pd-virgl-shim-arm64"
     "puredarwin-fastfetch"
   ])) (lib.attrValues imageExtraPackageSetArm64Nox);
+  imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" ];
+  # image-arm64-virt-full: image-arm64-virt-wayland's set (the virgl desktop, toolchain, networking, gtk) plus
+  # what the x13s image adds that is not x13s hardware: the configd set, sudo, the utility apps, appinstall
+  # and the root extras, and the command line tools the x86 image has. No dtrace, the virt kc has no
+  # config_dtrace; no Web, webkitgtk has no arm64 build yet
+  imageExtraPackagesArm64VirtFull = imageExtraPackagesArm64Nox
+    ++ [ securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build sudoArm64Build ]
+    ++ imageExtraPackagesArm64Tools ++ utilityAppArm64Builds ++ argonDesktopRootExtrasArm64
+    ++ (with pdArm64; [ less vim unzip bzip2 ]);
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
     localeData foundation freetype2 fontconfig libpng libjpeg zlib
@@ -2843,6 +2865,7 @@ in
     imageExtraPackagesArm64
     imageExtraPackageSetArm64Nox
     imageExtraPackagesArm64Sc8280xp
+    imageExtraPackagesArm64VirtFull
     imageExtraPackagesArm64Nox
     imageExtraPackagesArm64Configd
     sudoArm64Build

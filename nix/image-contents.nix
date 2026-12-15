@@ -19,6 +19,7 @@
 , imageExtraPackagesArm64
 , imageExtraPackagesArm64Nox
 , imageExtraPackagesArm64Sc8280xp ? [ ]
+, imageExtraPackagesArm64VirtFull ? [ ]
 , imageExtraPackagesArm64Configd
 , sudoArm64Build ? null
 , iographicsBuild
@@ -972,6 +973,13 @@ let
         # a vCPU the host deschedules, under TCG or on a busy host, holds a lock far past the 48 ms
         # ticket lock limit, so both lock limits are 10 s
         bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress serial_video_mirror=1 vgpu_debug=1 slto_us=10000000 tlto_us=10000000";
+      };
+      # virt-wayland plus everything the x13s image has that is not x13s hardware, on virtio-gpu (virgl, venus)
+      imageArm64VirtFullBuild = imageArm64VirtWaylandBuild.override {
+        extraPackages = imageExtraPackagesArm64VirtFull;
+        espMB = 64;
+        rootMB = 8192;
+        imageFileName = "puredarwin-arm64-virt-full.img";
       };
       # 4 KiB host pages, which Wine and FEX need for Windows page granularity
       imageArm64Virt4kWaylandBuild = imageArm64VirtWaylandBuild.override {
@@ -2690,6 +2698,7 @@ EOF
       netboot-arm64-virt-minimal = netbootArm64VirtMinimalBuild;
       image-arm64-virt-minimal-release = imageArm64VirtMinimalReleaseBuild;
       image-arm64-virt-wayland = imageArm64VirtWaylandBuild;
+      image-arm64-virt-full = imageArm64VirtFullBuild;
       image-arm64-virt-wayland-debug = imageArm64VirtWaylandDebugBuild;
       image-hfs = imageHfsBuild;
       image-apfs = imageApfsBuild;
@@ -2776,6 +2785,17 @@ EOF
       wsl = mkWslBundle "puredarwin-wsl" wslBootArgs;
       wsl-debug = mkWslBundle "puredarwin-wsl-debug" wslDebugBootArgs;
       arm64-virt-runner = runArm64Virt;
+      # image-arm64-virt-full on virtio-gpu: nix run .#pd.arm64-virt-full.runners... (PUREDARWIN_VM_VENUS=1 for venus)
+      arm64-virt-full-runner = pkgs.writeShellApplication {
+        name = "puredarwin-arm64-virt-full";
+        text = ''
+          export PUREDARWIN_IMAGE="''${PUREDARWIN_IMAGE:-${imageArm64VirtFullBuild}/puredarwin-arm64-virt-full.img}"
+          export PUREDARWIN_VM_VGA="''${PUREDARWIN_VM_VGA:-virtio-gpu-pci}"
+          export PUREDARWIN_VM_MEMORY="''${PUREDARWIN_VM_MEMORY:-6144}"
+          export PUREDARWIN_ARM64_VM_STATE_DIR="''${PUREDARWIN_ARM64_VM_STATE_DIR:-$PWD/.puredarwin-arm64-virt-full}"
+          exec ${runArm64Virt}/bin/puredarwin-arm64-virt "$@"
+        '';
+      };
       arm64-uefi-runner = runArm64Uefi;
       arm64-uboot-runner = runArm64Uboot;
     }
