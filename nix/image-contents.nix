@@ -833,6 +833,8 @@ let
         extraKexts = [
           "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
+          # the video decoder: matches and registers at boot, powers up only while a decode session needs it
+          "${kextsArm64Build}/System/Library/Extensions/PDQcomIris.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
         ];

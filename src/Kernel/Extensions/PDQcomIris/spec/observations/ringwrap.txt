@@ -1,0 +1,179 @@
+run9-ringwrap, 15 December 2026: ring wrap of the shared queues, reduced
+=======================================================================
+
+Test equipment: X13s, Linux 7.3.8-irisobs, qcom_iris loaded by hand after boot.
+Recorder: tools/ringmon.py, read-only through /dev/mem, polling the three
+queue headers continuously. On every header change it logs the 14 words. On
+every advance of a write index it copies the words from the old to the new
+write index, taken modulo the ring size (0x40000 words). Before the run and
+right after each wrap of an index it snapshots the last 0x400 words of the
+ring, the 64 words past its end and the first 0x400 words.
+Times are CLOCK_MONOTONIC seconds. Indices are in 32-bit words.
+Workload: tools/v4ldec (the run8 V4L2 client), H.264 Main 320x240, testsrc2,
+libx264 ultrafast, GOP 30, Annex B. Every decode below was compared frame by
+frame (framemd5 of yuv420p) with a software decode of the same file.
+
+    dec1  300 frames      300 of 300 identical
+    dec2  24000 frames    24000 of 24000 identical, 17.9 s, one session
+    dec3  300 frames      300 of 300 identical (after the wraps and a suspend)
+    dec4  300 frames      300 of 300 identical (doorbell trace)
+    dec5  300 frames      300 of 300 identical (after a firmware restart)
+
+(dec0, ffmpeg's h264_v4l2m2m on the same clip, stalled after the sequence
+change, event second word 0x01000001, and was killed. It is not used.)
+
+
+1. Every wrap of a write index (dec2), and the packet that met the ring end
+---------------------------------------------------------------------------
+
+    time         queue  write index         packet at   size  type        words before end + words at 0
+    166.888285   1      0x3ffeb -> 0x0      0x3ffeb     84    0x00221007  21 + 0    (ends exactly at 0x40000)
+    170.229879   0      0x3fffa -> 0x9      0x3fffa     60    0x00211004  6 + 9
+    170.700346   1      0x3fff1 -> 0x6      0x3fff1     84    0x00221007  15 + 6
+    174.403770   1      0x3fff7 -> 0xc      0x3fff7     84    0x00221007  9 + 12
+    177.302106   0      0x3fff9 -> 0x8      0x3fff9     60    0x00211004  7 + 8
+    178.181296   1      0x3fffd -> 0x12     0x3fffd     84    0x00221007  3 + 18
+
+The chunk stream of each queue was parsed as one sequence of packets with
+word addresses taken modulo 0x40000, from the recorder's start (50.10) to its
+stop (300.44, after dec4): queue 0 50111 packets in 49519 chunks, queue 1
+49936 packets in 49660 chunks, no gap between chunks, no invalid size word.
+Neither index was ever seen at or above 0x40000 (largest read and write
+index: queue 0 0x3fffa, queue 1 0x3fffd).
+
+
+2. Ring memory at the end, from the snapshots (hex words)
+---------------------------------------------------------
+
+Queue 0 before the run (write index 0xe): words 0x3ffe8..0x3ffff all 0.
+Queue 1 before the run (write index 0x342): words 0x3ffe8..0x3ffff all 0.
+
+Queue 0, right after the wrap at 170.229879:
+    words 0x3fffa..0x3ffff   3c 211004 5514e000 0 3e8 0
+    words 0x0..0x8           0 0 0 6c0000 9e9 1 de800000 0 0
+  together one input command (5.4): size 0x3c, type, session, word 1 = 0,
+  timestamp 0x3e8, flags 0, three 0, buffer size 0x6c0000, 0x9e9 bytes,
+  index 1, IOVA 0xde800000, 0, 0. The next packet starts at word 0x9.
+  The words past the ring end (queue 1's ring) held queue 1's own packets.
+
+Queue 0, right after the wrap at 177.302106:
+    words 0x3fff9..0x3ffff   3c 211004 5514e000 0 bb8 0 0
+    words 0x0..0x7           0 0 6c0000 b91 3 dd800000 0 0
+
+Queue 1, right after the wrap at 170.700346:
+    words 0x3fff1..0x3ffff   54 221007 5514e000 0 af1 0 0 df000000 0 0 0 e2 63 2a 1d
+    words 0x0..0x5           13 13 10 20200 1 20
+  and the next packet (0x70 0x221008 ...) starts at word 0x6.
+
+Queue 1, after the exact fit at 166.888285: word 0x3ffff is the last word of
+the 84-byte packet at 0x3ffeb. The next packet (0x70 0x221008) is at word 0.
+
+The 64 words past the end of queue 1's ring (the start of queue 2's ring,
+which stayed empty) read 0 in every snapshot, before and after all four
+wraps of queue 1.
+
+
+3. Read index at each wrap (header log, a step means two successive samples)
+----------------------------------------------------------------------------
+
+    time         queue  read index           write index at that sample
+    166.888331   1      0x3ffeb -> 0x1c      0x1c
+    170.229925   0      0x3fffa -> 0x9       0x9
+    170.700558   1      0x3fff1 -> 0x6       0x22
+    174.404016   1      0x3fff7 -> 0xc       0x28
+    177.302204   0      0x3fff9 -> 0x8       0x8
+    178.181336   1      0x3fffd -> 0x2e      0x2e
+
+The largest backlog (write minus read, modulo 0x40000) seen in the boot:
+queue 0 0x15b words, queue 1 0x1ee words, both at 58.69 during the first
+session's reconfiguration. No ring came near full.
+
+
+4. Header words 0 to 11 over the whole boot (95987 queue 0 header changes,
+   95521 queue 1 header changes, 1 queue 2)
+--------------------------------------------------------------------------
+
+    queue 0:  1 dfc001c8 01010000 00040000 0 0 1 1 {0 or 1} 0 0 0
+    queue 1:  1 dfd001c8 01010001 00040000 0 0 1 1 1 0 0 0
+    queue 2:  1 dfe001c8 01010002 00040000 0 0 1 1 0 0 0 0
+
+Queue 0 word 8: 10997 transitions. It read 1 at rest. 1 -> 0 happened 5498
+times, each time with read index != write index (the queue held unread
+packets). 0 -> 1 happened 5498 times, 5470 of them with read index = write
+index. Time at 0: median 18 us, longest 863 us. Time at 1: median 2.4 ms.
+No wrap changed any of words 0 to 11 of either queue.
+
+
+5. Doorbell against queue 0 word 8 (dec4, 267.31 to 270.21)
+-----------------------------------------------------------
+
+Register trace of writes to 0x0aaa0150 (doorbell) and 0x0aaa001c (interrupt
+acknowledge) only, on the monotonic clock, reduced to time and register.
+    655 doorbell writes, 487 acknowledge writes, 624 advances of the queue 0
+    write index seen by the recorder (several packets can fall in one sample).
+    Doorbell within 0.5 ms of the advance:
+        word 8 was 1, queue idle before the advance       513 of 513
+        word 8 was 1, queue not idle before the advance   105 of 105
+        word 8 was 0 before the advance                     6 of 6
+
+
+6. Indices across suspend and resume (one boot, queue 0 system packets)
+-----------------------------------------------------------------------
+
+    time        queue 0 index  packet
+    (boot)      0x0000c        0x00010002              suspend after the first boot, before the recorder started
+    58.673743   0x0000e        0x00010005 (1, 5, 1)    resume (dec0)
+    60.592300   0x00328        0x00010002              suspend
+    118.596362  0x0032a        0x00010005              resume
+    120.471814  0x0033c        0x00010002              suspend
+    155.414688  0x0033e        0x00010005              resume
+    158.574128  0x02358        0x00010002              suspend
+    163.406467  0x0235a        0x00010005              resume (start of dec2)
+    183.147850  0x1aa7c        0x00010002              suspend (queue 0 has wrapped twice, queue 1 four times)
+    246.975253  0x1aa7e        0x00010005              resume (dec3)
+    250.132102  0x1ca98        0x00010002              suspend
+    267.324987  0x1ca9a        0x00010005              resume (dec4)
+    270.204332  0x1eab4        0x00010002              suspend
+
+At rest before the resume at 246.975 the headers read queue 0 read = write =
+0x1aa7e and queue 1 read = write = 0x23602. The first packet after each
+resume was written at the write index the queue had before the suspend, and
+the first queue 1 message after it at queue 1's index before the suspend
+(session open done 0x00020006 at 0x0084a, 0x042fc, 0x23602 and 0x270b4 for
+the resumes at 155.41, 163.41, 246.98 and 267.32). The chunk streams have no
+gap across any of the six resumes.
+
+
+7. Firmware restart (6.7.1): the 128x128 H.264 clip of run3 under ffmpeg
+------------------------------------------------------------------------
+
+    305.637255  last old queue 0 header: read 0x1eb98, write 0x1ece5, word 8 = 0
+    305.637311  last old queue 1 header: read = write = 0x2aba8
+    305.6566    new IOMMU mappings: 0xdfc00000 (2 MiB) on new physical pages.
+                The old region's physical pages were mapped at 0xdfe00000 of the
+                new region, so the old headers reading 0 from 305.6567 may be the
+                new allocation, not a clearing by the driver
+    305.6579    the kernel log reports the fatal (type 1, session 0xff, 1, 0xdeadbead)
+
+The new rings, parsed from word 0 after the restart:
+
+    queue 0  @0x00 0x00010001 (1)     @0x03 0x00010006 (1, 6)   @0x07 0x00010005 (1, 5, 1)
+             @0x0c 0x00010002         @0x0e 0x00010005 (1, 5, 1)
+             @0x13 0x00211003 (session 0x5514e000)  @0x16 0x0021100c  @0x19 0x00010008
+             @0x1c 0x00211003  @0x1f 0x0021100c  @0x22 0x00010008  @0x25 0x00010008
+             @0x28 0x00010002
+    queue 1  @0x000 0x00020001 (size 3192)   @0x31e 0x0002000a (size 144)
+             @0x342 0x00021001 size 28: session, 2, 0x1004, 0, 0x00010005
+             @0x349 0x00021001 size 28: session, 2, 0x1004, 0, 0x00211003
+             @0x350 0x00021001 size 28: session, 2, 0x1004, 0, 6
+             @0x357 0x00020007: session, 0x1004
+             @0x35b 0x00021001 size 28: session, 2, 0x1004, 0, 0x00010008
+             @0x362 0x00021001 size 28: session, 2, 0x1004, 0, 0x00211003
+             @0x369 0x00021001 size 28: session, 2, 0x1004, 0, 6
+             @0x370 0x00020007: session, 0x1004
+             @0x374 0x00021001 size 28: session, 2, 0x1004, 0, 6
+             @0x37b 0x00020007: session, 0x1004
+
+Both new rings start at word 0. Headers at rest afterwards: queue 0
+read = write = 0x2a, queue 1 read = write = 0x37f, words 0 to 11 as in 4.
+dec5 then decoded on the new rings from those indices.

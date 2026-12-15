@@ -1,0 +1,927 @@
+70.536270 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+70.536271 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+70.536273 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+70.536275 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+70.536315 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=15000000 peak_bw=0 a
+70.536316 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=15000000 peak_bw
+70.536317 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=15000000 peak_bw=0 
+70.536320 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=15000000 peak_bw=0 agg
+70.536321 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=15000000 peak_bw=0 agg_
+70.536322 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=15000000 peak_bw=0 agg_avg=
+70.536701 clk_rate_request_start video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (240000000)
+70.536703 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+70.536707 R 0x0abf0d54 0x2
+70.536709 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+70.536711 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.536711 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+70.536712 clk_rate_request_done video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (560000000)
+70.536712 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+70.536713 R 0x0abf0d54 0x2
+70.536713 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+70.536713 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.536714 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+70.536714 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+70.536714 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.536716 clk_rate_request_start video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+70.536717 clk_rate_request_done video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+70.536733 R 0x0abf0c54 0x1
+70.536738 R 0x0abf0d54 0x2
+70.536743 R 0x0abf0c54 0x1
+70.536748 R 0x0abf0d54 0x2
+70.536754 clk_set_rate video_pll0 1680000000
+70.536756 R 0x0abf0430 0x25
+70.536756 W 0x0abf0430 0x57
+70.536757 W 0x0abf046c 0x8000
+70.536759 R 0x0abf042c 0x800804
+70.536759 W 0x0abf042c 0x804804
+70.536762 R 0x0abf042c 0x806804
+            ... repeated 1 more times, until 70.536763
+70.536763 W 0x0abf042c 0x802804
+70.536765 R 0x0abf042c 0x800804
+70.536766 R 0x0abf0464 0x0
+70.536868 clk_set_rate_complete video_pll0 1680000000
+70.536869 R 0x0abf0430 0x57
+70.536871 R 0x0abf046c 0x8000
+70.536872 clk_set_rate video_cc_mvs0_clk_src 1680000000
+70.536873 clk_set_rate_complete video_cc_mvs0_clk_src 1680000000
+70.536875 clk_set_rate video_cc_mvs0c_div2_div_clk_src 840000000
+70.536875 clk_set_rate_complete video_cc_mvs0c_div2_div_clk_src 840000000
+70.536876 R 0x0abf0c54 0x1
+70.536877 clk_set_rate video_cc_mvs0c_clk 840000000
+70.536877 clk_set_rate_complete video_cc_mvs0c_clk 840000000
+70.536878 clk_set_rate video_cc_mvs0_div_clk_src 560000000
+70.536878 clk_set_rate_complete video_cc_mvs0_div_clk_src 560000000
+70.536879 R 0x0abf0d54 0x2
+70.536880 clk_set_rate video_cc_mvs0_clk 560000000
+70.536880 clk_set_rate_complete video_cc_mvs0_clk 560000000
+70.536887 R 0x0abf0bf8 0x282801
+70.536887 W 0x0abf0bf8 0x282800
+70.536889 R 0x0abf0bf8 0x8282800
+            ... repeated 12 more times, until 70.536902
+70.536903 R 0x0abf0bf8 0x10282800
+70.536903 R 0x0abf0bf8 0x68282800
+            ... repeated 7 more times, until 70.536910
+70.536911 R 0x0abf0bf8 0xf8282800
+            ... repeated 1 more times, until 70.536913
+70.537426 R 0x0abf0c34 0x80000220
+70.537426 W 0x0abf0c34 0x80000224
+70.537428 R 0x0abf0c34 0x80000224
+            ... repeated 1 more times, until 70.537932
+70.537933 W 0x0abf0c34 0x80000220
+70.537934 R 0x0abf0c34 0x80000220
+70.537940 clk_prepare gcc_video_axi0_clk
+70.537940 clk_prepare_complete gcc_video_axi0_clk
+70.537941 clk_enable gcc_video_axi0_clk
+70.537944 clk_enable_complete gcc_video_axi0_clk
+70.537948 clk_prepare video_pll0
+70.537949 R 0x0abf042c 0x800804
+70.537949 clk_prepare_complete video_pll0
+70.537950 clk_prepare video_cc_mvs0_clk_src
+70.537950 clk_prepare_complete video_cc_mvs0_clk_src
+70.537950 clk_prepare video_cc_mvs0c_div2_div_clk_src
+70.537950 clk_prepare_complete video_cc_mvs0c_div2_div_clk_src
+70.537950 clk_prepare video_cc_mvs0c_clk
+70.537950 clk_prepare_complete video_cc_mvs0c_clk
+70.537951 clk_enable video_pll0
+70.537952 R 0x0abf0438 0x0
+70.537953 R 0x0abf042c 0x800804
+70.537954 R 0x0abf0464 0x0
+70.537955 R 0x0abf042c 0x800804
+70.537955 W 0x0abf0464 0x1
+70.537957 R 0x0abf042c 0x800804
+            ... repeated 4 more times, until 70.537964
+70.537966 R 0x0abf042c 0x80801804
+70.537967 R 0x0abf0438 0x0
+70.537967 W 0x0abf0438 0x7
+70.537969 R 0x0abf042c 0x80801804
+70.537969 W 0x0abf042c 0x80801805
+70.537970 clk_enable_complete video_pll0
+70.537971 clk_enable video_cc_mvs0_clk_src
+70.537972 R 0x0abf0b94 0x80000000
+70.537973 W 0x0abf0b94 0x80000002
+70.537974 R 0x0abf0b94 0x2
+70.537975 W 0x0abf0b98 0x101
+70.537976 R 0x0abf0b94 0x12
+70.537977 W 0x0abf0b94 0x13
+70.537978 R 0x0abf0b94 0x3
+70.537980 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 70.537981
+70.537981 W 0x0abf0b94 0x0
+70.537982 clk_enable_complete video_cc_mvs0_clk_src
+70.537982 clk_enable video_cc_mvs0c_div2_div_clk_src
+70.537983 clk_enable_complete video_cc_mvs0c_div2_div_clk_src
+70.537983 clk_enable video_cc_mvs0c_clk
+70.537984 R 0x0abf0c34 0x80000220
+70.537984 W 0x0abf0c34 0x80000221
+70.537986 R 0x0abf0c34 0x221
+70.537986 clk_enable_complete video_cc_mvs0c_clk
+70.537990 R 0x0abf0d18 0x282801
+70.537990 W 0x0abf0d18 0x282800
+70.537992 R 0x0abf0d18 0x8282800
+            ... repeated 13 more times, until 70.538005
+70.538006 R 0x0abf0d18 0x10282800
+            ... repeated 1 more times, until 70.538007
+70.538008 R 0x0abf0d18 0x60282800
+70.538009 R 0x0abf0d18 0x68282800
+70.538010 R 0x0abf0d18 0xf8282800
+            ... repeated 1 more times, until 70.538012
+70.538014 clk_prepare video_cc_mvs0_div_clk_src
+70.538014 clk_prepare_complete video_cc_mvs0_div_clk_src
+70.538014 clk_prepare video_cc_mvs0_clk
+70.538014 clk_prepare_complete video_cc_mvs0_clk
+70.538015 clk_enable video_cc_mvs0_div_clk_src
+70.538015 clk_enable_complete video_cc_mvs0_div_clk_src
+70.538015 clk_enable video_cc_mvs0_clk
+70.538016 R 0x0abf0d34 0x220
+70.538016 W 0x0abf0d34 0x221
+70.538018 R 0x0abf0d34 0x221
+            ... repeated 1 more times, until 70.538019
+70.538019 clk_enable_complete video_cc_mvs0_clk
+70.538020 W 0x0aab0088 0x0
+70.538021 R 0x0aab0010 0x7f
+70.538021 W 0x0aab0010 0x73
+70.538031 smc a0=0x4200010a a1=0x2 a2=0x1 a3=0x0 a4=0x0 a5=0x0 a6=0x0
+70.538152 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+70.538153 W 0x0aaa0064 0xdfc00000
+70.538154 W 0x0aaa0068 0x400000
+70.538155 W 0x0aaa0054 0xdfc00000
+70.538155 W 0x0aaa0050 0x1
+70.538156 W 0x0aaa005c 0xdfbff000
+70.538157 W 0x0aaa0048 0x1
+70.538157 W 0x0aaa0058 0x1
+70.538158 R 0x0aaa004c 0x0
+            ... repeated 1 more times, until 70.538224
+70.538243 irq_handler_entry irq=335 name=iris
+70.538328 R 0x0aaa004c 0x40000001
+70.538431 W 0x0aaa0148 0x1
+70.538432 W 0x0aaa0168 0x0
+70.538434 W 0x0aaa0160 0x3
+70.538434 W 0x0aaa0160 0x2
+70.538435 W 0x0aaa0160 0x0
+70.538437 R 0x0abf0d18 0xf8282800
+70.538437 W 0x0abf0d18 0xf8282802
+70.538441 W 0x0aaa0150 0x1
+70.538455 R 0x0aab000c 0x4
+70.538457 W 0x0aaa001c 0x1
+70.539023 W 0x0aaa0150 0x1
+70.539969 irq_handler_entry irq=335 name=iris
+70.539982 R 0x0aab000c 0x4
+70.539982 W 0x0aaa001c 0x1
+70.552510 clk_rate_request_start video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (560000000)
+70.552513 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+70.552519 R 0x0abf0d54 0x2
+70.552522 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.552525 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+70.552527 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1098000000)
+70.552528 clk_rate_request_done video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (366000000)
+70.552530 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+70.552532 R 0x0abf0d54 0x2
+70.552534 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.552535 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+70.552536 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1098000000)
+70.552537 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+70.552539 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+70.552541 clk_rate_request_start video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+70.552542 clk_rate_request_done video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+70.552551 R 0x0abf0b98 0x101
+70.552558 R 0x0abf0c54 0x1
+70.552564 R 0x0abf0d54 0x2
+70.552570 R 0x0abf0c54 0x1
+70.552576 R 0x0abf0d54 0x2
+70.552585 clk_set_rate video_pll0 1098000000
+70.552590 R 0x0abf0430 0x57
+70.552593 W 0x0abf0430 0x39
+70.552595 W 0x0abf046c 0x3000
+70.552597 R 0x0abf042c 0x80801805
+70.552599 W 0x0abf042c 0x80805805
+70.552602 R 0x0abf042c 0x806805
+            ... repeated 1 more times, until 70.552604
+70.552606 W 0x0abf042c 0x802805
+70.552608 R 0x0abf042c 0x80801805
+70.552610 R 0x0abf0464 0x1
+70.552613 R 0x0abf042c 0x80801805
+            ... repeated 1 more times, until 70.552615
+70.552717 clk_set_rate_complete video_pll0 1098000000
+70.552722 R 0x0abf0430 0x39
+70.552723 R 0x0abf046c 0x3000
+70.552726 clk_set_rate video_cc_mvs0_clk_src 1098000000
+70.552729 R 0x0abf0b94 0x0
+70.552730 W 0x0abf0b94 0x2
+70.552732 R 0x0abf0b94 0x2
+70.552734 R 0x0abf0b98 0x101
+70.552735 W 0x0abf0b98 0x101
+70.552738 R 0x0abf0b94 0x12
+70.552738 W 0x0abf0b94 0x13
+70.552741 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 70.552743
+70.552743 W 0x0abf0b94 0x0
+70.552744 clk_set_rate_complete video_cc_mvs0_clk_src 1098000000
+70.552747 R 0x0abf0b98 0x101
+70.552750 clk_set_rate video_cc_mvs0c_div2_div_clk_src 549000000
+70.552751 clk_set_rate_complete video_cc_mvs0c_div2_div_clk_src 549000000
+70.552754 R 0x0abf0c54 0x1
+70.552757 clk_set_rate video_cc_mvs0c_clk 549000000
+70.552757 clk_set_rate_complete video_cc_mvs0c_clk 549000000
+70.552761 clk_set_rate video_cc_mvs0_div_clk_src 366000000
+70.552761 clk_set_rate_complete video_cc_mvs0_div_clk_src 366000000
+70.552764 R 0x0abf0d54 0x2
+70.552767 clk_set_rate video_cc_mvs0_clk 366000000
+70.552767 clk_set_rate_complete video_cc_mvs0_clk 366000000
+70.552831 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+70.552834 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+70.552837 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+70.552839 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+70.552917 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=416000 peak_bw=0 agg
+70.552919 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=416000 peak_bw=0
+70.552921 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=416000 peak_bw=0 ag
+70.552926 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=416000 peak_bw=0 agg_a
+70.552928 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=416000 peak_bw=0 agg_av
+70.552931 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=416000 peak_bw=0 agg_avg=40
+70.552999 W 0x0aaa0150 0x1
+            ... repeated 18 more times, until 70.555252
+70.555402 irq_handler_entry irq=335 name=iris
+70.555415 R 0x0aab000c 0x4
+70.555415 W 0x0aaa001c 0x1
+70.555425 W 0x0aaa0150 0x1
+70.555470 irq_handler_entry irq=335 name=iris
+70.555475 R 0x0aab000c 0x4
+70.555476 W 0x0aaa001c 0x1
+70.555485 W 0x0aaa0150 0x1
+70.556051 irq_handler_entry irq=335 name=iris
+70.556054 R 0x0aab000c 0x4
+70.556055 W 0x0aaa001c 0x1
+70.560531 W 0x0aaa0150 0x1
+            ... repeated 11 more times, until 70.561804
+70.561873 irq_handler_entry irq=335 name=iris
+70.561880 R 0x0aab000c 0x4
+70.561880 W 0x0aaa001c 0x1
+70.562317 W 0x0aaa0150 0x1
+70.562390 irq_handler_entry irq=335 name=iris
+70.562397 R 0x0aab000c 0x4
+70.562397 W 0x0aaa001c 0x1
+70.564717 W 0x0aaa0150 0x1
+            ... repeated 31 more times, until 70.564869
+70.566466 irq_handler_entry irq=335 name=iris
+70.566471 R 0x0aab000c 0x4
+70.566471 W 0x0aaa001c 0x1
+70.566506 W 0x0aaa0150 0x1
+70.567424 irq_handler_entry irq=335 name=iris
+70.567431 R 0x0aab000c 0x4
+70.567431 W 0x0aaa001c 0x1
+70.567477 W 0x0aaa0150 0x1
+70.568370 irq_handler_entry irq=335 name=iris
+70.568382 R 0x0aab000c 0x4
+70.568383 W 0x0aaa001c 0x1
+70.568449 W 0x0aaa0150 0x1
+70.569067 irq_handler_entry irq=335 name=iris
+70.569077 R 0x0aab000c 0x4
+70.569078 W 0x0aaa001c 0x1
+70.569162 W 0x0aaa0150 0x1
+70.569309 irq_handler_entry irq=335 name=iris
+70.569320 R 0x0aab000c 0x4
+70.569320 W 0x0aaa001c 0x1
+70.569386 W 0x0aaa0150 0x1
+70.569960 irq_handler_entry irq=335 name=iris
+70.569971 R 0x0aab000c 0x4
+70.569972 W 0x0aaa001c 0x1
+70.570043 W 0x0aaa0150 0x1
+70.570603 irq_handler_entry irq=335 name=iris
+70.570614 R 0x0aab000c 0x4
+70.570614 W 0x0aaa001c 0x1
+70.570683 W 0x0aaa0150 0x1
+70.571291 irq_handler_entry irq=335 name=iris
+70.571302 R 0x0aab000c 0x4
+70.571302 W 0x0aaa001c 0x1
+70.571375 W 0x0aaa0150 0x1
+70.571531 irq_handler_entry irq=335 name=iris
+70.571541 R 0x0aab000c 0x4
+70.571542 W 0x0aaa001c 0x1
+70.571603 W 0x0aaa0150 0x1
+70.572199 irq_handler_entry irq=335 name=iris
+70.572206 R 0x0aab000c 0x4
+70.572206 W 0x0aaa001c 0x1
+70.572251 W 0x0aaa0150 0x1
+70.572466 irq_handler_entry irq=335 name=iris
+70.572472 R 0x0aab000c 0x4
+70.572473 W 0x0aaa001c 0x1
+70.572504 W 0x0aaa0150 0x1
+70.573157 irq_handler_entry irq=335 name=iris
+70.573163 R 0x0aab000c 0x4
+70.573163 W 0x0aaa001c 0x1
+70.573198 W 0x0aaa0150 0x1
+70.573804 irq_handler_entry irq=335 name=iris
+70.573816 R 0x0aab000c 0x4
+70.573817 W 0x0aaa001c 0x1
+70.573886 W 0x0aaa0150 0x1
+70.574492 irq_handler_entry irq=335 name=iris
+70.574505 R 0x0aab000c 0x4
+70.574506 W 0x0aaa001c 0x1
+70.574543 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.574705
+70.574741 irq_handler_entry irq=335 name=iris
+70.574753 R 0x0aab000c 0x4
+70.574754 W 0x0aaa001c 0x1
+70.574776 W 0x0aaa0150 0x1
+70.575423 irq_handler_entry irq=335 name=iris
+70.575434 R 0x0aab000c 0x4
+70.575436 W 0x0aaa001c 0x1
+70.575459 W 0x0aaa0150 0x1
+70.576070 irq_handler_entry irq=335 name=iris
+70.576086 R 0x0aab000c 0x4
+70.576087 W 0x0aaa001c 0x1
+70.576109 W 0x0aaa0150 0x1
+70.576765 irq_handler_entry irq=335 name=iris
+70.576771 R 0x0aab000c 0x4
+70.576772 W 0x0aaa001c 0x1
+70.576791 W 0x0aaa0150 0x1
+70.577406 irq_handler_entry irq=335 name=iris
+70.577414 R 0x0aab000c 0x4
+70.577414 W 0x0aaa001c 0x1
+70.577436 W 0x0aaa0150 0x1
+70.578092 irq_handler_entry irq=335 name=iris
+70.578102 R 0x0aab000c 0x4
+70.578102 W 0x0aaa001c 0x1
+70.578127 W 0x0aaa0150 0x1
+70.578340 irq_handler_entry irq=335 name=iris
+70.578348 R 0x0aab000c 0x4
+70.578349 W 0x0aaa001c 0x1
+70.578368 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 70.578782
+70.579017 irq_handler_entry irq=335 name=iris
+70.579030 R 0x0aab000c 0x4
+70.579030 W 0x0aaa001c 0x1
+70.579054 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 70.579642
+70.579670 irq_handler_entry irq=335 name=iris
+70.579678 R 0x0aab000c 0x4
+70.579679 W 0x0aaa001c 0x1
+70.579740 W 0x0aaa0150 0x1
+70.580347 irq_handler_entry irq=335 name=iris
+70.580353 R 0x0aab000c 0x4
+70.580353 W 0x0aaa001c 0x1
+70.580385 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.580415
+70.580598 irq_handler_entry irq=335 name=iris
+70.580603 R 0x0aab000c 0x4
+70.580603 W 0x0aaa001c 0x1
+70.580755 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 70.581136
+70.581269 irq_handler_entry irq=335 name=iris
+70.581274 R 0x0aab000c 0x4
+70.581274 W 0x0aaa001c 0x1
+70.581483 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 70.581802
+70.581930 irq_handler_entry irq=335 name=iris
+70.581935 R 0x0aab000c 0x4
+70.581935 W 0x0aaa001c 0x1
+70.581971 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 70.582488
+70.582600 irq_handler_entry irq=335 name=iris
+70.582604 R 0x0aab000c 0x4
+70.582605 W 0x0aaa001c 0x1
+70.582654 W 0x0aaa0150 0x1
+70.583263 irq_handler_entry irq=335 name=iris
+70.583269 R 0x0aab000c 0x4
+70.583269 W 0x0aaa001c 0x1
+70.583447 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.583523
+70.583937 irq_handler_entry irq=335 name=iris
+70.583942 R 0x0aab000c 0x4
+70.583942 W 0x0aaa001c 0x1
+70.583974 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.584183
+70.584197 irq_handler_entry irq=335 name=iris
+70.584201 R 0x0aab000c 0x4
+70.584202 W 0x0aaa001c 0x1
+70.584242 W 0x0aaa0150 0x1
+70.584874 irq_handler_entry irq=335 name=iris
+70.584879 R 0x0aab000c 0x4
+70.584879 W 0x0aaa001c 0x1
+70.585114 W 0x0aaa0150 0x1
+70.585530 irq_handler_entry irq=335 name=iris
+70.585534 R 0x0aab000c 0x4
+70.585535 W 0x0aaa001c 0x1
+70.585559 W 0x0aaa0150 0x1
+70.586212 irq_handler_entry irq=335 name=iris
+70.586217 R 0x0aab000c 0x4
+70.586217 W 0x0aaa001c 0x1
+70.586456 W 0x0aaa0150 0x1
+70.586871 irq_handler_entry irq=335 name=iris
+70.586880 R 0x0aab000c 0x4
+70.586881 W 0x0aaa001c 0x1
+70.586904 W 0x0aaa0150 0x1
+70.587551 irq_handler_entry irq=335 name=iris
+70.587557 R 0x0aab000c 0x4
+70.587557 W 0x0aaa001c 0x1
+70.587780 irq_handler_entry irq=335 name=iris
+70.587784 R 0x0aab000c 0x4
+70.587784 W 0x0aaa001c 0x1
+70.587790 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.587805
+70.588460 irq_handler_entry irq=335 name=iris
+70.588465 R 0x0aab000c 0x4
+70.588465 W 0x0aaa001c 0x1
+70.588789 W 0x0aaa0150 0x1
+70.589130 irq_handler_entry irq=335 name=iris
+70.589137 R 0x0aab000c 0x4
+70.589138 W 0x0aaa001c 0x1
+70.589158 W 0x0aaa0150 0x1
+70.589821 irq_handler_entry irq=335 name=iris
+70.589826 R 0x0aab000c 0x4
+70.589826 W 0x0aaa001c 0x1
+70.590056 irq_handler_entry irq=335 name=iris
+70.590061 R 0x0aab000c 0x4
+70.590061 W 0x0aaa001c 0x1
+70.590078 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.590472
+70.590729 irq_handler_entry irq=335 name=iris
+70.590734 R 0x0aab000c 0x4
+70.590734 W 0x0aaa001c 0x1
+70.590969 W 0x0aaa0150 0x1
+70.591396 irq_handler_entry irq=335 name=iris
+70.591400 R 0x0aab000c 0x4
+70.591400 W 0x0aaa001c 0x1
+70.591422 W 0x0aaa0150 0x1
+70.592076 irq_handler_entry irq=335 name=iris
+70.592080 R 0x0aab000c 0x4
+70.592081 W 0x0aaa001c 0x1
+70.592317 irq_handler_entry irq=335 name=iris
+70.592322 R 0x0aab000c 0x4
+70.592322 W 0x0aaa001c 0x1
+70.592340 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.592713
+70.592997 irq_handler_entry irq=335 name=iris
+70.593001 R 0x0aab000c 0x4
+70.593001 W 0x0aaa001c 0x1
+70.593244 irq_handler_entry irq=335 name=iris
+70.593250 R 0x0aab000c 0x4
+70.593250 W 0x0aaa001c 0x1
+70.593269 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.593649
+70.593916 irq_handler_entry irq=335 name=iris
+70.593922 R 0x0aab000c 0x4
+70.593922 W 0x0aaa001c 0x1
+70.594159 W 0x0aaa0150 0x1
+70.594584 irq_handler_entry irq=335 name=iris
+70.594588 R 0x0aab000c 0x4
+70.594589 W 0x0aaa001c 0x1
+70.594612 W 0x0aaa0150 0x1
+70.595267 irq_handler_entry irq=335 name=iris
+70.595273 R 0x0aab000c 0x4
+70.595273 W 0x0aaa001c 0x1
+70.595869 W 0x0aaa0150 0x1
+70.595935 irq_handler_entry irq=335 name=iris
+70.595939 R 0x0aab000c 0x4
+70.595940 W 0x0aaa001c 0x1
+70.595964 W 0x0aaa0150 0x1
+70.596616 irq_handler_entry irq=335 name=iris
+70.596620 R 0x0aab000c 0x4
+70.596621 W 0x0aaa001c 0x1
+70.596862 irq_handler_entry irq=335 name=iris
+70.596866 R 0x0aab000c 0x4
+70.596866 W 0x0aaa001c 0x1
+70.596883 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.597288
+70.597537 irq_handler_entry irq=335 name=iris
+70.597544 R 0x0aab000c 0x4
+70.597544 W 0x0aaa001c 0x1
+70.597878 W 0x0aaa0150 0x1
+70.598206 irq_handler_entry irq=335 name=iris
+70.598211 R 0x0aab000c 0x4
+70.598211 W 0x0aaa001c 0x1
+70.598237 W 0x0aaa0150 0x1
+70.598888 irq_handler_entry irq=335 name=iris
+70.598893 R 0x0aab000c 0x4
+70.598893 W 0x0aaa001c 0x1
+70.599036 irq_handler_entry irq=335 name=iris
+70.599040 R 0x0aab000c 0x4
+70.599041 W 0x0aaa001c 0x1
+70.599058 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.599549
+70.599715 irq_handler_entry irq=335 name=iris
+70.599720 R 0x0aab000c 0x4
+70.599720 W 0x0aaa001c 0x1
+70.600408 irq_handler_entry irq=335 name=iris
+70.600412 R 0x0aab000c 0x4
+70.600413 W 0x0aaa001c 0x1
+70.600433 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.600853
+70.601091 irq_handler_entry irq=335 name=iris
+70.601096 R 0x0aab000c 0x4
+70.601096 W 0x0aaa001c 0x1
+70.601103 irq_handler_entry irq=335 name=iris
+70.601106 R 0x0aab000c 0x4
+70.601107 W 0x0aaa001c 0x1
+70.601384 irq_handler_entry irq=335 name=iris
+70.601388 R 0x0aab000c 0x4
+70.601388 W 0x0aaa001c 0x1
+70.601407 W 0x0aaa0150 0x1
+70.602724 irq_handler_entry irq=335 name=iris
+70.602729 R 0x0aab000c 0x4
+70.602729 W 0x0aaa001c 0x1
+70.602752 W 0x0aaa0150 0x1
+70.603403 irq_handler_entry irq=335 name=iris
+70.603408 R 0x0aab000c 0x4
+70.603408 W 0x0aaa001c 0x1
+70.603687 irq_handler_entry irq=335 name=iris
+70.603692 R 0x0aab000c 0x4
+70.603692 W 0x0aaa001c 0x1
+70.603708 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.604278
+70.604370 irq_handler_entry irq=335 name=iris
+70.604375 R 0x0aab000c 0x4
+70.604375 W 0x0aaa001c 0x1
+70.605023 irq_handler_entry irq=335 name=iris
+70.605028 R 0x0aab000c 0x4
+70.605028 W 0x0aaa001c 0x1
+70.605047 W 0x0aaa0150 0x1
+70.605704 irq_handler_entry irq=335 name=iris
+70.605708 R 0x0aab000c 0x4
+70.605709 W 0x0aaa001c 0x1
+70.605986 irq_handler_entry irq=335 name=iris
+70.605990 R 0x0aab000c 0x4
+70.605990 W 0x0aaa001c 0x1
+70.606007 W 0x0aaa0150 0x1
+70.606670 irq_handler_entry irq=335 name=iris
+70.606676 R 0x0aab000c 0x4
+70.606676 W 0x0aaa001c 0x1
+70.607312 irq_handler_entry irq=335 name=iris
+70.607318 R 0x0aab000c 0x4
+70.607318 W 0x0aaa001c 0x1
+70.607334 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.607864
+70.607991 irq_handler_entry irq=335 name=iris
+70.607996 R 0x0aab000c 0x4
+70.607996 W 0x0aaa001c 0x1
+70.608643 irq_handler_entry irq=335 name=iris
+70.608648 R 0x0aab000c 0x4
+70.608648 W 0x0aaa001c 0x1
+70.608666 W 0x0aaa0150 0x1
+70.609330 irq_handler_entry irq=335 name=iris
+70.609335 R 0x0aab000c 0x4
+70.609335 W 0x0aaa001c 0x1
+70.609578 irq_handler_entry irq=335 name=iris
+70.609582 R 0x0aab000c 0x4
+70.609582 W 0x0aaa001c 0x1
+70.609600 W 0x0aaa0150 0x1
+70.610271 irq_handler_entry irq=335 name=iris
+70.610275 R 0x0aab000c 0x4
+70.610275 W 0x0aaa001c 0x1
+70.610556 irq_handler_entry irq=335 name=iris
+70.610561 R 0x0aab000c 0x4
+70.610561 W 0x0aaa001c 0x1
+70.610578 W 0x0aaa0150 0x1
+70.611242 irq_handler_entry irq=335 name=iris
+70.611248 R 0x0aab000c 0x4
+70.611249 W 0x0aaa001c 0x1
+70.611494 W 0x0aaa0150 0x1
+70.611876 irq_handler_entry irq=335 name=iris
+70.611881 R 0x0aab000c 0x4
+70.611881 W 0x0aaa001c 0x1
+70.611909 W 0x0aaa0150 0x1
+70.612557 irq_handler_entry irq=335 name=iris
+70.612562 R 0x0aab000c 0x4
+70.612562 W 0x0aaa001c 0x1
+70.613204 irq_handler_entry irq=335 name=iris
+70.613210 R 0x0aab000c 0x4
+70.613211 W 0x0aaa001c 0x1
+70.613234 W 0x0aaa0150 0x1
+70.613893 irq_handler_entry irq=335 name=iris
+70.613898 R 0x0aab000c 0x4
+70.613898 W 0x0aaa001c 0x1
+70.614156 irq_handler_entry irq=335 name=iris
+70.614162 R 0x0aab000c 0x4
+70.614162 W 0x0aaa001c 0x1
+70.614831 irq_handler_entry irq=335 name=iris
+70.614837 R 0x0aab000c 0x4
+70.614837 W 0x0aaa001c 0x1
+70.615131 W 0x0aaa0150 0x1
+70.615490 irq_handler_entry irq=335 name=iris
+70.615498 R 0x0aab000c 0x4
+70.615498 W 0x0aaa001c 0x1
+70.616172 irq_handler_entry irq=335 name=iris
+70.616177 R 0x0aab000c 0x4
+70.616177 W 0x0aaa001c 0x1
+70.616473 irq_handler_entry irq=335 name=iris
+70.616478 R 0x0aab000c 0x4
+70.616478 W 0x0aaa001c 0x1
+70.617147 irq_handler_entry irq=335 name=iris
+70.617152 R 0x0aab000c 0x4
+70.617152 W 0x0aaa001c 0x1
+70.617816 irq_handler_entry irq=335 name=iris
+70.617822 R 0x0aab000c 0x4
+70.617822 W 0x0aaa001c 0x1
+70.618496 irq_handler_entry irq=335 name=iris
+70.618501 R 0x0aab000c 0x4
+70.618502 W 0x0aaa001c 0x1
+70.618856 W 0x0aaa0150 0x1
+70.619155 irq_handler_entry irq=335 name=iris
+70.619162 R 0x0aab000c 0x4
+70.619162 W 0x0aaa001c 0x1
+70.619831 irq_handler_entry irq=335 name=iris
+70.619838 R 0x0aab000c 0x4
+70.619838 W 0x0aaa001c 0x1
+70.620141 irq_handler_entry irq=335 name=iris
+70.620146 R 0x0aab000c 0x4
+70.620146 W 0x0aaa001c 0x1
+70.620824 irq_handler_entry irq=335 name=iris
+70.620829 R 0x0aab000c 0x4
+70.620829 W 0x0aaa001c 0x1
+70.621505 irq_handler_entry irq=335 name=iris
+70.621509 R 0x0aab000c 0x4
+70.621510 W 0x0aaa001c 0x1
+70.622180 irq_handler_entry irq=335 name=iris
+70.622188 R 0x0aab000c 0x4
+70.622188 W 0x0aaa001c 0x1
+70.622546 W 0x0aaa0150 0x1
+70.622830 irq_handler_entry irq=335 name=iris
+70.622835 R 0x0aab000c 0x4
+70.622836 W 0x0aaa001c 0x1
+70.623494 irq_handler_entry irq=335 name=iris
+70.623499 R 0x0aab000c 0x4
+70.623499 W 0x0aaa001c 0x1
+70.623802 irq_handler_entry irq=335 name=iris
+70.623807 R 0x0aab000c 0x4
+70.623807 W 0x0aaa001c 0x1
+70.624457 irq_handler_entry irq=335 name=iris
+70.624463 R 0x0aab000c 0x4
+70.624463 W 0x0aaa001c 0x1
+70.625139 irq_handler_entry irq=335 name=iris
+70.625143 R 0x0aab000c 0x4
+70.625143 W 0x0aaa001c 0x1
+70.625799 irq_handler_entry irq=335 name=iris
+70.625804 R 0x0aab000c 0x4
+70.625804 W 0x0aaa001c 0x1
+70.626344 W 0x0aaa0150 0x1
+70.626466 irq_handler_entry irq=335 name=iris
+70.626474 R 0x0aab000c 0x4
+70.626474 W 0x0aaa001c 0x1
+70.627129 irq_handler_entry irq=335 name=iris
+70.627134 R 0x0aab000c 0x4
+70.627134 W 0x0aaa001c 0x1
+70.627429 irq_handler_entry irq=335 name=iris
+70.627434 R 0x0aab000c 0x4
+70.627434 W 0x0aaa001c 0x1
+70.628082 irq_handler_entry irq=335 name=iris
+70.628087 R 0x0aab000c 0x4
+70.628087 W 0x0aaa001c 0x1
+70.628742 irq_handler_entry irq=335 name=iris
+70.628748 R 0x0aab000c 0x4
+70.628748 W 0x0aaa001c 0x1
+70.629398 irq_handler_entry irq=335 name=iris
+70.629403 R 0x0aab000c 0x4
+70.629403 W 0x0aaa001c 0x1
+70.630032 W 0x0aaa0150 0x1
+70.630061 irq_handler_entry irq=335 name=iris
+70.630068 R 0x0aab000c 0x4
+70.630068 W 0x0aaa001c 0x1
+70.630785 irq_handler_entry irq=335 name=iris
+70.630792 R 0x0aab000c 0x4
+70.630792 W 0x0aaa001c 0x1
+70.630858 irq_handler_entry irq=335 name=iris
+70.630863 R 0x0aab000c 0x4
+70.630863 W 0x0aaa001c 0x1
+70.632069 irq_handler_entry irq=335 name=iris
+70.632074 R 0x0aab000c 0x4
+70.632074 W 0x0aaa001c 0x1
+70.633858 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+70.633860 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+70.633861 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+70.633862 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+70.633902 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=1000 peak_bw=0 agg_a
+70.633903 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=1000 peak_bw=0 a
+70.633904 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=1000 peak_bw=0 agg_
+70.633908 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=1000 peak_bw=0 agg_avg
+70.633909 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=1000 peak_bw=0 agg_avg=
+70.633910 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=1000 peak_bw=0 agg_avg=3682
+70.633940 W 0x0aaa0150 0x1
+70.634660 irq_handler_entry irq=335 name=iris
+70.634666 R 0x0aab000c 0x4
+70.634667 W 0x0aaa001c 0x1
+70.637247 W 0x0aaa0150 0x1
+70.637953 irq_handler_entry irq=335 name=iris
+70.637960 R 0x0aab000c 0x4
+70.637960 W 0x0aaa001c 0x1
+70.640580 W 0x0aaa0150 0x1
+            ... repeated 8 more times, until 70.663074
+70.665756 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+70.665759 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+70.665762 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+70.665764 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+70.665848 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=416000 peak_bw=0 agg
+70.665850 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=416000 peak_bw=0
+70.665852 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=416000 peak_bw=0 ag
+70.665857 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=416000 peak_bw=0 agg_a
+70.665859 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=416000 peak_bw=0 agg_av
+70.665861 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=416000 peak_bw=0 agg_avg=40
+70.665931 W 0x0aaa0150 0x1
+            ... repeated 1 more times, until 70.665959
+70.667372 irq_handler_entry irq=335 name=iris
+70.667395 R 0x0aab000c 0x4
+70.667395 W 0x0aaa001c 0x1
+70.667466 W 0x0aaa0150 0x1
+70.668048 irq_handler_entry irq=335 name=iris
+70.668069 R 0x0aab000c 0x4
+70.668070 W 0x0aaa001c 0x1
+70.668372 irq_handler_entry irq=335 name=iris
+70.668391 R 0x0aab000c 0x4
+70.668392 W 0x0aaa001c 0x1
+70.668514 W 0x0aaa0150 0x1
+70.668587 irq_handler_entry irq=335 name=iris
+70.668603 R 0x0aab000c 0x4
+70.668605 W 0x0aaa001c 0x1
+70.668804 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+70.668806 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+70.668809 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+70.668810 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+70.668880 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=1000 peak_bw=0 agg_a
+70.668882 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=1000 peak_bw=0 a
+70.668883 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=1000 peak_bw=0 agg_
+70.668886 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=1000 peak_bw=0 agg_avg
+70.668889 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=1000 peak_bw=0 agg_avg=
+70.668891 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=1000 peak_bw=0 agg_avg=3682
+70.668956 W 0x0aaa0150 0x1
+70.669038 irq_handler_entry irq=335 name=iris
+70.669052 R 0x0aab000c 0x4
+70.669053 W 0x0aaa001c 0x1
+70.669072 W 0x0aaa0150 0x1
+70.669087 irq_handler_entry irq=335 name=iris
+70.669096 R 0x0aab000c 0x4
+70.669097 W 0x0aaa001c 0x1
+70.669122 irq_handler_entry irq=335 name=iris
+70.669132 R 0x0aab000c 0x4
+70.669132 W 0x0aaa001c 0x1
+70.669172 irq_handler_entry irq=335 name=iris
+70.669180 R 0x0aab000c 0x4
+70.669181 W 0x0aaa001c 0x1
+70.671615 W 0x0aaa0150 0x1
+            ... repeated 11 more times, until 70.763381
+70.763453 irq_handler_entry irq=335 name=iris
+70.763489 R 0x0aab000c 0x4
+70.763490 W 0x0aaa001c 0x1
+70.763550 irq_handler_entry irq=335 name=iris
+70.763554 W 0x0aaa0150 0x1
+70.763557 R 0x0aab000c 0x4
+70.763558 W 0x0aaa001c 0x1
+70.763624 irq_handler_entry irq=335 name=iris
+70.763646 R 0x0aab000c 0x4
+70.763647 W 0x0aaa001c 0x1
+70.763655 W 0x0aaa0150 0x1
+70.763719 irq_handler_entry irq=335 name=iris
+70.763730 R 0x0aab000c 0x4
+70.763731 W 0x0aaa001c 0x1
+70.779812 W 0x0aaa0150 0x1
+70.780106 irq_handler_entry irq=335 name=iris
+70.780118 R 0x0aab000c 0x4
+70.780118 W 0x0aaa001c 0x1
+72.354352 R 0x0aaa004c 0x40000001
+72.354353 R 0x0aac0010 0x1
+72.354356 W 0x0aaa0150 0x1
+72.354358 R 0x0aaa004c 0x40000001
+72.354621 R 0x0aaa004c 0x101
+72.354622 R 0x0aac0010 0x1
+72.354636 smc a0=0x4200010a a1=0x2 a2=0x0 a3=0x0 a4=0x0 a5=0x0 a6=0x0
+72.354786 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+72.354797 clk_rate_request_start video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (366000000)
+72.354801 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1098000000)
+72.354807 R 0x0abf0d54 0x2
+72.354810 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+72.354817 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+72.354818 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+72.354819 clk_rate_request_done video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (240000000)
+72.354820 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1098000000)
+72.354822 R 0x0abf0d54 0x2
+72.354823 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+72.354824 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+72.354825 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+72.354826 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1098000000)
+72.354827 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+72.354831 clk_rate_request_start video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+72.354833 clk_rate_request_done video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+72.354841 R 0x0abf0b98 0x101
+72.354848 R 0x0abf0c54 0x1
+72.354853 R 0x0abf0d54 0x2
+72.354858 R 0x0abf0c54 0x1
+72.354863 R 0x0abf0d54 0x2
+72.354872 clk_set_rate video_pll0 720000000
+72.354876 R 0x0abf0430 0x39
+72.354877 W 0x0abf0430 0x25
+72.354879 W 0x0abf046c 0x8000
+72.354882 R 0x0abf042c 0x80801805
+72.354883 W 0x0abf042c 0x80805805
+72.354886 R 0x0abf042c 0x806805
+            ... repeated 1 more times, until 72.354888
+72.354889 W 0x0abf042c 0x802805
+72.354893 R 0x0abf042c 0x80801805
+72.354894 R 0x0abf0464 0x1
+72.354898 R 0x0abf042c 0x80801805
+            ... repeated 1 more times, until 72.354900
+72.355002 clk_set_rate_complete video_pll0 720000000
+72.355007 R 0x0abf0430 0x25
+72.355008 R 0x0abf046c 0x8000
+72.355012 clk_set_rate video_cc_mvs0_clk_src 720000000
+72.355016 R 0x0abf0b94 0x0
+72.355017 W 0x0abf0b94 0x2
+72.355019 R 0x0abf0b94 0x2
+72.355021 R 0x0abf0b98 0x101
+72.355024 W 0x0abf0b98 0x101
+72.355027 R 0x0abf0b94 0x12
+72.355028 W 0x0abf0b94 0x13
+72.355030 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 72.355032
+72.355033 W 0x0abf0b94 0x0
+72.355034 clk_set_rate_complete video_cc_mvs0_clk_src 720000000
+72.355038 R 0x0abf0b98 0x101
+72.355043 clk_set_rate video_cc_mvs0c_div2_div_clk_src 360000000
+72.355043 clk_set_rate_complete video_cc_mvs0c_div2_div_clk_src 360000000
+72.355047 R 0x0abf0c54 0x1
+72.355050 clk_set_rate video_cc_mvs0c_clk 360000000
+72.355051 clk_set_rate_complete video_cc_mvs0c_clk 360000000
+72.355055 clk_set_rate video_cc_mvs0_div_clk_src 240000000
+72.355055 clk_set_rate_complete video_cc_mvs0_div_clk_src 240000000
+72.355058 R 0x0abf0d54 0x2
+72.355061 clk_set_rate video_cc_mvs0_clk 240000000
+72.355062 clk_set_rate_complete video_cc_mvs0_clk 240000000
+72.355129 R 0x0abf0d18 0x282802
+72.355130 W 0x0abf0d18 0x282800
+72.355134 R 0x0abf0d18 0x8282800
+            ... repeated 6 more times, until 72.355145
+72.355146 R 0x0abf0d18 0x10282800
+            ... repeated 1 more times, until 72.355148
+72.355150 R 0x0abf0d18 0x38282800
+72.355151 R 0x0abf0d18 0x68282800
+            ... repeated 1 more times, until 72.355153
+72.355155 R 0x0abf0d18 0xf8282800
+72.355161 clk_disable video_cc_mvs0_clk
+72.355164 R 0x0abf0d34 0x221
+72.355164 W 0x0abf0d34 0x220
+72.355167 R 0x0abf0d34 0x220
+72.355178 clk_disable_complete video_cc_mvs0_clk
+72.355179 clk_disable video_cc_mvs0_div_clk_src
+72.355180 clk_disable_complete video_cc_mvs0_div_clk_src
+72.355184 clk_unprepare video_cc_mvs0_clk
+72.355185 clk_unprepare_complete video_cc_mvs0_clk
+72.355186 clk_unprepare video_cc_mvs0_div_clk_src
+72.355187 clk_unprepare_complete video_cc_mvs0_div_clk_src
+72.355201 R 0x0abf0d18 0xf8282800
+72.355202 W 0x0abf0d18 0xf8282801
+72.355205 R 0x0abf0d18 0x70282801
+72.355211 W 0x0aaa0168 0x3
+72.355212 W 0x0aae0000 0x1
+72.355215 R 0x0aae0004 0x1
+72.355215 W 0x0aab005c 0x1
+72.355217 R 0x0aab0060 0x0
+            ... repeated 10 more times, until 72.357297
+72.357299 clk_disable video_cc_mvs0c_clk
+72.357301 R 0x0abf0c34 0x221
+72.357301 W 0x0abf0c34 0x220
+72.357304 R 0x0abf0c34 0x80000220
+72.357304 clk_disable_complete video_cc_mvs0c_clk
+72.357304 clk_disable video_cc_mvs0c_div2_div_clk_src
+72.357305 clk_disable_complete video_cc_mvs0c_div2_div_clk_src
+72.357305 clk_disable video_cc_mvs0_clk_src
+72.357307 R 0x0abf0b98 0x101
+72.357308 R 0x0abf0b94 0x80000000
+72.357308 W 0x0abf0b94 0x80000002
+72.357310 R 0x0abf0b94 0x2
+72.357311 W 0x0abf0b98 0x0
+72.357313 R 0x0abf0b94 0x12
+72.357314 W 0x0abf0b94 0x13
+72.357316 R 0x0abf0b94 0x3
+72.357318 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 72.357320
+72.357320 W 0x0abf0b94 0x0
+72.357321 clk_disable_complete video_cc_mvs0_clk_src
+72.357322 clk_disable video_pll0
+72.357323 R 0x0abf0438 0x7
+72.357325 R 0x0abf042c 0x80801805
+72.357325 W 0x0abf042c 0x80801804
+72.357327 R 0x0abf0438 0x7
+72.357328 W 0x0abf0438 0x0
+72.357329 W 0x0abf0464 0x0
+72.357329 clk_disable_complete video_pll0
+72.357340 clk_unprepare video_cc_mvs0c_clk
+72.357340 clk_unprepare_complete video_cc_mvs0c_clk
+72.357341 clk_unprepare video_cc_mvs0c_div2_div_clk_src
+72.357341 clk_unprepare_complete video_cc_mvs0c_div2_div_clk_src
+72.357342 clk_unprepare video_cc_mvs0_clk_src
+72.357343 clk_unprepare_complete video_cc_mvs0_clk_src
+72.357343 clk_unprepare video_pll0
+72.357344 clk_unprepare_complete video_pll0
+72.357361 clk_disable gcc_video_axi0_clk
+72.357365 clk_disable_complete gcc_video_axi0_clk
+72.357365 clk_unprepare gcc_video_axi0_clk
+72.357366 clk_unprepare_complete gcc_video_axi0_clk
+72.357373 R 0x0abf0bf8 0xf8282800
+72.357373 W 0x0abf0bf8 0xf8282801
+72.357376 R 0x0abf0bf8 0x70282801
+72.357383 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+72.357386 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+72.357387 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+72.357389 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+72.357441 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=0 peak_bw=0 agg_avg=
+72.357442 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=0 peak_bw=0 agg_
+72.357443 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=0 peak_bw=0 agg_avg
+72.357445 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=0 peak_bw=0 agg_avg=36
+72.357446 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=0 peak_bw=0 agg_avg=368
+72.357448 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=0 peak_bw=0 agg_avg=3681246

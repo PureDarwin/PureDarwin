@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Info.plist - the sc8280xp video decoder (thinkpad x13s): H.264, HEVC and VP9 decode for pdirisdec -->
+<!-- Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>CFBundleExecutable</key>
+    <string>PDQcomIris</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.puredarwin.PDQcomIris</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>PureDarwin Qualcomm Iris</string>
+    <key>CFBundlePackageType</key>
+    <string>KEXT</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>IOKitPersonalities</key>
+    <dict>
+        <key>Qualcomm Iris</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.PDQcomIris</string>
+            <key>IOClass</key>
+            <string>PDQcomIris</string>
+            <key>IONameMatch</key>
+            <string>qcom,sc8280xp-iris</string>
+            <key>IOProbeScore</key>
+            <integer>5000</integer>
+            <key>IOProviderClass</key>
+            <string>IOPlatformDevice</string>
+            <key>IOUserClientClass</key>
+            <string>PDQcomIrisUserClient</string>
+        </dict>
+    </dict>
+    <key>OSBundleLibraries</key>
+    <dict>
+        <key>com.apple.kpi.bsd</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.iokit</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.libkern</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.mach</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.private</key>
+        <string>8.0.0</string>
+        <key>com.apple.kpi.unsupported</key>
+        <string>8.0.0</string>
+    </dict>
+    <key>OSBundleCompatibleVersion</key>
+    <string>1.0.0</string>
+</dict>
+</plist>
