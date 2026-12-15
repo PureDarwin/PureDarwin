@@ -425,6 +425,8 @@ let
     # plutil and defaults, PureDarwin's own on CoreFoundation
     plutil = pd.plutil;
     defaults = pd.defaults;
+    # PlistBuddy, scutil --get and caffeinate
+    plisttools = pd.plisttools;
     dtrace = pd.dtrace;
     xkbcommon = pd.xkbcommon;
     fastfetch = pd.fastfetch;
@@ -1690,6 +1692,8 @@ let
           # plutil and defaults on CoreFoundation and CFPreferences
           pd.plutil
           pd.defaults
+          # PlistBuddy, scutil --get and caffeinate
+          pd.plisttools
           pd.dtrace
           pd.libzDylib
         ]

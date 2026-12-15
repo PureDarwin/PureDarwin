@@ -1516,6 +1516,9 @@ in
     libutilDylib = self.libutilDylib;
     appleSdk = pkgs.appleSdk;
   };
+  plisttools = callPackage ../pkgs/base/plisttools.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   pddecor = callPackage ../pkgs/apps/pddecor.nix {
     waylandScanner = pkgs.wayland-scanner;
     src = ../../src/Userspace/Argon/pddecor;
