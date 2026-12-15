@@ -11,6 +11,7 @@ extern "C" {
 int IODTGetLoaderInfo(const char *key, void **infoAddr, int *infoSize);
 void IODTFreeLoaderInfo(const char *key, void *infoAddr, int infoSize);
 vm_offset_t ml_static_ptovirt(vm_offset_t paddr);
+void ml_psci_idle_hold(boolean_t hold);
 }
 
 #include "PDQcomPAS.h"
@@ -596,7 +597,7 @@ PDQcomPAS::bootThread(void)
 	char mainName[128], dtbName[128];
 	uint64_t arg, res[3];
 	uint32_t settleMs = 3000;
-	bool started = false;
+	bool started = false, held = false;
 	int64_t r;
 
 	IOLog("PDQcomPAS: remoteproc node %s, scm %s, smem %s\n", node != NULL ? "found" : "missing",
@@ -637,6 +638,9 @@ PDQcomPAS::bootThread(void)
 	}
 
 	IOLog("PDQcomPAS: power domains and the interconnect have no driver here and are left as the firmware set them\n");
+	// a cpu in psci retention during the boot resets the soc
+	ml_psci_idle_hold(true);
+	held = true;
 	if (!aossLoadState())
 		goto out;
 
@@ -657,6 +661,8 @@ PDQcomPAS::bootThread(void)
 	if (!started)
 		IOLog("PDQcomPAS: the adsp did not answer on smp2p, it is not treated as running\n");
 out:
+	if (held)
+		ml_psci_idle_hold(false);
 	if (dtb.fw != NULL)
 		IOFreeData(dtb.fw, dtb.fwLen);
 	if (main.fw != NULL)
