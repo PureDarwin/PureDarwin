@@ -766,6 +766,28 @@ char **_LSSessionEnvironment(void)
             }
         }
     }
+    // the person's runtime dir and the session's display in it, loginwindow makes both, a caller that lost them
+    // (Steam relaunches itself through open with an empty environment) still opens apps onto the desktop
+    struct stat st;
+    char runtime[64], sock[96];
+    snprintf(runtime, sizeof(runtime), "/var/run/user/%u", (unsigned)getuid());
+    snprintf(sock, sizeof(sock), "%s/wayland-0", runtime);
+    int listed = 0;
+    for (size_t i = 0; i < have; i++)
+        listed = listed || !strncmp(out[i], "XDG_RUNTIME_DIR=", 16);
+    if (!listed && have + 1 < cap && stat(runtime, &st) == 0 && S_ISDIR(st.st_mode) &&
+        st.st_uid == getuid()) {
+        char *kv = malloc(strlen(runtime) + sizeof("XDG_RUNTIME_DIR="));
+        if (kv != NULL) {
+            sprintf(kv, "XDG_RUNTIME_DIR=%s", runtime);
+            out[have++] = kv;
+        }
+        listed = 0;
+        for (size_t i = 0; i < have; i++)
+            listed = listed || !strncmp(out[i], "WAYLAND_DISPLAY=", 16);
+        if (!listed && have + 1 < cap && access(sock, F_OK) == 0)
+            out[have++] = strdup("WAYLAND_DISPLAY=wayland-0");
+    }
     return out;
 }
 
