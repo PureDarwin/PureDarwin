@@ -3072,6 +3072,10 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
      break;
 
     case NSKeyDown:
+     // Return, Enter and Escape press the window's default and Cancel buttons before the first responder sees
+     // them, as on macOS, so a field being edited in an alert or a sheet does not swallow them
+     if([self _performDialogKey:event])
+      break;
      [_firstResponder keyDown:event];
      break;
 
@@ -3513,6 +3517,29 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
    return [_backgroundView performKeyEquivalent:event];
+}
+
+// a plain Return or Escape goes to the button with it as key equivalent, keypad Enter to the default button
+-(BOOL)_performDialogKey:(NSEvent *)event {
+   NSString *chars=[event charactersIgnoringModifiers];
+   unichar   c=([chars length]==1)?[chars characterAtIndex:0]:0;
+
+   if([event modifierFlags]&(NSCommandKeyMask|NSAlternateKeyMask|NSControlKeyMask))
+    return NO;
+   if(c!='\r' && c!=3 && c!=27)
+    return NO;
+   // a text view that takes several lines keeps them, only a field editor gives them up
+   if([_firstResponder isKindOfClass:[NSTextView class]] && ![(NSTextView *)_firstResponder isFieldEditor])
+    return NO;
+   if(c!=3){
+    if(c=='\r' && _defaultButtonCellKeyEquivalentDisabled && _defaultButtonCell!=nil)
+     return NO;
+    return [self performKeyEquivalent:event];
+   }
+   if(_defaultButtonCell==nil || _defaultButtonCellKeyEquivalentDisabled || ![_defaultButtonCell isEnabled])
+    return NO;
+   [(NSControl *)[_defaultButtonCell controlView] performClick:nil];
+   return YES;
 }
 
 -(void)setMenu:(NSMenu *)menu {
