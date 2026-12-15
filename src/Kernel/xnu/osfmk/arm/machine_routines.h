@@ -836,6 +836,9 @@ __result_use_check kern_return_t cpu_immediate_xcall(int, broadcastFunc, void *)
 
 #ifdef  KERNEL_PRIVATE
 
+/* Holds keep every cpu out of psci retention, for firmware calls that do not allow it. */
+void ml_psci_idle_hold(boolean_t hold);
+
 /* Interface to be used by the perf. controller to register a callback, in a
  * single-threaded fashion. The callback will receive notifications of
  * processor performance quality-of-service changes from the scheduler.

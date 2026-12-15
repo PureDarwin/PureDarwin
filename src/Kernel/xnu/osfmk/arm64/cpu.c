@@ -118,6 +118,133 @@ extern void arm64_retention_wfi(void);
 //  1 : normal
 //  2 : overhead simulation (delay & flags)
 TUNABLE(unsigned int, wfi, "wfi", 1);
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+#define PSCI_VERSION        0x84000000ULL
+#define PSCI_FEATURES       0x8400000AULL
+#define PSCI_CPU_SUSPEND_64 0xC4000001ULL
+#define PSCI_POWER_DOWN     (1U << 30)
+#define PSCI_NO_STATE       0xFFFFFFFFU
+
+// psci_idle=0 keeps a plain wfi
+TUNABLE(unsigned int, psci_idle, "psci_idle", 1);
+
+// suspend parameter of a retention state, PSCI_NO_STATE when there is none
+static uint32_t psci_idle_param = PSCI_NO_STATE;
+
+// As on Linux, retention starts after all cpus are up.
+static unsigned int psci_cpus_up;
+static bool psci_all_up;
+
+// The x1e80100 resets when a cpu is in retention during the adsp boot. A hold keeps all cpus on wfi.
+static unsigned int psci_idle_holds;
+
+static int32_t
+psci_smc(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
+{
+	register uint64_t x0 __asm__("x0") = fn;
+	register uint64_t x1 __asm__("x1") = a1;
+	register uint64_t x2 __asm__("x2") = a2;
+	register uint64_t x3 __asm__("x3") = a3;
+
+	__asm__ volatile ("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
+	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+	    "x14", "x15", "x16", "x17", "memory");
+	return (int32_t)x0;
+}
+
+static void
+psci_idle_init(void)
+{
+	DTEntry psci, states, state;
+	OpaqueDTEntryIterator iter;
+	void const *prop;
+	unsigned int size;
+
+	if (!psci_idle) {
+		printf("psci idle: disabled by boot-arg\n");
+		return;
+	}
+	if (SecureDTLookupEntry(NULL, "/psci", &psci) != kSuccess ||
+	    SecureDTGetProperty(psci, "method", &prop, &size) != kSuccess ||
+	    size < 3 || strncmp(prop, "smc", 3) != 0) {
+		return;
+	}
+	if (SecureDTLookupEntry(NULL, "/psci/idle-states", &states) != kSuccess ||
+	    SecureDTInitEntryIterator(states, &iter) != kSuccess) {
+		return;
+	}
+
+	while (SecureDTIterateEntries(&iter, &state) == kSuccess) {
+		if (SecureDTGetProperty(state, "compatible", &prop, &size) != kSuccess ||
+		    size < sizeof("arm,idle-state") ||
+		    strcmp(prop, "arm,idle-state") != 0) {
+			continue;
+		}
+		if (SecureDTGetProperty(state, "arm,psci-suspend-param", &prop, &size) != kSuccess ||
+		    size != sizeof(uint32_t)) {
+			continue;
+		}
+		// the loader stores device tree cells as native words
+		uint32_t param = *(uint32_t const *)prop;
+		if (param & PSCI_POWER_DOWN) {
+			continue;
+		}
+
+		int32_t version = psci_smc(PSCI_VERSION, 0, 0, 0);
+		if (version >= 0x10000 &&
+		    psci_smc(PSCI_FEATURES, PSCI_CPU_SUSPEND_64, 0, 0) < 0) {
+			printf("psci idle: CPU_SUSPEND not available, using wfi\n");
+			return;
+		}
+		psci_idle_param = param;
+		printf("psci idle: retention state, suspend param 0x%x\n", param);
+		return;
+	}
+	printf("psci idle: no retention state, using wfi\n");
+}
+
+static void
+psci_idle_wfi(void)
+{
+	uint32_t param = psci_idle_param;
+
+	if (!psci_all_up && param != PSCI_NO_STATE &&
+	    os_atomic_load(&psci_cpus_up, relaxed) >= ml_get_cpu_count()) {
+		psci_all_up = true;
+	}
+	if (param != PSCI_NO_STATE && psci_all_up && os_atomic_load(&psci_idle_holds, relaxed) == 0) {
+		int32_t ret = psci_smc(PSCI_CPU_SUSPEND_64, param, 0, 0);
+		if (ret >= 0) {
+			return;
+		}
+		if (os_atomic_cmpxchg(&psci_idle_param, param, PSCI_NO_STATE, relaxed)) {
+			printf("psci idle: CPU_SUSPEND failed (%d), using wfi\n", ret);
+		}
+	}
+	__builtin_arm_wfi();
+}
+
+static void
+psci_idle_kick(__unused void *arg)
+{
+}
+#endif /* !APPLE_ARM64_ARCH_FAMILY */
+
+void
+ml_psci_idle_hold(boolean_t hold)
+{
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+	if (!hold) {
+		os_atomic_dec(&psci_idle_holds, release);
+	} else if (os_atomic_inc(&psci_idle_holds, seq_cst) == 1) {
+		// wake the cpus that are in retention now
+		cpu_broadcast_xcall_simple(FALSE, psci_idle_kick, NULL);
+	}
+#else
+	(void)hold;
+#endif
+}
+
 #if DEVELOPMENT || DEBUG
 
 // wfi_flags
@@ -619,6 +746,8 @@ cpu_idle(void)
 		__builtin_arm_dsb(DSB_SY);
 #if HAS_RETENTION_STATE
 		arm64_retention_wfi();
+#elif !defined(APPLE_ARM64_ARCH_FAMILY)
+		psci_idle_wfi();
 #else
 		__builtin_arm_wfi();
 #endif
@@ -715,10 +844,16 @@ cpu_init(void)
 
 		timer_call_queue_init(&cdp->rtclock_timer.queue);
 		cdp->rtclock_timer.deadline = EndOfAllTime;
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+		os_atomic_inc(&psci_cpus_up, relaxed);
+#endif
 
 		if (cdp == &BootCpuData) {
 			do_cpuid();
 			do_mvfpid();
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+			psci_idle_init();
+#endif
 		} else {
 			/*
 			 * We initialize non-boot CPUs here; the boot CPU is
