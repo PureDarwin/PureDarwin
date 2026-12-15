@@ -763,6 +763,12 @@ EOF
     rm -rf $out/nix-support $out/include $out/lib/pkgconfig
   '';
   msmsyncArm64Build = mkArm64Build ./pkgs/gpu/msmsync.nix { libdrmSrc = pkgs.libdrm.src; appleSdk = pkgs.appleSdk; };
+  # the x13s's video decoder tools: pdirisdec and pdiristest, the user end of PDQcomIris
+  pdirisArm64Build = mkArm64Build ./pkgs/gpu/pdiris.nix {
+    appleSdk = pkgs.appleSdk;
+    iokit = iokitArm64Build;
+    corefoundation = coreFoundationArm64Build;
+  };
   # the a690's gles stack for the x13s ramdisk: freedreno, pdgltri, msmsync + dylibs
   a690GlArm64Bundle = pkgs.runCommand "puredarwin-a690-gl-arm64" { } ''
     otool=${nativeMesonToolsDir}/bin/otool
@@ -787,6 +793,11 @@ EOF
     mkdir -p $out/usr/sbin
     cp ${pdgltriMsmArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
     cp ${msmsyncArm64Build}/usr/sbin/msmsync ${msmsyncArm64Build}/usr/sbin/v3-capture ${msmsyncArm64Build}/usr/sbin/glupload $out/usr/sbin/
+    cp ${pdirisArm64Build}/usr/sbin/pdiristest ${pdirisArm64Build}/usr/sbin/pdirisdec $out/usr/sbin/
+    # pdirisdec serves VideoToolbox's pdvideod socket from the video decoder (x13s only, this bundle)
+    mkdir -p $out/System/Library/LaunchDaemons
+    cp ${pdirisArm64Build}/System/Library/LaunchDaemons/org.puredarwin.pdirisdec.plist $out/System/Library/LaunchDaemons/
+    mkdir -p $out/usr/local/share && cp -r ${pdirisArm64Build}/usr/local/share/pdiristest $out/usr/local/share/
     mkdir -p $out/usr/lib && cp ${msmsyncArm64Build}/usr/lib/pdcrash.dylib $out/usr/lib/
     # the vulkan drivers (turnip, lavapipe) are a690VkArm64Bundle's, kept off the ramdisk
     place $(ls ${mesaMsmArm64Build}/usr/lib/*.dylib | grep -v '/libvulkan_')
