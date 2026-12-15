@@ -30,6 +30,8 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/storage/IOMedia.h>
 #include <kern/thread.h>
+#include <kern/clock.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include "RavynXHCIPort.h"
 #include "RavynXHCIMassStorageDisk.h"
 #include "RavynXHCIUSBBus.h"
@@ -637,8 +639,45 @@ void RavynXHCIPort::dmaFlushContexts()
     }
 }
 
+static bool
+boardHas(const char *prop, const char *want)
+{
+    IORegistryEntry *root = IORegistryEntry::fromPath("/", gIODTPlane);
+    OSData *d = root != NULL ? OSDynamicCast(OSData, root->getProperty(prop)) : NULL;
+    const char *c = d != NULL ? (const char *)d->getBytesNoCopy() : NULL;
+    bool found = false;
+
+    for (size_t off = 0; c != NULL && !found && off < d->getLength(); off += strlen(c + off) + 1)
+        found = strcmp(c + off, want) == 0;
+    OSSafeReleaseNULL(root);
+    return found;
+}
+
+// the x1e80100 adsp takes over the usb-c ports when it boots, so the host controllers wait for PDQcomPAS
+static void
+waitForAdsp(void)
+{
+    uint64_t t0, t1, ns;
+    IOService *svc;
+    OSDictionary *match;
+
+    if (!boardHas("pd,board-compatible", "qcom,x1e80100") && !boardHas("compatible", "qcom,x1e80100"))
+        return;
+    IOLog("RavynXHCIPort: waiting up to 20 s for the adsp (PDQcomADSP)\n");
+    clock_get_uptime(&t0);
+    match = IOService::resourceMatching("PDQcomADSP");
+    svc = match != NULL ? IOService::waitForMatchingService(match, 20ULL * NSEC_PER_SEC) : NULL;
+    clock_get_uptime(&t1);
+    absolutetime_to_nanoseconds(t1 - t0, &ns);
+    IOLog("RavynXHCIPort: adsp %s after %llu ms\n", svc != NULL ? "ready" : "wait timed out", ns / 1000000);
+    OSSafeReleaseNULL(match);
+    OSSafeReleaseNULL(svc);
+}
+
 bool RavynXHCIPort::start(IOService *provider)
 {
+    if (!OSDynamicCast(IOPCIDevice, provider) && isCompatible(provider, kDWC3Compatible))
+        waitForAdsp();
     fPCI = OSDynamicCast(IOPCIDevice, provider);
     fProvider = provider;
     fDMAMask = fPCI ? 0xFFFFFFFFFFFFFFFFULL : 0xFFFFFFFFULL;
