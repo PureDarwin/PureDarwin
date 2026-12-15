@@ -915,6 +915,14 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     chown([runtime fileSystemRepresentation], p->uid, p->gid);
     chmod([runtime fileSystemRepresentation], 0700);
     [self lendDisplayTo:p->uid gid:p->gid];
+    // the session's display is also the person's default one, an app that lost WAYLAND_DISPLAY on the way still
+    // finds the compositor in their own runtime dir as libwayland, SDL and GTK look for it
+    NSString *link = [runtime stringByAppendingPathComponent:@"wayland-0"];
+    if (![display isEqualToString:link]) {
+        unlink([link fileSystemRepresentation]);
+        if (symlink([display fileSystemRepresentation], [link fileSystemRepresentation]) == 0)
+            lchown([link fileSystemRepresentation], p->uid, p->gid);
+    }
 
     snprintf(envHome, sizeof(envHome), "HOME=%s", home);
     snprintf(envUser, sizeof(envUser), "USER=%s", user);
