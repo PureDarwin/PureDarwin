@@ -178,7 +178,10 @@ let
       ++ [ "ntpd" "ntpq" "sntp" "netstat" "ifconfig" "drmprobe" "lsof" "sandbox-exec" ]
       ++ [ "lspci" "ip" ]
       ++ [ "basename" "chown" "dirname" "echo" "false" "getopt" "hostname" "jot" "kill" "logname" "mktemp" "nice" "nohup" "passwd" "printenv" "pwd" "renice" "seq" "shlock" "sleep" "tee" "test_cmd" "true" "tsort" "uname" "yes" "uuencode" "uudecode" ]
-      ++ [ "banner" "cat" "colrm" "comm" "cut" "expand" "fold" "head" "lam" "look" "nl" "paste" "rev" "split" "tail" "tr" "unexpand" "uniq" "wc" ];
+      ++ [ "banner" "cat" "colrm" "comm" "cut" "expand" "fold" "head" "lam" "look" "nl" "paste" "rev" "split" "tail" "tr" "unexpand" "uniq" "wc" ]
+      ++ [ "col" "column" "csplit" "ed" "fmt" "join" "pr" "rs" "sed" "sort" "vis" "unvis" "base64"
+        "date" "xargs" "hexdump" "script" "whereis" "lockf" "what" "who" "uptime"
+        "stat" "chflags" "mkfifo" "xattr" "pax" "units" "finger" ];
   }).overrideAttrs (old: {
     # ldid has no riscv64 cpu type and aborts, that kernel does not check signatures
     postInstall = builtins.replaceStrings [ "ldid -S" ] [ ": ldid -S" ] (old.postInstall or "");

@@ -146,6 +146,9 @@ let
   userlandCommon = [
     # pkill uses os_assert from libc's private os/assumes.h, which includes _simple.h
     "src/Libraries/libSystem/libc/os/assumes.h"
+    # vis and pax build libc's vis.c and sort its heapsort.c, PureDarwin libc does not export them yet
+    "src/Libraries/libSystem/libc/gen/FreeBSD/vis.c"
+    "src/Libraries/libSystem/libc/stdlib/FreeBSD/heapsort.c"
     "src/Libraries/libSystem/libplatform/private/_simple.h"
     # nohup detaches from the console session through _vprocmgr_detach_from_console;
     # vproc_priv.h is private and not in the SDK.

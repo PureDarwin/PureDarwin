@@ -50,3 +50,32 @@ target_include_directories(tr PRIVATE tr)
 
 # md5 is the macOS command over toybox md5sum
 install(PROGRAMS md5.sh DESTINATION bin RENAME md5 COMPONENT BaseSystem)
+
+# BSD text tools macOS ships, from Apple's text_cmds. sed and sort take over from toybox's, scripts
+# written for macOS pass them BSD flags (sed -i with a separate suffix, sort -h)
+add_text_cmd(col col/col.c)
+add_text_cmd(column column/column.c)
+add_text_cmd(csplit csplit/csplit.c)
+add_text_cmd(ed ed/buf.c ed/glbl.c ed/io.c ed/main.c ed/re.c ed/sub.c ed/undo.c ed/pd_setbuffer.c)
+add_text_cmd(fmt fmt/fmt.c)
+add_text_cmd(join join/join.c)
+add_text_cmd(pr pr/pr.c pr/egetopt.c)
+add_text_cmd(rs rs/rs.c)
+add_text_cmd(sed sed/compile.c sed/main.c sed/misc.c sed/process.c)
+# heapsort is not in PureDarwin libc yet, sort takes libc's own copy
+add_text_cmd(sort sort/bwstring.c sort/coll.c sort/file.c sort/mem.c sort/radixsort.c sort/sort.c sort/vsort.c
+    ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libc/stdlib/FreeBSD/heapsort.c)
+# strsenvisx and friends are not in PureDarwin libc yet, vis takes libc's own vis.c
+add_text_cmd(vis vis/vis.c vis/foldit.c ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libc/gen/FreeBSD/vis.c)
+add_text_cmd(unvis unvis/unvis.c)
+# the macOS base64 is bintrans, with -D, -i, -o and -b
+add_text_cmd(base64 bintrans/bintrans.c bintrans/uuencode.c bintrans/uudecode.c bintrans/qp.c bintrans/apple_base64.c)
+
+target_include_directories(ed PRIVATE ed)
+target_include_directories(pr PRIVATE pr)
+target_include_directories(sed PRIVATE sed)
+target_include_directories(sort PRIVATE sort)
+target_include_directories(vis PRIVATE vis)
+target_include_directories(base64 PRIVATE bintrans)
+target_compile_definitions(ed PRIVATE setbuffer=pd_setbuffer)
+target_compile_definitions(sort PRIVATE SORT_VERSION="2.3" WITHOUT_NLS)
