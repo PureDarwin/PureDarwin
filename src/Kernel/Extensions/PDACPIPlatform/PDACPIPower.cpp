@@ -36,6 +36,7 @@ void pd_acpi_publish_spi(IOService *expert);
 void pd_acpi_ec_init(void);
 void pd_acpi_ec_start(void);
 void pd_acpi_kernel_init(void);
+void pd_acpi_battery_start(IOService *provider);
 
 // a power button press, delivered to whoever watches this service
 OSDefineMetaClassAndStructors(PDACPIPowerButton, IOService);
@@ -191,6 +192,7 @@ static void pd_acpi_init(thread_call_param_t, thread_call_param_t)
     pd_acpi_publish_spi(sExpert);
     uacpi_finalize_gpe_initialization();
     pd_acpi_ec_start();
+    pd_acpi_battery_start(sExpert);
 
     sNamespaceReady = true;
     kprintf("PDACPIPlatform: acpi namespace up\n");

@@ -13,6 +13,7 @@ target_sources(PDACPIPlatform PRIVATE
     PDACPII2C.cpp
     PDACPISPI.cpp
     PDACPIEC.cpp
+    PDACPIBattery.cpp
     AppleI386CPU.cpp
     ${PDACPI_UACPI_SOURCES}
 )
