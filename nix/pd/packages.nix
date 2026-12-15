@@ -1945,10 +1945,12 @@ in
     gmu = "/soc@0/gmu@3d6a000";
     gpusmmu = "/soc@0/iommu@3da0000";
     pcie4 = "/soc@0/pcie@1c00000";                    # the WCN6855 wifi
+    venus = "/soc@0/video-codec@aa00000";             # the video decoder
     gic = { type = "x"; value = "0x7ff00002"; };
     irq = node: value: [ (gic // { inherit node; prop = "interrupt-parent"; }) { inherit node value; prop = "interrupts"; type = "u"; } ];
   in callPackage ../pkgs/boot/linux-dtb.nix {
-    linuxSrc = self.linux614Src;
+    # 7.3, not 6.14: its tree has PDQcomIris's video-codec@aa00000, clock-controller@abf0000 and pil_video_mem
+    linuxSrc = self.linux73Src;
     dts = "qcom/sc8280xp-lenovo-thinkpad-x13s.dts";
     xz = pkgs.xz;
     fixups = [
@@ -1967,6 +1969,8 @@ in
     ++ irq gmu [ "336" "337" ]        # SPI 304 hfi, 305 gmu
     # 2 global SPIs 672-673, then the 12 context SPIs 678-689
     ++ irq gpusmmu ([ "704" "705" ] ++ map toString (pkgs.lib.range 710 721))
+    # PDQcomIris (src/Kernel/Extensions/PDQcomIris/spec/iris-sc8280xp-decode.md section 1)
+    ++ irq venus "206"                # SPI 174
     ++ [
       # probing pcie3a (the wwan slot) reset the machine right after its root port was read
       { node = "/soc@0/pcie@1c10000"; prop = "status"; value = "disabled"; }

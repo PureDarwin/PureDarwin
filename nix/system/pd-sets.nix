@@ -8,7 +8,7 @@ let
     darwinCrossToolchain diskArbitrationSource foundationArm64Build foundationSource gluNoxBuild gtk3NoxBuild
     harfbuzzNoxBuild hostOtoolBuild iig-tools iokitCFSource lib libSystemArm64Build libSystemBuild libSystemSource
     libcxxDylibArm64Build libcxxDylibSource libcxxabiDylibArm64Build libepoxyNoxBuild libobjcArm64Build libzDylibBuild
-    linux614Src llvmCrossBuild mesaGpuBuild mesaNoxBuild metalObjcPdNoxBuild metalPdBuild mingwAarch64
+    linux614Src linux73Src llvmCrossBuild mesaGpuBuild mesaNoxBuild metalObjcPdNoxBuild metalPdBuild mingwAarch64
     mkPureDarwinBuild mkSharedXorgLib mkSystemConfigurationBuild nativeLd nativeMesonToolsDir nativeMigcom objcSource
     openglFrameworkNoxBuild opensslThreadsBuild pangoNoxBuild pkgs protocolBufferSource securitySource
     symptomReporterSource systemConfigurationBuild userlandSource utilityApp vteSrc wirelessDiagnosticsSource
@@ -36,6 +36,7 @@ let
       diskArbitrationSource = diskArbitrationSource;
       iokitCFSource = iokitCFSource;
       linux614Src = linux614Src;
+      linux73Src = linux73Src;
       mkSharedXorgLib = mkSharedXorgLib;
       mkSystemConfiguration = mkSystemConfigurationBuild;
       securitySource = securitySource;
