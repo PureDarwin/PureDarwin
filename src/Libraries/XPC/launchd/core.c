@@ -5276,6 +5276,9 @@ job_setup_attributes(job_t j)
 	}
 
 	job_postfork_become_user(j);
+	// a UTF-8 default for every job, root and daemons included, so a session or shell started outside
+	// loginwindow does not come up in the C locale. A LANG from the plist or the caller still wins
+	setenv("LANG", "en_US.UTF-8", 0);
 
 	if (unlikely(j->workingdir)) {
 		if (chdir(j->workingdir) == -1) {
