@@ -69,6 +69,11 @@ let
     url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.14.tar.xz";
     hash = "sha256-opS2g+exYbsFF7sy7H7R0up2A9+6utE1Fw7RLQDEdnA=";
   };
+  # the ThinkPad X13s's device tree, whose sc8280xp tree has the video decoder nodes from 7.3 on
+  linux73Src = pkgs.fetchurl {
+    url = "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.tar.xz";
+    hash = "sha256-hzY8JPEOBjIes2J2VSEJTpRHH2v/i84taz5A858ASVM=";
+  };
   drmKmodNouveauSrc = pkgs.runCommand "puredarwin-drm-kmod-nouveau-src" {
     nativeBuildInputs = [ pkgs.xz ];
   } ''
@@ -310,5 +315,5 @@ let
 in
 { inherit drmAmdgpuBuild drmI915Build drmKmodAllSrc drmKmodI915Src drmKmodNouveauSrc drmKmodRadeonSrc drmKmodSrc
     drmMsmArm64Build drmNouveauArm64Build drmNouveauBuild drmNvidiaBuild drmPanfrostArm64Build drmRadeonBuild
-    drmVirtioBuild dtbSc8280xpX13s dtbTegra210P2371_2180 iographicsBuild linux614Src linuxFirmwareLicence mkDrmKext
-    nouveauFirmware nouveauFirmwareGm20b nvUvmBuild tegra210XusbFirmware; }
+    drmVirtioBuild dtbSc8280xpX13s dtbTegra210P2371_2180 iographicsBuild linux614Src linux73Src linuxFirmwareLicence
+    mkDrmKext nouveauFirmware nouveauFirmwareGm20b nvUvmBuild tegra210XusbFirmware; }
