@@ -1318,8 +1318,10 @@ let
         baseSystem = splitBaseSystemWayland;
         # the same desktop session as image-wayland-minimal, over the full userland
         # the minimal built-in browser Web on WebKitGTK, only here where the GTK stack is
+        # and the wifi firmware full has, without it no realtek, intel or qualcomm card joined a network here
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet ++ waylandDesktopPackages
-          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd.web pd.sdl2 pd.ffmpeg ]);
+          ++ gpuDefaultPackages ++ [ pdkextFiles pd.webkitgtk pd.web pd.sdl2 pd.ffmpeg ]
+          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;

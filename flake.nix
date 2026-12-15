@@ -2671,7 +2671,7 @@
               "PDMS9133.kext" ];
           };
           # what every desktop image carries for the drm drivers: the combined aux KC and firmware
-          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware ];
+          gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware iwlwifiFirmwareBuild ];
           gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" { meta.license = with lib.licenses; [ bsd3 mpl20 bsd2 mit ]; } ''
             mkdir -p $out/Library/KernelCollections
             cp ${kcGpuBuild}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc
