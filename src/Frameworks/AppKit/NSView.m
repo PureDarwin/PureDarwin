@@ -1368,29 +1368,48 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
    [self _trackingAreasChanged];
 }
 
+// a tracking rect's tag, kept on its area: never 0 (winit asserts a nonzero tag, as macOS hands out)
+// and stable while other rects come and go, which an index into _trackingAreas is not
+static char trackingRectTagKey;
+
 -(NSTrackingRectTag)addTrackingRect:(NSRect)rect owner:owner userData:(void *)userData assumeInside:(BOOL)assumeInside {
+   static NSTrackingRectTag nextTag=0;
    NSTrackingAreaOptions options=NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways;
    NSTrackingArea *area=nil;
+   NSTrackingRectTag tag;
 
    if(assumeInside==YES)
     options|=NSTrackingAssumeInside;
 
-   area=[[NSTrackingArea alloc] _initWithRect:rect options:options owner:owner userData:NULL retainUserData:NO isToolTip:NO isLegacy:NO];
+   @synchronized([NSView class]){
+    if(++nextTag<=0)
+     nextTag=1;
+    tag=nextTag;
+   }
+
+   area=[[NSTrackingArea alloc] _initWithRect:rect options:options owner:owner userData:userData retainUserData:NO isToolTip:NO isLegacy:NO];
+   objc_setAssociatedObject(area,&trackingRectTagKey,[NSNumber numberWithInteger:tag],OBJC_ASSOCIATION_RETAIN);
    [_trackingAreas addObject:area];
    [area release];
 
    [self _trackingAreasChanged];
 
-   /* NSTrackingRectTag is an integer in the API; hand back the area's index
-    * and look it back up on removal. */
-   return (NSTrackingRectTag)[_trackingAreas indexOfObjectIdenticalTo:area];
+   return tag;
 }
 
 -(void)removeTrackingRect:(NSTrackingRectTag)tag {
-   if(tag<0 || (NSUInteger)tag>=[_trackingAreas count])
-    return;
+   NSUInteger i;
 
-   [self removeTrackingArea:[_trackingAreas objectAtIndex:(NSUInteger)tag]];
+   if(tag<=0)
+    return;
+   for(i=0;i<[_trackingAreas count];i++){
+    NSTrackingArea *area=[_trackingAreas objectAtIndex:i];
+
+    if([objc_getAssociatedObject(area,&trackingRectTagKey) integerValue]==tag){
+     [self removeTrackingArea:area];
+     return;
+    }
+   }
 }
 
 // a text input client gets one context for its lifetime, other views have none, as on macOS
