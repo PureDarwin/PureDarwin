@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- org.puredarwin.pdirisdec.plist - the x13s's hardware video decoder behind VideoToolbox's socket -->
+<!-- Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.puredarwin.pdirisdec</string>
+	<!-- H.264, HEVC and VP9 are advertised. "--codecs" "h264" limits it to H.264 -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/sbin/pdirisdec</string>
+		<string>--daemon</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- without the firmware it exits 0 and stays down. It starts as root to open PDQcomIris and bind its sockets, then runs as _pdirisdec -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>StandardOutPath</key>
+	<string>/var/log/pdirisdec.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/pdirisdec.log</string>
+</dict>
+</plist>

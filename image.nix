@@ -296,6 +296,8 @@ LOADERS
       chmod -R u+w "$staging/usr/include"
     fi
 
+    # the accounts are the same in every image, so a uid means one thing everywhere. _pdirisdec is
+    # the x13s's video decoder daemon, which ships in the sc8280xp bundle only (nix/arm64.nix)
     cat > $staging/etc/passwd <<'EOF'
 root:*:0:0:System Administrator:/var/root:/bin/sh
 daemon:*:1:1:System Services:/var/root:/usr/bin/false
@@ -304,6 +306,7 @@ messagebus:*:96:96:D-Bus Message Daemon User:/var/empty:/usr/bin/false
 _trustd:*:282:282:trustd:/var/empty:/usr/bin/false
 _securityagent:*:92:92:SecurityAgent:/var/empty:/usr/bin/false
 _fingerprintd:*:260:260:Fingerprint Service:/var/empty:/usr/bin/false
+_pdirisdec:*:284:284:Video Decoder:/var/empty:/usr/bin/false
 nobody:*:-2:-2:Unprivileged User:/var/empty:/usr/bin/false
 EOF
     # Darwin's libinfo file_module reads /etc/master.passwd when euid==0 (it is
@@ -320,6 +323,7 @@ messagebus:*:96:96::0:0:D-Bus Message Daemon User:/var/empty:/usr/bin/false
 _trustd:*:282:282::0:0:trustd:/var/empty:/usr/bin/false
 _securityagent:*:92:92::0:0:SecurityAgent:/var/empty:/usr/bin/false
 _fingerprintd:*:260:260::0:0:Fingerprint Service:/var/empty:/usr/bin/false
+_pdirisdec:*:284:284::0:0:Video Decoder:/var/empty:/usr/bin/false
 nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
 EOF
     chmod 600 $staging/etc/master.passwd
@@ -365,6 +369,7 @@ messagebus:*:96:
 _trustd:*:282:
 _securityagent:*:92:
 _fingerprintd:*:260:
+_pdirisdec:*:284:
 nogroup:*:-1:
 nobody:*:-2:
 staff:*:20:root
