@@ -1,0 +1,227 @@
+PDQcomIris kernel report, image review3, 17 December 2026: O1 and O2 of pdiristest (VP9 641x361), then the boot of O3
+
+about to: O1 odd size, user client (user client)
+  vp9_641x361_odd: FAILED: decode call returned 0xe00002ca at access unit 5
+  O1 odd size, user client: vp9_641x361_odd: FAIL, 0 of 15 frames, 0.0 ms, 0.0 frames/s, 0.0 frames/s without the CRC (0.0 ms of CRC), decode call returned 0xe00002ca at access unit 5
+  the kernel's report follows
+  kernel: decoder: VP9 session 0x49547000, announced 641x361
+  kernel: pk 6252.978 0 20 00010007 49547000 2 4000
+  kernel: pk 6253.186 1 24 00020006 49547000 0 0 0
+  kernel: pk 6253.190 0 24 00011001 49547000 1 2002 1
+  kernel: pk 6253.193 0 28 00011001 49547000 1 1003 2 8002
+  kernel: pk 6253.195 0 28 00011001 49547000 1 1003 3 2
+  kernel: pk 6253.197 0 60 00011001 49547000 1 201002 3 2 80 2000 20 100 80 2000 10 100
+  kernel: pk 6253.200 0 32 00011001 49547000 1 201001 1 20 20
+  kernel: pk 6253.203 0 32 00011001 49547000 1 201001 2 20 20
+  kernel: pk 6253.205 0 32 00011001 49547000 1 201001 3 9 9
+  kernel: pk 6253.208 0 28 00011001 49547000 1 1003001 2 0
+  kernel: pk 6253.210 0 28 00011001 49547000 1 1003001 3 1
+  kernel: pk 6253.212 0 32 00011001 49547000 1 1001 1 281 169
+  kernel: pk 6253.214 0 32 00011001 49547000 1 1001 3 300 180
+  kernel: pk 6253.216 0 28 00011001 49547000 1 20100c 2 6e000
+  kernel: pk 6253.219 0 28 00011001 49547000 1 20100c 3 6c000
+  kernel: pk 6253.221 0 24 00011001 49547000 1 1015 1
+  kernel: pk 6253.223 0 24 00011001 49547000 1 1017 4
+  kernel: pk 6253.226 0 36 00011002 49547000 5 8d6f00 0 8d6f00 1 df220000
+  kernel: pk 6253.228 0 36 00011002 49547000 6 564000 0 564000 1 decb0000
+  kernel: pk 6253.230 0 36 00011002 49547000 7 83300 0 83300 1 dec20000
+  kernel: pk 6253.232 0 12 00211001 49547000
+  kernel: pk 6253.626 1 16 00221001 49547000 0
+  kernel: pk 6253.628 0 12 00211002 49547000
+  kernel: pk 6253.706 1 16 00221002 49547000 0
+  kernel: pk 6253.714 0 60 00211004 49547000 0 0 0 0 0 0 d80000 2901 0 ddea0000 0 0
+  kernel: pk 6254.003 1 172 00021001 49547000 1000003 1000001 8 1001 21100c 288 170 1005 1 800 1003007 2 0 1003009 1 1204004 2 202001 0 0 0 20 0 0 0 0 700000e 1c 221003 49546000 0 0 281 169 120300e 8 8 8 0 20
+  kernel: decoder: session 0x49547000 sequence change: second word 0x01000001, frame 648x368, picture 641x361, buffer count 32, 0x01003007 data 0x0
+  kernel: pk 6260.687 0 28 00011001 49547000 1 1003 2 8002
+  kernel: pk 6260.690 0 28 00011001 49547000 1 1003 3 2
+  kernel: pk 6260.693 0 60 00011001 49547000 1 201002 3 2 80 2000 20 100 80 2000 10 100
+  kernel: pk 6260.695 0 32 00011001 49547000 1 201001 1 20 20
+  kernel: pk 6260.697 0 32 00011001 49547000 1 201001 2 20 20
+  kernel: pk 6260.700 0 32 00011001 49547000 1 201001 3 20 20
+  kernel: pk 6260.702 0 28 00011001 49547000 1 1003001 2 0
+  kernel: pk 6260.704 0 28 00011001 49547000 1 1003001 3 1
+  kernel: pk 6260.707 0 32 00011001 49547000 1 1001 3 300 180
+  kernel: pk 6260.709 0 28 00011001 49547000 1 20100c 2 6e000
+  kernel: pk 6260.711 0 28 00011001 49547000 1 20100c 3 6c000
+  kernel: pk 6260.713 0 36 0021100b 49547000 6 564000 0 1 1 decb0000
+  kernel: pk 6260.933 1 24 0022100c 49547000 0 1 decb0000
+  kernel: pk 6260.936 0 36 0021100b 49547000 7 83300 0 1 1 dec20000
+  kernel: pk 6261.021 1 24 0022100c 49547000 0 1 dec20000
+  kernel: pk 6261.023 0 36 00011002 49547000 6 564000 0 564000 1 decb0000
+  kernel: pk 6261.025 0 36 00011002 49547000 7 83300 0 83300 1 dec20000
+  kernel: pk 6261.027 0 24 00011001 49547000 1 1015 1
+  kernel: pk 6261.028 0 24 00011001 49547000 1 1017 4
+  kernel: pk 6261.030 0 12 0021100d 49547000
+  kernel: pk 6261.031 0 44 00211005 49547000 0 0 6e000 0 0 db5b0000 0 0
+  kernel: pk 6261.033 0 44 00211005 49547000 0 0 6e000 0 1 db540000 0 0
+  kernel: pk 6261.035 0 44 00211005 49547000 0 0 6e000 0 2 db4d0000 0 0
+  kernel: pk 6261.037 0 44 00211005 49547000 0 0 6e000 0 3 db460000 0 0
+  kernel: pk 6261.040 0 44 00211005 49547000 0 0 6e000 0 4 db3f0000 0 0
+  kernel: pk 6261.041 0 44 00211005 49547000 0 0 6e000 0 5 db380000 0 0
+  kernel: pk 6261.044 0 44 00211005 49547000 0 0 6e000 0 6 db310000 0 0
+  kernel: pk 6261.046 0 44 00211005 49547000 0 0 6e000 0 7 db2a0000 0 0
+  kernel: pk 6261.048 0 44 00211005 49547000 0 0 6e000 0 8 db230000 0 0
+  kernel: pk 6261.050 0 44 00211005 49547000 0 0 6e000 0 9 db1c0000 0 0
+  kernel: pk 6261.052 0 44 00211005 49547000 0 0 6e000 0 a db150000 0 0
+  kernel: pk 6261.054 0 44 00211005 49547000 0 0 6e000 0 b db0e0000 0 0
+  kernel: pk 6261.056 0 44 00211005 49547000 0 0 6e000 0 c db070000 0 0
+  kernel: pk 6261.058 0 44 00211005 49547000 0 0 6e000 0 d db000000 0 0
+  kernel: pk 6261.060 0 44 00211005 49547000 0 0 6e000 0 e daf90000 0 0
+  kernel: pk 6261.062 0 44 00211005 49547000 0 0 6e000 0 f daf20000 0 0
+  kernel: pk 6261.064 0 44 00211005 49547000 0 0 6e000 0 10 daeb0000 0 0
+  kernel: pk 6261.066 0 44 00211005 49547000 0 0 6e000 0 11 dae40000 0 0
+  kernel: pk 6261.068 0 44 00211005 49547000 0 0 6e000 0 12 dadd0000 0 0
+  kernel: pk 6261.070 0 44 00211005 49547000 0 0 6e000 0 13 dad60000 0 0
+  kernel: pk 6261.072 0 44 00211005 49547000 0 0 6e000 0 14 dacf0000 0 0
+  kernel: pk 6261.074 0 44 00211005 49547000 0 0 6e000 0 15 dac80000 0 0
+  kernel: pk 6261.077 0 44 00211005 49547000 0 0 6e000 0 16 dac10000 0 0
+  kernel: pk 6261.079 0 44 00211005 49547000 0 0 6e000 0 17 daba0000 0 0
+  kernel: pk 6261.081 0 44 00211005 49547000 0 0 6e000 0 18 dab30000 0 0
+  kernel: pk 6261.083 0 44 00211005 49547000 0 0 6e000 0 19 daac0000 0 0
+  kernel: pk 6261.085 0 44 00211005 49547000 0 0 6e000 0 1a daa50000 0 0
+  kernel: pk 6261.087 0 44 00211005 49547000 0 0 6e000 0 1b da9e0000 0 0
+  kernel: pk 6261.089 0 44 00211005 49547000 0 0 6e000 0 1c da970000 0 0
+  kernel: pk 6261.091 0 44 00211005 49547000 0 0 6e000 0 1d da900000 0 0
+  kernel: pk 6261.093 0 44 00211005 49547000 0 0 6e000 0 1e da890000 0 0
+  kernel: pk 6261.095 0 44 00211005 49547000 0 0 6e000 0 1f da820000 0 0
+  kernel: pk 6261.097 0 44 00211005 49547000 1 0 6c000 0 0 da7b0000 0 0
+  kernel: pk 6261.099 0 44 00211005 49547000 1 0 6c000 0 1 da740000 0 0
+  kernel: pk 6261.101 0 44 00211005 49547000 1 0 6c000 0 2 da6d0000 0 0
+  kernel: pk 6261.103 0 44 00211005 49547000 1 0 6c000 0 3 da660000 0 0
+  kernel: pk 6261.105 0 44 00211005 49547000 1 0 6c000 0 4 da5f0000 0 0
+  kernel: pk 6261.108 0 44 00211005 49547000 1 0 6c000 0 5 da580000 0 0
+  kernel: pk 6261.110 0 44 00211005 49547000 1 0 6c000 0 6 da510000 0 0
+  kernel: pk 6261.112 0 44 00211005 49547000 1 0 6c000 0 7 da4a0000 0 0
+  kernel: pk 6261.114 0 44 00211005 49547000 1 0 6c000 0 8 da430000 0 0
+  kernel: pk 6261.116 0 44 00211005 49547000 1 0 6c000 0 9 da3c0000 0 0
+  kernel: pk 6261.118 0 44 00211005 49547000 1 0 6c000 0 a da350000 0 0
+  kernel: pk 6261.120 0 44 00211005 49547000 1 0 6c000 0 b da2e0000 0 0
+  kernel: pk 6261.122 0 44 00211005 49547000 1 0 6c000 0 c da270000 0 0
+  kernel: pk 6261.124 0 44 00211005 49547000 1 0 6c000 0 d da200000 0 0
+  kernel: pk 6261.126 0 44 00211005 49547000 1 0 6c000 0 e da190000 0 0
+  kernel: pk 6261.128 0 44 00211005 49547000 1 0 6c000 0 f da120000 0 0
+  kernel: pk 6261.130 0 44 00211005 49547000 1 0 6c000 0 10 da0b0000 0 0
+  kernel: pk 6261.131 0 44 00211005 49547000 1 0 6c000 0 11 da040000 0 0
+  kernel: pk 6261.133 0 44 00211005 49547000 1 0 6c000 0 12 d9fd0000 0 0
+  kernel: pk 6261.135 0 44 00211005 49547000 1 0 6c000 0 13 d9f60000 0 0
+  kernel: pk 6261.201 0 60 00211004 49547000 0 1f78a40 0 0 0 0 d80000 645 1 dd120000 0 0
+  kernel: pk 6261.230 0 60 00211004 49547000 0 3fe56c0 0 0 0 0 d80000 7d2 2 dc3a0000 0 0
+  kernel: pk 6261.252 0 60 00211004 49547000 0 5f5e100 0 0 0 0 d80000 638 3 db620000 0 0
+  kernel: pk 6263.446 1 84 00221007 49547000 0 d7109 20 0 ddea0000 0 0 1 42a ae 42 37 17 1c 25 0 1 20
+  kernel: pk 6263.450 0 60 00211004 49547000 0 7ed6b40 0 0 0 0 d80000 aa7 0 ddea0000 0 0
+  kernel: pk 6263.750 1 112 00221008 49547000 1 1 0 0 0 20 0 0 1 6c000 6c000 0 288 170 0 0 0 0 0 1 da7b0000 0 1 4ced6 0
+  kernel: decoder: a 648x368 picture in a session of 641x361
+  kernel: decoder: session 0x49547000: a packet the spec does not describe
+  kernel:   decoder: last packet received: type 0x00221008, 112 bytes: 49547000 1 1 0 0 0 20 0 0 1
+  kernel:   decoder: last packet sent: type 0x00211004, 60 bytes: 49547000 0
+  kernel:   decoder: failure event: none received
+  kernel:   decoder: side page text: "Init SFR msg, NOT an error."
+  kernel:   decoder: 0x0aaa004c reads 0x00000001, 0x0aab000c reads 0x00000000, 2127 interrupts taken
+  kernel:   queue 0: read index 0xdac6, write index 0xdac6 (words 6 to 8: 1 1 1)
+  kernel:   queue 1: read index 0x168f8, write index 0x168f8 (words 6 to 8: 1 1 1)
+  kernel:   queue 2: read index 0x0, write index 0x0 (words 6 to 8: 1 1 0)
+  kernel:   smmu: no fault in bank 7 (fsr 0x00000400)
+  kernel: decoder: RECOVERY: restart (spec 6.7.1) step 1: secure call 0x42000206(9)
+  kernel: firmware: 0x42000206(9) returned 0 after 2 continuations
+  kernel: decoder: RECOVERY: restart step 2: the register half of the power-down of section 8
+  kernel:   0x0abf0d18 read 0xf8282802
+  kernel:   0x0abf0d18 read 0xf8282800, reads 0x70282801 now
+  kernel:   0x0aab0060 read 0x0 eleven times over 2.3 ms
+  kernel:   0x00128010 read 0x00000221, reads 0x80000220 now
+  kernel:   0x0abf0bf8 read 0xf8282800, reads 0x70282801 now
+  kernel: power: down
+  kernel:   smmu: bank 7 after the restart's power-down: fsr 0x00000400 far 0x1d2c220760f96 fsynr0 0x002e0c06 (no fault)
+  kernel: decoder: RECOVERY: restart step 3: queue memory 0xdfc00000 and side page 0xdfbff000 unmapped, freed. fresh pages at the same addresses at the next start
+  kernel: decoder: RECOVERY: restart steps 4 and 5 (power-up, the load of section 3, the writes of 4.4 and system init) follow when the next session opens
+done: O1 odd size, user client: FAIL
+about to: O2 odd size, pdirisdec socket (pdirisdec socket)
+  vp9_641x361_odd: FAILED: pdirisdec refused the session: status -5
+  O2 odd size, pdirisdec socket: vp9_641x361_odd: FAIL, 0 of 15 frames, 0.0 ms, 0.0 frames/s, 0.0 frames/s without the CRC (0.0 ms of CRC), pdirisdec refused the session: status -5
+  the kernel's report follows
+  kernel: decoder: RECOVERY: restart step 4: power-up in full and the load of section 3 from 0x42000201, queues at 0xdfc00000 on fresh pages (0x1f5bc0000)
+  kernel: decoder: restart, loading the firmware
+  kernel: power: step 1
+  kernel:   0x00128004 read 0x00000009: already on, not written
+  kernel: power: step 2
+  kernel:   0x00128028 read 0x00000001: already on, not written
+  kernel: power: step 10
+  kernel:   MX, MMCX and the interconnect votes are left as the boot firmware set them (no RPMh path)
+  kernel:   PLL 0 rate 720 MHz: 0x0abf0430 = 0x25, 0x0abf046c = 0x8000
+  kernel:   0x0abf0430 reads 0x25, 0x0abf046c reads 0x8000, PLL 0 mode reads 0x00800804
+  kernel: power: step 11
+  kernel:   0x0abf0c54 read 0x1, 0x0abf0d54 read 0x2
+  kernel: power: step 12
+  kernel:   0x0abf0bf8 read 0x00282801, writing 0x00282800
+  kernel:   0x0abf0bf8 reads 0xf8282800
+  kernel: power: step 13
+  kernel:   0x00128010 read 0x80000220. with bit 2 set it read 0x80000224, 0x80000224 after 0.5 ms. with bit 2 cleared it reads 0x80000220
+  kernel: power: step 14
+  kernel:   0x0abf0c34 read 0x80000220, reads 0x80000220 after the pulse
+  kernel: power: step 15
+  kernel:   0x00128010 read 0x80000220, writing 0x80000221
+  kernel:   0x00128010 reads 0x00000221
+  kernel: power: step 16
+  kernel:   PLL 0 mode 0x80801804 after lock
+  kernel:   PLL 0 mode reads 0x80801805
+  kernel: power: step 17
+  kernel: power: step 18
+  kernel:   0x0abf0c34 reads 0x00000221
+  kernel: power: step 19
+  kernel:   0x0abf0d18 read 0x00282801, writing 0x00282800
+  kernel:   0x0abf0d18 reads 0xf8282800
+  kernel: power: step 20
+  kernel:   0x0abf0d34 reads 0x00000221
+  kernel: power: step 21
+  kernel: power: step 22
+  kernel:   0x0aab0010 read 0x7f, written 0x73
+  kernel: power: up
+  kernel: firmware: image init, metadata 8068 bytes at 0x246a68000
+  kernel: firmware: 0x42000201 returned 0 after 21 continuations
+  kernel: firmware: segments copied to 0x86700000
+  kernel: firmware: 0x42000202 (0x86700000, 0x500000) returned 0
+  kernel: firmware: 0x42000205 returned 0 after 4 continuations
+  kernel: firmware: 0x42000c08 returned 0
+  kernel: boot: announcing the queues
+  kernel:   boot: 0x0aab000c reads 0x00000000 at the first poll
+  kernel:   boot: 0x0aaa004c reads 0x00000000 at 2 us
+  kernel:   boot: 0x0aaa004c reads 0x00000001 at 11029 us
+  kernel:   boot: 0x0aab000c reads 0x00000007, 0 interrupts taken so far (the interrupt is enabled after the handshake)
+  kernel: boot: 0x0aaa004c reads 0x00000001, not 0x40000001 after 2 s: the firmware did not start
+  kernel:   boot: read back 0x0aaa0054 0xdfc00000, 0x0aaa005c 0xdfbff000, 0x0aaa0064 0xdfc00000, 0x0aaa0068 0x00400000
+  kernel:   boot: 0x0aae0004 reads 0x00000001, 0x0aab0060 reads 0x00000000, 0x0aac0010 reads 0x00000000
+  kernel: decoder: the firmware did not come up after the restart
+  kernel:   decoder: last packet received: type 0x00000000, 0 bytes: 0 0 0 0 0 0 0 0 0 0
+  kernel:   decoder: last packet sent: type 0x00000000, 0 bytes: 0 0
+  kernel:   decoder: failure event: none received
+  kernel:   decoder: side page text: ""
+  kernel:   decoder: 0x0aaa004c reads 0x00000001, 0x0aab000c reads 0x00000007, 0 interrupts taken
+  kernel:   queue 0: read index 0x0, write index 0x0 (words 6 to 8: 1 1 1)
+  kernel:   queue 1: read index 0x0, write index 0x0 (words 6 to 8: 1 1 1)
+  kernel:   queue 2: read index 0x0, write index 0x0 (words 6 to 8: 1 1 0)
+  kernel:   smmu: bank 7 fault: fsr 0x00000402 far 0xda72db80 fsynr0 0x002e0013, stream register 0x1500141c reads 0x00002e00
+  kernel: decoder: RECOVERY: restart (spec 6.7.1) step 1: secure call 0x42000206(9)
+  kernel: firmware: 0x42000206(9) returned 0 after 0 continuations
+  kernel: decoder: RECOVERY: restart step 2: the register half of the power-down of section 8
+  kernel:   0x0abf0d18 read 0xf8282800
+  kernel:   0x0abf0d18 read 0xf8282800, reads 0x70282801 now
+  kernel:   0x0aab0060 read 0x0 eleven times over 2.3 ms
+  kernel:   0x00128010 read 0x00000221, reads 0x80000220 now
+  kernel:   0x0abf0bf8 read 0xf8282800, reads 0x70282801 now
+  kernel: power: down
+  kernel:   smmu: bank 7 after the restart's power-down: fsr 0x00000400 far 0xda72db80 fsynr0 0x002e0013 (no fault)
+  kernel: decoder: RECOVERY: restart step 3: queue memory 0xdfc00000 and side page 0xdfbff000 unmapped, freed. fresh pages at the same addresses at the next start
+  kernel: decoder: RECOVERY: restart steps 4 and 5 (power-up, the load of section 3, the writes of 4.4 and system init) follow when the next session opens
+done: O2 odd size, pdirisdec socket: FAIL
+  kernel: firmware: segments copied to 0x86700000
+  kernel: firmware: 0x42000202 (0x86700000, 0x500000) returned 0
+  kernel: firmware: 0x42000205 returned 0 after 0 continuations
+  kernel: firmware: 0x42000c08 returned 0
+  kernel: boot: announcing the queues
+  kernel:   boot: 0x0aab000c reads 0x00000000 at the first poll
+  kernel:   boot: 0x0aaa004c reads 0x00000000 at 2 us
+  kernel:   boot: 0x0aaa004c reads 0x40000001 at 11387 us
+  kernel:   boot: 0x0aab000c reads 0x00000004, 0 interrupts taken so far (the interrupt is enabled after the handshake)
+  kernel: boot: firmware running
+  kernel: pk 75.742 0 12 00010001 1
+  kernel: pk 75.905 1 3192 00020001 0 4d 1009 701a b002 100e 701a 2 1004 2 1 8002 4 40 2000 10 1000 80 2000 20 1000 40 2000 10 1000 80 2000 20 1000 100e 701a 2 1004 3 3 8002 4 40 2000 10 1000 80 2000 20 1000 40 2000 10 1000 80 2000 20 1000 2 2 80 2000 20 100 80 2000 10 ...
+  kernel: pk 75.918 0 16 00010006 1 6
