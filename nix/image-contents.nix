@@ -1579,10 +1579,11 @@ let
           cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
       '';
       # adreno a690: a660 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
+      # qcvss8280.mbn is the x13s's video decoder firmware for PDQcomIris, from the same folder and licence
       adrenoFirmwareBuild = pkgs.runCommand "puredarwin-adreno-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" ]) ''
         fw=$out/Library/Firmware/qcom
         mkdir -p $fw/sc8280xp/LENOVO/21BX
-        for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn; do
+        for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn sc8280xp/LENOVO/21BX/qcvss8280.mbn; do
           src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
           if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
           elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
