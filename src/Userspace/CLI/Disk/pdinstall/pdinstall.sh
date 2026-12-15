@@ -39,10 +39,10 @@ EOF
 
 # the disk holding the running root filesystem, e.g. disk1
 boot_disk() {
-	root=$(stat -c %D /)
+	root=$(stat -f %d /)
 	for n in /dev/disk*s*; do
 		[ -b "$n" ] || continue
-		dev=$(printf '%x' $(( (0x$(stat -c %t "$n") << 24) | 0x$(stat -c %T "$n") )))
+		dev=$(stat -f %r "$n")
 		if [ "$dev" = "$root" ]; then
 			basename "$n" | sed 's/s[0-9]*$//'
 			return
