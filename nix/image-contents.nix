@@ -410,6 +410,7 @@ let
     git = pd.git;
     migcomDarwin = migcomDarwinBuild;
     ioreg = pd.ioreg;
+    pmset = pd.pmset;
     dtrace = pd.dtrace;
     xkbcommon = pd.xkbcommon;
     fastfetch = pd.fastfetch;
@@ -1615,6 +1616,7 @@ let
           pd.systemConfiguration
           pd.diskArbitration
           pd.ioreg
+          pd.pmset
           pd.dtrace
           pd.libzDylib
         ]

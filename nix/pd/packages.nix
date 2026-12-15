@@ -1384,6 +1384,9 @@ in
   pdbless = callPackage ../pkgs/base/pdbless.nix {
     appleSdk = pkgs.appleSdk;
   };
+  pmset = callPackage ../pkgs/base/pmset.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   pddecor = callPackage ../pkgs/apps/pddecor.nix {
     waylandScanner = pkgs.wayland-scanner;
     src = ../../src/Userspace/pddecor;
