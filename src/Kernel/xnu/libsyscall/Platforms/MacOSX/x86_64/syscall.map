@@ -3,11 +3,16 @@ _aio_suspend$NOCANCEL	___aio_suspend_nocancel
 _close$NOCANCEL	___close_nocancel
 _connect$NOCANCEL	___connect_nocancel
 _fstat$INODE64	___fstat64
+_fstat64
 _fstatat$INODE64	___fstatat64
+_fstatat64
 _fstatfs$INODE64	___fstatfs64
+_fstatfs64
 _fsync$NOCANCEL	___fsync_nocancel
 _getfsstat$INODE64	___getfsstat64
+_getfsstat64
 _lstat$INODE64	___lstat64
+_lstat64
 _msgrcv$NOCANCEL	___msgrcv_nocancel
 _msgsnd$NOCANCEL	___msgsnd_nocancel
 _msgsys		___msgsys
@@ -28,7 +33,9 @@ _semsys		___semsys
 _sendmsg$NOCANCEL	___sendmsg_nocancel
 _sendto$NOCANCEL	___sendto_nocancel
 _stat$INODE64	___stat64
+_stat64
 _statfs$INODE64	___statfs64
+_statfs64
 _waitid$NOCANCEL	___waitid_nocancel
 _write$NOCANCEL	___write_nocancel
 _writev$NOCANCEL	___writev_nocancel
