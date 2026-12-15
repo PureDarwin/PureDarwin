@@ -335,7 +335,10 @@ initTopoParms(void)
 	// raptor lake: 10 cores / 12 threads truncates to 1 thread per core, so take the totals as given
 	// leaf 7 edx bit 15 marks hybrid parts, the uneven count covers hypervisors that hide the bit
 	topoHybrid = (cpuinfo->cpuid_leaf7_extfeatures & CPUID_LEAF7_EXTFEATURE_HYBRID) != 0 ||
-	    (cpuinfo->core_count != 0 && (cpuinfo->thread_count % cpuinfo->core_count) != 0);
+	    (cpuinfo->core_count != 0 && (cpuinfo->thread_count % cpuinfo->core_count) != 0) ||
+	    // no cache sharing info (pre-Nehalem leaf 4 gaps, AMD before leaf 0x8000001D, some hypervisor
+	    // models): one LLC per core would split a package into one die per core, so treat it as one die
+	    (topoParms.maxSharingLLC <= 1 && cpuinfo->thread_count > 1);
 	if (topoHybrid) {
 		topoParms.nLDiesPerPackage = 1;
 		topoParms.nLThreadsPerPackage = cpuinfo->thread_count;
