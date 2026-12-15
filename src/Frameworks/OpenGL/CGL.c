@@ -2250,3 +2250,41 @@ glGetUnsignedBytei_vEXT(GLenum target, GLuint index, GLubyte *data)
 	if (fn)
 		fn(target, index, data);
 }
+
+// GL_EXT_framebuffer_object, which a Mac's OpenGL.framework exports next to the core calls it became. libGL only
+// has the core names, so the EXT ones go to them (Steam's steamui.dylib links glBindFramebufferEXT and friends)
+void glBindFramebufferEXT(GLenum target, GLuint framebuffer) { glBindFramebuffer(target, framebuffer); }
+void glBindRenderbufferEXT(GLenum target, GLuint renderbuffer) { glBindRenderbuffer(target, renderbuffer); }
+GLenum glCheckFramebufferStatusEXT(GLenum target) { return glCheckFramebufferStatus(target); }
+void glDeleteFramebuffersEXT(GLsizei n, const GLuint *framebuffers) { glDeleteFramebuffers(n, framebuffers); }
+void glDeleteRenderbuffersEXT(GLsizei n, const GLuint *renderbuffers) { glDeleteRenderbuffers(n, renderbuffers); }
+void glFramebufferRenderbufferEXT(GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer)
+{
+	glFramebufferRenderbuffer(target, attachment, renderbuffertarget, renderbuffer);
+}
+void glFramebufferTexture1DEXT(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+	glFramebufferTexture1D(target, attachment, textarget, texture, level);
+}
+void glFramebufferTexture3DEXT(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level,
+                               GLint zoffset)
+{
+	glFramebufferTexture3D(target, attachment, textarget, texture, level, zoffset);
+}
+void glGenFramebuffersEXT(GLsizei n, GLuint *framebuffers) { glGenFramebuffers(n, framebuffers); }
+void glGenRenderbuffersEXT(GLsizei n, GLuint *renderbuffers) { glGenRenderbuffers(n, renderbuffers); }
+void glGenerateMipmapEXT(GLenum target) { glGenerateMipmap(target); }
+void glGetFramebufferAttachmentParameterivEXT(GLenum target, GLenum attachment, GLenum pname, GLint *params)
+{
+	glGetFramebufferAttachmentParameteriv(target, attachment, pname, params);
+}
+void glGetRenderbufferParameterivEXT(GLenum target, GLenum pname, GLint *params)
+{
+	glGetRenderbufferParameteriv(target, pname, params);
+}
+GLboolean glIsFramebufferEXT(GLuint framebuffer) { return glIsFramebuffer(framebuffer); }
+GLboolean glIsRenderbufferEXT(GLuint renderbuffer) { return glIsRenderbuffer(renderbuffer); }
+void glRenderbufferStorageEXT(GLenum target, GLenum internalformat, GLsizei width, GLsizei height)
+{
+	glRenderbufferStorage(target, internalformat, width, height);
+}
