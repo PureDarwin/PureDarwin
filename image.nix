@@ -51,6 +51,8 @@
 , autoLogin ? defaultUser != null
 # a device tree for xnu-loader to use in place of the firmware's, installed as EFI/BOOT/board.dtb
 , boardDtb ? null
+# files the loader reads from EFI/BOOT/firmware/ on the esp and passes to the kernel
+, espFirmware ? []
 , python3 ? null
 # the commit the image is built from, named in its install manifest
 , pdSourceRevision ? "unknown"
@@ -1081,7 +1083,9 @@ ${lib.optionalString (boardDtb != null) ''
     mcopy -o -i esp.img ${boardDtb}/board.dtb                 ::/EFI/BOOT/board.dtb
     mmd -i esp.img ::/EFI/BOOT/board-dtb
     mcopy -s -o -i esp.img ${boardDtb}/SOURCE ${boardDtb}/licenses ::/EFI/BOOT/board-dtb/
-''}${lib.optionalString (legacyBoot != null) ''
+''}${lib.optionalString (espFirmware != []) ''
+    mmd -i esp.img ::/EFI/BOOT/firmware
+${lib.concatMapStrings (f: "    mcopy -o -i esp.img ${f} ::/EFI/BOOT/firmware/${baseNameOf f}\n") espFirmware}''}${lib.optionalString (legacyBoot != null) ''
     # a stable 8.3 alias, the minimal FAT reader does not parse LFNs
     mcopy -o -i esp.img boot-args.txt                          ::/EFI/BOOT/BOOTARGS.TXT
 ''}
