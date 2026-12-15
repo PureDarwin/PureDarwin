@@ -2233,7 +2233,7 @@ EOF
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext"
-      "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext"
+      "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext" "PDQcomBattMgr.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       # the bundle ids Inferno's s8000 kernel patcher looks up
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
@@ -2247,7 +2247,7 @@ EOF
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
       "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext"
-      "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext"
+      "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext" "PDQcomBattMgr.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       "IOPCIFamily.kext" "IOStorageFamily.kext" "IOCDStorageFamily.kext"
       "IODVDStorageFamily.kext" "IOBDStorageFamily.kext" "IOVirtIOFamily.kext"
