@@ -890,12 +890,14 @@ EOF
       whoami \
       xargs
     do
-      ln -s toybox "$staging/bin/$applet"
+      [ -e "$staging/bin/$applet" ] || ln -s toybox "$staging/bin/$applet"
     done
-    # the rest of the configured toybox applets, only where no real command of that name is installed
+    # the rest of the configured toybox applets, only where no real command of that name is installed,
+    # applets.txt also names config switches (toybox_fork) that are no commands
     for applet in \
       basename cat cksum cut dirname echo false head hostname kill md5sum pwd seq sha1sum sha256sum sha512sum \
-      sleep tail test timeout tr true uname uniq vi wc yes
+      sleep tail test timeout tr true uname uniq vi wc yes \
+      $(grep -v '^toybox' "$staging/applets.txt" 2>/dev/null)
     do
       [ -e "$staging/bin/toybox" ] || break
       if [ ! -e "$staging/bin/$applet" ] && [ ! -e "$staging/usr/bin/$applet" ] &&
@@ -938,6 +940,10 @@ EOF
       ln -sf clang "$staging/usr/bin/cc"
     else
       ln -sf ../../bin/clang "$staging/usr/bin/cc"
+    fi
+    # and c++ for clang++, as on macOS
+    if [ -e "$staging/usr/bin/clang++" ] && [ ! -e "$staging/usr/bin/c++" ]; then
+      ln -s clang++ "$staging/usr/bin/c++"
     fi
 
     chmod 1777 \

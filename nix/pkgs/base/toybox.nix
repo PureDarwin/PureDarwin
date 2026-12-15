@@ -51,7 +51,9 @@ stdenv.mkDerivation {
       RESET RM RMDIR SED SEQ SH SLEEP SORT STAT \
       TAIL TAR TEST TOUCH TR TRUE \
       TIMEOUT TRUNCATE TTY UNAME UNIQ VI WC WHICH WHOAMI XARGS YES \
-      MD5SUM CKSUM SHA1SUM SHA256SUM SHA512SUM; do
+      MD5SUM CKSUM SHA1SUM SHA256SUM SHA512SUM \
+      CAL CHGRP CPIO EGREP FGREP GETCONF GROUPS INSTALL LOGGER SHUF \
+      TAC TIME UUIDGEN W WHO XXD ZCAT BZCAT; do
       if LC_ALL=C grep -q "^CONFIG_''${opt}=" .config 2>/dev/null; then
         sed -i "s/^CONFIG_''${opt}=.*/CONFIG_''${opt}=y/" .config
       elif LC_ALL=C grep -q "^# CONFIG_''${opt} is not set" .config 2>/dev/null; then
