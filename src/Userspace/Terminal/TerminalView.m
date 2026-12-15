@@ -141,6 +141,19 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     return mod;
 }
 
+// the wheel over the scroll bar scrolls the terminal as it does anywhere else in the view
+@interface TerminalScroller : NSScroller
+@end
+
+@implementation TerminalScroller
+
+- (void)scrollWheel:(NSEvent *)event
+{
+    [[self superview] scrollWheel:event];
+}
+
+@end
+
 @implementation TerminalView
 
 // regular, bold, italic and bold italic faces of the fixed-pitch font, and the cell they fill
@@ -206,9 +219,24 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 {
     [self useFontSize:DEFAULT_FONT_SIZE];
 
-    self = [super initWithFrame:NSMakeRect(0, 0, ceil(cols * _cellWidth), rows * _cellHeight)];
+    // a bar that stays: an overlay one only shows while something scrolls, and a touchpad that cannot
+    // send scroll events would never bring it up
+    CGFloat scrollerWidth = [NSScroller scrollerWidthForControlSize:NSRegularControlSize
+                                                      scrollerStyle:NSScrollerStyleLegacy];
+    self = [super initWithFrame:NSMakeRect(0, 0, ceil(cols * _cellWidth) + scrollerWidth, rows * _cellHeight)];
     if (self == nil)
         return nil;
+
+    _scrollerWidth = scrollerWidth;
+    NSRect bounds = [self bounds];
+    _scroller = [[TerminalScroller alloc] initWithFrame:NSMakeRect(NSMaxX(bounds) - scrollerWidth, 0,
+                                                            scrollerWidth, NSHeight(bounds))];
+    [_scroller setScrollerStyle:NSScrollerStyleLegacy];
+    [_scroller setAutoresizingMask:NSViewMinXMargin | NSViewHeightSizable];
+    [_scroller setTarget:self];
+    [_scroller setAction:@selector(scrollerMoved:)];
+    [_scroller setEnabled:NO];
+    [self addSubview:_scroller];
 
     _rows = rows;
     _cols = cols;
@@ -284,6 +312,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         if (_fallbackCovered[i] != NULL)
             CFRelease(_fallbackCovered[i]);
     }
+    [_scroller release];
     [_title release];
     [_osc release];
     [_titleString release];
@@ -292,7 +321,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
 - (NSSize)sizeForRows:(int)rows cols:(int)cols
 {
-    return NSMakeSize(ceil(cols * _cellWidth), rows * _cellHeight);
+    return NSMakeSize(ceil(cols * _cellWidth) + _scrollerWidth, rows * _cellHeight);
 }
 
 - (BOOL)isFlipped
@@ -341,7 +370,10 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 {
     NSCursor *cursor = _mouseMode != VTERM_PROP_MOUSE_NONE ? [NSCursor arrowCursor] : [NSCursor IBeamCursor];
 
-    [self addCursorRect:[self visibleRect] cursor:cursor];
+    NSRect text = [self visibleRect];
+
+    text.size.width = MAX(0, NSWidth(text) - _scrollerWidth);
+    [self addCursorRect:text cursor:cursor];
 }
 
 // the child process
@@ -468,6 +500,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     [self scanForSynchronizedOutput:buf length:n];
     vterm_input_write(_vt, buf, n);
     vterm_screen_flush_damage(_screen);
+    [self updateScroller];
 }
 
 // mode 2026: between CSI ? 2026 h and l a program draws a frame that should appear at once, so the view
@@ -756,6 +789,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
     case VTERM_PROP_ALTSCREEN:
         _altScreen = value->boolean;
+        [self updateScroller];
         break;
 
     case VTERM_PROP_MOUSE:
@@ -871,6 +905,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     _scrollOffset = 0;
     _hasSelection = NO;
     [self setNeedsDisplay:YES];
+    [self updateScroller];
 }
 
 // cell access over scrollback plus screen
@@ -1330,7 +1365,7 @@ static BOOL drawsAlone(VTermScreenCell *cell)
         return;
 
     // libvterm aborts when a resize leaves no room for the cursor, so the grid never gets that small
-    int cols = MAX(10, (int)floor(size.width / _cellWidth));
+    int cols = MAX(10, (int)floor((size.width - _scrollerWidth) / _cellWidth));
     int rows = MAX(3, (int)floor(size.height / _cellHeight));
     if (cols == _cols && rows == _rows)
         return;
@@ -1347,6 +1382,7 @@ static BOOL drawsAlone(VTermScreenCell *cell)
     if (_master >= 0)
         ioctl(_master, TIOCSWINSZ, &ws);
     [self setNeedsDisplay:YES];
+    [self updateScroller];
 }
 
 - (void)scrollBy:(int)lines
@@ -1357,6 +1393,47 @@ static BOOL drawsAlone(VTermScreenCell *cell)
         return;
     _scrollOffset = offset;
     [self setNeedsDisplay:YES];
+    [self updateScroller];
+}
+
+// the knob is the screen's share of scrollback plus screen and sits where the view is; with nothing
+// to scroll, or on the alternate screen, the bar is disabled
+- (void)updateScroller
+{
+    BOOL enabled = _sbCount > 0 && !_altScreen;
+    CGFloat value = enabled ? (CGFloat)(_sbCount - _scrollOffset) / _sbCount : 1;
+    CGFloat proportion = enabled ? (CGFloat)_rows / (_sbCount + _rows) : 1;
+
+    if (enabled != [_scroller isEnabled])
+        [_scroller setEnabled:enabled];
+    if (value != [_scroller floatValue] || proportion != [_scroller knobProportion])
+        [_scroller setFloatValue:value knobProportion:proportion];
+}
+
+- (void)scrollerMoved:(id)sender
+{
+    int page = MAX(1, _rows - 1);
+
+    switch ([_scroller hitPart]) {
+    case NSScrollerDecrementLine:
+        [self scrollBy:1];
+        break;
+    case NSScrollerIncrementLine:
+        [self scrollBy:-1];
+        break;
+    case NSScrollerDecrementPage:
+        [self scrollBy:page];
+        break;
+    case NSScrollerIncrementPage:
+        [self scrollBy:-page];
+        break;
+    default: {
+        // the knob follows the pointer, the view moves in whole lines
+        int offset = (int)lround((1.0 - [_scroller floatValue]) * _sbCount);
+        [self scrollBy:offset - _scrollOffset];
+        break;
+    }
+    }
 }
 
 // a normal window keeps its rows and columns, a zoomed or full-screen one its size

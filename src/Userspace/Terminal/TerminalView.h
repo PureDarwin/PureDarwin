@@ -49,6 +49,9 @@
     BOOL *_sbWraps;
     int _sbCount, _sbCapacity;
     int _scrollOffset;
+    // the scroll bar at the right edge, a strip the grid never covers
+    NSScroller *_scroller;
+    CGFloat _scrollerWidth;
 
     // selection in virtual lines: scrollback lines first, then the screen
     BOOL _selecting, _hasSelection;
