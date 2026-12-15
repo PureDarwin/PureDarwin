@@ -33,11 +33,12 @@ struct pointer;
 bool
 pointer_constraints_create(struct wl_display *display);
 
-// raw device motion: sends relative events, then returns false while the pointer is locked
-// or else clamps the target (*x, *y) into an active confinement
+// device motion, (dx, dy) as the cursor moves and (ux, uy) raw: sends relative events, then
+// returns false while the pointer is locked or else clamps the target (*x, *y) into an active
+// confinement
 bool
-pointer_constraints_motion(struct pointer *pointer, uint32_t time, wl_fixed_t dx,
-                           wl_fixed_t dy, wl_fixed_t *x, wl_fixed_t *y);
+pointer_constraints_motion(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
+                           wl_fixed_t ux, wl_fixed_t uy, wl_fixed_t *x, wl_fixed_t *y);
 
 // re-evaluates which constraint is active after motion, focus or region changes
 void

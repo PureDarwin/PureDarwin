@@ -168,20 +168,21 @@ pointer_constraints_update(struct pointer *pointer)
 }
 
 static void
-send_relative(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy)
+send_relative(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
+              wl_fixed_t ux, wl_fixed_t uy)
 {
 	struct wl_resource *resource;
 	uint64_t usec = (uint64_t)time * 1000;
 	bool sent = false;
 
-	if (!pointer->focus.client || (dx == 0 && dy == 0))
+	if (!pointer->focus.client || (ux == 0 && uy == 0))
 		return;
 	wl_resource_for_each(resource, &state.relative_pointers) {
 		if (wl_resource_get_client(resource) != pointer->focus.client)
 			continue;
-		// the input layer has no acceleration, so both pairs carry the device deltas
+		// the accelerated pair as the cursor moves, the raw device counts for mouse-look
 		zwp_relative_pointer_v1_send_relative_motion(resource, usec >> 32, usec & 0xffffffff,
-		                                             dx, dy, dx, dy);
+		                                             dx, dy, ux, uy);
 		sent = true;
 	}
 	// relative events are grouped by wl_pointer.frame like the rest
@@ -190,15 +191,15 @@ send_relative(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t 
 }
 
 bool
-pointer_constraints_motion(struct pointer *pointer, uint32_t time, wl_fixed_t dx,
-                           wl_fixed_t dy, wl_fixed_t *x, wl_fixed_t *y)
+pointer_constraints_motion(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
+                           wl_fixed_t ux, wl_fixed_t uy, wl_fixed_t *x, wl_fixed_t *y)
 {
 	struct constraint *c = state.active;
 	pixman_region32_t region;
 	pixman_box32_t box;
 	int32_t ox, oy, tx, ty;
 
-	send_relative(pointer, time, dx, dy);
+	send_relative(pointer, time, dx, dy, ux, uy);
 	if (!c)
 		return true;
 	if (c->lock)

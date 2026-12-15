@@ -41,8 +41,11 @@
 #include "util.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <wld/wld.h>
 
 static enum swc_cursor_kind cursor_override = SWC_CURSOR_DEFAULT;
@@ -803,14 +806,175 @@ move_to(struct pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
 	pointer_constraints_update(pointer);
 }
 
-// the deltas go out before clipping, so relative motion keeps coming at the screen edge
+/* Pointer acceleration for relative devices (mice, PS/2, virtio, IOHID).
+ *
+ * Devices report counts, the cursor moves in pixels. Counts go 1:1 while the hand is slow,
+ * so small precise moves stay exact, and the gain rises smoothly with the hand's speed up
+ * to a ceiling, so a quick flick crosses the screen. The gain is
+ *
+ *     g(v) = 1                                     v <= V0
+ *     g(v) = 1 + (G - 1) * u / (1 + u)             u = (v - V0) / VH
+ *
+ * with v in counts per millisecond: continuous at V0, rising with slope (G - 1) / VH there and
+ * saturating at G. G grows with the screen, so a 4K desktop is not twice as far to cross as
+ * 1080p, while the slow 1:1 zone stays the same. The user's speed scales the whole curve.
+ * Clients that ask for relative motion (zwp_relative_pointer) still get the raw counts.
+ */
+#define ACCEL_V0 0.25 /* counts/ms where acceleration starts, about 250 counts/s */
+#define ACCEL_VH 2.0  /* counts/ms past V0 where the gain is half way to its ceiling */
+#define ACCEL_GMAX 4.0 /* ceiling on a 1920x1080 screen */
+#define ACCEL_IDLE_MS 100 /* a longer gap starts a new movement */
+#define ACCEL_REPORT_MS 8 /* the report interval assumed for the first report of a movement */
+#define ACCEL_CONF "/Library/Preferences/org.puredarwin.argon.conf"
+
+static struct {
+	bool init, trace, env_speed, env_enabled, enabled;
+	double speed;
+	time_t conf_mtime;
+	uint32_t conf_checked;
+	bool moving, fresh;
+	uint32_t last_time, dt;
+	double velocity, base_velocity, frame_dist;
+	double rx, ry;
+} accel;
+
+static double
+accel_parse_speed(const char *s, double fallback)
+{
+	char *end;
+	double v = strtod(s, &end);
+
+	if (end == s || !(v > 0))
+		return fallback;
+	return v < 0.1 ? 0.1 : v > 10.0 ? 10.0 : v;
+}
+
+// POINTER_SPEED= and POINTER_ACCEL= lines in the Argon conf, the last one wins, read again when it changes
+static void
+accel_read_conf(uint32_t time)
+{
+	struct stat st;
+	char line[128];
+	FILE *f;
+
+	if (accel.init && (uint32_t)(time - accel.conf_checked) < 1000)
+		return;
+	accel.conf_checked = time;
+	if (stat(ACCEL_CONF, &st) != 0)
+		st.st_mtime = 0;
+	if (accel.init && st.st_mtime == accel.conf_mtime)
+		return;
+	accel.conf_mtime = st.st_mtime;
+	if (!accel.env_speed)
+		accel.speed = 1.0;
+	if (!accel.env_enabled)
+		accel.enabled = true;
+	if (st.st_mtime == 0 || !(f = fopen(ACCEL_CONF, "r")))
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		if (!accel.env_speed && strncmp(line, "POINTER_SPEED=", 14) == 0)
+			accel.speed = accel_parse_speed(line + 14, 1.0);
+		else if (!accel.env_enabled && strncmp(line, "POINTER_ACCEL=", 14) == 0)
+			accel.enabled = line[14] != '0';
+	}
+	fclose(f);
+}
+
+static void
+accel_setup(uint32_t time)
+{
+	const char *env;
+
+	if (!accel.init) {
+		accel.trace = getenv("ARGON_POINTER_TRACE") != NULL;
+		if ((env = getenv("ARGON_POINTER_SPEED")) && *env) {
+			accel.env_speed = true;
+			accel.speed = accel_parse_speed(env, 1.0);
+		}
+		if ((env = getenv("ARGON_POINTER_ACCEL")) && *env) {
+			accel.env_enabled = true;
+			accel.enabled = env[0] != '0';
+		}
+	}
+	accel_read_conf(time);
+	accel.init = true;
+}
+
+static double
+accel_gain(struct pointer *pointer, double v)
+{
+	pixman_box32_t *box = pixman_region32_extents(&pointer->region);
+	double w = box->x2 - box->x1, h = box->y2 - box->y1;
+	double screen = w > 0 && h > 0 ? sqrt(w * h / (1920.0 * 1080.0)) : 1.0;
+	double gmax, u;
+
+	screen = screen < 1.0 ? 1.0 : screen > 2.0 ? 2.0 : screen;
+	gmax = 1.0 + (ACCEL_GMAX - 1.0) * screen;
+	if (v <= ACCEL_V0)
+		return 1.0;
+	u = (v - ACCEL_V0) / ACCEL_VH;
+	return 1.0 + (gmax - 1.0) * u / (1.0 + u);
+}
+
+// device counts to cursor pixels, the fraction below wl_fixed's 1/256 carries to the next report
+static void
+accel_apply(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
+            wl_fixed_t *ox, wl_fixed_t *oy)
+{
+	double fx = wl_fixed_to_double(dx), fy = wl_fixed_to_double(dy);
+	double dist = sqrt(fx * fx + fy * fy), gain = 1.0;
+	uint32_t gap = time - accel.last_time;
+
+	accel_setup(time);
+	if (!accel.moving || gap > ACCEL_IDLE_MS) {
+		// a new movement, its first report covers about one report interval
+		accel.moving = true;
+		accel.fresh = true;
+		accel.dt = ACCEL_REPORT_MS;
+		accel.frame_dist = dist;
+		accel.base_velocity = accel.velocity = dist / accel.dt;
+	} else if (gap == 0) {
+		// the same millisecond, X and Y of one report arriving apart, so they count together
+		accel.frame_dist += dist;
+		accel.velocity = accel.fresh ? accel.frame_dist / accel.dt
+		                             : 0.5 * (accel.base_velocity + accel.frame_dist / accel.dt);
+	} else {
+		accel.fresh = false;
+		accel.dt = gap > 2 * ACCEL_REPORT_MS ? 2 * ACCEL_REPORT_MS : gap;
+		accel.frame_dist = dist;
+		accel.base_velocity = accel.velocity;
+		// half of the last estimate smooths out jitter in report timing
+		accel.velocity = 0.5 * (accel.base_velocity + dist / accel.dt);
+	}
+	accel.last_time = time;
+	if (accel.enabled)
+		gain = accel_gain(pointer, accel.velocity);
+	gain *= accel.speed;
+	fx = fx * gain + accel.rx;
+	fy = fy * gain + accel.ry;
+	*ox = wl_fixed_from_double(fx);
+	*oy = wl_fixed_from_double(fy);
+	accel.rx = fx - wl_fixed_to_double(*ox);
+	accel.ry = fy - wl_fixed_to_double(*oy);
+	if (accel.trace)
+		fprintf(stderr, "pointer-accel: t=%u d=(%.2f,%.2f) v=%.3f gain=%.3f out=(%.3f,%.3f)\n", time,
+		        wl_fixed_to_double(dx), wl_fixed_to_double(dy), accel.velocity, gain,
+		        wl_fixed_to_double(*ox), wl_fixed_to_double(*oy));
+}
+
+// the deltas go out before clipping, so relative motion keeps coming at the screen edge;
+// relative-pointer clients get the raw deltas, the cursor moves by the accelerated ones
 void
 pointer_handle_relative_motion(struct pointer *pointer, uint32_t time,
                                wl_fixed_t dx, wl_fixed_t dy)
 {
-	wl_fixed_t x = pointer->x + dx, y = pointer->y + dy;
+	wl_fixed_t ax, ay, x, y;
 
-	if (pointer_constraints_motion(pointer, time, dx, dy, &x, &y))
+	accel_apply(pointer, time, dx, dy, &ax, &ay);
+	x = pointer->x + ax;
+	y = pointer->y + ay;
+
+	if (pointer_constraints_motion(pointer, time, ax, ay, dx, dy, &x, &y))
 		move_to(pointer, time, x, y);
 }
 
@@ -824,7 +988,7 @@ pointer_handle_absolute_motion(struct pointer *pointer, uint32_t time,
 	pointer->device_x = x;
 	pointer->device_y = y;
 	pointer->device_valid = true;
-	if (pointer_constraints_motion(pointer, time, dx, dy, &x, &y))
+	if (pointer_constraints_motion(pointer, time, dx, dy, dx, dy, &x, &y))
 		move_to(pointer, time, x, y);
 }
 
