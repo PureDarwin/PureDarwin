@@ -624,6 +624,16 @@ nv_get_screen_info(nv_state_t *nv, NvU64 *pPhysicalAddress, NvU32 *pFbWidth, NvU
 	*pFbSize = 0;
 }
 
+// asked when the GPU was the firmware's display, as with a GOP on a passthrough card. nv_get_screen_info gives
+// no boot framebuffer, so say this GPU is not the primary VGA device and the resource manager keeps no console
+// state of its own for it
+NV_STATUS NV_API_CALL
+nv_set_primary_vga_status(nv_state_t *nv)
+{
+	nv->primary_vga = NV_FALSE;
+	return NV_OK;
+}
+
 void NV_API_CALL
 os_disable_console_access(void)
 {
