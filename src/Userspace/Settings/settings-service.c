@@ -54,6 +54,19 @@ gpu_ok(const char *v)
 	return 0;
 }
 
+// POINTER_SPEED= for neuswc: a plain decimal from 0.1 to 10, 1 is the default
+static int
+speed_ok(const char *v)
+{
+	char *end;
+	double d;
+
+	if (*v == 0 || strlen(v) > 8 || strspn(v, "0123456789.") != strlen(v))
+		return 0;
+	d = strtod(v, &end);
+	return *end == 0 && d >= 0.1 && d <= 10.0;
+}
+
 static const struct pref {
 	const char *file;
 	const char *key;
@@ -61,6 +74,7 @@ static const struct pref {
 	int (*valid)(const char *value);
 } prefs[] = {
 	{ "/Library/Preferences/org.puredarwin.argon.conf", "GPU", "auto", gpu_ok },
+	{ "/Library/Preferences/org.puredarwin.argon.conf", "POINTER_SPEED", "1", speed_ok },
 };
 
 static const struct pref *

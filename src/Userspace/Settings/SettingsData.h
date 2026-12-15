@@ -61,6 +61,11 @@ NSString *PDRenderChoice(void);
 // 0 or an errno, EACCES when only an administrator may: PDSetRenderChoiceAsAdmin then asks for a password
 int PDSetRenderChoice(NSString *value);
 int PDSetRenderChoiceAsAdmin(NSString *value);
+// the pointer speed neuswc reads from POINTER_SPEED= in the same file, 1 by default; it applies
+// within a second, no restart. The setters return as the render choice ones do
+double PDPointerSpeed(void);
+int PDSetPointerSpeed(double speed);
+int PDSetPointerSpeedAsAdmin(double speed);
 // ends the desktop session and has launchd start it again, from a process outside it
 BOOL PDRestartSession(void);
 

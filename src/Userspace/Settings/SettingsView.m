@@ -13,6 +13,7 @@
 #import "SoundPane.h"
 #include "pdaccounts_client.h"
 #include <errno.h>
+#include <math.h>
 #include <pwd.h>
 #include <string.h>
 #include <Carbon/Carbon.h>
@@ -2047,8 +2048,47 @@ static id heap(id block)
 
     for (NSArray *d in PDInputDevices())
         [rows addObject:[self valueRow:d[0] value:d[1]]];
+    [rows addObject:[self pointerSpeedRow]];
     [rows addObject:[self keyboardLayoutRow]];
     return [self card:rows at:y];
+}
+
+// the speed while the knob is held, written to the file when it is let go
+static double pointerSpeedHeld = 0;
+
+// mice and trackpads that move by steps, a quarter to four times the default, the middle is 1
+- (NSDictionary *)pointerSpeedRow
+{
+    double speed = pointerSpeedHeld > 0 ? pointerSpeedHeld : PDPointerSpeed();
+
+    return [self sliderRow:NSLocalizedString(@"Pointer speed", @"") value:MIN(MAX((log2(speed) + 2) / 4, 0), 1)
+                    change:^(CGFloat v, BOOL dragging) {
+        double s = pow(2, 4 * v - 2);
+        int err;
+
+        // the default is easy to find again
+        if (fabs(s - 1) < 0.08)
+            s = 1;
+        pointerSpeedHeld = s;
+        [self setNeedsDisplay:YES];
+        if (dragging)
+            return;
+        err = PDSetPointerSpeed(s);
+        if (err == EACCES) {
+            // a system-wide setting: the helper writes it once an administrator agreed in the password dialog
+            [self retain];
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                PDSetPointerSpeedAsAdmin(s);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    pointerSpeedHeld = 0;
+                    [self setNeedsDisplay:YES];
+                    [self release];
+                });
+            });
+            return;
+        }
+        pointerSpeedHeld = 0;
+    }];
 }
 
 // Carbon's keyboard layouts, choosing one selects it for every app and the compositor

@@ -24,6 +24,7 @@ uint32_t notify_cancel(int token);
 #include "amdgpu_ids.h"
 #include "pdsys.h"
 #include <errno.h>
+#include <math.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
 #include <sys/mount.h>
@@ -643,20 +644,21 @@ NSString *PDRenderChoice(void)
     return value;
 }
 
-// the GPU= line, written as the user when they may, else EACCES: then PDSetRenderChoiceAsAdmin asks
-int PDSetRenderChoice(NSString *value)
+// a KEY= line, written as the user when they may, else EACCES: then the AsAdmin setters ask
+static int setArgonKey(NSString *key, NSString *value, NSString *fallback)
 {
     NSMutableArray *keep = [NSMutableArray array];
     NSString *dir = [PDArgonConf stringByDeletingLastPathComponent];
+    NSString *prefix = [key stringByAppendingString:@"="];
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL ok;
 
     for (NSString *line in argonLines()) {
-        if ([line length] > 0 && ![line hasPrefix:@"GPU="])
+        if ([line length] > 0 && ![line hasPrefix:prefix])
             [keep addObject:line];
     }
-    if (![value isEqualToString:@"auto"])
-        [keep addObject:[@"GPU=" stringByAppendingString:value]];
+    if (![value isEqualToString:fallback])
+        [keep addObject:[prefix stringByAppendingString:value]];
     [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
     // the file is replaced or removed, both change the folder
     if (access([dir fileSystemRepresentation], W_OK) != 0)
@@ -669,10 +671,46 @@ int PDSetRenderChoice(NSString *value)
     return ok ? 0 : EIO;
 }
 
+int PDSetRenderChoice(NSString *value)
+{
+    return setArgonKey(@"GPU", value, @"auto");
+}
+
 // the same through the root settings helper, after an administrator's password (the SecurityAgent dialog)
 int PDSetRenderChoiceAsAdmin(NSString *value)
 {
     return pdsys_set([PDArgonConf fileSystemRepresentation], "GPU", [value UTF8String]);
+}
+
+double PDPointerSpeed(void)
+{
+    double value = 1.0;
+
+    // the last line wins, as in neuswc
+    for (NSString *line in argonLines()) {
+        if ([line hasPrefix:@"POINTER_SPEED="] && [[line substringFromIndex:14] doubleValue] > 0)
+            value = [[line substringFromIndex:14] doubleValue];
+    }
+    return MIN(MAX(value, 0.1), 10.0);
+}
+
+// two decimals, the default written as "1" so it removes the line
+static NSString *speedString(double speed)
+{
+    speed = MIN(MAX(speed, 0.1), 10.0);
+    if (fabs(speed - 1.0) < 0.005)
+        return @"1";
+    return [NSString stringWithFormat:@"%.2f", speed];
+}
+
+int PDSetPointerSpeed(double speed)
+{
+    return setArgonKey(@"POINTER_SPEED", speedString(speed), @"1");
+}
+
+int PDSetPointerSpeedAsAdmin(double speed)
+{
+    return pdsys_set([PDArgonConf fileSystemRepresentation], "POINTER_SPEED", [speedString(speed) UTF8String]);
 }
 
 static pid_t processID(const char *comm)
