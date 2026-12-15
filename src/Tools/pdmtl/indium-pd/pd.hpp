@@ -235,7 +235,7 @@ namespace IndiumPD {
 	public:
 		Device();
 		~Device() override;
-		std::string name() const override { return "PureDarwin airjitd"; }
+		std::string name() const override;
 		std::shared_ptr<Indium::CommandQueue> newCommandQueue() override;
 		std::shared_ptr<Indium::RenderPipelineState> newRenderPipelineState(const Indium::RenderPipelineDescriptor &descriptor) override;
 		std::shared_ptr<Indium::ComputePipelineState> newComputePipelineState(const Indium::ComputePipelineDescriptor &descriptor, Indium::PipelineOption options,

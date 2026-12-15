@@ -20,6 +20,8 @@ int pd_vk_enabled(void);
 // brings the device up: nonzero when it is ready
 int pd_vk_available(void);
 int pd_vk_hardware(void);
+// the chosen device's name (venus: the host's), PCI vendor and device ids: nonzero when there is one
+int pd_vk_identity(char *name, size_t size, uint32_t *vendor, uint32_t *device);
 // a submit returned VK_ERROR_DEVICE_LOST: no later job can run on this device
 int pd_vk_device_lost(void);
 

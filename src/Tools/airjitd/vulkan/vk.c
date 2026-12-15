@@ -274,6 +274,18 @@ __attribute__((format(printf, 1, 2))) _Noreturn static void decline(const char *
 
 static int ready(void);
 static int probe(void);
+
+// the device pick_device chose, for the Metal device's name
+static char ident_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+static uint32_t ident_vendor, ident_device;
+
+static void note_identity(VkPhysicalDevice p) {
+  VkPhysicalDeviceProperties2 pp = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+
+  vkGetPhysicalDeviceProperties2(p, &pp);
+  snprintf(ident_name, sizeof(ident_name), "%s", pp.properties.deviceName);
+  ident_vendor = pp.properties.vendorID, ident_device = pp.properties.deviceID;
+}
 static void watch_before_submit(void);
 
 // serializes executor jobs with presentation
@@ -303,6 +315,29 @@ int pd_vk_enabled(void) {
 
 int pd_vk_available(void) {
   return probe();
+}
+
+int pd_vk_identity(char *name, size_t size, uint32_t *vendor, uint32_t *device) {
+  const char *n = ident_name;
+  size_t len;
+  int ok;
+
+  pd_vk_lock();
+  ok = probe() && ident_name[0];
+  if (ok) {
+    // venus names the host's device inside "Virtio-GPU Venus (...)", the bare host name is what apps know
+    len = strlen(n);
+    if (!strncmp(n, "Virtio-GPU Venus (", 18) && len > 19 && n[len - 1] == ')')
+      snprintf(name, size, "%.*s", (int)(len - 19), n + 18);
+    else
+      snprintf(name, size, "%s", n);
+    if (vendor)
+      *vendor = ident_vendor;
+    if (device)
+      *device = ident_device;
+  }
+  pd_vk_unlock();
+  return ok;
 }
 
 int pd_vk_hardware(void) {
@@ -768,6 +803,17 @@ static void choose_drivers(void) {
     if (find_driver_manifest(path, sizeof path, name) && n + strlen(path) + 2 < sizeof list) \
       n += (size_t)snprintf(list + n, sizeof list - n, "%s%s", n ? ":" : "", path); \
   } while (0)
+  // PD's DRM also serves a virtio-gpu (1af4:1050), whose Vulkan is venus
+  if (host_drm) {
+    char devs[1024];
+    size_t dlen = sizeof(devs) - 1;
+
+    if (sysctlbyname("kern.pd_dri.devices", devs, &dlen, 0, 0) == 0) {
+      devs[dlen] = 0;
+      if (strstr(devs, " 0x1af4 0x1050 "))
+        host_drm = 0;
+    }
+  }
   if (!host_drm) {
     venus = find_driver_manifest(path, sizeof path, "virtio_icd.x86_64.json");
     if (venus)
@@ -869,6 +915,8 @@ static int probe(void) {
   vkEnumeratePhysicalDevices = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
   vkGetPhysicalDeviceProperties2 = (PFN_vkGetPhysicalDeviceProperties2)gipa(inst, "vkGetPhysicalDeviceProperties2");
   seen = !pick_device(&p);
+  if (seen)
+    note_identity(p);
   destroy = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
   if (destroy)
     destroy(inst, 0);
@@ -926,6 +974,7 @@ static int vk_init(void) {
   VK_INSTANCE(VK_LOAD_INSTANCE)
   if (pick_device(&phys) < 0)
     return -1;
+  note_identity(phys);
 
   vkGetPhysicalDeviceMemoryProperties(phys, &memprops);
   vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qf);

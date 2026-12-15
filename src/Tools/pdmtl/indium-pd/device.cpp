@@ -661,6 +661,19 @@ namespace IndiumPD {
 		return _device.lock();
 	}
 
+	// the GPU the executor runs on, as its Vulkan driver names it: apps and ANGLE read the vendor from this
+	std::string Device::name() const {
+		static std::string cached;
+		static std::once_flag once;
+
+		std::call_once(once, [] {
+			char buf[256];
+
+			cached = pd_vk_identity(buf, sizeof(buf), nullptr, nullptr) ? buf : "PureDarwin Software Renderer";
+		});
+		return cached;
+	}
+
 	Device::Device() {
 		_worker = std::thread([this] { run(); });
 	}
