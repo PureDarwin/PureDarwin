@@ -146,3 +146,7 @@ CMakeCache.txt
 output.txt
 .puredarwin-*
 __pycache__/
+
+# nix build out-links
+result
+result-*
