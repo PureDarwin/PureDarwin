@@ -343,6 +343,9 @@ let
     libssl-dylib = pd.libsslDylib;
     libffi-dylib = pd.libffiDylib;
     libsqlite3-dylib = pd.libsqlite3Dylib;
+    libexpat-dylib = pd.libexpatDylib;
+    libapr-dylib = pd.libaprDylib;
+    libaprutil-dylib = pd.libaprutilDylib;
     libcurl-dylib = pd.libcurl;
     dbus = pd.dbus;
     libxml2 = pd.libxml2;

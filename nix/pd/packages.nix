@@ -236,6 +236,87 @@ in
     links = [ "libbz2.dylib" ];
     appleSdk = pkgs.appleSdk;
   };
+  # the Apache Portable Runtime and APR-util, which macOS ships in /usr/lib and apps such as iTerm2 link
+  apr = callPackage ../pkgs/x11/xorg-cross-lib.nix {
+    pname = "puredarwin-apr";
+    version = pkgs.apr.version;
+    src = pkgs.apr.src;
+    # configure cannot run its probes when cross compiling, these are the answers for xnu
+    preConfigureExtra = ''
+      export ac_cv_file__dev_zero=yes ac_cv_func_setpgrp_void=yes ac_cv_struct_rlimit=yes
+      export apr_cv_process_shared_works=yes apr_cv_mutex_robust_shared=no apr_cv_mutex_recursive=yes
+      export apr_cv_tcp_nodelay_with_cork=no apr_cv_accept4=no apr_cv_dup3=no apr_cv_epoll=no
+      export apr_cv_epoll_create1=no apr_cv_sock_cloexec=no apr_cv_gai_addrconfig=no
+      export ac_cv_sizeof_struct_iovec=16 ac_cv_sizeof_pid_t=4 ac_cv_sizeof_ssize_t=8
+      export ac_cv_sizeof_size_t=8 ac_cv_sizeof_off_t=8 ac_cv_sizeof_ino_t=8
+      # xnu's strerror_r is the POSIX one, returning int
+      export ac_cv_strerror_r_rc_int=yes
+    '';
+    appleSdk = pkgs.appleSdk;
+    gnumake = pkgs.gnumake;
+    perl = pkgs.perl;
+  };
+  aprutil = callPackage ../pkgs/x11/xorg-cross-lib.nix {
+    pname = "puredarwin-aprutil";
+    version = pkgs.aprutil.version;
+    src = pkgs.aprutil.src;
+    deps = [ self.apr self.expat ];
+    # apr-1-config and APR's installed libtool hand back the compiler wrapper from APR's own build directory,
+    # which is gone by now, so put this build's wrapper at that path
+    preConfigureExtra = ''
+      export CPP="$CC -E"
+      mkdir -p /build/apr-${pkgs.apr.version}/.pd-cc
+      ln -sf "$CC" /build/apr-${pkgs.apr.version}/.pd-cc/cc
+    '';
+    configureFlags = [
+      "--with-apr=${self.apr}"
+      "--with-expat=${self.expat}"
+      "--without-crypto" "--without-openssl" "--without-nss" "--without-commoncrypto"
+      "--with-dbm=sdbm" "--without-gdbm" "--without-ndbm" "--without-berkeley-db"
+      "--without-pgsql" "--without-mysql" "--without-sqlite2" "--without-sqlite3"
+      "--without-oracle" "--without-freetds" "--without-odbc" "--without-ldap" "--without-iconv"
+    ];
+    appleSdk = pkgs.appleSdk;
+    gnumake = pkgs.gnumake;
+    perl = pkgs.perl;
+  };
+  libexpatDylib = callPackage ../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libexpat-dylib";
+    version = pkgs.expat.version;
+    static = self.expatExported;
+    archive = "libexpat.a";
+    installName = "/usr/lib/libexpat.1.dylib";
+    compatVersion = "7.0.0";
+    currentVersion = "8.0.0";
+    links = [ "libexpat.dylib" ];
+    appleSdk = pkgs.appleSdk;
+  };
+  libaprDylib = callPackage ../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libapr-dylib";
+    version = pkgs.apr.version;
+    static = self.apr;
+    archive = "libapr-1.a";
+    installName = "/usr/lib/libapr-1.0.dylib";
+    compatVersion = "5.0.0";
+    currentVersion = "5.7.0";
+    links = [ "libapr-1.dylib" ];
+    appleSdk = pkgs.appleSdk;
+  };
+  libaprutilDylib = callPackage ../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libaprutil-dylib";
+    version = pkgs.aprutil.version;
+    static = self.aprutil;
+    archive = "libaprutil-1.a";
+    installName = "/usr/lib/libaprutil-1.0.dylib";
+    compatVersion = "4.0.0";
+    currentVersion = "4.6.0";
+    links = [ "libaprutil-1.dylib" ];
+    needs = [
+      { dir = "${self.libaprDylib}/usr/lib"; name = "apr-1.0"; }
+      { dir = "${self.libexpatDylib}/usr/lib"; name = "expat.1"; }
+    ];
+    appleSdk = pkgs.appleSdk;
+  };
   libsqlite3Dylib = callPackage ../pkgs/base/dylib-from-static.nix {
     pname = "puredarwin-libsqlite3-dylib";
     version = pkgs.sqlite.version;
@@ -561,6 +642,20 @@ in
                     "--without-examples"
                     "--without-tests"
                   ];
+    appleSdk = pkgs.appleSdk;
+    gnumake = pkgs.gnumake;
+    perl = pkgs.perl;
+  };
+  # the same expat with its API left visible: a static-only build hides every symbol, and only a shared build
+  # marks the API default again, so a dylib made from the plain archive exported nothing
+  expatExported = callPackage ../pkgs/x11/xorg-cross-lib.nix {
+    pname = "puredarwin-expat-exported";
+    version = pkgs.expat.version;
+    src = pkgs.expat.src;
+    configureFlags = [ "--without-docbook" "--without-examples" "--without-tests" ];
+    preConfigureExtra = ''
+      export CPPFLAGS="$CPPFLAGS -DXML_ENABLE_VISIBILITY=1"
+    '';
     appleSdk = pkgs.appleSdk;
     gnumake = pkgs.gnumake;
     perl = pkgs.perl;
