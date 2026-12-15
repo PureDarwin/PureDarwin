@@ -915,6 +915,35 @@ static const struct wl_registry_listener registryListener = {
 
 static void dataDeviceStart(void);
 
+/* Where the session's compositor listens. As in libwayland an absolute WAYLAND_DISPLAY is the socket itself and a
+ * relative one lives in XDG_RUNTIME_DIR. A process whose environment was emptied on the way (an app that relaunches
+ * itself through open or a clean launchd job, as Steam does) still belongs to the person's session, as on macOS where
+ * the window server is found without any environment: their runtime dir /var/run/user/<uid> holds the session's
+ * wayland-0, and failing that the compositor's own socket is tried. Returns 0 when there is nothing to try. */
+static int sessionSocket(char *path, size_t size) {
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    const char *name = getenv("WAYLAND_DISPLAY");
+
+    if (name != NULL && name[0] == '/') {
+        snprintf(path, size, "%s", name);
+        return 1;
+    }
+    int named = name != NULL && name[0] != '\0';
+    if (!named)
+        name = "wayland-0";
+    if (dir != NULL && dir[0] == '/') {
+        snprintf(path, size, "%s/%s", dir, name);
+        // a display someone named is waited for, the guessed default only when it is there
+        if (named || access(path, F_OK) == 0)
+            return 1;
+    }
+    snprintf(path, size, "/var/run/user/%u/%s", (unsigned)getuid(), name);
+    if (access(path, F_OK) == 0)
+        return 1;
+    snprintf(path, size, "/var/run/user/0/%s", name);
+    return access(path, F_OK) == 0;
+}
+
 static int ensureConnected(void) {
     if (ws.connected) {
         return 1;
@@ -933,8 +962,16 @@ static int ensureConnected(void) {
     if (denied != NULL && denied()) {
         return 0;
     }
+    /* the session's socket goes to libwayland by its path, which needs neither XDG_RUNTIME_DIR nor WAYLAND_DISPLAY */
+    char socketPath[512];
+    const char *target = NULL;
+    if (sessionSocket(socketPath, sizeof(socketPath))) {
+        target = socketPath;
+        if (access(socketPath, F_OK) == 0)
+            attempts = 1200;
+    }
     for (unsigned attempt = 0; attempt < attempts; ++attempt) {
-        ws.display = wl_display_connect(NULL);
+        ws.display = wl_display_connect(target);
         if (ws.display != NULL) {
             break;
         }
@@ -2681,20 +2718,11 @@ int _windowServerConnect(void) {
 
 // only when the compositor's socket is already there, a process without a display keeps CoreGraphics' guess
 static void discoverDisplay(void) {
-    const char *dir = getenv("XDG_RUNTIME_DIR");
-    const char *name = getenv("WAYLAND_DISPLAY");
     char path[512];
 
     if (ws.connected)
         return;
-    // as in libwayland an absolute WAYLAND_DISPLAY is the socket itself
-    if (name != NULL && name[0] == '/')
-        snprintf(path, sizeof(path), "%s", name);
-    else if (dir != NULL)
-        snprintf(path, sizeof(path), "%s/%s", dir, name != NULL ? name : "wayland-0");
-    else
-        return;
-    if (access(path, F_OK) == 0)
+    if (sessionSocket(path, sizeof(path)) && access(path, F_OK) == 0)
         ensureConnected();
 }
 
