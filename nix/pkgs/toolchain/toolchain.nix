@@ -35,9 +35,10 @@ let
   # On x86_64 clang's Darwin default is Penryn, so plain C gets auto-vectorised with SSE4.1
   # (pextrb in dyld's memset was the first hit). Bobcat, K8, K10 and pre-Penryn Core 2 have no
   # SSE4.1 and died with SIGILL in dyld before launchd ran. x86-64 is SSE2 only, code that wants
-  # more checks the CPU at run time. An explicit -march later on the command line still wins.
+  # more checks the CPU at run time. An explicit -march later on the command line still wins. -mcx16
+  # keeps 16-byte atomics inline (libobjc needs them), every x86_64 Mac and PD target has cmpxchg16b.
   baselineCpu = if lib.hasPrefix "arm64-" clangTarget then [ "-mcpu=apple-a10" ]
-    else if lib.hasPrefix "x86_64-" clangTarget then [ "-march=x86-64" ]
+    else if lib.hasPrefix "x86_64-" clangTarget then [ "-march=x86-64" "-mcx16" ]
     else [ ];
   baselineArch = builtins.head (lib.splitString "-" clangTarget);
 
