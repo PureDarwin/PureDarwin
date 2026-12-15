@@ -390,8 +390,23 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	if (cpuid_result[eax] >= 4) {
 		cpuid_deterministic_supported = TRUE;
 	}
+	// AMD has the descriptors at 0x8000001D only with topology extensions (family 15h on).
+	// Bobcat and older have no such leaf, and what an absent extended leaf returns is not
+	// defined: non-zero junk there never ends the loop below, which hung family 14h at boot.
+	if (info_p->cpuid_ven == CPUID_VEN_AMD) {
+		cpuid_fn(0x80000000, cpuid_result);
+		if (cpuid_result[eax] < 0x8000001D) {
+			cpuid_deterministic_supported = FALSE;
+		} else {
+			cpuid_fn(0x80000001, cpuid_result);
+			if (!(cpuid_result[ecx] & (1U << 22))) {
+				cpuid_deterministic_supported = FALSE;
+			}
+		}
+	}
 
-	for (index = 0; cpuid_deterministic_supported; index++) {
+	// real parts list at most 5 or 6 caches, the cap keeps any bad leaf from looping forever
+	for (index = 0; cpuid_deterministic_supported && index < 16; index++) {
 		cache_type_t    type = Lnone;
 		uint32_t        cache_type;
 		uint32_t        cache_level;
@@ -734,8 +749,8 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	}
 
 	if (info_p->cpuid_ven == CPUID_VEN_AMD &&
-	    (info_p->cpuid_family == 0x15 || info_p->cpuid_family == 0x16)) {
-		// bulldozer-era modules are two real integer cores sharing an fpu, with no smt: 0x80000008's
+	    info_p->cpuid_family >= 0x0f && info_p->cpuid_family <= 0x16) {
+		// amd before zen has no smt, so 0x80000008's count is cores. bulldozer-era modules are two real integer cores sharing an fpu, with no smt: 0x80000008's
 		// count is cores, and leaf 1's htt count would otherwise read as threads on one core
 		cpuid_fn(0x80000008, reg);
 		info_p->cpuid_logical_per_package = bitfield32(reg[ecx], 7, 0) + 1;
@@ -1275,6 +1290,12 @@ cpuid_set_info(void)
     } else {
         switch (info_p->cpuid_cpufamily) {
             case CPUFAMILY_INTEL_PENRYN:
+            // msr 0x35 is intel only and faults on amd, which hung family 14h before the console
+            case CPUFAMILY_AMD_K8:
+            case CPUFAMILY_AMD_K10:
+            case CPUFAMILY_AMD_GRIFFIN:
+            case CPUFAMILY_AMD_LLANO:
+            case CPUFAMILY_AMD_BOBCAT:
             case CPUFAMILY_AMD_BULLDOZER:
             case CPUFAMILY_AMD_PILEDRIVER:
             case CPUFAMILY_AMD_STEAMROLLER:
@@ -1319,6 +1340,13 @@ cpuid_set_info(void)
                 break;
             }
             default: {
+                if (info_p->cpuid_ven != CPUID_VEN_INTEL) {
+                    // msr 0x35 exists only on intel, any other vendor gets the cpuid counts
+                    cpuid_set_cache_info(info_p);
+                    info_p->core_count   = info_p->cpuid_cores_per_package;
+                    info_p->thread_count = info_p->cpuid_logical_per_package;
+                    break;
+                }
                 uint64_t msr = rdmsr64(MSR_CORE_THREAD_COUNT);
                 if (0 == msr) {
                     /* Provide a non-zero default for some VMMs */
