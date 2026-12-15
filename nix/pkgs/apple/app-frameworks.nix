@@ -190,7 +190,8 @@ stdenv.mkDerivation {
     $CC $CFLAGS -x objective-c -c ${srcs.Accessibility}/AXCustomContent.m -o AXCustomContent.o
     $CC $LDFLAGS $(fw Accessibility) Accessibility.o AXCustomContent.o -lFoundation -lCoreFoundation -lobjc -lSystem -o Accessibility
 
-    # ApplicationServices: HIServices and PrintCore here, the rest re-exported from their frameworks
+    # ApplicationServices: HIServices and PrintCore here, the rest re-exported from their frameworks, ColorSync
+    # too as on macOS, winit looks CGDisplayCreateUUIDFromDisplayID up through ApplicationServices
     $CC $CFLAGS -c ${srcs.HIServices}/HIServices.c -o HIServices.o
     $CC $CFLAGS -x objective-c -c ${srcs.HIServices}/PrintCore.c -o PrintCore.o
     $CC $CFLAGS -c ${srcs.HIServices}/AXUIElement.c -o AXUIElement.o
@@ -198,7 +199,7 @@ stdenv.mkDerivation {
     $CC $LDFLAGS $(fw ApplicationServices) HIServices.o PrintCore.o AXUIElement.o HIShape.o \
       -Wl,-reexport_library,${coregraphics}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics \
       -Wl,-reexport_library,${coretext}/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText \
-      -Wl,-reexport_library,ImageIO \
+      -Wl,-reexport_library,ImageIO -Wl,-reexport_library,ColorSync \
       ${coreservices}/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \
       -lCoreFoundation -lobjc -lSystem -o ApplicationServices
 
