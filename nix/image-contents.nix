@@ -415,6 +415,8 @@ let
     fastfetch = pd.fastfetch;
     # on-device test runner, /usr/bin/pd-selftest
     pd-selftest = pd."pd-selftest";
+    # the AppKit tests pd-selftest runs on the desktop, /usr/libexec/pd-selftest
+    nsalert-test = pd."nsalert-test";
     corefoundation = pd.corefoundation;
     onyx2d = pd.onyx2d;
     coregraphics = pd.coregraphics;
@@ -1433,7 +1435,7 @@ let
       '';
       # payloads the pdlinux desktop does not use: wine and its helpers, dxvk, and the in-guest development tools
       # (clang stays, mslc compiles Metal shaders through it)
-      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "nano" "pd-selftest" ];
+      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "nano" "pd-selftest" "nsalert-test" ];
       # meta.license and the WHENCE licence files of a firmware package made from linux-firmware
       linuxFirmwareLicence = pkgs.callPackage ./licences/linux-firmware.nix { };
       # wifi firmware the drivers load from /Library/Firmware/<driver>, kept out

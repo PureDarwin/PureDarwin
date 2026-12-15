@@ -185,6 +185,9 @@ in
   buttonmetrics-test = callPackage ../pkgs/apple/buttonmetrics-test.nix {
     src = ../../tests/buttonmetrics;
   };
+  nsalert-test = callPackage ../pkgs/apple/nsalert-test.nix {
+    src = ../../tests/nsalert;
+  };
   asmjit-test = callPackage ../pkgs/apple/asmjit-test.nix {
     appleSdk = pkgs.appleSdk;
   };

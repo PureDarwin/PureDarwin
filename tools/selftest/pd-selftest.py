@@ -145,6 +145,36 @@ def check_desktop():
     return ("PASS" if not missing else "FAIL"), ("neuswc, Dock and MenuBar running" if not missing else "not running: " + ", ".join(missing)), d
 
 
+# AppKit test programs shipped beside pd-selftest, each prints "ok"/"FAIL" lines and "NAME: N failures"
+APPKIT_TESTS = "/usr/libexec/pd-selftest"
+
+
+def check_appkit(local):
+    """The AppKit tests on the desktop: NSAlert's buttons, accessory fields, keys and sheets (nsalert)."""
+    names = sorted(n for n in os.listdir(APPKIT_TESTS) if os.access(os.path.join(APPKIT_TESTS, n), os.X_OK)) \
+        if os.path.isdir(APPKIT_TESTS) else []
+    if not names:
+        return "WARN", f"no AppKit tests in {APPKIT_TESTS}", {}
+    d, bad = {}, []
+    for n in names:
+        log, rc = os.path.join(local.work, n + ".log"), os.path.join(local.work, n + ".rc")
+        for f in (log, rc):
+            if os.path.exists(f):
+                os.remove(f)
+        # in the desktop's session like an app, the exit status through a file: bsexec does not pass it on
+        local.run(f"{compat.GUI_LAUNCH} env {GUI_ENV} sh -c '{APPKIT_TESTS}/{n} > {log} 2>&1; echo $? > {rc}'", 180)
+        out = read(log)
+        code = read(rc).strip()
+        fails = [l for l in out.splitlines() if l.startswith("FAIL")]
+        summary = re.search(rf"^{re.escape(n)}: (\d+) failures", out, re.M)
+        d[n] = {"exit": code, "failures": fails[:20], "summary": summary.group(0) if summary else None}
+        if code != "0" or summary is None or fails:
+            bad.append(f"{n} exit {code or 'none'}" + (f", {fails[0]}" if fails else ""))
+    if bad:
+        return "FAIL", "; ".join(bad)[:300], d
+    return "PASS", ", ".join(names) + " passed", d
+
+
 def check_network(online):
     ifs = {}
     for l in sh(["netstat", "-in"]).splitlines()[1:]:
@@ -425,6 +455,7 @@ def main():
     record("memory", check_memory)
     record("gpu", check_gpu)
     record("desktop", check_desktop)
+    record("appkit", check_appkit, local)
     record("network", check_network, a.online)
     record("audio", check_audio)
     record("disk", check_disk)
