@@ -876,6 +876,7 @@ let
         extraKexts = [
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQcomSCM.kext"
         ];
         omitKexts = [
           "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
