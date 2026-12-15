@@ -1,7 +1,7 @@
 // main.m - loginwindow: the login screen, then the person's session as that person
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// runs as root on the system compositor and starts the session in a child that has become the user
+// runs as root on the system compositor and starts the session through gui-session, which becomes the user
 
 #import <AppKit/AppKit.h>
 #import "LoginStyle.h"
@@ -29,6 +29,8 @@
 
 #define LOGIN_PREFS @"/Library/Preferences/org.puredarwin.loginwindow.plist"
 #define USER_SESSION "/usr/libexec/pd-user-session"
+// makes the person's gui domain, loads their LaunchAgents and runs the session in it as them, as macOS does at login
+#define GUI_SESSION "/usr/libexec/gui-session"
 // macOS's own key for the account that logs in at startup
 #define AUTOLOGIN_PREFS @"/Library/Preferences/com.apple.loginwindow.plist"
 // once a boot, launchd empties /var/run
@@ -900,14 +902,18 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [_window makeFirstResponder:_view];
 }
 
-// the child becomes the person and runs their session, nothing of root's state comes along
+// the child runs their session through gui-session, which becomes the person, so nothing of root's state comes along
 - (BOOL)startSessionFor:(Person *)p
 {
+    // a login session is never root's
+    if (p->uid == 0)
+        return NO;
     NSString *runtime = [NSString stringWithFormat:@"/var/run/user/%u", (unsigned)p->uid];
     NSString *display = [self socketPath];
     const char *user = [p->account UTF8String], *home = [p->home fileSystemRepresentation];
     char envHome[1100], envUser[300], envLogname[300], envShell[1100], envRuntime[200], envDisplay[1100];
-    char *envp[10], *argv[] = { (char *)USER_SESSION, NULL };
+    char uid[16];
+    char *envp[10], *argv[] = { (char *)GUI_SESSION, (char *)"-u", uid, (char *)USER_SESSION, NULL };
     pid_t pid;
 
     mkdir("/var/run/user", 0755);
@@ -941,6 +947,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     snprintf(_mark, sizeof(_mark), SESSION_KEY "%08x%08x", arc4random(), arc4random());
     envp[8] = _mark;
     envp[9] = NULL;
+    snprintf(uid, sizeof(uid), "%u", (unsigned)p->uid);
 
     pid = fork();
     if (pid < 0) {
@@ -952,12 +959,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         for (int fd = 3; fd < 1024; fd++)
             close(fd);
         setsid();
-        if (setgid(p->gid) != 0 || initgroups(user, (int)p->gid) != 0 || setuid(p->uid) != 0 || getuid() != p->uid ||
-            setuid(0) == 0)
-            _exit(126);
-        if (chdir(home) != 0)
-            chdir("/");
-        execve(USER_SESSION, argv, envp);
+        // gui-session looks the person's launchd up as root, then becomes them for the session
+        execve(GUI_SESSION, argv, envp);
         _exit(127);
     }
     _session = pid;

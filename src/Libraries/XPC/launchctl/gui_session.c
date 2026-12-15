@@ -14,7 +14,6 @@
 #include <grp.h>
 #include <pwd.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,10 +25,13 @@
 #include "vproc.h"
 #include "vproc_priv.h"
 
-extern char **environ;
 extern kern_return_t _vprocmgr_getsocket(name_t sockpath);
 
 static pid_t session_pid;
+// the person, looked up before the switch to their bootstrap, so a missing account stops before launchd makes
+// anything for it
+static char *user_name, *user_home;
+static gid_t user_gid;
 
 // launchd stops the session through us
 static void
@@ -82,39 +84,77 @@ gui_session_enter(uid_t uid)
 	return 0;
 }
 
-// launchctl bootstrap gui/<uid>, the LaunchAgents of the session
+static int gui_session_become(uid_t uid);
+
+static const char *
+gui_session_status(int status, char *buf, size_t len)
+{
+	if (WIFEXITED(status)) {
+		snprintf(buf, len, "exited with %d", WEXITSTATUS(status));
+	} else {
+		snprintf(buf, len, "killed by signal %d", WTERMSIG(status));
+	}
+	return buf;
+}
+
+// launchctl bootstrap gui/<uid>, the LaunchAgents of the session, run as the user as on macOS: their own
+// ~/Library/LaunchAgents load, and nothing in their per-user launchd directory is opened as root
 static void
 gui_session_load_agents(uid_t uid)
 {
 	char target[32];
 	snprintf(target, sizeof(target), "gui/%u", uid);
 	char *argv[] = { "/bin/launchctl", "bootstrap", target, NULL };
-	pid_t pid;
 	int status;
-	if (posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) != 0) {
-		fprintf(stderr, "gui-session: launchctl: %s\n", strerror(errno));
+	pid_t pid = fork();
+	if (pid < 0) {
+		fprintf(stderr, "gui-session: fork: %s\n", strerror(errno));
 		return;
 	}
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+	if (pid == 0) {
+		if (gui_session_become(uid) < 0) {
+			_exit(1);
+		}
+		execv(argv[0], argv);
+		fprintf(stderr, "gui-session: launchctl: %s\n", strerror(errno));
+		_exit(127);
+	}
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR) {
+			fprintf(stderr, "gui-session: launchctl: %s\n", strerror(errno));
+			return;
+		}
+	}
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		char why[48];
+		fprintf(stderr, "gui-session: launchctl bootstrap %s %s, the session's LaunchAgents may not have loaded\n",
+		    target, gui_session_status(status, why, sizeof(why)));
 	}
 }
 
 static int
 gui_session_become(uid_t uid)
 {
-	struct passwd *pw = getpwuid(uid);
-	if (pw == NULL) {
-		fprintf(stderr, "gui-session: no user %u\n", uid);
-		return -1;
-	}
 	// already that user, as under pdlinux where the guest id is the host user mapped: only the environment differs
-	if (uid != getuid() && (initgroups(pw->pw_name, (int)pw->pw_gid) < 0 || setgid(pw->pw_gid) < 0 || setuid(uid) < 0)) {
-		fprintf(stderr, "gui-session: becoming %s: %s\n", pw->pw_name, strerror(errno));
-		return -1;
+	if (uid != getuid()) {
+		if (initgroups(user_name, (int)user_gid) < 0 || setgid(user_gid) < 0 || setuid(uid) < 0) {
+			fprintf(stderr, "gui-session: becoming %s: %s\n", user_name, strerror(errno));
+			return -1;
+		}
+		// root's way back is checked closed: the session must not get it
+		if (getuid() != uid || geteuid() != uid || getgid() != user_gid || getegid() != user_gid ||
+		    (uid != 0 && setuid(0) == 0) || (user_gid != 0 && setgid(0) == 0)) {
+			fprintf(stderr, "gui-session: becoming %s: root's ids are still reachable\n", user_name);
+			return -1;
+		}
 	}
-	setenv("HOME", pw->pw_dir, 1);
-	setenv("USER", pw->pw_name, 1);
-	setenv("LOGNAME", pw->pw_name, 1);
+	// as the person, so a home only they can enter is the working directory too
+	if (chdir(user_home) != 0) {
+		(void)chdir("/");
+	}
+	setenv("HOME", user_home, 1);
+	setenv("USER", user_name, 1);
+	setenv("LOGNAME", user_name, 1);
 	return 0;
 }
 
@@ -125,7 +165,16 @@ main(int argc, char *argv[])
 	int ch;
 	while ((ch = getopt(argc, argv, "u:")) != -1) {
 		if (ch == 'u') {
-			uid = (uid_t)strtoul(optarg, NULL, 10);
+			// the whole argument a decimal uid, and a login session is never root's
+			char *end;
+			errno = 0;
+			unsigned long v = strtoul(optarg, &end, 10);
+			if (optarg[0] < '0' || optarg[0] > '9' || *end != '\0' || errno != 0 || v == 0 ||
+			    v >= (unsigned long)(uid_t)-1 || (unsigned long)(uid_t)v != v) {
+				fprintf(stderr, "gui-session: -u %s: not a user id a session can run as\n", optarg);
+				return 64;
+			}
+			uid = (uid_t)v;
 		} else {
 			fprintf(stderr, "usage: gui-session [-u uid] program [args...]\n");
 			return 64;
@@ -135,6 +184,19 @@ main(int argc, char *argv[])
 	if (argv[0] == NULL) {
 		fprintf(stderr, "usage: gui-session [-u uid] program [args...]\n");
 		return 64;
+	}
+
+	struct passwd *pw = getpwuid(uid);
+	if (pw == NULL) {
+		fprintf(stderr, "gui-session: no user %u\n", uid);
+		return 1;
+	}
+	user_name = strdup(pw->pw_name);
+	user_home = strdup(pw->pw_dir);
+	user_gid = pw->pw_gid;
+	if (user_name == NULL || user_home == NULL) {
+		fprintf(stderr, "gui-session: %s\n", strerror(ENOMEM));
+		return 1;
 	}
 
 	// a session without its domain still beats no desktop

@@ -1,5 +1,5 @@
 #!/bin/sh
-# pd-user-session - the desktop for the person who just logged in, run by loginwindow as that person
+# pd-user-session - the desktop for the person who just logged in, run by loginwindow through gui-session, as that person
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 # its own process group, so Log Out ends everything started from here
