@@ -980,6 +980,9 @@ ${lib.optionalString nixStore ''
   '' + ''
     if [ -d "$staging/Applications" ]; then chgrp 80 "$staging/Applications"; chmod 755 "$staging/Applications"; fi
     if [ -f "$staging/usr/bin/sudo" ]; then chmod 4755 "$staging/usr/bin/sudo"; fi
+    # login is setuid root as on macOS: terminals such as Alacritty start the shell with login -flp, which
+    # quietly does nothing without root
+    if [ -f "$staging/usr/bin/login" ]; then chmod 4555 "$staging/usr/bin/login"; fi
   '' + lib.optionalString nixStore ''
     if [ -f "$staging/usr/local/bin/sudo" ]; then chmod 4755 "$staging/usr/local/bin/sudo"; fi
   '';
