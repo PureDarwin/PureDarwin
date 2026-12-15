@@ -880,6 +880,7 @@ let
           "${kextsArm64Build}/System/Library/Extensions/PDQcomSMEM.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomPAS.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomGlink.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQcomQRTR.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomBattMgr.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomSCMI.kext"
         ];
@@ -913,7 +914,7 @@ let
         inherit rootUUID;
         imageFileName = "puredarwin-arm64-yoga-slim7x-desktop.img";
         boardDtb = yogaDtb;
-        espFirmware = map (f: "${adspFirmwareBuild}/Library/Firmware/qcom/x1e80100/LENOVO/83ED/${f}") [ "qcadsp8380.mbn" "adsp_dtbs.elf" ];
+        espFirmware = map (f: "${adspFirmwareBuild}/Library/Firmware/qcom/x1e80100/LENOVO/83ED/${f}") [ "qcadsp8380.mbn" "adsp_dtbs.elf" "adspr.jsn" "adsps.jsn" "adspua.jsn" "battmgr.jsn" "cdspr.jsn" ];
         bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
@@ -1607,7 +1608,9 @@ let
       adspFirmwareBuild = pkgs.runCommand "puredarwin-adsp-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" ]) ''
         fw=$out/Library/Firmware/qcom
         mkdir -p $fw/x1e80100/LENOVO/83ED
-        for f in x1e80100/LENOVO/83ED/qcadsp8380.mbn x1e80100/LENOVO/83ED/adsp_dtbs.elf; do
+        for f in x1e80100/LENOVO/83ED/qcadsp8380.mbn x1e80100/LENOVO/83ED/adsp_dtbs.elf \
+          x1e80100/LENOVO/83ED/adspr.jsn x1e80100/LENOVO/83ED/adsps.jsn x1e80100/LENOVO/83ED/adspua.jsn \
+          x1e80100/LENOVO/83ED/battmgr.jsn x1e80100/LENOVO/83ED/cdspr.jsn; do
           src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
           if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
           elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
