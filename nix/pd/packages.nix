@@ -157,6 +157,9 @@ in
   dashstroke-test = callPackage ../pkgs/apple/dashstroke-test.nix {
     src = ../../tests/dashstroke;
   };
+  nsgradient-test = callPackage ../pkgs/apple/nsgradient-test.nix {
+    src = ../../tests/nsgradient;
+  };
   imagefocus-test = callPackage ../pkgs/apple/imagefocus-test.nix {
     src = ../../tests/imagefocus;
   };
