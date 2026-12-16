@@ -8,6 +8,7 @@
 
 #import "FinderView.h"
 #import <AppKit/NSInterfaceTheme.h>
+#import "PDDesktopPicture.h"
 #include <errno.h>
 #include "pdai.h"
 #include <limits.h>
@@ -2208,6 +2209,7 @@ static NSString *entryKey(FinderEntry *e)
     [_slots release];
     [_picture release];
     [_pictureName release];
+    [_pictureColor release];
     [_prefState release];
     [_laidOut release];
     [super dealloc];
@@ -2421,58 +2423,46 @@ static NSComparisonResult compareEntries(FinderEntry *a, FinderEntry *b, NSStrin
 
 // ---- the desktop picture, the Dock's choice, drawn here too so the icons need no compositor ----
 
+static id dockPref(CFStringRef key)
+{
+    return [(id)CFPreferencesCopyAppValue(key, CFSTR("org.puredarwin.Dock")) autorelease];
+}
+
+// the picture, its mode and its colour in one string, so a change to any of them reloads
 - (NSString *)pictureName
 {
     NSString *name;
 
     CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
-    name = [(id)CFPreferencesCopyAppValue(CFSTR("DesktopPicture"), CFSTR("org.puredarwin.Dock")) autorelease];
-    return [name isKindOfClass:[NSString class]] && [name length] > 0 ? name : @"Sunset";
+    name = dockPref(CFSTR("DesktopPicture"));
+    if (![name isKindOfClass:[NSString class]] || [name length] == 0)
+        name = PDDesktopDefaultPicture;
+    return [NSString stringWithFormat:@"%@|%@|%@", name, dockPref(CFSTR("DesktopPictureMode")), dockPref(CFSTR("DesktopColor"))];
 }
 
 - (void)loadPicture
 {
-    NSString *name = [self pictureName];
-    NSString *path = [name isAbsolutePath] ? name
-        : [[@"/System/Library/Desktop Pictures" stringByAppendingPathComponent:name] stringByAppendingPathExtension:@"jpg"];
+    NSString *path;
 
     [_pictureName release];
-    _pictureName = [name copy];
+    _pictureName = [[self pictureName] copy];
+    path = PDDesktopPicturePath(dockPref(CFSTR("DesktopPicture")));
+    _pictureMode = PDDesktopModeNamed(dockPref(CFSTR("DesktopPictureMode")));
+    [_pictureColor release];
+    _pictureColor = [PDDesktopColorNamed(dockPref(CFSTR("DesktopColor"))) retain];
     [_picture release];
-    _picture = [[NSImage alloc] initWithContentsOfFile:path];
-}
-
-// the part of the picture behind a rect of the view, scaled to fill the screen like the Dock. Drawn straight
-// from the picture: an NSImage cache made with lockFocus came back holding the window's own icons, upside down
-- (BOOL)pictureRect:(NSRect *)from forRect:(NSRect)r
-{
-    NSRect b = [self bounds];
-    NSSize size;
-    CGFloat scale;
-
-    if (_pictureName == nil)
-        [self loadPicture];
-    size = [_picture size];
-    if (_picture == nil || size.width <= 0 || size.height <= 0 || NSWidth(b) < 1 || NSHeight(b) < 1)
-        return NO;
-    scale = MAX(NSWidth(b) / size.width, NSHeight(b) / size.height);
-    // the view is flipped, the picture's origin is its bottom left
-    from->origin.x = (size.width - NSWidth(b) / scale) / 2 + (NSMinX(r) - NSMinX(b)) / scale;
-    from->origin.y = (size.height - NSHeight(b) / scale) / 2 + (NSMaxY(b) - NSMaxY(r)) / scale;
-    from->size = NSMakeSize(NSWidth(r) / scale, NSHeight(r) / scale);
-    return YES;
+    _picture = path != nil ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
 }
 
 - (void)drawRect:(NSRect)dirty
 {
     NSDictionary *attrs = [self labelAttrs];
     NSDictionary *picked = nil;
-    NSRect from;
 
-    [[NSColor colorWithCalibratedRed:0.85 green:0.47 blue:0.35 alpha:1] setFill];
-    NSRectFill(dirty);
-    if ([self pictureRect:&from forRect:dirty])
-        [_picture drawInRect:dirty fromRect:from operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
+    // drawn straight from the picture: an NSImage cache made with lockFocus came back holding the window's own icons, upside down
+    if (_pictureName == nil)
+        [self loadPicture];
+    PDDesktopDraw(_picture, (PDDesktopMode)_pictureMode, _pictureColor, [self bounds], dirty, [self isFlipped]);
 
     for (NSUInteger i = 0; i < [_entries count]; i++) {
         FinderEntry *e = [_entries objectAtIndex:i];
@@ -2861,7 +2851,7 @@ static NSComparisonResult compareEntries(FinderEntry *a, FinderEntry *b, NSStrin
 
 - (IBAction)changeDesktopBackground:(id)sender
 {
-    CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("appearance"), CFSTR("org.puredarwin.Settings"));
+    CFPreferencesSetAppValue(CFSTR("OpenPane"), CFSTR("wallpaper"), CFSTR("org.puredarwin.Settings"));
     CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Settings"));
     [[NSWorkspace sharedWorkspace] launchApplication:@"/Applications/Settings.app"];
 }
@@ -2910,7 +2900,7 @@ static NSComparisonResult compareEntries(FinderEntry *a, FinderEntry *b, NSStrin
     [menu addItem:[NSMenuItem separatorItem]];
     contextItem(menu, NSLocalizedString(@"Paste", @""), @selector(paste:), self, nil);
     [menu addItem:[NSMenuItem separatorItem]];
-    contextItem(menu, NSLocalizedString(@"Change Desktop Background…", @""), @selector(changeDesktopBackground:), self, nil);
+    contextItem(menu, NSLocalizedString(@"Change Wallpaper...", @""), @selector(changeDesktopBackground:), self, nil);
     [menu addItem:[NSMenuItem separatorItem]];
     contextItem(menu, NSLocalizedString(@"Clean Up", @""), @selector(cleanUp:), self, nil);
     NSMenu *sort = [[[NSMenu alloc] initWithTitle:@""] autorelease];

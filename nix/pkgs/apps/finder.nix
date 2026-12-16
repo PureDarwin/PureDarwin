@@ -23,6 +23,8 @@ stdenv.mkDerivation {
     common="-isysroot $SDK -mmacosx-version-min=26.5 -D_DARWIN_C_SOURCE -fno-stack-protector -O2"
 
     mkdir -p objs png
+    # the desktop picture settings and drawing the Dock uses, so all three agree
+    cp ${../../../src/Userspace/Dock/PDDesktopPicture.h} PDDesktopPicture.h
     source ${../../lib/pcc.sh}
     # the install helper's client (asks an administrator, then has the root service copy into /Applications)
     cp ${appinstallSrc}/pdai.c ${appinstallSrc}/pdai.h .

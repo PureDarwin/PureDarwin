@@ -163,7 +163,6 @@
 "alias" = "alias";
 "Make Alias" = "Make Alias";
 "An alias to “%@” couldn’t be made." = "An alias to “%@” couldn’t be made.";
-"Change Desktop Background…" = "Change Desktop Background…";
 "Clean Up" = "Clean Up";
 "Sort By" = "Sort By";
 "None" = "None";
@@ -178,3 +177,4 @@
 "External disks" = "External disks";
 "Removable media" = "Removable media";
 "Connected servers" = "Connected servers";
+"Change Wallpaper..." = "Change Wallpaper...";

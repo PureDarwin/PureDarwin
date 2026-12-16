@@ -163,7 +163,6 @@
 "alias" = "Alias";
 "Make Alias" = "Alias erzeugen";
 "An alias to “%@” couldn’t be made." = "Ein Alias für „%@“ konnte nicht erzeugt werden.";
-"Change Desktop Background…" = "Schreibtischhintergrund ändern …";
 "Clean Up" = "Aufräumen";
 "Sort By" = "Sortieren nach";
 "None" = "Ohne";
@@ -178,3 +177,4 @@
 "External disks" = "Externe Festplatten";
 "Removable media" = "Wechselmedien";
 "Connected servers" = "Verbundene Server";
+"Change Wallpaper..." = "Hintergrundbild wechseln...";

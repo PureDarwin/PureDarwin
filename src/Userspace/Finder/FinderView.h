@@ -63,6 +63,8 @@
     NSMutableDictionary *_slots;
     NSImage *_picture;
     NSString *_pictureName;
+    NSColor *_pictureColor;
+    int _pictureMode;
     NSString *_prefState;
     NSPoint _bandStart;
     NSRect _band;
