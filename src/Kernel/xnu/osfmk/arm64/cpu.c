@@ -157,6 +157,197 @@ psci_smc(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
 	return (int32_t)x0;
 }
 
+#define PSCI_SET_SUSPEND_MODE 0x8400000FULL
+#define PSCI_DENIED         (-3)
+#define PSCI_MAX_DOMAINS    32
+#define PSCI_MAX_CLUSTERS   8
+#define PSCI_MAX_DSTATES    4
+
+// psci_osi=0 keeps every cpu on its own retention state
+TUNABLE(unsigned int, psci_osi_enable, "psci_osi", 1);
+
+struct psci_level {
+	struct {
+		uint32_t param;
+		uint64_t residency;     // absolute time
+	} state[PSCI_MAX_DSTATES];
+	unsigned int count;
+};
+
+static bool psci_osi;
+static struct psci_level psci_cluster_level, psci_system_level;
+static uint8_t psci_cpu_cluster[MAX_CPUS];
+static uint32_t psci_cluster_size[PSCI_MAX_CLUSTERS];
+static uint32_t psci_cluster_idle[PSCI_MAX_CLUSTERS];
+static uint32_t psci_all_idle;
+static uint32_t psci_ncpus;
+
+static uint32_t
+psci_dt_u32(DTEntry e, const char *name, uint32_t dflt)
+{
+	void const *prop;
+	unsigned int size;
+
+	if (SecureDTGetProperty(e, name, &prop, &size) != kSuccess || size != sizeof(uint32_t)) {
+		return dflt;
+	}
+	return *(uint32_t const *)prop;
+}
+
+// the domain idle states of power domain pd, shallowest first
+static void
+psci_level_read(DTEntry dstates, DTEntry pd, struct psci_level *lv)
+{
+	OpaqueDTEntryIterator iter;
+	DTEntry state;
+	void const *prop;
+	unsigned int size;
+
+	lv->count = 0;
+	if (SecureDTGetProperty(pd, "domain-idle-states", &prop, &size) != kSuccess) {
+		return;
+	}
+	for (unsigned int i = 0; i < size / sizeof(uint32_t); i++) {
+		uint32_t ph = ((uint32_t const *)prop)[i];
+
+		if (SecureDTInitEntryIterator(dstates, &iter) != kSuccess) {
+			return;
+		}
+		while (SecureDTIterateEntries(&iter, &state) == kSuccess) {
+			uint32_t param = psci_dt_u32(state, "arm,psci-suspend-param", PSCI_NO_STATE);
+			uint64_t res;
+			unsigned int j;
+
+			if (psci_dt_u32(state, "phandle", 0) != ph || param == PSCI_NO_STATE ||
+			    (param & psci_power_down) || lv->count == PSCI_MAX_DSTATES) {
+				continue;
+			}
+			nanoseconds_to_absolutetime(psci_dt_u32(state, "min-residency-us", 0) * NSEC_PER_USEC, &res);
+			for (j = lv->count; j > 0 && lv->state[j - 1].residency > res; j--) {
+				lv->state[j] = lv->state[j - 1];
+			}
+			lv->state[j].param = param;
+			lv->state[j].residency = res;
+			lv->count++;
+		}
+	}
+}
+
+// The firmware's power domains give the cluster and system states and how many cpus share a
+// cluster. The loader groups cpus by core type only, so the clusters here come from MPIDR
+// Aff2 and up, and must agree with the power domains.
+static void
+psci_osi_init(DTEntry psci)
+{
+	OpaqueDTEntryIterator iter;
+	DTEntry dstates, e, ent[PSCI_MAX_DOMAINS], cluster = NULL, system = NULL;
+	uint32_t ph[PSCI_MAX_DOMAINS], parent[PSCI_MAX_DOMAINS], leaves[PSCI_MAX_DOMAINS] = { 0 };
+	uint32_t keys[PSCI_MAX_CLUSTERS], nkeys = 0, nclusters = 0, n = 0;
+	const ml_topology_info_t *topo = ml_get_topology_info();
+
+	if (!psci_osi_enable || topo == NULL || topo->num_cpus == 0 ||
+	    SecureDTLookupEntry(psci, "domain-idle-states", &dstates) != kSuccess ||
+	    SecureDTInitEntryIterator(psci, &iter) != kSuccess) {
+		return;
+	}
+	while (n < PSCI_MAX_DOMAINS && SecureDTIterateEntries(&iter, &e) == kSuccess) {
+		void const *prop;
+		unsigned int size;
+
+		if (SecureDTGetProperty(e, "#power-domain-cells", &prop, &size) != kSuccess) {
+			continue;
+		}
+		ent[n] = e;
+		ph[n] = psci_dt_u32(e, "phandle", 0);
+		parent[n] = SecureDTGetProperty(e, "power-domains", &prop, &size) == kSuccess && size >= sizeof(uint32_t) ?
+		    ((uint32_t const *)prop)[0] : 0;
+		n++;
+	}
+
+	// a domain that is nobody's parent is a cpu, its parent a cluster
+	for (uint32_t i = 0; i < n; i++) {
+		bool is_parent = false;
+
+		for (uint32_t j = 0; j < n && !is_parent; j++) {
+			is_parent = parent[j] == ph[i];
+		}
+		for (uint32_t j = 0; j < n && !is_parent && parent[i] != 0; j++) {
+			if (ph[j] == parent[i]) {
+				if (leaves[j]++ == 0) {
+					nclusters++;
+				}
+				if (cluster == NULL) {
+					cluster = ent[j];
+					for (uint32_t k = 0; k < n; k++) {
+						if (parent[j] != 0 && ph[k] == parent[j]) {
+							system = ent[k];
+						}
+					}
+				}
+			}
+		}
+	}
+	if (cluster == NULL) {
+		printf("psci idle: no cluster power domains, no os-initiated mode\n");
+		return;
+	}
+	psci_level_read(dstates, cluster, &psci_cluster_level);
+	if (system != NULL) {
+		psci_level_read(dstates, system, &psci_system_level);
+	}
+	if (psci_cluster_level.count == 0) {
+		printf("psci idle: no cluster idle states, no os-initiated mode\n");
+		return;
+	}
+
+	for (unsigned int c = 0; c < topo->num_cpus; c++) {
+		uint32_t key = topo->cpus[c].phys_id >> 16, k;
+
+		for (k = 0; k < nkeys && keys[k] != key; k++) {
+		}
+		if (k == nkeys) {
+			if (nkeys == PSCI_MAX_CLUSTERS) {
+				return;
+			}
+			keys[nkeys++] = key;
+		}
+		if (topo->cpus[c].cpu_id >= MAX_CPUS) {
+			return;
+		}
+		psci_cpu_cluster[topo->cpus[c].cpu_id] = (uint8_t)k;
+		psci_cluster_size[k]++;
+	}
+	// every cpu group must match a cluster domain of the same size
+	for (uint32_t k = 0; k < nkeys; k++) {
+		bool found = false;
+
+		for (uint32_t i = 0; i < n && !found; i++) {
+			if (leaves[i] == psci_cluster_size[k]) {
+				leaves[i] = 0;
+				found = true;
+			}
+		}
+		if (!found || nkeys != nclusters) {
+			printf("psci idle: %u cpu groups do not match %u cluster domains, no os-initiated mode\n", nkeys, nclusters);
+			return;
+		}
+	}
+
+	if (psci_smc(PSCI_FEATURES, PSCI_SET_SUSPEND_MODE, 0, 0) < 0) {
+		printf("psci idle: no os-initiated mode in the firmware\n");
+		return;
+	}
+	int32_t ret = psci_smc(PSCI_SET_SUSPEND_MODE, 1, 0, 0);
+	if (ret != 0) {
+		printf("psci idle: SET_SUSPEND_MODE failed (%d)\n", ret);
+		return;
+	}
+	psci_ncpus = topo->num_cpus;
+	psci_osi = true;
+	printf("psci idle: os-initiated mode, %u clusters, %u cluster and %u system states\n",
+	    nclusters, psci_cluster_level.count, psci_system_level.count);
+}
+
 static bool
 psci_board_tested(void)
 {
@@ -236,11 +427,27 @@ psci_idle_init(void)
 		}
 		psci_idle_param = param;
 		printf("psci idle: retention state, suspend param 0x%x\n", param);
+		psci_osi_init(psci);
 		return;
 	}
 	printf("psci idle: no retention state, using wfi\n");
 }
 
+// deepest state of a level whose residency fits before the next timer, PSCI_NO_STATE when none fits
+static uint32_t
+psci_level_pick(const struct psci_level *lv, uint64_t left)
+{
+	uint32_t param = PSCI_NO_STATE;
+
+	for (unsigned int i = 0; i < lv->count && lv->state[i].residency <= left; i++) {
+		param = lv->state[i].param;
+	}
+	return param;
+}
+
+// In os-initiated mode the last cpu of a cluster asks for a cluster state, and the last cpu of
+// the system for a system state. The deepest level's parameter goes to the firmware as it is.
+// The firmware refuses with DENIED when another cpu of the domain woke up in the meantime.
 static void
 psci_idle_wfi(void)
 {
@@ -251,8 +458,34 @@ psci_idle_wfi(void)
 		psci_all_up = true;
 	}
 	if (param != PSCI_NO_STATE && psci_all_up && os_atomic_load(&psci_idle_holds, relaxed) == 0) {
-		int32_t ret = psci_smc(PSCI_CPU_SUSPEND_64, param, 0, 0);
-		if (ret >= 0) {
+		uint32_t suspend = param;
+		bool osi = psci_osi;
+		unsigned int cl = 0;
+
+		if (osi) {
+			cpu_data_t *cdp = getCpuDatap();
+			uint64_t now = mach_absolute_time();
+			uint64_t left = cdp->rtcPop > now ? cdp->rtcPop - now : 0;
+
+			cl = psci_cpu_cluster[cdp->cpu_number];
+			uint32_t idle = os_atomic_inc(&psci_cluster_idle[cl], relaxed);
+			uint32_t all = os_atomic_inc(&psci_all_idle, relaxed);
+			if (idle == psci_cluster_size[cl]) {
+				uint32_t p = psci_level_pick(&psci_cluster_level, left);
+				if (p != PSCI_NO_STATE) {
+					suspend = p;
+					if (all == psci_ncpus && (p = psci_level_pick(&psci_system_level, left)) != PSCI_NO_STATE) {
+						suspend = p;
+					}
+				}
+			}
+		}
+		int32_t ret = psci_smc(PSCI_CPU_SUSPEND_64, suspend, 0, 0);
+		if (osi) {
+			os_atomic_dec(&psci_cluster_idle[cl], relaxed);
+			os_atomic_dec(&psci_all_idle, relaxed);
+		}
+		if (ret >= 0 || (osi && ret == PSCI_DENIED)) {
 			return;
 		}
 		if (os_atomic_cmpxchg(&psci_idle_param, param, PSCI_NO_STATE, relaxed)) {
