@@ -35,6 +35,19 @@ enum {
 
 static bool gNVMEDebug;
 
+// a completion is first polled for about 100 us in 1 us steps, most commands finish within that,
+// then once per ms so a slow command doesn't hold the cpu
+enum { kNVMESpinPolls = 100 };
+
+static inline void
+pollPause(UInt32 iteration)
+{
+    if (iteration < kNVMESpinPolls)
+        IODelay(1);
+    else
+        IOSleep(1);
+}
+
 static void
 NVMELog(const char *fmt, ...)
 {
@@ -463,7 +476,7 @@ IONVMEController::submitAdmin(NVMeCommand *cmd, UInt32 timeoutMs, UInt32 *result
     fAdminSQTail = (fAdminSQTail + 1) % fQueueDepth;
     ringAdminDoorbell();
 
-    for (UInt32 i = 0; i < timeoutMs; i++) {
+    for (UInt32 i = 0; i < kNVMESpinPolls + timeoutMs; i++) {
         volatile NVMeCompletion *cqe = &fAdminCQ[fAdminCQHead];
         bool phase = (cqe->status & 1) != 0;
         if (phase == fAdminCQPhase) {
@@ -478,7 +491,7 @@ IONVMEController::submitAdmin(NVMeCommand *cmd, UInt32 timeoutMs, UInt32 *result
             NVMELog("admin opcode=0x%x status=0x%x", cmd->opc, status);
             return kIOReturnError;
         }
-        IOSleep(1);
+        pollPause(i);
     }
     NVMELog("admin opcode=0x%x timed out", cmd->opc);
     return kIOReturnTimeout;
@@ -493,7 +506,7 @@ IONVMEController::submitIO(NVMeCommand *cmd, UInt32 timeoutMs)
     fIOSQTail = (fIOSQTail + 1) % fQueueDepth;
     ringIODoorbell();
 
-    for (UInt32 i = 0; i < timeoutMs; i++) {
+    for (UInt32 i = 0; i < kNVMESpinPolls + timeoutMs; i++) {
         volatile NVMeCompletion *cqe = &fIOCQ[fIOCQHead];
         bool phase = (cqe->status & 1) != 0;
         if (phase == fIOCQPhase) {
@@ -507,7 +520,7 @@ IONVMEController::submitIO(NVMeCommand *cmd, UInt32 timeoutMs)
             NVMELog("io opcode=0x%x status=0x%x", cmd->opc, status);
             return kIOReturnError;
         }
-        IOSleep(1);
+        pollPause(i);
     }
     NVMELog("io opcode=0x%x timed out", cmd->opc);
     return kIOReturnTimeout;
