@@ -155,70 +155,178 @@ e4j_flush_device(struct ext4mount *emp)
 	vfs_context_rele(ctx);
 }
 
-/* Journal and checkpoint I/O on private bufs, outside the devvp buffer cache. */
-#define E4J_IO_BATCH 2
+/* Journal and checkpoint I/O on private bufs, outside the devvp buffer cache.
+ * Writes are queued, then sorted and issued as one buf per run of adjacent blocks, so a commit is a
+ * few large device commands instead of one 4 KiB command per block. Every caller waits for the whole
+ * batch (and flushes) before the next ordering step, so reordering inside a batch is safe. */
+#define E4J_IO_QUEUE   256    /* blocks queued before the batch is issued */
+#define E4J_IO_RUN     128    /* most blocks in one buf, 512 KiB at 4 KiB blocks */
+
+struct e4j_ioent {
+	uint64_t pblk;
+	char    *data;
+	char    *own;             /* scratch block freed when its I/O is done */
+};
+
+/* the queue lives on the heap, kernel stacks are small */
+struct e4j_ioq {
+	struct e4j_ioent ent[E4J_IO_QUEUE];
+	buf_t            bp[E4J_IO_QUEUE];
+	char            *run[E4J_IO_QUEUE];
+};
 
 struct e4j_io {
-	buf_t  bp[E4J_IO_BATCH];
-	char  *own[E4J_IO_BATCH];    /* scratch block freed when its I/O is done */
+	struct e4j_ioq *q;        /* allocated on first use, freed by e4j_io_wait */
 	int    n;
 	int    error;
 };
 
 static int
-e4j_io_wait(struct ext4mount *emp, struct e4j_io *io)
-{
-	int i;
-
-	for (i = 0; i < io->n; i++) {
-		int e = buf_biowait(io->bp[i]);
-		if (e != 0 && io->error == 0)
-			io->error = e;
-		buf_free(io->bp[i]);
-		if (io->own[i] != NULL)
-			_FREE(io->own[i], M_TEMP);
-	}
-	(void)emp;
-	io->n = 0;
-	return io->error;
-}
-
-static void
-e4j_io_start(struct ext4mount *emp, struct e4j_io *io, uint64_t pblk,
-    char *data, char *own, int rd)
+e4j_io_issue(struct ext4mount *emp, uint64_t pblk, char *data, uint32_t nblk, int rd, buf_t *out)
 {
 	daddr64_t devblk = (daddr64_t)(pblk *
 	    ((uint64_t)emp->em_blocksize / emp->em_dev_bsize));
 	buf_t bp;
 
-	if (io->n == E4J_IO_BATCH)
-		(void)e4j_io_wait(emp, io);
 	bp = buf_alloc(emp->em_devvp);
+	if (bp == NULL)
+		return ENOMEM;
 	buf_setblkno(bp, devblk);
 	buf_setlblkno(bp, devblk);
-	buf_setcount(bp, emp->em_blocksize);
-	buf_setsize(bp, emp->em_blocksize);
+	buf_setcount(bp, nblk * emp->em_blocksize);
+	buf_setsize(bp, nblk * emp->em_blocksize);
 	buf_setdataptr(bp, (uintptr_t)data);
 	if (rd)
 		buf_setflags(bp, B_READ);
 	else
 		vnode_startwrite(emp->em_devvp);
 	(void)VNOP_STRATEGY(bp);   /* failures complete through biodone */
-	io->bp[io->n] = bp;
-	io->own[io->n] = own;
+	*out = bp;
+	return 0;
+}
+
+// issue every queued write, one buf per run of adjacent blocks, and wait for all of them
+static void
+e4j_io_flush(struct ext4mount *emp, struct e4j_io *io)
+{
+	struct e4j_ioq *q = io->q;
+	uint32_t bs = emp->em_blocksize;
+	int nb = 0, i, k;
+
+	if (q == NULL || io->n == 0)
+		return;
+	/* insertion sort by block: the log is mostly in order already */
+	for (i = 1; i < io->n; i++) {
+		struct e4j_ioent t = q->ent[i];
+		for (k = i; k > 0 && q->ent[k - 1].pblk > t.pblk; k--)
+			q->ent[k] = q->ent[k - 1];
+		q->ent[k] = t;
+	}
+	for (i = 0; i < io->n; ) {
+		int run = 1, e;
+		char *data;
+
+		while (i + run < io->n && run < E4J_IO_RUN &&
+		    q->ent[i + run].pblk == q->ent[i].pblk + (uint64_t)run)
+			run++;
+		data = q->ent[i].data;
+		q->run[nb] = NULL;
+		if (run > 1) {
+			char *big = (char *)_MALLOC((size_t)run * bs, M_TEMP, M_WAITOK);
+			if (big == NULL) {
+				run = 1;
+			} else {
+				for (k = 0; k < run; k++)
+					memcpy(big + (size_t)k * bs, q->ent[i + k].data, bs);
+				data = big;
+				q->run[nb] = big;
+			}
+		}
+		e = e4j_io_issue(emp, q->ent[i].pblk, data, (uint32_t)run, 0, &q->bp[nb]);
+		if (e != 0) {
+			if (io->error == 0)
+				io->error = e;
+			if (q->run[nb] != NULL)
+				_FREE(q->run[nb], M_TEMP);
+		} else {
+			nb++;
+		}
+		i += run;
+	}
+	for (i = 0; i < nb; i++) {
+		int e = buf_biowait(q->bp[i]);
+		if (e != 0 && io->error == 0)
+			io->error = e;
+		buf_free(q->bp[i]);
+		if (q->run[i] != NULL)
+			_FREE(q->run[i], M_TEMP);
+	}
+	for (i = 0; i < io->n; i++)
+		if (q->ent[i].own != NULL)
+			_FREE(q->ent[i].own, M_TEMP);
+	io->n = 0;
+}
+
+static int
+e4j_io_wait(struct ext4mount *emp, struct e4j_io *io)
+{
+	e4j_io_flush(emp, io);
+	if (io->q != NULL)
+		_FREE(io->q, M_TEMP);
+	io->q = NULL;
+	return io->error;
+}
+
+// queue one block write, data must stay valid until e4j_io_wait
+static void
+e4j_io_start(struct ext4mount *emp, struct e4j_io *io, uint64_t pblk,
+    char *data, char *own)
+{
+	if (io->q == NULL)
+		io->q = (struct e4j_ioq *)_MALLOC(sizeof(*io->q), M_TEMP, M_WAITOK);
+	if (io->q == NULL) {
+		/* no queue: this one block goes out alone */
+		buf_t bp;
+		int e = e4j_io_issue(emp, pblk, data, 1, 0, &bp);
+		if (e == 0) {
+			e = buf_biowait(bp);
+			buf_free(bp);
+		}
+		if (e != 0 && io->error == 0)
+			io->error = e;
+		if (own != NULL)
+			_FREE(own, M_TEMP);
+		return;
+	}
+	if (io->n == E4J_IO_QUEUE)
+		e4j_io_flush(emp, io);
+	io->q->ent[io->n].pblk = pblk;
+	io->q->ent[io->n].data = data;
+	io->q->ent[io->n].own = own;
 	io->n++;
+}
+
+/* one block read, synchronous */
+static int
+e4j_io_read(struct ext4mount *emp, uint64_t pblk, char *out)
+{
+	buf_t bp;
+	int e = e4j_io_issue(emp, pblk, out, 1, 1, &bp);
+
+	if (e != 0)
+		return e;
+	e = buf_biowait(bp);
+	buf_free(bp);
+	return e;
 }
 
 /* Read one journal block (journal-file logical block jlblk). */
 static int
 e4j_read(struct ext4mount *emp, struct e4jnl *j, uint32_t jlblk, char *out)
 {
-	struct e4j_io io = { .n = 0, .error = 0 };
-
 	if (jlblk >= j->j_maxlen || j->j_map[jlblk] == 0)
 		return EIO;
-	e4j_io_start(emp, &io, j->j_map[jlblk], out, NULL, 1);
-	return e4j_io_wait(emp, &io);
+	return e4j_io_read(emp, j->j_map[jlblk], out);
 }
 
 // queue a journal block write; own (may be NULL) is freed after the I/O
@@ -231,7 +339,7 @@ e4j_write(struct ext4mount *emp, struct e4jnl *j, struct e4j_io *io,
 			_FREE(own, M_TEMP);
 		return EIO;
 	}
-	e4j_io_start(emp, io, j->j_map[jlblk], data, own, 0);
+	e4j_io_start(emp, io, j->j_map[jlblk], data, own);
 	return 0;
 }
 
@@ -457,7 +565,7 @@ static int
 e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
     uint32_t sequence)
 {
-	struct e4j_io io = { .n = 0, .error = 0 };
+	struct e4j_io io = { .q = NULL, .n = 0, .error = 0 };
 	struct jbd2_superblock *sb = (struct jbd2_superblock *)j->j_sb;
 	char *blk;
 	int error;
@@ -816,7 +924,7 @@ e4j_rotate(struct e4jnl *j)
 static int
 e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 {
-	struct e4j_io io = { .n = 0, .error = 0 };
+	struct e4j_io io = { .q = NULL, .n = 0, .error = 0 };
 	struct e4j_txblk *tx = j->j_ctx;
 	uint32_t count = j->j_ctx_count;
 	uint32_t bs = emp->em_blocksize;
@@ -983,7 +1091,7 @@ e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 
 	/* checkpoint: apply in place */
 	for (i = 0; i < count; i++)
-		e4j_io_start(emp, &io, tx[i].pblk, tx[i].data, NULL, 0);
+		e4j_io_start(emp, &io, tx[i].pblk, tx[i].data, NULL);
 	error = e4j_io_wait(emp, &io);
 	if (error) {
 		E4LOG("checkpoint failed: %d (journal has the data; replay "
