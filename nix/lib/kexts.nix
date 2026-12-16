@@ -115,8 +115,6 @@ in
     arches = x86arm; kc = x86; }
   { name = "PDFBSDre.kext"; dir = "PDFBSDre"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86arm; kc = x86; }
-  { name = "PDRealtek8111.kext"; dir = "PDRealtek8111"; headers = [ "IONetworkingFamily" "IOPCIFamily" ];
-    arches = x86arm; kc = x86; }
   { name = "IO80211Family.kext"; dir = "IO80211Family"; headerTargets = true; headers = [ "IONetworkingFamily" ]; arches = x86arm; kc = x86; }
   # links against IO80211Family, so it must come after it
   { name = "PDFBSDrtw89.kext"; dir = "PDFBSDrtw89"; headers = [ "IO80211Family" "IOPCIFamily" ]; extra = fbsdkpi;

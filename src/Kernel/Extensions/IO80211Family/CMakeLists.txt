@@ -2,7 +2,7 @@
 # follow Apple's family, the 802.11 protocol engine underneath is OpenBSD's
 # net80211 (ISC and BSD licensed, see LICENSE) on a small compat layer.
 
-# the family includes <IOKit/network/...>, linked in from IONetworkingFamily as PDRealtek8111 does
+# the family includes <IOKit/network/...>, linked in from IONetworkingFamily as the network drivers do
 set(PD80211_SHIM_DIR "${CMAKE_CURRENT_BINARY_DIR}/shim-include")
 set(PD80211_IONF_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../IONetworkingFamily")
 file(MAKE_DIRECTORY "${PD80211_SHIM_DIR}/IOKit/network")

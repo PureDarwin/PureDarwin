@@ -130,7 +130,6 @@ elseif(PUREDARWIN_ARM64)
         endif()
     endif()
 endif()
-add_subdirectory(PDRealtek8111)
 add_subdirectory(IO80211Family)
 add_subdirectory(PDQwx)
 add_subdirectory(IOAudioFamily)
@@ -188,7 +187,7 @@ add_dependencies(kexts
     RavynAHCIPort.kext RavynXHCIPort.kext
     IOGOPFramebuffer.kext IOVirtIOFamily.kext IOVirtIOGPU.kext IOVirtIONet.kext
     IOVirtIOBlock.kext
-    IOHIDFamily.kext IONetworkingFamily.kext PDE1000.kext PDRealtek8111.kext
+    IOHIDFamily.kext IONetworkingFamily.kext PDE1000.kext
     IO80211Family.kext PDQwx.kext
     IOAudioFamily.kext RavynHDAudio.kext PDUSBAudio.kext PDUSBVideo.kext
     corecrypto.kext ext4.kext msdosfs.kext cd9660.kext PDAuxHello.kext apfs.kext HFSEncodings.kext hfs.kext

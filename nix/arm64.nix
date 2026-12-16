@@ -2227,7 +2227,7 @@ EOF
       "RavynXHCIPort.kext" "IOVirtIOGPU.kext" "IOVirtIOBlock.kext"
       "IOGraphicsFamily.kext" "IOGOPFramebuffer.kext" "PDVirtualFramebuffer.kext"
       "IONVMEFamily.kext"
-      "RavynHDAudio.kext" "PDE1000.kext" "PDRealtek8111.kext"
+      "RavynHDAudio.kext" "PDE1000.kext"
       "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDre.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
@@ -2262,7 +2262,7 @@ EOF
       "RavynXHCIPort.kext" "IOVirtIOGPU.kext" "IOVirtIOBlock.kext"
       "IOGraphicsFamily.kext" "IOGOPFramebuffer.kext" "PDVirtualFramebuffer.kext"
       "IONVMEFamily.kext"
-      "RavynHDAudio.kext" "PDE1000.kext" "PDRealtek8111.kext"
+      "RavynHDAudio.kext" "PDE1000.kext"
       "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDre.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
     ];
