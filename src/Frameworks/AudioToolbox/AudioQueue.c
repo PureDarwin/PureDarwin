@@ -1,7 +1,10 @@
 // AudioQueue.c - output queues on the HAL's output device: an IOProc converts queued buffers to the device format
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// buffers play in order and go back to the client from a callback thread, so a slow callback never stalls the IOProc
+// buffers play in order and go back to the client from a callback thread, so a slow callback never stalls the IOProc.
+// A queue made with a run loop runs its callbacks on that run loop, as on macOS: the callback thread only signals
+// a run loop source. Without the source the client's run loop has nothing to wait on and returns at once, so a
+// client that runs it in a loop (SDL's AudioQueue thread) spins at its fixed priority
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <pthread.h>
@@ -28,6 +31,11 @@ struct OpaqueAudioQueue {
     pthread_cond_t changed;
     // queued buffers play from head, played ones wait in done for the callback thread
     struct entry *head, *tail, *done, *doneTail;
+    // bumped for every buffer that reaches done, the callback thread signals the run loop source when it moves
+    UInt32 doneCount;
+    CFRunLoopRef runLoop;
+    CFStringRef runLoopMode;
+    CFRunLoopSourceRef source;
     UInt32 headOffset;
     AudioConverterRef converter;
     AudioDeviceIOProcID ioProc;
@@ -77,6 +85,7 @@ static void retireHead(AudioQueueRef q)
     else
         q->done = e;
     q->doneTail = e;
+    q->doneCount++;
     pthread_cond_broadcast(&q->changed);
 }
 
@@ -149,16 +158,46 @@ static OSStatus ioProc(AudioObjectID device, const AudioTimeStamp *now, const Au
     return noErr;
 }
 
+// the run loop source's perform: every played buffer goes back to the client on the client's run loop
+static void performCallbacks(void *info)
+{
+    AudioQueueRef q = info;
+
+    pthread_mutex_lock(&q->lock);
+    while (q->done && !q->disposing) {
+        struct entry *e = q->done;
+
+        q->done = e->next;
+        if (!q->done)
+            q->doneTail = NULL;
+        pthread_mutex_unlock(&q->lock);
+        q->callback(q->userData, q, e->buffer);
+        free(e);
+        pthread_mutex_lock(&q->lock);
+    }
+    pthread_mutex_unlock(&q->lock);
+}
+
 static void *callbackThread(void *arg)
 {
     AudioQueueRef q = arg;
     Boolean wasRunning = false;
+    UInt32 signalled = 0;
 
     pthread_mutex_lock(&q->lock);
     for (;;) {
-        while (!q->done && !q->disposing && wasRunning == q->running)
+        // blocks until a buffer is played, the queue starts or stops, or it goes away
+        while (!q->disposing && wasRunning == q->running && (q->source ? signalled == q->doneCount : !q->done))
             pthread_cond_wait(&q->changed, &q->lock);
-        if (q->done) {
+        if (q->source && signalled != q->doneCount && !q->disposing) {
+            signalled = q->doneCount;
+            pthread_mutex_unlock(&q->lock);
+            CFRunLoopSourceSignal(q->source);
+            CFRunLoopWakeUp(q->runLoop);
+            pthread_mutex_lock(&q->lock);
+            continue;
+        }
+        if (!q->source && q->done) {
             struct entry *e = q->done;
 
             q->done = e->next;
@@ -186,6 +225,22 @@ static void *callbackThread(void *arg)
     return NULL;
 }
 
+static void disposeSource(AudioQueueRef q)
+{
+    if (q->source) {
+        CFRunLoopRemoveSource(q->runLoop, q->source, q->runLoopMode);
+        CFRunLoopSourceInvalidate(q->source);
+        CFRelease(q->source);
+        q->source = NULL;
+    }
+    if (q->runLoopMode)
+        CFRelease(q->runLoopMode);
+    if (q->runLoop)
+        CFRelease(q->runLoop);
+    q->runLoop = NULL;
+    q->runLoopMode = NULL;
+}
+
 OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *format, AudioQueueOutputCallback callback, void *userData,
                              CFRunLoopRef runLoop, CFStringRef runLoopMode, UInt32 flags, AudioQueueRef *outQ)
 {
@@ -211,6 +266,17 @@ OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *format, AudioQue
     q->volume = 1.0f;
     pthread_mutex_init(&q->lock, NULL);
     pthread_cond_init(&q->changed, NULL);
+    if (runLoop) {
+        CFRunLoopSourceContext context = { 0 };
+
+        context.info = q;
+        context.perform = performCallbacks;
+        q->runLoop = (CFRunLoopRef)CFRetain(runLoop);
+        q->runLoopMode = (CFStringRef)CFRetain(runLoopMode ? runLoopMode : kCFRunLoopCommonModes);
+        q->source = CFRunLoopSourceCreate(NULL, 0, &context);
+        if (q->source)
+            CFRunLoopAddSource(q->runLoop, q->source, q->runLoopMode);
+    }
 
     OSStatus err = AudioConverterNew(&q->format, &q->device, &q->converter);
     if (err == noErr)
@@ -222,6 +288,7 @@ OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *format, AudioQue
             AudioDeviceDestroyIOProcID(kPDAudioOutputDevice, q->ioProc);
         if (q->converter)
             AudioConverterDispose(q->converter);
+        disposeSource(q);
         free(q);
         return err;
     }
@@ -415,6 +482,12 @@ OSStatus AudioQueueDispose(AudioQueueRef q, Boolean immediate)
         pthread_join(q->callbackThread, NULL);
     else
         pthread_detach(q->callbackThread);
+    disposeSource(q);
+    // buffers the run loop never handed back, the client frees them with the queue
+    for (struct entry *e = q->done, *next; e; e = next) {
+        next = e->next;
+        free(e);
+    }
     AudioConverterDispose(q->converter);
     for (UInt32 i = 0; i < q->bufferCount; i++)
         free(q->buffers[i]);
