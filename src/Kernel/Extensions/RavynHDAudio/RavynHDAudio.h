@@ -88,7 +88,19 @@ private:
     void  setDacAmp();
     // output pins from their default configuration (hda 7.3.3.31): the speaker or line out, and the headphone
     // jack, both fed by the same dac; the jack is polled on the device work loop and switches between them
-    uint16_t dacFor(uint8_t codecAddr, uint16_t pin, uint16_t wantDac, uint8_t *index);
+    // a path from an output pin to an analog dac, through at most two mixers or selectors (hda 7.1.2)
+    enum { kMaxPath = 4, kMaxConns = 32 };
+    struct Path {
+        uint16_t nid[kMaxPath];   // nid[0] the pin, nid[len - 1] the dac
+        uint8_t  sel[kMaxPath];   // the connection index of nid[i] that leads to nid[i + 1]
+        int      len;
+    };
+    int   connList(uint8_t codecAddr, uint16_t nid, uint16_t *out, int max);
+    bool  findPath(uint8_t codecAddr, uint16_t nid, uint16_t wantDac, int depth, Path *path);
+    void  programPath(uint8_t codecAddr, uint16_t afgNid, const Path *path);
+    void  setEapd(uint8_t codecAddr, uint16_t pin);
+    void  powerUp(uint8_t codecAddr, uint16_t afgNid, uint16_t startNid, uint16_t numNodes);
+    void  dumpCodec(uint8_t codecAddr, uint16_t afgNid);
     bool  pinPresent(uint16_t pin);
     void  applyJack(bool present);
     static void jackTimerFired(OSObject *owner, IOTimerEventSource *sender);

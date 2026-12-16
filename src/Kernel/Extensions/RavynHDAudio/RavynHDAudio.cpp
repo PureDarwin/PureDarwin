@@ -70,6 +70,22 @@ OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
 #define VERB_SET_AMP_GAIN_MUTE_ID4  0x3   // 4-bit form: (0x3<<16)|payload16
 
 #define VERB_GET_CONFIG_DEFAULT     0xF1C
+#define VERB_GET_CONNECT_SELECT     0xF01
+#define VERB_GET_POWER_STATE        0xF05
+#define VERB_GET_PIN_WIDGET_CTL     0xF07
+#define VERB_GET_EAPD_BTL           0xF0C
+#define VERB_GET_GPIO_DATA          0xF15
+#define VERB_SET_GPIO_DATA          0x715
+#define VERB_GET_GPIO_ENABLE        0xF16
+#define VERB_SET_GPIO_ENABLE        0x716
+#define VERB_GET_GPIO_DIR           0xF17
+#define VERB_SET_GPIO_DIR           0x717
+#define VERB_GET_SUBSYSTEM_ID       0xF20
+#define VERB_GET_AMP_GAIN_MUTE_ID4  0xB   // 4-bit form: 15 output, 13 left, 3:0 the input index
+#define PARAM_SUPP_POWER_STATES 0x0F
+#define PARAM_GPIO_COUNT       0x11
+#define AW_TYPE_MIXER    0x2
+#define AW_TYPE_SELECTOR 0x3
 #define VERB_GET_CONNECT_LIST       0xF02
 #define VERB_GET_PIN_SENSE          0xF09
 #define VERB_SET_PIN_SENSE          0x709
@@ -85,6 +101,13 @@ OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
 #define AW_TYPE_OUTPUT   0x0   // DAC
 #define AW_TYPE_INPUT    0x1   // ADC
 #define AW_TYPE_PIN      0x4   // Pin Complex
+
+extern "C" boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_arg);
+
+// hda_debug=1 logs every widget of the codec it uses (dumpCodec), hda_gpio=<mask> drives those afg gpios high as
+// outputs, for a board whose speaker amplifier hangs off a codec gpio instead of a pin's eapd
+static uint32_t gHdaDebug;
+static uint32_t gHdaGpio;
 
 // widget caps bit 9 (hda 7.3.4.6): a digital converter or pin, the hdmi and display port functions of a gpu
 // or a chipset display codec. Pin caps bit 7 is hdmi, bit 24 display port (hda 7.3.4.9). This driver plays
@@ -409,29 +432,196 @@ void RavynHDAudio::addControls(IOAudioEngine *engine)
           (int)(quarterDB / 4), (int)(quarterDB % 4) * 25, (fDacAmpCaps & (1u << 31)) ? ", mute" : "");
 }
 
-// the connection list (hda 7.3.3.3, short form, four entries a response): the index of wantDac, or of the
-// first output converter when wantDac is 0. Returns the dac, 0 when there is none or the list is the long form
-uint16_t RavynHDAudio::dacFor(uint8_t codecAddr, uint16_t pin, uint16_t wantDac, uint8_t *index)
+// the connection list (hda 7.3.3.3 and 7.3.4.11): four 8-bit entries a response in the short form, two 16-bit
+// ones in the long form, an entry with its top bit set is the end of a range that starts at the entry before it
+int RavynHDAudio::connList(uint8_t codecAddr, uint16_t nid, uint16_t *out, int max)
 {
-    uint32_t len = sendVerb(codecAddr, pin, VERB_GET_PARAM, PARAM_CONN_LIST_LEN);
-    if (len & 0x80)
-        return 0;
+    uint32_t len = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_CONN_LIST_LEN);
+    bool isLong = (len & 0x80) != 0;
     uint32_t count = len & 0x7F;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t entries = sendVerb(codecAddr, pin, VERB_GET_CONNECT_LIST, i & ~3u);
-        uint16_t nid = (entries >> ((i & 3) * 8)) & 0x7F;
-        if (wantDac) {
-            if (nid != wantDac)
-                continue;
+    uint32_t per = isLong ? 2 : 4, bits = isLong ? 16 : 8;
+    uint32_t rangeBit = isLong ? 0x8000 : 0x80;
+    uint32_t entries = 0;
+    int n = 0;
+    uint16_t prev = 0;
+
+    for (uint32_t i = 0; i < count && n < max; i++) {
+        if ((i % per) == 0)
+            entries = sendVerb(codecAddr, nid, VERB_GET_CONNECT_LIST, i);
+        uint32_t v = (entries >> ((i % per) * bits)) & ((1u << bits) - 1);
+        uint16_t c = v & (rangeBit - 1);
+        if ((v & rangeBit) && prev && c > prev) {
+            for (uint16_t r = prev + 1; r <= c && n < max; r++)
+                out[n++] = r;
         } else {
-            uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
-            if (((caps >> 20) & 0xF) != AW_TYPE_OUTPUT || isDigitalWidget(caps))
-                continue;
+            out[n++] = c;
         }
-        *index = (uint8_t)i;
-        return nid;
+        prev = c;
     }
-    return 0;
+    return n;
+}
+
+// depth-first from nid to an analog dac (wantDac when it is set), a dac straight on the list before one behind a
+// mixer or selector. The index stored is the position in the list, the one the select verb takes
+bool RavynHDAudio::findPath(uint8_t codecAddr, uint16_t nid, uint16_t wantDac, int depth, Path *path)
+{
+    uint16_t conns[kMaxConns];
+    int n = connList(codecAddr, nid, conns, kMaxConns);
+
+    path->nid[depth] = nid;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            uint32_t caps = sendVerb(codecAddr, conns[i], VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+            uint32_t type = (caps >> 20) & 0xF;
+            if (pass == 0 && type == AW_TYPE_OUTPUT && !isDigitalWidget(caps) && (!wantDac || conns[i] == wantDac)) {
+                path->sel[depth] = (uint8_t)i;
+                path->nid[depth + 1] = conns[i];
+                path->len = depth + 2;
+                return true;
+            }
+            if (pass == 1 && (type == AW_TYPE_MIXER || type == AW_TYPE_SELECTOR) && depth + 2 < kMaxPath) {
+                path->sel[depth] = (uint8_t)i;
+                if (findPath(codecAddr, conns[i], wantDac, depth + 1, path))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+// every widget on the path on: the select verb where a widget picks one input (a mixer sums them all, hda
+// 7.3.3.2), the input amp of the used input on mixers and selectors, every output amp unmuted at 0 dB
+void RavynHDAudio::programPath(uint8_t codecAddr, uint16_t afgNid, const Path *path)
+{
+    for (int k = 0; k < path->len; k++) {
+        uint16_t nid = path->nid[k];
+        uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+        uint32_t type = (caps >> 20) & 0xF;
+
+        sendVerb(codecAddr, nid, VERB_SET_POWER_STATE, 0);
+        if (k + 1 < path->len) {
+            if (type != AW_TYPE_MIXER)
+                sendVerb(codecAddr, nid, VERB_SET_CONNECT_SELECT, path->sel[k]);
+            if ((caps & (1u << 1)) && type != AW_TYPE_PIN) {
+                uint32_t amp = sendVerb(codecAddr, (caps & (1u << 3)) ? nid : afgNid, VERB_GET_PARAM, PARAM_IN_AMP_CAP);
+                uint32_t offset = amp & 0x7F, steps = (amp >> 8) & 0x7F;
+                if (offset > steps)
+                    offset = steps;
+                // bit 14 input, 13 and 12 left and right, 11:8 the input index
+                uint32_t index = type == AW_TYPE_MIXER ? path->sel[k] : 0;
+                sendVerb(codecAddr, nid, VERB_SET_AMP_GAIN_MUTE_ID4, 0x7000 | (index << 8) | offset);
+            }
+        }
+        unmuteOutAmp(codecAddr, nid, afgNid);
+        if (gHdaDebug)
+            IOLog("RavynHDAudio:   path[%d] nid=0x%x type=%u select=%u\n", k, nid, type,
+                  k + 1 < path->len ? path->sel[k] : 0);
+    }
+}
+
+// the external amplifier enable (hda 7.3.3.16), on pins whose caps say they have one (pin caps bit 16). The
+// verb also carries btl and l-r swap, those stay as they were
+void RavynHDAudio::setEapd(uint8_t codecAddr, uint16_t pin)
+{
+    uint32_t pincap = sendVerb(codecAddr, pin, VERB_GET_PARAM, PARAM_PIN_CAP);
+    if (!(pincap & (1u << 16)))
+        return;
+    uint32_t cur = sendVerb(codecAddr, pin, VERB_GET_EAPD_BTL, 0) & 0x07;
+    sendVerb(codecAddr, pin, VERB_SET_EAPD_BTL, cur | 0x02);
+}
+
+// the function group and then every widget that has its own power control (widget caps bit 10) to D0 (hda
+// 7.3.3.10). A widget follows the group's state unless it is set lower, and a codec the firmware left in D3
+// keeps its analog side powered down
+void RavynHDAudio::powerUp(uint8_t codecAddr, uint16_t afgNid, uint16_t startNid, uint16_t numNodes)
+{
+    sendVerb(codecAddr, afgNid, VERB_SET_POWER_STATE, 0);
+    for (int i = 0; i < 100; i++) {
+        // 7:4 the actual state, 3:0 the one set
+        if (((sendVerb(codecAddr, afgNid, VERB_GET_POWER_STATE, 0) >> 4) & 0xF) == 0)
+            break;
+        IODelay(100);
+    }
+    for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
+        uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+        if (caps & (1u << 10))
+            sendVerb(codecAddr, nid, VERB_SET_POWER_STATE, 0);
+    }
+}
+
+static const char *kWidgetType[16] = { "dac", "adc", "mixer", "selector", "pin", "power", "volume", "beep",
+    "?8", "?9", "?a", "?b", "?c", "?d", "?e", "vendor" };
+static const char *kPinDevice[16] = { "line-out", "speaker", "hp-out", "cd", "spdif-out", "digital-out",
+    "modem-line", "modem-handset", "line-in", "aux", "mic-in", "telephony", "spdif-in", "digital-in", "?e", "other" };
+static const char *kPinConn[4] = { "jack", "none", "fixed", "both" };
+
+// everything a board's audio wiring needs to be worked out from (hda 7.3.4 parameters, 7.3.3 verbs): the
+// function group's power, gpios and amp defaults, then each widget with its caps, amps, connections and pin state
+void RavynHDAudio::dumpCodec(uint8_t codecAddr, uint16_t afgNid)
+{
+    uint32_t nc = sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_NODE_COUNT);
+    uint16_t startNid = (nc >> 16) & 0xFF, numNodes = nc & 0xFF;
+    uint32_t gpio = sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_GPIO_COUNT);
+
+    IOLog("RavynHDAudio: dump codec %u afg 0x%x subsystem=0x%08x widgets 0x%x..0x%x\n", codecAddr, afgNid,
+          sendVerb(codecAddr, afgNid, VERB_GET_SUBSYSTEM_ID, 0), startNid, startNid + numNodes - 1);
+    IOLog("RavynHDAudio: afg power supported=0x%08x state=0x%02x out-amp=0x%08x in-amp=0x%08x\n",
+          sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_SUPP_POWER_STATES),
+          sendVerb(codecAddr, afgNid, VERB_GET_POWER_STATE, 0),
+          sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_OUT_AMP_CAP),
+          sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_IN_AMP_CAP));
+    // 7:0 gpios, 15:8 gpos, 23:16 gpis, 30 unsolicited, 31 wake
+    IOLog("RavynHDAudio: afg gpio caps=0x%08x (%u gpio) data=0x%02x enable=0x%02x dir=0x%02x\n", gpio, gpio & 0xFF,
+          sendVerb(codecAddr, afgNid, VERB_GET_GPIO_DATA, 0), sendVerb(codecAddr, afgNid, VERB_GET_GPIO_ENABLE, 0),
+          sendVerb(codecAddr, afgNid, VERB_GET_GPIO_DIR, 0));
+
+    for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
+        uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+        uint32_t type = (caps >> 20) & 0xF;
+        IOLog("RavynHDAudio: nid 0x%02x %s caps=0x%08x%s%s%s%s power=0x%02x\n", nid, kWidgetType[type], caps,
+              (caps & (1u << 9)) ? " digital" : "", (caps & 1) ? " stereo" : "", (caps & (1u << 10)) ? " pwrctl" : "",
+              (caps & (1u << 7)) ? " unsol" : "", sendVerb(codecAddr, nid, VERB_GET_POWER_STATE, 0));
+        if (caps & (1u << 2)) {
+            uint32_t amp = sendVerb(codecAddr, (caps & (1u << 3)) ? nid : afgNid, VERB_GET_PARAM, PARAM_OUT_AMP_CAP);
+            // get: bit 15 output, bit 13 left, the reply 7 mute and 6:0 the gain
+            IOLog("RavynHDAudio:   out-amp caps=0x%08x (0dB %u, %u steps%s) now L=0x%02x R=0x%02x\n", amp, amp & 0x7F,
+                  (amp >> 8) & 0x7F, (amp >> 31) ? ", mute" : "",
+                  sendVerb(codecAddr, nid, VERB_GET_AMP_GAIN_MUTE_ID4, 0xA000) & 0xFF,
+                  sendVerb(codecAddr, nid, VERB_GET_AMP_GAIN_MUTE_ID4, 0x8000) & 0xFF);
+        }
+        if (caps & (1u << 1)) {
+            uint32_t amp = sendVerb(codecAddr, (caps & (1u << 3)) ? nid : afgNid, VERB_GET_PARAM, PARAM_IN_AMP_CAP);
+            IOLog("RavynHDAudio:   in-amp caps=0x%08x (0dB %u, %u steps%s) now[0] L=0x%02x\n", amp, amp & 0x7F,
+                  (amp >> 8) & 0x7F, (amp >> 31) ? ", mute" : "",
+                  sendVerb(codecAddr, nid, VERB_GET_AMP_GAIN_MUTE_ID4, 0x2000) & 0xFF);
+        }
+        if (caps & (1u << 8)) {
+            uint16_t conns[kMaxConns];
+            int n = connList(codecAddr, nid, conns, kMaxConns);
+            char buf[160];
+            int used = 0;
+            for (int i = 0; i < n && used < (int)sizeof(buf) - 8; i++)
+                used += snprintf(buf + used, sizeof(buf) - used, " 0x%02x", conns[i]);
+            buf[used] = 0;
+            IOLog("RavynHDAudio:   conns(%d) selected=%u:%s\n", n, sendVerb(codecAddr, nid, VERB_GET_CONNECT_SELECT, 0),
+                  buf);
+        }
+        if (type == AW_TYPE_PIN) {
+            uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
+            uint32_t cfg = sendVerb(codecAddr, nid, VERB_GET_CONFIG_DEFAULT, 0);
+            IOLog("RavynHDAudio:   pin caps=0x%08x%s%s%s%s%s%s%s\n", pincap, (pincap & (1u << 4)) ? " out" : "",
+                  (pincap & (1u << 5)) ? " in" : "", (pincap & (1u << 3)) ? " hp-drive" : "",
+                  (pincap & (1u << 2)) ? " presence" : "", (pincap & (1u << 16)) ? " eapd" : "",
+                  (pincap & (1u << 7)) ? " hdmi" : "", (pincap & (1u << 24)) ? " dp" : "");
+            // 31:30 connectivity, 29:24 location, 23:20 device, 19:16 connection type, 15:12 color,
+            // 7:4 association, 3:0 sequence
+            IOLog("RavynHDAudio:   pin config=0x%08x %s %s loc=0x%02x assoc=%u seq=%u ctl=0x%02x eapd=0x%02x sense=0x%08x\n",
+                  cfg, kPinConn[cfg >> 30], kPinDevice[(cfg >> 20) & 0xF], (cfg >> 24) & 0x3F, (cfg >> 4) & 0xF,
+                  cfg & 0xF, sendVerb(codecAddr, nid, VERB_GET_PIN_WIDGET_CTL, 0),
+                  sendVerb(codecAddr, nid, VERB_GET_EAPD_BTL, 0),
+                  (pincap & (1u << 2)) ? sendVerb(codecAddr, nid, VERB_GET_PIN_SENSE, 0) : 0);
+        }
+    }
 }
 
 // presence detect (hda 7.3.3.15): pin caps bit 2 says the pin can sense, bit 1 that it needs a trigger first
@@ -477,9 +667,16 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         return false;
     }
 
-    // the pins the board wired up, by their default configuration: port connectivity 31:30 (1 is no connection),
-    // default device 23:20 (0 line out, 1 speaker, 2 headphone)
+    // the state the firmware left behind, before this driver changes anything
+    if (gHdaDebug)
+        dumpCodec(codecAddr, afgNid);
+    powerUp(codecAddr, afgNid, startNid, numNodes);
+
+    // the pins the board wired up, by their default configuration: port connectivity 31:30 (1 is no connection,
+    // 2 a fixed internal device), default device 23:20 (0 line out, 1 speaker, 2 headphone). An internal
+    // speaker wins over one that is only a jack (a dock's)
     uint16_t spkNid = 0, lineNid = 0, hpNid = 0;
+    bool spkFixed = false;
     for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
         uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
         if (((caps >> 20) & 0xF) != AW_TYPE_PIN)
@@ -488,41 +685,44 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         if (!(pincap & (1u << 4)) || isDigitalPin(caps, pincap))
             continue;
         uint32_t cfg = sendVerb(codecAddr, nid, VERB_GET_CONFIG_DEFAULT, 0);
-        if ((cfg >> 30) == 1)
+        uint32_t conn = cfg >> 30;
+        if (conn == 1)
             continue;
         uint32_t dev = (cfg >> 20) & 0xF;
-        if (dev == 1 && !spkNid)
+        if (dev == 1 && (!spkNid || (!spkFixed && conn == 2))) {
             spkNid = nid;
-        else if (dev == 2 && !hpNid)
+            spkFixed = conn == 2;
+        } else if (dev == 2 && !hpNid) {
             hpNid = nid;
-        else if (dev == 0 && !lineNid)
+        } else if (dev == 0 && !lineNid) {
             lineNid = nid;
+        }
     }
 
+    Path main = {}, hp = {};
     uint16_t dacNid = 0, pinNid = 0;
-    uint8_t pinSel = 0, hpSel = 0;
     uint16_t mainNid = spkNid ? spkNid : lineNid;
     if (!mainNid && hpNid) {
         mainNid = hpNid;   // headphones are the only output
         hpNid = 0;
     }
-    if (mainNid && (dacNid = dacFor(codecAddr, mainNid, 0, &pinSel)) != 0)
+    if (mainNid && findPath(codecAddr, mainNid, 0, 0, &main)) {
         pinNid = mainNid;
-    if (pinNid && hpNid && dacFor(codecAddr, hpNid, dacNid, &hpSel) != dacNid)
+        dacNid = main.nid[main.len - 1];
+    }
+    if (pinNid && hpNid && !findPath(codecAddr, hpNid, dacNid, 0, &hp))
         hpNid = 0;   // the jack can't reach the same dac, it stays off
     if (!pinNid) {
-        // no usable pin configuration (qemu's codecs): the first dac and the first output-capable pin
+        // no usable pin configuration (qemu's codecs): the first analog output-capable pin with a path to a dac
         hpNid = 0;
-        pinSel = 0;
-        for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
+        for (uint16_t nid = startNid; nid < startNid + numNodes && !pinNid; nid++) {
             uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
-            uint32_t type = (caps >> 20) & 0xF;
-            if (type == AW_TYPE_OUTPUT && !dacNid && !isDigitalWidget(caps)) {
-                dacNid = nid;
-            } else if (type == AW_TYPE_PIN && !pinNid) {
-                uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
-                if ((pincap & (1u << 4)) && !isDigitalPin(caps, pincap))   // analog, Output Capable
-                    pinNid = nid;
+            if (((caps >> 20) & 0xF) != AW_TYPE_PIN)
+                continue;
+            uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
+            if ((pincap & (1u << 4)) && !isDigitalPin(caps, pincap) && findPath(codecAddr, nid, 0, 0, &main)) {
+                pinNid = nid;
+                dacNid = main.nid[main.len - 1];
             }
         }
     }
@@ -533,29 +733,35 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         return false;
     }
 
-    IOLog("RavynHDAudio: using DAC nid=0x%x -> pin nid=0x%x (connection %u)\n", dacNid, pinNid, pinSel);
+    IOLog("RavynHDAudio: using DAC nid=0x%x -> pin nid=0x%x (%d widgets on the path)\n", dacNid, pinNid, main.len);
     if (hpNid)
-        IOLog("RavynHDAudio: headphone jack pin nid=0x%x (connection %u)\n", hpNid, hpSel);
+        IOLog("RavynHDAudio: headphone jack pin nid=0x%x (%d widgets on the path)\n", hpNid, hp.len);
 
-    // Power both widgets to D0 (full power).
-    sendVerb(codecAddr, dacNid, VERB_SET_POWER_STATE, 0);
-    sendVerb(codecAddr, pinNid, VERB_SET_POWER_STATE, 0);
-
-    // Point the pin's input selector at the DAC. Most simple codecs
-    // (including QEMU's emulated one) have exactly one entry in the pin's
-    // connection list, so index 0 is correct without walking
-    // GET_CONNECT_LIST.
-    sendVerb(codecAddr, pinNid, VERB_SET_CONNECT_SELECT, pinSel);
-
-    // Enable the pin as an analog output (OUT bit) and turn on the
-    // external amp (EAPD) if the codec has one - harmless no-op if not.
-    sendVerb(codecAddr, pinNid, VERB_SET_PIN_WIDGET_CTL, 0x40);
-    sendVerb(codecAddr, pinNid, VERB_SET_EAPD_BTL, 0x02);
+    // a board whose speaker amplifier sits on a codec gpio: enable, output, high (hda 7.3.3.20 to 7.3.3.22)
+    uint32_t gpioCount = sendVerb(codecAddr, afgNid, VERB_GET_PARAM, PARAM_GPIO_COUNT) & 0xFF;
+    uint32_t gpioMask = gHdaGpio & ((1u << gpioCount) - 1);
+    if (gpioMask) {
+        sendVerb(codecAddr, afgNid, VERB_SET_GPIO_ENABLE, sendVerb(codecAddr, afgNid, VERB_GET_GPIO_ENABLE, 0) | gpioMask);
+        sendVerb(codecAddr, afgNid, VERB_SET_GPIO_DIR, sendVerb(codecAddr, afgNid, VERB_GET_GPIO_DIR, 0) | gpioMask);
+        sendVerb(codecAddr, afgNid, VERB_SET_GPIO_DATA, sendVerb(codecAddr, afgNid, VERB_GET_GPIO_DATA, 0) | gpioMask);
+        IOLog("RavynHDAudio: afg gpio 0x%02x driven high (%u gpios)\n", gpioMask, gpioCount);
+    }
 
     fCodecAddr = codecAddr;
     fDacNid = dacNid;
-    unmuteOutAmp(codecAddr, dacNid, afgNid);
-    unmuteOutAmp(codecAddr, pinNid, afgNid);
+    programPath(codecAddr, afgNid, &main);
+
+    // out enable (pin widget control bit 6, hda 7.3.3.13), the external amp on every analog output pin that has
+    // one: the speaker amp of a laptop codec is usually the speaker pin's eapd, and a dock's line out shares it
+    sendVerb(codecAddr, pinNid, VERB_SET_PIN_WIDGET_CTL, 0x40);
+    for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
+        uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
+        if (((caps >> 20) & 0xF) != AW_TYPE_PIN)
+            continue;
+        uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
+        if ((pincap & (1u << 4)) && !isDigitalPin(caps, pincap))
+            setEapd(codecAddr, nid);
+    }
 
     fSpkPin = pinNid;
     fHpPin = hpNid;
@@ -563,11 +769,10 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
     sendVerb(codecAddr, afgNid, VERB_SET_UNSOLICITED, 0);
     sendVerb(codecAddr, pinNid, VERB_SET_UNSOLICITED, 0);
     if (hpNid) {
-        sendVerb(codecAddr, hpNid, VERB_SET_POWER_STATE, 0);
         sendVerb(codecAddr, hpNid, VERB_SET_UNSOLICITED, 0);
-        sendVerb(codecAddr, hpNid, VERB_SET_CONNECT_SELECT, hpSel);
-        sendVerb(codecAddr, hpNid, VERB_SET_EAPD_BTL, 0x02);
-        unmuteOutAmp(codecAddr, hpNid, afgNid);
+        programPath(codecAddr, afgNid, &hp);
+        // the headphone pin was set up after the speaker, a shared selector on its path points the right way
+        // for both only when the paths agree, and they reach the same dac so they do
         applyJack(pinPresent(hpNid));
     }
 
@@ -577,6 +782,10 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
     sendVerb(codecAddr, dacNid, VERB_SET_STREAM_FORMAT_ID4, HDA_FORMAT_48K_16BIT_STEREO);
 
     programInput(codecAddr, afgNid, startNid, numNodes, pinNid);
+    if (gHdaDebug) {
+        IOLog("RavynHDAudio: codec state after setup\n");
+        dumpCodec(codecAddr, afgNid);
+    }
     return true;
 }
 
@@ -851,6 +1060,8 @@ bool RavynHDAudio::initHardware(IOService *provider)
     }
     fRegs = (volatile uint8_t *)fRegMap->getVirtualAddress();
 
+    PE_parse_boot_argn("hda_debug", &gHdaDebug, sizeof(gHdaDebug));
+    PE_parse_boot_argn("hda_gpio", &gHdaGpio, sizeof(gHdaGpio));
     if (!resetController())
         return false;
     if (!setupCorbRirb())
