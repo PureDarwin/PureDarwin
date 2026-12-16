@@ -74,6 +74,24 @@ public:
     IOReturn reportWriteProtection(bool * isWriteProtected) override;
 
 private:
+    // requests wait here for the disk thread, so the caller never blocks on USB
+    struct Request {
+        Request             * next;
+        IOMemoryDescriptor  * buffer;
+        UInt64                block;
+        UInt64                nblks;
+        IOStorageCompletion   completion;
+    };
+    IOLock        * fQueueLock;
+    Request       * fQueueHead;
+    Request       * fQueueTail;
+    bool            fStopping;
+    bool            fThreadRunning;
+    static void     ioThread(void *arg, wait_result_t wr);
+    void            ioLoop();
+    void            runRequest(Request *r);
+    void            stopQueue();
+
     RavynXHCIPort * fParent;   // weak ref, parent outlives us
     UInt32          fMscIndex; // index into fParent's fMSC[]/slot table
     UInt32          fSlotId;
@@ -88,6 +106,7 @@ private:
     bool scsiInquiry();
     bool scsiModeSenseWP(bool *wp);
     bool fWriteProtected;
+    bool fSyncCacheWarned;
     bool scsiTestUnitReady();
     bool scsiRequestSense(UInt8 *senseKey, UInt8 *asc, UInt8 *ascq);
     bool waitUnitReady();

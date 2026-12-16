@@ -46,6 +46,7 @@ OSDefineMetaClassAndStructors(RavynXHCIMassStorageDisk, IOBlockStorageDevice);
 #define SCSI_MODE_SENSE10     0x5A
 #define SCSI_READ10           0x28
 #define SCSI_WRITE10          0x2A
+#define SCSI_SYNC_CACHE10     0x35
 
 bool
 RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
@@ -103,12 +104,41 @@ RavynXHCIMassStorageDisk::initWithPort(RavynXHCIPort *parent, UInt32 mscIndex)
 bool
 RavynXHCIMassStorageDisk::start(IOService *provider)
 {
-    return super::start(provider);
+    if (!fQueueLock) fQueueLock = IOLockAlloc();
+    if (!fQueueLock) return false;
+    fQueueHead = fQueueTail = NULL;
+    fStopping = false;
+    thread_t t;
+    fThreadRunning = true;
+    if (kernel_thread_start((thread_continue_t)&RavynXHCIMassStorageDisk::ioThread, this, &t) != KERN_SUCCESS) {
+        fThreadRunning = false;
+        return false;
+    }
+    thread_deallocate(t);
+    if (!super::start(provider)) {
+        stopQueue();
+        return false;
+    }
+    return true;
+}
+
+// the thread finishes the queue, with errors once stopping, and exits
+void
+RavynXHCIMassStorageDisk::stopQueue()
+{
+    if (!fQueueLock) return;
+    IOLockLock(fQueueLock);
+    fStopping = true;
+    IOLockWakeup(fQueueLock, &fQueueHead, false);
+    while (fThreadRunning)
+        IOLockSleep(fQueueLock, &fThreadRunning, THREAD_UNINT);
+    IOLockUnlock(fQueueLock);
 }
 
 void
 RavynXHCIMassStorageDisk::stop(IOService *provider)
 {
+    stopQueue();
     super::stop(provider);
 }
 
@@ -116,7 +146,40 @@ void
 RavynXHCIMassStorageDisk::free()
 {
     fParent = NULL;
+    if (fQueueLock) { IOLockFree(fQueueLock); fQueueLock = NULL; }
     super::free();
+}
+
+void
+RavynXHCIMassStorageDisk::ioThread(void *arg, wait_result_t wr)
+{
+    ((RavynXHCIMassStorageDisk *)arg)->ioLoop();
+    thread_terminate(current_thread());
+}
+
+void
+RavynXHCIMassStorageDisk::ioLoop()
+{
+    IOLockLock(fQueueLock);
+    for (;;) {
+        Request *r = fQueueHead;
+        if (!r) {
+            if (fStopping) break;
+            IOLockSleep(fQueueLock, &fQueueHead, THREAD_UNINT);
+            continue;
+        }
+        fQueueHead = r->next;
+        if (!fQueueHead) fQueueTail = NULL;
+        bool stopping = fStopping;
+        IOLockUnlock(fQueueLock);
+        if (stopping) IOStorage::complete(&r->completion, kIOReturnNoDevice, 0);
+        else runRequest(r);
+        IOFree(r, sizeof(*r));
+        IOLockLock(fQueueLock);
+    }
+    fThreadRunning = false;
+    IOLockWakeup(fQueueLock, &fThreadRunning, false);
+    IOLockUnlock(fQueueLock);
 }
 
 // MODE SENSE header only, the write-protect bit is bit 7 of the device-specific parameter.
@@ -286,10 +349,43 @@ RavynXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
         return kIOReturnSuccess;
     }
 
+    Request *r = (Request *)IOMalloc(sizeof(Request));
+    if (!r) {
+        IOStorage::complete(completion, kIOReturnNoMemory, 0);
+        return kIOReturnSuccess;
+    }
+    r->next = NULL;
+    r->buffer = buffer;
+    r->block = block;
+    r->nblks = nblks;
+    r->completion = *completion;
+    IOLockLock(fQueueLock);
+    if (fStopping || !fThreadRunning) {
+        IOLockUnlock(fQueueLock);
+        IOFree(r, sizeof(*r));
+        IOStorage::complete(completion, kIOReturnNoDevice, 0);
+        return kIOReturnSuccess;
+    }
+    if (fQueueTail) fQueueTail->next = r;
+    else fQueueHead = r;
+    fQueueTail = r;
+    IOLockWakeup(fQueueLock, &fQueueHead, true);
+    IOLockUnlock(fQueueLock);
+    return kIOReturnSuccess;
+}
+
+// runs on the disk thread: the CBW, data and CSW exchanges, then the completion
+void
+RavynXHCIMassStorageDisk::runRequest(Request *r)
+{
+    IOMemoryDescriptor *buffer = r->buffer;
+    UInt64 block = r->block, nblks = r->nblks;
+    IOStorageCompletion *completion = &r->completion;
+
     IOReturn ioret = buffer->prepare();
     if (ioret != kIOReturnSuccess) {
         IOStorage::complete(completion, ioret, 0);
-        return kIOReturnSuccess;
+        return;
     }
 
     const bool isWrite = ((buffer->getDirection() & kIODirectionOut) != 0);
@@ -308,7 +404,6 @@ RavynXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
 
     IOReturn ret = ok ? kIOReturnSuccess : kIOReturnIOError;
     IOStorage::complete(completion, ret, ok ? totBytes : 0);
-    return kIOReturnSuccess;
 }
 
 UInt64
