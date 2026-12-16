@@ -73,6 +73,7 @@ public:
     static const UInt32 kBOTMaxTransferBytes = 1024 * 1024;
     // one dmesg line on how bot completions arrive, by interrupt or by the polling timers
     void logBOTState(const char *why);
+    void logBOTProfile();
 
 private:
     // one tracked USB device slot that turned out to be mass storage
@@ -90,6 +91,8 @@ private:
         UInt8    iface;          // bInterfaceNumber, for the bulk-only reset
         UInt8    cfgValue;       // bConfigurationValue, set again after a port reset
         UInt16   bulkOutMaxPacket;
+        UInt8    bulkInBurst;    // SuperSpeed companion bMaxBurst, 0 below SuperSpeed
+        UInt8    bulkOutBurst;
     };
 
     // a bulk or interrupt endpoint with its own ring and queued async transfers
@@ -408,7 +411,7 @@ private:
     bool controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
                          void *buf, UInt16 len, bool in, UInt32 *done = NULL);
     bool configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
-                                UInt8 outEp, UInt16 outMaxPkt);
+                                UInt8 outEp, UInt16 outMaxPkt, UInt8 inBurst = 0, UInt8 outBurst = 0);
     // after a stall: reset the endpoint, move its dequeue past the halted td, clear the device halt
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
     void resetHaltedRing(UInt32 slotId, UInt32 dci, UInt64 deq, UInt8 cycle, UInt8 *cc1, UInt8 *cc2);

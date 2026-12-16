@@ -67,6 +67,15 @@ OSDefineMetaClassAndStructors(RavynXHCIPort, IOService);
 #define kIsochMissedService 23 // the frame's service interval passed before the td ran
 #define kRingTRBs   256   // TRBs per ring segment, last one reserved for LINK
 
+// per-phase BOT timing, pdxhci_botprof=1 logs it every 1024 commands. fMSCLock guards it
+enum { kBOTPhases = 5 };
+static struct {
+    bool     enabled;
+    uint64_t t[kBOTPhases];
+    UInt64   cmds, bytes, direct;
+} gBOTProf;
+
+
 #define XHCI_DMA_LOG(name, mem) \
     do { \
         if (mem) XHCI_Log("DMA %-18s virt=%p phys=%016llx len=%llu%s", \
@@ -768,6 +777,10 @@ bool RavynXHCIPort::start(IOService *provider)
     fMSCLock = IOLockAlloc();
     fBOTCBWMem = fBOTCSWMem = fBOTDataMem = NULL;
     fBOTCommands = fBOTBytes = 0;
+    {
+        UInt32 prof = 0;
+        gBOTProf.enabled = PE_parse_boot_argn("pdxhci_botprof", &prof, sizeof(prof)) && prof;
+    }
     fBOTTime = 0;
     int irqSource = 0, irqType = 0;
     if (fPCI) {
@@ -2035,7 +2048,7 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
 }
 
 bool RavynXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inMaxPkt,
-                                           UInt8 outEp, UInt16 outMaxPkt)
+                                           UInt8 outEp, UInt16 outMaxPkt, UInt8 inBurst, UInt8 outBurst)
 {
     SlotResources &sr = fSlots[slotId];
     void *ic = sr.inputCtxMem->getBytesNoCopy();
@@ -2065,14 +2078,15 @@ bool RavynXHCIPort::configureBulkEndpoints(UInt32 slotId, UInt8 inEp, UInt16 inM
     sr.bulkOutRing[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE; dmaFlush(&sr.bulkOutRing[kRingTRBs - 1], sizeof(XHCITRB));
 
     inputEp(ic, inDCI)->dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_IN << EP_CTX_TYPE_SHIFT) |
-                               ((UInt32)inMaxPkt << EP_CTX_MAXPKT_SHIFT);
+                               ((UInt32)(inBurst & 0xf) << 8) | ((UInt32)inMaxPkt << EP_CTX_MAXPKT_SHIFT);
     inputEp(ic, inDCI)->trDequeuePtr = sr.bulkInRingMem->getPhysicalAddress() | 1;
-    inputEp(ic, inDCI)->avgTrbLen_maxEsitLo = inMaxPkt;
+    // average TRB length is a scheduling hint, bulk TRBs here are pages or 64 KiB runs (xhci 1.2 4.14.1.1)
+    inputEp(ic, inDCI)->avgTrbLen_maxEsitLo = 3072;
 
     inputEp(ic, outDCI)->dword1 = EP_CTX_CERR(3) | (EP_TYPE_BULK_OUT << EP_CTX_TYPE_SHIFT) |
-                                ((UInt32)outMaxPkt << EP_CTX_MAXPKT_SHIFT);
+                                ((UInt32)(outBurst & 0xf) << 8) | ((UInt32)outMaxPkt << EP_CTX_MAXPKT_SHIFT);
     inputEp(ic, outDCI)->trDequeuePtr = sr.bulkOutRingMem->getPhysicalAddress() | 1;
-    inputEp(ic, outDCI)->avgTrbLen_maxEsitLo = outMaxPkt;
+    inputEp(ic, outDCI)->avgTrbLen_maxEsitLo = 3072;
 
     UInt8 cc = 0;
     UInt32 slotOut = 0;
@@ -2662,6 +2676,9 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     bool foundMSC = false;
     UInt8 bulkInEp = 0, bulkOutEp = 0;
     UInt16 bulkInMaxPkt = 0, bulkOutMaxPkt = 0;
+    UInt8 bulkInBurst = 0, bulkOutBurst = 0;
+    // the bulk endpoint a SuperSpeed companion descriptor that follows belongs to, 0 none, 1 in, 2 out
+    int lastBulk = 0;
     UInt8 mscIface = 0;
     // any interface that is not the disk: then the device is a composite and every interface needs publishing
     bool otherIface = false;
@@ -2681,15 +2698,26 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
             if (inMSCInterface && !foundMSC) mscIface = ifd->bInterfaceNumber;
             if (inMSCInterface) foundMSC = true;
             else if (ifd->bAlternateSetting == 0) otherIface = true;
+        } else if (type == 0x30 /* superspeed endpoint companion */ && len >= 6) {
+            // bMaxBurst is packets per burst minus one, at most 15 (usb 3.2 9.6.7)
+            UInt8 burst = cfgBuf[off + 2] & 0xf;
+            if (lastBulk == 1) bulkInBurst = burst;
+            else if (lastBulk == 2) bulkOutBurst = burst;
+            lastBulk = 0;
         } else if (type == 5 /* endpoint */ && len >= sizeof(USBEndpointDescriptor)) {
             USBEndpointDescriptor *epd = (USBEndpointDescriptor *)(cfgBuf + off);
+            lastBulk = 0;
             if (inMSCInterface && (epd->bmAttributes & USB_EP_TYPE_MASK) == USB_EP_TYPE_BULK) {
                 if (epd->bEndpointAddress & USB_EP_DIR_IN) {
                     bulkInEp = epd->bEndpointAddress & USB_EP_ADDR_MASK;
                     bulkInMaxPkt = epd->wMaxPacketSize;
+                    bulkInBurst = 0;
+                    lastBulk = 1;
                 } else {
                     bulkOutEp = epd->bEndpointAddress & USB_EP_ADDR_MASK;
                     bulkOutMaxPkt = epd->wMaxPacketSize;
+                    bulkOutBurst = 0;
+                    lastBulk = 2;
                 }
             }
         }
@@ -2733,14 +2761,16 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
 
         return true;
     }
-    XHCI_Log("slot %u: MSC interface found, bulkIn=ep%u(%u) bulkOut=ep%u(%u)",
-            slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt);
+    // the companion is only valid on a SuperSpeed link (xhci speed id 4 and up)
+    if (speed < 4) bulkInBurst = bulkOutBurst = 0;
+    XHCI_Log("slot %u: MSC interface found, bulkIn=ep%u(%u burst %u) bulkOut=ep%u(%u burst %u)",
+            slotId, bulkInEp, bulkInMaxPkt, bulkInBurst, bulkOutEp, bulkOutMaxPkt, bulkOutBurst);
 
     if (!controlTransfer(slotId, setCfg, NULL, 0, false)) {
         XHCI_Log("slot %u: SET_CONFIGURATION %u failed", slotId, cfgValue);
         return false;
     }
-    if (!configureBulkEndpoints(slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt))
+    if (!configureBulkEndpoints(slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt, bulkInBurst, bulkOutBurst))
         return false;
 
     // record and publish the nub, RavynXHCIMassStorageDisk fills capacity via SCSI INQUIRY/READ CAPACITY
@@ -2756,6 +2786,9 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     m.bulkInEp = bulkInEp;
     m.bulkOutEp = bulkOutEp;
     m.bulkMaxPacket = bulkInMaxPkt;
+    m.bulkOutMaxPacket = bulkOutMaxPkt;
+    m.bulkInBurst = bulkInBurst;
+    m.bulkOutBurst = bulkOutBurst;
     m.iface = mscIface;
     m.cfgValue = cfgValue;
     m.bulkOutMaxPacket = bulkOutMaxPkt;
@@ -2834,10 +2867,28 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
     IOReturn ret = botTransferLocked(slotId, cbwCB, cbwLen, dataLen, dataIn, buffer, bufOff, allowShort);
     fBOTTime += mach_absolute_time() - start;
     fBOTBytes += dataLen;
-    bool report = (++fBOTCommands == 4096);
+    // every 4096 commands, not just the first: a one-shot report says nothing about later I/O
+    bool report = ((++fBOTCommands % 4096) == 0);
+    bool prof = (gBOTProf.enabled && (fBOTCommands % 1024) == 0);
     IOLockUnlock(fMSCLock);
-    if (report) logBOTState("after 4096 commands");
+    if (report) logBOTState("every 4096 commands");
+    if (prof) logBOTProfile();
     return ret;
+}
+
+void RavynXHCIPort::logBOTProfile()
+{
+    uint64_t ns[kBOTPhases];
+    IOLockLock(fMSCLock);
+    UInt64 cmds = gBOTProf.cmds, bytes = gBOTProf.bytes, direct = gBOTProf.direct;
+    for (int i = 0; i < kBOTPhases; i++) absolutetime_to_nanoseconds(gBOTProf.t[i], &ns[i]);
+    bzero(&gBOTProf.t, sizeof(gBOTProf.t));
+    gBOTProf.cmds = gBOTProf.bytes = gBOTProf.direct = 0;
+    IOLockUnlock(fMSCLock);
+    if (!cmds) return;
+    XHCI_Log("bot profile: %llu commands %llu KiB (%llu direct), us per command cbw %llu map %llu data %llu csw %llu unmap %llu",
+             cmds, bytes / 1024, direct, ns[0] / 1000 / cmds, ns[1] / 1000 / cmds, ns[2] / 1000 / cmds,
+             ns[3] / 1000 / cmds, ns[4] / 1000 / cmds);
 }
 
 void RavynXHCIPort::logBOTState(const char *why)
@@ -2952,9 +3003,12 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
     cbw->bCBWCBLength = cbwLen;
     bcopy(cbwCB, cbw->CBWCB, cbwLen);
 
+    uint64_t tp = mach_absolute_time(), tn;
+#define BOT_PHASE(i) do { tn = mach_absolute_time(); gBOTProf.t[i] += tn - tp; tp = tn; } while (0)
     UInt8 cc = 0;
     bool ok = bulkTransfer(slotId, m.bulkOutEp, false, cbwMem, sizeof(*cbw), 2000, NULL, &cc);
     botBufferDone(&fBOTCBWMem, cbwMem);
+    BOT_PHASE(0);
     if (!ok) {
         XHCI_Log("BOT tag=%u cbw failed cc=%u", tag, cc);
         botResetRecovery(idx);
@@ -2970,6 +3024,8 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         UInt32 nseg = 0;
         // without the table the transfer bounces, as a short read does
         bool direct = segs && !allowShort && mapClientSegs(buffer, bufOff, dataLen, dataIn, segs, &nseg);
+        BOT_PHASE(1);
+        if (direct) gBOTProf.direct++;
         if (direct) {
             bool leaked = false;
             ok = bulkTransferSegs(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, segs, nseg, NULL,
@@ -3001,6 +3057,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         }
         // a stalled data phase still ends with a csw (bot 6.7.2), the halt is already cleared
         if (!ok) moved = 0;
+        BOT_PHASE(2);
     }
 
     // the csw, read again once if the first attempt stalls (bot 6.7.2)
@@ -3043,6 +3100,7 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         botBufferDone(&fBOTCSWMem, cswMem);
     }
     if (needReset) botResetRecovery(idx);
+    BOT_PHASE(3);
 
     if (ret == kIOReturnSuccess && dataIn && buffer && xferMem) {
         // bytes the device never sent stay zero
@@ -3050,6 +3108,10 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         buffer->writeBytes(bufOff, xferMem->getBytesNoCopy(), dataLen);
     }
     botBufferDone(&fBOTDataMem, xferMem);
+    BOT_PHASE(4);
+#undef BOT_PHASE
+    gBOTProf.cmds++;
+    gBOTProf.bytes += dataLen;
     return ret;
 }
 
@@ -3177,7 +3239,8 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     if (sr.bulkInRingMem) { sr.bulkInRingMem->release(); sr.bulkInRingMem = NULL; sr.bulkInRing = NULL; }
     if (sr.bulkOutRingMem) { sr.bulkOutRingMem->release(); sr.bulkOutRingMem = NULL; sr.bulkOutRing = NULL; }
     bool epOk = cfgOk && configureBulkEndpoints(slotId, m.bulkInEp, m.bulkMaxPacket, m.bulkOutEp,
-                                                m.bulkOutMaxPacket ? m.bulkOutMaxPacket : m.bulkMaxPacket);
+                                                m.bulkOutMaxPacket ? m.bulkOutMaxPacket : m.bulkMaxPacket,
+                                                m.bulkInBurst, m.bulkOutBurst);
     XHCI_Log("usbdisk%u port reset: port %u speed %u, set configuration %d, endpoints %d",
              mscIndex, port, speed, cfgOk, epOk);
     return epOk;
