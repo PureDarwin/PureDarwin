@@ -235,10 +235,13 @@ struct gl_renderer {
 	bool present_new;
 	uint32_t present_resource;
 	// the display's own buffers imported from dma-bufs, the composite is blitted straight into one
-	EGLImageKHR scanout_image[2];
-	GLuint scanout_rb[2], scanout_fbo[2];
-	int scanout_count;
-	uint32_t scanout_width, scanout_height;
+	// one pair per display, output 0 is the first display, the others are extra displays
+	struct gl_scanout {
+		EGLImageKHR image[2];
+		GLuint rb[2], fbo[2];
+		int count;
+		uint32_t width, height;
+	} scanout[WLD_GL_MAX_OUTPUTS];
 	bool failed;
 	unsigned presents, fail_after;
 	// the device the display was opened on, for the log
@@ -375,6 +378,11 @@ static bool pci_render_node(const char *want, char *path, size_t size)
 	}
 	free(text);
 	return found;
+}
+
+EXPORT bool wld_gl_pci_render_node(const char *pci, char *path, size_t size)
+{
+	return pci && pci_render_node(pci, path, size);
 }
 
 // an egl device by its render node or primary node path, or the software one
@@ -1275,26 +1283,37 @@ EXPORT enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *bas
 	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,pixels,pitch,true,0);
 }
 
-static void drop_scanout(struct gl_renderer *r)
+static void drop_output(struct gl_renderer *r, int output)
 {
 	PFNEGLDESTROYIMAGEKHRPROC destroy_image=(PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+	struct gl_scanout *o=&r->scanout[output];
 
-	for(int i=0;i<r->scanout_count;i++) {
-		if(r->scanout_fbo[i]) glDeleteFramebuffers(1,&r->scanout_fbo[i]);
-		if(r->scanout_rb[i]) glDeleteRenderbuffers(1,&r->scanout_rb[i]);
-		if(r->scanout_image[i]!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(r->display,r->scanout_image[i]);
-		r->scanout_fbo[i]=r->scanout_rb[i]=0;
-		r->scanout_image[i]=EGL_NO_IMAGE_KHR;
+	for(int i=0;i<o->count;i++) {
+		if(o->fbo[i]) glDeleteFramebuffers(1,&o->fbo[i]);
+		if(o->rb[i]) glDeleteRenderbuffers(1,&o->rb[i]);
+		if(o->image[i]!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(r->display,o->image[i]);
+		o->fbo[i]=o->rb[i]=0;
+		o->image[i]=EGL_NO_IMAGE_KHR;
 	}
-	r->scanout_count=0;
+	o->count=0;
+}
+
+static void drop_scanout(struct gl_renderer *r)
+{
+	for(int i=0;i<WLD_GL_MAX_OUTPUTS;i++)
+		drop_output(r,i);
 }
 
 // the display's XRGB8888 linear buffers as render targets, count 0 drops them again
-EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
-                                       uint32_t width, uint32_t height, uint32_t pitch)
+// output names the display, 0 the first one
+EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, const int *fds, int count,
+                                      uint32_t width, uint32_t height, uint32_t pitch)
 {
-	if (wld_nvgl_is(base)) return wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
+	if (wld_nvgl_is(base))
+		return output==0 && wld_nvgl_set_scanout_dmabufs(base, fds, count, width, height, pitch);
+	if (output<0 || output>=WLD_GL_MAX_OUTPUTS) return false;
 	struct gl_renderer *r=gl_renderer(base);
+	struct gl_scanout *o=&r->scanout[output];
 	PFNEGLCREATEIMAGEKHRPROC create_image=(PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
 	PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC target_storage=
 		(PFNGLEGLIMAGETARGETRENDERBUFFERSTORAGEOESPROC)eglGetProcAddress("glEGLImageTargetRenderbufferStorageOES");
@@ -1302,7 +1321,7 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 	GLenum status=0,glerr=GL_NO_ERROR;
 
 	if(!make_current(r)) return false;
-	drop_scanout(r);
+	drop_output(r,output);
 	if(count>2 || (count && (!create_image || !target_storage))) ok=false;
 	for(int i=0;i<count && ok;i++) {
 		const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
@@ -1310,34 +1329,40 @@ EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds
 			EGL_DMA_BUF_PLANE0_FD_EXT,fds[i], EGL_DMA_BUF_PLANE0_OFFSET_EXT,0,
 			EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
 			EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,0, EGL_NONE };
-		r->scanout_count=i+1;
-		r->scanout_image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
-		if(r->scanout_image[i]==EGL_NO_IMAGE_KHR) {
+		o->count=i+1;
+		o->image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
+		if(o->image[i]==EGL_NO_IMAGE_KHR) {
 			// without a modifier the driver takes the buffer's own layout, linear here
 			EGLint plain[ARRAY_LENGTH(attr)];
 			memcpy(plain,attr,sizeof(attr));
 			plain[12]=EGL_NONE;
 			fprintf(stderr,"neuwld: dma-buf import with a linear modifier failed (egl 0x%x), trying without\n",eglGetError());
-			r->scanout_image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,plain);
+			o->image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,plain);
 		}
-		if(r->scanout_image[i]==EGL_NO_IMAGE_KHR) { ok=false; break; }
-		glGenRenderbuffers(1,&r->scanout_rb[i]);
-		glBindRenderbuffer(GL_RENDERBUFFER,r->scanout_rb[i]);
-		target_storage(GL_RENDERBUFFER,r->scanout_image[i]);
-		glGenFramebuffers(1,&r->scanout_fbo[i]);
-		glBindFramebuffer(GL_FRAMEBUFFER,r->scanout_fbo[i]);
-		glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r->scanout_rb[i]);
+		if(o->image[i]==EGL_NO_IMAGE_KHR) { ok=false; break; }
+		glGenRenderbuffers(1,&o->rb[i]);
+		glBindRenderbuffer(GL_RENDERBUFFER,o->rb[i]);
+		target_storage(GL_RENDERBUFFER,o->image[i]);
+		glGenFramebuffers(1,&o->fbo[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER,o->fbo[i]);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,o->rb[i]);
 		status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		glerr=glGetError();
 		ok=status==GL_FRAMEBUFFER_COMPLETE && glerr==GL_NO_ERROR;
 	}
 	if(!ok) {
 		fprintf(stderr,"neuwld: dma-buf import failed, egl 0x%x gl 0x%x fbo 0x%x\n",eglGetError(),glerr,status);
-		drop_scanout(r);
+		drop_output(r,output);
 	}
-	r->scanout_width=width; r->scanout_height=height;
+	o->width=width; o->height=height;
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return ok;
+}
+
+EXPORT bool wld_gl_set_scanout_dmabufs(struct wld_renderer *base, const int *fds, int count,
+                                       uint32_t width, uint32_t height, uint32_t pitch)
+{
+	return wld_gl_set_output_dmabufs(base,0,fds,count,width,height,pitch);
 }
 
 // a dma-buf of another process as a buffer drawn from in place. NULL when the driver will not import it (a layout it cannot sample)
@@ -1411,19 +1436,27 @@ EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd
 }
 
 // composites into scanout buffer index, finished on the GPU when this returns so it can be flipped
+EXPORT enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *base, int output, struct wld_buffer *buffer,
+                                                        struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                                                        const pixman_region32_t *damage, int index)
+{
+	if (wld_nvgl_is(base))
+		return output==0 ? wld_nvgl_present_scanout(base, buffer, cursor, cursor_x, cursor_y, damage, index) : WLD_GL_PRESENT_FAILED;
+	struct gl_renderer *r=gl_renderer(base);
+	struct gl_scanout *o=output>=0 && output<WLD_GL_MAX_OUTPUTS ? &r->scanout[output] : NULL;
+
+	if(!o || index<0 || index>=o->count || buffer->width!=o->width || buffer->height!=o->height) {
+		fprintf(stderr,"neuwld: no scanout target %d of output %d for %ux%u\n",index,output,buffer->width,buffer->height);
+		return WLD_GL_PRESENT_FAILED;
+	}
+	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,o->fbo[index]);
+}
+
 EXPORT enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *base, struct wld_buffer *buffer,
                                                          struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                          const pixman_region32_t *damage, int index)
 {
-	if (wld_nvgl_is(base)) return wld_nvgl_present_scanout(base, buffer, cursor, cursor_x, cursor_y, damage, index);
-	struct gl_renderer *r=gl_renderer(base);
-
-	if(index<0 || index>=r->scanout_count || buffer->width!=r->scanout_width || buffer->height!=r->scanout_height) {
-		fprintf(stderr,"neuwld: no scanout target %d of %d for %ux%u (scanout %ux%u)\n",index,r->scanout_count,
-		        buffer->width,buffer->height,r->scanout_width,r->scanout_height);
-		return WLD_GL_PRESENT_FAILED;
-	}
-	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,r->scanout_fbo[index]);
+	return wld_gl_present_output(base,0,buffer,cursor,cursor_x,cursor_y,damage,index);
 }
 
 // GL interop's view of a texture, version 2 of Mesa's mesa_glinterop.h, which Mesa does not install
