@@ -4,12 +4,35 @@
 
 # its own process group, so Log Out ends everything started from here
 
+# a desktop service that crashes or is killed comes back, as launchd's KeepAlive brings back macOS's Dock.
+# One that exits with status 0 has quit on purpose and stays gone. A crash right after a start waits longer
+# each time, up to a minute, so a service that cannot start does not spin. Log Out ends these loops with the rest
+keep() {
+    quick=0
+    while :; do
+        started=$(date +%s 2>/dev/null || echo 0)
+        "$@"
+        status=$?
+        [ "$status" -eq 0 ] && return 0
+        if [ $(( $(date +%s 2>/dev/null || echo 0) - started )) -lt 10 ]; then
+            quick=$((quick + 1))
+        else
+            quick=0
+        fi
+        delay=$((quick * quick))
+        [ "$delay" -lt 1 ] && delay=1
+        [ "$delay" -gt 60 ] && delay=60
+        echo "pd-user-session: $1 exited with status $status, starting it again in ${delay}s" >&2
+        sleep "$delay"
+    done
+}
+
 # the Dock draws the desktop picture, the menu bar serves every app's menus, both before the first app
-/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock &
-/System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor 2>/dev/null &
+keep /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock &
+keep /System/Library/CoreServices/pddecor.app/Contents/MacOS/pddecor 2>/dev/null &
 /System/Library/CoreServices/MenuBar.app/Contents/MacOS/MenuBar &
 menubar=$!
-/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder -desktop &
+keep /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder -desktop &
 /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal &
 
 # the session lasts as long as the menu bar, and whatever it leaves behind goes with it

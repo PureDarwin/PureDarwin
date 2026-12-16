@@ -75,11 +75,23 @@ if [ -s /var/db/dslocal/nodes/Default/users.passwd ] && [ -x "$loginwindow" ]; t
 fi
 
 # desktop services come back if they crash or are killed, as launchd brings back macOS's Dock,
-# for as long as the compositor runs
+# for as long as the compositor runs. A crash right after a start waits longer each time, up to a minute
 keep() {
+    quick=0
     while kill -0 $compositor 2>/dev/null; do
+        started=$(date +%s 2>/dev/null || echo 0)
         "$@"
-        sleep 1
+        status=$?
+        if [ $(( $(date +%s 2>/dev/null || echo 0) - started )) -lt 10 ]; then
+            quick=$((quick + 1))
+        else
+            quick=0
+        fi
+        delay=$((quick * quick))
+        [ "$delay" -lt 1 ] && delay=1
+        [ "$delay" -gt 60 ] && delay=60
+        echo "argon-session: $1 exited with status $status, starting it again in ${delay}s" >&2
+        sleep "$delay"
     done
 }
 
