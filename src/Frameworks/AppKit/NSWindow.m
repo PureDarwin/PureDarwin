@@ -216,7 +216,27 @@ const float WSWindowEdgePad = 2;
 -(void)_pdUpdateMetalLayers;
 @end
 
+// after a GPU reset what only the GPU had drawn is gone: every window draws itself whole again, on the main thread
+static void NSWindowGPUWasReset(void)
+{
+    [NSWindow performSelectorOnMainThread:@selector(_redrawAfterGPUReset) withObject:nil waitUntilDone:NO];
+}
+
 @implementation NSWindow
+
++(void)_redrawAfterGPUReset {
+    NSArray *windows=[NSApp windows];
+
+    for(NSUInteger i=0;i<[windows count];i++){
+        NSWindow *window=[windows objectAtIndex:i];
+        NSView *view=[window contentView];
+
+        while([view superview]!=nil)
+            view=[view superview];
+        window->_damageFull=YES;
+        [view setNeedsDisplay:YES];
+    }
+}
 
 +(NSWindowDepth)defaultDepthLimit {
    return 0;
@@ -560,6 +580,14 @@ static NSScreen *PDScreenForFrame(NSRect frame) {
                 bitsPerComponent:8 bytesPerRow:4*pixelsWide colorSpace:colorSpace
                 bitmapInfo:kO2BitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst];
         _context = [[O2WindowContextClass([O2Context_builtin_FT class]) alloc] initWithSurface:surface flipped:NO];
+        {
+            static BOOL resetHandlerSet;
+
+            if(!resetHandlerSet && [(id)_context isKindOfClass:[O2Context_gles class]]){
+                resetHandlerSet=YES;
+                O2GLESDeviceSetResetHandler(O2GLESDeviceShared(),NSWindowGPUWasReset);
+            }
+        }
         // a new backing store holds nothing the window server has seen
         _damageFull = YES;
         // the context keeps its own references, without these every window leaked its surface
