@@ -38,6 +38,7 @@ private:
 		kNameMax = 48,
 		kMaxChannels = 16,
 		kMaxIntents = 32,
+		kMaxListeners = 4,
 	};
 
 	struct Intent {
@@ -57,8 +58,8 @@ private:
 		uint32_t rcid;
 		uint32_t lcid;
 		uint32_t nextIntent;
-		RecvFn fn;
-		void *ctx;
+		RecvFn fn[kMaxListeners];
+		void *ctx[kMaxListeners];
 		Intent remote[kMaxIntents];
 		uint8_t *chunk;
 		uint32_t chunkCap;
@@ -107,6 +108,8 @@ private:
 	Channel *byRcid(uint32_t rcid);
 	Channel *byLcid(uint32_t lcid);
 	Channel *allocChannel(const char *name);
+	void addListener(Channel *ch, RecvFn fn, void *ctx);
+	bool deliver(Channel *ch, const uint8_t *data, uint32_t len);
 	void sendOpen(Channel *ch);
 
 	void onVersion(uint32_t version, uint32_t features);
