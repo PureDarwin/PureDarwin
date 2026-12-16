@@ -53,15 +53,8 @@ IONVMEDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer,
         return kIOReturnBadArgument;
 
     bool write = (buffer->getDirection() & kIODirectionOut) != 0;
-    IOReturn prep = buffer->prepare();
-    if (prep != kIOReturnSuccess)
-        return prep;
-
-    IOReturn ret = fController->readWrite(write, block, nblks, buffer, 0);
-    buffer->complete();
-    IOStorage::complete(completion, ret,
-        ret == kIOReturnSuccess ? nblks * fController->blockSize() : 0);
-    return kIOReturnSuccess;
+    // queued, the controller runs the completion once when the last command of it finishes
+    return fController->submitAsync(write, block, nblks, buffer, completion);
 }
 
 IOReturn

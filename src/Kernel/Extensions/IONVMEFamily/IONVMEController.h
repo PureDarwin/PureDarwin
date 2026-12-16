@@ -6,6 +6,10 @@
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOInterruptEventSource.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/storage/IOStorage.h>
 #include <IOKit/pci/IOPCIDevice.h>
 
 #define kNVMEAssignedAddrKey "assigned-addresses"
@@ -26,6 +30,10 @@ public:
     IOReturn readWrite(bool write, UInt64 block, UInt64 nblks,
                        IOMemoryDescriptor *buffer, UInt64 bufferOffset);
     IOReturn flush(void);
+    // queues the request and returns, the completion runs once when all of it is done. An error
+    // return means nothing was queued and the caller completes the request
+    IOReturn submitAsync(bool write, UInt64 block, UInt64 nblks,
+                         IOMemoryDescriptor *buffer, IOStorageCompletion *completion);
 
     UInt64 blockCount(void) const { return fBlockCount; }
     UInt32 blockSize(void) const { return fBlockSize; }
@@ -60,6 +68,38 @@ private:
         UInt16 status;
     } __attribute__((packed));
 
+    enum { kMaxSlots = 32 };
+
+    // one IONVMEDisk request, split into commands of at most fMaxTransfer bytes
+    struct NVMeRequest {
+        NVMeRequest *next;
+        IOMemoryDescriptor *buffer;
+        IOStorageCompletion completion;
+        UInt64 block;
+        UInt64 nblks;
+        UInt64 issued;
+        UInt32 outstanding;
+        IOReturn status;
+        bool write;
+    };
+
+    // an I/O command in flight, its CID is the slot index. req NULL is a command a thread waits on
+    // what a thread waiting on one command reads, kept on its stack: once the command completes its
+    // slot can go to another command before the thread runs again
+    struct NVMeWaiter {
+        IOReturn status;
+        bool done;
+    };
+
+    struct NVMeSlot {
+        NVMeRequest *req;
+        UInt64 offset;
+        UInt32 bytes;
+        struct NVMeWaiter *waiter;
+        bool busy;
+        bool bounce;
+    };
+
     IOPCIDevice *fProvider;
     IOMemoryMap *fRegMap;
     IOMemoryDescriptor *fRegDesc;
@@ -84,6 +124,21 @@ private:
     IOBufferMemoryDescriptor *fBounceMem;
     UInt32 fPageSize;
     UInt32 fMaxTransfer;
+
+    IOWorkLoop *fWorkLoop;
+    IOInterruptEventSource *fInterruptSource;
+    IOTimerEventSource *fTimer;
+    IOLock *fQueueLock;
+    int fIrqSource;
+    volatile UInt32 fIntrCount;
+    bool fUseInterrupts;
+    bool fIOReady;
+    bool fBounceBusy;
+    bool fTimerArmed;
+    UInt32 fInFlight;
+    NVMeSlot fSlots[kMaxSlots];
+    NVMeRequest *fPendingHead;
+    NVMeRequest *fPendingTail;
     UInt16 fNextCID;
     UInt16 fAdminSQTail;
     UInt16 fAdminCQHead;
@@ -110,6 +165,27 @@ private:
     bool createIOQueues(void);
 
     IOReturn submitAdmin(NVMeCommand *cmd, UInt32 timeoutMs, UInt32 *resultOut = NULL);
+    UInt16 postAdmin(NVMeCommand *cmd);
+    IOReturn waitAdmin(UInt8 opc, UInt16 cid, UInt32 timeoutMs, UInt32 *resultOut);
+
+    bool setupInterrupts(void);
+    bool msixEnabled(void);
+    void unmaskVector0(void);
+    bool interruptFires(void);
+    void checkInterruptDelivery(void);
+    void teardownInterrupts(void);
+    static void interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count);
+    static void timerFiredStatic(OSObject *owner, IOTimerEventSource *sender);
+    void serviceCompletions(void);
+    UInt32 usableSlots(void) const { return fQueueDepth - 1; }
+    int findFreeSlotLocked(void);
+    void postIOLocked(NVMeCommand *cmd);
+    void issuePendingLocked(NVMeRequest **doneList);
+    void reapCompletionsLocked(NVMeRequest **doneList);
+    void removePendingLocked(NVMeRequest *req);
+    void finishRequests(NVMeRequest *doneList);
+    void armTimerLocked(void);
+    IOReturn submitIOWait(NVMeCommand *cmd, UInt32 timeoutMs);
     IOReturn submitIO(NVMeCommand *cmd, UInt32 timeoutMs);
     bool buildPRPs(IOMemoryDescriptor *buffer, UInt64 offset, UInt32 bytes, UInt32 slot,
                    UInt64 *prp1, UInt64 *prp2);
