@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 
 #include <drm/drm_device.h>
+#include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 
 #include "../../pd_dri_cdev.h"
@@ -31,9 +32,55 @@ static const struct file_operations *pd_dri_fops;
 
 void pd_lfile_lkpi_init(void);
 
-// the gem mmap resolver, set by the driver glue
-int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
+typedef int (*pd_drm_mmap_fn)(struct linux_file *filp, off_t offset, size_t size, int prot,
     uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+
+// the gem mmap resolver, set by the driver glue. the last one set, used for a driver that
+// did not name itself
+pd_drm_mmap_fn pd_drm_mmap_pages;
+
+// one resolver per drm driver name. the x86 drivers share this file through PDDRM, so
+// a second gpu (nouveau on an optimus laptop) would otherwise take the first gpu's mmaps
+#define PD_DRM_MMAP_DRIVERS	8
+static struct {
+	const char *name;
+	pd_drm_mmap_fn fn;
+} pd_drm_mmap_drivers[PD_DRM_MMAP_DRIVERS];
+
+void pd_drm_mmap_add(const char *name, pd_drm_mmap_fn fn);
+
+void
+pd_drm_mmap_add(const char *name, pd_drm_mmap_fn fn)
+{
+	int i;
+
+	pd_drm_mmap_pages = fn;
+	for (i = 0; i < PD_DRM_MMAP_DRIVERS; i++) {
+		if (pd_drm_mmap_drivers[i].name == NULL ||
+		    strcmp(pd_drm_mmap_drivers[i].name, name) == 0) {
+			pd_drm_mmap_drivers[i].fn = fn;
+			pd_drm_mmap_drivers[i].name = name;
+			return;
+		}
+	}
+}
+
+// the resolver of the driver behind this open, else the last one set
+static pd_drm_mmap_fn
+pd_drm_mmap_for(struct linux_file *filp)
+{
+	struct drm_file *file = filp->private_data;
+	const char *name;
+	int i;
+
+	if (file != NULL && file->minor != NULL && file->minor->dev != NULL &&
+	    file->minor->dev->driver != NULL && (name = file->minor->dev->driver->name) != NULL) {
+		for (i = 0; i < PD_DRM_MMAP_DRIVERS && pd_drm_mmap_drivers[i].name != NULL; i++)
+			if (strcmp(pd_drm_mmap_drivers[i].name, name) == 0)
+				return pd_drm_mmap_drivers[i].fn;
+	}
+	return pd_drm_mmap_pages;
+}
 
 unsigned int
 linux_iminor(struct inode *inode)
@@ -186,12 +233,13 @@ static int
 pd_dri_mmap_pages(void *cookie, off_t offset, size_t size, int prot, uint32_t *pages,
     unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
+	pd_drm_mmap_fn fn = pd_drm_mmap_for(cookie);
 	int ret;
 
-	if (pd_drm_mmap_pages == NULL)
+	if (fn == NULL)
 		return ENODEV;
 	linux_set_current(curthread);
-	ret = pd_drm_mmap_pages(cookie, offset, size, prot, pages, wimg, release, release_arg);
+	ret = fn(cookie, offset, size, prot, pages, wimg, release, release_arg);
 	return ret < 0 ? -ret : ret;
 }
 

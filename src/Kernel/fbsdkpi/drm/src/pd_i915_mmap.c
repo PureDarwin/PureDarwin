@@ -18,8 +18,9 @@
 
 #include "../../pd_dri_cdev.h"
 
-extern int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
+    size_t size, int prot, uint32_t *pages, unsigned int *wimg, void (**release)(void *),
+    void **release_arg));
 void pd_i915_mmap_register(void);
 
 // what one mapping holds until xnu drops its pager: the pages or the ggtt pin, and the object
@@ -141,5 +142,5 @@ out:
 void
 pd_i915_mmap_register(void)
 {
-	pd_drm_mmap_pages = pd_i915_mmap_pages;
+	pd_drm_mmap_add("i915", pd_i915_mmap_pages);
 }

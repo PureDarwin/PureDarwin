@@ -16,8 +16,9 @@
 
 #include "../../pd_dri_cdev.h"
 
-extern int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
+    size_t size, int prot, uint32_t *pages, unsigned int *wimg, void (**release)(void *),
+    void **release_arg));
 
 // the pin and object reference one mapping holds until xnu drops its pager
 struct pd_amdgpu_mapping {
@@ -145,5 +146,5 @@ void pd_amdgpu_mmap_register(void);
 void
 pd_amdgpu_mmap_register(void)
 {
-	pd_drm_mmap_pages = pd_amdgpu_mmap_pages;
+	pd_drm_mmap_add("amdgpu", pd_amdgpu_mmap_pages);
 }
