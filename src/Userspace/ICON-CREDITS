@@ -49,7 +49,6 @@ ImageViewer/Resources/imageviewer.svg        scalable/org.gnome.eog.svg
 Installer/Resources/installer.svg            scalable/software-properties.svg  (changed)
 Logs/Resources/folder.svg                    places/256/folder.svg
 Logs/Resources/logs.svg                      scalable/org.gnome.Logs.svg
-MenuBar/Resources/battery.svg                status/scalable/battery-level-80-symbolic.svg
 MenuBar/Resources/search.svg                 status/scalable/edit-find-symbolic.svg
 MenuBar/Resources/volume.svg                 status/scalable/audio-volume-high-symbolic.svg
 MenuBar/Resources/wifi.svg                   status/scalable/network-wireless-connected-symbolic.svg

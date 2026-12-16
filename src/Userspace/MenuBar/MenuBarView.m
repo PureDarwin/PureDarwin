@@ -9,6 +9,7 @@
 #import "MenuBarView.h"
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
+#import "BatteryMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import <AppKit/NSInterfaceTheme.h>
@@ -41,6 +42,8 @@ static uint64_t powerKey(void)
 static const CGFloat ItemPad = 9;
 static const CGFloat IconSize = 16;
 static const CGFloat FontSize = 13;
+// the battery item is highlighted while its menu is up
+static BOOL batteryOpen;
 
 // the beak menu is index -1, app menus count from 0
 enum { BeakIndex = -1, NoMenu = -2 };
@@ -441,8 +444,8 @@ static NSImage *loadImage(NSString *name)
     self = [super initWithFrame:frame];
     _titleRects = [[NSMutableArray alloc] init];
     _beak = loadImage(@"beak");
-    // wi-fi is drawn live from PDWiFi, left of these
-    for (NSString *name in @[ @"volume", @"battery", @"search" ]) {
+    // wi-fi is drawn live from PDWiFi, left of these, the battery live between the speaker and search
+    for (NSString *name in @[ @"volume", @"search" ]) {
         image = loadImage(name);
         if (image != nil) {
             [status addObject:image];
@@ -455,6 +458,8 @@ static NSImage *loadImage(NSString *name)
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
     [SoundMenu shared];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:BatteryChangedNotification object:nil];
+    [BatteryMenu shared];
     return self;
 }
 
@@ -463,16 +468,28 @@ static NSImage *loadImage(NSString *name)
     [self setNeedsDisplay:YES];
 }
 
+// the battery's slot, nothing on a machine without one
+- (CGFloat)batteryWidth
+{
+    return [[BatteryMenu shared] present] ? [[BatteryMenu shared] contentWidthWithFont:[self fontBold:NO]] + 2 * ItemPad : 0;
+}
+
+// the left edge of the battery's slot, right of the speaker and left of search
+- (CGFloat)batteryX
+{
+    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - (IconSize + 2 * ItemPad) - [self batteryWidth];
+}
+
 // the left edge of the speaker's slot, the first image of the status items
 - (CGFloat)volumeX
 {
-    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - [_status count] * (IconSize + 2 * ItemPad);
+    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - [_status count] * (IconSize + 2 * ItemPad) - [self batteryWidth];
 }
 
 // the left edge of the wi-fi glyph's slot, the first status item left of the image ones
 - (CGFloat)wifiX
 {
-    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad);
+    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad) - [self batteryWidth];
 }
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate
@@ -632,6 +649,13 @@ static NSImage *loadImage(NSString *name)
                     operation:NSCompositeSourceOver fraction:0.35];
         else
             drawIcon(image, NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize));
+        // search is drawn first, the battery sits left of it
+        if (image == [_status lastObject] && [[BatteryMenu shared] present]) {
+            x -= [self batteryWidth];
+            if (batteryOpen)
+                [self drawHighlight:NSMakeRect(x, 0, [self batteryWidth], MenuBarHeight)];
+            [[BatteryMenu shared] drawInRect:NSMakeRect(x + ItemPad, 0, [self batteryWidth] - 2 * ItemPad, MenuBarHeight) ink:ink() font:[self fontBold:NO]];
+        }
     }
     // the signal of the joined network, faint with the radio off, nothing without the hardware
     PDWiFi *wifi = [PDWiFi shared];
@@ -1065,7 +1089,7 @@ static void askLoginWindow(const char *name)
     CGFloat left;
 
     // a click anywhere else on the bar closes an open extras menu, as on macOS
-    BOOL onVolume = [_status count] == 3 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad;
+    BOOL onVolume = [_status count] == 2 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad;
     BOOL onWifi = [PDWiFi shared].hardware && p.x >= [self wifiX] && p.x < [self wifiX] + IconSize + 2 * ItemPad;
     if (!onVolume && [[SoundMenu shared] isOpen])
         [[SoundMenu shared] close];
@@ -1079,9 +1103,20 @@ static void askLoginWindow(const char *name)
         [self openLookout:nil];
         return;
     }
-    if ([_status count] == 3 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad) {
+    if ([_status count] == 2 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad) {
         NSPoint screen = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint([self volumeX], 0) toView:nil]];
         [[SoundMenu shared] toggleAtX:screen.x];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    if ([[BatteryMenu shared] present] && p.x >= [self batteryX] && p.x < [self batteryX] + [self batteryWidth]) {
+        CGFloat bx = [self batteryX];
+        batteryOpen = YES;
+        // the highlight is drawn before the menu takes over the run loop
+        [self display];
+        [NSMenu _pdSetTrackingExitRects:@[]];
+        [[[BatteryMenu shared] menu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(bx, 0) inView:self];
+        batteryOpen = NO;
         [self setNeedsDisplay:YES];
         return;
     }

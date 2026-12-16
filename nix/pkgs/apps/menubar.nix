@@ -29,7 +29,7 @@ stdenv.mkDerivation {
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}
-    for f in main.m MenuBarView.m AboutPanel.m WiFiMenu.m SoundMenu.m pdwifi.c PDWiFiUI.m; do
+    for f in main.m MenuBarView.m AboutPanel.m WiFiMenu.m SoundMenu.m BatteryMenu.m pdwifi.c PDWiFiUI.m; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. -I${wifiHeaders} -I${cryptoHeaders} \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \
@@ -56,7 +56,7 @@ stdenv.mkDerivation {
       -o MenuBar
 
     # icons render at 1x and 2x, symbolic ones stay dark on the light bar
-    for name in beak wifi volume battery search; do
+    for name in beak wifi volume search; do
       ${librsvg}/bin/rsvg-convert -w 16 -h 16 Resources/$name.svg -o png/$name.png
       ${librsvg}/bin/rsvg-convert -w 32 -h 32 Resources/$name.svg -o png/$name@2x.png
     done

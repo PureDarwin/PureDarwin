@@ -132,3 +132,36 @@
 
 /* the desktop environment the session runs, from XDG_CURRENT_DESKTOP */
 "Desktop" = "Desktop";
+
+/* battery menu */
+"Charging" = "Charging";
+
+/* battery menu */
+"Discharging" = "Discharging";
+
+/* battery menu */
+"Fully Charged" = "Fully Charged";
+
+/* battery menu */
+"Not Charging" = "Not Charging";
+
+/* battery menu */
+"Calculating..." = "Calculating...";
+
+/* battery menu */
+"%@ remaining" = "%@ remaining";
+
+/* battery menu */
+"%@ until full" = "%@ until full";
+
+/* battery menu */
+"Power Source: Battery" = "Power Source: Battery";
+
+/* battery menu */
+"Power Source: Power Adapter" = "Power Source: Power Adapter";
+
+/* battery menu */
+"Show Percentage in Menu Bar" = "Show Percentage in Menu Bar";
+
+/* battery menu */
+"Battery Settings..." = "Battery Settings...";
