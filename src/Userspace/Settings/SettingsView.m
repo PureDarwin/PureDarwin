@@ -143,40 +143,42 @@ static void drawFilled(NSImage *img, NSRect r)
     [img drawInRect:r fromRect:from operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
 }
 
-// draws only the part of a screen-filling image that falls inside clip, so a small banner stays cheap
-// the wallpaper scaled to the screen once, the banner then crops it 1:1 instead of resampling the full JPEG every draw
-// the wallpaper scaled to the screen, built on a background queue so the window never waits for the JPEG
-static NSImage *bannerPicture(NSString *path, NSSize screen, NSView *view)
+// the wallpaper laid out on the screen once, as the Dock lays it out, built on a background queue so the window
+// never waits for the JPEG. The banner then crops it 1:1 instead of resampling the full picture every draw.
+// The bitmap is a whole number of pixels, padded to 16 of them a row and given that row length explicitly, so a
+// drawing path that assumes a padded stride and one that assumes width * 4 read the same rows. A screen width
+// whose row was not a multiple of 64 bytes drew the cache sheared into a parallelogram
+static NSImage *bannerPicture(NSString *path, PDDesktopMode mode, NSColor *color, NSSize screen, NSView *view)
 {
     static NSImage *ready;
     static NSString *readyKey, *buildingKey;
-    NSString *key = [NSString stringWithFormat:@"%@|%gx%g", path, screen.width, screen.height];
+    NSString *key = [NSString stringWithFormat:@"%@|%d|%@|%gx%g", path, (int)mode, color, screen.width, screen.height];
 
     if (ready != nil && [readyKey isEqualToString:key])
         return ready;
-    if ([buildingKey isEqualToString:key] || screen.width <= 0 || screen.height <= 0)
+    if ([buildingKey isEqualToString:key] || screen.width < 1 || screen.height < 1)
         return nil;
     [buildingKey release];
     buildingKey = [key copy];
     [view retain];
+    [color retain];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSImage *full = [[[NSImage alloc] initWithContentsOfFile:path] autorelease];
-        NSSize s = [full size];
+        NSInteger w = (NSInteger)ceil(screen.width), h = (NSInteger)ceil(screen.height), padded = (w + 15) & ~(NSInteger)15;
         NSImage *built = nil;
 
-        if (full != nil && s.width > 0 && s.height > 0) {
-            NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:screen.width pixelsHigh:screen.height
+        if (full != nil && [full size].width > 0 && [full size].height > 0) {
+            NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(int)padded pixelsHigh:(int)h
                                                                           bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
-                                                                         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32] autorelease];
-            CGFloat scale = MAX(screen.width / s.width, screen.height / s.height);
-            NSRect to = NSMakeRect((screen.width - s.width * scale) / 2, (screen.height - s.height * scale) / 2, s.width * scale, s.height * scale);
+                                                                         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:(int)(padded * 4) bitsPerPixel:32] autorelease];
+            NSRect area = NSMakeRect(0, 0, w, h);
 
             [NSGraphicsContext saveGraphicsState];
             [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
-            [full drawInRect:to fromRect:NSZeroRect operation:NSCompositeCopy fraction:1];
+            PDDesktopDraw(full, mode, color, area, area, NO);
             [NSGraphicsContext restoreGraphicsState];
-            built = [[NSImage alloc] initWithSize:screen];
+            built = [[NSImage alloc] initWithSize:NSMakeSize(padded, h)];
             [built addRepresentation:rep];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -190,29 +192,19 @@ static NSImage *bannerPicture(NSString *path, NSSize screen, NSView *view)
                 [built release];
             }
             [view release];
+            [color release];
         });
         [pool release];
     });
     return nil;
 }
 
+// the part of the screen-sized cache that falls inside clip, 1:1. The cache is wider than the screen by its row
+// padding, only its first screen-width columns are the picture
 static void drawPinned(NSImage *img, NSRect screen, NSRect clip)
 {
-    NSSize s = [img size];
-    CGFloat scale;
-    NSRect visible = NSIntersectionRect(screen, clip), from;
-    CGFloat ox, oy;
-
-    if (img == nil || s.width <= 0 || s.height <= 0 || NSIsEmptyRect(visible))
-        return;
-    scale = MAX(NSWidth(screen) / s.width, NSHeight(screen) / s.height);
-    ox = (s.width * scale - NSWidth(screen)) / 2;
-    oy = (s.height * scale - NSHeight(screen)) / 2;
-    // the view is flipped and the image is not, so the source row counts up from the bottom
-    from = NSMakeRect((NSMinX(visible) - NSMinX(screen) + ox) / scale,
-                      s.height - (NSMaxY(visible) - NSMinY(screen) + oy) / scale,
-                      NSWidth(visible) / scale, NSHeight(visible) / scale);
-    [img drawInRect:visible fromRect:from operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
+    PDDesktopDrawPiece(img, NSMakeSize(ceil(NSWidth(screen)), ceil(NSHeight(screen))),
+                       NSMakeRect(NSMinX(screen), NSMinY(screen), ceil(NSWidth(screen)), ceil(NSHeight(screen))), clip, YES);
 }
 
 // boot-args split on whitespace, empty pieces dropped
@@ -792,7 +784,8 @@ static void drawCapsule(NSRect b, BOOL primary)
     [PDDesktopColorNamed(PDPref(PDDockDomain, @"DesktopColor")) setFill];
     NSRectFill(r);
     // the picture is decoded and scaled off the main thread, until then the banner shows its tint alone
-    NSImage *picture = path != nil ? bannerPicture(path, screen.size, self) : nil;
+    NSImage *picture = path != nil ? bannerPicture(path, PDDesktopModeNamed(PDPref(PDDockDomain, @"DesktopPictureMode")),
+                                                 PDDesktopColorNamed(PDPref(PDDockDomain, @"DesktopColor")), screen.size, self) : nil;
 
     if (picture != nil)
         drawPinned(picture, pinned, r);
@@ -1026,6 +1019,29 @@ static NSImage *pictureThumb(NSString *name)
     return [[NSFileManager defaultManager] fileExistsAtPath:thumb] ? image(thumb) : image(PDDesktopPicturePath(name));
 }
 
+// the desktop as the Dock draws it, shrunk into r for a screen of the given size: the picture, its mode and colour
+static void drawDesktopPreview(NSRect r, NSSize screen)
+{
+    NSString *wall = PDPref(PDDockDomain, @"DesktopPicture");
+    NSImage *thumb, *shown = nil;
+
+    if (![wall isKindOfClass:[NSString class]] || [wall length] == 0)
+        wall = PDDesktopDefaultPicture;
+    thumb = pictureThumb(wall);
+    if (thumb != nil && screen.width > 0) {
+        // the thumbnail stands in for the full picture, sized as the picture would be on that screen
+        NSSize full = [thumb size];
+        CGFloat k = NSWidth(r) / screen.width;
+
+        if (![wall isAbsolutePath])
+            full = NSMakeSize(full.width * 8, full.height * 8);
+        shown = [[thumb copy] autorelease];
+        [shown setSize:NSMakeSize(full.width * k, full.height * k)];
+    }
+    PDDesktopDraw(shown, PDDesktopModeNamed(PDPref(PDDockDomain, @"DesktopPictureMode")),
+                  PDDesktopColorNamed(PDPref(PDDockDomain, @"DesktopColor")), r, r, YES);
+}
+
 static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC, 0x2F6FDB, 0x2E8B6E, 0x7A4FB5, 0xB8484F };
 
 - (void)chooseWallpaperFile
@@ -1074,21 +1090,10 @@ static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC
         [self row:186 draw:^(NSRect r) {
             CGFloat h = NSHeight(r) - 24, w = floor(h / aspect);
             NSRect p = NSMakeRect(NSMidX(r) - w / 2, NSMinY(r) + 12, w, h);
-            NSImage *thumb = pictureThumb(wall), *shown = nil;
 
-            if (thumb != nil) {
-                // the thumbnail stands in for the full picture, sized as the picture would be on this screen
-                NSSize full = [thumb size];
-                CGFloat k = NSWidth(screen) > 0 ? w / NSWidth(screen) : 1;
-
-                if (![wall isAbsolutePath])
-                    full = NSMakeSize(full.width * 8, full.height * 8);
-                shown = [[thumb copy] autorelease];
-                [shown setSize:NSMakeSize(full.width * k, full.height * k)];
-            }
             [NSGraphicsContext saveGraphicsState];
             [[NSBezierPath bezierPathWithRoundedRect:p xRadius:6 yRadius:6] addClip];
-            PDDesktopDraw(shown, mode, color, p, p, YES);
+            drawDesktopPreview(p, screen.size);
             [NSGraphicsContext restoreGraphicsState];
             [[NSColor colorWithCalibratedWhite:0 alpha:0.15] setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(p, 0.5, 0.5) xRadius:6 yRadius:6] stroke];
@@ -1922,7 +1927,8 @@ static id heap(id block)
                 }
                 [NSGraphicsContext saveGraphicsState];
                 [[NSBezierPath bezierPathWithRoundedRect:t xRadius:4 yRadius:4] addClip];
-                [[[[NSGradient alloc] initWithStartingColor:rgb(0xe8, 0x9a, 0x6a) endingColor:rgb(0xdc, 0x5f, 0x62)] autorelease] drawInRect:t angle:-30];
+                // the real desktop picture, laid out as the Dock lays it out at that mode's size, not a fixed gradient
+                drawDesktopPreview(t, mode);
                 [[NSColor colorWithCalibratedWhite:1 alpha:0.85] setFill];
                 NSRectFill(NSMakeRect(NSMinX(t), NSMinY(t), tileW, MAX(24 * f, 1.5)));
                 [[NSColor colorWithCalibratedWhite:0 alpha:0.15] setFill];
