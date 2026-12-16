@@ -21,6 +21,8 @@ struct CAGLESTarget {
    struct O2GLESDMABuf dmabuf;
    unsigned long long dmabufID;
    unsigned framebuffer,color,depthStencil;
+   // the device generation the names were made under, after a GPU reset they are made again
+   unsigned generation;
 };
 
 // the entry points the device's table lacks, looked up in the device's own context
@@ -48,6 +50,7 @@ static struct {
    GLuint vertexShader,plainProgram,textureProgram;
    GLuint buffers[2];
    BOOL ready,failed;   // failed: the shaders did not build, which a second try would not change
+   unsigned generation;
 } es;
 
 static const char *vertexSource=
@@ -131,6 +134,12 @@ static GLuint linkProgramWith(GLuint fragment) {
 }
 
 static BOOL prepare(void) {
+   // after a GPU reset the programs and buffers went with the lost context, they are built again
+   if(es.ready && O2GLESDeviceGeneration(es.device)!=es.generation){
+    es.ready=NO;
+    es.vertexShader=es.plainProgram=es.textureProgram=0;
+    es.buffers[0]=es.buffers[1]=0;
+   }
    if(es.ready)
     return YES;
    if(es.failed)
@@ -173,24 +182,21 @@ static BOOL prepare(void) {
     return NO;
    }
    es.f->GenBuffers(2,es.buffers);
+   es.generation=O2GLESDeviceGeneration(es.device);
    es.ready=YES;
    return YES;
 }
 
-CAGLESTarget *CAGLESTargetCreate(int width,int height) {
-   const struct O2GLESFunctions *f;
-   CAGLESTarget *target;
+static void deleteNames(CAGLESTarget *target);
 
-   if(width<=0 || height<=0 || !prepare())
-    return NULL;
-   f=es.f;
-   O2GLESDeviceMakeCurrent(es.device);
-   target=calloc(1,sizeof(*target));
-   if(target==NULL)
-    return NULL;
-   target->dmabuf.fd=-1;
-   target->width=width;
-   target->height=height;
+// the target's texture, depth and framebuffer on the current context
+static BOOL makeNames(CAGLESTarget *target) {
+   const struct O2GLESFunctions *f=es.f;
+   int width=target->width,height=target->height;
+
+   if(!O2GLESDeviceMakeCurrent(es.device))
+    return NO;
+   target->generation=O2GLESDeviceGeneration(es.device);
    f->GenTextures(1,&target->color);
    f->BindTexture(O2GL_TEXTURE_2D,target->color);
    if(O2GLESDeviceHasBGRA(es.device))
@@ -207,10 +213,51 @@ CAGLESTarget *CAGLESTargetCreate(int width,int height) {
    f->FramebufferTexture2D(O2GL_FRAMEBUFFER,O2GL_COLOR_ATTACHMENT0,O2GL_TEXTURE_2D,target->color,0);
    f->FramebufferRenderbuffer(O2GL_FRAMEBUFFER,O2GL_DEPTH_STENCIL_ATTACHMENT,O2GL_RENDERBUFFER,target->depthStencil);
    if(f->CheckFramebufferStatus(O2GL_FRAMEBUFFER)!=O2GL_FRAMEBUFFER_COMPLETE){
-    CAGLESTargetDestroy(target);
-    return NULL;
+    deleteNames(target);
+    return NO;
    }
    f->BindTexture(O2GL_TEXTURE_2D,0);
+   return YES;
+}
+
+static void deleteNames(CAGLESTarget *target) {
+   // names from before a GPU reset are gone with their context, they are only forgotten
+   if(target->generation==O2GLESDeviceGeneration(es.device) && O2GLESDeviceMakeCurrent(es.device)){
+    es.f->DeleteFramebuffers(1,&target->framebuffer);
+    es.f->DeleteRenderbuffers(1,&target->depthStencil);
+    es.f->DeleteTextures(1,&target->color);
+   }
+   target->framebuffer=target->depthStencil=target->color=0;
+   if(target->dmabuf.fd>=0)
+    close(target->dmabuf.fd);
+   target->dmabuf.fd=-1;
+}
+
+// a target made before a GPU reset gets new names on the new context, its picture is drawn again by the next frame
+static BOOL refresh(CAGLESTarget *target) {
+   if(target->color!=0 && target->generation==O2GLESDeviceGeneration(es.device))
+    return YES;
+   if(!prepare())
+    return NO;
+   deleteNames(target);
+   return makeNames(target);
+}
+
+CAGLESTarget *CAGLESTargetCreate(int width,int height) {
+   CAGLESTarget *target;
+
+   if(width<=0 || height<=0 || !prepare())
+    return NULL;
+   target=calloc(1,sizeof(*target));
+   if(target==NULL)
+    return NULL;
+   target->dmabuf.fd=-1;
+   target->width=width;
+   target->height=height;
+   if(!makeNames(target)){
+    free(target);
+    return NULL;
+   }
    return target;
 }
 
@@ -221,15 +268,9 @@ void CAGLESTargetDestroy(CAGLESTarget *target) {
    int (*capture)(void **) = dlsym(RTLD_DEFAULT,"CGLPDCaptureBinding");
    void (*restore)(void *const *) = dlsym(RTLD_DEFAULT,"CGLPDRestoreBinding");
    int saved = capture && restore && capture(binding);
-   if(O2GLESDeviceMakeCurrent(es.device)){
-    es.f->DeleteFramebuffers(1,&target->framebuffer);
-    es.f->DeleteRenderbuffers(1,&target->depthStencil);
-    es.f->DeleteTextures(1,&target->color);
-   }
+   deleteNames(target);
    if(saved)
     restore(binding);
-   if(target->dmabuf.fd>=0)
-    close(target->dmabuf.fd);
    free(target);
 }
 
@@ -244,6 +285,8 @@ void CAGLESTargetSetFlipped(CAGLESTarget *target,int flipped) {
 int CAGLESTargetExport(CAGLESTarget *target,struct O2GLESDMABuf *out,unsigned long long *bufferID) {
    static unsigned long long serial;
 
+   if(!refresh(target))
+    return 0;
    if(target->dmabuf.fd<0){
     if(!O2GLESDeviceExportTexture(es.device,target->color,&target->dmabuf))
      return 0;
@@ -265,7 +308,7 @@ unsigned CAGLESTargetTexture(CAGLESTarget *target) {
 }
 
 int CAGLESTargetRead(CAGLESTarget *target,void *rgba) {
-   if(!O2GLESDeviceMakeCurrent(es.device))
+   if(!refresh(target) || !O2GLESDeviceMakeCurrent(es.device))
     return 0;
    es.f->BindFramebuffer(O2GL_FRAMEBUFFER,target->framebuffer);
    es.f->PixelStorei(O2GL_PACK_ALIGNMENT,4);
@@ -274,10 +317,15 @@ int CAGLESTargetRead(CAGLESTarget *target,void *rgba) {
 }
 
 int CAGLESBegin(CAGLESTarget *target) {
-   const struct O2GLESFunctions *f=es.f;
+   const struct O2GLESFunctions *f;
    float w=target->width,h=target->height,n=-1000,far=1000;
    float yscale=target->flipped?-1:1;
 
+   // each frame of a layer tree asks whether the GPU was reset, the target and programs are then made again
+   O2GLESDeviceCheckReset(es.device);
+   if(!refresh(target))
+    return 0;
+   f=es.f;
    if(!O2GLESDeviceMakeCurrent(es.device))
     return 0;
    f->BindFramebuffer(O2GL_FRAMEBUFFER,target->framebuffer);
