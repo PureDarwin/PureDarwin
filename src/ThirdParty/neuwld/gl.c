@@ -244,6 +244,9 @@ struct gl_renderer {
 	} scanout[WLD_GL_MAX_OUTPUTS];
 	bool failed;
 	unsigned presents, fail_after;
+	// a robust context reports a GPU reset instead of Mesa aborting the compositor, reset_after simulates one
+	GLenum (*reset_status)(void);
+	unsigned reset_after;
 	// the device the display was opened on, for the log
 	char device[96];
 };
@@ -495,7 +498,19 @@ static bool initialize(struct gl_renderer *r, const char *gpu)
 		return false;
 	}
 	r->surface = eglCreatePbufferSurface(r->display, config, surface_attr);
-	r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, context_attr);
+	// asked for first with reset notification: a non-robust radeonsi context aborts the process when the GPU is reset
+	// (amdgpu_ctx_set_sw_reset_status), a robust one reports it and the compositor falls back to the CPU
+	if (!getenv("ARGON_GFX_NO_ROBUST")) {
+		const EGLint robust_attr[] = { EGL_CONTEXT_MAJOR_VERSION, 3,
+			EGL_CONTEXT_MINOR_VERSION, 2, EGL_CONTEXT_OPENGL_PROFILE_MASK,
+			EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY,
+			EGL_LOSE_CONTEXT_ON_RESET, EGL_NONE };
+		r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, robust_attr);
+	}
+	if (r->context == EGL_NO_CONTEXT)
+		r->context = eglCreateContext(r->display, config, EGL_NO_CONTEXT, context_attr);
+	else
+		fprintf(stderr, "neuwld: robust context, a GPU reset is reported\n");
 	// a gpu with core 3.1 but not 3.2 (freedreno's a3xx): the same renderer, glsl 1.40
 	if (r->context == EGL_NO_CONTEXT) {
 		const EGLint context_31[] = { EGL_CONTEXT_MAJOR_VERSION, 3,
@@ -1097,6 +1112,11 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	fprintf(stderr,"neuwld: gpu %s on %s, GL_RENDERER %s\n",gpu&&*gpu?gpu:"auto",r->device,(const char *)glGetString(GL_RENDERER));
 	const char *fail_after=getenv("ARGON_GFX_FAIL_AFTER");
 	r->fail_after=fail_after?(unsigned)atoi(fail_after):0;
+	const char *reset_after=getenv("ARGON_GFX_RESET_AFTER");
+	r->reset_after=reset_after?(unsigned)atoi(reset_after):0;
+	r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatus");
+	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusARB");
+	if(!r->reset_status) r->reset_status=(GLenum (*)(void))eglGetProcAddress("glGetGraphicsResetStatusKHR");
 	renderer_initialize(&r->base,&gl_impl);
 	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	return &r->base;
@@ -1117,6 +1137,17 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 	}
 	// ARGON_GFX_FAIL_AFTER=N: lose the context after N presents, to test the fallback
 	if(++r->presents > r->fail_after && r->fail_after) r->failed=true;
+	// a GPU reset: nothing this context holds is valid any more, neuswc composites on the CPU from here
+	// ARGON_GFX_RESET_AFTER=N reports one after N presents, to test this path where no reset can be forced
+	if(!r->failed) {
+		GLenum status=r->reset_status ? r->reset_status() : GL_NO_ERROR;
+		if(status==GL_NO_ERROR && r->reset_after && r->presents > r->reset_after) status=GL_UNKNOWN_CONTEXT_RESET;
+		if(status!=GL_NO_ERROR) {
+			fprintf(stderr,"neuwld: the GPU was reset (status 0x%x), the GL context is lost\n",status);
+			r->failed=true;
+			return WLD_GL_PRESENT_FAILED;
+		}
+	}
 	for(unsigned i=0;i<ARRAY_LENGTH(r->targets) && !r->failed;i++) {
 		struct gl_target *t=&r->targets[i];
 		if(t->buffer!=buffer) continue;
