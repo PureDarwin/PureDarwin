@@ -24,6 +24,19 @@
     <string>1.0.0</string>
     <key>IOKitPersonalities</key>
     <dict>
+        <key>RavynHDAudio-HDAClass</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>com.ravynos.driver.RavynHDAudio</string>
+            <key>IOClass</key>
+            <string>RavynHDAudio</string>
+            <key>IOPCIClassMatch</key>
+            <string>0x04030000&amp;0xffff0000</string>
+            <key>IOProbeScore</key>
+            <integer>1000</integer>
+            <key>IOProviderClass</key>
+            <string>IOPCIDevice</string>
+        </dict>
         <key>RavynHDAudio-IntelHDA</key>
         <dict>
             <key>CFBundleIdentifier</key>

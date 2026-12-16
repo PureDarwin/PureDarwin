@@ -86,6 +86,15 @@ OSDefineMetaClassAndStructors(RavynHDAudio, IOAudioDevice);
 #define AW_TYPE_INPUT    0x1   // ADC
 #define AW_TYPE_PIN      0x4   // Pin Complex
 
+// widget caps bit 9 (hda 7.3.4.6): a digital converter or pin, the hdmi and display port functions of a gpu
+// or a chipset display codec. Pin caps bit 7 is hdmi, bit 24 display port (hda 7.3.4.9). This driver plays
+// analog pcm only, so it never picks one of those as its output
+static inline bool isDigitalWidget(uint32_t caps) { return (caps >> 9) & 1; }
+static inline bool isDigitalPin(uint32_t caps, uint32_t pincap)
+{
+    return isDigitalWidget(caps) || (pincap & ((1u << 7) | (1u << 24)));
+}
+
 // 48000 Hz / 16-bit / stereo. Format field encoding (16-bit):
 //   bit14: base (0=48kHz, 1=44.1kHz)
 //   bits[13:11]: multiplier, bits[10:8]: divisor (000 = x1/rn1)
@@ -416,7 +425,7 @@ uint16_t RavynHDAudio::dacFor(uint8_t codecAddr, uint16_t pin, uint16_t wantDac,
                 continue;
         } else {
             uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
-            if (((caps >> 20) & 0xF) != AW_TYPE_OUTPUT)
+            if (((caps >> 20) & 0xF) != AW_TYPE_OUTPUT || isDigitalWidget(caps))
                 continue;
         }
         *index = (uint8_t)i;
@@ -476,7 +485,7 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         if (((caps >> 20) & 0xF) != AW_TYPE_PIN)
             continue;
         uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
-        if (!(pincap & (1u << 4)))
+        if (!(pincap & (1u << 4)) || isDigitalPin(caps, pincap))
             continue;
         uint32_t cfg = sendVerb(codecAddr, nid, VERB_GET_CONFIG_DEFAULT, 0);
         if ((cfg >> 30) == 1)
@@ -508,18 +517,19 @@ bool RavynHDAudio::programWidgets(uint8_t codecAddr, uint16_t afgNid)
         for (uint16_t nid = startNid; nid < startNid + numNodes; nid++) {
             uint32_t caps = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_AUDIO_WIDGET_CAP);
             uint32_t type = (caps >> 20) & 0xF;
-            if (type == AW_TYPE_OUTPUT && !dacNid) {
+            if (type == AW_TYPE_OUTPUT && !dacNid && !isDigitalWidget(caps)) {
                 dacNid = nid;
             } else if (type == AW_TYPE_PIN && !pinNid) {
                 uint32_t pincap = sendVerb(codecAddr, nid, VERB_GET_PARAM, PARAM_PIN_CAP);
-                if (pincap & (1u << 4))   // Output Capable
+                if ((pincap & (1u << 4)) && !isDigitalPin(caps, pincap))   // analog, Output Capable
                     pinNid = nid;
             }
         }
     }
 
     if (!dacNid || !pinNid) {
-        IOLog("RavynHDAudio: no DAC/output-pin pair found (dac=0x%x pin=0x%x)\n", dacNid, pinNid);
+        // an hdmi-only codec ends here, initHardware tries the next codec and gives up when none is analog
+        IOLog("RavynHDAudio: no analog DAC/output-pin pair found (dac=0x%x pin=0x%x)\n", dacNid, pinNid);
         return false;
     }
 
@@ -857,7 +867,12 @@ bool RavynHDAudio::initHardware(IOService *provider)
         }
     }
     if (!codecFound) {
-        IOLog("RavynHDAudio: no usable codec found (STATESTS=0x%x)\n", statests);
+        // a gpu's display audio function, or a controller with only hdmi codecs: nothing to play on. Stop the
+        // ring dma and leave the controller in reset so nothing writes to the rings after this object goes
+        IOLog("RavynHDAudio: no analog codec found (STATESTS=0x%x), not attaching\n", statests);
+        wreg8(HDA_CORBCTL, 0);
+        wreg8(HDA_RIRBCTL, 0);
+        wreg32(HDA_GCTL, reg32(HDA_GCTL) & ~1u);
         return false;
     }
 
