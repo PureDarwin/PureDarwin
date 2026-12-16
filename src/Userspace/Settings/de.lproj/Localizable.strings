@@ -98,7 +98,6 @@
 "Appearance" = "Erscheinungsbild";
 
 /* No comment provided by engineer. */
-"Theme, wallpaper and dock" = "Design, Hintergrundbild und Dock";
 
 /* No comment provided by engineer. */
 "Account" = "Account";
@@ -832,3 +831,21 @@
 
 /* Displays, font smoothing */
 "Applies to apps opened from now on." = "Gilt für Apps, die ab jetzt geöffnet werden.";
+
+/* Desktop & Wallpaper */
+"Theme and dock" = "Design und Dock";
+"Desktop & Wallpaper" = "Schreibtisch & Hintergrundbild";
+"Picture, layout and colour" = "Bild, Anordnung und Farbe";
+"Fill Screen" = "Bildschirm fuellen";
+"Fit to Screen" = "An Bildschirm anpassen";
+"Stretch to Fill Screen" = "Auf Bildschirmgroesse dehnen";
+"Centre" = "Zentriert";
+"Tile" = "Kacheln";
+"Colour Only" = "Nur Farbe";
+"Choose..." = "Auswaehlen...";
+"Any picture file" = "Eine beliebige Bilddatei";
+"Layout" = "Anordnung";
+"Picture" = "Bild";
+"Colour" = "Farbe";
+"%@ is not a picture Settings can read." = "%@ ist kein Bild, das Einstellungen lesen kann.";
+"The colour shows around a fitted or centred picture, and alone with Colour Only." = "Die Farbe erscheint um ein angepasstes oder zentriertes Bild und allein bei Nur Farbe.";

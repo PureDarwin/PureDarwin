@@ -98,7 +98,6 @@
 "Appearance" = "Appearance";
 
 /* No comment provided by engineer. */
-"Theme, wallpaper and dock" = "Theme, wallpaper and dock";
 
 /* No comment provided by engineer. */
 "Account" = "Account";
@@ -832,3 +831,21 @@
 
 /* Displays, font smoothing */
 "Applies to apps opened from now on." = "Applies to apps opened from now on.";
+
+/* Desktop & Wallpaper */
+"Theme and dock" = "Theme and dock";
+"Desktop & Wallpaper" = "Desktop & Wallpaper";
+"Picture, layout and colour" = "Picture, layout and colour";
+"Fill Screen" = "Fill Screen";
+"Fit to Screen" = "Fit to Screen";
+"Stretch to Fill Screen" = "Stretch to Fill Screen";
+"Centre" = "Centre";
+"Tile" = "Tile";
+"Colour Only" = "Colour Only";
+"Choose..." = "Choose...";
+"Any picture file" = "Any picture file";
+"Layout" = "Layout";
+"Picture" = "Picture";
+"Colour" = "Colour";
+"%@ is not a picture Settings can read." = "%@ is not a picture Settings can read.";
+"The colour shows around a fitted or centred picture, and alone with Colour Only." = "The colour shows around a fitted or centred picture, and alone with Colour Only.";

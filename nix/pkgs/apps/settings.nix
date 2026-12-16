@@ -27,6 +27,8 @@ stdenv.mkDerivation {
     common="-isysroot $SDK -mmacosx-version-min=26.5 -D_DARWIN_C_SOURCE -fno-stack-protector -O2"
 
     mkdir -p objs png
+    # the desktop picture settings and drawing the Dock uses, so all three agree
+    cp ${../../../src/Userspace/Dock/PDDesktopPicture.h} PDDesktopPicture.h
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}

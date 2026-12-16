@@ -11,6 +11,7 @@
 #import "PDWiFiUI.h"
 #import "AccountSheet.h"
 #import "SoundPane.h"
+#import "PDDesktopPicture.h"
 #include "pdaccounts_client.h"
 #include <errno.h>
 #include <math.h>
@@ -284,7 +285,8 @@ static NSColor *accent(void)
 static NSArray *sections(void)
 {
     return @[
-        @[ NSLocalizedString(@"You", @""), @[ @[ @"appearance", NSLocalizedString(@"Appearance", @""), NSLocalizedString(@"Theme, wallpaper and dock", @""), @"pref-display" ],
+        @[ NSLocalizedString(@"You", @""), @[ @[ @"appearance", NSLocalizedString(@"Appearance", @""), NSLocalizedString(@"Theme and dock", @""), @"pref-display" ],
+                      @[ @"wallpaper", NSLocalizedString(@"Desktop & Wallpaper", @""), NSLocalizedString(@"Picture, layout and colour", @""), @"pref-display" ],
                       @[ @"users", NSLocalizedString(@"Users & Groups", @""), NSLocalizedString(@"Accounts and passwords", @""), @"pref-user" ] ] ],
         @[ NSLocalizedString(@"System", @""), @[ @[ @"boot", NSLocalizedString(@"Startup & Boot", @""), NSLocalizedString(@"Boot args and disk", @""), @"settings" ],
                          @[ @"services", NSLocalizedString(@"Services", @""), NSLocalizedString(@"launchd daemons", @""), @"terminal" ],
@@ -777,8 +779,7 @@ static void drawCapsule(NSRect b, BOOL primary)
 // the wallpaper behind the banner is pinned to the screen, so it lines up with the desktop around the window
 - (void)drawBanner:(NSRect)r
 {
-    NSString *name = PDPref(PDDockDomain, @"DesktopPicture") ?: @"Sunset";
-    NSString *path = [name isAbsolutePath] ? name : [NSString stringWithFormat:@"/System/Library/Desktop Pictures/%@.jpg", name];
+    NSString *path = PDDesktopPicturePath(PDPref(PDDockDomain, @"DesktopPicture"));
     NSRect screen = [[NSScreen mainScreen] frame], win = [[self window] frame];
     NSRect pinned = NSMakeRect(NSMinX(screen) - NSMinX(win), NSMaxY(win) - NSMaxY(screen), NSWidth(screen), NSHeight(screen));
     NSDictionary *white = attrs(@"Inter-Regular", 12, [NSColor colorWithCalibratedWhite:1 alpha:0.92]);
@@ -788,10 +789,10 @@ static void drawCapsule(NSRect b, BOOL primary)
 
     [NSGraphicsContext saveGraphicsState];
     [NSBezierPath clipRect:r];
-    [rgb(0xd9, 0x77, 0x5a) setFill];
+    [PDDesktopColorNamed(PDPref(PDDockDomain, @"DesktopColor")) setFill];
     NSRectFill(r);
     // the picture is decoded and scaled off the main thread, until then the banner shows its tint alone
-    NSImage *picture = bannerPicture(path, screen.size, self);
+    NSImage *picture = path != nil ? bannerPicture(path, screen.size, self) : nil;
 
     if (picture != nil)
         drawPinned(picture, pinned, r);
@@ -890,7 +891,6 @@ static void drawCapsule(NSRect b, BOOL primary)
 - (CGFloat)drawAppearanceAt:(CGFloat)y
 {
     NSString *look = PDGlobalPref(@"AppleInterfaceStyle") ? @"dark" : [PDGlobalPref(@"AppleInterfaceStyleSwitchesAutomatically") boolValue] ? @"auto" : @"light";
-    NSString *wall = PDPref(PDDockDomain, @"DesktopPicture") ?: @"Sunset";
     CGFloat size = PDPref(PDDockDomain, @"TileSize") ? [PDPref(PDDockDomain, @"TileSize") doubleValue] : 48;
     BOOL magnify = PDPref(PDDockDomain, @"Magnify") ? [PDPref(PDDockDomain, @"Magnify") boolValue] : YES;
 
@@ -977,35 +977,6 @@ static void drawCapsule(NSRect b, BOOL primary)
         }],
     ] at:y];
 
-    y = [self title:NSLocalizedString(@"Wallpaper", @"") at:y];
-    y = [self card:@[
-        [self row:126 draw:^(NSRect r) {
-            NSArray *walls = @[ NSLocalizedString(@"Sunset", @""), NSLocalizedString(@"Lagoon", @""), NSLocalizedString(@"Dusk", @""), NSLocalizedString(@"Graphite", @"") ];
-            CGFloat gap = 10, w = floor((NSWidth(r) - 24 - 3 * gap) / 4);
-
-            for (NSUInteger i = 0; i < [walls count]; i++) {
-                NSRect t = NSMakeRect(NSMinX(r) + 12 + i * (w + gap), NSMinY(r) + 12, w, NSHeight(r) - 24);
-                NSString *name = walls[i];
-
-                if ([wall isEqualToString:name]) {
-                    [accent() setFill];
-                    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(t, -3, -3) xRadius:9 yRadius:9] fill];
-                }
-                [NSGraphicsContext saveGraphicsState];
-                [[NSBezierPath bezierPathWithRoundedRect:t xRadius:7 yRadius:7] addClip];
-                // the small copies Dock installs, decoding four full pictures would stall every redraw
-                drawFilled(image([NSString stringWithFormat:@"/System/Library/Desktop Pictures/.thumbnails/%@.jpg", name]), t);
-                [NSGraphicsContext restoreGraphicsState];
-                [self hit:t block:^(NSPoint p, BOOL dragging) {
-                    if (dragging)
-                        return;
-                    PDSetPref(PDDockDomain, @"DesktopPicture", name);
-                    [self setNeedsDisplay:YES];
-                }];
-            }
-        }],
-    ] at:y];
-
     y = [self title:NSLocalizedString(@"Dock", @"") at:y];
     y = [self card:@[
         [self sliderRow:NSLocalizedString(@"Size", @"") value:(size - 32) / 40 change:^(CGFloat v, BOOL dragging) {
@@ -1019,6 +990,186 @@ static void drawCapsule(NSRect b, BOOL primary)
     ] at:y];
     if (![look isEqualToString:@"light"])
         y = [self lead:NSLocalizedString(@"Dark mode is saved, apps draw it once AppKit has a dark appearance.", @"") at:y];
+    return y;
+}
+
+// ---- Desktop & Wallpaper: the keys PDDesktopPicture.h describes, the Dock and Finder redraw on PDSetPref's notification ----
+
+// the bundled pictures by name, from the folder so a new one shows up without a code change
+static NSArray *bundledPictures(void)
+{
+    NSMutableArray *names = [NSMutableArray array];
+
+    for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:PDDesktopPicturesDir error:NULL]) {
+        if ([[f pathExtension] isEqualToString:@"jpg"] && ![f hasPrefix:@"."])
+            [names addObject:[f stringByDeletingPathExtension]];
+    }
+    // the default first, the rest by name
+    [names sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        if ([a isEqualToString:PDDesktopDefaultPicture] != [b isEqualToString:PDDesktopDefaultPicture])
+            return [a isEqualToString:PDDesktopDefaultPicture] ? NSOrderedAscending : NSOrderedDescending;
+        return [a compare:b];
+    }];
+    return names;
+}
+
+// a small copy to draw a choice with, the hidden thumbnail for a bundled picture, else the file itself
+static NSImage *pictureThumb(NSString *name)
+{
+    NSString *thumb;
+
+    if (PDDesktopPictureIsNone(name))
+        return nil;
+    if ([name isAbsolutePath])
+        return image(name);
+    thumb = [NSString stringWithFormat:@"%@/.thumbnails/%@.jpg", PDDesktopPicturesDir, name];
+    return [[NSFileManager defaultManager] fileExistsAtPath:thumb] ? image(thumb) : image(PDDesktopPicturePath(name));
+}
+
+static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC, 0x2F6FDB, 0x2E8B6E, 0x7A4FB5, 0xB8484F };
+
+- (void)chooseWallpaperFile
+{
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+
+    [panel setAllowedFileTypes:[NSImage imageFileTypes]];
+    [panel setAllowsMultipleSelection:NO];
+    [panel setCanChooseDirectories:NO];
+    if ([panel runModal] == NSOKButton && [[panel filenames] count] > 0) {
+        NSString *path = [[panel filenames] objectAtIndex:0];
+
+        // one the desktop cannot decode would leave only the colour, so say so instead
+        if ([[[NSImage alloc] initWithContentsOfFile:path] autorelease] == nil)
+            [self setMessage:[NSString stringWithFormat:NSLocalizedString(@"%@ is not a picture Settings can read.", @""), [path lastPathComponent]]];
+        else
+            PDSetPref(PDDockDomain, @"DesktopPicture", path);
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (CGFloat)drawWallpaperAt:(CGFloat)y
+{
+    NSString *wall = PDPref(PDDockDomain, @"DesktopPicture");
+    NSString *modeName = PDPref(PDDockDomain, @"DesktopPictureMode");
+    NSString *colorName = PDPref(PDDockDomain, @"DesktopColor");
+    PDDesktopMode mode = PDDesktopModeNamed(modeName);
+    NSColor *color = PDDesktopColorNamed(colorName);
+    NSMutableArray *choices = [[bundledPictures() mutableCopy] autorelease];
+    NSArray *modeTitles = @[ NSLocalizedString(@"Fill Screen", @""), NSLocalizedString(@"Fit to Screen", @""), NSLocalizedString(@"Stretch to Fill Screen", @""),
+                             NSLocalizedString(@"Centre", @""), NSLocalizedString(@"Tile", @"") ];
+    NSRect screen = [[NSScreen mainScreen] frame];
+    CGFloat aspect = NSWidth(screen) > 0 && NSHeight(screen) > 0 ? NSHeight(screen) / NSWidth(screen) : 0.625;
+    NSUInteger cols = 4, rows;
+
+    if (![wall isKindOfClass:[NSString class]] || [wall length] == 0)
+        wall = PDDesktopDefaultPicture;
+    // a chosen file gets a tile of its own ahead of None, the colour alone
+    if ([wall isAbsolutePath])
+        [choices addObject:wall];
+    [choices addObject:@"None"];
+    rows = ([choices count] + cols - 1) / cols;
+
+    // how the desktop looks, drawn the way the Dock draws it at the screen's shape
+    y = [self card:@[
+        [self row:186 draw:^(NSRect r) {
+            CGFloat h = NSHeight(r) - 24, w = floor(h / aspect);
+            NSRect p = NSMakeRect(NSMidX(r) - w / 2, NSMinY(r) + 12, w, h);
+            NSImage *thumb = pictureThumb(wall), *shown = nil;
+
+            if (thumb != nil) {
+                // the thumbnail stands in for the full picture, sized as the picture would be on this screen
+                NSSize full = [thumb size];
+                CGFloat k = NSWidth(screen) > 0 ? w / NSWidth(screen) : 1;
+
+                if (![wall isAbsolutePath])
+                    full = NSMakeSize(full.width * 8, full.height * 8);
+                shown = [[thumb copy] autorelease];
+                [shown setSize:NSMakeSize(full.width * k, full.height * k)];
+            }
+            [NSGraphicsContext saveGraphicsState];
+            [[NSBezierPath bezierPathWithRoundedRect:p xRadius:6 yRadius:6] addClip];
+            PDDesktopDraw(shown, mode, color, p, p, YES);
+            [NSGraphicsContext restoreGraphicsState];
+            [[NSColor colorWithCalibratedWhite:0 alpha:0.15] setStroke];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(p, 0.5, 0.5) xRadius:6 yRadius:6] stroke];
+        }],
+    ] at:y];
+
+    y = [self title:NSLocalizedString(@"Wallpaper", @"") at:y];
+    y = [self card:@[
+        [self row:rows * 96 + 12 draw:^(NSRect r) {
+            CGFloat gap = 10, w = floor((NSWidth(r) - 24 - (cols - 1) * gap) / cols);
+            NSDictionary *a = attrs(@"Inter-Regular", 11, rgb(0x4a, 0x4a, 0x4a));
+
+            for (NSUInteger i = 0; i < [choices count]; i++) {
+                NSString *name = choices[i];
+                NSRect t = NSMakeRect(NSMinX(r) + 12 + (i % cols) * (w + gap), NSMinY(r) + 12 + (i / cols) * 96, w, 64);
+                NSString *label = PDDesktopPictureIsNone(name) ? NSLocalizedString(@"Colour Only", @"")
+                    : [name isAbsolutePath] ? [name lastPathComponent] : NSLocalizedString(name, @"");
+                BOOL on = PDDesktopPictureIsNone(name) ? PDDesktopPictureIsNone(wall) : [wall isEqualToString:name];
+
+                if (on) {
+                    [accent() setFill];
+                    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(t, -3, -3) xRadius:9 yRadius:9] fill];
+                }
+                [NSGraphicsContext saveGraphicsState];
+                [[NSBezierPath bezierPathWithRoundedRect:t xRadius:7 yRadius:7] addClip];
+                [color setFill];
+                NSRectFill(t);
+                drawFilled(pictureThumb(name), t);
+                [NSGraphicsContext restoreGraphicsState];
+                [fitted(label, a, w) drawAtPoint:NSMakePoint(NSMinX(t), NSMaxY(t) + 5) withAttributes:a];
+                [self hit:t block:^(NSPoint p, BOOL dragging) {
+                    if (dragging)
+                        return;
+                    PDSetPref(PDDockDomain, @"DesktopPicture", name);
+                    [self setNeedsDisplay:YES];
+                }];
+            }
+        }],
+        [self buttonRow:NSLocalizedString(@"Choose...", @"") note:NSLocalizedString(@"Any picture file", @"") action:^{
+            [self chooseWallpaperFile];
+        }],
+    ] at:y];
+
+    y = [self title:NSLocalizedString(@"Layout", @"") at:y];
+    y = [self card:@[
+        [self popupRow:NSLocalizedString(@"Picture", @"") items:modeTitles selected:mode pick:^(NSUInteger i) {
+            PDSetPref(PDDockDomain, @"DesktopPictureMode", i == PDDesktopFill ? nil : PDDesktopModeNames()[i]);
+            [self setNeedsDisplay:YES];
+        }],
+        [self row:ROW_MIN draw:^(NSRect r) {
+            NSUInteger n = sizeof(desktopColors) / sizeof(desktopColors[0]);
+            NSString *current = [colorName isKindOfClass:[NSString class]] ? ([colorName hasPrefix:@"#"] ? colorName : [@"#" stringByAppendingString:colorName]) : PDDesktopDefaultColor;
+            CGFloat x = NSMaxX(r) - 12 - n * 16 - (n - 1) * 8;
+
+            [self drawLabel:NSLocalizedString(@"Colour", @"") sub:nil in:NSMakeRect(NSMinX(r) + 12, NSMinY(r), 200, NSHeight(r)) code:NO];
+            for (NSUInteger i = 0; i < n; i++) {
+                NSString *hex = [NSString stringWithFormat:@"#%06X", desktopColors[i]];
+                NSColor *c = PDDesktopColorNamed(hex);
+                NSRect dot = NSMakeRect(x, NSMidY(r) - 8, 16, 16);
+
+                if ([hex caseInsensitiveCompare:current] == NSOrderedSame) {
+                    [c setFill];
+                    [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, -3, -3)] fill];
+                    [[NSColor whiteColor] setFill];
+                    [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, -1.5, -1.5)] fill];
+                }
+                [c setFill];
+                [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+                [[NSColor colorWithCalibratedWhite:0 alpha:0.15] setStroke];
+                [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, 0.5, 0.5)] stroke];
+                [self hit:NSInsetRect(dot, -3, -3) block:^(NSPoint p, BOOL dragging) {
+                    if (dragging)
+                        return;
+                    PDSetPref(PDDockDomain, @"DesktopColor", i == 0 ? nil : hex);
+                    [self setNeedsDisplay:YES];
+                }];
+                x += 16 + 8;
+            }
+        }],
+    ] at:y];
+    y = [self lead:NSLocalizedString(@"The colour shows around a fitted or centred picture, and alone with Colour Only.", @"") at:y];
     return y;
 }
 
@@ -2167,6 +2318,8 @@ static double pointerSpeedHeld = 0;
     y += 18;
     if ([_pane isEqualToString:@"appearance"])
         return [self drawAppearanceAt:y];
+    if ([_pane isEqualToString:@"wallpaper"])
+        return [self drawWallpaperAt:y];
     if ([_pane isEqualToString:@"users"])
         return [self drawUsersAt:y];
     if ([_pane isEqualToString:@"boot"])
