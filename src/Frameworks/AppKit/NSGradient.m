@@ -148,7 +148,9 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
    CGFunctionCallbacks callbacks = { 0, evaluate, NULL }; 
    CGFunctionRef function = CGFunctionCreate(self, 1, NULL, _numberOfComponents, NULL, &callbacks);
    CGColorSpaceRef colorSpace = [_colorSpace CGColorSpace];
-   CGShadingRef shading = CGShadingCreateAxial(colorSpace, startingPoint, endingPoint, function, NO, NO);
+   CGShadingRef shading = CGShadingCreateAxial(colorSpace, startingPoint, endingPoint, function,
+       (options & NSGradientDrawsBeforeStartingLocation) ? YES : NO,
+       (options & NSGradientDrawsAfterEndingLocation) ? YES : NO);
    
    CGContextDrawShading(context,shading);
    
@@ -175,52 +177,26 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
    return;
 }
 
-- (void)drawInRect:(NSRect)rect angle:(CGFloat)angle
-{
-	if (_numberOfColors < 2 || 0 == rect.size.width)
-		return;
+- (void)drawInRect:(NSRect)rect angle:(CGFloat)angle {
+   if(_numberOfColors < 2 || NSIsEmptyRect(rect))
+    return;
 
-	CGPoint start; //start coordinate of gradient
-	CGPoint end; //end coordinate of gradient
-	//tanSize is the rectangle size for atan2 operation. It is the size of the rect in relation to the offset start point
-	CGPoint tanSize; 
+   /* The axis runs through the centre of the rect at angle degrees
+    * counterclockwise from +x. The end points sit where the axis meets the
+    * projection of the rect onto it, so the first and last colours reach
+    * the corners and every pixel of the rect is covered. */
+   CGFloat radians = angle * M_PI / 180.0;
+   CGFloat ux = cos(radians), uy = sin(radians);
+   CGFloat half = (rect.size.width * fabs(ux) + rect.size.height * fabs(uy)) / 2.0;
+   NSPoint center = NSMakePoint(NSMidX(rect), NSMidY(rect));
+   NSPoint start = NSMakePoint(center.x - ux * half, center.y - uy * half);
+   NSPoint end = NSMakePoint(center.x + ux * half, center.y + uy * half);
 
-	angle = (CGFloat)fmod(angle, 360);
-	
-	if (angle < 90)
-	{
-		start = CGPointMake(rect.origin.x, rect.origin.y);
-		tanSize = CGPointMake(rect.size.width, rect.size.height);
-	}
-	else if (angle < 180)
-	{
-		start = CGPointMake(rect.origin.x + rect.size.width, rect.origin.y);
-		tanSize = CGPointMake(-rect.size.width, rect.size.height);
-	}
-	else if (angle < 270)
-	{
-		start = CGPointMake(rect.origin.x + rect.size.width, rect.origin.y + rect.size.height);
-		tanSize = CGPointMake(-rect.size.width, -rect.size.height);
-	}
-	else
-	{
-		start = CGPointMake(rect.origin.x, rect.origin.y + rect.size.height);
-		tanSize = CGPointMake(rect.size.width, -rect.size.height);
-	}
-	
-	
-	CGFloat radAngle = angle / 180 * M_PI; //Angle in radians
-	//The trig for this is difficult to describe without an illustration, so I'm attaching an illustration
-	//to Cocotron issue number 438 along with this patch
-	CGFloat distanceToEnd = cos(atan2(tanSize.y,tanSize.x) - radAngle) * sqrt(rect.size.width * rect.size.width + rect.size.height * rect.size.height);
-	end = CGPointMake(cos(radAngle) * distanceToEnd + start.x, sin(radAngle) * distanceToEnd + start.y);
-		
-	CGContextRef context =[[NSGraphicsContext currentContext] graphicsPort];
-	CGContextSaveGState(context);
-	CGContextClipToRect(context, rect);
-    [self drawFromPoint:start toPoint:end options:NSGradientDrawsBeforeStartingLocation|NSGradientDrawsAfterEndingLocation];
-	CGContextRestoreGState(context);
-	
+   CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+   CGContextSaveGState(context);
+   CGContextClipToRect(context, rect);
+   [self drawFromPoint:start toPoint:end options:NSGradientDrawsBeforeStartingLocation|NSGradientDrawsAfterEndingLocation];
+   CGContextRestoreGState(context);
 }
 
 -(void)drawInBezierPath:(NSBezierPath *)path angle:(CGFloat)angle {
@@ -284,8 +260,9 @@ static void evaluate(void *info,const CGFloat *input,CGFloat *output) {
 }
 
 -(NSColor *)interpolatedColorAtLocation:(CGFloat)location {
-   float input[1]={location};
-   float output[4];
+   /* evaluate takes CGFloat, which is double on 64-bit */
+   CGFloat input[1]={location};
+   CGFloat output[4];
    
    evaluate(self,input,output);
 
