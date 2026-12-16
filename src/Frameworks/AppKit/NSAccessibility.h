@@ -72,6 +72,7 @@ APPKIT_EXPORT NSString *const NSAccessibilityModalAttribute;
 APPKIT_EXPORT NSString *const NSAccessibilityProxyAttribute;
 APPKIT_EXPORT NSString *const NSAccessibilityToolbarButtonAttribute;
 APPKIT_EXPORT NSString *const NSAccessibilityZoomButtonAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityFullScreenButtonAttribute;
 
 APPKIT_EXPORT NSString *const NSAccessibilityHorizontalOrientationValue;
 APPKIT_EXPORT NSString *const NSAccessibilityVerticalOrientationValue;

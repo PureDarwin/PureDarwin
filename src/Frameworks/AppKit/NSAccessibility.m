@@ -72,6 +72,7 @@ NSString * const NSAccessibilityModalAttribute=@"NSAccessibilityModalAttribute";
 NSString * const NSAccessibilityProxyAttribute=@"NSAccessibilityProxyAttribute";
 NSString * const NSAccessibilityToolbarButtonAttribute=@"NSAccessibilityToolbarButtonAttribute";
 NSString * const NSAccessibilityZoomButtonAttribute=@"NSAccessibilityZoomButtonAttribute";
+NSString * const NSAccessibilityFullScreenButtonAttribute=@"AXFullScreenButton";
 
 NSString * const NSAccessibilityHorizontalOrientationValue=@"NSAccessibilityHorizontalOrientationValue";
 NSString * const NSAccessibilityVerticalOrientationValue=@"NSAccessibilityVerticalOrientationValue";
