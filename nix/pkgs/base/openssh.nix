@@ -188,9 +188,17 @@ EOF
 # but root, or is group/world writable.
 /bin/mkdir -p /var/empty
 
-if ! test -f /etc/ssh/ssh_host_ed25519_key; then
-    /bin/ssh-keygen -A
-fi
+# A host key that is missing, empty or unreadable (a disk moved between machines, a copy cut short)
+# is replaced: sshd exits with "no hostkeys available" otherwise and never listens.
+/bin/mkdir -p /etc/ssh
+for t in rsa ecdsa ed25519; do
+    k=/etc/ssh/ssh_host_''${t}_key
+    if ! /bin/ssh-keygen -l -f "$k" >/dev/null 2>&1; then
+        echo "pd-sshd: host key $k missing or unreadable, making a new one"
+        /bin/rm -f "$k" "$k.pub"
+    fi
+done
+/bin/ssh-keygen -A || echo "pd-sshd: ssh-keygen -A failed with status $?"
 
 # -D keeps sshd in the foreground so launchd can supervise it; -e sends the log
 # to stderr, which the plist captures, instead of syslog.
