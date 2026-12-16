@@ -201,6 +201,9 @@ present_flipped(struct swc_fb *fb)
 		if (fb->damage_y1 < darwin_fb.pending_y1[i]) darwin_fb.pending_y1[i] = fb->damage_y1;
 		if (fb->damage_y2 > darwin_fb.pending_y2[i]) darwin_fb.pending_y2[i] = fb->damage_y2;
 	}
+	// a flip can return before its vblank, the back buffer may be on screen until then
+	if (framebuffer_acquire_back(back) == 0)
+		return true;
 	if (darwin_fb.previous_buffer_valid[back] && damaged) {
 		first_row = darwin_fb.pending_y1[back];
 		end_row = darwin_fb.pending_y2[back];
@@ -392,6 +395,13 @@ static struct {
 	mach_vm_address_t memory;
 	mach_vm_size_t length;
 	uint32_t width, height, pitch;
+	// what the cpu last wrote, so only changed spans go to the display and it is never read
+	uint32_t *previous;
+	bool previous_valid;
+	// the display's own presenter, for a GL compositor that draws into its flip pair
+	io_connect_t presenter;
+	bool presenter_tried;
+	int front;
 } extra_fb[FB_MAX_EXTRA];
 static int extra_count;
 
@@ -513,7 +523,9 @@ framebuffer_extra_size(int i, uint32_t *width, uint32_t *height)
 	return true;
 }
 
-// a frame for display i, rows of 32-bit pixels copied into its framebuffer
+// a frame for display i, rows of 32-bit pixels copied into its framebuffer. Rows are compared with
+// what was written last in ordinary memory and only the changed span of each row is written, the
+// framebuffer itself is never read
 bool
 framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t width, uint32_t height)
 {
@@ -523,14 +535,106 @@ framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t 
 		width = extra_fb[i].width;
 	if (height > extra_fb[i].height)
 		height = extra_fb[i].height;
-	for (uint32_t y = 0; y < height; y++)
-		memcpy((uint8_t *)(uintptr_t)extra_fb[i].memory + (size_t)y * extra_fb[i].pitch,
-		       (const uint8_t *)pixels + (size_t)y * pitch, (size_t)width * 4);
+	if (!extra_fb[i].previous) {
+		extra_fb[i].previous = malloc((size_t)extra_fb[i].width * extra_fb[i].height * 4);
+		extra_fb[i].previous_valid = false;
+	}
+	uint32_t *shadow = extra_fb[i].previous;
+	bool valid = shadow && extra_fb[i].previous_valid;
+	for (uint32_t y = 0; y < height; y++) {
+		const uint32_t *src = (const uint32_t *)((const uint8_t *)pixels + (size_t)y * pitch);
+		uint32_t *row_previous = shadow ? shadow + (size_t)y * extra_fb[i].width : NULL;
+		uint32_t first = 0, end = width;
+
+		if (valid) {
+			if (!memcmp(row_previous, src, (size_t)width * 4))
+				continue;
+			while (first < end && row_previous[first] == src[first]) first++;
+			while (end > first && row_previous[end - 1] == src[end - 1]) end--;
+		}
+		memcpy((uint8_t *)(uintptr_t)extra_fb[i].memory + (size_t)y * extra_fb[i].pitch + (size_t)first * 4,
+		       src + first, (size_t)(end - first) * 4);
+		if (row_previous)
+			memcpy(row_previous + first, src + first, (size_t)(end - first) * 4);
+	}
+	extra_fb[i].previous_valid = shadow != NULL && width == extra_fb[i].width && height == extra_fb[i].height;
 #if defined(__i386__) || defined(__x86_64__)
 	__asm__ volatile("sfence" ::: "memory");
 #else
 	__sync_synchronize();
 #endif
+	return true;
+}
+
+// display i's flip pair as dma-buf fds, 2 when its presenter exported both, 0 otherwise
+int
+framebuffer_extra_scanout_dmabufs(int i, int *fds, uint32_t *width, uint32_t *height, uint32_t *pitch)
+{
+	uint64_t info[4];
+	uint32_t count = 4;
+
+	if (i < 0 || i >= extra_count)
+		return 0;
+	if (!extra_fb[i].presenter_tried) {
+		extra_fb[i].presenter_tried = true;
+		if (IOServiceOpen(extra_fb[i].service, mach_task_self(), kPresenterType,
+		                  &extra_fb[i].presenter) != KERN_SUCCESS)
+			extra_fb[i].presenter = 0;
+		extra_fb[i].front = 0;
+	}
+	if (!extra_fb[i].presenter ||
+	    IOConnectCallScalarMethod(extra_fb[i].presenter, kPresenterGetInfo, NULL, 0, info, &count) != KERN_SUCCESS ||
+	    count < 4 || info[3] < 2)
+		return 0;
+	for (int b = 0; b < 2; b++) {
+		uint64_t in = (uint64_t)b, out = 0;
+		uint32_t n = 1;
+
+		if (IOConnectCallScalarMethod(extra_fb[i].presenter, kPresenterExport, &in, 1, &out, &n) != KERN_SUCCESS ||
+		    n != 1 || out > INT32_MAX) {
+			if (b == 1)
+				close(fds[0]);
+			return 0;
+		}
+		fds[b] = (int)out;
+	}
+	*width = (uint32_t)info[0];
+	*height = (uint32_t)info[1];
+	*pitch = (uint32_t)info[2];
+	return 2;
+}
+
+int
+framebuffer_extra_back_index(int i)
+{
+	return i >= 0 && i < extra_count && extra_fb[i].presenter ? 1 - extra_fb[i].front : -1;
+}
+
+// waits until display i's last flip is on screen, so the back buffer is no longer scanned out
+bool
+framebuffer_extra_acquire_back(int i, int index)
+{
+	uint64_t in = (uint64_t)index;
+
+	if (i < 0 || i >= extra_count || !extra_fb[i].presenter)
+		return false;
+	kern_return_t result = IOConnectCallScalarMethod(extra_fb[i].presenter, kPresenterAcquire, &in, 1, NULL, NULL);
+	// a presenter whose flips block has no Acquire, its back buffer is always free
+	return result != kIOReturnBusy;
+}
+
+bool
+framebuffer_extra_flip(int i, int index)
+{
+	uint64_t in = (uint64_t)index, out[2];
+	uint32_t count = 2;
+
+	if (i < 0 || i >= extra_count || !extra_fb[i].presenter ||
+	    IOConnectCallScalarMethod(extra_fb[i].presenter, kPresenterFlip, &in, 1, out, &count) != KERN_SUCCESS)
+		return false;
+	extra_fb[i].front = index;
+	// buffer 0 is the one the cpu path maps, what it holds is no longer what the cpu wrote
+	extra_fb[i].previous_valid = false;
 	return true;
 }
 
@@ -671,6 +775,14 @@ void
 framebuffer_finalize(struct swc_fb *fb)
 {
 	(void)fb;
+	for (int i = 0; i < extra_count; i++) {
+		if (extra_fb[i].presenter)
+			IOServiceClose(extra_fb[i].presenter);
+		extra_fb[i].presenter = 0;
+		extra_fb[i].presenter_tried = false;
+		free(extra_fb[i].previous);
+		extra_fb[i].previous = NULL;
+	}
 	close_presenter();
 	free(darwin_fb.previous_pixels);
 	if (darwin_fb.memory && darwin_fb.connection) {
@@ -1049,13 +1161,16 @@ framebuffer_back_index(void)
 int
 framebuffer_acquire_back(int index)
 {
-	if (!darwin_fb.fileport_presenter)
+	if (!darwin_fb.presenter)
 		return 1;
 	uint64_t in = (uint64_t)index;
 	kern_return_t result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterAcquire, &in, 1, NULL, NULL);
 	if (result == KERN_SUCCESS)
 		return 1;
-	return result == kIOReturnBusy ? 0 : -1;
+	if (result == kIOReturnBusy)
+		return 0;
+	// a presenter whose flips block (virtio-gpu, older kernels) has no Acquire, its back buffer is free
+	return darwin_fb.fileport_presenter ? -1 : 1;
 }
 
 void

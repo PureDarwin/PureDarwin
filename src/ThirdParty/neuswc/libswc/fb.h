@@ -74,6 +74,11 @@ bool framebuffer_cursor_image(const uint32_t *pixels, uint32_t width, uint32_t h
 bool framebuffer_cursor_move(int32_t x, int32_t y);
 bool framebuffer_extra_size(int i, uint32_t *width, uint32_t *height);
 bool framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t width, uint32_t height);
+// display i's own flip pair, for a GL compositor that draws straight into it
+int framebuffer_extra_scanout_dmabufs(int i, int *fds, uint32_t *width, uint32_t *height, uint32_t *pitch);
+int framebuffer_extra_back_index(int i);
+bool framebuffer_extra_acquire_back(int i, int index);
+bool framebuffer_extra_flip(int i, int index);
 int framebuffer_modes(struct fb_mode *modes, int max);
 bool framebuffer_set_mode(struct swc_fb *fb, uint32_t mode_id);
 

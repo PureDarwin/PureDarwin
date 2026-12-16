@@ -480,6 +480,8 @@ gpu_publish_render_node(const char *node)
 	fprintf(stderr, "neuswc: clients draw on %s, written to %s\n", node, path);
 }
 
+static void extra_drop_flip_pairs(void);
+
 // the GPU path failed: back to pixman, the scanout back to the framebuffer, and one whole frame
 static void
 gpu_fall_back(const char *why)
@@ -497,6 +499,7 @@ gpu_fall_back(const char *why)
 		pixman_region32_fini(&gpu.pending[1]);
 	}
 	gpu.flip = false;
+	extra_drop_flip_pairs();
 	wld_destroy_renderer(swc_fb.backend.renderer);
 	swc_fb.backend.renderer = pixman;
 	gpu.active = gpu.direct = false;
@@ -599,6 +602,16 @@ static struct {
 	uint32_t *pixels;
 	size_t pitch;
 	uint32_t width, height;
+#ifdef __PUREDARWIN__
+	// GL draws into the display's own flip pair, each buffer owes the damage it has not had yet
+	bool flip, flip_tried;
+	pixman_region32_t pending[2];
+	// where the cursor was drawn last, it is repainted over when it moves
+	bool cursor_shown;
+	int32_t cursor_x, cursor_y;
+	uint32_t cursor_w, cursor_h;
+	uint32_t last_width, last_height;
+#endif
 } extra[FB_MAX_EXTRA];
 static int nextra;
 
@@ -778,6 +791,8 @@ gpu_read_back_only(void)
 {
 	static int only = -1;
 	int nodes = 0;
+	char display_gpu[16], display_node[64];
+	const char *gl_node;
 
 	if (only >= 0)
 		return only;
@@ -788,13 +803,26 @@ gpu_read_back_only(void)
 		if (access(path, F_OK) == 0)
 			nodes++;
 	}
-	if (getenv("ARGON_GFX_READBACK"))
+	if (getenv("ARGON_GFX_READBACK")) {
 		only = 1;
+		return only;
+	}
+	if (getenv("ARGON_GFX_FLIP") || nodes <= 1) {
+		only = 0;
+		return only;
+	}
+	// with several GPUs the flip pair is shared only when GL runs on the GPU that owns it: importing
+	// another GPU's pinned scanout buffer is what amdgpu turned down with EBUSY
+	gl_node = swc_fb.backend.renderer ? wld_gl_renderer_render_node(swc_fb.backend.renderer) : NULL;
+	only = !(gl_node && framebuffer_gpu_pci_id(display_gpu, sizeof(display_gpu)) &&
+	         wld_gl_pci_render_node(display_gpu, display_node, sizeof(display_node)) &&
+	         !strcmp(gl_node, display_node));
+	if (only)
+		fprintf(stderr, "neuswc: %d render nodes and GL on %s, not on the display's GPU, reading GL frames back\n",
+		        nodes, gl_node ? gl_node : "an unknown node");
 	else
-		only = nodes > 1 && !getenv("ARGON_GFX_FLIP");
-	if (only && !getenv("ARGON_GFX_READBACK"))
-		fprintf(stderr, "neuswc: %d render nodes, reading GL frames back instead of sharing the display's buffers\n",
-		        nodes);
+		fprintf(stderr, "neuswc: %d render nodes, GL is on the display's GPU (%s), sharing its flip pair\n",
+		        nodes, gl_node);
 	return only;
 }
 #endif
@@ -1014,7 +1042,118 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 }
 #endif
 
-// an extra display's frame: read back from the GL target or copied from the pixman one, the cursor blended in
+#ifdef __PUREDARWIN__
+// display i's flip pair imported as GL render targets, as gpu_try_flip_pair does for the first display
+static void
+extra_try_flip_pair(int i)
+{
+	int fds[2];
+	uint32_t width, height, pitch;
+
+	extra[i].flip_tried = true;
+	if (gpu_read_back_only() || i + 1 >= WLD_GL_MAX_OUTPUTS)
+		return;
+	if (framebuffer_extra_scanout_dmabufs(i, fds, &width, &height, &pitch) != 2) {
+		fprintf(stderr, "neuswc: display %d did not export its flip pair, reading its frames back\n", i + 1);
+		return;
+	}
+	extra[i].flip = width == extra[i].width && height == extra[i].height &&
+	                wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, fds, 2, width, height, pitch);
+	close(fds[0]);
+	close(fds[1]);
+	if (!extra[i].flip) {
+		fprintf(stderr, "neuswc: GL could not import display %d's flip pair (%ux%u pitch %u)\n", i + 1, width, height,
+		        pitch);
+		return;
+	}
+	pixman_region32_init_rect(&extra[i].pending[0], 0, 0, extra[i].width, extra[i].height);
+	pixman_region32_init_rect(&extra[i].pending[1], 0, 0, extra[i].width, extra[i].height);
+	fprintf(stderr, "neuswc: compositing straight into display %d's flip pair\n", i + 1);
+}
+
+static void
+extra_drop_flip_pair(int i)
+{
+	if (!extra[i].flip)
+		return;
+	extra[i].flip = false;
+	pixman_region32_fini(&extra[i].pending[0]);
+	pixman_region32_fini(&extra[i].pending[1]);
+	wld_gl_set_output_dmabufs(swc_fb.backend.renderer, i + 1, NULL, 0, 0, 0, 0);
+	// the cpu path writes buffer 0, so that one goes back on screen
+	framebuffer_extra_flip(i, 0);
+}
+
+// the CPU composites from now on, every extra display gets its own buffer back
+static void
+extra_drop_flip_pairs(void)
+{
+	for (int i = 0; i < nextra; i++) {
+		extra_drop_flip_pair(i);
+		extra[i].flip_tried = true;
+	}
+}
+
+// the frame's damage on display i, plus where the cursor was and is, NULL damage when all of it changed
+static bool
+extra_damage(int i, struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+             pixman_region32_t *damage)
+{
+	bool whole = !fb_damage.valid || buffer->width != extra[i].last_width || buffer->height != extra[i].last_height;
+
+	if (whole)
+		pixman_region32_init_rect(damage, 0, 0, buffer->width, buffer->height);
+	else {
+		pixman_region32_init(damage);
+		pixman_region32_copy(damage, &fb_damage.region);
+		if (extra[i].cursor_shown)
+			pixman_region32_union_rect(damage, damage, extra[i].cursor_x, extra[i].cursor_y,
+			                           extra[i].cursor_w, extra[i].cursor_h);
+		if (cursor)
+			pixman_region32_union_rect(damage, damage, cursor_x, cursor_y, cursor->width, cursor->height);
+		pixman_region32_intersect_rect(damage, damage, 0, 0, buffer->width, buffer->height);
+	}
+	fb_damage.valid = false;
+	extra[i].last_width = buffer->width;
+	extra[i].last_height = buffer->height;
+	extra[i].cursor_shown = cursor != NULL;
+	if (cursor) {
+		extra[i].cursor_x = cursor_x, extra[i].cursor_y = cursor_y;
+		extra[i].cursor_w = cursor->width, extra[i].cursor_h = cursor->height;
+	}
+	return whole;
+}
+
+// composites display i's damage straight into its back buffer on the GPU and flips it, nothing
+// passes through the CPU
+static bool
+extra_present_flip(int i, struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
+                   pixman_region32_t *damage)
+{
+	int back = framebuffer_extra_back_index(i);
+	pixman_region32_t owed;
+
+	if (back < 0 || buffer->width != extra[i].width || buffer->height != extra[i].height)
+		return false;
+	for (int b = 0; b < 2; b++)
+		pixman_region32_union(&extra[i].pending[b], &extra[i].pending[b], damage);
+	if (!pixman_region32_not_empty(&extra[i].pending[back]))
+		return true;
+	// the last flip has to be on screen before the buffer it replaced is drawn into
+	if (!framebuffer_extra_acquire_back(i, back))
+		return true;
+	pixman_region32_init(&owed);
+	pixman_region32_copy(&owed, &extra[i].pending[back]);
+	enum wld_gl_present_result result = wld_gl_present_output(swc_fb.backend.renderer, i + 1, buffer, cursor,
+	                                                          cursor_x, cursor_y, &owed, back);
+	pixman_region32_fini(&owed);
+	if (result == WLD_GL_PRESENT_FAILED || !framebuffer_extra_flip(i, back))
+		return false;
+	pixman_region32_clear(&extra[i].pending[back]);
+	return true;
+}
+#endif
+
 static bool
 fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 {
@@ -1035,10 +1174,27 @@ fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t ori
 	height = buffer->height < extra[i].height ? buffer->height : extra[i].height;
 #ifdef __PUREDARWIN__
 	if (gpu.active) {
-		if (wld_gl_present_damage(swc_fb.backend.renderer, buffer, cursor, cursor_x, cursor_y, NULL,
-		                          extra[i].pixels, extra[i].pitch) == WLD_GL_PRESENT_FAILED)
-			return false;
-		return framebuffer_extra_present(i, extra[i].pixels, extra[i].pitch, width, height);
+		pixman_region32_t damage;
+		bool whole = extra_damage(i, buffer, cursor, cursor_x, cursor_y, &damage);
+
+		if (!extra[i].flip_tried)
+			extra_try_flip_pair(i);
+		if (extra[i].flip) {
+			bool ok = extra_present_flip(i, buffer, cursor, cursor_x, cursor_y, &damage);
+
+			if (ok) {
+				pixman_region32_fini(&damage);
+				return true;
+			}
+			fprintf(stderr, "neuswc: display %d's flip pair failed, reading its frames back\n", i + 1);
+			extra_drop_flip_pair(i);
+			whole = true;
+		}
+		// only the damage is read back, and only rows that changed are written to the display
+		bool ok = wld_gl_present_damage(swc_fb.backend.renderer, buffer, cursor, cursor_x, cursor_y,
+		                                whole ? NULL : &damage, extra[i].pixels, extra[i].pitch) != WLD_GL_PRESENT_FAILED;
+		pixman_region32_fini(&damage);
+		return ok && framebuffer_extra_present(i, extra[i].pixels, extra[i].pitch, width, height);
 	}
 #endif
 	if (!wld_map(buffer))
