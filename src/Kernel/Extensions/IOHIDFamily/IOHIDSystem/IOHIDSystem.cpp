@@ -2619,6 +2619,17 @@ void IOHIDSystem::updateEventFlags(unsigned flags)
 
 void IOHIDSystem::updateEventFlags(unsigned flags, OSObject * sender)
 {
+    // PC debugger chord: a left or right Windows key (Command here), Shift and the right Alt held together. A PC
+    // keyboard has no Power key for the Mac chord. It is checked here in the keyboard driver's context, before the
+    // event queue, and it fires once each time the chord comes together. PE_enter_debugger does nothing unless the
+    // debug boot-arg allows an NMI (debug=0x144)
+    static bool pcChordDown = false;
+    bool pcChord = (flags & (NX_DEVICELCMDKEYMASK | NX_DEVICERCMDKEYMASK)) && (flags & NX_SHIFTMASK)
+        && (flags & NX_DEVICERALTKEYMASK);
+    if ( pcChord && !pcChordDown )
+        PE_enter_debugger("PC NMI chord");
+    pcChordDown = pcChord;
+
     KeyboardEQElement * keyboardEQElement = (KeyboardEQElement *)IOMalloc(sizeof(KeyboardEQElement));
 
     if ( !keyboardEQElement )
