@@ -68,6 +68,8 @@ stdenv.mkDerivation {
 
   meta = with lib; {
     description = "Real Mach-O migcom + mig.sh, for PureDarwin's own image (not the native host-tool build used during our Nix build)";
+    # tools/mig is Apple's bootstrap_cmds mig: APSL 2.0, each file also keeps its Carnegie Mellon Mach notice
+    license = [ licenses.apsl20 ];
     platforms = platforms.unix;
   };
 }

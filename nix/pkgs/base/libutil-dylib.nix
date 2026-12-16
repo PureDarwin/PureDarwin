@@ -39,4 +39,7 @@ stdenv.mkDerivation {
   '';
 
   dontFixup = true;
+
+  # humanize_number and dehumanize_number from NetBSD, 2-clause BSD
+  meta.license = [ lib.licenses.bsd2 ];
 }
