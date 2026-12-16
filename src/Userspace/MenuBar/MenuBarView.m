@@ -897,6 +897,14 @@ static NSImage *loadImage(NSString *name)
     return NO;
 }
 
+- (void)toggleLookout
+{
+    if (_lookoutWindow != nil && [_lookoutWindow isVisible])
+        [self closeLookout];
+    else
+        [self openLookout:nil];
+}
+
 // editing ends before the panel goes, a hidden field editor left first responder took no keys on the next open
 - (void)closeLookout
 {

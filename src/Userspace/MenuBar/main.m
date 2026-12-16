@@ -27,6 +27,7 @@ uint32_t notify_register_file_descriptor(const char *name, int *notify_fd, int f
 uint32_t notify_set_state(int token, uint64_t state64);
 uint32_t notify_get_state(int token, uint64_t *state64);
 uint32_t notify_cancel(int token);
+uint32_t notify_check(int token, int *check);
 #endif
 #include <execinfo.h>
 #include <errno.h>
@@ -56,6 +57,7 @@ uint32_t notify_cancel(int token);
     NSWindow *_window;
     MenuBarView *_view;
     NSTimer *_clock;
+    int _lookoutToken;
 }
 @end
 
@@ -130,6 +132,20 @@ static void pushWindowStyle(void)
     _clock = [[NSTimer scheduledTimerWithTimeInterval:10 target:_view selector:@selector(tick:)
                                              userInfo:nil repeats:YES] retain];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+
+    // the compositor posts this for Command-Space. notify_check reads shared memory, so a tenth of a
+    // second costs next to nothing
+    if (notify_register_check("org.puredarwin.lookout.toggle", &_lookoutToken) == NOTIFY_STATUS_OK)
+        [NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(checkLookoutShortcut:)
+                                       userInfo:nil repeats:YES];
+}
+
+- (void)checkLookoutShortcut:(NSTimer *)timer
+{
+    int posted = 0;
+
+    if (notify_check(_lookoutToken, &posted) == NOTIFY_STATUS_OK && posted)
+        [_view toggleLookout];
 }
 
 static pid_t clientPID(NSString *client)

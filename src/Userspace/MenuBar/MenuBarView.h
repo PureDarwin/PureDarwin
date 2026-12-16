@@ -32,5 +32,7 @@
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate;
 - (void)setMenuData:(NSDictionary *)menuData;
 - (void)tick:(NSTimer *)timer;
+// Command-Space: opens Lookout, or closes it when it is already up
+- (void)toggleLookout;
 
 @end

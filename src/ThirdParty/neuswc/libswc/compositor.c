@@ -2279,6 +2279,16 @@ handle_terminate(void *data, uint32_t time, uint32_t value, uint32_t state)
 	}
 }
 
+// Command (the Windows key on a PC keyboard) with Space opens Lookout, the menu bar's search, as
+// Spotlight's shortcut does on a Mac. MenuBar watches the notification
+static void
+handle_lookout(void *data, uint32_t time, uint32_t value, uint32_t state)
+{
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		notify_post("org.puredarwin.lookout.toggle");
+	}
+}
+
 static void
 handle_switch_vt(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
@@ -2385,6 +2395,8 @@ compositor_initialize(void)
 
 	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_CTRL | SWC_MOD_ALT,
 	                XKB_KEY_BackSpace, &handle_terminate, NULL);
+
+	swc_add_binding(SWC_BINDING_KEY, SWC_MOD_LOGO, XKB_KEY_space, &handle_lookout, NULL);
 
 	for (keysym = XKB_KEY_XF86Switch_VT_1; keysym <= XKB_KEY_XF86Switch_VT_12;
 	     ++keysym) {
