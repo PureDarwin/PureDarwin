@@ -35,6 +35,9 @@ enum {
 
 static bool gNVMEDebug;
 
+// largest transfer per command, 256 data pages of 4 KiB in one PRP list page
+enum { kNVMEMaxTransfer = 1024 * 1024 };
+
 // a completion is first polled for about 100 us in 1 us steps, most commands finish within that,
 // then once per ms so a slow command doesn't hold the cpu
 enum { kNVMESpinPolls = 100 };
@@ -195,6 +198,8 @@ IONVMEController::start(IOService *provider)
     fProvider->setBusMasterEnable(true);
 
     fQueueDepth = 16;
+    fPageSize = 4096;
+    fMaxTransfer = 4096;
     fNamespaceID = 1;
     fBlockSize = 512;
     fBlockCount = 0;
@@ -267,6 +272,7 @@ IONVMEController::free()
     fCommandLock = NULL;
     fDisk = NULL;
     fAdminSQMem = fAdminCQMem = fIOSQMem = fIOCQMem = fDMAMem = NULL;
+    fPRPListMem = fBounceMem = NULL;
     super::free();
 }
 
@@ -354,6 +360,8 @@ IONVMEController::freeQueues(void)
     if (fIOSQMem) { fIOSQMem->release(); fIOSQMem = NULL; }
     if (fIOCQMem) { fIOCQMem->release(); fIOCQMem = NULL; }
     if (fDMAMem) { fDMAMem->release(); fDMAMem = NULL; }
+    if (fPRPListMem) { fPRPListMem->release(); fPRPListMem = NULL; }
+    if (fBounceMem) { fBounceMem->release(); fBounceMem = NULL; }
     fAdminSQ = NULL; fAdminCQ = NULL; fIOSQ = NULL; fIOCQ = NULL;
     fDMABuffer = NULL; fDMAPhys = 0;
 }
@@ -381,7 +389,10 @@ IONVMEController::enableController(void)
     regWrite64(NVME_REG_ASQ, fAdminSQMem->getPhysicalAddress());
     regWrite64(NVME_REG_ACQ, fAdminCQMem->getPhysicalAddress());
 
-    UInt32 cc = (6U << 16) | (4U << 20) | NVME_CC_EN;
+    // CC.MPS at the smallest page the controller takes, PRP entries and MDTS count in that page
+    UInt32 mpsmin = (UInt32)((regRead64(NVME_REG_CAP) >> 48) & 0xf);
+    fPageSize = 4096U << mpsmin;
+    UInt32 cc = (6U << 16) | (4U << 20) | (mpsmin << 7) | NVME_CC_EN;
     regWrite32(NVME_REG_CC, cc);
     for (UInt32 i = 0; i < 5000; i++) {
         UInt32 csts = regRead32(NVME_REG_CSTS);
@@ -408,8 +419,19 @@ IONVMEController::identifyController(void)
     trimCopy(fSerial, sizeof(fSerial), id + 4, 20);
     trimCopy(fModel, sizeof(fModel), id + 24, 40);
     trimCopy(fFirmware, sizeof(fFirmware), id + 64, 8);
-    NVMELog("controller serial='%s' model='%s' fw='%s'",
-            fSerial, fModel, fFirmware);
+
+    // MDTS (byte 77) is a power of two in CAP.MPSMIN pages, 0 means no limit. One PRP list page per
+    // command holds fPageSize / 8 entries, the cap keeps a transfer within one list page
+    UInt8 mdts = id[77];
+    fMaxTransfer = kNVMEMaxTransfer;
+    if (mdts && mdts < 20 && ((UInt64)fPageSize << mdts) < fMaxTransfer)
+        fMaxTransfer = fPageSize << mdts;
+    if (fMaxTransfer < fPageSize)
+        fMaxTransfer = fPageSize;
+    if (!allocTransferBuffers())
+        return false;
+    NVMELog("controller serial='%s' model='%s' fw='%s' mdts=%u page=%u maxTransfer=%u",
+            fSerial, fModel, fFirmware, mdts, fPageSize, fMaxTransfer);
     return true;
 }
 
@@ -526,26 +548,99 @@ IONVMEController::submitIO(NVMeCommand *cmd, UInt32 timeoutMs)
     return kIOReturnTimeout;
 }
 
-IOReturn
-IONVMEController::submitReadWrite(bool write, UInt64 lba, UInt32 nblks,
-                                  void *data, UInt32 bytes)
+bool
+IONVMEController::allocTransferBuffers(void)
 {
-    NVMeCommand cmd;
-    if (!data || bytes == 0 || bytes > 4096 || nblks == 0)
-        return kIOReturnBadArgument;
+    UInt64 mask = ~(UInt64)(fPageSize - 1);
+    fPRPListMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+        (vm_size_t)fQueueDepth * fPageSize, mask);
+    fBounceMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+        fMaxTransfer, mask);
+    if (!fPRPListMem || !fBounceMem) {
+        NVMELog("no memory for PRP lists or the bounce buffer");
+        return false;
+    }
+    return true;
+}
 
-    bcopy(data, fDMABuffer, bytes);
+// PRP1 and PRP2 for bytes at offset in buffer (NVMe base spec, PRP entries and lists). The first
+// entry may start anywhere dword aligned, every later one starts on a page, so each segment but the
+// first has to start on a page and each but the last has to end on one. Returns false when the
+// memory doesn't follow that, the caller then bounces
+bool
+IONVMEController::buildPRPs(IOMemoryDescriptor *buffer, UInt64 offset, UInt32 bytes, UInt32 slot,
+                            UInt64 *prp1, UInt64 *prp2)
+{
+    UInt64 pageMask = fPageSize - 1;
+    UInt32 maxEntries = fPageSize / sizeof(UInt64);
+    UInt64 *list = (UInt64 *)((UInt8 *)fPRPListMem->getBytesNoCopy() + (size_t)slot * fPageSize);
+    UInt64 listPhys = fPRPListMem->getPhysicalSegment((IOByteCount)slot * fPageSize, NULL, 0);
+    UInt64 first = 0;
+    UInt32 n = 0;
+    UInt64 done = 0;
+
+    while (done < bytes) {
+        IOByteCount segLen = 0;
+        addr64_t pa = buffer->getPhysicalSegment(offset + done, &segLen, 0);
+        if (!pa || !segLen) return false;
+        if (segLen > bytes - done) segLen = (IOByteCount)(bytes - done);
+        if (pa & 3) return false;
+        if (done && (pa & pageMask)) return false;
+        if (done + segLen < bytes && ((pa + segLen) & pageMask)) return false;
+
+        UInt64 p = pa, end = pa + segLen;
+        while (p < end) {
+            if (!done && p == pa) {
+                first = p;
+            } else {
+                if (n >= maxEntries) return false;
+                list[n++] = p;
+            }
+            p = (p & ~pageMask) + fPageSize;
+        }
+        done += segLen;
+    }
+
+    *prp1 = first;
+    if (n == 0)
+        *prp2 = 0;
+    else if (n == 1)
+        *prp2 = list[0];
+    else
+        *prp2 = listPhys;
+    return true;
+}
+
+// one read or write command of at most fMaxTransfer bytes, straight from the caller's memory when
+// the PRP rules allow, else through the bounce buffer. Called with fCommandLock held
+IOReturn
+IONVMEController::transferChunk(bool write, UInt64 lba, UInt32 nblks,
+                                IOMemoryDescriptor *buffer, UInt64 offset, UInt32 slot)
+{
+    UInt32 bytes = nblks * fBlockSize;
+    NVMeCommand cmd;
     bzero(&cmd, sizeof(cmd));
+    bool bounce = !buildPRPs(buffer, offset, bytes, slot, &cmd.prp1, &cmd.prp2);
+    if (bounce) {
+        NVMEDebug("bounce lba=%llu blocks=%u", lba, nblks);
+        if (write && buffer->readBytes(offset, fBounceMem->getBytesNoCopy(), bytes) != bytes)
+            return kIOReturnIOError;
+        if (!buildPRPs(fBounceMem, 0, bytes, slot, &cmd.prp1, &cmd.prp2))
+            return kIOReturnInternalError;
+    }
+
     cmd.opc = write ? NVME_IO_WRITE : NVME_IO_READ;
     cmd.nsid = fNamespaceID;
-    cmd.prp1 = fDMAPhys;
     cmd.cdw10 = (UInt32)(lba & 0xffffffffU);
     cmd.cdw11 = (UInt32)(lba >> 32);
     cmd.cdw12 = nblks - 1;
 
     IOReturn ret = submitIO(&cmd, 5000);
-    if (ret == kIOReturnSuccess && !write)
-        bcopy(fDMABuffer, data, bytes);
+    if (ret == kIOReturnSuccess && bounce && !write &&
+        buffer->writeBytes(offset, fBounceMem->getBytesNoCopy(), bytes) != bytes)
+        ret = kIOReturnIOError;
     return ret;
 }
 
@@ -558,31 +653,19 @@ IONVMEController::readWrite(bool write, UInt64 block, UInt64 nblks,
     if (block >= fBlockCount || nblks > (fBlockCount - block))
         return kIOReturnBadArgument;
 
-    IOLockLock(fCommandLock);
-    UInt32 blocksPerCmd = 4096 / fBlockSize;
+    // NLB is 16 bits, so at most 65536 blocks per command whatever MDTS allows
+    UInt32 blocksPerCmd = fMaxTransfer / fBlockSize;
     if (blocksPerCmd == 0) blocksPerCmd = 1;
+    if (blocksPerCmd > 65536) blocksPerCmd = 65536;
 
+    IOLockLock(fCommandLock);
     UInt64 done = 0;
     IOReturn ret = kIOReturnSuccess;
     while (done < nblks) {
         UInt32 cur = (UInt32)((nblks - done) > blocksPerCmd ? blocksPerCmd : (nblks - done));
-        UInt32 bytes = cur * fBlockSize;
-        if (write) {
-            IOByteCount got = buffer->readBytes(bufferOffset + done * fBlockSize,
-                                                fDMABuffer, bytes);
-            if (got != bytes) { ret = kIOReturnIOError; break; }
-        } else {
-            bzero(fDMABuffer, bytes);
-        }
-
-        ret = submitReadWrite(write, block + done, cur, fDMABuffer, bytes);
+        ret = transferChunk(write, block + done, cur, buffer,
+                            bufferOffset + done * fBlockSize, 0);
         if (ret != kIOReturnSuccess) break;
-
-        if (!write) {
-            IOByteCount put = buffer->writeBytes(bufferOffset + done * fBlockSize,
-                                                 fDMABuffer, bytes);
-            if (put != bytes) { ret = kIOReturnIOError; break; }
-        }
         done += cur;
     }
     IOLockUnlock(fCommandLock);

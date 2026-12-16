@@ -79,6 +79,11 @@ private:
     volatile NVMeCompletion *fIOCQ;
     void *fDMABuffer;
     IOPhysicalAddress fDMAPhys;
+    // one PRP list page per command slot, and a bounce buffer for data the PRP rules can't describe
+    IOBufferMemoryDescriptor *fPRPListMem;
+    IOBufferMemoryDescriptor *fBounceMem;
+    UInt32 fPageSize;
+    UInt32 fMaxTransfer;
     UInt16 fNextCID;
     UInt16 fAdminSQTail;
     UInt16 fAdminCQHead;
@@ -96,6 +101,7 @@ private:
 
     bool mapRegisters(void);
     bool allocQueues(void);
+    bool allocTransferBuffers(void);
     void freeQueues(void);
     bool resetController(void);
     bool enableController(void);
@@ -105,7 +111,10 @@ private:
 
     IOReturn submitAdmin(NVMeCommand *cmd, UInt32 timeoutMs, UInt32 *resultOut = NULL);
     IOReturn submitIO(NVMeCommand *cmd, UInt32 timeoutMs);
-    IOReturn submitReadWrite(bool write, UInt64 lba, UInt32 nblks, void *data, UInt32 bytes);
+    bool buildPRPs(IOMemoryDescriptor *buffer, UInt64 offset, UInt32 bytes, UInt32 slot,
+                   UInt64 *prp1, UInt64 *prp2);
+    IOReturn transferChunk(bool write, UInt64 lba, UInt32 nblks,
+                           IOMemoryDescriptor *buffer, UInt64 offset, UInt32 slot);
 
     UInt32 regRead32(UInt32 offset) const;
     UInt64 regRead64(UInt32 offset) const;
