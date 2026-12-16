@@ -799,6 +799,15 @@ let
           "AppleUSBEHCI" "AppleUSBOHCI" "RavynXHCIPort" "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
           "IOGOPFramebuffer" "PDFBSDem" "PDKeyStore" "apfs" "ApfsFileSystemDriver" "hfs" "HFSEncodings" ];
       };
+      # the J2 Pro 2018: the sun50i collection with the msm eMMC and usb, and the boot framebuffer driver that the
+      # stick's collection leaves out (neuswc has no IOFramebuffer to draw on without it)
+      kcArm64J2y18lteBuild = boardKc "sun50i" kernelArm64Sun50iBuild {
+        extraKexts = map (k: "${kextsArm64Build}/System/Library/Extensions/${k}.kext") [ "PDQcomUSB" "PDQcomSDHCI" ];
+        omitKexts = [ "PDTegraSDMMC" "PDTegraUSB" "PDPowerVR" "PDSun60iDisplay" "PDSun50iSD" "PDTegraXUSB"
+          "PDTegraDisplay" "PDQcomGeniI2C" "PDI2CHID" "PDEcamPCI" "RavynAHCIPort" "IONVMEFamily"
+          "AppleUSBEHCI" "AppleUSBOHCI" "RavynXHCIPort" "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
+          "PDFBSDem" "PDKeyStore" "apfs" "ApfsFileSystemDriver" "hfs" "HFSEncodings" "PDVirtualFramebuffer" ];
+      };
       # the sun50i collection plus the drm layer and nouveau, for the jetson tx1's gm20b
       kcArm64Tegra210Build = boardKc "sun50i" kernelArm64Sun50iBuild {
         extraKexts = [
@@ -2682,6 +2691,7 @@ EOF
       kc-arm64-sun50i = kcArm64Sun50iReleaseBuild;
       kc-arm64-tegra210 = kcArm64Tegra210Build;
       kc-arm64-msm8916 = kcArm64Msm8916Build;
+      kc-arm64-j2y18lte = kcArm64J2y18lteBuild;
       kc-arm64-sun50i-debug = kcArm64Sun50iDebugBuild;
       kc-arm64-sc8280xp = kcArm64Sc8280xpReleaseBuild;
       kc-arm64-sdm670 = kcArm64Sdm670Build;

@@ -2820,6 +2820,12 @@
               inherit pkgs lib system xnu-loader;
               p = allBase;
               configdPackages = imageExtraPackagesArm64Configd;
+            })
+            # the samsung galaxy j2 pro 2018 (msm8917), booted by lk2nd
+            // lib.optionalAttrs (!isDarwin) (import ./nix/msm8917-j2y18lte.nix {
+              inherit pkgs lib system xnu-loader;
+              p = allBase;
+              shellPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build ];
             });
           allBase = {
             iovirtiogpu-kext = kextBuilds.IOVirtIOGPU;
