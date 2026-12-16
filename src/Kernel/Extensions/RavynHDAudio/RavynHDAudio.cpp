@@ -108,6 +108,7 @@ extern "C" boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, i
 // outputs, for a board whose speaker amplifier hangs off a codec gpio instead of a pin's eapd
 static uint32_t gHdaDebug;
 static uint32_t gHdaGpio;
+static uint32_t gHdaHeadroom = 6;
 
 // widget caps bit 9 (hda 7.3.4.6): a digital converter or pin, the hdmi and display port functions of a gpu
 // or a chipset display codec. Pin caps bit 7 is hdmi, bit 24 display port (hda 7.3.4.9). This driver plays
@@ -366,15 +367,28 @@ void RavynHDAudio::setDacAmp()
     sendVerb(fCodecAddr, fDacNid, VERB_SET_AMP_GAIN_MUTE_ID4, 0xB000 | (fMuted ? 0x80 : 0) | (fGain & 0x7F));
 }
 
+// the top of the volume control: the 0 dB step less hda_headroom dB (6 by default), laptop speakers
+// clip with the whole path at 0 dB and a full scale signal, hda_headroom=0 gives the full range back
+static SInt32 dacMaxStep(uint32_t caps)
+{
+    SInt32 offset = caps & 0x7F;
+    SInt32 steps = (caps >> 8) & 0x7F;
+    SInt32 quarterDB = ((caps >> 16) & 0x7F) + 1;
+    SInt32 maxStep = (offset > 0 && offset < steps) ? offset : steps;
+    SInt32 cut = (gHdaHeadroom * 4 + quarterDB / 2) / quarterDB;
+
+    if (cut > maxStep / 2)
+        cut = maxStep / 2;
+    return maxStep - cut;
+}
+
 IOReturn RavynHDAudio::volumeChanged(OSObject *target, IOAudioControl *control, SInt32 oldValue, SInt32 newValue)
 {
     RavynHDAudio *self = OSDynamicCast(RavynHDAudio, target);
 
     if (!self)
         return kIOReturnBadArgument;
-    SInt32 offset = self->fDacAmpCaps & 0x7F;
-    SInt32 steps = (self->fDacAmpCaps >> 8) & 0x7F;
-    SInt32 maxStep = (offset > 0 && offset < steps) ? offset : steps;
+    SInt32 maxStep = dacMaxStep(self->fDacAmpCaps);
     if (newValue < 0)
         newValue = 0;
     else if (newValue > maxStep)
@@ -405,7 +419,11 @@ void RavynHDAudio::addControls(IOAudioEngine *engine)
     SInt32 steps = (fDacAmpCaps >> 8) & 0x7F;
     SInt32 quarterDB = ((fDacAmpCaps >> 16) & 0x7F) + 1;
 
-    SInt32 maxStep = (offset > 0 && offset < steps) ? offset : steps;
+    SInt32 maxStep = dacMaxStep(fDacAmpCaps);
+    if (fGain > maxStep) {
+        fGain = maxStep;
+        setDacAmp();
+    }
     if (maxStep > 0) {
         IOFixed minDB = -(offset * quarterDB) << 14;
         IOFixed maxDB = ((maxStep - offset) * quarterDB) << 14;
@@ -428,8 +446,8 @@ void RavynHDAudio::addControls(IOAudioEngine *engine)
             mute->release();
         }
     }
-    IOLog("RavynHDAudio: dac amp %d steps, 0 dB at %d, %d.%02d dB a step%s\n", (int)steps, (int)offset,
-          (int)(quarterDB / 4), (int)(quarterDB % 4) * 25, (fDacAmpCaps & (1u << 31)) ? ", mute" : "");
+    IOLog("RavynHDAudio: dac amp %d steps, 0 dB at %d, %d.%02d dB a step%s, top step %d (%d dB headroom)\n", (int)steps, (int)offset,
+          (int)(quarterDB / 4), (int)(quarterDB % 4) * 25, (fDacAmpCaps & (1u << 31)) ? ", mute" : "", (int)maxStep, (int)gHdaHeadroom);
 }
 
 // the connection list (hda 7.3.3.3 and 7.3.4.11): four 8-bit entries a response in the short form, two 16-bit
@@ -1062,6 +1080,7 @@ bool RavynHDAudio::initHardware(IOService *provider)
 
     PE_parse_boot_argn("hda_debug", &gHdaDebug, sizeof(gHdaDebug));
     PE_parse_boot_argn("hda_gpio", &gHdaGpio, sizeof(gHdaGpio));
+    PE_parse_boot_argn("hda_headroom", &gHdaHeadroom, sizeof(gHdaHeadroom));
     if (!resetController())
         return false;
     if (!setupCorbRirb())
