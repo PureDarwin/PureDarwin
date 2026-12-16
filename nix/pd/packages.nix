@@ -1487,6 +1487,9 @@ in
   plutil = callPackage ../pkgs/base/plutil.nix {
     appleSdk = pkgs.appleSdk;
   };
+  defaults = callPackage ../pkgs/base/defaults.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   top = callPackage ../pkgs/base/top.nix {
     ncurses = self.ncurses;
     libutilDylib = self.libutilDylib;
