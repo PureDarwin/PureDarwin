@@ -416,6 +416,9 @@ let
     ioreg = pd.ioreg;
     pmset = pd.pmset;
     top = pd.top;
+    # plutil and defaults, PureDarwin's own on CoreFoundation
+    plutil = pd.plutil;
+    defaults = pd.defaults;
     dtrace = pd.dtrace;
     xkbcommon = pd.xkbcommon;
     fastfetch = pd.fastfetch;
@@ -1641,6 +1644,9 @@ let
           # top with the libutil.dylib its humanize_number comes from
           pd.top
           pd.libutilDylib
+          # plutil and defaults on CoreFoundation and CFPreferences
+          pd.plutil
+          pd.defaults
           pd.dtrace
           pd.libzDylib
         ]
