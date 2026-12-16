@@ -1,0 +1,159 @@
+// j2y18lte-puredarwin.dts - Samsung Galaxy J2 Pro 2018 (SM-J250, MSM8917) for PureDarwin, booted by lk2nd
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+//
+// Written for this port, and kept to what PureDarwin reads: xnu-loader builds the cpu, psci, memory, GIC, timer and
+// watchdog nodes from the cpus, psci, memory and interrupt controller below, PDQcomSDHCI binds the eMMC node, and
+// neuswc draws on the framebuffer. No Linux device tree is read or included, so it compiles with dtc alone.
+//
+// The numbers are the MSM8917's register map and interrupt wiring and this phone's memory layout. The eMMC
+// registers, the GIC and the CPU MPIDRs are the same on every MSM8917 board, and the carve-outs below are what lk2nd
+// and the TrustZone leave behind: the build was booted to the Argon desktop on this phone with them, so that is their
+// check, there is no other
+
+/dts-v1/;
+
+/ {
+	model = "Samsung Galaxy J2 Pro 2018 (SM-J250)";
+	compatible = "samsung,j2y18lte", "qcom,msm8917";
+
+	// lk2nd picks a tree by this: the SoC id of the MSM8917, no board id, so any hardware revision matches
+	qcom,msm-id = <0x12f 0x00>;
+
+	interrupt-parent = <&intc>;
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	// the loader reads only the cell sizes here, they have to match the root's
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	// the loader reads a simple-framebuffer that sits directly under the root. lk2nd fills in its address and
+	// geometry when the boot image's cmdline has lk2nd.pass-simplefb, these are the panel's own: 540x960, 3 bytes a pixel
+	framebuffer@90001000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0 0x90001000 0x0 (540 * 960 * 3)>;
+		width = <540>;
+		height = <960>;
+		stride = <(540 * 3)>;
+		format = "r8g8b8";
+	};
+
+	// lk2nd puts the real RAM in here
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x0 0x0>;
+	};
+
+	// the parts of RAM that firmware owns and the kernel must not map or touch
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		// TrustZone's secure apps
+		secure-apps@85b00000 {
+			reg = <0x0 0x85b00000 0x0 0x800000>;
+			no-map;
+		};
+
+		// shared memory with the modem and the RPM
+		smem@86300000 {
+			reg = <0x0 0x86300000 0x0 0x100000>;
+			no-map;
+		};
+
+		firmware@86400000 {
+			reg = <0x0 0x86400000 0x0 0x400000>;
+			no-map;
+		};
+
+		// the modem's view of its filesystem
+		rmtfs@92100000 {
+			reg = <0x0 0x92100000 0x0 0x180000>;
+			no-map;
+		};
+	};
+
+	// four Cortex-A53 in one cluster, whose affinity-1 byte is 1
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x100>;
+			enable-method = "psci";
+		};
+
+		cpu@101 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x101>;
+			enable-method = "psci";
+		};
+
+		cpu@102 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x102>;
+			enable-method = "psci";
+		};
+
+		cpu@103 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a53";
+			reg = <0x103>;
+			enable-method = "psci";
+		};
+	};
+
+	// Samsung's secure monitor answers PSCI over smc
+	psci {
+		compatible = "arm,psci-1.0";
+		method = "smc";
+	};
+
+	// the generic timer's four PPIs: secure physical, non-secure physical, virtual, hypervisor. The GIC numbers the
+	// MSM8917's PPIs from 1 (INTID 16 + n), the 0xf08 is "the four cpus, level, active low"
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 2 0xf08>,
+			     <1 3 0xf08>,
+			     <1 4 0xf08>,
+			     <1 1 0xf08>;
+	};
+
+	soc@0 {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x0 0x0 0x0 0xffffffff>;
+
+		// the GIC-400: distributor, then the cpu interface
+		intc: interrupt-controller@b000000 {
+			compatible = "qcom,msm-qgic2";
+			reg = <0xb000000 0x1000>,
+			      <0xb002000 0x1000>;
+			interrupt-controller;
+			#interrupt-cells = <3>;
+		};
+
+		// the eMMC. lk2nd left its clocks and pins as it used them, PDQcomSDHCI resets the controller and takes it
+		// from there, polled: the interrupts are named for completeness
+		mmc@7824900 {
+			compatible = "qcom,sdhci-msm-v4";
+			reg = <0x7824900 0x500>,
+			      <0x7824000 0x800>;
+			reg-names = "hc", "core";
+			interrupts = <0 123 4>,
+				     <0 138 4>;
+			interrupt-names = "hc_irq", "pwr_irq";
+			bus-width = <8>;
+			non-removable;
+		};
+	};
+};

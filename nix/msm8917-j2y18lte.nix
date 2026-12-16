@@ -3,42 +3,16 @@
 #
 # Same chain as the UZ801 (nix/msm8916-uz801.nix): lk2nd on the stock aboot, then xnu-loader as an arm64 Image with the
 # kernel collection and boot-args in its embedded cpio. The root is an ext4 image written to the phone's userdata
-# partition, so the boot image carries no ramdisk. The board tree is Linux 6.14's msm8917-xiaomi-riva.dts (GPL), read
-# from the kernel.org tarball at build time and never kept in this tree
+# partition, so the boot image carries no ramdisk. The board tree is written for this port, see dt/
 { pkgs, lib, system, xnu-loader, p, shellPackages }:
 
 let
   src = ../src/Boards/msm8917-j2y18lte;
-  linuxSrc = pkgs.fetchurl {
-    url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.14.tar.xz";
-    hash = "sha256-opS2g+exYbsFF7sy7H7R0up2A9+6utE1Fw7RLQDEdnA=";
-  };
 
-  # the board tree is Linux's own qcom/msm8917-xiaomi-riva.dts (GPL-2.0), read from the tarball above and compiled here,
-  # never kept in this tree. The phone has no tree of its own in Linux, so the few things that differ are set with
-  # fdtput on the compiled blob: the model, a root level simple-framebuffer (the loader reads only that one, and lk2nd
-  # fills it in) in place of riva's in /chosen, and no qcom,board-id, which is riva's and would not match this phone
-  dtb = pkgs.runCommand "puredarwin-dtb-msm8917-j2y18lte" { nativeBuildInputs = [ pkgs.xz pkgs.dtc pkgs.stdenv.cc ]; } ''
-    mkdir linux
-    tar -xf ${linuxSrc} --strip-components=1 -C linux --wildcards "*/include/dt-bindings" \
-      "*/include/uapi/linux/input-event-codes.h" "*/arch/arm64/boot/dts/qcom/*" "*/scripts/dtc/include-prefixes"
-    cd linux
-    cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I arch/arm64/boot/dts/qcom \
-      -I scripts/dtc/include-prefixes -I include arch/arm64/boot/dts/qcom/msm8917-xiaomi-riva.dts -o ../board.pre
-    cd ..
+  # the board tree is this port's own (src/Boards/msm8917-j2y18lte/dt), compiled with dtc alone: no Linux tree is read
+  dtb = pkgs.runCommand "puredarwin-dtb-msm8917-j2y18lte" { nativeBuildInputs = [ pkgs.dtc ]; } ''
     mkdir -p $out
-    dtc -I dts -O dtb -q -o $out/board.dtb board.pre
-    fdtput -t s $out/board.dtb / model "Samsung Galaxy J2 Pro 2018 (SM-J250)"
-    fdtput -t s $out/board.dtb / compatible samsung,j2y18lte qcom,msm8917
-    fdtput -d $out/board.dtb / qcom,board-id
-    fdtput -r $out/board.dtb /chosen/framebuffer@90001000
-    fdtput -c $out/board.dtb /framebuffer@90001000
-    fdtput -t s $out/board.dtb /framebuffer@90001000 compatible simple-framebuffer
-    fdtput -t x $out/board.dtb /framebuffer@90001000 reg 0x0 0x90001000 0x0 $(printf '0x%x' $((540 * 960 * 3)))
-    fdtput -t i $out/board.dtb /framebuffer@90001000 width 540
-    fdtput -t i $out/board.dtb /framebuffer@90001000 height 960
-    fdtput -t i $out/board.dtb /framebuffer@90001000 stride $((540 * 3))
-    fdtput -t s $out/board.dtb /framebuffer@90001000 format r8g8b8
+    dtc -I dts -O dtb -Wno-unit_address_vs_reg -o $out/board.dtb ${src}/dt/j2y18lte-puredarwin.dts
   '';
 
   # the root is userdata, GPT entry 48 (disk0s48). pdemmcwritefrom opens PDQcomSDHCI's write fence at userdata's
