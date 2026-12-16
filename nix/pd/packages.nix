@@ -1484,6 +1484,9 @@ in
   pmset = callPackage ../pkgs/base/pmset.nix {
     appleSdk = pkgs.appleSdk;
   };
+  plutil = callPackage ../pkgs/base/plutil.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   top = callPackage ../pkgs/base/top.nix {
     ncurses = self.ncurses;
     libutilDylib = self.libutilDylib;
