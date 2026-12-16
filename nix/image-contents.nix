@@ -2757,6 +2757,20 @@ EOF
         extraPackages = old.extraPackages ++ [ pd.appkit-dev-bundle ];
         imageFileName = "puredarwin-wayland-dev.img";
       });
+      # image-wayland without wine and web.app (webkitgtk)
+      image-wayland-smallpkgs = imageWaylandBuild.override (old: {
+        extraPackages = builtins.filter (p: !(builtins.elem p [
+          pd.wine pd.cabextract pd.winetricks pd.dxvk pd.webkitgtk pd.web
+        ])) old.extraPackages;
+        imageFileName = "puredarwin-wayland-smallpkgs.img";
+      });
+      # image-wayland-smallpkgs plus appkit's sources and recipe, dev only
+      image-wayland-smallpkgs-dev = imageWaylandBuild.override (old: {
+        extraPackages = builtins.filter (p: !(builtins.elem p [
+          pd.wine pd.cabextract pd.winetricks pd.dxvk pd.webkitgtk pd.web
+        ])) old.extraPackages ++ [ pd.appkit-dev-bundle ];
+        imageFileName = "puredarwin-wayland-smallpkgs-dev.img";
+      });
       image-wayland-minimal = imageWaylandMinimalBuild;
       image-installer = imageInstallerBuild;
       iso-installer = isoInstallerBuild;
