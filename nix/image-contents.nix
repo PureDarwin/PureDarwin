@@ -885,6 +885,7 @@ let
           "${kextsArm64Build}/System/Library/Extensions/PDQcomSCMI.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomTsens.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomSPMI.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQcomUCSI.kext"
         ];
         omitKexts = [
           "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"

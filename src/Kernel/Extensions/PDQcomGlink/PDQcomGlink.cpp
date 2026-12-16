@@ -596,9 +596,7 @@ PDQcomGlink::onData(uint32_t rcid, uint32_t iid, bool cont)
 	if (ch == NULL) {
 		IOLog("PDQcomGlink: data for unknown rcid %u dropped\n", rcid);
 	} else if (left == 0 && !cont) {
-		if (ch->fn != NULL)
-			ch->fn(ch->ctx, buf, chunk);
-		else
+		if (!deliver(ch, buf, chunk))
 			IOLog("PDQcomGlink: \"%s\": %u bytes, no receiver\n", ch->name, chunk);
 	} else {
 		if (!cont) {
@@ -614,8 +612,7 @@ PDQcomGlink::onData(uint32_t rcid, uint32_t iid, bool cont)
 		}
 		done = left == 0;
 		if (done && ch->chunk != NULL) {
-			if (ch->fn != NULL)
-				ch->fn(ch->ctx, ch->chunk, ch->chunkLen);
+			deliver(ch, ch->chunk, ch->chunkLen);
 			IOFreeData(ch->chunk, ch->chunkCap);
 			ch->chunk = NULL;
 			ch->chunkLen = ch->chunkCap = 0;
@@ -744,6 +741,41 @@ PDQcomGlink::glinkPoll(void)
 	}
 }
 
+static void logReceive(void *ctx, const uint8_t *data, uint32_t len);
+
+// Each client on a shared channel gets every message and keeps the ones for its owner id.
+// The first real client takes the place of the log listener.
+void
+PDQcomGlink::addListener(Channel *ch, RecvFn fn, void *ctx)
+{
+	unsigned i;
+
+	for (i = 0; i < kMaxListeners; i++) {
+		if (ch->fn[i] == NULL || ch->fn[i] == logReceive || (ch->fn[i] == fn && ch->ctx[i] == ctx))
+			break;
+	}
+	if (i == kMaxListeners) {
+		IOLog("PDQcomGlink: \"%s\" has %u listeners, one more is refused\n", ch->name, kMaxListeners);
+		return;
+	}
+	ch->fn[i] = fn;
+	ch->ctx[i] = ctx;
+}
+
+bool
+PDQcomGlink::deliver(Channel *ch, const uint8_t *data, uint32_t len)
+{
+	bool any = false;
+
+	for (unsigned i = 0; i < kMaxListeners; i++) {
+		if (ch->fn[i] != NULL) {
+			ch->fn[i](ch->ctx[i], data, len);
+			any = true;
+		}
+	}
+	return any;
+}
+
 IOReturn
 PDQcomGlink::open(const char *name, RecvFn fn, void *ctx, void **handle)
 {
@@ -757,8 +789,7 @@ PDQcomGlink::open(const char *name, RecvFn fn, void *ctx, void **handle)
 		ch = allocChannel(name);
 	if (ch != NULL) {
 		ch->wanted = true;
-		ch->fn = fn;
-		ch->ctx = ctx;
+		addListener(ch, fn, ctx);
 		if (fGlinkUp && ch->remoteOpen)
 			sendOpen(ch);
 	}
