@@ -452,6 +452,8 @@ let
     swift-foundation = pd.swiftFoundation;
     swift-foundation-overlay = pd.swiftFoundationOverlay;
     # libswiftCoreGraphics and libswiftAppKit, which Swift apps link
+    # elftrans, which runs Linux x86_64 ELF programs
+    elftrans = pd.elftrans;
     swift-frameworks = pd.swiftFrameworks;
     # SwiftUI and AppIntents, which the minimal images already carry and SwiftUI apps link
     swiftui = pd.swiftui;
@@ -1619,6 +1621,8 @@ let
           pd.appintents
           pd.cryptokit
           pd.swiftSystem
+          # elftrans, which runs Linux x86_64 ELF programs
+          pd.elftrans
           pd.tzdata
           pd.audiotoolbox
           pd.openal
