@@ -452,6 +452,9 @@ let
     swift-foundation-overlay = pd.swiftFoundationOverlay;
     # libswiftCoreGraphics and libswiftAppKit, which Swift apps link
     swift-frameworks = pd.swiftFrameworks;
+    # SwiftUI and AppIntents, which the minimal images already carry and SwiftUI apps link
+    swiftui = pd.swiftui;
+    appintents = pd.appintents;
     # CryptoKit.framework, the hash functions the Xcode toolchain links
     cryptokit = pd.cryptokit;
     # libswiftSystem, FilePath and the like, which plutil links
