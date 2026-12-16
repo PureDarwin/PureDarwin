@@ -418,7 +418,16 @@ IOReturn
 RavynXHCIMassStorageDisk::doSynchronize(UInt64 block, UInt64 nblks,
                                         IOStorageSynchronizeOptions options)
 {
-    // no SYNCHRONIZE CACHE yet, bulk-only writes complete before the CSW
+    // SYNCHRONIZE CACHE(10) over the whole medium (sbc-3 5.22). A stick without a write cache may
+    // reject it, which the caller need not see
+    if (!fParent) return kIOReturnNoDevice;
+    UInt8 cdb[10] = { SCSI_SYNC_CACHE10, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    IOReturn ret = fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, false, NULL, 0);
+    if (ret == kIOReturnNoDevice) return ret;
+    if (ret != kIOReturnSuccess && !fSyncCacheWarned) {
+        fSyncCacheWarned = true;
+        XHCI_Log("usbdisk%u SYNCHRONIZE CACHE failed (0x%x), the device may not have a write cache", fMscIndex, ret);
+    }
     return kIOReturnSuccess;
 }
 
