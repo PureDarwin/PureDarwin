@@ -1481,6 +1481,11 @@ in
   pmset = callPackage ../pkgs/base/pmset.nix {
     appleSdk = pkgs.appleSdk;
   };
+  top = callPackage ../pkgs/base/top.nix {
+    ncurses = self.ncurses;
+    libutilDylib = self.libutilDylib;
+    appleSdk = pkgs.appleSdk;
+  };
   pddecor = callPackage ../pkgs/apps/pddecor.nix {
     waylandScanner = pkgs.wayland-scanner;
     src = ../../src/Userspace/pddecor;

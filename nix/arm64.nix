@@ -2126,7 +2126,7 @@ EOF
     "puredarwin-libgbm" "puredarwin-libdrm" "puredarwin-libXxf86vm" "puredarwin-pd-virgl-shim-arm64"
     "puredarwin-fastfetch"
   ])) (lib.attrValues imageExtraPackageSetArm64Nox);
-  imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" ];
+  imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.top pdArm64.libutilDylib ];
   # image-arm64-virt-full: image-arm64-virt-wayland's set (the virgl desktop, toolchain, networking, gtk) plus
   # what the x13s image adds that is not x13s hardware: the configd set, sudo, the utility apps, appinstall
   # and the root extras, and the command line tools the x86 image has. No dtrace, the virt kc has no

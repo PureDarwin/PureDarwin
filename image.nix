@@ -983,6 +983,8 @@ ${lib.optionalString nixStore ''
     # login is setuid root as on macOS: terminals such as Alacritty start the shell with login -flp, which
     # quietly does nothing without root
     if [ -f "$staging/usr/bin/login" ]; then chmod 4555 "$staging/usr/bin/login"; fi
+    # top is setuid root as Apple ships it (INSTALL_MODE_FLAG 04555), task_for_pid on other processes needs root
+    if [ -f "$staging/usr/bin/top" ]; then chmod 4555 "$staging/usr/bin/top"; fi
   '' + lib.optionalString nixStore ''
     if [ -f "$staging/usr/local/bin/sudo" ]; then chmod 4755 "$staging/usr/local/bin/sudo"; fi
   '';

@@ -415,6 +415,7 @@ let
     migcomDarwin = migcomDarwinBuild;
     ioreg = pd.ioreg;
     pmset = pd.pmset;
+    top = pd.top;
     dtrace = pd.dtrace;
     xkbcommon = pd.xkbcommon;
     fastfetch = pd.fastfetch;
@@ -1633,6 +1634,9 @@ let
           pd.diskArbitration
           pd.ioreg
           pd.pmset
+          # top with the libutil.dylib its humanize_number comes from
+          pd.top
+          pd.libutilDylib
           pd.dtrace
           pd.libzDylib
         ]
