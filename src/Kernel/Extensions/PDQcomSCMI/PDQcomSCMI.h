@@ -32,6 +32,8 @@ private:
 		volatile uint32_t *get;
 		volatile uint32_t *set;
 		int cur;
+		int cap;
+		unsigned coolTicks;
 		uint64_t timeNs[kMaxLevels];
 	};
 
@@ -51,6 +53,8 @@ private:
 	uint32_t fToken;
 	uint32_t fNumDomains;
 	Domain fDom[kMaxDomains];
+	IOService *fTsens;
+	int32_t fHotMc;
 
 	volatile uint8_t *map(uint64_t phys, uint64_t size, unsigned slot);
 	void locate(void);
@@ -61,6 +65,7 @@ private:
 	void sample(Sample *s);
 	void setLevel(unsigned d, int level);
 	void summary(void);
+	void thermal(void);
 };
 
 #endif

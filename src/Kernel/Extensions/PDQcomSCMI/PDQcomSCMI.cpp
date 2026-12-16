@@ -57,6 +57,12 @@ enum {
 	kUpStep = 2,
 	kCapturedDomains = 3,
 	kCapturedLevels = 13,
+
+	kHotMc = 95000,
+	kCoolMc = 5000,
+	kThermalTicks = 1000 / kTickMs,
+	kCoolUpTicks = 3,
+	kLogCaps = 64,
 };
 
 static const uint32_t kCapturedFreq[kCapturedLevels] = {
@@ -411,6 +417,65 @@ PDQcomSCMI::summary(void)
 	}
 }
 
+// Domain d is cluster d, measured by the tsens zones named cpu<d>-*. At the hot point the cap drops
+// one level each second, and below it by kCoolMc the cap climbs one level every kCoolUpTicks seconds.
+void
+PDQcomSCMI::thermal(void)
+{
+	static unsigned logged;
+	OSDictionary *temps;
+	OSCollectionIterator *it;
+	int32_t hot[kMaxDomains];
+	const OSSymbol *key;
+
+	if (fTsens == NULL) {
+		OSDictionary *match = IOService::serviceMatching("PDQcomTsens");
+
+		fTsens = match != NULL ? IOService::copyMatchingService(match) : NULL;
+		OSSafeReleaseNULL(match);
+		if (fTsens == NULL)
+			return;
+	}
+	temps = OSDynamicCast(OSDictionary, fTsens->copyProperty("Temperatures"));
+	it = temps != NULL ? OSCollectionIterator::withCollection(temps) : NULL;
+	for (unsigned d = 0; d < kMaxDomains; d++)
+		hot[d] = INT32_MIN;
+	while (it != NULL && (key = OSDynamicCast(OSSymbol, it->getNextObject())) != NULL) {
+		const char *name = key->getCStringNoCopy();
+		OSNumber *mc = OSDynamicCast(OSNumber, temps->getObject(key));
+		unsigned d = (unsigned)(name[3] - '0');
+
+		if (mc != NULL && strncmp(name, "cpu", 3) == 0 && d < fNumDomains && name[4] == '-' &&
+		    (int32_t)mc->unsigned32BitValue() > hot[d])
+			hot[d] = (int32_t)mc->unsigned32BitValue();
+	}
+	OSSafeReleaseNULL(it);
+	OSSafeReleaseNULL(temps);
+
+	for (unsigned d = 0; d < fNumDomains; d++) {
+		Domain *dom = &fDom[d];
+		int cap = dom->cap;
+
+		if (hot[d] == INT32_MIN)
+			continue;
+		if (hot[d] >= fHotMc) {
+			dom->coolTicks = 0;
+			if (cap > 0)
+				cap--;
+		} else if (hot[d] < fHotMc - kCoolMc && cap < (int)dom->nLevels - 1 && ++dom->coolTicks >= kCoolUpTicks) {
+			dom->coolTicks = 0;
+			cap++;
+		}
+		if (cap != dom->cap) {
+			if (logged++ < kLogCaps)
+				IOLog("PDQcomSCMI: domain %u at %d mC, level cap %d -> %d (%u kHz)\n", d, hot[d], dom->cap, cap, dom->freq[cap]);
+			dom->cap = cap;
+			if (dom->cur > cap)
+				setLevel(d, cap);
+		}
+	}
+}
+
 void
 PDQcomSCMI::run(void)
 {
@@ -455,13 +520,18 @@ PDQcomSCMI::run(void)
 		uint32_t lvl = *fDom[d].get;
 
 		fDom[d].cur = lvl < fDom[d].nLevels ? (int)lvl : -1;
+		fDom[d].cap = (int)fDom[d].nLevels - 1;
 		if (lvl < fDom[d].nLevels)
 			IOLog("PDQcomSCMI: domain %u starts at level %u (%u kHz)\n", d, lvl, fDom[d].freq[lvl]);
 		else
 			IOLog("PDQcomSCMI: domain %u starts at unknown level value 0x%x\n", d, lvl);
 	}
 
-	IOLog("PDQcomSCMI: governor on, %u ms tick\n", kTickMs);
+	if (!PE_parse_boot_argn("pdscmihot", &fHotMc, sizeof(fHotMc)) || fHotMc <= 0)
+		fHotMc = kHotMc;
+	else
+		fHotMc *= 1000;
+	IOLog("PDQcomSCMI: governor on, %u ms tick, cpu clusters capped from %d C\n", kTickMs, fHotMc / 1000);
 
 	sample(&ring[0]);
 	n = 1;
@@ -475,6 +545,8 @@ PDQcomSCMI::run(void)
 		old = &ring[(n - back) % (kWindow + 1)];
 		sample(cur);
 		n++;
+		if (n % kThermalTicks == 0)
+			thermal();
 
 		for (unsigned d = 0; d < fNumDomains; d++) {
 			Domain *dom = &fDom[d];
@@ -499,6 +571,8 @@ PDQcomSCMI::run(void)
 				next = 0;
 			if (next >= (int)dom->nLevels)
 				next = (int)dom->nLevels - 1;
+			if (next > dom->cap)
+				next = dom->cap;
 			if (next != dom->cur) {
 				if (changes++ < kLogChanges)
 					IOLog("PDQcomSCMI: domain %u level %d -> %d (%u kHz) at load %u%%\n", d, dom->cur, next, dom->freq[next], load);
@@ -542,6 +616,7 @@ PDQcomSCMI::start(IOService *provider)
 void
 PDQcomSCMI::free(void)
 {
+	OSSafeReleaseNULL(fTsens);
 	for (unsigned i = 0; i < 3; i++)
 		OSSafeReleaseNULL(fMaps[i]);
 	super::free();
