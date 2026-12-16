@@ -453,7 +453,9 @@ enum {
 	kPDDRMPresenterGetInfo = 0,	// out: width, height, pitch, buffer count
 	kPDDRMPresenterFlip = 1,	// in: buffer, out: vblank sequence, time in ns
 	kPDDRMPresenterExport = 2,	// in: buffer, out: a dma-buf fd of the caller
-	// 3 to 5 are other presenters' methods (neuswc's fb_darwin.c), unsupported here
+	kPDDRMPresenterExportFileport = 3,	// another presenter's method, unsupported here
+	kPDDRMPresenterAcquire = 4,	// in: buffer, waits until the last flip is on screen
+	kPDDRMPresenterCancel = 5,	// in: buffer, nothing to give back here
 	kPDDRMPresenterCursorImage = 6,	// in: width, height, struct: ARGB8888 premultiplied pixels,
 					// pitch width * 4; a zero size removes the cursor
 	kPDDRMPresenterCursorMove = 7,	// in: x, y of the image's top left, signed
@@ -473,6 +475,8 @@ class PDDRMPresenter : public IOUserClient
 	static IOReturn flip(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn exportBuffer(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn unsupported(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn acquire(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn cancel(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args);
 
@@ -507,6 +511,8 @@ PDDRMPresenter::clientClose(void)
 	// a cursor the presenter left would stay over the console
 	if (pd_drm_fb && pd_drm_fb->cursor_image)
 		(void)pd_drm_fb->cursor_image(fFramebuffer->display(), NULL, 0, 0);
+	if (pd_drm_fb && pd_drm_fb->wait_flip)
+		(void)pd_drm_fb->wait_flip(fFramebuffer->display());
 	if (pd_drm_fb && pd_drm_fb->restore_console)
 		error = pd_drm_fb->restore_console(fFramebuffer->display());
 	else if (pd_drm_fb != NULL)
@@ -596,6 +602,24 @@ PDDRMPresenter::unsupported(OSObject *target, void *reference, IOExternalMethodA
 	return kIOReturnUnsupported;
 }
 
+// a flip returns before its vblank, so the buffer it replaced may still be on screen until then
+IOReturn
+PDDRMPresenter::acquire(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	if (args->scalarInput[0] > 1)
+		return kIOReturnBadArgument;
+	if (pd_drm_fb->wait_flip == NULL)
+		return kIOReturnSuccess;
+	return pd_drm_fb->wait_flip(((PDDRMPresenter *)target)->fFramebuffer->display()) == 0 ?
+		kIOReturnSuccess : kIOReturnBusy;
+}
+
+IOReturn
+PDDRMPresenter::cancel(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	return args->scalarInput[0] > 1 ? kIOReturnBadArgument : kIOReturnSuccess;
+}
+
 // the pixels come inline up to 4 KB and in a memory descriptor above that
 IOReturn
 PDDRMPresenter::cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args)
@@ -658,10 +682,8 @@ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *arg
 		{ &PDDRMPresenter::exportBuffer, 1, 0, 1, 0 },
 		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
 		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
-		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
-		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
-		{ &PDDRMPresenter::unsupported, kIOUCVariableStructureSize, kIOUCVariableStructureSize,
-		  kIOUCVariableStructureSize, kIOUCVariableStructureSize },
+		{ &PDDRMPresenter::acquire, 1, 0, 0, 0 },
+		{ &PDDRMPresenter::cancel, 1, 0, 0, 0 },
 		{ &PDDRMPresenter::cursorImage, 2, kIOUCVariableStructureSize, 0, 0 },
 		{ &PDDRMPresenter::cursorMove, 2, 0, 0, 0 },
 	};

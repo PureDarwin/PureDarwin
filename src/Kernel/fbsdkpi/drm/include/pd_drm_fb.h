@@ -73,6 +73,9 @@ struct pd_drm_fb_ops {
 	int (*cursor_move)(int display, int32_t x, int32_t y);
 	// optional, the connector the display follows
 	int (*connector)(int display, struct pd_drm_fb_connector *out);
+	// optional, for a flip that returns before its vblank: waits until the last flip is on
+	// screen, so the buffer it replaced is free to draw into. NULL when flip blocks
+	int (*wait_flip)(int display);
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

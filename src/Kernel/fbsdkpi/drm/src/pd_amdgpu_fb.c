@@ -8,6 +8,7 @@
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/dma-buf.h>
+#include <linux/completion.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
@@ -60,6 +61,8 @@ struct pd_fb_display {
 	u64 back_phys;
 	// which of buf (0) and back (1) the crtcs scan out
 	int front;
+	// the last nonblocking flip, until its vblank took it the other buffer is still on screen
+	struct drm_crtc_commit *pending;
 	// the connector's modes, entry 0 is the one in use
 	struct drm_display_mode *modes[PD_FB_MAX_MODES];
 	int nmodes;
@@ -191,9 +194,27 @@ pd_fb_alloc_pinned(u32 width, u32 height, u64 *phys)
 }
 #endif
 
+// waits for the display's last nonblocking flip to reach the screen, a frame at most. Takes pdfb.lock
+static int
+pd_fb_wait_flip(struct pd_fb_display *d)
+{
+	struct drm_crtc_commit *commit = d->pending;
+	int ret = 0;
+
+	if (commit == NULL)
+		return 0;
+	// 100 ms is several frames at any refresh rate, longer means the crtc stopped
+	if (wait_for_completion_timeout(&commit->flip_done, msecs_to_jiffies(100)) == 0)
+		ret = -EBUSY;
+	d->pending = NULL;
+	drm_crtc_commit_put(commit);
+	return ret;
+}
+
 static void
 pd_fb_drop_back(struct pd_fb_display *d)
 {
+	(void)pd_fb_wait_flip(d);
 	pd_fb_free_buffer(d->back);
 	d->back = NULL;
 	d->front = 0;
@@ -788,17 +809,22 @@ pd_amdgpu_fb_buffer(int display, int index, uint64_t *phys)
 	return ret;
 }
 
-// scans out buffer index on the display's crtcs from the next vblank on, returns once the flip
-// happened with that vblank's count and time
+// scans out buffer index on the display's crtcs from the next vblank on. Atomic drivers commit
+// without blocking: the call returns at once with the last vblank's count and time, and the buffer
+// that was on screen stays there until that flip is done (wait_flip). Boot-arg pdfb_nonblock=0
+// blocks until the flip as before. Legacy drivers block
 static int
 pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseconds)
 {
 	struct drm_modeset_acquire_ctx ctx;
 	struct drm_atomic_state *state;
 	struct drm_plane_state *plane_state;
+	struct drm_crtc_state *crtc_state;
+	struct drm_crtc_commit *commit = NULL;
 	struct drm_framebuffer *fb;
 	struct pd_fb_display *d;
 	struct drm_crtc *crtc;
+	bool nonblock;
 	ktime_t when;
 	int ret;
 
@@ -811,6 +837,9 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
 		return -EINVAL;
 	}
 	crtc = d->sets[0]->crtc;
+	nonblock = drm_drv_uses_atomic_modeset(pdfb.dev) && pd_drm_tunable_long("pdfb.nonblock", 1) != 0;
+	// one flip in flight per display, the helpers refuse a second nonblocking one with EBUSY
+	(void)pd_fb_wait_flip(d);
 
 	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
 	if (!drm_drv_uses_atomic_modeset(pdfb.dev)) {
@@ -840,8 +869,23 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
 		}
 		drm_atomic_set_fb_for_plane(plane_state, fb);
 	}
-	// a blocking commit returns after flip_done, at the vblank that took it
-	ret = drm_atomic_commit(state);
+	// the crtc in the state, so the commit it gets can be waited on
+	crtc_state = drm_atomic_get_crtc_state(state, crtc);
+	if (IS_ERR(crtc_state)) {
+		ret = PTR_ERR(crtc_state);
+		goto put;
+	}
+	if (nonblock) {
+		ret = drm_atomic_nonblocking_commit(state);
+		if (ret == 0) {
+			crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
+			if (crtc_state != NULL && crtc_state->commit != NULL)
+				commit = drm_crtc_commit_get(crtc_state->commit);
+		}
+	} else {
+		// a blocking commit returns after flip_done, at the vblank that took it
+		ret = drm_atomic_commit(state);
+	}
 put:
 	drm_atomic_state_put(state);
 unlock:
@@ -849,11 +893,29 @@ unlock:
 
 	if (ret == 0) {
 		d->front = index;
+		d->pending = commit;
 		if (!drm_drv_uses_atomic_modeset(pdfb.dev))
 			drm_crtc_wait_one_vblank(crtc);
 		*sequence = drm_crtc_vblank_count_and_time(crtc, &when);
 		*nanoseconds = ktime_to_ns(when);
+	} else if (commit != NULL) {
+		drm_crtc_commit_put(commit);
 	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+// returns once the display's last flip is on screen, so the buffer it replaced can be drawn into
+static int
+pd_amdgpu_fb_wait_flip(int display)
+{
+	struct pd_fb_display *d;
+	int ret = -EINVAL;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d != NULL)
+		ret = pd_fb_wait_flip(d);
 	mutex_unlock(&pdfb.lock);
 	return ret;
 }
@@ -926,6 +988,7 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.buffer = pd_amdgpu_fb_buffer,
 	.flip = pd_amdgpu_fb_flip,
 	.export_fd = pd_amdgpu_fb_export_fd,
+	.wait_flip = pd_amdgpu_fb_wait_flip,
 };
 
 // called from amdgpu_pci_probe once the drm device is registered
