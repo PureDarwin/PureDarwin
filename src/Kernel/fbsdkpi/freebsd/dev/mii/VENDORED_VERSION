@@ -1,0 +1,6 @@
+freebsd-src b50c2ed425e85abfc652f7c5b7d6e2f8537727a1 (main, 2026-12-05)
+https://github.com/freebsd/freebsd-src/tree/b50c2ed425e85abfc652f7c5b7d6e2f8537727a1/sys/dev/mii
+files: sys/dev/mii/rgephy.c rgephyreg.h rlphy.c miidevs, unmodified
+miidevs.h generated from miidevs with sys/tools/miidevs2h.awk of the same tree:
+  awk -f miidevs2h.awk miidevs
+the rest of mii (mii.c, mii_physubr.c, ukphy.c, miibus.c) is Haiku's, in haiku/freebsd_network

@@ -64,6 +64,7 @@
     "PDFBSDem.kext"
     "PDFBSDigc.kext"
     "PDFBSDrge.kext"
+    "PDFBSDre.kext"
     "PDRealtek8111.kext"
     "IO80211Family.kext"
     # links against IO80211Family, so it must come after it

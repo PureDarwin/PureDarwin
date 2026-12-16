@@ -1,0 +1,4 @@
+freebsd-src b50c2ed425e85abfc652f7c5b7d6e2f8537727a1 (main, 2026-12-05), the tree PDFBSDawg came from
+https://github.com/freebsd/freebsd-src/tree/b50c2ed425e85abfc652f7c5b7d6e2f8537727a1/sys/dev/re
+files: sys/dev/re/if_re.c, sys/dev/rl/if_rlreg.h (as dev/rl/if_rlreg.h), unmodified
+last commit touching sys/dev/re/if_re.c at that point: b0c14eae10609f7d688b31d112de2a641d9cc516
