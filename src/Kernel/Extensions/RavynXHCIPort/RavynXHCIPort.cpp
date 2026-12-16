@@ -66,6 +66,8 @@ OSDefineMetaClassAndStructors(RavynXHCIPort, IOService);
 #define kBulkAborted 0xff   // bulk td cc for a transfer cut short by abort
 #define kIsochMissedService 23 // the frame's service interval passed before the td ran
 #define kRingTRBs   256   // TRBs per ring segment, last one reserved for LINK
+// a missed interrupt then costs a few ms
+#define kEventWaitBackstopMs 2
 
 // per-phase BOT timing, pdxhci_botprof=1 logs it every 1024 commands. fMSCLock guards it
 enum { kBOTPhases = 5 };
@@ -792,6 +794,7 @@ bool RavynXHCIPort::start(IOService *provider)
     }
     fWorkLoop = (fEventWaitLock && (fPCI || fPlatformInterrupt)) ? IOWorkLoop::workLoop() : NULL;
     if (fWorkLoop) {
+        fIrqSource = irqSource;
         fInterruptSource = IOInterruptEventSource::interruptEventSource(
             this, &RavynXHCIPort::interruptOccurredStatic, fProvider, irqSource);
         if (fInterruptSource && fWorkLoop->addEventSource(fInterruptSource) == kIOReturnSuccess) {
@@ -835,6 +838,8 @@ bool RavynXHCIPort::start(IOService *provider)
     }
     if (!fUSBBus)
         XHCI_Log("failed to create RavynXHCIUSBBus - generic USB devices (composite etc) won't be published");
+
+    checkInterruptDelivery();
 
     scanPorts();
 
@@ -1339,6 +1344,82 @@ void RavynXHCIPort::serviceEventRing(bool fromInterrupt)
     }
 }
 
+// one no-op command, then whether its completion raised an interrupt
+bool RavynXHCIPort::interruptFires()
+{
+    IOLockLock(fEventLock);
+    UInt32 before = fIntrCount;
+    IOLockUnlock(fEventLock);
+    UInt8 cc = 0;
+    if (!doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_NOOP_CMD), &cc, NULL, 500))
+        return false;
+    // the waiter may have drained the event first, the interrupt still counts once it lands
+    for (int i = 0; i < 50; i++) {
+        IOLockLock(fEventLock);
+        UInt32 now = fIntrCount;
+        IOLockUnlock(fEventLock);
+        if (now != before) return true;
+        IOSleep(1);
+    }
+    return false;
+}
+
+// a controller whose interrupt never arrives: every BOT command then waits for the 2 ms backstop in
+// each of its three phases. Seen after OVMF put BAR0 above 4 GiB, the nub had no range for it and
+// the MSI-X table in BAR0 was never written. Try the other sources of the nub, a pin one with MSI off
+void RavynXHCIPort::checkInterruptDelivery()
+{
+    if (!fInterruptsEnabled || !fWorkLoop || !fInterruptSource)
+        return;
+    if (interruptFires())
+        return;
+    // the capability list as the device has it: msi (05) and msi-x (11) control words, and the command register
+    UInt8 msiOff = 0, msixOff = 0;
+    if (fPCI) {
+        UInt8 p = fPCI->configRead8(0x34) & 0xfc;
+        for (int n = 0; p && n < 48; n++) {
+            UInt8 id = fPCI->configRead8(p);
+            if (id == 0x05) msiOff = p;
+            if (id == 0x11) msixOff = p;
+            p = fPCI->configRead8((UInt8)(p + 1)) & 0xfc;
+        }
+        XHCI_Log("no interrupt from source %d: command=%04x msi@%02x control=%04x msi-x@%02x control=%04x",
+                 fIrqSource, fPCI->configRead16(0x04), msiOff, msiOff ? fPCI->configRead16((UInt8)(msiOff + 2)) : 0,
+                 msixOff, msixOff ? fPCI->configRead16((UInt8)(msixOff + 2)) : 0);
+    }
+    for (int src = 0; src < 8; src++) {
+        if (src == fIrqSource) continue;
+        int type = 0;
+        if (fProvider->getInterruptType(src, &type) != kIOReturnSuccess)
+            break;
+        // a pin interrupt is only sent with msi and msi-x off and the command register's disable bit clear
+        if (fPCI && !(type & kIOInterruptTypePCIMessaged)) {
+            if (msiOff) fPCI->configWrite16((UInt8)(msiOff + 2), fPCI->configRead16((UInt8)(msiOff + 2)) & ~0x0001);
+            if (msixOff) fPCI->configWrite16((UInt8)(msixOff + 2), fPCI->configRead16((UInt8)(msixOff + 2)) & ~0x8000);
+            fPCI->configWrite16(0x04, fPCI->configRead16(0x04) & ~0x0400);
+        }
+        IOInterruptEventSource *es = IOInterruptEventSource::interruptEventSource(
+            this, &RavynXHCIPort::interruptOccurredStatic, fProvider, src);
+        if (!es) continue;
+        if (fWorkLoop->addEventSource(es) != kIOReturnSuccess) { es->release(); continue; }
+        fInterruptSource->disable();
+        es->enable();
+        if (interruptFires()) {
+            fWorkLoop->removeEventSource(fInterruptSource);
+            fInterruptSource->release();
+            fInterruptSource = es;
+            fIrqSource = src;
+            XHCI_Log("interrupt source %d (type %x) fires, using it", src, type);
+            return;
+        }
+        es->disable();
+        fWorkLoop->removeEventSource(es);
+        es->release();
+        fInterruptSource->enable();
+    }
+    XHCI_Log("no interrupt source fires, completions wait for the %u ms backstop", (unsigned)kEventWaitBackstopMs);
+}
+
 UInt32 RavynXHCIPort::eventGeneration()
 {
     if (!fEventWaitLock) return 0;
@@ -1348,8 +1429,6 @@ UInt32 RavynXHCIPort::eventGeneration()
     return generation;
 }
 
-// a missed interrupt then costs a few ms
-#define kEventWaitBackstopMs 2
 
 // read the generation before draining the ring: if anything is filed after that, the generation
 // has moved and this returns at once, so a wakeup between the check and the sleep isn't lost

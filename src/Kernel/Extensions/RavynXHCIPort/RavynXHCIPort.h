@@ -74,6 +74,9 @@ public:
     // one dmesg line on how bot completions arrive, by interrupt or by the polling timers
     void logBOTState(const char *why);
     void logBOTProfile();
+    bool interruptFires();
+    void checkInterruptDelivery();
+    int  fIrqSource;
 
 private:
     // one tracked USB device slot that turned out to be mass storage
