@@ -53,6 +53,15 @@ stdenv.mkDerivation {
       -lFoundation -lCoreFoundation -lobjc -lSystem \
       -o Dock
 
+    # wallpaper, the desktop picture from a shell, for scripts and tests
+    $cc $common -Wall -I${libSystem}/usr/include -I${corefoundation}/include -c wallpaper.c -o wallpaper.o
+    $cc -isysroot "$SDK" -mmacosx-version-min=26.5 \
+      -fuse-ld=${nativeLd}/bin/ld -nostdlib \
+      -L${libSystem}/usr/lib -L${corefoundation}/usr/lib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+      -Wl,-platform_version,macos,26.5,26.5 \
+      wallpaper.o -lCoreFoundation -lSystem -o wallpaper
+
     # dock icons render at twice the 48px tile so they stay sharp when magnified
     for svg in Resources/*.svg; do
       ${librsvg}/bin/rsvg-convert -w 96 -h 96 "$svg" -o "png/$(basename "$svg" .svg).png"
@@ -65,6 +74,7 @@ stdenv.mkDerivation {
     app="$out/System/Library/CoreServices/Dock.app/Contents"
     install -Dm755 Dock "$app/MacOS/Dock"
     install -Dm644 Info.plist "$app/Info.plist"
+    install -Dm755 wallpaper "$out/usr/bin/wallpaper"
     for l in *.lproj; do install -Dm644 -t "$app/Resources/$l" $l/*.strings; done
     install -Dm644 -t "$app/Resources" png/*.png
     install -Dm644 Resources/TRENTA-LICENSE "$app/Resources/TRENTA-LICENSE"

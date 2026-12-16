@@ -9,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import <AppKit/NSInterfaceTheme.h>
+#import "PDDesktopPicture.h"
 #include <sys/sysctl.h>
 #include <libproc.h>
 #include <dlfcn.h>
@@ -32,40 +33,30 @@ uint32_t notify_check(int token, int *check);
 - (void)_setBackgroundBlurInset:(CGFloat)inset radius:(CGFloat)radius;
 @end
 
-static NSString * const DesktopPictures = @"/System/Library/Desktop Pictures";
-
-// fills the screen with the picture, cropped to keep its aspect like macOS's fill mode
+// the picture laid over the screen as DesktopPictureMode says, on the DesktopColor
 @interface DesktopView : NSView {
     NSImage *_picture;
+    PDDesktopMode _mode;
+    NSColor *_color;
 }
-- (void)setPicture:(NSImage *)picture;
+- (void)setPicture:(NSImage *)picture mode:(PDDesktopMode)mode color:(NSColor *)color;
 @end
 
 @implementation DesktopView
 
-- (void)setPicture:(NSImage *)picture
+- (void)setPicture:(NSImage *)picture mode:(PDDesktopMode)mode color:(NSColor *)color
 {
     [_picture release];
     _picture = [picture retain];
+    [_color release];
+    _color = [color retain];
+    _mode = mode;
     [self setNeedsDisplay:YES];
 }
 
 - (void)drawRect:(NSRect)dirty
 {
-    NSRect bounds = [self bounds];
-    NSSize size = [_picture size];
-    CGFloat scale;
-    NSRect from;
-
-    [[NSColor colorWithCalibratedRed:0.85 green:0.47 blue:0.35 alpha:1] setFill];
-    NSRectFill(bounds);
-    if (_picture == nil || size.width <= 0 || size.height <= 0)
-        return;
-
-    scale = MAX(NSWidth(bounds) / size.width, NSHeight(bounds) / size.height);
-    from.size = NSMakeSize(NSWidth(bounds) / scale, NSHeight(bounds) / scale);
-    from.origin = NSMakePoint((size.width - from.size.width) / 2, (size.height - from.size.height) / 2);
-    [_picture drawInRect:bounds fromRect:from operation:NSCompositeCopy fraction:1];
+    PDDesktopDraw(_picture, _mode, _color, [self bounds], dirty, [self isFlipped]);
 }
 
 @end
@@ -330,16 +321,14 @@ static BOOL magnify = YES;
     return [(id)CFPreferencesCopyAppValue((CFStringRef)key, CFSTR("org.puredarwin.Dock")) autorelease];
 }
 
-// DesktopPicture is a name in Desktop Pictures or a full path, Sunset when unset
+// DesktopPicture is a name in Desktop Pictures, a full path or None, Sunset when unset
 - (NSImage *)chosenPicture
 {
-    NSString *name = [self pref:@"DesktopPicture"];
-    NSString *path;
+    NSString *path = PDDesktopPicturePath([self pref:@"DesktopPicture"]);
     NSImage *image;
 
-    if ([name length] == 0)
-        name = @"Sunset";
-    path = [name isAbsolutePath] ? name : [[DesktopPictures stringByAppendingPathComponent:name] stringByAppendingPathExtension:@"jpg"];
+    if (path == nil)
+        return nil;
     image = [[[NSImage alloc] initWithContentsOfFile:path] autorelease];
     if (image == nil)
         NSLog(@"Dock: no desktop picture at %@", path);
@@ -521,7 +510,9 @@ static BOOL magnify = YES;
 - (void)checkPrefs
 {
     CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
-    NSString *picture = [self pref:@"DesktopPicture"] ?: @"Sunset";
+    id mode = [self pref:@"DesktopPictureMode"], color = [self pref:@"DesktopColor"];
+    // the picture, how it is laid out and the colour behind it, any change redraws the desktop
+    NSString *picture = [NSString stringWithFormat:@"%@|%@|%@", [self pref:@"DesktopPicture"] ?: PDDesktopDefaultPicture, mode, color];
     id size = [self pref:@"TileSize"], mag = [self pref:@"Magnify"];
     CGFloat tile = size != nil ? MIN(MAX([size doubleValue], 32), 72) : 48;
 
@@ -529,7 +520,7 @@ static BOOL magnify = YES;
     if (![picture isEqualToString:_picture]) {
         [_picture release];
         _picture = [picture copy];
-        [_view setPicture:[self chosenPicture]];
+        [_view setPicture:[self chosenPicture] mode:PDDesktopModeNamed(mode) color:PDDesktopColorNamed(color)];
     }
     if (tile != TILE) {
         TILE = tile;
@@ -682,7 +673,8 @@ static BOOL magnify = YES;
     [_desktop setLevel:NSDesktopWindowLevel];
     _view = [[DesktopView alloc] initWithFrame:frame];
     [_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [_view setPicture:[self chosenPicture]];
+    [_view setPicture:[self chosenPicture] mode:PDDesktopModeNamed([self pref:@"DesktopPictureMode"])
+                color:PDDesktopColorNamed([self pref:@"DesktopColor"])];
     [_desktop setContentView:_view];
     [self makeDock];
     [self placeDesktop:nil];
