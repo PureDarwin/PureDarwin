@@ -20,6 +20,8 @@ enum {
     int _tilesX, _tilesY;
     uint8_t *_tiles;
     BOOL _cpuOnly;
+    // the device generation the GL names below were made under, see O2GLESDeviceCheckReset
+    unsigned _generation;
     BOOL _cpuBoxSet;
     int _cpuBox[4];
     struct O2GLESDMABuf _dmabuf;

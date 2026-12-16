@@ -38,6 +38,10 @@ typedef intptr_t EGLAttrib;
 #define GL_RENDERER 0x1F01
 #define GL_VERSION 0x1F02
 #define GL_EXTENSIONS 0x1F03
+// EGL_EXT_create_context_robustness, the GL ES form of reset notification
+#define EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT 0x3138
+#define EGL_LOSE_CONTEXT_ON_RESET_EXT 0x31BF
+#define GL_UNKNOWN_CONTEXT_RESET 0x8255
 
 struct O2GLESDevice {
     void *egl;
@@ -52,6 +56,16 @@ struct O2GLESDevice {
     struct O2GLESFunctions gl;
     int hasBGRA;
     void *(*eglGetProcAddress)(const char *);
+    // what a lost context is replaced with: the config it was made from and the calls that make another
+    EGLConfig config;
+    EGLContext (*eglCreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
+    EGLBoolean (*eglDestroyContext)(EGLDisplay, EGLContext);
+    int robust;
+    unsigned (*glGetGraphicsResetStatus)(void);
+    // counts the contexts this device has had, GL names made under an older one mean nothing now
+    unsigned generation;
+    unsigned checks, simulateAfter;
+    void (*resetHandler)(void);
 };
 
 static struct O2GLESDevice device;
@@ -203,6 +217,27 @@ static void learnRenderNode(void *(*getProcAddress)(const char *))
         snprintf(device.renderNode, sizeof(device.renderNode), "%s", file);
 }
 
+static const EGLint contextAttributes[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE };
+
+// a robust context where EGL offers one: radeonsi aborts the process on a GPU reset unless the context asked to be told
+// (amdgpu_ctx_set_sw_reset_status, PIPE_CONTEXT_LOSE_CONTEXT_ON_RESET), a robust one reports it through glGetGraphicsResetStatus
+static EGLContext createDeviceContext(const char *extensions)
+{
+    EGLContext context = NULL;
+
+    device.robust = 0;
+    if (extensions != NULL && strstr(extensions, "EGL_EXT_create_context_robustness") != NULL && getenv("PD_O2_NO_ROBUST") == NULL) {
+        const EGLint robust[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0,
+            EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT, EGL_LOSE_CONTEXT_ON_RESET_EXT, EGL_NONE };
+
+        context = device.eglCreateContext(device.display, device.config, NULL, robust);
+        device.robust = context != NULL;
+    }
+    if (context == NULL)
+        context = device.eglCreateContext(device.display, device.config, NULL, contextAttributes);
+    return context;
+}
+
 static int openDevice(void)
 {
     EGLDisplay (*getPlatformDisplay)(EGLenum, void *, const EGLint *);
@@ -215,7 +250,6 @@ static int openDevice(void)
     const char *(*queryString)(EGLDisplay, EGLint);
     void *(*getProcAddress)(const char *);
     const EGLint configAttributes[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
-    const EGLint contextAttributes[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE };
     const EGLint pbufferAttributes[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
     EGLConfig config;
     EGLint configCount = 0;
@@ -276,11 +310,14 @@ static int openDevice(void)
         return refuse("no OpenGL ES API%s", NULL);
     if (!chooseConfig(device.display, configAttributes, &config, 1, &configCount) || configCount < 1)
         return refuse("no ES 3.0 config%s", NULL);
-    device.context = createContext(device.display, config, NULL, contextAttributes);
+    extensions = queryString(device.display, EGL_EXTENSIONS);
+    device.config = config;
+    device.eglCreateContext = createContext;
+    device.eglDestroyContext = dlsym(device.egl, "eglDestroyContext");
+    device.context = createDeviceContext(extensions);
     if (device.context == NULL)
         return refuse("no ES 3.0 context%s", NULL);
 
-    extensions = queryString(device.display, EGL_EXTENSIONS);
     surfaceless = extensions != NULL && strstr(extensions, "EGL_KHR_surfaceless_context") != NULL;
     if (!surfaceless) {
         device.pbuffer = createPbuffer(device.display, config, pbufferAttributes);
@@ -312,6 +349,14 @@ static int openDevice(void)
 
         device.hasBGRA = glExtensions != NULL && strstr(glExtensions, "GL_EXT_texture_format_BGRA8888") != NULL;
     }
+    device.glGetGraphicsResetStatus = getProcAddress("glGetGraphicsResetStatusEXT");
+    if (device.glGetGraphicsResetStatus == NULL)
+        device.glGetGraphicsResetStatus = getProcAddress("glGetGraphicsResetStatusKHR");
+    {
+        const char *simulate = getenv("PD_O2_SIMULATE_RESET");
+
+        device.simulateAfter = simulate != NULL ? (unsigned)atoi(simulate) : 0;
+    }
     renderer = (const char *)device.glGetString(GL_RENDERER);
     version = (const char *)device.glGetString(GL_VERSION);
     if (renderer == NULL || version == NULL)
@@ -322,7 +367,8 @@ static int openDevice(void)
     if (O2GraphicsBackendMode() == kO2BackendAuto && hasCPURenderer(renderer))
         return refuse("a CPU renderer: %s", device.description);
     if (getenv("PD_O2_TRACE") != NULL)
-        fprintf(stderr, "Onyx2D: GLES device %s on %s\n", device.description, device.renderNode[0] ? device.renderNode : "an unknown node");
+        fprintf(stderr, "Onyx2D: GLES device %s on %s%s\n", device.description, device.renderNode[0] ? device.renderNode : "an unknown node",
+            device.robust ? ", robust" : "");
     return 1;
 }
 
@@ -361,7 +407,7 @@ const char *O2GLESDeviceDescription(void)
 
 int O2GLESDeviceMakeCurrent(O2GLESDevice *self)
 {
-    if (self == NULL)
+    if (self == NULL || self->context == NULL)
         return 0;
     // other code in the process (CGL contexts) makes its own context current on this thread, so ask EGL rather than remember
     if (self->eglGetCurrentContext() == self->context)
@@ -495,4 +541,62 @@ void O2GLESDeviceUnlock(O2GLESDevice *self)
     if (--opDepth == 0 && self != NULL && __atomic_load_n(&opWaiters, __ATOMIC_SEQ_CST) > 0 && self->eglGetCurrentContext() == self->context)
         self->eglMakeCurrent(self->display, NULL, NULL, NULL);
     pthread_mutex_unlock(&opLock);
+}
+
+unsigned O2GLESDeviceGeneration(O2GLESDevice *self)
+{
+    return self != NULL ? self->generation : 0;
+}
+
+void O2GLESDeviceSetResetHandler(O2GLESDevice *self, void (*handler)(void))
+{
+    if (self != NULL)
+        self->resetHandler = handler;
+}
+
+int O2GLESDeviceCheckReset(O2GLESDevice *self)
+{
+    const char *(*queryString)(EGLDisplay, EGLint);
+    unsigned status = 0;
+    EGLContext context;
+
+    if (self == NULL)
+        return 0;
+    O2GLESDeviceLock(self);
+    // a context that could not be replaced last time is tried again
+    if (self->context != NULL) {
+        if (!O2GLESDeviceMakeCurrent(self)) {
+            O2GLESDeviceUnlock(self);
+            return 0;
+        }
+        if (self->robust && self->glGetGraphicsResetStatus != NULL)
+            status = self->glGetGraphicsResetStatus();
+        // PD_O2_SIMULATE_RESET=N: the Nth check reports a reset, once, for testing where no GPU reset can be forced
+        if (status == 0 && self->simulateAfter != 0 && ++self->checks == self->simulateAfter)
+            status = GL_UNKNOWN_CONTEXT_RESET;
+        if (status == 0) {
+            O2GLESDeviceUnlock(self);
+            return 0;
+        }
+        fprintf(stderr, "Onyx2D: the GPU was reset (status 0x%x), the GL context is replaced and windows redraw\n", status);
+        self->eglMakeCurrent(self->display, NULL, NULL, NULL);
+        if (self->eglDestroyContext != NULL)
+            self->eglDestroyContext(self->display, self->context);
+        self->context = NULL;
+        // every GL name made so far belongs to the lost context
+        self->generation++;
+    }
+    queryString = dlsym(self->egl, "eglQueryString");
+    context = createDeviceContext(queryString != NULL ? queryString(self->display, EGL_EXTENSIONS) : NULL);
+    if (context != NULL && self->eglMakeCurrent(self->display, self->pbuffer, self->pbuffer, context))
+        self->context = context;
+    else {
+        if (context != NULL && self->eglDestroyContext != NULL)
+            self->eglDestroyContext(self->display, context);
+        fprintf(stderr, "Onyx2D: no new GL context after the reset yet, windows draw on the CPU\n");
+    }
+    O2GLESDeviceUnlock(self);
+    if (self->resetHandler != NULL)
+        self->resetHandler();
+    return 1;
 }

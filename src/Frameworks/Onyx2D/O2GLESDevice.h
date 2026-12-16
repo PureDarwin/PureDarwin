@@ -170,3 +170,12 @@ ONYX2D_EXPORT int O2GLESDeviceReadbackIsSlow(O2GLESDevice *self);
 // an op on the device holds the lock; the EGL context stays current on the thread between ops and is let go when another thread waits
 ONYX2D_EXPORT void O2GLESDeviceLock(O2GLESDevice *self);
 ONYX2D_EXPORT void O2GLESDeviceUnlock(O2GLESDevice *self);
+
+// GPU resets. The device's context is robust where EGL allows it, so a reset is reported rather than ending the process.
+// CheckReset asks (call it between ops, holding no GL names, a present is a good place): after a reset the context is
+// replaced, the generation goes up, the handler runs and 1 is returned. A GL name made under an older generation is gone
+// and must not be used or deleted
+ONYX2D_EXPORT int O2GLESDeviceCheckReset(O2GLESDevice *self);
+ONYX2D_EXPORT unsigned O2GLESDeviceGeneration(O2GLESDevice *self);
+// called after a reset, outside the device lock, so the toolkit can redraw what was only on the GPU. One handler a process
+ONYX2D_EXPORT void O2GLESDeviceSetResetHandler(O2GLESDevice *self, void (*handler)(void));

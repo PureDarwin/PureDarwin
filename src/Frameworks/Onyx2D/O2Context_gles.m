@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // process-wide counts, PD_O2_STATS=1 prints them when the process ends
 static unsigned long cpuOps[6], gpuOps[7], uploadedBytes, downloadedBytes;
@@ -119,6 +120,45 @@ static void createMirror(O2Context_gles *self)
     // the texture starts empty, the surface is the truth everywhere
     memset(self->_tiles, kO2TileGPUStale, (size_t)self->_tilesX * self->_tilesY);
     self->_device = device;
+    self->_generation = O2GLESDeviceGeneration(device);
+}
+
+static void forgetDeviceObjects(void);
+
+// after a GPU reset the context's GL names belong to the lost context: they are dropped unused, the surface is the
+// truth again and a new mirror is made on the new context. What only the GPU had drawn is gone, the reset handler
+// has the toolkit redraw it
+static void dropIfStale(O2Context_gles *self)
+{
+    static unsigned forgotten;
+    unsigned generation;
+
+    if (self->_device == NULL || (generation = O2GLESDeviceGeneration(self->_device)) == self->_generation)
+        return;
+    if (forgotten != generation) {
+        forgotten = generation;
+        forgetDeviceObjects();
+    }
+    if (self->_dmabuf.fd >= 0)
+        close(self->_dmabuf.fd);
+    self->_dmabuf.fd = -1;
+    for (int i = 0; i < 2; i++) {
+        if (self->_spare[i].dmabuf.fd >= 0)
+            close(self->_spare[i].dmabuf.fd);
+        self->_spare[i].dmabuf.fd = -1;
+        self->_spare[i].texture = self->_spare[i].framebuffer = 0;
+        self->_spare[i].id = 0;
+    }
+    self->_texture = self->_framebuffer = self->_scratch = self->_scratchFramebuffer = 0;
+    free(self->_tiles);
+    self->_tiles = NULL;
+    self->_device = NULL;
+    self->_cpuBoxSet = NO;
+    // a window that had already left the GPU stays on the CPU
+    if (self->_cpuOnly)
+        return;
+    createMirror(self);
+    self->_cpuOnly = self->_device == NULL;
 }
 
 -initWithSurface:(O2Surface *)surface flipped:(BOOL)flipped {
@@ -133,6 +173,9 @@ static void createMirror(O2Context_gles *self)
 
 -(void)dealloc {
    O2_GL_OP;
+   // names from before a GPU reset are not deleted, they are gone with their context
+   if(_device!=NULL && O2GLESDeviceGeneration(_device)!=_generation)
+    _device=NULL;
    finishGlyphs();
    if(group.owner==self)
     group.owner=nil;
@@ -234,6 +277,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 // the GPU is about to draw in the pixel rect: it needs what the CPU drew there
 -(void)gpuWillDrawInX:(int)x0 y:(int)y0 x1:(int)x1 y1:(int)y1 {
+   dropIfStale(self);
    finishGlyphs();
    if(_device==NULL)
     return;
@@ -245,6 +289,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 }
 
 -(void)gpuDidDrawInX:(int)x0 y:(int)y0 x1:(int)x1 y1:(int)y1 {
+   dropIfStale(self);
    if(_device==NULL)
     return;
    x0=MAX(x0,0);
@@ -258,6 +303,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 // the CPU is about to read or draw in the pixel rect: it needs what the GPU drew there
 -(void)cpuWillTouchX:(int)x0 y:(int)y0 x1:(int)x1 y1:(int)y1 {
+   dropIfStale(self);
    static int one=-1;
 
    finishGlyphs();
@@ -313,6 +359,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 // the CPU drew in the pixel rect, the texture there is out of date
 -(void)cpuDidDrawX:(int)x0 y:(int)y0 x1:(int)x1 y1:(int)y1 {
+   dropIfStale(self);
    if(_device==NULL)
     return;
    x0=MAX(x0,0);
@@ -327,15 +374,18 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 // what a CPU op may touch: the clip viewport, rects and glyphs land inside it
 // a shadow is drawn by the CPU code, so every op under one, and the drawing inside it, stays on the CPU
 -(BOOL)gpuForbidden {
+   dropIfStale(self);
    return _cpuOnly || _shadowDepth>0 || O2ContextCurrentGState(self)->_shadowKernel!=NULL;
 }
 
 -(void)cpuOpBegin {
+   dropIfStale(self);
    if(_device!=NULL && !_cpuOnly)
     [self cpuWillTouchX:MAX(_vpx,0) y:MAX(_vpy,0) x1:_vpx+_vpwidth y1:_vpy+_vpheight];
 }
 
 -(void)cpuOpEnd {
+   dropIfStale(self);
    if(_device!=NULL && !_cpuOnly){
     if(_cpuBoxSet)
      [self cpuDidDrawX:_cpuBox[0] y:_cpuBox[1] x1:_cpuBox[2] y1:_cpuBox[3]];
@@ -348,6 +398,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 // a CPU op that only reaches a device box takes the GPU pixels of that box alone, where a read is a round trip (virgl) the viewport of a
 // whole window is the difference between one small read and 14 MB; PD_O2_CPU_VIEWPORT=1 takes the viewport as before
 -(void)cpuOpBeginBox:(O2Rect)box {
+   dropIfStale(self);
    static int whole=-1;
    int x0,y0,x1,y1;
 
@@ -436,6 +487,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 -(void)drawPath:(O2PathDrawingMode)mode {
    O2_GL_OP;
+   dropIfStale(self);
    if(_shadowDepth>0){
     [super drawPath:mode];
     return;
@@ -456,11 +508,13 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 // subpixel text is blended on the CPU, which only pays where the CPU owns the pixels: a GPU surface draws grey-scale
 -(BOOL)canDrawSubpixelText {
+   dropIfStale(self);
    return _device==NULL || _cpuOnly;
 }
 
 -(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
    O2_GL_OP;
+   dropIfStale(self);
    // under a shadow the run and its shadow are drawn by the CPU code, as one op
    if(_shadowDepth==0 && [self gpuForbidden]){
     [self cpuOpBeginBox:[self cpuBoxOfGlyphRun:count]];
@@ -473,6 +527,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 -(void)drawImage:(O2Image *)image inRect:(O2Rect)rect {
    O2_GL_OP;
+   dropIfStale(self);
    if(_shadowDepth>0){
     [super drawImage:image inRect:rect];
     return;
@@ -489,6 +544,7 @@ static void downloadRun(O2Context_gles *self, int x, int y, int width, int heigh
 
 -(void)drawShading:(O2Shading *)shading {
    O2_GL_OP;
+   dropIfStale(self);
    if(_shadowDepth>0){
     [super drawShading:shading];
     return;
@@ -1724,6 +1780,7 @@ static void finishGlyphs(void)
 
 -(void)drawGlyphBuffer:(const unsigned char *)buffer width:(int)width rows:(int)rows pitch:(int)pitch face:(void *)face size:(long)size glyph:(unsigned)glyph phase:(int)phase x:(int)x y:(int)y paint:(O2Paint *)paint {
    O2_GL_OP;
+   dropIfStale(self);
    static int gpuOff=-1;
    const struct O2GLESFunctions *gl;
    O2argb8u pixel;
@@ -2153,6 +2210,7 @@ static void freeBoxes(long (**boxes)[4])
 
 -(BOOL)fillIntegralRects:(const O2Rect *)rects count:(unsigned)count {
    O2_GL_OP;
+   dropIfStale(self);
    static int gpuOff=-1;
    long small[16][4];
    long (*box)[4]=small;
@@ -2197,6 +2255,7 @@ static void freeBoxes(long (**boxes)[4])
 // a scroll copies inside the texture: the source goes through the scratch texture, as one framebuffer cannot be read and drawn at once
 -(void)copyBitsInRect:(O2Rect)rect toPoint:(O2Point)point gState:(int)gState {
    O2_GL_OP;
+   dropIfStale(self);
    static int gpuOff=-1;
    long box[4],delta[2];
 
@@ -2241,6 +2300,7 @@ static void freeBoxes(long (**boxes)[4])
 
 -(NSData *)captureBitmapInRect:(NSRect)rect {
    O2_GL_OP;
+   dropIfStale(self);
    [self cpuWillTouchX:0 y:0 x1:surfaceWidth(self) y1:surfaceHeight(self)];
    return [super captureBitmapInRect:rect];
 }
@@ -2249,6 +2309,7 @@ static void freeBoxes(long (**boxes)[4])
 // PD_O2_VERIFY=1: tiles the bookkeeping calls identical on both sides are compared
 -(void)verifyTiles {
    O2_GL_OP;
+   dropIfStale(self);
    const struct O2GLESFunctions *gl;
    size_t stride=O2ImageGetBytesPerRow((O2ImageRef)_surface);
    uint8_t *bytes=[_surface pixelBytes],*tile=malloc(O2GLES_TILE*O2GLES_TILE*4);
@@ -2283,6 +2344,7 @@ static void freeBoxes(long (**boxes)[4])
 
 -(void)flush {
    O2_GL_OP;
+   dropIfStale(self);
    static int verify=-1;
 
    if(verify<0)
@@ -2296,11 +2358,15 @@ static void freeBoxes(long (**boxes)[4])
 // all of the surface is in the texture, and the texture is finished
 -(BOOL)prepareDMABuf:(struct O2GLESDMABuf *)out id:(unsigned long long *)bufferID {
    O2_GL_OP;
+   dropIfStale(self);
    static unsigned long long serial;
    static int off=-1;
 
    if(off<0)
     off=getenv("PD_O2_NO_DMABUF")!=NULL;
+   // each present asks whether the GPU was reset, the drawing since the last one is redrawn if so
+   if(_device!=NULL && O2GLESDeviceCheckReset(_device))
+    dropIfStale(self);
    if(off || _cpuOnly || _device==NULL || !O2GLESDeviceMakeCurrent(_device))
     return NO;
    if(_dmabuf.fd<0){
@@ -2334,6 +2400,7 @@ static void freeBoxes(long (**boxes)[4])
 
 -(void)dmaBufferPresented:(int)windowID idle:(int (*)(int,unsigned long long))idle {
    O2_GL_OP;
+   dropIfStale(self);
    const struct O2GLESFunctions *gl;
    int width=surfaceWidth(self),height=surfaceHeight(self),target=-1;
 
@@ -2385,6 +2452,7 @@ static void freeBoxes(long (**boxes)[4])
 
 -(void)synchronize {
    O2_GL_OP;
+   dropIfStale(self);
    [self cpuWillTouchX:0 y:0 x1:surfaceWidth(self) y1:surfaceHeight(self)];
    [super synchronize];
 }
@@ -2455,6 +2523,10 @@ int O2ContextDrawGLESTexture(O2ContextRef context, unsigned texture, int width, 
 
     if (texture == 0 || width <= 0 || height <= 0 || ![(id)context isKindOfClass:[O2Context_gles class]])
         return 0;
+    dropIfStale((O2Context_gles *)context);
+    // the texture comes from the same device, made before a reset it names nothing
+    if (((O2Context_gles *)context)->_device == NULL)
+        return 0;
     overrideTexture = texture;
     overrideWidth = width;
     overrideHeight = height;
@@ -2481,4 +2553,36 @@ void O2WindowContextAbandonGPU(O2ContextRef context)
     self->_cpuOnly = YES;
     if (getenv("PD_O2_TRACE") != NULL)
         fprintf(stderr, "Onyx2D: a window left the GPU: it cannot be shown from its GPU buffer and reads are slow on this device\n");
+}
+
+// the process-wide GL objects of the lost context: names and the flags that remember a failed build are cleared, nothing is
+// deleted (the names are gone with the context), each is made again on first use under the new one
+static void forgetDeviceObjects(void)
+{
+    group.count = 0;
+    group.owner = nil;
+    fillProgram = 0;
+    fillProgramFailed = 0;
+    for (int i = 0; i < IMAGE_CACHE_ENTRIES; i++)
+        memset(&imageCache[i], 0, sizeof(imageCache[i]));
+    imageCacheBytes = 0;
+    imageProgram = 0;
+    imageProgramFailed = 0;
+    scaledProgram = 0;
+    scaledProgramFailed = 0;
+    nativeEdgeProgram = nativeSolidProgram = nativeVertexBuffer = 0;
+    nativeMSAAFramebuffer = nativeColorRB = nativeStencilRB = nativeResolveFramebuffer = nativeResolveTexture = 0;
+    nativeWidth = nativeHeight = nativeSamples = nativeFailed = 0;
+    opTexture = 0;
+    opWidth = opHeight = 0;
+    atlasReset();
+    atlasTexture = 0;
+    glyphProgram = glyphBuffer = 0;
+    glyphProgramFailed = 0;
+    glyphFastProgram = 0;
+    glyphFastFailed = 0;
+    gradientProgram = gradientRamp = 0;
+    gradientProgramFailed = 0;
+    radialProgram = 0;
+    radialProgramFailed = 0;
 }
