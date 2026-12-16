@@ -5,6 +5,7 @@
 // the hardware through here: each client fills a shared ring, an IO thread per engine mixes the rings one period
 // ahead of that engine's playback head and hands the mix to the family through performClientIO
 
+#include <math.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
@@ -105,6 +106,8 @@ struct engine {
     io_registry_entry_t muteControl;
     int32_t volumeMin;
     int32_t volumeMax;
+    int32_t volumeMinDB; // IOFixed 16.16, both 0 when the control has no dB range
+    int32_t volumeMaxDB;
     // the pipe output: no IOKit engine behind it, its clock starts with each run
     bool pipe;
     int pipeFd;
@@ -362,10 +365,20 @@ static void applyVolume(struct engine *e)
 {
     if (e->volumeControl) {
         int32_t span = e->volumeMax - e->volumeMin;
-        setControlValue(e->volumeControl, e->volumeMin + (int32_t)(e->info.volume * span + 0.5f));
+        float v = e->info.volume;
+        float pos = v;
+        if (e->volumeMaxDB > e->volumeMinDB && v > 0) {
+            // the slider is loudness, not steps: amplitude follows v squared, so half is -12 dB
+            // and a tenth -40 dB, a straight map put half of a 95 dB DAC at -48 dB and silence
+            float minDB = e->volumeMinDB / 65536.0f, maxDB = e->volumeMaxDB / 65536.0f;
+            float dB = maxDB + 40.0f * log10f(v);
+            pos = dB <= minDB ? 0 : (dB - minDB) / (maxDB - minDB);
+        }
+        setControlValue(e->volumeControl, e->volumeMin + (int32_t)(pos * span + 0.5f));
     }
+    // zero is silence even when the bottom step of the amp is still audible
     if (e->muteControl)
-        setControlValue(e->muteControl, e->info.mute ? 1 : 0);
+        setControlValue(e->muteControl, (e->info.mute || (e->volumeControl && e->info.volume <= 0)) ? 1 : 0);
 }
 
 static void findControls(struct engine *e)
@@ -385,6 +398,8 @@ static void findControls(struct engine *e)
             e->volumeControl = child;
             e->volumeMin = (int32_t)numberProperty(child, CFSTR("IOAudioLevelControlMinValue"), 0);
             e->volumeMax = (int32_t)numberProperty(child, CFSTR("IOAudioLevelControlMaxValue"), 1);
+            e->volumeMinDB = (int32_t)numberProperty(child, CFSTR("IOAudioLevelControlMinDB"), 0);
+            e->volumeMaxDB = (int32_t)numberProperty(child, CFSTR("IOAudioLevelControlMaxDB"), 0);
             e->info.flags |= kPDAudioDeviceHardwareVolume;
         } else if (master && !e->muteControl && sub == kIOAudioControlSubTypeMute && IOObjectConformsTo(child, "IOAudioToggleControl")) {
             e->muteControl = child;
