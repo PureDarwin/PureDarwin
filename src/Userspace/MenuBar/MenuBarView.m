@@ -153,15 +153,20 @@ static NSImage *lightTint(NSImage *image)
     return done;
 }
 
-// monochrome icons are drawn light on the dark bar
-static void drawIcon(NSImage *image, NSRect rect)
+// monochrome icons are drawn light on the dark bar, fraction below 1 draws them faint
+static void drawIconFaded(NSImage *image, NSRect rect, CGFloat fraction)
 {
     if (!darkNow()) {
-        [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+        [image drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:fraction];
         return;
     }
     NSImage *tinted = lightTint(image);
-    [(tinted ?: image) drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+    [(tinted ?: image) drawInRect:rect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:fraction];
+}
+
+static void drawIcon(NSImage *image, NSRect rect)
+{
+    drawIconFaded(image, rect, 1);
 }
 
 static NSFont *lookoutFont(NSString *name, CGFloat size)
@@ -764,9 +769,9 @@ static NSSize statusImageSize(NSDictionary *item)
         // the speaker is highlighted while its menu is open and faint when the output is silent
         if (image == [_status firstObject] && [[SoundMenu shared] isOpen])
             [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
+        // faint goes through the same dark mode tint, a plain draw left a silent speaker black on the dark bar
         if (image == [_status firstObject] && [[SoundMenu shared] silent])
-            [image drawInRect:NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize) fromRect:NSZeroRect
-                    operation:NSCompositeSourceOver fraction:0.35];
+            drawIconFaded(image, NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize), 0.35);
         else
             drawIcon(image, NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize));
         // search is drawn first, the battery sits left of it
