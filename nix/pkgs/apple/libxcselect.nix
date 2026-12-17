@@ -42,6 +42,8 @@ stdenv.mkDerivation {
     # tool shims and xcrun find them without an install
     clt=$out/Library/Developer/CommandLineTools/usr/bin
     mkdir -p $clt
+    # a developer directory holds Library and usr, MacPorts takes one without Library for no Xcode at all
+    mkdir -p $out/Library/Developer/CommandLineTools/Library/Frameworks
     for t in python3 pip3 clang clang++ cc c++ ld ar nm ranlib strip as otool lipo install_name_tool dsymutil \
       lldb git make swift swiftc; do
       ln -s /usr/bin/$t $clt/$t
