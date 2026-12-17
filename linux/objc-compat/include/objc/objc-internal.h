@@ -33,6 +33,8 @@ static inline id _objc_rootAutorelease(id obj) { return objc_autorelease(obj); }
 static inline uintptr_t _objc_rootRetainCount(id obj) { return object_getRetainCount_np(obj); }
 static inline uintptr_t _objc_rootHash(id obj) { return (uintptr_t)obj; }
 static inline bool _objc_rootIsDeallocating(id obj) { (void)obj; return false; }
+// nothing here is ever seen deallocating, so a weak load can always take its retain
+static inline bool _objc_rootTryRetain(id obj) { objc_retain_fast_np(obj); return true; }
 
 #ifdef __cplusplus
 }
