@@ -109,6 +109,9 @@ in
   { name = "PDFBSDigc.kext"; dir = "PDFBSDigc"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86arm; kc = x86; }
   # freebsd ix for the intel 10g nics, loaded from the gpu images' aux KC like rtwn
+  # freebsd aq for the aquantia and marvell aqtion 10g nics, loaded from the gpu images' aux KC like ix
+  { name = "PDFBSDaq.kext"; dir = "PDFBSDaq"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
+    arches = x86; kc = [ ]; }
   { name = "PDFBSDix.kext"; dir = "PDFBSDix"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   { name = "PDFBSDrge.kext"; dir = "PDFBSDrge"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;

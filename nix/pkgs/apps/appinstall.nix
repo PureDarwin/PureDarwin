@@ -50,6 +50,9 @@ stdenv.mkDerivation {
 
     $cc $cflags -F${diskArbitration}/System/Library/Frameworks $ldflags hdiutil.c \
       -framework DiskArbitration -lCoreFoundation -lSystem -o hdiutil
+    $cc $cflags $ldflags mkbom.c -lSystem -o mkbom
+    $cc $cflags $ldflags ditto.c -lSystem -o ditto
+    $cc $cflags $ldflags diskutil.c -lSystem -o diskutil
     $cc $cflags -F${diskArbitration}/System/Library/Frameworks $ldflags diskimagesd.c objs/udif.o \
       objs/lzfse_*.o objs/lzvn_*.o $complibs -framework DiskArbitration -framework IOKit -lCoreFoundation -lSystem -o diskimagesd
     $cc $cflags $ldflags installer.c objs/decode.o objs/xar.o $complibs -lSystem -o installer
@@ -81,6 +84,9 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 hdiutil $out/usr/bin/hdiutil
+    install -Dm755 mkbom $out/usr/bin/mkbom
+    install -Dm755 ditto $out/usr/bin/ditto
+    install -Dm755 diskutil $out/usr/sbin/diskutil
     install -Dm755 diskimagesd $out/usr/libexec/diskimagesd
     install -Dm644 org.puredarwin.diskimagesd.plist $out/System/Library/LaunchDaemons/org.puredarwin.diskimagesd.plist
     install -Dm755 open $out/usr/bin/open

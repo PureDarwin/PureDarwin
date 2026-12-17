@@ -29,7 +29,7 @@ stdenv.mkDerivation {
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}
-    for f in main.m MenuBarView.m AboutPanel.m WiFiMenu.m SoundMenu.m BatteryMenu.m pdwifi.c PDWiFiUI.m; do
+    for f in main.m MenuBarView.m AboutPanel.m WiFiMenu.m SoundMenu.m BatteryMenu.m CalendarMenu.m pdwifi.c PDWiFiUI.m; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. -I${wifiHeaders} -I${cryptoHeaders} \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \

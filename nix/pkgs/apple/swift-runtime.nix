@@ -137,6 +137,7 @@ stdenv.mkDerivation {
     set(CMAKE_C_COMPILER ${swiftToolchain}/bin/clang)
     set(CMAKE_CXX_COMPILER ${swiftToolchain}/bin/clang++)
     set(CMAKE_Swift_COMPILER ${swiftToolchain}/bin/swiftc)
+    set(CMAKE_Swift_NUM_THREADS $NIX_BUILD_CORES CACHE STRING "")
     set(CMAKE_AR ${swiftToolchain}/bin/llvm-ar CACHE FILEPATH "")
     set(CMAKE_RANLIB ${swiftToolchain}/bin/llvm-ranlib CACHE FILEPATH "")
     set(CMAKE_INSTALL_NAME_TOOL ${tools}-install_name_tool CACHE FILEPATH "")

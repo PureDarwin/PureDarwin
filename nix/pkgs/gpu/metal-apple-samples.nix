@@ -13,6 +13,7 @@
 , libobjc
 , foundation
 , metalObjc
+, iosurface
 , appkit
 , quartzcore
 , coregraphics
@@ -77,7 +78,7 @@ stdenv.mkDerivation {
       -I${onyx2d}/usr/include -I${coretext}/usr/include -I${quartzcore}/usr/include \
       -I${applicationservices}/usr/include -I${coregraphics}/usr/include -I${coreservices}/usr/include \
       -I${windowserver}/usr/include -I${mesa}/usr/include \
-      -F${appkit}/System/Library/Frameworks -F${openglFramework}/System/Library/Frameworks"
+      -F${appkit}/System/Library/Frameworks -F${openglFramework}/System/Library/Frameworks -F${iosurface}/System/Library/Frameworks"
     # the projects' settings: ARC, TARGET_MACOS, -O2 like Release
     OBJC="$BASE -fobjc-arc -fblocks -fobjc-exceptions -O2 -g -DTARGET_MACOS=1 -Wno-everything"
     OBJCXX="$OBJC -nostdinc++ -I${libcxxDylib}/usr/include/c++/v1 -std=gnu++17"

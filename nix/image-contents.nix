@@ -436,6 +436,8 @@ let
     coredata = pd.coredata;
     cg-screen-demo = pd."cg-screen-demo";
     pdres = pd.pdres;
+    # displaymode: modes with refresh rates, a saved mode per display, CVT modes, EDID overrides
+    displaymode = pd.displaymode;
     system-fonts = pd.systemFonts;
     shared-mime-info = pd."shared-mime-info";
     icucore = pd.icu;
@@ -1303,7 +1305,7 @@ let
           pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.xlibLocale pd.neuswc
           pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.carbon pd.mpsNox
           pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
-          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild
+          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild pd.displaymode
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
           # Inter and the other system faces the window chrome and menu bar are drawn in

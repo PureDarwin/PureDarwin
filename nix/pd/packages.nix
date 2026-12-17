@@ -17,6 +17,9 @@ let
     '';
     relinkCopies = [ "staged/AppKit" ];
   };
+  # Ladybird browser port: its small dependencies, as pd.<target>.ladybird-<name>
+  ladybirdDeps = callPackage ../pkgs/ladybird/deps.nix { inherit pkgs; };
+  ladybirdExtraDeps = callPackage ../pkgs/ladybird/extra-deps.nix { inherit pkgs ladybirdDeps; openssl = self.opensslThreads; };
 in
 {
   ncurses = callPackage ../pkgs/base/ncurses.nix {
@@ -189,6 +192,9 @@ in
   };
   nsalert-test = callPackage ../pkgs/apple/nsalert-test.nix {
     src = ../../tests/nsalert;
+  };
+  statusitem-test = callPackage ../pkgs/apple/statusitem-test.nix {
+    src = ../../tests/statusitem;
   };
   asmjit-test = callPackage ../pkgs/apple/asmjit-test.nix {
     appleSdk = pkgs.appleSdk;
@@ -1509,6 +1515,10 @@ in
     appleSdk = pkgs.appleSdk;
   };
   pdnvvk = callPackage ../pkgs/gpu/pdnvvk.nix { };
+  displaymode = callPackage ../pkgs/apps/displaymode.nix {
+    src = ../../src/Userspace/displaymode;
+    appleSdk = pkgs.appleSdk;
+  };
   pdres = callPackage ../pkgs/apps/pdres.nix {
     src = ../../src/Userspace/pdres;
     appleSdk = pkgs.appleSdk;
@@ -1623,9 +1633,10 @@ in
   # the tz database CoreFoundation reads time zones from
   tzdata = pkgs.runCommand "puredarwin-tzdata" { meta.license = pkgs.tzdata.meta.license; } ''
     # CoreFoundation looks in /var/db/timezone, /usr/share/zoneinfo is the old name
-    mkdir -p $out/var/db/timezone $out/usr/share
+    mkdir -p $out/var/db/timezone $out/usr/share $out/etc
     cp -r ${pkgs.tzdata}/share/zoneinfo $out/var/db/timezone/zoneinfo
     ln -s ../../var/db/timezone/zoneinfo $out/usr/share/zoneinfo
+    ln -s /var/db/timezone/zoneinfo/UTC $out/etc/localtime
   '';
   swiftFrameworks = callPackage ../pkgs/apple/swift-frameworks.nix {
     overlaySrc = ../../src/Libraries/SwiftOverlays;
@@ -2121,6 +2132,32 @@ in
     gnumake = pkgs.gnumake;
     perl = pkgs.perl;
   };
+  ladybird-simdjson = ladybirdDeps.simdjson;
+  ladybird-simdutf = ladybirdDeps.simdutf;
+  ladybird-fast-float = ladybirdDeps."fast-float";
+  ladybird-zmij = ladybirdDeps.zmij;
+  ladybird-wuffs = ladybirdDeps.wuffs;
+  ladybird-llvm-libc = ladybirdDeps."llvm-libc";
+  ladybird-pdfjs = ladybirdDeps.pdfjs;
+  ladybird-mimalloc = ladybirdDeps.mimalloc;
+  ladybird-brotli = ladybirdDeps.brotli;
+  ladybird-zstd = ladybirdDeps.zstd;
+  ladybird-tiff = ladybirdDeps.tiff;
+  ladybird-libyuv = ladybirdDeps.libyuv;
+  ladybird-opus = ladybirdDeps.opus;
+  ladybird-dav1d = ladybirdDeps.dav1d;
+  ladybird-libavif = ladybirdDeps.libavif;
+  ladybird-icu78 = ladybirdDeps.icu78;
+  ladybird-libwebp = ladybirdDeps.libwebp;
+  ladybird-harfbuzz = ladybirdDeps.harfbuzz;
+  ladybird-rust = callPackage ../pkgs/ladybird/rust-darwin.nix { inherit pkgs; };
+  ladybird-sdl3 = ladybirdExtraDeps.sdl3;
+  ladybird-curl = ladybirdExtraDeps.curl;
+  ladybird-ffmpeg = ladybirdExtraDeps.ffmpeg-ladybird;
+  ladybird-angle = callPackage ../pkgs/ladybird/angle.nix { inherit pkgs; };
+  ladybird-skia = callPackage ../pkgs/ladybird/skia.nix { inherit pkgs ladybirdDeps; };
+  ladybird-qtbase = callPackage ../pkgs/ladybird/qt6.nix { inherit pkgs ladybirdDeps; };
+  ladybird = callPackage ../pkgs/ladybird/default.nix { inherit pkgs ladybirdDeps ladybirdExtraDeps; openssl = self.opensslThreads; };
   libjpeg = callPackage ../pkgs/base/libjpeg-turbo.nix {
     inherit (pkgs) libjpeg_turbo cmake ninja;
     appleSdk = pkgs.appleSdk;
@@ -2139,7 +2176,7 @@ in
                     chmod -R u+w $out
                   '';
     nativeDeps = [ pkgs.python3 ];
-    configureFlags = [ "--disable-runtime" "--disable-builtin" "--disable-man" ];
+    configureFlags = [ "--disable-runtime" "--enable-builtin" "--with-psl-file=${pkgs.publicsuffix-list}/share/publicsuffix/public_suffix_list.dat" "--disable-man" ];
     appleSdk = pkgs.appleSdk;
     gnumake = pkgs.gnumake;
     perl = pkgs.perl;

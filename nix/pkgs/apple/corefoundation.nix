@@ -61,7 +61,7 @@ let
   reexportList = lib.concatStringsSep "\n" (nsReexportSymbols
     ++ map (c: "_OBJC_CLASS_$_" + c) nsReexportClasses
     ++ map (c: "_OBJC_METACLASS_$_" + c) nsReexportClasses
-    ++ [ "_OBJC_EHTYPE_$_NSException" ]);
+    ++ [ "_OBJC_EHTYPE_$_NSException" "_OBJC_CLASS_$_NSObject" "_OBJC_METACLASS_$_NSObject" ]);
 in
 stdenv.mkDerivation {
   pname = "puredarwin-corefoundation";

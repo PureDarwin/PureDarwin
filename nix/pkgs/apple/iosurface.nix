@@ -47,6 +47,11 @@ stdenv.mkDerivation {
     install -Dm755 IOSurface $F/Versions/A/IOSurface
     ln -s A $F/Versions/Current
     ln -s Versions/Current/IOSurface $F/IOSurface
+    mkdir -p $F/Versions/A/Headers
+    for h in IOSurface.h IOSurfaceBase.h IOSurfaceTypes.h IOSurfaceRef.h; do
+      install -Dm644 $src/$h $F/Versions/A/Headers/$h
+    done
+    ln -s Versions/Current/Headers $F/Headers
     install -Dm755 iosurfaced $out/usr/libexec/iosurfaced
     install -Dm644 $src/org.puredarwin.iosurfaced.plist $out/System/Library/LaunchDaemons/org.puredarwin.iosurfaced.plist
     runHook postInstall

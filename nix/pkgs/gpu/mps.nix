@@ -9,6 +9,7 @@
 , corefoundation
 , foundation
 , metalObjc
+, iosurface
 , mslc
 , src
 , targetTriple ? "x86_64-apple-darwin20.4"
@@ -32,7 +33,7 @@ stdenv.mkDerivation {
     SDK=${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -fno-objc-arc -fblocks -x objective-c \
       -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include -I${foundation}/usr/include \
-      -I${metalObjc}/usr/local/include/pdmetal \
+      -I${metalObjc}/usr/local/include/pdmetal -F${iosurface}/System/Library/Frameworks \
       -c $src/MPSImageGaussianBlur.m -o MPSImageGaussianBlur.o
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -dynamiclib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \

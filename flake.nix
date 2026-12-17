@@ -2666,7 +2666,7 @@
             kexts = drmGpuKexts;
             kcTools = kc-tools.packages.${system}.default;
             # radeon takes the pre-GCN parts it lists at a higher score than amdgpu's catch-all, amdgpu the rest
-            auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDSerialHID.kext"
+            auxKexts = [ "PDDRM.kext" "PDDRMamdgpu.kext" "PDDRMi915.kext" "PDDRMnouveau.kext" "PDDRMradeon.kext" "PDDRMvirtio.kext" "PDFBSDiwlwifi.kext" "PDFBSDrtw88.kext" "PDFBSDiwn.kext" "PDFBSDrtwn.kext" "PDFBSDrun.kext" "PDFBSDix.kext" "PDFBSDaq.kext" "PDSerialHID.kext"
               # the MacroSilicon MS9133 usb display, matched only when one is plugged in
               "PDMS9133.kext" ];
           };
@@ -2825,6 +2825,8 @@
             iovirtiogpu-kext = kextBuilds.IOVirtIOGPU;
             # the MacroSilicon MS9133 usb display, in the desktop images' aux KC only
             kexts-ms9133 = kextBuilds.PDMS9133;
+            # the aquantia 10g nics alone, also in the desktop images' aux KC
+            kexts-aquantia = kextBuilds.PDFBSDaq;
             apple-sdk = appleSdk;
             apple-sdk-xcode = appleSdkXcode;
             cg-screen-demo = cgScreenDemoBuild;
