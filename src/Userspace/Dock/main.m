@@ -190,7 +190,9 @@ static BOOL magnify = YES;
 
         if (item->separator) {
             [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:0.15] setFill];
-            [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + 3, 1, NSHeight(bar) - 6)] fill];
+            // 70% of the bar, centred, about the height of the icons
+            [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + NSHeight(bar) * 0.15, 1,
+                NSHeight(bar) * 0.7)] fill];
             continue;
         }
         // the hovered tile lifts 6px and grows 12% like the demo's magnify
