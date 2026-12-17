@@ -837,6 +837,8 @@ _basename_r
 _bcmp
 _bcopy
 _bind
+_bindresvport
+_bindresvport_sa
 _bootstrap_check_in
 _bootstrap_create_server
 _bootstrap_create_service
@@ -1709,6 +1711,8 @@ _initgroups
 _initstate
 _insque
 _ioctl
+_iruserok
+_iruserok_sa
 _isalnum
 _isalnum_l
 _isalpha
@@ -1867,6 +1871,7 @@ _lroundf
 _lroundl
 _lsearch
 _lseek
+_lstat
 _lstat$INODE64
 _lstat64
 _lstatx_np$INODE64
@@ -2502,6 +2507,8 @@ _raise
 _rand
 _rand_r
 _random
+_rcmd
+_rcmd_af
 _read
 _read$NOCANCEL
 _readdir$INODE64
@@ -2599,6 +2606,9 @@ _round
 _roundf
 _roundl
 _rpmatch
+_rresvport
+_rresvport_af
+_ruserok
 _sandbox_check
 _sandbox_check_by_audit_token
 _sandbox_extension_consume

@@ -2864,3 +2864,14 @@ _getsectbynamefromheaderwithswap_64
 _getsectdatafromFramework
 _NXCombineCpuSubtypes
 _NXFindBestFatArch_64
+# rcmd(3), rresvport(3) and bindresvport(3) from libinfo, and the 32-bit inode lstat
+_rcmd
+_rcmd_af
+_rresvport
+_rresvport_af
+_iruserok
+_iruserok_sa
+_ruserok
+_bindresvport
+_bindresvport_sa
+_lstat

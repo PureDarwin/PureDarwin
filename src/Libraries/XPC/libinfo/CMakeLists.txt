@@ -32,7 +32,13 @@ target_sources(XPC_libinfo_static PRIVATE
     # answers from getpwuid/getgrgid with Apple's compatibility UUIDs.
     membership.subproj/membership.c
     util.subproj/hton.c
+    # rcmd(3) and rresvport(3) as macOS libinfo has them, tclx and other BSD-era code import them
+    util.subproj/rcmd.c
+    util.subproj/bindresvport.c
 )
+
+# without INET6 rresvport_af and rcmd_af refuse AF_INET6
+set_source_files_properties(util.subproj/rcmd.c PROPERTIES COMPILE_DEFINITIONS INET6)
 
 target_compile_definitions(XPC_libinfo_static PRIVATE __DARWIN_ONLY_UNIX_CONFORMANCE=1 PRIVATE=1)
 target_compile_options(XPC_libinfo_static PRIVATE
