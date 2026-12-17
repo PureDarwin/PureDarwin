@@ -100,6 +100,9 @@ getsegbyname(const char *segname)
 #include <dlfcn.h>
 #include <string.h>
 
+// private, declared in mach-o/dyld_priv.h, Wine's preloader looks it up by name
+extern intptr_t _dyld_get_image_slide(const struct mach_header *mh);
+
 int
 _dyld_func_lookup(const char *name, void **address)
 {
@@ -119,6 +122,7 @@ _dyld_func_lookup(const char *name, void **address)
 		{ "__dyld_register_func_for_add_image", (void *)&_dyld_register_func_for_add_image },
 		{ "__dyld_register_func_for_remove_image", (void *)&_dyld_register_func_for_remove_image },
 		{ "__dyld_NSGetExecutablePath", (void *)&_NSGetExecutablePath },
+		{ "__dyld_get_image_slide", (void *)&_dyld_get_image_slide },
 	};
 
 	for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
