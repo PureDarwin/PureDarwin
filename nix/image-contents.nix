@@ -417,7 +417,9 @@ let
     zsh = pd.zsh;
     # /bin/bash: Darwin software and Nix's sandbox profiles expect it.
     bash = pd.bash;
-    toybox = pd.toybox;
+    toybox = pd.toybox.override { withTarWrapper = false; };
+    # bsdtar is /usr/bin/tar as on macOS, MacPorts and pkg tools pass it bsdtar switches
+    bsdtar = pd.bsdtar;
     file = pd.file;
     openssl = pd.openssl;
     curl = pd.curl;
@@ -934,7 +936,7 @@ let
       # image-store-minimal plus Nix and a toolchain, a PD guest that builds natively
       builderPackageSet = {
         inherit (imageExtraPackageSet)
-          nix llvm bash zsh toybox file openssl curl libcurl-dylib libz-dylib openssh git xz unzip bzip2
+          nix llvm bash zsh toybox file openssl curl libcurl-dylib libz-dylib openssh git xz unzip bzip2 bsdtar
           gnumake bmake ninja cmake clang meson pkgconf gnum4 autoconf automake bison flex
           python migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
           corefoundation systemConfiguration icucore libobjc;

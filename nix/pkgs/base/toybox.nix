@@ -7,6 +7,8 @@
 , toybox
 , gnumake
 , zlib
+# images that ship bsdtar as /usr/bin/tar leave toybox's tar wrapper out
+, withTarWrapper ? true
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:
@@ -81,8 +83,9 @@ stdenv.mkDerivation {
       | tr 'A-Z' 'a-z' > $out/applets.txt
     # toybox answers to nc as netcat, scripts call it by that name
     grep -qx netcat $out/applets.txt && echo nc >> $out/applets.txt
-    # Mac programs spawn tar by its /usr/bin path and pass bsdtar's metadata switch, which toybox tar does not know
     mkdir -p $out/usr/bin
+    ${lib.optionalString withTarWrapper ''
+    # Mac programs spawn tar by its /usr/bin path and pass bsdtar's metadata switch, which toybox tar does not know
     cat > $out/usr/bin/tar <<'WRAP'
 #!/bin/sh
 n=$#
@@ -96,6 +99,7 @@ done
 exec /bin/toybox tar "$@"
 WRAP
     chmod 755 $out/usr/bin/tar
+    ''}
     # Mac scripts check downloads with shasum -a N (Claude Code's install.sh for one), toybox only has shaNsum
     cat > $out/usr/bin/shasum <<'WRAP'
 #!/bin/sh

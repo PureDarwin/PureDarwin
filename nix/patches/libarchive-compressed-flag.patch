@@ -1,0 +1,17 @@
+--- a/libarchive/archive_write_disk_posix.c
++++ b/libarchive/archive_write_disk_posix.c
+@@ -3904,6 +3904,14 @@
+ 
+ 	if (a->todo & TODO_FFLAGS) {
+ 		archive_entry_fflags(a->entry, &set, &clear);
++#ifdef UF_COMPRESSED
++		/*
++		 * A file written plainly has no compressed data for the flag to
++		 * name, and a volume without HFS+ compression refuses it.
++		 */
++		if ((a->todo & TODO_HFS_COMPRESSION) == 0)
++			set &= ~(unsigned long)UF_COMPRESSED;
++#endif
+ 
+ 		/*
+ 		 * The first test encourages the compiler to eliminate

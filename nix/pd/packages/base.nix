@@ -38,6 +38,11 @@
     bmake = pkgs.bmake;
     appleSdk = pkgs.appleSdk;
   };
+  bsdtar = callPackage ../../pkgs/base/bsdtar.nix {
+    libarchive = pkgs.libarchive;
+    inherit (pkgs) cmake ninja;
+    appleSdk = pkgs.appleSdk;
+  };
   bzip2 = callPackage ../../pkgs/base/bzip2.nix {
     bzip2 = pkgs.bzip2;
     appleSdk = pkgs.appleSdk;
