@@ -453,16 +453,36 @@ repaint_view(struct target *target, struct compositor_view *view,
 	// the shadow goes down first, the window and its rounded corners are drawn over it
 	// a tiny or off-screen helper window gets none, its shadow would only smudge the edge of the screen
 	if (view->shadow && geom->width >= 32 && geom->height >= 32 && geom->y + (int32_t)geom->height > target_geom->y) {
-		pixman_region32_t shadow;
+		pixman_region32_t shadow, interior;
+		int32_t win_y = geom->y - (int32_t)view->decor.top;
+		uint32_t win_h = geom->height + view->decor.top;
+		uint32_t r = view->corner_radius;
 
 		pixman_region32_init(&shadow);
 		pixman_region32_copy(&shadow, &view_damage);
-		pixman_region32_translate(&shadow, -target_geom->x, -target_geom->y);
-		// the shadow falls under the title strip and the content as one window
-		wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
-		                geom->y - (int32_t)view->decor.top - target_geom->y,
-		                geom->width, geom->height + view->decor.top, view->corner_radius, WINDOW_SHADOW_BLUR,
-		                WINDOW_SHADOW_OFFSET, WINDOW_SHADOW_ALPHA);
+		// clip out the window interior (keeping the 4 corner squares for rounded corners) so
+		// the shadow never darkens translucent windows or place_below subsurfaces (CALayerHost)
+		pixman_region32_init(&interior);
+		if (r == 0) {
+			pixman_region32_union_rect(&interior, &interior, geom->x, win_y, geom->width, win_h);
+		} else {
+			if (geom->width > 2 * r)
+				pixman_region32_union_rect(&interior, &interior, geom->x + (int32_t)r, win_y,
+				                           geom->width - 2 * r, win_h);
+			if (win_h > 2 * r)
+				pixman_region32_union_rect(&interior, &interior, geom->x, win_y + (int32_t)r,
+				                           geom->width, win_h - 2 * r);
+		}
+		pixman_region32_subtract(&shadow, &shadow, &interior);
+		pixman_region32_fini(&interior);
+		if (pixman_region32_not_empty(&shadow)) {
+			pixman_region32_translate(&shadow, -target_geom->x, -target_geom->y);
+			// the shadow falls under the title strip and the content as one window
+			wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
+			                win_y - target_geom->y,
+			                geom->width, win_h, view->corner_radius, WINDOW_SHADOW_BLUR,
+			                WINDOW_SHADOW_OFFSET, WINDOW_SHADOW_ALPHA);
+		}
 		pixman_region32_fini(&shadow);
 	}
 
