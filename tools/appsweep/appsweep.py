@@ -102,6 +102,9 @@ class Sweep:
         # the guest's shell is zsh, where a glob that matches nothing ends the whole line: find instead
         out = self.run("find " + " ".join(APP_DIRS) + " -mindepth 1 -maxdepth 1 -name '*.app' 2>/dev/null | sed 's/^/APP /'", 30)
         found = {l[4:].strip() for l in out.splitlines() if l.startswith("APP /")}
+        # a name starting with a dot is a hidden helper, such as .PDAppInstall that opens .pkg files: started on its
+        # own it has nothing to show and quits, which is not a failure
+        found = {p for p in found if not os.path.basename(p).startswith(".")}
         # in the order of APP_DIRS, then by name
         apps = sorted(found, key=lambda p: (APP_DIRS.index(os.path.dirname(p)) if os.path.dirname(p) in APP_DIRS else 9, p))
         if self.a.only:
