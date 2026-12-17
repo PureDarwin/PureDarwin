@@ -6464,6 +6464,8 @@ machservice_new(job_t j, const char *name, mach_port_t *serviceport, bool pid_lo
 	} else {
 		ms->port = *serviceport;
 		ms->isActive = true;
+		/* keep per-user launchd alive while a process holds a bootstrap_register service */
+		runtime_add_ref();
 	}
 
 	SLIST_INSERT_HEAD(&j->machservices, ms, sle);
@@ -7392,6 +7394,8 @@ machservice_delete(job_t j, struct machservice *ms, bool port_died)
 	if (ms->recv && job_assumes(j, !machservice_active(ms))) {
 		job_log(j, LOG_DEBUG, "Closing receive right for %s", ms->name);
 		(void)job_assumes_zero(j, launchd_mport_close_recv(ms->port));
+	} else if (!ms->recv) {
+		runtime_del_ref();
 	}
 
 	(void)job_assumes_zero(j, launchd_mport_deallocate(ms->port));

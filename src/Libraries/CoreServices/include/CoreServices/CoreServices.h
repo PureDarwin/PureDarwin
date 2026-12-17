@@ -20,6 +20,10 @@
 extern "C" {
 #endif
 
+enum {
+    userCanceledErr = -128,
+};
+
 typedef void *MPTaskID;
 typedef unsigned char MPBoolean;
 

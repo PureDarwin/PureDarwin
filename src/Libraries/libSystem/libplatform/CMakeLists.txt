@@ -90,11 +90,11 @@ else()
     set(_libplatform_string src/string/x86_64/pd_string.c)
     # the static archive builds without -O, the vector loops need it to be worth having
     set_source_files_properties(src/string/x86_64/pd_string.c PROPERTIES COMPILE_OPTIONS -O2)
-    # x86 needs nothing here: its instruction cache is coherent, compiler-rt
-    # does not build __clear_cache for it, and generic/cache.c only defines the
-    # sys_cache_control dispatcher - which would reference the two primitives
-    # this arch has no reason to provide.
-    set(_libplatform_cachecontrol)
+    # x86_64 provides sys_icache_invalidate (no-op) and sys_dcache_flush (clflush)
+    # for JITs (e.g. Ladybird LibJS) and sys_cache_control.
+    set(_libplatform_cachecontrol
+        src/cachecontrol/x86_64/cache.s
+        src/cachecontrol/generic/cache.c)
     # getcontext/setcontext/makecontext/swapcontext (gawk, make).
     set(_libplatform_ucontext
         src/ucontext/x86_64/_ctx_start.s

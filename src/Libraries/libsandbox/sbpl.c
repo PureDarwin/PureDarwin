@@ -175,6 +175,7 @@ static const char *const unenforced_prefixes[] = {
 	"file-issue-extension", "file-map-executable", "dynamic-code-generation",
 	"appleevent-send", "authorization-right-obtain", "opendirectory", "qtn",
 	"socket-", "storage-", "boot-arg", "device-", "fs-", "generic-issue-extension",
+	"syscall-", "file-lock", "file-test-existence",
 };
 
 static void
@@ -1094,6 +1095,8 @@ static const char *const non_path_filters[] = {
 	"vnode-type", "xpc-service-name-regex", "system-attribute",
 	// the file mode bits are not checked, a rule that needs them stands for any mode
 	"file-mode",
+	"syscall-number", "machtrap-number", "fcntl-command", "ioctl-command",
+	"socket-option-level", "socket-option-name",
 };
 
 static bool
@@ -1107,19 +1110,46 @@ is_non_path_filter(const char *name)
 	return false;
 }
 
+// macOS profiles spell /var, /tmp and /etc under /private, while callers (e.g. connect() to /var/run/mDNSResponder) often pass the short path
+static const char *
+private_alias(const char *path)
+{
+	if (strncmp(path, "/private/var/", 13) == 0 || strcmp(path, "/private/var") == 0 ||
+	    strncmp(path, "/private/tmp/", 13) == 0 || strcmp(path, "/private/tmp") == 0 ||
+	    strncmp(path, "/private/etc/", 13) == 0 || strcmp(path, "/private/etc") == 0) {
+		return path + 8;
+	}
+	return NULL;
+}
+
 // the kernel matches resolved vnode paths, so a path behind a symlink is also emitted resolved
 static void
 emit_path_rule(struct compiler *c, int line, uint32_t ops, uint8_t action,
     uint8_t filter, const char *path)
 {
-	char resolved[PATH_MAX];
+	char resolved[PATH_MAX], prefixed[PATH_MAX];
+	const char *alias = private_alias(path);
 
 	emit_rule(c, line, ops, action, filter, path);
-	if (ops == 0 || path[0] != '/' || realpath(path, resolved) == NULL) {
+	if (ops == 0 || path[0] != '/') {
 		return;
 	}
-	if (strcmp(resolved, path) != 0) {
-		emit_rule(c, line, ops, action, filter, resolved);
+	if (alias != NULL) {
+		emit_rule(c, line, ops, action, filter, alias);
+	} else if ((strncmp(path, "/var/", 5) == 0 || strcmp(path, "/var") == 0 ||
+	    strncmp(path, "/tmp/", 5) == 0 || strcmp(path, "/tmp") == 0 ||
+	    strncmp(path, "/etc/", 5) == 0 || strcmp(path, "/etc") == 0) &&
+	    snprintf(prefixed, sizeof(prefixed), "/private%s", path) < (int)sizeof(prefixed)) {
+		emit_rule(c, line, ops, action, filter, prefixed);
+	}
+	if (realpath(path, resolved) != NULL) {
+		const char *ralias = private_alias(resolved);
+		if (strcmp(resolved, path) != 0 && (alias == NULL || strcmp(resolved, alias) != 0)) {
+			emit_rule(c, line, ops, action, filter, resolved);
+		}
+		if (ralias != NULL && strcmp(ralias, path) != 0 && (alias == NULL || strcmp(ralias, alias) != 0)) {
+			emit_rule(c, line, ops, action, filter, ralias);
+		}
 	}
 }
 
@@ -1375,9 +1405,14 @@ static void
 alt_add_path(struct alternatives *a, struct compiler *c, uint8_t filter, const char *path)
 {
 	char resolved[PATH_MAX];
+	const char *alias = private_alias(path);
 
 	alt_add(a, filter, path, 0, false);
-	if (path[0] == '/' && realpath(path, resolved) != NULL && strcmp(resolved, path) != 0) {
+	if (alias != NULL) {
+		alt_add(a, filter, alias, 0, false);
+	}
+	if (path[0] == '/' && realpath(path, resolved) != NULL && strcmp(resolved, path) != 0 &&
+	    (alias == NULL || strcmp(resolved, alias) != 0)) {
 		alt_add(a, filter, keep_made(c, strdup(resolved)), 0, false);
 	}
 }
@@ -1931,6 +1966,11 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 				emit_rule(c, f->line, SB_OP_MACH_LOOKUP, action, SB_FILTER_XPC_SERVICE_REGEX, keep_made(c, quoted));
 			}
 			return;
+		} else if (!c->strict && (strcmp(name, "global-name-prefix") == 0 ||
+	    strcmp(name, "global-name-regex") == 0 ||
+	    strcmp(name, "local-name-prefix") == 0 ||
+	    strcmp(name, "local-name-regex") == 0)) {
+			return;
 		} else if (compile_filter_function(c, f, ops, action, depth)) {
 			return;
 		} else {
@@ -1952,6 +1992,13 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 				emit_rule(c, f->line, ops & SB_OP_MACH_LOOKUP, action, filter, service.string);
 			} else {
 				emit_rule(c, f->line, mach_ops, action, filter, service.string);
+				if (action == SB_ACTION_ALLOW && filter == SB_FILTER_MACH_GLOBAL_NAME &&
+				    (strcmp(service.string, "com.apple.audio.audiohald") == 0 ||
+				     strcmp(service.string, "com.apple.audio.coreaudiod") == 0 ||
+				     strcmp(service.string, "com.apple.audio.AudioSession") == 0)) {
+					emit_rule(c, f->line, ops & SB_OP_MACH_LOOKUP, action, SB_FILTER_MACH_GLOBAL_NAME,
+					    "org.puredarwin.audio.coreaudiod");
+				}
 			}
 		}
 		return;
@@ -2023,6 +2070,9 @@ compile_filter(struct compiler *c, const struct node *f, uint32_t ops, uint8_t a
 	if (strcmp(name, "remote") == 0 || strcmp(name, "local") == 0 || strcmp(name, "to") == 0 ||
 	    strcmp(name, "from") == 0) {
 		compile_address(c, f, ops & SB_OP_NETWORK_ALL, action);
+		return;
+	}
+	if (strncmp(name, "syscall-group-", 14) == 0) {
 		return;
 	}
 	if (is_non_path_filter(name)) {
@@ -2216,7 +2266,8 @@ static bool
 names_gpu(const struct node *n, bool in_iokit)
 {
 	if (n->type == NODE_STRING) {
-		return in_iokit && (strcmp(n->text, "IOAccelerator") == 0 || strcmp(n->text, "IOAccelerationUserClient") == 0);
+		return in_iokit && (strcmp(n->text, "IOAccelerator") == 0 || strcmp(n->text, "IOAccelerationUserClient") == 0 ||
+		    strcmp(n->text, "AGXDeviceUserClient") == 0 || strcmp(n->text, "AppleParavirtDeviceUserClient") == 0);
 	}
 	if (n->type != NODE_LIST || n->count == 0) {
 		return false;
@@ -2266,7 +2317,8 @@ compile_rule(struct compiler *c, const struct node *form, uint8_t action)
 			return;
 		}
 		// what Mesa needs for the GPU follows the profile's intent, whether or not the kernel checks iokit-open
-		if (action == SB_ACTION_ALLOW && strcmp(form->items[i]->text, "iokit-open") == 0) {
+		if (action == SB_ACTION_ALLOW && (strcmp(form->items[i]->text, "iokit-open") == 0 ||
+		    strcmp(form->items[i]->text, "iokit-open-user-client") == 0)) {
 			for (size_t f = 1; f < form->count; f++) {
 				c->gpu |= names_gpu(form->items[f], false);
 			}
@@ -2533,7 +2585,8 @@ compile_form(struct compiler *c, const struct node *form, unsigned depth)
 	}
 	head = form->items[0]->text;
 
-	if (strcmp(head, "version") == 0 || strcmp(head, "debug") == 0 || strcmp(head, "trace") == 0) {
+	if (strcmp(head, "version") == 0 || strcmp(head, "debug") == 0 || strcmp(head, "trace") == 0 ||
+	    strcmp(head, "disable-syscall-inference") == 0) {
 		return;
 	}
 	if (strcmp(head, "allow") == 0) {
@@ -2876,7 +2929,7 @@ compile_system_rules(struct compiler *c)
 	    " (subpath \"/System/Library/Fonts\") (subpath \"/Library/Fonts\") (subpath \"/usr/share/fonts\")"
 	    // fonts.conf includes conf.d, whose links lead to /share/fontconfig/conf.avail
 	    " (subpath \"/share/fontconfig\") (subpath \"/share/fonts\") (subpath \"/usr/share/fontconfig\")"
-	    " (subpath \"/usr/share/mslc\") (subpath \"/private/var/db/airjitd\"))";
+	    " (subpath \"/lib\") (subpath \"/usr/share/mslc\") (subpath \"/private/var/db/airjitd\"))";
 	static const char gpu[] =
 	    "(allow file-read-metadata (literal \"/dev\"))"
 	    "(allow file-read* (subpath \"/dev/dri\") (subpath \"/usr/share/vulkan\") (subpath \"/usr/lib/vulkan\")"
@@ -2932,8 +2985,10 @@ sbpl_compile_flags(const char *source, const char *const parameters[], const cha
 		compile_system_rules(&c);
 	}
 	if (!c.failed && c.window_server_socket != NULL) {
-		emit_rule(&c, c.window_server_line, SB_OP_NETWORK_OUTBOUND, SB_ACTION_ALLOW, SB_FILTER_UNIX_LITERAL,
+		emit_path_rule(&c, c.window_server_line, SB_OP_NETWORK_OUTBOUND, SB_ACTION_ALLOW, SB_FILTER_UNIX_LITERAL,
 		    c.window_server_socket);
+		emit_path_rule(&c, c.window_server_line, SB_OP_FILE_READ_ALL | SB_OP_FILE_WRITE_DATA, SB_ACTION_ALLOW,
+		    SB_FILTER_LITERAL, c.window_server_socket);
 	}
 	if (!c.failed) {
 		layer_rules(&c);
