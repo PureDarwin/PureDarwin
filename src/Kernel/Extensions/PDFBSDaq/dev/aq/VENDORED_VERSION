@@ -1,0 +1,7 @@
+freebsd-src main as of 2026-12-17
+https://github.com/freebsd/freebsd-src/tree/main/sys/dev/aq
+files: every file in sys/dev/aq, built as sys/modules/aq lists them
+last commit touching sys/dev/aq at that point: 873a495d2643dc3e103649e9817caa00ac776df3 (aq: support a legacy INTx interrupt)
+local changes:
+  aq_main.c: the kernel option headers, aq_main.c and aq_hw.c: net/rss_config.h sit under #ifndef __HAIKU__, pd_aq_compat.h stands in for them
+  aq_device.h: includes fbsdkpi pd_iflib_shims.h under __HAIKU__, for the atomics, rss key and newer iflib calls the haiku layer lacks
