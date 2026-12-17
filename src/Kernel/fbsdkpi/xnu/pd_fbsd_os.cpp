@@ -1627,7 +1627,8 @@ pdos_dt_find_compatible(const char *compat)
 	return found;
 }
 
-// phandles were converted to native u32 cells when the loader imported the tree
+// phandles were converted to native u32 cells when the loader imported the tree. Walked again when
+// the registry changed underneath, as another driver matching at boot does
 void *
 pdos_dt_find_phandle(uint32_t phandle)
 {
@@ -1635,16 +1636,20 @@ pdos_dt_find_phandle(uint32_t phandle)
 	IORegistryEntry *found = NULL;
 	if (root == NULL)
 		return NULL;
-	IORegistryIterator *it = IORegistryIterator::iterateOver(root, gIODTPlane, kIORegistryIterateRecursively);
-	while (it != NULL && found == NULL) {
-		IORegistryEntry *e = it->getNextObject();
-		if (e == NULL)
+	for (int tries = 0; tries < 16 && found == NULL; tries++) {
+		IORegistryIterator *it = IORegistryIterator::iterateOver(root, gIODTPlane, kIORegistryIterateRecursively);
+		IORegistryEntry *e;
+
+		while (it != NULL && found == NULL && (e = it->getNextObject()) != NULL) {
+			OSData *d = OSDynamicCast(OSData, e->getProperty("phandle"));
+			if (d != NULL && d->getLength() == 4 && *(const uint32_t *)d->getBytesNoCopy() == phandle)
+				found = e;
+		}
+		bool valid = it != NULL && it->isValid();
+		OSSafeReleaseNULL(it);
+		if (valid)
 			break;
-		OSData *d = OSDynamicCast(OSData, e->getProperty("phandle"));
-		if (d != NULL && d->getLength() == 4 && *(const uint32_t *)d->getBytesNoCopy() == phandle)
-			found = e;
 	}
-	OSSafeReleaseNULL(it);
 	root->release();
 	return found;
 }
