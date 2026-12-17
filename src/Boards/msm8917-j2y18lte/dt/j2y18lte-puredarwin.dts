@@ -7,8 +7,8 @@
 //
 // The numbers are the MSM8917's register map and interrupt wiring and this phone's memory layout. The eMMC
 // registers, the GIC and the CPU MPIDRs are the same on every MSM8917 board, and the carve-outs below are what lk2nd
-// and the TrustZone leave behind: the build was booted to the Argon desktop on this phone with them, so that is their
-// check, there is no other
+// and the TrustZone leave behind: an earlier build of this port booted to the Argon desktop on this phone with the
+// same ones, which is their only check
 
 /dts-v1/;
 
