@@ -38,6 +38,17 @@ extern void _CFCalendarEnumerateDates(CFCalendarRef calendar, CFDateRef start, C
                                       CFOptionFlags opts, void (^block)(CFDateRef, Boolean, Boolean *));
 
 NSCalendarIdentifier const NSCalendarIdentifierGregorian = @"gregorian";
+NSString *const NSGregorianCalendar = @"gregorian";
+NSString *const NSBuddhistCalendar = @"buddhist";
+NSString *const NSChineseCalendar = @"chinese";
+NSString *const NSHebrewCalendar = @"hebrew";
+NSString *const NSIslamicCalendar = @"islamic";
+NSString *const NSIslamicCivilCalendar = @"islamic-civil";
+NSString *const NSJapaneseCalendar = @"japanese";
+NSString *const NSRepublicOfChinaCalendar = @"roc";
+NSString *const NSPersianCalendar = @"persian";
+NSString *const NSIndianCalendar = @"indian";
+NSString *const NSISO8601Calendar = @"iso8601";
 NSCalendarIdentifier const NSCalendarIdentifierBuddhist = @"buddhist";
 NSCalendarIdentifier const NSCalendarIdentifierChinese = @"chinese";
 NSCalendarIdentifier const NSCalendarIdentifierCoptic = @"coptic";

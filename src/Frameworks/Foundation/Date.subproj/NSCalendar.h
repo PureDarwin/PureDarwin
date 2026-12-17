@@ -38,6 +38,18 @@ FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierRepublicOfChina
 FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamicTabular;
 FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamicUmmAlQura;
 
+FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
+FOUNDATION_EXPORT NSString *const NSBuddhistCalendar;
+FOUNDATION_EXPORT NSString *const NSChineseCalendar;
+FOUNDATION_EXPORT NSString *const NSHebrewCalendar;
+FOUNDATION_EXPORT NSString *const NSIslamicCalendar;
+FOUNDATION_EXPORT NSString *const NSIslamicCivilCalendar;
+FOUNDATION_EXPORT NSString *const NSJapaneseCalendar;
+FOUNDATION_EXPORT NSString *const NSRepublicOfChinaCalendar;
+FOUNDATION_EXPORT NSString *const NSPersianCalendar;
+FOUNDATION_EXPORT NSString *const NSIndianCalendar;
+FOUNDATION_EXPORT NSString *const NSISO8601Calendar;
+
 typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitEra                = 1 << 1,
     NSCalendarUnitYear               = 1 << 2,

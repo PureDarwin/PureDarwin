@@ -51,6 +51,7 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorKey;
 - (NSInteger)code;
 - (NSString *)domain;
 - (NSString *)localizedDescription;
+@property (readonly, copy) NSArray *underlyingErrors;
 
 @end
 

@@ -99,3 +99,16 @@ typedef NS_ENUM(int, CLAuthorizationStatus) {
 - (void)stopMonitoringSignificantLocationChanges { }
 
 @end
+
+typedef struct { double latitude; double longitude; } CLLocationCoordinate2D;
+@interface CLLocation : NSObject
+@end
+@implementation CLLocation
+- (CLLocationCoordinate2D)coordinate { CLLocationCoordinate2D c = {0, 0}; return c; }
+- (double)altitude { return 0; }
+- (double)horizontalAccuracy { return -1; }
+- (double)verticalAccuracy { return -1; }
+- (double)course { return -1; }
+- (double)speed { return -1; }
+- (NSDate *)timestamp { return [NSDate date]; }
+@end

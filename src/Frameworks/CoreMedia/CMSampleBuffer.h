@@ -99,6 +99,10 @@ extern const CMSampleTimingInfo kCMTimingInfoInvalid;
 
 extern const CFStringRef kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms;
 extern const CFStringRef kCMFormatDescriptionExtension_FullRangeVideo;
+extern const CFStringRef kCMFormatDescriptionExtension_ColorPrimaries;
+extern const CFStringRef kCMFormatDescriptionExtension_TransferFunction;
+extern const CFStringRef kCMFormatDescriptionExtension_YCbCrMatrix;
+extern const CFStringRef kCMFormatDescriptionExtension_ContainsAlphaChannel;
 extern const CFStringRef kCMSampleAttachmentKey_NotSync;
 extern const CFStringRef kCMSampleAttachmentKey_DependsOnOthers;
 extern const CFStringRef kCMSampleAttachmentKey_IsDependedOnByOthers;
@@ -172,6 +176,7 @@ CFDictionaryRef CMCopyDictionaryOfAttachments(CFAllocatorRef allocator, CMAttach
 
 CMClockRef CMClockGetHostTimeClock(void);
 CMTime CMClockGetTime(CMClockRef clock);
+CMTime CMSyncConvertTime(CMTime time, CMClockRef fromClockOrTimebase, CMClockRef toClockOrTimebase);
 CMTime CMClockMakeHostTimeFromSystemUnits(uint64_t hostTime);
 uint64_t CMClockConvertHostTimeToSystemUnits(CMTime hostTime);
 OSStatus CMTimebaseCreateWithMasterClock(CFAllocatorRef allocator, CMClockRef masterClock, CMTimebaseRef *timebaseOut);

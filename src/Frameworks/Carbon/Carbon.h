@@ -1,3 +1,4 @@
+#pragma once
 // Carbon.h - the HIToolbox parts of Carbon that Cocoa applications still call
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
@@ -73,6 +74,12 @@ enum {
     kKeyboardUnknown = kUnknownType,
 };
 typedef UInt32 PhysicalKeyboardLayoutType;
+typedef SInt32 KeyboardLayoutKind;
+enum {
+    kKLKCHRKind = 0,
+    kKLuchrKind = 1,
+    kKLKCHRuchrKind = 2,
+};
 typedef UInt8 KeyMapByteArray[16];
 typedef UInt32 KeyMap[4];
 
@@ -567,8 +574,93 @@ CARBON_EXPORT OSStatus GetThemeMenuSeparatorHeight(SInt16 *outHeight);
 CARBON_EXPORT OSStatus HIThemeBeginFocus(CGContextRef inContext, UInt32 inRing, void *inReserved);
 CARBON_EXPORT OSStatus HIThemeEndFocus(CGContextRef inContext);
 
+
+// AppleEvents and event queue search
+enum {
+    errAEDescNotFound = -1701,
+    errAEEventNotHandled = -1708,
+};
+
+enum {
+    kEventClassAppleEvent = 'eppc',
+    kEventAppleEvent = 1,
+    kEventParamAEEventClass = 'evcl',
+    kEventParamAEEventID = 'evid',
+    typeUTF8Text = 'utf8',
+    typeAEList = 'list',
+    typeFileURL = 'furl',
+    typeType = 'type',
+    typeNull = 'null',
+};
+
+#define kEventDurationForever ((EventTimeout)-1.0)
+#define kEventDurationNoWait ((EventTimeout)0.0)
+#define kEventDurationSecond ((EventTimeout)1.0)
+#define kEventDurationMillisecond ((EventTimeout)0.001)
+#define kEventDurationMicrosecond ((EventTimeout)0.000001)
+#define kEventDurationNanosecond ((EventTimeout)0.000000001)
+
+typedef OSType DescType;
+typedef OSType AEKeyword;
+typedef OSType AEEventClass;
+typedef OSType AEEventID;
+typedef void *AEDataStorage;
+
+struct AEDesc {
+    DescType descriptorType;
+    AEDataStorage dataHandle;
+};
+typedef struct AEDesc AEDesc;
+typedef AEDesc AEDescList;
+typedef AEDescList AERecord;
+typedef AERecord AppleEvent;
+
+typedef OSErr (*AEEventHandlerProcPtr)(const AppleEvent *theAppleEvent, AppleEvent *reply, SRefCon handlerRefcon);
+typedef AEEventHandlerProcPtr AEEventHandlerUPP;
+typedef Boolean (*EventComparatorUPP)(EventRef inEvent, void *inCompareData);
+
+CARBON_EXPORT Size AEGetDescDataSize(const AEDesc *theAEDesc);
+CARBON_EXPORT OSErr AEGetDescData(const AEDesc *theAEDesc, void *dataPtr, Size maximumSize);
+CARBON_EXPORT OSErr AEDisposeDesc(AEDesc *theAEDesc);
+CARBON_EXPORT OSErr AEGetParamDesc(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword, DescType desiredType, AEDesc *result);
+CARBON_EXPORT OSErr AECountItems(const AEDescList *theAEDescList, long *theCount);
+CARBON_EXPORT OSErr AEGetNthDesc(const AEDescList *theAEDescList, long index, DescType desiredType, AEKeyword *theAEKeyword, AEDesc *result);
+CARBON_EXPORT AEEventHandlerUPP NewAEEventHandlerUPP(AEEventHandlerProcPtr userRoutine);
+CARBON_EXPORT void DisposeAEEventHandlerUPP(AEEventHandlerUPP userUPP);
+CARBON_EXPORT OSErr AEInstallEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID, AEEventHandlerUPP handler, SRefCon handlerRefcon, Boolean isSysHandler);
+CARBON_EXPORT OSErr AERemoveEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID, AEEventHandlerUPP handler, Boolean isSysHandler);
+CARBON_EXPORT OSErr AEProcessEvent(const void *theEventRecord);
+CARBON_EXPORT EventRef FindSpecificEventInQueue(EventQueueRef inQueue, EventComparatorUPP inComparator, void *inCompareData);
+CARBON_EXPORT OSStatus RemoveEventFromQueue(EventQueueRef inQueue, EventRef inEvent);
+
 #ifdef __cplusplus
 }
 #endif
 
 #endif
+
+enum {
+    kNullCharCode = 0,
+    kHomeCharCode = 1,
+    kEnterCharCode = 3,
+    kEndCharCode = 4,
+    kHelpCharCode = 5,
+    kBellCharCode = 7,
+    kBackspaceCharCode = 8,
+    kTabCharCode = 9,
+    kLineFeedCharCode = 10,
+    kVerticalTabCharCode = 11,
+    kPageUpCharCode = 11,
+    kFormFeedCharCode = 12,
+    kPageDownCharCode = 12,
+    kReturnCharCode = 13,
+    kFunctionKeyCharCode = 16,
+    kEscapeCharCode = 27,
+    kClearCharCode = 27,
+    kLeftArrowCharCode = 28,
+    kRightArrowCharCode = 29,
+    kUpArrowCharCode = 30,
+    kDownArrowCharCode = 31,
+    kSpaceCharCode = 32,
+    kDeleteCharCode = 127,
+};

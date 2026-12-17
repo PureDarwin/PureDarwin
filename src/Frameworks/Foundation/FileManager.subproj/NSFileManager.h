@@ -23,6 +23,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 
+typedef NSString *NSFileAttributeKey;
+typedef NSString *NSFileAttributeType;
+typedef NSString *NSFileProtectionType;
+
 FOUNDATION_EXPORT NSString *const NSFileSize;
 FOUNDATION_EXPORT NSString *const NSFileType;
 FOUNDATION_EXPORT NSString *const NSFileTypeRegular;

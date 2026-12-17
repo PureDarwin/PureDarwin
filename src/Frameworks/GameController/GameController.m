@@ -107,12 +107,99 @@ const float GCHapticDurationInfinite = INFINITY;
 + (void)stopWirelessControllerDiscovery {}
 - (NSString *)vendorName { return nil; }
 - (NSString *)productCategory { return @"Unknown"; }
++ (BOOL)shouldMonitorBackgroundEvents { return NO; }
++ (void)setShouldMonitorBackgroundEvents:(BOOL)v { (void)v; }
+- (GCPhysicalInputProfile *)physicalInputProfile { return nil; }
+- (GCExtendedGamepad *)extendedGamepad { return nil; }
+- (GCMicroGamepad *)microGamepad { return nil; }
+- (GCMotion *)motion { return nil; }
+- (GCDeviceBattery *)battery { return nil; }
+- (GCDeviceLight *)light { return nil; }
+- (GCDeviceHaptics *)haptics { return nil; }
+- (BOOL)isAttachedToDevice { return NO; }
+- (BOOL)isSnapshot { return NO; }
+- (void)setIsSnapshot:(BOOL)v { (void)v; }
 @end
 
 // controller profiles callers test a controller's class against, no controller connects
-@interface GCExtendedGamepad : NSObject
+
+@implementation GCControllerDirectionPad
+- (GCControllerAxisInput *)xAxis { return nil; }
+- (GCControllerAxisInput *)yAxis { return nil; }
+- (GCControllerButtonInput *)up { return nil; }
+- (GCControllerButtonInput *)down { return nil; }
+- (GCControllerButtonInput *)left { return nil; }
+- (GCControllerButtonInput *)right { return nil; }
+@end
+@implementation GCControllerTouchpad
+- (GCControllerDirectionPad *)touchSurface { return nil; }
+- (GCControllerButtonInput *)button { return nil; }
+@end
+@implementation GCDeviceBattery
+- (float)batteryLevel { return 0.0f; }
+- (GCDeviceBatteryState)batteryState { return GCDeviceBatteryStateUnknown; }
+@end
+@implementation GCDeviceLight
+- (GCColor *)color { return nil; }
+- (void)setColor:(GCColor *)c { (void)c; }
+@end
+@implementation GCDeviceHaptics
+- (NSSet<GCHapticsLocality> *)supportedLocalities { return [NSSet set]; }
+- (id)createEngineWithLocality:(GCHapticsLocality)l { (void)l; return nil; }
+@end
+@implementation GCMotion
+- (GCAcceleration)gravity { GCAcceleration a = {0,0,0}; return a; }
+- (GCAcceleration)userAcceleration { GCAcceleration a = {0,0,0}; return a; }
+- (GCAcceleration)acceleration { GCAcceleration a = {0,0,0}; return a; }
+- (BOOL)hasAttitudeAndRotationRate { return NO; }
+- (BOOL)hasRotationRate { return NO; }
+- (BOOL)hasGravityAndUserAcceleration { return NO; }
+- (GCRotationRate)rotationRate { GCRotationRate r = {0,0,0}; return r; }
+- (GCQuaternion)attitude { GCQuaternion q = {0,0,0,1}; return q; }
+- (BOOL)sensorsRequireManualActivation { return NO; }
+- (void)setSensorsRequireManualActivation:(BOOL)v { (void)v; }
+- (BOOL)sensorsActive { return NO; }
+- (void)setSensorsActive:(BOOL)v { (void)v; }
+@end
+@implementation GCPhysicalInputProfile
+- (NSDictionary *)elements { return @{}; }
+- (NSDictionary *)buttons { return @{}; }
+- (NSDictionary *)axes { return @{}; }
+- (NSDictionary *)dpads { return @{}; }
+- (NSSet *)allElements { return [NSSet set]; }
+- (NSSet *)allButtons { return [NSSet set]; }
+- (NSSet *)allAxes { return [NSSet set]; }
+- (NSSet *)allDpads { return [NSSet set]; }
+- (NSSet *)allTouchpads { return [NSSet set]; }
+- (GCControllerElement *)objectForKeyedSubscript:(NSString *)k { (void)k; return nil; }
+@end
+@implementation GCMicroGamepad
+- (GCControllerDirectionPad *)dpad { return nil; }
+- (GCControllerButtonInput *)buttonA { return nil; }
+- (GCControllerButtonInput *)buttonX { return nil; }
+- (GCControllerButtonInput *)buttonMenu { return nil; }
+- (BOOL)reportsAbsoluteDpadValues { return NO; }
+- (void)setReportsAbsoluteDpadValues:(BOOL)v { (void)v; }
+- (BOOL)allowsRotation { return NO; }
+- (void)setAllowsRotation:(BOOL)v { (void)v; }
 @end
 @implementation GCExtendedGamepad
+- (GCControllerDirectionPad *)dpad { return nil; }
+- (GCControllerButtonInput *)buttonA { return nil; }
+- (GCControllerButtonInput *)buttonB { return nil; }
+- (GCControllerButtonInput *)buttonX { return nil; }
+- (GCControllerButtonInput *)buttonY { return nil; }
+- (GCControllerButtonInput *)buttonMenu { return nil; }
+- (GCControllerButtonInput *)buttonOptions { return nil; }
+- (GCControllerButtonInput *)buttonHome { return nil; }
+- (GCControllerButtonInput *)leftShoulder { return nil; }
+- (GCControllerButtonInput *)rightShoulder { return nil; }
+- (GCControllerButtonInput *)leftTrigger { return nil; }
+- (GCControllerButtonInput *)rightTrigger { return nil; }
+- (GCControllerDirectionPad *)leftThumbstick { return nil; }
+- (GCControllerDirectionPad *)rightThumbstick { return nil; }
+- (GCControllerButtonInput *)leftThumbstickButton { return nil; }
+- (GCControllerButtonInput *)rightThumbstickButton { return nil; }
 @end
 
 @interface GCXboxGamepad : GCExtendedGamepad

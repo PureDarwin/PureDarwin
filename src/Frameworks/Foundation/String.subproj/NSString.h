@@ -164,6 +164,7 @@ typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
 + (instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;
 
 - (NSUInteger)length;
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index;
 - (unichar)characterAtIndex:(NSUInteger)index;
 - (void)getCharacters:(unichar *)buffer;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;

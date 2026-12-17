@@ -312,6 +312,15 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return (NSURL *)CFURLGetBaseURL([self _cfurl]);
 }
 
++ (nullable instancetype)URLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL {
+    if (data == nil)
+        return nil;
+    NSString *string = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+    if (string == nil)
+        return nil;
+    return [self URLWithString:string relativeToURL:baseURL];
+}
+
 + (nullable instancetype)URLWithString:(NSString *)string relativeToURL:(NSURL *)base {
     return [[[self alloc] initWithString:string relativeToURL:base] autorelease];
 }

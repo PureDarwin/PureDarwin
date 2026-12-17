@@ -18,6 +18,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 
+@class NSData;
+
 @interface NSURL : NSObject {
     NSString *_urlString;
     NSURL *_baseURL;
@@ -31,6 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable instancetype)initWithString:(NSString *)string;
 - (nullable NSString *)absoluteString;
 - (nullable NSString *)path;
+@property (readonly, getter=isFileURL) BOOL fileURL;
+@property (readonly, getter=isFileReferenceURL) BOOL fileReferenceURL;
 - (BOOL)isFileURL;
 
 + (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory;
@@ -57,6 +61,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)relativeString;
 - (nullable NSURL *)baseURL;
 + (nullable instancetype)URLWithString:(NSString *)string relativeToURL:(nullable NSURL *)base;
++ (nullable instancetype)URLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL;
 - (nullable instancetype)initWithString:(NSString *)string relativeToURL:(nullable NSURL *)base;
 - (instancetype)initFileURLWithPath:(NSString *)path;
 - (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory;
@@ -74,6 +79,7 @@ NS_ASSUME_NONNULL_END
 typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM;
 
 FOUNDATION_EXPORT NSURLResourceKey const NSURLNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLQuarantinePropertiesKey;
 FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedNameKey;
 FOUNDATION_EXPORT NSURLResourceKey const NSURLPathKey;
 FOUNDATION_EXPORT NSURLResourceKey const NSURLParentDirectoryURLKey;
@@ -106,3 +112,19 @@ FOUNDATION_EXPORT NSURLResourceKey const NSURLTypeIdentifierKey;
 - (void)removeCachedResourceValueForKey:(NSURLResourceKey)key;
 - (void)setTemporaryResourceValue:(id)value forKey:(NSURLResourceKey)key;
 @end
+
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkCreationOptions) {
+    NSURLBookmarkCreationPreferFileIDResolution = (1UL << 8),
+    NSURLBookmarkCreationMinimalBookmark = (1UL << 9),
+    NSURLBookmarkCreationSuitableForBookmarkFile = (1UL << 10),
+    NSURLBookmarkCreationWithSecurityScope = (1UL << 11),
+    NSURLBookmarkCreationSecurityScopeAllowOnlyReadAccess = (1UL << 12),
+    NSURLBookmarkCreationWithoutImplicitSecurityScope = (1UL << 29),
+};
+
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkResolutionOptions) {
+    NSURLBookmarkResolutionWithoutUI = (1UL << 8),
+    NSURLBookmarkResolutionWithoutMounting = (1UL << 9),
+    NSURLBookmarkResolutionWithSecurityScope = (1UL << 10),
+    NSURLBookmarkResolutionWithoutImplicitStartAccessing = (1UL << 15),
+};

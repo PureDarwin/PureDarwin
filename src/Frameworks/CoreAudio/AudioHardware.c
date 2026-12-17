@@ -417,6 +417,10 @@ static OSStatus systemProperty(const pd_audio_state_reply *st, const AudioObject
         VALUE(AudioDeviceID, st->defaultSystemOutput);
     case kAudioHardwarePropertyDefaultInputDevice:
         VALUE(AudioDeviceID, st->defaultInput);
+    case 'rnlp': { // kAudioHardwarePropertyRunLoop
+        static CFRunLoopRef sRunLoop = NULL;
+        VALUE(CFRunLoopRef, sRunLoop);
+    }
     case kAudioHardwarePropertyTranslateUIDToDevice: {
         CFStringRef uid = qualifierSize == sizeof(CFStringRef) && qualifier ? *(CFStringRef const *)qualifier : NULL;
         AudioDeviceID found = kAudioObjectUnknown;
@@ -573,6 +577,17 @@ static OSStatus streamProperty(AudioObjectID device, const struct pd_audio_devic
     case kAudioStreamPropertyVirtualFormat:
     case kAudioStreamPropertyPhysicalFormat:
         VALUE(AudioStreamBasicDescription, deviceFormat(device, info, input));
+    case 'pfta': // kAudioStreamPropertyAvailablePhysicalFormats
+    case 'sfma': { // kAudioStreamPropertyAvailableVirtualFormats
+        AudioStreamBasicDescription fmt = deviceFormat(device, info, input);
+        struct { AudioStreamBasicDescription mFormat; AudioValueRange mSampleRateRange; } ranged = {
+            fmt, { fmt.mSampleRate, fmt.mSampleRate }
+        };
+        *size = (UInt32)sizeof(ranged);
+        if (out)
+            memcpy(out, &ranged, sizeof(ranged));
+        return noErr;
+    }
     }
     return kNoProperty;
 }
@@ -730,6 +745,8 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID object, const AudioObjectPrope
 
     AudioObjectPropertySelector sel = address->mSelector;
     if (object == kAudioObjectSystemObject) {
+        if (sel == 'rnlp') // kAudioHardwarePropertyRunLoop
+            return noErr;
         UInt32 what = sel == kAudioHardwarePropertyDefaultOutputDevice         ? kPDAudioSetDefaultOutput
                       : sel == kAudioHardwarePropertyDefaultSystemOutputDevice ? kPDAudioSetDefaultSystemOutput
                       : sel == kAudioHardwarePropertyDefaultInputDevice        ? kPDAudioSetDefaultInput

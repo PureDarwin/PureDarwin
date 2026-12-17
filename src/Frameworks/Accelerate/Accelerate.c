@@ -379,3 +379,58 @@ long vImageLookupTable_Planar8toPlanarF(const vImage_Buffer *src, const vImage_B
     }
     return kvImageNoError;
 }
+
+vImage_Error vImagePremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags)
+{
+    (void)flags;
+    if (!src || !dest || !src->data || !dest->data)
+        return kvImageNullPointerArgument;
+    for (vImagePixelCount y = 0; y < src->height; y++) {
+        const uint8_t *sp = (const uint8_t *)src->data + y * src->rowBytes;
+        uint8_t *dp = (uint8_t *)dest->data + y * dest->rowBytes;
+        for (vImagePixelCount x = 0; x < src->width; x++) {
+            uint8_t a = sp[x * 4 + 3];
+            dp[x * 4 + 0] = (uint8_t)((sp[x * 4 + 0] * a + 127) / 255);
+            dp[x * 4 + 1] = (uint8_t)((sp[x * 4 + 1] * a + 127) / 255);
+            dp[x * 4 + 2] = (uint8_t)((sp[x * 4 + 2] * a + 127) / 255);
+            dp[x * 4 + 3] = a;
+        }
+    }
+    return kvImageNoError;
+}
+
+vImage_Error vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags)
+{
+    (void)flags;
+    if (!src || !dest || !src->data || !dest->data)
+        return kvImageNullPointerArgument;
+    for (vImagePixelCount y = 0; y < src->height; y++) {
+        const uint8_t *sp = (const uint8_t *)src->data + y * src->rowBytes;
+        uint8_t *dp = (uint8_t *)dest->data + y * dest->rowBytes;
+        for (vImagePixelCount x = 0; x < src->width; x++) {
+            uint8_t a = sp[x * 4 + 3];
+            if (a == 0) {
+                dp[x * 4 + 0] = dp[x * 4 + 1] = dp[x * 4 + 2] = 0;
+            } else {
+                uint32_t r = (sp[x * 4 + 0] * 255u + a / 2u) / a;
+                uint32_t g = (sp[x * 4 + 1] * 255u + a / 2u) / a;
+                uint32_t b = (sp[x * 4 + 2] * 255u + a / 2u) / a;
+                dp[x * 4 + 0] = r > 255u ? 255u : (uint8_t)r;
+                dp[x * 4 + 1] = g > 255u ? 255u : (uint8_t)g;
+                dp[x * 4 + 2] = b > 255u ? 255u : (uint8_t)b;
+            }
+            dp[x * 4 + 3] = a;
+        }
+    }
+    return kvImageNoError;
+}
+
+vImage_Error vImagePremultiplyData_BGRA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags)
+{
+    return vImagePremultiplyData_RGBA8888(src, dest, flags);
+}
+
+vImage_Error vImageUnpremultiplyData_BGRA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags)
+{
+    return vImageUnpremultiplyData_RGBA8888(src, dest, flags);
+}

@@ -102,6 +102,17 @@ NSErrorUserInfoKey const NSURLErrorKey = @"NSURL";
     return [[self userInfo] objectForKey:NSRecoveryAttempterErrorKey];
 }
 
+- (NSArray *)underlyingErrors {
+    NSDictionary *info = [self userInfo];
+    NSArray *multiple = [info objectForKey:@"NSMultipleUnderlyingErrorsKey"];
+    if ([multiple isKindOfClass:[NSArray class]])
+        return multiple;
+    NSError *single = [info objectForKey:NSUnderlyingErrorKey];
+    if (single != nil)
+        return [NSArray arrayWithObject:single];
+    return [NSArray array];
+}
+
 - (NSString *)helpAnchor {
     return [[self userInfo] objectForKey:@"NSHelpAnchor"];
 }

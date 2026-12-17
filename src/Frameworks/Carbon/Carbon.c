@@ -1670,8 +1670,6 @@ OSStatus ReceiveNextEvent(ItemCount inNumTypes, const EventTypeSpec *inList,
     return status;
 }
 
-enum { errAEEventNotHandled = -1708 };
-
 OSErr AEProcessEvent(const void *theEventRecord)
 {
     return errAEEventNotHandled;
@@ -1709,3 +1707,113 @@ OSStatus HIThemeEndFocus(CGContextRef inContext)
     CGContextRestoreGState(inContext);
     return noErr;
 }
+
+// EventQueue search/removal and AppleEvent stubs
+EventRef FindSpecificEventInQueue(EventQueueRef inQueue, EventComparatorUPP inComparator, void *inCompareData)
+{
+    if (!inQueue || !inComparator)
+        return NULL;
+    pthread_mutex_lock(&gEventQueueLock);
+    EventRef cur = inQueue->head;
+    while (cur) {
+        if (inComparator(cur, inCompareData)) {
+            pthread_mutex_unlock(&gEventQueueLock);
+            return cur;
+        }
+        cur = cur->nextQueued;
+    }
+    pthread_mutex_unlock(&gEventQueueLock);
+    return NULL;
+}
+
+OSStatus RemoveEventFromQueue(EventQueueRef inQueue, EventRef inEvent)
+{
+    if (!inQueue || !inEvent)
+        return paramErr;
+    pthread_mutex_lock(&gEventQueueLock);
+    EventRef *pp = &inQueue->head;
+    while (*pp) {
+        if (*pp == inEvent) {
+            *pp = inEvent->nextQueued;
+            inEvent->nextQueued = NULL;
+            pthread_mutex_unlock(&gEventQueueLock);
+            ReleaseEvent(inEvent);
+            return noErr;
+        }
+        pp = &(*pp)->nextQueued;
+    }
+    pthread_mutex_unlock(&gEventQueueLock);
+    return eventNotHandledErr;
+}
+
+Size AEGetDescDataSize(const AEDesc *theAEDesc)
+{
+    (void)theAEDesc;
+    return 0;
+}
+
+OSErr AEGetDescData(const AEDesc *theAEDesc, void *dataPtr, Size maximumSize)
+{
+    (void)theAEDesc; (void)dataPtr; (void)maximumSize;
+    return errAEDescNotFound;
+}
+
+OSErr AEDisposeDesc(AEDesc *theAEDesc)
+{
+    if (theAEDesc) {
+        theAEDesc->descriptorType = typeNull;
+        theAEDesc->dataHandle = NULL;
+    }
+    return noErr;
+}
+
+OSErr AEGetParamDesc(const AppleEvent *theAppleEvent, AEKeyword theAEKeyword, DescType desiredType, AEDesc *result)
+{
+    (void)theAppleEvent; (void)theAEKeyword; (void)desiredType;
+    if (result) {
+        result->descriptorType = typeNull;
+        result->dataHandle = NULL;
+    }
+    return errAEDescNotFound;
+}
+
+OSErr AECountItems(const AEDescList *theAEDescList, long *theCount)
+{
+    (void)theAEDescList;
+    if (theCount) *theCount = 0;
+    return noErr;
+}
+
+OSErr AEGetNthDesc(const AEDescList *theAEDescList, long index, DescType desiredType, AEKeyword *theAEKeyword, AEDesc *result)
+{
+    (void)theAEDescList; (void)index; (void)desiredType;
+    if (theAEKeyword) *theAEKeyword = 0;
+    if (result) {
+        result->descriptorType = typeNull;
+        result->dataHandle = NULL;
+    }
+    return errAEDescNotFound;
+}
+
+AEEventHandlerUPP NewAEEventHandlerUPP(AEEventHandlerProcPtr userRoutine)
+{
+    return userRoutine;
+}
+
+void DisposeAEEventHandlerUPP(AEEventHandlerUPP userUPP)
+{
+    (void)userUPP;
+}
+
+OSErr AEInstallEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID, AEEventHandlerUPP handler, SRefCon handlerRefcon, Boolean isSysHandler)
+{
+    (void)theAEEventClass; (void)theAEEventID; (void)handler; (void)handlerRefcon; (void)isSysHandler;
+    return noErr;
+}
+
+OSErr AERemoveEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID, AEEventHandlerUPP handler, Boolean isSysHandler)
+{
+    (void)theAEEventClass; (void)theAEEventID; (void)handler; (void)isSysHandler;
+    return noErr;
+}
+

@@ -1340,6 +1340,7 @@ static void *videoTapThread(void *arg)
 
 - (void)beginConfiguration { }
 - (void)commitConfiguration { }
+- (CMClockRef)synchronizationClock { return CMClockGetHostTimeClock(); }
 - (BOOL)isRunning { return _running; }
 - (BOOL)isInterrupted { return NO; }
 

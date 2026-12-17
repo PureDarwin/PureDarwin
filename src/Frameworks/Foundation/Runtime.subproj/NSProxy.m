@@ -121,6 +121,22 @@
     return (NSUInteger)_objc_rootRetainCount(self);
 }
 
+- (BOOL)_tryRetain {
+    return _objc_rootTryRetain(self);
+}
+
+- (BOOL)_isDeallocating {
+    return _objc_rootIsDeallocating(self);
+}
+
+- (BOOL)allowsWeakReference {
+    return ![self _isDeallocating];
+}
+
+- (BOOL)retainWeakReference {
+    return [self _tryRetain];
+}
+
 - (NSZone *)zone {
     return NULL;
 }

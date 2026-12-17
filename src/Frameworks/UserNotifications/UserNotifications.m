@@ -1,3 +1,4 @@
+#define USERNOTIFICATIONS_INSIDE_BUILD 1
 // UserNotifications.m - user notifications with no notification service to show them
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
@@ -413,4 +414,22 @@ NSString *const UNNotificationAttachmentOptionsThumbnailTimeKey = @"UNNotificati
 @end
 @implementation UNTextInputNotificationResponse
 - (NSString *)userText { return nil; }
+@end
+
+@interface UNNotification : NSObject <NSCopying>
+@end
+@implementation UNNotification
+- (id)copyWithZone:(NSZone *)zone { (void)zone; return [self retain]; }
+- (NSDate *)date { return [NSDate date]; }
+- (UNNotificationRequest *)request { return nil; }
+@end
+
+@implementation UNNotificationContent (PDAdditions)
+- (NSArray *)attachments { return @[]; }
+- (UNNotificationInterruptionLevel)interruptionLevel { return UNNotificationInterruptionLevelActive; }
+@end
+
+@implementation UNMutableNotificationContent (PDAdditions)
+- (void)setAttachments:(NSArray *)attachments { (void)attachments; }
+- (void)setInterruptionLevel:(UNNotificationInterruptionLevel)level { (void)level; }
 @end

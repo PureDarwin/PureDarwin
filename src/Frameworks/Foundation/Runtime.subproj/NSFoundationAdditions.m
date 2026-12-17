@@ -230,3 +230,40 @@ BOOL NSEdgeInsetsEqual(PDEdgeInsets a, PDEdgeInsets b)
 {
     return a.top == b.top && a.left == b.left && a.bottom == b.bottom && a.right == b.right;
 }
+
+@class NSURLRequest;
+@interface NSURLDownload : NSObject {
+    NSURLRequest *_request;
+    id _delegate;
+    BOOL _deletesFileUponFailure;
+}
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate;
+- (void)cancel;
+- (void)setDestination:(NSString *)path allowOverwrite:(BOOL)allowOverwrite;
+- (NSURLRequest *)request;
+- (NSData *)resumeData;
+- (BOOL)deletesFileUponFailure;
+- (void)setDeletesFileUponFailure:(BOOL)deletesFileUponFailure;
+@end
+
+@implementation NSURLDownload
+- (instancetype)initWithRequest:(NSURLRequest *)request delegate:(id)delegate {
+    if ((self = [super init])) {
+        _request = [request retain];
+        _delegate = delegate;
+    }
+    return self;
+}
+- (void)dealloc {
+    [_request release];
+    [super dealloc];
+}
+- (void)cancel {}
+- (void)setDestination:(NSString *)path allowOverwrite:(BOOL)allowOverwrite {
+    (void)path; (void)allowOverwrite;
+}
+- (NSURLRequest *)request { return _request; }
+- (NSData *)resumeData { return nil; }
+- (BOOL)deletesFileUponFailure { return _deletesFileUponFailure; }
+- (void)setDeletesFileUponFailure:(BOOL)v { _deletesFileUponFailure = v; }
+@end

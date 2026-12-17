@@ -36,6 +36,7 @@ enum {
 
 // NSCocoaErrorDomain codes for connections to services
 enum {
+    NSUserCancelledError = 3072,
     NSXPCConnectionInterrupted = 4097,
     NSXPCConnectionInvalid = 4099,
     NSXPCConnectionReplyInvalid = 4101,

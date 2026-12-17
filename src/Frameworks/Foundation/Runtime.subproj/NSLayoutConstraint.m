@@ -9,6 +9,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
 #include <math.h>
+#include <objc/objc-internal.h>
 
 @interface NSObject (NSLayoutConstraintOwner)
 - (void)_pdLayoutConstraints;
@@ -19,9 +20,17 @@
 
 @implementation NSLayoutConstraint
 
-@synthesize firstItem = _firstItem, secondItem = _secondItem, firstAttribute = _firstAttribute;
+@synthesize firstAttribute = _firstAttribute;
 @synthesize secondAttribute = _secondAttribute, relation = _relation, multiplier = _multiplier;
 @synthesize priority = _priority, shouldBeArchived = _shouldBeArchived;
+
+- (id)firstItem {
+    return objc_loadWeak(&_firstItem);
+}
+
+- (id)secondItem {
+    return objc_loadWeak(&_secondItem);
+}
 
 - (CGFloat)constant {
     return _constant;
@@ -32,10 +41,10 @@
                           constant:(CGFloat)c {
     NSLayoutConstraint *result = [[[self alloc] init] autorelease];
 
-    result->_firstItem = view1;
+    objc_storeWeak(&result->_firstItem, view1);
     result->_firstAttribute = attr1;
     result->_relation = relation;
-    result->_secondItem = view2;
+    objc_storeWeak(&result->_secondItem, view2);
     result->_secondAttribute = attr2;
     result->_multiplier = multiplier;
     result->_constant = c;
@@ -65,8 +74,8 @@
 - (instancetype)initWithCoder:(NSCoder *)coder {
     if ((self = [self init]) == nil)
         return nil;
-    _firstItem = [coder decodeObjectForKey:@"NSFirstItem"];
-    _secondItem = [coder decodeObjectForKey:@"NSSecondItem"];
+    objc_storeWeak(&_firstItem, [coder decodeObjectForKey:@"NSFirstItem"]);
+    objc_storeWeak(&_secondItem, [coder decodeObjectForKey:@"NSSecondItem"]);
     _firstAttribute = [coder containsValueForKey:@"NSFirstAttributeV2"] ? [coder decodeIntegerForKey:@"NSFirstAttributeV2"]
                                                                         : [coder decodeIntegerForKey:@"NSFirstAttribute"];
     _secondAttribute = [coder containsValueForKey:@"NSSecondAttributeV2"] ? [coder decodeIntegerForKey:@"NSSecondAttributeV2"]
@@ -87,6 +96,9 @@
 }
 
 - (void)dealloc {
+    objc_destroyWeak(&_firstItem);
+    objc_destroyWeak(&_secondItem);
+    objc_destroyWeak(&_owner);
     [_identifier release];
     [super dealloc];
 }
@@ -100,7 +112,7 @@
     if (constant == _constant)
         return;
     _constant = constant;
-    [_owner _pdLayoutConstraints];
+    [objc_loadWeak(&_owner) _pdLayoutConstraints];
 }
 
 - (BOOL)isActive {
@@ -124,18 +136,19 @@ static id PDHoldingView(id first, id second) {
     if (active == _active)
         return;
     _active = active;
-    if (active && _owner == nil) {
-        id holder = PDHoldingView(_firstItem, _secondItem);
+    id owner = objc_loadWeak(&_owner);
+    if (active && owner == nil) {
+        id holder = PDHoldingView([self firstItem], [self secondItem]);
 
         if ([holder respondsToSelector:@selector(addConstraint:)])
             [holder addConstraint:self];
-    } else if (!active && _owner != nil) {
-        [_owner removeConstraint:self];
+    } else if (!active && owner != nil) {
+        [owner removeConstraint:self];
     }
 }
 
 - (void)_setOwner:(id)owner {
-    _owner = owner;
+    objc_storeWeak(&_owner, owner);
 }
 
 - (void)setIdentifier:(NSString *)identifier {

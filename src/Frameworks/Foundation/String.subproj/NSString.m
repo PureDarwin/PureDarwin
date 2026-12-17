@@ -767,6 +767,24 @@ static CFOptionFlags __NSStringCFCompareFlags(NSStringCompareOptions options) {
     return ok ? YES : NO;
 }
 
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index {
+    NSUInteger len = [self length];
+    if (index >= len)
+        return NSMakeRange(index, 0);
+    unichar c = [self characterAtIndex:index];
+    if (c >= 0xDC00 && c <= 0xDFFF && index > 0) {
+        unichar prev = [self characterAtIndex:index - 1];
+        if (prev >= 0xD800 && prev <= 0xDBFF)
+            return NSMakeRange(index - 1, 2);
+    }
+    if (c >= 0xD800 && c <= 0xDBFF && index + 1 < len) {
+        unichar next = [self characterAtIndex:index + 1];
+        if (next >= 0xDC00 && next <= 0xDFFF)
+            return NSMakeRange(index, 2);
+    }
+    return NSMakeRange(index, 1);
+}
+
 @end
 
 /* CFStringCreateMutable takes maxLength, not a capacity hint: a non-zero value

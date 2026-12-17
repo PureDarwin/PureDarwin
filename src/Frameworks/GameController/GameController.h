@@ -52,8 +52,15 @@ FOUNDATION_EXPORT NSString * const GCHapticsLocalityLeftTrigger;
 FOUNDATION_EXPORT NSString * const GCHapticsLocalityRightTrigger;
 FOUNDATION_EXPORT const float GCHapticDurationInfinite;
 
+typedef NS_ENUM(NSInteger, GCSystemGestureState) {
+    GCSystemGestureStateEnabled = 0,
+    GCSystemGestureStateAlwaysReceive = 1,
+    GCSystemGestureStateDisabled = 2,
+};
+
 @interface GCControllerElement : NSObject
-@property (nonatomic, readonly) BOOL isAnalog;
+@property (nonatomic, readonly, getter=isAnalog) BOOL analog;
+@property (nonatomic) GCSystemGestureState preferredSystemGestureState;
 @property (nonatomic, readonly, copy) NSString *localizedName;
 @property (nonatomic, readonly, copy) NSString *sfSymbolsName;
 @end
@@ -75,6 +82,103 @@ FOUNDATION_EXPORT const float GCHapticDurationInfinite;
 @property (nonatomic, readonly) float blue;
 @end
 
+
+typedef NSString *GCHapticsLocality;
+
+typedef NS_ENUM(NSInteger, GCDeviceBatteryState) {
+    GCDeviceBatteryStateUnknown = -1,
+    GCDeviceBatteryStateDischarging = 0,
+    GCDeviceBatteryStateCharging = 1,
+    GCDeviceBatteryStateFull = 2,
+};
+
+
+typedef struct { double x, y, z; } GCAcceleration;
+typedef struct { double x, y, z; } GCRotationRate;
+typedef struct { double x, y, z, w; } GCQuaternion;
+
+@interface GCControllerDirectionPad : GCControllerElement
+@property (nonatomic, readonly) GCControllerAxisInput *xAxis;
+@property (nonatomic, readonly) GCControllerAxisInput *yAxis;
+@property (nonatomic, readonly) GCControllerButtonInput *up;
+@property (nonatomic, readonly) GCControllerButtonInput *down;
+@property (nonatomic, readonly) GCControllerButtonInput *left;
+@property (nonatomic, readonly) GCControllerButtonInput *right;
+@end
+
+@interface GCControllerTouchpad : GCControllerElement
+@property (nonatomic, readonly) GCControllerDirectionPad *touchSurface;
+@property (nonatomic, readonly) GCControllerButtonInput *button;
+@end
+
+@interface GCDeviceBattery : NSObject
+@property (nonatomic, readonly) float batteryLevel;
+@property (nonatomic, readonly) GCDeviceBatteryState batteryState;
+@end
+
+@interface GCDeviceLight : NSObject
+@property (nonatomic, copy) GCColor *color;
+@end
+
+@interface GCDeviceHaptics : NSObject
+@property (nonatomic, readonly) NSSet<GCHapticsLocality> *supportedLocalities;
+- (id)createEngineWithLocality:(GCHapticsLocality)locality;
+@end
+
+@interface GCMotion : NSObject
+@property (nonatomic, readonly) GCAcceleration gravity;
+@property (nonatomic, readonly) GCAcceleration userAcceleration;
+@property (nonatomic, readonly) GCAcceleration acceleration;
+@property (nonatomic, readonly) BOOL hasAttitudeAndRotationRate;
+@property (nonatomic, readonly) BOOL hasRotationRate;
+@property (nonatomic, readonly) BOOL hasGravityAndUserAcceleration;
+@property (nonatomic, readonly) GCRotationRate rotationRate;
+@property (nonatomic, readonly) GCQuaternion attitude;
+@property (nonatomic) BOOL sensorsRequireManualActivation;
+@property (nonatomic) BOOL sensorsActive;
+@end
+
+@interface GCPhysicalInputProfile : NSObject
+@property (nonatomic, readonly) NSDictionary<NSString *, GCControllerElement *> *elements;
+@property (nonatomic, readonly) NSDictionary<NSString *, GCControllerButtonInput *> *buttons;
+@property (nonatomic, readonly) NSDictionary<NSString *, GCControllerAxisInput *> *axes;
+@property (nonatomic, readonly) NSDictionary<NSString *, GCControllerDirectionPad *> *dpads;
+@property (nonatomic, readonly) NSSet<GCControllerElement *> *allElements;
+@property (nonatomic, readonly) NSSet<GCControllerButtonInput *> *allButtons;
+@property (nonatomic, readonly) NSSet<GCControllerAxisInput *> *allAxes;
+@property (nonatomic, readonly) NSSet<GCControllerDirectionPad *> *allDpads;
+@property (nonatomic, readonly) NSSet<GCControllerTouchpad *> *allTouchpads;
+- (GCControllerElement *)objectForKeyedSubscript:(NSString *)key;
+@end
+
+@interface GCExtendedGamepad : GCPhysicalInputProfile
+@property (nonatomic, readonly) GCControllerDirectionPad *dpad;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonA;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonB;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonX;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonY;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonMenu;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonOptions;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonHome;
+@property (nonatomic, readonly) GCControllerButtonInput *leftShoulder;
+@property (nonatomic, readonly) GCControllerButtonInput *rightShoulder;
+@property (nonatomic, readonly) GCControllerButtonInput *leftTrigger;
+@property (nonatomic, readonly) GCControllerButtonInput *rightTrigger;
+@property (nonatomic, readonly) GCControllerDirectionPad *leftThumbstick;
+@property (nonatomic, readonly) GCControllerDirectionPad *rightThumbstick;
+@property (nonatomic, readonly) GCControllerButtonInput *leftThumbstickButton;
+@property (nonatomic, readonly) GCControllerButtonInput *rightThumbstickButton;
+@end
+
+@interface GCMicroGamepad : GCPhysicalInputProfile
+@property (nonatomic, readonly) GCControllerDirectionPad *dpad;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonA;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonX;
+@property (nonatomic, readonly) GCControllerButtonInput *buttonMenu;
+@property (nonatomic) BOOL reportsAbsoluteDpadValues;
+@property (nonatomic) BOOL allowsRotation;
+@end
+
 @interface GCController : NSObject
 + (NSArray<GCController *> *)controllers;
 + (GCController *)current;
@@ -84,4 +188,15 @@ FOUNDATION_EXPORT const float GCHapticDurationInfinite;
 @property (nonatomic, readonly, copy) NSString *vendorName;
 @property (nonatomic, readonly, copy) NSString *productCategory;
 @property (nonatomic) NSInteger playerIndex;
+@property (nonatomic, readonly) GCPhysicalInputProfile *physicalInputProfile;
+@property (nonatomic, readonly) GCExtendedGamepad *extendedGamepad;
+@property (nonatomic, readonly) GCMicroGamepad *microGamepad;
+@property (nonatomic, readonly) GCMotion *motion;
+@property (nonatomic, readonly) GCDeviceBattery *battery;
+@property (nonatomic, readonly) GCDeviceLight *light;
+@property (nonatomic, readonly) GCDeviceHaptics *haptics;
+@property (nonatomic, readonly, getter=isAttachedToDevice) BOOL attachedToDevice;
+@property (nonatomic) BOOL isSnapshot;
++ (BOOL)shouldMonitorBackgroundEvents;
++ (void)setShouldMonitorBackgroundEvents:(BOOL)v;
 @end

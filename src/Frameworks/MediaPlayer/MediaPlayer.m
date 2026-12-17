@@ -251,6 +251,16 @@ COMMAND(changePlaybackPositionCommand, MPChangePlaybackPositionCommand)
 COMMAND(changePlaybackRateCommand, MPRemoteCommand)
 COMMAND(changeRepeatModeCommand, MPRemoteCommand)
 COMMAND(changeShuffleModeCommand, MPRemoteCommand)
+COMMAND(ratingCommand, MPRemoteCommand)
+COMMAND(likeCommand, MPRemoteCommand)
+COMMAND(dislikeCommand, MPRemoteCommand)
+COMMAND(bookmarkCommand, MPRemoteCommand)
 
 @end
 NSString *const MPNowPlayingInfoPropertyCurrentPlaybackDate = @"MPNowPlayingInfoPropertyCurrentPlaybackDate";
+
+@interface MPChangePlaybackPositionCommandEvent : MPRemoteCommandEvent
+@end
+@implementation MPChangePlaybackPositionCommandEvent
+- (NSTimeInterval)positionTime { return 0; }
+@end

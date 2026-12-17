@@ -12,6 +12,10 @@ const CMSampleTimingInfo kCMTimingInfoInvalid = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }
 
 const CFStringRef kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms = CFSTR("SampleDescriptionExtensionAtoms");
 const CFStringRef kCMFormatDescriptionExtension_FullRangeVideo = CFSTR("FullRangeVideo");
+const CFStringRef kCMFormatDescriptionExtension_ColorPrimaries = CFSTR("CVImageBufferColorPrimaries");
+const CFStringRef kCMFormatDescriptionExtension_TransferFunction = CFSTR("CVImageBufferTransferFunction");
+const CFStringRef kCMFormatDescriptionExtension_YCbCrMatrix = CFSTR("CVImageBufferYCbCrMatrix");
+const CFStringRef kCMFormatDescriptionExtension_ContainsAlphaChannel = CFSTR("ContainsAlphaChannel");
 const CFStringRef kCMSampleAttachmentKey_NotSync = CFSTR("NotSync");
 const CFStringRef kCMSampleAttachmentKey_DependsOnOthers = CFSTR("DependsOnOthers");
 const CFStringRef kCMSampleAttachmentKey_IsDependedOnByOthers = CFSTR("IsDependedOnByOthers");
@@ -1021,4 +1025,11 @@ void CMMemoryPoolFlush(CFTypeRef pool)
 CFTypeID CMMemoryPoolGetTypeID(void)
 {
     return MemoryPoolID();
+}
+
+CMTime CMSyncConvertTime(CMTime time, CMClockRef fromClockOrTimebase, CMClockRef toClockOrTimebase)
+{
+    (void)fromClockOrTimebase;
+    (void)toClockOrTimebase;
+    return time;
 }

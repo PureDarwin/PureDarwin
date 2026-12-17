@@ -11,6 +11,7 @@ NSString *const CBAdvertisementDataOverflowServiceUUIDsKey = @"kCBAdvDataHashedS
 NSString *const CBAdvertisementDataTxPowerLevelKey = @"kCBAdvDataTxPowerLevel";
 NSString *const CBAdvertisementDataIsConnectable = @"kCBAdvDataIsConnectable";
 NSString *const CBCentralManagerScanOptionAllowDuplicatesKey = @"kCBScanOptionAllowDuplicates";
+NSString *const CBCentralManagerOptionShowPowerAlertKey = @"kCBInitOptionShowPowerAlert";
 
 enum { CBManagerStateUnsupported = 2 };
 

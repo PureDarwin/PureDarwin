@@ -168,6 +168,50 @@ FOUNDATION_EXPORT Protocol *NSProtocolFromString(NSString *name);
 typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 
 // variadic object lists end in nil, the compiler checks it as on Apple's SDK
+#ifndef NS_RETURNS_RETAINED
+#if __has_feature(attribute_ns_returns_retained)
+#define NS_RETURNS_RETAINED __attribute__((ns_returns_retained))
+#else
+#define NS_RETURNS_RETAINED
+#endif
+#endif
+
+#ifndef NS_RETURNS_NOT_RETAINED
+#if __has_feature(attribute_ns_returns_not_retained)
+#define NS_RETURNS_NOT_RETAINED __attribute__((ns_returns_not_retained))
+#else
+#define NS_RETURNS_NOT_RETAINED
+#endif
+#endif
+
+#ifndef NS_RETURNS_INNER_POINTER
+#if __has_feature(objc_arc)
+#define NS_RETURNS_INNER_POINTER __attribute__((objc_returns_inner_pointer))
+#else
+#define NS_RETURNS_INNER_POINTER
+#endif
+#endif
+
+#ifndef NS_CONSUMED
+#if __has_feature(attribute_ns_consumed)
+#define NS_CONSUMED __attribute__((ns_consumed))
+#else
+#define NS_CONSUMED
+#endif
+#endif
+
+#ifndef NS_CONSUMES_SELF
+#if __has_feature(attribute_ns_consumes_self)
+#define NS_CONSUMES_SELF __attribute__((ns_consumes_self))
+#else
+#define NS_CONSUMES_SELF
+#endif
+#endif
+
+#ifndef NS_RELEASES_ARGUMENT
+#define NS_RELEASES_ARGUMENT NS_CONSUMED
+#endif
+
 #ifndef NS_REQUIRES_NIL_TERMINATION
 #define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel(0, 1)))
 #endif

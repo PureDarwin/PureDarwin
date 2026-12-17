@@ -105,3 +105,69 @@ typedef NS_ENUM(NSInteger, UNNotificationSetting) {
 - (void)setNotificationCategories:(NSSet *)categories;
 - (void)setBadgeCount:(NSInteger)newBadgeCount withCompletionHandler:(void (^)(NSError *error))completionHandler;
 @end
+
+typedef NS_ENUM(NSUInteger, UNNotificationInterruptionLevel) {
+    UNNotificationInterruptionLevelPassive = 0,
+    UNNotificationInterruptionLevelActive = 1,
+    UNNotificationInterruptionLevelTimeSensitive = 2,
+    UNNotificationInterruptionLevelCritical = 3,
+};
+
+typedef NS_OPTIONS(NSUInteger, UNNotificationPresentationOptions) {
+    UNNotificationPresentationOptionNone = 0,
+    UNNotificationPresentationOptionBadge = (1 << 0),
+    UNNotificationPresentationOptionSound = (1 << 1),
+    UNNotificationPresentationOptionAlert = (1 << 2),
+    UNNotificationPresentationOptionList = (1 << 3),
+    UNNotificationPresentationOptionBanner = (1 << 4),
+};
+
+typedef NS_OPTIONS(NSUInteger, UNNotificationCategoryOptions) {
+    UNNotificationCategoryOptionNone = 0,
+    UNNotificationCategoryOptionCustomDismissAction = (1 << 0),
+    UNNotificationCategoryOptionAllowInCarPlay = (1 << 1),
+    UNNotificationCategoryOptionHiddenPreviewsShowTitle = (1 << 2),
+    UNNotificationCategoryOptionHiddenPreviewsShowSubtitle = (1 << 3),
+};
+
+@class UNNotificationAttachment, UNNotificationCategory, UNNotification, UNNotificationResponse;
+#ifndef USERNOTIFICATIONS_INSIDE_BUILD
+@interface UNNotificationAttachment : NSObject <NSCopying>
++ (instancetype)attachmentWithIdentifier:(NSString *)identifier URL:(NSURL *)URL options:(NSDictionary *)options error:(NSError **)error;
+@property (readonly, copy) NSString *identifier;
+@property (readonly, copy) NSURL *URL;
+@property (readonly, copy) NSString *type;
+@end
+
+@interface UNNotificationCategory : NSObject <NSCopying>
++ (instancetype)categoryWithIdentifier:(NSString *)identifier actions:(NSArray *)actions intentIdentifiers:(NSArray<NSString *> *)intentIdentifiers options:(UNNotificationCategoryOptions)options;
+@property (readonly, copy) NSString *identifier;
+@end
+
+@interface UNNotification : NSObject <NSCopying>
+@property (readonly, copy) NSDate *date;
+@property (readonly, copy) UNNotificationRequest *request;
+@end
+
+@interface UNNotificationResponse : NSObject <NSCopying>
+@property (readonly, copy) UNNotification *notification;
+@property (readonly, copy) NSString *actionIdentifier;
+@end
+
+#endif
+
+@interface UNNotificationContent (PDAdditions)
+@property (readonly, copy) NSArray<UNNotificationAttachment *> *attachments;
+@property (readonly) UNNotificationInterruptionLevel interruptionLevel;
+@end
+
+@interface UNMutableNotificationContent (PDAdditions)
+@property (copy) NSArray<UNNotificationAttachment *> *attachments;
+@property UNNotificationInterruptionLevel interruptionLevel;
+@end
+
+@protocol UNUserNotificationCenterDelegate <NSObject>
+@optional
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler;
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))completionHandler;
+@end
