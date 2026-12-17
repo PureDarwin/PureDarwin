@@ -82,7 +82,7 @@ add_fbsdkpi_driver(PDDRMi915
 # its own framebuffer and presenter class names, PDDRMamdgpu can sit in the same aux KC
 target_compile_definitions(PDDRMi915.kext PRIVATE PDDRM_OPT_OUT_BOOTARG="pdi915"
     PDDRM_INTEL_STOLEN=1 PDDRMFramebuffer=PDDRMFramebufferI915
-    PDDRMPresenter=PDDRMPresenterI915)
+    PDDRMPresenter=PDDRMPresenterI915 PDDRMModeClient=PDDRMModeClientI915)
 target_include_directories(PDDRMi915.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOACPIFamily/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"

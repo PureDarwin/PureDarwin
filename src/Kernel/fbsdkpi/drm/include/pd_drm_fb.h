@@ -26,13 +26,31 @@ struct pd_drm_fb_connector {
 	uint32_t connected;	// the connector reports a display
 	uint32_t edid;		// and the display answered with an EDID
 	uint32_t internal;	// a built-in panel: eDP, LVDS or DSI
+	char name[32];		// the connector's own name, DP-1, HDMI-A-2...
 };
 
+// flags of a mode's timing
+#define PD_DRM_FB_MODE_PHSYNC	0x1	// positive horizontal sync, negative when clear
+#define PD_DRM_FB_MODE_PVSYNC	0x2	// positive vertical sync, negative when clear
+#define PD_DRM_FB_MODE_INTERLACE 0x4
+#define PD_DRM_FB_MODE_CUSTOM	0x8	// added with add_mode, not from the display
+
+// the fields after preferred are optional, a driver that leaves them zero has no timings to show.
+// callers clear the struct before get_mode
 struct pd_drm_fb_mode {
 	uint32_t width;
 	uint32_t height;
 	uint32_t refresh;	// Hz
 	uint32_t preferred;
+	uint32_t refresh_mhz;	// mHz, exact from the timing
+	uint32_t clock_khz;	// pixel clock
+	uint32_t hsync_start;
+	uint32_t hsync_end;
+	uint32_t htotal;
+	uint32_t vsync_start;
+	uint32_t vsync_end;
+	uint32_t vtotal;
+	uint32_t flags;		// PD_DRM_FB_MODE_*
 };
 
 // set by the driver glue, ops is NULL when the kext has no display support. display is the index of
@@ -76,6 +94,14 @@ struct pd_drm_fb_ops {
 	// optional, for a flip that returns before its vblank: waits until the last flip is on
 	// screen, so the buffer it replaced is free to draw into. NULL when flip blocks
 	int (*wait_flip)(int display);
+	// optional, adds a mode with the given timing (width, height, clock_khz, sync and totals,
+	// flags) to the display's list and returns its index, the display stays in its mode
+	int (*add_mode)(int display, const struct pd_drm_fb_mode *timing);
+	// optional, copies the display's EDID into buf and returns its length, 0 for none
+	int (*edid)(int display, void *buf, uint32_t size);
+	// optional, replaces the EDID of the display's connector with data from the next probe on, a
+	// zero size goes back to the monitor's own, then probes again as for a connector change
+	int (*set_edid)(int display, const void *data, uint32_t size);
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

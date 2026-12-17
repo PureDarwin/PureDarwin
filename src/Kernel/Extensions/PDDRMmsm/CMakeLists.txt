@@ -65,7 +65,7 @@ add_fbsdkpi_driver(PDDRMmsm
 
 # the adreno attaches only when asked to with the pdmsm=1 boot-arg
 target_compile_definitions(PDDRMmsm.kext PRIVATE PDDRM_OPT_IN_BOOTARG="pdmsm"
-    PDDRMFramebuffer=PDDRMFramebufferMsm PDDRMPresenter=PDDRMPresenterMsm)
+    PDDRMFramebuffer=PDDRMFramebufferMsm PDDRMPresenter=PDDRMPresenterMsm PDDRMModeClient=PDDRMModeClientMsm)
 target_include_directories(PDDRMmsm.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOHIDFamily/IOHIDSystem"

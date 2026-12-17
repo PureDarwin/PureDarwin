@@ -25,6 +25,7 @@
 #include <drm/drm_print.h>
 #include <drm/drm_prime.h>
 #include <drm/drm_gem.h>
+#include <drm/drm_edid.h>
 
 #ifndef PD_DRM_FB_DRIVER_BUFFERS
 #include "amdgpu.h"
@@ -36,6 +37,9 @@
 
 #define PD_FB_MAX_MODES	64
 #define PD_FB_MAX_SETS	8
+// modes added with add_mode per display, and EDID overrides at once
+#define PD_FB_MAX_CUSTOM	8
+#define PD_FB_MAX_OVERRIDES	8
 
 struct pd_drm_fb_ops *pd_drm_fb;
 
@@ -66,6 +70,9 @@ struct pd_fb_display {
 	// the connector's modes, entry 0 is the one in use
 	struct drm_display_mode *modes[PD_FB_MAX_MODES];
 	int nmodes;
+	// modes added with add_mode, they stay listed across probes until the display's slot is reused
+	struct drm_display_mode *custom[PD_FB_MAX_CUSTOM];
+	int ncustom;
 	struct pd_drm_fb_info info;
 };
 
@@ -85,6 +92,12 @@ static struct {
 } pdfb;
 
 long pd_drm_tunable_long(const char *path, long def);
+
+// EDIDs that replace a connector's own after each probe, set through set_edid
+static struct {
+	int connector_id;
+	const struct drm_edid *edid;
+} pd_fb_overrides[PD_FB_MAX_OVERRIDES];
 
 #ifdef PD_DRM_FB_DRIVER_BUFFERS
 // another driver (i915) places scanout buffers its own way, see pd_i915_fb.c
@@ -257,6 +270,136 @@ pd_fb_collect_modes(struct pd_fb_display *d)
 		d->modes[d->nmodes++] = drm_mode_duplicate(pdfb.dev, mode);
 	}
 	mutex_unlock(&pdfb.dev->mode_config.mutex);
+	for (int i = 0; i < d->ncustom && d->nmodes < PD_FB_MAX_MODES; i++) {
+		if (!drm_mode_match(d->custom[i], modeset->mode, DRM_MODE_MATCH_TIMINGS))
+			d->modes[d->nmodes++] = drm_mode_duplicate(pdfb.dev, d->custom[i]);
+	}
+}
+
+// a mode's refresh in mHz from its timing, rounding as drm_mode_vrefresh does for Hz
+static u32
+pd_fb_mode_mhz(const struct drm_display_mode *mode)
+{
+	u64 num, den;
+
+	if (mode->htotal == 0 || mode->vtotal == 0)
+		return 0;
+	num = (u64)mode->clock * 1000 * 1000;
+	den = (u64)mode->htotal * mode->vtotal;
+	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
+		num *= 2;
+	if (mode->flags & DRM_MODE_FLAG_DBLSCAN)
+		den *= 2;
+	if (mode->vscan > 1)
+		den *= mode->vscan;
+	return (u32)((num + den / 2) / den);
+}
+
+// the connector's EDID override, NULL when it has none
+static const struct drm_edid *
+pd_fb_override(int connector_id)
+{
+	for (int i = 0; i < PD_FB_MAX_OVERRIDES; i++) {
+		if (pd_fb_overrides[i].edid != NULL && pd_fb_overrides[i].connector_id == connector_id)
+			return pd_fb_overrides[i].edid;
+	}
+	return NULL;
+}
+
+// a connector with an override gets the override's modes in place of the ones the driver read, and
+// its modeset the override's preferred mode. The driver's own EDID read comes back with the next
+// probe, so this runs after every probe
+static void
+pd_fb_apply_overrides(void)
+{
+	struct drm_mode_set *modeset;
+
+	mutex_lock(&pdfb.client->modeset_mutex);
+	drm_client_for_each_modeset(modeset, pdfb.client) {
+		struct drm_display_mode *mode, *tmp, *pick = NULL;
+		struct drm_connector *connector;
+		const struct drm_edid *edid;
+		int count;
+
+		if (modeset->mode == NULL || modeset->num_connectors != 1)
+			continue;
+		connector = modeset->connectors[0];
+		edid = pd_fb_override(connector->base.id);
+		if (edid == NULL)
+			continue;
+		mutex_lock(&pdfb.dev->mode_config.mutex);
+		drm_edid_connector_update(connector, edid);
+		list_for_each_entry_safe(mode, tmp, &connector->modes, head) {
+			list_del(&mode->head);
+			drm_mode_destroy(pdfb.dev, mode);
+		}
+		count = drm_edid_connector_add_modes(connector);
+		list_for_each_entry_safe(mode, tmp, &connector->probed_modes, head)
+			list_move_tail(&mode->head, &connector->modes);
+		list_for_each_entry(mode, &connector->modes, head) {
+			if (pick == NULL || (mode->type & DRM_MODE_TYPE_PREFERRED) != 0) {
+				pick = mode;
+				if ((mode->type & DRM_MODE_TYPE_PREFERRED) != 0)
+					break;
+			}
+		}
+		if (pick != NULL) {
+			drm_mode_destroy(pdfb.dev, modeset->mode);
+			modeset->mode = drm_mode_duplicate(pdfb.dev, pick);
+		}
+		mutex_unlock(&pdfb.dev->mode_config.mutex);
+		drm_info(pdfb.dev, "pdfb: %s uses its EDID override, %d modes\n", connector->name, count);
+	}
+	mutex_unlock(&pdfb.client->modeset_mutex);
+}
+
+// the probe picks the connector's preferred mode, which is the EDID's first detailed timing and
+// usually 60 Hz. Each display gets that resolution at the highest refresh its connector lists, as a
+// Linux desktop does. old[] keeps the modes it replaced so a commit the link refuses can go back.
+// Boot-arg pdfb_maxrefresh=0 keeps the preferred mode as before
+static int
+pd_fb_prefer_max_refresh(struct drm_mode_set **sets, struct drm_display_mode **old, int max)
+{
+	struct drm_mode_set *modeset;
+	int n = 0;
+
+	if (pd_drm_tunable_long("pdfb.maxrefresh", 1) == 0)
+		return 0;
+	mutex_lock(&pdfb.client->modeset_mutex);
+	mutex_lock(&pdfb.dev->mode_config.mutex);
+	drm_client_for_each_modeset(modeset, pdfb.client) {
+		struct drm_display_mode *cur = modeset->mode, *mode, *best = NULL;
+		u32 best_mhz;
+
+		// a mirrored modeset shows one mode on every connector, it stays as the probe chose
+		if (cur == NULL || modeset->num_connectors != 1 || n == max)
+			continue;
+		best_mhz = pd_fb_mode_mhz(cur);
+		list_for_each_entry(mode, &modeset->connectors[0]->modes, head) {
+			u32 mhz;
+
+			if (mode->hdisplay != cur->hdisplay || mode->vdisplay != cur->vdisplay ||
+			    (mode->flags & DRM_MODE_FLAG_INTERLACE) != (cur->flags & DRM_MODE_FLAG_INTERLACE) ||
+			    mode->status != MODE_OK)
+				continue;
+			mhz = pd_fb_mode_mhz(mode);
+			if (mhz > best_mhz) {
+				best = mode;
+				best_mhz = mhz;
+			}
+		}
+		if (best == NULL)
+			continue;
+		drm_info(pdfb.dev, "pdfb: %s %ux%u at %u.%03u Hz in place of %u.%03u Hz\n",
+		    modeset->connectors[0]->name, best->hdisplay, best->vdisplay, best_mhz / 1000, best_mhz % 1000,
+		    pd_fb_mode_mhz(cur) / 1000, pd_fb_mode_mhz(cur) % 1000);
+		sets[n] = modeset;
+		old[n++] = cur;
+		modeset->mode = drm_mode_duplicate(pdfb.dev, best);
+	}
+	mutex_unlock(&pdfb.dev->mode_config.mutex);
+	mutex_unlock(&pdfb.client->modeset_mutex);
+	return n;
 }
 
 // gives every lit modeset a display: its connector's slot when it had one, else a free slot, and with
@@ -513,10 +656,15 @@ pd_fb_probe_and_light(bool strict)
 	struct drm_connector_list_iter iter;
 	struct drm_connector *connector;
 
+	struct drm_mode_set *raised[PD_FB_MAX_SETS];
+	struct drm_display_mode *lowered[PD_FB_MAX_SETS];
+	int nraised = 0;
+
 	ret = drm_client_modeset_probe(pdfb.client, 0, 0);
 	if (ret != 0)
 		return ret;
 	pd_fb_drop_silent_outputs();
+	pd_fb_apply_overrides();
 	// each gpu reports its connectors, so a multi-gpu log shows which card has the monitor
 	char summary[160] = "";
 	size_t used = 0;
@@ -563,6 +711,8 @@ pd_fb_probe_and_light(bool strict)
 			}
 		}
 		mutex_unlock(&pdfb.dev->mode_config.mutex);
+	} else {
+		nraised = pd_fb_prefer_max_refresh(raised, lowered, PD_FB_MAX_SETS);
 	}
 
 	// boot-arg pdfb_light=0 probes and logs the mode but leaves the displays alone, to tell a hang
@@ -570,10 +720,26 @@ pd_fb_probe_and_light(bool strict)
 	if (pd_drm_tunable_long("pdfb.light", 1) == 0) {
 		drm_info(pdfb.dev, "pdfb: would light %ux%u@%d, pdfb_light=0 leaves it dark\n",
 		    modeset->mode->hdisplay, modeset->mode->vdisplay, drm_mode_vrefresh(modeset->mode));
+		for (int i = 0; i < nraised; i++)
+			drm_mode_destroy(pdfb.dev, lowered[i]);
 		return -ENODEV;
 	}
 	pd_fb_assign_displays();
 	ret = pd_fb_light();
+	// a link that cannot carry the faster mode (bandwidth, a cable) gets the preferred one back
+	if (ret != 0 && nraised > 0) {
+		drm_info(pdfb.dev, "pdfb: commit at the highest refresh failed (%d), back to the preferred modes\n", ret);
+		mutex_lock(&pdfb.client->modeset_mutex);
+		for (int i = 0; i < nraised; i++) {
+			drm_mode_destroy(pdfb.dev, raised[i]->mode);
+			raised[i]->mode = lowered[i];
+		}
+		mutex_unlock(&pdfb.client->modeset_mutex);
+		nraised = 0;
+		ret = pd_fb_light();
+	}
+	for (int i = 0; i < nraised; i++)
+		drm_mode_destroy(pdfb.dev, lowered[i]);
 	if (ret == 0) {
 		for (int i = 0; i < pdfb.ndisplays; i++) {
 			if (pdfb.displays[i].lit)
@@ -723,8 +889,169 @@ pd_amdgpu_fb_get_mode(int display, int index, struct pd_drm_fb_mode *out)
 	out->height = mode->vdisplay;
 	out->refresh = drm_mode_vrefresh(mode);
 	out->preferred = (mode->type & DRM_MODE_TYPE_PREFERRED) != 0;
+	out->refresh_mhz = pd_fb_mode_mhz(mode);
+	out->clock_khz = mode->clock;
+	out->hsync_start = mode->hsync_start;
+	out->hsync_end = mode->hsync_end;
+	out->htotal = mode->htotal;
+	out->vsync_start = mode->vsync_start;
+	out->vsync_end = mode->vsync_end;
+	out->vtotal = mode->vtotal;
+	out->flags = ((mode->flags & DRM_MODE_FLAG_PHSYNC) ? PD_DRM_FB_MODE_PHSYNC : 0) |
+	    ((mode->flags & DRM_MODE_FLAG_PVSYNC) ? PD_DRM_FB_MODE_PVSYNC : 0) |
+	    ((mode->flags & DRM_MODE_FLAG_INTERLACE) ? PD_DRM_FB_MODE_INTERLACE : 0) |
+	    ((mode->type & DRM_MODE_TYPE_USERDEF) ? PD_DRM_FB_MODE_CUSTOM : 0);
 	mutex_unlock(&pdfb.lock);
 	return 0;
+}
+
+// a mode from a timing the caller worked out, CVT or a monitor's datasheet. The commit checks it
+// against the link when the display switches to it
+static int
+pd_amdgpu_fb_add_mode(int display, const struct pd_drm_fb_mode *t)
+{
+	struct drm_display_mode *mode;
+	struct pd_fb_display *d;
+	int ret;
+
+	if (t->width == 0 || t->height == 0 || t->clock_khz == 0 || t->width > 16384 || t->height > 16384 ||
+	    t->hsync_start < t->width || t->hsync_end <= t->hsync_start || t->htotal < t->hsync_end ||
+	    t->htotal > 32768 || t->vsync_start < t->height || t->vsync_end <= t->vsync_start ||
+	    t->vtotal < t->vsync_end || t->vtotal > 32768 || (t->flags & PD_DRM_FB_MODE_INTERLACE) != 0)
+		return -EINVAL;
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d == NULL || !d->lit) {
+		ret = -ENODEV;
+		goto out;
+	}
+	for (int i = 0; i < d->nmodes; i++) {
+		mode = d->modes[i];
+		if (mode->hdisplay == t->width && mode->vdisplay == t->height && mode->clock == (int)t->clock_khz &&
+		    mode->hsync_start == t->hsync_start && mode->hsync_end == t->hsync_end &&
+		    mode->htotal == t->htotal && mode->vsync_start == t->vsync_start &&
+		    mode->vsync_end == t->vsync_end && mode->vtotal == t->vtotal) {
+			ret = i;
+			goto out;
+		}
+	}
+	if (d->ncustom == PD_FB_MAX_CUSTOM || d->nmodes == PD_FB_MAX_MODES) {
+		ret = -ENOSPC;
+		goto out;
+	}
+	mode = drm_mode_create(pdfb.dev);
+	if (mode == NULL) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	mode->clock = t->clock_khz;
+	mode->hdisplay = t->width;
+	mode->hsync_start = t->hsync_start;
+	mode->hsync_end = t->hsync_end;
+	mode->htotal = t->htotal;
+	mode->vdisplay = t->height;
+	mode->vsync_start = t->vsync_start;
+	mode->vsync_end = t->vsync_end;
+	mode->vtotal = t->vtotal;
+	mode->flags = ((t->flags & PD_DRM_FB_MODE_PHSYNC) ? DRM_MODE_FLAG_PHSYNC : DRM_MODE_FLAG_NHSYNC) |
+	    ((t->flags & PD_DRM_FB_MODE_PVSYNC) ? DRM_MODE_FLAG_PVSYNC : DRM_MODE_FLAG_NVSYNC);
+	mode->type = DRM_MODE_TYPE_USERDEF;
+	drm_mode_set_name(mode);
+	d->custom[d->ncustom++] = mode;
+	d->modes[d->nmodes] = drm_mode_duplicate(pdfb.dev, mode);
+	ret = d->nmodes++;
+	drm_info(pdfb.dev, "pdfb: display %d has a custom mode %ux%u, %u kHz, totals %ux%u, as mode %d\n",
+	    display, t->width, t->height, t->clock_khz, t->htotal, t->vtotal, ret);
+out:
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_edid(int display, void *buf, uint32_t size)
+{
+	struct drm_connector *connector;
+	struct pd_fb_display *d;
+	int ret = -ENODEV;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d != NULL && d->lit && d->nsets > 0 && d->sets[0]->num_connectors > 0) {
+		connector = d->sets[0]->connectors[0];
+		mutex_lock(&pdfb.dev->mode_config.mutex);
+		ret = 0;
+		if (connector->edid_blob_ptr != NULL) {
+			ret = (int)min_t(size_t, connector->edid_blob_ptr->length, size);
+			memcpy(buf, connector->edid_blob_ptr->data, ret);
+		}
+		mutex_unlock(&pdfb.dev->mode_config.mutex);
+	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int pd_fb_hotplug(struct drm_client_dev *client);
+
+static int
+pd_amdgpu_fb_set_edid(int display, const void *data, uint32_t size)
+{
+	const struct drm_edid *edid = NULL, *stale = NULL;
+	struct drm_connector *connector;
+	struct pd_fb_display *d;
+	int id, slot = -1, ret = 0;
+
+	if (size != 0) {
+		if (size < 128 || size % 128 != 0 || size > 32768)
+			return -EINVAL;
+		edid = drm_edid_alloc(data, size);
+		if (edid == NULL)
+			return -ENOMEM;
+		if (!drm_edid_valid(edid)) {
+			drm_edid_free(edid);
+			return -EINVAL;
+		}
+	}
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d == NULL || !d->lit || d->nsets == 0 || d->sets[0]->num_connectors == 0) {
+		mutex_unlock(&pdfb.lock);
+		drm_edid_free(edid);
+		return -ENODEV;
+	}
+	connector = d->sets[0]->connectors[0];
+	id = connector->base.id;
+	for (int i = 0; i < PD_FB_MAX_OVERRIDES; i++) {
+		if (pd_fb_overrides[i].edid != NULL && pd_fb_overrides[i].connector_id == id)
+			slot = i;
+	}
+	for (int i = 0; slot < 0 && i < PD_FB_MAX_OVERRIDES; i++) {
+		if (pd_fb_overrides[i].edid == NULL)
+			slot = i;
+	}
+	if (slot < 0) {
+		ret = -ENOSPC;
+	} else {
+		stale = pd_fb_overrides[slot].edid;
+		if (stale != NULL)
+			drm_connector_get(connector);
+		pd_fb_overrides[slot].connector_id = id;
+		pd_fb_overrides[slot].edid = edid;
+		edid = NULL;
+		drm_info(pdfb.dev, "pdfb: display %d %s its EDID override\n", display, size != 0 ? "has" : "dropped");
+	}
+	mutex_unlock(&pdfb.lock);
+	drm_edid_free(edid);
+	if (ret != 0)
+		return ret;
+	// the modes it lists are gone, the probe makes the connector read its own EDID again
+	if (stale != NULL) {
+		mutex_lock(&pdfb.dev->mode_config.mutex);
+		drm_edid_connector_update(connector, NULL);
+		mutex_unlock(&pdfb.dev->mode_config.mutex);
+		drm_connector_put(connector);
+		drm_edid_free(stale);
+	}
+	return pd_fb_hotplug(pdfb.client);
 }
 
 // the display's crtcs take the mode, the others keep theirs and their buffers
@@ -970,6 +1297,7 @@ pd_amdgpu_fb_connector(int display, struct pd_drm_fb_connector *out)
 		out->connected = connector->status == connector_status_connected;
 		out->edid = connector->edid_blob_ptr != NULL;
 		out->internal = pd_fb_internal_type(connector->connector_type);
+		snprintf(out->name, sizeof(out->name), "%s", connector->name);
 		ret = 0;
 	}
 	mutex_unlock(&pdfb.lock);
@@ -989,6 +1317,9 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.flip = pd_amdgpu_fb_flip,
 	.export_fd = pd_amdgpu_fb_export_fd,
 	.wait_flip = pd_amdgpu_fb_wait_flip,
+	.add_mode = pd_amdgpu_fb_add_mode,
+	.edid = pd_amdgpu_fb_edid,
+	.set_edid = pd_amdgpu_fb_set_edid,
 };
 
 // called from amdgpu_pci_probe once the drm device is registered

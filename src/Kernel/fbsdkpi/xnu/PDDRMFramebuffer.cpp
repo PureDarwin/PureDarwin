@@ -46,6 +46,12 @@ class PDDRMFramebuffer : public IOFramebuffer
 
 public:
 	int display() const { return fDisplay; }
+	// the mode list, the EDID and the connector as registry properties, for displaymode
+	void publishModes();
+	// a switch asked for from user space, IOGraphics and the compositor hear it as a connector change
+	IOReturn userSetMode(IODisplayModeID displayMode);
+	IOReturn userAddMode(const struct pd_drm_fb_mode *timing, IODisplayModeID *displayMode);
+	IOReturn userSetEDID(const void *data, uint32_t size);
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
 	IOReturn registerForInterruptType(IOSelect interruptType, IOFBInterruptProc proc,
@@ -134,6 +140,7 @@ PDDRMFramebuffer::start(IOService *provider)
 		setProperty("PDDisplayEDID", connector.edid != 0);
 		setProperty("PDDisplayInternal", connector.internal != 0);
 	}
+	publishModes();
 	registerService();
 	if (fDisplay == 0)
 		spawnDisplays();
@@ -233,6 +240,7 @@ PDDRMFramebuffer::displayChanged(void *context)
 			mode.height, mode.refresh);
 	}
 	self->fMode = 1;
+	self->publishModes();
 	if (self->fConnectProc != NULL)
 		self->fConnectProc(self->fConnectTarget, self->fConnectRef);
 	// a monitor that was plugged in gets its framebuffer
@@ -357,6 +365,120 @@ PDDRMFramebuffer::setDisplayMode(IODisplayModeID displayMode, IOIndex depth)
 	fMode = displayMode;
 	IOLog("PDDRMFramebuffer: mode %d is %ux%u@%u at phys 0x%llx\n", (int)displayMode,
 		fInfo.width, fInfo.height, fInfo.refresh, fInfo.phys);
+	publishModes();
+	return kIOReturnSuccess;
+}
+
+static void
+pd_dict_set_number(OSDictionary *dict, const char *key, uint64_t value)
+{
+	OSNumber *number = OSNumber::withNumber(value, 64);
+
+	if (number != NULL) {
+		dict->setObject(key, number);
+		number->release();
+	}
+}
+
+// PDDisplayModes: one dictionary per mode, ID as setDisplayMode takes it. IODisplayEDID: what the
+// connector reads now, an override included
+void
+PDDRMFramebuffer::publishModes()
+{
+	int count = pd_drm_fb->mode_count(fDisplay);
+	OSArray *modes = OSArray::withCapacity(count > 0 ? count : 1);
+
+	if (modes == NULL)
+		return;
+	for (int i = 0; i < count; i++) {
+		struct pd_drm_fb_mode mode;
+		OSDictionary *dict;
+
+		bzero(&mode, sizeof(mode));
+		if (pd_drm_fb->get_mode(fDisplay, i, &mode) != 0 || (dict = OSDictionary::withCapacity(16)) == NULL)
+			continue;
+		pd_dict_set_number(dict, "ID", i + 1);
+		pd_dict_set_number(dict, "Width", mode.width);
+		pd_dict_set_number(dict, "Height", mode.height);
+		pd_dict_set_number(dict, "RefreshMilliHz", mode.refresh_mhz != 0 ? mode.refresh_mhz : mode.refresh * 1000);
+		dict->setObject("Preferred", mode.preferred ? kOSBooleanTrue : kOSBooleanFalse);
+		dict->setObject("Current", i + 1 == fMode ? kOSBooleanTrue : kOSBooleanFalse);
+		if (mode.clock_khz != 0) {
+			pd_dict_set_number(dict, "PixelClockKHz", mode.clock_khz);
+			pd_dict_set_number(dict, "HSyncStart", mode.hsync_start);
+			pd_dict_set_number(dict, "HSyncEnd", mode.hsync_end);
+			pd_dict_set_number(dict, "HTotal", mode.htotal);
+			pd_dict_set_number(dict, "VSyncStart", mode.vsync_start);
+			pd_dict_set_number(dict, "VSyncEnd", mode.vsync_end);
+			pd_dict_set_number(dict, "VTotal", mode.vtotal);
+			pd_dict_set_number(dict, "Flags", mode.flags);
+		}
+		modes->setObject(dict);
+		dict->release();
+	}
+	setProperty("PDDisplayModes", modes);
+	modes->release();
+	setProperty("PDDisplayModeControl", pd_drm_fb->add_mode != NULL ? "drm" : "drm-fixed");
+
+	struct pd_drm_fb_connector connector;
+	bzero(&connector, sizeof(connector));
+	if (pd_drm_fb->connector != NULL && pd_drm_fb->connector(fDisplay, &connector) == 0 && connector.name[0] != 0)
+		setProperty("PDDisplayConnectorName", connector.name);
+
+	if (pd_drm_fb->edid != NULL) {
+		uint32_t size = 4096;
+		void *buf = IOMalloc(size);
+		int len = buf != NULL ? pd_drm_fb->edid(fDisplay, buf, size) : -1;
+		if (len > 0) {
+			OSData *data = OSData::withBytes(buf, (unsigned int)len);
+			if (data != NULL) {
+				setProperty("IODisplayEDID", data);
+				data->release();
+			}
+		} else if (len == 0) {
+			removeProperty("IODisplayEDID");
+		}
+		if (buf != NULL)
+			IOFree(buf, size);
+	}
+}
+
+IOReturn
+PDDRMFramebuffer::userSetMode(IODisplayModeID displayMode)
+{
+	IOReturn ret = setDisplayMode(displayMode, kDepth);
+
+	if (ret == kIOReturnSuccess && fConnectProc != NULL)
+		fConnectProc(fConnectTarget, fConnectRef);
+	return ret;
+}
+
+IOReturn
+PDDRMFramebuffer::userAddMode(const struct pd_drm_fb_mode *timing, IODisplayModeID *displayMode)
+{
+	if (pd_drm_fb->add_mode == NULL)
+		return kIOReturnUnsupported;
+	int index = pd_drm_fb->add_mode(fDisplay, timing);
+	if (index < 0) {
+		IOLog("PDDRMFramebuffer: display %d refused a custom mode (%d)\n", fDisplay, index);
+		return index == -22 ? kIOReturnBadArgument : kIOReturnError;
+	}
+	*displayMode = index + 1;
+	publishModes();
+	return kIOReturnSuccess;
+}
+
+// the probe that follows reports back through displayChanged, which publishes the new modes
+IOReturn
+PDDRMFramebuffer::userSetEDID(const void *data, uint32_t size)
+{
+	if (pd_drm_fb->set_edid == NULL)
+		return kIOReturnUnsupported;
+	int error = pd_drm_fb->set_edid(fDisplay, data, size);
+	if (error != 0) {
+		IOLog("PDDRMFramebuffer: display %d EDID override failed (%d)\n", fDisplay, error);
+		return error == -22 ? kIOReturnBadArgument : kIOReturnError;
+	}
 	return kIOReturnSuccess;
 }
 
@@ -380,12 +502,15 @@ PDDRMFramebuffer::getInformationForDisplayMode(IODisplayModeID displayMode,
 {
 	struct pd_drm_fb_mode mode;
 
+	bzero(&mode, sizeof(mode));
 	if (pd_drm_fb->get_mode(fDisplay, (int)displayMode - 1, &mode) != 0)
 		return kIOReturnUnsupportedMode;
 	bzero(info, sizeof(*info));
 	info->nominalWidth = mode.width;
 	info->nominalHeight = mode.height;
-	info->refreshRate = mode.refresh << 16;
+	// 16.16 Hz, exact when the driver gives the refresh in mHz
+	info->refreshRate = mode.refresh_mhz != 0 ? (UInt32)(((uint64_t)mode.refresh_mhz << 16) / 1000) :
+		mode.refresh << 16;
 	info->maxDepthIndex = kDepth;
 	return kIOReturnSuccess;
 }
@@ -694,10 +819,120 @@ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *arg
 		(IOExternalMethodDispatch *)&methods[selector], this, reference);
 }
 
+// the mode client (type kPDDRMModeClientType) for displaymode: switches modes, adds custom ones and
+// sets an EDID override. Anyone may switch modes, as on macOS, adding modes and EDIDs takes an
+// administrator. The list itself is in the PDDisplayModes property
+#define kPDDRMModeClientType	'pddm'
+
+enum {
+	kPDDRMModeSet = 0,		// in: mode ID
+	kPDDRMModeAdd = 1,		// struct in: pd_drm_fb_mode, out: the new mode's ID
+	kPDDRMModeSetEDID = 2,		// struct in: the EDID, empty for the monitor's own
+	kPDDRMModeMethodCount
+};
+
+class PDDRMModeClient : public IOUserClient
+{
+	OSDeclareDefaultStructors(PDDRMModeClient);
+
+	PDDRMFramebuffer *fFramebuffer;
+	bool fAdmin;
+
+	static IOReturn setMode(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn addMode(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn setEDID(OSObject *target, void *reference, IOExternalMethodArguments *args);
+
+public:
+	void setAdmin(bool admin) { fAdmin = admin; }
+	bool start(IOService *provider) override;
+	IOReturn clientClose(void) override;
+	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+		IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) override;
+};
+
+OSDefineMetaClassAndStructors(PDDRMModeClient, IOUserClient);
+
+bool
+PDDRMModeClient::start(IOService *provider)
+{
+	fFramebuffer = OSDynamicCast(PDDRMFramebuffer, provider);
+	return fFramebuffer != NULL && IOUserClient::start(provider);
+}
+
+IOReturn
+PDDRMModeClient::clientClose(void)
+{
+	terminate();
+	return kIOReturnSuccess;
+}
+
+IOReturn
+PDDRMModeClient::setMode(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	return ((PDDRMModeClient *)target)->fFramebuffer->userSetMode((IODisplayModeID)args->scalarInput[0]);
+}
+
+IOReturn
+PDDRMModeClient::addMode(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	struct pd_drm_fb_mode timing;
+	IODisplayModeID id = 0;
+
+	if (args->structureInputSize != sizeof(timing))
+		return kIOReturnBadArgument;
+	bcopy(args->structureInput, &timing, sizeof(timing));
+	IOReturn ret = ((PDDRMModeClient *)target)->fFramebuffer->userAddMode(&timing, &id);
+	args->scalarOutput[0] = (uint64_t)id;
+	return ret;
+}
+
+// an EDID is 128 bytes a block, up to 4 KB comes inline
+IOReturn
+PDDRMModeClient::setEDID(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	if (args->structureInputDescriptor != NULL)
+		return kIOReturnBadArgument;
+	return ((PDDRMModeClient *)target)->fFramebuffer->userSetEDID(args->structureInput,
+		args->structureInputSize);
+}
+
+IOReturn
+PDDRMModeClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+	IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
+{
+	static const IOExternalMethodDispatch methods[kPDDRMModeMethodCount] = {
+		{ &PDDRMModeClient::setMode, 1, 0, 0, 0 },
+		{ &PDDRMModeClient::addMode, 0, sizeof(struct pd_drm_fb_mode), 1, 0 },
+		{ &PDDRMModeClient::setEDID, 0, kIOUCVariableStructureSize, 0, 0 },
+	};
+
+	if (selector >= kPDDRMModeMethodCount || pd_drm_fb == NULL)
+		return kIOReturnBadArgument;
+	if (selector != kPDDRMModeSet && !fAdmin)
+		return kIOReturnNotPrivileged;
+	return IOUserClient::externalMethod(selector, args,
+		(IOExternalMethodDispatch *)&methods[selector], this, reference);
+}
+
 IOReturn
 PDDRMFramebuffer::newUserClient(task_t owningTask, void *securityID, UInt32 type,
 	IOUserClient **handler)
 {
+	if (type == kPDDRMModeClientType) {
+		PDDRMModeClient *client = OSTypeAlloc(PDDRMModeClient);
+		if (client == NULL)
+			return kIOReturnNoMemory;
+		client->setAdmin(IOUserClient::clientHasPrivilege(securityID, kIOClientPrivilegeAdministrator) ==
+			kIOReturnSuccess);
+		if (!client->initWithTask(owningTask, securityID, type) || !client->attach(this) ||
+		    !client->start(this)) {
+			client->detach(this);
+			client->release();
+			return kIOReturnError;
+		}
+		*handler = client;
+		return kIOReturnSuccess;
+	}
 	if (type != kPDDRMPresenterType)
 		return IOFramebuffer::newUserClient(owningTask, securityID, type, handler);
 

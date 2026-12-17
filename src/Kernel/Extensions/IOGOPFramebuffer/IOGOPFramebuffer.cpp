@@ -2,6 +2,7 @@
 
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/graphics/PDDisplayModes.h>
 
 #include <miscfs/devfs/devfs.h>
 #include <kern/thread_call.h>
@@ -514,6 +515,7 @@ IOGOPFramebuffer::start(IOService *provider)
     DEBUG("framebuffer: %dx%d @ %p\n", width, height, fbBase);
     DEBUG("successfully started\n");
 
+    PDDisplayModesPublish(this);
     registerService();
     waitForDrm(provider);
     return true;
@@ -799,6 +801,7 @@ IOGOPFramebuffer::setDisplayMode(IODisplayModeID displayMode,
             fShownValid = false;
         }
         IOLockUnlock(fScaleLock);
+        PDDisplayModesPublish(this);
         IOLog("IOGOPFramebuffer: %ux%u drawn at %ux%u and doubled%s\n", width, height, width / 2, height / 2,
               ready ? "" : ", no memory for it");
         return ready ? kIOReturnSuccess : kIOReturnNoMemory;
@@ -809,6 +812,7 @@ IOGOPFramebuffer::setDisplayMode(IODisplayModeID displayMode,
         fShownValid = false;
         IOLockUnlock(fScaleLock);
     }
+    PDDisplayModesPublish(this);
     return kIOReturnSuccess;
 }
 

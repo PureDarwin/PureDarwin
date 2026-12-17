@@ -14,6 +14,7 @@
 #include "IOVirtIOGPUDisplay.h"
 #include "IOVirtIOGPUPresenter.h"
 #include <IOKit/IOLib.h>
+#include <IOKit/graphics/PDDisplayModes.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <kern/thread_call.h>
@@ -2281,6 +2282,7 @@ IOVirtIOGPU::start(IOService *provider)
                                                             systemShutdown, this, NULL);
 
     publishDisplayState();
+    PDDisplayModesPublish(this);
     registerService();
     updateDisplays();
     return true;
@@ -2554,6 +2556,7 @@ IOVirtIOGPU::setDisplayMode(IODisplayModeID mode, IOIndex depth)
         return kIOReturnUnsupportedMode;
     if (width == fWidth && height == fHeight) {
         fModeID = mode;
+        PDDisplayModesPublish(this);
         return kIOReturnSuccess;
     }
 
@@ -2602,6 +2605,7 @@ IOVirtIOGPU::setDisplayMode(IODisplayModeID mode, IOIndex depth)
     fScanoutWidth = width;
     fScanoutHeight = height;
     fModeID = mode;
+    PDDisplayModesPublish(this);
     // the flip pair is the old size, the presenter's next flip is refused
     presenterLost(0);
     gpuTransferToHost2D(fResourceId, 0, 0, fWidth, fHeight);

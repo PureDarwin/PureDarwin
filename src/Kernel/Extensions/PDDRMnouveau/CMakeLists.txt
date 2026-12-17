@@ -103,7 +103,7 @@ add_fbsdkpi_driver(PDDRMnouveau
 # nouveau attaches only when asked to with the pdnouveau=1 boot-arg
 # its own framebuffer and presenter class names, so it shares the aux KC with amdgpu and i915
 target_compile_definitions(PDDRMnouveau.kext PRIVATE PDDRM_OPT_IN_BOOTARG="pdnouveau"
-    PDDRMFramebuffer=PDDRMFramebufferNV PDDRMPresenter=PDDRMPresenterNV)
+    PDDRMFramebuffer=PDDRMFramebufferNV PDDRMPresenter=PDDRMPresenterNV PDDRMModeClient=PDDRMModeClientNV)
 target_include_directories(PDDRMnouveau.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOACPIFamily/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"

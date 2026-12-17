@@ -61,7 +61,7 @@ add_fbsdkpi_driver(PDDRMpanfrost
 
 # the mali attaches only when asked to with the pdpanfrost=1 boot-arg
 target_compile_definitions(PDDRMpanfrost.kext PRIVATE PDDRM_OPT_IN_BOOTARG="pdpanfrost"
-    PDDRMFramebuffer=PDDRMFramebufferPanfrost PDDRMPresenter=PDDRMPresenterPanfrost)
+    PDDRMFramebuffer=PDDRMFramebufferPanfrost PDDRMPresenter=PDDRMPresenterPanfrost PDDRMModeClient=PDDRMModeClientPanfrost)
 target_include_directories(PDDRMpanfrost.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../fbsdkpi/drm/include")

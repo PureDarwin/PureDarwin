@@ -8,6 +8,7 @@
  */
 #include "IOVirtIOGPUDisplay.h"
 #include "IOVirtIOGPU.h"
+#include <IOKit/graphics/PDDisplayModes.h>
 #include "IOVirtIOGPUPresenter.h"
 
 #include <IOKit/IOLib.h>
@@ -106,6 +107,7 @@ IOVirtIOGPUDisplay::start(IOService *provider)
     if (fFlushCall != NULL)
         flush();
     IOLog("IOVirtIOGPU: display %u is %ux%u\n", fScanout, fWidth, fHeight);
+    PDDisplayModesPublish(this);
     registerService();
     return true;
 }

@@ -83,7 +83,7 @@ add_fbsdkpi_driver(PDDRMnvidia
 
 # its own framebuffer and presenter class names, so it shares the aux KC with the other drm drivers
 target_compile_definitions(PDDRMnvidia.kext PRIVATE
-    PDDRMFramebuffer=PDDRMFramebufferNVIDIA PDDRMPresenter=PDDRMPresenterNVIDIA)
+    PDDRMFramebuffer=PDDRMFramebufferNVIDIA PDDRMPresenter=PDDRMPresenterNVIDIA PDDRMModeClient=PDDRMModeClientNVIDIA)
 target_include_directories(PDDRMnvidia.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOACPIFamily/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"
