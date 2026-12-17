@@ -784,15 +784,22 @@ static void choose_drivers(void) {
 #ifdef __APPLE__
 #if defined(__aarch64__)
   // asahi on Apple silicon, turnip on Qualcomm (the X13s's A690)
-  static const char *const hardware[] = { "asahi_icd.arm64.json", "freedreno_icd.arm64.json" };
+  static const struct { const char *name; unsigned vendor; } hardware[] = {
+    { "asahi_icd.arm64.json", 0 },
+    { "freedreno_icd.arm64.json", 0 },
+  };
   static const char software[] = "lvp_icd.arm64.json";
 #else
-  static const char *const hardware[] = { "radeon_icd.x86_64.json", "intel_icd.x86_64.json", "nouveau_icd.x86_64.json" };
+  static const struct { const char *name; unsigned vendor; } hardware[] = {
+    { "radeon_icd.x86_64.json", 0x1002 },
+    { "intel_icd.x86_64.json", 0x8086 },
+    { "nouveau_icd.x86_64.json", 0x10de },
+  };
   static const char software[] = "lvp_icd.x86_64.json";
 #endif
-  char list[1024] = "", path[256], version[256] = "";
+  char list[1024] = "", path[256], version[256] = "", devs[1024] = "";
   size_t len = sizeof(version), n = 0;
-  int dri_major = 0, venus = 0;
+  int dri_major = 0, venus = 0, have_devs = 0;
   size_t dri_len = sizeof(dri_major);
   int host_drm;
 
@@ -806,11 +813,11 @@ static void choose_drivers(void) {
   } while (0)
   // PD's DRM also serves a virtio-gpu (1af4:1050), whose Vulkan is venus
   if (host_drm) {
-    char devs[1024];
     size_t dlen = sizeof(devs) - 1;
 
     if (sysctlbyname("kern.pd_dri.devices", devs, &dlen, 0, 0) == 0) {
       devs[dlen] = 0;
+      have_devs = 1;
       if (strstr(devs, " 0x1af4 0x1050 "))
         host_drm = 0;
     }
@@ -820,8 +827,25 @@ static void choose_drivers(void) {
     if (venus)
       ADD("virtio_icd.x86_64.json");
   }
-  for (unsigned i = 0; i < sizeof hardware / sizeof hardware[0]; i++)
-    ADD(hardware[i]);
+  for (unsigned i = 0; i < sizeof hardware / sizeof hardware[0]; i++) {
+    if (have_devs && hardware[i].vendor) {
+      int match = 0;
+      for (const char *line = devs; *line; ) {
+        unsigned v = 0;
+        if (sscanf(line, "%*u %*s %x", &v) == 1 && v == hardware[i].vendor) {
+          match = 1;
+          break;
+        }
+        line = strchr(line, '\n');
+        if (!line)
+          break;
+        line++;
+      }
+      if (!match)
+        continue;
+    }
+    ADD(hardware[i].name);
+  }
   ADD(software);
 #undef ADD
   if (n)
