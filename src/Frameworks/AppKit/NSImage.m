@@ -38,6 +38,7 @@ NSString *const NSImageNameTrashEmpty=@"NSTrashEmpty";
 NSString *const NSImageNameTrashFull=@"NSTrashFull";
 NSString *const NSImageNameFolder=@"NSFolder";
 NSString *const NSImageNameComputer=@"NSComputer";
+NSString *const NSImageNameNetwork=@"NSNetwork";
 NSString *const NSImageNameUser=@"NSUser";
 NSString *const NSImageNameCaution=@"NSCaution";
 NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";

@@ -60,14 +60,24 @@ static NSStatusBar *_statusBar=nil;
     return NO;
 }
 - (void)removeStatusItem:(NSStatusItem *)item{
-    // ZMK FIXME: send Mach msg to remove from menubar    
+    if (item == nil || ![_statusItems containsObject:item])
+        return;
+    // the array may hold the last reference
+    [[item retain] autorelease];
+    [_statusItems removeObject:item];
+    [item _update];
+}
+
+// the items in the order they were made, the menu bar shows the newest leftmost
+- (NSArray *)_pdStatusItems{
+    return _statusItems;
 }
 
 - (NSStatusItem *)statusItemWithLength:(CGFloat)length{
     NSStatusItem *item = [[NSStatusItem alloc] init];
     [item setLength:length];
     [_statusItems addObject:item];
-    // ZMK FIXME: send Mach msg to add to menubar
+    [item _update];
     return [item autorelease];
 }
 - (CGFloat)thickness{
@@ -86,7 +96,8 @@ static NSStatusBar *_statusBar=nil;
         return 30;
     }
 #endif
-    return 42;
+    // the PureDarwin menu bar is 26 points, an item gets 22 of them like on macOS
+    return 22;
 }
 
 #ifdef WIN32

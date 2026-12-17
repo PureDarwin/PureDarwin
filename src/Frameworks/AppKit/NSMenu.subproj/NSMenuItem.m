@@ -460,4 +460,16 @@ static char identifierKey;
    objc_setAssociatedObject(self,@selector(toolTip),toolTip,OBJC_ASSOCIATION_COPY);
 }
 
+- (BOOL)isHighlighted {
+    return NO;
+}
+
+-(NSMenuItem *)parentItem {
+   NSMenu *supermenu = [_menu supermenu];
+   if (supermenu == nil)
+      return nil;
+   int idx = [supermenu indexOfItemWithSubmenu:_menu];
+   return idx >= 0 ? [supermenu itemAtIndex:idx] : nil;
+}
+
 @end

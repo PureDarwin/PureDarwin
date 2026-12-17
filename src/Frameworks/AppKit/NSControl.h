@@ -28,7 +28,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 + (Class)cellClass;
 + (void)setCellClass:(Class)aClass;
 
-- cell;
+- (nullable NSCell *)cell;
 
 - target;
 - (nullable SEL)action;

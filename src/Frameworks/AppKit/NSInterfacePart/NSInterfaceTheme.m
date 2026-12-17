@@ -68,8 +68,6 @@ static NSDictionary *pdMetrics(void)
         @"windowControlDiameter" : @12,
         @"windowControlSpacing" : @8,
         @"windowControlInset" : @8,
-        @"windowControlInsetUnified" : @20,
-        @"windowControlInsetCompact" : @13,
         @"windowUnifiedTitleX" : @91,
         @"windowCompactTitleX" : @80,
         @"toolbarExpandedLabelHeight" : @42,

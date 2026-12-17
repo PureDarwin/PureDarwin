@@ -1015,6 +1015,15 @@ static NSString *NSStringFromCellType(NSCellType type) {
       [target validateEditing];
 }
 
+
+- (NSInteger)userInterfaceLayoutDirection {
+    return 0;
+}
+
+- (void)setUserInterfaceLayoutDirection:(NSInteger)direction {
+    (void)direction;
+}
+
 @end
 
 void NSDrawThreePartImage(NSRect frame,NSImage *startCap,NSImage *centerFill,NSImage *endCap,BOOL vertical,NSCompositingOperation operation,CGFloat alpha,BOOL flipped) {

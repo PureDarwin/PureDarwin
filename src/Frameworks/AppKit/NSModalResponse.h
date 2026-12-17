@@ -3,7 +3,8 @@
 
 #import <Foundation/Foundation.h>
 
-typedef NS_ENUM(NSInteger, NSModalResponse) {
+typedef NSInteger NSModalResponse;
+enum {
     NSModalResponseStop = -1000,
     NSModalResponseAbort = -1001,
     NSModalResponseContinue = -1002,

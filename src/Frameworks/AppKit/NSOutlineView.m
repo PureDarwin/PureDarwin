@@ -423,8 +423,9 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     [self reloadItem:item reloadChildren:NO];
 }
 
--(void)setDropItem:(id)item dropChildIndex:(int)index {
-    NSUnimplementedMethod();
+-(void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
+    (void)item;
+    (void)index;
 }
 
 -(BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse {

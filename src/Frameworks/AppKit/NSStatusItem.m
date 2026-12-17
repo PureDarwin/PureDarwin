@@ -16,13 +16,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSApplication.h>
 #ifdef WIN32
 #import <AppKit/NSStatusBar_Private.h>
 #import <Foundation/NSPlatform_win32.h>
 #import <AppKit/Win32Window.h>
 #endif
 
+@interface NSApplication (PDStatusItems)
+- (void)_pdStatusItemsChanged;
+@end
+
 @implementation NSStatusItem
+
+- (void)_update{
+    [NSApp _pdStatusItemsChanged];
+}
+
+- (uint32_t)_pdHandle{
+    return _handle;
+}
 
 #pragma mark Private Methods
 
@@ -245,7 +258,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         _trayIconID = -1;
         _win32Menu = NULL;
 #endif
-    _handle = 0xf00fbabe; // ZMK FIXME: mach msg
+    static uint32_t lastHandle;
+
+    // enabled and shown until the app says otherwise, as on macOS
+    _enabled = YES;
+    _visible = YES;
+    _handle = ++lastHandle;
     }
     return self;
 }
@@ -308,6 +326,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_title release];
     _title = nil;
     _title = [title copy];
+    [self _update];
 #endif
 }
 - (NSAttributedString *)attributedTitle{
@@ -318,6 +337,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_atrTitle release];
     _atrTitle = nil;
     _atrTitle = [title copy];
+    [self _update];
 #endif
 }
 
@@ -343,6 +363,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 - (void)setEnabled:(BOOL)flag{
     _enabled = flag;
+    [self _update];
 }
 
 - (CGFloat)length{
@@ -363,6 +384,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setLength:(CGFloat)len{
 #ifndef WIN32
     _length = len;
+    [self _update];
 #endif
 }
 
@@ -372,7 +394,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setMenu:(NSMenu *)menu{
     [_menu release];
     _menu = nil;
-    _menu = [menu copy];
+    // kept, not copied, so later changes the app makes to its menu show
+    _menu = [menu retain];
+    [self _update];
 #ifdef WIN32
     //Preprocess Menu into HMENU ready for Win32 Events
     if(_win32Menu == NULL){

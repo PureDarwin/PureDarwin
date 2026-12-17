@@ -55,6 +55,8 @@ static void launchTrace(const char *format,...);
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStatusItem.h>
+#import <AppKit/NSStatusBar.h>
+#import <AppKit/NSStatusItem+Private.h>
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSWindowController.h>
 #import <objc/message.h>
@@ -169,6 +171,9 @@ static BOOL pdSessionHasMenuBar(void)
     return found;
 #endif
 }
+// the app made a status item, so a menu bar that restarts gets them again
+static BOOL pdHasStatusItems;
+static BOOL pdStatusPublishPending;
 // what the menu bar last got, so an item refreshed to the same state is not sent again
 static NSDictionary *pdMenuLastPublished;
 static NSUInteger pdMenuLastWindowCount;
@@ -1294,6 +1299,133 @@ static NSWindow *serverFocusWindow;
     pdMenuNeedsPublish = YES;
 }
 
+// changes to status items come in bursts, an image then a menu, so they go out together
+- (void)_pdStatusItemsChanged
+{
+    pdHasStatusItems = YES;
+    if (pdStatusPublishPending)
+        return;
+    pdStatusPublishPending = YES;
+    [self performSelector:@selector(_pdPublishStatusItems) withObject:nil afterDelay:0];
+}
+
+static void pdRunOnMain(void (^work)(void));
+
+static NSDictionary *pdSerializeStatusItem(NSStatusItem *item)
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    NSString *title = [item title];
+    NSImage *image = [item image];
+
+    if ([title length] == 0)
+        title = [[item attributedTitle] string];
+    [d setObject:[NSNumber numberWithUnsignedInt:[item _pdHandle]] forKey:@"id"];
+    if ([title length] > 0)
+        [d setObject:title forKey:@"title"];
+    if (image != nil) {
+        NSData *tiff = [image TIFFRepresentation];
+
+        if (tiff != nil) {
+            [d setObject:tiff forKey:@"image"];
+            [d setObject:NSStringFromSize([image size]) forKey:@"imageSize"];
+            [d setObject:[NSNumber numberWithBool:[image isTemplate]] forKey:@"template"];
+        }
+    }
+    if ([[item toolTip] length] > 0)
+        [d setObject:[item toolTip] forKey:@"toolTip"];
+    [d setObject:[NSNumber numberWithBool:[item isEnabled]] forKey:@"enabled"];
+    [d setObject:[NSNumber numberWithBool:[item isVisible]] forKey:@"visible"];
+    [d setObject:[NSNumber numberWithDouble:[item length]] forKey:@"length"];
+    if ([item menu] != nil)
+        [d setObject:pdSerializeMenu([item menu]) forKey:@"menu"];
+    return d;
+}
+
+- (void)_pdPublishStatusItems
+{
+    NSMutableArray *items = [NSMutableArray array];
+
+    pdStatusPublishPending = NO;
+    if (![self _connectToMenuServer]) {
+        // the bar is starting, try again shortly, a session without one has nowhere to show them
+        if (pdSessionHasMenuBar()) {
+            pdStatusPublishPending = YES;
+            [self performSelector:@selector(_pdPublishStatusItems) withObject:nil afterDelay:PD_MENU_SERVER_RETRY];
+        }
+        return;
+    }
+    for (NSStatusItem *item in [[NSStatusBar systemStatusBar] _pdStatusItems])
+        [items addObject:pdSerializeStatusItem(item)];
+    NS_DURING
+        [(id<PDMenuServer>)pdMenuServerProxy updateStatusItems:items clientName:pdMenuClientName];
+    NS_HANDLER
+        [pdMenuServerProxy release];
+        pdMenuServerProxy = nil;
+    NS_ENDHANDLER
+}
+
+static NSStatusItem *pdStatusItemWithId(NSNumber *itemId)
+{
+    for (NSStatusItem *item in [[NSStatusBar systemStatusBar] _pdStatusItems])
+        if ([item _pdHandle] == [itemId unsignedIntValue])
+            return item;
+    return nil;
+}
+
+- (oneway void)activateStatusItem:(NSNumber *)itemId menuPath:(NSArray *)indexPath
+{
+    pdRunOnMain(^{ [self _pdActivateStatusItem:itemId menuPath:indexPath]; });
+}
+
+- (void)_pdActivateStatusItem:(NSNumber *)itemId menuPath:(NSArray *)indexPath
+{
+    NSStatusItem *status = pdStatusItemWithId(itemId);
+    NSMenu *menu = [status menu];
+    NSMenuItem *item = nil;
+
+    if (status == nil)
+        return;
+    // a click on an item without a menu, its sender is the button as on macOS
+    if ([indexPath count] == 0) {
+        if ([status action] != NULL)
+            [self sendAction:[status action] to:[status target] from:[status button]];
+        return;
+    }
+    for (NSNumber *indexNumber in indexPath) {
+        NSInteger index = [indexNumber integerValue];
+
+        if (menu == nil || index < 0 || index >= [menu numberOfItems])
+            return;
+        item = [menu itemAtIndex:index];
+        menu = [item submenu];
+    }
+    if (item != nil && [item action] != NULL)
+        [self sendAction:[item action] to:[item target] from:item];
+}
+
+- (id)_pdMenuForStatusItem:(NSNumber *)itemId
+{
+    NSMenu *menu = [pdStatusItemWithId(itemId) menu];
+    id delegate = [menu delegate];
+
+    if (menu == nil)
+        return nil;
+    if ([delegate respondsToSelector:@selector(menuNeedsUpdate:)])
+        [delegate menuNeedsUpdate:menu];
+    [menu update];
+    return pdSerializeMenu(menu);
+}
+
+- (bycopy id)menuForStatusItem:(NSNumber *)itemId
+{
+    __block id menu = nil;
+
+    if (pthread_main_np())
+        return [self _pdMenuForStatusItem:itemId];
+    dispatch_sync(dispatch_get_main_queue(), ^{ menu = [[self _pdMenuForStatusItem:itemId] retain]; });
+    return [menu autorelease];
+}
+
 - (BOOL)_pdHasVisibleWindow
 {
     for (NSWindow *window in _windows)
@@ -1324,6 +1456,8 @@ static NSWindow *serverFocusWindow;
     [self _publishMainMenu];
     if (key != nil)
         [self _menuBarActivateWindow:key];
+    if (pdHasStatusItems)
+        [self _pdStatusItemsChanged];
 }
 
 // distributed objects requests arrive on the connection's own queue, AppKit state lives on the main thread
@@ -2623,6 +2757,8 @@ static const char *kHideOthersNotification="org.puredarwin.appkit.hide-others";
 static const char *kUnhideAllNotification="org.puredarwin.appkit.unhide-all";
 // the state is the pid the Dock asks to reopen
 static const char *kReopenNotification="org.puredarwin.appkit.reopen";
+// the state is the pid the Dock asks to quit, as if its Quit item was picked
+static const char *kQuitNotification="org.puredarwin.appkit.quit";
 
 -(void)_listenForOtherApplications {
    static BOOL listening;
@@ -2647,6 +2783,13 @@ static const char *kReopenNotification="org.puredarwin.appkit.reopen";
     notify_get_state(t,&target);
     if((pid_t)target==getpid())
      [NSApp _reopen];
+   });
+   notify_register_dispatch(kQuitNotification,&token,dispatch_get_main_queue(),^(int t){
+    uint64_t target=0;
+
+    notify_get_state(t,&target);
+    if((pid_t)target==getpid())
+     [NSApp terminate:nil];
    });
 }
 

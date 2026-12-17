@@ -16,6 +16,10 @@ typedef enum {
     NSTickMarkAbove = 1,
     NSTickMarkLeft = NSTickMarkAbove,
     NSTickMarkRight = NSTickMarkBelow,
+    NSTickMarkPositionBelow = NSTickMarkBelow,
+    NSTickMarkPositionAbove = NSTickMarkAbove,
+    NSTickMarkPositionLeading = NSTickMarkLeft,
+    NSTickMarkPositionTrailing = NSTickMarkRight,
 } NSTickMarkPosition;
 
 typedef enum {
@@ -66,6 +70,7 @@ typedef enum {
 - (double)closestTickMarkValueToValue:(double)value;
 
 - (NSRect)trackRect;
+- (NSRect)barRectFlipped:(BOOL)flipped;
 
 - (NSRect)rectOfTickMarkAtIndex:(NSInteger)index;
 

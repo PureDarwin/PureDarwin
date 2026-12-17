@@ -2143,9 +2143,11 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if (_isRichText == NO) {
         NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
         [style setAlignment: _textAlignment];
+        // plain text is all in the view's colour, so typed text follows it and the appearance too
         NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
                                     _font, NSFontAttributeName,
                                     style, NSParagraphStyleAttributeName,
+                                    _textColor, NSForegroundColorAttributeName,
                                     nil];
         if (attributes && [attributes isEqualToDictionary:[self typingAttributes]] == NO) {
             [self setTypingAttributes:attributes];
@@ -2422,6 +2424,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self setTextColor:_textColor range:NSMakeRange(0, [[self textStorage] length])];
 
     [self _updateTypingAttributes];
+    // an empty view has no text to take the colour from, what is typed next gets it
+    if([[self textStorage] length]==0 && _textColor!=nil){
+        NSMutableDictionary *attributes=[[[self typingAttributes] mutableCopy] autorelease];
+
+        [attributes setObject:_textColor forKey:NSForegroundColorAttributeName];
+        [self setTypingAttributes:attributes];
+    }
 }
 
 -(void)setTextColor:(NSColor *)color range:(NSRange)range {

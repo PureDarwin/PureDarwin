@@ -310,6 +310,10 @@ static NSLock *_cacheLock=nil;
 }
 
 // the weights macOS names, medium 0.23, semibold 0.3 and bold 0.4, picked from the installed Inter faces
++(NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)size weight:(CGFloat)weight {
+   return [self systemFontOfSize:size weight:weight];
+}
+
 +(NSFont *)systemFontOfSize:(CGFloat)size weight:(CGFloat)weight {
    NSString *face=nil;
    NSFont *font;

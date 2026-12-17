@@ -200,7 +200,7 @@ static BOOL _pdWindowCornersSquare(void) {
 }
 const float NSWindowControlDiameter = 12;
 const float NSWindowControlSpacing = 8;
-const float NSWindowControlInset = 12;
+const float NSWindowControlInset = 8;
 const float NSWindowTitleFontSize = 13;
 
 static O2Image *wsClose, *wsCloseHover, *wsMini, *wsMiniHover;
@@ -320,6 +320,9 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 -(CGFloat)_titleHeight {
     NSWindow *window = [self window];
 
+    if([window styleMask] & NSFullScreenWindowMask)
+        return 0;
+
     // a unified toolbar makes the title bar its own height, lights centred in it
     if([window _pdToolbarInTitlebar] && ([window _pdMenuStrip] == nil || ([window styleMask] & NSFullSizeContentViewWindowMask)))
         return [window _pdChromeHeight];
@@ -348,12 +351,15 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     return [self _pdUnifiedBand] && [self _titleHeight] <= PDThemeMetric(@"windowCompactTitleBarHeight");
 }
 
+// the lights sit as far in from the left as down from the top of the band they are centred in: 8 on the 28 high
+// title bar, 13 on a 38 high compact band, 20 on a 52 high unified one. Picked by the band's height alone, so a
+// full size content window drawing its own toolbar row (Finder) or band (Text Editor) gets the same inset
 -(CGFloat)_pdControlInset {
-    if([self _pdCompactBand])
-        return PDThemeMetric(@"windowControlInsetCompact");
-    if([self _pdUnifiedBand])
-        return PDThemeMetric(@"windowControlInsetUnified");
-    return PDThemeMetric(@"windowControlInset");
+    CGFloat height = [self _titleHeight];
+
+    if(height <= TITLE_HEIGHT)
+        return PDThemeMetric(@"windowControlInset");
+    return floor((height - CONTROL_DIAMETER) / 2);
 }
 
 // where a unified toolbar's title starts, left aligned after the lights
@@ -673,7 +679,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         return;
     }
 
-    if([[self window] styleMask] == NSBorderlessWindowMask || ([[self window] styleMask] & NSFullScreenWindowMask)) {
+    if(!([[self window] styleMask] & NSTitledWindowMask) || ([[self window] styleMask] & NSFullScreenWindowMask)) {
         // the background replaces what was there: over a clear or translucent colour the last frame would stay and stack up
         O2ContextClearRect(_context, bounds);
         O2ContextFillRect(_context, bounds);
@@ -870,6 +876,10 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
    [contentView setFrame:contentFrame];
    for(NSView *view in others)
     [view resizeWithOldSuperviewSize:oldSize];
+   BOOL fullScreen = ([[self window] styleMask] & NSFullScreenWindowMask) != 0;
+   [_controlsView setHidden:fullScreen];
+   [_titlebarContainerView setHidden:fullScreen];
+   [_pdSeparatorView setHidden:fullScreen];
    [_controlsView setFrame:[self _controlsOverlayFrame]];
    [_titlebarContainerView setFrame:[self _titlebarContainerFrame]];
    [[self window] _layoutTitlebarAccessories];

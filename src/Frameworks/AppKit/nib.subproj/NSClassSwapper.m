@@ -24,4 +24,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [class alloc];
 }
 
+
+- (id)initWithCoder:(NSCoder *)coder {
+   NSString *className = [coder decodeObjectForKey:@"NSClassName"];
+   NSString *originalClassName = [coder decodeObjectForKey:@"NSOriginalClassName"];
+   Class cls = className ? NSClassFromString(className) : Nil;
+   if (cls == Nil && originalClassName)
+      cls = NSClassFromString(originalClassName);
+   [self release];
+   if (cls == Nil)
+      return nil;
+   return [[cls alloc] initWithCoder:coder];
+}
+
 @end

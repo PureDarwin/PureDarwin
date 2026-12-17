@@ -273,7 +273,14 @@ static NSSpellChecker *shared=nil;
     return results;
 }
 
-#ifdef NS_BLOCKS
+#ifdef __BLOCKS__
+-(NSInteger)requestCandidatesForSelectedRange:(NSRange)selectedRange inString:(NSString *)stringToCheck types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger sequenceNumber, NSArray *candidates))completionHandler {
+    (void)selectedRange; (void)stringToCheck; (void)checkingTypes; (void)options; (void)tag;
+    if (completionHandler)
+        completionHandler(0, [NSArray array]);
+    return 0;
+}
+
 -(NSInteger)requestCheckingOfString:(NSString *)stringToCheck range:(NSRange)range types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger sequenceNumber, NSArray *results, NSOrthography *orthography, NSInteger wordCount))completionHandler {
 	NSUnimplementedMethod();
 	return 0;

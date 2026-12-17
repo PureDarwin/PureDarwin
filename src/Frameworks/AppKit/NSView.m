@@ -341,7 +341,7 @@ static inline void configureLayerGeometry(NSView *self){
    [layer setAnchorPoint:CGPointMake(0,0)];
    // a backing layer is flipped where the view's flippedness differs from its superview's,
    // since layer geometry nests the way view coordinates do
-   if([layer isKindOfClass:[NSViewBackingLayer class]])
+   if([layer isKindOfClass:[NSViewBackingLayer class]] || ([layer delegate]==self && ![layer isKindOfClass:[CAMetalLayer class]]))
     [layer setGeometryFlipped:[self isFlipped]!=[self->_superview isFlipped]];
 
    if([layer superlayer]==nil)
@@ -1090,8 +1090,12 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
    [view retain];
    BOOL wasHidden=[view isHiddenOrHasHiddenAncestor];
    BOOL movedSuperview=([view superview]!=self);
-   if(!movedSuperview)
+   if(!movedSuperview){
+    NSUInteger oldIndex=[_subviews indexOfObjectIdenticalTo:view];
     [_subviews removeObjectIdenticalTo:view];
+    if(index!=NSNotFound && oldIndex!=NSNotFound && oldIndex<index)
+     index--;
+   }
    else{
     [view removeFromSuperview];
     wasHidden=[view isHiddenOrHasHiddenAncestor];
@@ -1109,8 +1113,8 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 
    [self setNeedsDisplayInRect:[view frame]];
 
+   [view _pdRejoinLayerTree];
    if(movedSuperview){
-    [view _pdRejoinLayerTree];
     [view viewDidMoveToSuperview];
     [view _setWindow:_window];
     [view _pdUpdateMetalLayers];
@@ -1167,6 +1171,8 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 
 -(void)sortSubviewsUsingFunction:(NSComparisonResult (*)(id, id, void *))compareFunction context:(void *)context {
    [_subviews sortUsingFunction:compareFunction context:context];
+   for(NSView *sub in _subviews)
+    [sub _pdRejoinLayerTree];
    [self setNeedsDisplay:YES];
 }
 
@@ -1803,10 +1809,8 @@ static CGFloat backingScale(NSView *self){
 // only the layer tree changed, so recomposite it over what the views last drew: as with CoreAnimation
 // a sublayer or contents change does not run -drawRect: (Gecko commits ~60 frames a second)
 -(void)layerContextNeedsDisplay:(CALayerContext *)context {
-   if(![self canDraw]){
-    [self setNeedsDisplay:YES];
+   if(![self canDraw])
     return;
-   }
    [self _drawLayerContext];
    [[self window] flushWindow];
 }
@@ -1883,7 +1887,7 @@ static void attachRemoteLayers(NSView *view, CALayer *parent, CGPoint origin, NS
    if([[_layer sublayers] count]==0 && [_layer contents]==nil && [_layer backgroundColor]==NULL && [_layer borderWidth]==0)
     return;
    [_layerContext render];
-   if([self _drawLayerTextureOnGPU])
+   if(_remoteSurfaceLayers==nil && [self _drawLayerTextureOnGPU])
     return;
    if((image=[_layerContext createImage])==NULL)
     return;
@@ -1905,9 +1909,42 @@ static void attachRemoteLayers(NSView *view, CALayer *parent, CGPoint origin, NS
     CGContextTranslateCTM(port,0,NSMaxY(bounds)+NSMinY(bounds));
     CGContextScaleCTM(port,1,-1);
    }
+   if(_remoteSurfaceLayers!=nil)
+    CGContextSetBlendMode(port,kCGBlendModeCopy);
    CGContextDrawImage(port,bounds,image);
    CGContextRestoreGState(port);
    CGImageRelease(image);
+}
+
+static CALayer *firstLayerInSubtree(NSView *view, CALayer *superlayer) {
+   CALayer *l=[view layer];
+   if(l!=nil && [l superlayer]==superlayer)
+    return l;
+   for(NSView *sub in [view subviews]){
+    CALayer *found=firstLayerInSubtree(sub,superlayer);
+    if(found!=nil)
+     return found;
+   }
+   return nil;
+}
+
+static CALayer *nextSiblingLayerInAncestor(NSView *view, NSView *ancestor) {
+   CALayer *superlayer=[ancestor layer];
+   for(NSView *cur=view; cur!=nil && cur!=ancestor; cur=[cur superview]){
+    NSView *parent=[cur superview];
+    if(parent==nil)
+     break;
+    NSArray *subs=[parent subviews];
+    NSUInteger idx=[subs indexOfObjectIdenticalTo:cur];
+    if(idx==NSNotFound)
+     continue;
+    for(NSUInteger i=idx+1;i<[subs count];i++){
+     CALayer *found=firstLayerInSubtree([subs objectAtIndex:i],superlayer);
+     if(found!=nil)
+      return found;
+    }
+   }
+   return nil;
 }
 
 -(void)_addLayerToSuperlayer {
@@ -1919,7 +1956,11 @@ static void attachRemoteLayers(NSView *view, CALayer *parent, CGPoint origin, NS
     [_layerContext invalidate];
     [_layerContext release];
     _layerContext=nil;
-    [[ancestor layer] addSublayer:_layer];
+    CALayer *next=nextSiblingLayerInAncestor(self,ancestor);
+    if(next!=nil)
+     [[ancestor layer] insertSublayer:_layer below:next];
+    else
+     [[ancestor layer] addSublayer:_layer];
     configureLayerGeometry(self);
    }
    else

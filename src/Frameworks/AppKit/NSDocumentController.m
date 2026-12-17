@@ -43,7 +43,7 @@ static NSDocumentController *shared=nil;
 
 -init {
    if(shared==nil)
-    shared=self;
+    shared=[self retain];
 
    _documents=[NSMutableArray new];
    _fileTypes=[[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"] retain];
@@ -52,6 +52,8 @@ static NSDocumentController *shared=nil;
 }
 
 -(void)dealloc {
+   if(shared==self)
+    shared=nil;
    [_documents release];
    [_fileTypes release];
    [super dealloc];

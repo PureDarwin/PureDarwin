@@ -84,6 +84,7 @@ typedef NS_ENUM(NSInteger, NSTitlebarSeparatorStyle) {
 
 APPKIT_EXPORT NSString *const NSImageHintCTM;
 APPKIT_EXPORT NSString *const NSImageHintInterpolation;
+APPKIT_EXPORT NSString *const NSImageHintUserInterfaceLayoutDirection;
 
 @interface NSColor (ModernColorSpaces)
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
@@ -435,4 +436,75 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 + (NSMenu *)javaMenuWithTitle:(NSString *)title;
 - (void)setJavaMenuDelegate:(id)delegate;
 - (BOOL)isJavaMenu;
+@end
+
+@class NSUserNotification;
+@class NSUserNotificationCenter;
+@protocol NSUserNotificationCenterDelegate <NSObject>
+@optional
+- (void)userNotificationCenter:(NSUserNotificationCenter *)center didDeliverNotification:(NSUserNotification *)notification;
+- (void)userNotificationCenter:(NSUserNotificationCenter *)center didActivateNotification:(NSUserNotification *)notification;
+- (BOOL)userNotificationCenter:(NSUserNotificationCenter *)center shouldPresentNotification:(NSUserNotification *)notification;
+@end
+
+typedef NSInteger NSUnderlineStyle;
+
+@interface NSTouch : NSObject <NSCopying>
+@property (readonly, strong) id<NSObject, NSCopying> identity;
+@property (readonly) NSUInteger phase;
+@property (readonly) NSPoint normalizedPosition;
+@property (readonly, getter=isResting) BOOL resting;
+@property (readonly, strong, nullable) id device;
+@property (readonly) NSSize deviceSize;
+@end
+
+typedef NSString *NSAccessibilityRole;
+typedef NSString *NSAccessibilitySubrole;
+typedef NSString *NSAccessibilityAttributeName;
+typedef NSString *NSAccessibilityNotificationName;
+typedef NSString *NSAccessibilityActionName;
+
+@interface NSWindow (PDModernProperties)
+@property (readonly, getter=isVisible) BOOL visible;
+@property (readonly, getter=isKeyWindow) BOOL keyWindow;
+@property (readonly, getter=isMainWindow) BOOL mainWindow;
+@property (readonly, getter=isMiniaturized) BOOL miniaturized;
+@property (readonly, getter=isZoomed) BOOL zoomed;
+@property (getter=isRestorable) BOOL restorable;
+@property (readonly, getter=isSheet) BOOL sheet;
+@property (getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
+@property (getter=isExcludedFromWindowsMenu) BOOL excludedFromWindowsMenu;
+@property (getter=isOpaque) BOOL opaque;
+@property (readonly, nullable) NSWindow *sheetParent;
+@end
+
+@interface NSView (PDModernProperties)
+@property (getter=isHidden) BOOL hidden;
+@property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
+@property (readonly, getter=isOpaque) BOOL opaque;
+@property BOOL clipsToBounds;
+@property BOOL wantsBestResolutionOpenGLSurface;
+@end
+
+@protocol NSViewContentSelectionInfo <NSObject>
+@optional
+@property (readonly) NSRect selectionAnchorRect;
+@end
+
+@class NSUserActivity;
+@protocol NSUserActivityRestoring;
+@interface NSObject (PDApplicationDelegateAdditions)
+- (BOOL)application:(NSApplication *)application continueUserActivity:(NSUserActivity *)userActivity restorationHandler:(void (^)(NSArray *restorableObjects))restorationHandler;
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app;
+@end
+
+@interface NSApplication (PDModernProperties)
+@property (readonly, getter=isActive) BOOL active;
+@property (readonly, getter=isHidden) BOOL hidden;
+@property (readonly, nullable) id accessibilityApplicationFocusedUIElement;
+@end
+
+@interface NSControl (PDModernProperties)
+@property (getter=isEnabled) BOOL enabled;
+@property NSControlSize controlSize;
 @end

@@ -60,6 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property BOOL hasDestructiveAction;
 
+@property NSImageScaling imageScaling;
 @end
 
 

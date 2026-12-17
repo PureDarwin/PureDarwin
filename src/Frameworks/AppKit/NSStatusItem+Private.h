@@ -24,4 +24,12 @@ HWND _eventhWnd;
 NOTIFYICONDATA niData;
 #endif
 - (void)_showContextMenu;
+// the item changed, the menu bar gets the app's items again
+- (void)_update;
+// names the item to the menu bar for as long as it lives
+- (uint32_t)_pdHandle;
+@end
+
+@interface NSStatusBar (PDMenuBar)
+- (NSArray *)_pdStatusItems;
 @end

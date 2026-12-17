@@ -120,7 +120,7 @@ typedef enum NSWindowDepth : int32_t {
     NSWindowDepthTwentyfourBitRGB = 520,
 } NSWindowDepth;
 
-extern NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth);
+APPKIT_EXPORT NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth);
 extern NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth);
 extern NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth);
 extern NSInteger NSNumberOfColorComponents(NSColorSpaceName colorSpaceName);

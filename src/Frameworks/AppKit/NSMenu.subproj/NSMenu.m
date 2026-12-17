@@ -641,3 +641,8 @@ NSString * const NSMenuWillSendActionNotification=@"NSMenuWillSendActionNotifica
 }
 
 @end
+
+@implementation NSMenu (PDWritingTools)
+- (BOOL)automaticallyInsertsWritingToolsItems { return NO; }
+- (void)setAutomaticallyInsertsWritingToolsItems:(BOOL)flag { (void)flag; }
+@end

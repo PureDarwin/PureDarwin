@@ -47,6 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
 
 - (nullable NSMenu *)menu;
+- (nullable NSMenuItem *)parentItem;
 - (NSString *)title;
 - (nullable NSAttributedString *)attributedTitle;
 - (NSString *)mnemonic;
@@ -71,6 +72,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)hasSubmenu;
 - (nullable NSMenu *)submenu;
 
+@property (readonly, getter=isSeparatorItem) BOOL separatorItem;
+@property (getter=isEnabled) BOOL enabled;
+@property (getter=isHidden) BOOL hidden;
 - (BOOL)isSeparatorItem;
 - (BOOL)isEnabled;
 - (BOOL)isHidden;
@@ -107,6 +111,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NSView *)view;
 - (void)setView:(NSView *)view;
+@property (readonly, getter=isHighlighted) BOOL highlighted;
 
 @end
 

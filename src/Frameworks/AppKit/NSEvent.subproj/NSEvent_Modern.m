@@ -72,6 +72,17 @@
     return NO;
 }
 
+#ifdef __BLOCKS__
+- (void)trackSwipeEventWithOptions:(NSEventSwipeTrackingOptions)options dampenAmountThresholdMin:(CGFloat)minDampenThreshold max:(CGFloat)maxDampenThreshold usingHandler:(void (^)(CGFloat gestureAmount, NSEventPhase phase, BOOL isComplete, BOOL *stop))trackingHandler
+{
+    (void)options; (void)minDampenThreshold; (void)maxDampenThreshold;
+    if (trackingHandler) {
+        BOOL stop = NO;
+        trackingHandler(0.0, NSEventPhaseEnded, YES, &stop);
+    }
+}
+#endif
+
 + (BOOL)isSwipeTrackingFromScrollEventsEnabled
 {
     return NO;

@@ -19,6 +19,9 @@ typedef enum {
     NSOpenGLCPSurfaceOrder = 235,
     NSOpenGLCPSurfaceOpacity = 236,
     NSOpenGLCPStateValidation = 301,
+    NSOpenGLContextParameterSwapInterval = NSOpenGLCPSwapInterval,
+    NSOpenGLContextParameterSurfaceOrder = NSOpenGLCPSurfaceOrder,
+    NSOpenGLContextParameterSurfaceOpacity = NSOpenGLCPSurfaceOpacity,
 } NSOpenGLContextParameter;
 
 @interface NSOpenGLContext : NSObject {
@@ -36,6 +39,7 @@ typedef enum {
 - initWithCGLContextObj:(void *)context;
 
 - (NSView *)view;
+@property (readonly) NSOpenGLPixelFormat *pixelFormat;
 - (NSOpenGLPixelBuffer *)pixelBuffer;
 - (unsigned long)pixelBufferCubeMapFace;
 - (long)pixelBufferMipMapLevel;

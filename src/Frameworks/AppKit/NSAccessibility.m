@@ -396,3 +396,49 @@ NSString *NSAccessibilityActionDescription(NSString *action) {
     if ([action isEqualToString:NSAccessibilityDeleteAction]) return @"delete";
     return nil;
 }
+
+APPKIT_EXPORT void NSAccessibilityUnregisterUniqueIdForUIElement(id element) {
+    (void)element;
+}
+
+APPKIT_EXPORT void NSAccessibilityHandleFocusChanged(id element) {
+    (void)element;
+}
+
+@implementation NSObject (NSAccessibility)
+
+- (NSArray *)accessibilityAttributeNames {
+    return [NSArray array];
+}
+
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    return nil;
+}
+
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    return NO;
+}
+
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+}
+
+- (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute {
+    return NO;
+}
+
+- (NSArray *)accessibilityActionNames {
+    return [NSArray array];
+}
+
+- (NSString *)accessibilityActionDescription:(NSString *)action {
+    return NSAccessibilityActionDescription(action);
+}
+
+- (void)accessibilityPerformAction:(NSString *)action {
+}
+
+- (BOOL)accessibilityIsIgnored {
+    return YES;
+}
+
+@end

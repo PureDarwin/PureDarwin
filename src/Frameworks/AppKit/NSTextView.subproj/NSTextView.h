@@ -221,6 +221,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 
 @property(copy) NSAttributedString *placeholderAttributedString;
 
+@property (nullable, copy) NSDictionary *markedTextAttributes;
 @end
 
 @interface NSObject (NSTextView_undoManager)

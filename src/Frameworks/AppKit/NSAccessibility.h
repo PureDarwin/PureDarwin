@@ -349,3 +349,15 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
 - accessibilityAttributeValue:(NSString *)attribute;
 - (BOOL)accessibilityIsIgnored;
 @end
+
+typedef NS_ENUM(NSInteger, NSAccessibilityPriorityLevel) {
+    NSAccessibilityPriorityLow = 10,
+    NSAccessibilityPriorityMedium = 50,
+    NSAccessibilityPriorityHigh = 90,
+};
+
+typedef NS_ENUM(NSInteger, NSAccessibilityOrientation) {
+    NSAccessibilityOrientationUnknown = 0,
+    NSAccessibilityOrientationVertical = 1,
+    NSAccessibilityOrientationHorizontal = 2,
+};

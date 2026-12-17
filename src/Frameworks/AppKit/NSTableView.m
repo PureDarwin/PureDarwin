@@ -1196,6 +1196,12 @@ _dataSource);
      [self _setSelectedRowIndexes:selection];
 }
 
+-(void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes {
+   (void)rowIndexes;
+   (void)columnIndexes;
+   [self reloadData];
+}
+
 -(void)reloadData {
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay:YES];

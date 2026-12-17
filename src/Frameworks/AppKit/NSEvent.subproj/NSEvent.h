@@ -313,6 +313,7 @@ enum {
 - (nullable NSTrackingArea *)trackingArea;
 - (nullable void *)userData;
 
+@property (readonly, getter=isARepeat) BOOL ARepeat;
 @end
 
 // inline as in Apple's header, so code built here imports nothing for it
@@ -354,7 +355,15 @@ typedef NS_ENUM(short, NSEventSubtype) {
 @property(readonly) BOOL isEnteringProximity;
 @property(readonly, getter=isDirectionInvertedFromDevice) BOOL directionInvertedFromDevice;
 @property(readonly) CGEventRef CGEvent;
+typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
+    NSEventSwipeTrackingLockDirection = 0x1UL << 0,
+    NSEventSwipeTrackingClampGestureAmount = 0x1UL << 1,
+};
+
 + (BOOL)isSwipeTrackingFromScrollEventsEnabled;
+#ifdef __BLOCKS__
+- (void)trackSwipeEventWithOptions:(NSEventSwipeTrackingOptions)options dampenAmountThresholdMin:(CGFloat)minDampenThreshold max:(CGFloat)maxDampenThreshold usingHandler:(void (^)(CGFloat gestureAmount, NSEventPhase phase, BOOL isComplete, BOOL *stop))trackingHandler;
+#endif
 + (BOOL)isMouseCoalescingEnabled;
 + (void)setMouseCoalescingEnabled:(BOOL)enabled;
 + (NSEvent *)eventWithCGEvent:(CGEventRef)cgEvent;

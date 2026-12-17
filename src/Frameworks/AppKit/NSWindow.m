@@ -614,10 +614,12 @@ static NSScreen *PDScreenForFrame(NSRect frame) {
 }
 
 -(void)setStyleMask:(NSUInteger)mask {
+    NSUInteger oldMask=_styleMask;
     _styleMask=mask;
+    if(((oldMask ^ mask) & NSFullScreenWindowMask) && !_inServerConfigure)
+     [self _updateWSState];
     [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
-    [_backgroundView setNeedsDisplay:YES]; // FIXME: verify this is done
-    // FIXME: do we need to tell WS about the new style?
+    [_backgroundView setNeedsDisplay:YES];
 }
 
 -(void)postNotificationName:(NSString *)name {
@@ -1688,9 +1690,11 @@ static char titlebarBandKey;
 
 -(void)_pdSetTitlebarBandHeight:(CGFloat)height {
    objc_setAssociatedObject(self,&titlebarBandKey,height>0?@(height):nil,OBJC_ASSOCIATION_RETAIN);
-   if([[self _backgroundView] respondsToSelector:@selector(_layoutControls)])
-    [[self _backgroundView] performSelector:@selector(_layoutControls)];
-   [[self _backgroundView] setNeedsDisplay:YES];
+   // the overlay that takes the button clicks is as tall as the band, so it is retiled with the buttons
+   if([[self _backgroundView] respondsToSelector:@selector(_tileTitlebarAndRedisplay:)])
+    [(NSThemeFrame *)[self _backgroundView] _tileTitlebarAndRedisplay:YES];
+   else
+    [[self _backgroundView] setNeedsDisplay:YES];
 }
 
 // the unified styles put the toolbar in the title bar's band, the others below it
@@ -2057,9 +2061,11 @@ static char titlebarBandKey;
    if(_childWindows==nil)
     _childWindows=[NSMutableArray new];
 
-   [_childWindows addObject:child];
+   if(![_childWindows containsObject:child])
+    [_childWindows addObject:child];
    [child setParentWindow:self];
-   [child makeKeyAndOrderFront:nil];
+   if(_isVisible)
+    [child orderWindow:ordered relativeTo:[self windowNumber]];
 }
 
 -(void)removeChildWindow:(NSWindow *)child {
@@ -2546,6 +2552,9 @@ static int windowServerDMABufIdle(int windowID,unsigned long long bufferID){
             // a window that cannot go to the compositor from the GPU, where reading back is slow, is drawn by the CPU from now on
             if(!zeroCopy && O2WindowContextReadbackIsSlow((O2ContextRef)_context))
                 O2WindowContextAbandonGPU((O2ContextRef)_context);
+            // an exported texture the window server did not take is not drawn on again, see O2WindowContextDMABufRefused
+            else if(attempted && !zeroCopy)
+                O2WindowContextDMABufRefused((O2ContextRef)_context);
             if(!zeroCopy)
                 O2ContextFlush(_context);
             if(zeroCopy){
@@ -3410,15 +3419,25 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
     [center postNotificationName:NSWindowWillEnterFullScreenNotification object:self];
     objc_setAssociatedObject(self,&fullScreenFrameKey,[NSValue valueWithRect:[self frame]],OBJC_ASSOCIATION_RETAIN);
     _styleMask|=NSFullScreenWindowMask;
+    [self _updateWSState];
     [self setFrame:[[self screen] frame] display:YES];
+    [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
     [center postNotificationName:@"NSWindowDidEnterFullScreenNotification" object:self];
+    [_backgroundView setNeedsDisplay:YES];
+    [self displayIfNeeded];
+    [self flushWindow];
    }
    else {
     [center postNotificationName:NSWindowWillExitFullScreenNotification object:self];
     _styleMask&=~(NSUInteger)NSFullScreenWindowMask;
+    [self _updateWSState];
     [self setFrame:[saved rectValue] display:YES];
+    [_backgroundView resizeSubviewsWithOldSize:[_backgroundView frame].size];
     objc_setAssociatedObject(self,&fullScreenFrameKey,nil,OBJC_ASSOCIATION_RETAIN);
     [center postNotificationName:@"NSWindowDidExitFullScreenNotification" object:self];
+    [_backgroundView setNeedsDisplay:YES];
+    [self displayIfNeeded];
+    [self flushWindow];
    }
 }
 
@@ -4324,19 +4343,16 @@ void CGNativeBorderFrameWidthsForStyle(unsigned styleMask,CGFloat *top,CGFloat *
         return;
     }
 
-    switch(styleMask & 0x0FFF) {
-        case NSBorderlessWindowMask:
-            *top=0;
-            *left=0;
-            *bottom=0;
-            *right=0;
-            break;
-        // FIXME: tool window style?
-        // the title bar is the only frame, content runs to the window's edges as on macOS
-        default:
-            *top=PDThemeMetric(@"windowTitleBarHeight");
-            *left=0;
-            *bottom=0;
-            *right=0;
+    if(!(styleMask & NSTitledWindowMask)) {
+        *top=0;
+        *left=0;
+        *bottom=0;
+        *right=0;
+        return;
     }
+    // the title bar is the only frame, content runs to the window's edges as on macOS
+    *top=PDThemeMetric(@"windowTitleBarHeight");
+    *left=0;
+    *bottom=0;
+    *right=0;
 }

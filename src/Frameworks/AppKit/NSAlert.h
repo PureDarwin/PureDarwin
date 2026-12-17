@@ -18,6 +18,9 @@ typedef enum {
     NSWarningAlertStyle,
     NSInformationalAlertStyle,
     NSCriticalAlertStyle,
+    NSAlertStyleWarning = NSWarningAlertStyle,
+    NSAlertStyleInformational = NSInformationalAlertStyle,
+    NSAlertStyleCritical = NSCriticalAlertStyle,
 } NSAlertStyle;
 
 @interface NSAlert : NSObject {
@@ -52,9 +55,9 @@ typedef enum {
 - (BOOL)showsHelp;
 - (BOOL)showsSuppressionButton;
 - (nullable NSString *)helpAnchor;
-- (NSArray *)buttons;
+- (NSArray<NSButton *> *)buttons;
 - (NSButton *)suppressionButton;
-- window;
+- (NSWindow *)window;
 
 - (void)setDelegate:(id)delegate;
 - (void)setAlertStyle:(NSAlertStyle)value;

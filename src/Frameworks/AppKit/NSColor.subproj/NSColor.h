@@ -123,6 +123,7 @@ enum {
 + (NSColor *)colorWithDeviceCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha;
 
 + (NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha;
++ (NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 
@@ -188,6 +189,7 @@ enum {
 @property(readonly) CGColorRef CGColor;
 +(NSColor *)colorWithCGColor:(CGColorRef)cgColor;
 
+@property (readonly, strong) NSImage *patternImage;
 @end
 
 

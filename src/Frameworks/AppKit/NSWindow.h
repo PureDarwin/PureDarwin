@@ -665,7 +665,9 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (BOOL)windowShouldClose:(id)sender;
 - (void)windowWillClose:(NSNotification *)note;
 
+#ifdef APPKIT_INSIDE_BUILD
 - (id)platformWindow;
+#endif
 - (void)addEntriesToDeviceDictionary:(NSDictionary *)entries;
 @end
 

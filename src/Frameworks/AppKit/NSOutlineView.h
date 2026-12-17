@@ -78,7 +78,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 - (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren;
 - (void)reloadItem:(id)item;
 
-- (void)setDropItem:(id)item dropChildIndex:(int)index;
+- (void)setDropItem:(id)item dropChildIndex:(NSInteger)index;
 - (BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse;
 
 - (NSRect)frameOfOutlineCellAtRow:(NSInteger)row;

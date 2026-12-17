@@ -260,6 +260,7 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 - (void)noteNumberOfRowsChanged;
 - (void)noteHeightOfRowsWithIndexesChanged:(NSIndexSet *)indexSet;
 - (void)reloadData;
+- (void)reloadDataForRowIndexes:(NSIndexSet *)rowIndexes columnIndexes:(NSIndexSet *)columnIndexes;
 - (void)tile;
 - (void)_sortDescriptorsChangedByUser:(NSArray *)old;
 

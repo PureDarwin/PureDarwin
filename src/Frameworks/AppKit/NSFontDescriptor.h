@@ -26,6 +26,16 @@ APPKIT_EXPORT NSString *const NSFontVisibleNameAttribute;
 
 typedef unsigned NSFontSymbolicTraits;
 
+enum {
+    NSFontItalicTrait = (1 << 0),
+    NSFontBoldTrait = (1 << 1),
+    NSFontExpandedTrait = (1 << 5),
+    NSFontCondensedTrait = (1 << 6),
+    NSFontMonoSpaceTrait = (1 << 10),
+    NSFontVerticalTrait = (1 << 11),
+    NSFontUIOptimizedTrait = (1 << 12),
+};
+
 APPKIT_EXPORT NSString *const NSFontSymbolicTrait;
 APPKIT_EXPORT NSString *const NSFontWeightTrait;
 

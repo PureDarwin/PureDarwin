@@ -7,7 +7,16 @@
 
 @class NSArray, NSMutableArray, NSString;
 
-@interface NSAccessibilityElement : NSObject {
+@protocol NSAccessibilityElement <NSObject>
+@required
+- (NSRect)accessibilityFrame;
+- (nullable id)accessibilityParent;
+@optional
+- (BOOL)isAccessibilityFocused;
+- (NSString *)accessibilityIdentifier;
+@end
+
+@interface NSAccessibilityElement : NSObject <NSAccessibilityElement> {
     NSString *_accessibilityRole;
     NSString *_accessibilityLabel;
     NSRect _accessibilityFrame;

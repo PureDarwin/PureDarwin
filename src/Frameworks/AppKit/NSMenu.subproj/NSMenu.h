@@ -95,6 +95,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSInteger)userInterfaceLayoutDirection;
 - (void)setUserInterfaceLayoutDirection:(NSInteger)direction;
 
+@property (readonly) NSSize size;
+@property CGFloat minimumWidth;
 @end
 
 // what a menu delegate asked to be updated, for each item
@@ -106,6 +108,10 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
    NSMenuPropertyItemEnabled=1<<4,
    NSMenuPropertyItemAccessibilityDescription=1<<5,
 };
+
+@interface NSMenu (PDWritingTools)
+@property BOOL automaticallyInsertsWritingToolsItems;
+@end
 
 @interface NSMenu (NSMenuProperties)
 -(NSMenuProperties)propertiesToUpdate;

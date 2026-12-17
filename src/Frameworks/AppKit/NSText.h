@@ -33,7 +33,12 @@ typedef NS_ENUM(NSInteger, NSTextAlignment) {
     NSRightTextAlignment,
     NSCenterTextAlignment,
     NSJustifiedTextAlignment,
-    NSNaturalTextAlignment
+    NSNaturalTextAlignment,
+    NSTextAlignmentLeft = NSLeftTextAlignment,
+    NSTextAlignmentRight = NSRightTextAlignment,
+    NSTextAlignmentCenter = NSCenterTextAlignment,
+    NSTextAlignmentJustified = NSJustifiedTextAlignment,
+    NSTextAlignmentNatural = NSNaturalTextAlignment,
 };
 
 enum {

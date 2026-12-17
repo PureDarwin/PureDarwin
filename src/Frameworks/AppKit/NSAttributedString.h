@@ -72,6 +72,12 @@ enum {
     NSUnderlinePatternDash = 0x200,
     NSUnderlinePatternDashDot = 0x300,
     NSUnderlinePatternDashDotDot = 0x400,
+    NSUnderlineStylePatternSolid = 0x000,
+    NSUnderlineStylePatternDot = 0x100,
+    NSUnderlineStylePatternDash = 0x200,
+    NSUnderlineStylePatternDashDot = 0x300,
+    NSUnderlineStylePatternDashDotDot = 0x400,
+    NSUnderlineStyleByWord = 0x8000,
 };
 
 @interface NSAttributedString (NSAttributedString_AppKit)

@@ -47,5 +47,6 @@ typedef enum {
 
 - (NSView *)titlebarContainerView;
 - (NSView *)titlebarView;
+- (void)_tileTitlebarAndRedisplay:(BOOL)redisplay;
 
 @end

@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <OpenGL/gl.h>
 #import <Foundation/NSObject.h>
 #import <OpenGL/OpenGL.h>
+#import <OpenGL/CGLRenderers.h>
 
 enum {
     NSOpenGLPFAAllRenderers = 1,
@@ -47,7 +48,12 @@ enum {
     NSOpenGLPFARemotePixelBuffer = 91,
     NSOpenGLPFAAllowOfflineRenderers = 96,
     NSOpenGLPFAAcceleratedCompute = 97,
+    NSOpenGLPFATripleBuffer = 3,
+    NSOpenGLPFAOpenGLProfile = 99,
     NSOpenGLPFAVirtualScreenCount = 128,
+    NSOpenGLProfileVersionLegacy = 0x1000,
+    NSOpenGLProfileVersion3_2Core = 0x3200,
+    NSOpenGLProfileVersion4_1Core = 0x4100,
 };
 
 typedef uint32_t NSOpenGLPixelFormatAttribute;
@@ -63,6 +69,6 @@ typedef uint32_t NSOpenGLPixelFormatAttribute;
 - (void *)CGLPixelFormatObj;
 - (GLint)numberOfVirtualScreens;
 
-- (void)getValues:(long *)values forAttribute:(NSOpenGLPixelFormatAttribute)attribute forVirtualScreen:(int)screen;
+- (void)getValues:(GLint *)values forAttribute:(NSOpenGLPixelFormatAttribute)attribute forVirtualScreen:(int)screen;
 
 @end

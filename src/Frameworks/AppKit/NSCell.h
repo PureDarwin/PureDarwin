@@ -72,16 +72,12 @@ enum {
 typedef enum {
     NSRegularControlSize,
     NSSmallControlSize,
-    NSMiniControlSize
-} NSControlSize;
-
-// the names macOS 10.12 and later use, the type keeps its old size for the ivars that hold it
-enum {
+    NSMiniControlSize,
     NSControlSizeRegular = NSRegularControlSize,
     NSControlSizeSmall = NSSmallControlSize,
     NSControlSizeMini = NSMiniControlSize,
     NSControlSizeLarge = 3
-};
+} NSControlSize;
 
 typedef NSUInteger NSControlTint;
 
@@ -90,6 +86,8 @@ enum {
     NSBackgroundStyleDark = 1,
     NSBackgroundStyleRaised = 2,
     NSBackgroundStyleLowered = 3,
+    NSBackgroundStyleNormal = NSBackgroundStyleLight,
+    NSBackgroundStyleEmphasized = NSBackgroundStyleDark,
 };
 typedef NSInteger NSBackgroundStyle;
 

@@ -588,6 +588,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor_CGColor colorWithCyan:cyan magenta:magenta yellow:yellow black:black alpha:alpha spaceName:NSDeviceCMYKColorSpace];
 }
 
++(NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
+   return [self colorWithCalibratedWhite:white alpha:alpha];
+}
+
 +(NSColor *)colorWithCalibratedWhite:(CGFloat)white alpha:(CGFloat)alpha {
    return [NSColor_CGColor colorWithGray:white alpha:alpha spaceName:NSCalibratedWhiteColorSpace];
 }
@@ -1205,6 +1209,16 @@ static NSString *colorSpaceNameForSpace(NSColorSpace *space) {
    NSData *data=[NSKeyedArchiver archivedDataWithRootObject:self];
 
    [pasteboard setData:data forType:NSColorPboardType];
+}
+
+
++ (NSUInteger)currentControlTint {
+    return 1; // NSBlueControlTint
+}
+
++ (NSColor *)colorForControlTint:(NSUInteger)controlTint {
+    (void)controlTint;
+    return [self selectedControlColor];
 }
 
 @end

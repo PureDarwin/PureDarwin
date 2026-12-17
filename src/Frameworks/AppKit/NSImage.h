@@ -28,6 +28,7 @@ APPKIT_EXPORT NSString *const NSImageNameTrashEmpty;
 APPKIT_EXPORT NSString *const NSImageNameTrashFull;
 APPKIT_EXPORT NSString *const NSImageNameFolder;
 APPKIT_EXPORT NSString *const NSImageNameComputer;
+APPKIT_EXPORT NSString *const NSImageNameNetwork;
 APPKIT_EXPORT NSString *const NSImageNameUser;
 APPKIT_EXPORT NSString *const NSImageNameCaution;
 APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;

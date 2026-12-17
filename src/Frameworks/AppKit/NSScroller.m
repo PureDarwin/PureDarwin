@@ -463,7 +463,10 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
     drawn=NSMakeRect(thickness-width-far,knob.origin.y+1,width,knob.size.height-2);
    else
     drawn=NSMakeRect(knob.origin.x+1,thickness-width-far,knob.size.width-2,width);
-   fillCapsule(drawn,[NSColor colorWithCalibratedWhite:(_isHighlighted||_dragging)?0.52:0.76 alpha:1],0);
+   if([[self effectiveAppearance] _isDark])
+    fillCapsule(drawn,[NSColor colorWithCalibratedWhite:(_isHighlighted||_dragging)?0.62:0.42 alpha:1],0);
+   else
+    fillCapsule(drawn,[NSColor colorWithCalibratedWhite:(_isHighlighted||_dragging)?0.52:0.76 alpha:1],0);
 }
 
 -(void)drawKnob {
@@ -477,12 +480,15 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
 -(void)_drawLegacyTrack {
    NSRect  bounds=[self bounds];
    BOOL    vertical=[self isVertical];
-   CGFloat tones[3]={232.0/255,248.0/255,249.0/255};
+   BOOL    dark=[[self effectiveAppearance] _isDark];
+   CGFloat lightTones[3]={232.0/255,248.0/255,249.0/255};
+   CGFloat darkTones[3]={22.0/255,40.0/255,42.0/255};
+   CGFloat *tones=dark?darkTones:lightTones;
 
-   if(PDThemeDrawPart(@"scrollBarTrack",vertical?@"vertical":@"horizontal",bounds,[self isFlipped],[[self effectiveAppearance] _isDark]))
+   if(PDThemeDrawPart(@"scrollBarTrack",vertical?@"vertical":@"horizontal",bounds,[self isFlipped],dark))
     return;
 
-   [[NSColor colorWithCalibratedWhite:250.0/255 alpha:1] setFill];
+   [[NSColor colorWithCalibratedWhite:dark?43.0/255:250.0/255 alpha:1] setFill];
    NSRectFill(bounds);
    for(int i=0;i<3;i++){
     [[NSColor colorWithCalibratedWhite:tones[i] alpha:1] setFill];
@@ -491,7 +497,7 @@ static void strokeCapsuleOutline(NSRect rect,NSColor *color){
     else
      NSRectFill(NSMakeRect(bounds.origin.x,bounds.origin.y+i,bounds.size.width,1));
    }
-   [[NSColor colorWithCalibratedWhite:237.0/255 alpha:1] setFill];
+   [[NSColor colorWithCalibratedWhite:dark?34.0/255:237.0/255 alpha:1] setFill];
    if(vertical)
     NSRectFill(NSMakeRect(NSMaxX(bounds)-1,bounds.origin.y,1,bounds.size.height));
    else

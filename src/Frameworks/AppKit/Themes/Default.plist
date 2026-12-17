@@ -46,10 +46,31 @@
 		<key>type</key>
 		<string>gradient</string>
 	</dict>
+	<key>scrollerKnob.dark</key>
+	<dict>
+		<key>angle</key>
+		<real>0.0</real>
+		<key>colors</key>
+		<array>
+			<string>0.46 0.47 0.50</string>
+			<string>0.36 0.37 0.40</string>
+		</array>
+		<key>radius</key>
+		<real>4.0</real>
+		<key>type</key>
+		<string>gradient</string>
+	</dict>
 	<key>scrollerTrack</key>
 	<dict>
 		<key>color</key>
 		<string>0.93 0.93 0.95</string>
+		<key>type</key>
+		<string>fill</string>
+	</dict>
+	<key>scrollerTrack.dark</key>
+	<dict>
+		<key>color</key>
+		<string>0.17 0.17 0.18</string>
 		<key>type</key>
 		<string>fill</string>
 	</dict>

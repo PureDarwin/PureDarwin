@@ -691,15 +691,20 @@ static BOOL drawToggleGlyph(NSImage *image,NSRect rect,BOOL enabled,BOOL mixed) 
    }
 }
 
+// the theme's knob and track for the appearance being drawn, a .dark part first in dark mode
 -(void)drawScrollerKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlight:(BOOL)highlight {
-   if(![[NSInterfaceTheme currentTheme] drawPartNamed:NSInterfaceThemeScrollerKnob
-                                               inRect:rect])
-    NSDrawButton(rect,rect);
+   if([[NSInterfaceTheme currentTheme] drawPartNamed:NSInterfaceThemeScrollerKnob state:nil inRect:rect flipped:NO dark:drawingDark()])
+    return;
+   if(drawingDark()){
+    [[NSColor colorWithCalibratedWhite:highlight ? 0.62 : 0.42 alpha:1] setFill];
+    NSRectFill(rect);
+    return;
+   }
+   NSDrawButton(rect,rect);
 }
 
 -(void)drawScrollerTrackInRect:(NSRect)rect vertical:(BOOL)vertical upOrLeft:(BOOL)upOrLeft {
-   if([[NSInterfaceTheme currentTheme] drawPartNamed:NSInterfaceThemeScrollerTrack
-                                              inRect:rect])
+   if([[NSInterfaceTheme currentTheme] drawPartNamed:NSInterfaceThemeScrollerTrack state:nil inRect:rect flipped:NO dark:drawingDark()])
     return;
 
    [[NSColor colorWithCalibratedWhite:drawingDark() ? 0.17 : 0.9 alpha:1] setFill];

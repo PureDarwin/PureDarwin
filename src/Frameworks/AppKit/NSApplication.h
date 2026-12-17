@@ -73,7 +73,11 @@ APPKIT_EXPORT NSString *const NSApplicationDidChangeScreenParametersNotification
 @class NSApplication;
 APPKIT_EXPORT NSApplication *NSApp;
 
+#ifdef APPKIT_INSIDE_BUILD
 typedef id NSModalSession;
+#else
+typedef struct _NSModalSession *NSModalSession;
+#endif
 
 enum {
     NSRunStoppedResponse = -1000,
@@ -113,6 +117,12 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 };
 
 @class NSMenuItem;
+
+@class NSUserActivity;
+@protocol NSUserActivityRestoring <NSObject>
+- (void)restoreUserActivityState:(NSUserActivity *)userActivity;
+@property (readonly, getter=isActive) BOOL active;
+@end
 
 @interface NSApplication : NSResponder {
     NSString *bundleID;
@@ -330,3 +340,10 @@ APPKIT_EXPORT BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard
 
 
 NS_ASSUME_NONNULL_END
+
+@class NSPasteboard;
+@protocol NSServicesMenuRequestor <NSObject>
+@optional
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)pboard types:(NSArray *)types;
+- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)pboard;
+@end

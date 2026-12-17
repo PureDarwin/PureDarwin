@@ -195,9 +195,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return closestValue;
 }
 
+-(NSRect)barRectFlipped:(BOOL)flipped {
+   (void)flipped;
+   return _lastRect;
+}
+
 -(NSRect)trackRect {
-   NSUnimplementedMethod();
-   return NSZeroRect;
+   return _lastRect;
 }
 
 -(NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
