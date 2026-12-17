@@ -18,6 +18,11 @@
 }:
 
 let
+  # clang -v ends its version line with (clang-NNNN.x.y) as Apple's does, MacPorts reads that build number to
+  # pick a compiler and refuses to open any port without it. The major version times 100 keeps it above
+  # every Apple clang a portfile blacklists for being too old
+  parts = lib.splitString "." llvmVersion;
+  clangBuildString = "clang-" + toString (lib.toInt (builtins.head parts) * 100) + "." + lib.concatStringsSep "." (builtins.tail parts);
 in
 stdenv.mkDerivation {
   pname = "puredarwin-clang";
@@ -96,7 +101,8 @@ stdenv.mkDerivation {
       -DLLVM_ENABLE_TERMINFO=OFF \
       -DLLVM_ENABLE_LIBXML2=OFF \
       -DDEFAULT_SYSROOT=/ \
-      -DCLANG_DEFAULT_LINKER=ld
+      -DCLANG_DEFAULT_LINKER=ld \
+      -DCLANG_REPOSITORY_STRING=${clangBuildString}
 
     runHook postConfigure
   '';
