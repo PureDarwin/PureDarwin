@@ -223,7 +223,7 @@ typedef struct if_softc_ctx {
 	uint16_t isc_min_frame_size; /* set at init time by driver, only used if
 					IFLIB_NEED_ETHER_PAD is set. */
 	uint32_t isc_pause_frames;   /* set by driver for iflib_timer to detect */
-	uint32_t __spare3__;
+	uint32_t isc_disable_msi;	/* PureDarwin: skip plain MSI, use legacy INTx when MSI-X is not offered */
 	uint32_t __spare4__;
 	uint32_t __spare5__;
 	uint32_t __spare6__;

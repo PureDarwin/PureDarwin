@@ -6791,7 +6791,7 @@ msi:
 	scctx->isc_nrxqsets = 1;
 	scctx->isc_ntxqsets = 1;
 	scctx->isc_vectors = vectors;
-	if (vectors == 1 && pci_alloc_msi(dev, &vectors) == 0) {
+	if (vectors == 1 && !scctx->isc_disable_msi && pci_alloc_msi(dev, &vectors) == 0) {
 		device_printf(dev, "Using an MSI interrupt\n");
 		scctx->isc_intr = IFLIB_INTR_MSI;
 	} else {

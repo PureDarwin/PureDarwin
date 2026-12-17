@@ -435,6 +435,8 @@ aq_if_attach_pre(if_ctx_t ctx)
 	    IFCAP_VLAN_HWFILTER | IFCAP_VLAN_MTU | IFCAP_VLAN_HWTAGGING |
 	    IFCAP_VLAN_HWCSUM | IFCAP_VLAN_HWTSO;
 	scctx->isc_capenable = scctx->isc_capabilities;
+	/* PureDarwin: aq takes MSI-X or legacy INTx, not plain MSI, and fbsdkpi offers no MSI-X yet */
+	scctx->isc_disable_msi = 1;
 	scctx->isc_tx_nsegments = 31;
 	scctx->isc_tx_tso_segments_max = 31;
 	scctx->isc_tx_tso_size_max =
