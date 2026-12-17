@@ -27,10 +27,10 @@
 extern const float NSWindowTitleHeight;
 extern const float NSWindowControlDiameter;
 extern const float NSWindowControlSpacing;
-extern const float NSWindowControlInset;
 
 @interface NSThemeFrame : NSView
 - (void)_pdDrawFrameInContext:(void *)context;
+- (NSPoint)_closeButtonOrigin;
 @end
 
 // never shown, it only carries the state the frame draws from
@@ -182,7 +182,8 @@ static void render(Decorated *d)
     wl_buffer_add_listener(buffer, &buffer_listener, NULL);
 
     uint32_t step = (uint32_t)(NSWindowControlDiameter + NSWindowControlSpacing);
-    uint32_t inset = (uint32_t)NSWindowControlInset, dia = (uint32_t)NSWindowControlDiameter;
+    // where the frame drew the close button, so the hit areas follow the drawing
+    uint32_t inset = (uint32_t)[(NSThemeFrame *)frame _closeButtonOrigin].x, dia = (uint32_t)NSWindowControlDiameter;
     pd_decorator_v1_set_frame(decorator, d->wid, buffer, (uint32_t)h, (uint32_t)(h / 2 - dia / 2), dia,
                               inset, inset + step, inset + 2 * step);
     wl_display_flush(display);

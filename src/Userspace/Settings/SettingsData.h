@@ -34,6 +34,9 @@ NSString *PDHostName(void);
 NSString *PDBootArgs(void);
 NSString *PDStartupDisk(void);
 NSString *PDTimeZone(void);
+NSArray *PDTimeZoneChoices(void);
+int PDSetTimeZone(NSString *name);
+int PDSetTimeZoneAsAdmin(NSString *name);
 
 // names of every running process, for the running dots and status lights
 NSSet *PDRunningProcesses(void);

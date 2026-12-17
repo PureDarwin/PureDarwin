@@ -82,6 +82,7 @@ static BOOL magnify = YES;
     NSString *executable;
     NSImage *icon;
     BOOL separator;
+    BOOL trash;
     BOOL running;
     pid_t pid;
     NSRect frame;
@@ -96,6 +97,7 @@ static BOOL magnify = YES;
 @protocol DockBarDelegate
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item;
 - (void)dockBar:(DockBarView *)bar hoverItem:(DockItem *)item;
+- (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item;
 @end
 
 @interface DockBarView : NSView {
@@ -235,12 +237,45 @@ static BOOL magnify = YES;
     [self setHover:nil];
 }
 
+// the tile's menu opens above it, a control-click opens it too as on macOS
+- (void)popUpMenuForItem:(DockItem *)item
+{
+    NSMenu *menu = [_delegate dockBar:self menuForItem:item];
+
+    if (menu == nil)
+        return;
+    NSView *measure = [[[NSClassFromString(@"NSMenuView") alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
+    CGFloat height = 0;
+
+    // the location is the menu's top-left, so the menu's own height lifts it clear of the bar
+    if ([measure respondsToSelector:@selector(setMenu:)]) {
+        [(id)measure setMenu:menu];
+        [measure sizeToFit];
+        // the view carries a 16 point shadow margin on each side
+        height = MAX(0, NSHeight([measure frame]) - 32);
+    }
+    [self setHover:nil];
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(item->frame), NSMaxY([self barRect]) + 4 + height) inView:self];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
     DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
 
-    if (item != nil)
+    if (item == nil)
+        return;
+    if ([event modifierFlags] & NSControlKeyMask)
+        [self popUpMenuForItem:item];
+    else
         [_delegate dockBar:self clickedItem:item];
+}
+
+- (void)rightMouseDown:(NSEvent *)event
+{
+    DockItem *item = [self itemAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+
+    if (item != nil)
+        [self popUpMenuForItem:item];
 }
 
 @end
@@ -376,6 +411,10 @@ static BOOL magnify = YES;
         DockItem *item = [[[DockItem alloc] init] autorelease];
 
         if (entry == [NSNull null]) {
+            // apps kept with Keep in Dock, then the running ones that have no tile
+            for (NSString *app in [self keptApps])
+                if ([[NSFileManager defaultManager] fileExistsAtPath:app] && ![_extra containsObject:app])
+                    [items addObject:[self itemForApp:app]];
             for (NSString *app in _extra)
                 [items addObject:[self itemForApp:app]];
             item->separator = YES;
@@ -385,10 +424,14 @@ static BOOL magnify = YES;
             // an image without the app gets no tile for it
             if ([entry[2] length] > 0 && ![[NSFileManager defaultManager] fileExistsAtPath:entry[2]])
                 continue;
+            // a tile taken out with Remove from Dock comes back only while its app runs
+            if ([[self removedApps] containsObject:entry[2]])
+                continue;
 
             item->label = [entry[0] retain];
             item->path = [entry[2] retain];
             item->icon = [[NSImage alloc] initWithContentsOfFile:png];
+            item->trash = [entry[2] length] == 0;
             if ([item->path length] > 0)
                 item->executable = [[[[NSBundle bundleWithPath:item->path] executablePath] lastPathComponent] retain];
         }
@@ -607,6 +650,10 @@ static BOOL magnify = YES;
 
 - (void)dockBar:(DockBarView *)bar clickedItem:(DockItem *)item
 {
+    if (item->trash) {
+        [self openTrash:nil];
+        return;
+    }
     if ([item->path length] == 0 || item->executable == nil) {
         NSLog(@"Dock: %@ is not installed", item->label);
         return;
@@ -623,6 +670,230 @@ static BOOL magnify = YES;
     }
     item->running = YES;
     [_bar setNeedsDisplay:YES];
+}
+
+// paths kept with Keep in Dock and fixed tiles taken out with Remove from Dock
+- (NSArray *)keptApps
+{
+    id kept = [self pref:@"KeptApps"];
+
+    return [kept isKindOfClass:[NSArray class]] ? kept : @[];
+}
+
+- (NSArray *)removedApps
+{
+    id removed = [self pref:@"RemovedApps"];
+
+    return [removed isKindOfClass:[NSArray class]] ? removed : @[];
+}
+
+- (void)setPref:(NSString *)key list:(NSArray *)list
+{
+    CFPreferencesSetAppValue((CFStringRef)key, (CFArrayRef)list, CFSTR("org.puredarwin.Dock"));
+    CFPreferencesAppSynchronize(CFSTR("org.puredarwin.Dock"));
+    // the menu that asked is still on the old bar's stack, the new bar comes after it returns
+    [self performSelector:@selector(rebuildBar) withObject:nil afterDelay:0];
+}
+
+- (void)rebuildBar
+{
+    // a running app that just got or lost its own tile is counted again, or it would show twice
+    [_extra release];
+    _extra = nil;
+    [_tip orderOut:nil];
+    [self makeBar];
+    [self updateRunning:nil];
+    [self placeDock];
+}
+
+- (BOOL)isFixedApp:(NSString *)path
+{
+    for (NSString *fixed in @[ @"/System/Library/CoreServices/Finder.app", @"/Applications/Web.app", @"/Applications/Calculator.app",
+                               @"/Applications/Maps.app", @"/Applications/Settings.app", @"/Applications/Utilities/Terminal.app",
+                               @"/Applications/Text Editor.app", @"/Applications/Utilities/Activity.app", @"/Applications/Utilities/Logs.app",
+                               @"/Applications/Image Viewer.app", @"/Applications/Utilities/Screenshot.app", @"/Applications/Utilities/Disks.app" ])
+        if ([fixed isEqualToString:path])
+            return YES;
+    return NO;
+}
+
+// what the trash holds, Finder's Put Back list does not count
+- (NSArray *)trashItems
+{
+    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    NSMutableArray *items = [NSMutableArray array];
+
+    for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:trash error:NULL])
+        if (![name isEqualToString:@".PutBack.plist"])
+            [items addObject:name];
+    return items;
+}
+
+static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target, DockItem *item)
+{
+    NSMenuItem *entry = [menu addItemWithTitle:title action:action keyEquivalent:@""];
+
+    [entry setTarget:target];
+    [entry setRepresentedObject:item];
+    return entry;
+}
+
+- (NSMenu *)dockBar:(DockBarView *)bar menuForItem:(DockItem *)item
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    BOOL installed = [item->path length] > 0 && item->executable != nil;
+
+    [menu setAutoenablesItems:NO];
+    if (item->trash) {
+        menuItem(menu, NSLocalizedString(@"Open", @""), @selector(openTrash:), self, item);
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menuItem(menu, NSLocalizedString(@"Empty Trash", @""), @selector(emptyTrash:), self, item) setEnabled:[[self trashItems] count] > 0];
+        return menu;
+    }
+    if (!installed)
+        return nil;
+    if (!item->running)
+        menuItem(menu, NSLocalizedString(@"Open", @""), @selector(openItem:), self, item);
+    menuItem(menu, NSLocalizedString(@"Show in Finder", @""), @selector(showItemInFinder:), self, item);
+    // Finder always has its tile, as on macOS
+    if (![item->path isEqualToString:@"/System/Library/CoreServices/Finder.app"]) {
+        BOOL inDock = [self isFixedApp:item->path] ? ![[self removedApps] containsObject:item->path] : [[self keptApps] containsObject:item->path];
+
+        [menu addItem:[NSMenuItem separatorItem]];
+        if (inDock)
+            menuItem(menu, NSLocalizedString(@"Remove from Dock", @""), @selector(removeFromDock:), self, item);
+        else
+            menuItem(menu, NSLocalizedString(@"Keep in Dock", @""), @selector(keepInDock:), self, item);
+    }
+    if (item->running && item->pid > 0) {
+        [menu addItem:[NSMenuItem separatorItem]];
+        menuItem(menu, NSLocalizedString(@"Quit", @""), @selector(quitItem:), self, item);
+    }
+    return menu;
+}
+
+- (void)openItem:(NSMenuItem *)sender
+{
+    [self dockBar:_bar clickedItem:[sender representedObject]];
+}
+
+- (BOOL)finderRunning
+{
+    for (DockItem *item in _items)
+        if ([item->path isEqualToString:@"/System/Library/CoreServices/Finder.app"])
+            return item->running;
+    return NO;
+}
+
+// a running Finder opens the window itself, LaunchServices would only bring it forward
+- (void)openInFinder:(NSString *)folder selecting:(NSString *)path
+{
+    NSDictionary *info = path != nil ? @{ @"path": folder, @"select": path } : @{ @"path": folder };
+
+    if ([self finderRunning])
+        [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"org.puredarwin.Finder.open" object:nil
+                                                                     userInfo:info deliverImmediately:YES];
+    else
+        [[NSWorkspace sharedWorkspace] openFile:folder withApplication:@"/System/Library/CoreServices/Finder.app"];
+}
+
+- (void)openTrash:(id)sender
+{
+    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+
+    [[NSFileManager defaultManager] createDirectoryAtPath:trash withIntermediateDirectories:YES
+                                               attributes:@{ NSFilePosixPermissions: @0700 } error:NULL];
+    [self openInFinder:trash selecting:nil];
+}
+
+- (void)showItemInFinder:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+
+    [self openInFinder:[item->path stringByDeletingLastPathComponent] selecting:item->path];
+}
+
+- (void)keepInDock:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+
+    if ([self isFixedApp:item->path]) {
+        NSMutableArray *removed = [[[self removedApps] mutableCopy] autorelease];
+
+        [removed removeObject:item->path];
+        [self setPref:@"RemovedApps" list:removed];
+    } else if (![[self keptApps] containsObject:item->path]) {
+        [self setPref:@"KeptApps" list:[[self keptApps] arrayByAddingObject:item->path]];
+    }
+}
+
+- (void)removeFromDock:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+
+    if ([self isFixedApp:item->path]) {
+        if (![[self removedApps] containsObject:item->path])
+            [self setPref:@"RemovedApps" list:[[self removedApps] arrayByAddingObject:item->path]];
+    } else {
+        NSMutableArray *kept = [[[self keptApps] mutableCopy] autorelease];
+
+        [kept removeObject:item->path];
+        [self setPref:@"KeptApps" list:kept];
+    }
+}
+
+// AppKit apps quit as if their Quit item was picked, so they can still ask to save
+- (void)quitItem:(NSMenuItem *)sender
+{
+    DockItem *item = [sender representedObject];
+    int token;
+
+    if (item->pid <= 0 || notify_register_check("org.puredarwin.appkit.quit", &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_set_state(token, (uint64_t)item->pid);
+    notify_post("org.puredarwin.appkit.quit");
+    notify_cancel(token);
+}
+
+// the same question as Finder's Empty Trash, on the same folder
+- (void)emptyTrash:(id)sender
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *trash = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    NSArray *items = [self trashItems];
+    NSAlert *alert;
+
+    if ([items count] == 0)
+        return;
+    alert = [[[NSAlert alloc] init] autorelease];
+    [alert setAlertStyle:NSWarningAlertStyle];
+    [alert setMessageText:NSLocalizedString(@"Are you sure you want to permanently erase the items in the Trash?", @"")];
+    // the Dock has no icon of its own, the trash stands in as on macOS
+    for (DockItem *tile in _items)
+        if (tile->trash && tile->icon != nil)
+            [alert setIcon:tile->icon];
+    [alert setInformativeText:NSLocalizedString(@"You can't undo this action.", @"")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Empty Trash", @"")];
+    [alert addButtonWithTitle:NSLocalizedString(@"Cancel", @"")];
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([alert runModal] != NSAlertFirstButtonReturn)
+        return;
+    for (NSString *name in items) {
+        NSError *error = nil;
+
+        if (![fm removeItemAtPath:[trash stringByAppendingPathComponent:name] error:&error]) {
+            NSAlert *failed = [[[NSAlert alloc] init] autorelease];
+
+            [failed setMessageText:[NSString stringWithFormat:NSLocalizedString(@"\"%@\" couldn't be deleted.", @""), name]];
+            [failed setInformativeText:[error localizedDescription] ?: @""];
+            [failed runModal];
+            break;
+        }
+    }
+    [fm removeItemAtPath:[trash stringByAppendingPathComponent:@".PutBack.plist"] error:NULL];
+    // Finder windows showing the trash read it again
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"org.puredarwin.Finder.reload" object:nil
+                                                                 userInfo:@{ @"path": trash } deliverImmediately:YES];
 }
 
 - (void)reopenProcess:(pid_t)pid

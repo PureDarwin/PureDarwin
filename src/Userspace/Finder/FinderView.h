@@ -55,6 +55,7 @@
 - (IBAction)getInfo:(id)sender;
 - (IBAction)eject:(id)sender;
 - (void)reload;
+- (void)reloadSelecting:(NSArray *)paths;
 @end
 
 // the desktop: the Desktop folder's items and the disks, drawn over the desktop picture

@@ -37,3 +37,33 @@
 /* No comment provided by engineer. */
 "Disks" = "Disks";
 
+
+/* No comment provided by engineer. */
+"Open" = "Open";
+
+/* No comment provided by engineer. */
+"Empty Trash" = "Empty Trash";
+
+/* No comment provided by engineer. */
+"Show in Finder" = "Show in Finder";
+
+/* No comment provided by engineer. */
+"Keep in Dock" = "Keep in Dock";
+
+/* No comment provided by engineer. */
+"Remove from Dock" = "Remove from Dock";
+
+/* No comment provided by engineer. */
+"Quit" = "Quit";
+
+/* No comment provided by engineer. */
+"Are you sure you want to permanently erase the items in the Trash?" = "Are you sure you want to permanently erase the items in the Trash?";
+
+/* No comment provided by engineer. */
+"You can't undo this action." = "You can't undo this action.";
+
+/* No comment provided by engineer. */
+"\"%@\" couldn't be deleted." = "\"%@\" couldn't be deleted.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Cancel";

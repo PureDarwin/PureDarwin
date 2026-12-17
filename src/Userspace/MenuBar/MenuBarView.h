@@ -14,6 +14,9 @@
 
 @protocol MenuBarViewDelegate
 - (void)menuBarView:(MenuBarView *)view pickedPath:(NSArray *)path;
+// an app's status item: its menu as the app has it now, and a click on it or one of its menu's items
+- (NSDictionary *)menuBarView:(MenuBarView *)view menuForStatusItem:(NSDictionary *)item;
+- (void)menuBarView:(MenuBarView *)view activateStatusItem:(NSDictionary *)item path:(NSArray *)path;
 @end
 
 @interface MenuBarView : NSView {
@@ -22,6 +25,9 @@
     NSMutableArray *_titleRects;
     NSImage *_beak;
     NSArray *_status;
+    // the apps' status items, oldest first, each with its client and its image as an NSImage
+    NSArray *_appItems;
+    NSInteger _openAppItem;
     NSInteger _open;
     NSPanel *_lookoutWindow;
     NSTextField *_lookoutField;
@@ -31,6 +37,7 @@
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate;
 - (void)setMenuData:(NSDictionary *)menuData;
+- (void)setStatusItems:(NSArray *)items;
 - (void)tick:(NSTimer *)timer;
 // Command-Space: opens Lookout, or closes it when it is already up
 - (void)toggleLookout;

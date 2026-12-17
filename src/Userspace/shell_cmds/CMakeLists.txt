@@ -32,6 +32,9 @@ endfunction()
 
 add_shell_cmd(basename basename.c)
 add_shell_cmd(chown chown.c)
+install(CODE "file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/usr/bin\")\n"
+        "execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink ../../bin/chown \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/usr/bin/chgrp\")"
+        COMPONENT BaseSystem)
 add_shell_cmd(dirname dirname.c)
 add_shell_cmd(echo echo.c)
 add_shell_cmd(false false.c)

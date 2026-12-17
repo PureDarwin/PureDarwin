@@ -10,6 +10,7 @@
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
 #import "BatteryMenu.h"
+#import "CalendarMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
 #import <AppKit/NSInterfaceTheme.h>
@@ -95,16 +96,10 @@ static NSColor *ink(void)
     return lightDark(lookoutRGB(0x1b, 0x1b, 0x1b, 1), lookoutRGB(0xee, 0xee, 0xee, 1));
 }
 
-// the icon's shape in the light ink, worked out on the pixels so it does not depend on compositing into an image's focus
-static NSImage *lightTint(NSImage *image)
+// the icon's shape in one grey, worked out on the pixels so it does not depend on compositing into an image's focus
+static NSImage *tintImage(NSImage *image, unsigned char grey)
 {
-    static NSMutableDictionary *cache;
-    NSValue *key = [NSValue valueWithNonretainedObject:image];
-    NSImage *done = [cache objectForKey:key];
-
-    if (done)
-        return done;
-
+    NSImage *done;
     NSBitmapImageRep *src = [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]];
     if (!src || [src bitsPerSample] != 8 || [src samplesPerPixel] != 4 || [src isPlanar])
         return nil;
@@ -126,7 +121,7 @@ static NSImage *lightTint(NSImage *image)
             const unsigned char *p = in + y * row + x * 4;
             unsigned char *q = out + y * row + x * 4;
             unsigned char a = alphaFirst ? p[0] : p[3];
-            unsigned char ink = premultiplied ? (unsigned char)(a * 0xf0 / 255) : 0xf0;
+            unsigned char ink = premultiplied ? (unsigned char)(a * grey / 255) : grey;
 
             if (alphaFirst) {
                 q[0] = a;
@@ -140,9 +135,21 @@ static NSImage *lightTint(NSImage *image)
 
     done = [[[NSImage alloc] initWithSize:[image size]] autorelease];
     [done addRepresentation:dst];
-    if (!cache)
-        cache = [[NSMutableDictionary alloc] init];
-    [cache setObject:done forKey:key];
+    return done;
+}
+
+// the bar's own icons live as long as the bar, so their tints are kept by address
+static NSImage *lightTint(NSImage *image)
+{
+    static NSMutableDictionary *cache;
+    NSValue *key = [NSValue valueWithNonretainedObject:image];
+    NSImage *done = [cache objectForKey:key];
+
+    if (done == nil && (done = tintImage(image, 0xf0)) != nil) {
+        if (!cache)
+            cache = [[NSMutableDictionary alloc] init];
+        [cache setObject:done forKey:key];
+    }
     return done;
 }
 
@@ -454,7 +461,9 @@ static NSImage *loadImage(NSString *name)
     }
     _status = [status retain];
     _open = NoMenu;
+    _openAppItem = -1;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:PDWiFiChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:CalendarChangedNotification object:nil];
     [PDWiFi shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:SoundChangedNotification object:nil];
     [SoundMenu shared];
@@ -490,6 +499,115 @@ static NSImage *loadImage(NSString *name)
 - (CGFloat)wifiX
 {
     return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad) - [self batteryWidth];
+}
+
+// the left edge of the system's own items, the apps' status items go left of it
+- (CGFloat)systemItemsX
+{
+    return [PDWiFi shared].hardware ? [self wifiX] : [self volumeX];
+}
+
+// the clock's slot, a click there opens the calendar
+- (NSRect)clockRect
+{
+    CGFloat w = [self widthOfText:[self clockText] bold:NO] + 2 * ItemPad;
+
+    return NSMakeRect(NSWidth([self bounds]) - w, 0, w, MenuBarHeight);
+}
+
+- (void)setStatusItems:(NSArray *)items
+{
+    NSMutableArray *decoded = [NSMutableArray array];
+
+    for (NSDictionary *item in items) {
+        NSMutableDictionary *d = [[item mutableCopy] autorelease];
+        NSData *data = [item objectForKey:@"image"];
+        NSImage *image = [data isKindOfClass:[NSData class]] ? [[[NSImage alloc] initWithData:data] autorelease] : nil;
+
+        if ([[item objectForKey:@"visible"] respondsToSelector:@selector(boolValue)] && ![[item objectForKey:@"visible"] boolValue])
+            continue;
+        if (image != nil)
+            [d setObject:image forKey:@"nsimage"];
+        [decoded addObject:d];
+    }
+    [_appItems release];
+    _appItems = [decoded retain];
+    _openAppItem = -1;
+    [self setNeedsDisplay:YES];
+}
+
+// an image fits the bar's 18 point height keeping its shape, as the app sized it when smaller
+static NSSize statusImageSize(NSDictionary *item)
+{
+    NSImage *image = [item objectForKey:@"nsimage"];
+    NSSize size = [item objectForKey:@"imageSize"] ? NSSizeFromString([item objectForKey:@"imageSize"]) : [image size];
+
+    if (image == nil || size.width <= 0 || size.height <= 0)
+        return NSZeroSize;
+    if (size.height > 18) {
+        size.width = floor(size.width * 18 / size.height);
+        size.height = 18;
+    }
+    return size;
+}
+
+- (CGFloat)widthOfAppItem:(NSDictionary *)item
+{
+    NSString *title = [item objectForKey:@"title"];
+    NSSize image = statusImageSize(item);
+    CGFloat length = [[item objectForKey:@"length"] doubleValue], w = image.width;
+
+    if ([title length] > 0)
+        w += (w > 0 ? 4 : 0) + [self widthOfText:title bold:NO];
+    // a fixed length is the app's, the variable and square lengths are negative
+    if (length > 0)
+        return length;
+    return MAX(w, IconSize) + 2 * ItemPad;
+}
+
+// right to left from the system's items, the oldest nearest them, the newest leftmost as on macOS
+- (NSArray *)appItemRects
+{
+    NSMutableArray *rects = [NSMutableArray array];
+    CGFloat x = [self systemItemsX];
+
+    for (NSDictionary *item in _appItems) {
+        CGFloat w = [self widthOfAppItem:item];
+
+        x -= w;
+        [rects addObject:[NSValue valueWithRect:NSMakeRect(x, 0, w, MenuBarHeight)]];
+    }
+    return rects;
+}
+
+- (void)drawAppItem:(NSDictionary *)item inRect:(NSRect)r
+{
+    NSImage *image = [item objectForKey:@"nsimage"];
+    NSString *title = [item objectForKey:@"title"];
+    NSSize size = statusImageSize(item);
+    BOOL enabled = [item objectForKey:@"enabled"] == nil || [[item objectForKey:@"enabled"] boolValue];
+    CGFloat w = size.width + ([title length] > 0 ? (size.width > 0 ? 4 : 0) + [self widthOfText:title bold:NO] : 0);
+    CGFloat x = floor(NSMidX(r) - w / 2);
+
+    if (image != nil) {
+        NSRect at = NSMakeRect(x, floor((MenuBarHeight - size.height) / 2), size.width, size.height);
+        // a template image is only a shape, drawn in the bar's ink for the appearance
+        NSImage *shown = image;
+
+        if ([[item objectForKey:@"template"] boolValue]) {
+            // the tint is kept with the item, a new publish brings a new image
+            NSString *key = darkNow() ? @"tintDark" : @"tintLight";
+
+            if ((shown = [item objectForKey:key]) == nil && (shown = tintImage(image, darkNow() ? 0xf0 : 0x1b)) != nil)
+                [(NSMutableDictionary *)item setObject:shown forKey:key];
+            shown = shown ?: image;
+        }
+
+        [shown drawInRect:at fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:enabled ? 1 : 0.35];
+        x += size.width + 4;
+    }
+    if ([title length] > 0)
+        [self drawText:title bold:NO atX:x];
 }
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate
@@ -637,6 +755,8 @@ static NSImage *loadImage(NSString *name)
         x += w;
     }
 
+    if ([[CalendarMenu shared] isOpen])
+        [self drawHighlight:[self clockRect]];
     x = NSWidth(bounds) - ItemPad - [self widthOfText:clock bold:NO];
     [self drawText:clock bold:NO atX:x];
     for (NSImage *image in [_status reverseObjectEnumerator]) {
@@ -665,6 +785,14 @@ static NSImage *loadImage(NSString *name)
             [self drawHighlight:NSMakeRect(x, 0, IconSize + 2 * ItemPad, MenuBarHeight)];
         PDDrawWiFiGlyph(NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize), wifi.current ? [wifi.current bars] : 0,
                         [ink() colorWithAlphaComponent:wifi.powered ? 1 : 0.35], NO);
+    }
+    NSArray *rects = [self appItemRects];
+    for (NSUInteger i = 0; i < [_appItems count]; i++) {
+        NSRect r = [[rects objectAtIndex:i] rectValue];
+
+        if ((NSInteger)i == _openAppItem)
+            [self drawHighlight:r];
+        [self drawAppItem:[_appItems objectAtIndex:i] inRect:r];
     }
 }
 
@@ -938,6 +1066,12 @@ static NSImage *loadImage(NSString *name)
 // rebuilds a published menu as a real NSMenu whose items report their index path
 - (NSMenu *)menuFromData:(NSDictionary *)data path:(NSArray *)path
 {
+    return [self menuFromData:data path:path statusItem:nil];
+}
+
+// a status item's menu reports the item along with the path
+- (NSMenu *)menuFromData:(NSDictionary *)data path:(NSArray *)path statusItem:(NSDictionary *)status
+{
     NSMenu *menu = [[[NSMenu alloc] initWithTitle:[data objectForKey:@"title"] ?: @""] autorelease];
     NSArray *items = [data objectForKey:@"items"];
 
@@ -952,15 +1086,15 @@ static NSImage *loadImage(NSString *name)
             continue;
         }
         item = [[NSMenuItem alloc] initWithTitle:[d objectForKey:@"title"] ?: @""
-                                          action:@selector(pick:)
+                                          action:status ? @selector(pickStatus:) : @selector(pick:)
                                    keyEquivalent:[d objectForKey:@"keyEquivalent"] ?: @""];
         [item setKeyEquivalentModifierMask:[[d objectForKey:@"keyEquivalentModifierMask"] unsignedIntegerValue]];
         [item setTarget:self];
-        [item setRepresentedObject:here];
+        [item setRepresentedObject:status ? @[ status, here ] : here];
         [item setEnabled:[[d objectForKey:@"enabled"] boolValue]];
         [item setState:[[d objectForKey:@"state"] integerValue]];
         if ([d objectForKey:@"submenu"] != nil)
-            [item setSubmenu:[self menuFromData:[d objectForKey:@"submenu"] path:here]];
+            [item setSubmenu:[self menuFromData:[d objectForKey:@"submenu"] path:here statusItem:status]];
         [menu addItem:item];
         [item release];
     }
@@ -1053,6 +1187,39 @@ static void askLoginWindow(const char *name)
     [_delegate menuBarView:self pickedPath:[item representedObject]];
 }
 
+- (void)pickStatus:(NSMenuItem *)item
+{
+    NSArray *picked = [item representedObject];
+
+    [_delegate menuBarView:self activateStatusItem:[picked objectAtIndex:0] path:[picked objectAtIndex:1]];
+}
+
+// a status item with a menu drops it down, one without sends its action to the app
+- (void)clickAppItem:(NSInteger)i
+{
+    NSDictionary *item = [_appItems objectAtIndex:i];
+    NSRect r = [[[self appItemRects] objectAtIndex:i] rectValue];
+    NSDictionary *data;
+
+    if ([item objectForKey:@"enabled"] != nil && ![[item objectForKey:@"enabled"] boolValue])
+        return;
+    if ([item objectForKey:@"menu"] == nil) {
+        [_delegate menuBarView:self activateStatusItem:item path:nil];
+        return;
+    }
+    data = [_delegate menuBarView:self menuForStatusItem:item] ?: [item objectForKey:@"menu"];
+    [item retain];
+    _openAppItem = i;
+    // the highlight is drawn before the menu takes over the run loop
+    [self display];
+    [NSMenu _pdSetTrackingExitRects:@[]];
+    [[self menuFromData:data path:@[] statusItem:@{ @"client": [item objectForKey:@"client"] ?: @"", @"id": [item objectForKey:@"id"] ?: @0 }]
+        popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(r), 0) inView:self];
+    [item release];
+    _openAppItem = -1;
+    [self setNeedsDisplay:YES];
+}
+
 // the menu for the beak (-1) or an app title, and where it drops down from
 - (NSMenu *)menuAtIndex:(NSInteger)i left:(CGFloat *)left
 {
@@ -1103,6 +1270,22 @@ static void askLoginWindow(const char *name)
         [[SoundMenu shared] close];
     if (!onWifi && [[WiFiMenu shared] isOpen])
         [[WiFiMenu shared] close];
+    BOOL onClock = NSPointInRect(p, [self clockRect]);
+    if (!onClock && [[CalendarMenu shared] isOpen])
+        [[CalendarMenu shared] close];
+    if (onClock) {
+        NSPoint screen = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint(NSMaxX([self clockRect]), 0) toView:nil]];
+        [[CalendarMenu shared] toggleAtRight:screen.x];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    NSArray *appRects = [self appItemRects];
+    for (NSUInteger i = 0; i < [appRects count]; i++) {
+        if (NSPointInRect(p, [[appRects objectAtIndex:i] rectValue])) {
+            [self clickAppItem:i];
+            return;
+        }
+    }
 
     // Lookout is the first status icon to the left of the clock.
     CGFloat searchX = NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO]

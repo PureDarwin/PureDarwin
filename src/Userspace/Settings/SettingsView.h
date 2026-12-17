@@ -22,6 +22,16 @@
     NSArray *_kexts;
     NSMutableArray *_bootArgs;
     NSArray *_displayModes;
+    // the main display's modes from its DRM framebuffer, and the confirmation after a switch
+    NSArray *_drmModes;
+    NSString *_drmKey;
+    uint64_t _drmEntry;
+    NSDictionary *_keepMode, *_revertMode;
+    // a display the compositor switches: its key, and whether the mode waiting for Keep is one of its modes
+    NSString *_compositorKey;
+    BOOL _keepCompositor;
+    NSTimer *_revertTimer;
+    int _revertLeft;
     NSRect _dirty;
     BOOL _wifiDetails;
     NSTimer *_wifiScan;

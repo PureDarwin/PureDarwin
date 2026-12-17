@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <xpc/xpc.h>
 
@@ -112,7 +113,67 @@ static int mountMedia(DASessionRef s, const char *bsd, const char *mountRoot, in
     return ret;
 }
 
-static int attach(const char *image, const char *mountRoot, int rw, int nobrowse, int nomount)
+static void writePlist(CFPropertyListRef plist)
+{
+    CFDataRef xml = CFPropertyListCreateData(NULL, plist, kCFPropertyListXMLFormat_v1_0, 0, NULL);
+    if (xml) {
+        fwrite(CFDataGetBytePtr(xml), 1, (size_t)CFDataGetLength(xml), stdout);
+        CFRelease(xml);
+    }
+}
+
+static int imageinfo(const char *image, int formatOnly, int plistOut)
+{
+    struct stat st;
+    int fd = open(image, O_RDONLY);
+    const char *fmt = NULL;
+    unsigned char buf[512];
+
+    if (fd < 0) {
+        fprintf(stderr, "hdiutil: imageinfo failed - %s\n", strerror(errno));
+        return 1;
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        fprintf(stderr, "hdiutil: imageinfo failed - not a regular file\n");
+        return 1;
+    }
+    if (st.st_size >= 512 && pread(fd, buf, 512, st.st_size - 512) == 512 && memcmp(buf, "koly", 4) == 0)
+        fmt = "UDZO";
+    if (!fmt && st.st_size >= 0x8006 && pread(fd, buf, 6, 0x8001) == 6 && memcmp(buf, "CD001", 5) == 0)
+        fmt = "UDTO";
+    if (!fmt && st.st_size >= 520 && pread(fd, buf, 8, 512) == 8 && memcmp(buf, "EFI PART", 8) == 0)
+        fmt = "UDRW";
+    if (!fmt && st.st_size >= 1026 && pread(fd, buf, 2, 1024) == 2 &&
+        ((buf[0] == 'H' && buf[1] == '+') || (buf[0] == 'H' && buf[1] == 'X')))
+        fmt = "UDRW";
+    if (!fmt && st.st_size >= 36 && pread(fd, buf, 4, 32) == 4 && memcmp(buf, "NXSB", 4) == 0)
+        fmt = "UDRW";
+    if (!fmt && st.st_size >= 514 && pread(fd, buf, 2, 0) == 2 && buf[0] == 'E' && buf[1] == 'R' &&
+        pread(fd, buf, 2, 512) == 2 && buf[0] == 'P' && buf[1] == 'M')
+        fmt = "UDRW";
+    close(fd);
+
+    if (!fmt) {
+        fprintf(stderr, "hdiutil: imageinfo failed - image not recognized\n");
+        return 1;
+    }
+    if (formatOnly) {
+        printf("%s\n", fmt);
+    } else if (plistOut) {
+        CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFStringRef cfFmt = CFStringCreateWithCString(NULL, fmt, kCFStringEncodingUTF8);
+        CFDictionarySetValue(dict, CFSTR("Format"), cfFmt);
+        writePlist(dict);
+        CFRelease(cfFmt);
+        CFRelease(dict);
+    } else {
+        printf("Format: %s\n", fmt);
+    }
+    return 0;
+}
+
+static int attach(const char *image, const char *mountRoot, const char *mountRandom, int rw, int nobrowse, int nomount, int plistOut)
 {
     char real[PATH_MAX];
     xpc_object_t msg, r, disks;
@@ -135,6 +196,13 @@ static int attach(const char *image, const char *mountRoot, int rw, int nobrowse
     if (r == NULL)
         return 1;
     disks = xpc_dictionary_get_value(r, kDIKeyDisks);
+    char randBuf[PATH_MAX] = "";
+    if (mountRoot == NULL && mountRandom != NULL) {
+        snprintf(randBuf, sizeof(randBuf), "%s/dmg.XXXXXX", mountRandom);
+        if (mkdtemp(randBuf) != NULL)
+            mountRoot = randBuf;
+    }
+    CFMutableArrayRef entities = plistOut ? CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks) : NULL;
     s = DASessionCreate(NULL);
     if (s != NULL)
         DASessionScheduleWithRunLoop(s, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
@@ -151,8 +219,35 @@ static int attach(const char *image, const char *mountRoot, int rw, int nobrowse
             else
                 mountRoot = NULL;
         }
-        if (!quiet)
+        if (entities != NULL) {
+            CFMutableDictionaryRef ent = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            char devPath[128];
+            snprintf(devPath, sizeof(devPath), "/dev/%s", bsd ? bsd : "");
+            CFStringRef cfDev = CFStringCreateWithCString(NULL, devPath, kCFStringEncodingUTF8);
+            CFDictionarySetValue(ent, CFSTR("dev-entry"), cfDev);
+            CFRelease(cfDev);
+            if (content) {
+                CFStringRef cfContent = CFStringCreateWithCString(NULL, content, kCFStringEncodingUTF8);
+                CFDictionarySetValue(ent, CFSTR("content-hint"), cfContent);
+                CFRelease(cfContent);
+            }
+            if (mnt[0]) {
+                CFStringRef cfMnt = CFStringCreateWithCString(NULL, mnt, kCFStringEncodingUTF8);
+                CFDictionarySetValue(ent, CFSTR("mount-point"), cfMnt);
+                CFRelease(cfMnt);
+            }
+            CFArrayAppendValue(entities, ent);
+            CFRelease(ent);
+        } else if (!quiet) {
             printf("/dev/%-12s\t%-32s\t%s\n", bsd, content, mnt);
+        }
+    }
+    if (entities != NULL) {
+        CFMutableDictionaryRef root = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFDictionarySetValue(root, CFSTR("system-entities"), entities);
+        writePlist(root);
+        CFRelease(root);
+        CFRelease(entities);
     }
     if (s != NULL) {
         DASessionUnscheduleFromRunLoop(s, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
@@ -224,16 +319,17 @@ static int info(void)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: hdiutil attach [-readwrite] [-mountpoint dir] [-nobrowse] [-nomount] [-quiet] image\n"
+    fprintf(stderr, "usage: hdiutil attach [-readwrite|-readonly] [-mountpoint dir|-mountrandom dir] [-plist] [-nobrowse] [-nomount] [-quiet] image\n"
                     "       hdiutil detach [-force] [-quiet] dev|mountpoint\n"
+                    "       hdiutil imageinfo [-format] [-plist] image\n"
                     "       hdiutil info\n");
     return 1;
 }
 
 int main(int argc, char **argv)
 {
-    const char *verb, *target = NULL, *mountRoot = NULL;
-    int rw = 0, nobrowse = 0, nomount = 0, force = 0;
+    const char *verb, *target = NULL, *mountRoot = NULL, *mountRandom = NULL;
+    int rw = 0, nobrowse = 0, nomount = 0, force = 0, plistOut = 0, formatOnly = 0;
 
     if (argc < 2)
         return usage();
@@ -251,8 +347,14 @@ int main(int argc, char **argv)
             nomount = 1;
         else if (strcmp(argv[i], "-force") == 0)
             force = 1;
+        else if (strcmp(argv[i], "-plist") == 0)
+            plistOut = 1;
+        else if (strcmp(argv[i], "-format") == 0)
+            formatOnly = 1;
         else if (strcmp(argv[i], "-mountpoint") == 0 && i + 1 < argc)
             mountRoot = argv[++i];
+        else if (strcmp(argv[i], "-mountrandom") == 0 && i + 1 < argc)
+            mountRandom = argv[++i];
         else if (argv[i][0] == '-')
             ;    // -noverify, -noautoopen and the like change nothing here
         else
@@ -262,8 +364,10 @@ int main(int argc, char **argv)
         return info();
     if (target == NULL)
         return usage();
+    if (strcmp(verb, "imageinfo") == 0)
+        return imageinfo(target, formatOnly, plistOut);
     if (strcmp(verb, "attach") == 0 || strcmp(verb, "mount") == 0)
-        return attach(target, mountRoot, rw, nobrowse, nomount);
+        return attach(target, mountRoot, mountRandom, rw, nobrowse, nomount, plistOut);
     if (strcmp(verb, "detach") == 0 || strcmp(verb, "eject") == 0 || strcmp(verb, "unmount") == 0)
         return detach(target, force);
     return usage();

@@ -31,6 +31,8 @@
 #define LINE_SCROLL 24
 // the sidebar starts below the traffic lights, which sit over it
 #define SIDE_TOP 40
+// section headers and row icons start under the close button, AppKit puts it 20 in on a 52 high band
+#define SIDE_INSET 20
 
 enum { KindFolder, KindApp, KindFile };
 
@@ -888,7 +890,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
 - (NSRect)backButtonRect
 {
-    return NSMakeRect([self mainX] + 12, (TB_H - 24) / 2, 26, 24);
+    // with the sidebar hidden the toolbar starts after the lights, which end at 20 + 3 * 12 + 2 * 8
+    return NSMakeRect(_sidebarHidden ? 76 + 14 : [self mainX] + 12, (TB_H - 24) / 2, 26, 24);
 }
 
 - (NSRect)forwardButtonRect
@@ -957,11 +960,11 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     for (NSArray *place in [self sidebarPlaces]) {
         if ([place count] == 1) {
             y += 10;
-            [place[0] drawAtPoint:NSMakePoint(18, y) withAttributes:head];
+            [place[0] drawAtPoint:NSMakePoint(SIDE_INSET, y) withAttributes:head];
             y += 14 + 4;
             continue;
         }
-        NSRect r = NSMakeRect(10, y, SIDE_W - 20, ROW_H);
+        NSRect r = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), ROW_H);
 
         if ([place[1] isEqualToString:_path] && PDThemeDrawPart(@"sidebarSelection", nil, r, [self isFlipped], darkNow()))
             ;
@@ -1139,7 +1142,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 {
     CGFloat y = SIDE_TOP - 10;
 
-    if (_sidebarHidden || p.x < 10 || p.x >= SIDE_W - 10)
+    if (_sidebarHidden || p.x < SIDE_INSET - 8 || p.x >= SIDE_W - (SIDE_INSET - 8))
         return nil;
     for (NSArray *place in [self sidebarPlaces]) {
         if ([place count] == 1) {
@@ -1148,7 +1151,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         }
         if (p.y >= y && p.y < y + ROW_H) {
             if (rect != NULL)
-                *rect = NSMakeRect(10, y, SIDE_W - 20, ROW_H);
+                *rect = NSMakeRect(SIDE_INSET - 8, y, SIDE_W - 2 * (SIDE_INSET - 8), ROW_H);
             return place;
         }
         y += ROW_H;

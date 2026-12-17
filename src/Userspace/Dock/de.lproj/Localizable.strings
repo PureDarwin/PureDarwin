@@ -37,3 +37,33 @@
 /* No comment provided by engineer. */
 "Disks" = "Laufwerke";
 
+
+/* No comment provided by engineer. */
+"Open" = "Öffnen";
+
+/* No comment provided by engineer. */
+"Empty Trash" = "Papierkorb entleeren";
+
+/* No comment provided by engineer. */
+"Show in Finder" = "Im Finder zeigen";
+
+/* No comment provided by engineer. */
+"Keep in Dock" = "Im Dock behalten";
+
+/* No comment provided by engineer. */
+"Remove from Dock" = "Aus dem Dock entfernen";
+
+/* No comment provided by engineer. */
+"Quit" = "Beenden";
+
+/* No comment provided by engineer. */
+"Are you sure you want to permanently erase the items in the Trash?" = "Möchtest du die Objekte im Papierkorb wirklich endgültig löschen?";
+
+/* No comment provided by engineer. */
+"You can't undo this action." = "Dieser Vorgang kann nicht widerrufen werden.";
+
+/* No comment provided by engineer. */
+"\"%@\" couldn't be deleted." = "„%@“ konnte nicht gelöscht werden.";
+
+/* No comment provided by engineer. */
+"Cancel" = "Abbrechen";

@@ -19,6 +19,8 @@
 #include <string.h>
 #include <Carbon/Carbon.h>
 #include <CoreGraphics/CGDirectDisplay_puredarwin.h>
+#include <IOKit/IOKitLib.h>
+#include "pdsys.h"
 
 // sizes from the demo's settings window
 #define TB_H 38
@@ -355,6 +357,12 @@ static NSArray *paneInfo(NSString *pane)
     [_kexts release];
     [_bootArgs release];
     [_displayModes release];
+    [_drmModes release];
+    [_drmKey release];
+    [_compositorKey release];
+    [_keepMode release];
+    [_revertMode release];
+    [_revertTimer invalidate];
     [_accounts release];
     [_groups release];
     [self lock];
@@ -410,6 +418,7 @@ static NSArray *renderChoices;
     } else if ([pane isEqualToString:@"displays"]) {
         [_displayModes release];
         _displayModes = (NSArray *)CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL);
+        [self loadDrmModes];
     }
     // the network pane keeps its list of networks fresh while it is open
     [_wifiScan invalidate];
@@ -1076,6 +1085,7 @@ static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC
     NSRect screen = [[NSScreen mainScreen] frame];
     CGFloat aspect = NSWidth(screen) > 0 && NSHeight(screen) > 0 ? NSHeight(screen) / NSWidth(screen) : 0.625;
     NSUInteger cols = 4, rows;
+    CGFloat tileW, tileH;
 
     if (![wall isKindOfClass:[NSString class]] || [wall length] == 0)
         wall = PDDesktopDefaultPicture;
@@ -1084,6 +1094,9 @@ static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC
         [choices addObject:wall];
     [choices addObject:@"None"];
     rows = ([choices count] + cols - 1) / cols;
+    // tiles take the shape of the screen, like the preview above, not a fixed strip
+    tileW = floor((NSWidth([self bounds]) - 2 * PAD - 24 - (cols - 1) * 10) / cols);
+    tileH = round(tileW * aspect);
 
     // how the desktop looks, drawn the way the Dock draws it at the screen's shape
     y = [self card:@[
@@ -1102,13 +1115,13 @@ static const unsigned desktopColors[] = { 0xD97859, 0x1E1E1E, 0x5A5A5E, 0xC7C7CC
 
     y = [self title:NSLocalizedString(@"Wallpaper", @"") at:y];
     y = [self card:@[
-        [self row:rows * 96 + 12 draw:^(NSRect r) {
-            CGFloat gap = 10, w = floor((NSWidth(r) - 24 - (cols - 1) * gap) / cols);
+        [self row:rows * (tileH + 32) + 12 draw:^(NSRect r) {
+            CGFloat gap = 10, w = tileW;
             NSDictionary *a = attrs(@"Inter-Regular", 11, rgb(0x4a, 0x4a, 0x4a));
 
             for (NSUInteger i = 0; i < [choices count]; i++) {
                 NSString *name = choices[i];
-                NSRect t = NSMakeRect(NSMinX(r) + 12 + (i % cols) * (w + gap), NSMinY(r) + 12 + (i / cols) * 96, w, 64);
+                NSRect t = NSMakeRect(NSMinX(r) + 12 + (i % cols) * (w + gap), NSMinY(r) + 12 + (i / cols) * (tileH + 32), w, tileH);
                 NSString *label = PDDesktopPictureIsNone(name) ? NSLocalizedString(@"Colour Only", @"")
                     : [name isAbsolutePath] ? [name lastPathComponent] : NSLocalizedString(name, @"");
                 BOOL on = PDDesktopPictureIsNone(name) ? PDDesktopPictureIsNone(wall) : [wall isEqualToString:name];
@@ -1817,11 +1830,355 @@ static id heap(id block)
     ] at:y];
 }
 
+// the display mode file displaymode keeps, and its mode client on a DRM framebuffer
+#define PDDisplayModePrefs "/Library/Preferences/org.puredarwin.displaymode.plist"
+#define PDDisplayModeClient 0x7064646dU // 'pddm'
+
+static uint32_t numberIn(NSDictionary *d, NSString *key)
+{
+    id v = [d objectForKey:key];
+    return [v isKindOfClass:[NSNumber class]] ? [v unsignedIntValue] : 0;
+}
+
+static NSString *stringProperty(io_service_t fb, CFStringRef name)
+{
+    CFTypeRef v = IORegistryEntryCreateCFProperty(fb, name, NULL, 0);
+    NSString *s = v != NULL && CFGetTypeID(v) == CFStringGetTypeID() ? [[(NSString *)v copy] autorelease] : nil;
+
+    if (v != NULL)
+        CFRelease(v);
+    return s;
+}
+
+// what displaymode and neuswc file a display under: the EDID's maker, product and serial, else driver:connector
+static NSString *displayKey(io_service_t fb)
+{
+    CFTypeRef edid = IORegistryEntryCreateCFProperty(fb, CFSTR("IODisplayEDID"), NULL, 0);
+    NSString *key = nil;
+    NSString *connector = stringProperty(fb, CFSTR("PDDisplayConnectorName")) ?: stringProperty(fb, CFSTR("PDDisplayConnectorType"));
+    io_name_t cls = "";
+    NSString *driver;
+
+    IOObjectGetClass(fb, cls);
+    driver = [NSString stringWithUTF8String:cls];
+
+    if (edid != NULL && CFGetTypeID(edid) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)edid) >= 128) {
+        const uint8_t *e = CFDataGetBytePtr((CFDataRef)edid);
+        uint16_t mfg = (uint16_t)(e[8] << 8 | e[9]);
+
+        key = [NSString stringWithFormat:@"%c%c%c-%04x-%08x", '@' + ((mfg >> 10) & 0x1f), '@' + ((mfg >> 5) & 0x1f),
+               '@' + (mfg & 0x1f), e[10] | e[11] << 8, (unsigned)(e[12] | e[13] << 8 | e[14] << 16 | (uint32_t)e[15] << 24)];
+    }
+    if (edid != NULL)
+        CFRelease(edid);
+    return key ?: [NSString stringWithFormat:@"%@:%@", driver, [connector length] ? connector : @"0"];
+}
+
+static NSString *hzName(uint32_t mhz)
+{
+    NSString *n = mhz % 1000 == 0 ? [NSString stringWithFormat:@"%u", mhz / 1000] :
+        [NSString stringWithFormat:@"%u.%02u", mhz / 1000, (mhz % 1000 + 5) / 10];
+    if ([n hasSuffix:@"0"] && [n rangeOfString:@"."].location != NSNotFound)
+        n = [n substringToIndex:[n length] - 1];
+    return [NSString stringWithFormat:NSLocalizedString(@"%@ Hz", @""), n];
+}
+
+- (void)loadDrmModes
+{
+    io_iterator_t iter;
+    io_service_t fb, best = IO_OBJECT_NULL, first = IO_OBJECT_NULL;
+    uint64_t bestID = UINT64_MAX, firstID = UINT64_MAX;
+
+    [_drmModes release];
+    _drmModes = nil;
+    [_drmKey release];
+    _drmKey = nil;
+    [_compositorKey release];
+    _compositorKey = nil;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, IOServiceMatching("IOFramebuffer"), &iter) != KERN_SUCCESS)
+        return;
+    // the oldest DRM framebuffer is the main display, as displaymode numbers them
+    while ((fb = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        CFTypeRef control = IORegistryEntryCreateCFProperty(fb, CFSTR("PDDisplayModeControl"), NULL, 0);
+        uint64_t entry = 0;
+        BOOL drm = control != NULL && CFGetTypeID(control) == CFStringGetTypeID() && [(NSString *)control isEqualToString:@"drm"];
+
+        if (control != NULL)
+            CFRelease(control);
+        IORegistryEntryGetRegistryEntryID(fb, &entry);
+        if (drm && entry < bestID) {
+            if (best != IO_OBJECT_NULL)
+                IOObjectRelease(best);
+            best = fb;
+            bestID = entry;
+        } else if (!drm && entry < firstID) {
+            if (first != IO_OBJECT_NULL)
+                IOObjectRelease(first);
+            first = fb;
+            firstID = entry;
+        } else {
+            IOObjectRelease(fb);
+        }
+    }
+    IOObjectRelease(iter);
+    // no DRM display: the compositor switches the oldest framebuffer's modes, they are filed under its key
+    if (first != IO_OBJECT_NULL) {
+        if (best == IO_OBJECT_NULL)
+            _compositorKey = [displayKey(first) retain];
+        IOObjectRelease(first);
+    }
+    if (best == IO_OBJECT_NULL)
+        return;
+    CFTypeRef modes = IORegistryEntryCreateCFProperty(best, CFSTR("PDDisplayModes"), NULL, 0);
+    if (modes != NULL && CFGetTypeID(modes) == CFArrayGetTypeID()) {
+        _drmModes = [(NSArray *)modes copy];
+        _drmKey = [displayKey(best) retain];
+        _drmEntry = bestID;
+    }
+    if (modes != NULL)
+        CFRelease(modes);
+    IOObjectRelease(best);
+}
+
+// switches the main DRM display to a mode ID through its mode client, which any user may do
+- (BOOL)switchDrmMode:(uint32_t)modeID
+{
+    io_service_t fb = IOServiceGetMatchingService(kIOMasterPortDefault, IORegistryEntryIDMatching(_drmEntry));
+    io_connect_t conn = IO_OBJECT_NULL;
+    uint64_t in = modeID;
+    kern_return_t kr = KERN_FAILURE;
+
+    if (fb == IO_OBJECT_NULL)
+        return NO;
+    if (IOServiceOpen(fb, mach_task_self(), PDDisplayModeClient, &conn) == KERN_SUCCESS) {
+        kr = IOConnectCallScalarMethod(conn, 0, &in, 1, NULL, NULL);
+        IOServiceClose(conn);
+    }
+    IOObjectRelease(fb);
+    return kr == KERN_SUCCESS;
+}
+
+// a mode of the compositor's list by its CoreGraphics ID, switched through the compositor
+- (BOOL)switchCompositorMode:(uint32_t)modeID
+{
+    CFIndex count = _displayModes != nil ? CFArrayGetCount((CFArrayRef)_displayModes) : 0;
+
+    for (CFIndex i = 0; i < count; i++) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex((CFArrayRef)_displayModes, i);
+
+        if ((uint32_t)CGDisplayModeGetIODisplayModeID(m) == modeID)
+            return CGDisplaySetDisplayMode(CGMainDisplayID(), m, NULL) == kCGErrorSuccess;
+    }
+    return NO;
+}
+
+static NSDictionary *compositorMode(CGDisplayModeRef m)
+{
+    return @{ @"ID" : @(CGDisplayModeGetIODisplayModeID(m)), @"Width" : @(CGDisplayModeGetWidth(m)), @"Height" : @(CGDisplayModeGetHeight(m)),
+              @"RefreshMilliHz" : @((uint32_t)round(CGDisplayModeGetRefreshRate(m) * 1000)) };
+}
+
+// as for a DRM display: the new mode reverts after 15 s unless kept, only a kept one is filed
+- (void)applyCompositorMode:(CGDisplayModeRef)mode currentID:(int32_t)currentID
+{
+    CGDisplayModeRef current = NULL;
+    CFIndex count = _displayModes != nil ? CFArrayGetCount((CFArrayRef)_displayModes) : 0;
+
+    if (mode == NULL || CGDisplayModeGetIODisplayModeID(mode) == currentID)
+        return;
+    // the mode it is in now, from the list, for a revert
+    for (CFIndex i = 0; i < count; i++) {
+        CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex((CFArrayRef)_displayModes, i);
+
+        if (CGDisplayModeGetIODisplayModeID(m) == currentID)
+            current = m;
+    }
+    [self endModeConfirmation];
+    if (CGDisplaySetDisplayMode(CGMainDisplayID(), mode, NULL) != kCGErrorSuccess) {
+        [self setMessage:NSLocalizedString(@"The compositor did not accept that resolution.", @"")];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    _keepMode = [compositorMode(mode) retain];
+    _revertMode = current != NULL ? [compositorMode(current) retain] : nil;
+    _keepCompositor = YES;
+    _revertLeft = 15;
+    _revertTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(revertTick:) userInfo:nil repeats:YES];
+    [self setNeedsDisplay:YES];
+}
+
+// the row that asks to keep a new mode, nil when none waits
+- (NSDictionary *)keepModeRow
+{
+    if (_keepMode == nil)
+        return nil;
+    return [self row:44 draw:^(NSRect r) {
+        NSDictionary *a = attrs(@"Inter-Regular", 12, rgb(0x1b, 0x1b, 0x1b));
+        NSString *text = [NSString stringWithFormat:NSLocalizedString(@"Keep this display mode? Reverting in %d s", @""), _revertLeft];
+        CGFloat mid = NSMidY(r), right = NSMaxX(r) - 12;
+
+        [text drawAtPoint:NSMakePoint(NSMinX(r) + 12, mid - [text sizeWithAttributes:a].height / 2) withAttributes:a];
+        right = [self wifiControl:NSLocalizedString(@"Keep", @"") button:YES right:right mid:mid action:^{ [self keepMode]; }];
+        [self wifiControl:NSLocalizedString(@"Revert", @"") button:YES right:right mid:mid action:^{ [self revertMode]; }];
+    }];
+}
+
+- (void)endModeConfirmation
+{
+    [_revertTimer invalidate];
+    _revertTimer = nil;
+    [_keepMode release];
+    _keepMode = nil;
+    [_revertMode release];
+    _revertMode = nil;
+    _keepCompositor = NO;
+}
+
+// the mode did not show or was not wanted: the one before comes back
+- (void)revertMode
+{
+    NSDictionary *back = [[_revertMode retain] autorelease];
+    BOOL compositor = _keepCompositor;
+
+    [self endModeConfirmation];
+    if (compositor) {
+        if (back != nil && ![self switchCompositorMode:numberIn(back, @"ID")])
+            [self setMessage:NSLocalizedString(@"The previous display mode could not be restored.", @"")];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    if (back != nil && ![self switchDrmMode:numberIn(back, @"ID")])
+        [self setMessage:NSLocalizedString(@"The previous display mode could not be restored.", @"")];
+    [self loadDrmModes];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)revertTick:(NSTimer *)t
+{
+    if (--_revertLeft <= 0)
+        [self revertMode];
+    else
+        [self setNeedsDisplay:YES];
+}
+
+// kept: filed for displaymode apply at the next boot, through the settings service as root
+- (void)keepMode
+{
+    NSDictionary *m = [[_keepMode retain] autorelease];
+    NSString *value = [NSString stringWithFormat:@"%ux%u@%u", numberIn(m, @"Width"), numberIn(m, @"Height"), numberIn(m, @"RefreshMilliHz")];
+    NSString *key = _keepCompositor ? _compositorKey : _drmKey;
+
+    [self endModeConfirmation];
+    if (m != nil && key != nil && pdsys_set(PDDisplayModePrefs, [key UTF8String], [value UTF8String]) != 0)
+        [self setMessage:NSLocalizedString(@"The mode stays for this session. Keeping it after a restart needs an administrator.", @"")];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)applyDrmMode:(NSDictionary *)mode current:(NSDictionary *)current
+{
+    if (mode == nil || numberIn(mode, @"ID") == numberIn(current, @"ID"))
+        return;
+    [self endModeConfirmation];
+    if (![self switchDrmMode:numberIn(mode, @"ID")]) {
+        [self setMessage:NSLocalizedString(@"The display did not accept that mode.", @"")];
+        [self setNeedsDisplay:YES];
+        return;
+    }
+    _keepMode = [mode retain];
+    _revertMode = [current retain];
+    _keepCompositor = NO;
+    _revertLeft = 15;
+    _revertTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(revertTick:) userInfo:nil repeats:YES];
+    [self loadDrmModes];
+    [self setNeedsDisplay:YES];
+}
+
+- (CGFloat)drawDrmDisplaysAt:(CGFloat)y
+{
+    NSDictionary *current = nil, *preferred = nil;
+    NSMutableArray *sizes = [NSMutableArray array], *sizeNames = [NSMutableArray array];
+    NSMutableArray *rates = [NSMutableArray array], *rateNames = [NSMutableArray array];
+    NSUInteger sizeIndex = 0, rateIndex = 0;
+
+    for (NSDictionary *m in _drmModes) {
+        if ([[m objectForKey:@"Current"] boolValue])
+            current = m;
+        if (preferred == nil && [[m objectForKey:@"Preferred"] boolValue])
+            preferred = m;
+    }
+    if (current == nil)
+        current = [_drmModes firstObject];
+    uint32_t cw = numberIn(current, @"Width"), ch = numberIn(current, @"Height"), cmhz = numberIn(current, @"RefreshMilliHz");
+    NSSize native = preferred ? NSMakeSize(numberIn(preferred, @"Width"), numberIn(preferred, @"Height")) : NSZeroSize;
+
+    for (NSDictionary *m in _drmModes) {
+        NSValue *size = [NSValue valueWithSize:NSMakeSize(numberIn(m, @"Width"), numberIn(m, @"Height"))];
+        NSNumber *mhz = @(numberIn(m, @"RefreshMilliHz"));
+
+        if (![sizes containsObject:size])
+            [sizes addObject:size];
+        // every rate the current size has, 59.94 and 60 are separate modes
+        if (numberIn(m, @"Width") == cw && numberIn(m, @"Height") == ch && ![rates containsObject:mhz])
+            [rates addObject:mhz];
+    }
+    [sizes sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+        CGFloat x = [a sizeValue].width * [a sizeValue].height, z = [b sizeValue].width * [b sizeValue].height;
+        return x > z ? NSOrderedAscending : x < z ? NSOrderedDescending : NSOrderedSame;
+    }];
+    [rates sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) { return [b compare:a]; }];
+    for (NSValue *v in sizes) {
+        NSSize sz = [v sizeValue];
+        NSString *name = [NSString stringWithFormat:NSLocalizedString(@"%1$.0f \u00d7 %2$.0f", @""), sz.width, sz.height];
+
+        if (sz.width == cw && sz.height == ch)
+            sizeIndex = [sizeNames count];
+        if (NSEqualSizes(sz, native))
+            name = [NSString stringWithFormat:NSLocalizedString(@"%@ (Default)", @""), name];
+        [sizeNames addObject:name];
+    }
+    for (NSNumber *mhz in rates) {
+        if ([mhz unsignedIntValue] == cmhz)
+            rateIndex = [rateNames count];
+        [rateNames addObject:hzName([mhz unsignedIntValue])];
+    }
+    // the fastest mode of a size, or the one of that size and rate
+    NSDictionary *(^find)(NSSize, uint32_t) = ^NSDictionary *(NSSize sz, uint32_t mhz) {
+        NSDictionary *best = nil;
+
+        for (NSDictionary *m in _drmModes) {
+            if (numberIn(m, @"Width") != sz.width || numberIn(m, @"Height") != sz.height)
+                continue;
+            if (mhz != 0 && numberIn(m, @"RefreshMilliHz") == mhz)
+                return m;
+            if (best == nil || numberIn(m, @"RefreshMilliHz") > numberIn(best, @"RefreshMilliHz"))
+                best = m;
+        }
+        return best;
+    };
+
+    NSMutableArray *rows = [NSMutableArray arrayWithObjects:
+        [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
+        [self popupRow:NSLocalizedString(@"Resolution", @"") items:sizeNames selected:sizeIndex pick:^(NSUInteger i) {
+            [self applyDrmMode:find([sizes[i] sizeValue], 0) current:current];
+        }],
+        [self popupRow:NSLocalizedString(@"Refresh rate", @"") items:rateNames selected:rateIndex pick:^(NSUInteger i) {
+            [self applyDrmMode:find(NSMakeSize(cw, ch), [rates[i] unsignedIntValue]) current:current];
+        }], nil];
+    // as on macOS: the new mode reverts by itself unless it is kept, in case the display shows nothing
+    if (_keepMode != nil)
+        [rows addObject:[self keepModeRow]];
+    y = [self card:rows at:y];
+    return [self drawFontSmoothingAt:y];
+}
+
 - (CGFloat)drawDisplaysAt:(CGFloat)y
 {
+    if ([_drmModes count] > 0)
+        return [self drawDrmDisplaysAt:y];
     CGDisplayModeRef current = CGDisplayCopyDisplayMode(CGMainDisplayID());
     size_t currentW = CGDisplayModeGetWidth(current), currentH = CGDisplayModeGetHeight(current);
     double currentHz = CGDisplayModeGetRefreshRate(current);
+    int32_t currentID = CGDisplayModeGetIODisplayModeID(current);
     NSMutableArray *sizes = [NSMutableArray array], *sizeNames = [NSMutableArray array];
     NSMutableArray *rates = [NSMutableArray array], *rateNames = [NSMutableArray array];
     CFIndex count = _displayModes != nil ? CFArrayGetCount((CFArrayRef)_displayModes) : 0;
@@ -1875,9 +2232,7 @@ static id heap(id block)
         return best;
     };
     void (^apply)(CGDisplayModeRef) = ^(CGDisplayModeRef mode) {
-        if (mode != NULL && CGDisplaySetDisplayMode(CGMainDisplayID(), mode, NULL) != kCGErrorSuccess)
-            [self setMessage:NSLocalizedString(@"The compositor did not accept that resolution.", @"")];
-        [self setNeedsDisplay:YES];
+        [self applyCompositorMode:mode currentID:currentID];
     };
 
     if (count == 0) {
@@ -1941,7 +2296,8 @@ static id heap(id block)
                 [[NSBezierPath bezierPathWithRoundedRect:dock xRadius:2 yRadius:2] fill];
                 [NSGraphicsContext restoreGraphicsState];
                 [name drawAtPoint:NSMakePoint(NSMidX(t) - ns.width / 2, NSMinY(r) + 84) withAttributes:a];
-                if (k == 0 || k == n - 1) {
+                // one size is just the display's own, the hints only mean something between two ends
+                if (n > 1 && (k == 0 || k == n - 1)) {
                     NSString *hint = k == 0 ? NSLocalizedString(@"Larger Text", @"") : NSLocalizedString(@"More Space", @"");
                     NSDictionary *h = attrs(@"Inter-Regular", 10, rgb(0x8a, 0x8a, 0x8a));
                     NSSize hs = [hint sizeWithAttributes:h];
@@ -1957,15 +2313,17 @@ static id heap(id block)
         }],
     ] at:y];
 
-    y = [self card:@[
+    NSMutableArray *rows = [NSMutableArray arrayWithObjects:
         [self valueRow:NSLocalizedString(@"Display", @"") value:PDGraphics()],
         [self popupRow:NSLocalizedString(@"Resolution", @"") items:sizeNames selected:sizeIndex pick:^(NSUInteger i) {
             apply(find([sizes[i] sizeValue], currentHz));
         }],
         [self popupRow:NSLocalizedString(@"Refresh rate", @"") items:rateNames selected:rateIndex pick:^(NSUInteger i) {
             apply(find(NSMakeSize(currentW, currentH), [rates[i] doubleValue]));
-        }],
-    ] at:y];
+        }], nil];
+    if (_keepMode != nil)
+        [rows addObject:[self keepModeRow]];
+    y = [self card:rows at:y];
     return [self drawFontSmoothingAt:y];
 }
 
@@ -2278,6 +2636,17 @@ static double pointerSpeedHeld = 0;
     BOOL date = PDPref(PDMenuBarDomain, @"ShowDate") ? [PDPref(PDMenuBarDomain, @"ShowDate") boolValue] : YES;
     NSDateFormatter *f = [[[NSDateFormatter alloc] init] autorelease];
 
+    NSString *currentTZ = PDTimeZone();
+    NSMutableArray *zones = [NSMutableArray arrayWithArray:PDTimeZoneChoices()];
+    NSUInteger tzIndex = [zones indexOfObject:currentTZ];
+    if (tzIndex == NSNotFound) {
+        tzIndex = [zones count];
+        [zones addObject:currentTZ];
+    }
+    NSTimeZone *tz = [NSTimeZone timeZoneWithName:currentTZ];
+    if (tz != nil)
+        [f setTimeZone:tz];
+
     if (iso)
         [f setDateFormat:@"yyyy-MM-dd'T'HH:mm:ssZZZZZ"];
     else
@@ -2295,7 +2664,30 @@ static double pointerSpeedHeld = 0;
             PDSetPref(PDMenuBarDomain, @"ShowDate", @(on));
             [self setNeedsDisplay:YES];
         }],
-        [self valueRow:NSLocalizedString(@"Time zone", @"") value:PDTimeZone()],
+        [self popupRow:NSLocalizedString(@"Time zone", @"") items:zones selected:tzIndex pick:^(NSUInteger i) {
+            NSString *value = i < [zones count] ? zones[i] : currentTZ;
+            int err = PDSetTimeZone(value);
+
+            if (err == EACCES) {
+                [self setMessage:NSLocalizedString(@"Waiting for an administrator's password...", @"")];
+                [self setNeedsDisplay:YES];
+                [self retain];
+                [value retain];
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    int e = PDSetTimeZoneAsAdmin(value);
+
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self setMessage:e == 0 ? nil : [self renderSaveMessage:e]];
+                        [self setNeedsDisplay:YES];
+                        [value release];
+                        [self release];
+                    });
+                });
+                return;
+            }
+            [self setMessage:err == 0 ? nil : [self renderSaveMessage:err]];
+            [self setNeedsDisplay:YES];
+        }],
         [self valueRow:NSLocalizedString(@"Now", @"") value:[f stringFromDate:[NSDate date]]],
     ] at:y];
 }

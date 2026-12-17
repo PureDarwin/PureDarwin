@@ -102,6 +102,8 @@ main(int argc, char **argv)
 	uid_t uid;
 	gid_t gid;
 	int ch, Rflag = 0, follow = 'P', rc = 0;
+	const char *prog = strrchr(argv[0], '/');
+	int is_chgrp = strcmp(prog ? prog + 1 : argv[0], "chgrp") == 0;
 
 	while ((ch = getopt(argc, argv, "HLPRfhv")) != -1) {
 		switch (ch) {
@@ -117,8 +119,14 @@ main(int argc, char **argv)
 	argv += optind;
 	if (argc < 2)
 		usage();
-	if (parse_owner(argv[0], &uid, &gid) != 0)
+	if (is_chgrp) {
+		uid = (uid_t)-1;
+		gid = (gid_t)-1;
+		if (parse_id(argv[0], 1, &uid, &gid) != 0)
+			return 1;
+	} else if (parse_owner(argv[0], &uid, &gid) != 0) {
 		return 1;
+	}
 	argv++;
 
 	if (!Rflag) {

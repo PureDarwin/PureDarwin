@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <xpc/xpc.h>
 
@@ -67,23 +69,110 @@ speed_ok(const char *v)
 	return *end == 0 && d >= 0.1 && d <= 10.0;
 }
 
+// a display mode for displaymode: WIDTHxHEIGHT@MILLIHZ, digits only around the x and the @
+static int
+display_mode_ok(const char *v)
+{
+	unsigned w, h, mhz;
+	char tail;
+
+	return strlen(v) <= 24 && strspn(v, "0123456789x@") == strlen(v) &&
+	    sscanf(v, "%ux%u@%u%c", &w, &h, &mhz, &tail) == 3 && w > 0 && h > 0 && w <= 16384 && h <= 16384 &&
+	    mhz > 0 && mhz <= 1000000;
+}
+
+// a display key as displaymode files it: MFG-pppp-ssssssss from the EDID, or driver:connector
+static int
+display_key_ok(const char *k)
+{
+	return *k != 0 && strlen(k) < 64 &&
+	    strspn(k, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:-_") == strlen(k);
+}
+
+// an IANA time zone name under /var/db/timezone/zoneinfo, no traversal
+static int
+tz_ok(const char *v)
+{
+	char path[PATH_MAX];
+	struct stat st;
+
+	if (*v == 0 || *v == '/' || strlen(v) > 64 || strstr(v, "..") != NULL)
+		return 0;
+	if (strspn(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_/+.-") != strlen(v))
+		return 0;
+	snprintf(path, sizeof(path), "/var/db/timezone/zoneinfo/%s", v);
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static int save_display_mode(const char *key, const char *value);
+static int save_timezone(const char *key, const char *value);
+
 static const struct pref {
 	const char *file;
-	const char *key;
+	const char *key;	// NULL: any key display_key_ok takes
 	const char *fallback; // the value that removes the line
 	int (*valid)(const char *value);
+	int (*set)(const char *key, const char *value);	// in place of a KEY=value line
 } prefs[] = {
-	{ "/Library/Preferences/org.puredarwin.argon.conf", "GPU", "auto", gpu_ok },
-	{ "/Library/Preferences/org.puredarwin.argon.conf", "POINTER_SPEED", "1", speed_ok },
+	{ "/Library/Preferences/org.puredarwin.argon.conf", "GPU", "auto", gpu_ok, NULL },
+	{ "/Library/Preferences/org.puredarwin.argon.conf", "POINTER_SPEED", "1", speed_ok, NULL },
+	{ "/Library/Preferences/org.puredarwin.displaymode.plist", NULL, "", display_mode_ok, save_display_mode },
+	{ "/etc/localtime", "TZ", "", tz_ok, save_timezone },
 };
 
 static const struct pref *
 find_pref(const char *file, const char *key)
 {
 	for (size_t i = 0; i < sizeof(prefs) / sizeof(prefs[0]); i++)
-		if (strcmp(prefs[i].file, file) == 0 && strcmp(prefs[i].key, key) == 0)
+		if (strcmp(prefs[i].file, file) == 0 &&
+		    (prefs[i].key != NULL ? strcmp(prefs[i].key, key) == 0 : display_key_ok(key)))
 			return &prefs[i];
 	return NULL;
+}
+
+// the display mode plist belongs to displaymode, which writes it, run with fixed arguments and no environment
+static int
+save_display_mode(const char *key, const char *value)
+{
+	char *argv[] = { "/usr/sbin/displaymode", "save", (char *)key, (char *)value, NULL };
+	char *envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+	pid_t pid;
+	int status;
+
+	if (posix_spawn(&pid, argv[0], NULL, NULL, argv, envp) != 0)
+		return ENOENT;
+	while (waitpid(pid, &status, 0) < 0)
+		if (errno != EINTR)
+			return errno;
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : EIO;
+}
+
+// atomically repoint /etc/localtime at /var/db/timezone/zoneinfo/<value>
+static int
+save_timezone(const char *key, const char *value)
+{
+	char target[PATH_MAX], temp[NAME_MAX + 1];
+	int dfd, err = 0;
+
+	(void)key;
+	snprintf(target, sizeof(target), "/var/db/timezone/zoneinfo/%s", value);
+	if ((dfd = open("/etc", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)) < 0)
+		return errno;
+	struct stat st;
+	if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022) != 0) {
+		close(dfd);
+		return EPERM;
+	}
+	snprintf(temp, sizeof(temp), ".localtime.%d", (int)getpid());
+	unlinkat(dfd, temp, 0);
+	if (symlinkat(target, dfd, temp) != 0)
+		err = errno;
+	else if (renameat(dfd, temp, dfd, "localtime") != 0) {
+		err = errno;
+		unlinkat(dfd, temp, 0);
+	}
+	close(dfd);
+	return err;
 }
 
 // ---- the write ----
@@ -270,7 +359,7 @@ handle(struct job *j)
 	else if (!p->valid(j->value))
 		err = EINVAL;
 	else if ((auth = pid > 0 ? authorized(j->form, j->formlen) : errAuthorizationInvalidRef) == errAuthorizationSuccess)
-		err = set_pref(p, j->value);
+		err = p->set != NULL ? p->set(j->key, j->value) : set_pref(p, j->value);
 	record(j, uid, pid, auth, err);
 	xpc_dictionary_set_int64(j->reply, "errno", err);
 	xpc_dictionary_set_int64(j->reply, "auth", p != NULL && p->valid(j->value) ? auth : 0);

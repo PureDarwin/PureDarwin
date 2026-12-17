@@ -54,6 +54,9 @@ uint32_t notify_check(int token, int *check);
     NSNumber *_activeWindow;
     // Finder's client, whose menus the bar shows when no other app is in front, as on macOS
     NSString *_finder;
+    // each client's status items, and the clients in the order their first item came
+    NSMutableDictionary *_statusItems;
+    NSMutableArray *_statusOrder;
     NSWindow *_window;
     MenuBarView *_view;
     NSTimer *_clock;
@@ -104,6 +107,8 @@ static void pushWindowStyle(void)
                                                  name:NSApplicationDidChangeScreenParametersNotification object:nil];
     _menus = [[NSMutableDictionary alloc] init];
     _windows = [[NSMutableDictionary alloc] init];
+    _statusItems = [[NSMutableDictionary alloc] init];
+    _statusOrder = [[NSMutableArray alloc] init];
 
     _window = [[NSWindow alloc] initWithContentRect:frame
                                           styleMask:NSBorderlessWindowMask
@@ -135,9 +140,15 @@ static void pushWindowStyle(void)
 
     // the compositor posts this for Command-Space. notify_check reads shared memory, so a tenth of a
     // second costs next to nothing
-    if (notify_register_check("org.puredarwin.lookout.toggle", &_lookoutToken) == NOTIFY_STATUS_OK)
+    // the first notify_check after registering always reports a post, so it is read once here, or Lookout
+    // would open at every login
+    if (notify_register_check("org.puredarwin.lookout.toggle", &_lookoutToken) == NOTIFY_STATUS_OK) {
+        int first = 0;
+
+        notify_check(_lookoutToken, &first);
         [NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(checkLookoutShortcut:)
                                        userInfo:nil repeats:YES];
+    }
 }
 
 - (void)checkLookoutShortcut:(NSTimer *)timer
@@ -191,9 +202,29 @@ static BOOL clientIsFinder(NSString *client)
     [self showActive];
 }
 
+- (void)showStatusItems
+{
+    NSMutableArray *all = [NSMutableArray array];
+
+    for (NSString *client in _statusOrder) {
+        for (NSDictionary *item in [_statusItems objectForKey:client]) {
+            NSMutableDictionary *d = [[item mutableCopy] autorelease];
+
+            [d setObject:client forKey:@"client"];
+            [all addObject:d];
+        }
+    }
+    [_view setStatusItems:all];
+}
+
 - (void)dropClient:(NSString *)client
 {
     [client retain];
+    if ([_statusItems objectForKey:client] != nil) {
+        [_statusItems removeObjectForKey:client];
+        [_statusOrder removeObject:client];
+        [self showStatusItems];
+    }
     [_menus removeObjectForKey:client];
     [_windows removeObjectsForKeys:[_windows allKeysForObject:client]];
     if ([_finder isEqualToString:client]) {
@@ -208,7 +239,11 @@ static BOOL clientIsFinder(NSString *client)
 // an app that exits without a word, quit, killed or crashed, takes its menus with it
 - (void)dropExitedClients:(NSTimer *)timer
 {
-    for (NSString *client in [_menus allKeys]) {
+    NSMutableSet *clients = [NSMutableSet setWithArray:[_menus allKeys]];
+
+    // an agent may have status items and no menus
+    [clients addObjectsFromArray:_statusOrder];
+    for (NSString *client in clients) {
         struct kinfo_proc info;
 
         if (clientPID(client) <= 0 || clientProcess(client, &info))
@@ -256,6 +291,63 @@ static BOOL clientIsFinder(NSString *client)
     }
     if ([_active isEqualToString:clientName])
         [self showActive];
+}
+
+- (oneway void)updateStatusItems:(bycopy NSArray *)items clientName:(bycopy NSString *)clientName
+{
+    if (!pthread_main_np()) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateStatusItems:items clientName:clientName]; });
+        return;
+    }
+    if (clientName == nil || ![items isKindOfClass:[NSArray class]])
+        return;
+    NSLog(@"MenuBar: %@ has %lu status items", clientName, (unsigned long)[items count]);
+    if ([items count] == 0) {
+        [_statusItems removeObjectForKey:clientName];
+        [_statusOrder removeObject:clientName];
+    } else {
+        if ([_statusItems objectForKey:clientName] == nil)
+            [_statusOrder addObject:clientName];
+        [_statusItems setObject:items forKey:clientName];
+    }
+    [self showStatusItems];
+}
+
+- (id)statusClient:(NSDictionary *)item
+{
+    NSConnection *connection = [NSConnection connectionWithRegisteredName:[item objectForKey:@"client"] host:nil];
+    id client;
+
+    // an app that hangs must not hang the bar
+    [connection setRequestTimeout:1];
+    [connection setReplyTimeout:1];
+    client = [connection rootProxy];
+    [client setProtocolForProxy:@protocol(PDMenuClient)];
+    return client;
+}
+
+// asked when the menu opens, so a delegate that fills it lazily has done so, the published one if the app does not answer
+- (NSDictionary *)menuBarView:(MenuBarView *)view menuForStatusItem:(NSDictionary *)item
+{
+    id menu = nil;
+
+    NS_DURING
+        menu = [(id<PDMenuClient>)[self statusClient:item] menuForStatusItem:[item objectForKey:@"id"]];
+    NS_HANDLER
+        menu = nil;
+    NS_ENDHANDLER
+    return [menu isKindOfClass:[NSDictionary class]] ? menu : nil;
+}
+
+- (void)menuBarView:(MenuBarView *)view activateStatusItem:(NSDictionary *)item path:(NSArray *)path
+{
+    NSString *client = [item objectForKey:@"client"];
+
+    NS_DURING
+        [(id<PDMenuClient>)[self statusClient:item] activateStatusItem:[item objectForKey:@"id"] menuPath:path];
+    NS_HANDLER
+        [self dropClient:client];
+    NS_ENDHANDLER
 }
 
 - (oneway void)activateClient:(bycopy NSString *)clientName forWindow:(bycopy NSNumber *)windowId

@@ -368,11 +368,37 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     return YES;
 }
 
+// a folder to open, with an item in it to select
+- (void)openRequested:(NSNotification *)note
+{
+    NSString *path = [[note userInfo] objectForKey:@"path"], *select = [[note userInfo] objectForKey:@"select"];
+    BOOL dir = NO;
+
+    if (![path isKindOfClass:[NSString class]] || ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] || !dir)
+        return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [self openWindowAtPath:path];
+    if ([select isKindOfClass:[NSString class]])
+        [(FinderView *)[[_windows lastObject] contentView] reloadSelecting:@[ select ]];
+}
+
+- (void)reloadRequested:(NSNotification *)note
+{
+    for (NSWindow *window in _windows)
+        [(FinderView *)[window contentView] reload];
+    [(FinderView *)[_desktop contentView] reload];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
     _windows = [[NSMutableArray alloc] init];
     [self buildMenu];
     [self makeHomeFolders];
+    // the Dock opens folders and reveals apps in the running Finder, and says when it emptied the trash
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(openRequested:)
+                                                            name:@"org.puredarwin.Finder.open" object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadRequested:)
+                                                            name:@"org.puredarwin.Finder.reload" object:nil];
     // the desktop unless CreateDesktop is off, as on macOS
     id create = FinderPref(@"CreateDesktop");
     if (create == nil || [create boolValue]) {

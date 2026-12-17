@@ -309,6 +309,71 @@ NSString *PDTimeZone(void)
     return zi.location != NSNotFound ? [path substringFromIndex:NSMaxRange(zi)] : path;
 }
 
+NSArray *PDTimeZoneChoices(void)
+{
+    static NSArray *choices;
+    if (choices != nil)
+        return choices;
+    NSArray *common = @[
+        @"UTC",
+        @"Pacific/Honolulu", @"America/Anchorage", @"America/Los_Angeles", @"America/Vancouver",
+        @"America/Denver", @"America/Phoenix", @"America/Chicago", @"America/Mexico_City",
+        @"America/New_York", @"America/Detroit", @"America/Toronto", @"America/Halifax",
+        @"America/Sao_Paulo", @"America/Argentina/Buenos_Aires",
+        @"Europe/London", @"Europe/Dublin", @"Europe/Lisbon", @"Europe/Paris", @"Europe/Berlin",
+        @"Europe/Amsterdam", @"Europe/Madrid", @"Europe/Rome", @"Europe/Zurich", @"Europe/Stockholm",
+        @"Europe/Warsaw", @"Europe/Athens", @"Europe/Helsinki", @"Europe/Moscow",
+        @"Africa/Cairo", @"Africa/Johannesburg",
+        @"Asia/Dubai", @"Asia/Kolkata", @"Asia/Bangkok", @"Asia/Singapore",
+        @"Asia/Hong_Kong", @"Asia/Shanghai", @"Asia/Tokyo", @"Asia/Seoul",
+        @"Australia/Perth", @"Australia/Sydney", @"Australia/Melbourne", @"Pacific/Auckland",
+    ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray *avail = [NSMutableArray array];
+    for (NSString *tz in common) {
+        NSString *p = [@"/var/db/timezone/zoneinfo/" stringByAppendingString:tz];
+        if ([fm fileExistsAtPath:p])
+            [avail addObject:tz];
+    }
+    if ([avail count] == 0)
+        [avail addObject:@"UTC"];
+    choices = [avail copy];
+    return choices;
+}
+
+int PDSetTimeZone(NSString *name)
+{
+    if ([name length] == 0 || [name rangeOfString:@".."].location != NSNotFound || [name hasPrefix:@"/"])
+        return EINVAL;
+    NSString *target = [@"/var/db/timezone/zoneinfo/" stringByAppendingString:name];
+    if (access([target fileSystemRepresentation], R_OK) != 0)
+        return ENOENT;
+    if (access("/etc", W_OK) != 0)
+        return EACCES;
+    NSString *tmp = [NSString stringWithFormat:@"/etc/.localtime.%d", (int)getpid()];
+    unlink([tmp fileSystemRepresentation]);
+    if (symlink([target fileSystemRepresentation], [tmp fileSystemRepresentation]) != 0)
+        return errno;
+    if (rename([tmp fileSystemRepresentation], "/etc/localtime") != 0) {
+        int e = errno;
+        unlink([tmp fileSystemRepresentation]);
+        return e;
+    }
+    tzset();
+    [NSTimeZone resetSystemTimeZone];
+    return 0;
+}
+
+int PDSetTimeZoneAsAdmin(NSString *name)
+{
+    int err = pdsys_set("/etc/localtime", "TZ", [name UTF8String]);
+    if (err == 0) {
+        tzset();
+        [NSTimeZone resetSystemTimeZone];
+    }
+    return err;
+}
+
 NSSet *PDRunningProcesses(void)
 {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
