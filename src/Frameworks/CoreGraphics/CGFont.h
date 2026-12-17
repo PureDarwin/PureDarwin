@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <CoreFoundation/CFData.h>
 #import <CoreGraphics/CGGeometry.h>
 
-typedef struct O2Font *CGFontRef;
+typedef struct CGFont *CGFontRef;
 
 typedef uint16_t CGGlyph;
 

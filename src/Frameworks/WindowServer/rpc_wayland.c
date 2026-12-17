@@ -3855,6 +3855,7 @@ void *_windowServerImportSubsurface(int windowID, uint32_t handle, int x, int y)
     }
     subsurface = pd_surface_host_manager_v1_import_subsurface(ws.surfaceHost, handle, window->surface);
     wl_subsurface_set_position(subsurface, x, y);
+    wl_subsurface_place_below(subsurface, window->surface);
     wl_subsurface_set_desync(subsurface);
     wl_surface_commit(window->surface);
     wl_display_flush(ws.display);

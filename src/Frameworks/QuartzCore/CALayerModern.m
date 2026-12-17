@@ -114,6 +114,12 @@ static void PDResizeAxis(CGFloat delta, BOOL minFlexible, BOOL sizeFlexible, BOO
     PDSetBool(self, &PDAsyncKey, flag);
 }
 
+- (CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(CALayer *)l
+{
+    (void)l;
+    return t;
+}
+
 - (NSDictionary *)actions
 {
     return PDGet(self, &PDActionsKey);

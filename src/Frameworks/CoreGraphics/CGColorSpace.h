@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreFoundation/CFString.h>
 
-typedef struct O2ColorSpace *CGColorSpaceRef;
+typedef struct CGColorSpace *CGColorSpaceRef;
 
 typedef enum {
     kCGRenderingIntentDefault,
@@ -40,6 +40,7 @@ COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef ba
 
 // named spaces map onto Onyx2D's device spaces by model (no ICC profiles), unknown names give NULL
 COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name);
+COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data);
 COREGRAPHICS_EXPORT CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space);
 
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceGenericGray;
@@ -55,6 +56,9 @@ COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceExtendedSRGB;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceExtendedLinearSRGB;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDisplayP3;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceExtendedLinearDisplayP3;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDisplayP3_PQ;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDisplayP3_HLG;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceGenericCMYK;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceAdobeRGB1998;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceDCIP3;
@@ -65,6 +69,9 @@ COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2100_HLG;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2100_PQ;
 // the name a space was made with (CGColorSpaceCreateWithName), NULL for the device spaces
 COREGRAPHICS_EXPORT CFStringRef CGColorSpaceGetName(CGColorSpaceRef space);
+COREGRAPHICS_EXPORT CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space);
+#import <CoreGraphics/CGDataProvider.h>
+COREGRAPHICS_EXPORT CGColorSpaceRef CGColorSpaceCreateICCBased(size_t nComponents, const CGFloat *range, CGDataProviderRef profile, CGColorSpaceRef alternate);
 COREGRAPHICS_EXPORT CFPropertyListRef CGColorSpaceCopyPropertyList(CGColorSpaceRef space);
 
 COREGRAPHICS_EXPORT CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef self);

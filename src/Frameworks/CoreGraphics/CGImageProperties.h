@@ -13,6 +13,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyDPIHeight;
 COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyPixelHeight;
 COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyPixelWidth;
 COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyOrientation;
+COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyHasAlpha;
 
 COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyTIFFDictionary;
 COREGRAPHICS_EXPORT const CFStringRef kCGImagePropertyExifDictionary;

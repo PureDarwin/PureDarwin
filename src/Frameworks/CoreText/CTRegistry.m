@@ -772,16 +772,29 @@ static CFIndex CTRegistryCopyMatchesUnlocked(CFDictionaryRef attributes, const C
     // with a weight or bold asked for, a PostScript name only picks the family, as Apple matches it
     CFStringRef namedFamily = NULL;
     if ((name != NULL || hasPath) && (hasWeight || (hasSymbolic && (symbolic & kCTFontTraitBold)))) {
-        for (CFIndex i = 0; i < recordCount; i++)
-            if (name != NULL ? CFEqual(records[i].postScriptName, name) : strcmp(records[i].path, path) == 0) {
-                namedFamily = records[i].familyName;
-                break;
+        const CTFontRecord *pathRec = NULL;
+        if (hasPath) {
+            for (CFIndex i = 0; i < recordCount; i++)
+                if (strcmp(records[i].path, path) == 0) {
+                    pathRec = &records[i];
+                    break;
+                }
+        }
+        bool pathMatchesTraits = pathRec != NULL &&
+            (!hasWeight || fabs(pathRec->weight - weight) < 0.05) &&
+            (!(hasSymbolic && (symbolic & kCTFontTraitBold)) || (pathRec->symbolicTraits & kCTFontTraitBold));
+        if (!pathMatchesTraits) {
+            for (CFIndex i = 0; i < recordCount; i++)
+                if (hasPath ? strcmp(records[i].path, path) == 0 : CFEqual(records[i].postScriptName, name)) {
+                    namedFamily = records[i].familyName;
+                    break;
+                }
+            // a descriptor copied from a font carries its file, full name and style too, which would pin the regular face
+            if (namedFamily != NULL) {
+                hasPath = false;
+                display = NULL;
+                style = NULL;
             }
-        // a descriptor copied from a font carries its file, full name and style too, which would pin the regular face
-        if (namedFamily != NULL) {
-            hasPath = false;
-            display = NULL;
-            style = NULL;
         }
     }
     matches = calloc(recordCount ? recordCount : 1, sizeof(Match));

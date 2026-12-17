@@ -1,12 +1,15 @@
+#pragma once
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#include <CoreVideo/CVBase.h>
+#include <CoreVideo/CVReturn.h>
+#include <OpenGL/OpenGL.h>
+#ifdef __OBJC__
 #import <Foundation/Foundation.h>
-#import <CoreVideo/CVBase.h>
-#import <CoreVideo/CVReturn.h>
-#import <OpenGL/OpenGL.h>
-
 @class CVDisplayLink;
-
 typedef CVDisplayLink *CVDisplayLinkRef;
+#else
+typedef struct __CVDisplayLink *CVDisplayLinkRef;
+#endif
 
 typedef CVReturn (*CVDisplayLinkOutputCallback)(CVDisplayLinkRef, const CVTimeStamp *, const CVTimeStamp *, CVOptionFlags, CVOptionFlags *, void *);
 

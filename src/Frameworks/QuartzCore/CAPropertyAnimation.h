@@ -6,7 +6,7 @@
     BOOL _cumulative;
 }
 
-+ animationWithKeyPath:(NSString *)keyPath;
++ (instancetype)animationWithKeyPath:(NSString *)keyPath;
 @property(copy) NSString *keyPath;
 @property(getter=isAdditive) BOOL additive;
 @property(getter=isCumulative) BOOL cumulative;

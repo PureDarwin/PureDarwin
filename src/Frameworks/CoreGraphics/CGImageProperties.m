@@ -14,6 +14,7 @@ const CFStringRef kCGImagePropertyDPIHeight=(CFStringRef)@"DPIHeight";
 const CFStringRef kCGImagePropertyPixelHeight=(CFStringRef)@"PixelHeight";
 const CFStringRef kCGImagePropertyPixelWidth=(CFStringRef)@"PixelWidth";
 const CFStringRef kCGImagePropertyOrientation=(CFStringRef)@"Orientation";
+const CFStringRef kCGImagePropertyHasAlpha=(CFStringRef)@"HasAlpha";
 
 const CFStringRef kCGImagePropertyTIFFDictionary=(CFStringRef)@"{TIFF}";
 const CFStringRef kCGImagePropertyExifDictionary=(CFStringRef)@"{Exif}";

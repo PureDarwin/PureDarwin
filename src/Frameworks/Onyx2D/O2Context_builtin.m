@@ -1316,15 +1316,15 @@ static O2GlyphCacheEntry *cachedGlyph(FT_Face face,FT_F26Dot6 size,FT_F26Dot6 si
     if(advances!=NULL)
      point=O2PointApplyAffineTransform(NSMakePoint(_textMatrix.tx+_textMatrix.a*textAdvance,_textMatrix.ty+_textMatrix.b*textAdvance),transform);
 
-    // the pen position in whole pixels, its fraction rounded to a quarter picks the rendered phase
+    // the pen position in whole pixels; X uses quarter-pixel phase, Y snaps to floor(userY) (ceil in top-down device space) matching CoreGraphics
     O2Float quarters=floor(point.x*4+0.5);
-    int     whole=(int)floor(quarters/4);
+    int     whole=(int)floor(quarters/4),wholeY=(int)ceil(point.y-1e-4);
     int     phase=(int)(quarters-whole*4);
     O2GlyphCacheEntry *glyph=NULL;
 
     if(layout!=O2SubpixelLayoutNone){
      glyph=cachedGlyph(face,height64,width64,glyphs[i],phase,1);
-     if(glyph!=NULL && drawSubpixelBitmap(self,_surface,glyph->bitmap.buffer,glyph->bitmap.width,glyph->bitmap.rows,glyph->bitmap.pitch,whole+glyph->left,(int)(point.y-glyph->top),colour,layout)){
+     if(glyph!=NULL && drawSubpixelBitmap(self,_surface,glyph->bitmap.buffer,glyph->bitmap.width,glyph->bitmap.rows,glyph->bitmap.pitch,whole+glyph->left,wholeY-glyph->top,colour,layout)){
       if(advances!=NULL)
        textAdvance+=advances[i].width;
       else
@@ -1335,7 +1335,7 @@ static O2GlyphCacheEntry *cachedGlyph(FT_Face face,FT_F26Dot6 size,FT_F26Dot6 si
     glyph=cachedGlyph(face,height64,width64,glyphs[i],phase,0);
 
     if(glyph!=NULL && glyph->bitmap.buffer!=NULL)
-     [self drawGlyphBuffer:glyph->bitmap.buffer width:glyph->bitmap.width rows:glyph->bitmap.rows pitch:glyph->bitmap.pitch face:face size:((long)height64+((long)width64<<32)) glyph:glyphs[i] phase:phase x:whole+glyph->left y:(int)(point.y-glyph->top) paint:paint];
+     [self drawGlyphBuffer:glyph->bitmap.buffer width:glyph->bitmap.width rows:glyph->bitmap.rows pitch:glyph->bitmap.pitch face:face size:((long)height64+((long)width64<<32)) glyph:glyphs[i] phase:phase x:whole+glyph->left y:wholeY-glyph->top paint:paint];
 
     if(advances!=NULL)
      textAdvance+=advances[i].width;

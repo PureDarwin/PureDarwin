@@ -1,7 +1,12 @@
+#pragma once
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #import <CoreFoundation/CoreFoundation.h>
 
+#ifdef __cplusplus
+#define COREVIDEO_EXPORT extern "C"
+#else
 #define COREVIDEO_EXPORT extern
+#endif
 
 typedef uint64_t CVOptionFlags;
 
@@ -38,3 +43,15 @@ typedef struct {
 } CVTime;
 
 enum { kCVTimeIsIndefinite = 1 << 0 };
+
+enum {
+    kCVTimeStampVideoTimeValid = (1ULL << 0),
+    kCVTimeStampHostTimeValid = (1ULL << 1),
+    kCVTimeStampSMPTETimeValid = (1ULL << 2),
+    kCVTimeStampVideoRefreshPeriodValid = (1ULL << 3),
+    kCVTimeStampRateScalarValid = (1ULL << 4),
+    kCVTimeStampTopField = (1ULL << 16),
+    kCVTimeStampBottomField = (1ULL << 17),
+    kCVTimeStampVideoHostTimeValid = (kCVTimeStampVideoTimeValid | kCVTimeStampHostTimeValid),
+    kCVTimeStampIsInterlaced = (kCVTimeStampTopField | kCVTimeStampBottomField),
+};

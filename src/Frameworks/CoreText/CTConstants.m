@@ -28,6 +28,7 @@ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
 const CFStringRef kCTFontEnabledAttribute = CFSTR("NSCTFontEnabledAttribute");
 const CFStringRef kCTFontDownloadableAttribute = CFSTR("NSCTFontDownloadableAttribute");
 const CFStringRef kCTFontDownloadedAttribute = CFSTR("NSCTFontDownloadedAttribute");
+const CFStringRef kCTFontOpticalSizeAttribute = CFSTR("NSCTFontOpticalSizeAttribute");
 
 // traits
 const CFStringRef kCTFontSymbolicTrait = CFSTR("NSCTFontSymbolicTrait");

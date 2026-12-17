@@ -346,3 +346,16 @@ CGContextRef CGPDFContextCreateWithURL(CFURLRef url, const CGRect *mediaBox, CFD
     CGDataConsumerRelease(consumer);
     return context;
 }
+
+// single desktop space for apps (e.g. kitty) querying which Spaces hold a window
+CFArrayRef CGSCopySpacesForWindows(int connection, int mask, CFArrayRef windowIDs)
+{
+    (void)connection;
+    (void)mask;
+    (void)windowIDs;
+    int64_t space = 1;
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &space);
+    CFArrayRef arr = CFArrayCreate(kCFAllocatorDefault, (const void **)&num, 1, &kCFTypeArrayCallBacks);
+    CFRelease(num);
+    return arr;
+}

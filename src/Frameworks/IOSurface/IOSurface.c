@@ -21,7 +21,8 @@
 KEY(AllocSize) KEY(Width) KEY(Height) KEY(BytesPerRow) KEY(BytesPerElement) KEY(ElementWidth) KEY(ElementHeight)
 KEY(Offset) KEY(PlaneInfo) KEY(PlaneWidth) KEY(PlaneHeight) KEY(PlaneBytesPerRow) KEY(PlaneOffset) KEY(PlaneSize)
 KEY(PlaneBase) KEY(PlaneBitsPerElement) KEY(PlaneBytesPerElement) KEY(PlaneElementWidth) KEY(PlaneElementHeight)
-KEY(PDGPU) KEY(CacheMode) KEY(IsGlobal) KEY(PixelFormat) KEY(PixelSizeCastingAllowed) KEY(Name)
+KEY(PDGPU) KEY(CacheMode) KEY(IsGlobal)
+KEY(ContentHeadroom) KEY(PixelFormat) KEY(PixelSizeCastingAllowed) KEY(Name)
 
 typedef uint32_t IOSurfaceID;
 typedef struct __IOSurface *IOSurfaceRef;

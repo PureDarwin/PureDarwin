@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAShapeLayer.h>
+#import <QuartzCore/CAContext.h>
 #import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <CoreVideo/CoreVideo.h>
@@ -1173,7 +1174,23 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
     }
    }
 
-   if(setColor(layer.backgroundColor,opacity))
+   if([layer isKindOfClass:[CALayerHost class]]){
+    CGFloat hw=width>0 ? width : layer.superlayer.bounds.size.width;
+    CGFloat hh=height>0 ? height : layer.superlayer.bounds.size.height;
+    GLboolean blend=glIsEnabled(GL_BLEND),depth=glIsEnabled(GL_DEPTH_TEST);
+
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glColor4f(0,0,0,0);
+    drawShape(hw,hh,radius,corners,z);
+    glDepthMask(GL_TRUE);
+    if(depth)
+     glEnable(GL_DEPTH_TEST);
+    if(blend)
+     glEnable(GL_BLEND);
+   }
+   else if(setColor(layer.backgroundColor,opacity))
     drawShape(width,height,radius,corners,z);
 
    // rounded contents are clipped to the corners like the sublayers

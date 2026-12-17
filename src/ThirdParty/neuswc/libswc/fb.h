@@ -28,6 +28,8 @@ void fb_finalize(void);
 bool fb_create_screens(struct wl_list *screens);
 bool fb_present(struct wld_buffer *buffer, int32_t x, int32_t y);
 bool fb_set_mode(uint32_t mode_id);
+// the framebuffer switched to another mode by itself (displaymode, Settings), the screen follows it
+void fb_display_mode_changed(uint32_t mode_id);
 #if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 bool fb_hardware_cursor_active(void);
 bool fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,

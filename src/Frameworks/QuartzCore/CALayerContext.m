@@ -36,7 +36,14 @@ static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
      contexts[count++]=[liveContexts[i] retain];
    os_unfair_lock_unlock(&liveContextsLock);
    for(int i=0;i<count;i++){
-    [contexts[i] _layerTreeChanged];
+    if([contexts[i]->_delegate isKindOfClass:NSClassFromString(@"CAContext")]){
+     @autoreleasepool {
+      if([contexts[i]->_delegate respondsToSelector:@selector(layerContextNeedsDisplay:)])
+       [contexts[i]->_delegate performSelector:@selector(layerContextNeedsDisplay:) withObject:contexts[i]];
+     }
+    } else {
+     [contexts[i] _layerTreeChanged];
+    }
     [contexts[i] release];
    }
 }

@@ -154,19 +154,43 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font,CGFloat size,const CGAff
    CTFontDescriptorRef base=CTFontCopyFontDescriptor(font);
    CFDictionaryRef extra=attributes ? CTFontDescriptorCopyAttributes(attributes) : NULL;
    CTFontDescriptorRef merged=extra ? CTFontDescriptorCreateCopyWithAttributes(base,extra) : (CTFontDescriptorRef)CFRetain(base);
-   CTFontRef copy;
-
-   if(extra) CFRelease(extra);
+   CGAffineTransform m=matrix ? *matrix : CTFontGetMatrix(font);
+   CTFontRef copy=NULL;
+   bool switchFace=extra!=NULL && (
+    CFDictionaryContainsKey(extra,kCTFontNameAttribute) ||
+    CFDictionaryContainsKey(extra,kCTFontFamilyNameAttribute) ||
+    CFDictionaryContainsKey(extra,kCTFontStyleNameAttribute) ||
+    CFDictionaryContainsKey(extra,kCTFontDisplayNameAttribute) ||
+    CFDictionaryContainsKey(extra,kCTFontURLAttribute) ||
+    CFDictionaryContainsKey(extra,kCTFontTraitsAttribute));
 
    if(size<=0)
     size=CTFontGetSize(font);
-   if(matrix==NULL){
-    CGAffineTransform m=CTFontGetMatrix(font);
 
-    copy=CTFontCreateWithFontDescriptor(merged,size,&m);
+   // Keep the exact backing font when copying size/matrix/features/variations on a
+   // graphics or memory font, since multiple @font-face subsets share one PostScript name.
+   if(font!=NULL && !switchFace){
+    KTFont *kt=(KTFont *)font;
+    if(kt->_fromGraphicsFont && kt->_font!=NULL){
+     CFDictionaryRef variations=extra ? CFDictionaryGetValue(extra,kCTFontVariationAttribute) : NULL;
+     CGFontRef varFont=variations ? CGFontCreateCopyWithVariations(kt->_font,variations) : NULL;
+     copy=CTFontCreateWithGraphicsFont(varFont ? varFont : kt->_font,size,&m,merged);
+     if(varFont) CGFontRelease(varFont);
+    }
+    else {
+     CTFace *face=[font _ctFace];
+     const CTFontRecord *record=face ? CTRegistryRecordForPath(face->path,face->index) : NULL;
+     if(record!=NULL){
+      CFDictionaryRef mergedAttrs=CTFontDescriptorCopyAttributes(merged);
+      copy=CTFontCreateWithRecord(record,size,&m,mergedAttrs);
+      if(mergedAttrs) CFRelease(mergedAttrs);
+     }
+    }
    }
-   else
-    copy=CTFontCreateWithFontDescriptor(merged,size,matrix);
+   if(copy==NULL)
+    copy=CTFontCreateWithFontDescriptor(merged,size,&m);
+
+   if(extra) CFRelease(extra);
    CFRelease(merged);
    CFRelease(base);
    return copy;

@@ -32,7 +32,7 @@ std::map<const Decl *, std::vector<std::string>> attrs;
 std::set<const FunctionDecl *> tg_kernels;
 
 const char *const msl_names[] = {
-  "buffer", "texture", "sampler", "threadgroup_buffer", "stage_in", "position", "user", "color", "attribute",
+  "buffer", "texture", "sampler", "threadgroup_buffer", "stage_in", "position", "user", "color", "index", "attribute",
   "vertex_id", "instance_id", "base_vertex", "base_instance", "front_facing", "point_coord", "sample_id",
   "sample_mask", "depth", "point_size", "clip_distance", "flat", "center_perspective", "center_no_perspective",
   "centroid_perspective", "centroid_no_perspective", "sample_perspective", "sample_no_perspective",

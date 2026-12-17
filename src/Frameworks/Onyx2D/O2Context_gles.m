@@ -2367,7 +2367,7 @@ static void freeBoxes(long (**boxes)[4])
    // each present asks whether the GPU was reset, the drawing since the last one is redrawn if so
    if(_device!=NULL && O2GLESDeviceCheckReset(_device))
     dropIfStale(self);
-   if(off || _cpuOnly || _device==NULL || !O2GLESDeviceMakeCurrent(_device))
+   if(off || _cpuOnly || _dmabufRefusals>=2 || _device==NULL || !O2GLESDeviceMakeCurrent(_device))
     return NO;
    if(_dmabuf.fd<0){
     struct O2GLESDMABuf buf;
@@ -2448,6 +2448,53 @@ static void freeBoxes(long (**boxes)[4])
     _spare[target].dmabuf=dmabuf;
     _spare[target].id=id;
    }
+}
+
+// the exported texture is read back into the surface and dropped with its spares, a new mirror that was never exported takes its place
+-(void)dmaBufferRefused {
+   O2_GL_OP;
+   dropIfStale(self);
+   const struct O2GLESFunctions *gl;
+
+   if(_device==NULL || _cpuOnly || _dmabuf.fd<0)
+    return;
+   _dmabufRefusals++;
+   if(!O2GLESDeviceMakeCurrent(_device)){
+    contextLost(self);
+    return;
+   }
+   [self cpuWillTouchX:0 y:0 x1:surfaceWidth(self) y1:surfaceHeight(self)];
+   if(group.owner==self)
+    group.owner=nil;
+   gl=O2GLESDeviceFunctions(_device);
+   gl->BindFramebuffer(O2GL_FRAMEBUFFER,0);
+   gl->DeleteFramebuffers(1,&_framebuffer);
+   gl->DeleteTextures(1,&_texture);
+   close(_dmabuf.fd);
+   _dmabuf.fd=-1;
+   _dmabufID=0;
+   for(int i=0;i<2;i++){
+    if(_spare[i].texture!=0){
+     gl->DeleteFramebuffers(1,&_spare[i].framebuffer);
+     gl->DeleteTextures(1,&_spare[i].texture);
+    }
+    if(_spare[i].dmabuf.fd>=0)
+     close(_spare[i].dmabuf.fd);
+    _spare[i].dmabuf.fd=-1;
+    _spare[i].texture=_spare[i].framebuffer=0;
+    _spare[i].id=0;
+   }
+   _texture=_framebuffer=0;
+   free(_tiles);
+   _tiles=NULL;
+   _device=NULL;
+   _cpuBoxSet=NO;
+   // the surface holds every pixel now, the new mirror starts stale everywhere and is filled as the GPU draws
+   createMirror(self);
+   if(_device==NULL)
+    _cpuOnly=YES;
+   if(getenv("PD_O2_TRACE")!=NULL)
+    fprintf(stderr,"Onyx2D: the window server turned down a dma-buf (%d), the window texture was replaced%s\n",_dmabufRefusals,_dmabufRefusals>=2?", no more exports":"");
 }
 
 -(void)synchronize {
@@ -2533,6 +2580,13 @@ int O2ContextDrawGLESTexture(O2ContextRef context, unsigned texture, int width, 
     drawn = [(O2Context_gles *)context gpuDrawImage:nil inRect:rect];
     overrideTexture = 0;
     return drawn;
+}
+
+void O2WindowContextDMABufRefused(O2ContextRef context)
+{
+    O2_GL_OP;
+    if ([(id)context isKindOfClass:[O2Context_gles class]])
+        [(O2Context_gles *)context dmaBufferRefused];
 }
 
 int O2WindowContextReadbackIsSlow(O2ContextRef context)

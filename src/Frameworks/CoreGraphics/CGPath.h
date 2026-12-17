@@ -25,8 +25,8 @@ typedef struct {
 
 typedef void (*CGPathApplierFunction)(void *info, const CGPathElement *element);
 
-typedef struct O2MutablePath *CGPathRef;
-typedef struct O2MutablePath *CGMutablePathRef;
+typedef const struct CGPath *CGPathRef;
+typedef struct CGPath *CGMutablePathRef;
 
 COREGRAPHICS_EXPORT void CGPathRelease(CGPathRef self);
 COREGRAPHICS_EXPORT CGPathRef CGPathRetain(CGPathRef self);
@@ -44,6 +44,7 @@ COREGRAPHICS_EXPORT bool CGPathContainsPoint(CGPathRef self, const CGAffineTrans
 
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutable(void);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform *xform);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform *xform);
 
 COREGRAPHICS_EXPORT void CGPathMoveToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);
 COREGRAPHICS_EXPORT void CGPathAddLineToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);

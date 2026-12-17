@@ -266,7 +266,10 @@ static MDNode *output_md(LLVMContext &c, const std::string &stage, const std::ve
     md.s("air.clip_distance");
   else if (has(a, "color", &x)) {
     auto args = split(attr_arg(x), ',');
-    md.s("air.render_target").i((unsigned)atoi(args[0].c_str())).i(args.size() > 1 ? (unsigned)atoi(args[1].c_str()) : 0);
+    std::string ix;
+    unsigned idx = args.size() > 1 ? (unsigned)atoi(args[1].c_str())
+                   : has(a, "index", &ix) ? (unsigned)atoi(attr_arg(ix).c_str()) : 0;
+    md.s("air.render_target").i((unsigned)atoi(args[0].c_str())).i(idx);
   } else if (has(a, "depth", &x))
     md.s("air.depth").s("air.depth_qualifier").s("air." + attr_arg(x));
   else if (has(a, "sample_mask"))

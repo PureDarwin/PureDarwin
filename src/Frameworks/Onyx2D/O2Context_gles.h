@@ -32,6 +32,8 @@ enum {
         struct O2GLESDMABuf dmabuf;
         unsigned long long id;
     } _spare[2];
+    // presents the window server turned down, see O2WindowContextDMABufRefused
+    int _dmabufRefusals;
 }
 @end
 
@@ -55,6 +57,12 @@ ONYX2D_EXPORT void O2WindowContextDMABufPresented(O2ContextRef context, int wind
 // a texture of the shared ES device drawn into a window context like an image of that size (its first row the top) over what is there,
 // without a read back: 1 when the GPU did it, 0 when this draw needs the CPU (a clip mask, alpha, a rotation) and the caller draws an image
 ONYX2D_EXPORT int O2ContextDrawGLESTexture(O2ContextRef context, unsigned texture, int width, int height, O2Rect rect);
+
+// the window server would not show the buffer O2WindowContextPrepareDMABuf gave: the window is flushed through memory. The exported
+// texture is read back and replaced by one never exported, an exported texture that is drawn on and read back but never shown left
+// i915 (Mesa 26.1) sampling stale data from the glyph atlas and image textures, so a translucent bar kept its background and lost
+// its text and icons. After a second refusal the window does not export again
+ONYX2D_EXPORT void O2WindowContextDMABufRefused(O2ContextRef context);
 
 // where a read back is a round trip to a host (virgl) a window that cannot be shown from its GPU buffer is better drawn by the CPU: 1 there
 ONYX2D_EXPORT int O2WindowContextReadbackIsSlow(O2ContextRef context);

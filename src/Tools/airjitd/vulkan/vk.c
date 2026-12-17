@@ -128,6 +128,7 @@ static VkFence batch_fence;
 // own submission without QueueWaitIdle creating an additional queue operation.
 static VkFence submit_fence;
 static int batch_inflight;
+static unsigned batch_jobs;
 static VkPipelineCache pcache;
 // binding state carries across render passes in one command buffer, so draw jobs reuse it until a fresh
 // command buffer or an evicted resident buffer invalidates it
@@ -1033,6 +1034,7 @@ static int vk_init(void) {
     want.shaderStorageImageWriteWithoutFormat = f2.features.shaderStorageImageWriteWithoutFormat;
     want.shaderStorageImageReadWithoutFormat = f2.features.shaderStorageImageReadWithoutFormat;
     want.independentBlend = f2.features.independentBlend;
+    want.dualSrcBlend = f2.features.dualSrcBlend;
     want.sampleRateShading = f2.features.sampleRateShading;
     want.shaderStorageImageArrayDynamicIndexing = lim.dyn_image_index;
     want.imageCubeArray = lim.cube_array, want.depthClamp = lim.depth_clamp, want.depthBiasClamp = lim.bias_clamp;
@@ -3314,7 +3316,8 @@ static void flush_impl(int wait, const char *why) {
       vkCmdEndRenderPass(batch);
     // one batch in flight: the one before must be done before its arena is reused
     if (batch_inflight) {
-      vkWaitForFences(dev, 1, &batch_fence, 1, UINT64_MAX);
+      for (unsigned s = 5; vkWaitForFences(dev, 1, &batch_fence, 1, 5000000000ull) == VK_TIMEOUT; s += 5)
+        logmsg("AIRJITD: vulkan batch fence still pending after %u s (job %llu)", s, (unsigned long long)job_count);
       vkResetFences(dev, 1, &batch_fence);
       cur_arena ^= 1, arena_free(), cur_arena ^= 1;
       batch_inflight = 0;
@@ -3325,12 +3328,13 @@ static void flush_impl(int wait, const char *why) {
     watch_before_submit();
     if (vkQueueSubmit(queue, 1, &si, batch_fence) != VK_SUCCESS)
       logmsg("AIRJITD: vulkan batch submit failed");
-    batch = 0, batch_inflight = 1, in_pass = 0;
+    batch = 0, batch_jobs = 0, batch_inflight = 1, in_pass = 0;
     cur_arena ^= 1;
     pd_vk_last.submits++;
   }
   if (wait && batch_inflight) {
-    vkWaitForFences(dev, 1, &batch_fence, 1, UINT64_MAX);
+    for (unsigned s = 5; vkWaitForFences(dev, 1, &batch_fence, 1, 5000000000ull) == VK_TIMEOUT; s += 5)
+      logmsg("AIRJITD: vulkan batch fence still pending after %u s (job %llu)", s, (unsigned long long)job_count);
     vkResetFences(dev, 1, &batch_fence);
     cur_arena ^= 1, arena_free(), cur_arena ^= 1;
     batch_inflight = 0;
@@ -5839,13 +5843,17 @@ static int run_job(int (*fn)(void *, uint8_t *, uint32_t), void *r, uint8_t *bas
     return PD_VK_FALLBACK;
   }
   if (resident_mode) {
-    // a batch whose arena is filling up runs now
+    // a batch whose arena is filling up runs now; cap batch size and staging so Venus never stalls on a giant CS or exhausts hostmem
     if (arena.nbuf > ARENA_BUFS - 64 || arena.nmem > ARENA_BUFS || arena.nview > ARENA_VIEWS - 32 || arena.nbview > ARENA_VIEWS - 32 || arena.npool > ARENA_POOLS - 4 || arena.nimg > 48)
       pd_vk_flush(1);
+    else if (batch && (batch_jobs >= 32 || sblocks[cur_arena][0][1].used > 0 || sblocks[cur_arena][2][1].used > 0))
+      pd_vk_flush(0);
   again:
     in_job = 1, restart_pending = 0, job_mark = arena_mark(), job_use_mark = use_clock;
     rc = fn(r, base, bsize);
     in_job = 0;
+    if (batch)
+      batch_jobs++;
     return rc;
   }
   if (job_batch < 0) {
@@ -5917,8 +5925,10 @@ static VkBlendFactor blend_factor(unsigned f) {
     VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,
     VK_BLEND_FACTOR_SRC_ALPHA_SATURATE, VK_BLEND_FACTOR_CONSTANT_COLOR, VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR,
     VK_BLEND_FACTOR_CONSTANT_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA,
+    VK_BLEND_FACTOR_SRC1_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR,
+    VK_BLEND_FACTOR_SRC1_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA,
   };
-  return f < 15 ? m[f] : VK_BLEND_FACTOR_ONE;
+  return f < 19 ? m[f] : VK_BLEND_FACTOR_ONE;
 }
 
 static VkBlendOp blend_op(unsigned o) {

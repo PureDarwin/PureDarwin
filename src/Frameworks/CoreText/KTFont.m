@@ -616,7 +616,8 @@ CTFontRef CTFontCreateWithRecord(const CTFontRecord *record,CGFloat size,const C
 
    if(face==NULL)
     return NULL;
-   graphics=CGFontCreateWithFontName(record->postScriptName);
+   if(CTMemoryFontGetData(record->path)==NULL)
+    graphics=CGFontCreateWithFontName(record->postScriptName);
    if(graphics!=NULL){
     CFStringRef full=CGFontCopyFullName(graphics);
 

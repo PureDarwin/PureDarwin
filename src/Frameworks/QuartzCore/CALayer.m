@@ -859,4 +859,13 @@ static id lockedRead(id *slot) {
    _textureId=value;
 }
 
+
+- (CGAffineTransform)affineTransform {
+    return CATransform3DGetAffineTransform(_transform);
+}
+
+- (void)setAffineTransform:(CGAffineTransform)m {
+    [self setTransform:CATransform3DMakeAffineTransform(m)];
+}
+
 @end

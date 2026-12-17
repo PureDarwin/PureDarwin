@@ -49,6 +49,7 @@ trap 'rm -rf "$tmp"' EXIT
 # static_cast<float2>(v) and an indented float2 v(a, b); go through the float2(...) constructor macros
 # unsuffixed float literals get an f: clang still makes them double inside a template instantiation
 sed -E -e 's/\[\[[[:space:]]*threadgroup[[:space:]]*\(/[[threadgroup_buffer(/g' \
+  -e 's/(\[\[[[:space:]]*user\([^)]*\))[[:space:]]+(flat|center_perspective|center_no_perspective|centroid_perspective|centroid_no_perspective|sample_perspective|sample_no_perspective)([[:space:]]*\]\])/\1, \2\3/g' \
   -e 's/constexpr([[:space:]]+)(metal::)?sampler([[:space:]])/constexpr\1::metal::__pd_csampler\3/g' \
   -e 's/(^|[^[:alnum:]_])(bool[234])([[:space:]]+[[:alpha:]_][[:alnum:]_]*[[:space:]]*=[[:space:]]*)([^{;][^;]*);/\1\2\3\2(\4);/' \
   -e 's/static_cast<[[:space:]]*((u?(char|short|int|long)|float|half|bool)[234])[[:space:]]*>[[:space:]]*\(/\1(/g' \

@@ -804,3 +804,36 @@ CGColorSpaceRef CVImageBufferCreateColorSpaceFromAttachments(CFDictionaryRef att
 
     return NULL;
 }
+
+int32_t CVColorPrimariesGetIntegerCodePointForString(CFStringRef s)
+{
+    if (!s) return 2;
+    if (CFEqual(s, CFSTR("ITU_R_709_2"))) return 1;
+    if (CFEqual(s, CFSTR("EBU_3213"))) return 5;
+    if (CFEqual(s, CFSTR("SMPTE_C"))) return 6;
+    if (CFEqual(s, CFSTR("ITU_R_2020"))) return 9;
+    if (CFEqual(s, CFSTR("P3_D65"))) return 12;
+    return 2;
+}
+
+int32_t CVTransferFunctionGetIntegerCodePointForString(CFStringRef s)
+{
+    if (!s) return 2;
+    if (CFEqual(s, CFSTR("ITU_R_709_2"))) return 1;
+    if (CFEqual(s, CFSTR("SMPTE_240M_1995"))) return 7;
+    if (CFEqual(s, CFSTR("Linear"))) return 8;
+    if (CFEqual(s, CFSTR("sRGB")) || CFEqual(s, CFSTR("IEC_sRGB"))) return 13;
+    if (CFEqual(s, CFSTR("SMPTE_ST_2084_PQ"))) return 16;
+    if (CFEqual(s, CFSTR("ITU_R_2100_HLG"))) return 18;
+    return 2;
+}
+
+int32_t CVYCbCrMatrixGetIntegerCodePointForString(CFStringRef s)
+{
+    if (!s) return 2;
+    if (CFEqual(s, CFSTR("ITU_R_709_2"))) return 1;
+    if (CFEqual(s, CFSTR("ITU_R_601_4"))) return 6;
+    if (CFEqual(s, CFSTR("SMPTE_240M_1995"))) return 7;
+    if (CFEqual(s, CFSTR("ITU_R_2020"))) return 9;
+    return 2;
+}

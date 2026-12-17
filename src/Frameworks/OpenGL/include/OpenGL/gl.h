@@ -10,6 +10,10 @@
 #ifndef _PUREDARWIN_OPENGL_GL_H
 #define _PUREDARWIN_OPENGL_GL_H
 
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES 1
+#endif
 #include <GL/gl.h>
+#include <GL/glext.h>
 
 #endif

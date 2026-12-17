@@ -906,3 +906,13 @@ CGError CGEnableEventStateCombining(boolean_t doCombineState) {
 CGError CGSetLocalEventsFilterDuringSuppressionState(uint32_t filter, uint32_t state) {
     return kCGErrorSuccess;
 }
+
+CFUUIDRef CGDisplayCreateUUIDFromDisplayID(CGDirectDisplayID display) {
+    CFUUIDBytes bytes = {
+        0x50, 0x44, 0x44, 0x49, 0x53, 0x50, 0x4c, 0x59,
+        0x00, 0x00, 0x00, 0x00,
+        (uint8_t)(display >> 24), (uint8_t)(display >> 16),
+        (uint8_t)(display >> 8), (uint8_t)display
+    };
+    return CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, bytes);
+}

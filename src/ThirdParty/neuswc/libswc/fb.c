@@ -692,6 +692,44 @@ fb_create_screens(struct wl_list *screens)
 	return true;
 }
 
+static uint32_t adopted_mode;
+
+// the first screen's output mode with this framebuffer id, the screen then resizes as for a switch of its own
+static void
+adopt_mode(void *data)
+{
+	struct screen *screen;
+	struct output *output;
+	struct mode *mode;
+
+	(void)data;
+	wl_list_for_each(screen, &swc.screens, link)
+	{
+		if (screen->id != 0)
+			continue;
+		wl_list_for_each(output, &screen->outputs, link)
+		{
+			wl_array_for_each(mode, &output->modes)
+			{
+				if (mode->fb_id == adopted_mode) {
+					if (!screen_set_mode(screen, mode))
+						fprintf(stderr, "neuswc: could not follow the display to mode %u\n", adopted_mode);
+					return;
+				}
+			}
+		}
+	}
+	fprintf(stderr, "neuswc: the display is in mode %u, which its screen does not list\n", adopted_mode);
+}
+
+// called from inside a present, so the resize waits for the event loop
+void
+fb_display_mode_changed(uint32_t mode_id)
+{
+	adopted_mode = mode_id;
+	wl_event_loop_add_idle(swc.event_loop, adopt_mode, NULL);
+}
+
 // the backend switches first, then the composition buffer follows its new size
 bool
 fb_set_mode(uint32_t mode_id)

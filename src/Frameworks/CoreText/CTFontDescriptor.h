@@ -37,6 +37,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontPriorityAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontEnabledAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDownloadableAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDownloadedAttribute;
+CORETEXT_EXPORT const CFStringRef kCTFontOpticalSizeAttribute;
 
 typedef uint32_t CTFontOrientation;
 enum {

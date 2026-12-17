@@ -88,7 +88,16 @@ typedef enum {
     kCGBlendModePlusLighter,
 } CGBlendMode;
 
-typedef int CGTextDrawingMode;
+typedef enum CGTextDrawingMode {
+    kCGTextFill = 0,
+    kCGTextStroke = 1,
+    kCGTextFillStroke = 2,
+    kCGTextInvisible = 3,
+    kCGTextFillClip = 4,
+    kCGTextStrokeClip = 5,
+    kCGTextFillStrokeClip = 6,
+    kCGTextClip = 7,
+} CGTextDrawingMode;
 
 COREGRAPHICS_EXPORT CGContextRef CGContextRetain(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextRelease(CGContextRef context);

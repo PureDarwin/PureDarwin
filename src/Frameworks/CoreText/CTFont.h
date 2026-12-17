@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreText/CTFontDescriptor.h>
 
 // Objective-C code sees the KTFont object AppKit subclasses, everything else the opaque pointer Apple declares
-#ifdef __OBJC__
+#if defined(__OBJC__) && defined(CORETEXT_INSIDE_BUILD)
 @class KTFont;
 typedef KTFont *CTFontRef;
 #else

@@ -46,6 +46,9 @@ const CFStringRef kCGColorSpaceExtendedSRGB = CFSTR("kCGColorSpaceExtendedSRGB")
 const CFStringRef kCGColorSpaceExtendedLinearSRGB = CFSTR("kCGColorSpaceExtendedLinearSRGB");
 const CFStringRef kCGColorSpaceDisplayP3 = CFSTR("kCGColorSpaceDisplayP3");
 const CFStringRef kCGColorSpaceExtendedLinearDisplayP3 = CFSTR("kCGColorSpaceExtendedLinearDisplayP3");
+const CFStringRef kCGColorSpaceDisplayP3_PQ = CFSTR("kCGColorSpaceDisplayP3_PQ");
+const CFStringRef kCGColorSpaceDisplayP3_HLG = CFSTR("kCGColorSpaceDisplayP3_HLG");
+const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma = CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceGenericCMYK = CFSTR("kCGColorSpaceGenericCMYK");
 const CFStringRef kCGColorSpaceAdobeRGB1998 = CFSTR("kCGColorSpaceAdobeRGB1998");
 const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
@@ -60,6 +63,19 @@ static char colorSpaceNameKey;
 CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
    if(name == NULL)
       return NULL;
+   static CFMutableDictionaryRef cache = NULL;
+   static dispatch_once_t cacheOnce;
+   static dispatch_queue_t cacheQueue;
+   dispatch_once(&cacheOnce, ^{
+      cache = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, NULL);
+      cacheQueue = dispatch_queue_create("org.puredarwin.cgcolorspace.cache", DISPATCH_QUEUE_SERIAL);
+   });
+   __block CGColorSpaceRef cached = NULL;
+   dispatch_sync(cacheQueue, ^{
+      cached = (CGColorSpaceRef)CFDictionaryGetValue(cache, name);
+   });
+   if(cached)
+      return CGColorSpaceRetain(cached);
 
    const CFStringRef gray[] = { kCGColorSpaceGenericGray, kCGColorSpaceGenericGrayGamma2_2, kCGColorSpaceLinearGray,
                                 kCGColorSpaceExtendedGray, kCGColorSpaceExtendedLinearGray };
@@ -67,7 +83,7 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
                                kCGColorSpaceLinearSRGB, kCGColorSpaceExtendedSRGB, kCGColorSpaceExtendedLinearSRGB,
                                kCGColorSpaceDisplayP3, kCGColorSpaceExtendedLinearDisplayP3, kCGColorSpaceAdobeRGB1998,
                                kCGColorSpaceDCIP3, kCGColorSpaceITUR_709, kCGColorSpaceITUR_2020,
-                               kCGColorSpaceExtendedLinearITUR_2020, kCGColorSpaceITUR_2100_HLG, kCGColorSpaceITUR_2100_PQ };
+                               kCGColorSpaceExtendedLinearITUR_2020, kCGColorSpaceITUR_2100_HLG, kCGColorSpaceITUR_2100_PQ, kCGColorSpaceDisplayP3_PQ, kCGColorSpaceDisplayP3_HLG, kCGColorSpaceITUR_2020_sRGBGamma };
 
    CGColorSpaceRef space = NULL;
 
@@ -81,8 +97,15 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
    }
    if(!space && CFEqual(name, kCGColorSpaceGenericCMYK))
       space = O2ColorSpaceCreateDeviceCMYK();
-   if(space)
+   if(space) {
       objc_setAssociatedObject((id)space, &colorSpaceNameKey, (id)name, OBJC_ASSOCIATION_COPY);
+      dispatch_sync(cacheQueue, ^{
+         CGColorSpaceRef existing = (CGColorSpaceRef)CFDictionaryGetValue(cache, name);
+         if(!existing) {
+            CFDictionarySetValue(cache, name, CGColorSpaceRetain(space));
+         }
+      });
+   }
    return space;
 }
 

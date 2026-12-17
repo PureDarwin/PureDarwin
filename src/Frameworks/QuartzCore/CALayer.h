@@ -59,6 +59,10 @@ CA_EXPORT NSString *const kCAGravityResize;
 CA_EXPORT NSString *const kCAGravityResizeAspect;
 CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 
+typedef NSString *CALayerCornerCurve;
+CA_EXPORT CALayerCornerCurve const kCACornerCurveCircular;
+CA_EXPORT CALayerCornerCurve const kCACornerCurveContinuous;
+
 @interface CALayer : NSObject {
     CALayerContext *_context;
     CALayer *_superlayer;
@@ -108,7 +112,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
     CGPathRef _shadowPath;
 }
 
-+ layer;
++ (instancetype)layer;
 
 @property(readonly) CALayer *superlayer;
 @property(copy) NSArray *sublayers;
@@ -124,6 +128,8 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 @property BOOL opaque;
 @property(retain) id contents;
 @property CATransform3D transform;
+- (CGAffineTransform)affineTransform;
+- (void)setAffineTransform:(CGAffineTransform)m;
 @property CATransform3D sublayerTransform;
 
 @property(copy) NSString *minificationFilter;
@@ -146,6 +152,9 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 @property CAEdgeAntialiasingMask edgeAntialiasingMask;
 @property CGFloat cornerRadius;
 @property CACornerMask maskedCorners;
+@property (copy) CALayerCornerCurve cornerCurve;
+@property (nullable, copy) NSDictionary *actions;
+- (CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(nullable CALayer *)l;
 @property CGFloat zPosition;
 @property CGFloat borderWidth;
 @property CGRect contentsRect;
@@ -184,6 +193,7 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 - (void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index;
 - (void)insertSublayer:(CALayer *)layer below:(CALayer *)sibling;
 - (void)insertSublayer:(CALayer *)layer above:(CALayer *)sibling;
+@property BOOL wantsExtendedDynamicRangeContent;
 @end
 
 @interface NSObject (CALayerDelegate)
@@ -191,4 +201,13 @@ CA_EXPORT NSString *const kCAGravityResizeAspectFill;
 - (void)displayLayer:(CALayer *)layer;
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)context;
 
+@end
+
+@protocol CALayerDelegate <NSObject>
+@optional
+- (void)displayLayer:(CALayer *)layer;
+- (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)ctx;
+- (void)layerWillDraw:(CALayer *)layer;
+- (void)layoutSublayersOfLayer:(CALayer *)layer;
+- (nullable id)actionForLayer:(CALayer *)layer forKey:(NSString *)event;
 @end

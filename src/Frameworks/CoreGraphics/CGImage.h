@@ -50,7 +50,7 @@ enum {
 
 typedef unsigned CGBitmapInfo;
 
-typedef struct O2Image *CGImageRef;
+typedef struct CGImage *CGImageRef;
 
 COREGRAPHICS_EXPORT CGImageRef CGImageRetain(CGImageRef image);
 COREGRAPHICS_EXPORT void CGImageRelease(CGImageRef image);
@@ -83,3 +83,21 @@ COREGRAPHICS_EXPORT CGColorRenderingIntent CGImageGetRenderingIntent(CGImageRef 
 
 COREGRAPHICS_EXPORT bool CGImageIsMask(CGImageRef self);
 COREGRAPHICS_EXPORT CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self);
+
+typedef enum CGImageByteOrderInfo {
+    kCGImageByteOrderMask     = 0x7000,
+    kCGImageByteOrderDefault  = (0 << 12),
+    kCGImageByteOrder16Little = (1 << 12),
+    kCGImageByteOrder32Little = (2 << 12),
+    kCGImageByteOrder16Big    = (3 << 12),
+    kCGImageByteOrder32Big    = (4 << 12),
+} CGImageByteOrderInfo;
+
+typedef enum CGImagePixelFormatInfo {
+    kCGImagePixelFormatMask      = 0xF0000,
+    kCGImagePixelFormatPacked    = (0 << 16),
+    kCGImagePixelFormatRGB555    = (1 << 16),
+    kCGImagePixelFormatRGB565    = (2 << 16),
+    kCGImagePixelFormatRGB101010 = (3 << 16),
+    kCGImagePixelFormatRGBCIF10  = (4 << 16),
+} CGImagePixelFormatInfo;

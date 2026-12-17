@@ -205,6 +205,11 @@ static BOOL makeNames(CAGLESTarget *target) {
     f->TexImage2D(O2GL_TEXTURE_2D,0,O2GL_RGBA8,width,height,0,GL_RGBA,O2GL_UNSIGNED_BYTE,NULL);
    f->TexParameteri(O2GL_TEXTURE_2D,O2GL_TEXTURE_MIN_FILTER,O2GL_NEAREST);
    f->TexParameteri(O2GL_TEXTURE_2D,O2GL_TEXTURE_MAG_FILTER,O2GL_NEAREST);
+   // export before attaching to the FBO: Mesa/virgl can reallocate the backing storage on first dma-buf export
+   if(O2GLESDeviceExportTexture(es.device,target->color,&target->dmabuf)){
+    static unsigned long long serial;
+    target->dmabufID=++serial;
+   }
    f->GenRenderbuffers(1,&target->depthStencil);
    f->BindRenderbuffer(O2GL_RENDERBUFFER,target->depthStencil);
    f->RenderbufferStorageMultisample(O2GL_RENDERBUFFER,0,O2GL_DEPTH24_STENCIL8,width,height);

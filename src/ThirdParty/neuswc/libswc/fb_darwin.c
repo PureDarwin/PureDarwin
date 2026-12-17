@@ -649,6 +649,165 @@ boot_progress_done(void)
 	(void)sysctlbyname("kern.progressmeterenable", NULL, NULL, &off, sizeof(off));
 }
 
+// the mode displaymode filed for this display (Settings files it there through the settings service), put
+// back here before the first frame, so the compositor starts at it and does not race displaymode apply
+#define SAVED_MODES_PATH "/Library/Preferences/org.puredarwin.displaymode.plist"
+
+static uint32_t
+dict_number(CFDictionaryRef dict, CFStringRef key)
+{
+	CFTypeRef value = CFDictionaryGetValue(dict, key);
+	uint32_t n = 0;
+
+	if (value && CFGetTypeID(value) == CFNumberGetTypeID())
+		CFNumberGetValue(value, kCFNumberSInt32Type, &n);
+	return n;
+}
+
+static void
+property_cstring(io_service_t service, CFStringRef key, char *out, size_t len)
+{
+	CFTypeRef value = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
+
+	out[0] = 0;
+	if (value && CFGetTypeID(value) == CFStringGetTypeID())
+		CFStringGetCString(value, out, (CFIndex)len, kCFStringEncodingUTF8);
+	if (value)
+		CFRelease(value);
+}
+
+// as displaymode files a display: the EDID's maker, product and serial, else driver:connector
+static void
+saved_mode_key(io_service_t service, char *out, size_t len)
+{
+	CFTypeRef edid = IORegistryEntryCreateCFProperty(service, CFSTR("IODisplayEDID"), kCFAllocatorDefault, 0);
+
+	out[0] = 0;
+	if (edid && CFGetTypeID(edid) == CFDataGetTypeID() && CFDataGetLength(edid) >= 128) {
+		const uint8_t *e = CFDataGetBytePtr(edid);
+		uint16_t mfg = (uint16_t)(e[8] << 8 | e[9]);
+
+		snprintf(out, len, "%c%c%c-%04x-%08x", '@' + ((mfg >> 10) & 0x1f), '@' + ((mfg >> 5) & 0x1f),
+		         '@' + (mfg & 0x1f), e[10] | e[11] << 8,
+		         (unsigned)(e[12] | e[13] << 8 | e[14] << 16 | (uint32_t)e[15] << 24));
+	}
+	if (edid)
+		CFRelease(edid);
+	if (out[0] == 0) {
+		io_name_t cls = "";
+		char connector[48];
+
+		IOObjectGetClass(service, cls);
+		property_cstring(service, CFSTR("PDDisplayConnectorName"), connector, sizeof(connector));
+		if (connector[0] == 0)
+			property_cstring(service, CFSTR("PDDisplayConnectorType"), connector, sizeof(connector));
+		snprintf(out, len, "%s:%s", cls, connector[0] ? connector : "0");
+	}
+}
+
+static CFDictionaryRef
+copy_saved_modes(void)
+{
+	FILE *f = fopen(SAVED_MODES_PATH, "rb");
+	uint8_t buf[65536];
+	size_t n;
+	CFDataRef data;
+	CFPropertyListRef plist;
+
+	if (!f)
+		return NULL;
+	n = fread(buf, 1, sizeof(buf), f);
+	fclose(f);
+	if (n == 0 || n == sizeof(buf) || !(data = CFDataCreate(kCFAllocatorDefault, buf, (CFIndex)n)))
+		return NULL;
+	plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL);
+	CFRelease(data);
+	if (plist && CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
+		CFRelease(plist);
+		plist = NULL;
+	}
+	return plist;
+}
+
+// the mode ID with this size and refresh, or the fastest of that size: from PDDisplayModes, which has
+// the refresh rates, else from the pixel information of each mode the framebuffer lists
+static int64_t
+find_saved_mode(uint32_t width, uint32_t height, uint32_t mhz)
+{
+	CFTypeRef modes = IORegistryEntryCreateCFProperty(darwin_fb.service, CFSTR("PDDisplayModes"), kCFAllocatorDefault, 0);
+	int64_t found = -1;
+	uint32_t found_mhz = 0;
+
+	if (modes && CFGetTypeID(modes) == CFArrayGetTypeID()) {
+		for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) {
+			CFDictionaryRef m = CFArrayGetValueAtIndex(modes, i);
+
+			if (CFGetTypeID(m) != CFDictionaryGetTypeID() || dict_number(m, CFSTR("Width")) != width ||
+			    dict_number(m, CFSTR("Height")) != height)
+				continue;
+			if (dict_number(m, CFSTR("RefreshMilliHz")) == mhz) {
+				found = dict_number(m, CFSTR("ID"));
+				break;
+			}
+			if (found < 0 || dict_number(m, CFSTR("RefreshMilliHz")) > found_mhz) {
+				found = dict_number(m, CFSTR("ID"));
+				found_mhz = dict_number(m, CFSTR("RefreshMilliHz"));
+			}
+		}
+		CFRelease(modes);
+		return found;
+	}
+	if (modes)
+		CFRelease(modes);
+
+	struct fb_mode listed[64];
+	int count = framebuffer_modes(listed, 64);
+
+	for (int i = 0; i < count; i++)
+		if (listed[i].width == width && listed[i].height == height)
+			return listed[i].id;
+	return -1;
+}
+
+static void
+apply_saved_mode(void)
+{
+	CFDictionaryRef saved = copy_saved_modes(), all, entry;
+	CFStringRef key_string;
+	char key[64];
+	uint64_t current[2] = {0, 0};
+	uint32_t current_count = 2;
+
+	if (!saved)
+		return;
+	saved_mode_key(darwin_fb.service, key, sizeof(key));
+	all = CFDictionaryGetValue(saved, CFSTR("Displays"));
+	key_string = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+	entry = all && key_string && CFGetTypeID(all) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(all, key_string) : NULL;
+	if (key_string)
+		CFRelease(key_string);
+	if (entry && CFGetTypeID(entry) == CFDictionaryGetTypeID()) {
+		uint32_t width = dict_number(entry, CFSTR("Width")), height = dict_number(entry, CFSTR("Height"));
+		int64_t id = find_saved_mode(width, height, dict_number(entry, CFSTR("RefreshMilliHz")));
+
+		if (id <= 0) {
+			fb_note("neuswc: %s no longer offers its saved %ux%u, left as it is\n", key, width, height);
+		} else if (IOConnectCallScalarMethod(darwin_fb.connection, kIOFBGetCurrentDisplayModeSelector,
+		                                     NULL, 0, current, &current_count) == KERN_SUCCESS &&
+		           current[0] == (uint64_t)id) {
+			fb_note("neuswc: %s is already in its saved %ux%u\n", key, width, height);
+		} else {
+			uint64_t mode[2] = {(uint64_t)id, 0};
+			kern_return_t kr = IOConnectCallScalarMethod(darwin_fb.connection, kIOFBSetDisplayModeSelector,
+			                                             mode, 2, NULL, NULL);
+
+			fb_note("neuswc: %s to its saved %ux%u, mode %lld: %s\n", key, width, height, (long long)id,
+			        kr == KERN_SUCCESS ? "done" : "refused");
+		}
+	}
+	CFRelease(saved);
+}
+
 bool
 framebuffer_initialize(struct swc_fb *fb)
 {
@@ -716,6 +875,8 @@ framebuffer_initialize(struct swc_fb *fb)
 			break;
 		}
 		if (!selected) { ERROR("Requested display mode is not supported\n"); goto error; }
+	} else {
+		apply_saved_mode();
 	}
 	result = IOConnectCallScalarMethod(darwin_fb.connection,
 	                                   kIOFBGetCurrentDisplayModeSelector,
@@ -829,8 +990,14 @@ framebuffer_present(struct swc_fb *fb)
 				fb->pixels = pixels;
 				fb->pitch = (size_t)fb->width * sizeof(*pixels);
 			}
-			fprintf(stderr, "neuswc: the display is now %ux%u, the screen keeps %ux%u until a mode switch\n",
+			fprintf(stderr, "neuswc: the display is now %ux%u, the screen follows from %ux%u\n",
 			        fb->width, fb->height, width, height);
+			// another client switched the mode, displaymode at boot or Settings, the screen takes the new size
+			uint64_t now[2] = {0, 0};
+			uint32_t now_count = 2;
+			if (IOConnectCallScalarMethod(darwin_fb.connection, kIOFBGetCurrentDisplayModeSelector,
+			                              NULL, 0, now, &now_count) == KERN_SUCCESS && now_count >= 1)
+				fb_display_mode_changed((uint32_t)now[0]);
 			return false;
 		}
 		return darwin_fb.buffers[0] && darwin_fb.buffers[1] ? present_flipped(fb) : framebuffer_present(fb);

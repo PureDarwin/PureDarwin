@@ -313,3 +313,7 @@ COREGRAPHICS_EXPORT CFTypeID CGDisplayStreamGetTypeID(void);
 COREGRAPHICS_EXPORT CFTypeID CGDisplayStreamUpdateGetTypeID(void);
 
 
+
+#import <CoreFoundation/CFUUID.h>
+typedef CGError CGDisplayErr;
+COREGRAPHICS_EXPORT CFUUIDRef CGDisplayCreateUUIDFromDisplayID(CGDirectDisplayID display);

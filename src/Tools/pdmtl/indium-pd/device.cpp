@@ -640,9 +640,8 @@ namespace IndiumPD {
 			return s | 15u << 28;
 		auto &c = _desc.colorAttachments[i];
 		s |= (uint32_t)c.writeMask << 28;
-		// dual-source factors have no packed form: those attachments store unblended
-		if (c.blendingEnabled && (size_t)c.sourceRGBBlendFactor <= 14 && (size_t)c.destinationRGBBlendFactor <= 14 &&
-		    (size_t)c.sourceAlphaBlendFactor <= 14 && (size_t)c.destinationAlphaBlendFactor <= 14) {
+		if (c.blendingEnabled && (size_t)c.sourceRGBBlendFactor <= 18 && (size_t)c.destinationRGBBlendFactor <= 18 &&
+		    (size_t)c.sourceAlphaBlendFactor <= 18 && (size_t)c.destinationAlphaBlendFactor <= 18) {
 			s |= 2u | (uint32_t)c.sourceRGBBlendFactor << 2 | (uint32_t)c.destinationRGBBlendFactor << 7;
 			s |= (uint32_t)c.sourceAlphaBlendFactor << 12 | (uint32_t)c.destinationAlphaBlendFactor << 17;
 			s |= (uint32_t)c.rgbBlendOperation << 22 | (uint32_t)c.alphaBlendOperation << 25;

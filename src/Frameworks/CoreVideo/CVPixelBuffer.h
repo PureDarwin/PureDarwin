@@ -1,3 +1,4 @@
+#pragma once
 // SPDX-License-Identifier: MIT
 // CVBuffer attachments, CVImageBuffer color keys and CVPixelBuffer over memory or an IOSurface
 #ifndef __COREVIDEO_CVPIXELBUFFER__
@@ -46,6 +47,11 @@ enum {
     kCVPixelFormatType_4444AYpCbCr16 = 'y416',
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange = 'x420',
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange = 'xf20',
+    kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange = 'x422',
+    kCVPixelFormatType_422YpCbCr10BiPlanarFullRange = 'xf22',
+    kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange = 'x444',
+    kCVPixelFormatType_444YpCbCr10BiPlanarFullRange = 'xf44',
+    kCVPixelFormatType_420YpCbCr8VideoRange_8A_TriPlanar = 'v0a8',
     kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange = '422v',
     kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange = '444v',
     kCVPixelFormatType_64RGBAHalf = 'RGhA',
@@ -100,6 +106,9 @@ COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_SMPTE_240M_1995;
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferYCbCrMatrix_ITU_R_2020;
 
 COREVIDEO_EXPORT CFStringRef CVColorPrimariesGetStringForIntegerCodePoint(int32_t codePoint);
+COREVIDEO_EXPORT int32_t CVColorPrimariesGetIntegerCodePointForString(CFStringRef colorPrimariesString);
+COREVIDEO_EXPORT int32_t CVTransferFunctionGetIntegerCodePointForString(CFStringRef transferFunctionString);
+COREVIDEO_EXPORT int32_t CVYCbCrMatrixGetIntegerCodePointForString(CFStringRef yCbCrMatrixString);
 COREVIDEO_EXPORT CFStringRef CVTransferFunctionGetStringForIntegerCodePoint(int32_t codePoint);
 COREVIDEO_EXPORT CFStringRef CVYCbCrMatrixGetStringForIntegerCodePoint(int32_t codePoint);
 COREVIDEO_EXPORT const CFStringRef kCVImageBufferMasteringDisplayColorVolumeKey;
