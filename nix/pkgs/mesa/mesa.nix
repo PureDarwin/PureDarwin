@@ -355,6 +355,10 @@ open(p, "w").write(s.replace("#elif defined(_WIN32)", darwin, 1))
     substituteInPlace src/intel/vulkan/anv_physical_device.c \
       --replace-fail "if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)" \
                      "if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))"
+    # Skip opening non-Intel, non-virtio PCI DRM nodes in ANV (Mesa 26.1 opens before checking vendor_id)
+    substituteInPlace src/intel/vulkan/anv_physical_device.c \
+      --replace-fail "fd = open(path, O_RDWR | O_CLOEXEC);" \
+                     "if (!(drm_device->available_nodes & (1 << DRM_NODE_RENDER)) || (drm_device->bustype == DRM_BUS_PCI && drm_device->deviceinfo.pci->vendor_id != 0x8086 && drm_device->deviceinfo.pci->vendor_id != 0x1af4)) return VK_ERROR_INCOMPATIBLE_DRIVER; fd = open(path, O_RDWR | O_CLOEXEC);"
     # Mach-O uses LC_UUID in src/util/build_id.c instead of ELF dl_iterate_phdr
     substituteInPlace meson.build \
       --replace-fail "elif with_intel_vk or with_intel_hasvk" \
