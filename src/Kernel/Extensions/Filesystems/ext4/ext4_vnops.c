@@ -312,6 +312,12 @@ ext4_set_bsd_flags(struct ext4node *ep, uint32_t flags)
 	uint32_t f = le32(ep->e_raw.i_flags) & ~(EXT4_IMMUTABLE_FL | EXT4_APPEND_FL | EXT4_NODUMP_FL);
 	uint32_t extra = flags & ~EXT4_NATIVE_BSD_FLAGS;
 
+	// ext4 keeps no decmpfs data, so a file can't become HFS-compressed here. Saying no is how
+	// libarchive and ditto learn the volume has no compression and write the data plainly,
+	// taking the flag would leave a file whose contents they put in a resource fork
+	if ((flags & UF_COMPRESSED) && !(ext4_bsd_flags(ep) & UF_COMPRESSED))
+		return ENOTSUP;
+
 	if (flags & SF_IMMUTABLE)
 		f |= EXT4_IMMUTABLE_FL;
 	if (flags & SF_APPEND)
