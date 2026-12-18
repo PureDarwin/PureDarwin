@@ -149,6 +149,8 @@ static struct {
 	uint32_t scheduled_updates;
 
 	bool updating;
+	// compositor_damage_all() came during an update, whose end clears the damage and the schedule
+	bool damage_all_after_update;
 	struct wl_global *global;
 	bool initialized;
 
@@ -899,6 +901,11 @@ compositor_damage_all(void)
 	struct screen *screen;
 
 	if (!compositor.initialized) {
+		return;
+	}
+
+	if (compositor.updating) {
+		compositor.damage_all_after_update = true;
 		return;
 	}
 
@@ -2180,6 +2187,11 @@ perform_update(void *data)
 	pixman_region32_clear(&compositor.damage);
 	compositor.scheduled_updates &= ~updates;
 	compositor.updating = false;
+
+	if (compositor.damage_all_after_update) {
+		compositor.damage_all_after_update = false;
+		compositor_damage_all();
+	}
 }
 
 // the window whose title strip is under the point, if nothing above it covers the point
@@ -2387,6 +2399,7 @@ compositor_initialize(void)
 	compositor.scheduled_updates = 0;
 	compositor.pending_flips = 0;
 	compositor.updating = false;
+	compositor.damage_all_after_update = false;
 	compositor.zoom = 1.0f;
 	compositor.zoom_buffer = NULL;
 	if (!decor_initialize()) {
