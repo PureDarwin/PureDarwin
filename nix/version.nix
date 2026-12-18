@@ -5,7 +5,7 @@
 # build:   the macOS build that goes with it
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 {
-  release = "2026.12";
+  release = "2026.12.1";
   version = "26.5";
   build = "25F74";
 }
