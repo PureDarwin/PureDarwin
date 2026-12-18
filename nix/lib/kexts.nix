@@ -189,6 +189,8 @@ in
   { name = "PDUZ801LED.kext"; dir = "PDUZ801LED"; arches = arm; kc = [ ]; }
   { name = "PDAdreno.kext"; dir = "PDAdreno"; arches = arm; kc = [ ]; }
   { name = "PDQcomWCNSS.kext"; dir = "PDQcomWCNSS"; arches = arm; kc = [ ]; }
+  # the x13s's video decoder (H.264, HEVC and VP9 for pdirisdec and VideoToolbox), in the sc8280xp collection only
+  { name = "PDQcomIris.kext"; dir = "PDQcomIris"; arches = arm; kc = [ ]; }
   { name = "PDFBSDwcn36xx.kext"; dir = "PDFBSDwcn36xx"; headers = [ "IO80211Family" "IONetworkingFamily" "IOPCIFamily" ];
     extra = fbsdkpi; arches = arm; kc = [ ]; }
   { name = "PDPowerVR.kext"; dir = "PDPowerVR"; headers = [ "PDSun60iDisplay" ]; arches = arm; }

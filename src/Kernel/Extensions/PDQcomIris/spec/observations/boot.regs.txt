@@ -1,0 +1,444 @@
+38.846768 R 0x0abf0d18 0x282001
+38.856356 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=1000 peak_bw=0
+38.856358 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=1000 p
+38.856360 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=1000 pe
+38.856361 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=1000 peak
+38.856438 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=15000000 peak_bw=0 a
+38.856440 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=15000000 peak_bw
+38.856440 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=15000000 peak_bw=0 
+38.856443 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=15000000 peak_bw=0 agg
+38.856444 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=15000000 peak_bw=0 agg_
+38.856446 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=15000000 peak_bw=0 agg_avg=
+38.856716 clk_rate_request_start video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (6400000)
+38.856718 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (19200000)
+38.856722 R 0x0abf0d54 0x2
+38.856723 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+38.856726 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+38.856727 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+38.856727 clk_rate_request_done video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (560000000)
+38.856727 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (19200000)
+38.856728 R 0x0abf0d54 0x2
+38.856728 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+38.856729 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+38.856729 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+38.856729 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+38.856729 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+38.856731 clk_rate_request_start video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+38.856732 clk_rate_request_done video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+38.856745 R 0x0abf0c54 0x1
+38.856757 R 0x0abf0d54 0x2
+38.856764 clk_set_rate video_pll0 1680000000
+38.856766 R 0x0abf0430 0x25
+38.856766 W 0x0abf0430 0x57
+38.856768 W 0x0abf046c 0x8000
+38.856769 R 0x0abf042c 0x800004
+38.856770 W 0x0abf042c 0x804004
+38.856773 R 0x0abf042c 0x806004
+            ... repeated 1 more times, until 38.856774
+38.856775 W 0x0abf042c 0x802004
+38.856777 R 0x0abf042c 0x800004
+38.856778 R 0x0abf0464 0x0
+38.856879 clk_set_rate_complete video_pll0 1680000000
+38.856881 R 0x0abf0430 0x57
+38.856882 R 0x0abf046c 0x8000
+38.856886 clk_set_parent video_cc_mvs0_clk_src video_pll0
+38.856888 clk_set_parent_complete video_cc_mvs0_clk_src video_pll0
+38.856888 clk_set_rate video_cc_mvs0_clk_src 1680000000
+38.856888 clk_set_rate_complete video_cc_mvs0_clk_src 1680000000
+38.856890 clk_set_rate video_cc_mvs0c_div2_div_clk_src 840000000
+38.856891 clk_set_rate_complete video_cc_mvs0c_div2_div_clk_src 840000000
+38.856892 R 0x0abf0c54 0x1
+38.856893 clk_set_rate video_cc_mvs0c_clk 840000000
+38.856893 clk_set_rate_complete video_cc_mvs0c_clk 840000000
+38.856894 clk_set_rate video_cc_mvs0_div_clk_src 560000000
+38.856894 clk_set_rate_complete video_cc_mvs0_div_clk_src 560000000
+38.856896 R 0x0abf0d54 0x2
+38.856897 clk_set_rate video_cc_mvs0_clk 560000000
+38.856897 clk_set_rate_complete video_cc_mvs0_clk 560000000
+38.856906 R 0x0abf0bf8 0x282001
+38.856906 W 0x0abf0bf8 0x282000
+38.856908 R 0x0abf0bf8 0x8282000
+            ... repeated 12 more times, until 38.856921
+38.856922 R 0x0abf0bf8 0x20282000
+38.856923 R 0x0abf0bf8 0x68282000
+            ... repeated 6 more times, until 38.856930
+38.856931 R 0x0abf0bf8 0xf8282000
+            ... repeated 1 more times, until 38.856933
+38.856933 W 0x0abf0bf8 0xf8282800
+38.857562 R 0x0abf0c34 0x80000220
+38.857562 W 0x0abf0c34 0x80000224
+38.857564 R 0x0abf0c34 0x80000224
+            ... repeated 1 more times, until 38.858069
+38.858070 W 0x0abf0c34 0x80000220
+38.858072 R 0x0abf0c34 0x80000220
+38.858077 clk_prepare gcc_video_axi0_clk
+38.858078 clk_prepare_complete gcc_video_axi0_clk
+38.858079 clk_enable gcc_video_axi0_clk
+38.858081 clk_enable_complete gcc_video_axi0_clk
+38.858086 clk_prepare video_pll0
+38.858088 R 0x0abf042c 0x800004
+38.858089 R 0x0abf0438 0x1
+38.858090 R 0x0abf042c 0x800004
+38.858091 R 0x0abf0464 0x0
+38.858092 R 0x0abf042c 0x800004
+38.858092 W 0x0abf0464 0x1
+38.858094 R 0x0abf042c 0x800004
+            ... repeated 2 more times, until 38.858097
+38.858099 R 0x0abf042c 0x800804
+            ... repeated 1 more times, until 38.858101
+38.858104 R 0x0abf042c 0x80801804
+38.858105 R 0x0abf0438 0x1
+38.858105 W 0x0abf0438 0x7
+38.858107 R 0x0abf042c 0x80801804
+38.858107 W 0x0abf042c 0x80801805
+38.858109 R 0x0abf0438 0x7
+38.858110 R 0x0abf042c 0x80801805
+38.858110 W 0x0abf042c 0x80801804
+38.858112 R 0x0abf0438 0x7
+38.858112 W 0x0abf0438 0x0
+38.858113 W 0x0abf0464 0x0
+38.858113 clk_prepare_complete video_pll0
+38.858114 clk_prepare video_cc_mvs0_clk_src
+38.858115 clk_prepare_complete video_cc_mvs0_clk_src
+38.858115 clk_prepare video_cc_mvs0c_div2_div_clk_src
+38.858116 clk_prepare_complete video_cc_mvs0c_div2_div_clk_src
+38.858116 clk_prepare video_cc_mvs0c_clk
+38.858116 clk_prepare_complete video_cc_mvs0c_clk
+38.858116 clk_enable video_pll0
+38.858117 R 0x0abf0438 0x0
+38.858118 R 0x0abf042c 0x800804
+38.858119 R 0x0abf0464 0x0
+38.858120 R 0x0abf042c 0x800804
+38.858120 W 0x0abf0464 0x1
+38.858123 R 0x0abf042c 0x800804
+            ... repeated 3 more times, until 38.858129
+38.858131 R 0x0abf042c 0x80801804
+38.858132 R 0x0abf0438 0x0
+38.858132 W 0x0abf0438 0x7
+38.858134 R 0x0abf042c 0x80801804
+38.858135 W 0x0abf042c 0x80801805
+38.858135 clk_enable_complete video_pll0
+38.858136 clk_enable video_cc_mvs0_clk_src
+38.858138 R 0x0abf0b94 0x80000000
+38.858138 W 0x0abf0b94 0x80000002
+38.858140 R 0x0abf0b94 0x2
+38.858140 W 0x0abf0b98 0x101
+38.858142 R 0x0abf0b94 0x12
+38.858142 W 0x0abf0b94 0x13
+38.858144 R 0x0abf0b94 0x3
+38.858146 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 38.858147
+38.858147 W 0x0abf0b94 0x0
+38.858147 clk_enable_complete video_cc_mvs0_clk_src
+38.858148 clk_enable video_cc_mvs0c_div2_div_clk_src
+38.858149 clk_enable_complete video_cc_mvs0c_div2_div_clk_src
+38.858149 clk_enable video_cc_mvs0c_clk
+38.858150 R 0x0abf0c34 0x80000220
+38.858150 W 0x0abf0c34 0x80000221
+38.858152 R 0x0abf0c34 0x221
+38.858152 clk_enable_complete video_cc_mvs0c_clk
+38.858156 R 0x0abf0d18 0x282001
+38.858156 W 0x0abf0d18 0x282000
+38.858158 R 0x0abf0d18 0x8282000
+            ... repeated 12 more times, until 38.858171
+38.858172 R 0x0abf0d18 0x10282000
+            ... repeated 1 more times, until 38.858173
+38.858174 R 0x0abf0d18 0x68282000
+            ... repeated 1 more times, until 38.858175
+38.858177 R 0x0abf0d18 0xf8282000
+            ... repeated 1 more times, until 38.858179
+38.858179 W 0x0abf0d18 0xf8282800
+38.858182 clk_prepare video_cc_mvs0_div_clk_src
+38.858182 clk_prepare_complete video_cc_mvs0_div_clk_src
+38.858182 clk_prepare video_cc_mvs0_clk
+38.858182 clk_prepare_complete video_cc_mvs0_clk
+38.858183 clk_enable video_cc_mvs0_div_clk_src
+38.858183 clk_enable_complete video_cc_mvs0_div_clk_src
+38.858183 clk_enable video_cc_mvs0_clk
+38.858184 R 0x0abf0d34 0x220
+38.858184 W 0x0abf0d34 0x221
+38.858186 R 0x0abf0d34 0x221
+            ... repeated 1 more times, until 38.858187
+38.858187 clk_enable_complete video_cc_mvs0_clk
+38.858188 W 0x0aab0088 0x0
+38.858189 R 0x0aab0010 0x7f
+38.858189 W 0x0aab0010 0x73
+38.866031 smc a0=0x42000201 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x0
+38.866519 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.866521 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190023c
+38.867513 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.867514 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190023d
+38.868513 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.868514 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190023e
+38.869504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.869504 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190023f
+38.870502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.870502 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900240
+38.871511 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.871511 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900241
+38.872508 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.872508 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900242
+38.873503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.873504 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900243
+38.874503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.874505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900244
+38.875505 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.875505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900245
+38.876502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.876503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900246
+38.877502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.877503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900247
+38.878501 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.878501 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900248
+38.879502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.879502 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900249
+38.880504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.880507 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024a
+38.881504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.881505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024b
+38.882504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.882505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024c
+38.883502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.883505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024d
+38.884505 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.884506 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024e
+38.885503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.885503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190024f
+38.886503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.886505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900250
+38.887506 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.887506 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900251
+38.888502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.888503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900252
+38.889502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.889502 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900253
+38.890502 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.890504 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900254
+38.891505 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.891506 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900255
+38.892506 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.892506 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900256
+38.893507 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.893507 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900257
+38.894504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.894507 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900258
+38.895505 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.895505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900259
+38.896503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.896503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025a
+38.897503 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.897503 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025b
+38.898504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.898505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025c
+38.899504 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.899504 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025d
+38.900505 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.900505 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025e
+38.900566 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.900572 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x6190025f
+38.901520 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.901522 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900260
+38.902513 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.902515 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900261
+38.903501 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.903501 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900262
+38.904506 smcret r0=0x1 r1=0x82 r2=0x9 r3=0xeb712000
+38.904507 smc a0=0x1 a1=0x82 a2=0x9 a3=0xeb712000 a4=0x0 a5=0x0 a6=0x61900263
+38.904784 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+38.905375 smc a0=0x42000202 a1=0x3 a2=0x9 a3=0x86700000 a4=0x500000 a5=0x0 a6=0x0
+38.905503 smcret r0=0x1 r1=0x3 r2=0x9 r3=0x86700000
+38.905504 smc a0=0x1 a1=0x3 a2=0x9 a3=0x86700000 a4=0x500000 a5=0x0 a6=0x61900264
+38.905783 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+38.906481 smc a0=0x42000205 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x0
+38.907506 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.907507 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x61900265
+38.908504 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.908505 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x61900266
+38.909503 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.909506 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x61900267
+38.910521 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.910521 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x61900268
+38.911505 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.911505 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x61900269
+38.912506 smcret r0=0x1 r1=0x1 r2=0x9 r3=0x0
+38.912507 smc a0=0x1 a1=0x1 a2=0x9 a3=0x0 a4=0x0 a5=0x0 a6=0x6190026a
+38.913732 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+38.913777 smc a0=0x42000c08 a1=0x4 a2=0x0 a3=0x25800000 a4=0x1000000 a5=0x24800000 a6=0x0
+38.913802 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+38.913804 W 0x0aaa0064 0xdfc00000
+38.913804 W 0x0aaa0068 0x400000
+38.913805 W 0x0aaa0054 0xdfc00000
+38.913806 W 0x0aaa0050 0x1
+38.913806 W 0x0aaa005c 0xdfbff000
+38.913807 W 0x0aaa0048 0x1
+38.913808 W 0x0aaa0058 0x1
+38.913809 R 0x0aaa004c 0x0
+            ... repeated 106 more times, until 38.925003
+38.925028 irq_handler_entry irq=335 name=iris
+38.925107 R 0x0aaa004c 0x40000001
+38.925210 W 0x0aaa0148 0x1
+38.925210 W 0x0aaa0168 0x0
+38.925214 W 0x0aaa0160 0x3
+38.925214 W 0x0aaa0160 0x2
+38.925215 W 0x0aaa0160 0x0
+38.925222 R 0x0abf0d18 0xf8282800
+38.925222 W 0x0abf0d18 0xf8282802
+38.925227 W 0x0aaa0150 0x1
+            ... repeated 2 more times, until 38.925230
+38.925256 R 0x0aab000c 0x4
+38.925256 W 0x0aaa001c 0x1
+38.925319 irq_handler_entry irq=335 name=iris
+38.925328 R 0x0aab000c 0x4
+38.925328 W 0x0aaa001c 0x1
+38.925344 irq_handler_entry irq=335 name=iris
+38.925353 R 0x0aab000c 0x4
+38.925353 W 0x0aaa001c 0x1
+40.465605 R 0x0aaa004c 0x40000001
+40.465607 R 0x0aac0010 0x1
+40.465610 W 0x0aaa0150 0x1
+40.465612 R 0x0aaa004c 0x40000001
+40.465871 R 0x0aaa004c 0x101
+40.465873 R 0x0aac0010 0x1
+40.465885 smc a0=0x4200010a a1=0x2 a2=0x0 a3=0x0 a4=0x0 a5=0x0 a6=0x0
+40.466067 smcret r0=0x0 r1=0x0 r2=0x0 r3=0x0
+40.466078 clk_rate_request_start video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (560000000)
+40.466081 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+40.466086 R 0x0abf0d54 0x2
+40.466089 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+40.466094 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+40.466094 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+40.466095 clk_rate_request_done video_cc_mvs0_clk min 0 max 18446744073709551615, parent video_cc_mvs0_div_clk_src (240000000)
+40.466096 clk_rate_request_start video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (1680000000)
+40.466098 R 0x0abf0d54 0x2
+40.466099 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+40.466101 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+40.466102 clk_rate_request_done video_cc_mvs0_div_clk_src min 0 max 18446744073709551615, parent video_cc_mvs0_clk_src (720000000)
+40.466102 clk_rate_request_start video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (1680000000)
+40.466103 clk_rate_request_done video_cc_mvs0_clk_src min 0 max 18446744073709551615, parent video_pll0 (720000000)
+40.466106 clk_rate_request_start video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+40.466108 clk_rate_request_done video_pll0 min 0 max 18446744073709551615, parent bi_tcxo (19200000)
+40.466115 R 0x0abf0b98 0x101
+40.466121 R 0x0abf0c54 0x1
+40.466128 R 0x0abf0d54 0x2
+40.466132 R 0x0abf0c54 0x1
+40.466136 R 0x0abf0d54 0x2
+40.466141 clk_set_rate video_pll0 720000000
+40.466144 R 0x0abf0430 0x57
+40.466145 W 0x0abf0430 0x25
+40.466147 W 0x0abf046c 0x8000
+40.466149 R 0x0abf042c 0x80801805
+40.466150 W 0x0abf042c 0x80805805
+40.466155 R 0x0abf042c 0x806805
+            ... repeated 1 more times, until 40.466157
+40.466158 W 0x0abf042c 0x802805
+40.466162 R 0x0abf042c 0x80801805
+40.466163 R 0x0abf0464 0x1
+40.466167 R 0x0abf042c 0x80801805
+            ... repeated 1 more times, until 40.466168
+40.466269 clk_set_rate_complete video_pll0 720000000
+40.466273 R 0x0abf0430 0x25
+40.466275 R 0x0abf046c 0x8000
+40.466279 clk_set_rate video_cc_mvs0_clk_src 720000000
+40.466282 R 0x0abf0b94 0x0
+40.466283 W 0x0abf0b94 0x2
+40.466286 R 0x0abf0b94 0x2
+40.466288 R 0x0abf0b98 0x101
+40.466290 W 0x0abf0b98 0x101
+40.466292 R 0x0abf0b94 0x12
+40.466293 W 0x0abf0b94 0x13
+40.466295 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 40.466297
+40.466298 W 0x0abf0b94 0x0
+40.466299 clk_set_rate_complete video_cc_mvs0_clk_src 720000000
+40.466302 R 0x0abf0b98 0x101
+40.466305 clk_set_rate video_cc_mvs0c_div2_div_clk_src 360000000
+40.466306 clk_set_rate_complete video_cc_mvs0c_div2_div_clk_src 360000000
+40.466309 R 0x0abf0c54 0x1
+40.466312 clk_set_rate video_cc_mvs0c_clk 360000000
+40.466313 clk_set_rate_complete video_cc_mvs0c_clk 360000000
+40.466317 clk_set_rate video_cc_mvs0_div_clk_src 240000000
+40.466317 clk_set_rate_complete video_cc_mvs0_div_clk_src 240000000
+40.466320 R 0x0abf0d54 0x2
+40.466324 clk_set_rate video_cc_mvs0_clk 240000000
+40.466324 clk_set_rate_complete video_cc_mvs0_clk 240000000
+40.466386 R 0x0abf0d18 0x282802
+40.466387 W 0x0abf0d18 0x282800
+40.466392 R 0x0abf0d18 0x8282800
+            ... repeated 6 more times, until 40.466403
+40.466404 R 0x0abf0d18 0x10282800
+40.466406 R 0x0abf0d18 0x68282800
+            ... repeated 2 more times, until 40.466410
+40.466411 R 0x0abf0d18 0xf8282800
+40.466417 clk_disable video_cc_mvs0_clk
+40.466420 R 0x0abf0d34 0x221
+40.466421 W 0x0abf0d34 0x220
+40.466423 R 0x0abf0d34 0x220
+40.466435 clk_disable_complete video_cc_mvs0_clk
+40.466436 clk_disable video_cc_mvs0_div_clk_src
+40.466436 clk_disable_complete video_cc_mvs0_div_clk_src
+40.466439 clk_unprepare video_cc_mvs0_clk
+40.466440 clk_unprepare_complete video_cc_mvs0_clk
+40.466441 clk_unprepare video_cc_mvs0_div_clk_src
+40.466441 clk_unprepare_complete video_cc_mvs0_div_clk_src
+40.466455 R 0x0abf0d18 0xf8282800
+40.466456 W 0x0abf0d18 0xf8282801
+40.466458 R 0x0abf0d18 0x70282801
+40.466464 W 0x0aaa0168 0x3
+40.466465 W 0x0aae0000 0x1
+40.466467 R 0x0aae0004 0x1
+40.466468 W 0x0aab005c 0x1
+40.466469 R 0x0aab0060 0x0
+            ... repeated 10 more times, until 40.468591
+40.468593 clk_disable video_cc_mvs0c_clk
+40.468595 R 0x0abf0c34 0x221
+40.468595 W 0x0abf0c34 0x220
+40.468597 R 0x0abf0c34 0x80000220
+40.468598 clk_disable_complete video_cc_mvs0c_clk
+40.468598 clk_disable video_cc_mvs0c_div2_div_clk_src
+40.468598 clk_disable_complete video_cc_mvs0c_div2_div_clk_src
+40.468599 clk_disable video_cc_mvs0_clk_src
+40.468600 R 0x0abf0b98 0x101
+40.468601 R 0x0abf0b94 0x80000000
+40.468602 W 0x0abf0b94 0x80000002
+40.468604 R 0x0abf0b94 0x2
+40.468605 W 0x0abf0b98 0x0
+40.468607 R 0x0abf0b94 0x12
+40.468607 W 0x0abf0b94 0x13
+40.468609 R 0x0abf0b94 0x3
+40.468611 R 0x0abf0b94 0x2
+            ... repeated 1 more times, until 40.468613
+40.468613 W 0x0abf0b94 0x0
+40.468614 clk_disable_complete video_cc_mvs0_clk_src
+40.468615 clk_disable video_pll0
+40.468616 R 0x0abf0438 0x7
+40.468618 R 0x0abf042c 0x80801805
+40.468618 W 0x0abf042c 0x80801804
+40.468620 R 0x0abf0438 0x7
+40.468621 W 0x0abf0438 0x0
+40.468622 W 0x0abf0464 0x0
+40.468622 clk_disable_complete video_pll0
+40.468623 clk_unprepare video_cc_mvs0c_clk
+40.468624 clk_unprepare_complete video_cc_mvs0c_clk
+40.468624 clk_unprepare video_cc_mvs0c_div2_div_clk_src
+40.468624 clk_unprepare_complete video_cc_mvs0c_div2_div_clk_src
+40.468625 clk_unprepare video_cc_mvs0_clk_src
+40.468625 clk_unprepare_complete video_cc_mvs0_clk_src
+40.468626 clk_unprepare video_pll0
+40.468626 clk_unprepare_complete video_pll0
+40.468639 clk_disable gcc_video_axi0_clk
+40.468643 clk_disable_complete gcc_video_axi0_clk
+40.468644 clk_unprepare gcc_video_axi0_clk
+40.468644 clk_unprepare_complete gcc_video_axi0_clk
+40.468650 R 0x0abf0bf8 0xf8282800
+40.468651 W 0x0abf0bf8 0xf8282801
+40.468653 R 0x0abf0bf8 0x70282801
+40.468659 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=chm_apps@9100000.interconnect avg_bw=0 peak_bw=0 ag
+40.468661 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qns_gem_noc_cnoc@9100000.interconnect avg_bw=0 peak
+40.468664 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qnm_gemnoc_cnoc@1500000.interconnect avg_bw=0 peak_
+40.468666 icc_set_bw path=chm_apps@9100000.interconnect-qhs_venus_cfg@1500000.interconnect dev=aa00000.video-codec node=qhs_venus_cfg@1500000.interconnect avg_bw=0 peak_bw
+40.468712 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_video0@1740000.interconnect avg_bw=0 peak_bw=0 agg_avg=
+40.468715 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_mem_noc_sf@1740000.interconnect avg_bw=0 peak_bw=0 agg_
+40.468716 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qnm_mnoc_sf@9100000.interconnect avg_bw=0 peak_bw=0 agg_avg
+40.468719 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=qns_llcc@9100000.interconnect avg_bw=0 peak_bw=0 agg_avg=36
+40.468720 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=llcc_mc@interconnect-mc-virt avg_bw=0 peak_bw=0 agg_avg=368
+40.468721 icc_set_bw path=qnm_video0@1740000.interconnect-ebi@interconnect-mc-virt dev=aa00000.video-codec node=ebi@interconnect-mc-virt avg_bw=0 peak_bw=0 agg_avg=3681246

@@ -144,6 +144,9 @@ static int pdvd_connect(void)
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
+    // frames of several MB come back: room for a whole one rather than 8 KB at a time
+    int buf = 4 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
     if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         close(fd);
         return -1;
@@ -320,7 +323,13 @@ struct OpaqueVTDecompressionSession {
     Boolean invalidated;
     int64_t next_seq;
     vt_pending_frame_t pending[VT_PENDING_RING];
+    // the daemon's responses are read into this, kept between calls: a fresh allocation of a 1080p
+    // frame's size faults in every one of its pages
+    uint8_t *rx;
+    size_t rx_cap;
 };
+
+#define VT_RX_KEEP (8u << 20)           // the most of rx kept between calls: two 1080p frames
 
 static CFTypeID sDecompressionSessionType;
 
@@ -344,6 +353,9 @@ static void vt_session_close_locked(struct OpaqueVTDecompressionSession *s)
     }
     s->backend = VT_BACKEND_NONE;
     s->invalidated = true;
+    free(s->rx);
+    s->rx = NULL;
+    s->rx_cap = 0;
 }
 
 static void vt_session_finalize(CFTypeRef cf)
@@ -561,8 +573,15 @@ static CVPixelBufferRef make_pixel_buffer_from_nv12(const pdvd_frame_hdr_t *fh, 
     size_t w = fh->width;
     size_t h = fh->height;
     size_t ySize = (size_t)fh->y_stride * h;
-    size_t uvSize = (size_t)fh->uv_stride * (h / 2);
-    if (w == 0 || h == 0 || fh->data_len < ySize + uvSize)
+    // odd sizes: the last chroma row and column cover a single luma row and column. pdirisdec sends
+    // them, a daemon that sends h / 2 rows of w bytes still gets its frame shown
+    size_t uvRows = (h + 1) / 2, uvBytes = (w + 1) & ~(size_t)1;
+    if (fh->data_len < ySize + (size_t)fh->uv_stride * uvRows)
+        uvRows = h / 2;
+    if (fh->uv_stride < uvBytes)
+        uvBytes = w;
+    size_t uvSize = (size_t)fh->uv_stride * uvRows;
+    if (w == 0 || h == 0 || fh->y_stride < w || fh->uv_stride < w || fh->data_len < ySize + uvSize)
         return NULL;
 
     const uint8_t *ySrc = nv12;
@@ -585,7 +604,10 @@ static CVPixelBufferRef make_pixel_buffer_from_nv12(const pdvd_frame_hdr_t *fh, 
     if (outFmt == kCVPixelFormatType_32BGRA) {
         uint8_t *dst = CVPixelBufferGetBaseAddress(pb);
         size_t dstStride = CVPixelBufferGetBytesPerRow(pb);
-        nv12_to_bgra(ySrc, fh->y_stride, uvSrc, fh->uv_stride, dst, dstStride, w, h, false);
+        // only as far as the chroma that came: the last odd row and column need their own
+        size_t cw = uvBytes >= ((w + 1) & ~(size_t)1) ? w : w & ~(size_t)1;
+        size_t ch = uvRows * 2 >= h ? h : uvRows * 2;
+        nv12_to_bgra(ySrc, fh->y_stride, uvSrc, fh->uv_stride, dst, dstStride, cw, ch, false);
     } else {
         uint8_t *yDst = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
         size_t yDstStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
@@ -593,8 +615,8 @@ static CVPixelBufferRef make_pixel_buffer_from_nv12(const pdvd_frame_hdr_t *fh, 
         size_t uvDstStride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
         for (size_t r = 0; r < h; r++)
             memcpy(yDst + r * yDstStride, ySrc + r * fh->y_stride, w);
-        for (size_t r = 0; r < h / 2; r++)
-            memcpy(uvDst + r * uvDstStride, uvSrc + r * fh->uv_stride, w);
+        for (size_t r = 0; r < uvRows; r++)
+            memcpy(uvDst + r * uvDstStride, uvSrc + r * fh->uv_stride, uvBytes);
     }
 
     CVPixelBufferUnlockBaseAddress(pb, 0);
@@ -612,13 +634,16 @@ static OSStatus read_and_deliver_frames(struct OpaqueVTDecompressionSession *s,
 
     uint8_t *payload = NULL;
     if (resp.payload_len > 0) {
-        payload = malloc(resp.payload_len);
-        if (payload == NULL)
-            return kVTAllocationFailedErr;
-        if (pdvd_read_full(s->fd, payload, resp.payload_len) < 0) {
-            free(payload);
-            return kVTVideoDecoderMalfunctionErr;
+        if (resp.payload_len > s->rx_cap) {
+            uint8_t *grown = realloc(s->rx, resp.payload_len);
+            if (grown == NULL)
+                return kVTAllocationFailedErr;
+            s->rx = grown;
+            s->rx_cap = resp.payload_len;
         }
+        payload = s->rx;
+        if (pdvd_read_full(s->fd, payload, resp.payload_len) < 0)
+            return kVTVideoDecoderMalfunctionErr;
     }
 
     OSStatus ret = (resp.status == 0) ? noErr : kVTVideoDecoderMalfunctionErr;
@@ -657,7 +682,12 @@ static OSStatus read_and_deliver_frames(struct OpaqueVTDecompressionSession *s,
             CVPixelBufferRelease(pb);
     }
 
-    free(payload);
+    // a flush can bring a whole reorder window of frames at once: that much is not kept
+    if (s->rx_cap > VT_RX_KEEP) {
+        free(s->rx);
+        s->rx = NULL;
+        s->rx_cap = 0;
+    }
     return ret;
 }
 
