@@ -129,6 +129,13 @@ in
     fetchFromGitHub = pkgs.fetchFromGitHub;
     librsvg = pkgs.librsvg;
   };
+  # AppKit's headers and a tbd of its exports, what packages that only compile and link against AppKit take in place of
+  # appkit, so a change inside AppKit does not rebuild them (nix/pkgs/apple/appkit-sdk)
+  appkit-sdk = callPackage ../pkgs/apple/appkit-sdk {
+    src = ../../src/Frameworks/AppKit;
+  };
+  # fails when appkit-sdk's export list and the built AppKit disagree, the flake check appkit-sdk
+  appkit-sdk-check = callPackage ../pkgs/apple/appkit-sdk/check.nix { };
   # dev only, AppKit's compile and link commands and the bundle pd-rebuild replays them from inside a VM
   appkit-rebuild-recipe = (appkitRebuild self).recipe;
   appkit-dev-bundle = (appkitRebuild self).devBundle;

@@ -25,3 +25,7 @@ for pair in corefoundation:CoreFoundation coreservices:CoreServices security:Sec
     "$tc-nm" -gU "$dylib" | awk 'NF == 3 {print $3}' | sort -u
   } > "$here/$name.x86_64.exports"
 done
+# AppKit's list for the AppKit SDK stub (nix/pkgs/apple/appkit-sdk), weak and re-exported symbols marked, the
+# install name and versions as comments. appkit-sdk-check, the flake check appkit-sdk, compares it with the dylib
+appkit=$(nix build --no-link --print-out-paths "$@" .#pd.x86_64.appkit)/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit
+python3 "$here/../../apple/appkit-sdk/appkit-sdk.py" exports "$tc-nm" "$tc-otool" "$appkit" > "$here/AppKit.x86_64.exports"

@@ -37,6 +37,12 @@
       apps = builtins.mapAttrs (_: s: s.apps) perSystem;
       devShells = builtins.mapAttrs (_: s: s.devShells) perSystem;
 
+      # nix flake check, or one at a time: nix build .#checks.x86_64-linux.appkit-sdk
+      checks.x86_64-linux = {
+        # the AppKit SDK stub's export list against the built AppKit, so the stub cannot drift from the framework
+        appkit-sdk = perSystem.x86_64-linux.legacyPackages.pd.x86_64.appkit-sdk-check;
+      };
+
       # what Hydra builds, the release images, their sources and the release gate (nix/hydra.nix)
       hydraJobs = import ./nix/hydra.nix { inherit lib self perSystem; };
     };

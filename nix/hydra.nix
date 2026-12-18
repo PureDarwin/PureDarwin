@@ -46,5 +46,6 @@ in
   };
   checks = {
     inherit (out.legacyPackages.pd.wasm32) web-check web-check-gl wgsl-check;
+    appkit-sdk = self.checks.${system}.appkit-sdk;
   };
 }
