@@ -176,6 +176,7 @@ let
     buildTargets = [ "sw_vers" "doubleagentd" "ps" "killall" "pkill" "mkfile" "sync" "sysctl" "vm_stat" "hostinfo" "dmesg" "purge" "cpuctl" "mean" "reboot" "halt" "poweroff" "shutdown" "netsetup" "wslinit" "ping" "wifiutil" "startx" "mousemon" "mount" "umount" "ext4tool" "ext4_util" "hfs_util" "msdos_util" "apfs_util" "mdnsd" "pdpowerd" "pd-dmesg-save" "pdkext" "sh" "gpt" ]
       # added to the main userland list since september, the install step expects every one of them
       ++ [ "ntpd" "ntpq" "sntp" "netstat" "ifconfig" "drmprobe" "lsof" "sandbox-exec" ]
+      ++ [ "lspci" "ip" ]
       ++ [ "basename" "chown" "dirname" "echo" "false" "getopt" "hostname" "jot" "kill" "logname" "mktemp" "nice" "nohup" "passwd" "printenv" "pwd" "renice" "seq" "shlock" "sleep" "tee" "test_cmd" "true" "tsort" "uname" "yes" "uuencode" "uudecode" ]
       ++ [ "banner" "cat" "colrm" "comm" "cut" "expand" "fold" "head" "lam" "look" "nl" "paste" "rev" "split" "tail" "tr" "unexpand" "uniq" "wc" ];
   }).overrideAttrs (old: {
