@@ -29,7 +29,8 @@ let
   targetInfo = import ../../lib/target-info.nix targetTriple;
   fwDirs = [
     "${audiotoolbox}/System/Library/Frameworks"
-    "${appFrameworks}/System/Library/Frameworks"
+    # the AppKit-free half: SDL2 here has no Cocoa video
+    "${appFrameworks.core or appFrameworks}/System/Library/Frameworks"
     "${corefoundation}/System/Library/Frameworks"
     "${foundation}/System/Library/Frameworks"
   ];

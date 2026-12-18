@@ -18,6 +18,8 @@
 # MetalPerformanceShaders: the image kernels apps use, as compute kernels on PD's Metal. MPSKernels.metallib is
 # MPSKernels.metal compiled by mslc
 let
+  # Metal and its headers, no MetalKit
+  metalCore = metalObjc.core or metalObjc;
   fw = "/System/Library/Frameworks";
 in
 stdenv.mkDerivation {
@@ -33,7 +35,7 @@ stdenv.mkDerivation {
     SDK=${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -fno-objc-arc -fblocks -x objective-c \
       -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include -I${foundation}/usr/include \
-      -I${metalObjc}/usr/local/include/pdmetal -F${iosurface}/System/Library/Frameworks \
+      -I${metalCore}/usr/local/include/pdmetal -F${iosurface}/System/Library/Frameworks \
       -c $src/MPSImageGaussianBlur.m -o MPSImageGaussianBlur.o
     $CC -isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -dynamiclib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
@@ -41,7 +43,7 @@ stdenv.mkDerivation {
       -install_name ${fw}/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders \
       -compatibility_version 1 -current_version 1 \
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${foundation}/usr/lib \
-      MPSImageGaussianBlur.o ${metalObjc}${fw}/Metal.framework/Versions/A/Metal \
+      MPSImageGaussianBlur.o ${metalCore}${fw}/Metal.framework/Versions/A/Metal \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o MetalPerformanceShaders
     ${mslc}/bin/mslc $src/MPSKernels.metal -o MPSKernels.metallib
     runHook postBuild

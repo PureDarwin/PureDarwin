@@ -57,9 +57,10 @@ let
     hash = "sha256-DI/SLzv1Zm+X6wfzOCrIEIs24CNCVtHftLDNYEDo/bk=";
   };
   fw = "/System/Library/Frameworks";
-in
-stdenv.mkDerivation {
-  pname = "puredarwin-metal-objc";
+  # Metal.framework and the headers alone, with no AppKit or ModelIO binary on its inputs, for the packages that
+  # build on Metal but not MetalKit: a change to AppKit then rebuilds only MetalKit and the samples here
+  build = withAppKit: stdenv.mkDerivation {
+  pname = if withAppKit then "puredarwin-metal-objc" else "puredarwin-metal-objc-core";
   version = "0.1";
 
   src = lib.fileset.toSource {
@@ -83,6 +84,7 @@ stdenv.mkDerivation {
     O=objc D=darling-metal
     BASE="-isysroot ${sdk} -mmacosx-version-min=26.5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector \
       -I${libSystem}/usr/include -I${corefoundation}/include -I${libobjc}/usr/include -I${foundation}/usr/include"
+    ${lib.optionalString withAppKit ''
     APPKIT="-I${onyx2d}/usr/include -I${coretext}/usr/include -I${quartzcore}/usr/include \
       -I${applicationservices}/usr/include -I${coregraphics}/usr/include -I${coreservices}/usr/include \
       -I${windowserver}/usr/include -I${mesa}/usr/include \
@@ -91,6 +93,7 @@ stdenv.mkDerivation {
     APPKITLIBS="-L${appkit}/usr/lib -L${onyx2d}/usr/lib -L${coretext}/usr/lib -L${quartzcore}/usr/lib \
       -L${coregraphics}/usr/lib -L${windowserver}/usr/lib \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer"
+    ''}
     OBJC="$BASE -fblocks -fobjc-exceptions -O1 -g -DDARLING_METAL_ENABLED=1 -w -include $O/shim/pdmetal-shim.h \
       -I$O/include -I$O/shim -I$D/include -I$D/private-include -I${indium}/include -Iindium-pd/include \
       -I${vulkanHeaders}/include -I${glfw}/include"
@@ -102,6 +105,7 @@ stdenv.mkDerivation {
       -L${vulkanLoader}/usr/lib -F${iokit}/System/Library/Frameworks -L${corefoundation}/usr/lib -L${libobjc}/usr/lib \
       -L${foundation}/usr/lib -L${glfw}/usr/local/lib -L${mesa}/usr/lib -L${spirvCross}/usr/lib"
 
+    ${lib.optionalString (!withAppKit) ''
     objs=""
     for f in $D/src/Metal/*.mm; do
       o=dm_$(basename ''${f%.mm}).o
@@ -117,6 +121,10 @@ stdenv.mkDerivation {
     $CXX $LINK -dynamiclib -install_name ${fw}/Metal.framework/Versions/A/Metal \
       -Wl,-force_load,${metalPd}/lib/libmetal-pd.a $objs \
       -lspirv-cross-c-shared -lglfw -lLLVM-21 -lvulkan -framework IOKit -lFoundation -lCoreFoundation -lobjc -lc++ -lc++abi -lSystem -o Metal
+    ''}
+    ${lib.optionalString withAppKit ''
+    # the Metal that core built, linked by MetalKit and the samples
+    cp ${core}${fw}/Metal.framework/Versions/A/Metal Metal
 
     $CXX $OBJCXX $APPKIT -c $O/PDMetalKit.mm -o PDMetalKit.o
     # the MTKTextureLoader takes images through CoreGraphics' CGImageSource (Onyx2D) and reads KTX directly
@@ -152,18 +160,24 @@ stdenv.mkDerivation {
       -I$O/shim-cpp -I${metalCpp} -I${glfw}/include -c $O/samples/mtlcpp/main.cpp -o mtlcpp.o
     $CXX $LINK mtlcpp.o MetalKit Metal -Wl,-undefined,dynamic_lookup -lglfw -lFoundation -lCoreFoundation -lobjc \
       -lc++ -lc++abi -lSystem -o metal-cpp-triangle
+    ''}
     runHook postBuild
   '';
 
   installPhase = ''
     runHook preInstall
-    for f in Metal MetalKit; do
+    ${lib.optionalString withAppKit ''
+      cp -a ${core}/. $out/
+      chmod -R u+w $out
+    ''}
+    for f in ${if withAppKit then "MetalKit" else "Metal"}; do
       d=$out${fw}/$f.framework
       install -Dm755 $f $d/Versions/A/$f
       ln -s A $d/Versions/Current
       ln -s Versions/Current/$f $d/$f
     done
-    mkdir -p $out${fw}/Metal.framework/Versions/A/Headers $out${fw}/MetalKit.framework/Versions/A/Headers
+    ${lib.optionalString (!withAppKit) ''
+    mkdir -p $out${fw}/Metal.framework/Versions/A/Headers
     cp darling-metal/include/Metal/*.h $out${fw}/Metal.framework/Versions/A/Headers/
     # expose IOKit/IOSurface and PureDarwin MetalExtras declarations in public Metal headers
     cat > $out${fw}/Metal.framework/Versions/A/Headers/MTLPDTypes.h <<'MTLTYPES'
@@ -465,9 +479,7 @@ MTLTYPES
     sed -i 's|// TODO: other methods|- (void)enqueue; - (void)addScheduledHandler:(void (^)(id<MTLCommandBuffer>))block;\n- (void)pushDebugGroup:(NSString *)string;\n- (void)popDebugGroup;\n- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value;\n- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value;\n@property (readonly) CFTimeInterval GPUStartTime;\n@property (readonly) CFTimeInterval GPUEndTime;|' $out${fw}/Metal.framework/Versions/A/Headers/MTLCommandBuffer.h
     sed -i 's|@end|- (void)pushDebugGroup:(NSString *)string;\n- (void)popDebugGroup;\n- (void)insertDebugSignpost:(NSString *)string;\n@end|' $out${fw}/Metal.framework/Versions/A/Headers/MTLCommandEncoder.h
     sed -i 's|@end|- (nullable id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)descriptor;\n@end|' $out${fw}/Metal.framework/Versions/A/Headers/MTLCommandQueue.h
-    cp objc/include/MetalKit/*.h $out${fw}/MetalKit.framework/Versions/A/Headers/
     ln -s Versions/Current/Headers $out${fw}/Metal.framework/Headers
-    ln -s Versions/Current/Headers $out${fw}/MetalKit.framework/Headers
     # the headers apps build against (metal-apple-samples): Metal, MetalKit, simd and ModelIO, CAMetalLayer
     # is QuartzCore's
     I=$out/usr/local/include/pdmetal
@@ -475,7 +487,12 @@ MTLTYPES
     cp $out${fw}/Metal.framework/Versions/A/Headers/*.h $I/Metal/
     cp objc/include/MetalKit/*.h $I/MetalKit/
     cp objc/include/simd/simd.h $I/simd/
-    cp ${appFrameworks}/System/Library/Frameworks/ModelIO.framework/Versions/A/Headers/ModelIO.h $I/ModelIO/
+    cp ${appFrameworks.core or appFrameworks}/System/Library/Frameworks/ModelIO.framework/Versions/A/Headers/ModelIO.h $I/ModelIO/
+    ''}
+    ${lib.optionalString withAppKit ''
+    mkdir -p $out${fw}/MetalKit.framework/Versions/A/Headers
+    cp objc/include/MetalKit/*.h $out${fw}/MetalKit.framework/Versions/A/Headers/
+    ln -s Versions/Current/Headers $out${fw}/MetalKit.framework/Headers
 
     A=$out/usr/local/share/metal-pd/Triangle.app/Contents
     install -Dm755 triangle $A/MacOS/triangle
@@ -521,6 +538,7 @@ MTLTYPES
     sed 's|exec .*|exec /usr/local/share/metal-pd/TexCube.app/Contents/MacOS/texcube "$@"|' $out/usr/local/bin/metal-appkit-triangle \
       > $out/usr/local/bin/metal-texcube
     chmod +x $out/usr/local/bin/metal-texcube
+    ''}
     runHook postInstall
   '';
 
@@ -531,4 +549,8 @@ MTLTYPES
     license = with licenses; [ mpl20 mit bsd0 asl20 ];
     platforms = platforms.unix;
   };
-}
+  passthru = lib.optionalAttrs withAppKit { inherit core; };
+  };
+  core = build false;
+in
+build true

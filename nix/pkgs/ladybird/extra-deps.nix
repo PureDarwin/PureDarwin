@@ -45,11 +45,11 @@ let
   inherit (pkgs) stdenv fetchurl;
   meta.platforms = lib.platforms.unix;
 
+  # curl includes and links no AppKit, Cocoa or MetalKit: it takes the AppKit-free halves of app-frameworks and
+  # metal-objc, so an AppKit change does not rebuild it. sdl3 adds AppKit and Cocoa back for SDL_sysurl.m alone
   fwDirs = [
     "${corefoundation}/System/Library/Frameworks"
     "${foundation}/System/Library/Frameworks"
-    "${appkit}/System/Library/Frameworks"
-    "${cocoa}/System/Library/Frameworks"
     "${coregraphics}/System/Library/Frameworks"
     "${coretext}/System/Library/Frameworks"
     "${coreservices}/System/Library/Frameworks"
@@ -60,8 +60,8 @@ let
     "${audiotoolbox}/System/Library/Frameworks"
     "${carbon}/System/Library/Frameworks"
     "${applicationservices}/System/Library/Frameworks"
-    "${appFrameworks}/System/Library/Frameworks"
-    "${metalObjc}/System/Library/Frameworks"
+    "${appFrameworks.core or appFrameworks}/System/Library/Frameworks"
+    "${metalObjc.core or metalObjc}/System/Library/Frameworks"
     "${openglFramework}/System/Library/Frameworks"
     "${systemConfiguration}/System/Library/Frameworks"
     "${coredata}/System/Library/Frameworks"
@@ -69,6 +69,9 @@ let
   iFwDirs = lib.filter (d: d != "${iokit}/System/Library/Frameworks") fwDirs;
   iFwFlags = lib.concatMapStringsSep " " (d: "-iframework ${d}") iFwDirs;
   lFwFlags = lib.concatMapStringsSep " " (d: "-F${d}") fwDirs;
+  sdl3FwDirs = fwDirs ++ [ "${appkit}/System/Library/Frameworks" "${cocoa}/System/Library/Frameworks" ];
+  sdl3IFwFlags = lib.concatMapStringsSep " " (d: "-iframework ${d}") (lib.filter (d: d != "${iokit}/System/Library/Frameworks") sdl3FwDirs);
+  sdl3LFwFlags = lib.concatMapStringsSep " " (d: "-F${d}") sdl3FwDirs;
 in
 {
   # sdl3 3.4.20 on the native macos cocoa/metal/iokit path
@@ -87,12 +90,12 @@ in
       ${cross.cmakeToolchain}
       set(CMAKE_OBJC_COMPILER "${cross.cc}")
       set(CMAKE_OBJCXX_COMPILER "${cross.cxx}")
-      set(CMAKE_C_FLAGS_INIT "${cross.cflags} ${iFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
-      set(CMAKE_CXX_FLAGS_INIT "${cross.cxxflags} ${iFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
-      set(CMAKE_OBJC_FLAGS_INIT "${cross.cflags} ${iFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
-      set(CMAKE_OBJCXX_FLAGS_INIT "${cross.cxxflags} ${iFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
-      set(CMAKE_EXE_LINKER_FLAGS_INIT "${cross.ldflags} ${lFwFlags} -L${libobjc}/usr/lib ${cross.cxxlibs} -lobjc -lSystem")
-      set(CMAKE_SHARED_LINKER_FLAGS_INIT "${cross.ldflags} ${lFwFlags} -L${libobjc}/usr/lib ${cross.cxxlibs} -lobjc -lSystem")
+      set(CMAKE_C_FLAGS_INIT "${cross.cflags} ${sdl3IFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
+      set(CMAKE_CXX_FLAGS_INIT "${cross.cxxflags} ${sdl3IFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
+      set(CMAKE_OBJC_FLAGS_INIT "${cross.cflags} ${sdl3IFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
+      set(CMAKE_OBJCXX_FLAGS_INIT "${cross.cxxflags} ${sdl3IFwFlags} -I${foundation}/usr/include -I${appkit}/usr/include -I${systemConfiguration}/usr/include -I${libobjc}/usr/include -I${mesaNox}/usr/include")
+      set(CMAKE_EXE_LINKER_FLAGS_INIT "${cross.ldflags} ${sdl3LFwFlags} -L${libobjc}/usr/lib ${cross.cxxlibs} -lobjc -lSystem")
+      set(CMAKE_SHARED_LINKER_FLAGS_INIT "${cross.ldflags} ${sdl3LFwFlags} -L${libobjc}/usr/lib ${cross.cxxlibs} -lobjc -lSystem")
       EOF
       cmake -S . -B build -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE=$PWD/puredarwin-toolchain.cmake \

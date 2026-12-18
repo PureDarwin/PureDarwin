@@ -37,7 +37,8 @@ let
   targetInfo = import ../../lib/target-info.nix targetTriple;
   ffArch = if targetInfo.arch == "arm64" then "aarch64" else targetInfo.arch;
   fwDirs = [
-    "${appFrameworks}/System/Library/Frameworks"
+    # the AppKit-free half: VideoToolbox, CoreMedia and the rest FFmpeg links
+    "${appFrameworks.core or appFrameworks}/System/Library/Frameworks"
     "${corevideo}/System/Library/Frameworks"
     "${coregraphics}/System/Library/Frameworks"
     "${quartzcore}/System/Library/Frameworks"

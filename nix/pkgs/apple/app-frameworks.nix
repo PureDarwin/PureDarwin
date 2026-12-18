@@ -48,9 +48,12 @@ let
     "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "ImageCaptureCore" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
     "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" "CloudKit"
     "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" "AVKit" "PDFKit" "SpriteKit" "WidgetKit" ];
-in
-stdenv.mkDerivation {
-  pname = "puredarwin-app-frameworks";
+  # the frameworks that import or link AppKit, built in a second derivation over the rest, so that a change to AppKit
+  # rebuilds only these and what links them, and packages that need none of them can take core alone
+  appkitFrameworks = [ "GameKit" "MediaPlayer" "WebKit" "AVKit" "PDFKit" "SpriteKit" "SecurityInterface" "LocalAuthenticationEmbeddedUI" ];
+  coreFrameworks = lib.filter (f: !(lib.elem f appkitFrameworks)) frameworks;
+  build = withAppKit: stdenv.mkDerivation {
+  pname = if withAppKit then "puredarwin-app-frameworks" else "puredarwin-app-frameworks-core";
   version = "0.1";
 
   dontUnpack = true;
@@ -75,10 +78,10 @@ stdenv.mkDerivation {
       -I${quartzcore}/usr/include -I${applicationservices}/usr/include \
       -I${coregraphics}/usr/include -I${coreservices}/usr/include -I${windowserver}/usr/include \
       -I${mesa}/usr/include -I${corevideo}/usr/include -I${audiotoolbox}/usr/include \
-      -F${appkit}/System/Library/Frameworks -F${openglFramework}/System/Library/Frameworks"
+      ${lib.optionalString withAppKit "-F${appkit}/System/Library/Frameworks "}-F${openglFramework}/System/Library/Frameworks"
     LDFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -dynamiclib \
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${foundation}/usr/lib \
-      -L${coregraphics}/usr/lib -L${appkit}/usr/lib -L${corevideo}/usr/lib -L${quartzcore}/usr/lib \
+      -L${coregraphics}/usr/lib ${lib.optionalString withAppKit "-L${appkit}/usr/lib "}-L${corevideo}/usr/lib -L${quartzcore}/usr/lib \
       -L${coreservices}/usr/lib -L${coretext}/usr/lib -L${audiotoolbox}/usr/lib -L. \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 -compatibility_version 1 -current_version 1"
@@ -88,6 +91,7 @@ stdenv.mkDerivation {
     SWIFTLIBS="-L${swiftRuntime}/usr/lib/swift -L${swiftSupplemental}/usr/lib/swift -L${swiftFoundation}/usr/lib/swift -L${swiftFoundationOverlay}/usr/lib/swift -F${swiftFoundationOverlay}/System/Library/Frameworks"
     fw() { echo "-install_name /System/Library/Frameworks/$1.framework/Versions/A/$1"; }
 
+    ${lib.optionalString (!withAppKit) ''
     $CC $CFLAGS -c ${srcs.CoreMedia}/CMTime.c -o CMTime.o
     $CC $CFLAGS -c ${srcs.CoreMedia}/CMSampleBuffer.c -o CMSampleBuffer.o
     $CC $LDFLAGS $(fw CoreMedia) CMTime.o CMSampleBuffer.o -lCoreVideo -lCoreFoundation -lSystem -o CoreMedia
@@ -124,8 +128,6 @@ stdenv.mkDerivation {
     $CC $LDFLAGS $(fw ModelIO) USDCrate.o MDLMesh.o MDLAsset.o -lCoreGraphics -lFoundation -lCoreFoundation -lobjc -lSystem \
       -o ModelIO
 
-    $CC $CFLAGS -x objective-c -c ${srcs.GameKit}/GameKit.m -o GameKit.o
-    $CC $LDFLAGS $(fw GameKit) GameKit.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o GameKit
 
     # VideoToolbox finds no codecs, AVFoundation no cameras, voices or demuxers, its microphones are the HAL input devices
     $CC $CFLAGS -c ${srcs.VideoToolbox}/VideoToolbox.c -o VideoToolbox.o
@@ -142,15 +144,11 @@ stdenv.mkDerivation {
     # linked to VideoToolbox as on macOS, modules look its symbols up by name once AVFoundation is loaded
     $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o AVCaptureConvert.o VideoToolbox -lCoreMediaIO -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \
       -lCoreFoundation -lobjc -lSystem -o AVFoundation
-    $CC $CFLAGS -x objective-c -c ${srcs.MediaPlayer}/MediaPlayer.m -o MediaPlayer.o
-    $CC $LDFLAGS $(fw MediaPlayer) MediaPlayer.o -lFoundation -lCoreFoundation -lobjc -lSystem -o MediaPlayer
     # GSS: no security mechanisms, ColorSync: display UUIDs, WebKit: views that load nothing
     $CC $CFLAGS -c ${srcs.GSS}/GSS.c -o GSS.o
     $CC $LDFLAGS $(fw GSS) GSS.o -lSystem -o GSS
     $CC $CFLAGS -c ${srcs.ColorSync}/ColorSync.c -o ColorSync.o
     $CC $LDFLAGS $(fw ColorSync) ColorSync.o -lCoreGraphics -lCoreFoundation -lSystem -o ColorSync
-    $CC $CFLAGS -x objective-c -c ${srcs.WebKit}/WebKit.m -o WebKit.o
-    $CC $LDFLAGS $(fw WebKit) WebKit.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o WebKit
     # game controllers that never connect, no force feedback devices, haptics that never play
     $CC $CFLAGS -c ${srcs.ForceFeedback}/ForceFeedback.c -o ForceFeedback.o
     $CC $LDFLAGS $(fw ForceFeedback) ForceFeedback.o -lSystem -o ForceFeedback
@@ -164,11 +162,6 @@ stdenv.mkDerivation {
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
     '') [ "AuthenticationServices" "LocalAuthentication" "CoreLocation" "Vision" "IOBluetooth" "GameController" "CoreHaptics" "CloudKit"
       "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" ]}
-    # views with nothing to play, documents that cannot be opened, scenes that are not drawn
-    ${lib.concatMapStringsSep "\n" (f: ''
-      $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
-      $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lCoreGraphics -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "AVKit" "PDFKit" "SpriteKit" ]}
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -c ${srcs.${f}}/${f}.c -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lCoreFoundation -lSystem -o ${f}
@@ -219,10 +212,6 @@ stdenv.mkDerivation {
     $CC $LDFLAGS $(fw StoreKit) StoreKit.o ${swiftAppObjects}/lib/StoreKit.o $SWIFTLIBS -lFoundation -lCoreFoundation -lobjc -lSystem -o StoreKit
     # WidgetKit: Swift only
     $CC $LDFLAGS $(fw WidgetKit) ${swiftAppObjects}/lib/WidgetKit.o $SWIFTLIBS -lFoundation -lobjc -lSystem -o WidgetKit
-    ${lib.concatMapStringsSep "\n" (f: ''
-      $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
-      $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
-    '') [ "SecurityInterface" "LocalAuthenticationEmbeddedUI" ]}
     $CC $CFLAGS -c ${srcs.AVFAudio}/AVFAudio.m -o AVFAudio.o
     $CC $LDFLAGS $(fw AVFAudio) AVFAudio.o -Wl,-reexport_library,AVFoundation -lCoreFoundation -lSystem -o AVFAudio
     $CC $CFLAGS -x objective-c -c ${srcs.CoreImage}/CoreImage.m -o CoreImage.o
@@ -257,12 +246,35 @@ stdenv.mkDerivation {
     $CC $CFLAGS -c ${srcs.libcups}/libcups.c -o libcups.o
     $CC $LDFLAGS -install_name /usr/lib/libcups.2.dylib -compatibility_version 3 -current_version 3 libcups.o -lSystem -o libcups.2.dylib
     $CC $LDFLAGS -install_name /usr/lib/libbsm.0.dylib empty.o -Wl,-reexport-lSystem -o libbsm.0.dylib
+    ''}
+    # the frameworks that import or link AppKit
+    ${lib.optionalString withAppKit ''
+    $CC $CFLAGS -x objective-c -c ${srcs.GameKit}/GameKit.m -o GameKit.o
+    $CC $LDFLAGS $(fw GameKit) GameKit.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o GameKit
+    $CC $CFLAGS -x objective-c -c ${srcs.MediaPlayer}/MediaPlayer.m -o MediaPlayer.o
+    $CC $LDFLAGS $(fw MediaPlayer) MediaPlayer.o -lFoundation -lCoreFoundation -lobjc -lSystem -o MediaPlayer
+    $CC $CFLAGS -x objective-c -c ${srcs.WebKit}/WebKit.m -o WebKit.o
+    $CC $LDFLAGS $(fw WebKit) WebKit.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o WebKit
+    # views with nothing to play, documents that cannot be opened, scenes that are not drawn
+    ${lib.concatMapStringsSep "\n" (f: ''
+      $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
+      $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lCoreGraphics -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
+    '') [ "AVKit" "PDFKit" "SpriteKit" ]}
+    ${lib.concatMapStringsSep "\n" (f: ''
+      $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
+      $CC $LDFLAGS $(fw ${f}) ${f}.o -lAppKit -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
+    '') [ "SecurityInterface" "LocalAuthenticationEmbeddedUI" ]}
+    ''}
     runHook postBuild
   '';
 
   installPhase = ''
     runHook preInstall
-    for f in ${lib.concatStringsSep " " frameworks}; do
+    ${lib.optionalString withAppKit ''
+      cp -a ${core}/. $out/
+      chmod -R u+w $out
+    ''}
+    for f in ${lib.concatStringsSep " " (if withAppKit then appkitFrameworks else coreFrameworks)}; do
       F=$out/System/Library/Frameworks/$f.framework
       install -Dm755 $f $F/Versions/A/$f
       mkdir -p $F/Versions/A/Headers $F/Versions/A/Resources
@@ -288,6 +300,7 @@ EOF
       ln -s Versions/Current/Headers $F/Headers
       ln -s Versions/Current/Resources $F/Resources
     done
+    ${lib.optionalString (!withAppKit) ''
     # only the binary: the headers and Info.plist come with the applicationservices package
     F=$out/System/Library/Frameworks/ApplicationServices.framework
     install -Dm755 ApplicationServices $F/Versions/A/ApplicationServices
@@ -319,6 +332,7 @@ EOF
     ln -s libbz2.1.0.dylib $out/usr/lib/libbz2.dylib
     install -Dm755 libbsm.0.dylib $out/usr/lib/libbsm.0.dylib
     ln -s libbsm.0.dylib $out/usr/lib/libbsm.dylib
+    ''}
     runHook postInstall
   '';
 
@@ -329,4 +343,8 @@ EOF
     description = "CoreMedia, UniformTypeIdentifiers, ImageIO, UserNotifications, ScreenCaptureKit and GameKit for PureDarwin";
     platforms = lib.platforms.unix;
   };
-}
+  passthru = lib.optionalAttrs withAppKit { inherit core; };
+  };
+  core = build false;
+in
+build true

@@ -10,7 +10,7 @@
 , swiftFoundation
 , swiftFoundationOverlay
 , swiftSysroot
-  # CoreSpotlight.framework, whose attribute set class indexed entities hand back
+  # CoreSpotlight.framework, whose attribute set class indexed entities hand back, from the AppKit-free half
 , appFrameworks
 , targetTriple ? "x86_64-apple-darwin20.4"
   # src/Frameworks/AppIntents
@@ -70,7 +70,7 @@ stdenv.mkDerivation {
       -emit-library -o $FW/AppIntents \
       -Xlinker -install_name -Xlinker ${installName} \
       -Xlinker -compatibility_version -Xlinker 1.0.0 \
-      ${src}/*.swift -framework Foundation ${appFrameworks}${coreSpotlight}
+      ${src}/*.swift -framework Foundation ${appFrameworks.core or appFrameworks}${coreSpotlight}
     cp ${src}/Info.plist $FW/Resources/Info.plist
     runHook postBuild
   '';
