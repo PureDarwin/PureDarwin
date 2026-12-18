@@ -492,6 +492,16 @@ static NSScreen *PDScreenForFrame(NSRect frame) {
 }
 
 -(void)dealloc {
+    /* The window number is this object's address, so the next window allocated here gets the same
+     * number. A window freed without -close, such as a menu popup, has to leave the server here, or
+     * that next window would be handed this one's server window, with its size and old pixels. The
+     * server ignores a destroy for a window -close already ended. */
+    struct wsRPCWindow gone = {
+        { kWSWindowDestroy, sizeof(struct wsRPCWindow) - sizeof(struct wsRPCBase) },
+        _number, _frame.origin.x, _frame.origin.y,
+        _frame.size.width, _frame.size.height, _styleMask, 0, {'\0'}, _level
+    };
+    _windowServerRPC(&gone, sizeof(gone), NULL, NULL);
    [_representedURL release];
    [_colorSpace release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
