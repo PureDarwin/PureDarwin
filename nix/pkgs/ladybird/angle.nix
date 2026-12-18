@@ -167,5 +167,6 @@ EOF
     runHook postInstall
   '';
   dontFixup = true;
-  meta.platforms = lib.platforms.unix;
+  # ANGLE is BSD-3-Clause
+  meta = { platforms = lib.platforms.unix; license = lib.licenses.bsd3; };
 }

@@ -58,5 +58,6 @@ EOF
     chmod +x $out/bin/pd-darwin-linker
   '';
 
-  meta.platforms = lib.platforms.linux;
+  # the Rust standard library is MIT or Apache-2.0
+  meta = { platforms = lib.platforms.linux; license = with lib.licenses; [ mit asl20 ]; };
 }

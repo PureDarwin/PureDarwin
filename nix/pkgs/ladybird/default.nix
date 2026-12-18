@@ -286,5 +286,6 @@ QTCONF
   dontFixup = true;
   dontWrapQtApps = true;
   passthru = { inherit cargoDeps; };
-  meta.platforms = lib.platforms.unix;
+  # Ladybird is BSD-2-Clause, as upstream's LICENSE
+  meta = { platforms = lib.platforms.unix; license = lib.licenses.bsd2; };
 }

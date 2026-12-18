@@ -2691,9 +2691,9 @@
               (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware gfxInfoTool
               radvFiles libdrmAmdgpuBuild libvaBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild i915GlFiles i915GlNeuswcEnv pdgltriBuild libelfBuild nouveauFirmware
               radeonFirmware iwlwifiFirmwareBuild ]
-              # the built-in browser Web on WebKitGTK, with the Nox GTK stack image-wayland has and the libraries
+              # Ladybird as the browser, and the Nox GTK stack image-wayland has with the libraries
               # WebKit and GTK load that the stripped base system leaves out, TLS through glib-networking
-              ++ (with pd.x86_64; [ webkitgtk web gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
+              ++ (with pd.x86_64; [ ladybird-app gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
                 atspi2CoreNox dbusNox glib pcre2 libffi gettext libsoup sqlite libpsl nghttp2 libgcrypt
                 libgpg-error libtasn1 libwebp gdkPixbuf libxml2 pixman fribidi expat gnutls nettle-shared
                 glib-networking ])

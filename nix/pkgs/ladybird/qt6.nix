@@ -176,5 +176,6 @@ EOF
   installPhase = "runHook preInstall; ninja -C build install; runHook postInstall";
   dontFixup = true;
   dontWrapQtApps = true;
-  meta.platforms = lib.platforms.unix;
+  # Qt's open source edition under LGPL-3.0, so its source goes in the release sources tarball
+  meta = { platforms = lib.platforms.unix; license = lib.licenses.lgpl3Only; };
 }
