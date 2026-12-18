@@ -42,6 +42,8 @@ let
       /src/Libraries/CoreServices
       /src/Libraries/DiskArbitration/DiskArbitration.exports
       /src/Libraries/SystemConfiguration/SystemConfiguration.exports
+      /src/Frameworks/CoreAudio/CoreAudio.exports
+      /src/Frameworks/AudioToolbox/AudioToolbox.exports
       /src/Libraries/libDER/include
       /src/Kernel/Extensions/IOStorageFamily/include/IOKit/storage
       /src/Kernel/Extensions/IOCDStorageFamily/include/IOKit/storage
@@ -109,6 +111,10 @@ let
       exports = "${root}/src/Libraries/DiskArbitration/DiskArbitration.exports"; }
     { name = "SystemConfiguration"; version = "1109.101.1";
       exports = "${root}/src/Libraries/SystemConfiguration/SystemConfiguration.exports"; }
+    { name = "CoreAudio"; version = "0.2";
+      exports = "${root}/src/Frameworks/CoreAudio/CoreAudio.exports"; }
+    { name = "AudioToolbox"; version = "0.2";
+      exports = "${root}/src/Frameworks/AudioToolbox/AudioToolbox.exports"; }
   ];
   secHeaders = import ../../lib/security-headers.nix;
   secHeaderArgs = lib.concatStringsSep " " (
@@ -397,6 +403,8 @@ stdenvNoCC.mkDerivation {
     emit_framework_tbd CoreServices 1069.24 ${root}/src/Libraries/CoreServices/CoreServices.exports
     emit_framework_tbd DiskArbitration 309 ${root}/src/Libraries/DiskArbitration/DiskArbitration.exports
     emit_framework_tbd SystemConfiguration 1109.101.1 ${root}/src/Libraries/SystemConfiguration/SystemConfiguration.exports
+    emit_framework_tbd CoreAudio 0.2 ${root}/src/Frameworks/CoreAudio/CoreAudio.exports
+    emit_framework_tbd AudioToolbox 0.2 ${root}/src/Frameworks/AudioToolbox/AudioToolbox.exports
     ${lib.concatMapStringsSep "\n" installFile (map (entry: { path = builtins.elemAt entry 0; target = builtins.elemAt entry 1; }) files)}
     {
       printf '%s\n' '--- !tapi-tbd' 'tbd-version: 4' \
