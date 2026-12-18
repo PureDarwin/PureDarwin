@@ -341,14 +341,14 @@ static NSScrollerStyle preferredStyle=-1;
    CGFloat slotLength,knobLength,minimum;
    NSRect  result=NSZeroRect;
 
-   // an overlay scroller rides in a strip of 12 points at the edge away from the content, the rest of it is clear
+   // an overlay scroller rides in a strip of 16 points at the edge away from the content, wide enough to grab on a trackpad
    if(overlay){
     if(vertical){
-     slot.size.width=MIN(bounds.size.width,12);
+     slot.size.width=MIN(bounds.size.width,16);
      slot.origin.x=bounds.size.width-slot.size.width;
     }
     else {
-     slot.size.height=MIN(bounds.size.height,12);
+     slot.size.height=MIN(bounds.size.height,16);
      slot.origin.y=bounds.size.height-slot.size.height;
     }
    }

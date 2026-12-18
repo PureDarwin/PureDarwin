@@ -36,6 +36,7 @@
 #import <Onyx2D/O2Context_gles.h>
 #import <Onyx2D/O2GraphicsState.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSScroller.h>
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSTextField.h>
 #import <objc/runtime.h>
@@ -4144,7 +4145,8 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 
 // the band along the frame that resizes the window, as kWSResize* edges, wider along the corners
 -(int)_resizeEdgesAtPoint:(NSPoint)point {
-    const CGFloat edge = 8.0, corner = 20.0;
+    // a thin band inside the frame, so the scroll bars along an edge stay reachable on a trackpad
+    const CGFloat edge = 4.0, corner = 14.0;
     CGFloat width = NSWidth(_frame), height = NSHeight(_frame);
     int edges = 0;
 
@@ -4163,6 +4165,15 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
     if(top || bottom) {
         left = left || point.x <= corner;
         right = right || point.x >= width - corner;
+    }
+
+    // a scroll bar under the point takes the press, only the corner squares still resize over one
+    if(!((left || right) && (top || bottom))) {
+        NSView *view = [_backgroundView hitTest:point];
+
+        for(; view != nil; view = [view superview])
+            if([view isKindOfClass:[NSScroller class]])
+                return 0;
     }
 
     if(left)
