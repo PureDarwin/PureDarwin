@@ -291,6 +291,7 @@ static struct {
 	// rendering straight into the display's flip pair, and what each buffer still lacks
 	bool flip;
 	pixman_region32_t pending[2];
+	struct wl_event_source *flip_retry;
 } gpu;
 
 static int
@@ -588,6 +589,9 @@ fb_finalize(void)
 #ifdef __PUREDARWIN__
 	if (gpu.active)
 		gpu_publish_render_node(NULL);
+	if (gpu.flip_retry)
+		wl_event_source_remove(gpu.flip_retry);
+	gpu.flip_retry = NULL;
 #endif
 	wld_destroy_renderer(swc_fb.backend.renderer);
 	wld_destroy_context(swc_fb.backend.context);
@@ -934,6 +938,25 @@ gpu_reattach_flip_pair(void)
 	return gpu.flip;
 }
 
+static int
+gpu_retry_flip(void *data)
+{
+	(void)data;
+	compositor_schedule_present();
+	return 0;
+}
+
+// the back buffer is busy until the last flip is on screen, and it keeps what it is owed, so a
+// present with no new damage a moment later is enough
+static void
+gpu_retry_flip_later(void)
+{
+	if (!gpu.flip_retry)
+		gpu.flip_retry = wl_event_loop_add_timer(swc.event_loop, gpu_retry_flip, NULL);
+	if (!gpu.flip_retry || wl_event_source_timer_update(gpu.flip_retry, 2) < 0)
+		compositor_damage_all();
+}
+
 // every frame's damage goes to both buffers, the back one is repainted over what it still lacks
 static bool
 gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
@@ -965,7 +988,7 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 	if (acquired <= 0) {
 		pixman_region32_fini(&both);
 		if (acquired == 0) {
-			compositor_damage_all();
+			gpu_retry_flip_later();
 			return true;
 		}
 		return false;
