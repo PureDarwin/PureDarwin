@@ -5,8 +5,8 @@
 # sourceWith filters the repo down to just the prefixes a component needs, so
 # editing an unrelated file does not invalidate its build.
 { frameworkHeadersOnly
+, lib
 , libSystemSourcePaths
-, pkgs
 , sourceWith
 , sourceWithExtraFilter
 }:
@@ -20,17 +20,29 @@ let
   # implementation files from osfmk here means an unrelated kernel-only
   # change (e.g. osfmk/ipc/ipc_policy.c) doesn't invalidate every downstream
   # userland derivation that transitively pulls in one of these sources.
+  # filter predicates run once per file, so they compare strings with primops, lib.hasPrefix, lib.hasSuffix and
+  # lib.removePrefix go through warnIf and currying on every call
+  startsWith = pre: s: builtins.substring 0 (builtins.stringLength pre) s == pre;
+  endsWith = suf: s:
+    let n = builtins.stringLength s; m = builtins.stringLength suf; in
+    n >= m && builtins.substring (n - m) m s == suf;
+  osfmkImplExts = [ ".c" ".cpp" ".cc" ".m" ".mm" ".s" ".S" ];
   stripOsfmkImpl = src:
-    pkgs.lib.cleanSourceWith {
+    let
+      # nested filters are handed paths under the original root, so strip that prefix
+      root = "${toString src.origSrc}/";
+      rootLen = builtins.stringLength root;
+    in
+    lib.cleanSourceWith {
       inherit src;
       filter = path: type:
         let
-          # nested filters are handed paths under the original root, so strip that prefix
-          rel = pkgs.lib.removePrefix "${toString src.origSrc}/" (toString path);
+          p = toString path;
+          rel = if startsWith root p then builtins.substring rootLen (builtins.stringLength p) p else p;
           isOsfmkImpl =
             type == "regular"
-            && pkgs.lib.hasPrefix "src/Kernel/xnu/osfmk/" rel
-            && pkgs.lib.any (ext: pkgs.lib.hasSuffix ext rel) [ ".c" ".cpp" ".cc" ".m" ".mm" ".s" ".S" ];
+            && startsWith "src/Kernel/xnu/osfmk/" rel
+            && builtins.any (ext: endsWith ext rel) osfmkImplExts;
         in
           !isOsfmkImpl;
     };
@@ -59,7 +71,7 @@ let
     "src/Libraries"
     "tools"
   ];
-  fs = pkgs.lib.fileset;
+  fs = lib.fileset;
   headersIn = dir: fs.fileFilter (f: f.hasExt "h") dir;
   # xnu without the .c, .cpp and .s files its header install never reads
   xnuHeaderTree = fs.difference ../src/Kernel/xnu (fs.unions (map
@@ -296,66 +308,6 @@ let
     "src/Frameworks/Foundation"
   ];
 
-  xfconfSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfconf/4.20/xfconf-4.20.0.tar.bz2";
-    sha256 = "sha256-i8Q8YPFxaxPPNfyJnio26pxs3DR4qPBRIg7vD1NWfv0=";
-  };
-  libxfce4uiSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/libxfce4ui/4.20/libxfce4ui-4.20.2.tar.bz2";
-    sha256 = "sha256-XT1nsSRKEM7g6JsEV2bAX+EDX3k48EEKxqPYIitd+Qc=";
-  };
-  xfwm4Src = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfwm4/4.20/xfwm4-4.20.0.tar.bz2";
-    sha256 = "sha256-pYtj5JOXqg2NHc8GNr6TyLtZJnea71Fl4IUokBkNzwY=";
-  };
-  garconSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/garcon/4.20/garcon-4.20.0.tar.bz2";
-    sha256 = "sha256-f7hRfBIwnKTd+LQsNLwMMV446gd7VEK/zEUJQV/q2o8=";
-  };
-  exoSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/exo/4.20/exo-4.20.0.tar.bz2";
-    sha256 = "sha256-Qnf3mSRfHv3gHNkX/VOLprEs+RyfinP+IDX9VFbsB40=";
-  };
-  xfce4SessionSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfce4-session/4.20/xfce4-session-4.20.4.tar.bz2";
-    sha256 = "sha256-gFw3M3jQgHVNad0vINuVzcBmyJpPAkpBQ1yg1mVxxAI=";
-  };
-  xfce4PanelSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfce4-panel/4.20/xfce4-panel-4.20.8.tar.bz2";
-    sha256 = "sha256-1pyx83eVOusfub287xLCRr6mZYbj8oaPO3WODozj0/4=";
-  };
-  xfdesktopSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfdesktop/4.20/xfdesktop-4.20.2.tar.bz2";
-    sha256 = "sha256-HZvXYBX7bprKBec82ZjHxm7U/IwQtibgj8LrfDnfP3s=";
-  };
-  # vte 0.70.6, not the 0.84 nixpkgs pins: 0.84 hard-requires simdutf,
-  # fast_float and fmt (all unported C++ libraries), while 0.70 needs only
-  # glib/gtk3/pango/cairo/pcre2/fribidi - everything already here - with
-  # gnutls and icu behind get_option(). xfce4-terminal asks for vte >= 0.51.3,
-  # so 0.70 is comfortably new enough.
-  # asmjit: a real third-party JIT library, used to prove PureDarwin supports
-  # code generation the way an unmodified upstream JIT expects.
-  asmjitSrc = pkgs.asmjit.src;
-  vteSrc = pkgs.fetchurl {
-    url = "https://download.gnome.org/sources/vte/0.70/vte-0.70.6.tar.xz";
-    sha256 = "sha256-6Q4gjdWrcPlnXmtTLr1cjYMJQ75A7svZ026YCXkIAVI=";
-  };
-  xfce4TerminalSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/apps/xfce4-terminal/1.2/xfce4-terminal-1.2.0.tar.xz";
-    sha256 = "sha256-aHTHuXXMPcO9Y21X/+xyPedFggLe/mU3dZPTp+BzS5Q=";
-  };
-  xfce4SettingsSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfce4-settings/4.20/xfce4-settings-4.20.5.tar.bz2";
-    sha256 = "sha256-pfvg5RHM4p1gMyCt5XWtQAG9Vw5g83dgIzI3ukeK/+g=";
-  };
-  thunarSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/thunar/4.20/thunar-4.20.9.tar.bz2";
-    sha256 = "sha256-6wmGnOk7Eu0oVniWf1XyQ8gz8rry+xDJhErHZI2ScMs=";
-  };
-  xfce4AppfinderSrc = pkgs.fetchurl {
-    url = "https://archive.xfce.org/src/xfce/xfce4-appfinder/4.20/xfce4-appfinder-4.20.0.tar.bz2";
-    sha256 = "sha256-gsqC933IPihdtFQ4wv4x30RRSKqYb/6/L6q+5K+ecwQ=";
-  };
 in {
   inherit
     kernelSource
@@ -378,19 +330,85 @@ in {
     objcSource
     libcxxDylibSource
     foundationSource
-    xfconfSrc
-    libxfce4uiSrc
-    xfwm4Src
-    garconSrc
-    exoSrc
-    xfce4SessionSrc
-    xfce4PanelSrc
-    xfdesktopSrc
-    asmjitSrc
-    vteSrc
-    xfce4TerminalSrc
-    xfce4SettingsSrc
-    xfce4AppfinderSrc
-    thunarSrc
     ;
+  # the upstream tarballs, fetched with a given system's fetchurl, the only part that depends on the system
+  fetched = pkgs: let
+    xfconfSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfconf/4.20/xfconf-4.20.0.tar.bz2";
+      sha256 = "sha256-i8Q8YPFxaxPPNfyJnio26pxs3DR4qPBRIg7vD1NWfv0=";
+    };
+    libxfce4uiSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/libxfce4ui/4.20/libxfce4ui-4.20.2.tar.bz2";
+      sha256 = "sha256-XT1nsSRKEM7g6JsEV2bAX+EDX3k48EEKxqPYIitd+Qc=";
+    };
+    xfwm4Src = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfwm4/4.20/xfwm4-4.20.0.tar.bz2";
+      sha256 = "sha256-pYtj5JOXqg2NHc8GNr6TyLtZJnea71Fl4IUokBkNzwY=";
+    };
+    garconSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/garcon/4.20/garcon-4.20.0.tar.bz2";
+      sha256 = "sha256-f7hRfBIwnKTd+LQsNLwMMV446gd7VEK/zEUJQV/q2o8=";
+    };
+    exoSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/exo/4.20/exo-4.20.0.tar.bz2";
+      sha256 = "sha256-Qnf3mSRfHv3gHNkX/VOLprEs+RyfinP+IDX9VFbsB40=";
+    };
+    xfce4SessionSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfce4-session/4.20/xfce4-session-4.20.4.tar.bz2";
+      sha256 = "sha256-gFw3M3jQgHVNad0vINuVzcBmyJpPAkpBQ1yg1mVxxAI=";
+    };
+    xfce4PanelSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfce4-panel/4.20/xfce4-panel-4.20.8.tar.bz2";
+      sha256 = "sha256-1pyx83eVOusfub287xLCRr6mZYbj8oaPO3WODozj0/4=";
+    };
+    xfdesktopSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfdesktop/4.20/xfdesktop-4.20.2.tar.bz2";
+      sha256 = "sha256-HZvXYBX7bprKBec82ZjHxm7U/IwQtibgj8LrfDnfP3s=";
+    };
+    # vte 0.70.6, not the 0.84 nixpkgs pins: 0.84 hard-requires simdutf,
+    # fast_float and fmt (all unported C++ libraries), while 0.70 needs only
+    # glib/gtk3/pango/cairo/pcre2/fribidi - everything already here - with
+    # gnutls and icu behind get_option(). xfce4-terminal asks for vte >= 0.51.3,
+    # so 0.70 is comfortably new enough.
+    # asmjit: a real third-party JIT library, used to prove PureDarwin supports
+    # code generation the way an unmodified upstream JIT expects.
+    asmjitSrc = pkgs.asmjit.src;
+    vteSrc = pkgs.fetchurl {
+      url = "https://download.gnome.org/sources/vte/0.70/vte-0.70.6.tar.xz";
+      sha256 = "sha256-6Q4gjdWrcPlnXmtTLr1cjYMJQ75A7svZ026YCXkIAVI=";
+    };
+    xfce4TerminalSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/apps/xfce4-terminal/1.2/xfce4-terminal-1.2.0.tar.xz";
+      sha256 = "sha256-aHTHuXXMPcO9Y21X/+xyPedFggLe/mU3dZPTp+BzS5Q=";
+    };
+    xfce4SettingsSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfce4-settings/4.20/xfce4-settings-4.20.5.tar.bz2";
+      sha256 = "sha256-pfvg5RHM4p1gMyCt5XWtQAG9Vw5g83dgIzI3ukeK/+g=";
+    };
+    thunarSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/thunar/4.20/thunar-4.20.9.tar.bz2";
+      sha256 = "sha256-6wmGnOk7Eu0oVniWf1XyQ8gz8rry+xDJhErHZI2ScMs=";
+    };
+    xfce4AppfinderSrc = pkgs.fetchurl {
+      url = "https://archive.xfce.org/src/xfce/xfce4-appfinder/4.20/xfce4-appfinder-4.20.0.tar.bz2";
+      sha256 = "sha256-gsqC933IPihdtFQ4wv4x30RRSKqYb/6/L6q+5K+ecwQ=";
+    };
+  in {
+    inherit
+      xfconfSrc
+      libxfce4uiSrc
+      xfwm4Src
+      garconSrc
+      exoSrc
+      xfce4SessionSrc
+      xfce4PanelSrc
+      xfdesktopSrc
+      asmjitSrc
+      vteSrc
+      xfce4TerminalSrc
+      xfce4SettingsSrc
+      xfce4AppfinderSrc
+      thunarSrc
+      ;
+  };
 }

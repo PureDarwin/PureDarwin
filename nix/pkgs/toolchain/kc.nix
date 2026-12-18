@@ -19,16 +19,21 @@ let
   darwinKernelVersionShort = "25.5";
   # only the codeless System.kext plists, so kernel source edits leave this input alone
   systemKextPath = "src/Kernel/xnu/config/System.kext";
+  # primops only, this runs per path
+  startsWith = pre: s: builtins.substring 0 (builtins.stringLength pre) s == pre;
+  kernelRoot = "${toString kernelSource.origSrc}/";
+  kernelRootLen = builtins.stringLength kernelRoot;
   systemKextSource = lib.cleanSourceWith {
     name = "puredarwin-kc-system-kext";
     src = kernelSource;
     filter = path: type:
       let
-        rel = lib.removePrefix "${toString kernelSource.origSrc}/" (toString path);
+        p = toString path;
+        rel = if startsWith kernelRoot p then builtins.substring kernelRootLen (builtins.stringLength p) p else p;
       in
         rel == systemKextPath
-        || lib.hasPrefix "${systemKextPath}/" rel
-        || (type == "directory" && lib.hasPrefix "${rel}/" systemKextPath);
+        || startsWith "${systemKextPath}/" rel
+        || (type == "directory" && startsWith "${rel}/" systemKextPath);
   };
 in
 stdenv.mkDerivation {

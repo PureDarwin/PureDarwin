@@ -115,6 +115,9 @@
 }:
 
 let
+  # the whole-tree filter runs per path, so primops only, lib.hasPrefix and lib.removePrefix go through warnIf
+  repoRoot = "${toString ../.}/";
+  repoRootLen = builtins.stringLength repoRoot;
   # the kernel, libSystem and the userland: Apple's releases under the APSL, BSD code, PureDarwin's own
   baseSystemLicences = with lib.licenses; [ apsl20 bsd2 bsd3 mpl20 mit ];
   fullBuild = mkPureDarwinBuild {
@@ -124,8 +127,11 @@ let
     src = lib.cleanSourceWith {
       src = ../.;
       filter = path: type:
-        let rel = lib.removePrefix "${toString ../.}/" (toString path); in
-        !(rel == "flake.nix" || rel == "flake.lock" || rel == "nix" || lib.hasPrefix "nix/" rel);
+        let
+          p = toString path;
+          rel = if builtins.substring 0 repoRootLen p == repoRoot then builtins.substring repoRootLen (builtins.stringLength p) p else p;
+        in
+        !(rel == "flake.nix" || rel == "flake.lock" || rel == "nix" || builtins.substring 0 4 rel == "nix/");
     };
     buildTargets = [ "xnu" "kexts" "libsystem_kernel" ];
     installUserland = false;

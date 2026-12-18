@@ -3,6 +3,8 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     iig-tools.url = "github:PureDarwin/iig-tools";
     kc-tools.url = "github:PureDarwin/kc-tools/xnu-12377";
+    # kc-tools and xnu-loader pin the same nixpkgs revision, sharing the node evaluates it once
+    kc-tools.inputs.nixpkgs.follows = "xnu-loader/nixpkgs";
     xnu-loader.url = "github:PureDarwin/xnu-loader/xnu-12377";
     # the interim corecrypto fork, the submodule at external/corecrypto
     self.submodules = true;
@@ -20,36 +22,255 @@
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "x86_64-darwin" "aarch64-linux" "aarch64-darwin" ];
       forAllSystems = lib.genAttrs systems;
+      # source filter predicates run once per file of the repository, so they compare strings with primops:
+      # lib.hasPrefix, lib.hasSuffix and lib.removePrefix go through warnIf and currying on every call
+      startsWith = pre: s: builtins.substring 0 (builtins.stringLength pre) s == pre;
+      endsWith = suf: s:
+        let n = builtins.stringLength s; m = builtins.stringLength suf; in
+        n >= m && builtins.substring (n - m) m s == suf;
+      dropPrefix = pre: s:
+        if startsWith pre s then builtins.substring (builtins.stringLength pre) (builtins.stringLength s) s else s;
+      rootPrefix = "${toString ./.}/";
       # a path: input inside this repository is a subpath of the whole flake source, so any edit anywhere would
       # change its hash and rebuild everything built on it; a copy of the tree alone is hashed by its own files
       corecryptoSrc = builtins.path { path = corecrypto-src; name = "corecrypto-src"; };
 
+      # everything below up to mkSystem is the same for every system, so it is evaluated once, not once per system
+      # a path is kept when it is one of the prefixes or under one, found by walking its parents with dirOf through
+      # an attrset, or when it is a directory above a prefix, so the cost per file is its depth, not the prefix count
+      parentsOf = p: let d = dirOf p; in if d == "." then [ ] else [ d ] ++ parentsOf d;
+      setOf = names: builtins.listToAttrs (map (name: { inherit name; value = true; }) names);
+      sourceWithExtraFilter = name: prefixes: extraFilter:
+        let
+          prefixSet = setOf prefixes;
+          aboveSet = setOf (builtins.concatMap parentsOf prefixes);
+          underPrefix = r: prefixSet ? ${r} || (let d = dirOf r; in d != "." && underPrefix d);
+        in
+        lib.cleanSourceWith {
+          src = ./.;
+          filter = path: type:
+            let
+              rel = dropPrefix rootPrefix (toString path);
+            in
+              extraFilter rel type
+              && (rel == "CMakeLists.txt"
+              || rel == "src/CMakeLists.txt"
+              || rel == "cmake"
+              || startsWith "cmake/" rel
+              || underPrefix rel
+              || (type == "directory" && aboveSet ? ${rel}));
+        };
+      sourceWith = name: prefixes:
+        sourceWithExtraFilter name prefixes (rel: type: true);
+      # The top-level CMakeLists.txt globs *.h out of the CoreFoundation and
+      # Foundation trees for a header search path, and nothing built from
+      # libSystemSource compiles their sources. Dropping the implementation
+      # files keeps a .m edit in either framework from invalidating
+      # libSystem - and so from rebuilding LLVM, which depends on it.
+      frameworkHeadersOnly = rel: type:
+        !(type == "regular"
+          && (startsWith "src/Frameworks/CoreFoundation/" rel
+              || startsWith "src/Frameworks/Foundation/" rel)
+          && !(endsWith ".h" rel));
+      libSystemSourcePaths = [
+        "src/Kernel/xnu/EXTERNAL_HEADERS"
+        "src/Kernel/xnu/osfmk"
+        "src/Kernel/xnu/libkern/libkern"
+        "src/Kernel/xnu/libkern/libkern/arm"
+        "src/Kernel/xnu/libkern/os"
+        # os/log_private.h includes <firehose/tracepoint_private.h>
+        "src/Kernel/xnu/libkern/firehose"
+        "src/Kernel/xnu/bsd/arm"
+        # machine/_types.h and friends pick bsd/riscv on a riscv64 build
+        "src/Kernel/xnu/bsd/riscv"
+        "src/Kernel/xnu/bsd/i386"
+        "src/Kernel/xnu/bsd/bsm"
+        "src/Kernel/xnu/bsd/machine"
+        "src/Kernel/xnu/bsd/net"
+        "src/Kernel/xnu/bsd/netinet"
+        "src/Kernel/xnu/bsd/netinet6"
+        "src/Kernel/xnu/bsd/pthread"
+        "src/Kernel/xnu/bsd/sys"
+        "src/Kernel/xnu/bsd/sys_private"
+        "src/Kernel/xnu/bsd/uuid"
+        "src/Kernel/xnu/bsd/kern/makesyscalls.sh"
+        "src/Kernel/xnu/bsd/kern/syscalls.master"
+        "src/Frameworks/CoreFoundation"
+        "src/Frameworks/Foundation"
+        "src/Libraries"
+        "src/Libraries/libSystem/libmalloc/compat-include"
+        "tools/mig"
+        # libobjc needs the mach-o getsection helpers compiled into libSystem.
+        "tools/cctools/libmacho/getsecbyname.c"
+        # NXGetArchInfo* is part of libSystem on Darwin, same libmacho source.
+        "tools/cctools/libmacho/arch.c"
+        # mach-o/utils.h (macOS 13) arch-name helpers, over that same table.
+        "tools/cctools/libmacho/utils.c"
+        # getsectbynamefromheaderwithswap needs swap_section and friends
+        "tools/cctools/libmacho/swap.c"
+        "tools/cctools/include/mach-o/utils.h"
+        "tools/cctools/include/mach-o/arch.h"
+        "tools/cctools/include/stuff/openstep_mach.h"
+        "tools/cctools/include/mach/machine.h"
+      ];
+      # the component source trees (see nix/sources.nix), filtered once and shared by every system
+      sourceTrees = import ./nix/sources.nix {
+        inherit lib sourceWith sourceWithExtraFilter frameworkHeadersOnly libSystemSourcePaths;
+      };
+      # the kext and drm kext source slices, the same for every system
+      inherit (sourceTrees) kextsOnlyFiles;
+      # the kexts nix/lib/kexts.nix gives an arch, one derivation per kext directory,
+      # each from that directory, the header dirs it includes and the kext-only root project
+      kextList = import ./nix/lib/kexts.nix;
+      kextsFor = arch: builtins.filter (k: builtins.elem arch k.arches) kextList;
+      kextExt = d: ./src/Kernel/Extensions + "/${d}";
+      # each header directory's fileset once, shared by every kext that includes it
+      # a family with header targets brings its CMakeLists.txt, which stops after them
+      kextHeaderFiles = lib.genAttrs (lib.unique (lib.concatMap (k: k.headers or [ ]) kextList)) (d: lib.fileset.unions ([
+        (lib.fileset.fileFilter (f: f.hasExt "h" || f.hasExt "hpp" || f.hasExt "inc" || f.hasExt "def") (kextExt d))
+      ] ++ lib.optional (builtins.any (k: k.dir == d && (k.headerTargets or false)) kextList)
+        (kextExt "${d}/CMakeLists.txt")));
+      kextDirSource = arch: dir:
+        let
+          fs = lib.fileset;
+          ext = kextExt;
+          own = builtins.filter (k: k.dir == dir) (kextsFor arch);
+          # kext dirs nested in this one belong to their own derivations
+          nested = lib.unique (builtins.filter (d: lib.hasPrefix "${dir}/" d) (map (k: k.dir) kextList));
+          depsOf = d: lib.concatMap (k: k.headers or [ ]) (builtins.filter (k: k.dir == d) kextList);
+          headerDirs = map (x: x.key) (builtins.genericClosure {
+            startSet = map (d: { key = d; }) (lib.concatMap (k: k.headers or [ ]) own);
+            operator = x: map (d: { key = d; }) (depsOf x.key);
+          });
+        in
+        fs.toSource {
+          root = ./.;
+          fileset = fs.unions ([
+            kextsOnlyFiles
+            ./src/Kernel/Extensions/CMakeLists.txt
+            (if nested == [ ] then ext dir else fs.difference (ext dir) (fs.unions (map ext nested)))
+          ] ++ map (d: kextHeaderFiles.${d}) (lib.subtractLists [ dir ] headerDirs)
+            ++ map (x: ./. + "/${x}") (lib.unique (lib.concatMap (k: k.extra or [ ]) own)));
+        };
+      # the slice configures only the dirs it has, and dirs that are not its own only define headers
+      kextPostPatch = dir: ''
+        cat - src/Kernel/Extensions/CMakeLists.txt > CMakeLists.kext <<'EOF'
+        set(_pd_kext_dir "${dir}")
+        macro(add_subdirectory _pd_dir)
+            set(_pd_subdir "''${_pd_dir}")
+            if(NOT IS_ABSOLUTE "''${_pd_subdir}")
+                set(_pd_subdir "''${CMAKE_CURRENT_SOURCE_DIR}/''${_pd_subdir}")
+            endif()
+            if(EXISTS "''${_pd_subdir}/CMakeLists.txt")
+                file(RELATIVE_PATH _pd_rel "''${CMAKE_SOURCE_DIR}/src/Kernel/Extensions" "''${_pd_subdir}")
+                set(_pd_headers_only "''${PUREDARWIN_KEXT_HEADERS_ONLY}")
+                if(_pd_rel MATCHES "^[.][.]/" OR _pd_rel STREQUAL _pd_kext_dir)
+                    set(PUREDARWIN_KEXT_HEADERS_ONLY OFF)
+                else()
+                    set(PUREDARWIN_KEXT_HEADERS_ONLY ON)
+                endif()
+                _add_subdirectory(''${ARGV})
+                set(PUREDARWIN_KEXT_HEADERS_ONLY "''${_pd_headers_only}")
+            endif()
+        endmacro()
+        # drop ordering on kexts outside the slice
+        macro(add_dependencies _pd_target)
+            if(NOT "''${_pd_target}" STREQUAL "kexts")
+                set(_pd_deps)
+                foreach(_pd_dep ''${ARGN})
+                    if(TARGET "''${_pd_dep}" OR NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "/src/Kernel/Extensions(/|$)")
+                        list(APPEND _pd_deps "''${_pd_dep}")
+                    endif()
+                endforeach()
+                if(_pd_deps)
+                    _add_dependencies("''${_pd_target}" ''${_pd_deps})
+                endif()
+            endif()
+        endmacro()
+        EOF
+        mv CMakeLists.kext src/Kernel/Extensions/CMakeLists.txt
+      '';
+      # a drm kext's own slice of the tree, so edits to other kexts leave it alone
+      drmKextSource = kexts: drmKextSourceWith kexts [ ];
+      # extra: header-only directories, which the root project then does not add as kexts
+      drmKextHeaders = dir: lib.fileset.fileFilter (f: f.hasExt "h" || f.hasExt "hpp") (./. + "/${dir}");
+      # the part every drm kext slice shares, one fileset value
+      drmKextCommonFiles = lib.fileset.unions [
+        kextsOnlyFiles
+        ./src/Kernel/fbsdkpi
+        ./src/Kernel/Extensions/CMakeLists.txt
+        (drmKextHeaders "src/Kernel/Extensions/IOACPIFamily/include")
+        (drmKextHeaders "src/Kernel/Extensions/IOGraphicsFamily")
+        (drmKextHeaders "src/Kernel/Extensions/IOHIDFamily/IOHIDSystem")
+        (drmKextHeaders "src/Kernel/Extensions/IOPCIFamily/include")
+        # fbsdkpi links its IOKit/network shim to these
+        (drmKextHeaders "src/Kernel/Extensions/IONetworkingFamily")
+      ];
+      drmKextSourceWith = kexts: extra:
+        lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions ([ drmKextCommonFiles ]
+            ++ map (k: ./. + "/src/Kernel/Extensions/${k}") kexts
+            ++ map (d: drmKextHeaders "src/Kernel/Extensions/${d}") extra);
+        };
+      # the root project adds every kext, so skip the directories this slice leaves out
+      drmKextPostPatch = ''
+        cat - src/Kernel/Extensions/CMakeLists.txt > CMakeLists.drm <<'EOF'
+        macro(add_subdirectory _pd_dir)
+            set(_pd_subdir "''${_pd_dir}")
+            if(NOT IS_ABSOLUTE "''${_pd_subdir}")
+                set(_pd_subdir "''${CMAKE_CURRENT_SOURCE_DIR}/''${_pd_subdir}")
+            endif()
+            if(EXISTS "''${_pd_subdir}/CMakeLists.txt")
+                _add_subdirectory(''${ARGV})
+            endif()
+        endmacro()
+        # kexts outside the slice are already defined or absent, so drop the absent ones
+        macro(add_dependencies _pd_target)
+            if(NOT "''${_pd_target}" STREQUAL "kexts")
+                set(_pd_deps)
+                foreach(_pd_dep ''${ARGN})
+                    if(TARGET "''${_pd_dep}" OR NOT _pd_dep MATCHES "[.]kext$")
+                        list(APPEND _pd_deps "''${_pd_dep}")
+                    endif()
+                endforeach()
+                if(_pd_deps)
+                    _add_dependencies("''${_pd_target}" ''${_pd_deps})
+                endif()
+            endif()
+        endmacro()
+        EOF
+        mv CMakeLists.drm src/Kernel/Extensions/CMakeLists.txt
+      '';
       mkSystem = system:
         let
-          basePkgs = import nixpkgs { inherit system; };
-
           # Two stages so the MIG-generated <mach/*.h> can be produced at build
           # time instead of being carried pre-generated: the base SDK has the
           # hand-written headers migcom itself needs, and the final SDK adds
           # what migcom emits from xnu's .defs.
-          appleSdkBase = basePkgs.callPackage ./nix/pkgs/toolchain/apple-sdk-pinned.nix { };
-          sdkMigcom = basePkgs.callPackage ./nix/pkgs/toolchain/migcom.nix {
+          # pdSourceRevision: the commit an image's install manifest names (image.nix)
+          # One package set with the SDK laid over it. It used to be nixpkgs plus .extend, a second fixpoint that
+          # evaluated stdenv and every nixpkgs package the SDK needs twice. The SDK is built from this set itself,
+          # without the overlay's own names, as it was from the plain set, and the sets derived from it (pkgsCross
+          # and the like) get that same native SDK through the overlay, as they did with .extend.
+          sdkCallPackage = lib.callPackageWith (builtins.removeAttrs pkgs [ "appleSdk" "pdSourceRevision" ]);
+          appleSdkBase = sdkCallPackage ./nix/pkgs/toolchain/apple-sdk-pinned.nix { };
+          sdkMigcom = sdkCallPackage ./nix/pkgs/toolchain/migcom.nix {
             appleSdk = appleSdkBase;
           };
-          appleSdk = basePkgs.callPackage ./nix/pkgs/toolchain/apple-sdk-pinned.nix {
+          sdk = sdkCallPackage ./nix/pkgs/toolchain/apple-sdk-pinned.nix {
             migcom = sdkMigcom;
           };
-          appleSdkXcode = basePkgs.callPackage ./nix/pkgs/toolchain/apple-sdk-xcode.nix { inherit appleSdk; };
-          # pdSourceRevision: the commit an image's install manifest names (image.nix)
-          pkgs = basePkgs.extend (_: _: {
-            inherit appleSdk;
+          sdkOverlay = _: _: {
+            appleSdk = sdk;
             pdSourceRevision = self.shortRev or self.dirtyShortRev or "unknown";
-          });
-          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
-          # Component source trees (see nix/sources.nix).
-          sources = import ./nix/sources.nix {
-            inherit pkgs sourceWith sourceWithExtraFilter frameworkHeadersOnly libSystemSourcePaths;
           };
+          pkgs = import nixpkgs { inherit system; overlays = [ sdkOverlay ]; };
+          inherit (pkgs) appleSdk;
+          appleSdkXcode = pkgs.callPackage ./nix/pkgs/toolchain/apple-sdk-xcode.nix { inherit appleSdk; };
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+          # Component source trees (see nix/sources.nix), the tarballs fetched with this system's fetchurl.
+          sources = sourceTrees // sourceTrees.fetched pkgs;
           inherit (sources)
             kernelSource
             libSystemSource
@@ -159,79 +380,6 @@
           nativeMigcom = pkgs.callPackage ./nix/pkgs/toolchain/migcom.nix { };
           libapfsrwBuild = pd.x86_64.libapfsrw;
 
-          sourceWithExtraFilter = name: prefixes: extraFilter:
-            lib.cleanSourceWith {
-              src = ./.;
-              filter = path: type:
-                let
-                  rel = lib.removePrefix "${toString ./.}/" (toString path);
-                  isParentOfPrefix = prefix:
-                    lib.hasPrefix "${rel}/" prefix;
-                in
-                  extraFilter rel type
-                  && (rel == "CMakeLists.txt"
-                  || rel == "src/CMakeLists.txt"
-                  || rel == "cmake"
-                  || lib.hasPrefix "cmake/" rel
-                  || lib.any (prefix:
-                    rel == prefix
-                    || lib.hasPrefix "${prefix}/" rel
-                    || (type == "directory" && isParentOfPrefix prefix)
-                  ) prefixes);
-            };
-          sourceWith = name: prefixes:
-            sourceWithExtraFilter name prefixes (rel: type: true);
-          # The top-level CMakeLists.txt globs *.h out of the CoreFoundation and
-          # Foundation trees for a header search path, and nothing built from
-          # libSystemSource compiles their sources. Dropping the implementation
-          # files keeps a .m edit in either framework from invalidating
-          # libSystem - and so from rebuilding LLVM, which depends on it.
-          frameworkHeadersOnly = rel: type:
-            !(type == "regular"
-              && (lib.hasPrefix "src/Frameworks/CoreFoundation/" rel
-                  || lib.hasPrefix "src/Frameworks/Foundation/" rel)
-              && !(lib.hasSuffix ".h" rel));
-          libSystemSourcePaths = [
-            "src/Kernel/xnu/EXTERNAL_HEADERS"
-            "src/Kernel/xnu/osfmk"
-            "src/Kernel/xnu/libkern/libkern"
-            "src/Kernel/xnu/libkern/libkern/arm"
-            "src/Kernel/xnu/libkern/os"
-            # os/log_private.h includes <firehose/tracepoint_private.h>
-            "src/Kernel/xnu/libkern/firehose"
-            "src/Kernel/xnu/bsd/arm"
-            # machine/_types.h and friends pick bsd/riscv on a riscv64 build
-            "src/Kernel/xnu/bsd/riscv"
-            "src/Kernel/xnu/bsd/i386"
-            "src/Kernel/xnu/bsd/bsm"
-            "src/Kernel/xnu/bsd/machine"
-            "src/Kernel/xnu/bsd/net"
-            "src/Kernel/xnu/bsd/netinet"
-            "src/Kernel/xnu/bsd/netinet6"
-            "src/Kernel/xnu/bsd/pthread"
-            "src/Kernel/xnu/bsd/sys"
-            "src/Kernel/xnu/bsd/sys_private"
-            "src/Kernel/xnu/bsd/uuid"
-            "src/Kernel/xnu/bsd/kern/makesyscalls.sh"
-            "src/Kernel/xnu/bsd/kern/syscalls.master"
-            "src/Frameworks/CoreFoundation"
-            "src/Frameworks/Foundation"
-            "src/Libraries"
-            "src/Libraries/libSystem/libmalloc/compat-include"
-            "tools/mig"
-            # libobjc needs the mach-o getsection helpers compiled into libSystem.
-            "tools/cctools/libmacho/getsecbyname.c"
-            # NXGetArchInfo* is part of libSystem on Darwin, same libmacho source.
-            "tools/cctools/libmacho/arch.c"
-            # mach-o/utils.h (macOS 13) arch-name helpers, over that same table.
-            "tools/cctools/libmacho/utils.c"
-            # getsectbynamefromheaderwithswap needs swap_section and friends
-            "tools/cctools/libmacho/swap.c"
-            "tools/cctools/include/mach-o/utils.h"
-            "tools/cctools/include/mach-o/arch.h"
-            "tools/cctools/include/stuff/openstep_mach.h"
-            "tools/cctools/include/mach/machine.h"
-          ];
           mkPureDarwinBuild = args: pkgs.callPackage ./build.nix ({
             inherit appleSdk darwinCrossToolchain nativeLd nativeUnifdef nativeMigcom iig;
             inherit corecryptoSrc;
@@ -1516,75 +1664,6 @@
               "-DPUREDARWIN_PREBUILT_XNU_HEADERS=${xnuHeaders}"
             ];
           };
-          # the kexts nix/lib/kexts.nix gives an arch, one derivation per kext directory,
-          # each from that directory, the header dirs it includes and the kext-only root project
-          kextList = import ./nix/lib/kexts.nix;
-          kextsFor = arch: builtins.filter (k: builtins.elem arch k.arches) kextList;
-          kextDirSource = arch: dir:
-            let
-              fs = lib.fileset;
-              ext = d: ./src/Kernel/Extensions + "/${d}";
-              own = builtins.filter (k: k.dir == dir) (kextsFor arch);
-              # kext dirs nested in this one belong to their own derivations
-              nested = lib.unique (builtins.filter (d: lib.hasPrefix "${dir}/" d) (map (k: k.dir) kextList));
-              depsOf = d: lib.concatMap (k: k.headers or [ ]) (builtins.filter (k: k.dir == d) kextList);
-              headerDirs = map (x: x.key) (builtins.genericClosure {
-                startSet = map (d: { key = d; }) (lib.concatMap (k: k.headers or [ ]) own);
-                operator = x: map (d: { key = d; }) (depsOf x.key);
-              });
-              # a family with header targets brings its CMakeLists.txt, which stops after them
-              headerFiles = d: fs.unions ([
-                (fs.fileFilter (f: f.hasExt "h" || f.hasExt "hpp" || f.hasExt "inc" || f.hasExt "def") (ext d))
-              ] ++ lib.optional (builtins.any (k: k.dir == d && (k.headerTargets or false)) kextList)
-                (ext "${d}/CMakeLists.txt"));
-            in
-            fs.toSource {
-              root = ./.;
-              fileset = fs.unions ([
-                kextsOnlyFiles
-                ./src/Kernel/Extensions/CMakeLists.txt
-                (if nested == [ ] then ext dir else fs.difference (ext dir) (fs.unions (map ext nested)))
-              ] ++ map headerFiles (lib.subtractLists [ dir ] headerDirs)
-                ++ map (x: ./. + "/${x}") (lib.unique (lib.concatMap (k: k.extra or [ ]) own)));
-            };
-          # the slice configures only the dirs it has, and dirs that are not its own only define headers
-          kextPostPatch = dir: ''
-            cat - src/Kernel/Extensions/CMakeLists.txt > CMakeLists.kext <<'EOF'
-            set(_pd_kext_dir "${dir}")
-            macro(add_subdirectory _pd_dir)
-                set(_pd_subdir "''${_pd_dir}")
-                if(NOT IS_ABSOLUTE "''${_pd_subdir}")
-                    set(_pd_subdir "''${CMAKE_CURRENT_SOURCE_DIR}/''${_pd_subdir}")
-                endif()
-                if(EXISTS "''${_pd_subdir}/CMakeLists.txt")
-                    file(RELATIVE_PATH _pd_rel "''${CMAKE_SOURCE_DIR}/src/Kernel/Extensions" "''${_pd_subdir}")
-                    set(_pd_headers_only "''${PUREDARWIN_KEXT_HEADERS_ONLY}")
-                    if(_pd_rel MATCHES "^[.][.]/" OR _pd_rel STREQUAL _pd_kext_dir)
-                        set(PUREDARWIN_KEXT_HEADERS_ONLY OFF)
-                    else()
-                        set(PUREDARWIN_KEXT_HEADERS_ONLY ON)
-                    endif()
-                    _add_subdirectory(''${ARGV})
-                    set(PUREDARWIN_KEXT_HEADERS_ONLY "''${_pd_headers_only}")
-                endif()
-            endmacro()
-            # drop ordering on kexts outside the slice
-            macro(add_dependencies _pd_target)
-                if(NOT "''${_pd_target}" STREQUAL "kexts")
-                    set(_pd_deps)
-                    foreach(_pd_dep ''${ARGN})
-                        if(TARGET "''${_pd_dep}" OR NOT CMAKE_CURRENT_SOURCE_DIR MATCHES "/src/Kernel/Extensions(/|$)")
-                            list(APPEND _pd_deps "''${_pd_dep}")
-                        endif()
-                    endforeach()
-                    if(_pd_deps)
-                        _add_dependencies("''${_pd_target}" ''${_pd_deps})
-                    endif()
-                endif()
-            endmacro()
-            EOF
-            mv CMakeLists.kext src/Kernel/Extensions/CMakeLists.txt
-          '';
           mkKext = arch: xnuHeaders: dir:
             let
               own = builtins.filter (k: k.dir == dir) (kextsFor arch);
@@ -1729,58 +1808,6 @@
             patch -p1 < ${./src/Kernel/fbsdkpi/drm/linux-nouveau-pd.patch}
             cp -r ${./src/Kernel/fbsdkpi/drm/nouveau}/. drivers/gpu/drm/nouveau/
             chmod -R u+w drivers/gpu/drm/nouveau
-          '';
-          # a drm kext's own slice of the tree, so edits to other kexts leave it alone
-          drmKextSource = kexts: drmKextSourceWith kexts [ ];
-          # extra: header-only directories, which the root project then does not add as kexts
-          drmKextSourceWith = kexts: extra:
-            let
-              fs = lib.fileset;
-              headers = dir: fs.fileFilter (f: f.hasExt "h" || f.hasExt "hpp") (./. + "/${dir}");
-            in
-            fs.toSource {
-              root = ./.;
-              fileset = fs.unions ([
-                kextsOnlyFiles
-                ./src/Kernel/fbsdkpi
-                ./src/Kernel/Extensions/CMakeLists.txt
-                (headers "src/Kernel/Extensions/IOACPIFamily/include")
-                (headers "src/Kernel/Extensions/IOGraphicsFamily")
-                (headers "src/Kernel/Extensions/IOHIDFamily/IOHIDSystem")
-                (headers "src/Kernel/Extensions/IOPCIFamily/include")
-                # fbsdkpi links its IOKit/network shim to these
-                (headers "src/Kernel/Extensions/IONetworkingFamily")
-              ] ++ map (k: ./. + "/src/Kernel/Extensions/${k}") kexts
-                ++ map (d: headers "src/Kernel/Extensions/${d}") extra);
-            };
-          # the root project adds every kext, so skip the directories this slice leaves out
-          drmKextPostPatch = ''
-            cat - src/Kernel/Extensions/CMakeLists.txt > CMakeLists.drm <<'EOF'
-            macro(add_subdirectory _pd_dir)
-                set(_pd_subdir "''${_pd_dir}")
-                if(NOT IS_ABSOLUTE "''${_pd_subdir}")
-                    set(_pd_subdir "''${CMAKE_CURRENT_SOURCE_DIR}/''${_pd_subdir}")
-                endif()
-                if(EXISTS "''${_pd_subdir}/CMakeLists.txt")
-                    _add_subdirectory(''${ARGV})
-                endif()
-            endmacro()
-            # kexts outside the slice are already defined or absent, so drop the absent ones
-            macro(add_dependencies _pd_target)
-                if(NOT "''${_pd_target}" STREQUAL "kexts")
-                    set(_pd_deps)
-                    foreach(_pd_dep ''${ARGN})
-                        if(TARGET "''${_pd_dep}" OR NOT _pd_dep MATCHES "[.]kext$")
-                            list(APPEND _pd_deps "''${_pd_dep}")
-                        endif()
-                    endforeach()
-                    if(_pd_deps)
-                        _add_dependencies("''${_pd_target}" ''${_pd_deps})
-                    endif()
-                endif()
-            endmacro()
-            EOF
-            mv CMakeLists.drm src/Kernel/Extensions/CMakeLists.txt
           '';
           mkDrmKext = kexts: args: (mkPureDarwinBuild ({ src = drmKextSource kexts; } // args // {
             extraCmakeFlags = (kextsOnlyArgs (if (args.puredarwinArch or "x86_64") == "arm64"
@@ -2889,6 +2916,8 @@
             pdArm64 = arm64.pdArm64 or { };
           };
           inherit (outputs) packages legacyPackages;
+          # the package set itself, so hydraJobs uses the same instance
+          inherit pkgs;
           # images that boot to run one test, apart from the shipped ones: nix build .#tests.cg
           tests = lib.optionalAttrs (!isDarwin) (lib.mapAttrs (_: n: linuxPackages.${n}) testImageNames);
           apps = lib.optionalAttrs (!isDarwin) (linuxApps // {
@@ -2908,11 +2937,14 @@
             default = devShell;
           };
         };
+      # one mkSystem per system, shared by every output below, each output calling mkSystem again evaluated the
+      # whole system once more
+      perSystem = forAllSystems mkSystem;
     in {
-      packages = forAllSystems (system: (mkSystem system).packages);
-      legacyPackages = forAllSystems (system: (mkSystem system).legacyPackages);
-      apps = forAllSystems (system: (mkSystem system).apps);
-      devShells = forAllSystems (system: (mkSystem system).devShells);
+      packages = builtins.mapAttrs (_: s: s.packages) perSystem;
+      legacyPackages = builtins.mapAttrs (_: s: s.legacyPackages) perSystem;
+      apps = builtins.mapAttrs (_: s: s.apps) perSystem;
+      devShells = builtins.mapAttrs (_: s: s.devShells) perSystem;
 
       # what Hydra builds (hydra.lab004.dev, also the binary cache): the release images, named as nix/release.nix
       # says, their sources and the sources tarball, the release-gate aggregate over both, and the checks
@@ -2920,8 +2952,8 @@
       hydraJobs =
         let
           system = "x86_64-linux";
-          pkgs = nixpkgs.legacyPackages.${system};
-          out = mkSystem system;
+          out = perSystem.${system};
+          inherit (out) pkgs;
           rel = import ./nix/release.nix { inherit (pkgs) lib runCommand zstd; inherit self; };
           # image output -> release target name and architecture
           releases = {
