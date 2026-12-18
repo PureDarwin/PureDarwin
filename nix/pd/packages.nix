@@ -2162,7 +2162,7 @@ in
   ladybird-app = pkgs.runCommand "puredarwin-ladybird-app" {
     meta.license = lib.licenses.bsd2;
     # Ladybird and the Qt, ANGLE and Skia it carries, for the image's licences and sources
-    passthru.licenceComponents = [ self.ladybird ];
+    passthru.licenceComponents = [ self.ladybird self.ladybird-qtbase ];
   } ''
     mkdir -p $out/Applications
     cp -a ${self.ladybird}/bundle/Ladybird.app $out/Applications/
