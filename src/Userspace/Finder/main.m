@@ -10,6 +10,7 @@
 #import "FinderView.h"
 #include <execinfo.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 // a crash prints its stack to stderr, the session log keeps it
@@ -427,6 +428,9 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
 
 int main(int argc, const char *argv[])
 {
+    // Finder's windows go to the compositor through shared memory for now. On amdgpu the dma-buf path showed a half-drawn frame
+    // under a desktop drag selection, the desktop colour where the picture belongs, while the cursor moved. Remove once that is fixed
+    setenv("PD_O2_NO_DMABUF", "1", 0);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     for (int sig = SIGILL; sig <= SIGSYS; sig++) {
         if (sig == SIGKILL)

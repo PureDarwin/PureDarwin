@@ -2566,16 +2566,22 @@ static id dockPref(CFStringRef key)
         [super mouseDragged:event];
         return;
     }
+    NSIndexSet *was = [[_selection copy] autorelease];
+
+    // only the old and new band and the icons whose selection changed are redrawn. Redrawing the whole desktop
+    // on every move sent a full-screen frame per mouse event, slow, and it ran WindowServer out of frames
     [self setNeedsDisplayInRect:NSInsetRect(_band, -2, -2)];
     _band = NSMakeRect(MIN(p.x, _bandStart.x), MIN(p.y, _bandStart.y), fabs(p.x - _bandStart.x), fabs(p.y - _bandStart.y));
+    [self setNeedsDisplayInRect:NSInsetRect(_band, -2, -2)];
     [_selection removeAllIndexes];
     for (NSUInteger i = 0; i < [_entries count]; i++) {
         NSRect cell = [self itemRect:i];
 
         if (NSIntersectsRect(_band, [self iconRectInCell:cell]))
             [_selection addIndex:i];
+        if ([was containsIndex:i] != [_selection containsIndex:i])
+            [self setNeedsDisplayInRect:NSInsetRect(cell, -2, -2)];
     }
-    [self setNeedsDisplay:YES];
 }
 
 - (void)mouseUp:(NSEvent *)event
@@ -2583,7 +2589,7 @@ static id dockPref(CFStringRef key)
     _mayDrag = NO;
     if (_banding) {
         _banding = NO;
-        [self setNeedsDisplay:YES];
+        [self setNeedsDisplayInRect:NSInsetRect(_band, -2, -2)];
     }
 }
 
