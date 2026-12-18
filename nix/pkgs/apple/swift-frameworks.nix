@@ -83,7 +83,12 @@ stdenv.mkDerivation {
       d=$F/${name}.framework
       mkdir -p $d/Headers $d/Modules
       cp -rL --no-preserve=mode ${pkg}/System/Library/Frameworks/${name}.framework/Versions/A/Headers/. $d/Headers/
-      ln -s ${pkg}/System/Library/Frameworks/${name}.framework/Versions/A/${name} $d/${name}
+      # a framework from an SDK stub (appkit-sdk) has a tbd in place of its binary
+      if [ -e ${pkg}/System/Library/Frameworks/${name}.framework/Versions/A/${name}.tbd ]; then
+        ln -s ${pkg}/System/Library/Frameworks/${name}.framework/Versions/A/${name}.tbd $d/${name}.tbd
+      else
+        ln -s ${pkg}/System/Library/Frameworks/${name}.framework/Versions/A/${name} $d/${name}
+      fi
       printf '%s\n' 'framework module ${name} {' '  umbrella header "${name}.h"' '  export *' '  module * { export * }' '}' > $d/Modules/module.modulemap
     '') frameworks)}
     python3 ${supplementalSrc}/propertize.py $F

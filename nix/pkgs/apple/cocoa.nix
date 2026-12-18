@@ -32,7 +32,7 @@ stdenv.mkDerivation {
       -dynamiclib -install_name /System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa \
       -compatibility_version 1 -current_version 24 \
       -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib \
-      -Wl,-reexport_library,${appkit}/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit \
+      -Wl,-reexport_library,${appkit}/${appkit.linkFile or "System/Library/Frameworks/AppKit.framework/Versions/A/AppKit"} \
       -Wl,-reexport_library,${coredata}/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData \
       empty.o -lSystem -o Cocoa
     runHook postBuild

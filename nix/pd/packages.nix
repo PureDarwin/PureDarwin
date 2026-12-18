@@ -19,7 +19,7 @@ let
   };
   # Ladybird browser port: its small dependencies, as pd.<target>.ladybird-<name>
   ladybirdDeps = callPackage ../pkgs/ladybird/deps.nix { inherit pkgs; };
-  ladybirdExtraDeps = callPackage ../pkgs/ladybird/extra-deps.nix { inherit pkgs ladybirdDeps; openssl = self.opensslThreads; };
+  ladybirdExtraDeps = callPackage ../pkgs/ladybird/extra-deps.nix { inherit pkgs ladybirdDeps; openssl = self.opensslThreads; appkit = self.appkit-sdk; };
 in
 {
   ncurses = callPackage ../pkgs/base/ncurses.nix {
@@ -46,6 +46,8 @@ in
     src = ../../tests/appkit-ff;
   };
   appFrameworks = callPackage ../pkgs/apple/app-frameworks.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     zlibHeaders = pkgs.zlib.dev;
     vulkanHeaders = pkgs.vulkan-headers;
     libvaHeaders = pkgs.libva-minimal.dev;
@@ -580,6 +582,8 @@ in
     appleSdk = pkgs.appleSdk;
   };
   cocoa = callPackage ../pkgs/apple/cocoa.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     src = ../../src/Frameworks/Cocoa;
   };
   coreaudiod = callPackage ../pkgs/apple/coreaudiod.nix { };
@@ -1392,9 +1396,13 @@ in
     appleSdk = pkgs.appleSdk;
   };
   metal-apple-samples = callPackage ../pkgs/gpu/metal-apple-samples.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     unzip = pkgs.unzip;
   };
   metalObjc = callPackage ../pkgs/gpu/metal-objc-pd.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     vulkanHeaders = pkgs.vulkan-headers;
   };
   minibrowser-app = callPackage ../pkgs/apps/minibrowser-app.nix { };
@@ -1646,6 +1654,8 @@ in
     ln -s /var/db/timezone/zoneinfo/UTC $out/etc/localtime
   '';
   swiftFrameworks = callPackage ../pkgs/apple/swift-frameworks.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     overlaySrc = ../../src/Libraries/SwiftOverlays;
     supplementalSrc = ../../src/Libraries/SwiftSupplemental;
     frameworksSrc = ../../src/Libraries/SwiftFrameworks;
@@ -2161,10 +2171,10 @@ in
   ladybird-sdl3 = ladybirdExtraDeps.sdl3;
   ladybird-curl = ladybirdExtraDeps.curl;
   ladybird-ffmpeg = ladybirdExtraDeps.ffmpeg-ladybird;
-  ladybird-angle = callPackage ../pkgs/ladybird/angle.nix { inherit pkgs; };
-  ladybird-skia = callPackage ../pkgs/ladybird/skia.nix { inherit pkgs ladybirdDeps; };
-  ladybird-qtbase = callPackage ../pkgs/ladybird/qt6.nix { inherit pkgs ladybirdDeps; };
-  ladybird = callPackage ../pkgs/ladybird/default.nix { inherit pkgs ladybirdDeps ladybirdExtraDeps; openssl = self.opensslThreads; };
+  ladybird-angle = callPackage ../pkgs/ladybird/angle.nix { inherit pkgs; appkit = self.appkit-sdk; };
+  ladybird-skia = callPackage ../pkgs/ladybird/skia.nix { inherit pkgs ladybirdDeps; appkit = self.appkit-sdk; };
+  ladybird-qtbase = callPackage ../pkgs/ladybird/qt6.nix { inherit pkgs ladybirdDeps; appkit = self.appkit-sdk; };
+  ladybird = callPackage ../pkgs/ladybird/default.nix { inherit pkgs ladybirdDeps ladybirdExtraDeps; openssl = self.opensslThreads; appkit = self.appkit-sdk; };
   # Ladybird.app in /Applications, the default browser of the desktop images
   ladybird-app = pkgs.runCommand "puredarwin-ladybird-app" {
     meta.license = lib.licenses.bsd2;
@@ -2429,6 +2439,8 @@ in
     appleSdk = pkgs.appleSdk;
   };
   wine = callPackage ../pkgs/apps/wine.nix {
+    # compiles and links against AppKit only, the real framework comes from the image at run time
+    appkit = self.appkit-sdk;
     linkStubs = self.frameworkLinkStubs;
     metalObjc = self.metalObjcPdNoxBuild;
     inherit (pkgs) perl;
