@@ -37,6 +37,11 @@ let
 
   # a package that copies another names its source in passthru.licenceSource
   srcOf = p: let s = p.passthru.licenceSource or p.src or null; in if s == null then (lib.head ((p.srcs or [ ]) ++ [ null ])) else s;
+  # a source or patch from the PureDarwin tree is copied on its own: as a path inside the flake source it
+  # would make the image depend on the whole tree and rebuild on every commit
+  treeRoot = toString ../..;
+  inTree = x: builtins.isPath x && builtins.substring 0 (builtins.stringLength treeRoot + 1) (toString x) == treeRoot + "/";
+  ownCopy = x: if inTree x then builtins.path { path = x; name = baseNameOf x; } else x;
   fetched = s: lib.isDerivation s && (s ? outputHash || s.drvAttrs ? outputHash);
   urlsOf = s:
     let try = v: let r = builtins.tryEval v; in if r.success && r.value != null then r.value else [ ];
@@ -89,7 +94,7 @@ let
       inherit licences;
       licenceFrom = if own != null then "meta" else if licence != null then "nixpkgs" else "none";
       homepage = let h = p.meta.homepage or null; in if lib.isList h then lib.head h else h;
-      src = if s == null then null else "${s}";
+      src = if s == null then null else "${ownCopy s}";
       srcName = if s == null then null else if lib.isDerivation s then s.name else baseNameOf (toString s);
       srcHash = if fetched s then (s.outputHash or s.drvAttrs.outputHash) else null;
       # what a package without a source of its own is made from
@@ -99,11 +104,11 @@ let
       urls = if fetched s then urlsOf s else [ ];
       # sources a package built from several upstream trees names for their licence files
       extraSrcs = map (x: {
-        src = toString x;
+        src = toString (ownCopy x);
         name = lib.removeSuffix ".git" (baseNameOf (x.gitRepoUrl or x.name or "source"));
       }) (p.passthru.licenceSrcs or [ ]);
       # a patch given as a path (a file inside nixpkgs) is copied to the store, toString would drop it from the inputs
-      patches = map (x: if builtins.isPath x then "${x}" else toString x) (lib.filter (x: x != null) (p.patches or [ ]));
+      patches = map (x: if builtins.isPath x then "${ownCopy x}" else toString x) (lib.filter (x: x != null) (p.patches or [ ]));
       copyleft = lib.any (l: l.spdx != null && lib.hasInfix "GPL" l.spdx
         || lib.hasInfix "GNU" l.name || lib.hasInfix "GPL" l.name) licences;
     };
