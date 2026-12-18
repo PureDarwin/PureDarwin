@@ -5,6 +5,7 @@
  *
  * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +62,10 @@ static void mark(const char *path)
 	futimes(fd, NULL);
 	close(fd);
 }
+
+FILE *pdwifi_log;
+// how far the last join's link got, for the log
+static int last_furthest = -1;
 
 static char ifname[16];
 // a name given with -i is never swapped for another interface
@@ -388,6 +393,7 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk, int st
 		usleep(250000);
 		state = pdwifi_state();
 		if (state == STATE_RUNNING) {
+			last_furthest = state;
 			unlink(JOINING_PATH);
 			return PDWIFI_OK;
 		}
@@ -398,6 +404,7 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk, int st
 		if (strongest && i >= 24 && furthest < STATE_ASSOCIATING)
 			break;
 	}
+	last_furthest = furthest;
 	request(1, APPLE80211_IOC_DISASSOCIATE, 0, NULL, 0);
 	unlink(JOINING_PATH);
 	// net80211 falls back to scanning and retries on a lost frame, so only the whole wait tells.
@@ -498,6 +505,24 @@ pdwifi_result pdwifi_leave(void)
 	return request(1, APPLE80211_IOC_DISASSOCIATE, 0, NULL, 0) < 0 ? PDWIFI_FAILED : PDWIFI_OK;
 }
 
+// a line with the local time for the autojoin log, nothing when no log is set
+static void autojoin_log(const char *fmt, ...)
+{
+	char when[32];
+	time_t now = time(NULL);
+	va_list ap;
+
+	if (pdwifi_log == NULL)
+		return;
+	strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", localtime(&now));
+	fprintf(pdwifi_log, "%s wifiutil: ", when);
+	va_start(ap, fmt);
+	vfprintf(pdwifi_log, fmt, ap);
+	va_end(ap);
+	fputc('\n', pdwifi_log);
+	fflush(pdwifi_log);
+}
+
 // joins the strongest remembered network in range, unless already on one
 pdwifi_result pdwifi_autojoin(void)
 {
@@ -512,8 +537,17 @@ pdwifi_result pdwifi_autojoin(void)
 	if (pdwifi_current(&cur) || access(LEFT_PATH, F_OK) == 0 || joining())
 		return PDWIFI_OK;
 	n = pdwifi_scan(nets, PDWIFI_MAX_NETWORKS);
+	autojoin_log("scan found %d networks", n);
 	for (int i = 0; i < n; i++) {
-		if (pdwifi_is_known(nets[i].ssid) && pdwifi_join_known(nets[i].ssid) == PDWIFI_OK)
+		pdwifi_result r;
+
+		if (!pdwifi_is_known(nets[i].ssid))
+			continue;
+		last_furthest = -1;
+		r = pdwifi_join_known(nets[i].ssid);
+		// the state the link reached tells a refused association (authenticated, never associated) from a key failure
+		autojoin_log("join %s rssi %d: %s, link reached state %d", nets[i].ssid, nets[i].rssi, pdwifi_message(r), last_furthest);
+		if (r == PDWIFI_OK)
 			return PDWIFI_OK;
 	}
 	return PDWIFI_FAILED;

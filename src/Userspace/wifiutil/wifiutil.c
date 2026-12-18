@@ -12,6 +12,9 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <time.h>
 #include "apple80211_ioctl.h"
 #include "pdwifi.h"
 
@@ -149,8 +152,20 @@ int main(int argc, char **argv)
 	}
 	if (strcmp(argv[0], "leave") == 0)
 		return result(pdwifi_leave());
-	if (strcmp(argv[0], "autojoin") == 0)
+	if (strcmp(argv[0], "autojoin") == 0) {
+		// launchd starts this before the Wi-Fi driver attaches: early in boot, wait up to 20 seconds for it
+		// rather than fail and leave the first join to the next run 30 seconds later
+		struct timeval boot;
+		size_t len = sizeof(boot);
+		int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+
+		pdwifi_log = stderr;
+		if (sysctl(mib, 2, &boot, &len, NULL, 0) == 0 && time(NULL) - boot.tv_sec < 120) {
+			for (int i = 0; i < 40 && !pdwifi_interface(); i++)
+				usleep(500000);
+		}
 		return result(pdwifi_autojoin());
+	}
 	if (strcmp(argv[0], "band") == 0 && argc >= 2) {
 		int rc = band(argv[1]);
 		if (rc == 2)

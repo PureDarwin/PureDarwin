@@ -9,6 +9,8 @@
 #ifndef PDWIFI_H
 #define PDWIFI_H
 
+#include <stdio.h>
+
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -63,6 +65,8 @@ pdwifi_result pdwifi_join(const char *ssid, const char *password, int remember);
 pdwifi_result pdwifi_join_known(const char *ssid);
 pdwifi_result pdwifi_leave(void);
 pdwifi_result pdwifi_autojoin(void);
+// autojoin writes a timestamped line for each try here when set, wifiutil sets it for its log
+extern FILE *pdwifi_log;
 
 int pdwifi_known(char names[][33], int max);
 int pdwifi_is_known(const char *ssid);
