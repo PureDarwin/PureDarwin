@@ -284,6 +284,7 @@ static void kdp_machine_reboot_type(unsigned int type, uint64_t debugger_flags);
 void panic_spin_forever(void) __dead2;
 void panic_stackshot_release_lock(void);
 extern void PE_panic_hook(const char*);
+extern void vc_panic_takeover(void);
 extern int sync_internal(void);
 
 #define NESTEDDEBUGGERENTRYMAX 5
@@ -1482,6 +1483,13 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
 			panic_details |= kPanicDetailsForcePowerOff;
 		}
 		PEHaltRestartInternal(kPEPanicBegin, panic_details);
+
+		/*
+		 * PD: a drm driver that took the display registered its scanout, the panic text goes
+		 * there. Here and not in PE_panic_hook, a Debugger() call that resumes must leave the
+		 * compositor's screen alone.
+		 */
+		vc_panic_takeover();
 
 		/*
 		 * Set the begin pointer in the panic log structure. We key off of this

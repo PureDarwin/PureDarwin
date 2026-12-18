@@ -122,6 +122,16 @@ void noroot_icon_test(void);
 
 extern int       disableConsoleOutput;
 static boolean_t gc_enabled     = FALSE;
+// PD: set once a panic moved the console onto a drm scanout, see vc_panic_takeover
+static boolean_t gc_panic_console = FALSE;
+/*
+ * PD: after the backtrace the panic report goes on with process, boot args, versions, uptime, zone
+ * and compressor info, the kext list and stackshot notes. On a screen that pushes the panic message
+ * and backtrace out of view, so the screen stops there unless the boot-arg pd_panic_full=1 is set.
+ * Serial and the panic log still get everything.
+ */
+static boolean_t gc_panic_muted = FALSE;
+static uint32_t gc_panic_full = 0;
 static boolean_t gc_initialized = FALSE;
 static boolean_t vm_initialized = FALSE;
 
@@ -303,7 +313,8 @@ static void
 gc_clear_screen(unsigned int xx, unsigned int yy, int top, unsigned int bottom,
     int which)
 {
-	if (!gc_buffer_size) {
+	// the panic console has no text buffer, it clears the pixels alone
+	if (!gc_buffer_size && !gc_panic_console) {
 		return;
 	}
 
@@ -1111,7 +1122,8 @@ gc_scroll_down(int num, unsigned int top, unsigned int bottom)
 static void
 gc_scroll_up(int num, unsigned int top, unsigned int bottom)
 {
-	if (!gc_buffer_size) {
+	// the panic console has no text buffer, it can not allocate one, so it scrolls the pixels
+	if (!gc_buffer_size && !gc_panic_console) {
 		return;
 	}
 
@@ -1238,7 +1250,7 @@ extern void serial_putc(char);
 void
 vcputc_options(char c, __unused bool poll)
 {
-	if (gc_initialized && gc_enabled) {
+	if (gc_initialized && gc_enabled && !gc_panic_muted) {
 		VCPUTC_LOCK_LOCK();
 		if (gc_enabled) {
 			gc_hide_cursor(gc_x, gc_y);
@@ -1717,7 +1729,10 @@ vc_render_font(short newdepth)
 static void
 vc_enable(boolean_t enable)
 {
-	vc_render_font(enable ? vinfo.v_depth : 0);
+	// PD: disabling keeps the rendered font, the panic console needs it and can not allocate
+	if (enable) {
+		vc_render_font(vinfo.v_depth);
+	}
 }
 
 static void
@@ -2822,6 +2837,118 @@ vc_initialize(__unused struct vc_info * vinfo_p)
 	}
 }
 
+/*
+ * PD: once a drm driver lights a display the firmware framebuffer is no longer on screen and
+ * the console is paused, so a panic only reached serial. The driver registers its scanout here,
+ * mapped ahead of time, and the panic path moves the console onto it. Nothing here may allocate
+ * or take a lock, the panicking cpu may hold any of them.
+ */
+static struct {
+	volatile vm_offset_t base;      // kernel va of the scanout, 0 when none is registered
+	uint32_t width;
+	uint32_t height;
+	uint32_t rowbytes;
+	uint32_t depth;
+} vc_panic_fb;
+
+void vc_panic_console_set(vm_offset_t base, uint32_t width, uint32_t height, uint32_t rowbytes,
+    uint32_t depth);
+void vc_panic_takeover(void);
+void vc_panic_screen_trim(void);
+
+// base 0 forgets the scanout. Callers serialise among themselves, the panic side only reads
+void
+vc_panic_console_set(vm_offset_t base, uint32_t width, uint32_t height, uint32_t rowbytes,
+    uint32_t depth)
+{
+	// clear the base first so a panic in between sees no scanout rather than a torn one
+	vc_panic_fb.base = 0;
+	__compiler_barrier();
+	if (base == 0 || depth != 32 || width < ISO_CHAR_WIDTH || height < ISO_CHAR_HEIGHT ||
+	    rowbytes < width * 4) {
+		return;
+	}
+	vc_panic_fb.width = width;
+	vc_panic_fb.height = height;
+	vc_panic_fb.rowbytes = rowbytes;
+	vc_panic_fb.depth = depth;
+	__compiler_barrier();
+	vc_panic_fb.base = base;
+}
+
+// called once from debugger_collect_diagnostics when a panic begins, before its text is printed
+void
+vc_panic_takeover(void)
+{
+	vm_offset_t base = vc_panic_fb.base;
+
+	// the font must already be rendered for 32 bit pixels
+	if (base == 0 || gc_panic_console || !gc_initialized || vc_rendered_font == NULL ||
+	    vc_rendered_char_size != ISO_CHAR_HEIGHT * ISO_CHAR_WIDTH * 4) {
+		return;
+	}
+	gc_panic_console = TRUE;
+	// the spinner would draw over the text, its lock is not safe to take here
+	vc_progress_enable = FALSE;
+
+	vinfo.v_width = vc_panic_fb.width;
+	vinfo.v_height = vc_panic_fb.height;
+	vinfo.v_rowbytes = vc_panic_fb.rowbytes;
+	vinfo.v_depth = vc_panic_fb.depth;
+	vinfo.v_baseaddr = base;
+	vinfo.v_physaddr = 0;
+	vinfo.v_rotate = 0;
+	vinfo.v_scale = kPEScaleFactor1x;
+
+	gc_ops.initialize   = vc_initialize;
+	gc_ops.enable       = vc_enable;
+	gc_ops.paint_char   = vc_paint_char;
+	gc_ops.scroll_down  = vc_scroll_down;
+	gc_ops.scroll_up    = vc_scroll_up;
+	gc_ops.clear_screen = vc_clear_screen;
+	gc_ops.hide_cursor  = vc_reverse_cursor;
+	gc_ops.show_cursor  = vc_reverse_cursor;
+	gc_ops.update_color = vc_update_color;
+	gc_ops.initialize(&vinfo);
+
+	// the old text buffer has the firmware console's size, leak it rather than free it here
+	gc_buffer_attributes = NULL;
+	gc_buffer_characters = NULL;
+	gc_buffer_colorcodes = NULL;
+	gc_buffer_tab_stops = NULL;
+	gc_buffer_columns = 0;
+	gc_buffer_rows = 0;
+	gc_buffer_size = 0;
+
+	gc_reset_vt100();
+	gc_x = gc_y = 0;
+	gc_ops.clear_screen(0, 0, 0, vinfo.v_rows, 2);
+	gc_enabled = TRUE;
+	disableConsoleOutput = FALSE;
+	// serial=3 leaves the console on the uart, vcputc mirrors to it anyway
+	(void)switch_to_video_console();
+}
+
+// called by the panic report once the backtrace is out, the rest stays off the screen
+void
+vc_panic_screen_trim(void)
+{
+	static const char hint[] =
+	    "\n(full panic report on serial and in the panic log, boot with pd_panic_full=1 to show it here)\n";
+
+	if (gc_panic_full || gc_panic_muted) {
+		return;
+	}
+	if (gc_initialized && gc_enabled) {
+		for (const char *c = hint; *c != '\0'; c++) {
+			gc_hide_cursor(gc_x, gc_y);
+			gc_putchar(*c);
+			gc_show_cursor(gc_x, gc_y);
+		}
+	}
+	gc_panic_muted = TRUE;
+}
+
 void
 initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 {
@@ -3101,6 +3228,8 @@ void
 vcattach(void)
 {
 	vm_initialized = TRUE;
+	// read now, the panic path should not parse boot-args
+	PE_parse_boot_argn("pd_panic_full", &gc_panic_full, sizeof(gc_panic_full));
 
 #if defined(CONFIG_VC_PROGRESS_METER_SUPPORT)
 	const boot_args * bootargs  = (typeof(bootargs))PE_state.bootArgs;

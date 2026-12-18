@@ -861,6 +861,7 @@ RecordPanicStackshot()
 }
 
 static void pd_panic_save_efi(void);
+extern void vc_panic_screen_trim(void);
 
 void
 SavePanicInfo(
@@ -967,7 +968,7 @@ SavePanicInfo(
 	paniclog_flush_internal(kPaniclogFlushStackshot);
 }
 
-// the panic log's tail goes into an EFI variable for the loader to save as a file on the next boot,
+// the panic log's head goes into an EFI variable for the loader to save as a file on the next boot,
 // which needs nothing but the firmware's runtime services, so it works for early hardware panics
 #define PD_PANIC_EFI_MAX (16 * 1024)
 
@@ -992,8 +993,8 @@ pd_panic_save_efi(void)
 
 	log = (const char *)panic_info + panic_info->mph_panic_log_offset;
 	len = panic_info->mph_panic_log_len;
+	// the head holds the panic message and backtrace, the tail only the kext list and later notes
 	if (len > PD_PANIC_EFI_MAX) {
-		log += len - PD_PANIC_EFI_MAX;
 		len = PD_PANIC_EFI_MAX;
 	}
 
@@ -1637,6 +1638,8 @@ out:
 		write_lbr_to_panic_log();
 	}
 
+	// the screen keeps the panic message and this backtrace, the rest goes to serial and the log
+	vc_panic_screen_trim();
 	panic_display_system_configuration(FALSE);
 
 	doprnt_hide_pointers = old_doprnt_hide_pointers;
@@ -1844,6 +1847,7 @@ print_launchd_info(void)
 	print_threads_registers(thread);
 	print_tasks_user_threads(task);
 
+	vc_panic_screen_trim();
 	panic_display_system_configuration(TRUE);
 
 	/* Release print backtrace lock, to permit other callers in the

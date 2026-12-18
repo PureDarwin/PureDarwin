@@ -33,3 +33,4 @@ _PE_state
 _vm_map
 __ZN5IORTC15getUTCTimeOfDayEPmPj
 __ZN5IORTC15setUTCTimeOfDayEmj
+_vc_panic_console_set

@@ -26,6 +26,8 @@
 extern "C" int switch_to_video_console(void);
 extern "C" void vc_progress_set(boolean_t enable, uint32_t vc_delay);
 extern "C" int devfs_is_ready(void);
+extern "C" void vc_panic_console_set(vm_offset_t base, uint32_t width, uint32_t height,
+    uint32_t rowbytes, uint32_t depth);
 extern "C" boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_arg);
 
 #define super IOFramebuffer
@@ -511,6 +513,18 @@ IOGOPFramebuffer::start(IOService *provider)
     pitch  = bootDisplay.v_rowBytes;
     bpp    = 32;
     fb0_publish((uint8_t *)fbBase, (size_t)pitch * height);
+
+    // a compositor pauses the text console, the panic console still draws here. A drm driver that
+    // takes the display registers its own scanout over this one. The map is never released, a
+    // panic may still find it after the handover
+    IODeviceMemory *panicMemory = IODeviceMemory::withRange((IOPhysicalAddress)(uintptr_t)fbBase,
+        (IOPhysicalLength)pitch * height);
+    if (panicMemory != NULL) {
+        IOMemoryMap *panicMap = panicMemory->map(kIOMapAnywhere | kIOGOPFBMapCacheMode);
+        panicMemory->release();
+        if (panicMap != NULL)
+            vc_panic_console_set((vm_offset_t)panicMap->getVirtualAddress(), width, height, pitch, 32);
+    }
 
     DEBUG("framebuffer: %dx%d @ %p\n", width, height, fbBase);
     DEBUG("successfully started\n");
