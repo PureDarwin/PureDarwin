@@ -370,12 +370,15 @@ taskqueue_run_locked(struct taskqueue *queue)
 
 		KASSERT(task->ta_func != NULL, ("task->ta_func is NULL"));
 #ifdef __HAIKU__
-		if ((task->ta_flags & TASK_NEEDSGIANT) != 0)
+		// PureDarwin: read the flag once, a task may free or reuse its own struct, so ta_flags read after
+		// ta_func returns can be garbage and unlock a Giant this loop never took
+		bool needs_giant = (task->ta_flags & TASK_NEEDSGIANT) != 0;
+		if (needs_giant)
 			mtx_lock(&Giant);
 #endif
 		task->ta_func(task->ta_context, pending);
 #ifdef __HAIKU__
-		if ((task->ta_flags & TASK_NEEDSGIANT) != 0)
+		if (needs_giant)
 			mtx_unlock(&Giant);
 #endif
 
