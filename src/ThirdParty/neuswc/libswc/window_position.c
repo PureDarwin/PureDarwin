@@ -20,6 +20,8 @@ struct window_position {
 	struct wl_listener surface_destroy;
 	// a window's view goes away with its role, which can be long before the surface does
 	struct wl_listener view_destroy;
+	// the first placement is the new window's, later ones are the app moving it
+	bool placed;
 };
 
 static void
@@ -75,8 +77,12 @@ set_position(struct wl_client *client, struct wl_resource *resource, int32_t x, 
 	struct window_position *position = wl_resource_get_user_data(resource);
 	struct compositor_view *view = position->view ? compositor_view(position->view) : NULL;
 
-	if (view && view->window)
+	if (view && view->window) {
+		if (!position->placed)
+			cascade_position(view, &x, &y);
+		position->placed = true;
 		swc_window_set_position(&view->window->base, x, y);
+	}
 }
 
 // a modal or floating panel is raised over its app at once and kept there by raise_window

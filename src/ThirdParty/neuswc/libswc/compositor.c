@@ -1512,6 +1512,29 @@ raise_children(struct compositor_view *view)
 	}
 }
 
+// a new window placed exactly over another one, such as a second Terminal started on its own, steps down and
+// right until it lands clear, as macOS cascades, so the one under it stays visible
+void
+cascade_position(struct compositor_view *view, int32_t *x, int32_t *y)
+{
+	struct compositor_view *other;
+	bool moved = true;
+
+	for (int tries = 0; moved && tries < 32; tries++) {
+		moved = false;
+		wl_list_for_each(other, &compositor.views, link) {
+			if (other == view || !other->window || !other->visible)
+				continue;
+			if (other->base.geometry.x == *x && other->base.geometry.y == *y) {
+				*x += 26;
+				*y += 26;
+				moved = true;
+				break;
+			}
+		}
+	}
+}
+
 void
 raise_window(struct compositor_view *view)
 {

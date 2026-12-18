@@ -192,6 +192,8 @@ compositor_render_to_shm(struct screen *screen);
 void
 raise_window(struct compositor_view *view);
 void
+cascade_position(struct compositor_view *view, int32_t *x, int32_t *y);
+void
 raise_window_top(struct compositor_view *view);
 
 enum compositor_stack_layer {
