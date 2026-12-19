@@ -1,0 +1,19 @@
+# Makefile.host - builds ext4tool with the host compiler, for pulling files off a PD disk from macOS or Linux
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+# usage: make -f Makefile.host   (the PD image build uses CMakeLists.txt instead)
+CC ?= cc
+CFLAGS ?= -O2 -Wall -Wextra
+UNAME := $(shell uname -s)
+ifeq ($(UNAME),Darwin)
+# one binary for Intel and Apple silicon Macs
+ARCHFLAGS ?= -arch x86_64 -arch arm64 -mmacosx-version-min=10.13
+endif
+HERE := $(dir $(lastword $(MAKEFILE_LIST)))
+
+ext4tool: $(HERE)ext4tool.c
+	$(CC) $(CFLAGS) $(ARCHFLAGS) -o $@ $<
+
+clean:
+	rm -f ext4tool
+
+.PHONY: clean
