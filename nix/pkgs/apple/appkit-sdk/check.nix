@@ -11,13 +11,13 @@ in
 runCommand "puredarwin-appkit-sdk-check" { nativeBuildInputs = [ python3 ]; } ''
   python3 ${./appkit-sdk.py} exports ${tools}-nm ${tools}-otool ${appkit}/${fw}/AppKit > built.exports
   if ! diff -u ${appkit-sdk.exportsList} built.exports; then
-    echo "AppKit.x86_64.exports and the built AppKit disagree (- the list, + the dylib), run nix/pkgs/toolchain/link-stubs/update.sh"
+    echo "AppKit.${appkit-sdk.arch}.exports and the built AppKit disagree (- the list, + the dylib), run nix/pkgs/toolchain/link-stubs/update.sh"
     exit 1
   fi
   if ! diff -r ${appkit}/${fw}/Headers ${appkit-sdk}/${fw}/Headers; then
     echo "the AppKit SDK stub's headers are not the framework's"
     exit 1
   fi
-  echo "AppKit SDK stub: $(grep -vc '^#' built.exports) exports and the headers match the built AppKit"
+  echo "AppKit SDK stub (${appkit-sdk.arch}): $(grep -vc '^#' built.exports) exports and the headers match the built AppKit"
   touch $out
 ''
