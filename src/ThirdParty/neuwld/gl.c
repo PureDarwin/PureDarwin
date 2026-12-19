@@ -1562,6 +1562,8 @@ EXPORT uint32_t wld_gl_scanout_resource(struct wld_renderer *base)
 EXPORT const char *wld_gl_renderer_render_node(struct wld_renderer *base)
 {
 	static char node[96];
+	// pdnvgl draws in its own process on the NVIDIA blob, there is no render node to hand clients
+	if (wld_nvgl_is(base)) return NULL;
 	struct gl_renderer *r=gl_renderer(base);
 	PFNEGLQUERYDISPLAYATTRIBEXTPROC query_display=(void *)eglGetProcAddress("eglQueryDisplayAttribEXT");
 	PFNEGLQUERYDEVICESTRINGEXTPROC query_string=(void *)eglGetProcAddress("eglQueryDeviceStringEXT");
