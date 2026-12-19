@@ -145,7 +145,7 @@
 "Network" = "Network";
 
 /* No comment provided by engineer. */
-"Wi-Fi and Ethernet" = "Wi-Fi and Ethernet";
+"Wireless and Ethernet" = "Wireless and Ethernet";
 
 /* No comment provided by engineer. */
 "Sound" = "Sound";
@@ -357,7 +357,7 @@
 "Refresh rate" = "Refresh rate";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware" = "No Wi-Fi hardware";
+"No wireless hardware" = "No wireless hardware";
 
 /* No comment provided by engineer. */
 "Off" = "Off";
@@ -414,7 +414,7 @@
 "%d dBm" = "%d dBm";
 
 /* No comment provided by engineer. */
-"Wi-Fi address" = "Wi-Fi address";
+"Wireless address" = "Wireless address";
 
 /* No comment provided by engineer. */
 "Interface" = "Interface";
@@ -849,3 +849,4 @@
 "Colour" = "Colour";
 "%@ is not a picture Settings can read." = "%@ is not a picture Settings can read.";
 "The colour shows around a fitted or centred picture, and alone with Colour Only." = "The colour shows around a fitted or centred picture, and alone with Colour Only.";
+"Wireless" = "Wireless";

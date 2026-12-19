@@ -590,8 +590,8 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     NSRect b = [self bounds];
     CGFloat y, lx = 22, fx = 120, fw = NSWidth(b) - fx - 22;
     NSDictionary *label = uiText(@"Inter-Regular", 12, [self fg]);
-    NSString *title = [self other] ? NSLocalizedStringFromTable(@"Find and join a Wi-Fi network.", @"WiFi", @"")
-                                   : [NSString stringWithFormat:NSLocalizedStringFromTable(@"The Wi-Fi network “%1$@” requires a %2$@ password.", @"WiFi", @""), _network.ssid,
+    NSString *title = [self other] ? NSLocalizedStringFromTable(@"Find and join a wireless network.", @"WiFi", @"")
+                                   : [NSString stringWithFormat:NSLocalizedStringFromTable(@"The wireless network “%1$@” requires a %2$@ password.", @"WiFi", @""), _network.ssid,
                                                                 _network.security ?: @"WPA2"];
     NSString *sub = [self other] ? NSLocalizedStringFromTable(@"Enter the name and security type of the network you want to join.", @"WiFi", @"")
                                  : NSLocalizedStringFromTable(@"Enter the password to join this network.", @"WiFi", @"");
@@ -803,7 +803,7 @@ void PDDrawWiFiSpinner(NSRect r, NSColor *colour)
     v->_focus = network == nil ? 0 : 1;
     v->_secure = YES;
     v->_keep = YES;
-    [w setTitle:NSLocalizedStringFromTable(@"Join a Wi-Fi Network", @"WiFi", @"")];
+    [w setTitle:NSLocalizedStringFromTable(@"Join a Wireless Network", @"WiFi", @"")];
     [w setTitlebarAppearsTransparent:YES];
     [w setTitleVisibility:NSWindowTitleHidden];
     [w setLevel:NSFloatingWindowLevel];

@@ -280,8 +280,8 @@ const char *pdwifi_message(pdwifi_result r)
 {
     switch (r) {
     case PDWIFI_OK: return "Connected.";
-    case PDWIFI_NO_HARDWARE: return "No Wi-Fi hardware was found.";
-    case PDWIFI_OFF: return "Wi-Fi is turned off.";
+    case PDWIFI_NO_HARDWARE: return "No wireless hardware was found.";
+    case PDWIFI_OFF: return "Wireless is turned off.";
     case PDWIFI_BAD_PASSWORD: return "Couldn't join. Check the password and try again.";
     case PDWIFI_TIMEOUT: return "The network didn't accept the connection.";
     case PDWIFI_NOT_FOUND: return "The network wasn't found. Move closer and try again.";

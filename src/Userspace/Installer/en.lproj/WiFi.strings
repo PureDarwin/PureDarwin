@@ -1,8 +1,8 @@
 /* No comment provided by engineer. */
-"Find and join a Wi-Fi network." = "Find and join a Wi-Fi network.";
+"Find and join a wireless network." = "Find and join a wireless network.";
 
 /* No comment provided by engineer. */
-"The Wi-Fi network “%1$@” requires a %2$@ password." = "The Wi-Fi network “%1$@” requires a %2$@ password.";
+"The wireless network “%1$@” requires a %2$@ password." = "The wireless network “%1$@” requires a %2$@ password.";
 
 /* No comment provided by engineer. */
 "Enter the name and security type of the network you want to join." = "Enter the name and security type of the network you want to join.";
@@ -41,16 +41,16 @@
 "Joining…" = "Joining…";
 
 /* No comment provided by engineer. */
-"Join a Wi-Fi Network" = "Join a Wi-Fi Network";
+"Join a Wireless Network" = "Join a Wireless Network";
 
 /* No comment provided by engineer. */
 "Connected." = "Connected.";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware was found." = "No Wi-Fi hardware was found.";
+"No wireless hardware was found." = "No wireless hardware was found.";
 
 /* No comment provided by engineer. */
-"Wi-Fi is turned off." = "Wi-Fi is turned off.";
+"Wireless is turned off." = "Wireless is turned off.";
 
 /* No comment provided by engineer. */
 "Couldn't join. Check the password and try again." = "Couldn't join. Check the password and try again.";

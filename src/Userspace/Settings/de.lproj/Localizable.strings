@@ -145,7 +145,7 @@
 "Network" = "Netzwerk";
 
 /* No comment provided by engineer. */
-"Wi-Fi and Ethernet" = "WLAN und Ethernet";
+"Wireless and Ethernet" = "WLAN und Ethernet";
 
 /* No comment provided by engineer. */
 "Sound" = "Ton";
@@ -357,7 +357,7 @@
 "Refresh rate" = "Bildwiederholrate";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware" = "Keine WLAN-Hardware";
+"No wireless hardware" = "Keine WLAN-Hardware";
 
 /* No comment provided by engineer. */
 "Off" = "Aus";
@@ -414,7 +414,7 @@
 "%d dBm" = "%d dBm";
 
 /* No comment provided by engineer. */
-"Wi-Fi address" = "WLAN-Adresse";
+"Wireless address" = "WLAN-Adresse";
 
 /* No comment provided by engineer. */
 "Interface" = "Schnittstelle";
@@ -849,3 +849,4 @@
 "Colour" = "Farbe";
 "%@ is not a picture Settings can read." = "%@ ist kein Bild, das Einstellungen lesen kann.";
 "The colour shows around a fitted or centred picture, and alone with Colour Only." = "Die Farbe erscheint um ein angepasstes oder zentriertes Bild und allein bei Nur Farbe.";
+"Wireless" = "WLAN";

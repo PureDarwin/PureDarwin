@@ -119,9 +119,9 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
     if (_items == nil)
         _items = [[NSMutableArray alloc] init];
     [_items removeAllObjects];
-    [self add:@"head" title:@"Wi-Fi" net:nil h:HeadH at:&y];
+    [self add:@"head" title:NSLocalizedString(@"Wireless", @"") net:nil h:HeadH at:&y];
     if (!w.hardware) {
-        [self add:@"note" title:NSLocalizedString(@"No Wi-Fi hardware", @"") net:nil h:ItemH at:&y];
+        [self add:@"note" title:NSLocalizedString(@"No wireless hardware", @"") net:nil h:ItemH at:&y];
     } else if (w.powered) {
         for (PDWiFiNetwork *n in w.inRange) {
             if (w.current && [w.current.ssid isEqualToString:n.ssid])
@@ -146,7 +146,7 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
         [self add:@"other" title:NSLocalizedString(@"Other Network…", @"") net:nil h:ItemH at:&y];
     }
     [self add:@"sep" title:nil net:nil h:SepH at:&y];
-    [self add:@"settings" title:NSLocalizedString(@"Wi-Fi Settings…", @"") net:nil h:ItemH at:&y];
+    [self add:@"settings" title:NSLocalizedString(@"Wireless Settings…", @"") net:nil h:ItemH at:&y];
     return y + Inset;
 }
 

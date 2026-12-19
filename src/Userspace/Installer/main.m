@@ -808,10 +808,10 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     }
     y += en * 40 + 18;
 
-    y = [self cardTitle:@"Wi-Fi" at:y];
+    y = [self cardTitle:NSLocalizedString(@"Wireless", @"") at:y];
     if (!wifi.hardware) {
         [self card:NSMakeRect(x, y, w, 40)];
-        [self row:NSMakeRect(x, y, w, 40) title:NSLocalizedString(@"No Wi-Fi hardware found", @"") sub:nil divider:NO];
+        [self row:NSMakeRect(x, y, w, 40) title:NSLocalizedString(@"No wireless hardware found", @"") sub:nil divider:NO];
         return;
     }
     // the switch, the joined network, then as many others as fit, then Other Network
@@ -830,7 +830,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     NSRect r = NSMakeRect(x, y, w, 44);
     NSString *state = !wifi.powered ? NSLocalizedString(@"Off", @"") : cur ? [NSString stringWithFormat:NSLocalizedString(@"Connected to %@", @""), cur.ssid]
                     : wifi.busy ? [NSString stringWithFormat:NSLocalizedString(@"Joining %@…", @""), wifi.busy] : wifi.lastError ?: NSLocalizedString(@"Not connected", @"");
-    [self row:r title:@"Wi-Fi" sub:state divider:NO];
+    [self row:r title:NSLocalizedString(@"Wireless", @"") sub:state divider:NO];
     NSRect sw = NSMakeRect(NSMaxX(r) - 12 - 32, NSMidY(r) - 9.5, 32, 19);
     [self fillRound:sw radius:9.5 colour:wifi.powered ? accent() : rgba(127, 127, 127, 0.35)];
     [[NSColor whiteColor] setFill];

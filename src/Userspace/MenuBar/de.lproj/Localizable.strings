@@ -107,7 +107,7 @@
 "Shut Down\U2026" = "Ausschalten\U2026";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware" = "Keine WLAN-Hardware";
+"No wireless hardware" = "Keine WLAN-Hardware";
 
 /* No comment provided by engineer. */
 "Known Networks" = "Bekannte Netzwerke";
@@ -125,7 +125,7 @@
 "Other Network…" = "Anderes Netzwerk …";
 
 /* No comment provided by engineer. */
-"Wi-Fi Settings…" = "WLAN-Einstellungen …";
+"Wireless Settings…" = "WLAN-Einstellungen …";
 
 /* beak menu, ends the session of the person named */
 "Log Out %@\U2026" = "%@ abmelden\U2026";
@@ -165,3 +165,4 @@
 
 /* battery menu */
 "Battery Settings..." = "Batterie-Einstellungen ...";
+"Wireless" = "WLAN";

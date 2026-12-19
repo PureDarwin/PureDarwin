@@ -107,7 +107,7 @@
 "Shut Down\U2026" = "Shut Down\U2026";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware" = "No Wi-Fi hardware";
+"No wireless hardware" = "No wireless hardware";
 
 /* No comment provided by engineer. */
 "Known Networks" = "Known Networks";
@@ -125,7 +125,7 @@
 "Other Network…" = "Other Network…";
 
 /* No comment provided by engineer. */
-"Wi-Fi Settings…" = "Wi-Fi Settings…";
+"Wireless Settings…" = "Wireless Settings…";
 
 /* beak menu, ends the session of the person named */
 "Log Out %@\U2026" = "Log Out %@\U2026";
@@ -165,3 +165,4 @@
 
 /* battery menu */
 "Battery Settings..." = "Battery Settings...";
+"Wireless" = "Wireless";

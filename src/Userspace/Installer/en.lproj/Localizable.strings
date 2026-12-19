@@ -116,7 +116,7 @@
 "No cable connected" = "No cable connected";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware found" = "No Wi-Fi hardware found";
+"No wireless hardware found" = "No wireless hardware found";
 
 /* No comment provided by engineer. */
 "Off" = "Off";
@@ -370,3 +370,4 @@
 /* No comment provided by engineer. */
 "Installation" = "Installation";
 
+"Wireless" = "Wireless";

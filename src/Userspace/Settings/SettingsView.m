@@ -287,7 +287,7 @@ static NSArray *sections(void)
                          @[ @"kexts", NSLocalizedString(@"Kernel Extensions", @""), NSLocalizedString(@"Kernel collection", @""), @"folder" ],
                          @[ @"session", NSLocalizedString(@"Session", @""), NSLocalizedString(@"Compositor and windows", @""), @"pref-software" ] ] ],
         @[ NSLocalizedString(@"Hardware", @""), @[ @[ @"displays", NSLocalizedString(@"Displays", @""), NSLocalizedString(@"Resolution", @""), @"pref-display" ],
-                           @[ @"network", NSLocalizedString(@"Network", @""), NSLocalizedString(@"Wi-Fi and Ethernet", @""), @"wifi", @"3d8fe6" ],
+                           @[ @"network", NSLocalizedString(@"Network", @""), NSLocalizedString(@"Wireless and Ethernet", @""), @"wifi", @"3d8fe6" ],
                            @[ @"sound", NSLocalizedString(@"Sound", @""), NSLocalizedString(@"Output devices", @""), @"volume", @"e2777a" ],
                            @[ @"power", NSLocalizedString(@"Power", @""), NSLocalizedString(@"Battery and sleep", @""), @"pref-power" ],
                            @[ @"input", NSLocalizedString(@"Mouse & Keyboard", @""), NSLocalizedString(@"Pointer and keys", @""), @"pref-mouse" ] ] ],
@@ -2392,11 +2392,11 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
     }
 
     if (!w.hardware) {
-        y = [self card:@[ [self valueRow:@"Wi-Fi" value:NSLocalizedString(@"No Wi-Fi hardware", @"")] ] at:y];
+        y = [self card:@[ [self valueRow:NSLocalizedString(@"Wireless", @"") value:NSLocalizedString(@"No wireless hardware", @"")] ] at:y];
     } else {
         NSString *state = !w.powered ? NSLocalizedString(@"Off", @"") : cur ? [NSString stringWithFormat:NSLocalizedString(@"Connected to %@", @""), cur.ssid]
                         : w.busy ? [NSString stringWithFormat:NSLocalizedString(@"Joining %@…", @""), w.busy] : w.lastError ?: NSLocalizedString(@"Not connected", @"");
-        [rows addObject:[self switchRow:@"Wi-Fi" sub:state code:NO dot:nil on:w.powered enabled:YES toggle:^(BOOL on) {
+        [rows addObject:[self switchRow:NSLocalizedString(@"Wireless", @"") sub:state code:NO dot:nil on:w.powered enabled:YES toggle:^(BOOL on) {
             [w setPower:on];
         }]];
         if (cur) {
@@ -2412,7 +2412,7 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
                     @[ NSLocalizedString(@"Security", @""), cur.security ? [cur.security stringByAppendingString:NSLocalizedString(@" Personal", @"")] : NSLocalizedString(@"None", @"") ],
                     @[ NSLocalizedString(@"Channel", @""), [NSString stringWithFormat:NSLocalizedString(@"%1$u (%2$@ GHz)", @""), cur.channel, cur.channel > 14 ? @"5" : @"2.4"] ],
                     @[ NSLocalizedString(@"Signal", @""), [NSString stringWithFormat:NSLocalizedString(@"%d dBm", @""), cur.rssi] ],
-                    @[ NSLocalizedString(@"Wi-Fi address", @""), w.hardwareAddress ?: @"" ],
+                    @[ NSLocalizedString(@"Wireless address", @""), w.hardwareAddress ?: @"" ],
                     @[ NSLocalizedString(@"Interface", @""), w.interface ?: @"" ],
                 ];
                 [rows addObject:[self row:[facts count] * 19 + 14 draw:^(NSRect r) {

@@ -1,8 +1,8 @@
 /* No comment provided by engineer. */
-"Find and join a Wi-Fi network." = "WLAN-Netzwerk suchen und verbinden.";
+"Find and join a wireless network." = "WLAN-Netzwerk suchen und verbinden.";
 
 /* No comment provided by engineer. */
-"The Wi-Fi network “%1$@” requires a %2$@ password." = "Das WLAN-Netzwerk „%1$@“ erfordert ein %2$@-Passwort.";
+"The wireless network “%1$@” requires a %2$@ password." = "Das WLAN-Netzwerk „%1$@“ erfordert ein %2$@-Passwort.";
 
 /* No comment provided by engineer. */
 "Enter the name and security type of the network you want to join." = "Gib den Namen und die Sicherheitsart des Netzwerks ein, mit dem du dich verbinden möchtest.";
@@ -41,16 +41,16 @@
 "Joining…" = "Verbinden …";
 
 /* No comment provided by engineer. */
-"Join a Wi-Fi Network" = "Mit einem WLAN-Netzwerk verbinden";
+"Join a Wireless Network" = "Mit einem WLAN-Netzwerk verbinden";
 
 /* No comment provided by engineer. */
 "Connected." = "Verbunden.";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware was found." = "Es wurde keine WLAN-Hardware gefunden.";
+"No wireless hardware was found." = "Es wurde keine WLAN-Hardware gefunden.";
 
 /* No comment provided by engineer. */
-"Wi-Fi is turned off." = "WLAN ist deaktiviert.";
+"Wireless is turned off." = "WLAN ist deaktiviert.";
 
 /* No comment provided by engineer. */
 "Couldn't join. Check the password and try again." = "Verbinden nicht möglich. Prüfe das Passwort und versuche es erneut.";

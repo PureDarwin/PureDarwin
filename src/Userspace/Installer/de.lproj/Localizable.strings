@@ -116,7 +116,7 @@
 "No cable connected" = "Kein Kabel angeschlossen";
 
 /* No comment provided by engineer. */
-"No Wi-Fi hardware found" = "Keine WLAN-Hardware gefunden";
+"No wireless hardware found" = "Keine WLAN-Hardware gefunden";
 
 /* No comment provided by engineer. */
 "Off" = "Aus";
@@ -370,3 +370,4 @@
 /* No comment provided by engineer. */
 "Installation" = "Installation";
 
+"Wireless" = "WLAN";
