@@ -70,6 +70,16 @@ firmware_get_flags(const char *name, int flags)
 
 	if (image == NULL) {
 		int error = pdos_load_firmware(name, &data, &size);
+#ifdef PD_FBSD_SHARED
+		// a bare name may live in a directory named for its driver, as iwlwifi's does
+		struct pd_fbsd_driver *d;
+		for (int i = 0; error != 0 && strchr(name, '/') == NULL
+				&& (d = pd_fbsd_driver_at(i)) != NULL; i++) {
+			char path[256];
+			snprintf(path, sizeof(path), "%s/%s", d->name, name);
+			error = pdos_load_firmware(path, &data, &size);
+		}
+#endif
 		if (error != 0) {
 			if ((flags & FIRMWARE_GET_NOWARN) == 0)
 				dprintf("%s: no firmware %s in the kext or its bundle (%d)\n",
