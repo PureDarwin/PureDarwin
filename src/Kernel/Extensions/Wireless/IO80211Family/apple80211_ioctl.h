@@ -103,6 +103,14 @@ struct apple80211_state_data {
 	uint32_t	state;
 };
 
+#define APPLE80211_RESULT_PENDING	0
+#define APPLE80211_RESULT_KEY_REFUSED	1
+
+struct apple80211_assoc_result_data {
+	uint32_t	version;
+	uint32_t	result;
+};
+
 struct apple80211_rssi_data {
 	uint32_t	version;
 	int32_t		rssi;		// dBm

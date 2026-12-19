@@ -70,6 +70,8 @@ struct pd_wpa {
 	bool			have_ptk;
 	uint64_t		replay;
 	bool			have_replay;
+	// first handshake messages seen this join, the access point repeats it when it rejects our answer
+	int			msg1;
 };
 
 static struct pd_wpa sWpa[PD_WPA_MAX_VAPS];
@@ -393,6 +395,7 @@ handle_key(struct pd_wpa *wpa, struct ifnet *ifp, const uint8_t *aa,
 			wpa->ptk, sizeof(wpa->ptk));
 		wpa->have_ptk = true;
 
+		wpa->msg1++;
 		send_key(wpa, ifp, aa, eapol[0], 2 | KEYINFO_PAIRWISE | KEYINFO_MIC,
 			key->replay, wpa->snonce, wpa->ie, wpa->ielen);
 		if_printf(ifp, "wpa: 4-way message 1, sent 2\n");
@@ -569,4 +572,18 @@ pd_wpa_reset(struct ieee80211vap *vap)
 		wpa->vap = vap;
 	}
 	mtx_unlock(&sWpaLock);
+}
+
+int
+pd_wpa_msg1_count(struct ieee80211vap *vap)
+{
+	int n = 0;
+
+	wpa_init();
+	mtx_lock(&sWpaLock);
+	struct pd_wpa *wpa = wpa_for(vap, false);
+	if (wpa != NULL && wpa->active)
+		n = wpa->msg1;
+	mtx_unlock(&sWpaLock);
+	return n;
 }

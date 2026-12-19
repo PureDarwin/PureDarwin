@@ -201,6 +201,8 @@ ieee80211_recv_4way_msg1(struct ieee80211com *ic,
 		return;
 	}
 
+	pd80211_saw_msg1(ic);
+
 	/* parse key data field (may contain an encapsulated PMKID) */
 	frm = (const u_int8_t *)&key[1];
 	efrm = frm + BE_READ_2(key->paylen);

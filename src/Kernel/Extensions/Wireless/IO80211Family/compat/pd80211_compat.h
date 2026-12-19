@@ -100,6 +100,8 @@ void	pd80211_lock(void);
 void	pd80211_purge(const void *, size_t);
 void	pd80211_unlock(void);
 int	pd80211_locked(void);
+struct ieee80211com;
+void	pd80211_saw_msg1(struct ieee80211com *);
 #define IPL_NET		0
 #define IPL_SOFTNET	0
 #define IPL_USB		0
