@@ -199,9 +199,11 @@ class PDNVGPU : public IOService {
 public:
 	IOService *probe(IOService *provider, SInt32 *score) override;
 	bool start(IOService *provider) override;
+	void free(void) override;
 
 private:
 	static bool filter(OSObject *owner, IOFilterInterruptEventSource *src);
+	void dropInterrupt(void);
 	static void action(OSObject *owner, IOInterruptEventSource *src, int count);
 
 	void *fGPU;
@@ -353,15 +355,50 @@ PDNVGPU::start(IOService *provider)
 	fInterrupt = IOFilterInterruptEventSource::filterInterruptEventSource(this, action, filter, provider, 0);
 	if (fWorkLoop == NULL || fInterrupt == NULL || fWorkLoop->addEventSource(fInterrupt) != kIOReturnSuccess) {
 		IOLog("PDNVGPU: no interrupt\n");
+		dropInterrupt();
 		return false;
 	}
 	fInterrupt->enable();
 
-	if (pdnv_gpu_start(fGPU) != 0)
+	if (pdnv_gpu_start(fGPU) != 0) {
+		// the handler comes off the line, or the next interrupt runs the blob's ISR on an adapter
+		// that never came up. The GPU state stays, the resource manager may still point at it
+		IOLog("PDNVGPU: %02x:%02x.%x did not start, leaving it to the firmware display\n", info.bus, info.slot,
+		    info.func);
+		dropInterrupt();
+		fGPU = NULL;
+		// with no handler left, a line the card holds asserted would keep firing
+		dev->configWrite16(kIOPCIConfigCommand, dev->configRead16(kIOPCIConfigCommand) | kIOPCICommandInterruptDisable);
+		dev->setBusMasterEnable(false);
 		return false;
+	}
 	pdnv_dev_add_gpu(pdnv_gpu_state(fGPU));
 	registerService();
 	return true;
+}
+
+// takes the handler off the line before the event source and work loop go
+void
+PDNVGPU::dropInterrupt(void)
+{
+	if (fInterrupt != NULL) {
+		fInterrupt->disable();
+		if (fWorkLoop != NULL)
+			fWorkLoop->removeEventSource(fInterrupt);
+		fInterrupt->release();
+		fInterrupt = NULL;
+	}
+	if (fWorkLoop != NULL) {
+		fWorkLoop->release();
+		fWorkLoop = NULL;
+	}
+}
+
+void
+PDNVGPU::free(void)
+{
+	dropInterrupt();
+	IOService::free();
 }
 
 // the top half, at interrupt level
@@ -371,6 +408,8 @@ PDNVGPU::filter(OSObject *owner, IOFilterInterruptEventSource *src)
 	PDNVGPU *self = (PDNVGPU *)owner;
 
 	(void)src;
+	if (self->fGPU == NULL)
+		return false;
 	return pdnv_gpu_isr(self->fGPU) == 2;
 }
 
