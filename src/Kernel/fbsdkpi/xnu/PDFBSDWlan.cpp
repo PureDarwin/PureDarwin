@@ -98,6 +98,13 @@ PDFBSD_CLASS::apple80211Request(bool set, int type, int value, void *data, uint3
 		out->state = apple_state(status.state, status.authorized != 0);
 		return 0;
 	}
+	case APPLE80211_IOC_ASSOCIATE_RESULT: {
+		NEED(struct apple80211_assoc_result_data);
+		struct apple80211_assoc_result_data *out = (struct apple80211_assoc_result_data *)data;
+		out->version = APPLE80211_VERSION;
+		out->result = status.key_refused ? APPLE80211_RESULT_KEY_REFUSED : APPLE80211_RESULT_PENDING;
+		return 0;
+	}
 	case APPLE80211_IOC_SSID: {
 		NEED(struct apple80211_ssid_data);
 		struct apple80211_ssid_data *out = (struct apple80211_ssid_data *)data;

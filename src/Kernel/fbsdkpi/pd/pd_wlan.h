@@ -51,6 +51,8 @@ struct pd_wlan_status {
 	int32_t		noise;
 	// the port is open: open networks once associated, wpa2 once keys are in
 	int32_t		authorized;
+	// the access point keeps restarting the wpa2 handshake: it does not accept our key
+	int32_t		key_refused;
 };
 
 int pd_wlan_scan(void *ifp, const uint8_t *ssid, uint32_t ssid_len);

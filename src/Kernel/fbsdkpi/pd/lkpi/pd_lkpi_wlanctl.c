@@ -26,6 +26,7 @@ int pd_wpa_configure(struct ieee80211vap *vap, const uint8_t *pmk,
 void pd_wpa_reset(struct ieee80211vap *vap);
 int pd_fbsd_up(void *ifp);
 int pdos_bootarg_int(const char *name, int def);
+int pd_wpa_msg1_count(struct ieee80211vap *vap);
 
 #define PD_SCAN_BUFFER	(24 * 1024)
 
@@ -364,6 +365,9 @@ pd_wlan_get_status(void *cookie, struct pd_wlan_status *status)
 		status->rssi = noise + rssi / 2;
 		status->noise = noise;
 		status->authorized = (ni->ni_flags & IEEE80211_NODE_AUTH) != 0;
+		// 4 as a threshold is potentially problematic in poor conditions
+		// drop to 3 if this is causing issues. A smarter wifi daemon is on the tracker
+		status->key_refused = !status->authorized && pd_wpa_msg1_count(vap) >= 4;
 	}
 	ieee80211_free_node(ni);
 	return 0;

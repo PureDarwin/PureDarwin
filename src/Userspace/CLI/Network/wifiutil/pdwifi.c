@@ -397,6 +397,18 @@ static pdwifi_result associate_once(const char *ssid, const uint8_t *pmk, int st
 			unlink(JOINING_PATH);
 			return PDWIFI_OK;
 		}
+		// the access point is refusing the key, skip the rest of the wait
+		if (pmk != NULL) {
+			struct apple80211_assoc_result_data res;
+
+			if (request(0, APPLE80211_IOC_ASSOCIATE_RESULT, 0, &res, sizeof(res)) == 0 &&
+			        res.result == APPLE80211_RESULT_KEY_REFUSED) {
+				last_furthest = STATE_ASSOCIATING;
+				request(1, APPLE80211_IOC_DISASSOCIATE, 0, NULL, 0);
+				unlink(JOINING_PATH);
+				return PDWIFI_BAD_PASSWORD;
+			}
+		}
 		if (state > furthest)
 			furthest = state;
 		// the strongest access point of the last scan can be gone or far by now: give it six seconds

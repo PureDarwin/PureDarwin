@@ -33,6 +33,7 @@ int	pd80211_is_up(struct ieee80211com *ic);
 
 // the apple80211 requests
 int	pd80211_state(struct ieee80211com *ic);
+int	pd80211_assoc_result(struct ieee80211com *ic);
 int	pd80211_ssid(struct ieee80211com *ic, struct apple80211_ssid_data *out);
 int	pd80211_bssid(struct ieee80211com *ic, struct apple80211_bssid_data *out);
 int	pd80211_channel(struct ieee80211com *ic, struct apple80211_channel *out);

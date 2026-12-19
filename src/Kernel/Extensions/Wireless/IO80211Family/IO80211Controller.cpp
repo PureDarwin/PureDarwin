@@ -199,6 +199,13 @@ SInt32 IO80211Controller::apple80211Request(bool set, int type, int value, void 
         out->state = pd80211_state(fIC);
         return 0;
     }
+    case APPLE80211_IOC_ASSOCIATE_RESULT: {
+        NEED(struct apple80211_assoc_result_data);
+        struct apple80211_assoc_result_data *out = (struct apple80211_assoc_result_data *)data;
+        out->version = APPLE80211_VERSION;
+        out->result = pd80211_assoc_result(fIC);
+        return 0;
+    }
     case APPLE80211_IOC_SSID:
         NEED(struct apple80211_ssid_data);
         return pd80211_ssid(fIC, (struct apple80211_ssid_data *)data);

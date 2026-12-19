@@ -61,6 +61,7 @@ struct pd80211_hooks {
 	void			*owner;
 	pd80211_input_fn	input;
 	pd80211_link_fn		link;
+	uint32_t		msg1;
 };
 
 static void
@@ -171,18 +172,49 @@ glue_reset(struct ieee80211com *ic)
 int
 pd80211_state(struct ieee80211com *ic)
 {
+	int state;
+
+	pd80211_lock();
 	switch (ic->ic_state) {
 	case IEEE80211_S_SCAN:
-		return APPLE80211_S_SCAN;
+		state = APPLE80211_S_SCAN;
+		break;
 	case IEEE80211_S_AUTH:
-		return APPLE80211_S_AUTH;
+		state = APPLE80211_S_AUTH;
+		break;
 	case IEEE80211_S_ASSOC:
-		return APPLE80211_S_ASSOC;
+		state = APPLE80211_S_ASSOC;
+		break;
 	case IEEE80211_S_RUN:
-		return APPLE80211_S_RUN;
+		// a wpa2 link only carries data once the handshake opened the port
+		if ((ic->ic_flags & IEEE80211_F_RSNON) &&
+		    (ic->ic_bss == NULL || !ic->ic_bss->ni_port_valid))
+			state = APPLE80211_S_ASSOC;
+		else
+			state = APPLE80211_S_RUN;
+		break;
 	default:
-		return APPLE80211_S_INIT;
+		state = APPLE80211_S_INIT;
+		break;
 	}
+	pd80211_unlock();
+	return state;
+}
+
+int
+pd80211_assoc_result(struct ieee80211com *ic)
+{
+	struct pd80211_hooks *h = ic->ic_if.if_pdowner;
+	int result = APPLE80211_RESULT_PENDING;
+
+	pd80211_lock();
+	if (h && (ic->ic_flags & IEEE80211_F_RSNON) &&
+		// 4 as a threshold is potentially problematic in poor conditions
+		// drop to 3 if this is causing issues. A smarter wifi daemon is on the tracker
+	    (ic->ic_bss == NULL || !ic->ic_bss->ni_port_valid) && h->msg1 >= 4)
+		result = APPLE80211_RESULT_KEY_REFUSED;
+	pd80211_unlock();
+	return result;
 }
 
 int
@@ -435,6 +467,9 @@ pd80211_associate(struct ieee80211com *ic, const struct apple80211_assoc_data *r
 		ic->ic_flags |= IEEE80211_F_RSNON | IEEE80211_F_PSK;
 		memcpy(ic->ic_psk, req->ad_key, IEEE80211_PMK_LEN);
 	}
+	struct pd80211_hooks *h = ic->ic_if.if_pdowner;
+	if (h)
+		h->msg1 = 0;
 	error = glue_reset(ic);
 	pd80211_unlock();
 	return error;
@@ -454,4 +489,14 @@ pd80211_disassociate(struct ieee80211com *ic)
 	error = glue_reset(ic);
 	pd80211_unlock();
 	return error;
+}
+
+// first handshake messages this join, the access point repeats it when it rejects our answer
+void
+pd80211_saw_msg1(struct ieee80211com *ic)
+{
+	struct pd80211_hooks *h = ic->ic_if.if_pdowner;
+
+	if (h)
+		h->msg1++;
 }
