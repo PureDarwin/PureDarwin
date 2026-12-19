@@ -123,11 +123,16 @@ static int              NMIInterruptHandler(x86_saved_state_t *regs);
 boolean_t               smp_initialized = FALSE;
 uint32_t                TSC_sync_margin = 0xFFF;
 
-// pc firmware can start cpus with skewed tscs, which apple's never does
-// match each ap's IA32_TSC_ADJUST to the boot cpu, then correct whatever skew is left
+// pc firmware and hypervisors can start cpus with skewed tscs, which apple's never does.
+// Each ap is measured against the cpu that starts it and pulled into line, through
+// IA32_TSC_ADJUST where the boot cpu's value can be copied, otherwise by writing the tsc
 static boolean_t        tsc_adjust_ok;
 static uint64_t         tsc_adjust_boot;
 #define TSC_ADJUST_MAX          0x7fffffffULL
+// boot-arg tsc_skew_test=<ticks> moves ap n's tsc by n times that, to test the correction
+static int64_t          tsc_skew_test;
+extern bool             pd_monotonic_clamp;
+extern int              wrmsr_carefully(uint32_t msr, uint64_t val);
 volatile boolean_t      force_immediate_debugger_NMI = FALSE;
 volatile boolean_t      pmap_tlb_flush_timeout = FALSE;
 #if DEBUG || DEVELOPMENT
@@ -242,9 +247,14 @@ smp_init(void)
 	if (PE_parse_boot_argn("TSC_sync_margin",
 	    &TSC_sync_margin, sizeof(TSC_sync_margin))) {
 		kprintf("TSC sync Margin 0x%x\n", TSC_sync_margin);
-	} else if (cpuid_vmm_present()) {
-		kprintf("TSC sync margin disabled\n");
-		TSC_sync_margin = 0;
+	}
+	// bhyve starts each vcpu with its own tsc offset, so a hypervisor's cpus are measured too
+	(void)PE_parse_boot_argn("tsc_skew_test", &tsc_skew_test, sizeof(tsc_skew_test));
+	// bhyve passes the host tsc through, so a vcpu moved to another host core reads that core's.
+	// On a host whose cores disagree that is skew no correction at startup can hold
+	if (cpuid_vmm_family() == CPUID_VMM_FAMILY_HYVE) {
+		kprintf("bhyve: kernel time is kept monotonic in software\n");
+		pd_monotonic_clamp = true;
 	}
 	// intel only, the only place it was needed and tested
 	if (TSC_sync_margin && (cpuid_leaf7_features() & CPUID_LEAF7_FEATURE_TSCOFF) &&
@@ -273,12 +283,21 @@ static processor_start_info_t   start_info        __attribute__((aligned(64)));
 /*
  * Cache-alignment is to avoid cross-cpu false-sharing interference.
  */
-static volatile long            tsc_entry_barrier __attribute__((aligned(64)));
-static volatile long            tsc_exit_barrier  __attribute__((aligned(64)));
-static volatile uint64_t        tsc_target        __attribute__((aligned(64)));
+// the starter writes a command, the target does it and echoes it back in tsc_ack
+#define TSC_CMD_SAMPLE          1
+#define TSC_CMD_FIX             2
+#define TSC_CMD_DONE            3
+#define TSC_CMD_OP              3
+#define TSC_SYNC_SAMPLES        8
+static volatile uint32_t        tsc_cmd           __attribute__((aligned(64)));
+static volatile uint32_t        tsc_ack           __attribute__((aligned(64)));
+static volatile uint64_t        tsc_sample        __attribute__((aligned(64)));
 static volatile int64_t         tsc_fix_delta     __attribute__((aligned(64)));
-static volatile long            tsc_fix_ready     __attribute__((aligned(64)));
-static volatile long            tsc_fix_done      __attribute__((aligned(64)));
+static volatile boolean_t       tsc_fix_ok        __attribute__((aligned(64)));
+static uint32_t                 tsc_seq;
+// what the starter measured, printed once interrupts are back on
+static int64_t                  tsc_sync_fixed;
+static int64_t                  tsc_sync_left;
 // set by the starter when it gives up on the handshake, the target stops waiting too
 static volatile long            tsc_sync_abort    __attribute__((aligned(64)));
 // what the starter saw, printed once interrupts are back on
@@ -364,52 +383,146 @@ intel_startCPU_fast(int slot_num)
 	}
 }
 
+// moves this cpu's tsc back by delta ticks
+static boolean_t
+tsc_apply_fix(int64_t delta)
+{
+	if (tsc_adjust_ok) {
+		uint64_t adj = rdmsr64(MSR_IA32_TSC_ADJUST) - (uint64_t)delta;
+
+		if (adj > TSC_ADJUST_MAX) {
+			return FALSE;
+		}
+		wrmsr64(MSR_IA32_TSC_ADJUST, adj);
+		return TRUE;
+	}
+	return wrmsr_carefully(MSR_P5_TSC, rdtsc64() - (uint64_t)delta) == 0;
+}
+
 static void
 started_cpu(void)
 {
 	/* Here on the started cpu with cpu_running set TRUE */
+	uint32_t seen = 0;
+	uint64_t deadline;
 
-	if (TSC_sync_margin &&
-	    start_info.target_cpu == cpu_number()) {
-		/*
-		 * I've just started-up, synchronize again with the starter cpu
-		 * and then snap my TSC.
-		 */
-		uint64_t deadline;
+	if (!TSC_sync_margin || start_info.target_cpu != cpu_number()) {
+		return;
+	}
+	if (tsc_adjust_ok) {
+		wrmsr64(MSR_IA32_TSC_ADJUST, tsc_adjust_boot);
+	}
+	if (tsc_skew_test != 0) {
+		(void)wrmsr_carefully(MSR_P5_TSC, rdtsc64() + (uint64_t)(tsc_skew_test * cpu_number()));
+	}
+	// answer the starter until it is done: a sample reads our tsc, a fix moves it
+	deadline = tsc_sync_deadline();
+	for (;;) {
+		uint32_t cmd = tsc_cmd;
 
-		if (tsc_adjust_ok) {
-			wrmsr64(MSR_IA32_TSC_ADJUST, tsc_adjust_boot);
-		}
-		tsc_target   = 0;
-		atomic_decl(&tsc_entry_barrier, 1);
-		deadline = tsc_sync_deadline();
-		while (tsc_entry_barrier != 0) {
+		if (cmd == seen) {
 			if (tsc_sync_abort || rdtsc64() > deadline) {
 				return;
 			}
 			cpu_pause();
+			continue;
 		}
-		tsc_target = rdtsc64();
-		atomic_decl(&tsc_exit_barrier, 1);
+		seen = cmd;
+		switch (cmd & TSC_CMD_OP) {
+		case TSC_CMD_SAMPLE:
+			tsc_sample = rdtsc64();
+			break;
+		case TSC_CMD_FIX:
+			tsc_fix_ok = tsc_apply_fix(tsc_fix_delta);
+			break;
+		default:
+			return;
+		}
+		tsc_ack = cmd;
+		deadline = tsc_sync_deadline();
+	}
+}
 
-		if (tsc_adjust_ok) {
-			deadline = tsc_sync_deadline();
-			while (tsc_fix_ready == 0) {
-				if (tsc_sync_abort || rdtsc64() > deadline) {
-					return;
-				}
-				cpu_pause();
-			}
-			uint64_t adj = rdmsr64(MSR_IA32_TSC_ADJUST) - (uint64_t)tsc_fix_delta;
+static boolean_t
+tsc_sync_send(uint32_t op)
+{
+	uint32_t cmd = (++tsc_seq << 2) | op;
+	uint64_t deadline = tsc_sync_deadline();
 
-			if (tsc_fix_delta != 0 && adj <= TSC_ADJUST_MAX) {
-				wrmsr64(MSR_IA32_TSC_ADJUST, adj);
-			} else {
-				tsc_fix_delta = 0;
-			}
-			tsc_fix_done = 1;
+	tsc_cmd = cmd;
+	while (tsc_ack != cmd) {
+		if (rdtsc64() > deadline) {
+			return FALSE;
+		}
+		cpu_pause();
+	}
+	return TRUE;
+}
+
+// the target's tsc against the middle of a round trip of ours, give or take half the trip.
+// The shortest of several trips bounds the skew best
+static boolean_t
+tsc_sync_measure(int64_t *skew, int64_t *err)
+{
+	*err = INT64_MAX;
+	for (int i = 0; i < TSC_SYNC_SAMPLES; i++) {
+		uint64_t t1 = rdtsc64();
+
+		if (!tsc_sync_send(TSC_CMD_SAMPLE)) {
+			return FALSE;
+		}
+		int64_t half = (int64_t)(rdtsc64() - t1) / 2;
+
+		if (half < *err) {
+			*err = half;
+			*skew = (int64_t)(tsc_sample - t1) - half;
 		}
 	}
+	return TRUE;
+}
+
+// with interrupts off on every cpu, so only kprintf here and the rest is printed by intel_startCPU
+static void
+tsc_sync_with(int target)
+{
+	int64_t skew, err;
+
+	if (!tsc_sync_measure(&skew, &err)) {
+		tsc_sync_fail = "never answered a TSC sample";
+		goto out;
+	}
+	kprintf("TSC sync for cpu %d: skew %lld, +/- %lld\n", target, skew, err);
+#if DEBUG || DEVELOPMENT
+	cpu_datap(target)->tsc_sync_delta = skew;
+#endif
+	if (ABS(skew) > (int64_t)TSC_sync_margin + err) {
+		tsc_fix_delta = skew;
+		tsc_fix_ok = FALSE;
+		if (!tsc_sync_send(TSC_CMD_FIX)) {
+			tsc_sync_fail = "never applied the TSC correction";
+			goto out;
+		}
+		if (tsc_fix_ok) {
+			tsc_sync_fixed = skew;
+		}
+		// a hypervisor that starts vcpus out of step won't keep them in step either, bhyve
+		// hands each vcpu the tsc of whatever host core it runs on, so clamp kernel time too
+		if (cpuid_vmm_present()) {
+			pd_monotonic_clamp = true;
+		}
+		if (!tsc_sync_measure(&skew, &err)) {
+			tsc_sync_fail = "never answered a TSC sample";
+			goto out;
+		}
+	}
+	if (ABS(skew) > (int64_t)TSC_sync_margin + err) {
+		// time read on this cpu could run behind another's, so kernel time is clamped instead
+		pd_monotonic_clamp = true;
+		tsc_sync_left = skew;
+	}
+out:
+	tsc_sync_abort = 1;
+	tsc_cmd = (++tsc_seq << 2) | TSC_CMD_DONE;
 }
 
 static void
@@ -455,76 +568,7 @@ start_cpu(void *arg)
 
 	if (TSC_sync_margin &&
 	    cpu_datap(psip->target_cpu)->cpu_running) {
-		/*
-		 * Compare the TSC from the started processor with ours.
-		 * Report and log/panic if it diverges by more than
-		 * TSC_sync_margin (TSC_SYNC_MARGIN) ticks. This margin
-		 * can be overriden by boot-arg (with 0 meaning no checking).
-		 */
-		uint64_t        tsc_starter;
-		int64_t         tsc_delta;
-		uint64_t        deadline;
-
-		atomic_decl(&tsc_entry_barrier, 1);
-		deadline = tsc_sync_deadline();
-		while (tsc_entry_barrier != 0) {
-			if (rdtsc64() > deadline) {
-				tsc_sync_abort = 1;
-				tsc_sync_fail = "never reached the entry barrier";
-				return;
-			}
-			cpu_pause();
-		}
-		tsc_starter = rdtsc64();
-		atomic_decl(&tsc_exit_barrier, 1);
-		deadline = tsc_sync_deadline();
-		while (tsc_exit_barrier != 0) {
-			if (rdtsc64() > deadline) {
-				tsc_sync_abort = 1;
-				tsc_sync_fail = "never stored its TSC";
-				return;
-			}
-			cpu_pause();
-		}
-		tsc_delta = tsc_target - tsc_starter;
-		kprintf("TSC sync for cpu %d: 0x%016llx delta 0x%llx (%lld)\n",
-		    psip->target_cpu, tsc_target, tsc_delta, tsc_delta);
-#if DEBUG || DEVELOPMENT
-		/*
-		 * Stash the delta for inspection later, since we can no
-		 * longer print/log it with interrupts disabled.
-		 */
-		cpu_datap(psip->target_cpu)->tsc_sync_delta = tsc_delta;
-#endif
-		if (tsc_adjust_ok) {
-			// the target pulls its tsc back by the measured skew, then reports done
-			tsc_fix_delta = (ABS(tsc_delta) > (int64_t) TSC_sync_margin) ? tsc_delta : 0;
-			tsc_fix_ready = 1;
-			deadline = tsc_sync_deadline();
-			while (tsc_fix_done == 0) {
-				if (rdtsc64() > deadline) {
-					tsc_sync_abort = 1;
-					tsc_sync_fail = "never applied the TSC_ADJUST correction";
-					break;
-				}
-				cpu_pause();
-			}
-			if (tsc_fix_done && tsc_fix_delta != 0) {
-				kprintf("TSC sync for cpu %d: corrected by %lld via TSC_ADJUST\n",
-				    psip->target_cpu, tsc_fix_delta);
-				tsc_delta = 0;
-			}
-		}
-		if (ABS(tsc_delta) > (int64_t) TSC_sync_margin) {
-#if DEBUG
-			panic(
-#else
-			kprintf(
-#endif
-				"Unsynchronized  TSC for cpu %d: "
-				"0x%016llx, delta 0x%llx\n",
-				psip->target_cpu, tsc_target, tsc_delta);
-		}
+		tsc_sync_with(psip->target_cpu);
 	}
 }
 
@@ -561,11 +605,13 @@ intel_startCPU(
 	start_info.starter_cpu  = cpu_number();
 	start_info.target_cpu   = slot_num;
 	start_info.target_lapic = lapic;
-	tsc_entry_barrier = 2;
-	tsc_exit_barrier = 2;
+	tsc_cmd = 0;
+	tsc_ack = 0;
+	tsc_seq = 0;
 	tsc_fix_delta = 0;
-	tsc_fix_ready = 0;
-	tsc_fix_done = 0;
+	tsc_fix_ok = FALSE;
+	tsc_sync_fixed = 0;
+	tsc_sync_left = 0;
 	tsc_sync_abort = 0;
 	tsc_sync_fail = NULL;
 
@@ -588,6 +634,13 @@ intel_startCPU(
 	if (tsc_sync_fail != NULL) {
 		printf("cpu %d (lapic %d): TSC sync gave up, the cpu %s\n",
 		    slot_num, lapic, (const char *)tsc_sync_fail);
+	}
+	if (tsc_sync_fixed != 0) {
+		printf("cpu %d: TSC was %lld ticks off the starting cpu, corrected\n", slot_num, tsc_sync_fixed);
+	}
+	if (tsc_sync_left != 0) {
+		printf("cpu %d: TSC still %lld ticks off the starting cpu, kernel time is kept monotonic in software\n",
+		    slot_num, tsc_sync_left);
 	}
 	kprintf("Started cpu %d (lapic id %08x)\n", slot_num, lapic);
 	return KERN_SUCCESS;
