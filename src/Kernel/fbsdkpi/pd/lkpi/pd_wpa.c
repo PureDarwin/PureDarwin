@@ -437,6 +437,11 @@ handle_key(struct pd_wpa *wpa, struct ifnet *ifp, const uint8_t *aa,
 		if (error == 0 && plainlen > 0)
 			error = install_gtk(wpa, ifp, plain, plainlen, key->rsc);
 		// a station's port opens with its keys, MLME AUTHORIZE is for hostap only
+		if (error == 0) {
+			struct ieee80211_node *ni = ieee80211_ref_node(vap->iv_bss);
+			ieee80211_node_authorize(ni);
+			ieee80211_free_node(ni);
+		}
 		if_printf(ifp, "wpa: 4-way message 3, sent 4, keys %s\n",
 			error == 0 ? "installed" : "failed");
 		return;

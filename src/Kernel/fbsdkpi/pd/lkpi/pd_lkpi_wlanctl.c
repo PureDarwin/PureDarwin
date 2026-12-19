@@ -284,6 +284,8 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 			return error;
 
 		wlan_set(ifp, IEEE80211_IOC_WPA, 2, NULL, 0);
+		// without this net80211 opens the port on association, before the handshake checked the key
+		wlan_set(ifp, IEEE80211_IOC_AUTHMODE, IEEE80211_AUTH_WPA, NULL, 0);
 		wlan_set(ifp, IEEE80211_IOC_PRIVACY, 1, NULL, 0);
 		wlan_set(ifp, IEEE80211_IOC_DROPUNENCRYPTED, 1, NULL, 0);
 		error = wlan_set(ifp, IEEE80211_IOC_APPIE, IEEE80211_APPIE_WPA, ie, ielen);
@@ -291,6 +293,7 @@ pd_wlan_join(void *cookie, const uint8_t *ssid, uint32_t ssid_len,
 			return error;
 	} else {
 		wlan_set(ifp, IEEE80211_IOC_WPA, 0, NULL, 0);
+		wlan_set(ifp, IEEE80211_IOC_AUTHMODE, IEEE80211_AUTH_OPEN, NULL, 0);
 		wlan_set(ifp, IEEE80211_IOC_PRIVACY, 0, NULL, 0);
 		wlan_set(ifp, IEEE80211_IOC_DROPUNENCRYPTED, 0, NULL, 0);
 	}
