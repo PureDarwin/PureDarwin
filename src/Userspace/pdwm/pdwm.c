@@ -133,7 +133,12 @@ window_mapped(void *data)
 static void
 window_entered(void *data)
 {
-	focus_front(data);
+	struct window *window = data;
+
+	// a window AppKit ordered out has no surface to take the keyboard
+	if (window->hidden)
+		return;
+	focus_front(window);
 }
 
 static void
