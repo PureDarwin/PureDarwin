@@ -54,13 +54,16 @@ let
     "System/Library/LaunchDaemons/org.puredarwin.pdkext.plist"
     "usr/lib/libiconv.a" "usr/lib/libcharset.a" "usr/lib/system/libsystem_kernel.a" "usr/lib/system/libsystem_platform.a"
     "System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders"
-    "usr/share/zsh" "usr/share/licenses" "System/Library/Frameworks/DriverKit.framework"
+    "usr/share/zsh" "System/Library/Frameworks/DriverKit.framework"
+    # GNU libiconv's iconv program is GPL-3.0-or-later and nothing in this root runs it, only libiconv.dylib (LGPL) is
+    # needed, for zsh. usr/share/licenses stays: it holds the LGPL text and the source offer for that library
+    "usr/bin/iconv"
   ];
 
   # neuswc's settings, and what the msm mesa build needs where its install names say it is: libGL and the others
   # name themselves /usr/lib/lib*.dylib, libgallium links /lib/libdrm.2.dylib and /usr/lib/libLLVM.dylib and the wayland
   # libraries /lib/libwayland-*.dylib, while the packages put them in /usr/lib/pd-msm-mesa and /usr/lib
-  config = pkgs.runCommand "puredarwin-j2y18lte-config-arm64" { } ''
+  config = pkgs.runCommand "puredarwin-j2y18lte-config-arm64" { meta.license = with lib.licenses; [ mpl20 bsd2 ]; } ''
     install -Dm644 ${src}/config/neuswc.env $out/etc/neuswc.env
     mkdir -p $out/usr/lib $out/lib
     cp -L ${p.llvm-arm64}/usr/lib/libLLVM.dylib $out/usr/lib/libLLVM.dylib
