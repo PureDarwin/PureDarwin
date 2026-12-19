@@ -1247,8 +1247,9 @@ gc_update_color(int color, boolean_t fore)
 
 extern void serial_putc(char);
 
-void
-vcputc_options(char c, __unused bool poll)
+// draws without the uart mirror, for text the uart already printed
+static void
+vc_draw_char(char c)
 {
 	if (gc_initialized && gc_enabled && !gc_panic_muted) {
 		VCPUTC_LOCK_LOCK();
@@ -1262,6 +1263,12 @@ vcputc_options(char c, __unused bool poll)
 #endif /* SCHED_HYGIENE_DEBUG */
 		VCPUTC_LOCK_UNLOCK();
 	}
+}
+
+void
+vcputc_options(char c, __unused bool poll)
+{
+	vc_draw_char(c);
 
 	/*
 	 * PD: video is the active console whenever this runs (cons_ops only
@@ -3267,10 +3274,11 @@ vcattach(void)
 				continue;
 			}
 
-			vcputc( msgbufp->msg_bufc[index] );
+			// the log so far, the uart already has it
+			vc_draw_char( msgbufp->msg_bufc[index] );
 
 			if (msgbufp->msg_bufc[index] == '\n') {
-				vcputc( '\r' );
+				vc_draw_char( '\r' );
 			}
 		}
 	}

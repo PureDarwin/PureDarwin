@@ -286,6 +286,11 @@ PE_create_console( void )
 	} else {
 		PE_initialize_console( &PE_state.video, kPETextMode );
 	}
+	// serial=3 put the console on the uart in i386_init, and nothing gave the screen back, so a
+	// verbose boot stopped drawing after the log replay. vcputc_options mirrors to the uart
+	if (PE_state.video.v_baseAddr != 0 && console_is_serial()) {
+		(void)switch_to_video_console();
+	}
 }
 
 int

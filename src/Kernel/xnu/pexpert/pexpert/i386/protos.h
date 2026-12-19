@@ -76,6 +76,7 @@ extern int  sprintf(char * str, const char * format, ...);
  * from osfmk/i386/serial_io.h
  */
 int switch_to_serial_console(void);
+int switch_to_video_console(void);
 void switch_to_old_console(int);
 boolean_t console_is_serial(void);
 int serial_init(void);
