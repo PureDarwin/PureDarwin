@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # update.sh - regenerates the link stub export lists from the built libraries
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-# run from the PureDarwin root, pass extra nix flags as arguments. x86_64 only so far.
+# run from the PureDarwin root, pass extra nix flags as arguments. x86_64 only so far, AppKit's list also for arm64.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tc=$(nix build --no-link --print-out-paths "$@" .#pd.x86_64.darwinCrossToolchain)/bin/x86_64-apple-darwin20.4
@@ -25,7 +25,11 @@ for pair in corefoundation:CoreFoundation coreservices:CoreServices security:Sec
     "$tc-nm" -gU "$dylib" | awk 'NF == 3 {print $3}' | sort -u
   } > "$here/$name.x86_64.exports"
 done
-# AppKit's list for the AppKit SDK stub (nix/pkgs/apple/appkit-sdk), weak and re-exported symbols marked, the
-# install name and versions as comments. appkit-sdk-check, the flake check appkit-sdk, compares it with the dylib
-appkit=$(nix build --no-link --print-out-paths "$@" .#pd.x86_64.appkit)/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit
-python3 "$here/../../apple/appkit-sdk/appkit-sdk.py" exports "$tc-nm" "$tc-otool" "$appkit" > "$here/AppKit.x86_64.exports"
+# AppKit's lists for the AppKit SDK stub (nix/pkgs/apple/appkit-sdk), one per architecture, weak and re-exported symbols
+# marked, the install name and versions as comments. appkit-sdk-check, the flake checks appkit-sdk and appkit-sdk-arm64,
+# compares each with its dylib
+for arch in x86_64 arm64; do
+  atc=$(nix build --no-link --print-out-paths "$@" ".#pd.$arch.darwinCrossToolchain")/bin/$arch-apple-darwin20.4
+  appkit=$(nix build --no-link --print-out-paths "$@" ".#pd.$arch.appkit")/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit
+  python3 "$here/../../apple/appkit-sdk/appkit-sdk.py" exports "$atc-nm" "$atc-otool" "$appkit" > "$here/AppKit.$arch.exports"
+done

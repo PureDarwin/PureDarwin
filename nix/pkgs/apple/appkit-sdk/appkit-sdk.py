@@ -1,7 +1,8 @@
 # appkit-sdk.py - AppKit's export list from the built dylib, and the tbd the AppKit SDK stub links with made from it
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-# usage: appkit-sdk.py exports NM OTOOL DYLIB > AppKit.x86_64.exports
-#        appkit-sdk.py tbd LIST > AppKit.tbd
+# usage: appkit-sdk.py exports NM OTOOL DYLIB > AppKit.<arch>.exports
+#        appkit-sdk.py tbd LIST ARCH > AppKit.tbd
+# ARCH is the tbd's architecture, x86_64 or arm64. There is one list per architecture, the exports differ between them.
 # The list holds one exported symbol per line, "weak " before a weak definition and "reexport " before a symbol AppKit
 # re-exports from another library, with the install name and versions in comment lines. Only PD's own build output is read.
 import re, subprocess, sys
@@ -31,7 +32,7 @@ def exports(nm, otool, dylib):
     return "\n".join(head + sorted(set(lines), key=lambda l: (l.split()[-1], l))) + "\n"
 
 
-def tbd(listfile):
+def tbd(listfile, arch):
     meta, plain, weak, reexport = {}, [], [], []
     for line in open(listfile).read().splitlines():
         if line.startswith("#"):
@@ -52,7 +53,7 @@ def tbd(listfile):
     def seq(names):
         return "[ " + ", ".join("'%s'" % n for n in sorted(names)) + " ]"
 
-    target = "[ x86_64-macos ]"
+    target = "[ %s-macos ]" % arch
     out = ["--- !tapi-tbd", "tbd-version: 4", "targets: " + target, "flags: [ not_app_extension_safe ]",
            "install-name: '%s'" % meta["install-name"], "current-version: " + meta["current-version"],
            "compatibility-version: " + meta["compatibility-version"], "exports:", "  - targets: " + target,
@@ -68,7 +69,7 @@ def tbd(listfile):
 if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "exports":
         sys.stdout.write(exports(*sys.argv[2:5]))
-    elif len(sys.argv) == 3 and sys.argv[1] == "tbd":
-        sys.stdout.write(tbd(sys.argv[2]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "tbd" and sys.argv[3] in ("x86_64", "arm64"):
+        sys.stdout.write(tbd(sys.argv[2], sys.argv[3]))
     else:
-        sys.exit("usage: appkit-sdk.py exports NM OTOOL DYLIB | tbd LIST")
+        sys.exit("usage: appkit-sdk.py exports NM OTOOL DYLIB | tbd LIST x86_64|arm64")

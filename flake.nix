@@ -41,6 +41,7 @@
       checks.x86_64-linux = {
         # the AppKit SDK stub's export list against the built AppKit, so the stub cannot drift from the framework
         appkit-sdk = perSystem.x86_64-linux.legacyPackages.pd.x86_64.appkit-sdk-check;
+        appkit-sdk-arm64 = perSystem.x86_64-linux.legacyPackages.pd.arm64.appkit-sdk-check;
       };
 
       # what Hydra builds, the release images, their sources and the release gate (nix/hydra.nix)
