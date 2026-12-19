@@ -1939,7 +1939,8 @@ let
               (q "-vga") ''"''${PUREDARWIN_VM_VGA:-std}"''
             ]
             ++ lib.optionals pciMmio64 [
-              (q "-fw_cfg") (q "name=opt/ovmf/X-PciMmio64Mb,string=2048")
+              # PUREDARWIN_VM_MMIO64_MB=33554432 puts the 64-bit BARs above 16 TiB, as some firmware does
+              (q "-fw_cfg") ''"name=opt/ovmf/X-PciMmio64Mb,string=''${PUREDARWIN_VM_MMIO64_MB:-2048}"''
             ]
             ++ [
               (q "-drive") ''"if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code"''
@@ -2493,9 +2494,9 @@ EOF
             cp ${pkgs.OVMF.fd}/FV/OVMF_VARS.fd "$state_dir/OVMF_VARS.fd"
             chmod u+w "$state_dir/OVMF_VARS.fd"
           fi
-          # XNU cannot map OVMF's default 64-bit BAR window, so keep it low
+          # a 2 GB 64-bit BAR window by default, PUREDARWIN_VM_MMIO64_MB=33554432 puts the BARs above 16 TiB
           firmware_args=(
-            -fw_cfg "name=opt/ovmf/X-PciMmio64Mb,string=2048"
+            -fw_cfg "name=opt/ovmf/X-PciMmio64Mb,string=''${PUREDARWIN_VM_MMIO64_MB:-2048}"
             -drive "if=pflash,format=raw,readonly=on,file=${pkgs.OVMF.fd}/FV/OVMF_CODE.fd"
             -drive "if=pflash,format=raw,file=$state_dir/OVMF_VARS.fd"
           )
