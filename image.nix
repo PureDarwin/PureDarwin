@@ -99,6 +99,42 @@ let
     version = pdRelease.release;
   };
 
+  # the system and service accounts an image can have (Nix's build users and the first person are made
+  # further down). The uid is fixed here so it means one thing in every image. A row with `when` is
+  # written only if that file is in the staged tree, so a service's account ships with the service: the
+  # file has to come from a package, the plists installPhase writes itself are staged after the accounts.
+  # ownGroup = false is for the accounts whose gid /etc/group already has a line for (wheel, daemon, nobody)
+  accounts = [
+    { name = "root"; uid = 0; gecos = "System Administrator"; home = "/var/root"; shell = "/bin/sh"; ownGroup = false; }
+    { name = "daemon"; uid = 1; gecos = "System Services"; home = "/var/root"; ownGroup = false; }
+    { name = "sshd"; uid = 74; gecos = "Privilege-separated SSH"; }
+    { name = "messagebus"; uid = 96; gecos = "D-Bus Message Daemon User"; }
+    { name = "_trustd"; uid = 282; gecos = "trustd"; }
+    { name = "_securityagent"; uid = 92; gecos = "SecurityAgent"; }
+    { name = "_fingerprintd"; uid = 260; gecos = "Fingerprint Service";
+      when = "System/Library/LaunchDaemons/org.puredarwin.fingerprintd.plist"; }
+    # the x13s's video decoder daemon, which ships in the sc8280xp bundle only (nix/arm64.nix)
+    { name = "_pdirisdec"; uid = 284; gecos = "Video Decoder";
+      when = "System/Library/LaunchDaemons/org.puredarwin.pdirisdec.plist"; }
+    { name = "nobody"; uid = -2; gecos = "Unprivileged User"; ownGroup = false; }
+  ];
+
+  # the shell that adds one account to /etc/passwd, /etc/master.passwd and /etc/group
+  writeAccount = a: let
+    id = toString a.uid;
+    home = a.home or "/var/empty";
+    shell = a.shell or "/usr/bin/false";
+    lines = ''
+      echo '${a.name}:*:${id}:${id}:${a.gecos}:${home}:${shell}' >> $staging/etc/passwd
+      echo '${a.name}:*:${id}:${id}::0:0:${a.gecos}:${home}:${shell}' >> $staging/etc/master.passwd
+    '' + lib.optionalString (a.ownGroup or true) ''
+      echo '${a.name}:*:${id}:' >> $staging/etc/group
+    '';
+  in if a ? when then ''
+    if [ -e "$staging/${a.when}" ]; then
+    ${lines}fi
+  '' else lines;
+
   # the root filesystem as the image installs it, a store path of its own so the image can also place it in /nix/store
   systemTree = stdenv.mkDerivation {
     pname = "puredarwin-system-tree";
@@ -298,35 +334,22 @@ LOADERS
       chmod -R u+w "$staging/usr/include"
     fi
 
-    # the accounts are the same in every image, so a uid means one thing everywhere. _pdirisdec is
-    # the x13s's video decoder daemon, which ships in the sc8280xp bundle only (nix/arm64.nix)
-    cat > $staging/etc/passwd <<'EOF'
-root:*:0:0:System Administrator:/var/root:/bin/sh
-daemon:*:1:1:System Services:/var/root:/usr/bin/false
-sshd:*:74:74:Privilege-separated SSH:/var/empty:/usr/bin/false
-messagebus:*:96:96:D-Bus Message Daemon User:/var/empty:/usr/bin/false
-_trustd:*:282:282:trustd:/var/empty:/usr/bin/false
-_securityagent:*:92:92:SecurityAgent:/var/empty:/usr/bin/false
-_fingerprintd:*:260:260:Fingerprint Service:/var/empty:/usr/bin/false
-_pdirisdec:*:284:284:Video Decoder:/var/empty:/usr/bin/false
-nobody:*:-2:-2:Unprivileged User:/var/empty:/usr/bin/false
+    # the uids are the same in every image, so a uid means one thing everywhere. Which accounts an image
+    # has depends on what it ships (accounts above). Darwin's libinfo file_module reads /etc/master.passwd
+    # when euid==0 (the root-only file that carries the hashes) and does NOT fall back to /etc/passwd, so
+    # without it every getpwnam/getpwuid fails for root - which breaks dbus, login and anything else
+    # resolving a user. Its format is the BSD one: class, change and expire sit between gid and gecos.
+    : > $staging/etc/passwd
+    : > $staging/etc/master.passwd
+    cat > $staging/etc/group <<'EOF'
+wheel:*:0:root
+daemon:*:1:root
 EOF
-    # Darwin's libinfo file_module reads /etc/master.passwd when euid==0 (it is
-    # the root-only file that carries the hashes) and does NOT fall back to
-    # /etc/passwd, so without this every getpwnam/getpwuid fails for root -
-    # which breaks dbus, login and anything else resolving a user.
-    # Format is the BSD master.passwd one: the two extra fields (class, change,
-    # expire) sit between gid and gecos.
-    cat > $staging/etc/master.passwd <<'EOF'
-root:*:0:0::0:0:System Administrator:/var/root:/bin/sh
-daemon:*:1:1::0:0:System Services:/var/root:/usr/bin/false
-sshd:*:74:74::0:0:Privilege-separated SSH:/var/empty:/usr/bin/false
-messagebus:*:96:96::0:0:D-Bus Message Daemon User:/var/empty:/usr/bin/false
-_trustd:*:282:282::0:0:trustd:/var/empty:/usr/bin/false
-_securityagent:*:92:92::0:0:SecurityAgent:/var/empty:/usr/bin/false
-_fingerprintd:*:260:260::0:0:Fingerprint Service:/var/empty:/usr/bin/false
-_pdirisdec:*:284:284::0:0:Video Decoder:/var/empty:/usr/bin/false
-nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
+${lib.concatMapStrings writeAccount accounts}
+    cat >> $staging/etc/group <<'EOF'
+nogroup:*:-1:
+nobody:*:-2:
+staff:*:20:root
 EOF
     chmod 600 $staging/etc/master.passwd
 ${lib.optionalString (defaultUser != null) ''
@@ -362,20 +385,6 @@ with open(admin, "wb") as f:
 os.chmod(admin, 0o644)
 PYEOF
 ''}
-
-    cat > $staging/etc/group <<'EOF'
-wheel:*:0:root
-daemon:*:1:root
-sshd:*:74:
-messagebus:*:96:
-_trustd:*:282:
-_securityagent:*:92:
-_fingerprintd:*:260:
-_pdirisdec:*:284:
-nogroup:*:-1:
-nobody:*:-2:
-staff:*:20:root
-EOF
 
     # Nix's build users: macOS numbering (nixbld gid 350, _nixbldN uid 350+N).
     # Nix finds them through the group's member list, so every user is named there.
