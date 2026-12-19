@@ -5853,6 +5853,25 @@ vm_object_populate_with_private(
 	return KERN_SUCCESS;
 }
 
+// pd: a contiguous private object's base as a whole address. Its vo_shadow_offset already holds
+// one, only the page number vm_object_populate_with_private takes ends at 16 TiB
+__private_extern__ kern_return_t
+vm_object_populate_contiguous_addr(
+	vm_object_t             object,
+	vm_object_offset_t      pa,
+	vm_size_t               size)
+{
+	if (!object->private || !object->phys_contiguous || !page_aligned(pa) || !page_aligned(size)) {
+		return KERN_FAILURE;
+	}
+	vm_object_lock(object);
+	object->vo_shadow_offset = pa;
+	object->vo_size = size;
+	vm_object_unlock(object);
+
+	return KERN_SUCCESS;
+}
+
 
 kern_return_t
 memory_object_create_named(

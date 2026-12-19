@@ -456,14 +456,15 @@ pdnv_dma_free(void *handle)
 	bmd->release();
 }
 
-extern "C" ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
+extern "C" uint64_t pmap_find_pa(pmap_t pmap, addr64_t va);
 
+// the whole address, a BAR the firmware put past 16 TiB has no 32-bit page number
 extern "C" uint64_t
 pdnv_kvtophys(uint64_t va)
 {
-	ppnum_t pn = pmap_find_phys(kernel_pmap, va);
+	uint64_t pa = pmap_find_pa(kernel_pmap, va);
 
-	return pn == 0 ? 0 : ((uint64_t)pn << PAGE_SHIFT) | (va & PAGE_MASK);
+	return pa == 0 ? 0 : (pa & ~(uint64_t)PAGE_MASK) | (va & PAGE_MASK);
 }
 
 // one virtual range over several physical runs, for kernel mappings that span allocation chunks

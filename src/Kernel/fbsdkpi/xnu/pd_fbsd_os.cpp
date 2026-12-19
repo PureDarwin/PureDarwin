@@ -33,6 +33,9 @@
 
 extern "C" {
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
+#if defined(__x86_64__)
+extern uint64_t pmap_find_pa(pmap_t pmap, addr64_t va);
+#endif
 extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 extern boolean_t ml_get_interrupts_enabled(void);
 }
@@ -310,8 +313,14 @@ pdos_dma_sync_phys(uint64_t phys, size_t len)
 uint64_t
 pdos_vtophys(const void *va)
 {
+#if defined(__x86_64__)
+	// the whole address, an ioremap of a BAR past 16 TiB has no 32-bit page number
+	uint64_t pa = pmap_find_pa(kernel_pmap, (addr64_t)(uintptr_t)va);
+	return (pa & ~(uint64_t)PAGE_MASK) | ((uintptr_t)va & PAGE_MASK);
+#else
 	uint64_t page = (uint64_t)pmap_find_phys(kernel_pmap, (addr64_t)(uintptr_t)va);
 	return (page << PAGE_SHIFT) | ((uintptr_t)va & PAGE_MASK);
+#endif
 }
 
 // BARs of the attached devices, each mapped whole once through IOPCIFamily, so

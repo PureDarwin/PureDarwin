@@ -82,7 +82,7 @@ static struct page *pd_uvm_scratch;
 // starts at the offset. nvidia-uvm's mmap inserts the pages of what lies there (a semaphore pool); each of them is
 // handed back as the mapping's page, the rest of the range is a scratch page
 int pd_uvm_mmap(void *file, unsigned long offset, unsigned long size, int prot,
-    uint32_t *pages, void (**release)(void *), void **release_arg)
+    uint64_t *pages, void (**release)(void *), void **release_arg)
 {
     struct linux_file *filp = file;
     struct pd_uvm_vma *v;
@@ -120,7 +120,7 @@ int pd_uvm_mmap(void *file, unsigned long offset, unsigned long size, int prot,
     for (i = 0; ret == 0 && i < v->npages; i++) {
         if (v->pfns[i] == 0 && pd_uvm_scratch == NULL)
             ret = -ENOMEM;
-        pages[i] = (uint32_t)(v->pfns[i] != 0 ? v->pfns[i] : page_to_pfn(pd_uvm_scratch));
+        pages[i] = (uint64_t)(v->pfns[i] != 0 ? v->pfns[i] : page_to_pfn(pd_uvm_scratch));
     }
     if (ret != 0) {
         printf("PDNVUVM: mmap of 0x%lx bytes at 0x%lx: %d\n", size, offset, ret);

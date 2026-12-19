@@ -407,6 +407,11 @@ pmap_find_phys(pmap_t pmap, addr64_t va)
 	pmap_paddr_t    pa = 0;
 
 	pa = pmap_find_pa(pmap, va);
+	// a page past 16 TiB (a high BAR) has no 32-bit number, cut short it would name a page of RAM,
+	// so it reads as unmapped here and pmap_find_pa gives its whole address
+	if (((uint64_t)pa >> I386_PGSHIFT) > UINT32_MAX) {
+		return 0;
+	}
 	ppn = (ppnum_t) i386_btop(pa);
 
 	return ppn;
@@ -647,26 +652,38 @@ PTE_LOCK_UNLOCK(pt_entry_t *lpte)
 }
 
 kern_return_t
-pmap_enter_options_addr(
-	pmap_t pmap,
-	vm_map_address_t v,
-	pmap_paddr_t pa,
-	vm_prot_t prot,
-	vm_prot_t fault_type,
-	unsigned int flags,
-	boolean_t wired,
-	unsigned int options,
-	__unused void   *arg,
-	pmap_mapping_type_t mapping_type)
-{
-	return pmap_enter_options(pmap, v, intel_btop(pa), prot, fault_type, flags, wired, options, arg, mapping_type);
-}
-
-kern_return_t
 pmap_enter_options(
 	pmap_t          pmap,
 	vm_map_offset_t         vaddr,
 	ppnum_t                 pn,
+	vm_prot_t               prot,
+	vm_prot_t               fault_type,
+	unsigned int            flags,
+	boolean_t               wired,
+	unsigned int            options,
+	void                    *arg,
+	pmap_mapping_type_t     mapping_type)
+{
+	if (__improbable(pn == vm_page_guard_addr)) {
+		return KERN_INVALID_ARGUMENT;
+	}
+	/* N.B. We can be supplied a zero page frame in the NOENTER case, it's an
+	 * unused value for that scenario.
+	 */
+	assert(pn != vm_page_fictitious_addr);
+	return pmap_enter_options_addr(pmap, vaddr, (pmap_paddr_t) i386_ptob(pn), prot, fault_type, flags, wired,
+	           options, arg, mapping_type);
+}
+
+/*
+ * The physical address goes in whole, so device memory past what a 32-bit page number holds
+ * maps where it is, a 64-bit BAR above 16 TiB among it.
+ */
+kern_return_t
+pmap_enter_options_addr(
+	pmap_t          pmap,
+	vm_map_address_t        vaddr,
+	pmap_paddr_t            pa,
 	vm_prot_t               prot,
 	__unused vm_prot_t      fault_type,
 	unsigned int            flags,
@@ -682,7 +699,6 @@ pmap_enter_options(
 	pv_hashed_entry_t       pvh_new;
 	pt_entry_t              template;
 	pmap_paddr_t            old_pa;
-	pmap_paddr_t            pa = (pmap_paddr_t) i386_ptob(pn);
 	boolean_t               need_tlbflush = FALSE;
 	boolean_t               set_NX;
 	char                    oattr;
@@ -702,20 +718,14 @@ pmap_enter_options(
 	if (__improbable(pmap == PMAP_NULL)) {
 		return KERN_INVALID_ARGUMENT;
 	}
-	if (__improbable(pn == vm_page_guard_addr)) {
+	if (__improbable((pa & PAGE_MASK) != 0 || pa > PG_FRAME)) {
 		return KERN_INVALID_ARGUMENT;
 	}
 
 	is_ept = is_ept_pmap(pmap);
 
-	/* N.B. We can be supplied a zero page frame in the NOENTER case, it's an
-	 * unused value for that scenario.
-	 */
-	assert(pn != vm_page_fictitious_addr);
-
-
 	PMAP_TRACE(PMAP_CODE(PMAP__ENTER) | DBG_FUNC_START,
-	    VM_KERNEL_ADDRHIDE(pmap), VM_KERNEL_ADDRHIDE(vaddr), pn,
+	    VM_KERNEL_ADDRHIDE(pmap), VM_KERNEL_ADDRHIDE(vaddr), i386_btop(pa),
 	    prot);
 
 	if ((prot & VM_PROT_EXECUTE) || __improbable(is_ept && (prot & VM_PROT_UEXEC))) {
@@ -1136,7 +1146,7 @@ dont_update_pte:
 
 			pvh_e->va_and_flags = vaddr;
 			pvh_e->pmap = pmap;
-			pvh_e->ppn = pn;
+			pvh_e->ppn = pai;
 			if ((options & PMAP_OPTIONS_ALT_ACCT) &&
 			    IS_INTERNAL_PAGE(pai)) {
 				pvh_e->va_and_flags |= PVE_IS_ALTACCT;
@@ -2817,7 +2827,8 @@ pd_page_modified64(uint64_t addr, uint64_t len, uint64_t ubits)
 			continue;
 		}
 		bits[i / 8] |= (uint8_t)(1u << (i % 8));
-		pai = ppn_to_pai((ppnum_t)i386_btop(pte_to_pa(pte)));
+		// pa_index, a BAR past 16 TiB would otherwise wrap onto a page of RAM
+		pai = ppn_to_pai(pa_index(pte_to_pa(pte)));
 		if (IS_MANAGED_PAGE(pai)) {
 			LOCK_PVH(pai);
 			pmap_phys_attributes[pai] |= is_ept ? ept_refmod_to_physmap(PTE_MOD(is_ept)) : PHYS_MODIFIED;

@@ -18,7 +18,7 @@
 #include "pd_pan.h"
 
 extern int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 
 // gpu addresses start past the first 16 MB, so 0 never names a buffer, and stay below 4 GB
 #define VA_START	0x01000000ull
@@ -155,7 +155,7 @@ mmap_release(void *arg)
 // the pages behind an mmap offset of /dev/dri: the bo's own, write-combined
 static int
 pd_pan_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -183,7 +183,7 @@ pd_pan_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
 			r++;
 			in = 0;
 		}
-		pages[i] = (uint32_t)((bo->phys[r] >> PAGE_SHIFT) + in);
+		pages[i] = (uint64_t)((bo->phys[r] >> PAGE_SHIFT) + in);
 	}
 	*wimg = PD_DRI_WIMG_WCOMB;
 	*release = mmap_release;

@@ -33,7 +33,7 @@ static const struct file_operations *pd_dri_fops;
 void pd_lfile_lkpi_init(void);
 
 typedef int (*pd_drm_mmap_fn)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 
 // the gem mmap resolver, set by the driver glue. the last one set, used for a driver that
 // did not name itself
@@ -230,7 +230,7 @@ pd_dri_poll(void *cookie, int which, void *waker)
 }
 
 static int
-pd_dri_mmap_pages(void *cookie, off_t offset, size_t size, int prot, uint32_t *pages,
+pd_dri_mmap_pages(void *cookie, off_t offset, size_t size, int prot, uint64_t *pages,
     unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	pd_drm_mmap_fn fn = pd_drm_mmap_for(cookie);

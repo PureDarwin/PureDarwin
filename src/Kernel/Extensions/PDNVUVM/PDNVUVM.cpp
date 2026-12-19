@@ -29,10 +29,10 @@ int pd_uvm_claimed_gpu(void);
 int pd_uvm_open(unsigned int minor, int flags, void **cookie);
 void pd_uvm_close(void *cookie);
 int pd_uvm_ioctl(void *cookie, unsigned int cmd, unsigned long uarg);
-int pd_uvm_mmap(void *filp, unsigned long offset, unsigned long size, int prot, uint32_t *pages,
+int pd_uvm_mmap(void *filp, unsigned long offset, unsigned long size, int prot, uint64_t *pages,
     void (**release)(void *), void **release_arg);
 // the kernel's: a driver's mmap for its character devices, the pages listed at mmap time (bsd/kern/kern_mman.c)
-int pd_cdev_mmap_register(int major, int (*fn)(dev_t, off_t, vm_size_t, int, ppnum_t *, unsigned int *,
+int pd_cdev_mmap_register(int major, int (*fn)(dev_t, off_t, vm_size_t, int, uint64_t *, unsigned int *,
     void (**)(void *), void **));
 }
 
@@ -147,7 +147,7 @@ pd_uvm_file_for_fd(int fd)
 
 // an mmap of /dev/nvidia-uvm: nvidia-uvm's own mmap on the descriptor's linux file, its inserted pages the mapping
 static int
-uvm_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, ppnum_t *pages, unsigned int *wimg,
+uvm_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, uint64_t *pages, unsigned int *wimg,
     void (**release)(void *), void **release_arg)
 {
 	void *f = slot_file(dev);

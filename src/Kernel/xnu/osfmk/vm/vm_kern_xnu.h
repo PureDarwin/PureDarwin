@@ -1769,6 +1769,8 @@ extern memory_object_t device_pager_setup(memory_object_t, uintptr_t, vm_size_t,
 
 extern kern_return_t device_pager_populate_object( memory_object_t device,
     memory_object_offset_t offset, ppnum_t page_num, vm_size_t size);
+extern kern_return_t device_pager_populate_object_addr( memory_object_t device,
+    memory_object_offset_t offset, uint64_t pa, vm_size_t size);
 
 #endif /* XNU_KERNEL_PRIVATE */
 __exported_pop

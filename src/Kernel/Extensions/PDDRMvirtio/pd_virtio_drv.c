@@ -29,7 +29,7 @@
 #include "pd_vgpu_bridge.h"
 
 extern int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 
 // feature bits of the virtio-gpu spec
 #define F_VIRGL		(1u << 0)
@@ -796,7 +796,7 @@ mmap_release(void *arg)
 // guest backing is ordinary coherent memory, a blob is the host window in the host's cache mode
 static int
 pd_vgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -823,7 +823,7 @@ pd_vgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
 	}
 	base = bo->blob ? bo->map_phys : bo->phys;
 	for (unsigned long i = 0; i < npages; i++)
-		pages[i] = (uint32_t)((base >> PAGE_SHIFT) + i);
+		pages[i] = (uint64_t)((base >> PAGE_SHIFT) + i);
 	if (!bo->blob)
 		*wimg = PD_DRI_WIMG_DEFAULT;
 	else switch (bo->map_cache & PD_VGPU_MAP_CACHE_MASK) {

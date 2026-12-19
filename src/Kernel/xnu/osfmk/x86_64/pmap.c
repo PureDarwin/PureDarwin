@@ -281,8 +281,10 @@ pmap_map(
 
 	ps = PAGE_SIZE;
 	while (start_addr < end_addr) {
-		kr = pmap_enter(kernel_pmap, (vm_map_offset_t)virt,
-		    (ppnum_t) i386_btop(start_addr), prot, VM_PROT_NONE, flags, TRUE, PMAP_MAPPING_TYPE_INFER);
+		// the whole address, a page number cut to 32 bits would map some other page past 16 TiB
+		kr = pmap_enter_options_addr(kernel_pmap, (vm_map_offset_t)virt,
+		    (pmap_paddr_t) start_addr, prot, VM_PROT_NONE, flags, TRUE, PMAP_EXPAND_OPTIONS_NONE, NULL,
+		    PMAP_MAPPING_TYPE_INFER);
 
 		if (kr != KERN_SUCCESS) {
 			panic("%s: failed pmap_enter, "
@@ -2034,7 +2036,26 @@ pmap_map_block_addr(
 	int             attr,
 	unsigned int    flags)
 {
-	return pmap_map_block(pmap, va, intel_btop(pa), size, prot, attr, flags);
+	kern_return_t   kr;
+	addr64_t        original_va = va;
+	uint32_t        page;
+	int             cur_page_size;
+
+	// the whole address, pmap_map_block's page number ends at 16 TiB, past which firmware puts BARs
+	cur_page_size = (attr & VM_MEM_SUPERPAGE) ? SUPERPAGE_SIZE : PAGE_SIZE;
+	for (page = 0; page < size; page += cur_page_size / PAGE_SIZE) {
+		kr = pmap_enter_options_addr(pmap, va, pa, prot, VM_PROT_NONE, attr, TRUE,
+		    PMAP_EXPAND_OPTIONS_NONE, NULL, PMAP_MAPPING_TYPE_INFER);
+		if (kr != KERN_SUCCESS) {
+			panic("%s: failed pmap_enter, pmap=%p, va=%#llx, pa=%#llx, size=%u, prot=%#x, flags=%#x",
+			    __FUNCTION__, pmap, va, (uint64_t)pa, size, prot, flags);
+			pmap_remove(pmap, original_va, va - original_va);
+			return kr;
+		}
+		va += cur_page_size;
+		pa += cur_page_size;
+	}
+	return KERN_SUCCESS;
 }
 
 kern_return_t
@@ -2047,39 +2068,7 @@ pmap_map_block(
 	int             attr,
 	__unused unsigned int   flags)
 {
-	kern_return_t   kr;
-	addr64_t        original_va = va;
-	uint32_t        page;
-	int             cur_page_size;
-
-	if (attr & VM_MEM_SUPERPAGE) {
-		cur_page_size =  SUPERPAGE_SIZE;
-	} else {
-		cur_page_size =  PAGE_SIZE;
-	}
-
-	for (page = 0; page < size; page += cur_page_size / PAGE_SIZE) {
-		kr = pmap_enter(pmap, va, pa, prot, VM_PROT_NONE, attr, TRUE, PMAP_MAPPING_TYPE_INFER);
-
-		if (kr != KERN_SUCCESS) {
-			/*
-			 * This will panic for now, as it is unclear that
-			 * removing the mappings is correct.
-			 */
-			panic("%s: failed pmap_enter, "
-			    "pmap=%p, va=%#llx, pa=%u, size=%u, prot=%#x, flags=%#x",
-			    __FUNCTION__,
-			    pmap, va, pa, size, prot, flags);
-
-			pmap_remove(pmap, original_va, va - original_va);
-			return kr;
-		}
-
-		va += cur_page_size;
-		pa += cur_page_size / PAGE_SIZE;
-	}
-
-	return KERN_SUCCESS;
+	return pmap_map_block_addr(pmap, va, (pmap_paddr_t)i386_ptob(pa), size, prot, attr, flags);
 }
 
 kern_return_t

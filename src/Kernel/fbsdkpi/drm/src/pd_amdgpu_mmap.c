@@ -17,7 +17,7 @@
 #include "../../pd_dri_cdev.h"
 
 void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
-    size_t size, int prot, uint32_t *pages, unsigned int *wimg, void (**release)(void *),
+    size_t size, int prot, uint64_t *pages, unsigned int *wimg, void (**release)(void *),
     void **release_arg));
 
 // the pin and object reference one mapping holds until xnu drops its pager
@@ -52,7 +52,7 @@ pd_amdgpu_unmap(void *arg)
 
 static int
 pd_amdgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -107,7 +107,7 @@ pd_amdgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pro
 		// vram need not be contiguous, so walk its blocks
 		amdgpu_res_first(abo->tbo.resource, 0, size, &cursor);
 		for (i = 0; i < npages && cursor.remaining != 0; i++) {
-			pages[i] = (uint32_t)((adev->gmc.aper_base + cursor.start) >> PAGE_SHIFT);
+			pages[i] = (uint64_t)((adev->gmc.aper_base + cursor.start) >> PAGE_SHIFT);
 			amdgpu_res_next(&cursor, PAGE_SIZE);
 		}
 		if (i != npages)
@@ -120,7 +120,7 @@ pd_amdgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pro
 			ret = -EINVAL;
 		} else {
 			for (i = 0; i < npages; i++)
-				pages[i] = (uint32_t)(page_to_phys(tt->pages[i]) >> PAGE_SHIFT);
+				pages[i] = (uint64_t)(page_to_phys(tt->pages[i]) >> PAGE_SHIFT);
 			*wimg = tt->caching == ttm_cached ? PD_DRI_WIMG_DEFAULT : PD_DRI_WIMG_WCOMB;
 		}
 	}

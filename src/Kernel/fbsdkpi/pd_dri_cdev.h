@@ -30,7 +30,7 @@ struct pd_dri_ops {
 	// the physical pages behind a gem mmap offset, and their WIMG cache mode.
 	// release, if set, runs once the last mapping of those pages is gone
 	int (*mmap_pages)(void *cookie, off_t offset, size_t size, int prot,
-		uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+		uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 };
 
 // the pci device behind a drm minor, for libdrm's device lookup

@@ -18,7 +18,7 @@
 #include "../../pd_dri_cdev.h"
 
 void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
-    size_t size, int prot, uint32_t *pages, unsigned int *wimg, void (**release)(void *),
+    size_t size, int prot, uint64_t *pages, unsigned int *wimg, void (**release)(void *),
     void **release_arg));
 
 // the pin and object reference one mapping holds until xnu drops its pager
@@ -49,7 +49,7 @@ pd_nouveau_unmap(void *arg)
 
 static int
 pd_nouveau_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -101,7 +101,7 @@ pd_nouveau_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pr
 		if (ret == 0 && !res->bus.is_iomem)
 			ret = -EINVAL;
 		for (i = 0; ret == 0 && i < npages; i++)
-			pages[i] = (uint32_t)((res->bus.offset + (i << PAGE_SHIFT)) >> PAGE_SHIFT);
+			pages[i] = (uint64_t)((res->bus.offset + (i << PAGE_SHIFT)) >> PAGE_SHIFT);
 		*wimg = PD_DRI_WIMG_WCOMB;
 	} else {
 		struct ttm_tt *tt = nvbo->bo.ttm;
@@ -110,7 +110,7 @@ pd_nouveau_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pr
 			ret = -EINVAL;
 		} else {
 			for (i = 0; i < npages; i++)
-				pages[i] = (uint32_t)(page_to_phys(tt->pages[i]) >> PAGE_SHIFT);
+				pages[i] = (uint64_t)(page_to_phys(tt->pages[i]) >> PAGE_SHIFT);
 			*wimg = tt->caching == ttm_cached ? PD_DRI_WIMG_DEFAULT : PD_DRI_WIMG_WCOMB;
 		}
 	}

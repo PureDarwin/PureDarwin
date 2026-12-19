@@ -22,7 +22,7 @@
 #include "pd_dri_cdev.h"
 
 extern "C" int pd_cdev_mmap_register(int major,
-	int (*fn)(dev_t dev, off_t offset, vm_size_t size, int prot, ppnum_t *pages,
+	int (*fn)(dev_t dev, off_t offset, vm_size_t size, int prot, uint64_t *pages,
 		unsigned int *wimg, void (**release)(void *), void **release_arg));
 
 // a clone minor is (open slot << 8) | drm minor, slot 0 marks the node itself
@@ -145,7 +145,7 @@ dri_select(dev_t dev, int which, void *wql, proc_t p)
 }
 
 static int
-dri_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, ppnum_t *pages,
+dri_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, uint64_t *pages,
 	unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	void *cookie = slot_cookie(dev);

@@ -106,3 +106,26 @@ io_map(
 	}
 	return start + start_offset;
 }
+
+/*
+ * A kernel mapping of device memory past 16 TiB, which the device pager can't reach. The kmem IO
+ * range is 1 GiB in all, too small for a large BAR (virtio-gpu host memory is 1 GiB itself), so the
+ * address space comes from the shared data range, and running out fails the map instead of panicking.
+ */
+vm_offset_t
+ml_io_map_high(
+	vm_offset_t             phys_addr,
+	vm_size_t               size,
+	unsigned int            flags)
+{
+	vm_offset_t start_offset = phys_addr - trunc_page(phys_addr);
+	vm_offset_t alloc_size   = round_page(size + start_offset);
+	vm_offset_t start;
+
+	if (kmem_alloc(kernel_map, &start, alloc_size, KMA_PAGEABLE | KMA_DATA_SHARED,
+	    VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		return 0;
+	}
+	pmap_map(start, trunc_page(phys_addr), trunc_page(phys_addr) + alloc_size, VM_PROT_DEFAULT, flags);
+	return start + start_offset;
+}

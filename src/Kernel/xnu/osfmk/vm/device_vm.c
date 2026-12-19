@@ -241,6 +241,36 @@ device_pager_populate_object(
 	return kr;
 }
 
+// pd: a contiguous pager takes the whole address, so it reaches device memory past 16 TiB.
+// A scattered one still keeps a page number per page
+kern_return_t
+device_pager_populate_object_addr(
+	memory_object_t         device,
+	memory_object_offset_t  offset,
+	uint64_t                pa,
+	vm_size_t               size)
+{
+	device_pager_t  device_object;
+	vm_object_t     vm_object;
+
+	device_object = device_pager_lookup(device);
+	if (device_object == DEVICE_PAGER_NULL) {
+		return KERN_FAILURE;
+	}
+	vm_object = (vm_object_t)memory_object_control_to_vm_object(
+		device_object->dev_pgr_hdr.mo_control);
+	if (vm_object == NULL) {
+		return KERN_FAILURE;
+	}
+	if (vm_object->phys_contiguous) {
+		return vm_object_populate_contiguous_addr(vm_object, (vm_object_offset_t)pa, size);
+	}
+	if (atop_64(pa) > UINT32_MAX) {
+		return KERN_INVALID_ARGUMENT;
+	}
+	return device_pager_populate_object(device, offset, (ppnum_t)atop_64(pa), size);
+}
+
 /*
  *
  */
@@ -338,6 +368,12 @@ device_pager_data_action(
 	    os_add_overflow(offset, length, &end_offset) ||
 	    end_offset > device_object->size) {
 		return KERN_INVALID_VALUE;
+	}
+
+	// pd: a pager without a device handle (pd_cdev_mmap) has all its memory set when it is made, a
+	// contiguous one still comes here on each first touch and has nothing more to fetch
+	if (device_object->device_handle == 0) {
+		return (device_object->flags & DEVICE_PAGER_CONTIGUOUS) ? KERN_SUCCESS : KERN_MEMORY_ERROR;
 	}
 
 	__IGNORE_WCASTALIGN(kr = device_data_action(device_object->device_handle,

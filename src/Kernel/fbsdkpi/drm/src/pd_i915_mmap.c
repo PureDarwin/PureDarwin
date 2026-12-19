@@ -19,7 +19,7 @@
 #include "../../pd_dri_cdev.h"
 
 void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
-    size_t size, int prot, uint32_t *pages, unsigned int *wimg, void (**release)(void *),
+    size_t size, int prot, uint64_t *pages, unsigned int *wimg, void (**release)(void *),
     void **release_arg));
 void pd_i915_mmap_register(void);
 
@@ -55,7 +55,7 @@ pd_i915_unmap(void *arg)
 
 static int
 pd_i915_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -100,7 +100,7 @@ pd_i915_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
 			goto out;
 		}
 		for (i = 0; i < npages; i++)
-			pages[i] = (uint32_t)((ggtt->gmadr.start + i915_ggtt_offset(vma) +
+			pages[i] = (uint64_t)((ggtt->gmadr.start + i915_ggtt_offset(vma) +
 			    ((u64)i << PAGE_SHIFT)) >> PAGE_SHIFT);
 		map->vma = vma;
 		*wimg = PD_DRI_WIMG_WCOMB;
@@ -119,7 +119,7 @@ pd_i915_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
 		for_each_sgt_page(page, iter, obj->mm.pages) {
 			if (i >= npages)
 				break;
-			pages[i++] = (uint32_t)(page_to_phys(page) >> PAGE_SHIFT);
+			pages[i++] = (uint64_t)(page_to_phys(page) >> PAGE_SHIFT);
 		}
 		if (i != npages) {
 			i915_gem_object_unpin_pages(obj);

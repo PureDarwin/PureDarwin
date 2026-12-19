@@ -286,7 +286,7 @@ mmap_sanitize(
 #include <vm/vm_memory_entry_xnu.h>
 
 typedef int pd_cdev_mmap_fn(dev_t dev, off_t offset, vm_size_t size, int prot,
-    ppnum_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 
 extern kern_return_t mach_memory_object_memory_entry_64(host_t host, boolean_t internal,
     vm_object_size_ut size, vm_prot_ut permission, memory_object_t pager,
@@ -328,22 +328,40 @@ pd_cdev_mmap_entry(vnode_t vp, pd_cdev_mmap_fn *fn, off_t offset, vm_size_t size
 	void (*release)(void *) = NULL;
 	void *release_arg = NULL;
 	memory_object_t pager;
-	ppnum_t *pages;
+	uint64_t *pages;
+	bool contiguous = true, high = false;
 	kern_return_t kr;
 	int error;
 
 	if (size == 0 || (size & PAGE_MASK) != 0 || (offset & PAGE_MASK) != 0) {
 		return EINVAL;
 	}
-	pages = kalloc_data(npages * sizeof(ppnum_t), Z_WAITOK | Z_ZERO);
+	pages = kalloc_data(npages * sizeof(uint64_t), Z_WAITOK | Z_ZERO);
 	if (pages == NULL) {
 		return ENOMEM;
 	}
 	error = fn(vnode_specrdev(vp), offset, size, prot, pages, &wimg, &release, &release_arg);
 	if (error != 0) {
 		printf("pd_cdev_mmap: driver refused 0x%llx bytes at 0x%llx (%d)\n", (uint64_t)size, (uint64_t)offset, error);
-		kfree_data(pages, npages * sizeof(ppnum_t));
+		kfree_data(pages, npages * sizeof(uint64_t));
 		return error;
+	}
+
+	/*
+	 * a page number past 32 bits, device memory above 16 TiB, only fits a contiguous pager,
+	 * which keeps its base as a whole address. A BAR mapping always is contiguous
+	 */
+	for (unsigned int i = 0; i < npages; i++) {
+		contiguous = contiguous && pages[i] == pages[0] + i;
+		high = high || pages[i] > UINT32_MAX;
+	}
+	if (high && !contiguous) {
+		printf("pd_cdev_mmap: scattered pages past 16 TiB at 0x%llx can't be mapped\n", (uint64_t)offset);
+		kfree_data(pages, npages * sizeof(uint64_t));
+		if (release != NULL) {
+			release(release_arg);
+		}
+		return EINVAL;
 	}
 
 	/* a cached mapping keeps each page's own attributes, setting them per page flushes the tlb every time */
@@ -352,22 +370,25 @@ pd_cdev_mmap_entry(vnode_t vp, pd_cdev_mmap_fn *fn, off_t offset, vm_size_t size
 	}
 	/* no device handle: device_pager_deallocate hands a non-null one to IOKit's device_close */
 	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, size,
-	    (int)(wimg & VM_WIMG_MASK) | DEVICE_PAGER_NOPHYSCACHE);
+	    (int)(wimg & VM_WIMG_MASK) | DEVICE_PAGER_NOPHYSCACHE | (high ? DEVICE_PAGER_CONTIGUOUS : 0));
 	/* the driver's hold on the pages ends with the pager, failures below included */
 	if (release != NULL) {
 		device_pager_set_release(pager, release, release_arg);
 	}
 	for (unsigned int i = 0; i < npages; i++) {
-		kr = device_pager_populate_object(pager, (memory_object_offset_t)i << PAGE_SHIFT,
-		    pages[i], PAGE_SIZE);
+		kr = device_pager_populate_object_addr(pager, (memory_object_offset_t)i << PAGE_SHIFT,
+		    ptoa_64(pages[i]), high ? size : PAGE_SIZE);
+		if (high && kr == KERN_SUCCESS) {
+			break;
+		}
 		if (kr != KERN_SUCCESS) {
-			printf("pd_cdev_mmap: page %u (0x%x) not populated (%d)\n", i, pages[i], kr);
-			kfree_data(pages, npages * sizeof(ppnum_t));
+			printf("pd_cdev_mmap: page %u (0x%llx) not populated (%d)\n", i, pages[i], kr);
+			kfree_data(pages, npages * sizeof(uint64_t));
 			memory_object_deallocate(pager);
 			return EINVAL;
 		}
 	}
-	kfree_data(pages, npages * sizeof(ppnum_t));
+	kfree_data(pages, npages * sizeof(uint64_t));
 
 	kr = mach_memory_object_memory_entry_64((host_t)1, FALSE,
 	    vm_sanitize_wrap_size(size), vm_sanitize_wrap_prot(prot | VM_PROT_READ),

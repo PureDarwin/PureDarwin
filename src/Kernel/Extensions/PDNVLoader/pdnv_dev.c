@@ -450,13 +450,13 @@ nv_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p)
 #define PDNV_WIMG_IO        0x7
 
 NvBool pdnv_gpu_safe_to_mmap(nv_state_t *nv);
-int pd_cdev_mmap_register(int major, int (*fn)(dev_t, off_t, vm_size_t, int, ppnum_t *, unsigned int *,
+int pd_cdev_mmap_register(int major, int (*fn)(dev_t, off_t, vm_size_t, int, uint64_t *, unsigned int *,
     void (**)(void *), void **));
 
 // the pages behind an mmap of a descriptor, as nvidia_mmap_helper: BAR ranges on a GPU node, system
 // memory on the control node. The RM validated the mapping first, offset 0 is the only one
 static int
-nv_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, ppnum_t *pages, unsigned int *wimg,
+nv_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, uint64_t *pages, unsigned int *wimg,
     void (**release)(void *), void **release_arg)
 {
 	struct pdnv_file *f = slot_file(dev);
@@ -483,14 +483,14 @@ nv_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, ppnum_t *pages,
 			*wimg = m->caching == NV_MEMORY_WRITECOMBINED ? PDNV_WIMG_WCOMB : PDNV_WIMG_IO;
 		for (NvU64 r = 0; r < m->memArea.numRanges; r++)
 			for (NvU64 p = 0; p < m->memArea.pRanges[r].size >> PAGE_SHIFT; p++)
-				pages[done++] = (ppnum_t)((m->memArea.pRanges[r].start >> PAGE_SHIFT) + p);
+				pages[done++] = (uint64_t)((m->memArea.pRanges[r].start >> PAGE_SHIFT) + p);
 		return 0;
 	}
 
 	if (m->alloc == NULL || m->page_index + n > pdnv_alloc_pages(m->alloc))
 		return ERANGE;
 	for (NvU64 i = 0; i < n; i++)
-		pages[i] = (ppnum_t)(pdnv_alloc_page_pa(m->alloc, m->page_index + i) >> PAGE_SHIFT);
+		pages[i] = (uint64_t)(pdnv_alloc_page_pa(m->alloc, m->page_index + i) >> PAGE_SHIFT);
 	switch (pdnv_alloc_cache(m->alloc)) {
 	case NV_MEMORY_CACHED:
 		*wimg = PDNV_WIMG_DEFAULT;

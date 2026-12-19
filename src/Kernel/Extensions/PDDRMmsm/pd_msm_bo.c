@@ -26,7 +26,7 @@ extern int PAGE_SHIFT_CONST;
 #define XNU_PAGE_SIZE ((size_t)1 << XNU_PAGE_SHIFT)
 
 extern int (*pd_drm_mmap_pages)(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg);
 
 // cleans and invalidates a range of the cacheable view, so no line of it is ever written back
 static void
@@ -257,7 +257,7 @@ mmap_release(void *arg)
 // the pages behind an mmap offset of /dev/dri: the bo's own, write-combined
 static int
 pd_msm_mmap_pages_impl(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
 	struct drm_file *priv = filp->private_data;
 	struct drm_device *dev = priv->minor->dev;
@@ -292,7 +292,7 @@ pd_msm_mmap_pages_impl(struct linux_file *filp, off_t offset, size_t size, int p
 			c++;
 			in = 0;
 		}
-		pages[i] = (uint32_t)((bo->chunks[c].phys >> XNU_PAGE_SHIFT) + in);
+		pages[i] = (uint64_t)((bo->chunks[c].phys >> XNU_PAGE_SHIFT) + in);
 	}
 	*wimg = PD_DRI_WIMG_WCOMB;
 	*release = mmap_release;
@@ -302,7 +302,7 @@ pd_msm_mmap_pages_impl(struct linux_file *filp, off_t offset, size_t size, int p
 
 static int
 pd_msm_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
-    uint32_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
+    uint64_t *pages, unsigned int *wimg, void (**release)(void *), void **release_arg)
 {
     struct drm_file *priv = filp->private_data;
     struct pd_msm_dev *mdev = to_pd_msm(priv->minor->dev);

@@ -893,6 +893,34 @@ IOMemoryDescriptorMapDealloc(IOOptionBits options, vm_map_t map,
 	return kr;
 }
 
+#if defined(__x86_64__)
+// from osfmk/i386/machine_routines.h, which IOKit does not see
+extern "C" vm_offset_t ml_io_map_high(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
+
+/*
+ * The device pager and vm_page keep 32-bit page numbers, which end at 16 TiB, and firmware can
+ * put a 64-bit BAR higher than that. A kernel mapping of one physical range that reaches past
+ * there goes straight into the kernel pmap (ml_io_map_high) and is freed with kmem_free.
+ */
+static bool
+IOMemoryDescriptorIsHighPhysical(IOOptionBits type, vm_map_t map, bool contiguous,
+    mach_vm_address_t addr, mach_vm_size_t len)
+{
+	return ((kIOMemoryTypePhysical == type) || (kIOMemoryTypePhysical64 == type))
+	       && (map == kernel_map) && contiguous && len
+	       && ((addr + len - 1) >> PAGE_SHIFT) > UINT32_MAX;
+}
+
+// one physical segment from the start covers the descriptor, as a single range does
+static bool
+IOMemoryDescriptorFirstSegmentCoversAll(IOMemoryDescriptor * md)
+{
+	IOByteCount segLen = 0;
+
+	return md->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone) && (segLen >= md->getLength());
+}
+#endif /* __x86_64__ */
+
 kern_return_t
 IOMemoryDescriptorMapAlloc(vm_map_t map, void * _ref)
 {
@@ -2402,7 +2430,13 @@ IOGeneralMemoryDescriptor::initWithOptions(void *       buffers,
 				if (os_add3_overflow(addr, len, PAGE_MASK, &endAddr)) {
 					break;
 				}
-				if (!(kIOMemoryRemote & options) && (atop_64(endAddr) > UINT_MAX)) {
+				if (!(kIOMemoryRemote & options) && (atop_64(endAddr) > UINT_MAX)
+#if defined(__x86_64__)
+				    // pd: device memory past 16 TiB, a 64-bit BAR the firmware put up there, maps by its
+				    // whole address (IOMemoryDescriptorIsHighPhysical), so only RAM keeps this limit
+				    && (kIOMemoryTypePhysical != type) && (kIOMemoryTypePhysical64 != type)
+#endif /* __x86_64__ */
+				    ) {
 					break;
 				}
 				if (os_add_overflow(pages, (atop_64(endAddr) - atop_64(addr)), &pages)) {
@@ -5312,6 +5346,38 @@ IOGeneralMemoryDescriptor::doMap(
 		return kIOReturnSuccess;
 	}
 
+#if defined(__x86_64__)
+	if (IOMemoryDescriptorIsHighPhysical(type, mapping->fAddressMap, 1 == _rangesCount, range0Addr, range0Len)) {
+		unsigned int wimg;
+
+		if (!(kIOMapAnywhere & options) || (kIOMapGuardedMask & options) || (kIOMapReference & options)) {
+			traceInterval.setEndArg1(kIOReturnUnsupported);
+			return kIOReturnUnsupported;
+		}
+		switch (options & kIOMapCacheMask) {
+		case kIOMapWriteCombineCache:
+			wimg = VM_WIMG_WCOMB;
+			break;
+		case kIOMapWriteThruCache:
+			wimg = VM_WIMG_WTHRU;
+			break;
+		case kIOMapCopybackCache:
+			wimg = VM_WIMG_COPYBACK;
+			break;
+		default:
+			// device memory, uncached as the device pager would leave it
+			wimg = VM_WIMG_IO;
+			break;
+		}
+		mapping->fAddress = ml_io_map_high((vm_offset_t)(range0Addr + offset), (vm_size_t) length, wimg);
+		if (!mapping->fAddress) {
+			traceInterval.setEndArg1(kIOReturnVMError);
+			return kIOReturnVMError;
+		}
+		return kIOReturnSuccess;
+	}
+#endif /* __x86_64__ */
+
 	if (!_memRef) {
 		err = memoryReferenceCreate(memoryReferenceCreateOptions(options, mapping), &_memRef);
 		if (kIOReturnSuccess != err) {
@@ -5614,8 +5680,8 @@ IOMemoryDescriptor::populateDevicePager(
 		for (page = 0;
 		    (page < segLen) && (KERN_SUCCESS == err);
 		    page += chunk) {
-			err = device_pager_populate_object(pager, pagerOffset,
-			    (ppnum_t)(atop_64(physAddr + page)), chunk);
+			err = device_pager_populate_object_addr(pager, pagerOffset,
+			    physAddr + page, chunk);
 			pagerOffset += chunk;
 		}
 
@@ -5675,7 +5741,18 @@ IOMemoryDescriptor::doUnmap(
 
 	if (kIOMapOverwrite & mapping->fOptions) {
 		err = KERN_SUCCESS;
-	} else {
+	}
+#if defined(__x86_64__)
+	else if (IOMemoryDescriptorIsHighPhysical(_flags & kIOMemoryTypeMask, addressMap,
+	    IOMemoryDescriptorFirstSegmentCoversAll(this), getPhysicalSegment(0, NULL, kIOMemoryMapperNone), getLength())) {
+		// made by ml_io_map_high in doMap
+		vm_map_offset_t start = trunc_page(address);
+
+		kmem_free(kernel_map, start, round_page(address + length) - start);
+		err = KERN_SUCCESS;
+	}
+#endif /* __x86_64__ */
+	else {
 		if ((addressMap == kernel_map) && (kIOMemoryBufferPageable & _flags)) {
 			addressMap = IOPageableMapForAddress( address );
 		}
@@ -5771,6 +5848,14 @@ IOMemoryMap::redirect( task_t safeTask, bool doRedirect )
 				break;
 			}
 
+#if defined(__x86_64__)
+			// a high physical mapping isn't backed by the device pager, so it can't be redirected
+			if (IOMemoryDescriptorIsHighPhysical(fMemory->_flags & kIOMemoryTypeMask, fAddressMap,
+			    IOMemoryDescriptorFirstSegmentCoversAll(fMemory.get()),
+			    fMemory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone), fMemory->getLength())) {
+				break;
+			}
+#endif /* __x86_64__ */
 			if ((!safeTask || (get_task_map(safeTask) != fAddressMap))
 			    && (0 == (fOptions & kIOMapStatic))) {
 				IOUnmapPages( fAddressMap, fAddress, fLength );
@@ -6184,6 +6269,14 @@ IOMemoryMap::redirect(IOMemoryDescriptor * newBackingMemory,
 
 	if (fAddress && fAddressMap) {
 		do{
+#if defined(__x86_64__)
+			if (IOMemoryDescriptorIsHighPhysical(fMemory->_flags & kIOMemoryTypeMask, fAddressMap,
+			    IOMemoryDescriptorFirstSegmentCoversAll(fMemory.get()),
+			    fMemory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone), fMemory->getLength())) {
+				err = kIOReturnUnsupported;
+				break;
+			}
+#endif /* __x86_64__ */
 			if (((fMemory->_flags & kIOMemoryTypeMask) == kIOMemoryTypePhysical)
 			    || ((fMemory->_flags & kIOMemoryTypeMask) == kIOMemoryTypePhysical64)) {
 				physMem = fMemory;

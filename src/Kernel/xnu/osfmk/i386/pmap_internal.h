@@ -404,7 +404,13 @@ pmap_pv_throttle(__unused pmap_t p)
  *	Index into pv_head table, its lock bits, and the modify/reference and managed bits
  */
 
-#define pa_index(pa)            (i386_btop(pa))
+/*
+ * A physical address past what a 32-bit page number holds, like a 64-bit BAR the firmware put above
+ * 16 TiB, is never a managed page. It indexes as UINT32_MAX, past last_managed_page, rather than
+ * wrapping onto a page of RAM.
+ */
+// i386_btop casts to ppnum_t itself, so the page number is taken in 64 bits for the check
+#define pa_index(pa)            ((ppnum_t)(((uint64_t)(pa) >> I386_PGSHIFT) > UINT32_MAX ? UINT32_MAX : ((uint64_t)(pa) >> I386_PGSHIFT)))
 #define ppn_to_pai(ppn)         ((int)ppn)
 
 #define pai_to_pvh(pai)         (&pv_head_table[pai])

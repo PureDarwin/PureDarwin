@@ -195,6 +195,11 @@ vm_offset_t ml_io_map_unmappable(
 	vm_size_t size,
 	unsigned int flags);
 
+vm_offset_t ml_io_map_high(
+	vm_offset_t phys_addr,
+	vm_size_t size,
+	unsigned int flags);
+
 void    ml_get_bouncepool_info(
 	vm_offset_t *phys_addr,
 	vm_size_t   *size);

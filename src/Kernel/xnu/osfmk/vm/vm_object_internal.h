@@ -532,6 +532,10 @@ __private_extern__ kern_return_t vm_object_populate_with_private(
 	vm_object_offset_t      offset,
 	ppnum_t                 phys_page,
 	vm_size_t               size);
+__private_extern__ kern_return_t vm_object_populate_contiguous_addr(
+	vm_object_t             object,
+	vm_object_offset_t      pa,
+	vm_size_t               size);
 
 __private_extern__ void vm_object_change_wimg_mode(
 	vm_object_t             object,
