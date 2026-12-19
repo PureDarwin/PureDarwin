@@ -234,12 +234,6 @@ wakeToD0(IOPCIDevice *dev, const char *what)
 static bool
 sizeAndAssignBAR0(IOPCIDevice *provider, uint64_t *outBase, uint64_t *outSize)
 {
-    // ppnum_t is 32 bits, so nothing past 1<<44 maps. OVMF on a 48-bit host puts BAR0 at 56 TiB,
-    // treat that like an unassigned BAR and move it below 4G
-    if (*outBase >= (1ULL << 44)) {
-        XHCI_Log("BAR0 at 0x%llx is past what the kernel can map, reassigning", (unsigned long long)*outBase);
-        *outBase = 0;
-    }
     const bool haveBase = (*outBase != 0);
     const uint16_t cmd = provider->configRead16(kIOPCIConfigCommand);
     provider->configWrite16(kIOPCIConfigCommand, cmd & ~(uint16_t)0x2 /* memory space */);
