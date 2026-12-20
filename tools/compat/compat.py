@@ -278,6 +278,9 @@ def add_boot_args(disk, img, work, extra):
 
 class VM:
     def __init__(self, image, work, mem="4G", boot_args="", size=None):
+        # the serial console logs in as user with the first password loginwindow took from the boot-args
+        m = re.search(r"pd_test_password=(\S+)", boot_args)
+        self.password = m.group(1) if m else ""
         self.work = work
         os.makedirs(work, exist_ok=True)
         self.serial = os.path.join(work, "serial.sock")
@@ -392,11 +395,43 @@ class VM:
             time.sleep(1)
         while time.time() < end:
             try:
+                self.login(end)
                 if self.run("echo up", 5) is not None:
                     return True
             except OSError:
                 self.sock = None
                 time.sleep(2)
+        return False
+
+    def login(self, end):
+        """Answers the console's login: with user and Password: with the test password, until a shell prompt comes
+        back. A console that already has a shell returns at once."""
+        if not self.sock:
+            self.connect()
+        self.sock.settimeout(1)
+        self.sock.sendall(b"\n")
+        buf = b""
+        while time.time() < end:
+            try:
+                d = self.sock.recv(65536)
+            except socket.timeout:
+                d = None
+            if d == b"":
+                raise OSError("serial console closed")
+            if d:
+                buf += d
+                continue
+            # a second with nothing new, so whatever is last on the line is waiting for an answer
+            tail = re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(B", b"", buf.replace(b"\r", b"")).rstrip()
+            buf = b""
+            if tail.endswith(b"login:"):
+                self.sock.sendall(b"user\n")
+            elif tail.endswith(b"Password:"):
+                self.sock.sendall(self.password.encode() + b"\n")
+            elif tail.endswith((b"%", b"#", b"$")):
+                return True
+            else:
+                self.sock.sendall(b"\n")
         return False
 
     def monitor(self, cmd):
