@@ -2796,3 +2796,24 @@ _os_eligibility_get_domain_notification_name
 _pthread_fchdir_np
 _pthread_chdir_np
 _rootless_allows_task_for_pid
+# ctype.h's Darwin extensions, libc's isctype.c builds them out of line as macOS does. Apple's stat calls ishexnumber
+_ishexnumber
+_isnumber
+_isideogram
+_isphonogram
+_isrune
+_isspecial
+# BSD extensions libc builds and macOS exports, the text_cmds sort, vis and ed call them
+_heapsort
+_setbuffer
+_nvis
+_snvis
+_strenvisx
+_strnvis
+_strnvisx
+_strsenvisx
+_strsnvis
+_strsnvisx
+_strsvis
+_strsvisx
+_svis
