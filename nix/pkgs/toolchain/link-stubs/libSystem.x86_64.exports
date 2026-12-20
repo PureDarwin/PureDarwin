@@ -4,18 +4,38 @@ _APP_SANDBOX_READ_WRITE
 _Block_size
 _CCCrypt
 _CCCryptorCreate
+_CCCryptorCreateFromData
+_CCCryptorCreateFromDataWithMode
 _CCCryptorCreateWithMode
 _CCCryptorFinal
+_CCCryptorGCM
+_CCCryptorGCMAddAAD
+_CCCryptorGCMAddADD
+_CCCryptorGCMAddIV
+_CCCryptorGCMDecrypt
+_CCCryptorGCMEncrypt
+_CCCryptorGCMFinal
+_CCCryptorGCMFinalize
+_CCCryptorGCMOneshotDecrypt
+_CCCryptorGCMOneshotEncrypt
+_CCCryptorGCMReset
+_CCCryptorGCMSetIV
+_CCCryptorGCMaddAAD
 _CCCryptorGetOutputLength
 _CCCryptorRelease
 _CCCryptorReset
 _CCCryptorUpdate
+_CCDigest
 _CCHmac
 _CCHmacFinal
 _CCHmacInit
 _CCHmacUpdate
 _CCKeyDerivationPBKDF
 _CCRandomGenerateBytes
+_CCSymmetricKeyUnwrap
+_CCSymmetricKeyWrap
+_CCSymmetricUnwrappedSize
+_CCSymmetricWrappedSize
 _CC_MD2
 _CC_MD2_Final
 _CC_MD2_Init
@@ -71,6 +91,7 @@ _DNSServiceSetDispatchQueue
 _DNSServiceSleepKeepalive
 _DNSServiceSleepKeepalive_sockaddr
 _DNSServiceUpdateRecord
+_MD5Final
 _NDR_record
 _NSAddImage
 _NSAddLibrary
@@ -126,6 +147,7 @@ _OBJC_CLASS_$_OS_dispatch_semaphore
 _OBJC_CLASS_$_OS_dispatch_source
 _OBJC_CLASS_$_OS_dispatch_workloop
 _OBJC_CLASS_$_OS_object
+_OBJC_CLASS_$_OS_os_log
 _OBJC_CLASS_$_OS_xpc_connection
 _OBJC_CLASS_$_OS_xpc_object
 _OBJC_CLASS_$_OS_xpc_pipe
@@ -182,6 +204,7 @@ __Block_use_RR2
 __Block_use_stret
 __DefaultRuneLocale
 __Exit
+__FE_DFL_ENV
 __NSConcreteAutoBlock
 __NSConcreteFinalizingBlock
 __NSConcreteGlobalBlock
@@ -238,6 +261,7 @@ ___bsdthread_terminate
 ___bzero
 ___chkstk_darwin
 ___chmod_extended
+___collate_lookup
 ___collate_lookup_l
 ___commpage_gettimeofday
 ___cxa_atexit
@@ -246,6 +270,7 @@ ___cxa_finalize_ranges
 ___darwin_check_fd_set_overflow
 ___deregister_frame
 ___disable_threadsignal
+___divdc3
 ___divsc3
 ___divti3
 ___dtoa
@@ -275,6 +300,10 @@ ___invert_f3
 ___invert_f4
 ___isPlatformOrVariantPlatformVersionAtLeast
 ___isPlatformVersionAtLeast
+___isfinited
+___isfinitef
+___isinfd
+___isnand
 ___kill
 ___kqueue_workloop_ctl
 ___libkernel_init
@@ -304,6 +333,8 @@ ___os_log_impl
 ___os_once_reset
 ___pd_libSystem_B_stub_placeholder
 ___platform_sigaction
+___powidf2
+___powisf2
 ___proc_info
 ___progname
 ___psynch_cvbroad
@@ -324,6 +355,7 @@ ___pthread_sigmask
 ___pthread_workqueue_setkill
 ___recvfrom_nocancel
 ___register_frame
+___sandbox_ms
 ___semwait_signal_nocancel
 ___sendto
 ___sendto_nocancel
@@ -512,6 +544,7 @@ __get_cpu_capabilities
 __inet_aton_check
 __init_cpu_capabilities
 __kernelrpc_mach_port_insert_right_trap
+__launch_msg2
 __libc_fork_child
 __libc_initializer
 __libtrace_init_statics
@@ -520,6 +553,7 @@ __mach_fork_child
 __malloc_fork_child
 __malloc_fork_parent
 __malloc_fork_prepare
+__mktemp
 __notify_fork_child
 __nwi_config_agent_copy_data
 __nwi_state_force_refresh
@@ -537,6 +571,11 @@ __os_assumes_log_ctx
 __os_avoid_tail_call
 __os_crash
 __os_crash_fmt
+__os_feature_enabled_impl
+__os_lock_type_handoff
+__os_lock_type_nospin
+__os_lock_type_spin
+__os_lock_type_unfair
 __os_log_create
 __os_log_debug_impl
 __os_log_default
@@ -545,6 +584,9 @@ __os_log_error_impl
 __os_log_fault_impl
 __os_log_impl
 __os_log_internal
+__os_nospin_lock_lock
+__os_nospin_lock_trylock
+__os_nospin_lock_unlock
 __os_once
 __os_semaphore_create
 __os_semaphore_dispose
@@ -585,6 +627,7 @@ __pthread_workqueue_should_narrow
 __pthread_workqueue_supported
 __res
 __setjmp
+__simd_pow_f4
 __simple_asl_log
 __simple_asl_log_prog
 __simple_dprintf
@@ -691,6 +734,7 @@ _acosh
 _acoshf
 _acoshl
 _acosl
+_adjtime
 _aio_cancel
 _aio_error
 _aio_fsync
@@ -787,14 +831,17 @@ _backtrace
 _backtrace_symbols
 _backtrace_symbols_fd
 _basename
+_basename_r
 _bcmp
 _bcopy
 _bind
 _bootstrap_check_in
 _bootstrap_create_server
 _bootstrap_create_service
+_bootstrap_get_root
 _bootstrap_look_up
 _bootstrap_look_up2
+_bootstrap_look_up_per_user
 _bootstrap_parent
 _bootstrap_port
 _bootstrap_register
@@ -804,6 +851,7 @@ _bootstrap_subset
 _brk
 _bsd_signal
 _bsearch
+_bsearch_b
 _btowc
 _btowc_l
 _bzero
@@ -1060,6 +1108,7 @@ _ctanhf
 _ctanhl
 _ctanl
 _ctermid
+_ctermid_r
 _ctime
 _ctime_r
 _daemon
@@ -1081,6 +1130,7 @@ _difftime
 _digittoint
 _dirfd
 _dirname
+_dirname_r
 _disconnectx
 _dispatch_activate
 _dispatch_after
@@ -1159,12 +1209,14 @@ _dispatch_once
 _dispatch_once_f
 _dispatch_queue_attr_make_initially_inactive
 _dispatch_queue_attr_make_with_autorelease_frequency
+_dispatch_queue_attr_make_with_overcommit
 _dispatch_queue_attr_make_with_qos_class
 _dispatch_queue_create
 _dispatch_queue_create_with_target$V2
 _dispatch_queue_get_label
 _dispatch_queue_get_qos_class
 _dispatch_queue_get_specific
+_dispatch_queue_offsets
 _dispatch_queue_set_specific
 _dispatch_read
 _dispatch_release
@@ -1179,6 +1231,7 @@ _dispatch_set_qos_class_fallback
 _dispatch_set_qos_class_floor
 _dispatch_set_target_queue
 _dispatch_source_cancel
+_dispatch_source_cancel_and_wait
 _dispatch_source_create
 _dispatch_source_get_data
 _dispatch_source_get_handle
@@ -1288,6 +1341,7 @@ _endnetent
 _endprotoent
 _endpwent
 _endservent
+_endttyent
 _endusershell
 _endutxent
 _environ
@@ -1308,7 +1362,10 @@ _ether_aton
 _ether_line
 _ether_ntoa
 _exc_server
+_exc_server_routine
 _exception_raise
+_exception_raise_state
+_exception_raise_state_identity
 _execl
 _execle
 _execlp
@@ -1351,6 +1408,7 @@ _fdopendir
 _fdopendir$INODE64
 _feclearexcept
 _fegetenv
+_fegetexceptflag
 _fegetround
 _feholdexcept
 _feof
@@ -1358,6 +1416,7 @@ _feraiseexcept
 _ferror
 _fesetenv
 _fesetexceptflag
+_fesetround
 _fetestexcept
 _feupdateenv
 _fflagstostr
@@ -1365,6 +1424,7 @@ _fflush
 _ffs
 _ffsl
 _ffsll
+_fgetattrlist
 _fgetc
 _fgetln
 _fgetpos
@@ -1410,6 +1470,7 @@ _fnmatch
 _fopen
 _fopen$DARWIN_EXTSN
 _fork
+_forkpty
 _fpathconf
 _fprintf
 _fprintf_l
@@ -1439,14 +1500,18 @@ _fsetxattr
 _fsgetpath
 _fstat
 _fstat$INODE64
+_fstat64
 _fstatat$INODE64
+_fstatat64
 _fstatfs$INODE64
+_fstatfs64
 _fstatvfs
 _fstatx_np$INODE64
 _fsync
 _fsync$NOCANCEL
 _ftell
 _ftello
+_ftime
 _ftok
 _ftruncate
 _ftrylockfile
@@ -1470,6 +1535,7 @@ _getattrlist
 _getattrlistat
 _getattrlistbulk
 _getaudit_addr
+_getbsize
 _getc
 _getc_unlocked
 _getchar
@@ -1486,6 +1552,7 @@ _getenv
 _geteuid
 _getfsent
 _getfsstat$INODE64
+_getfsstat64
 _getgid
 _getgrent
 _getgrgid
@@ -1505,6 +1572,7 @@ _gethostuuid
 _getifaddrs
 _getifmaddrs
 _getiopolicy_np
+_getitimer
 _getlastlogx
 _getlastlogxbyname
 _getline
@@ -1542,6 +1610,7 @@ _getresgid
 _getresuid
 _getrlimit
 _getrusage
+_getsectbyname
 _getsectbynamefromheader
 _getsectbynamefromheader_64
 _getsectdata
@@ -1558,6 +1627,8 @@ _getsockname
 _getsockopt
 _getsubopt
 _gettimeofday
+_getttyent
+_getttynam
 _getuid
 _getusershell
 _getutxent
@@ -1573,7 +1644,10 @@ _gmtime_r
 _grantpt
 _group_from_gid
 _guarded_close_np
+_guarded_open_dprotected_np
 _guarded_open_np
+_guarded_pwrite_np
+_guarded_write_np
 _h_errno
 _hcreate
 _hdestroy
@@ -1585,6 +1659,8 @@ _host_info
 _host_kernel_version
 _host_page_size
 _host_processor_info
+_host_processor_set_priv
+_host_processor_sets
 _host_processors
 _host_reboot
 _host_request_notification
@@ -1616,6 +1692,8 @@ _in6addr_loopback
 _index
 _inet_addr
 _inet_aton
+_inet_lnaof
+_inet_netof
 _inet_nsap_addr
 _inet_nsap_ntoa
 _inet_ntoa
@@ -1654,6 +1732,7 @@ _iswalnum
 _iswalnum_l
 _iswalpha
 _iswalpha_l
+_iswascii
 _iswblank
 _iswblank_l
 _iswcntrl
@@ -1701,6 +1780,7 @@ _kevent_qos
 _kext_request
 _kill
 _killpg
+_kpersona_pidinfo
 _kqueue
 _l64a
 _labs
@@ -1776,6 +1856,7 @@ _lroundl
 _lsearch
 _lseek
 _lstat$INODE64
+_lstat64
 _lstatx_np$INODE64
 _lutimes
 _mach_absolute_time
@@ -1795,6 +1876,7 @@ _mach_make_memory_entry
 _mach_make_memory_entry_64
 _mach_msg
 _mach_msg_destroy
+_mach_msg_overwrite
 _mach_msg_overwrite_trap
 _mach_msg_send
 _mach_msg_server_once
@@ -1819,6 +1901,7 @@ _mach_port_request_notification
 _mach_port_set_attributes
 _mach_port_set_context
 _mach_port_set_mscount
+_mach_port_space_basic_info
 _mach_port_space_info
 _mach_port_type
 _mach_ports_lookup
@@ -1831,6 +1914,7 @@ _mach_timebase_info
 _mach_vm_allocate
 _mach_vm_deallocate
 _mach_vm_map
+_mach_vm_page_query
 _mach_vm_protect
 _mach_vm_purgable_control
 _mach_vm_read
@@ -1871,6 +1955,19 @@ _malloc_make_purgeable
 _malloc_memory_event_handler
 _malloc_set_zone_name
 _malloc_size
+_malloc_type_aligned_alloc
+_malloc_type_calloc
+_malloc_type_free
+_malloc_type_malloc
+_malloc_type_posix_memalign
+_malloc_type_realloc
+_malloc_type_valloc
+_malloc_type_zone_calloc
+_malloc_type_zone_free
+_malloc_type_zone_malloc
+_malloc_type_zone_memalign
+_malloc_type_zone_realloc
+_malloc_type_zone_valloc
 _malloc_zone_batch_malloc
 _malloc_zone_calloc
 _malloc_zone_free
@@ -1930,6 +2027,7 @@ _memcmp
 _memcpy
 _memmem
 _memmove
+_memorystatus_control
 _memset
 _memset_pattern16
 _memset_pattern4
@@ -2035,6 +2133,8 @@ _notify_suspend_pid
 _nrand48
 _ntohl
 _ntohs
+_ntp_adjtime
+_ntp_gettime
 _nwi_ifstate_compare_rank
 _nwi_ifstate_get_dns_signature
 _nwi_ifstate_get_flags
@@ -2073,7 +2173,12 @@ _optreset
 _os_activity_get_identifier
 _os_activity_scope_enter
 _os_activity_scope_leave
+_os_eligibility_get_domain_answer
+_os_eligibility_get_domain_notification_name
 _os_fault_with_payload
+_os_lock_lock
+_os_lock_trylock
+_os_lock_unlock
 _os_log_create
 _os_log_pack_compose
 _os_log_pack_fill
@@ -2084,6 +2189,8 @@ _os_log_type_enabled
 _os_log_with_args
 _os_release
 _os_signpost_enabled
+_os_signpost_id_generate
+_os_signpost_id_make_with_pointer
 _os_state_add_handler
 _os_state_remove_handler
 _os_sync_wait_on_address
@@ -2131,6 +2238,7 @@ _posix_spawn_file_actions_addchdir
 _posix_spawn_file_actions_addchdir_np
 _posix_spawn_file_actions_addclose
 _posix_spawn_file_actions_adddup2
+_posix_spawn_file_actions_addfchdir_np
 _posix_spawn_file_actions_addinherit_np
 _posix_spawn_file_actions_addopen
 _posix_spawn_file_actions_destroy
@@ -2144,6 +2252,7 @@ _posix_spawnattr_getsigmask
 _posix_spawnattr_init
 _posix_spawnattr_set_csm_np
 _posix_spawnattr_set_qos_clamp_np
+_posix_spawnattr_set_qos_class_np
 _posix_spawnattr_setbinpref_np
 _posix_spawnattr_setexceptionports_np
 _posix_spawnattr_setflags
@@ -2157,6 +2266,7 @@ _powf
 _powl
 _pread
 _pread$NOCANCEL
+_preadv
 _preadv$NOCANCEL
 _printf
 _proc_clear_cpulimits
@@ -2221,6 +2331,9 @@ _processor_info
 _processor_set_default
 _processor_set_info
 _processor_set_statistics
+_processor_set_tasks
+_processor_set_tasks_with_flavor
+_processor_set_threads
 _processor_start
 _pselect$1050
 _pselect$DARWIN_EXTSN
@@ -2250,6 +2363,7 @@ _pthread_attr_setstack
 _pthread_attr_setstackaddr
 _pthread_attr_setstacksize
 _pthread_cancel
+_pthread_chdir_np
 _pthread_cond_broadcast
 _pthread_cond_destroy
 _pthread_cond_init
@@ -2270,6 +2384,7 @@ _pthread_current_stack_contains_np
 _pthread_detach
 _pthread_equal
 _pthread_exit
+_pthread_fchdir_np
 _pthread_from_mach_thread_np
 _pthread_get_stackaddr_np
 _pthread_get_stacksize_np
@@ -2346,6 +2461,7 @@ _pthread_workqueue_addthreads_np
 _pthread_workqueue_setdispatch_np
 _pthread_workqueue_setdispatchoffset_np
 _pthread_workqueue_setup
+_pthread_yield_np
 _ptrace
 _ptsname
 _ptsname_r
@@ -2360,6 +2476,7 @@ _putwc
 _putwchar
 _pwrite
 _pwrite$NOCANCEL
+_pwritev
 _pwritev$NOCANCEL
 _qos_class_main
 _qos_class_self
@@ -2413,6 +2530,7 @@ _renameat
 _renameatx_np
 _renamex_np
 _res_9_dn_expand
+_res_9_dn_skipname
 _res_9_getservers
 _res_9_init
 _res_9_nclose
@@ -2463,6 +2581,7 @@ _rint
 _rintf
 _rintl
 _rmdir
+_rootless_allows_task_for_pid
 _round
 _roundf
 _roundl
@@ -2507,13 +2626,17 @@ _sem_wait$NOCANCEL
 _semaphore_create
 _semaphore_destroy
 _semaphore_signal
+_semaphore_signal_all
 _semaphore_signal_all_trap
+_semaphore_signal_thread
 _semaphore_signal_thread_trap
 _semaphore_signal_trap
 _semaphore_timedwait
+_semaphore_timedwait_signal
 _semaphore_timedwait_signal_trap
 _semaphore_timedwait_trap
 _semaphore_wait
+_semaphore_wait_signal
 _semaphore_wait_signal_trap
 _semaphore_wait_trap
 _semctl
@@ -2569,6 +2692,7 @@ _setsid
 _setsockopt
 _setstate
 _settimeofday
+_setttyent
 _setuid
 _setusershell
 _setutxent
@@ -2582,7 +2706,13 @@ _shmdt
 _shmget
 _shmsys
 _shutdown
+_si_async_call
+_si_async_cancel
+_si_async_handle_reply
 _si_destination_compare_no_dependencies
+_si_item_release
+_si_module_release
+_si_module_with_name
 _sigaction
 _sigaddset
 _sigaltstack
@@ -2625,6 +2755,7 @@ _sscanf
 _sscanf_l
 _stat
 _stat$INODE64
+_stat64
 _stat_with_subsystem
 _statfs$INODE64
 _statfs64
@@ -2663,6 +2794,8 @@ _strncpy
 _strndup
 _strnlen
 _strnstr
+_strnunvis
+_strnunvisx
 _strpbrk
 _strptime
 _strrchr
@@ -2684,6 +2817,7 @@ _strtold
 _strtold_l
 _strtoll
 _strtoll_l
+_strtonum
 _strtoq
 _strtoul
 _strtoul_l
@@ -2691,6 +2825,8 @@ _strtoull
 _strtoull_l
 _strtoumax
 _strtouq
+_strunvis
+_strunvisx
 _strvis
 _strvisx
 _strxfrm
@@ -2716,9 +2852,9 @@ _swtch_pri
 _symlink
 _symlinkat
 _sync
-_sys_cache_control
-_sys_dcache_flush
+_sys_errlist
 _sys_icache_invalidate
+_sys_nerr
 _sys_siglist
 _sys_signame
 _syscall
@@ -2830,6 +2966,7 @@ _unlinkat
 _unlockpt
 _unmount
 _unsetenv
+_unvis
 _unw_get_fpreg
 _unw_get_proc_info
 _unw_get_proc_name
@@ -2877,6 +3014,7 @@ _vfs_purge
 _vfscanf
 _vfwprintf
 _vfwscanf
+_vis
 _vm_allocate
 _vm_copy
 _vm_deallocate
@@ -2891,6 +3029,8 @@ _vm_page_shift
 _vm_page_size
 _vm_protect
 _vm_purgable_control
+_vm_read
+_vm_read_overwrite
 _vm_region_64
 _vm_remap
 _voucher_adopt
@@ -3054,6 +3194,7 @@ _xpc_connection_set_target_queue
 _xpc_connection_set_target_uid
 _xpc_connection_suspend
 _xpc_copy_description
+_xpc_copy_entitlement_for_self
 _xpc_copy_entitlement_for_token
 _xpc_copy_entitlements_for_pid
 _xpc_create_from_plist
