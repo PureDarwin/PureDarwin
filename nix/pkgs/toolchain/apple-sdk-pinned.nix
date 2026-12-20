@@ -45,13 +45,13 @@ let
       /src/Frameworks/CoreAudio/CoreAudio.exports
       /src/Frameworks/AudioToolbox/AudioToolbox.exports
       /src/Libraries/libDER/include
-      /src/Kernel/Extensions/IOStorageFamily/include/IOKit/storage
-      /src/Kernel/Extensions/IOCDStorageFamily/include/IOKit/storage
-      /src/Kernel/Extensions/IODVDStorageFamily/include/IOKit/storage
-      /src/Kernel/Extensions/IOSCSIArchitectureModelFamily/include/IOKit/scsi
-      /src/Kernel/Extensions/IOHIDFamily/IOHIDFamily
-      /src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit
-      /src/Kernel/Extensions/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h
+      /src/Kernel/Extensions/Storage/IOStorageFamily/include/IOKit/storage
+      /src/Kernel/Extensions/Storage/IOCDStorageFamily/include/IOKit/storage
+      /src/Kernel/Extensions/Storage/IODVDStorageFamily/include/IOKit/storage
+      /src/Kernel/Extensions/Storage/IOSCSIArchitectureModelFamily/include/IOKit/scsi
+      /src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily
+      /src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit
+      /src/Kernel/Extensions/Graphics/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h
       /src/Libraries/IOKit/iokituser/include/IOKit
       /src/Libraries/XPC/libinfo/aliasdb.h
       /src/Libraries/XPC/libinfo/printerdb.h
@@ -137,10 +137,10 @@ let
     [ "${root}/src/Libraries/IOKit/iokituser/include/IOKit" "System/Library/Frameworks/IOKit.framework/Headers" ]
     # IOStorageFamily's headers gate everything but the registry key names
     # behind KERNEL, which is the surface disk tools include them for.
-    [ "${root}/src/Kernel/Extensions/IOStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
-    [ "${root}/src/Kernel/Extensions/IOCDStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
-    [ "${root}/src/Kernel/Extensions/IODVDStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
-    [ "${root}/src/Kernel/Extensions/IOSCSIArchitectureModelFamily/include/IOKit/scsi" "System/Library/Frameworks/IOKit.framework/Headers/scsi" ]
+    [ "${root}/src/Kernel/Extensions/Storage/IOStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
+    [ "${root}/src/Kernel/Extensions/Storage/IOCDStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
+    [ "${root}/src/Kernel/Extensions/Storage/IODVDStorageFamily/include/IOKit/storage" "System/Library/Frameworks/IOKit.framework/Headers/storage" ]
+    [ "${root}/src/Kernel/Extensions/Storage/IOSCSIArchitectureModelFamily/include/IOKit/scsi" "System/Library/Frameworks/IOKit.framework/Headers/scsi" ]
     [ "${root}/src/Kernel/xnu/libkern/libkern" "usr/include/libkern" ]
     [ "${root}/src/Kernel/xnu/osfmk/mach" "usr/include/mach" ]
     [ "${root}/src/Libraries/AvailabilityVersions/include" "usr/include" ]
@@ -178,16 +178,16 @@ let
     [ "${root}/src/Libraries/IOKit/iokituser/include/IOKit/hid/IOHIDQueue.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDQueue.h" ]
     [ "${root}/src/Libraries/IOKit/iokituser/include/IOKit/hid/IOHIDTransaction.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDTransaction.h" ]
     [ "${root}/src/Libraries/IOKit/iokituser/include/IOKit/hid/IOHIDValue.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDValue.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDDeviceKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDeviceKeys.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDDeviceTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDeviceTypes.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDEventServiceKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDEventServiceKeys.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDKeys.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDProperties.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDProperties.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDFamily/IOHIDUsageTables.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDUsageTables.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOHIDParameter.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDParameter.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOHIDTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDTypes.h" ]
-    [ "${root}/src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOLLEvent.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOLLEvent.h" ]
-    [ "${root}/src/Kernel/Extensions/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsTypes.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDDeviceKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDeviceKeys.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDDeviceTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDeviceTypes.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDEventServiceKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDEventServiceKeys.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDKeys.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDKeys.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDProperties.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDProperties.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily/IOHIDUsageTables.h" "System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDUsageTables.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOHIDParameter.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDParameter.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOHIDTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDTypes.h" ]
+    [ "${root}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit/hidsystem/IOLLEvent.h" "System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOLLEvent.h" ]
+    [ "${root}/src/Kernel/Extensions/Graphics/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h" "System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsTypes.h" ]
     [ "${root}/src/Kernel/xnu/EXTERNAL_HEADERS/stdatomic.h" "usr/include/puredarwin/stdatomic.h" ]
     [ "${root}/src/Kernel/xnu/libkern/os/base.h" "usr/include/os/base.h" ]
     [ "${root}/src/Kernel/xnu/libkern/os/base_private.h" "usr/include/os/base_private.h" ]

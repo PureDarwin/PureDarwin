@@ -382,7 +382,7 @@ let
     libXdmcp = xvfbLibXdmcpArm64Build;
     pdVirglShim = pdVirglShimArm64Build;
     virglWinsysSrc = ./pkgs/mesa/virgl-puredarwin;
-    virglAbiHeader = ../src/Kernel/Extensions/IOVirtIOGPU/IOVirtIOGPU3DShared.h;
+    virglAbiHeader = ../src/Kernel/Extensions/VirtIO/IOVirtIOGPU/IOVirtIOGPU3DShared.h;
     corefoundation = coreFoundationArm64Build;
     iokit = iokitArm64Build;
     inherit (pkgs) meson ninja pkg-config python3 bison flex xorgproto xtrans;
@@ -865,7 +865,7 @@ EOF
     mkdir -p $out/usr/local
     cp -a ${vulkanCtsArm64Build}/usr/local/deqp-vk $out/usr/local/
     chmod -R u+w $out
-    install -m755 ${../src/Kernel/Extensions/PDDRMmsm/tools/v5-cts/v5-cts.sh} $out/usr/local/deqp-vk/v5-cts.sh
+    install -m755 ${../src/Kernel/Extensions/Graphics/PDDRMmsm/tools/v5-cts/v5-cts.sh} $out/usr/local/deqp-vk/v5-cts.sh
   '';
   # the offscreen triangle, loader only
   pdvktriMsmArm64Build = mkArm64Build ./pkgs/gpu/pdvktri.nix {

@@ -19,7 +19,7 @@ stdenv.mkDerivation {
     root = ../../../src;
     fileset = lib.fileset.unions [
       ../../../src/Userspace/pdbless
-      ../../../src/Kernel/Extensions/PDACPIPlatform/PDEFIVariables.h
+      ../../../src/Kernel/Extensions/Platform/PDACPIPlatform/PDEFIVariables.h
     ];
   };
 
@@ -29,7 +29,7 @@ stdenv.mkDerivation {
     runHook preBuild
     export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     CC="${darwinCrossToolchain}/bin/${targetTriple}-clang"
-    CFLAGS="-isysroot $DARWIN_SDK_ROOT -F$DARWIN_SDK_ROOT/System/Library/Frameworks -I${libSystem}/usr/include -I${corefoundation}/include -IKernel/Extensions/PDACPIPlatform -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2"
+    CFLAGS="-isysroot $DARWIN_SDK_ROOT -F$DARWIN_SDK_ROOT/System/Library/Frameworks -I${libSystem}/usr/include -I${corefoundation}/include -IKernel/Extensions/Platform/PDACPIPlatform -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2"
     LDFLAGS="-isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -F${iokit}/System/Library/Frameworks -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5"
     $CC $CFLAGS -c Userspace/pdbless/pdbless.c -o pdbless.o
     $CC $LDFLAGS -o pdbless pdbless.o -framework IOKit -lCoreFoundation -lSystem

@@ -32,5 +32,5 @@ target_include_directories(pd_virgl_shim
         ${CMAKE_SOURCE_DIR}/src/Libraries/IOKit/include
         ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libsystem_kernel/mach
         ${CMAKE_SOURCE_DIR}/src/Kernel/xnu/osfmk
-        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOVirtIOGPU
+        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/VirtIO/IOVirtIOGPU
 )

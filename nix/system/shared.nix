@@ -104,7 +104,11 @@ let
   # each from that directory, the header dirs it includes and the kext-only root project
   kextList = import ../lib/kexts.nix;
   kextsFor = arch: builtins.filter (k: builtins.elem arch k.arches) kextList;
-  kextExt = d: ../../src/Kernel/Extensions + "/${d}";
+  kextGroups = import ../lib/kext-groups.nix;
+  # a kext name, or a dir under one, to its path under src/Kernel/Extensions
+  kextPath = d: let top = builtins.head (lib.splitString "/" d); in
+    if kextGroups ? ${top} then "${kextGroups.${top}}/${d}" else d;
+  kextExt = d: ../../src/Kernel/Extensions + "/${kextPath d}";
   # each header directory's fileset once, shared by every kext that includes it
   # a family with header targets brings its CMakeLists.txt, which stops after them
   kextHeaderFiles = lib.genAttrs (lib.unique (lib.concatMap (k: k.headers or [ ]) kextList)) (d: lib.fileset.unions ([
@@ -136,7 +140,7 @@ let
   # the slice configures only the dirs it has, and dirs that are not its own only define headers
   kextPostPatch = dir: ''
     cat - src/Kernel/Extensions/CMakeLists.txt > CMakeLists.kext <<'EOF'
-    set(_pd_kext_dir "${dir}")
+    set(_pd_kext_dir "${kextPath dir}")
     macro(add_subdirectory _pd_dir)
         set(_pd_subdir "''${_pd_dir}")
         if(NOT IS_ABSOLUTE "''${_pd_subdir}")
@@ -180,19 +184,19 @@ let
     kextsOnlyFiles
     ../../src/Kernel/fbsdkpi
     ../../src/Kernel/Extensions/CMakeLists.txt
-    (drmKextHeaders "src/Kernel/Extensions/IOACPIFamily/include")
-    (drmKextHeaders "src/Kernel/Extensions/IOGraphicsFamily")
-    (drmKextHeaders "src/Kernel/Extensions/IOHIDFamily/IOHIDSystem")
-    (drmKextHeaders "src/Kernel/Extensions/IOPCIFamily/include")
+    (drmKextHeaders "src/Kernel/Extensions/Platform/IOACPIFamily/include")
+    (drmKextHeaders "src/Kernel/Extensions/Graphics/IOGraphicsFamily")
+    (drmKextHeaders "src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem")
+    (drmKextHeaders "src/Kernel/Extensions/Platform/IOPCIFamily/include")
     # fbsdkpi links its IOKit/network shim to these
-    (drmKextHeaders "src/Kernel/Extensions/IONetworkingFamily")
+    (drmKextHeaders "src/Kernel/Extensions/Network/IONetworkingFamily")
   ];
   drmKextSourceWith = kexts: extra:
     lib.fileset.toSource {
       root = ../..;
       fileset = lib.fileset.unions ([ drmKextCommonFiles ]
-        ++ map (k: ../.. + "/src/Kernel/Extensions/${k}") kexts
-        ++ map (d: drmKextHeaders "src/Kernel/Extensions/${d}") extra);
+        ++ map (k: ../.. + "/src/Kernel/Extensions/${kextPath k}") kexts
+        ++ map (d: drmKextHeaders "src/Kernel/Extensions/${kextPath d}") extra);
     };
   # the root project adds every kext, so skip the directories this slice leaves out
   drmKextPostPatch = ''

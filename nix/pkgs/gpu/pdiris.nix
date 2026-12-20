@@ -26,7 +26,7 @@ stdenv.mkDerivation {
     ${darwinCrossToolchain}/bin/${targetTriple}-clang \
       -isysroot "$SDK" -mmacosx-version-min=26.5 -O2 -Wall \
       -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector \
-      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/PDQcomIris} -I${../../../src/Tools/iris} \
+      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/Media/PDQcomIris} -I${../../../src/Tools/iris} \
       -I${../../../src/Frameworks/VideoToolbox} -I${corefoundation}/include \
       -F${iokit}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
       -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${corefoundation}/usr/lib \
@@ -36,7 +36,7 @@ stdenv.mkDerivation {
     ${darwinCrossToolchain}/bin/${targetTriple}-clang \
       -isysroot "$SDK" -mmacosx-version-min=26.5 -O2 -Wall \
       -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector \
-      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/PDQcomIris} -I${../../../src/Tools/iris} \
+      -I${libSystem}/usr/include -I${../../../src/Kernel/Extensions/Media/PDQcomIris} -I${../../../src/Tools/iris} \
       -I${../../../src/Frameworks/VideoToolbox} \
       -F${iokit}/System/Library/Frameworks -F${corefoundation}/System/Library/Frameworks \
       -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${corefoundation}/usr/lib \

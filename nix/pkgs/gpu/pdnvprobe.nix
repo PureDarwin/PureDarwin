@@ -21,7 +21,7 @@ stdenv.mkDerivation {
     ${darwinCrossToolchain}/bin/${targetTriple}-clang -O2 -Wall \
       -isysroot "$SDK" -mmacosx-version-min=26.5 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
       -fno-stack-protector -I${libSystem}/usr/include \
-      -Invidia -I${../../../src/Kernel/Extensions/PDNVLoader/nvidia/inc} \
+      -Invidia -I${../../../src/Kernel/Extensions/Graphics/PDNVLoader/nvidia/inc} \
       -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \

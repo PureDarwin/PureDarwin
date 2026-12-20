@@ -29,7 +29,7 @@ stdenv.mkDerivation {
     mkdir -p inc/libdrm
     cp xf86drm.h libsync.h inc/
     cp include/drm/*.h inc/libdrm/
-    cp ${../../../src/Kernel/Extensions/IOVirtIOGPU/IOVirtIOGPU3DShared.h} inc/IOVirtIOGPU3DShared.h
+    cp ${../../../src/Kernel/Extensions/VirtIO/IOVirtIOGPU/IOVirtIOGPU3DShared.h} inc/IOVirtIOGPU3DShared.h
     cp $shim/pd_virtgpu_drm.h inc/
 
     cc() {

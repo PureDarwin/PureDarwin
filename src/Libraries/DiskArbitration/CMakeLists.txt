@@ -64,10 +64,10 @@ target_include_directories(DiskArbitration PRIVATE
     ${CMAKE_SOURCE_DIR}/src/Libraries/architecture/include             # architecture/byte_order.h
     # IOMedia/IOBSD plus the CD/DVD/BD media class names. Their C++ driver
     # classes sit behind #ifdef KERNEL, so userspace sees only the constants.
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOCDStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IODVDStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOBDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOCDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IODVDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOBDStorageFamily/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc/darwin
@@ -179,10 +179,10 @@ target_include_directories(diskarbitrationd PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../dyld/upstream/include              # mach-o/dyld.h
     ${CMAKE_SOURCE_DIR}/src/Libraries/architecture/include
     ${PUREDARWIN_SYSTEMCONFIGURATION_PREFIX}/include                  # SystemConfiguration/*.h
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOCDStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IODVDStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOBDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOCDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IODVDStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOBDStorageFamily/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystem/libc/darwin

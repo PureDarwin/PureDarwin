@@ -28,7 +28,7 @@ set(_bootp_includes
     # report_symptoms.c includes <SymptomReporter/SymptomReporter.h>
     ${CMAKE_CURRENT_SOURCE_DIR}/../SymptomReporter/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystemConfiguration/dnsinfo
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IONetworkingFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Network/IONetworkingFamily/include
     ${CMAKE_SOURCE_DIR}/src/Libraries/libdarwin/pd-compat-include
     ${CMAKE_CURRENT_SOURCE_DIR}/../libresolv/include
     ${CMAKE_BINARY_DIR}/src/Libraries/libSystem/libsystem_kernel/public_include

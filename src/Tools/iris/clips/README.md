@@ -23,7 +23,7 @@ frames have the same CRC-32s. The file format is in `../pdclip.h`.
 | `h264_128x128_baseline` | 8 | below 320x240, where the firmware fails (decoder spec 6.7): forces a failure to test the restart |
 | `h264_128x128_ultrafast_g4` | 8 | the recipe of the stream that failed on the test equipment, with no access unit delimiters |
 
-The decoder spec is `src/Kernel/Extensions/PDQcomIris/spec/iris-sc8280xp-decode.md`.
+The decoder spec is `src/Kernel/Extensions/Media/PDQcomIris/spec/iris-sc8280xp-decode.md`.
 
 To make them again, with an ffmpeg and ffprobe built with libx264, libx265 and libvpx-vp9:
 

@@ -109,8 +109,8 @@ target_include_directories(IOKitCF
         # IOHIDKeys.h/IOHIDUsageTables.h/IOHIDLibUserClient.h are shared with
         # the kext and KERNEL-guarded. Listed after iokituser/include so the
         # user-space IOHIDDevice.h wins over the kernel class of that name.
-        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOHIDFamily/include
-        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOHIDFamily/IOHIDSystem
+        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Input/IOHIDFamily/include
+        ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem
         ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libc/include
         ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libc
         ${CMAKE_SOURCE_DIR}/src/Libraries/libSystem/libc/darwin

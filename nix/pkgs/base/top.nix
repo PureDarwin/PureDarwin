@@ -26,7 +26,7 @@ stdenv.mkDerivation {
     runHook preBuild
     export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     CC="${darwinCrossToolchain}/bin/${targetTriple}-clang"
-    CFLAGS="-isysroot $DARWIN_SDK_ROOT -F${iokit}/System/Library/Frameworks -F$DARWIN_SDK_ROOT/System/Library/Frameworks -Ipd -I${../../../src/Kernel/Extensions/IOStorageFamily/include} -I${libSystem}/usr/include -I${corefoundation}/include -I${ncurses}/include/ncursesw -I${ncurses}/include -DTOP_ANONYMOUS_MEMORY -fcommon -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Os -Wno-deprecated-declarations"
+    CFLAGS="-isysroot $DARWIN_SDK_ROOT -F${iokit}/System/Library/Frameworks -F$DARWIN_SDK_ROOT/System/Library/Frameworks -Ipd -I${../../../src/Kernel/Extensions/Storage/IOStorageFamily/include} -I${libSystem}/usr/include -I${corefoundation}/include -I${ncurses}/include/ncursesw -I${ncurses}/include -DTOP_ANONYMOUS_MEMORY -fcommon -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Os -Wno-deprecated-declarations"
     LDFLAGS="-isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -L${libutilDylib}/usr/lib -F${iokit}/System/Library/Frameworks -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5"
     failed=""
     for f in *.c; do

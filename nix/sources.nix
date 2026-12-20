@@ -140,18 +140,18 @@ let
     "src/Libraries/libSystem/libsystem_kernel/mach"
     # 3D user-client ABI header, shared with the IOVirtIOGPU kext, used
     # used by the pd-virgl-shim static lib the Mesa winsys links.
-    "src/Kernel/Extensions/IOVirtIOGPU/IOVirtIOGPU3DShared.h"
+    "src/Kernel/Extensions/VirtIO/IOVirtIOGPU/IOVirtIOGPU3DShared.h"
     # the PDPowerVR user-client uAPI header, shared with the kext, used by the
     # puredarwingop DDX's scanout path (pdscanout.c).
-    "src/Kernel/Extensions/PDPowerVR/include/pd_pvr_uapi.h"
+    "src/Kernel/Extensions/Graphics/PDPowerVR/include/pd_pvr_uapi.h"
     # the apple80211 request ABI, shared with IO80211Family, used by wifiutil
-    "src/Kernel/Extensions/IO80211Family/apple80211_ioctl.h"
+    "src/Kernel/Extensions/Wireless/IO80211Family/apple80211_ioctl.h"
     # sandbox-exec builds libsandbox's SBPL compiler into itself
     "src/Libraries/libsandbox/sbpl.c"
     "src/Libraries/libsandbox/sbpl.h"
     "src/Libraries/libsandbox/sandbox_profile.h"
     # the PDUSBBluetooth user-client ABI, shared with the kext, used by pdbluetoothd
-    "src/Kernel/Extensions/PDUSBBluetooth/PDBluetoothHCI.h"
+    "src/Kernel/Extensions/Wireless/PDUSBBluetooth/PDBluetoothHCI.h"
     "src/Libraries/CommonCrypto/include"
     # plain-C virgl shim (built into a static archive for Mesa's libGL)
     "src/Libraries/PDVirglShim"
@@ -228,10 +228,10 @@ let
       # configd's session.c needs IOKit/IOReturn.h; SCNetworkInterface.c
       # and InterfaceNamer need the IONetworkingFamily headers.
       "src/Kernel/xnu/iokit"
-      "src/Kernel/Extensions/IONetworkingFamily/include"
-      "src/Kernel/Extensions/IOStorageFamily/include"
-      "src/Kernel/Extensions/IOSerialFamily/include"
-      "src/Kernel/Extensions/IOUSBFamily/include"
+      "src/Kernel/Extensions/Network/IONetworkingFamily/include"
+      "src/Kernel/Extensions/Storage/IOStorageFamily/include"
+      "src/Kernel/Extensions/Bus/IOSerialFamily/include"
+      "src/Kernel/Extensions/USB/IOUSBFamily/include"
       "src/Libraries/dyld/upstream/include"
     ]));
   iokitCFSource = stripOsfmkImpl (sourceWith "puredarwin-iokitcf-source"
@@ -239,9 +239,9 @@ let
       "src/Kernel/xnu/iokit"
       # IOHIDKeys.h and friends, shared between IOHIDLib and the kext. The
       # include/ tree is symlinks into IOHIDFamily/, so both are needed.
-      "src/Kernel/Extensions/IOHIDFamily/include"
-      "src/Kernel/Extensions/IOHIDFamily/IOHIDFamily"
-      "src/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOKit"
+      "src/Kernel/Extensions/Input/IOHIDFamily/include"
+      "src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily"
+      "src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit"
     ]));
   symptomReporterSource = stripOsfmkImpl (sourceWith "puredarwin-symptomreporter-source"
     (libSystemSourcePaths ++ [
@@ -260,10 +260,10 @@ let
       "src/Libraries/Security"
       "src/Libraries/IOKit"
       # IOMedia/IOBSD plus the CD/DVD/BD media class-name constants.
-      "src/Kernel/Extensions/IOStorageFamily/include"
-      "src/Kernel/Extensions/IOCDStorageFamily/include"
-      "src/Kernel/Extensions/IODVDStorageFamily/include"
-      "src/Kernel/Extensions/IOBDStorageFamily/include"
+      "src/Kernel/Extensions/Storage/IOStorageFamily/include"
+      "src/Kernel/Extensions/Storage/IOCDStorageFamily/include"
+      "src/Kernel/Extensions/Storage/IODVDStorageFamily/include"
+      "src/Kernel/Extensions/Storage/IOBDStorageFamily/include"
       "src/Kernel/xnu/iokit"
       "src/Libraries/dyld/upstream/include"
       # diskarbitrationd

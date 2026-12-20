@@ -37,7 +37,7 @@
 #include "mach_exc.h"
 #include "elftrans.h"
 
-// PDNVUVM's wrapper for nvidia-uvm's ioctls, as src/Kernel/Extensions/PDNVUVM/pd_uvm_ioctl.h defines it: the two
+// PDNVUVM's wrapper for nvidia-uvm's ioctls, as src/Kernel/Extensions/Graphics/PDNVUVM/pd_uvm_ioctl.h defines it: the two
 // must stay the same
 struct pd_uvm_ioctl {
     uint32_t cmd;

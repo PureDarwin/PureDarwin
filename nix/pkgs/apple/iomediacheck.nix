@@ -7,7 +7,7 @@
 , corefoundation
 , iokit
 , xnuIokitHeaders ? ../../../src/Kernel/xnu/iokit
-, storageHeaders ? ../../../src/Kernel/Extensions/IOStorageFamily/include
+, storageHeaders ? ../../../src/Kernel/Extensions/Storage/IOStorageFamily/include
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 }:

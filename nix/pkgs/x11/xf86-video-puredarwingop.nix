@@ -30,7 +30,7 @@ stdenv.mkDerivation {
       -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -fno-builtin \
       -I${libSystem}/usr/include -I${corefoundation}/include -I$gop/include"
     $cc -c $gop/PDGOP.c -o PDGOP.o
-    $cc -I${../../../src/Kernel/Extensions/PDPowerVR/include} -c $drv/pdscanout.c -o pdscanout.o
+    $cc -I${../../../src/Kernel/Extensions/Graphics/PDPowerVR/include} -c $drv/pdscanout.c -o pdscanout.o
     $cc -DHAVE_XORG_CONFIG_H=1 -DIN_MODULE=1 \
       -I${xorg}/usr/include/xorg -I${xorg}/usr/include -I${lib.getDev xorgproto}/include -I${pixman}/include/pixman-1 \
       -c $drv/puredarwingop_drv.c -o puredarwingop_drv.o

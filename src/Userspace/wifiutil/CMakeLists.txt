@@ -13,7 +13,7 @@ if(PUREDARWIN_ARCH STREQUAL "arm64" OR PUREDARWIN_ARCH STREQUAL "riscv64")
 endif()
 target_compile_options(wifiutil PRIVATE
     -isysroot ${PUREDARWIN_MACOSX_SDK}
-    -I${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IO80211Family
+    -I${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Wireless/IO80211Family
     -I${CMAKE_SOURCE_DIR}/src/Libraries/CommonCrypto/include
     -fno-stack-protector)
 target_link_options(wifiutil PRIVATE

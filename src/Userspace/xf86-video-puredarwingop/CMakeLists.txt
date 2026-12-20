@@ -99,7 +99,7 @@ target_compile_definitions(puredarwingop_drv PRIVATE
 # (usr/include/xorg), xorgproto (X11/*.h), and pixman-1.
 target_include_directories(puredarwingop_drv PRIVATE
     ${PUREDARWIN_XORG_INCLUDE_DIRS}
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/PDPowerVR/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Graphics/PDPowerVR/include
 )
 
 # PDGOP is compiled in, IOKit.framework provides the IOKit client

@@ -86,7 +86,7 @@ in
                     CoreBluetooth = ../../src/Frameworks/CoreBluetooth;
                     CoreImage = ../../src/Frameworks/CoreImage;
                     CoreMediaIO = ../../src/Frameworks/CoreMediaIO;
-                    PDUSBVideo = ../../src/Kernel/Extensions/PDUSBVideo;
+                    PDUSBVideo = ../../src/Kernel/Extensions/Media/PDUSBVideo;
                     CoreML = ../../src/Frameworks/CoreML;
                     CoreSpotlight = ../../src/Frameworks/CoreSpotlight;
                     Intents = ../../src/Frameworks/Intents;
@@ -221,7 +221,7 @@ in
   };
   openal = callPackage ../pkgs/apple/openal.nix {
     openal = pkgs.openal;
-    ioAudioTypes = ../../src/Kernel/Extensions/IOAudioFamily/IOAudioTypes.h;
+    ioAudioTypes = ../../src/Kernel/Extensions/Audio/IOAudioFamily/IOAudioTypes.h;
     cmake = pkgs.cmake;
     ninja = pkgs.ninja;
     appleSdk = pkgs.appleSdk;
@@ -1969,12 +1969,12 @@ in
     ++ irq usb2 "165"                 # SPI 133
     ++ irq usb0 "835"                 # SPI 803
     ++ irq usb1 "842"                 # SPI 810
-    # PDDRMmsm's a690 (src/Kernel/Extensions/PDDRMmsm/spec/a690-sc8280xp-bringup.md section 2)
+    # PDDRMmsm's a690 (src/Kernel/Extensions/Graphics/PDDRMmsm/spec/a690-sc8280xp-bringup.md section 2)
     ++ irq gpu "332"                  # SPI 300
     ++ irq gmu [ "336" "337" ]        # SPI 304 hfi, 305 gmu
     # 2 global SPIs 672-673, then the 12 context SPIs 678-689
     ++ irq gpusmmu ([ "704" "705" ] ++ map toString (pkgs.lib.range 710 721))
-    # PDQcomIris (src/Kernel/Extensions/PDQcomIris/spec/iris-sc8280xp-decode.md section 1)
+    # PDQcomIris (src/Kernel/Extensions/Media/PDQcomIris/spec/iris-sc8280xp-decode.md section 1)
     ++ irq venus "206"                # SPI 174
     ++ [
       # probing pcie3a (the wwan slot) reset the machine right after its root port was read
@@ -2273,7 +2273,7 @@ in
     libXau = self.libXauSharedBuild;
     libXdmcp = self.libXdmcpSharedBuild;
     virglWinsysSrc = ../../nix/pkgs/mesa/virgl-puredarwin;
-    virglAbiHeader = ../../src/Kernel/Extensions/IOVirtIOGPU/IOVirtIOGPU3DShared.h;
+    virglAbiHeader = ../../src/Kernel/Extensions/VirtIO/IOVirtIOGPU/IOVirtIOGPU3DShared.h;
     inherit (pkgs) meson ninja pkg-config python3 bison flex xorgproto xtrans;
     appleSdk = pkgs.appleSdk;
     libelf = pkgs.libelf;

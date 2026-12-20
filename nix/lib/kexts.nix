@@ -80,7 +80,7 @@ in
     headers = [ "IOUSBFamily" "IOHIDFamily" "IOPCIFamily" "IOStorageFamily" ]; arches = x86arm; kc = x86; }
   { name = "IOGraphicsFamily.kext"; dir = "IOGraphicsFamily";
     headers = [ "GMetric" "GTrace" "IOACPIFamily" "IOHIDFamily" "IONDRVSupport" "IOPCIFamily" ];
-    extra = [ "src/Kernel/Extensions/GMetric" "src/Kernel/Extensions/GTrace" ]; arches = all; kc = x86; }
+    extra = [ "src/Kernel/Extensions/Core/GMetric" "src/Kernel/Extensions/Core/GTrace" ]; arches = all; kc = x86; }
   { name = "IOGOPFramebuffer.kext"; dir = "IOGOPFramebuffer"; headers = [ "IOGraphicsFamily" "IOHIDFamily" "IOPCIFamily" ];
     arches = x86arm; kc = x86; }
   # /dev/dri for the drm kexts in the aux KC

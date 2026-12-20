@@ -134,7 +134,7 @@ target_include_directories(configd PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../XPC/libinfo                     # netdb_async.h, si_compare.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../pd-compat-include                 # nw/private.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../SystemConfiguration.fproj/helper  # SCHelper_client.h
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IONetworkingFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Network/IONetworkingFamily/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
     # configd.m includes <objc/objc-runtime.h> but uses nothing from it; the
     # header alone is enough, no libobjc link required.

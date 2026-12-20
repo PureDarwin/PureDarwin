@@ -28,7 +28,7 @@ stdenv.mkDerivation {
     mkdir -p inc/libdrm
     cp xf86drm.h xf86drmMode.h libsync.h inc/
     cp include/drm/*.h inc/libdrm/
-    cp ${../../../src/Kernel/Extensions/PDPowerVR/include/pd_pvr_uapi.h} inc/pd_pvr_uapi.h
+    cp ${../../../src/Kernel/Extensions/Graphics/PDPowerVR/include/pd_pvr_uapi.h} inc/pd_pvr_uapi.h
     cp $shim/pd_pvr_drm.h $shim/pd_pvr_internal.h inc/
 
     ${darwinCrossToolchain}/bin/${targetTriple}-clang \

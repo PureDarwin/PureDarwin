@@ -18,7 +18,7 @@
 #include <unistd.h>
 #include "elftrans.h"
 
-// PDEventFD's setup ioctl, matching src/Kernel/Extensions/PDEventFD/PDEventFD.h
+// PDEventFD's setup ioctl, matching src/Kernel/Extensions/Core/PDEventFD/PDEventFD.h
 typedef struct {
     uint64_t initial;
     uint32_t flags, pad;

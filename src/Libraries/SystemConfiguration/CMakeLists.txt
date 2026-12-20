@@ -125,10 +125,10 @@ target_include_directories(SystemConfiguration PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../ppp/include                    # ppp/ppp_msg.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../XPC/libinfo                    # si_compare.h
     ${CMAKE_CURRENT_SOURCE_DIR}/../libSystemConfiguration/dnsinfo # dnsinfo.h
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IONetworkingFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOStorageFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOSerialFamily/include
-    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/IOUSBFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Network/IONetworkingFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Storage/IOStorageFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/Bus/IOSerialFamily/include
+    ${CMAKE_SOURCE_DIR}/src/Kernel/Extensions/USB/IOUSBFamily/include
     ${CMAKE_CURRENT_SOURCE_DIR}/Plugins/common                    # plugin_shared.h
     ${CMAKE_SOURCE_DIR}/src/Libraries/XPC/launchd/System-compat     # sandbox.h
     ${CMAKE_SOURCE_DIR}/src/Libraries/libdarwin/pd-compat-include    # bsm/libbsm.h

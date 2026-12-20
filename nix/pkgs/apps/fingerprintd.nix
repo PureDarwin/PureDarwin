@@ -3,7 +3,7 @@
 
 , src ? ../../../src/Userspace/fingerprintd
 , accountsSrc ? ../../../src/Userspace/loginwindow
-, controlVaultKextHeaders ? ../../../src/Kernel/Extensions/PDControlVault
+, controlVaultKextHeaders ? ../../../src/Kernel/Extensions/Input/PDControlVault
 , testSrc ? ../../../tests/fingerprintd
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:

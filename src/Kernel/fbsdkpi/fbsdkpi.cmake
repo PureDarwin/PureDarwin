@@ -154,7 +154,7 @@ endfunction()
 
 function(_fbsdkpi_xnu_target name class)
     set(shim "${CMAKE_CURRENT_BINARY_DIR}/shim-include")
-    set(ionf "${FBSDKPI_DIR}/../Extensions/IONetworkingFamily")
+    set(ionf "${FBSDKPI_DIR}/../Extensions/Network/IONetworkingFamily")
     file(MAKE_DIRECTORY "${shim}/IOKit/network")
     foreach(hdr
         IOBasicOutputQueue.h IOEthernetController.h IOEthernetInterface.h
@@ -171,8 +171,8 @@ function(_fbsdkpi_xnu_target name class)
         "${FBSDKPI_DIR}/pd"
         "${FBSDKPI_DIR}/xnu"
         "${shim}"
-        "${FBSDKPI_DIR}/../Extensions/IOPCIFamily/include"
-        "${FBSDKPI_DIR}/../Extensions/IOACPIFamily/include"
+        "${FBSDKPI_DIR}/../Extensions/Platform/IOPCIFamily/include"
+        "${FBSDKPI_DIR}/../Extensions/Platform/IOACPIFamily/include"
         "${FBSDKPI_DIR}/../xnu/EXTERNAL_HEADERS")
     target_compile_definitions(${name}.kext PRIVATE __PRIVATE_SPI__ PDFBSD_CLASS=${class})
     target_compile_options(${name}.kext PRIVATE
@@ -202,7 +202,7 @@ function(add_fbsdkpi_library name)
         $<TARGET_OBJECTS:${name}_core> $<TARGET_OBJECTS:${name}_iflib>)
     _fbsdkpi_xnu_target(${name} ${name})
     # pd_fbsd_os.cpp hands out acpi tables, such as the vbios in VFCT, only when it finds these headers
-    target_include_directories(${name}.kext PRIVATE "${FBSDKPI_DIR}/../Extensions/IOACPIFamily/include")
+    target_include_directories(${name}.kext PRIVATE "${FBSDKPI_DIR}/../Extensions/Platform/IOACPIFamily/include")
     install(TARGETS ${name}.kext DESTINATION System/Library/Extensions COMPONENT BaseSystem)
 endfunction()
 
