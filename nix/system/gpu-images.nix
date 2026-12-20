@@ -266,7 +266,8 @@ let
       radeonFirmware iwlwifiFirmwareBuild ]
       # Ladybird as the browser, and the Nox GTK stack image-wayland has with the libraries
       # WebKit and GTK load that the stripped base system leaves out, TLS through glib-networking
-      ++ (with pd.x86_64; [ ladybird-app gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
+      # Ladybird links ffmpeg for media and sdl2 for audio, as on image-wayland
+      ++ (with pd.x86_64; [ ladybird-app ffmpeg sdl2 gtk3Nox cairoNox cairoGobjectNox pangoNox harfbuzzNox libepoxyNox
         atspi2CoreNox dbusNox glib pcre2 libffi gettext libsoup sqlite libpsl nghttp2 libgcrypt
         libgpg-error libtasn1 libwebp gdkPixbuf libxml2 pixman fribidi expat gnutls nettle-shared
         glib-networking ])
