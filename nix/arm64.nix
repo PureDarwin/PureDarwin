@@ -592,14 +592,15 @@ EOF
   } // argonAppDeps // args);
   utilityAppMsmArm64Builds = map utilityAppMsmArm64 utilityAppArm64Specs;
   # the same apps on the generic AppKit stack and virgl's mesa, for image-arm64-virt-full
-  utilityAppArm64Builds = map (args: mkArm64Build ./pkgs/apps/utility-app.nix ({
+  utilityAppArm64 = args: mkArm64Build ./pkgs/apps/utility-app.nix ({
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
   } // argonAppDeps // {
     appkit = pdArm64.appkit;
     quartzcore = pdArm64.quartzcore;
     mesa = mesaArm64NoxBuild;
-  } // args)) utilityAppArm64Specs;
+  } // args);
+  utilityAppArm64Builds = map utilityAppArm64 utilityAppArm64Specs;
   utilityAppArm64Specs = [
     { appName = "Text Editor"; appDir = "TextEditor"; iconSvg = "texteditor.svg"; description = "PureDarwin Text Editor: plain text documents"; }
     { appName = "Image Viewer"; appDir = "ImageViewer"; iconSvg = "imageviewer.svg"; description = "PureDarwin Image Viewer: pictures and their folder"; }
@@ -1883,17 +1884,8 @@ EOF
       openglFramework = openglFrameworkArm64NoxBuild;
       opensslThreadsBuild = opensslThreadsArm64Build;
       pangoNoxBuild = pangoArm64NoxBuild;
-      # the built-in utility apps, as nix/system/desktop.nix builds them for x86_64
-      utilityApp = args: pkgs.callPackage ./pkgs/apps/utility-app.nix ({
-        librsvg = pkgs.librsvg;
-        darwinCrossToolchain = arm64CrossToolchain;
-        targetTriple = "arm64-apple-darwin20.4";
-        inherit nativeLd;
-        inherit (pdArm64) iokit libSystem libobjc corefoundation foundation appkit onyx2d coretext quartzcore
-          coregraphics applicationservices coreservices windowserver;
-        openglFramework = openglFrameworkArm64NoxBuild;
-        mesa = mesaArm64NoxBuild;
-      } // args);
+      # the built-in utility apps, the same builds image-arm64-virt-full ships
+      utilityApp = utilityAppArm64;
       xkbcommonNoxBuild = xkbcommonArm64NoxBuild;
     };
     # what arm64 builds differently from the shared definitions
@@ -2135,7 +2127,9 @@ EOF
   ];
   imageExtraPackagesArm64Nox = [
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
-  ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages;
+  ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages
+    # the utility apps the dock and Finder open, as image-wayland has them
+    ++ utilityAppArm64Builds;
   # the generic image's extra set for the x13s, all but sway (with wlroots) and the virtio gpu stack: virgl's
   # mesa, its gbm, demos and libdrm (the a690 bundle has msm's), pd-virgl-shim, and fastfetch's gl build
   # with sqlite as a dylib too, the set's sqlite is static and its sqlite3 tool alone
@@ -2148,12 +2142,12 @@ EOF
   ])) (lib.attrValues imageExtraPackageSetArm64Nox);
   imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.top pdArm64.libutilDylib ];
   # image-arm64-virt-full: image-arm64-virt-wayland's set (the virgl desktop, toolchain, networking, gtk) plus
-  # what the x13s image adds that is not x13s hardware: the configd set, sudo, the utility apps, appinstall
+  # what the x13s image adds that is not x13s hardware: the configd set, sudo, appinstall
   # and the root extras, and the command line tools the x86 image has. No dtrace, the virt kc has no
   # config_dtrace; no Web, webkitgtk has no arm64 build yet
   imageExtraPackagesArm64VirtFull = imageExtraPackagesArm64Nox
     ++ [ securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build sudoArm64Build ]
-    ++ imageExtraPackagesArm64Tools ++ utilityAppArm64Builds ++ argonDesktopRootExtrasArm64
+    ++ imageExtraPackagesArm64Tools ++ argonDesktopRootExtrasArm64
     ++ (with pdArm64; [ less vim unzip bzip2 ]);
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
