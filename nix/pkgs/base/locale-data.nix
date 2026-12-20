@@ -3,6 +3,7 @@
 
 # PureDarwin's libc headers, for the ctype bits and rune magic the tools write
 , libcInclude ? ../../../src/Libraries/libSystem/libc/include
+, syslimits ? ../../../src/Kernel/xnu/bsd/sys/syslimits.h
 }:
 
 # /usr/share/locale as Apple's Libc reads it: LC_CTYPE rune files from adv_cmds mklocale,
@@ -43,6 +44,8 @@ stdenv.mkDerivation {
       echo '#include <wchar.h>'
       grep -h '^#define[[:space:]]*_CTYPE_' ${libcInclude}/_ctype.h
       grep -h 'define[[:space:]]*_RUNE_MAGIC_A\|define[[:space:]]*_CACHED_RUNES' ${libcInclude}/runetype.h
+      # the collate tables are sized by it, glibc's 255 would write a layout libc can't read, so Darwin's 2
+      grep -h '^#define[[:space:]]*COLL_WEIGHTS_MAX' ${syslimits}
       echo 'typedef wchar_t __darwin_wchar_t;'
       echo '#define __printflike(a, b) __attribute__((format(printf, a, b)))'
       echo '#define __dead2 __attribute__((noreturn))'
