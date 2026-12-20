@@ -3031,6 +3031,8 @@ in
               pname = "puredarwin-nettle";
               inherit (pkgs.nettle) version src;
               configureFlags = [
+                # its makefiles include every .o.d while parallel compiles still write them, a clean nix build needs none
+                "--disable-dependency-tracking"
                 "--enable-mini-gmp"
                 "--disable-documentation"
                 "--disable-assembler"
