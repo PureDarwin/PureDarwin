@@ -2,9 +2,16 @@
 
 let
   workspaceRoot = ../../..;
+  # the SDK reads headers, export lists and a few scripts, never the code beside them, so a directory
+  # entry leaves its implementation files out and editing libc or CoreFoundation does not change the SDK
+  implementationExts = [ "c" "cc" "cpp" "cxx" "m" "mm" "s" "S" "swift" "o" "a" ];
+  headerSide = path:
+    if lib.pathIsDirectory path
+    then lib.fileset.fileFilter (f: !(builtins.any f.hasExt implementationExts)) path
+    else path;
   root = lib.fileset.toSource {
     root = workspaceRoot;
-    fileset = lib.fileset.unions (map (path: workspaceRoot + path) [
+    fileset = lib.fileset.unions (map (path: headerSide (workspaceRoot + path)) [
       /src/Kernel/xnu/EXTERNAL_HEADERS
       /src/Kernel/xnu/bsd/arm
       /src/Kernel/xnu/bsd/riscv
