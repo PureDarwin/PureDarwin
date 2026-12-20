@@ -1,0 +1,103 @@
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+# PDPolyglot for arm64 Darwin programs on x86_64 PureDarwin, interpreted by the a64x core.
+# The kernel hands an arm64 Mach-O to /usr/libexec/pdpolyglot/runtime when booted
+# with pdpolyglot=1, the runtime maps it with the arm64 dyld and libSystem kept
+# under /usr/libexec/pdpolyglot/arm64 and runs them in a64x.
+{ stdenv
+, lib
+, darwinCrossToolchain
+, nativeLd
+  # the runtime's own x86_64 libSystem and C++ library
+, libSystem
+, libcxxDylib
+, libcxxabiDylib
+, appleSdk
+, targetTriple ? "x86_64-apple-darwin20.4"
+  # the arm64 cross toolchain and libSystem: its dyld and dylibs are the guest's root
+, arm64CrossToolchain
+, arm64LibSystem
+  # arm64 libraries and frameworks outside libSystem, their dylibs and frameworks join the root
+, arm64Libraries ? [ ]
+  # arm64 programs to try the translator with, copied to usr/libexec/pdpolyglot/tests/arm64
+, arm64TestPrograms ? [ ]
+  # the same programs built for x86_64, to compare against, copied to usr/libexec/pdpolyglot/tests/x86_64
+, x86TestPrograms ? [ ]
+}:
+
+let
+  arm64Triple = "arm64-apple-darwin20.4";
+in
+stdenv.mkDerivation {
+  pname = "puredarwin-pdpolyglot-a64";
+  version = "0.1";
+
+  src = ../../../src/Userspace/Compat/pdpolyglot;
+  # sw_vers, built for both architectures as a plain libSystem tool to compare
+  swVersSrc = ../../../src/Userspace/CLI/System/sw_vers/sw_vers.c;
+
+  dontConfigure = true;
+
+  buildPhase = ''
+    runHook preBuild
+    export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+    export CC="${darwinCrossToolchain}/bin/${targetTriple}-clang"
+    export CXX="${darwinCrossToolchain}/bin/${targetTriple}-clang++"
+    export PD_CFLAGS="-isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -Qunused-arguments -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-stack-protector -I${libSystem}/usr/include"
+    export PD_CXXFLAGS="$PD_CFLAGS -nostdinc++ -I${libcxxDylib}/usr/include/c++/v1"
+    export PD_LDFLAGS="-isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -L${libcxxDylib}/usr/lib -L${libcxxabiDylib}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -lc++ -lSystem"
+    bash ./build-a64.sh $PWD/pdpolyglot-runtime
+
+    # the arm64 probes, linked against the arm64 libSystem like any arm64 program
+    A64CC="${arm64CrossToolchain}/bin/${arm64Triple}-clang -isysroot $DARWIN_SDK_ROOT -I${arm64LibSystem}/usr/include -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2"
+    A64LD="-fuse-ld=${nativeLd}/bin/ld -nostdlib -L${arm64LibSystem}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${arm64LibSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -lSystem"
+    $A64CC -o hello-arm64 tests/hello.c $A64LD
+    $A64CC -o translated-arm64 tests/translated.c $A64LD
+    $A64CC -fno-builtin -o sw_vers-arm64 $swVersSrc $A64LD
+    ${darwinCrossToolchain}/bin/${targetTriple}-clang -isysroot $DARWIN_SDK_ROOT -I${libSystem}/usr/include -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2 -fno-builtin \
+      -o sw_vers-x86_64 $swVersSrc -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
+      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld \
+      -Wl,-platform_version,macos,26.5,26.5 -lSystem
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    runHook preInstall
+    dir=$out/usr/libexec/pdpolyglot
+    root=$dir/arm64
+    mkdir -p $root/usr/lib/system $dir/tests/arm64 $dir/tests/x86_64
+    install -m 755 pdpolyglot-runtime $dir/runtime
+
+    cp ${arm64LibSystem}/usr/lib/dyld ${arm64LibSystem}/usr/lib/libSystem.B.dylib $root/usr/lib/
+    cp ${arm64LibSystem}/usr/lib/system/*.dylib $root/usr/lib/system/
+    # dylibs and frameworks only: no headers, archives or stubs in the guest root
+    ${lib.concatMapStringsSep "\n" (p: ''
+      if [ -d ${p}/usr/lib ]; then
+        find ${p}/usr/lib -maxdepth 1 \( -name '*.dylib' -o -type l \) -exec cp -P {} $root/usr/lib/ \;
+      fi
+      if [ -d ${p}/System/Library/Frameworks ]; then
+        mkdir -p $root/System/Library/Frameworks
+        cp -a ${p}/System/Library/Frameworks/. $root/System/Library/Frameworks/
+      fi
+      # store copies are read-only, the next library merges into the same dirs
+      chmod -R u+w $root
+    '') arm64Libraries}
+    find $root \( -name Headers -o -name PrivateHeaders -o -name Modules \) -prune -exec rm -rf {} +
+    find $root \( -name '*.a' -o -name '*.tbd' -o -name '*.h' \) -delete
+
+    install -m 755 hello-arm64 translated-arm64 $dir/tests/arm64/
+    install -m 755 sw_vers-arm64 $dir/tests/arm64/sw_vers
+    install -m 755 sw_vers-x86_64 $dir/tests/x86_64/sw_vers
+    ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/arm64/") arm64TestPrograms}
+    ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/x86_64/") x86TestPrograms}
+    chmod -R u+w $out
+    runHook postInstall
+  '';
+
+  dontFixup = true;
+  dontStrip = true;
+
+  meta = with lib; {
+    description = "arm64 Darwin binaries on x86_64 PureDarwin through the a64x interpreter";
+    platforms = platforms.unix;
+  };
+}

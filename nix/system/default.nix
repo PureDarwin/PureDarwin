@@ -25,6 +25,8 @@ let
   # riscv64, the image contents, probe and arm64 package sets
   // import ./images.nix s
   # the dev shell and the GPU, Secure Boot and NVIDIA images
-  // import ./gpu-images.nix s;
+  // import ./gpu-images.nix s
+  # PDPolyglot for arm64 programs on x86_64
+  // import ./pdpolyglot-a64.nix s;
 in
 import ./outputs.nix s
