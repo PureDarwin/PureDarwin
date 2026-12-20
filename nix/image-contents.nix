@@ -392,6 +392,7 @@ let
     nano = pd.nano;
     less = pd.less;
     vim = pd.vim;
+    htop = pd.htop;
     stty = pd.stty;
     bmake = pd.bmake;
     gnumake = pd.gnumake;
