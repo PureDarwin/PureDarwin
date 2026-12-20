@@ -2263,7 +2263,15 @@ bool RavynXHCIPort::bulkTransferSegs(UInt32 slotId, UInt8 epNum, bool in, const 
     UInt32 &enqueue = in ? sr.bulkInEnqueue : sr.bulkOutEnqueue;
     UInt8 &cycle = in ? sr.bulkInCycle : sr.bulkOutCycle;
     UInt32 dci = in ? (epNum * 2 + 1) : (epNum * 2);
-    UInt64 ringBase = (in ? sr.bulkInRingMem : sr.bulkOutRingMem)->getPhysicalAddress();
+    IOBufferMemoryDescriptor *ringMem = in ? sr.bulkInRingMem : sr.bulkOutRingMem;
+    if (!ringMem || !sr.deviceCtxMem) {
+        XHCI_Log("slot %u bulk %s endpoint has no ring, transfer refused", slotId, in ? "in" : "out");
+        if (outActual) *outActual = 0;
+        if (outCC) *outCC = 0;
+        if (outLeaked) *outLeaked = false;
+        return false;
+    }
+    UInt64 ringBase = ringMem->getPhysicalAddress();
 
     // the endpoint's max packet size, as the controller holds it, for the TD Size field
     void *dc = sr.deviceCtxMem->getBytesNoCopy();
@@ -2418,6 +2426,7 @@ bool RavynXHCIPort::abortFailedTD(UInt32 slotId, UInt8 epNum, bool in)
 {
     SlotResources &sr = fSlots[slotId];
     UInt32 dci = in ? (epNum * 2 + 1) : (epNum * 2);
+    if (!(in ? sr.bulkInRingMem : sr.bulkOutRingMem)) return false;
     UInt64 deq = (in ? sr.bulkInRingMem : sr.bulkOutRingMem)->getPhysicalAddress() +
                  (UInt64)(in ? sr.bulkInEnqueue : sr.bulkOutEnqueue) * sizeof(XHCITRB);
     UInt8 cycle = in ? sr.bulkInCycle : sr.bulkOutCycle;
@@ -3098,6 +3107,8 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
     for (int i = 0; i < 16; i++) if (fMSC[i].valid && fMSC[i].slotId == slotId) { idx = i; break; }
     if (idx < 0) return kIOReturnNoDevice;
     MSCDevice &m = fMSC[idx];
+    // a failed port reset leaves the bulk rings freed, the stick is gone until it is replugged
+    if (!fSlots[slotId].bulkInRingMem || !fSlots[slotId].bulkOutRingMem) return kIOReturnNoDevice;
 
     static volatile SInt32 gTag = 0;
     UInt32 tag = (UInt32)OSIncrementAtomic(&gTag) + 1;
@@ -3282,8 +3293,8 @@ void RavynXHCIPort::botResetRecovery(UInt32 mscIndex)
             mscIndex, resetOk, cc, clearIn, clearOut);
 
     // a stick that no longer answers its control endpoint only comes back through a port reset
-    if (!resetOk || !clearIn || !clearOut)
-        botPortReset(mscIndex);
+    if ((!resetOk || !clearIn || !clearOut) && !botPortReset(mscIndex))
+        XHCI_Log("usbdisk%u port reset failed, I/O to it now fails until it is replugged", mscIndex);
 }
 
 // reset the root port and bring the device back in the same slot, so the disk above it stays attached
