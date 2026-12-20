@@ -786,6 +786,16 @@ in
     gnumake = pkgs.gnumake;
     appleSdk = pkgs.appleSdk;
   };
+  htop = callPackage ../pkgs/base/htop.nix {
+    htop = pkgs.htop;
+    appleSdk = pkgs.appleSdk;
+    autoconf = pkgs.autoconf;
+    automake = pkgs.automake;
+    gnumake = pkgs.gnumake;
+    ncurses = self.ncurses;
+    corefoundation = self.corefoundation;
+    iokit = self.iokit;
+  };
   i3statusShim = callPackage ../pkgs/x11/i3status-shim.nix { };
   iceauth = callPackage ../pkgs/x11/xorg-cross-lib.nix {
     pname = "puredarwin-iceauth";
