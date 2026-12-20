@@ -3055,7 +3055,8 @@ in
                 enableLibraries = false;
                 installUserland = false;
                 installKernel = false;
-                prebuiltLibSystem = self.libSystem;
+                # links only libSystem's exports, so the link stub, an edit to libSystem's code leaves Mesa alone
+                prebuiltLibSystem = self.libSystemForLink;
               }).overrideAttrs (old: {
                 installPhase = ''
                   runHook preInstall
@@ -3065,8 +3066,7 @@ in
                     "$ar" x ../build-nix/src/Userspace/Graphics/pd-virgl-shim/libpd_virgl_shim.a )
                   ${self.darwinCrossToolchain}/bin/x86_64-apple-darwin20.4-clang \
                     -dynamiclib -fuse-ld=${self.nativeLd}/bin/ld -nostdlib \
-                    -L${self.libSystem}/usr/lib \
-                    -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${self.libSystem}/usr/lib/system/libdyld.dylib \
+                    -L${self.libSystemForLink}/usr/lib \
                     -Wl,-install_name,/usr/lib/libpd_virgl_shim.dylib \
                     -Wl,-platform_version,macos,26.5,26.5 -Wl,-fixup_chains \
                     repack/*.o -lSystem \
