@@ -173,15 +173,7 @@ let
     inherit riscv64CrossToolchain;
     prebuiltLibSystem = libSystemRiscv64Build;
     xorgDriverIncludes = null;
-    buildTargets = [ "sw_vers" "doubleagentd" "ps" "killall" "pkill" "mkfile" "sync" "sysctl" "vm_stat" "hostinfo" "dmesg" "purge" "cpuctl" "mean" "reboot" "halt" "poweroff" "shutdown" "netsetup" "wslinit" "ping" "wifiutil" "startx" "mousemon" "mount" "umount" "ext4tool" "ext4_util" "hfs_util" "msdos_util" "apfs_util" "mdnsd" "pdpowerd" "pd-dmesg-save" "pdkext" "sh" "gpt" ]
-      # added to the main userland list since september, the install step expects every one of them
-      ++ [ "ntpd" "ntpq" "sntp" "netstat" "ifconfig" "drmprobe" "lsof" "sandbox-exec" ]
-      ++ [ "lspci" "ip" ]
-      ++ [ "basename" "chown" "dirname" "echo" "false" "getopt" "hostname" "jot" "kill" "logname" "mktemp" "nice" "nohup" "passwd" "printenv" "pwd" "renice" "seq" "shlock" "sleep" "tee" "test_cmd" "true" "tsort" "uname" "yes" "uuencode" "uudecode" ]
-      ++ [ "banner" "cat" "colrm" "comm" "cut" "expand" "fold" "head" "lam" "look" "nl" "paste" "rev" "split" "tail" "tr" "unexpand" "uniq" "wc" ]
-      ++ [ "col" "column" "csplit" "ed" "fmt" "join" "pr" "rs" "sed" "sort" "vis" "unvis" "base64"
-        "date" "xargs" "hexdump" "script" "whereis" "lockf" "what" "who" "uptime"
-        "stat" "chflags" "mkfifo" "xattr" "pax" "units" "finger" ];
+    buildTargets = (import ./lib/userland-targets.nix).cli;
   }).overrideAttrs (old: {
     # ldid has no riscv64 cpu type and aborts, that kernel does not check signatures
     postInstall = builtins.replaceStrings [ "ldid -S" ] [ ": ldid -S" ] (old.postInstall or "");
