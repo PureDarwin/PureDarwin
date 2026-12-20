@@ -11,6 +11,8 @@
 , swiftFoundationOverlay
 , swiftFrameworks
 , swiftui
+  # Charts.framework, for charts-checks
+, charts
 , mesa
 , glu
 , swiftSysroot
@@ -23,7 +25,7 @@ let
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   platdef = lib.optionalString (arch == "arm64") "-Xcc -DXNU_PLATFORM_MacOSX=1";
   # one program per source file, named after it
-  programs = [ "counter" "form" "todo" "notes" "navdemo" "layout-checks" "hostwin" "mactor" ];
+  programs = [ "counter" "form" "todo" "notes" "navdemo" "layout-checks" "hostwin" "mactor" "charts-checks" ];
   swiftSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift";
@@ -58,7 +60,7 @@ stdenv.mkDerivation {
     for p in ${lib.concatStringsSep " " programs}; do
       ${swiftToolchain}/bin/swiftc -target ${arch}-apple-macosx26.5 -sdk $W/MacOSX14.5.sdk -resource-dir $RES \
         -ld-path=${nativeLd}/bin/ld -Xcc -U__OPTIMIZE__ ${platdef} -swift-version 5 -parse-as-library \
-        -I $W/stage -I $W/stage/_FoundationCShims -F ${swiftFrameworks.dev}/System/Library/Frameworks -F ${swiftFoundationOverlay}/System/Library/Frameworks -Xlinker -dylib_file -Xlinker /System/Library/Frameworks/Combine.framework/Versions/A/Combine:${swiftFoundationOverlay}/System/Library/Frameworks/Combine.framework/Versions/A/Combine -F ${swiftui}/System/Library/Frameworks -Xcc -I${mesa}/usr/include -Xlinker -dylib_file -Xlinker /usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib -Xlinker -dylib_file -Xlinker /usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib -L $W/stage ${testSrc}/$p.swift -o $W/out/$p
+        -I $W/stage -I $W/stage/_FoundationCShims -F ${swiftFrameworks.dev}/System/Library/Frameworks -F ${swiftFoundationOverlay}/System/Library/Frameworks -Xlinker -dylib_file -Xlinker /System/Library/Frameworks/Combine.framework/Versions/A/Combine:${swiftFoundationOverlay}/System/Library/Frameworks/Combine.framework/Versions/A/Combine -F ${swiftui}/System/Library/Frameworks -F ${charts}/System/Library/Frameworks -Xcc -I${mesa}/usr/include -Xlinker -dylib_file -Xlinker /usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib -Xlinker -dylib_file -Xlinker /usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib -L $W/stage ${testSrc}/$p.swift -o $W/out/$p
     done
     runHook postBuild
   '';

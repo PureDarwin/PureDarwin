@@ -468,6 +468,8 @@ let
     swift-frameworks = pd.swiftFrameworks;
     # SwiftUI and AppIntents, which the minimal images already carry and SwiftUI apps link
     swiftui = pd.swiftui;
+    # Charts, Swift Charts over SwiftUI, which iTerm2 links
+    charts = pd.charts;
     appintents = pd.appintents;
     # CryptoKit.framework, the hash functions the Xcode toolchain links
     cryptokit = pd.cryptokit;
@@ -1660,6 +1662,7 @@ let
           pd.swiftFoundationOverlay
           pd.swiftFrameworks
           pd.swiftui
+          pd.charts
           pd.appintents
           pd.cryptokit
           pd.swiftSystem

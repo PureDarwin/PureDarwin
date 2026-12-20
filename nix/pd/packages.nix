@@ -1685,6 +1685,11 @@ in
     src = ../../src/Frameworks/SwiftUI;
     mesa = self.mesaNox;
   };
+  # Charts.framework, Swift Charts drawn with SwiftUI
+  charts = callPackage ../pkgs/apple/charts.nix {
+    src = ../../src/Frameworks/Charts;
+    mesa = self.mesaNox;
+  };
   swiftSupplemental = callPackage ../pkgs/apple/swift-supplemental.nix {
     overlaySrc = ../../src/Libraries/SwiftOverlays;
     supplementalSrc = ../../src/Libraries/SwiftSupplemental;
