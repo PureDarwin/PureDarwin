@@ -56,6 +56,18 @@ let
         in
           !isOsfmkImpl;
     };
+  # The frameworks built against the libSystem link stub (build.nix libSystemHeadersOnly) read their own
+  # directories whole and only the headers, scripts and .defs of everything else, so an edit to the code of
+  # libSystem, CoreFoundation or the kernel rebuilds none of them
+  implementationExts = osfmkImplExts ++ [ ".cxx" ".swift" ];
+  isImplementation = rel: builtins.any (ext: endsWith ext rel) implementationExts;
+  linkSideSource = name: own: headerSide:
+    let
+      ownSet = builtins.listToAttrs (map (n: { name = n; value = true; }) own);
+      underOwn = r: ownSet ? ${r} || (let d = dirOf r; in d != "." && underOwn d);
+    in
+    sourceWithExtraFilter name (own ++ headerSide)
+      (rel: type: type != "regular" || !(isImplementation rel) || underOwn rel);
   kernelSource = sourceWith "puredarwin-kernel-source" ([
     "projects"
     "src/Kernel/CMakeLists.txt"
@@ -200,11 +212,13 @@ let
     "src/Libraries/CoreServices"
     "src/Frameworks/CFNetwork"
   ];
-  securitySource = stripOsfmkImpl (sourceWith "puredarwin-security-source"
-    (libSystemSourcePaths ++ [
+  securitySource = linkSideSource "puredarwin-security-source"
+    [
       "src/Libraries/Security"
       "src/Libraries/libDER"
       "src/Libraries/CommonCrypto"
+    ]
+    (libSystemSourcePaths ++ [
       "src/Libraries/XPC/libxpc/include"
       # debugging.h includes <asl.h>
       "src/Libraries/syslog/libsystem_asl.tproj/include"
@@ -221,23 +235,28 @@ let
       # SecTask.c includes <IOKit/IOKitLib.h> and <bsm/libbsm.h>
       "src/Libraries/IOKit"
       "src/Libraries/libdarwin/pd-compat-include"
-    ]));
-  systemConfigurationSource = stripOsfmkImpl (sourceWith "puredarwin-systemconfiguration-source"
-    (libSystemSourcePaths ++ [
+    ]);
+  systemConfigurationSource = linkSideSource "puredarwin-systemconfiguration-source"
+    [
       "src/Libraries/SystemConfiguration"
       # configd links bootp's IPConfiguration plugin
       "src/Libraries/bootp"
+      # configd compiles the dnsinfo, nwi and libSystemConfiguration server sides
+      "src/Libraries/libSystemConfiguration"
+      "src/Libraries/CrashReporterClient"
+    ]
+    (libSystemSourcePaths ++ [
       # report_symptoms.c includes <SymptomReporter/SymptomReporter.h>
       "src/Libraries/SymptomReporter"
       # SCPreferences.h includes <Security/Security.h>, and
       # SCNetworkConfigurationPrivate.h <IOKit/IOKitLib.h>.
       "src/Libraries/Security"
       "src/Libraries/IOKit"
-      # SCNetworkInterface.c reads 802.1X config keys; ip_plugin.c reads
+      # SCNetworkInterface.c reads 802.1X config keys, ip_plugin.c reads
       # PPP link states.
       "src/Libraries/eap8021x"
       "src/Libraries/ppp"
-      # configd's session.c needs IOKit/IOReturn.h; SCNetworkInterface.c
+      # configd's session.c needs IOKit/IOReturn.h, SCNetworkInterface.c
       # and InterfaceNamer need the IONetworkingFamily headers.
       "src/Kernel/xnu/iokit"
       "src/Kernel/Extensions/Network/IONetworkingFamily/include"
@@ -245,8 +264,9 @@ let
       "src/Kernel/Extensions/Bus/IOSerialFamily/include"
       "src/Kernel/Extensions/USB/IOUSBFamily/include"
       "src/Libraries/dyld/upstream/include"
-    ]));
-  iokitCFSource = stripOsfmkImpl (sourceWith "puredarwin-iokitcf-source"
+    ]);
+  iokitCFSource = linkSideSource "puredarwin-iokitcf-source"
+    [ "src/Libraries/IOKit" ]
     (libSystemSourcePaths ++ [
       "src/Kernel/xnu/iokit"
       # IOHIDKeys.h and friends, shared between IOHIDLib and the kext. The
@@ -254,20 +274,22 @@ let
       "src/Kernel/Extensions/Input/IOHIDFamily/include"
       "src/Kernel/Extensions/Input/IOHIDFamily/IOHIDFamily"
       "src/Kernel/Extensions/Input/IOHIDFamily/IOHIDSystem/IOKit"
-    ]));
-  symptomReporterSource = stripOsfmkImpl (sourceWith "puredarwin-symptomreporter-source"
-    (libSystemSourcePaths ++ [
-      "src/Libraries/SymptomReporter"
-    ]));
+    ]);
+  symptomReporterSource = linkSideSource "puredarwin-symptomreporter-source"
+    [ "src/Libraries/SymptomReporter" ]
+    libSystemSourcePaths;
   protocolBufferSource = sourceWith "puredarwin-protocolbuffer-source" [
     "src/Libraries/ProtocolBuffer"
   ];
   wirelessDiagnosticsSource = sourceWith "puredarwin-wirelessdiagnostics-source" [
     "src/Libraries/WirelessDiagnostics"
   ];
-  diskArbitrationSource = stripOsfmkImpl (sourceWith "puredarwin-diskarbitration-source"
-    (libSystemSourcePaths ++ [
+  diskArbitrationSource = linkSideSource "puredarwin-diskarbitration-source"
+    [
       "src/Libraries/DiskArbitration"
+      "src/Libraries/CrashReporterClient"
+    ]
+    (libSystemSourcePaths ++ [
       # DAServer.defs imports <Security/Authorization.h>.
       "src/Libraries/Security"
       "src/Libraries/IOKit"
@@ -284,7 +306,7 @@ let
       "src/Libraries/libdarwin"
       "src/Libraries/architecture"
       "src/Libraries/libsystem_trace"
-    ]));
+    ]);
   objcSource = sourceWith "puredarwin-objc-source" [
     "src/Libraries/objc4"
     "src/Libraries/libunwind"

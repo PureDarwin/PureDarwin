@@ -1361,11 +1361,9 @@ EOF
       enableUserspace = false;
       installUserland = false;
       installKernel = false;
-      # No prebuiltLibSystem here: src/CMakeLists.txt treats a prebuilt
-      # libSystem and add_subdirectory(Libraries) as mutually exclusive
-      # branches, so passing one would leave the DiskArbitration target
-      # undefined. SystemConfiguration is built the same way for the same
-      # reason.
+      # the arm64 libSystem's link stub, src/Libraries configures only its headers
+      prebuiltLibSystem = libSystemArm64Build;
+      libSystemHeadersOnly = true;
       puredarwinArch = "arm64";
       inherit arm64CrossToolchain;
       extraCmakeFlags = [
@@ -1404,6 +1402,7 @@ EOF
   securityArm64Build = mkArm64Build ./pkgs/apple/security.nix {
     pname = "puredarwin-security-arm64";
     puredarwinArch = "arm64";
+    libSystem = libSystemArm64Build;
     inherit mkPureDarwinBuild arm64CrossToolchain;
     corefoundation = coreFoundationArm64Build;
     libobjc = libobjcArm64Build;
@@ -1420,6 +1419,7 @@ EOF
     else symptomReporterBuild.override {
       puredarwinArch = "arm64";
       inherit arm64CrossToolchain;
+      prebuiltLibSystem = libSystemArm64Build;
     };
   systemConfigurationArm64Build =
   let base = mkSystemConfigurationBuild {
@@ -1428,6 +1428,7 @@ EOF
     security = securityArm64Build;
     iokit = iokitArm64Build;
     symptomReporter = symptomReporterArm64Build;
+    libSystem = libSystemArm64Build;
   };
   in if base == null then null else base.override {
     puredarwinArch = "arm64";
@@ -1649,8 +1650,7 @@ EOF
     libobjc = libobjcArmv6Build;
     compilerRt = compilerRtArmv6Build;
   };
-  # No prebuiltLibSystem here: that takes the prebuilt_libsystem.cmake branch in
-  # src/CMakeLists.txt, which skips Libraries/ entirely and with it IOKitCF.
+  # keeps the base's prebuilt root, an archive links nothing against it
   iokitCFStaticArmv6Build = iokitCFStaticBuild.override {
     puredarwinArch = "armv6";
     compilerRt = compilerRtArmv6Build;

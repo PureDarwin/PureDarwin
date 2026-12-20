@@ -27,6 +27,8 @@ lib.makeScope pkgs.newScope (self:
   in
   shared // bridge // {
     inherit darwinCrossToolchain nativeLd;
+    # what the frameworks built with build.nix's libSystemHeadersOnly link against, the stub where there is one
+    libSystemForLink = if hasLinkStub then self.libSystemLink else self.libSystem;
   }
   # x86_64 recipes take their default triple, an explicit one here would still be the same value
   // lib.optionalAttrs (targetTriple != null) { inherit targetTriple; }

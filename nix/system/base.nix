@@ -7,10 +7,13 @@ let
   certificatesBundleBuild = pd.x86_64.certificates-bundle;
   opensslThreadsBuild = pd.x86_64.opensslThreads;
   securityBuild = pd.x86_64.security;
-  mkSystemConfigurationBuild = { corefoundation, libobjc, security, iokit, symptomReporter }:
+  mkSystemConfigurationBuild = { corefoundation, libobjc, security, iokit, symptomReporter, libSystem }:
     (mkPureDarwinBuild {
       pname = "puredarwin-systemconfiguration";
       src = systemConfigurationSource;
+      # libSystem's headers and link stub only, an edit to its code leaves this alone
+      prebuiltLibSystem = libSystem;
+      libSystemHeadersOnly = true;
       buildTargets = [ "SystemConfiguration" "configd" "bootplib_static" "ipconfiguration_static" "ipconfig" ];
       enableProjects = false;
       enableKernel = false;

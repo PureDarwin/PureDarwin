@@ -8,6 +8,8 @@
 , openssl
 , libz
 , libcxxDylib
+# headers and link stub only (build.nix libSystemHeadersOnly), the scope passes the stub where there is one
+, libSystem
 , perl
 , src
 , pname ? "puredarwin-security"
@@ -40,6 +42,8 @@ in
   enableUserspace = false;
   installUserland = false;
   installKernel = false;
+  prebuiltLibSystem = libSystem;
+  libSystemHeadersOnly = true;
   extraCmakeFlags = [
     "-DPUREDARWIN_ENABLE_SECURITY=ON"
     "-DPUREDARWIN_COREFOUNDATION_PREFIX=${corefoundation}"

@@ -2819,6 +2819,9 @@ in
             };
   diskArbitration = (self.mkPureDarwin {
                 pname = "puredarwin-diskarbitration";
+                # libSystem's headers and link stub only, an edit to its code leaves this alone
+                prebuiltLibSystem = self.libSystemForLink;
+                libSystemHeadersOnly = true;
                 src = self.diskArbitrationSource;
                 buildTargets = [ "DiskArbitration" "diskarbitrationd" ];
                 enableProjects = false;
@@ -2902,6 +2905,10 @@ in
               '';
   iokitCFStatic = (self.mkPureDarwin {
                 pname = "puredarwin-iokitcf-static";
+                # libSystem's headers only, an edit to its code leaves this alone. An archive links
+                # nothing, so the other architectures' overrides can keep this root
+                prebuiltLibSystem = self.libSystemForLink;
+                libSystemHeadersOnly = true;
                 src = self.iokitCFSource;
                 buildTargets = [ "IOKitCF" ];
                 enableProjects = false;
@@ -3071,6 +3078,9 @@ in
   screenshot = self.utilityApp { appName = "Screenshot"; appDir = "Screenshot"; installDir = "Applications/Utilities"; iconSvg = "screenshot.svg"; description = "PureDarwin Screenshot: capture the screen or a selection"; };
   symptomReporter = (self.mkPureDarwin {
                 pname = "puredarwin-symptomreporter";
+                # libSystem's headers and link stub only, an edit to its code leaves this alone
+                prebuiltLibSystem = self.libSystemForLink;
+                libSystemHeadersOnly = true;
                 src = self.symptomReporterSource;
                 buildTargets = [ "SymptomReporter" ];
                 enableProjects = false;
@@ -3099,6 +3109,7 @@ in
                 '';
               });
   systemConfiguration = self.mkSystemConfiguration {
+                libSystem = self.libSystemForLink;
                 corefoundation = self.corefoundation;
                 libobjc = self.libobjc;
                 security = self.security;
