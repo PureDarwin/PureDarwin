@@ -1,5 +1,5 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-// x86_64 probe for PDPolyglot: what the process sees about itself
+// Probe for PDPolyglot, built for either guest: what the process sees about itself
 #include <stdio.h>
 #include <sys/sysctl.h>
 #include <mach/mach_time.h>
@@ -24,6 +24,8 @@ int main(void) {
   long wall = (w1.tv_sec - w0.tv_sec) * 1000 + (w1.tv_usec - w0.tv_usec) / 1000;
 #if defined(__x86_64__)
   const char* arch = "x86_64";
+#elif defined(__arm64__)
+  const char* arch = "arm64";
 #else
   const char* arch = "other";
 #endif
