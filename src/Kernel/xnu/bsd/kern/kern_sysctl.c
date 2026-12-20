@@ -4328,8 +4328,8 @@ out:
 	return error;
 }
 
-#if CONFIG_ROSETTA || defined(__arm64__)
-/* PureDarwin: arm64 kernels without CONFIG_ROSETTA set P_TRANSLATED for PDPolyglot tasks */
+#if CONFIG_ROSETTA || defined(__arm64__) || defined(__x86_64__)
+/* PureDarwin: kernels without CONFIG_ROSETTA set P_TRANSLATED for PDPolyglot tasks */
 STATIC int
 sysctl_sysctl_translated(
 	__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, __unused struct sysctl_req *req)

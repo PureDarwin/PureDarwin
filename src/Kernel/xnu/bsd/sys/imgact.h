@@ -159,7 +159,7 @@ struct image_params {
 #define IMGPF_HARDENED_HEAP     0x00008000      /* enable hardened-heap for the process */
 #define IMGPF_ROSETTA           0x10000000      /* load rosetta runtime */
 #define IMGPF_ALT_ROSETTA       0x20000000      /* load alternative rosetta runtime */
-#define IMGPF_PDPOLYGLOT        0x40000000      /* PureDarwin: x86_64 image handed to the PDPolyglot runtime */
+#define IMGPF_PDPOLYGLOT        0x40000000      /* PureDarwin: foreign-arch image handed to the PDPolyglot runtime */
 #define IMGPF_NOJOP             0x80000000
 
 #if __x86_64__

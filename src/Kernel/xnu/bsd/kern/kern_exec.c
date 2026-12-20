@@ -736,13 +736,19 @@ exec_shell_imgact(struct image_params *imgp)
 	return -3;
 }
 
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__x86_64__)
 /*
- * PureDarwin PDPolyglot: with the pdpolyglot=1 boot-arg, an x86_64 Mach-O that no
- * arm64 slice can stand in for is run by the translator, the way a "#!" script
- * is run by its interpreter: argv becomes [runtime, path, argv[1..]].
+ * PureDarwin PDPolyglot: with the pdpolyglot=1 boot-arg, a Mach-O for the other
+ * architecture (x86_64 on arm64 kernels, arm64 on x86_64 kernels) that no host
+ * slice can stand in for is run by the translator, the way a "#!" script is run
+ * by its interpreter: argv becomes [runtime, path, argv[1..]].
  */
 #define PDPOLYGLOT_RUNTIME_PATH "/usr/libexec/pdpolyglot/runtime"
+#if defined(__arm64__)
+#define PDPOLYGLOT_GUEST_CPUTYPE CPU_TYPE_X86_64
+#else
+#define PDPOLYGLOT_GUEST_CPUTYPE CPU_TYPE_ARM64
+#endif
 
 static int pdpolyglot_enabled = -1;
 
@@ -754,14 +760,14 @@ pdpolyglot_redirect(struct image_params *imgp)
 		pdpolyglot_enabled = (PE_parse_boot_argn("pdpolyglot", &arg, sizeof(arg)) && arg != 0) ? 1 : 0;
 	}
 	if (!pdpolyglot_enabled ||
-	    imgp->ip_origcputype != CPU_TYPE_X86_64 ||
+	    imgp->ip_origcputype != PDPOLYGLOT_GUEST_CPUTYPE ||
 	    (imgp->ip_flags & IMGPF_INTERPRET) != 0) {
 		return false;
 	}
 
 	imgp->ip_flags |= IMGPF_INTERPRET | IMGPF_PDPOLYGLOT;
 	imgp->ip_interp_sugid_fd = -1;
-	/* the runtime is graded as a fresh arm64 image */
+	/* the runtime is graded as a fresh host image */
 	imgp->ip_origcputype = 0;
 	imgp->ip_origcpusubtype = 0;
 	strlcpy(imgp->ip_interp_buffer, PDPOLYGLOT_RUNTIME_PATH, sizeof(imgp->ip_interp_buffer));
@@ -770,7 +776,7 @@ pdpolyglot_redirect(struct image_params *imgp)
 	exec_save_path(imgp, CAST_USER_ADDR_T(imgp->ip_interp_buffer), UIO_SYSSPACE, NULL);
 	return true;
 }
-#endif /* __arm64__ */
+#endif /* __arm64__ || __x86_64__ */
 
 
 
@@ -2052,12 +2058,12 @@ exec_mach_imgact(struct image_params *imgp)
 grade:
 	if (!grade_binary(imgp->ip_origcputype, imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK,
 	    imgp->ip_origcpusubtype & CPU_SUBTYPE_MASK, TRUE)) {
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__x86_64__)
 		if (pdpolyglot_redirect(imgp)) {
 			error = -3;
 			goto bad;
 		}
-#endif /* __arm64__ */
+#endif /* __arm64__ || __x86_64__ */
 		error = EBADARCH;
 		goto bad;
 	}
@@ -2356,7 +2362,7 @@ grade:
 	} else if (p->p_flag & P_TRANSLATED) {
 		OSBitAndAtomic(~P_TRANSLATED, &p->p_flag);
 	}
-#elif defined(__arm64__)
+#elif defined(__arm64__) || defined(__x86_64__)
 	if (imgp->ip_flags & IMGPF_PDPOLYGLOT) {
 		OSBitOrAtomic(P_TRANSLATED, &p->p_flag);
 	} else if (p->p_flag & P_TRANSLATED) {
