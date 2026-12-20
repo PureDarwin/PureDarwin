@@ -8,8 +8,9 @@ if(PUREDARWIN_ENABLE_KERNEL)
     add_subdirectory(Kernel)
 endif()
 
-# The prebuilt case is handled at the top level, before tools/ is added.
-if(NOT PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT AND PUREDARWIN_ENABLE_LIBRARIES)
+# The prebuilt case is handled at the top level, before tools/ is added. Against a
+# prebuilt libSystem, Libraries is only configured in its headers-only mode.
+if(PUREDARWIN_ENABLE_LIBRARIES AND (NOT PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT OR PUREDARWIN_LIBSYSTEM_HEADERS_ONLY))
     add_subdirectory(Libraries)
 endif()
 

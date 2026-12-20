@@ -6,6 +6,10 @@ target_include_directories(libplatform_headers INTERFACE ${CMAKE_CURRENT_SOURCE_
 add_library(libplatform_private_headers INTERFACE)
 target_include_directories(libplatform_private_headers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/private)
 
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    return()
+endif()
+
 # Static archive of the freestanding libplatform routines dyld needs when linked
 # -nostdlib: the string/mem primitives (memcpy/memset/memmove/strlen/strcmp/...),
 # the _simple_* buffered-I/O helpers, OSAtomic, and os_unfair_lock. Arch-specific

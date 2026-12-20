@@ -52,6 +52,8 @@
 , installLibSystem ? false
 , installBaseSystem ? false
 , prebuiltLibSystem ? null
+# configure src/Libraries with only libSystem's header targets, linking prebuiltLibSystem
+, libSystemHeadersOnly ? false
 , xnuKernelConfig ? "RELEASE"
 , xorgDriverIncludes ? null
 , extraCmakeFlags ? [ ]
@@ -222,6 +224,7 @@ EOF
       -DPUREDARWIN_TCC_SOURCE=${tinycc.src} \
       ${lib.optionalString (xorgDriverIncludes != null) "-DPUREDARWIN_XORG_INCLUDE_DIRS=${lib.escapeShellArg (lib.concatStringsSep ";" xorgDriverIncludes)}"} \
       ${lib.optionalString (prebuiltLibSystem != null) "-DPUREDARWIN_PREBUILT_LIBSYSTEM_ROOT=${prebuiltLibSystem}"} \
+      ${lib.optionalString libSystemHeadersOnly "-DPUREDARWIN_LIBSYSTEM_HEADERS_ONLY=ON"} \
       ${lib.optionalString (corecryptoSrc != null) "-DPD_CORECRYPTO_DIR=${corecryptoSrc}"} \
       ${lib.optionalString (installKernel || installKexts) ''"-DCMAKE_MODULE_LINKER_FLAGS=-Wl,-oso_prefix,$PWD/"''} \
       ${lib.concatStringsSep " \\\n      " extraCmakeFlags}

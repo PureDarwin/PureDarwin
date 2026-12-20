@@ -4,6 +4,10 @@ target_include_directories(libmalloc_headers INTERFACE include)
 add_library(libmalloc_private_headers INTERFACE)
 target_include_directories(libmalloc_private_headers INTERFACE private)
 
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    return()
+endif()
+
 add_library(libmalloc_static STATIC EXCLUDE_FROM_ALL
     src/malloc.c
     src/malloc_common.c

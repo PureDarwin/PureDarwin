@@ -10,6 +10,27 @@ if(PUREDARWIN_KEXTS_ONLY)
     return()
 endif()
 
+# The frameworks built against a prebuilt libSystem: libSystem's header targets, the small libraries they
+# compile in, and themselves. The rest of the tree is libSystem's own code, which comes prebuilt
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    set(_puredarwin_header_only_dirs AvailabilityVersions architecture clang_bootstrap libSystem)
+    if(PUREDARWIN_ENABLE_SYSTEMCONFIGURATION OR PUREDARWIN_ENABLE_DISKARBITRATION)
+        list(APPEND _puredarwin_header_only_dirs CrashReporterClient)
+    endif()
+    if(PUREDARWIN_ENABLE_SECURITY)
+        list(APPEND _puredarwin_header_only_dirs libDER)
+    endif()
+    # these return early unless their own PUREDARWIN_ENABLE_ option is on
+    list(APPEND _puredarwin_header_only_dirs bootp SystemConfiguration Security DiskArbitration SymptomReporter)
+    if(PUREDARWIN_ENABLE_IOKITCF)
+        list(APPEND _puredarwin_header_only_dirs IOKit)
+    endif()
+    foreach(_puredarwin_library_dir ${_puredarwin_header_only_dirs})
+        add_subdirectory("${_puredarwin_library_dir}")
+    endforeach()
+    return()
+endif()
+
 foreach(_puredarwin_library_dir
     AvailabilityVersions
     architecture

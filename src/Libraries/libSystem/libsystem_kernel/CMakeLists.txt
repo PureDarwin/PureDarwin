@@ -79,7 +79,12 @@ target_include_directories(libsystem_kernel_private_headers INTERFACE private_in
 
 # END INTERFACE DEFINITION
 
-add_darwin_static_library(libsystem_kernel_static)
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    # against a prebuilt libSystem only the public MIG headers are made here, from the same flags, nothing is compiled
+    add_darwin_object_library(libsystem_kernel_static)
+else()
+    add_darwin_static_library(libsystem_kernel_static)
+endif()
 
 # The Darwin cross toolchain deliberately uses -nostdinc. Keep the SDK's
 # generated MIG headers available explicitly; mach_interface.h includes them
@@ -90,6 +95,7 @@ target_include_directories(libsystem_kernel_static PRIVATE
 # This product should be called libsystem_kernel.a and should be placed in /usr/local/lib/{dyld,system,loaderd,dyld_stub}
 set_target_properties(libsystem_kernel_static PROPERTIES OUTPUT_NAME "system_kernel")
 
+if(NOT PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
 target_sources(libsystem_kernel_static PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/syscalls.a
 
@@ -223,6 +229,7 @@ target_sources(libsystem_kernel_static PRIVATE
     os/alloc_once.c
     os/log_data.c
 )
+endif()
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/public_include/servers)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach)
@@ -258,7 +265,10 @@ if(PUREDARWIN_USE_LD64_LLD)
     target_compile_definitions(libsystem_kernel_static PRIVATE PD_LD64LLD_WEAK_LIBC_FUNCPTR)
 endif()
 
-target_link_libraries(libsystem_kernel_static PRIVATE xnu_private_headers libsystem_kernel_private_headers libsyscall_traps)
+target_link_libraries(libsystem_kernel_static PRIVATE xnu_private_headers libsystem_kernel_private_headers)
+if(NOT PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    target_link_libraries(libsystem_kernel_static PRIVATE libsyscall_traps)
+endif()
 target_link_libraries(libsystem_kernel_static PUBLIC xnu_headers pthread_common_headers AvailabilityHeaders)
 
 # Public header generation (no source files here due to macro definition issues)
@@ -286,6 +296,40 @@ mig(mach/thread_act.defs INCLUDES_FROM_TARGET libsystem_kernel_static USER_HEADE
 mig(mach/vm_map.defs INCLUDES_FROM_TARGET libsystem_kernel_static USER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/vm_map.h NOVOUCHERS)
 
 mig(mach/servers/netname.defs INCLUDES_FROM_TARGET libsystem_kernel_static USER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/public_include/servers/netname.h NOVOUCHERS)
+
+set(_libsystem_kernel_public_mig_headers
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_priv.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply_server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc_server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_exc_server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/notify_server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_object_default_server.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_priv.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_security.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/lock_set.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_host.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_port.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_voucher.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_vm.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_entry.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor_set.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/task.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/thread_act.h
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/vm_map.h
+
+    ${CMAKE_CURRENT_BINARY_DIR}/public_include/servers/netname.h
+)
+# As sources so they are generated before the C files that include them. Public headers are just headers.
+target_sources(libsystem_kernel_static PRIVATE ${_libsystem_kernel_public_mig_headers})
+set_source_files_properties(${_libsystem_kernel_public_mig_headers} PROPERTIES HEADER_FILE_ONLY TRUE)
+
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    return()
+endif()
 
 # Pass NODEFINES to build 'internal' copies of these MIG files. See scripts/mach_install_mig.sh for info.
 mig(mach/clock.defs INCLUDES_FROM_TARGET libsystem_kernel_static NODEFINES TRUE USER_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/clock.c USER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/clock.h NOVOUCHERS)
@@ -368,68 +412,10 @@ target_sources(libsystem_kernel_static PRIVATE
     wrappers/system-version-compat.c  # __system_version_compat_{check_path_suffix,open_shim}
 )
 
-# We need to add these as sources to ensure they're built before the c files below,
-#   as they are generated dependencies. It's a bit messy, but it all works out just fine.
-target_sources(libsystem_kernel_static PRIVATE
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_priv.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_exc_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/notify_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_object_default_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_priv.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_security.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/lock_set.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_host.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_port.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_voucher.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_vm.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_entry.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor_set.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/task.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/thread_act.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/vm_map.h
-
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/servers/netname.h
-)
-
 # Libsyscall's bcopy is a hidden internal helper. Merged into one libSystem it
 # would claim the name and hide libc's public bcopy, so give it its own.
 set_source_files_properties(wrappers/string/memcpy.c
     PROPERTIES COMPILE_DEFINITIONS bcopy=_libkernel_bcopy)
-
-# Public headers are just headers
-set_source_files_properties(
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_priv.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/clock_reply_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_exc_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/notify_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_object_default_server.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/exc.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_priv.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/host_security.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/lock_set.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_host.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_port.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_voucher.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/mach_vm.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/memory_entry.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/processor_set.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/task.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/thread_act.h
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/mach/vm_map.h
-
-    ${CMAKE_CURRENT_BINARY_DIR}/public_include/servers/netname.h
-    PROPERTIES HEADER_FILE_ONLY TRUE
-)
 
 # Ensure public headers are built before corresponding source files
 set_source_files_properties(

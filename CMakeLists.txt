@@ -156,6 +156,11 @@ if(PUREDARWIN_ENABLE_PROJECTS)
         add_subdirectory(projects)
     endif()
 endif()
+# src/Libraries with libSystem's header targets only, it links the prebuilt libSystem
+option(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY "Configure src/Libraries against a prebuilt libSystem" OFF)
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY AND NOT PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT)
+    message(FATAL_ERROR "PUREDARWIN_LIBSYSTEM_HEADERS_ONLY needs PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT")
+endif()
 # At this scope rather than in src/, so that the link options it adds for the
 # libdyld reexport reach tools/ as well.
 if(PUREDARWIN_PREBUILT_LIBSYSTEM_ROOT)

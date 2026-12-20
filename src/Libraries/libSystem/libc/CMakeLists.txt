@@ -55,7 +55,9 @@ target_include_directories(libc_headers_gen_private INTERFACE
 install(DIRECTORY ${libc_headers_dir}/usr/include DESTINATION usr COMPONENT DeveloperTools)
 install(FILES include/MacTypes.h DESTINATION usr/include COMPONENT DeveloperTools)
 
-add_subdirectory(libm/openlibm)
+if(NOT PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    add_subdirectory(libm/openlibm)
+endif()
 
 # pd-compat-include holds headers we hand-wrote (real Apple's makeheaders.pl
 # script above never generates them, since they don't exist upstream) that
@@ -109,6 +111,11 @@ target_include_directories(libc_private_headers INTERFACE ${libc_headers_dir}/us
 target_include_directories(libc_kernel_headers INTERFACE ${libc_headers_dir}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders)
 
 # END HEADER INTERFACE
+
+# against a prebuilt libSystem only the headers above are needed
+if(PUREDARWIN_LIBSYSTEM_HEADERS_ONLY)
+    return()
+endif()
 
 add_darwin_static_library(libc_static)
 if(PUREDARWIN_ARCH STREQUAL "arm64" OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
