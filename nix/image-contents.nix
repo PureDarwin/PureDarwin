@@ -1188,7 +1188,8 @@ let
       } ''
         mkdir -p root/EFI/BOOT $out
         cp ${kcArm64Sdm670Build}/kernel root/EFI/BOOT/kernel
-        printf '%s' ${lib.escapeShellArg "-v debug=0x218 -nogzalloc_mode keepsyms=1 rd=md0 hid-legacy-shim=1"} > root/EFI/BOOT/boot-args.txt
+        # gopconsole: the kernel log follows the loader's on the splash framebuffer, the uart needs a usb-c debug cable
+        printf '%s' ${lib.escapeShellArg "-v debug=0x218 -nogzalloc_mode keepsyms=1 rd=md0 hid-legacy-shim=1 gopconsole=1"} > root/EFI/BOOT/boot-args.txt
         gzip -9n < ${ramdiskArm64Sdm670Build}/ramdisk.img > root/ramdisk.img.gz
         (cd root && find EFI ramdisk.img.gz | sort | cpio -o -H newc --reproducible --quiet) > initrd.cpio
         # the sdm670 loader: its Image header says text_offset 0x80000, the 3a's ABL refuses a boot image whose
