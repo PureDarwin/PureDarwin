@@ -1,5 +1,5 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, libSystem, libobjc, corefoundation, pdsurface, coregraphics
-, appleSdk, src ? ../../../src/Userspace/cg-screen-demo
+, appleSdk, src ? ../../../src/Userspace/Tests/cg-screen-demo
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 stdenv.mkDerivation {

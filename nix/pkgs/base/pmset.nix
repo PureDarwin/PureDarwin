@@ -15,7 +15,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-pmset";
   version = "0.1";
 
-  src = ../../../src/Userspace/pmset;
+  src = ../../../src/Userspace/CLI/System/pmset;
 
   dontConfigure = true;
 

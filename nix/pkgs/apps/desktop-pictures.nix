@@ -3,7 +3,7 @@
 { lib, runCommand, python3, width ? 2560, height ? 1600 }:
 
 let
-  dir = ../../../src/Userspace/Dock/DesktopPictures;
+  dir = ../../../src/Userspace/Argon/Dock/DesktopPictures;
 in
 runCommand "puredarwin-desktop-pictures" {
   nativeBuildInputs = [ (python3.withPackages (p: [ p.pillow p.numpy ])) ];

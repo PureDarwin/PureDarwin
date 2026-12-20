@@ -16,7 +16,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-ioreg";
   version = "0.1";
 
-  src = ../../../src/Userspace/ioreg;
+  src = ../../../src/Userspace/CLI/System/ioreg;
 
   dontConfigure = true;
 

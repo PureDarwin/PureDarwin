@@ -394,7 +394,7 @@ in
     appleSdk = pkgs.appleSdk;
   };
   libutilDylib = callPackage ../pkgs/base/libutil-dylib.nix {
-    src = ../../src/Userspace/gpt/compat;
+    src = ../../src/Userspace/CLI/Disk/gpt/compat;
     appleSdk = pkgs.appleSdk;
   };
   liblzmaDylib = callPackage ../pkgs/base/dylib-from-static.nix {
@@ -556,7 +556,7 @@ in
     appleSdk = pkgs.appleSdk;
   };
   calculator = callPackage ../pkgs/apps/calculator.nix {
-    src = ../../src/Userspace/Calculator;
+    src = ../../src/Userspace/Argon/Calculator;
     appleSdk = pkgs.appleSdk;
     librsvg = pkgs.librsvg;
   };
@@ -578,7 +578,7 @@ in
     src = ../../tests/o2gles;
   };
   cg-screen-demo = callPackage ../pkgs/apps/cg-screen-demo.nix {
-    src = ../../src/Userspace/cg-screen-demo;
+    src = ../../src/Userspace/Tests/cg-screen-demo;
     appleSdk = pkgs.appleSdk;
   };
   cocoa = callPackage ../pkgs/apple/cocoa.nix {
@@ -628,7 +628,7 @@ in
     librsvg = pkgs.librsvg;
     desktopPictures = pkgs.callPackage ../pkgs/apps/desktop-pictures.nix { };
     libjpeg = pkgs.libjpeg;
-    src = ../../src/Userspace/Dock;
+    src = ../../src/Userspace/Argon/Dock;
     appleSdk = pkgs.appleSdk;
   };
   dxvk = callPackage ../pkgs/apps/dxvk.nix {
@@ -715,7 +715,7 @@ in
   };
   finder = callPackage ../pkgs/apps/finder.nix {
     librsvg = pkgs.librsvg;
-    src = ../../src/Userspace/Finder;
+    src = ../../src/Userspace/Argon/Finder;
     appleSdk = pkgs.appleSdk;
   };
   flex = callPackage ../pkgs/base/flex.nix {
@@ -805,12 +805,12 @@ in
     compilerRt = null;
   };
   appinstall = callPackage ../pkgs/apps/appinstall.nix {
-    src = ../../src/Userspace/AppInstall;
+    src = ../../src/Userspace/Argon/AppInstall;
     appleSdk = pkgs.appleSdk;
     fetchFromGitHub = pkgs.fetchFromGitHub;
   };
   installer = callPackage ../pkgs/apps/installer.nix {
-    src = ../../src/Userspace/Installer;
+    src = ../../src/Userspace/Argon/Installer;
     appleSdk = pkgs.appleSdk;
     librsvg = pkgs.librsvg;
   };
@@ -1375,16 +1375,16 @@ in
   };
   # pdaccounts.c as /usr/lib/libpdaccounts.dylib, the dslocal password check sshd shares with loginwindow
   libpdaccounts = callPackage ../pkgs/apps/libpdaccounts.nix {
-    src = ../../src/Userspace/loginwindow;
+    src = ../../src/Userspace/Argon/loginwindow;
     appleSdk = pkgs.appleSdk;
   };
   loginwindow = callPackage ../pkgs/apps/loginwindow.nix {
-    src = ../../src/Userspace/loginwindow;
+    src = ../../src/Userspace/Argon/loginwindow;
     appleSdk = pkgs.appleSdk;
   };
   # the fingerprint service and its reader backends, tested on the build host
   fingerprintd = callPackage ../pkgs/apps/fingerprintd.nix {
-    src = ../../src/Userspace/fingerprintd;
+    src = ../../src/Userspace/Daemons/fingerprintd;
     appleSdk = pkgs.appleSdk;
     ldid = pkgs.ldid;
     openssl = pkgs.openssl;
@@ -1392,7 +1392,7 @@ in
   };
   menubar = callPackage ../pkgs/apps/menubar.nix {
     librsvg = pkgs.librsvg;
-    src = ../../src/Userspace/MenuBar;
+    src = ../../src/Userspace/Argon/MenuBar;
     appleSdk = pkgs.appleSdk;
   };
   metal-apple-samples = callPackage ../pkgs/gpu/metal-apple-samples.nix {
@@ -1478,7 +1478,7 @@ in
     perl = pkgs.perl;
   };
   pcmplay = callPackage ../pkgs/apple/pcmplay.nix {
-    src = ../../src/Userspace/pcmplay;
+    src = ../../src/Userspace/Tests/pcmplay;
   };
   pcre2 = callPackage ../pkgs/x11/xorg-cross-lib.nix {
     pname = "puredarwin-pcre2";
@@ -1518,7 +1518,7 @@ in
   };
   pddecor = callPackage ../pkgs/apps/pddecor.nix {
     waylandScanner = pkgs.wayland-scanner;
-    src = ../../src/Userspace/pddecor;
+    src = ../../src/Userspace/Argon/pddecor;
     protocol = ../../src/ThirdParty/neuswc/protocol/pd-decoration-v1.xml;
     appleSdk = pkgs.appleSdk;
   };
@@ -1531,11 +1531,11 @@ in
   };
   pdnvvk = callPackage ../pkgs/gpu/pdnvvk.nix { };
   displaymode = callPackage ../pkgs/apps/displaymode.nix {
-    src = ../../src/Userspace/displaymode;
+    src = ../../src/Userspace/CLI/System/displaymode;
     appleSdk = pkgs.appleSdk;
   };
   pdres = callPackage ../pkgs/apps/pdres.nix {
-    src = ../../src/Userspace/pdres;
+    src = ../../src/Userspace/CLI/System/pdres;
     appleSdk = pkgs.appleSdk;
   };
   pdsurface = callPackage ../pkgs/x11/pdsurface.nix {
@@ -1578,7 +1578,7 @@ in
   };
   settings = callPackage ../pkgs/apps/settings.nix {
     librsvg = pkgs.librsvg;
-    src = ../../src/Userspace/Settings;
+    src = ../../src/Userspace/Argon/Settings;
     appleSdk = pkgs.appleSdk;
   };
   shared-mime-info = callPackage ../pkgs/base/shared-mime-info.nix {
@@ -1696,7 +1696,7 @@ in
     python3 = pkgs.python3;
   };
   system-information = callPackage ../pkgs/apps/system-information.nix {
-    src = ../../src/Userspace/SystemInformation;
+    src = ../../src/Userspace/Argon/SystemInformation;
     appleSdk = pkgs.appleSdk;
   };
   systemFonts = callPackage ../pkgs/base/system-fonts.nix { };
@@ -1705,7 +1705,7 @@ in
     appleSdk = pkgs.appleSdk;
   };
   terminal = callPackage ../pkgs/apps/terminal.nix {
-    src = ../../src/Userspace/Terminal;
+    src = ../../src/Userspace/Argon/Terminal;
     appleSdk = pkgs.appleSdk;
     librsvg = pkgs.librsvg;
   };
@@ -2299,7 +2299,7 @@ in
   };
   neuswc = callPackage ../pkgs/wayland/neuswc.nix {
     libdrm = null;
-    pdwmSource = ../../src/Userspace/pdwm/pdwm.c;
+    pdwmSource = ../../src/Userspace/Argon/pdwm/pdwm.c;
     freetype = self.freetype2;
     mesaNox = self.mesa;
     xkbcommon = self.xkbcommonNoxBuild;
@@ -2415,8 +2415,8 @@ in
   };
   # the minimal built-in browser, compiled against the same libraries webkitgtk was
   web = callPackage ../pkgs/apps/web.nix {
-    src = ../../src/Userspace/Web;
-    icon = ../../src/Userspace/Dock/Resources/web.svg;
+    src = ../../src/Userspace/Argon/Web;
+    icon = ../../src/Userspace/Argon/Dock/Resources/web.svg;
     webkitgtk = self.webkitgtk;
     deps = self.webkitgtk.buildInputs;
     appleSdk = pkgs.appleSdk;
@@ -2779,11 +2779,11 @@ in
               '';
   activity = self.utilityApp { appName = "Activity"; appDir = "Activity"; installDir = "Applications/Utilities"; iconSvg = "activity.svg"; description = "PureDarwin Activity: processes, cores and memory"; };
   argon-session = pkgs.runCommand "puredarwin-argon-session" { meta.license = [ lib.licenses.mpl20 lib.licenses.bsd2 ]; } ''
-                install -Dm755 ${../../src/Userspace/argon-session/argon-session} \
+                install -Dm755 ${../../src/Userspace/Argon/argon-session/argon-session} \
                   $out/usr/libexec/argon-session
-                install -Dm644 ${../../src/Userspace/argon-session/org.puredarwin.argon.plist} \
+                install -Dm644 ${../../src/Userspace/Argon/argon-session/org.puredarwin.argon.plist} \
                   $out/System/Library/LaunchDaemons/org.puredarwin.argon.plist
-                install -Dm755 ${../../src/Userspace/argon-session/pd-user-session} \
+                install -Dm755 ${../../src/Userspace/Argon/argon-session/pd-user-session} \
                   $out/usr/libexec/pd-user-session
               '';
   cctools = self.mkPureDarwin {
@@ -3053,7 +3053,7 @@ in
                   mkdir -p $out/usr/lib $out/include
                   ar=${self.darwinCrossToolchain}/bin/x86_64-apple-darwin20.4-ar
                   mkdir -p repack && ( cd repack && \
-                    "$ar" x ../build-nix/src/Userspace/pd-virgl-shim/libpd_virgl_shim.a )
+                    "$ar" x ../build-nix/src/Userspace/Graphics/pd-virgl-shim/libpd_virgl_shim.a )
                   ${self.darwinCrossToolchain}/bin/x86_64-apple-darwin20.4-clang \
                     -dynamiclib -fuse-ld=${self.nativeLd}/bin/ld -nostdlib \
                     -L${self.libSystem}/usr/lib \
@@ -3151,14 +3151,14 @@ in
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.ldid ];
               postInstall = (old.postInstall or "") + ''
                 # the bond gate's test, on the build host: a failure fails the build
-                ${pkgs.stdenv.cc}/bin/cc -std=c11 -I ${../../tests/pdbluetoothd} -I ${../../src/Userspace/pdbluetoothd} \
-                  ${../../tests/pdbluetoothd/bondgate_test.c} ${../../src/Userspace/pdbluetoothd/bondgate.c} -o bondgate_test
+                ${pkgs.stdenv.cc}/bin/cc -std=c11 -I ${../../tests/pdbluetoothd} -I ${../../src/Userspace/Daemons/pdbluetoothd} \
+                  ${../../tests/pdbluetoothd/bondgate_test.c} ${../../src/Userspace/Daemons/pdbluetoothd/bondgate.c} -o bondgate_test
                 ./bondgate_test
-                d=build-nix/src/Userspace/pdbluetoothd
+                d=build-nix/src/Userspace/Daemons/pdbluetoothd
                 install -Dm755 "$(find $d -type f -name pdbluetoothd -perm -0100 | head -n 1)" $out/usr/sbin/pdbluetoothd
-                ldid -S${../../src/Userspace/pdbluetoothd/pdbluetoothd.entitlements} $out/usr/sbin/pdbluetoothd
+                ldid -S${../../src/Userspace/Daemons/pdbluetoothd/pdbluetoothd.entitlements} $out/usr/sbin/pdbluetoothd
                 install -Dm755 "$(find $d -type f -name btutil -perm -0100 | head -n 1)" $out/usr/bin/btutil
-                install -Dm644 ${../../src/Userspace/pdbluetoothd/org.puredarwin.pdbluetoothd.plist} \
+                install -Dm644 ${../../src/Userspace/Daemons/pdbluetoothd/org.puredarwin.pdbluetoothd.plist} \
                   $out/System/Library/LaunchDaemons/org.puredarwin.pdbluetoothd.plist
                 install -Dm644 ${self.nimbleSrc}/LICENSE $out/usr/share/doc/pdbluetoothd/LICENSE.nimble
                 install -Dm644 ${self.nimbleSrc}/NOTICE $out/usr/share/doc/pdbluetoothd/NOTICE.nimble
@@ -3192,7 +3192,7 @@ in
               # the kernel only takes an aux KC from a process holding this entitlement
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.ldid ];
               postInstall = (old.postInstall or "") + ''
-                ldid -S${../../src/Userspace/pdkext/pdkext.entitlements} "$out"/usr/sbin/pdkext
+                ldid -S${../../src/Userspace/CLI/System/pdkext/pdkext.entitlements} "$out"/usr/sbin/pdkext
                 # lspci's vendor and device names. pci.ids is BSD-3-Clause OR GPL-2.0-or-later, shipped under BSD-3
                 install -Dm644 ${pkgs.hwdata}/share/hwdata/pci.ids "$out"/usr/share/misc/pci.ids
               '';

@@ -4,7 +4,7 @@
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , iokit
 
-, src ? ../../../src/Userspace/SystemInformation
+, src ? ../../../src/Userspace/Argon/SystemInformation
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 stdenv.mkDerivation {

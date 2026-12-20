@@ -210,7 +210,7 @@ stdenv.mkDerivation {
     ${if librsvg != null then ''
     # the folder icons NSWorkspace answers with, Trenta artwork rasterised once here
     for icon in folder user-home user-desktop folder-documents folder-download; do
-      ${librsvg}/bin/rsvg-convert -w 64 -h 64 ${../../../src/Userspace/Finder/Resources}/$icon.svg \
+      ${librsvg}/bin/rsvg-convert -w 64 -h 64 ${../../../src/Userspace/Argon/Finder/Resources}/$icon.svg \
         -o "$frameworkDir/Versions/A/Resources/Trenta-$icon.png"
     done
     # the generic application icon and the caution badge NSAlert draws over it

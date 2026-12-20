@@ -8,7 +8,7 @@ ARCHS    = x86_64
 MINOS    = 11.0
 SDK     := $(shell xcrun --show-sdk-path)
 KEXTSRC  = ..
-UTILSRC  = ../../../../../Userspace/ext4util
+UTILSRC  = ../../../../../Userspace/CLI/Disk/ext4util
 OUT      = build
 
 ARCHFLAGS = $(foreach a,$(ARCHS),-arch $(a))

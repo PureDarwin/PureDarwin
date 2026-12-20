@@ -13,7 +13,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-amdcs";
   version = "0.1";
 
-  src = ../../../src/Userspace/amdcs;
+  src = ../../../src/Userspace/Tests/amdcs;
   dontConfigure = true;
 
   buildPhase = ''

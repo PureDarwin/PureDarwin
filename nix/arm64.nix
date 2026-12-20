@@ -545,14 +545,14 @@ EOF
     iokit = iokitArm64Build;
     wayland = waylandArm64Build;
     waylandScanner = pkgs.wayland-scanner;
-    src = ../src/Userspace/pddecor;
+    src = ../src/Userspace/Argon/pddecor;
     protocol = ../src/ThirdParty/neuswc/protocol/pd-decoration-v1.xml;
   } // argonAppDeps);
   dockMsmArm64Build = mkArm64Build ./pkgs/apps/dock.nix ({
     librsvg = pkgs.librsvg;
     desktopPictures = pkgs.callPackage ./pkgs/apps/desktop-pictures.nix { };
     libjpeg = pkgs.libjpeg;
-    src = ../src/Userspace/Dock;
+    src = ../src/Userspace/Argon/Dock;
   } // argonAppDeps);
   # CoreAudio and AudioToolbox, the menubar's volume control links them
   audiotoolboxArm64Build = pdArm64.audiotoolbox;
@@ -560,20 +560,20 @@ EOF
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
     audiotoolbox = audiotoolboxArm64Build;
-    src = ../src/Userspace/MenuBar;
+    src = ../src/Userspace/Argon/MenuBar;
   } // argonAppDeps);
   terminalMsmArm64Build = mkArm64Build ./pkgs/apps/terminal.nix ({
-    src = ../src/Userspace/Terminal;
+    src = ../src/Userspace/Argon/Terminal;
   } // argonAppDeps);
   finderMsmArm64Build = mkArm64Build ./pkgs/apps/finder.nix ({
     librsvg = pkgs.librsvg;
-    src = ../src/Userspace/Finder;
-    appinstallSrc = ../src/Userspace/AppInstall;
+    src = ../src/Userspace/Argon/Finder;
+    appinstallSrc = ../src/Userspace/Argon/AppInstall;
     security = securityArm64Build;
   } // argonAppDeps);
   calculatorMsmArm64Build = mkArm64Build ./pkgs/apps/calculator.nix ({
     iokit = iokitArm64Build;
-    src = ../src/Userspace/Calculator;
+    src = ../src/Userspace/Argon/Calculator;
   } // argonAppDeps);
   # the apps the msm desktop had no build of, as the generic desktop has them
   settingsMsmArm64Build = mkArm64Build ./pkgs/apps/settings.nix ({
@@ -582,20 +582,20 @@ EOF
     audiotoolbox = audiotoolboxArm64Build;
     carbon = carbonArm64Build;
     security = securityArm64Build;
-    src = ../src/Userspace/Settings;
+    src = ../src/Userspace/Argon/Settings;
   } // argonAppDeps);
   # the built-in utility apps x86 ships, built with UtilityKit against the msm AppKit
   utilityAppMsmArm64 = args: mkArm64Build ./pkgs/apps/utility-app.nix ({
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
-    src = ../src/Userspace;
+    src = ../src/Userspace/Argon;
   } // argonAppDeps // args);
   utilityAppMsmArm64Builds = map utilityAppMsmArm64 utilityAppArm64Specs;
   # the same apps on the generic AppKit stack and virgl's mesa, for image-arm64-virt-full
   utilityAppArm64Builds = map (args: mkArm64Build ./pkgs/apps/utility-app.nix ({
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
-    src = ../src/Userspace;
+    src = ../src/Userspace/Argon;
   } // argonAppDeps // {
     appkit = pdArm64.appkit;
     quartzcore = pdArm64.quartzcore;
@@ -611,13 +611,13 @@ EOF
   ];
   systemInformationMsmArm64Build = mkArm64Build ./pkgs/apps/system-information.nix ({
     iokit = iokitArm64Build;
-    src = ../src/Userspace/SystemInformation;
+    src = ../src/Userspace/Argon/SystemInformation;
   } // argonAppDeps);
   loginwindowMsmArm64Build = mkArm64Build ./pkgs/apps/loginwindow.nix ({
     iokit = iokitArm64Build;
     systemConfiguration = systemConfigurationArm64Build;
     python3 = pkgs.python3;
-    src = ../src/Userspace/loginwindow;
+    src = ../src/Userspace/Argon/loginwindow;
   } // argonAppDeps);
   # the x13s's desktop: argonDesktopArm64Packages with the msm build of everything that draws through mesa
   # (neuswc, the AppKit stack and the apps). The generic ones link virgl's mesa, and pdVirglShim is virtio's
@@ -903,7 +903,7 @@ EOF
     du -sh $out
   '';
   neuswcMsmArm64Build = mkArm64Build ./pkgs/wayland/neuswc.nix {
-    pdwmSource = ../src/Userspace/pdwm/pdwm.c;
+    pdwmSource = ../src/Userspace/Argon/pdwm/pdwm.c;
     corefoundation = coreFoundationArm64Build;
     fontconfig = fontconfigArm64Build;
     freetype = freetype2Arm64Build;
@@ -1562,7 +1562,7 @@ EOF
         mkdir -p $out/usr/lib $out/include
         ar=${arm64CrossToolchain}/bin/arm64-apple-darwin20.4-ar
         mkdir -p repack && ( cd repack && \
-          "$ar" x ../build-nix/src/Userspace/pd-virgl-shim/libpd_virgl_shim.a )
+          "$ar" x ../build-nix/src/Userspace/Graphics/pd-virgl-shim/libpd_virgl_shim.a )
         ${arm64CrossToolchain}/bin/arm64-apple-darwin20.4-clang \
           -dynamiclib -fuse-ld=${nativeLd}/bin/ld -nostdlib \
           -L${libSystemArm64Build}/usr/lib \

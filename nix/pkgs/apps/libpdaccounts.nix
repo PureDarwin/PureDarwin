@@ -1,6 +1,6 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem, corefoundation, libobjc
-, src ? ../../../src/Userspace/loginwindow
+, src ? ../../../src/Userspace/Argon/loginwindow
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 

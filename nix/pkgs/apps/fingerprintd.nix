@@ -1,8 +1,8 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem, iokit, corefoundation, ldid
 , openssl, clang
 
-, src ? ../../../src/Userspace/fingerprintd
-, accountsSrc ? ../../../src/Userspace/loginwindow
+, src ? ../../../src/Userspace/Daemons/fingerprintd
+, accountsSrc ? ../../../src/Userspace/Argon/loginwindow
 , controlVaultKextHeaders ? ../../../src/Kernel/Extensions/Input/PDControlVault
 , testSrc ? ../../../tests/fingerprintd
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include

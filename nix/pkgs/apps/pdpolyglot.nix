@@ -36,7 +36,7 @@ stdenv.mkDerivation {
   version = "0.1";
 
   src = fexSrc;
-  pdpolyglotSrc = ../../../src/Userspace/pdpolyglot;
+  pdpolyglotSrc = ../../../src/Userspace/Compat/pdpolyglot;
 
   nativeBuildInputs = [ cmake ninja python3 ];
 

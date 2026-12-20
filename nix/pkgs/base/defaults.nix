@@ -14,7 +14,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-defaults";
   version = "0.1";
 
-  src = ../../../src/Userspace/defaults;
+  src = ../../../src/Userspace/CLI/System/defaults;
 
   dontConfigure = true;
 

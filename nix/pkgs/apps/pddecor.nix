@@ -3,7 +3,7 @@
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , iokit, wayland, waylandScanner
-, src ? ../../../src/Userspace/pddecor
+, src ? ../../../src/Userspace/Argon/pddecor
 , protocol ? ../../../src/ThirdParty/neuswc/protocol/pd-decoration-v1.xml
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 

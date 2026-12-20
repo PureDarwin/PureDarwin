@@ -18,7 +18,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-top";
   version = "144";
 
-  src = ../../../src/Userspace/top;
+  src = ../../../src/Userspace/CLI/System/top;
 
   dontConfigure = true;
 

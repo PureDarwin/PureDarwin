@@ -17,7 +17,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-msdos-cmds";
   version = "0.1";
 
-  src = ../../../src/Userspace/msdos_cmds;
+  src = ../../../src/Userspace/CLI/Disk/msdos_cmds;
 
   dontConfigure = true;
 

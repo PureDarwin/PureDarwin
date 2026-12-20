@@ -1,5 +1,5 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, libSystem, libobjc, corefoundation, pdsurface, coregraphics
-, appleSdk, src ? ../../../src/Userspace/pdres
+, appleSdk, src ? ../../../src/Userspace/CLI/System/pdres
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # pdres: the main display's modes, listed and switched through CoreGraphics as Settings does

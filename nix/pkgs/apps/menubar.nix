@@ -3,8 +3,8 @@
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , librsvg, iokit, audiotoolbox
-, src ? ../../../src/Userspace/MenuBar
-, wifiSrc ? ../../../src/Userspace/wifiutil
+, src ? ../../../src/Userspace/Argon/MenuBar
+, wifiSrc ? ../../../src/Userspace/CLI/Network/wifiutil
 , wifiHeaders ? ../../../src/Kernel/Extensions/Wireless/IO80211Family
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:

@@ -17,7 +17,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-pdglspin";
   version = "0.1";
 
-  src = ../../../src/Userspace/pdglspin;
+  src = ../../../src/Userspace/Tests/pdglspin;
   dontConfigure = true;
 
   buildPhase = ''

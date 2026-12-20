@@ -4,8 +4,8 @@
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , librsvg, security
 
-, src ? ../../../src/Userspace/Finder
-, appinstallSrc ? ../../../src/Userspace/AppInstall
+, src ? ../../../src/Userspace/Argon/Finder
+, appinstallSrc ? ../../../src/Userspace/Argon/AppInstall
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 stdenv.mkDerivation {
@@ -24,7 +24,7 @@ stdenv.mkDerivation {
 
     mkdir -p objs png
     # the desktop picture settings and drawing the Dock uses, so all three agree
-    cp ${../../../src/Userspace/Dock/PDDesktopPicture.h} PDDesktopPicture.h
+    cp ${../../../src/Userspace/Argon/Dock/PDDesktopPicture.h} PDDesktopPicture.h
     source ${../../lib/pcc.sh}
     # the install helper's client (asks an administrator, then has the root service copy into /Applications)
     cp ${appinstallSrc}/pdai.c ${appinstallSrc}/pdai.h .

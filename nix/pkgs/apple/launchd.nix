@@ -12,7 +12,7 @@
 , src
 # Apple's getty and login (system_cmds, from FreeBSD) with PureDarwin's changes, and the program that
 # names the account the console logs in without a password
-, consoleSrc ? ../../../src/Userspace/system_cmds
+, consoleSrc ? ../../../src/Userspace/CLI/Base/system_cmds
 , appleSdk
 }:
 

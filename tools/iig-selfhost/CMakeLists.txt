@@ -12,7 +12,7 @@
 # src/Libraries/libcxxabi/CMakeLists.txt).
 #
 # PUREDARWIN_IIG_SOURCE must point at an iig-tools checkout (mirrors
-# src/Userspace/tcc's PUREDARWIN_TCC_SOURCE pattern).
+# src/Userspace/CLI/Dev/tcc's PUREDARWIN_TCC_SOURCE pattern).
 if(NOT PUREDARWIN_IIG_SOURCE AND DEFINED ENV{PUREDARWIN_IIG_SOURCE})
     set(PUREDARWIN_IIG_SOURCE "$ENV{PUREDARWIN_IIG_SOURCE}")
 endif()

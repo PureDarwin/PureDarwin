@@ -14,7 +14,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-plutil";
   version = "0.1";
 
-  src = ../../../src/Userspace/plutil;
+  src = ../../../src/Userspace/CLI/System/plutil;
 
   dontConfigure = true;
 

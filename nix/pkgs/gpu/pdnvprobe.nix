@@ -12,7 +12,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-pdnvprobe";
   version = "0.1";
 
-  src = ../../../src/Userspace/pdnvprobe;
+  src = ../../../src/Userspace/Tests/pdnvprobe;
   dontConfigure = true;
 
   buildPhase = ''

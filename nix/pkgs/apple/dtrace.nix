@@ -23,7 +23,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-dtrace";
   version = "413";
 
-  src = ../../../src/Userspace/dtrace;
+  src = ../../../src/Userspace/CLI/System/dtrace;
 
   nativeBuildInputs = [ bison flex ];
 

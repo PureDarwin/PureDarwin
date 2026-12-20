@@ -3,10 +3,10 @@
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , librsvg, iokit, audiotoolbox, carbon, security, python3
-, accountsSrc ? ../../../src/Userspace/loginwindow
+, accountsSrc ? ../../../src/Userspace/Argon/loginwindow
 
-, src ? ../../../src/Userspace/Settings
-, wifiSrc ? ../../../src/Userspace/wifiutil
+, src ? ../../../src/Userspace/Argon/Settings
+, wifiSrc ? ../../../src/Userspace/CLI/Network/wifiutil
 , wifiHeaders ? ../../../src/Kernel/Extensions/Wireless/IO80211Family
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:
@@ -28,7 +28,7 @@ stdenv.mkDerivation {
 
     mkdir -p objs png
     # the desktop picture settings and drawing the Dock uses, so all three agree
-    cp ${../../../src/Userspace/Dock/PDDesktopPicture.h} PDDesktopPicture.h
+    cp ${../../../src/Userspace/Argon/Dock/PDDesktopPicture.h} PDDesktopPicture.h
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}

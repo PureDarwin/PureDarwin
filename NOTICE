@@ -182,7 +182,7 @@ Recorded:
 - src/Libraries/libSystem/pthread and src/Kernel/Extensions/Core/pthread:
   libpthread-454.80.2 (170 of 186).
 - src/Libraries/architecture: architecture-279 (20 of 22).
-- src/Userspace/dtrace: read in from dtrace-370.40.1 and dtrace-375, closest
+- src/Userspace/CLI/System/dtrace: read in from dtrace-370.40.1 and dtrace-375, closest
   now dtrace-409 (150 of 152).
 - src/Kernel/Extensions/Storage/IOATAFamily: IOATAFamily-256.40.1 (18 of 26).
 - src/Kernel/Extensions/Platform/IOPCIFamily: IOPCIFamily-428.120.4 (12 of 29).
@@ -210,10 +210,10 @@ Closest:
 - src/Libraries/XPC/libinfo: Libinfo-542.40.3 (33 of 49).
 - src/Libraries/XPC/notify: Libnotify-279.40.4 (15 of 25).
 - src/Libraries/XPC/launchd: launchd-842.92.1 (15 of 46).
-- src/Userspace/netstat: network_cmds-741.100.2 (21 of 26).
-- src/Userspace/ping: network_cmds-596 (5 of 6).
-- src/Userspace/system_cmds: system_cmds-854.100.3 (7 of 15).
-- src/Userspace/msdos_cmds: msdosfs-435.100.6 (13 of 17).
+- src/Userspace/CLI/Network/netstat: network_cmds-741.100.2 (21 of 26).
+- src/Userspace/CLI/Network/ping: network_cmds-596 (5 of 6).
+- src/Userspace/CLI/Base/system_cmds: system_cmds-854.100.3 (7 of 15).
+- src/Userspace/CLI/Disk/msdos_cmds: msdosfs-435.100.6 (13 of 17).
 - src/Kernel/Extensions/Filesystems/msdosfs: msdosfs-411.0.5 (12 of 16).
 - src/Kernel/Extensions/Filesystems/hfs: hfs-556.100.11 (65 of 72).
 - src/Kernel/Extensions/Filesystems/HFSEncodings: hfs-522.0.9 (5 of 7).

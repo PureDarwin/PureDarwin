@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, python3, darwinCrossToolchain, nativeLd, appleSdk, libSystem, security, corefoundation
 , src ? ../../../tests/appinstall
-, appinstallSrc ? ../../../src/Userspace/AppInstall
+, appinstallSrc ? ../../../src/Userspace/Argon/AppInstall
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # pdaitest and vmtest.sh: what the install helper tests run in a VM (tests/appinstall/vmtest.sh)

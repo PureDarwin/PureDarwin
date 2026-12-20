@@ -155,7 +155,7 @@ let
     "src/Libraries/CommonCrypto/include"
     # plain-C virgl shim (built into a static archive for Mesa's libGL)
     "src/Libraries/PDVirglShim"
-    # mdnsd is built from src/Userspace/mdnsd but its sources are
+    # mdnsd is built from src/Userspace/Daemons/mdnsd but its sources are
     # vendored alongside the libdns_sd client.
     "src/Libraries/mDNSResponder"
     "src/Userspace"

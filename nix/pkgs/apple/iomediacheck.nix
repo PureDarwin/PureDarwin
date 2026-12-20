@@ -18,7 +18,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-iomediacheck";
   version = "0.1";
 
-  src = ../../../src/Userspace/iomediacheck;
+  src = ../../../src/Userspace/CLI/Disk/iomediacheck;
 
   dontConfigure = true;
 

@@ -4,7 +4,7 @@
 , coregraphics, applicationservices, coreservices, windowserver, iokit, diskArbitration, openglFramework, mesa
 , zlib, bzip2, xz, security, python3
 
-, src ? ../../../src/Userspace/AppInstall
+, src ? ../../../src/Userspace/Argon/AppInstall
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 let

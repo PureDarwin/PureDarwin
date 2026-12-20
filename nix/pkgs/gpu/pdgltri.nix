@@ -13,7 +13,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-pdgltri";
   version = "0.1";
 
-  src = ../../../src/Userspace/pdgltri;
+  src = ../../../src/Userspace/Tests/pdgltri;
   dontConfigure = true;
 
   buildPhase = ''

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, darwinCrossToolchain, nativeLd, libSystem, corefoundation, iokit, appleSdk
 , xnuIokitHeaders ? ../../../src/Kernel/xnu/iokit
-, src ? ../../../src/Userspace/displaymode
+, src ? ../../../src/Userspace/CLI/System/displaymode
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # displaymode: lists displays and modes with their refresh, switches and keeps a mode per display,

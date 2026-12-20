@@ -18,7 +18,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-xf86-video-puredarwingop";
   version = "1.0";
 
-  srcs = [ ../../../src/Userspace/xf86-video-puredarwingop ../../../src/Libraries/PDGOP ];
+  srcs = [ ../../../src/Userspace/Argon/X11/xf86-video-puredarwingop ../../../src/Libraries/PDGOP ];
   sourceRoot = ".";
 
   buildPhase = ''

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 //
 // Runs on the build host (the bluetooth package builds and runs it), or by hand:
-//   cc -std=c11 -I tests/pdbluetoothd -I src/Userspace/pdbluetoothd tests/pdbluetoothd/bondgate_test.c
-//       src/Userspace/pdbluetoothd/bondgate.c && ./a.out
+//   cc -std=c11 -I tests/pdbluetoothd -I src/Userspace/Daemons/pdbluetoothd tests/pdbluetoothd/bondgate_test.c
+//       src/Userspace/Daemons/pdbluetoothd/bondgate.c && ./a.out
 //
 // A pairing ends in ble_sm_persist_keys(), which stores our half of the keys and then the device's, both at
 // the identity address the device sent, or at its link's address if it sent none.

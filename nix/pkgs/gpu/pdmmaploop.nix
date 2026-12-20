@@ -12,7 +12,7 @@ stdenv.mkDerivation {
   pname = "puredarwin-pdmmaploop";
   version = "0.1";
 
-  src = ../../../src/Userspace/pdmmaploop;
+  src = ../../../src/Userspace/Tests/pdmmaploop;
   dontConfigure = true;
 
   buildPhase = ''

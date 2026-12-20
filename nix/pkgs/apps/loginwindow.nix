@@ -4,9 +4,9 @@
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
 , iokit, systemConfiguration, python3
 
-, src ? ../../../src/Userspace/loginwindow
+, src ? ../../../src/Userspace/Argon/loginwindow
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
-, fingerprint ? ../../../src/Userspace/fingerprintd
+, fingerprint ? ../../../src/Userspace/Daemons/fingerprintd
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # the login screen, which also asks fingerprintd for a fingerprint, dsuser that keeps local accounts in dslocal,

@@ -45,7 +45,7 @@ CFTypeID SecKeychainItemGetTypeID(void)
  * process of a user can be any of that user's programs with code injected, and a root service cannot trust a
  * client for who it is. So a right is never granted for who the caller is (other than root asking for itself),
  * and never for a flag a caller wrote into an external form. It is granted when an administrator typed their
- * password for it, and that is recorded in one place, pdauthd (src/Userspace/loginwindow/pdauthd.c), a root
+ * password for it, and that is recorded in one place, pdauthd (src/Userspace/Argon/loginwindow/pdauthd.c), a root
  * daemon that knows each requester from the kernel's audit token on its socket.
  *
  *  - An AuthorizationRef holds pdauthd's random 32-byte handle. Its external form is that handle and nothing

@@ -2,8 +2,8 @@
 # /Applications/Web.app, PureDarwin's minimal built-in browser: a GTK3 window around WebKitGTK
 { stdenv, lib, librsvg, pkg-config, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , webkitgtk, deps
-, src ? ../../../src/Userspace/Web
-, icon ? ../../../src/Userspace/Dock/Resources/web.svg
+, src ? ../../../src/Userspace/Argon/Web
+, icon ? ../../../src/Userspace/Argon/Dock/Resources/web.svg
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 let

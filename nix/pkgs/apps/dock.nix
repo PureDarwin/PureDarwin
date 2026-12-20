@@ -6,7 +6,7 @@
 # the desktop pictures, rendered from DesktopPictures/gradients.js (desktop-pictures.nix)
 , desktopPictures
 
-, src ? ../../../src/Userspace/Dock
+, src ? ../../../src/Userspace/Argon/Dock
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 stdenv.mkDerivation {

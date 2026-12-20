@@ -1,7 +1,7 @@
 { stdenv, lib, librsvg, fetchurl, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
-, src ? ../../../src/Userspace/Terminal
+, src ? ../../../src/Userspace/Argon/Terminal
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 let
