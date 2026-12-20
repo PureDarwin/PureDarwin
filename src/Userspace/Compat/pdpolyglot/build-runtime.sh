@@ -9,7 +9,7 @@ src=$1
 build=$2
 out=$3
 inc=(
-  -I"$here/fex-compat" -include "$here/fex-compat/pd_fex_compat.h"
+  -I"$here/fex-compat" -include "$here/fex-compat/pd_fex_compat.h" -I"$here/common"
   -I"$src/FEXCore/include" -I"$build/include" -I"$src/FEXHeaderUtils"
   -I"$src/External/fmt/include" -I"$src/External/unordered_dense/include" -I"$src/External/range-v3/include"
   -I"$src/CodeEmitter" -I"$build/generated"
@@ -17,6 +17,10 @@ inc=(
 objdir=$(mktemp -d)
 $CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -DARCHITECTURE_arm64=1 -DJIT_ARM64 -DFEXCORE_HAS_PRESERVE_ALL_ATTR=1 "-DFEXCORE_PRESERVE_ALL_ATTR=__attribute__((preserve_all))" -DFEX_HAS_PRESERVE_ALL_ATTR=1 "-DFEX_PRESERVE_ALL_ATTR=__attribute__((preserve_all))" "${inc[@]}" -c "$here/runtime/Main.cpp" -o "$objdir/Main.o"
 $CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -DARCHITECTURE_arm64=1 -DJIT_ARM64 -DFEXCORE_HAS_PRESERVE_ALL_ATTR=1 "-DFEXCORE_PRESERVE_ALL_ATTR=__attribute__((preserve_all))" -DFEX_HAS_PRESERVE_ALL_ATTR=1 "-DFEX_PRESERVE_ALL_ATTR=__attribute__((preserve_all))" "${inc[@]}" -c "$here/runtime/Syscalls.cpp" -o "$objdir/Syscalls.o"
+# the forwarding and loader both directions share
+for f in "$here"/common/*.cpp; do
+  $CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -I"$here/common" -c "$f" -o "$objdir/common-$(basename "$f" .cpp).o"
+done
 $CC $PD_CFLAGS -O2 -I"$here/fex-compat" -c "$here/runtime/LinuxCompat.c" -o "$objdir/LinuxCompat.o"
 libs=(
   "$build/FEXCore/Source/libFEXCore.a"

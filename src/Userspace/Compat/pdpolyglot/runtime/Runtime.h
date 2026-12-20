@@ -2,6 +2,8 @@
 // PDPolyglot: runs x86_64 Darwin programs on arm64 PureDarwin through FEXCore.
 #pragma once
 
+#include "Common.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -23,14 +25,6 @@ constexpr uint64_t X86CommpageBase = 0x00007fffffe00000ULL;
 constexpr size_t X86CommpageSize = 0x2000;
 
 extern FEXCore::Context::Context* CTX;
-extern bool Verbose;
-
-void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-[[noreturn]] void Die(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
-
-// Rewrites an absolute guest path to its x86_64 root copy when one exists.
-// Returns the path to hand to the host, buf or path itself.
-const char* MapGuestPath(const char* path, char* buf, size_t bufSize);
 
 FEXCore::HLE::SyscallHandler* CreateSyscallHandler();
 
