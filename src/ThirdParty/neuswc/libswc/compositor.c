@@ -1485,7 +1485,7 @@ modal_for_view(struct compositor_view *view)
 	if (!client || view->pd_level == 8)
 		return NULL;
 	wl_list_for_each(other, &compositor.views, link) {
-		if (other != view && other->window && other->visible && other->pd_level == 8 && view_client(other) == client)
+		if (other != view && other->window && other->visible && other->base.buffer && other->pd_level == 8 && view_client(other) == client)
 			return other;
 	}
 	return NULL;
