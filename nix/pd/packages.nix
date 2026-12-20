@@ -3039,7 +3039,7 @@ in
             };
   pdVirglShim = (self.mkPureDarwin {
                 pname = "puredarwin-pd-virgl-shim";
-                src = self.userlandSource;
+                src = self.userlandSourceFor "puredarwin-pd-virgl-shim-source" [ "Graphics/pd-virgl-shim" ];
                 buildTargets = [ "pd_virgl_shim" ];
                 enableProjects = false;
                 enableKernel = false;
@@ -3105,7 +3105,7 @@ in
               };
   tcc = self.mkPureDarwin {
               pname = "puredarwin-tcc";
-              src = self.userlandSource;
+              src = self.userlandSourceFor "puredarwin-tcc-source" [ "CLI/Dev/tcc" ];
               buildTargets = [ "tcc" ];
               enableProjects = false;
               enableKernel = false;
@@ -3133,7 +3133,7 @@ in
   # the Bluetooth LE host for HID devices and its btutil, with the licences of what they are built from
   bluetooth = (self.mkPureDarwin {
               pname = "puredarwin-bluetooth";
-              src = self.userlandSource;
+              src = self.userlandSourceFor "puredarwin-bluetooth-source" [ "Daemons/pdbluetoothd" ];
               buildTargets = [ "pdbluetoothd" "btutil" ];
               enableProjects = false;
               enableKernel = false;

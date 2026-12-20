@@ -11,7 +11,7 @@ let
     linux614Src linux73Src llvmCrossBuild mesaGpuBuild mesaNoxBuild metalObjcPdNoxBuild metalPdBuild mingwAarch64
     mkPureDarwinBuild mkSharedXorgLib mkSystemConfigurationBuild nativeLd nativeMesonToolsDir nativeMigcom objcSource
     openglFrameworkNoxBuild opensslThreadsBuild pangoNoxBuild pkgs protocolBufferSource securitySource
-    symptomReporterSource systemConfigurationBuild userlandSource utilityApp vteSrc wirelessDiagnosticsSource
+    symptomReporterSource systemConfigurationBuild userlandSource userlandSourceFor utilityApp vteSrc wirelessDiagnosticsSource
     xkbcommonNoxBuild xvfbZlibBuild;
   # the PureDarwin package sets, one per target (see nix/pd/scope.nix)
   pdScope = import ../pd/scope.nix {
@@ -42,6 +42,7 @@ let
       securitySource = securitySource;
       symptomReporterSource = symptomReporterSource;
       userlandSource = userlandSource;
+      userlandSourceFor = userlandSourceFor;
       vteSrc = vteSrc;
       iig-tools = iig-tools;
     };

@@ -56,6 +56,7 @@
 , securitySource
 , userlandBuild
 , userlandSource
+, userlandSourceFor
 , xkeyboardConfigBuild
 , xlibLocaleBuild
 , xvfbFontsBuild
@@ -588,14 +589,12 @@ EOF
   utilityAppMsmArm64 = args: mkArm64Build ./pkgs/apps/utility-app.nix ({
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
-    src = ../src/Userspace/Argon;
   } // argonAppDeps // args);
   utilityAppMsmArm64Builds = map utilityAppMsmArm64 utilityAppArm64Specs;
   # the same apps on the generic AppKit stack and virgl's mesa, for image-arm64-virt-full
   utilityAppArm64Builds = map (args: mkArm64Build ./pkgs/apps/utility-app.nix ({
     librsvg = pkgs.librsvg;
     iokit = iokitArm64Build;
-    src = ../src/Userspace/Argon;
   } // argonAppDeps // {
     appkit = pdArm64.appkit;
     quartzcore = pdArm64.quartzcore;
@@ -1546,7 +1545,7 @@ EOF
   pdVirglShimArm64Build =
   (mkPureDarwinBuild {
       pname = "puredarwin-pd-virgl-shim-arm64";
-      src = userlandSource;
+      src = userlandSourceFor "puredarwin-pd-virgl-shim-source" [ "Graphics/pd-virgl-shim" ];
       buildTargets = [ "pd_virgl_shim" ];
       enableProjects = false;
       enableKernel = false;

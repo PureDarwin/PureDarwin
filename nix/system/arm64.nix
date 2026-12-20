@@ -10,7 +10,7 @@ let
     libcxxDylibBuild libcxxabiDylibBuild libiconvBuild libobjcBuild libxfce4uiArm64 libxfce4utilArm64
     libxfce4windowingArm64 localeDataBuild mingwAarch64 mkPureDarwinBuild mkSystemConfigurationBuild nativeLd
     nativeMesonToolsDir ncursesBuild pdScope pkgs securitySource swiftRuntimeArm64Build symptomReporterBuild
-    systemFontsBuild thunarArm64 tllistBuild userlandBuild userlandSource vteSrc waylandProtocolsBuild
+    systemFontsBuild thunarArm64 tllistBuild userlandBuild userlandSource userlandSourceFor vteSrc waylandProtocolsBuild
     waylandScannerBuild waylandSessionBuild wineToolsBuild xfce4AppfinderArm64 xfce4PanelArm64 xfce4SessionArm64
     xfce4SettingsArm64 xfce4TerminalArm64 xfconfArm64 xfdesktopArm64 xfwm4Arm64 xkeyboardConfigBuild xlibLocaleBuild
     xnuHeadersArm64Build xvfbFontsBuild zshBuild;
@@ -60,6 +60,7 @@ let
     inherit securitySource;
     inherit userlandBuild;
     inherit userlandSource;
+    inherit userlandSourceFor;
     inherit xkeyboardConfigBuild;
     inherit xlibLocaleBuild;
     inherit xvfbFontsBuild;

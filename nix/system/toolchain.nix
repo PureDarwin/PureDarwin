@@ -40,6 +40,7 @@ let
     kextsOnlyFiles
     kextsOnlySource
     userlandSource
+    userlandSourceFor
     cctoolsSource
     coreFoundationSource
     coreServicesSource
@@ -156,6 +157,6 @@ in
     iokitCFSource isDarwin kernelSource kextsOnlyFiles kextsOnlySource kextsSource libSystemSource libapfsrwBuild
     libcxxDylibSource libtapi libxfce4uiSrc llvmRiscvMachO mkPureDarwinBuild nativeLd nativeMigcom nativeUnifdef
     objcSource pdCacheBuilder pkgs protocolBufferSource riscv64CrossToolchain sdk sdkCallPackage sdkMigcom sdkOverlay
-    securitySource sources symptomReporterSource systemConfigurationSource thunarSrc userlandSource vteSrc
+    securitySource sources symptomReporterSource systemConfigurationSource thunarSrc userlandSource userlandSourceFor vteSrc
     wirelessDiagnosticsSource xfce4AppfinderSrc xfce4PanelSrc xfce4SessionSrc xfce4SettingsSrc xfce4TerminalSrc
     xfconfSrc xfdesktopSrc xfwm4Src xnuHeadersSource; }

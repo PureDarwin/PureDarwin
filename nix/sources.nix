@@ -122,7 +122,9 @@ let
       ../src/Libraries/PDSurface/include
     ];
   };
-  userlandSource = stripOsfmkImpl (sourceWith "puredarwin-userland-source" [
+  # the headers and shared ABI files a userland program may include, each package adds only its own
+  # src/Userspace directories, so editing an app leaves the command line tools and the Mesa shim alone
+  userlandCommon = [
     # pkill uses os_assert from libc's private os/assumes.h, which includes _simple.h
     "src/Libraries/libSystem/libc/os/assumes.h"
     "src/Libraries/libSystem/libplatform/private/_simple.h"
@@ -158,9 +160,13 @@ let
     # mdnsd is built from src/Userspace/Daemons/mdnsd but its sources are
     # vendored alongside the libdns_sd client.
     "src/Libraries/mDNSResponder"
-    "src/Userspace"
+    "src/Userspace/CMakeLists.txt"
     "tools/mig"
-  ]);
+  ];
+  userlandSourceFor = name: dirs: stripOsfmkImpl (sourceWith name
+    (userlandCommon ++ map (d: "src/Userspace/${d}") dirs));
+  # the command line tools and daemons, the Argon apps build from their own directories
+  userlandSource = userlandSourceFor "puredarwin-userland-source" [ "CLI" "Daemons" "Tests" "Argon/X11" ];
   cctoolsSource = stripOsfmkImpl (sourceWith "puredarwin-cctools-source" [
     "src/Kernel/xnu/osfmk"
     "src/Libraries/IOKit"
@@ -177,7 +183,6 @@ let
     "src/Libraries/CommonCrypto/libcn/pd_cc_digest_bridge.c"
     "src/Libraries/libSystem/libc/stdlib/FreeBSD/reallocf.c"
     "src/Libraries/libSystem/libc/string/FreeBSD/strmode.c"
-    "src/Userspace"
     "tools"
   ]);
   coreFoundationSource = sourceWith "puredarwin-corefoundation-source" [
@@ -317,6 +322,7 @@ in {
     kextsOnlyFiles
     kextsOnlySource
     userlandSource
+    userlandSourceFor
     cctoolsSource
     coreFoundationSource
     coreServicesSource
