@@ -1883,7 +1883,17 @@ EOF
       openglFramework = openglFrameworkArm64NoxBuild;
       opensslThreadsBuild = opensslThreadsArm64Build;
       pangoNoxBuild = pangoArm64NoxBuild;
-      utilityApp = throw "nix/pd: no arm64 build of utilityApp";
+      # the built-in utility apps, as nix/system/desktop.nix builds them for x86_64
+      utilityApp = args: pkgs.callPackage ./pkgs/apps/utility-app.nix ({
+        librsvg = pkgs.librsvg;
+        darwinCrossToolchain = arm64CrossToolchain;
+        targetTriple = "arm64-apple-darwin20.4";
+        inherit nativeLd;
+        inherit (pdArm64) iokit libSystem libobjc corefoundation foundation appkit onyx2d coretext quartzcore
+          coregraphics applicationservices coreservices windowserver;
+        openglFramework = openglFrameworkArm64NoxBuild;
+        mesa = mesaArm64NoxBuild;
+      } // args);
       xkbcommonNoxBuild = xkbcommonArm64NoxBuild;
     };
     # what arm64 builds differently from the shared definitions
