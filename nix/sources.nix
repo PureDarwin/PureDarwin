@@ -12,6 +12,16 @@
 }:
 
 let
+  # the host tools a build configures under tools/CMakeLists.txt, the rest of tools/ is scripts and
+  # test tooling no build reads, so editing them rebuilds nothing
+  buildTools = [
+    "tools/CMakeLists.txt"
+    "tools/cctools"
+    "tools/dtrace_ctf"
+    "tools/mig"
+    "tools/unifdef"
+    "tools/xar"
+  ];
   # Every consumer that pulls in src/Kernel/xnu/osfmk (directly, or via
   # libSystemSourcePaths) uses it purely as a header search path (-I), never
   # as compiled sources - grep confirms no CMakeLists.txt under src/Libraries
@@ -46,7 +56,7 @@ let
         in
           !isOsfmkImpl;
     };
-  kernelSource = sourceWith "puredarwin-kernel-source" [
+  kernelSource = sourceWith "puredarwin-kernel-source" ([
     "projects"
     "src/Kernel/CMakeLists.txt"
     "src/Kernel/xnu"
@@ -56,10 +66,9 @@ let
     "src/Libraries/libSystem/CMakeLists.txt"
     "src/Libraries/libSystem/libplatform"
     "src/Libraries/libSystem/pthread"
-    "tools"
-  ];
+  ] ++ buildTools);
   libSystemSource = stripOsfmkImpl (sourceWithExtraFilter "puredarwin-libsystem-source" libSystemSourcePaths frameworkHeadersOnly);
-  kextsSource = sourceWith "puredarwin-kexts-source" [
+  kextsSource = sourceWith "puredarwin-kexts-source" ([
     "projects"
     "src/Kernel/CMakeLists.txt"
     "src/Kernel/xnu/EXTERNAL_HEADERS"
@@ -69,8 +78,7 @@ let
     "src/Kernel/xnu"
     "src/Kernel/libfirehose_kernel"
     "src/Libraries"
-    "tools"
-  ];
+  ] ++ buildTools);
   fs = lib.fileset;
   headersIn = dir: fs.fileFilter (f: f.hasExt "h") dir;
   # xnu without the .c, .cpp and .s files its header install never reads
@@ -80,11 +88,10 @@ let
   # what xnu_headers.extproj reads, so a kernel .c edit leaves the headers alone
   xnuHeadersSource = fs.toSource {
     root = ../.;
-    fileset = fs.unions [
+    fileset = fs.unions (map (t: ../. + "/${t}") buildTools ++ [
       ../CMakeLists.txt
       ../src/CMakeLists.txt
       ../cmake
-      ../tools
       ../src/Kernel/CMakeLists.txt
       xnuHeaderTree
       ../src/Kernel/libfirehose_kernel
@@ -93,7 +100,7 @@ let
       ../src/Libraries/libSystem/CMakeLists.txt
       ../src/Libraries/libSystem/libplatform
       ../src/Libraries/libSystem/pthread
-    ];
+    ]);
   };
   # the kexts with PUREDARWIN_KEXTS_ONLY and prebuilt xnu headers: xnu and the libraries as headers only
   kextsOnlyFiles = fs.unions [
@@ -167,7 +174,7 @@ let
     (userlandCommon ++ map (d: "src/Userspace/${d}") dirs));
   # the command line tools and daemons, the Argon apps build from their own directories
   userlandSource = userlandSourceFor "puredarwin-userland-source" [ "CLI" "Daemons" "Tests" "Argon/X11" ];
-  cctoolsSource = stripOsfmkImpl (sourceWith "puredarwin-cctools-source" [
+  cctoolsSource = stripOsfmkImpl (sourceWith "puredarwin-cctools-source" ([
     "src/Kernel/xnu/osfmk"
     "src/Libraries/IOKit"
     "src/Libraries/PDGOP"
@@ -183,8 +190,8 @@ let
     "src/Libraries/CommonCrypto/libcn/pd_cc_digest_bridge.c"
     "src/Libraries/libSystem/libc/stdlib/FreeBSD/reallocf.c"
     "src/Libraries/libSystem/libc/string/FreeBSD/strmode.c"
-    "tools"
-  ]);
+    "tools/iig-selfhost"
+  ] ++ buildTools));
   coreFoundationSource = sourceWith "puredarwin-corefoundation-source" [
     "src/Frameworks/CoreFoundation"
     "src/Libraries/libSystem/libc/pd-compat-include"
