@@ -43,7 +43,7 @@ in
     gnumake = pkgs.gnumake;
   };
   akff-test = callPackage ../pkgs/apple/akff-test.nix {
-    src = ../../tests/appkit-ff;
+    src = ../../src/Tests/appkit-ff;
   };
   appFrameworks = callPackage ../pkgs/apple/app-frameworks.nix {
     # compiles and links against AppKit only, the real framework comes from the image at run time
@@ -142,38 +142,38 @@ in
   appkit-rebuild-recipe = (appkitRebuild self).recipe;
   appkit-dev-bundle = (appkitRebuild self).devBundle;
   asset-catalog-test = callPackage ../pkgs/apple/asset-catalog-test.nix {
-    src = ../../tests/asset-catalog;
+    src = ../../src/Tests/asset-catalog;
     inherit (pkgs) lzfse zlib;
   };
   applicationservices = callPackage ../pkgs/apple/applicationservices.nix {
     src = ../../src/Frameworks/ApplicationServices;
   };
   argon-gfx-test = callPackage ../pkgs/apple/argon-gfx-test.nix {
-    src = ../../tests/argon-gfx;
+    src = ../../src/Tests/argon-gfx;
   };
   layerwin-test = callPackage ../pkgs/apple/layerwin-test.nix {
-    src = ../../tests/layerwin;
+    src = ../../src/Tests/layerwin;
   };
   scroller-test = callPackage ../pkgs/apple/scroller-test.nix {
-    src = ../../tests/scroller;
+    src = ../../src/Tests/scroller;
   };
   xpcrole-test = callPackage ../pkgs/apple/xpcrole-test.nix {
-    src = ../../tests/xpcrole;
+    src = ../../src/Tests/xpcrole;
   };
   appinstall-test = callPackage ../pkgs/apple/appinstall-test.nix {
-    src = ../../tests/appinstall;
+    src = ../../src/Tests/appinstall;
   };
   textwrap-test = callPackage ../pkgs/apple/textwrap-test.nix {
-    src = ../../tests/textwrap;
+    src = ../../src/Tests/textwrap;
   };
   dashstroke-test = callPackage ../pkgs/apple/dashstroke-test.nix {
-    src = ../../tests/dashstroke;
+    src = ../../src/Tests/dashstroke;
   };
   nsgradient-test = callPackage ../pkgs/apple/nsgradient-test.nix {
-    src = ../../tests/nsgradient;
+    src = ../../src/Tests/nsgradient;
   };
   imagefocus-test = callPackage ../pkgs/apple/imagefocus-test.nix {
-    src = ../../tests/imagefocus;
+    src = ../../src/Tests/imagefocus;
   };
   librosetta = callPackage ../pkgs/apple/librosetta.nix {
     src = ../../src/Libraries/libRosetta;
@@ -197,13 +197,13 @@ in
     src = ../../src/Frameworks/PackageKit;
   };
   buttonmetrics-test = callPackage ../pkgs/apple/buttonmetrics-test.nix {
-    src = ../../tests/buttonmetrics;
+    src = ../../src/Tests/buttonmetrics;
   };
   nsalert-test = callPackage ../pkgs/apple/nsalert-test.nix {
-    src = ../../tests/nsalert;
+    src = ../../src/Tests/nsalert;
   };
   statusitem-test = callPackage ../pkgs/apple/statusitem-test.nix {
-    src = ../../tests/statusitem;
+    src = ../../src/Tests/statusitem;
   };
   asmjit-test = callPackage ../pkgs/apple/asmjit-test.nix {
     appleSdk = pkgs.appleSdk;
@@ -572,10 +572,10 @@ in
     openssl = pkgs.openssl;
   };
   cg-ff-tests = callPackage ../pkgs/apple/cg-ff-tests.nix {
-    src = ../../tests/cg-ff;
+    src = ../../src/Tests/cg-ff;
   };
   o2gles-tests = callPackage ../pkgs/apple/o2gles-tests.nix {
-    src = ../../tests/o2gles;
+    src = ../../src/Tests/o2gles;
   };
   cg-screen-demo = callPackage ../pkgs/apps/cg-screen-demo.nix {
     src = ../../src/Userspace/Tests/cg-screen-demo;
@@ -739,7 +739,7 @@ in
   };
   tcl = callPackage ../pkgs/apple/tcl.nix { };
   frameworks-ff-tests = callPackage ../pkgs/apple/frameworks-ff-tests.nix {
-    src = ../../tests/frameworks-ff;
+    src = ../../src/Tests/frameworks-ff;
   };
   gettext = callPackage ../pkgs/x11/xorg-cross-lib.nix {
     nativeMesonTools = self.nativeMesonToolsDir;
@@ -3151,8 +3151,8 @@ in
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.ldid ];
               postInstall = (old.postInstall or "") + ''
                 # the bond gate's test, on the build host: a failure fails the build
-                ${pkgs.stdenv.cc}/bin/cc -std=c11 -I ${../../tests/pdbluetoothd} -I ${../../src/Userspace/Daemons/pdbluetoothd} \
-                  ${../../tests/pdbluetoothd/bondgate_test.c} ${../../src/Userspace/Daemons/pdbluetoothd/bondgate.c} -o bondgate_test
+                ${pkgs.stdenv.cc}/bin/cc -std=c11 -I ${../../src/Tests/pdbluetoothd} -I ${../../src/Userspace/Daemons/pdbluetoothd} \
+                  ${../../src/Tests/pdbluetoothd/bondgate_test.c} ${../../src/Userspace/Daemons/pdbluetoothd/bondgate.c} -o bondgate_test
                 ./bondgate_test
                 d=build-nix/src/Userspace/Daemons/pdbluetoothd
                 install -Dm755 "$(find $d -type f -name pdbluetoothd -perm -0100 | head -n 1)" $out/usr/sbin/pdbluetoothd

@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , corevideo, coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa, glu
-, src ? ../../../tests/textwrap
+, src ? ../../../src/Tests/textwrap
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # wrapped rich text laid out without a window, checked line by line

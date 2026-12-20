@@ -14,8 +14,8 @@ stdenv.mkDerivation {
   version = "0.1";
 
   src = lib.fileset.toSource {
-    root = ../../../tests/crash;
-    fileset = ../../../tests/crash;
+    root = ../../../src/Tests/crash;
+    fileset = ../../../src/Tests/crash;
   };
 
   dontConfigure = true;

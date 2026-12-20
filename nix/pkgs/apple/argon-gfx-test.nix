@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
-, src ? ../../../tests/argon-gfx
+, src ? ../../../src/Tests/argon-gfx
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # argon damage and present measurements

@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , corevideo, coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa, glu
-, src ? ../../../tests/scroller
+, src ? ../../../src/Tests/scroller
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # scroll views in both scroller styles for looking at the scrollers

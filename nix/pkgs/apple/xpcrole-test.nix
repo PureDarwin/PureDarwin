@@ -1,6 +1,6 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem, security, corefoundation, python3
-, src ? ../../../tests/xpcrole
+, src ? ../../../src/Tests/xpcrole
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # RoleTest.app: a client and a bundled XPC service that asks for _RoleAccount root (launchd/pd_role_root.c) and

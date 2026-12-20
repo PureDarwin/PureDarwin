@@ -4,7 +4,7 @@
 , src ? ../../../src/Userspace/Daemons/fingerprintd
 , accountsSrc ? ../../../src/Userspace/Argon/loginwindow
 , controlVaultKextHeaders ? ../../../src/Kernel/Extensions/Input/PDControlVault
-, testSrc ? ../../../tests/fingerprintd
+, testSrc ? ../../../src/Tests/fingerprintd
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 

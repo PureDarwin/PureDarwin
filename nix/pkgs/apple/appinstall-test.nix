@@ -1,6 +1,6 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv, lib, python3, darwinCrossToolchain, nativeLd, appleSdk, libSystem, security, corefoundation
-, src ? ../../../tests/appinstall
+, src ? ../../../src/Tests/appinstall
 , appinstallSrc ? ../../../src/Userspace/Argon/AppInstall
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 

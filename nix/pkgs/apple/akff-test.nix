@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
-, src ? ../../../tests/appkit-ff
+, src ? ../../../src/Tests/appkit-ff
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # checks for the AppKit and Carbon API the official Firefox calls

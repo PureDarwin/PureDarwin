@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , corevideo, coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa, glu
-, src ? ../../../tests/dashstroke
+, src ? ../../../src/Tests/dashstroke
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # dashed strokes through CoreGraphics and NSBezierPath, checked against their dash patterns

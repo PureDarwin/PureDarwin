@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , corevideo, coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa, glu
-, src ? ../../../tests/statusitem
+, src ? ../../../src/Tests/statusitem
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # statusitem: NSStatusItems in the menu bar, a template image with a menu and a title with an action

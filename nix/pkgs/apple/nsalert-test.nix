@@ -2,7 +2,7 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, carbon, onyx2d, coretext, quartzcore
 , corevideo, coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa, glu
-, src ? ../../../tests/nsalert
+, src ? ../../../src/Tests/nsalert
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # NSAlert: buttons, accessory fields, Tab, Return, Escape, sheets and a show-password swap, on a running desktop
