@@ -156,7 +156,7 @@ static void iwl_mvm_wowlan_program_keys(struct ieee80211_hw *hw,
 
 		mutex_lock(&mvm->mutex);
 		ret = iwl_mvm_send_cmd_pdu(mvm, WEP_KEY, 0,
-					   __struct_size(wkc), wkc);
+					   sizeof(wkc_u), wkc);	/* PureDarwin: as in mac80211.c */
 		data->error = ret != 0;
 
 		mvm->ptk_ivlen = key->iv_len;
