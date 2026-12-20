@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Tristan Ross, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , darwinCrossToolchain
-, targetTriple
+, targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
 , src
 }:
