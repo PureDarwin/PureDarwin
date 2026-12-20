@@ -296,6 +296,8 @@ static volatile int64_t         tsc_fix_delta     __attribute__((aligned(64)));
 static volatile boolean_t       tsc_fix_ok        __attribute__((aligned(64)));
 static uint32_t                 tsc_seq;
 // what the starter measured, printed once interrupts are back on
+static int64_t                  tsc_sync_skew;
+static int64_t                  tsc_sync_err;
 static int64_t                  tsc_sync_fixed;
 static int64_t                  tsc_sync_left;
 // set by the starter when it gives up on the handshake, the target stops waiting too
@@ -481,7 +483,8 @@ tsc_sync_measure(int64_t *skew, int64_t *err)
 	return TRUE;
 }
 
-// with interrupts off on every cpu, so only kprintf here and the rest is printed by intel_startCPU
+// with interrupts off on every cpu and the target spinning on a deadline, so nothing is printed here, a
+// kprintf in the middle hung an M80q at boot. intel_startCPU prints what was measured after
 static void
 tsc_sync_with(int target)
 {
@@ -491,7 +494,8 @@ tsc_sync_with(int target)
 		tsc_sync_fail = "never answered a TSC sample";
 		goto out;
 	}
-	kprintf("TSC sync for cpu %d: skew %lld, +/- %lld\n", target, skew, err);
+	tsc_sync_skew = skew;
+	tsc_sync_err = err;
 #if DEBUG || DEVELOPMENT
 	cpu_datap(target)->tsc_sync_delta = skew;
 #endif
@@ -610,6 +614,8 @@ intel_startCPU(
 	tsc_seq = 0;
 	tsc_fix_delta = 0;
 	tsc_fix_ok = FALSE;
+	tsc_sync_skew = 0;
+	tsc_sync_err = 0;
 	tsc_sync_fixed = 0;
 	tsc_sync_left = 0;
 	tsc_sync_abort = 0;
@@ -635,6 +641,7 @@ intel_startCPU(
 		printf("cpu %d (lapic %d): TSC sync gave up, the cpu %s\n",
 		    slot_num, lapic, (const char *)tsc_sync_fail);
 	}
+	kprintf("TSC sync for cpu %d: skew %lld, +/- %lld\n", slot_num, tsc_sync_skew, tsc_sync_err);
 	if (tsc_sync_fixed != 0) {
 		printf("cpu %d: TSC was %lld ticks off the starting cpu, corrected\n", slot_num, tsc_sync_fixed);
 	}
