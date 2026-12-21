@@ -23,13 +23,33 @@ Development happens on `main`. Open pull requests against `main`.
 Releases are built from `main` by Hydra, and each release image is named after the
 commit it was built from (see the README), so there is no separate release branch.
 
+## Where to start
+
+**Check the [tracker](https://puredarwin.org/tracker/) and its
+[Proposals and Ideas](https://puredarwin.org/tracker/proposals.html) page before you
+start on something.** An entry may already exist, often with the approaches that were
+tried and why they failed. Reading it first can save you days.
+
+Nix packaging is no longer the only way in. Most of what PureDarwin needs is already
+packaged, and small drivers and the built-in apps have plenty of approachable work.
+Packaging is still welcome, and it is still where a mistake is cheapest to review.
+
+## Claiming and contributing
+
+**Claiming** an entry on the tracker, so others leave it to you, needs an established
+contribution history. That keeps entries from sitting claimed by someone who never
+gets to them.
+
+**Contributing** needs no claim. Anyone can send a fix for anything, as long as someone
+in the project agrees to own the change first. For a sound, small change a reviewer can
+take that ownership and adjust it as needed, so you don't have to defend every line
+yourself. Ask in the issue, or in Discord, whether someone will own it.
+
+nyg's MacBook Pro fixes came in this way. nyg asked first whether pull requests were
+welcome, worked in a separate repository, and asked in the issue whether an
+agent-driven pull request was okay. That is the pattern to follow.
+
 ## What new contributors may work on
-
-**If this is your first contribution, work on Nix packages.**
-
-Packaging is where new contributors are genuinely useful immediately: porting software,
-fixing a build, adding an arm64 variant, getting something onto an image. It is also
-where a mistake is cheap and easy to review.
 
 **If you are new to the tree, talk to us before changing existing kernel or
 system-library implementations.** Open an issue or ask in Discord first, and describe
@@ -153,8 +173,18 @@ careful in practice:
 
 ## AI-assisted contributions
 
-We are not opposed to AI-assisted, LLM-generated or otherwise machine-written code. The
-tool you used is your business.
+PureDarwin isn't against AI. It asks for accountability: every change needs someone who
+stands behind it.
+
+**Say roughly how much of the change an AI wrote, and what it was used for:**
+implementation, debugging, testing or commit messages. An estimate is fine, for example
+"about half the implementation, all of the tests". An `Assisted-by:` trailer or a line in
+the pull request description both work.
+
+* **Don't submit a fully generated pull request without asking first.**
+* **For a first contribution, don't generate it at all.** Your first change is how we
+  learn how you work, and that only works if the work is yours.
+* **Write review comments and replies yourself.**
 
 The question we care about is the same one we ask of every contribution, assisted or
 not:
@@ -200,17 +230,21 @@ thinking must be yours.
 
 ### Automated pull requests
 
-If a tool or agent prepares and opens pull requests for you, its descriptions and
-replies may be generated too, on these conditions:
+If a tool or agent prepares and opens pull requests for you, its pull request
+descriptions may be generated too, on these conditions:
 
-* **Batch them.** Put related fixes in one pull request, for example every fix to one
-  framework or subsystem, not one pull request per fix. Review time and CI are both
-  limited, and a stream of small pull requests uses up both. A run of single-fix
-  pull requests will be closed with a request to combine them.
+* **Ask first.** Ask in the issue, or in Discord, whether an agent-driven pull request
+  is okay before you open one.
+* **Keep them few and small enough to review in full.** Put related fixes in one pull
+  request, for example every fix to one framework, so a stream of single-fix pull
+  requests doesn't use up review time and CI. A large automated change needs someone in
+  the project to own it before it is reviewed.
 * **Say so in the description**, so reviewers know what they are reading.
-* **Everything above about code still applies.** You have reviewed every change in the
-  batch and can answer questions about any of it.
-* **When a maintainer asks you something directly, answer it yourself.**
+  **Undisclosed automated pull requests aren't accepted.**
+* **Everything above about code still applies.** You have reviewed every change and can
+  answer questions about any of it.
+* **Review comments and replies are yours.** When anyone asks you something, answer it
+  yourself.
 
 ### How this is enforced
 
