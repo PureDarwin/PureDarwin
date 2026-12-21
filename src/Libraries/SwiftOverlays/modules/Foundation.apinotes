@@ -17,6 +17,8 @@ Classes:
   SwiftBridge: FoundationEssentials.URL
 - Name: NSUUID
   SwiftBridge: FoundationEssentials.UUID
+- Name: NSError
+  SwiftBridge: Swift.Error
 - Name: NSBundle
   SwiftName: Bundle
 - Name: NSNotificationCenter
