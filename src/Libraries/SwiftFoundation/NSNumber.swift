@@ -175,3 +175,20 @@ extension NSNumber: ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral, Expr
 	public required convenience init(floatLiteral value: Double) { self.init(double: value) }
 	public required convenience init(booleanLiteral value: Bool) { self.init(bool: value) }
 }
+
+// NSNumber(value:) for every number type, over the initializers PD's NSNumber has
+extension NSNumber {
+	public convenience init(value: Int8) { self.init(char: value) }
+	public convenience init(value: UInt8) { self.init(unsignedChar: value) }
+	public convenience init(value: Int16) { self.init(short: value) }
+	public convenience init(value: UInt16) { self.init(unsignedShort: value) }
+	public convenience init(value: Int32) { self.init(int: value) }
+	public convenience init(value: UInt32) { self.init(unsignedInt: value) }
+	public convenience init(value: Int64) { self.init(longLong: value) }
+	public convenience init(value: UInt64) { self.init(unsignedLongLong: value) }
+	public convenience init(value: Int) { self.init(longLong: Int64(value)) }
+	public convenience init(value: UInt) { self.init(unsignedLongLong: UInt64(value)) }
+	public convenience init(value: Float) { self.init(float: value) }
+	public convenience init(value: Double) { self.init(double: value) }
+	public convenience init(value: Bool) { self.init(bool: value) }
+}
