@@ -1,5 +1,5 @@
 # swift-supplemental.nix - Observation, Synchronization, os and the string processing modules (_RegexParser,
-# _StringProcessing, RegexBuilder) of Swift 6.3.3, built on the swift runtime as /usr/lib/swift
+# _StringProcessing, RegexBuilder) of Swift 6.4.4, built on the swift runtime as /usr/lib/swift
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
@@ -24,20 +24,20 @@ let
   swiftSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-7/jT/U0sOsr4iWnCluyUWjnD/XH5CnPyAG9EQ+Nq+tI=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
   };
   # _StringProcessing and RegexBuilder live in their own repository, pinned by the same tag
   stringProcessing = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift-experimental-string-processing";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-ENnaw/1UN9PnVLTZujtpfGs5d1e3Z+5Z6EjiwM/8alU=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-cze1PkEMYui51/HzULfbsQwPinsj8wkQOQGKJ5yOOb8=";
   };
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-supplemental";
-  version = "6.3.3";
+  version = "6.4.4";
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];
@@ -131,7 +131,7 @@ stdenv.mkDerivation {
   # the upstream sources it is built from, for their licence and NOTICE files
   passthru.licenceSrcs = [ swiftSrc stringProcessing ];
   meta = {
-    description = "Swift 6.3.3 Observation, Synchronization and string processing for PureDarwin (/usr/lib/swift)";
+    description = "Swift 6.4.4 Observation, Synchronization and string processing for PureDarwin (/usr/lib/swift)";
     license = lib.licenses.asl20;
     platforms = lib.platforms.unix;
   };
