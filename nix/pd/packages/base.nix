@@ -302,6 +302,11 @@
     done
     rm -rf $sdk/usr/lib/system
     ln -s /usr/lib/system $sdk/usr/lib/system
+    # libcurl, as the macOS SDK has it. CMake searches the SDK on Apple platforms, so find_package(CURL)
+    # failed with libcurl on the system but not in here
+    mkdir -p $sdk/usr/include/curl
+    cp ${self.libcurl}/usr/include/curl/*.h $sdk/usr/include/curl/
+    ln -s /usr/lib/libcurl.4.dylib $sdk/usr/lib/libcurl.dylib
     cat > $sdks/MacOSX${v.version}.sdk/SDKSettings.json <<EOF
     {"CanonicalName":"macosx${v.version}","DisplayName":"macOS ${v.version}","Version":"${v.version}","MaximumDeploymentTarget":"${v.version}.99","DefaultDeploymentTarget":"${v.version}","IsBaseSDK":"YES","ProductBuildVersion":"${v.build}"}
     EOF
