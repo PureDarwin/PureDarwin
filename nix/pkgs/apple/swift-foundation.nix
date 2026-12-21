@@ -156,6 +156,8 @@ stdenv.mkDerivation {
     echo 'target_sources(FoundationEssentials PRIVATE Representations/Data+LegacyRepresentation.swift)' >> $W/sfsrc/Sources/FoundationEssentials/Data/CMakeLists.txt
     # the public value types mangle as Foundation, the module Apple-built apps bind them to (they moved to FoundationEssentials on macOS 14 and kept their names)
     echo 'target_compile_options(FoundationEssentials PRIVATE "SHELL:-Xfrontend -module-abi-name -Xfrontend Foundation")' >> $W/sfsrc/Sources/FoundationEssentials/CMakeLists.txt
+    # Use the portable allocation path when typed allocation APIs are unavailable.
+    echo 'target_compile_options(FoundationEssentials PRIVATE -DNO_TYPED_MALLOC)' >> $W/sfsrc/Sources/FoundationEssentials/CMakeLists.txt
     # and resilient, as Apple's is: the classes and protocols of apps built for macOS are called through dispatch thunks
     echo 'target_compile_options(FoundationEssentials PRIVATE -enable-library-evolution)' >> $W/sfsrc/Sources/FoundationEssentials/CMakeLists.txt
     # libtool for the static archives swiftc makes
