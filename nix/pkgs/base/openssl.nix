@@ -47,7 +47,7 @@ stdenv.mkDerivation {
     perl ./Configure ${opensslTarget} \
       ${asmFlag} no-shared no-tests no-async no-engine no-dso ${lib.optionalString (!withThreads) "no-threads"} \
       --prefix=$out \
-      --openssldir=$out/etc/ssl \
+      --openssldir=/etc/ssl \
       $CFLAGS
 
     # OpenSSL's generated Makefile hardcodes its own CC/AR/RANLIB/CROSS_COMPILE
@@ -70,7 +70,11 @@ stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    make install_sw install_ssldirs
+    make install_sw
+    # the guest looks for openssl.cnf and the trust store where the image puts them, /etc/ssl, instead of a
+    # store path that only exists on the build machine. DESTDIR keeps these files in $out/etc/ssl, the
+    # image copies them to /etc/ssl
+    make install_ssldirs DESTDIR=$out
     runHook postInstall
   '';
 
