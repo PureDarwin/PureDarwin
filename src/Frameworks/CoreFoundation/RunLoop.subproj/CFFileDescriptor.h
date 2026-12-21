@@ -20,11 +20,13 @@ typedef int CFFileDescriptorNativeDescriptor;
 
 typedef struct CF_BRIDGED_MUTABLE_TYPE(id) __CFFileDescriptor * CFFileDescriptorRef;
 
-/* Callback types */
-typedef CF_OPTIONS(CFOptionFlags, CFFileDescriptorCallBackType) {
+/* Callback types. The flags are plain constants, as callers combine them
+ * into the CFOptionFlags the functions below take. */
+enum {
     kCFFileDescriptorReadCallBack   = 1UL << 0,
     kCFFileDescriptorWriteCallBack  = 1UL << 1
 };
+typedef CFOptionFlags CFFileDescriptorCallBackType;
 
 typedef void (*CFFileDescriptorCallBack)(CFFileDescriptorRef f,
                                          CFOptionFlags callBackTypes,
