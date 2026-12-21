@@ -44,7 +44,7 @@ typedef struct {
     };
 } LinuxSiginfo;
 
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
 #define A64_FPSIMD_MAGIC 0x46508001U
 #define SA_LINUX_RESTORER 0x04000000UL
 
@@ -265,7 +265,7 @@ signals_sigsys(uint64_t call_addr, int nr)
     info.signo = 31, info.code = 2;
     memcpy(&info.raw[0], &call_addr, 8);
     memcpy(&info.raw[8], &nr, 4);
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     memcpy(&info.raw[12], &(uint32_t){0xc00000b7U}, 4);
 #else
     memcpy(&info.raw[12], &(uint32_t){0xc000003eU}, 4);
@@ -311,7 +311,7 @@ on_altstack(uintptr_t sp)
 static void
 build_frame(GuestRegs *r, int sig, const LinuxSigaction *action)
 {
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     uintptr_t sp = r->sp;
     int altstack = 0;
 
@@ -357,7 +357,7 @@ build_frame(GuestRegs *r, int sig, const LinuxSigaction *action)
     else
         sp -= 128;
     uintptr_t fp = (sp - xsave_size) & ~(uintptr_t)63;
-    memcpy((void *)fp, (void *)r->xsave, xsave_size);
+    if (r->xsave) memcpy((void *)fp, (void *)r->xsave, xsave_size);
     LinuxSigframe *f = (LinuxSigframe *)((((fp - sizeof(LinuxSigframe)) & ~(uintptr_t)15)) - 8);
     memset(f, 0, sizeof(*f));
     f->pretcode = action->restorer;
@@ -405,7 +405,7 @@ signals_deliver(GuestRegs *r)
             die(sig);
         if (restart) {
             if (action.flags & SA_LINUX_RESTART) {
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
                 r->x[0] = r->orig_x0, r->pc -= 4;
 #else
                 r->rax = r->orig_rax, r->rip -= 2;
@@ -420,7 +420,7 @@ signals_deliver(GuestRegs *r)
     }
     // interrupted with nothing to handle: the syscall runs again
     if (restart) {
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
         r->x[0] = r->orig_x0, r->pc -= 4;
 #else
         r->rax = r->orig_rax, r->rip -= 2;
@@ -431,7 +431,7 @@ signals_deliver(GuestRegs *r)
 long
 sys_rt_sigreturn(GuestRegs *r)
 {
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     LinuxSigframe *f = (LinuxSigframe *)(uintptr_t)r->sp;
     LinuxUcontext *uc = &f->uc;
     LinuxSigcontext *m = &uc->mcontext;
@@ -458,7 +458,7 @@ sys_rt_sigreturn(GuestRegs *r)
     r->rdi = m->rdi, r->rsi = m->rsi, r->rbp = m->rbp, r->rbx = m->rbx;
     r->rdx = m->rdx, r->rax = m->rax, r->rcx = m->rcx, r->rsp = m->rsp, r->rip = m->rip;
     r->rflags = (r->rflags & ~(uint64_t)0x40dd5) | (m->eflags & 0x40dd5);
-    if (m->fpstate)
+    if (m->fpstate && r->xsave)
         memcpy((void *)r->xsave, (void *)(uintptr_t)m->fpstate, xsave_size);
     r->kind = FRAME_SIGNAL;
     set_mask(uc->sigmask);
@@ -541,7 +541,9 @@ host_signal(int native, siginfo_t *si, void *context)
     }
     if (host)
         return;
-
+#ifdef ELFTRANS_FEX
+    return;
+#else
     GuestRegs g;
     for (int i = 0; i < 29; ++i) g.x[i] = s->__x[i];
     g.x[29] = s->__fp, g.x[30] = s->__lr;
@@ -549,6 +551,7 @@ host_signal(int native, siginfo_t *si, void *context)
     s->__x[19] = push_frame(&g, FRAME_SIGNAL);
     s->__sp = g.fpstate;
     s->__pc = (uint64_t)(uintptr_t)elftrans_entry;
+#endif
 }
 #else
 void
@@ -673,7 +676,7 @@ signals_install(void)
     if (install_native(SIGSEGV, 0) || install_native(SIGBUS, 0) || install_native(SIGILL, 0) ||
         install_native(SIGFPE, 0) || install_native(CARRIER, 0))
         return -1;
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     {
         uintptr_t tramp = (uintptr_t)&elftrans_a64_sigreturn_brk;
         pthread_mutex_lock(&sites_lock);

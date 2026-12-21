@@ -12,6 +12,10 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 
+#if defined(__aarch64__) && !defined(ELFTRANS_FEX)
+#define ELFTRANS_GUEST_ARM64 1
+#endif
+
 extern size_t elftrans_page;
 #define PAGE elftrans_page
 #define GUEST_LO 0x10000UL
@@ -33,7 +37,7 @@ extern _Atomic unsigned elftrans_maps_generation;
 const char *elftrans_shm_guest_name(const char *host, char *out, size_t size);
 
 // the guest's registers at a syscall or a signal, saved on its stack on the way in, loaded back on the way out
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
 #define A64_FPSTATE_SIZE 528UL
 typedef struct {
     uint64_t x[31];       // x0..x30 (x29=fp, x30=lr), offset 0..247
@@ -95,7 +99,10 @@ GsBlock *elftrans_gs_block(void);
 int elftrans_signal_stack(void);
 int macho_patch(uintptr_t address, size_t length, int fd, off_t offset, int prot, int fresh);
 
-#ifdef __aarch64__
+#ifdef ELFTRANS_FEX
+#define ELFTRANS_GS_HANDLER(name, handler) \
+    static inline void name(int _s, siginfo_t *_i, void *_c) { handler(_s, _i, _c); }
+#elif defined(__aarch64__)
 #define ELFTRANS_GS_HANDLER(name, handler) \
     void name(int, siginfo_t *, void *); \
     __asm__(".text\n" \
@@ -182,7 +189,7 @@ typedef struct {
     int64_t sec, nsec;
 } LinuxTime;
 
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
 // asm-generic/stat.h (128 bytes)
 typedef struct {
     uint64_t dev, ino;
@@ -368,6 +375,21 @@ void crash_dump(int code, void *address, const struct __darwin_arm_thread_state6
 #else
 struct __darwin_x86_thread_state64;
 void crash_dump(int code, void *address, const struct __darwin_x86_thread_state64 *s);
+#endif
+
+
+#ifdef ELFTRANS_FEX
+#ifdef __cplusplus
+extern "C" {
+#endif
+void fex_set_fs_base(uint64_t base);
+void fex_set_gs_base(uint64_t base);
+uint64_t fex_get_gs_base(void);
+_Noreturn void fex_exec_thread(const GuestRegs *regs, uint64_t tls);
+void elftrans_dispatch(GuestRegs *r);
+#ifdef __cplusplus
+}
+#endif
 #endif
 
 #endif

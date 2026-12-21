@@ -3,7 +3,7 @@
 #ifndef ELFTRANS_LINUX_NR_H
 #define ELFTRANS_LINUX_NR_H
 
-#ifdef __aarch64__
+#if defined(__aarch64__) && !defined(ELFTRANS_FEX)
 #define NR_getcwd                 17
 #define NR_eventfd2               19
 #define NR_epoll_create1          20

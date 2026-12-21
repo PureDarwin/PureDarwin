@@ -84,7 +84,7 @@ sysctl_long(const char *name)
 }
 
 // Darwin's feature names upper case, Linux's lower case, with a few spelled differently
-#ifndef __aarch64__
+#if !defined(__aarch64__)
 static void
 cpu_flags(Buf *b)
 {
@@ -120,12 +120,23 @@ cpu_flags(Buf *b)
 static void
 gen_cpuinfo(Buf *b)
 {
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     int n = ncpu();
     for (int i = 0; i < n; i++) {
         put(b, "processor\t: %d\nBogoMIPS\t: 48.00\n"
             "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"
             "CPU implementer\t: 0x61\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: 0x000\nCPU revision\t: 0\n\n", i);
+    }
+#elif defined(ELFTRANS_FEX)
+    int n = ncpu();
+    for (int i = 0; i < n; i++) {
+        put(b, "processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 158\n"
+            "model name\t: FEXCore x86_64 (PureDarwin)\nstepping\t: 0\ncpu MHz\t\t: 2400.000\n"
+            "cache size\t: 4096 KB\nphysical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"
+            "apicid\t\t: %d\nfpu\t\t: yes\nfpu_exception\t: yes\ncpuid level\t: 13\nwp\t\t: yes\n"
+            "flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx lm constant_tsc rep_good nopl pni pclmulqdq ssse3 cx16 sse4_1 sse4_2 popcnt aes xsave rdrand\n"
+            "bogomips\t: 4800.00\nclflush size\t: 64\ncache_alignment\t: 64\n"
+            "address sizes\t: 48 bits physical, 48 bits virtual\npower management:\n\n", i, n, i, n, i);
     }
 #else
     char brand[128], vendor[32];

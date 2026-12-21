@@ -29,6 +29,18 @@ if [ "$arch" = "arm64" ]; then
     $cc -o "$out/elftrans" "$out"/obj/*.o
     # also build elfaot for AArch64 ELFs (no capstone needed)
     $cc -DELFAOT_NO_X86 -I"$el" -Wall "$el/elfaot.c" -o "$out/elfaot"
+    # optional: if FEX_SRC and FEX_BUILD are set, also build elftrans-x86 (x86_64 Linux ELFs on arm64 macOS via FEXCore)
+    if [ -n "${FEX_SRC:-}" ] && [ -n "${FEX_BUILD:-}" ]; then
+        pdpg="$src/src/Userspace/Compat/pdpolyglot"
+        cxx="xcrun clang++ -arch arm64 -std=c++20 -O2 -fno-exceptions"
+        mkdir -p "$out/obj-x86"
+        for f in syscalls signals procfs procpeer events net; do
+            $cc -DELFTRANS_HOST_MACOS -DELFTRANS_FEX -I"$out/inc" -I"$el" -Wall                 -c "$el/$f.c" -o "$out/obj-x86/$f.o"
+        done
+        $cc -I"$pdpg/fex-compat" -c "$pdpg/runtime/LinuxCompat.c" -o "$out/obj-x86/LinuxCompat.o"
+        $cxx -DELFTRANS_HOST_MACOS -DELFTRANS_FEX -DARCHITECTURE_arm64=1 -DJIT_ARM64             -DFEXCORE_HAS_PRESERVE_ALL_ATTR=1 "-DFEXCORE_PRESERVE_ALL_ATTR=__attribute__((preserve_all))"             -DFEX_HAS_PRESERVE_ALL_ATTR=1 "-DFEX_PRESERVE_ALL_ATTR=__attribute__((preserve_all))"             -I"$pdpg/fex-compat" -include "$pdpg/fex-compat/pd_fex_compat.h"             -I"$out/inc" -I"$el" -I"$FEX_SRC/FEXCore/include" -I"$FEX_BUILD/include" -I"$FEX_SRC/FEXHeaderUtils"             -I"$FEX_SRC/External/fmt/include" -I"$FEX_SRC/External/unordered_dense/include" -I"$FEX_SRC/External/range-v3/include"             -I"$FEX_SRC/CodeEmitter" -I"$FEX_BUILD/generated"             -c "$el/fex_main.cpp" -o "$out/obj-x86/fex_main.o"
+        $cxx -o "$out/elftrans-x86" "$out"/obj-x86/*.o "$out/obj/epoll.o"             "$FEX_BUILD/FEXCore/Source/libFEXCore.a"             "$FEX_BUILD/FEXCore/Source/libFEXCore_Base.a"             "$FEX_BUILD/FEXCore/Source/libJemallocLibs.a"             "$FEX_BUILD/External/fmt/libfmt.a"             "$FEX_BUILD/External/xxhash/cmake_unofficial/libxxhash.a"             "$FEX_BUILD/External/SoftFloat-3e/libsoftfloat_3e.a"             "$FEX_BUILD/External/cephes/libcephes_128bit.a"
+    fi
 else
     # capstone (x86 only, static) disassembles the Mach-O code a guest maps: CAPSTONE_SRC, built once into OUTDIR
     cs=${CAPSTONE_SRC:?CAPSTONE_SRC: a capstone 5 source tree}

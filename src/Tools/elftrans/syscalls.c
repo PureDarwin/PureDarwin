@@ -34,7 +34,9 @@
 #include <mach-o/dyld.h>
 #include <mach/exception_types.h>
 #include <mach/thread_status.h>
+#ifndef ELFTRANS_FEX
 #include "mach_exc.h"
+#endif
 #include "elfaot_format.h"
 #include "elftrans.h"
 #include "linux_nr.h"
@@ -794,7 +796,7 @@ elftrans_gs_block(void)
     return gs_block;
 }
 
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
 static struct { mach_port_t port; GsBlock *gs; } thread_gs_map[256];
 static pthread_mutex_t thread_gs_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -829,7 +831,21 @@ thread_gs_lookup(mach_port_t port)
 }
 #endif
 
-#ifdef __aarch64__
+#ifdef ELFTRANS_FEX
+static int
+set_fs_base(uint64_t base)
+{
+    guest_fs_base = base;
+    fex_set_fs_base(base);
+    return 0;
+}
+
+static uint64_t
+host_tsd_base(void)
+{
+    return 0;
+}
+#elif defined(ELFTRANS_GUEST_ARM64)
 // On AArch64, elfaot rewrites mrs tpidr_el0 -> tpidrro_el0; TPIDRRO_EL0 is swapped between host TSD and
 // guest TLS via gs_block on guest<->host entry/exit.
 static int
@@ -949,7 +965,7 @@ elftrans_signal_stack(void)
     block->active = 0;
     block->magic = GS_BLOCK_MAGIC;
     gs_block = block;
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     thread_gs_register(block);
 #endif
     ss.ss_sp = (void *)(base + 64);
@@ -969,17 +985,21 @@ run_guest_clone(void *argument)
     guest_robust_head = NULL;
     if (clone.child_tid) *clone.child_tid = clone.tid;
     // GS base carries over to the new thread on x86-64; on AArch64 gs_block->guest IS the thread's TLS
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     uint64_t gs = clone.regs.gs ? clone.regs.gs->guest : 0;
 #endif
     if (signal_stack() || set_fs_base(clone.tls)) _exit(126);
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     gs_block->guest = gs;
 #endif
     clone.regs.gs = gs_block;
     signals_thread_start(clone.tid, clone.signal_mask);
     guest_in_host = 0;
+#ifdef ELFTRANS_FEX
+    fex_exec_thread(&clone.regs, clone.tls);
+#else
     elftrans_restore(&clone.regs);
+#endif
 }
 
 // a new thread starts with the parent's registers, as a Linux clone leaves them: 0 in return reg, its own stack
@@ -988,7 +1008,7 @@ linux_clone(const GuestRegs *parent)
 {
     uintptr_t flags = SYS_ARG0(parent), stack = SYS_ARG1(parent);
     int *parent_tid = (int *)(uintptr_t)SYS_ARG2(parent);
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     // AArch64 uses CONFIG_CLONE_BACKWARDS: (flags, stack, ptid, tls, ctid)
     uintptr_t tls = SYS_ARG3(parent);
     int *child_tid = (int *)(uintptr_t)SYS_ARG4(parent);
@@ -1004,7 +1024,7 @@ linux_clone(const GuestRegs *parent)
     clone->regs = *parent;
     SYS_RET(&clone->regs) = 0;
     GUEST_SP(&clone->regs) = stack;
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     clone->regs.rcx = parent->rip, clone->regs.r11 = parent->rflags;
 #endif
     clone->tls = tls;
@@ -1455,8 +1475,13 @@ linux_fork(GuestRegs *r, uintptr_t flags, uintptr_t stack, int *parent_tid, int 
     guest_clear_tid = (flags & 0x200000) ? child_tid : NULL;
     if ((flags & 0x1000000) && child_tid)
         *child_tid = guest_tid;
+#ifdef ELFTRANS_FEX
+    if (set_fs_base(guest_fs_base))
+        _exit(126);
+#else
     if (syscall_port_start() || signal_stack() || set_fs_base(guest_fs_base))
         _exit(126);
+#endif
     if (stack)
         GUEST_SP(r) = stack;
     return 0;
@@ -1468,7 +1493,7 @@ sys_clone(GuestRegs *r)
     uintptr_t flags = SYS_ARG0(r);
 
     if (!(flags & 0x100) || (flags & 0x4000))
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
         return linux_fork(r, flags, SYS_ARG1(r), (int *)(uintptr_t)SYS_ARG2(r), (int *)(uintptr_t)SYS_ARG4(r));
 #else
         return linux_fork(r, flags, SYS_ARG1(r), (int *)(uintptr_t)SYS_ARG2(r), (int *)(uintptr_t)SYS_ARG3(r));
@@ -1641,12 +1666,14 @@ linux_execve(int dirfd, const char *path, char *const *argv, char *const *envp)
         free(env);
 
     int error = errno;
-#ifdef __aarch64__
+#ifndef ELFTRANS_FEX
+#ifdef ELFTRANS_GUEST_ARM64
     task_set_exception_ports(self, EXC_MASK_SYSCALL, syscall_port, EXCEPTION_STATE_IDENTITY | MACH_EXCEPTION_CODES,
         ARM_THREAD_STATE64);
 #else
     task_set_exception_ports(self, EXC_MASK_SYSCALL, syscall_port, EXCEPTION_STATE | MACH_EXCEPTION_CODES,
         x86_THREAD_STATE64);
+#endif
 #endif
     set_fs_base(fs);
     free(args);
@@ -1819,7 +1846,7 @@ sys_epoll(GuestRegs *r)
     int64_t timeout;
 
     switch (nr) {
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     case NR_epoll_create:
         return (int)SYS_ARG0(r) <= 0 ? -22 : events_epoll_create(0);
 #endif
@@ -2190,7 +2217,7 @@ sys_process_group(GuestRegs *r)
 
     switch ((long)SYS_NR(r)) {
     case NR_setpgid: result = setpgid((pid_t)SYS_ARG0(r), (pid_t)SYS_ARG1(r)); break;
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     case NR_getpgrp: result = getpgrp(); break;
 #endif
     case NR_setsid: result = setsid(); break;
@@ -2488,13 +2515,22 @@ sys_arch_prctl(GuestRegs *r)
     if (SYS_ARG0(r) == 0x1002) {
         result = set_fs_base(SYS_ARG1(r)) ? -22 : 0;
     } else if (SYS_ARG0(r) == 0x1001) {
+#ifdef ELFTRANS_FEX
+        fex_set_gs_base(SYS_ARG1(r));
+        result = 0;
+#else
         // ARCH_SET_GS: loaded on the way back to the guest, libSystem's base again on the way in
         if (!gs_block || !gs_block->host)
             return -22;
         gs_block->guest = SYS_ARG1(r);
         result = 0;
+#endif
     } else if (SYS_ARG0(r) == 0x1003 || SYS_ARG0(r) == 0x1004) {
+#ifdef ELFTRANS_FEX
+        uint64_t value = SYS_ARG0(r) == 0x1003 ? guest_fs_base : fex_get_gs_base();
+#else
         uint64_t value = SYS_ARG0(r) == 0x1003 ? guest_fs_base : gs_block ? gs_block->guest : 0;
+#endif
         *(uint64_t *)(uintptr_t)SYS_ARG1(r) = value;
         result = 0;
     }
@@ -2846,7 +2882,7 @@ sys_uname(GuestRegs *r)
     if (gethostname(u[1], 65)) strcpy(u[1], "localhost");
     strcpy(u[2], "6.6.0-puredarwin");
     strcpy(u[3], "#1 SMP PureDarwin elftrans");
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
     strcpy(u[4], "aarch64");
 #else
     strcpy(u[4], "x86_64");
@@ -3127,7 +3163,7 @@ static long (*const syscalls[NSYSCALLS])(GuestRegs *) = {
     [NR_membarrier] = sys_membarrier,
     [NR_rseq] = sys_rseq,
     [NR_faccessat2] = sys_faccessat,
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     [NR_open] = sys_open,
     [NR_stat] = sys_stat,
     [NR_lstat] = sys_stat,
@@ -3207,7 +3243,7 @@ static unsigned char
 path_args(long nr)
 {
     switch (nr) {
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     case NR_open: case NR_stat: case NR_lstat: case NR_access: case NR_mkdir: case NR_rmdir: case NR_unlink:
     case NR_readlink: case NR_chmod: case NR_chown: case NR_lchown:
     case 133: case 188: case 189: case 191: case 192: case 194: case 195: case 197: case 198:
@@ -3338,7 +3374,7 @@ elftrans_dispatch(GuestRegs *r)
         }
         if (result != SYSCALL_RESTORED) {
             SYS_RET(r) = (uint64_t)result;
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
             r->rcx = r->rip, r->r11 = r->rflags;
 #endif
         }
@@ -3350,6 +3386,7 @@ elftrans_dispatch(GuestRegs *r)
     guest_in_host = 0;
 }
 
+#ifndef ELFTRANS_FEX
 #ifdef __aarch64__
 _Static_assert(offsetof(GuestRegs, sp) == 248 && offsetof(GuestRegs, pc) == 256 &&
     offsetof(GuestRegs, pstate) == 264 && offsetof(GuestRegs, fpstate) == 272 &&
@@ -3808,11 +3845,13 @@ syscall_server(void *unused)
 }
 
 // the path a traced file syscall names: open, stat, lstat, access, readlink take it first, the *at calls second
+#endif
+
 static const char *
 trace_path(long nr, const GuestRegs *r)
 {
     switch (nr) {
-#ifndef __aarch64__
+#ifndef ELFTRANS_GUEST_ARM64
     case NR_open: case NR_stat: case NR_lstat: case NR_access: case NR_readlink:
         return (const char *)(uintptr_t)SYS_ARG0(r);
 #endif
@@ -3836,6 +3875,23 @@ elftrans_set_brk(uintptr_t end)
 }
 
 // the FP and vector state the entry path saves: XSAVE's size for the enabled features, else FXSAVE's 512 bytes
+#ifdef ELFTRANS_FEX
+int
+elftrans_install(void)
+{
+    xsave_size = 512;
+    if (signals_install())
+        return -1;
+    procpeer_start();
+    {
+        uint32_t size = sizeof(elftrans_self);
+        char path[PATH_MAX];
+        if (_NSGetExecutablePath(path, &size) || !realpath(path, elftrans_self))
+            elftrans_self[0] = 0;
+    }
+    return 0;
+}
+#else
 static void
 fp_state_size(void)
 {
@@ -3913,3 +3969,5 @@ syscall_port_start(void)
 #endif
     return 0;
 }
+
+#endif

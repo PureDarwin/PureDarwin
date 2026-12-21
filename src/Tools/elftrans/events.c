@@ -35,7 +35,7 @@ typedef struct {
 #define EPOLLET (1u << 31)
 
 // Linux's struct epoll_event is packed on x86-64 (12 bytes), naturally aligned on AArch64 (16 bytes)
-#ifdef __aarch64__
+#ifdef ELFTRANS_GUEST_ARM64
 typedef struct {
     uint32_t events;
     uint32_t pad;

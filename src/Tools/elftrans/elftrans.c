@@ -955,6 +955,24 @@ main(int argc, char **argv)
     // ELFTRANS_TRACE=1 traces the first 2048 syscalls, a larger number that many
     if (getenv("ELFTRANS_TRACE")) elftrans_set_trace(atoi(getenv("ELFTRANS_TRACE")) > 1 ? (unsigned)atoi(getenv("ELFTRANS_TRACE")) : 2048);
 
+#ifdef __aarch64__
+    {
+        int pfd = open(argv[1], O_RDONLY);
+        if (pfd >= 0) {
+            ElfHeader peh;
+            ssize_t pn = pread(pfd, &peh, sizeof(peh), 0);
+            close(pfd);
+            if (pn == (ssize_t)sizeof(peh) && !memcmp(peh.ident, "\177ELF", 4) &&
+                peh.ident[4] == 2 && peh.ident[5] == 1 && peh.machine == 62) {
+                const char *x86_rt = getenv("ELFTRANS_X86_RUNTIME");
+                if (!x86_rt || !x86_rt[0]) x86_rt = "/usr/libexec/elftrans/x86_64";
+                execv(x86_rt, argv);
+                fprintf(stderr, "elftrans: %s: x86-64 ELF requires %s (%s)\n", argv[1], x86_rt, strerror(errno));
+                return 1;
+            }
+        }
+    }
+#endif
     int has_interpreter = elf_interpreter(argv[1], interpreter, sizeof(interpreter));
     if (has_interpreter < 0 || prepare_aot(argv[1], main_aot, sizeof(main_aot)) ||
         load_path(main_aot, &main_obj, 1)) {

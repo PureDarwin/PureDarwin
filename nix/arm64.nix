@@ -317,6 +317,13 @@ let
     inherit (pkgs) gtk-layer-shell xorgproto;
   };
   # x86_64 programs through FEXCore, the runtime the kernel starts under pdpolyglot=1
+  # x86_64 Linux ELFs on arm64 PureDarwin through FEXCore + elftrans syscall translation
+  elftransX86Arm64Build = mkArm64Build ./pkgs/apple/elftrans-x86.nix {
+    fexSrc = fexWow64Build.src;
+    pkgsMusl = pkgs.pkgsMusl;
+    binutils = pkgs.binutils;
+  };
+
   pdpolyglotArm64Build = mkArm64Build ./pkgs/apps/pdpolyglot.nix {
     fexSrc = fexWow64Build.src;
     x86LibSystem = libSystemBuild;
@@ -2127,6 +2134,7 @@ EOF
   ];
   imageExtraPackagesArm64Nox = [
     pdArm64.elftrans
+    elftransX86Arm64Build
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
   ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages
     # the utility apps the dock and Finder open, as image-wayland has them
@@ -2730,6 +2738,7 @@ in
     compilerRtArm64Build
     wineArm64Build
     asmjitTestArm64Build
+    elftransX86Arm64Build
     pdpolyglotArm64Build
     gtkLayerShellArm64Build
     libgbmArm64Build

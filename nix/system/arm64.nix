@@ -72,6 +72,7 @@ let
       xfce4TerminalArm64;
   };
   inherit (arm64)
+    elftransX86Arm64Build
     pdpolyglotArm64Build
     atspi2CoreArm64Build
     autoconfArm64Build
@@ -396,7 +397,7 @@ in
     nghttp2Arm64Build ninjaArm64Build onyx2dArm64Build openglFrameworkArm64Build opensshArm64Build opensslArm64Build
     panfrostprobeArm64Build pangoArm64Build pcre2Arm64Build pdVirglShimArm64Build pdadbdArm64Build
     pddecorMsmArm64Build pdglspinPanfrostArm64Build pdgltriMsmArm64Build pdgltriNouveauArm64Build
-    pdgltriPanfrostArm64Build pdpolyglotArm64Build pdsurfaceArm64Build pdvkspinArm64Build pdvktriArm64Build
+    pdgltriPanfrostArm64Build elftransX86Arm64Build pdpolyglotArm64Build pdsurfaceArm64Build pdvkspinArm64Build pdvktriArm64Build
     pkgconfArm64Build puredarwingopArm64Build pvrVulkanArm64 pvrVulkanIpdArm64 pythonArm64Build
     quartzcoreMsmArm64Build securityArm64Build settingsMsmArm64Build splitBaseSystemArm64Sc8280xp
     splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64VirtUserland
