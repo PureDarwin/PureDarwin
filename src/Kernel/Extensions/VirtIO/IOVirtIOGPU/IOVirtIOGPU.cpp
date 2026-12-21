@@ -649,20 +649,110 @@ IOVirtIOGPU::gpuCreateResource2D(uint32_t resourceId, uint32_t width, uint32_t h
            resp.type == VIRTIO_GPU_RESP_OK_NODATA;
 }
 
-bool
-IOVirtIOGPU::gpuAttachBacking(uint32_t resourceId, uint64_t phys, uint32_t size)
+// every physical run of mem from offset, adjacent pages merged, into out when it is given. the count, 0 when
+// a page has no physical address or the list passes max
+static uint32_t
+backingEntries(IOMemoryDescriptor *mem, IOByteCount offset, IOByteCount length, VGpuMemEntry *out, uint32_t max)
 {
-    struct { VGpuResourceAttachBacking hdr; VGpuMemEntry entry; } req;
-    bzero(&req, sizeof(req));
-    req.hdr.hdr.type = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
-    req.hdr.resource_id = resourceId;
-    req.hdr.nr_entries = 1;
-    req.entry.addr = phys;
-    req.entry.length = size;
+    uint32_t n = 0;
+    uint64_t addr = 0, len = 0;
 
-    VGpuCtrlHdr resp; bzero(&resp, sizeof(resp));
-    return sendCommand(&req, sizeof(req), &resp, sizeof(resp)) &&
-           resp.type == VIRTIO_GPU_RESP_OK_NODATA;
+    for (IOByteCount off = 0; off < length;) {
+        IOByteCount segLen = 0;
+        addr64_t pa = mem->getPhysicalSegment(offset + off, &segLen, kIOMemoryMapperNone);
+
+        if (!pa || !segLen)
+            return 0;
+        if (segLen > length - off)
+            segLen = length - off;
+        // an entry's length is 32 bits
+        if (n && addr + len == pa && len + segLen <= 0x80000000ULL) {
+            len += segLen;
+        } else {
+            if (n && out)
+                out[n - 1] = { addr, (uint32_t)len, 0 };
+            if (n == max)
+                return 0;
+            n++;
+            addr = pa;
+            len = segLen;
+        }
+        off += segLen;
+    }
+    if (n && out)
+        out[n - 1] = { addr, (uint32_t)len, 0 };
+    return n;
+}
+
+// the host reads the backing through the entry list, so any wired pages do, contiguous or not
+bool
+IOVirtIOGPU::gpuAttachBacking(uint32_t resourceId, IOMemoryDescriptor *mem, IOByteCount offset, IOByteCount length)
+{
+    // qemu refuses a longer list
+    static const uint32_t kMaxEntries = 16384;
+    // what fits in the request slot after the header, a longer list goes as a payload of its own
+    static const uint32_t kInlineEntries =
+        (kCtrlRespOffset - sizeof(VGpuResourceAttachBacking)) / sizeof(VGpuMemEntry);
+    VGpuResourceAttachBacking hdr;
+    VGpuCtrlHdr resp;
+    bool ok;
+
+    if (mem == NULL || length == 0 || offset + length > mem->getLength())
+        return false;
+    uint32_t count = backingEntries(mem, offset, length, NULL, kMaxEntries);
+    if (count == 0) {
+        DEBUG("attach backing res=%u: %llu bytes in more than %u runs\n", resourceId, (uint64_t)length,
+              kMaxEntries);
+        return false;
+    }
+
+    bzero(&hdr, sizeof(hdr));
+    hdr.hdr.type = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
+    hdr.resource_id = resourceId;
+    hdr.nr_entries = count;
+    bzero(&resp, sizeof(resp));
+
+    if (count <= kInlineEntries) {
+        size_t bytes = sizeof(hdr) + count * sizeof(VGpuMemEntry);
+        uint8_t *req = (uint8_t *)IOMalloc(bytes);
+
+        if (req == NULL)
+            return false;
+        memcpy(req, &hdr, sizeof(hdr));
+        backingEntries(mem, offset, length, (VGpuMemEntry *)(req + sizeof(hdr)), count);
+        ok = sendCommand(req, bytes, &resp, sizeof(resp));
+        IOFree(req, bytes);
+    } else {
+        uint32_t bytes = count * (uint32_t)sizeof(VGpuMemEntry);
+        // one run needs no indirect table, pieces work too when the device has one
+        IOBufferMemoryDescriptor *list = IOBufferMemoryDescriptor::inTaskWithOptions(
+            kernel_task, kIODirectionOut | kIOMemoryPhysicallyContiguous, bytes, PAGE_SIZE);
+
+        if (list == NULL)
+            list = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionOut, bytes, PAGE_SIZE);
+        if (list == NULL)
+            return false;
+        backingEntries(mem, offset, length, (VGpuMemEntry *)list->getBytesNoCopy(), count);
+        ok = ctrlSubmit(&hdr, sizeof(hdr), list, bytes, &resp, sizeof(resp), false, 1000);
+        list->release();
+    }
+    DEBUG("attach backing res=%u: %llu bytes in %u runs\n", resourceId, (uint64_t)length, count);
+    return ok && resp.type == VIRTIO_GPU_RESP_OK_NODATA;
+}
+
+// wired kernel pages for a resource's backing, the host gets them as a list so they need not be contiguous
+IOBufferMemoryDescriptor *
+IOVirtIOGPU::allocBacking(size_t bytes)
+{
+    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut, bytes, PAGE_SIZE);
+
+    if (mem == NULL) {
+        DEBUG("no memory for a %lu byte backing\n", (unsigned long)bytes);
+        return NULL;
+    }
+    bzero(mem->getBytesNoCopy(), bytes);
+    return mem;
 }
 
 bool
@@ -699,18 +789,13 @@ IOVirtIOGPU::gpuCreateSurfaceResource(uint32_t width, uint32_t height,
 
     uint32_t stride = width * 4;
     size_t bytes = (size_t)stride * height;
-    IOBufferMemoryDescriptor *backing =
-        IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-            bytes, 0xFFFFFFFFULL);
+    IOBufferMemoryDescriptor *backing = allocBacking(bytes);
     if (!backing)
         return false;
-    bzero(backing->getBytesNoCopy(), bytes);
 
     uint32_t resourceId = allocResourceId();
     if (!gpuCreateResource2D(resourceId, width, height) ||
-        !gpuAttachBacking(resourceId, backing->getPhysicalAddress(),
-                          (uint32_t)bytes)) {
+        !gpuAttachBacking(resourceId, backing, 0, bytes)) {
         backing->release();
         return false;
     }
@@ -884,9 +969,9 @@ IOVirtIOGPU::gpuTransferToHost2D(uint32_t resourceId, uint32_t x, uint32_t y,
            resp.type == VIRTIO_GPU_RESP_OK_NODATA;
 }
 
-// One physically contiguous allocation holds both the cursor command scratch
-// and the 64x64 image, so the image pages can stay attached to the resource for
-// the life of the driver.
+// One page-aligned allocation holds the cursor command scratch at its start,
+// inside the first page so one descriptor covers it, and the 64x64 image after,
+// whose pages stay attached to the resource for the life of the driver.
 bool
 IOVirtIOGPU::gpuSetupCursorResource()
 {
@@ -894,9 +979,7 @@ IOVirtIOGPU::gpuSetupCursorResource()
         return false;
 
     size_t imageBytes = (size_t)kCursorEdge * kCursorEdge * 4;
-    fCursorMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-        kCursorCmdBytes + imageBytes, 0xFFFFFFFFULL);
+    fCursorMem = allocBacking(kCursorCmdBytes + imageBytes);
     if (!fCursorMem) {
         DEBUG("failed to allocate cursor buffer\n");
         return false;
@@ -906,7 +989,6 @@ IOVirtIOGPU::gpuSetupCursorResource()
     fCursorCmdPhys = fCursorMem->getPhysicalAddress();
     bzero(fCursorVirt, kCursorCmdBytes + imageBytes);
     fCursorImageBase = (uint8_t *)fCursorVirt + kCursorCmdBytes;
-    fCursorImagePhys = fCursorCmdPhys + kCursorCmdBytes;
 
     fCursorLock = IOLockAlloc();
     if (!fCursorLock) {
@@ -916,8 +998,7 @@ IOVirtIOGPU::gpuSetupCursorResource()
 
     fCursorResourceId = allocResourceId();
     if (!gpuCreateResource2D(fCursorResourceId, kCursorEdge, kCursorEdge) ||
-        !gpuAttachBacking(fCursorResourceId, fCursorImagePhys,
-                          (uint32_t)imageBytes)) {
+        !gpuAttachBacking(fCursorResourceId, fCursorMem, kCursorCmdBytes, imageBytes)) {
         DEBUG("failed to create cursor resource\n");
         return false;
     }
@@ -2161,9 +2242,9 @@ IOVirtIOGPU::start(IOService *provider)
         fSlotCount = kCtrlSlots;
     for (unsigned i = 0; i < fSlotCount; i++) {
         CtrlSlot *s = &fSlots[i];
-        s->mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-            kCtrlSlotBytes, 0xFFFFFFFFULL);
+        // contiguous: request and response are each one descriptor into the slot
+        s->mem = IOBufferMemoryDescriptor::inTaskWithOptions(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, kCtrlSlotBytes, PAGE_SIZE);
         if (!s->mem) {
             DEBUG("failed to allocate control request slots\n");
             return false;
@@ -2174,9 +2255,10 @@ IOVirtIOGPU::start(IOService *provider)
         s->state = kSlotFree;
         // taken while memory is unfragmented, so later submits never need a large contiguous run
         if (fFeatures & VIRTIO_RING_F_INDIRECT_DESC) {
-            s->tableMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            // contiguous: the device reads an indirect table as one buffer
+            s->tableMem = IOBufferMemoryDescriptor::inTaskWithOptions(
                 kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-                kCtrlTableEntries * sizeof(VRingDesc), 0xFFFFFFFFULL);
+                kCtrlTableEntries * sizeof(VRingDesc), PAGE_SIZE);
             if (s->tableMem) {
                 s->table = (VRingDesc *)s->tableMem->getBytesNoCopy();
                 s->tablePhys = s->tableMem->getPhysicalAddress();
@@ -2206,9 +2288,9 @@ IOVirtIOGPU::start(IOService *provider)
     fScanoutHeight = fHeight;
 
     size_t fbSize = (size_t)fPitch * fHeight;
-    fFbMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-        fbSize, 0xFFFFFFFFULL);
+    // contiguous: getApertureRange hands IOFramebuffer this as one physical range
+    fFbMem = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, fbSize, PAGE_SIZE);
     if (!fFbMem) {
         DEBUG("failed to allocate %ux%u framebuffer\n", fWidth, fHeight);
         return false;
@@ -2218,7 +2300,7 @@ IOVirtIOGPU::start(IOService *provider)
     bzero(fFbBase, fbSize);
 
     if (!gpuCreateResource2D(fResourceId, fWidth, fHeight) ||
-        !gpuAttachBacking(fResourceId, fFbPhys, (uint32_t)fbSize) ||
+        !gpuAttachBacking(fResourceId, fFbMem, 0, fbSize) ||
         !gpuSetScanout(0, fResourceId, fWidth, fHeight)) {
         DEBUG("failed to set up 2D scanout resource\n");
         return false;
@@ -2562,17 +2644,20 @@ IOVirtIOGPU::setDisplayMode(IODisplayModeID mode, IOIndex depth)
 
     uint32_t pitch = width * 4;
     size_t bytes = (size_t)pitch * height;
-    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0xFFFFFFFFULL);
+    // contiguous for the aperture, as at start
+    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, PAGE_SIZE);
 
-    if (!mem)
+    if (!mem) {
+        DEBUG("no contiguous %ux%u framebuffer for the mode change\n", width, height);
         return kIOReturnNoMemory;
+    }
     bzero(mem->getBytesNoCopy(), bytes);
 
     uint32_t resourceId = allocResourceId();
 
     if (!gpuCreateResource2D(resourceId, width, height) ||
-        !gpuAttachBacking(resourceId, mem->getPhysicalAddress(), (uint32_t)bytes)) {
+        !gpuAttachBacking(resourceId, mem, 0, bytes)) {
         gpuResourceUnref(resourceId);
         mem->release();
         return kIOReturnNoResources;

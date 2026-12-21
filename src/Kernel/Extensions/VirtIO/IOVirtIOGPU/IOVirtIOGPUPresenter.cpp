@@ -44,17 +44,15 @@ IOVirtIOGPUPresenter::start(IOService *provider)
     size_t bytes = (size_t)fPitch * fHeight;
 
     for (int i = 0; i < 2; i++) {
-        fMem[i] = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0xFFFFFFFFULL);
+        fMem[i] = IOVirtIOGPU::allocBacking(bytes);
         if (fMem[i] == NULL)
             goto fail;
-        bzero(fMem[i]->getBytesNoCopy(), bytes);
         fRes[i] = fGPU->allocResourceId();
         if (!fGPU->gpuCreateResource2D(fRes[i], fWidth, fHeight)) {
             fRes[i] = 0;
             goto fail;
         }
-        if (!fGPU->gpuAttachBacking(fRes[i], fMem[i]->getPhysicalAddress(), (uint32_t)bytes))
+        if (!fGPU->gpuAttachBacking(fRes[i], fMem[i], 0, bytes))
             goto fail;
     }
     if (!fGPU->presenterBegin(fScanout))

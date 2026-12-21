@@ -229,8 +229,8 @@ bo_free(struct drm_gem_object *obj)
 		pd_vgpu_blob_release(vg->hw, bo->res);
 	else if (bo->res != 0)
 		pd_vgpu_res_unref(vg->hw, bo->res);
-	if (bo->alloc != NULL)
-		pdos_free_contig(bo->alloc, obj->size);
+	// after the unref, the host has let go of the pages
+	pd_vgpu_mem_free(bo->mem);
 	drm_gem_free_mmap_offset(obj);
 	drm_gem_object_release(obj);
 	kfree(bo);
@@ -398,19 +398,18 @@ resource_create(struct drm_device *drm, void *data, struct drm_file *file)
 	bo = pd_vgpu_bo_new(drm, file, size);
 	if (bo == NULL)
 		return (-ENOMEM);
-	bo->alloc = pdos_malloc_contig(bo->base.size, PAGE_SIZE, ~0ull, &bo->phys);
+	bo->alloc = pd_vgpu_mem_alloc(bo->base.size, &bo->mem);
 	if (bo->alloc == NULL) {
 		drm_gem_object_put(&bo->base);
 		return (-ENOMEM);
 	}
-	memset(bo->alloc, 0, bo->base.size);
 	bo->res = pd_vgpu_res_id(vg->hw);
 	if (pd_vgpu_res_create_3d(vg->hw, bo->res, fields) != 0) {
 		bo->res = 0;
 		drm_gem_object_put(&bo->base);
 		return (-EINVAL);
 	}
-	if (pd_vgpu_res_attach_backing(vg->hw, bo->res, bo->phys, bo->base.size) != 0 ||
+	if (pd_vgpu_res_attach_backing(vg->hw, bo->res, bo->mem, bo->base.size) != 0 ||
 	    pd_vgpu_ctx_attach(vg->hw, ctx, bo->res) != 0) {
 		drm_gem_object_put(&bo->base);
 		return (-EIO);
@@ -821,9 +820,11 @@ pd_vgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int prot,
 		drm_gem_object_put(obj);
 		return (-EACCES);
 	}
-	base = bo->blob ? bo->map_phys : bo->phys;
+	// a blob's window is one range, guest backing is looked up page by page
+	base = bo->blob ? bo->map_phys : 0;
 	for (unsigned long i = 0; i < npages; i++)
-		pages[i] = (uint64_t)((base >> PAGE_SHIFT) + i);
+		pages[i] = bo->blob ? (uint64_t)((base >> PAGE_SHIFT) + i) :
+		    pd_vgpu_mem_page(bo->mem, (uint64_t)i << PAGE_SHIFT) >> PAGE_SHIFT;
 	if (!bo->blob)
 		*wimg = PD_DRI_WIMG_DEFAULT;
 	else switch (bo->map_cache & PD_VGPU_MAP_CACHE_MASK) {

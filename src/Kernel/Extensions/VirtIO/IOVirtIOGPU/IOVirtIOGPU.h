@@ -157,7 +157,6 @@ private:
     void        *fCursorVirt;       // command scratch
     uint64_t     fCursorCmdPhys;
     void        *fCursorImageBase;  // 64x64 BGRA pixels
-    uint64_t     fCursorImagePhys;
     uint32_t     fCursorResourceId;
     uint32_t     fCursorX, fCursorY;
     uint32_t     fCursorHotX, fCursorHotY;
@@ -221,7 +220,10 @@ private:
     // framebuffer pages a client composites into.
     void     setConsoleDrawing(bool enable);
 public:
-    bool     gpuAttachBacking(uint32_t resourceId, uint64_t phys, uint32_t size);
+    // RESOURCE_ATTACH_BACKING over length bytes of mem from offset, one entry per physical run
+    bool     gpuAttachBacking(uint32_t resourceId, IOMemoryDescriptor *mem, IOByteCount offset, IOByteCount length);
+    // zeroed wired pages for a backing, not contiguous
+    static IOBufferMemoryDescriptor *allocBacking(size_t bytes);
     bool     gpuResourceUnref(uint32_t resId);
     bool     gpu3DCreateContext(uint32_t ctxId, const char *name);
     bool     gpu3DDestroyContext(uint32_t ctxId);

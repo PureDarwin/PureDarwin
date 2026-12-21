@@ -37,7 +37,13 @@ uint32_t pd_vgpu_res_id(void *dev);
 uint64_t pd_vgpu_fence_id(void *dev);
 // fields as RESOURCE_CREATE_3D carries them, target first
 int	pd_vgpu_res_create_3d(void *dev, uint32_t res, const uint32_t fields[10]);
-int	pd_vgpu_res_attach_backing(void *dev, uint32_t res, uint64_t phys, uint32_t size);
+// zeroed wired guest pages for a resource's backing, not contiguous: the host takes them as a list.
+// returns the kernel address, *mem is the handle the others take
+void	*pd_vgpu_mem_alloc(size_t size, void **mem);
+void	pd_vgpu_mem_free(void *mem);
+// the physical address of the page at offset
+uint64_t pd_vgpu_mem_page(void *mem, uint64_t offset);
+int	pd_vgpu_res_attach_backing(void *dev, uint32_t res, void *mem, uint64_t size);
 int	pd_vgpu_res_unref(void *dev, uint32_t res);
 
 // a host3d blob: created, attached to ctx and tracked by the device's blob table

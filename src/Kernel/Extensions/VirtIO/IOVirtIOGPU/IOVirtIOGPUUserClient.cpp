@@ -138,17 +138,14 @@ IOVirtIOGPUUserClient::mCreateResource(IOExternalMethodArguments *a)
     if (size == 0 || size > (256u << 20))   // 256 MB sanity cap
         return kIOReturnBadArgument;
 
-    IOBufferMemoryDescriptor *back = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-        size, 0xFFFFFFFFULL);
+    IOBufferMemoryDescriptor *back = IOVirtIOGPU::allocBacking(size);
     if (!back)
         return kIOReturnNoMemory;
-    bzero(back->getBytesNoCopy(), size);
 
     uint32_t resId = fOwner->allocResourceId();
     if (!fOwner->gpu3DCreateResource(resId, rc->target, rc->format, rc->bind,
                                      rc->width, rc->height) ||
-        !fOwner->gpuAttachBacking(resId, back->getPhysicalAddress(), (uint32_t)size)) {
+        !fOwner->gpuAttachBacking(resId, back, 0, size)) {
         back->release();
         return kIOReturnIOError;
     }
@@ -233,8 +230,11 @@ IOVirtIOGPUUserClient::mSubmitCmd(IOExternalMethodArguments *a)
     }
 
     IOReturn ret = kIOReturnNoMemory;
-    IOBufferMemoryDescriptor *bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, 0xFFFFFFFFULL);
+    // one run when there is one, else the queue takes the pieces
+    IOBufferMemoryDescriptor *bounce = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, PAGE_SIZE);
+    if (!bounce)
+        bounce = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, len, PAGE_SIZE);
     if (bounce) {
         memcpy(bounce->getBytesNoCopy(), src, len);
         ret = fOwner->gpu3DSubmit(ctxId, bounce, (uint32_t)len,

@@ -363,11 +363,11 @@ IOVirtIOGPUVenusClient::mSubmit(IOExternalMethodArguments *a)
 
     IOBufferMemoryDescriptor *bounce = NULL;
     if (len) {
-        bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, 0xFFFFFFFFULL);
+        bounce = IOBufferMemoryDescriptor::inTaskWithOptions(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, PAGE_SIZE);
         // a long-running system has no large contiguous runs left, the queue takes the pieces instead
         if (!bounce)
-            bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task, kIODirectionInOut, len, 0xFFFFFFFFULL);
+            bounce = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, len, PAGE_SIZE);
         if (!bounce)
             return kIOReturnNoMemory;
         if (ool) {

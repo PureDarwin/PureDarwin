@@ -49,9 +49,9 @@ struct pd_vgpu_bo {
 	u32			blob_mem, blob_flags;
 	bool			blob;
 	struct drm_file		*owner;
-	// guest backing: one contiguous run
+	// guest backing: wired pages in pieces, mem is their pd_vgpu_mem_alloc handle
 	void			*alloc;
-	u64			phys;
+	void			*mem;
 	// a host3d blob once mapped into the host visible window
 	bool			mapped;
 	u64			map_phys;

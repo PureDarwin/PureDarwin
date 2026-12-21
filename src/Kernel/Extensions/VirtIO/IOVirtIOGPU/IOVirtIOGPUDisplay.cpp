@@ -44,8 +44,9 @@ IOVirtIOGPUDisplay::makeBuffer(uint32_t width, uint32_t height)
 {
     uint32_t pitch = width * 4;
     size_t bytes = (size_t)pitch * height;
-    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, 0xFFFFFFFFULL);
+    // contiguous: getApertureRange hands IOFramebuffer this as one physical range
+    IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithOptions(
+        kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous, bytes, PAGE_SIZE);
 
     if (mem == NULL)
         return false;
@@ -54,7 +55,7 @@ IOVirtIOGPUDisplay::makeBuffer(uint32_t width, uint32_t height)
     uint32_t resourceId = fGPU->allocResourceId();
 
     if (!fGPU->gpuCreateResource2D(resourceId, width, height) ||
-        !fGPU->gpuAttachBacking(resourceId, mem->getPhysicalAddress(), (uint32_t)bytes) ||
+        !fGPU->gpuAttachBacking(resourceId, mem, 0, bytes) ||
         !fGPU->gpuSetScanout(fScanout, resourceId, width, height)) {
         fGPU->gpuResourceUnref(resourceId);
         mem->release();

@@ -25,7 +25,7 @@
 
 static const uint32_t pd_vgpu_formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
 
-// a linear 32 bit buffer the host keeps as a 2d resource on its contiguous guest pages
+// a linear 32 bit buffer the host keeps as a 2d resource on its guest pages
 int
 pd_vgpu_dumb_create(struct drm_file *file, struct drm_device *drm, struct drm_mode_create_dumb *args)
 {
@@ -41,12 +41,11 @@ pd_vgpu_dumb_create(struct drm_file *file, struct drm_device *drm, struct drm_mo
 	bo = pd_vgpu_bo_new(drm, file, args->size);
 	if (bo == NULL)
 		return (-ENOMEM);
-	bo->alloc = pdos_malloc_contig(bo->base.size, PAGE_SIZE, ~0ull, &bo->phys);
+	bo->alloc = pd_vgpu_mem_alloc(bo->base.size, &bo->mem);
 	if (bo->alloc == NULL) {
 		drm_gem_object_put(&bo->base);
 		return (-ENOMEM);
 	}
-	memset(bo->alloc, 0, bo->base.size);
 	bo->dumb = true;
 	bo->width = args->width;
 	bo->height = args->height;
@@ -56,7 +55,7 @@ pd_vgpu_dumb_create(struct drm_file *file, struct drm_device *drm, struct drm_mo
 		drm_gem_object_put(&bo->base);
 		return (-EIO);
 	}
-	if (pd_vgpu_res_attach_backing(vg->hw, bo->res, bo->phys, bo->base.size) != 0) {
+	if (pd_vgpu_res_attach_backing(vg->hw, bo->res, bo->mem, bo->base.size) != 0) {
 		drm_gem_object_put(&bo->base);
 		return (-EIO);
 	}

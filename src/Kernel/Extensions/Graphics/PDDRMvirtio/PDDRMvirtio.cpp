@@ -124,10 +124,33 @@ pd_vgpu_res_create_3d(void *dev, uint32_t res, const uint32_t fields[10])
 	return GPU(dev)->gpu3DCreateResourceEx(res, fields) ? 0 : -1;
 }
 
-int
-pd_vgpu_res_attach_backing(void *dev, uint32_t res, uint64_t phys, uint32_t size)
+void *
+pd_vgpu_mem_alloc(size_t size, void **mem)
 {
-	return GPU(dev)->gpuAttachBacking(res, phys, size) ? 0 : -1;
+	IOBufferMemoryDescriptor *md = IOVirtIOGPU::allocBacking(size);
+
+	*mem = md;
+	return md != NULL ? md->getBytesNoCopy() : NULL;
+}
+
+void
+pd_vgpu_mem_free(void *mem)
+{
+	if (mem != NULL)
+		((IOBufferMemoryDescriptor *)mem)->release();
+}
+
+uint64_t
+pd_vgpu_mem_page(void *mem, uint64_t offset)
+{
+	return ((IOBufferMemoryDescriptor *)mem)->getPhysicalSegment(offset, NULL, kIOMemoryMapperNone) &
+	    ~(uint64_t)PAGE_MASK;
+}
+
+int
+pd_vgpu_res_attach_backing(void *dev, uint32_t res, void *mem, uint64_t size)
+{
+	return GPU(dev)->gpuAttachBacking(res, (IOBufferMemoryDescriptor *)mem, 0, size) ? 0 : -1;
 }
 
 int
@@ -188,12 +211,12 @@ pd_vgpu_submit(void *dev, uint32_t ctx, int use_ring, uint32_t ring, const void 
 	bool ok;
 
 	if (len != 0) {
-		bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-		    kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, 0xFFFFFFFFULL);
+		bounce = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+		    kIODirectionInOut | kIOMemoryPhysicallyContiguous, len, PAGE_SIZE);
 		// no large contiguous run left, the queue takes the pieces instead
 		if (bounce == NULL)
-			bounce = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-			    kIODirectionInOut, len, 0xFFFFFFFFULL);
+			bounce = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+			    kIODirectionInOut, len, PAGE_SIZE);
 		if (bounce == NULL)
 			return -1;
 		memcpy(bounce->getBytesNoCopy(), cmd, len);
