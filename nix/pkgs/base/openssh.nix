@@ -22,6 +22,19 @@ stdenv.mkDerivation {
   patches = [ ../../patches/openssh-dslocal-passwd.patch ];
 
   postPatch = ''
+    # libSystem exports NetBSD's vis family, strnvis(dst, dlen, src, flag), and ld64 binds an import to the
+    # first library that defines it, so the compat copies with OpenBSD's argument order lost to it and the
+    # first logged line crashed sshd and ssh-keygen -l. Renamed, the compat copies are the only match
+    substituteInPlace openbsd-compat/vis.h \
+      --replace-fail '#define	_VIS_H_' '#define	_VIS_H_
+#define vis ssh_compat_vis
+#define strvis ssh_compat_strvis
+#define stravis ssh_compat_stravis
+#define strnvis ssh_compat_strnvis
+#define strvisx ssh_compat_strvisx
+#define strunvis ssh_compat_strunvis
+#define unvis ssh_compat_unvis
+#define strnunvis ssh_compat_strnunvis'
     substituteInPlace openbsd-compat/bsd-setres_id.h \
       --replace-fail '#ifndef HAVE_SETRESGID
 int	setresgid(gid_t, gid_t, gid_t);
