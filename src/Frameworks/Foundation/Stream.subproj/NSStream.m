@@ -13,6 +13,7 @@
 #include <CoreFoundation/CFStream.h>
 #include <CoreFoundation/CFURL.h>
 #include <CoreFoundation/ForFoundationOnly.h>
+#include <objc/runtime.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,7 +36,100 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
                                          kCFURLPOSIXPathStyle, false);
 }
 
+/* A stream CF made is the CF object itself. An instance of an ObjC subclass
+ * is not one, and the subclass implements the stream. */
+static Boolean __NSStreamIsCF(id self) {
+    if ([self isKindOfClass:[NSInputStream class]]) {
+        return !_CFIsObjC(CFReadStreamGetTypeID(), (void *)self);
+    }
+    if ([self isKindOfClass:[NSOutputStream class]]) {
+        return !_CFIsObjC(CFWriteStreamGetTypeID(), (void *)self);
+    }
+    return false;
+}
+
+/* CF frees a bridged stream through objc_destructInstance, which takes the
+ * association with it, so the delegate needs no storage of its own. */
+static char __NSStreamDelegateKey;
+
+static const CFOptionFlags __NSStreamClientEvents =
+    kCFStreamEventOpenCompleted | kCFStreamEventHasBytesAvailable |
+    kCFStreamEventCanAcceptBytes | kCFStreamEventErrorOccurred |
+    kCFStreamEventEndEncountered;
+
+static void __NSStreamDeliver(id stream, CFStreamEventType type) {
+    id <NSStreamDelegate> delegate = [stream delegate];
+    if ([delegate respondsToSelector:@selector(stream:handleEvent:)]) {
+        [delegate stream:stream handleEvent:(NSStreamEvent)type];
+    }
+}
+
+static void __NSReadStreamClientCallBack(CFReadStreamRef stream, CFStreamEventType type, void *info) {
+    __NSStreamDeliver((id)stream, type);
+}
+
+static void __NSWriteStreamClientCallBack(CFWriteStreamRef stream, CFStreamEventType type, void *info) {
+    __NSStreamDeliver((id)stream, type);
+}
+
 @implementation NSStream
+
+- (id <NSStreamDelegate>)delegate {
+    id delegate = objc_getAssociatedObject(self, &__NSStreamDelegateKey);
+    return delegate ? delegate : (id <NSStreamDelegate>)self;
+}
+
+- (void)setDelegate:(id <NSStreamDelegate>)delegate {
+    if (delegate == (id)self) {
+        delegate = nil;
+    }
+    objc_setAssociatedObject(self, &__NSStreamDelegateKey, delegate, OBJC_ASSOCIATION_ASSIGN);
+    if (!__NSStreamIsCF(self)) {
+        return;
+    }
+    /* CF reports every event; the delegate, the stream itself by default,
+     * handles the ones it wants. */
+    CFStreamClientContext context = { 0, NULL, NULL, NULL, NULL };
+    if (__NSStreamIsRead(self)) {
+        CFReadStreamSetClient((CFReadStreamRef)self, __NSStreamClientEvents,
+                              __NSReadStreamClientCallBack, &context);
+    } else {
+        CFWriteStreamSetClient((CFWriteStreamRef)self, __NSStreamClientEvents,
+                               __NSWriteStreamClientCallBack, &context);
+    }
+}
+
+- (void)scheduleInRunLoop:(NSRunLoop *)aRunLoop forMode:(NSRunLoopMode)mode {
+    if (!__NSStreamIsCF(self)) {
+        return;
+    }
+    if (__NSStreamIsRead(self)) {
+        CFReadStreamScheduleWithRunLoop((CFReadStreamRef)self, [aRunLoop getCFRunLoop], (CFStringRef)mode);
+    } else {
+        CFWriteStreamScheduleWithRunLoop((CFWriteStreamRef)self, [aRunLoop getCFRunLoop], (CFStringRef)mode);
+    }
+}
+
+- (void)removeFromRunLoop:(NSRunLoop *)aRunLoop forMode:(NSRunLoopMode)mode {
+    if (!__NSStreamIsCF(self)) {
+        return;
+    }
+    if (__NSStreamIsRead(self)) {
+        CFReadStreamUnscheduleFromRunLoop((CFReadStreamRef)self, [aRunLoop getCFRunLoop], (CFStringRef)mode);
+    } else {
+        CFWriteStreamUnscheduleFromRunLoop((CFWriteStreamRef)self, [aRunLoop getCFRunLoop], (CFStringRef)mode);
+    }
+}
+
+- (NSError *)streamError {
+    if (!__NSStreamIsCF(self)) {
+        return nil;
+    }
+    CFErrorRef error = __NSStreamIsRead(self)
+        ? CFReadStreamCopyError((CFReadStreamRef)self)
+        : CFWriteStreamCopyError((CFWriteStreamRef)self);
+    return error ? (NSError *)CFAutorelease(error) : nil;
+}
 
 - (void)open {
     if (__NSStreamIsRead(self)) {
@@ -79,6 +173,17 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
 @end
 
 @implementation NSInputStream
+
+- (instancetype)initWithData:(NSData *)data {
+    if ([self class] != [NSInputStream class]) {
+        return [super init];
+    }
+    /* NSInputStream's own instances are CF streams: hand back one of those
+     * and free the object +alloc made, which CF does not know about. */
+    NSInputStream *stream = [[NSInputStream inputStreamWithData:data] retain];
+    [super release];
+    return stream;
+}
 
 /* CFReadStreamCreateWithBytesNoCopy does not retain the source, so the bytes
  * are copied into a malloc block that the stream frees when it is released. */
@@ -134,6 +239,20 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
     return CFReadStreamHasBytesAvailable((CFReadStreamRef)self);
 }
 
+- (BOOL)getBuffer:(uint8_t **)buffer length:(NSUInteger *)len {
+    if (!__NSStreamIsCF(self)) {
+        return NO;
+    }
+    CFIndex count = 0;
+    const UInt8 *bytes = CFReadStreamGetBuffer((CFReadStreamRef)self, 0, &count);
+    if (!bytes || count <= 0) {
+        return NO;
+    }
+    *buffer = (uint8_t *)bytes;
+    *len = (NSUInteger)count;
+    return YES;
+}
+
 
 // CF owns the count of objects CF made, NSObject's would let CFRelease free them under a retainer.
 // Instances of ObjC subclasses keep NSObject's count
@@ -175,6 +294,17 @@ static CFURLRef __NSStreamCopyFileURL(NSString *path) {
 @end
 
 @implementation NSOutputStream
+
+- (instancetype)initToMemory {
+    if ([self class] != [NSOutputStream class]) {
+        return [super init];
+    }
+    /* As -[NSInputStream initWithData:], a CF stream takes the place of the
+     * object +alloc made. */
+    CFWriteStreamRef stream = CFWriteStreamCreateWithAllocatedBuffers(kCFAllocatorDefault, kCFAllocatorDefault);
+    [super release];
+    return (id)stream;
+}
 
 + (instancetype)outputStreamToFileAtPath:(NSString *)path append:(BOOL)shouldAppend {
     CFURLRef url = __NSStreamCopyFileURL(path);
