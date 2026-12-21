@@ -423,6 +423,7 @@ let
     file = pd.file;
     openssl = pd.openssl;
     curl = pd.curl;
+    wget = pd.wget;
     openssh = pd.openssh;
     git = pd.git;
     migcomDarwin = migcomDarwinBuild;
@@ -936,7 +937,7 @@ let
       # image-store-minimal plus Nix and a toolchain, a PD guest that builds natively
       builderPackageSet = {
         inherit (imageExtraPackageSet)
-          nix llvm bash zsh toybox file openssl curl libcurl-dylib libz-dylib openssh git xz unzip bzip2 bsdtar
+          nix llvm bash zsh toybox file openssl curl wget libcurl-dylib libz-dylib openssh git xz unzip bzip2 bsdtar
           gnumake bmake ninja cmake clang meson pkgconf gnum4 autoconf automake bison flex
           python migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
           corefoundation systemConfiguration icucore libobjc;

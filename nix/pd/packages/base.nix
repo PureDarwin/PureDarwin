@@ -256,6 +256,11 @@
     curl = pkgs.curl;
     appleSdk = pkgs.appleSdk;
   };
+  wget = callPackage ../../pkgs/base/wget.nix {
+    wget = pkgs.wget;
+    lzip = pkgs.lzip;
+    appleSdk = pkgs.appleSdk;
+  };
   e2fsprogs = callPackage ../../pkgs/base/e2fsprogs.nix {
     e2fsprogs = pkgs.e2fsprogs;
     appleSdk = pkgs.appleSdk;
