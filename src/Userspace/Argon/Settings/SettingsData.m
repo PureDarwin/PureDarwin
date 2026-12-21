@@ -77,9 +77,42 @@ BOOL PDWindowStyleEnabled(NSString *key)
     return value ? [value boolValue] : YES;
 }
 
+// None turns PDWindowShadows off, the others are PDWindowShadowSize, nil for Default
+NSArray *PDWindowShadowNames(void)
+{
+    return @[ @"None", @"Subtle", @"Default", @"Strong" ];
+}
+
+NSUInteger PDWindowShadowChoice(void)
+{
+    id size = PDGlobalPref(@"PDWindowShadowSize");
+    NSUInteger i = [size isKindOfClass:[NSString class]] ? [PDWindowShadowNames() indexOfObject:size] : NSNotFound;
+
+    if (!PDWindowStyleEnabled(@"PDWindowShadows"))
+        return 0;
+    return i == NSNotFound || i == 0 ? 2 : i;
+}
+
+void PDSetWindowShadowChoice(NSUInteger choice)
+{
+    PDSetGlobalPref(@"PDWindowShadows", choice == 0 ? @NO : nil);
+    PDSetGlobalPref(@"PDWindowShadowSize", choice == 1 || choice == 3 ? PDWindowShadowNames()[choice] : nil);
+}
+
+// blur, offset and alpha go in bytes 1 to 3 of the compositor's state, 0 means its default (28, 10, 90)
+static uint64_t shadowBytes(NSUInteger choice)
+{
+    if (choice == 1)
+        return (16ull << 8) | (5ull << 16) | (55ull << 24);
+    if (choice == 3)
+        return (40ull << 8) | (14ull << 16) | (150ull << 24);
+    return 0;
+}
+
 void PDPushWindowStyle(void)
 {
-    uint64_t style = (PDWindowStyleEnabled(@"PDWindowRoundedCorners") ? 0 : 1) | (PDWindowStyleEnabled(@"PDWindowShadows") ? 0 : 2);
+    NSUInteger shadow = PDWindowShadowChoice();
+    uint64_t style = (PDWindowStyleEnabled(@"PDWindowRoundedCorners") ? 0 : 1) | (shadow == 0 ? 2 : 0) | shadowBytes(shadow);
     int token;
 
     if (notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)

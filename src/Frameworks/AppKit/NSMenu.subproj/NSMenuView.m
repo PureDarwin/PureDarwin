@@ -37,6 +37,27 @@ NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotific
 // a clear margin round the panel holds its drop shadow, the demo's 0 10px 30px at a quarter black
 #define SHADOW_M     16.0
 #define MENU_MIN_W  210.0
+
+// Settings' window shadow choice, the compositor's state: none when bit 1 is set, else the alpha
+// byte against the compositor's default of 90, so Subtle and Strong reach menus too
+extern uint32_t notify_register_check(const char *name, int *out_token);
+extern uint32_t notify_get_state(int token, uint64_t *state64);
+
+static CGFloat menuShadowStrength(void)
+{
+    static int token = -1;
+    uint64_t state = 0, alpha;
+
+    if (token == -1 && notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != 0)
+        token = -1;
+    if (token == -1 || notify_get_state(token, &state) != 0)
+        return 1;
+    if (state & 0x2)
+        return 0;
+    alpha = (state >> 24) & 0xff;
+    return alpha ? alpha / 90.0 : 1;
+}
+
 // the in-window bar uses the menu bar service's metrics
 #define BAR_H        26.0
 #define BAR_PAD       9.0
@@ -495,10 +516,12 @@ static NSInteger pdExitIndex = -1;
                                                               xRadius:PANEL_R yRadius:PANEL_R];
 
         // stacked faint rounded rects make the soft shadow, dropped a few pixels as in the demo
-        for (int k = 8; k >= 1; k--) {
+        CGFloat strength = menuShadowStrength();
+
+        for (int k = 8; k >= 1 && strength > 0; k--) {
             NSRect r = NSOffsetRect(NSInsetRect(box, -k * 1.5, -k * 1.5), 0, 5);
 
-            [[NSColor colorWithCalibratedWhite:0 alpha:0.018] setFill];
+            [[NSColor colorWithCalibratedWhite:0 alpha:0.018 * strength] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:r xRadius:PANEL_R + k yRadius:PANEL_R + k] fill];
         }
         // the demo's 92%, the compositor blurs what shows through

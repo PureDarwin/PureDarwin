@@ -86,6 +86,8 @@ uint32_t notify_cancel(int token);
 
 #define DEFAULT_BG 0xff000000u
 
+static uint32_t window_style_byte(int shift, uint32_t fallback);
+
 static inline int32_t
 clamp_i32(int64_t v)
 {
@@ -482,8 +484,10 @@ repaint_view(struct target *target, struct compositor_view *view,
 			// the shadow falls under the title strip and the content as one window
 			wld_draw_shadow(swc.backend->renderer, &shadow, geom->x - target_geom->x,
 			                win_y - target_geom->y,
-			                geom->width, win_h, view->corner_radius, WINDOW_SHADOW_BLUR,
-			                WINDOW_SHADOW_OFFSET, WINDOW_SHADOW_ALPHA);
+			                geom->width, win_h, view->corner_radius,
+			                window_style_byte(8, WINDOW_SHADOW_BLUR),
+			                window_style_byte(16, WINDOW_SHADOW_OFFSET),
+			                window_style_byte(24, WINDOW_SHADOW_ALPHA));
 		}
 		pixman_region32_fini(&shadow);
 	}
@@ -840,11 +844,21 @@ static void schedule_updates(uint32_t screens);
 static int window_style_token = -1;
 static uint64_t window_style;
 
+// the shadow's blur, offset and alpha ride in bytes 1, 2 and 3 of the state, 0 keeps the default
+static uint32_t
+window_style_byte(int shift, uint32_t fallback)
+{
+	uint32_t v = (uint32_t)(window_style >> shift) & 0xff;
+
+	return v ? v : fallback;
+}
+
 void
 compositor_apply_window_style(struct compositor_view *view)
 {
 	view->corner_radius = (window_style & WINDOW_STYLE_SQUARE) ? 0 : WINDOW_CORNER_RADIUS;
-	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 : WINDOW_SHADOW_BLUR + WINDOW_SHADOW_OFFSET;
+	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 :
+	    window_style_byte(8, WINDOW_SHADOW_BLUR) + window_style_byte(16, WINDOW_SHADOW_OFFSET);
 }
 
 static int

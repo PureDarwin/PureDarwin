@@ -972,8 +972,8 @@ static void drawCapsule(NSRect b, BOOL primary)
             PDPushWindowStyle();
             [self setNeedsDisplay:YES];
         }],
-        [self switchRow:@"Window shadows" sub:nil code:NO dot:nil on:PDWindowStyleEnabled(@"PDWindowShadows") enabled:YES toggle:^(BOOL on) {
-            PDSetGlobalPref(@"PDWindowShadows", on ? nil : @NO);
+        [self popupRow:NSLocalizedString(@"Window shadows", @"") items:@[ NSLocalizedString(@"None", @""), NSLocalizedString(@"Subtle", @""), NSLocalizedString(@"Default", @""), NSLocalizedString(@"Strong", @"") ] selected:PDWindowShadowChoice() pick:^(NSUInteger i) {
+            PDSetWindowShadowChoice(i);
             PDPushWindowStyle();
             [self setNeedsDisplay:YES];
         }],

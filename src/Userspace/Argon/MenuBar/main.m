@@ -86,7 +86,14 @@ static void pushWindowStyle(void)
 {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     id round = [defaults objectForKey:@"PDWindowRoundedCorners"], shadow = [defaults objectForKey:@"PDWindowShadows"];
+    id size = [defaults objectForKey:@"PDWindowShadowSize"];
     uint64_t style = (round && ![round boolValue] ? 1 : 0) | (shadow && ![shadow boolValue] ? 2 : 0);
+
+    // blur, offset and alpha in bytes 1 to 3, as Settings' PDPushWindowStyle writes them
+    if ([size isEqual:@"Subtle"])
+        style |= (16ull << 8) | (5ull << 16) | (55ull << 24);
+    else if ([size isEqual:@"Strong"])
+        style |= (40ull << 8) | (14ull << 16) | (150ull << 24);
     int token;
 
     if (style == 0 || notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)

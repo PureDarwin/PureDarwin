@@ -20,6 +20,9 @@ void PDSetGlobalPref(NSString *key, id value);
 // window rounding and shadows default to on, the compositor hears changes through notify(3)
 BOOL PDWindowStyleEnabled(NSString *key);
 void PDPushWindowStyle(void);
+NSArray *PDWindowShadowNames(void);
+NSUInteger PDWindowShadowChoice(void);
+void PDSetWindowShadowChoice(NSUInteger choice);
 
 NSString *PDSystemVersion(void);
 NSString *PDBuildVersion(void);
