@@ -92,7 +92,7 @@ stdenv.mkDerivation {
 
     # Observation, the @Observable macro is the host toolchain's ObservationMacros plugin
     O=$S/stdlib/public/Observation/Sources/Observation
-    $B Observation "$O/Locking.swift $O/Observable.swift $O/ObservationRegistrar.swift $O/ObservationTracking.swift $O/Observations.swift $O/ThreadLocal.swift ${overlaySrc}/Observation/PDObservationTLS.c" \
+    $B Observation "$O/ContinuousObservation.swift $O/Locking.swift $O/Observable.swift $O/ObservationRegistrar.swift $O/ObservationTracking.swift $O/Observations.swift $O/ThreadLocal.swift ${overlaySrc}/Observation/PDObservationTLS.c" \
       $COMMON $EXP -enable-experimental-feature Macros -enable-experimental-feature ExtensionMacros
 
     # the os module: Logger, OSLog and OSAllocatedUnfairLock for swift-foundation and apps
