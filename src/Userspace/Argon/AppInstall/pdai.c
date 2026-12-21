@@ -59,11 +59,11 @@ pdai_open(pdai_session **out)
 	return pdai_open_as(out, NULL, NULL);
 }
 
-int
-pdai_open_as(pdai_session **out, const char *user, const char *password)
+static int
+open_right(pdai_session **out, const char *right, const char *user, const char *password)
 {
 	struct pdai_session *s = calloc(1, sizeof(*s));
-	AuthorizationItem item = { PDAI_RIGHT, 0, NULL, 0 };
+	AuthorizationItem item = { right, 0, NULL, 0 };
 	AuthorizationRights rights = { 1, &item };
 	AuthorizationItem env[2] = { { kAuthorizationEnvironmentUsername, user ? strlen(user) : 0, (void *)user, 0 },
 	                             { kAuthorizationEnvironmentPassword, password ? strlen(password) : 0, (void *)password, 0 } };
@@ -138,12 +138,56 @@ fail:
 	return err;
 }
 
+int
+pdai_open_as(pdai_session **out, const char *user, const char *password)
+{
+	return open_right(out, PDAI_RIGHT, user, password);
+}
+
+int
+pdai_open_package_as(pdai_session **out, const char *digest, const char *user, const char *password)
+{
+	char right[sizeof(PDAI_PKG_RIGHT) + PDAI_DIGEST_LEN];
+
+	if (strlen(digest) != PDAI_DIGEST_LEN)
+		return EINVAL;
+	snprintf(right, sizeof(right), "%s%s", PDAI_PKG_RIGHT, digest);
+	return open_right(out, right, user, password);
+}
+
+int
+pdai_open_package(pdai_session **out, const char *digest)
+{
+	return pdai_open_package_as(out, digest, NULL, NULL);
+}
+
+// one line of the relay's answer, without its newline
 static int
-send_op(struct pdai_session *s, char op, const char *a, const char *b)
+read_line(int fd, char *line, size_t len)
+{
+	size_t got = 0;
+
+	while (got < len - 1) {
+		ssize_t r = read(fd, line + got, 1);
+
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			return ENXIO;
+		if (line[got] == '\n')
+			break;
+		got++;
+	}
+	line[got] = 0;
+	return 0;
+}
+
+static int
+send_op(struct pdai_session *s, char op, const char *a, const char *b,
+    void (*output)(void *, const char *, size_t), void *ctx)
 {
 	char buf[2 * PATH_MAX + 4], line[128];
 	size_t n = 0, la = strlen(a), lb = b ? strlen(b) : 0;
-	size_t got = 0;
 
 	if (la >= PATH_MAX || lb >= PATH_MAX)
 		return ENAMETOOLONG;
@@ -157,19 +201,28 @@ send_op(struct pdai_session *s, char op, const char *a, const char *b)
 	}
 	if (write(s->in, buf, n) != (ssize_t)n)
 		return EPIPE;
-	// the answer is one line, however long the copy takes
-	while (got < sizeof(line) - 1) {
-		ssize_t r = read(s->out, line + got, 1);
+	// an install sends what it prints first, "O <length>" and that many bytes each time. The answer is one line,
+	// however long the operation takes
+	for (;;) {
+		size_t len;
 
-		if (r < 0 && errno == EINTR)
-			continue;
-		if (r <= 0)
+		if (read_line(s->out, line, sizeof(line)) != 0)
 			return ENXIO;
-		if (line[got] == '\n')
+		if (sscanf(line, "O %zu", &len) != 1)
 			break;
-		got++;
+		while (len > 0) {
+			char text[4096];
+			ssize_t r = read(s->out, text, len < sizeof(text) ? len : sizeof(text));
+
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				return ENXIO;
+			if (output)
+				output(ctx, text, (size_t)r);
+			len -= (size_t)r;
+		}
 	}
-	line[got] = 0;
 	int err = 0, auth = 0;
 	if (sscanf(line, "R %d %d", &err, &auth) != 2)
 		return ENXIO;
@@ -206,7 +259,7 @@ pdai_copy(pdai_session *s, const char *src, const char *dest)
 		return errno;
 	if ((err = physical(dest, to, sizeof(to))) != 0)
 		return err;
-	return send_op(s, 'C', real, to);
+	return send_op(s, 'C', real, to, NULL, NULL);
 }
 
 int
@@ -215,7 +268,18 @@ pdai_remove(pdai_session *s, const char *path)
 	char to[PATH_MAX];
 	int err = physical(path, to, sizeof(to));
 
-	return err ? err : send_op(s, 'R', to, NULL);
+	return err ? err : send_op(s, 'R', to, NULL, NULL, NULL);
+}
+
+int
+pdai_install(pdai_session *s, const char *path, const char *digest,
+    void (*output)(void *ctx, const char *text, size_t len), void *ctx)
+{
+	char real[PATH_MAX];
+
+	if (realpath(path, real) == NULL)
+		return errno;
+	return send_op(s, 'P', real, digest, output, ctx);
 }
 
 void

@@ -118,6 +118,14 @@ static int cpioExtract(const uint8_t *a, size_t len, const char *root, FILE *lis
         mkparents(path);
 
         if (S_ISDIR(mode)) {
+            // a folder that is already there keeps its owner and mode. A package made by a normal user names that
+            // user as the owner of /usr too
+            struct stat st;
+            if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                if (list)
+                    fprintf(list, "%s\n", name);
+                continue;
+            }
             mkdir(path, mode & 07777);
             chmod(path, mode & 07777);
         } else if (S_ISLNK(mode)) {
@@ -263,8 +271,13 @@ static int installComponent(struct xar *x, const char *dir, const char *pkgPath,
         strcpy(location, "/");
     say("Installing %s", id);
 
-    snprintf(tmp, sizeof(tmp), "/tmp/installer.%d.%s", getpid(), dir[0] ? dir : "pkg");
-    mkdir(tmp, 0700);
+    // scripts are unpacked here and run from here. Everybody can write /tmp, so as root it is a folder in one only
+    // root can, and its name is never one somebody could have made first
+    snprintf(tmp, sizeof(tmp), "%s/installer.XXXXXX", geteuid() == 0 ? "/var/db" : "/tmp");
+    if (mkdtemp(tmp) == NULL) {
+        fprintf(stderr, "installer: cannot make %s: %s\n", tmp, strerror(errno));
+        return -1;
+    }
     snprintf(key, sizeof(key), "%s%sScripts", dir, dir[0] ? "/" : "");
     f = xarFind(x, key);
     if (f != NULL) {
@@ -276,20 +289,21 @@ static int installComponent(struct xar *x, const char *dir, const char *pkgPath,
         }
         free(raw);
     }
+    char files[PATH_MAX];
+    snprintf(files, sizeof(files), "%s.files", tmp);
+    int result = -1;
     if (runScript(tmp, "preinstall", pkgPath, location, target) != 0)
-        return -1;
+        goto out;
 
     snprintf(key, sizeof(key), "%s%sPayload", dir, dir[0] ? "/" : "");
     f = xarFind(x, key);
-    char files[PATH_MAX];
-    snprintf(files, sizeof(files), "%s.files", tmp);
     FILE *list = fopen(files, "w");
     if (f != NULL) {
         uint8_t *raw = xarRead(x, f, &len), *cpio;
         size_t clen;
         if (raw == NULL || (cpio = decodeAll(raw, len, &clen, f->size)) == NULL) {
             fprintf(stderr, "installer: cannot read the payload of %s\n", id);
-            return -1;
+            goto out;
         }
         free(raw);
         say("Writing files to %s", location);
@@ -297,18 +311,22 @@ static int installComponent(struct xar *x, const char *dir, const char *pkgPath,
         int r = cpioExtract(cpio, clen, location, list);
         free(cpio);
         if (r != 0)
-            return -1;
+            goto out;
     }
     if (list)
         fclose(list);
+    list = NULL;
     if (runScript(tmp, "postinstall", pkgPath, location, target) != 0)
-        return -1;
+        goto out;
     writeReceipt(id, version, loc ? loc : "/", files);
+    result = 0;
+out:
+    unlink(files);
     const char *rm[] = { "/bin/rm", "-rf", tmp, NULL };
     pid_t pid;
     if (posix_spawn(&pid, rm[0], NULL, NULL, (char *const *)rm, environ) == 0)
         waitpid(pid, NULL, 0);
-    return 0;
+    return result;
 }
 
 int main(int argc, char **argv)

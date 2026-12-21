@@ -62,7 +62,7 @@ stdenv.mkDerivation {
     $cc $cflags $ldflags DiskImageMounter.c -framework CoreServices -lCoreFoundation -lSystem -o DiskImageMounter
     $cc $cflags $ldflags ArchiveUtility.c pdai.c -framework Security -lSystem -o ArchiveUtility
     # the install helper: a relay for the programs above and Finder, and the service launchd runs as root for it
-    $cc $cflags $ldflags appinstall-service.c -framework Security -lSystem -o appinstall-service
+    $cc $cflags $ldflags appinstall-service.c sha.c -framework Security -lSystem -o appinstall-service
     $cc $cflags $ldflags pdappinstall.c -lSystem -o pdappinstall
     # launchd reads only binary Info.plists for root services, as Xcode ships them
     python3 -c 'import plistlib,sys; plistlib.dump(plistlib.load(open(sys.argv[1],"rb")), open(sys.argv[2],"wb"), fmt=plistlib.FMT_BINARY)' \
@@ -73,9 +73,10 @@ stdenv.mkDerivation {
       -I${quartzcore}/usr/include -I${applicationservices}/usr/include -I${coregraphics}/usr/include \
       -I${windowserver}/usr/include -I${mesa}/usr/include -F${appkit}/System/Library/Frameworks -F${openglFramework}/System/Library/Frameworks \
       -c PackageInstaller.m -o objs/PackageInstaller.o
+    for f in pdai sha; do $cc $cflags -F${security}/System/Library/Frameworks -c $f.c -o objs/$f.o; done
     $cc $ldflags -L${libobjc}/usr/lib -L${foundation}/usr/lib -L${appkit}/usr/lib -L${onyx2d}/usr/lib \
       -L${coretext}/usr/lib -L${quartzcore}/usr/lib -L${coregraphics}/usr/lib -L${windowserver}/usr/lib \
-      objs/PackageInstaller.o \
+      objs/PackageInstaller.o objs/pdai.o objs/sha.o -framework Security \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o Installer
     runHook postBuild

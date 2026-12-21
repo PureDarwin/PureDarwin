@@ -1,11 +1,16 @@
-// PackageInstaller.m - the window that installs a .pkg through installer(8)
+// PackageInstaller.m - the window that installs a .pkg through installer(8), as root with an administrator's password
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/AppKit.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "pdai.h"
+#include "sha.h"
 
 extern char **environ;
 
@@ -16,9 +21,12 @@ extern char **environ;
     NSTextView *_log;
     NSButton *_button;
     NSString *_package;
+    NSMutableData *_pending;
+    NSString *_digest;
+    dispatch_group_t _hashing;
     dispatch_source_t _source;
     pid_t _pid;
-    BOOL _done;
+    BOOL _busy, _done;
 }
 @end
 
@@ -69,8 +77,67 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
     [_window center];
 }
 
+// the SHA-256 of what the file holds now, NULL when it can't be read
+static NSString *digestOf(NSString *path)
+{
+    static const char hex[] = "0123456789abcdef";
+    char text[PDAI_DIGEST_LEN + 1] = "";
+    uint8_t sum[32];
+    struct sha h;
+    ssize_t n;
+    int fd = open([path fileSystemRepresentation], O_RDONLY);
+    char *buf = malloc(1 << 20);
+
+    if (fd < 0 || buf == NULL) {
+        free(buf);
+        if (fd >= 0)
+            close(fd);
+        return nil;
+    }
+    shaInit(&h, 256);
+    while ((n = read(fd, buf, 1 << 20)) > 0)
+        shaUpdate(&h, buf, (size_t)n);
+    close(fd);
+    free(buf);
+    if (n < 0)
+        return nil;
+    shaFinal(&h, sum);
+    for (int i = 0; i < 32; i++) {
+        text[2 * i] = hex[sum[i] >> 4];
+        text[2 * i + 1] = hex[sum[i] & 15];
+    }
+    return [NSString stringWithUTF8String:text];
+}
+
+// the package is what it holds when it is opened here: the password is asked for that content, and the root helper
+// installs nothing else, so a file changed later is refused
+- (void)rememberContent
+{
+    NSString *path = [[_package copy] autorelease];
+
+    if (_hashing == NULL)
+        _hashing = dispatch_group_create();
+    [_digest release];
+    _digest = nil;
+    dispatch_group_async(_hashing, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSString *digest = [digestOf(path) retain];
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([path isEqualToString:_package]) {
+                    [_digest release];
+                    _digest = [digest retain];
+                }
+                [digest release];
+            });
+        }
+    });
+}
+
 - (void)showPackage:(NSString *)path
 {
+    if (_busy)
+        return;
     [_package release];
     _package = [path retain];
     _done = NO;
@@ -80,7 +147,31 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
     [_log setString:@""];
     [_button setTitle:NSLocalizedString(@"Install", @"")];
     [_button setEnabled:YES];
+    [self rememberContent];
     [_window makeKeyAndOrderFront:nil];
+}
+
+// output comes in pieces that may end inside a character, the rest of it is in the next one
+- (void)appendBytes:(const void *)bytes length:(size_t)length
+{
+    if (_pending == nil)
+        _pending = [[NSMutableData alloc] init];
+    [_pending appendBytes:bytes length:length];
+    for (NSUInteger cut = 0; cut < 4 && cut < [_pending length]; cut++) {
+        NSUInteger n = [_pending length] - cut;
+        NSString *text = [[[NSString alloc] initWithBytes:[_pending bytes] length:n encoding:NSUTF8StringEncoding] autorelease];
+
+        if (text != nil) {
+            [self append:text];
+            [_pending replaceBytesInRange:NSMakeRange(0, n) withBytes:NULL length:0];
+            return;
+        }
+    }
+    // not UTF-8 at all, shown byte for byte
+    if ([_pending length] >= 4) {
+        [self append:[[[NSString alloc] initWithData:_pending encoding:NSISOLatin1StringEncoding] autorelease]];
+        [_pending setLength:0];
+    }
 }
 
 - (void)append:(NSString *)text
@@ -92,14 +183,121 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
 - (void)finished:(int)status
 {
     _done = YES;
+    _busy = NO;
     _pid = 0;
     [_status setStringValue:status == 0 ? NSLocalizedString(@"The installation was completed successfully.", @"")
                                         : NSLocalizedString(@"The installation failed.", @"")];
     [_button setTitle:NSLocalizedString(@"Close", @"")];
     [_button setEnabled:YES];
+    // the window was closed while the install ran
+    if (![_window isVisible] && ![_window isMiniaturized])
+        [NSApp terminate:nil];
+}
+
+// nothing was installed, the person may try again
+- (void)stopped:(NSString *)why
+{
+    _busy = NO;
+    [_status setStringValue:why];
+    [_button setEnabled:YES];
+    if (![_window isVisible] && ![_window isMiniaturized])
+        [NSApp terminate:nil];
+}
+
+static void installerOutput(void *ctx, const char *text, size_t len)
+{
+    PackageInstaller *me = ctx;
+    NSData *data = [[NSData alloc] initWithBytes:text length:len];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [me appendBytes:[data bytes] length:[data length]];
+        [data release];
+    });
+}
+
+// the helper's result, on the main thread
+- (void)helperEnded:(int)err opened:(BOOL)opened
+{
+    if (err == 0 || err == PDAI_EINSTALLER) {
+        [self finished:err];
+        return;
+    }
+    switch (err) {
+    case ECANCELED:
+        [self stopped:NSLocalizedString(@"The installation was cancelled. Nothing was installed.", @"")];
+        break;
+    case EAUTH:
+        [self stopped:NSLocalizedString(@"An administrator's password is needed. Nothing was installed.", @"")];
+        break;
+    case ESTALE:
+        [self stopped:NSLocalizedString(@"The package changed after it was opened. Nothing was installed.", @"")];
+        [self rememberContent];
+        break;
+    case EBUSY:
+        [self stopped:NSLocalizedString(@"Another package is being installed. Try again when it is done.", @"")];
+        break;
+    default:
+        [self append:[NSString stringWithFormat:@"installer: %s\n", strerror(err)]];
+        // a helper that went away in the middle may have written files already
+        if (opened && err == ENXIO)
+            [self finished:err];
+        else
+            [self stopped:NSLocalizedString(@"The package could not be installed.", @"")];
+    }
+}
+
+// asks for an administrator's password and has the root helper run installer(8), everything that waits is off the
+// main thread
+- (void)installWithHelper
+{
+    _busy = YES;
+    [_button setEnabled:NO];
+    [_log setString:@""];
+    [_pending setLength:0];
+    [_status setStringValue:NSLocalizedString(@"Waiting for an administrator's password…", @"")];
+    dispatch_group_notify(_hashing, dispatch_get_main_queue(), ^{
+        // the digest is set by a block queued before this one
+        NSString *path = [_package copy], *digest = [_digest copy];
+
+        if (digest == nil) {
+            [path release];
+            [self rememberContent];
+            [self stopped:NSLocalizedString(@"The package can't be read.", @"")];
+            return;
+        }
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            @autoreleasepool {
+                pdai_session *session = NULL;
+                int err = pdai_open_package(&session, [digest UTF8String]);
+                BOOL opened = err == 0;
+
+                if (opened) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [_status setStringValue:NSLocalizedString(@"Installing…", @"")];
+                    });
+                    err = pdai_install(session, [path fileSystemRepresentation], [digest UTF8String], installerOutput, self);
+                    pdai_close(session);
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self helperEnded:err opened:opened];
+                });
+                [path release];
+                [digest release];
+            }
+        });
+    });
 }
 
 - (void)install
+{
+    if (geteuid() == 0)
+        [self installDirectly];
+    else
+        [self installWithHelper];
+}
+
+// for an Installer that is root already
+- (void)installDirectly
 {
     int fds[2];
     posix_spawn_file_actions_t fa;
@@ -121,6 +319,7 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
     }
     posix_spawn_file_actions_destroy(&fa);
     close(fds[1]);
+    _busy = YES;
     [_button setEnabled:NO];
     [_status setStringValue:NSLocalizedString(@"Installing…", @"")];
 
@@ -131,7 +330,7 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
         ssize_t n = read(fd, buf, sizeof(buf));
 
         if (n > 0) {
-            [self append:[[[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding] autorelease]];
+            [self appendBytes:buf length:(size_t)n];
             return;
         }
         int status = 1;
@@ -184,7 +383,7 @@ static NSTextField *label(NSRect frame, CGFloat size, BOOL bold)
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app
 {
-    return _pid == 0;
+    return !_busy;
 }
 
 @end

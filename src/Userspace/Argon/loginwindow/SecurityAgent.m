@@ -556,10 +556,12 @@ main(int argc, char *argv[])
         AgentView *view = [[AgentView alloc] initWithFrame:NSMakeRect(0, 0, PANEL_WIDTH, 100)];
         // the title never comes from the program: a program can be named anything (see the Finder exception below)
         // only the system's own Finder, at the one path only root can put a program, is named in the title
-        // and Settings, at the path under /Applications only root can change
+        // and Settings, at the path under /Applications only root can change, and Installer beside Finder
         BOOL finder = [program isEqualToString:@"/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"];
         BOOL settings = [program isEqualToString:@"/Applications/Settings.app/Contents/MacOS/Settings"];
+        BOOL installer = [program isEqualToString:@"/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer"];
         view->_title = [(finder ? @"Finder wants to make changes." :
+            installer ? @"Installer wants to install new software." :
             settings ? @"Settings wants to change a system-wide setting." : @"Administrator authorization") retain];
 
         NSMutableArray *info = [NSMutableArray array];

@@ -1,10 +1,10 @@
-// appinstall-service.c - the root helper that puts apps into /Applications and takes them out
+// appinstall-service.c - the root helper that puts apps into /Applications, takes them out and installs packages
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 //
 // launchd starts this as root for one client (Info.plist asks for _RoleAccount root, launchd/pd_role_root.c).
 // Nobody is trusted for who they are, so the service trusts one thing: an authorization an administrator granted
-// with a password for PDAI_RIGHT, which pdauthd alone decides. With it the service does two operations and no
-// others, and takes no command, only the two paths each one names:
+// with a password, which pdauthd alone decides. With it the service does three operations and no others, and takes no
+// command, only what each one names:
 //
 //   copy   <src> <dest>   src is read as the user whose message this is (the kernel's audit token, not a field
 //                         of the message), so the service never reads what that user may not. dest must be
@@ -13,10 +13,19 @@
 //                         device nodes, sockets and pipes make it fail. Everything is owned by root:admin,
 //                         directories 0755, files 0755 or 0644, no setuid bit, no extended attributes.
 //   remove <path>         /Applications/<name>.app and everything inside it, not following any link.
+//   install <src> <sha256>  runs /usr/sbin/installer on the package, which runs the package's own scripts as root. So
+//                         this needs a right of its own, PKG_RIGHT followed by the SHA-256 the administrator was asked
+//                         about: a grant for the operations above does not install, and a grant for one package
+//                         installs no other. src is read as the user and copied into a folder only root can enter,
+//                         hashed on the way, and the copy is what runs, only when its hash is the approved one. A
+//                         package swapped or changed at any moment is refused or has no effect. The scripts get a
+//                         fresh environment with the user's name and home from the account database.
 //
-// The work is done by a copy of this program started for the one operation (--worker), so that switching to the
-// user's identity to read touches no other thread of the service. Every path below /Applications is handled with
+// copy and remove need RIGHT. The work is done by a copy of this program started for the one operation (--worker,
+// --install), so that switching to the user's identity to read touches no other thread of the service. Every path below /Applications is handled with
 // descriptors and O_NOFOLLOW, one component at a time.
+
+#include "sha.h"
 
 #include <Security/Authorization.h>
 #include <dirent.h>
@@ -27,17 +36,26 @@
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <pwd.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <xpc/xpc.h>
 
 #define RIGHT "org.puredarwin.appinstall.modify"
+#define PKG_RIGHT "org.puredarwin.appinstall.package."
+#define DIGEST_LEN 64
+#define INSTALLER "/usr/sbin/installer"
+// root's alone: the package being installed, the lock that keeps installs one at a time
+#define STAGE "/var/db/org.puredarwin.appinstall"
+#define EXIT_INSTALLER 200
+#define INSTALLER_FAILED 1000
 #define APPS "/Applications"
 #define ADMIN_GID 80
 #define MAX_DEPTH 64
@@ -50,9 +68,24 @@ extern char **environ;
 static uid_t g_uid;
 static gid_t g_gid;
 static long g_entries;
+static int g_installing;
+static pid_t g_client;
+static const char *g_package, *g_digest;
+
+static void record(const char *, uid_t, pid_t, OSStatus, int, const char *, const char *);
 
 static void as_user(void) { if (seteuid(g_uid) != 0) _exit(70); }
 static void as_root(void) { if (seteuid(0) != 0) _exit(70); }
+
+// the end of an install. The worker logs it, the service may have left with its client by then
+static void
+install_end(int code)
+{
+	(void)!seteuid(0);
+	record("install-ended", g_uid, g_client, errAuthorizationSuccess, code == EXIT_INSTALLER ? INSTALLER_FAILED : code,
+	    g_package, g_digest);
+	_exit(code);
+}
 
 // the failing step's errno goes to the parent through fd 1 and the worker ends
 static void
@@ -61,6 +94,9 @@ fail(int err)
 	char line[32];
 	int n = snprintf(line, sizeof(line), "%d\n", err ? err : EIO);
 
+	// an install's fd 1 is what the person reads, its errno goes back as the exit status alone
+	if (g_installing)
+		install_end(err ? err : EIO);
 	(void)!write(1, line, (size_t)n);
 	_exit(err ? err : EIO);
 }
@@ -409,6 +445,186 @@ worker_cleanup(const char *dest)
 	_exit(0);
 }
 
+// ---- a package: the same worker idea, but it outlives the service, so an app that quits leaves no half install ----
+
+// opens a regular file as the user: a clean absolute path, one component at a time, not following any link
+static int
+open_file_as_user(const char *src)
+{
+	char path[PATH_MAX], *save = NULL, *c, *next;
+	struct stat st;
+
+	if (src[0] != '/' || strlen(src) < 2 || strlen(src) >= sizeof(path) || strstr(src, "//") != NULL)
+		fail(EPERM);
+	strlcpy(path, src, sizeof(path));
+	as_user();
+	int dfd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dfd < 0)
+		fail(errno);
+	for (c = strtok_r(path, "/", &save); c != NULL; c = next) {
+		next = strtok_r(NULL, "/", &save);
+		if (strcmp(c, ".") == 0 || strcmp(c, "..") == 0)
+			fail(EPERM);
+		int fd = openat(dfd, c, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (next ? O_DIRECTORY : O_NONBLOCK));
+		if (fd < 0)
+			fail(errno);
+		close(dfd);
+		dfd = fd;
+	}
+	as_root();
+	if (fstat(dfd, &st) != 0)
+		fail(errno);
+	if (!S_ISREG(st.st_mode))
+		fail(EFTYPE);
+	return dfd;
+}
+
+// the staging folder, made for root alone, with the lock held for as long as this worker lives
+static int
+open_stage(void)
+{
+	struct stat st;
+
+	if (mkdir(STAGE, 0700) != 0 && errno != EEXIST)
+		fail(errno);
+	int dfd = open(STAGE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dfd < 0)
+		fail(errno);
+	if (fstat(dfd, &st) != 0 || st.st_uid != 0 || (st.st_mode & 077) != 0)
+		fail(EPERM);
+	return dfd;
+}
+
+static void
+copy_and_hash(int in, int out, char digest[DIGEST_LEN + 1])
+{
+	static char buf[1 << 16];
+	uint8_t sum[32];
+	struct sha h;
+
+	shaInit(&h, 256);
+	for (;;) {
+		ssize_t n = read(in, buf, sizeof(buf));
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			fail(errno);
+		if (n == 0)
+			break;
+		shaUpdate(&h, buf, (size_t)n);
+		for (ssize_t off = 0; off < n;) {
+			ssize_t w = write(out, buf + off, (size_t)(n - off));
+
+			if (w < 0 && errno == EINTR)
+				continue;
+			if (w <= 0) {
+				// the copy is no use to anybody, and a full disk wants its space back
+				int err = errno ? errno : EIO;
+				ftruncate(out, 0);
+				fail(err);
+			}
+			off += w;
+		}
+	}
+	shaFinal(&h, sum);
+	for (int i = 0; i < 32; i++)
+		snprintf(digest + 2 * i, 3, "%02x", sum[i]);
+}
+
+static int
+install_main(int argc, char **argv)
+{
+	struct stat st;
+	struct passwd *pw;
+	char digest[DIGEST_LEN + 1], staged[PATH_MAX];
+	char user[300], logname[300], home[1100], shell[1100];
+
+	// --install uid gid package sha256 client, from the service alone, as for --worker
+	if (geteuid() != 0 || argc != 7)
+		return 1;
+	g_installing = 1;
+	g_uid = (uid_t)strtoul(argv[2], NULL, 10);
+	g_package = argv[4];
+	g_digest = argv[5];
+	g_client = (pid_t)strtol(argv[6], NULL, 10);
+	umask(022);
+	signal(SIGPIPE, SIG_IGN);
+	setsid();
+	uid_t uid = (uid_t)strtoul(argv[2], NULL, 10);
+	gid_t gid = (gid_t)strtoul(argv[3], NULL, 10);
+	if ((pw = getpwuid(uid)) == NULL || pw->pw_dir == NULL || pw->pw_dir[0] != '/')
+		fail(EPERM);
+	// macOS runs a package's scripts as root with the name and home of the person who installs it
+	snprintf(user, sizeof(user), "USER=%s", pw->pw_name);
+	snprintf(logname, sizeof(logname), "LOGNAME=%s", pw->pw_name);
+	snprintf(home, sizeof(home), "HOME=%s", pw->pw_dir);
+	snprintf(shell, sizeof(shell), "SHELL=%s", pw->pw_shell && pw->pw_shell[0] ? pw->pw_shell : "/bin/sh");
+
+	int stage = open_stage();
+	int lock = openat(stage, "lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (lock < 0)
+		fail(errno);
+	if (flock(lock, LOCK_EX | LOCK_NB) != 0)
+		fail(EBUSY);
+	// what a crash left behind, nobody else can be using it while the lock is ours
+	if (fstatat(stage, "package", &st, AT_SYMLINK_NOFOLLOW) == 0)
+		rmtree_at(stage, "package", st.st_dev, 0);
+	if (mkdirat(stage, "package", 0700) != 0)
+		fail(errno);
+	int dir = openat(stage, "package", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (dir < 0)
+		fail(errno);
+
+	become_user(uid, gid);
+	int in = open_file_as_user(argv[4]);
+	// the package keeps its name, scripts and the log show it
+	const char *name = strrchr(argv[4], '/') + 1;
+	if (name[0] == '.' || name[0] == '-' || strlen(name) > 200)
+		name = "package.pkg";
+	int out = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (out < 0)
+		fail(errno);
+	copy_and_hash(in, out, digest);
+	close(in);
+	int bad = close(out) != 0 ? EIO : strcmp(digest, argv[5]) != 0 ? ESTALE : 0;
+
+	// all of root again, the scripts are not to run with the user's groups
+	gid_t wheel = 0;
+	as_root();
+	if (setgroups(1, &wheel) != 0 || setegid(0) != 0)
+		bad = bad ? bad : EPERM;
+
+	int status = 0, rc = bad;
+	if (bad == 0) {
+		char *envp[] = { user, logname, home, shell, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+		posix_spawnattr_t attr;
+		posix_spawn_file_actions_t fa;
+		pid_t pid;
+
+		snprintf(staged, sizeof(staged), STAGE "/package/%s", name);
+		char *args[] = { INSTALLER, "-pkg", staged, "-target", "/", NULL };
+		(void)!chdir("/");
+		signal(SIGPIPE, SIG_DFL);
+		posix_spawnattr_init(&attr);
+		posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+		posix_spawn_file_actions_init(&fa);
+		posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+		posix_spawn_file_actions_adddup2(&fa, 1, 1);
+		posix_spawn_file_actions_adddup2(&fa, 2, 2);
+		rc = posix_spawn(&pid, INSTALLER, &fa, &attr, args, envp);
+		if (rc == 0) {
+			while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+				;
+			rc = WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : EXIT_INSTALLER;
+		}
+	}
+	if (fstatat(stage, "package", &st, AT_SYMLINK_NOFOLLOW) == 0)
+		rmtree_at(stage, "package", st.st_dev, 0);
+	install_end(rc);
+	return 1;
+}
+
 static int
 worker_main(int argc, char **argv)
 {
@@ -473,11 +689,11 @@ run_worker(const char *op, uid_t uid, gid_t gid, const char *a, const char *b)
 
 // 0 when the form carries an authorization an administrator granted for the right
 static OSStatus
-authorized(const unsigned char *bytes, size_t len)
+authorized(const unsigned char *bytes, size_t len, const char *right)
 {
 	AuthorizationExternalForm form;
 	AuthorizationRef ref = NULL;
-	AuthorizationItem item = { RIGHT, 0, NULL, 0 };
+	AuthorizationItem item = { right, 0, NULL, 0 };
 	AuthorizationRights rights = { 1, &item };
 
 	if (bytes == NULL || len != sizeof(form))
@@ -523,18 +739,149 @@ record(const char *op, uid_t uid, pid_t pid, OSStatus auth, int err, const char 
 	close(fd);
 }
 
+// the one install this service started. A service has one client, so there is never a second to tell apart, but the
+// client is checked all the same
+static struct {
+	pid_t worker;
+	int log;
+	off_t shown;
+	int done, result;
+	uid_t uid;
+	pid_t client;
+	int clientversion;
+} g_install = { .log = -1 };
+
+// 64 lowercase hex digits
+static int
+digest_ok(const char *d)
+{
+	return strlen(d) == DIGEST_LEN && strspn(d, "0123456789abcdef") == DIGEST_LEN;
+}
+
+static int
+start_install(uid_t uid, gid_t gid, const struct job *j)
+{
+	char self[PATH_MAX], real[PATH_MAX], us[16], gs[16], client[16], log[] = STAGE "/output.XXXXXX";
+	uint32_t len = sizeof(self);
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t attr;
+
+	if (g_install.worker != 0 && !g_install.done)
+		return EBUSY;
+	if (_NSGetExecutablePath(self, &len) != 0 || realpath(self, real) == NULL)
+		return EIO;
+	// what the installer prints goes to a file without a name: a pipe would break when the client leaves, and
+	// the install with it
+	if (mkdir(STAGE, 0700) != 0 && errno != EEXIST)
+		return errno;
+	int fd = mkstemp(log);
+	if (fd < 0)
+		return errno;
+	unlink(log);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	fcntl(fd, F_SETFL, O_APPEND);
+	snprintf(us, sizeof(us), "%u", uid);
+	snprintf(gs, sizeof(gs), "%u", gid);
+	snprintf(client, sizeof(client), "%d", (int)j->token.val[5]);
+	char *argv[] = { real, "--install", us, gs, (char *)j->a, (char *)j->b, client, NULL };
+	char *envp[] = { "PATH=/usr/bin:/bin", NULL };
+	posix_spawn_file_actions_init(&fa);
+	posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+	posix_spawn_file_actions_adddup2(&fa, fd, 1);
+	posix_spawn_file_actions_adddup2(&fa, fd, 2);
+	posix_spawnattr_init(&attr);
+	posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+	pid_t pid;
+	int rc = posix_spawn(&pid, real, &fa, &attr, argv, envp);
+	posix_spawn_file_actions_destroy(&fa);
+	posix_spawnattr_destroy(&attr);
+	if (rc != 0) {
+		close(fd);
+		return rc;
+	}
+	if (g_install.log >= 0)
+		close(g_install.log);
+	g_install.worker = pid;
+	g_install.log = fd;
+	g_install.shown = 0;
+	g_install.done = 0;
+	g_install.uid = uid;
+	g_install.client = (pid_t)j->token.val[5];
+	g_install.clientversion = (int)j->token.val[7];
+	return 0;
+}
+
+// what the install printed since the last time, after a short wait when that is nothing, and its result at the end
+static int
+progress(const struct job *j)
+{
+	char buf[16384];
+
+	if (g_install.worker == 0 || g_install.uid != (uid_t)j->token.val[1] ||
+	    g_install.client != (pid_t)j->token.val[5] || g_install.clientversion != (int)j->token.val[7]) {
+		xpc_dictionary_set_bool(j->reply, "done", true);
+		return EPERM;
+	}
+	for (int tries = 0;; tries++) {
+		int status;
+
+		// the exit is looked at before the output, so nothing printed at the very end is missed
+		if (!g_install.done && waitpid(g_install.worker, &status, WNOHANG) == g_install.worker) {
+			int code = WIFEXITED(status) ? WEXITSTATUS(status) : EIO;
+
+			g_install.done = 1;
+			g_install.result = code == EXIT_INSTALLER ? INSTALLER_FAILED : code;
+			// a worker that was killed could not log its end
+			if (!WIFEXITED(status))
+				record("install-ended", g_install.uid, g_install.client, errAuthorizationSuccess, EIO, "", "");
+		}
+		ssize_t n = pread(g_install.log, buf, sizeof(buf), g_install.shown);
+		if (n > 0) {
+			g_install.shown += n;
+			xpc_dictionary_set_data(j->reply, "output", buf, (size_t)n);
+			return 0;
+		}
+		if (g_install.done) {
+			xpc_dictionary_set_bool(j->reply, "done", true);
+			return g_install.result;
+		}
+		if (tries == 10)
+			return 0;
+		usleep(30000);
+	}
+}
+
 static void
 handle(struct job *j)
 {
 	int err = EPERM;
+	char right[sizeof(PKG_RIGHT) + DIGEST_LEN] = RIGHT;
 	uid_t uid = (uid_t)j->token.val[1];
 	gid_t gid = (gid_t)j->token.val[2];
 	pid_t pid = (pid_t)j->token.val[5];
 	// no token (pid 0) means the kernel did not vouch for anyone: that is not root, it is nobody
-	OSStatus auth = pid > 0 ? authorized(j->form, j->formlen) : errAuthorizationInvalidRef;
+	OSStatus auth = errAuthorizationInvalidRef;
+	int installing = strcmp(j->op, "install") == 0;
+
+	if (strcmp(j->op, "progress") == 0) {
+		// says only what an install this client was authorized for prints
+		err = pid > 0 ? progress(j) : EPERM;
+		auth = errAuthorizationSuccess;
+		goto answer;
+	}
+	// a package's right carries the hash it was granted for, so the digest is part of what pdauthd checks
+	if (installing) {
+		if (!digest_ok(j->b))
+			goto log;
+		snprintf(right, sizeof(right), "%s%s", PKG_RIGHT, j->b);
+	}
+	if (pid > 0)
+		auth = authorized(j->form, j->formlen, right);
 
 	if (auth == errAuthorizationSuccess) {
-		if (strcmp(j->op, "copy") == 0 && j->a[0] && j->b[0]) {
+		if (installing && j->a[0]) {
+			err = start_install(uid, gid, j);
+		} else if (strcmp(j->op, "copy") == 0 && j->a[0] && j->b[0]) {
 			err = run_worker("copy", uid, gid, j->a, j->b);
 			if (err != 0)
 				run_worker("cleanup", uid, gid, j->b, NULL);
@@ -542,7 +889,9 @@ handle(struct job *j)
 			err = run_worker("remove", uid, gid, j->a, NULL);
 		}
 	}
+log:
 	record(j->op, uid, pid, auth, err, j->a, j->b);
+answer:
 	xpc_dictionary_set_int64(j->reply, "errno", err);
 	xpc_dictionary_set_int64(j->reply, "auth", auth);
 	xpc_connection_send_message(j->peer, j->reply);
@@ -584,7 +933,7 @@ peer_event(xpc_connection_t peer)
 			strlcpy(j->op, str, sizeof(j->op));
 		if ((str = xpc_dictionary_get_string(msg, "src")) != NULL || (str = xpc_dictionary_get_string(msg, "path")) != NULL)
 			strlcpy(j->a, str, sizeof(j->a));
-		if ((str = xpc_dictionary_get_string(msg, "dest")) != NULL)
+		if ((str = xpc_dictionary_get_string(msg, "dest")) != NULL || (str = xpc_dictionary_get_string(msg, "sha256")) != NULL)
 			strlcpy(j->b, str, sizeof(j->b));
 		j->peer = peer;
 		xpc_retain(peer);
@@ -601,6 +950,8 @@ main(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "--worker") == 0)
 		return worker_main(argc, argv);
+	if (argc >= 2 && strcmp(argv[1], "--install") == 0)
+		return install_main(argc, argv);
 	g_queue = dispatch_queue_create("org.puredarwin.appinstall.work", DISPATCH_QUEUE_SERIAL);
 	xpc_main((xpc_connection_handler_t)peer_event);
 	return 0;
