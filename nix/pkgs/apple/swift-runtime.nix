@@ -119,6 +119,8 @@ stdenv.mkDerivation {
     S=$W/swift
     cp -r ${swiftSrc} $S
     chmod -R u+w $S
+    # libdispatch here has no dispatch_async_swift_job, so the concurrency runtime is built to take its dispatch_async_f path
+    patch -p1 -d $S < ${overlaySrc}/swift-runtime-no-dispatch-swift-job.patch
     cmake -P $S/Runtimes/Resync.cmake > /dev/null
     STAGE=$W/stage
     RES=$W/res
@@ -147,7 +149,7 @@ stdenv.mkDerivation {
     set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
     set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
     set(CMAKE_C_FLAGS_INIT "-fuse-ld=${nativeLd}/bin/ld ${platdef}")
-    set(CMAKE_CXX_FLAGS_INIT "-fuse-ld=${nativeLd}/bin/ld ${platdef}")
+    set(CMAKE_CXX_FLAGS_INIT "-fuse-ld=${nativeLd}/bin/ld ${platdef} -DSWIFT_CONCURRENCY_NO_DISPATCH_SWIFT_JOB=1")
     set(CMAKE_Swift_FLAGS_INIT "-ld-path=${nativeLd}/bin/ld ${lib.optionalString (platdef != "") "-Xcc ${platdef}"}")
     EOF
 
