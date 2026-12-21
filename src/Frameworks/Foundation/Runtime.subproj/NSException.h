@@ -33,8 +33,8 @@ FOUNDATION_EXPORT NSExceptionName const NSInvalidUnarchiveOperationException;
 @interface NSException : NSObject
 
 + (instancetype)exceptionWithName:(NSExceptionName)name
-                           reason:(NSString *)reason
-                         userInfo:(NSDictionary *)userInfo;
+                           reason:(nullable NSString *)reason
+                         userInfo:(nullable NSDictionary *)userInfo;
 
 + (void)raise:(NSExceptionName)name format:(NSString *)format, ...
     __attribute__((format(__NSString__, 2, 3)));
@@ -42,8 +42,8 @@ FOUNDATION_EXPORT NSExceptionName const NSInvalidUnarchiveOperationException;
     __attribute__((format(__NSString__, 2, 0)));
 
 - (instancetype)initWithName:(NSExceptionName)name
-                      reason:(NSString *)reason
-                    userInfo:(NSDictionary *)userInfo NS_DESIGNATED_INITIALIZER;
+                      reason:(nullable NSString *)reason
+                    userInfo:(nullable NSDictionary *)userInfo NS_DESIGNATED_INITIALIZER;
 
 - (void)raise;
 
