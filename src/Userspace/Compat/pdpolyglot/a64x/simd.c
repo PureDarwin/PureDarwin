@@ -580,6 +580,7 @@ static int simd_three_same(struct cpu *c, u32 insn)
 			case 0x7c: iscmp = 1; cmp = xf > yf; break;
 			case 0x5a: {	/* FADDP */
 				int half = ne / 2;
+				if (!half) return 0;	/* one lane: reserved */
 				vreg *src = i < half ? &a : &b;
 				int j = (i % half) * 2;
 				x = sz ? src->d[j] : src->s[j];
@@ -649,6 +650,7 @@ static int simd_three_same(struct cpu *c, u32 insn)
 		case 0x17: case 0x37: {	/* ADDP / ... */
 			if (u) return 0;
 			int half = n / 2;
+			if (!half) return 0;	/* one lane: reserved */
 			vreg *src = i < half ? &a : &b;
 			int j = (i % half) * 2;
 			o = vget(src, esz, j) + vget(src, esz, j + 1);
@@ -656,6 +658,7 @@ static int simd_three_same(struct cpu *c, u32 insn)
 		}
 		case 0x14: case 0x15: case 0x34: case 0x35: {	/* SMAXP/SMINP/UMAXP/UMINP */
 			int half = n / 2;
+			if (!half) return 0;	/* one lane: reserved */
 			vreg *src = i < half ? &a : &b;
 			int j = (i % half) * 2;
 			u64 p = vget(src, esz, j), p2 = vget(src, esz, j + 1);
@@ -1201,6 +1204,7 @@ int simd_exec(struct cpu *c, u32 insn)
 	if ((insn & 0xbfe08400) == 0x2e000000) {	/* EXT */
 		int q = BIT(insn, 30), idx = BITS(insn, 14, 11);
 		int rm = BITS(insn, 20, 16), rn = BITS(insn, 9, 5), rd = BITS(insn, 4, 0);
+		if (!q && idx >= 8) return 0;	/* UNDEFINED, and it would read past cat */
 		u8 cat[32];
 		int n = q ? 16 : 8;
 		memcpy(cat, c->v[rn].b, n);
