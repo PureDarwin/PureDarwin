@@ -152,6 +152,8 @@ stdenv.mkDerivation {
         }
     }
     LD
+    # Include the legacy Data representation selected by the Darwin deployment target.
+    echo 'target_sources(FoundationEssentials PRIVATE Representations/Data+LegacyRepresentation.swift)' >> $W/sfsrc/Sources/FoundationEssentials/Data/CMakeLists.txt
     # the public value types mangle as Foundation, the module Apple-built apps bind them to (they moved to FoundationEssentials on macOS 14 and kept their names)
     echo 'target_compile_options(FoundationEssentials PRIVATE "SHELL:-Xfrontend -module-abi-name -Xfrontend Foundation")' >> $W/sfsrc/Sources/FoundationEssentials/CMakeLists.txt
     # and resilient, as Apple's is: the classes and protocols of apps built for macOS are called through dispatch thunks
