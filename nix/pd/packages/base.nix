@@ -322,6 +322,9 @@
   stty = callPackage ../../pkgs/base/stty.nix {
     appleSdk = pkgs.appleSdk;
   };
+  openrsync = callPackage ../../pkgs/base/openrsync.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   less = callPackage ../../pkgs/base/less.nix {
     less = pkgs.less;
     appleSdk = pkgs.appleSdk;

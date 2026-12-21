@@ -396,6 +396,8 @@ let
     vim = pd.vim;
     htop = pd.htop;
     stty = pd.stty;
+    # /usr/bin/rsync
+    openrsync = pd.openrsync;
     bmake = pd.bmake;
     gnumake = pd.gnumake;
     ninja = pd.ninja;
