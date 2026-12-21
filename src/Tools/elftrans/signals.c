@@ -27,25 +27,10 @@
 #define BIT(sig) (1ULL << ((sig) - 1))
 
 typedef struct {
-    uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
-    uint64_t rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, eflags;
-    uint16_t cs, gs, fs, ss;
-    uint64_t err, trapno, oldmask, cr2, fpstate, reserved[8];
-} LinuxSigcontext;
-
-typedef struct {
     uintptr_t sp;
     int32_t flags, pad;
     uint64_t size;
 } LinuxStack;
-
-typedef struct {
-    uint64_t flags;
-    uintptr_t link;
-    LinuxStack stack;
-    LinuxSigcontext mcontext;
-    uint64_t sigmask;
-} LinuxUcontext;
 
 typedef struct {
     int32_t signo, error, code, pad;
@@ -59,6 +44,72 @@ typedef struct {
     };
 } LinuxSiginfo;
 
+#ifdef __aarch64__
+#define A64_FPSIMD_MAGIC 0x46508001U
+#define SA_LINUX_RESTORER 0x04000000UL
+
+typedef struct {
+    uint32_t magic;
+    uint32_t size;
+    uint32_t fpsr;
+    uint32_t fpcr;
+    uint64_t vregs[64];
+} LinuxFpsimdContext;
+
+typedef struct {
+    uint64_t fault_address;
+    uint64_t regs[31];
+    uint64_t sp;
+    uint64_t pc;
+    uint64_t pstate;
+    uint8_t __attribute__((aligned(16))) reserved[4096];
+} LinuxSigcontext;
+
+typedef struct {
+    uint64_t flags;
+    uintptr_t link;
+    LinuxStack stack;
+    uint64_t sigmask;
+    uint8_t sigmask_pad[120];
+    LinuxSigcontext mcontext;
+} LinuxUcontext;
+
+typedef struct {
+    LinuxSiginfo info;
+    LinuxUcontext uc;
+} LinuxSigframe;
+
+_Static_assert(sizeof(LinuxSiginfo) == 128 && offsetof(LinuxUcontext, mcontext) == 176 &&
+    sizeof(LinuxFpsimdContext) == 528, "Linux AArch64 signal layout");
+
+// Built-in rt_sigreturn trampoline for AArch64 (used when SA_RESTORER is not set)
+extern const char elftrans_a64_sigreturn;
+extern const char elftrans_a64_sigreturn_brk;
+__asm__(
+    ".text\n"
+    ".globl _elftrans_a64_sigreturn\n"
+    ".p2align 2\n"
+    "_elftrans_a64_sigreturn:\n"
+    "    mov x8, #139\n"
+    ".globl _elftrans_a64_sigreturn_brk\n"
+    "_elftrans_a64_sigreturn_brk:\n"
+    "    brk #0x515c\n");
+#else
+typedef struct {
+    uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
+    uint64_t rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, eflags;
+    uint16_t cs, gs, fs, ss;
+    uint64_t err, trapno, oldmask, cr2, fpstate, reserved[8];
+} LinuxSigcontext;
+
+typedef struct {
+    uint64_t flags;
+    uintptr_t link;
+    LinuxStack stack;
+    LinuxSigcontext mcontext;
+    uint64_t sigmask;
+} LinuxUcontext;
+
 // what the handler sees: its return address (the restorer), then the context and the signal's details
 typedef struct {
     uintptr_t pretcode;
@@ -68,6 +119,7 @@ typedef struct {
 
 _Static_assert(sizeof(LinuxSigcontext) == 256 && sizeof(LinuxUcontext) == 304 && sizeof(LinuxSiginfo) == 128,
     "Linux x86-64 signal layout");
+#endif
 
 typedef struct {
     int tid;
@@ -213,7 +265,11 @@ signals_sigsys(uint64_t call_addr, int nr)
     info.signo = 31, info.code = 2;
     memcpy(&info.raw[0], &call_addr, 8);
     memcpy(&info.raw[8], &nr, 4);
+#ifdef __aarch64__
+    memcpy(&info.raw[12], &(uint32_t){0xc00000b7U}, 4);
+#else
     memcpy(&info.raw[12], &(uint32_t){0xc000003eU}, 4);
+#endif
     signals_force(31, &info);
 }
 
@@ -252,10 +308,46 @@ on_altstack(uintptr_t sp)
     return self->altstack.sp && sp > self->altstack.sp && sp - self->altstack.sp <= self->altstack.size;
 }
 
-// the frame a Linux kernel would build: on the alternate stack when asked, else below the red zone
 static void
 build_frame(GuestRegs *r, int sig, const LinuxSigaction *action)
 {
+#ifdef __aarch64__
+    uintptr_t sp = r->sp;
+    int altstack = 0;
+
+    if ((action->flags & SA_LINUX_ONSTACK) && self->altstack.sp && !(self->altstack.flags & SS_LINUX_DISABLE) &&
+        !on_altstack(sp))
+        sp = self->altstack.sp + self->altstack.size, altstack = 1;
+    LinuxSigframe *f = (LinuxSigframe *)((sp - sizeof(LinuxSigframe)) & ~(uintptr_t)15);
+    memset(f, 0, sizeof(*f));
+    f->info = self->info[sig];
+    f->uc.stack = self->altstack;
+    f->uc.stack.flags = altstack || on_altstack(r->sp) ? SS_LINUX_ONSTACK : self->altstack.sp ? 0 : SS_LINUX_DISABLE;
+    f->uc.sigmask = guest_mask;
+    LinuxSigcontext *m = &f->uc.mcontext;
+    if (sig == 11 || sig == 7)
+        m->fault_address = self->info[sig].addr;
+    for (int i = 0; i < 31; ++i)
+        m->regs[i] = r->x[i];
+    m->sp = r->sp, m->pc = r->pc, m->pstate = r->pstate;
+    // FPSIMD record inside mcontext.reserved: saved layout at r->fpstate is q0..q31 (512B), fpsr (4B), fpcr (4B)
+    LinuxFpsimdContext *fps = (LinuxFpsimdContext *)m->reserved;
+    fps->magic = A64_FPSIMD_MAGIC;
+    fps->size = sizeof(*fps);
+    memcpy(fps->vregs, (const void *)r->fpstate, 512);
+    memcpy(&fps->fpsr, (const char *)r->fpstate + 512, 4);
+    memcpy(&fps->fpcr, (const char *)r->fpstate + 516, 4);
+
+    uint64_t mask = guest_mask | action->mask;
+    if (!(action->flags & SA_LINUX_NODEFER))
+        mask |= BIT(sig);
+    set_mask(mask);
+    r->sp = (uintptr_t)f, r->pc = action->handler;
+    r->x[0] = (uint64_t)sig, r->x[1] = (uintptr_t)&f->info, r->x[2] = (uintptr_t)&f->uc;
+    r->x[30] = (action->flags & SA_LINUX_RESTORER) && action->restorer ?
+        action->restorer : (uintptr_t)&elftrans_a64_sigreturn;
+    r->kind = FRAME_SYSCALL;
+#else
     uintptr_t sp = r->rsp;
     int altstack = 0;
 
@@ -289,6 +381,7 @@ build_frame(GuestRegs *r, int sig, const LinuxSigaction *action)
     r->rsp = (uintptr_t)f, r->rip = action->handler;
     r->rdi = (uint64_t)sig, r->rsi = (uintptr_t)&f->info, r->rdx = (uintptr_t)&f->uc, r->rax = 0;
     r->rflags &= ~(uint64_t)0x500;
+#endif
 }
 
 // on the way back to the guest: one deliverable signal gets its handler, an interrupted syscall restarts or fails
@@ -296,7 +389,7 @@ void
 signals_deliver(GuestRegs *r)
 {
     uint64_t ready;
-    int restart = r->kind == FRAME_SYSCALL && (long)r->rax == LINUX_ERESTARTSYS;
+    int restart = r->kind == FRAME_SYSCALL && (long)SYS_RET(r) == LINUX_ERESTARTSYS;
 
     while (self && (ready = atomic_load(&self->pending) & ~guest_mask)) {
         int sig = __builtin_ctzll(ready) + 1;
@@ -311,23 +404,52 @@ signals_deliver(GuestRegs *r)
         if (action.handler == 0)
             die(sig);
         if (restart) {
-            if (action.flags & SA_LINUX_RESTART)
+            if (action.flags & SA_LINUX_RESTART) {
+#ifdef __aarch64__
+                r->x[0] = r->orig_x0, r->pc -= 4;
+#else
                 r->rax = r->orig_rax, r->rip -= 2;
-            else
-                r->rax = (uint64_t)-4;
+#endif
+            } else {
+                SYS_RET(r) = (uint64_t)-4;
+            }
             restart = 0;
         }
         build_frame(r, sig, &action);
         return;
     }
     // interrupted with nothing to handle: the syscall runs again
-    if (restart)
+    if (restart) {
+#ifdef __aarch64__
+        r->x[0] = r->orig_x0, r->pc -= 4;
+#else
         r->rax = r->orig_rax, r->rip -= 2;
+#endif
+    }
 }
 
 long
 sys_rt_sigreturn(GuestRegs *r)
 {
+#ifdef __aarch64__
+    LinuxSigframe *f = (LinuxSigframe *)(uintptr_t)r->sp;
+    LinuxUcontext *uc = &f->uc;
+    LinuxSigcontext *m = &uc->mcontext;
+
+    for (int i = 0; i < 31; ++i)
+        r->x[i] = m->regs[i];
+    r->sp = m->sp, r->pc = m->pc;
+    r->pstate = (r->pstate & ~(uint64_t)0xf0000000ULL) | (m->pstate & 0xf0000000ULL);
+    const LinuxFpsimdContext *fps = (const LinuxFpsimdContext *)m->reserved;
+    if (fps->magic == A64_FPSIMD_MAGIC && fps->size >= sizeof(*fps)) {
+        memcpy((void *)r->fpstate, fps->vregs, 512);
+        memcpy((char *)r->fpstate + 512, &fps->fpsr, 4);
+        memcpy((char *)r->fpstate + 516, &fps->fpcr, 4);
+    }
+    r->kind = FRAME_SIGNAL;
+    set_mask(uc->sigmask);
+    return SYSCALL_RESTORED;
+#else
     LinuxUcontext *uc = (LinuxUcontext *)(uintptr_t)r->rsp;
     LinuxSigcontext *m = &uc->mcontext;
 
@@ -341,6 +463,7 @@ sys_rt_sigreturn(GuestRegs *r)
     r->kind = FRAME_SIGNAL;
     set_mask(uc->sigmask);
     return SYSCALL_RESTORED;
+#endif
 }
 
 // ELFTRANS_CRASHDUMP: a fault in guest code prints its registers and the top of its stack, each value with
@@ -357,6 +480,77 @@ crash_name(uint64_t v, char *out, size_t size)
     snprintf(out, size, " %s", base ? base + 1 : path);
 }
 
+#ifdef __aarch64__
+void
+crash_dump(int code, void *address, const arm_thread_state64_t *s)
+{
+    char line[PATH_MAX + 96], name[PATH_MAX + 8];
+    int n;
+
+    n = snprintf(line, sizeof(line), "elftrans: crash, %d at %p\n", code, address);
+    write(2, line, (size_t)n);
+    for (int i = 0; i < 29; i++) {
+        crash_name(s->__x[i], name, sizeof(name));
+        n = snprintf(line, sizeof(line), "elftrans:   x%-2d %016llx%s\n", i, (unsigned long long)s->__x[i], name);
+        write(2, line, (size_t)n);
+    }
+    crash_name(s->__fp, name, sizeof(name));
+    n = snprintf(line, sizeof(line), "elftrans:   fp  %016llx%s\n", (unsigned long long)s->__fp, name);
+    write(2, line, (size_t)n);
+    crash_name(s->__lr, name, sizeof(name));
+    n = snprintf(line, sizeof(line), "elftrans:   lr  %016llx%s\n", (unsigned long long)s->__lr, name);
+    write(2, line, (size_t)n);
+    crash_name(s->__sp, name, sizeof(name));
+    n = snprintf(line, sizeof(line), "elftrans:   sp  %016llx%s\n", (unsigned long long)s->__sp, name);
+    write(2, line, (size_t)n);
+    crash_name(s->__pc, name, sizeof(name));
+    n = snprintf(line, sizeof(line), "elftrans:   pc  %016llx%s\n", (unsigned long long)s->__pc, name);
+    write(2, line, (size_t)n);
+}
+
+void host_signal(int native, siginfo_t *si, void *context);
+void
+host_signal(int native, siginfo_t *si, void *context)
+{
+    ucontext_t *uc = context;
+    arm_thread_state64_t *s = &uc->uc_mcontext->__ss;
+    int sig = native < 32 ? linux_of[native] : 0;
+    int fault = native == SIGSEGV || native == SIGBUS || native == SIGILL || native == SIGFPE;
+    uintptr_t pc = (uintptr_t)s->__pc;
+    int host = !self || guest_in_host || (pc >= host_text_lo && pc < host_text_hi);
+
+    if (fault && host) {
+        char line[160];
+        int n = snprintf(line, sizeof(line), "elftrans: signal %d in elftrans at %#llx address %p\n", native,
+            (unsigned long long)pc, si->si_addr);
+        if (n > 0) write(2, line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
+        _exit(128 + native);
+    }
+    if (fault && !host && getenv("ELFTRANS_CRASHDUMP"))
+        crash_dump(native, si->si_addr, s);
+    if (!self)
+        return;
+    if (sig) {
+        LinuxSiginfo info = {0};
+        info.signo = sig, info.code = si->si_code;
+        if (fault)
+            info.addr = (uintptr_t)si->si_addr;
+        else
+            info.kill.pid = si->si_pid, info.kill.uid = si->si_uid;
+        post(self, sig, &info);
+    }
+    if (host)
+        return;
+
+    GuestRegs g;
+    for (int i = 0; i < 29; ++i) g.x[i] = s->__x[i];
+    g.x[29] = s->__fp, g.x[30] = s->__lr;
+    g.sp = s->__sp, g.pc = s->__pc, g.pstate = s->__cpsr;
+    s->__x[19] = push_frame(&g, FRAME_SIGNAL);
+    s->__sp = g.fpstate;
+    s->__pc = (uint64_t)(uintptr_t)elftrans_entry;
+}
+#else
 void
 crash_dump(int code, void *address, const x86_thread_state64_t *s)
 {
@@ -374,8 +568,6 @@ crash_dump(int code, void *address, const x86_thread_state64_t *s)
         n = snprintf(line, sizeof(line), "elftrans:   %-3s %016llx%s\n", names[i], (unsigned long long)regs[i], name);
         write(2, line, (size_t)n);
     }
-    // on the faulting thread (the signal path, code is the signal) its TLS: the FS base set for it and the TCB
-    // there, whose first word glibc points back at itself, with the tid at 0x2d0 in glibc's struct pthread
     if (code < 32) {
         extern uint64_t elftrans_guest_fs_base(void);
         uint64_t fs = elftrans_guest_fs_base();
@@ -448,6 +640,7 @@ host_signal(int native, siginfo_t *si, void *context)
     s->__rsp = g.xsave;
     s->__rip = (uint64_t)(uintptr_t)elftrans_entry;
 }
+#endif
 
 ELFTRANS_GS_HANDLER(host_signal_gs, host_signal)
 
@@ -480,6 +673,15 @@ signals_install(void)
     if (install_native(SIGSEGV, 0) || install_native(SIGBUS, 0) || install_native(SIGILL, 0) ||
         install_native(SIGFPE, 0) || install_native(CARRIER, 0))
         return -1;
+#ifdef __aarch64__
+    {
+        uintptr_t tramp = (uintptr_t)&elftrans_a64_sigreturn_brk;
+        pthread_mutex_lock(&sites_lock);
+        int rc = publish_sites(0, 0, &tramp, 1);
+        pthread_mutex_unlock(&sites_lock);
+        if (rc) return -1;
+    }
+#endif
     signals_thread_start(getpid(), 0);
     return 0;
 }
@@ -554,11 +756,11 @@ signals_linux_number(int native)
 long
 sys_rt_sigaction(GuestRegs *r)
 {
-    int sig = (int)r->rdi;
-    const LinuxSigaction *action = (const LinuxSigaction *)(uintptr_t)r->rsi;
-    LinuxSigaction *previous = (LinuxSigaction *)(uintptr_t)r->rdx;
+    int sig = (int)SYS_ARG0(r);
+    const LinuxSigaction *action = (const LinuxSigaction *)(uintptr_t)SYS_ARG1(r);
+    LinuxSigaction *previous = (LinuxSigaction *)(uintptr_t)SYS_ARG2(r);
 
-    if (r->r10 != sizeof(uint64_t) || sig < 1 || sig >= NSIG_LINUX)
+    if (SYS_ARG3(r) != sizeof(uint64_t) || sig < 1 || sig >= NSIG_LINUX)
         return -22;
     if (action && (sig == 9 || sig == 19))
         return -22;
@@ -582,12 +784,12 @@ sys_rt_sigaction(GuestRegs *r)
 long
 sys_rt_sigprocmask(GuestRegs *r)
 {
-    int how = (int)r->rdi;
-    const uint64_t *set = (const uint64_t *)(uintptr_t)r->rsi;
-    uint64_t *old = (uint64_t *)(uintptr_t)r->rdx;
+    int how = (int)SYS_ARG0(r);
+    const uint64_t *set = (const uint64_t *)(uintptr_t)SYS_ARG1(r);
+    uint64_t *old = (uint64_t *)(uintptr_t)SYS_ARG2(r);
     uint64_t previous = guest_mask;
 
-    if (r->r10 != sizeof(uint64_t))
+    if (SYS_ARG3(r) != sizeof(uint64_t))
         return -22;
     if (set) {
         if (how == 0) set_mask(guest_mask | *set);
@@ -602,15 +804,15 @@ sys_rt_sigprocmask(GuestRegs *r)
 long
 sys_sigaltstack(GuestRegs *r)
 {
-    const LinuxStack *ss = (const LinuxStack *)(uintptr_t)r->rdi;
-    LinuxStack *old = (LinuxStack *)(uintptr_t)r->rsi;
+    const LinuxStack *ss = (const LinuxStack *)(uintptr_t)SYS_ARG0(r);
+    LinuxStack *old = (LinuxStack *)(uintptr_t)SYS_ARG1(r);
 
     if (old) {
         *old = self->altstack;
-        old->flags = !self->altstack.sp ? SS_LINUX_DISABLE : on_altstack(r->rsp) ? SS_LINUX_ONSTACK : 0;
+        old->flags = !self->altstack.sp ? SS_LINUX_DISABLE : on_altstack(GUEST_SP(r)) ? SS_LINUX_ONSTACK : 0;
     }
     if (ss) {
-        if (on_altstack(r->rsp))
+        if (on_altstack(GUEST_SP(r)))
             return -1;
         if (ss->flags & SS_LINUX_DISABLE)
             memset(&self->altstack, 0, sizeof(self->altstack));
@@ -642,20 +844,20 @@ send_to_thread(int tid, int sig)
 long
 sys_tkill(GuestRegs *r)
 {
-    return send_to_thread((int)r->rdi, (int)r->rsi);
+    return send_to_thread((int)SYS_ARG0(r), (int)SYS_ARG1(r));
 }
 
 long
 sys_tgkill(GuestRegs *r)
 {
-    if ((int)r->rdi != getpid()) return -3;
-    return send_to_thread((int)r->rsi, (int)r->rdx);
+    if ((int)SYS_ARG0(r) != getpid()) return -3;
+    return send_to_thread((int)SYS_ARG1(r), (int)SYS_ARG2(r));
 }
 
 long
 sys_kill(GuestRegs *r)
 {
-    int pid = (int)r->rdi, sig = (int)r->rsi;
+    int pid = (int)SYS_ARG0(r), sig = (int)SYS_ARG1(r);
 
     if (sig < 0 || sig >= NSIG_LINUX) return -22;
     // this process: a Darwin signal for the ones with a counterpart, this thread for the others

@@ -1,4 +1,4 @@
-// elftrans.h - Linux x86-64 types and what the loader and syscall translation share
+// elftrans.h - Linux x86-64 / AArch64 types and what the loader and syscall translation share
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #ifndef ELFTRANS_H
 #define ELFTRANS_H
@@ -12,7 +12,8 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 
-#define PAGE 4096UL
+extern size_t elftrans_page;
+#define PAGE elftrans_page
 #define GUEST_LO 0x10000UL
 #define GUEST_HI 0x100000000UL
 #define MACHO_LO 0x100000000UL
@@ -31,8 +32,32 @@ int in_macho_space(uintptr_t lo, uintptr_t hi);
 extern _Atomic unsigned elftrans_maps_generation;
 const char *elftrans_shm_guest_name(const char *host, char *out, size_t size);
 
-// the guest's registers at a syscall or a signal, saved on its stack on the way in, loaded back on the way out:
-// xsave is where the stub saved the FP and vector state, kind says why the thread came in
+// the guest's registers at a syscall or a signal, saved on its stack on the way in, loaded back on the way out
+#ifdef __aarch64__
+#define A64_FPSTATE_SIZE 528UL
+typedef struct {
+    uint64_t x[31];       // x0..x30 (x29=fp, x30=lr), offset 0..247
+    uint64_t sp;          // offset 248
+    uint64_t pc;          // offset 256
+    uint64_t pstate;      // offset 264
+    uint64_t fpstate;     // offset 272: 528-byte FPSIMD save area (q0..q31 + fpsr + fpcr)
+    uint64_t kind;        // offset 280
+    uint64_t orig_x0;     // offset 288: x0 before syscall, restored on ERESTARTSYS
+    struct GsBlock *gs;   // offset 296: per-thread TPIDRRO_EL0 swap block
+} GuestRegs;
+
+#define SYS_NR(r)     ((r)->x[8])
+#define SYS_ARG0(r)   ((r)->x[0])
+#define SYS_ARG1(r)   ((r)->x[1])
+#define SYS_ARG2(r)   ((r)->x[2])
+#define SYS_ARG3(r)   ((r)->x[3])
+#define SYS_ARG4(r)   ((r)->x[4])
+#define SYS_ARG5(r)   ((r)->x[5])
+#define SYS_RET(r)    ((r)->x[0])
+#define GUEST_SP(r)   ((r)->sp)
+#define GUEST_PC(r)   ((r)->pc)
+#define SYS_INSN_LEN  4
+#else
 typedef struct {
     uint64_t rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp;
     uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
@@ -43,10 +68,23 @@ typedef struct {
     uint64_t iret[5];
 } GuestRegs;
 
-// a guest that sets GS base (ARCH_SET_GS, as pdlinux does for a Mach-O thread's TSD) shares the register with
-// libSystem's own TSD: host code runs with the host's base, guest code with the guest's. The block sits at the
-// base of the thread's 64 KB aligned signal stack, so a signal handler finds it from %rsp before it can touch
-// TLS. active says the guest's base is loaded
+#define SYS_NR(r)     ((r)->rax)
+#define SYS_ARG0(r)   ((r)->rdi)
+#define SYS_ARG1(r)   ((r)->rsi)
+#define SYS_ARG2(r)   ((r)->rdx)
+#define SYS_ARG3(r)   ((r)->r10)
+#define SYS_ARG4(r)   ((r)->r8)
+#define SYS_ARG5(r)   ((r)->r9)
+#define SYS_RET(r)    ((r)->rax)
+#define GUEST_SP(r)   ((r)->rsp)
+#define GUEST_PC(r)   ((r)->rip)
+#define SYS_INSN_LEN  2
+#endif
+
+// per-thread TLS register swap block: on x86_64 shares %gs with libSystem TSD (ARCH_SET_GS);
+// on AArch64 shares TPIDRRO_EL0 with libSystem TSD (elfaot rewrites mrs tpidr_el0 -> tpidrro_el0).
+// Sits at the base of the thread's 64 KB aligned signal stack so signal handlers find it from sp
+// before touching TLS. active says the guest's base is currently loaded.
 typedef struct GsBlock {
     uint64_t host, guest, active;
     uint32_t magic, pad;
@@ -57,6 +95,44 @@ GsBlock *elftrans_gs_block(void);
 int elftrans_signal_stack(void);
 int macho_patch(uintptr_t address, size_t length, int fd, off_t offset, int prot, int fresh);
 
+#ifdef __aarch64__
+#define ELFTRANS_GS_HANDLER(name, handler) \
+    void name(int, siginfo_t *, void *); \
+    __asm__(".text\n" \
+        ".globl _" #name "\n" \
+        ".p2align 2\n" \
+        "_" #name ":\n" \
+        "    mov x9, sp\n" \
+        "    and x9, x9, #~0xffff\n" \
+        "    ldr w10, [x9, #24]\n" \
+        "    movz w11, #0x4253\n" \
+        "    movk w11, #0x4753, lsl #16\n" \
+        "    cmp w10, w11\n" \
+        "    b.ne 1f\n" \
+        "    ldr x10, [x9, #16]\n" \
+        "    cbz x10, 1f\n" \
+        "    stp x0, x1, [sp, #-48]!\n" \
+        "    stp x2, x3, [sp, #16]\n" \
+        "    stp x9, x30, [sp, #32]\n" \
+        "    str xzr, [x9, #16]\n" \
+        "    ldr x0, [x9, #0]\n" \
+        "    mov x3, #2\n" \
+        "    movz x16, #0x8000, lsl #16\n" \
+        "    svc #0x80\n" \
+        "    ldp x0, x1, [sp, #0]\n" \
+        "    ldp x2, x3, [sp, #16]\n" \
+        "    bl _" #handler "\n" \
+        "    ldp x9, x30, [sp, #32]\n" \
+        "    add sp, sp, #48\n" \
+        "    mov x10, #1\n" \
+        "    str x10, [x9, #16]\n" \
+        "    ldr x0, [x9, #8]\n" \
+        "    mov x3, #2\n" \
+        "    movz x16, #0x8000, lsl #16\n" \
+        "    svc #0x80\n" \
+        "    ret\n" \
+        "1:  b _" #handler "\n");
+#else
 // a signal handler's way in: neither the kernel nor libSystem's trampoline touches %gs around a handler, so the
 // guest's base can still be loaded. The prologue puts libSystem's back before the C handler, the epilogue the
 // guest's again for the trampoline's return (a handler that sends the thread to elftrans_entry has it taken
@@ -93,6 +169,7 @@ int macho_patch(uintptr_t address, size_t length, int fd, off_t offset, int prot
         "    syscall\n" \
         "    retq\n" \
         "1:  jmp _" #handler "\n");
+#endif
 
 #define FRAME_SYSCALL 0
 #define FRAME_SIGNAL 1
@@ -105,6 +182,20 @@ typedef struct {
     int64_t sec, nsec;
 } LinuxTime;
 
+#ifdef __aarch64__
+// asm-generic/stat.h (128 bytes)
+typedef struct {
+    uint64_t dev, ino;
+    uint32_t mode, nlink, uid, gid;
+    uint64_t rdev;
+    uint64_t pad1;
+    int64_t size;
+    int32_t blksize, pad2;
+    int64_t blocks;
+    LinuxTime atime, mtime, ctime;
+    uint32_t unused[2];
+} LinuxStat;
+#else
 typedef struct {
     uint64_t dev, ino, nlink;
     uint32_t mode, uid, gid, pad;
@@ -113,6 +204,7 @@ typedef struct {
     LinuxTime atime, mtime, ctime;
     int64_t unused[3];
 } LinuxStat;
+#endif
 
 typedef struct {
     uint64_t type, bsize, blocks, bfree, bavail, files, ffree;
@@ -163,6 +255,7 @@ typedef struct {
     long futex_offset;
     uintptr_t pending;
 } LinuxRobustHead;
+
 static inline uintptr_t
 round_down(uintptr_t n)
 {
@@ -268,9 +361,13 @@ long sys_kill(GuestRegs *r);
 long sys_tkill(GuestRegs *r);
 long sys_tgkill(GuestRegs *r);
 
-
 // signals.c: ELFTRANS_CRASHDUMP's register and stack dump
+#ifdef __aarch64__
+struct __darwin_arm_thread_state64;
+void crash_dump(int code, void *address, const struct __darwin_arm_thread_state64 *s);
+#else
 struct __darwin_x86_thread_state64;
 void crash_dump(int code, void *address, const struct __darwin_x86_thread_state64 *s);
+#endif
 
 #endif

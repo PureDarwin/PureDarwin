@@ -84,6 +84,7 @@ sysctl_long(const char *name)
 }
 
 // Darwin's feature names upper case, Linux's lower case, with a few spelled differently
+#ifndef __aarch64__
 static void
 cpu_flags(Buf *b)
 {
@@ -114,9 +115,19 @@ cpu_flags(Buf *b)
     }
 }
 
+#endif
+
 static void
 gen_cpuinfo(Buf *b)
 {
+#ifdef __aarch64__
+    int n = ncpu();
+    for (int i = 0; i < n; i++) {
+        put(b, "processor\t: %d\nBogoMIPS\t: 48.00\n"
+            "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\n"
+            "CPU implementer\t: 0x61\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: 0x000\nCPU revision\t: 0\n\n", i);
+    }
+#else
     char brand[128], vendor[32];
     int n = ncpu(), cores = (int)sysctl_long("machdep.cpu.core_count");
     long mhz = sysctl_long("hw.cpufrequency") / 1000000;
@@ -137,6 +148,7 @@ gen_cpuinfo(Buf *b)
         put(b, "\nbogomips\t: %ld.00\nclflush size\t: 64\ncache_alignment\t: 64\n", (mhz ? mhz : 1000) * 2);
         put(b, "address sizes\t: 48 bits physical, 48 bits virtual\npower management:\n\n");
     }
+#endif
 }
 
 static void

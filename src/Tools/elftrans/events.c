@@ -34,11 +34,19 @@ typedef struct {
 #define EPOLLONESHOT (1u << 30)
 #define EPOLLET (1u << 31)
 
-// Linux's struct epoll_event is packed on x86-64: 12 bytes
+// Linux's struct epoll_event is packed on x86-64 (12 bytes), naturally aligned on AArch64 (16 bytes)
+#ifdef __aarch64__
+typedef struct {
+    uint32_t events;
+    uint32_t pad;
+    uint64_t data;
+} LinuxEpollEvent;
+#else
 typedef struct __attribute__((packed)) {
     uint32_t events;
     uint64_t data;
 } LinuxEpollEvent;
+#endif
 
 enum { SPECIAL_NONE, SPECIAL_EPOLL, SPECIAL_EVENT, SPECIAL_TIMER, SPECIAL_SIGNAL };
 

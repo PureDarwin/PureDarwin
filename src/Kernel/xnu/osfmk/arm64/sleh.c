@@ -982,6 +982,10 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
 		if (!is_saved_state64(state) || !is_user) {
 			panic("Invalid SVC_64 context");
 		}
+		if ((ESR_ISS(esr) & 0xffff) == 0) {
+			mach_exception_data_type_t exc_code = get_saved_state_reg(state, 8);
+			exception_triage(EXC_SYSCALL, &exc_code, 1);
+		}
 
 		handle_svc(state);
 		break;

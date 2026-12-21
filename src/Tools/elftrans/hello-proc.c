@@ -45,7 +45,11 @@ int main(int argc, char **argv) {
   s = slurp("/proc/self/cmdline");
   check(s && !strcmp(s, argv[0]), "/proc/self/cmdline starts with argv[0]");
   s = slurp("/proc/cpuinfo");
+  #ifdef __aarch64__
+  check(s && strstr(s, "processor\t: 0") && strstr(s, "Features\t:") && strstr(s, " asimd"), "/proc/cpuinfo");
+#else
   check(s && strstr(s, "processor\t: 0") && strstr(s, "flags\t\t:") && strstr(s, " sse2"), "/proc/cpuinfo");
+#endif
   s = slurp("/proc/meminfo");
   check(s && !strncmp(s, "MemTotal:", 9) && strstr(s, "MemAvailable:"), "/proc/meminfo");
   s = slurp("/proc/self/maps");

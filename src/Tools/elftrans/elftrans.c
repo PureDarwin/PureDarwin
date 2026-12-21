@@ -42,10 +42,35 @@
 #define DT_SONAME 14
 #define DT_PLTREL 20
 #define DT_JMPREL 23
-#define R_X86_64_64 1U
-#define R_X86_64_GLOB_DAT 6U
-#define R_X86_64_JUMP_SLOT 7U
-#define R_X86_64_RELATIVE 8U
+#ifdef __aarch64__
+#define ELF_MACHINE_HOST 183U
+#define R_HOST_ABS64     257U
+#define R_HOST_GLOB_DAT  1025U
+#define R_HOST_JUMP_SLOT 1026U
+#define R_HOST_RELATIVE  1027U
+#define SITE_INSN_BYTES  4U
+#else
+#define ELF_MACHINE_HOST 62U
+#define R_HOST_ABS64     1U
+#define R_HOST_GLOB_DAT  6U
+#define R_HOST_JUMP_SLOT 7U
+#define R_HOST_RELATIVE  8U
+#define SITE_INSN_BYTES  2U
+#endif
+
+size_t elftrans_page = 4096;
+
+static inline int
+is_aot_site_bytes(uintptr_t addr)
+{
+#ifdef __aarch64__
+    uint32_t insn;
+    memcpy(&insn, (const void *)addr, 4);
+    return insn == ELFAOT_A64_BRK_SYSCALL || (insn & ELFAOT_A64_BRK_TP_MASK) == ELFAOT_A64_BRK_SET_TP;
+#else
+    return ((const unsigned char *)addr)[0] == 0xcc && ((const unsigned char *)addr)[1] == 0x90;
+#endif
+}
 
 typedef struct {
     unsigned char ident[16];
@@ -95,6 +120,7 @@ typedef struct {
 
 static uintptr_t guest_lo, guest_hi;
 
+#ifndef __aarch64__
 // the low range Linux programs are linked into, 64 KB up to 4 GB, a zero-fill segment of elftrans's own image
 // (__GUEST, at 0x10000): the kernel maps it at exec, before anything could be put there
 __attribute__((section("__GUEST,__space,zerofill"), used)) static char guest_space[GUEST_HI - GUEST_LO];
@@ -109,11 +135,22 @@ in_macho_space(uintptr_t lo, uintptr_t hi)
     return lo >= MACHO_LO && hi <= MACHO_HI && lo < hi;
 }
 #endif
+#elif defined(ELFTRANS_HOST_MACOS)
+int
+in_macho_space(uintptr_t lo, uintptr_t hi)
+{
+    (void)lo, (void)hi;
+    return 0;
+}
+#endif
 
 int
 in_guest_space(uintptr_t lo, uintptr_t hi)
 {
-#ifdef ELFTRANS_HOST_MACOS
+#ifdef __aarch64__
+    (void)lo, (void)hi;
+    return 0;
+#elif defined(ELFTRANS_HOST_MACOS)
     // the rest was given back at start (see main), what is mapped there now may be anyone's
     return lo >= GUEST_LO && hi <= GUEST_KEPT && lo < hi;
 #else
@@ -209,7 +246,7 @@ static int
 read_headers(int fd, uint64_t payload_size, ElfHeader *eh, ProgHeader **phs)
 {
     if (pread(fd, eh, sizeof(*eh), 0) != (ssize_t)sizeof(*eh) || memcmp(eh->ident, "\177ELF", 4) ||
-        eh->ident[4] != 2 || eh->ident[5] != 1 || eh->machine != 62 || (eh->type != 2 && eh->type != 3) ||
+        eh->ident[4] != 2 || eh->ident[5] != 1 || eh->machine != ELF_MACHINE_HOST || (eh->type != 2 && eh->type != 3) ||
         eh->phentsize != sizeof(ProgHeader) || !eh->phnum || eh->phnum > 128 || eh->phoff > payload_size ||
         eh->phnum > (payload_size - eh->phoff) / sizeof(ProgHeader))
         return -1;
@@ -244,14 +281,14 @@ register_mapped_aot(int fd, off_t offset, uintptr_t address, size_t length)
         }
         for (unsigned j = 0; j < eh.phnum; ++j) {
             if (ph[j].type != PT_LOAD || !(ph[j].flags & PF_X) || site < ph[j].vaddr ||
-                site - ph[j].vaddr > ph[j].filesz || ph[j].filesz - (site - ph[j].vaddr) < 2)
+                site - ph[j].vaddr > ph[j].filesz || ph[j].filesz - (site - ph[j].vaddr) < SITE_INSN_BYTES)
                 continue;
             uint64_t file_offset = ph[j].offset + site - ph[j].vaddr;
             if (file_offset < (uint64_t)offset || file_offset - offset > length ||
-                length - (file_offset - offset) < 2)
+                length - (file_offset - offset) < SITE_INSN_BYTES)
                 continue;
             uintptr_t mapped_site = address + file_offset - offset;
-            if (((unsigned char *)mapped_site)[0] != 0xcc || ((unsigned char *)mapped_site)[1] != 0x90)
+            if (!is_aot_site_bytes(mapped_site))
                 valid = 0;
             else
                 added[added_count++] = mapped_site;
@@ -299,7 +336,7 @@ map_image(int fd, LoadedObject *obj, int require_entry, int raw)
             continue;
         if (ph[i].filesz > ph[i].memsz || ph[i].offset > payload_size ||
             ph[i].filesz > payload_size - ph[i].offset || ph[i].vaddr > UINTPTR_MAX - ph[i].memsz ||
-            (ph[i].vaddr - ph[i].offset) % PAGE)
+            (ph[i].vaddr - ph[i].offset) % 4096UL)
             goto fail;
         if (round_down(ph[i].vaddr) < lo) lo = round_down(ph[i].vaddr);
         if (round_up(ph[i].vaddr + ph[i].memsz) > hi) hi = round_up(ph[i].vaddr + ph[i].memsz);
@@ -333,18 +370,58 @@ map_image(int fd, LoadedObject *obj, int require_entry, int raw)
             continue;
         uintptr_t start = bias + round_down(ph[i].vaddr);
         uintptr_t file_end = bias + ph[i].vaddr + ph[i].filesz, end = bias + round_up(ph[i].vaddr + ph[i].memsz);
-        if (ph[i].filesz && mmap((void *)start, round_up(file_end) - start, PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_FIXED, fd, (off_t)round_down(ph[i].offset)) == MAP_FAILED)
-            goto fail;
-        // the rest of the last file page is bss, the pages after it anonymous memory
-        if (ph[i].memsz > ph[i].filesz) {
-            uintptr_t zero_end = round_up(file_end) < end ? round_up(file_end) : end;
-            if (ph[i].filesz)
-                memset((void *)file_end, 0, zero_end - file_end);
-            uintptr_t anon = ph[i].filesz ? round_up(file_end) : start;
-            if (anon < end && mmap((void *)anon, end - anon, PROT_READ | PROT_WRITE,
-                    MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+        int overlap = 0;
+        for (unsigned k = 0; k < i; ++k) {
+            if (ph[k].type != PT_LOAD || !ph[k].memsz) continue;
+            uintptr_t ks = bias + round_down(ph[k].vaddr);
+            uintptr_t ke = bias + round_up(ph[k].vaddr + ph[k].memsz);
+            if (start < ke && ks < end) { overlap = 1; break; }
+        }
+        if (!overlap && (ph[i].vaddr - ph[i].offset) % PAGE == 0) {
+            if (ph[i].filesz && mmap((void *)start, round_up(file_end) - start, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_FIXED, fd, (off_t)round_down(ph[i].offset)) == MAP_FAILED)
                 goto fail;
+            // the rest of the last file page is bss, the pages after it anonymous memory
+            if (ph[i].memsz > ph[i].filesz) {
+                uintptr_t zero_end = round_up(file_end) < end ? round_up(file_end) : end;
+                if (ph[i].filesz)
+                    memset((void *)file_end, 0, zero_end - file_end);
+                uintptr_t anon = ph[i].filesz ? round_up(file_end) : start;
+                if (anon < end && mmap((void *)anon, end - anon, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+                    goto fail;
+            }
+        } else {
+            // 4 KB aligned ELF on a 16 KB host (or overlapping host page): copy into anonymous RW pages
+            if (!overlap) {
+                if (mmap((void *)start, end - start, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+                    goto fail;
+            } else {
+                for (uintptr_t pg = start; pg < end; pg += PAGE) {
+                    int covered = 0;
+                    for (unsigned k = 0; k < i; ++k) {
+                        if (ph[k].type != PT_LOAD || !ph[k].memsz) continue;
+                        uintptr_t ks = bias + round_down(ph[k].vaddr);
+                        uintptr_t ke = bias + round_up(ph[k].vaddr + ph[k].memsz);
+                        if (pg >= ks && pg < ke) { covered = 1; break; }
+                    }
+                    if (!covered && mmap((void *)pg, PAGE, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED)
+                        goto fail;
+                }
+            }
+            size_t left = (size_t)ph[i].filesz;
+            off_t foff = (off_t)ph[i].offset;
+            unsigned char *dst = (unsigned char *)(bias + ph[i].vaddr);
+            while (left) {
+                ssize_t n = pread(fd, dst, left, foff);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) goto fail;
+                dst += n; foff += n; left -= (size_t)n;
+            }
+            if (ph[i].memsz > ph[i].filesz)
+                memset((void *)file_end, 0, (size_t)(ph[i].memsz - ph[i].filesz));
         }
     }
 
@@ -352,7 +429,7 @@ map_image(int fd, LoadedObject *obj, int require_entry, int raw)
     for (uint64_t i = 0; i < footer.syscall_count; ++i) {
         uint64_t site;
         if (pread(fd, &site, sizeof(site), payload_size + i * sizeof(site)) != sizeof(site) || site < lo ||
-            site > hi - 2 || ((unsigned char *)(bias + site))[0] != 0xcc || ((unsigned char *)(bias + site))[1] != 0x90)
+            site > hi - SITE_INSN_BYTES || !is_aot_site_bytes(bias + site))
             goto fail;
         syscall_sites[syscall_count++] = bias + site;
     }
@@ -480,12 +557,12 @@ relocate_table(const LoadedObject *obj, const DynInfo *dyn,
         uint32_t symbol = (uint32_t)(relocs[i].info >> 32);
         uint64_t *target = object_ptr(obj, relocs[i].offset, 8, 0);
         if (!target) return -1;
-        if (type == R_X86_64_RELATIVE) {
+        if (type == R_HOST_RELATIVE) {
             *target = obj->bias + relocs[i].addend;
             continue;
         }
-        if (type != R_X86_64_64 && type != R_X86_64_GLOB_DAT &&
-            type != R_X86_64_JUMP_SLOT)
+        if (type != R_HOST_ABS64 && type != R_HOST_GLOB_DAT &&
+            type != R_HOST_JUMP_SLOT)
             return -1;
         if (!symbols || symbol >= symbols_count) return -1;
         const char *name = dyn_string(obj, dyn, symbols[symbol].name);
@@ -533,15 +610,36 @@ protect_object(const LoadedObject *obj)
         const ProgHeader *ph = &obj->ph[i];
         if (ph->type != PT_LOAD || !ph->memsz) continue;
 
+        uintptr_t seg_lo = round_down(ph->vaddr);
+        uintptr_t seg_hi = round_up(ph->vaddr + ph->memsz);
         int prot = 0;
         if (ph->flags & PF_R) prot |= PROT_READ;
         if (ph->flags & PF_W) prot |= PROT_WRITE;
         if (ph->flags & PF_X) prot |= PROT_EXEC;
-        if (mprotect((void *)(obj->bias + round_down(ph->vaddr)),
-            round_up(ph->vaddr + ph->memsz) - round_down(ph->vaddr),
-            prot)) {
+
+        // union permissions with any other PT_LOAD sharing a host page (4 KB ELF on 16 KB host)
+        for (unsigned j = 0; j < obj->phnum; ++j) {
+            if (j == i || obj->ph[j].type != PT_LOAD || !obj->ph[j].memsz) continue;
+            uintptr_t o_lo = round_down(obj->ph[j].vaddr);
+            uintptr_t o_hi = round_up(obj->ph[j].vaddr + obj->ph[j].memsz);
+            if (o_lo < seg_hi && seg_lo < o_hi) {
+                int oprot = prot;
+                if (obj->ph[j].flags & PF_R) oprot |= PROT_READ;
+                if (obj->ph[j].flags & PF_W) oprot |= PROT_WRITE;
+                if (obj->ph[j].flags & PF_X) oprot |= PROT_EXEC;
+                uintptr_t lo = seg_lo > o_lo ? seg_lo : o_lo;
+                uintptr_t hi = seg_hi < o_hi ? seg_hi : o_hi;
+                if (mprotect((void *)(obj->bias + lo), hi - lo, oprot)) {
+                    fprintf(stderr, "elftrans: protect %p: %s\n", (void *)(obj->bias + lo), strerror(errno));
+                    return -1;
+                }
+                if (lo == seg_lo) seg_lo = hi;
+                else if (hi == seg_hi) seg_hi = lo;
+            }
+        }
+        if (seg_lo < seg_hi && mprotect((void *)(obj->bias + seg_lo), seg_hi - seg_lo, prot)) {
             fprintf(stderr, "elftrans: protect %p: %s\n",
-                (void *)(obj->bias + ph->vaddr), strerror(errno));
+                (void *)(obj->bias + seg_lo), strerror(errno));
             return -1;
         }
     }
@@ -705,7 +803,11 @@ prepare_aot(const char *source, char *out, size_t capacity)
 static int
 prepare_aot_uncached(const char *source, char *out, size_t capacity)
 {
+    #ifdef __aarch64__
+    static const char version[] = ELFAOT_MAGIC "-arm64";
+#else
     static const char version[] = ELFAOT_MAGIC "-capstone5";
+#endif
     const char *converter = getenv("ELFTRANS_ELFAOT");
     char directory[PATH_MAX], temporary[PATH_MAX];
     AotFooter footer;
@@ -813,6 +915,8 @@ main(int argc, char **argv)
     uint64_t inherit_mask = 0, inherit_ignored = 0;
     int from_exec = 0;
 
+    elftrans_page = (size_t)sysconf(_SC_PAGESIZE);
+
     // Linux starts a process with a soft limit of 1024 descriptors, Darwin with 256
     {
         struct rlimit files;
@@ -821,7 +925,7 @@ main(int argc, char **argv)
             setrlimit(RLIMIT_NOFILE, &files);
         }
     }
-#ifdef ELFTRANS_HOST_MACOS
+#if defined(ELFTRANS_HOST_MACOS) && !defined(__aarch64__)
     // stock macOS has no 64-bit FS base, set_fs_base uses an LDT descriptor whose base is 32 bits: the guest
     // window above 1 GB is given back so thread stacks and TLS can be made below 4 GB (see sys_mmap)
     mach_vm_deallocate(mach_task_self(), GUEST_KEPT, GUEST_HI - GUEST_KEPT);
@@ -854,7 +958,7 @@ main(int argc, char **argv)
     int has_interpreter = elf_interpreter(argv[1], interpreter, sizeof(interpreter));
     if (has_interpreter < 0 || prepare_aot(argv[1], main_aot, sizeof(main_aot)) ||
         load_path(main_aot, &main_obj, 1)) {
-        fprintf(stderr, "elftrans: %s: not a Linux x86-64 program elftrans can load\n", argv[1]);
+        fprintf(stderr, "elftrans: %s: not a Linux ELF program elftrans can load\n", argv[1]);
         return 1;
     }
     // static-pie has PT_DYNAMIC and relocates itself, only an interpreter or a DT_NEEDED brings in a library
@@ -920,7 +1024,17 @@ main(int argc, char **argv)
         *w++ = aux[i][0], *w++ = aux[i][1];
 
     guest_in_host = 0;
+#ifdef __aarch64__
+    {
+        GuestRegs g = {0};
+        g.sp = (uintptr_t)sp;
+        g.pc = main_obj.has_interp ? library.entry : main_obj.entry;
+        g.gs = elftrans_gs_block();
+        elftrans_restore(&g);
+    }
+#else
     __asm__ volatile("mov %0, %%rsp\n\txor %%rbp, %%rbp\n\tjmp *%1"
         :: "r"(sp), "r"(main_obj.has_interp ? library.entry : main_obj.entry) : "memory");
     __builtin_unreachable();
+#endif
 }

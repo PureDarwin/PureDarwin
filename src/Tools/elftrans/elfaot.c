@@ -1,6 +1,8 @@
-// elfaot.c - turn the syscall instructions of an x86-64 Linux ELF into int3 then nop, and list where they are
+// elfaot.c - rewrite Linux ELF syscalls (and AArch64 TPIDR_EL0 accesses) for elftrans, and list trap sites
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#ifndef ELFAOT_NO_X86
 #include <capstone/capstone.h>
+#endif
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +13,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "elfaot_format.h"
+
+#ifndef EM_AARCH64
+#define EM_AARCH64 183
+#endif
 
 #ifdef __APPLE__
 #define MTIME(st) ((st)->st_mtimespec)
@@ -31,9 +37,10 @@ transfer(int fd, unsigned char *buffer, size_t size, int output)
     return 0;
 }
 
-// one run of code: every 2-byte syscall becomes int3 then nop, an int 0x80 (the 32-bit ABI) is refused
+#ifndef ELFAOT_NO_X86
+// one run of x86-64 code: every 2-byte syscall becomes int3 then nop, an int 0x80 (the 32-bit ABI) is refused
 static int
-scan(csh decoder, unsigned char *file, uint64_t offset, uint64_t size, uint64_t address, uint64_t *sites,
+scan_x86(csh decoder, unsigned char *file, uint64_t offset, uint64_t size, uint64_t address, uint64_t *sites,
     unsigned *count)
 {
     const uint8_t *code = file + offset;
@@ -63,6 +70,37 @@ scan(csh decoder, unsigned char *file, uint64_t offset, uint64_t size, uint64_t 
     cs_free(insn, 1);
     return left ? -1 : 0;
 }
+#endif
+
+// one run of AArch64 code: 4-byte aligned fixed-width instructions
+static int
+scan_arm64(unsigned char *file, uint64_t offset, uint64_t size, uint64_t address, uint64_t *sites,
+    unsigned *count)
+{
+    uint64_t start = (offset + 3) & ~(uint64_t)3;
+    uint64_t delta = start - offset;
+
+    if (delta > size) return 0;
+    for (uint64_t pos = delta; pos + 4 <= size; pos += 4) {
+        uint32_t insn;
+        memcpy(&insn, file + offset + pos, 4);
+        if (insn == ELFAOT_A64_SVC0) {
+            if (*count == ELFAOT_MAX_SYSCALLS) return -1;
+            uint32_t brk = ELFAOT_A64_BRK_SYSCALL;
+            memcpy(file + offset + pos, &brk, 4);
+            sites[(*count)++] = address + pos;
+        } else if ((insn & 0xffffffe0U) == ELFAOT_A64_MRS_TPIDR) {
+            uint32_t mrs_ro = ELFAOT_A64_MRS_TPIDRRO | (insn & 0x1fU);
+            memcpy(file + offset + pos, &mrs_ro, 4);
+        } else if ((insn & 0xffffffe0U) == ELFAOT_A64_MSR_TPIDR) {
+            if (*count == ELFAOT_MAX_SYSCALLS) return -1;
+            uint32_t brk = ELFAOT_A64_BRK_SET_TP | ((insn & 0x1fU) << 5);
+            memcpy(file + offset + pos, &brk, 4);
+            sites[(*count)++] = address + pos;
+        }
+    }
+    return 0;
+}
 
 // the executable sections when the file has a section table, else the executable segments
 static int
@@ -71,21 +109,34 @@ convert(unsigned char *file, size_t size, uint64_t *sites, unsigned *count)
     Elf64_Ehdr *eh = (Elf64_Ehdr *)file;
     Elf64_Phdr *ph;
     Elf64_Shdr *sh = NULL;
-    csh decoder;
-    int sections = 0, result = 0;
+    int sections = 0, result = 0, is_arm64;
+#ifndef ELFAOT_NO_X86
+    csh decoder = 0;
+#endif
 
     if (size < sizeof(*eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
-        eh->e_ident[EI_DATA] != ELFDATA2LSB || eh->e_machine != EM_X86_64 ||
+        eh->e_ident[EI_DATA] != ELFDATA2LSB ||
         (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) || eh->e_phentsize != sizeof(Elf64_Phdr) ||
         !eh->e_phnum || eh->e_phoff > size || eh->e_phnum > (size - eh->e_phoff) / sizeof(Elf64_Phdr))
         return -1;
+    if (eh->e_machine == EM_AARCH64)
+        is_arm64 = 1;
+#ifndef ELFAOT_NO_X86
+    else if (eh->e_machine == EM_X86_64)
+        is_arm64 = 0;
+#endif
+    else
+        return -1;
+
     ph = (Elf64_Phdr *)(file + eh->e_phoff);
     if (eh->e_shoff && eh->e_shnum && eh->e_shentsize == sizeof(Elf64_Shdr) && eh->e_shoff <= size &&
         eh->e_shnum <= (size - eh->e_shoff) / sizeof(Elf64_Shdr))
         sh = (Elf64_Shdr *)(file + eh->e_shoff);
 
-    if (cs_open(CS_ARCH_X86, CS_MODE_64, &decoder) != CS_ERR_OK)
+#ifndef ELFAOT_NO_X86
+    if (!is_arm64 && cs_open(CS_ARCH_X86, CS_MODE_64, &decoder) != CS_ERR_OK)
         return -1;
+#endif
     for (unsigned i = 0; sh && i < eh->e_shnum && !result; ++i) {
         if (sh[i].sh_type != SHT_PROGBITS || (sh[i].sh_flags & (SHF_ALLOC | SHF_EXECINSTR)) !=
             (SHF_ALLOC | SHF_EXECINSTR))
@@ -95,7 +146,12 @@ convert(unsigned char *file, size_t size, uint64_t *sites, unsigned *count)
             break;
         }
         sections = 1;
-        result = scan(decoder, file, sh[i].sh_offset, sh[i].sh_size, sh[i].sh_addr, sites, count);
+        if (is_arm64)
+            result = scan_arm64(file, sh[i].sh_offset, sh[i].sh_size, sh[i].sh_addr, sites, count);
+#ifndef ELFAOT_NO_X86
+        else
+            result = scan_x86(decoder, file, sh[i].sh_offset, sh[i].sh_size, sh[i].sh_addr, sites, count);
+#endif
     }
     for (unsigned i = 0; !sections && i < eh->e_phnum && !result; ++i) {
         if (ph[i].p_type != PT_LOAD || !(ph[i].p_flags & PF_X))
@@ -104,9 +160,17 @@ convert(unsigned char *file, size_t size, uint64_t *sites, unsigned *count)
             result = -1;
             break;
         }
-        result = scan(decoder, file, ph[i].p_offset, ph[i].p_filesz, ph[i].p_vaddr, sites, count);
+        if (is_arm64)
+            result = scan_arm64(file, ph[i].p_offset, ph[i].p_filesz, ph[i].p_vaddr, sites, count);
+#ifndef ELFAOT_NO_X86
+        else
+            result = scan_x86(decoder, file, ph[i].p_offset, ph[i].p_filesz, ph[i].p_vaddr, sites, count);
+#endif
     }
-    cs_close(&decoder);
+#ifndef ELFAOT_NO_X86
+    if (!is_arm64)
+        cs_close(&decoder);
+#endif
     return result;
 }
 
@@ -137,7 +201,7 @@ main(int argc, char **argv)
     }
     close(in);
     if (convert(file, (size_t)st.st_size, sites, &count)) {
-        fprintf(stderr, "elfaot: %s: not a convertible x86-64 ELF\n", argv[1]);
+        fprintf(stderr, "elfaot: %s: not a convertible ELF\n", argv[1]);
         return 1;
     }
     memcpy(footer.magic, ELFAOT_MAGIC, sizeof(footer.magic));

@@ -72,8 +72,13 @@ main(void)
 
     // a syscall keeps the vector registers
     double in = 2.5, out = 0;
+#ifdef __aarch64__
+    __asm__ volatile("ldr d7, %1\n\tmov x8, #172\n\tsvc #0\n\tstr d7, %0"
+        : "=m"(out) : "m"(in) : "x0", "x8", "d7", "memory");
+#else
     __asm__ volatile("movsd %1, %%xmm7\n\tmov $39, %%eax\n\tsyscall\n\tmovsd %%xmm7, %0"
         : "=m"(out) : "m"(in) : "rax", "rcx", "r11", "xmm7", "memory");
+#endif
     if (out != in) return 9;
 
     puts("signals on XNU");

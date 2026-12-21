@@ -2126,6 +2126,7 @@ EOF
     fastfetchNoGLArm64Build
   ];
   imageExtraPackagesArm64Nox = [
+    pdArm64.elftrans
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
   ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages
     # the utility apps the dock and Finder open, as image-wayland has them

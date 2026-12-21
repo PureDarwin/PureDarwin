@@ -22,6 +22,7 @@
 , imageExtraPackagesArm64VirtFull ? [ ]
 , imageExtraPackagesArm64Configd
 , sudoArm64Build ? null
+, elftransArm64Build ? null
 , iographicsBuild
 , llvmCrossBuild
 , mesaVenusWaylandBuild
@@ -1043,7 +1044,7 @@ let
       };
       imageArm64VirtMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
-        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build ];
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build ] ++ lib.optional (elftransArm64Build != null) elftransArm64Build;
         kc = kcArm64DebugBuild;
         xnuLoader = xnuLoaderArm64;
         apfsprogs = pkgs.apfsprogs;
@@ -1067,7 +1068,7 @@ let
       };
       netbootArm64VirtMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
-        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build ];
+        extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build ] ++ lib.optional (elftransArm64Build != null) elftransArm64Build;
         kc = kcArm64DebugBuild;
         xnuLoader = xnuLoaderArm64;
         apfsprogs = pkgs.apfsprogs;

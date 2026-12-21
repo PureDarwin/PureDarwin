@@ -23,7 +23,13 @@ main(void)
     int fds[2], on = 1;
 
     if (!getcwd(cwd, sizeof(cwd)) || cwd[0] != '/') return 1;
-    if (uname(&u) || strcmp(u.sysname, "Linux") || strcmp(u.machine, "x86_64")) return 2;
+    if (uname(&u) || strcmp(u.sysname, "Linux") || strcmp(u.machine, 
+#ifdef __aarch64__
+        "aarch64"
+#else
+        "x86_64"
+#endif
+    )) return 2;
     if (time(NULL) < 1700000000 || clock_getres(CLOCK_MONOTONIC, &res)) return 3;
     if (syscall(SYS_sched_getaffinity, 0, sizeof(mask), &mask) != 8 || !mask) return 4;
     if (syscall(SYS_prctl, 15, "elftrans-test", 0, 0, 0) || syscall(SYS_prctl, 16, name, 0, 0, 0) ||
