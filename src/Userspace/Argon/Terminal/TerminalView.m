@@ -24,6 +24,8 @@
 
 #define SCROLLBACK_LINES 5000
 #define DEFAULT_FONT_SIZE 13.0
+// a synchronized frame longer than this is shown as it comes
+#define HELD_BYTES_MAX (2 * 1024 * 1024)
 
 extern char **environ;
 
@@ -114,6 +116,12 @@ static const VTermScreenCallbacks screenCallbacks = {
 static int onOSC(int command, VTermStringFragment frag, void *user)
 {
     return [(TerminalView *)user osc:command fragment:frag];
+}
+
+// bytes in the UTF-8 character that starts with c, 1 for ASCII and for what starts none
+static int utf8Length(unsigned char c)
+{
+    return c >= 0xf0 && c < 0xf8 ? 4 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xc0 && c < 0xe0 ? 2 : 1;
 }
 
 static int onCSI(const char *leader, const long args[], int argcount, const char *intermed, char command, void *user)
@@ -245,6 +253,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     _cursorShape = VTERM_PROP_CURSORSHAPE_BLOCK;
     _title = [[NSMutableData alloc] init];
     _osc = [[NSMutableData alloc] init];
+    _held = [[NSMutableData alloc] init];
 
     _vt = vterm_new(rows, cols);
     vterm_set_utf8(_vt, 1);
@@ -315,6 +324,7 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     [_scroller release];
     [_title release];
     [_osc release];
+    [_held release];
     [_titleString release];
     [super dealloc];
 }
@@ -497,19 +507,49 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         return;
     }
 
-    [self scanForSynchronizedOutput:buf length:n];
-    vterm_input_write(_vt, buf, n);
+    [self receiveBytes:buf length:n];
     vterm_screen_flush_damage(_screen);
     [self updateScroller];
 }
 
-// mode 2026: between CSI ? 2026 h and l a program draws a frame that should appear at once, so the view
-// holds its redraws until the end, or a moment later should the end never come. libvterm does not know
-// the mode, the bytes are watched on their way in
-- (void)scanForSynchronizedOutput:(const char *)buf length:(ssize_t)n
+// libvterm loses a UTF-8 character split between two writes when ASCII comes before it: the halves go to
+// two decoders and show as U+FFFD, so an unfinished one waits for its other bytes
+- (void)writeToScreen:(const char *)bytes length:(size_t)length
+{
+    NSMutableData *joined = nil;
+
+    if (length == 0)
+        return;
+    if (_partialLength > 0) {
+        joined = [[NSMutableData alloc] initWithBytes:_partial length:_partialLength];
+        [joined appendBytes:bytes length:length];
+        bytes = [joined bytes];
+        length = [joined length];
+        _partialLength = 0;
+    }
+    for (size_t back = 1; back <= 3 && back <= length; back++) {
+        unsigned char c = bytes[length - back];
+        if ((c & 0xc0) == 0x80)
+            continue;
+        if (utf8Length(c) > (int)back) {
+            memcpy(_partial, bytes + length - back, back);
+            _partialLength = back;
+            length -= back;
+        }
+        break;
+    }
+    if (length > 0)
+        vterm_input_write(_vt, bytes, length);
+    [joined release];
+}
+
+// mode 2026, which libvterm does not know: the bytes between CSI ? 2026 h and l are held until the end or a
+// timeout, so a scroll or focus change meanwhile still draws the last whole frame
+- (void)receiveBytes:(const char *)buf length:(ssize_t)n
 {
     static const char prefix[] = "\033[?2026";
     const int plen = sizeof(prefix) - 1;
+    ssize_t start = 0;
 
     for (ssize_t i = 0; i < n; i++) {
         char c = buf[i];
@@ -518,42 +558,44 @@ static VTermModifier modifiersForEvent(NSEvent *event)
             continue;
         }
         _syncMatch = c == prefix[0] ? 1 : 0;
-        if (c == 'h')
+        if (c == 'h' && !_synchronized) {
+            [self writeToScreen:buf + start length:i + 1 - start];
+            start = i + 1;
             [self beginSynchronizedOutput];
-        else if (c == 'l')
+        } else if (c == 'l' && _synchronized) {
+            [_held appendBytes:buf + start length:i + 1 - start];
+            start = i + 1;
             [self endSynchronizedOutput];
+        }
     }
+
+    if (!_synchronized) {
+        [self writeToScreen:buf + start length:n - start];
+        return;
+    }
+    [_held appendBytes:buf + start length:n - start];
+    if ([_held length] > HELD_BYTES_MAX)
+        [self endSynchronizedOutput];
 }
 
 - (void)beginSynchronizedOutput
 {
-    if (_synchronized)
-        return;
     _synchronized = YES;
     unsigned generation = ++_syncGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        if (_synchronized && _syncGeneration == generation)
-            [self endSynchronizedOutput];
+        if (!_synchronized || _syncGeneration != generation)
+            return;
+        [self endSynchronizedOutput];
+        vterm_screen_flush_damage(_screen);
+        [self updateScroller];
     });
 }
 
 - (void)endSynchronizedOutput
 {
-    if (!_synchronized)
-        return;
     _synchronized = NO;
-    if (_syncDirty)
-        [self setNeedsDisplay:YES];
-    _syncDirty = NO;
-}
-
-- (void)invalidateRect:(NSRect)rect
-{
-    if (_synchronized) {
-        _syncDirty = YES;
-        return;
-    }
-    [self setNeedsDisplayInRect:rect];
+    [self writeToScreen:[_held bytes] length:[_held length]];
+    [_held setLength:0];
 }
 
 // OSC 4, 10, 11 and 12 with a question mark ask for a colour, programs pick a light or dark theme by them
@@ -629,6 +671,8 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 {
     int status;
 
+    if (_synchronized)
+        [self endSynchronizedOutput];
     dispatch_source_cancel(_readSource);
     waitpid(_child, &status, 0);
     [self recordLogout];
@@ -756,21 +800,25 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     return NSMakeRect(x0, row * _cellHeight, x1 - x0, rows * _cellHeight);
 }
 
+// scrolled back, the screen's rows sit lower in the view or below its end, where nothing needs drawing
+- (void)invalidateRow:(int)row col:(int)col rows:(int)rows cols:(int)cols
+{
+    int first = row + _scrollOffset, last = MIN(first + rows, _rows);
+
+    if (first < last)
+        [self setNeedsDisplayInRect:[self rectForRow:first col:col rows:last - first cols:cols]];
+}
+
 - (void)damageRect:(VTermRect)rect
 {
-    if (_scrollOffset != 0) {
-        [self setNeedsDisplay:YES];
-        return;
-    }
-    [self invalidateRect:[self rectForRow:rect.start_row col:rect.start_col
-                                            rows:rect.end_row - rect.start_row
-                                            cols:rect.end_col - rect.start_col + 1]];
+    [self invalidateRow:rect.start_row col:rect.start_col rows:rect.end_row - rect.start_row
+                   cols:rect.end_col - rect.start_col + 1];
 }
 
 - (void)moveCursorTo:(VTermPos)pos from:(VTermPos)old visible:(BOOL)visible
 {
-    [self invalidateRect:[self rectForRow:old.row + _scrollOffset col:old.col rows:1 cols:2]];
-    [self invalidateRect:[self rectForRow:pos.row + _scrollOffset col:pos.col rows:1 cols:2]];
+    [self invalidateRow:old.row col:old.col rows:1 cols:2];
+    [self invalidateRow:pos.row col:pos.col rows:1 cols:2];
     _cursor = pos;
 }
 
@@ -779,12 +827,12 @@ static VTermModifier modifiersForEvent(NSEvent *event)
     switch (prop) {
     case VTERM_PROP_CURSORVISIBLE:
         _cursorVisible = value->boolean;
-        [self setNeedsDisplayInRect:[self rectForRow:_cursor.row col:_cursor.col rows:1 cols:2]];
+        [self invalidateRow:_cursor.row col:_cursor.col rows:1 cols:2];
         break;
 
     case VTERM_PROP_CURSORSHAPE:
         _cursorShape = value->number;
-        [self setNeedsDisplayInRect:[self rectForRow:_cursor.row col:_cursor.col rows:1 cols:2]];
+        [self invalidateRow:_cursor.row col:_cursor.col rows:1 cols:2];
         break;
 
     case VTERM_PROP_ALTSCREEN:
@@ -850,6 +898,9 @@ static VTermModifier modifiersForEvent(NSEvent *event)
         _sbCount--;
         _selAnchor.row--;
         _selEnd.row--;
+        // scrolled to the very top the view was on the dropped line
+        if (_scrollOffset > _sbCount)
+            [self setNeedsDisplay:YES];
     }
 
     _sbLines[_sbCount] = malloc(cols * sizeof(VTermScreenCell));
@@ -863,6 +914,8 @@ static VTermModifier modifiersForEvent(NSEvent *event)
 
     // keep a scrolled-back view on the same lines while output arrives
     if (_scrollOffset > 0) {
+        // damage libvterm has yet to report is from before the move, and rows under a scroll region move too
+        [self invalidateRow:0 col:0 rows:_rows cols:_cols];
         _scrollOffset++;
         if (_scrollOffset > _sbCount)
             _scrollOffset = _sbCount;
@@ -1129,10 +1182,10 @@ static void fillShare(NSRect r, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1)
 
     CGFloat light = MAX(1.0, round(_cellWidth / 8.0)), heavy = light * 2;
     CGFloat cx = r.origin.x + floor((r.size.width - light) / 2), cy = r.origin.y + floor((r.size.height - light) / 2);
-    CGFloat mx = cx + light / 2, my = cy + light / 2;
     const char *arms = boxArms[c - 0x2500];
 
     if (arms == NULL) {
+        CGFloat mx = cx + light / 2, my = cy + light / 2;
         NSBezierPath *path = [NSBezierPath bezierPath];
         [path setLineWidth:light];
         if (c >= 0x2571) {
@@ -1162,22 +1215,26 @@ static void fillShare(NSRect r, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1)
         return;
     }
 
-    // each arm runs from past the centre to the edge, wide enough that crossings close
+    // each arm runs from the far side of the lines it meets to the edge. Whole pixels only: a fill that needs
+    // edge coverage is drawn by the CPU, which reads the window back from the GPU for every one of them
     for (int a = 0; a < 4; a++) {
         int kind = arms[a] - '0';
         if (kind == 0)
             continue;
         CGFloat w = kind == 2 ? heavy : light;
+        // where the arm starts, and how much of the crossing it covers
+        BOOL heavyAcross = arms[(a + 1) % 4] == '2' || arms[(a + 3) % 4] == '2';
+        CGFloat across = kind == 3 ? light * 3 : heavyAcross ? heavy : light;
+        CGFloat back = floor((light - across) / 2);
         // a double line is two light ones a line apart
         CGFloat offsets[2] = { kind == 3 ? -light : 0, kind == 3 ? light : 0 };
         for (int k = 0; k < (kind == 3 ? 2 : 1); k++) {
-            CGFloat o = offsets[k] + light / 2 - w / 2;
-            CGFloat reach = kind == 3 ? light * 1.5 : heavy / 2;
+            CGFloat o = offsets[k] + floor((light - w) / 2);
             switch (a) {
-            case 0: NSRectFill(NSMakeRect(cx + o, r.origin.y, w, my + reach - r.origin.y)); break;
-            case 2: NSRectFill(NSMakeRect(cx + o, my - reach, w, NSMaxY(r) - (my - reach))); break;
-            case 1: NSRectFill(NSMakeRect(mx - reach, cy + o, NSMaxX(r) - (mx - reach), w)); break;
-            case 3: NSRectFill(NSMakeRect(r.origin.x, cy + o, mx + reach - r.origin.x, w)); break;
+            case 0: NSRectFill(NSMakeRect(cx + o, r.origin.y, w, cy + back + across - r.origin.y)); break;
+            case 2: NSRectFill(NSMakeRect(cx + o, cy + back, w, NSMaxY(r) - (cy + back))); break;
+            case 1: NSRectFill(NSMakeRect(cx + back, cy + o, NSMaxX(r) - (cx + back), w)); break;
+            case 3: NSRectFill(NSMakeRect(r.origin.x, cy + o, cx + back + across - r.origin.x, w)); break;
             }
         }
     }
@@ -1401,8 +1458,9 @@ static BOOL drawsAlone(VTermScreenCell *cell)
 - (void)updateScroller
 {
     BOOL enabled = _sbCount > 0 && !_altScreen;
-    CGFloat value = enabled ? (CGFloat)(_sbCount - _scrollOffset) / _sbCount : 1;
-    CGFloat proportion = enabled ? (CGFloat)_rows / (_sbCount + _rows) : 1;
+    // floats as the scroller keeps them, a double would differ from what it was set to and redraw it every time
+    float value = enabled ? (float)(_sbCount - _scrollOffset) / _sbCount : 1;
+    float proportion = enabled ? (float)_rows / (_sbCount + _rows) : 1;
 
     if (enabled != [_scroller isEnabled])
         [_scroller setEnabled:enabled];
@@ -1754,6 +1812,21 @@ static BOOL isWordCharacter(uint32_t c)
         for (int i = 0; i < abs(lines) * 3; i++)
             vterm_keyboard_key(_vt, lines > 0 ? VTERM_KEY_UP : VTERM_KEY_DOWN, VTERM_MOD_NONE);
         return;
+    }
+
+    // notches queued while the view drew share one draw, for 8 ms at most or a turning wheel would hold it back
+    NSEvent *next;
+    NSTimeInterval end = [NSDate timeIntervalSinceReferenceDate] + 0.008;
+    while ([NSDate timeIntervalSinceReferenceDate] < end &&
+           (next = [NSApp nextEventMatchingMask:NSScrollWheelMask untilDate:[NSDate distantPast]
+                                         inMode:NSEventTrackingRunLoopMode dequeue:YES]) != nil) {
+        dy = [next deltaY];
+        if ([next window] != [self window] ||
+            !NSPointInRect([self convertPoint:[next locationInWindow] fromView:nil], [self bounds])) {
+            [NSApp postEvent:next atStart:YES];
+            break;
+        }
+        lines += (int)(dy > 0 ? ceil(dy) : floor(dy));
     }
     [self scrollBy:lines * 3];
 }

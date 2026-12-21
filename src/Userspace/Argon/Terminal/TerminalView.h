@@ -62,10 +62,14 @@
     BOOL _altScreen;
     BOOL _reportingClick;
 
-    // mode 2026: redraws wait for the end of the program's frame
+    // mode 2026: the bytes of the program's frame, held until its end
     int _syncMatch;
-    BOOL _synchronized, _syncDirty;
+    BOOL _synchronized;
     unsigned _syncGeneration;
+    NSMutableData *_held;
+    // the start of a UTF-8 character whose other bytes are still to be read
+    char _partial[4];
+    int _partialLength;
     // an OSC colour query being collected
     NSMutableData *_osc;
 
