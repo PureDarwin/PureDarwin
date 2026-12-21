@@ -138,6 +138,10 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     id _target;
     SEL _action;
     NSString *_placeholder;
+    // the wall at the view's size with its tint, so a partial redraw copies it instead of scaling
+    NSImage *_wallFull;
+    NSImage *_photo;
+    NSString *_photoPath, *_hostText;
 }
 - (void)loadLook;
 - (void)drawWallInRect:(NSRect)b;
@@ -178,6 +182,8 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
     [_wall release];
     _wall = [[self frosted:picture] retain];
+    [_wallFull release];
+    _wallFull = nil;
     [_accent release];
     _accent = [LWAccentColor(personPref(p, @".GlobalPreferences", @"AppleAccentColor")) retain];
     _dark = personPref(p, @".GlobalPreferences", @"AppleInterfaceStyle") != nil;
@@ -201,13 +207,15 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     [_hint release];
     _hint = [hint copy];
     _hintBad = bad;
-    [self setNeedsDisplay:YES];
+    [self setNeedsDisplayInRect:[self entryRect]];
 }
 
 // the shake, the spinner and the fade all run off one timer
 - (void)animate:(NSTimer *)timer
 {
     BOOL running = NO;
+    // the shake moves the whole card and the fade dims the clock too, the spinner and the countdown stay in the field band
+    BOOL whole = _shakeStart != nil || _fadeStart != nil;
 
     if (_shakeStart != nil) {
         NSTimeInterval t = -[_shakeStart timeIntervalSinceNow];
@@ -240,7 +248,10 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
             running = YES;
         }
     }
-    [self setNeedsDisplay:YES];
+    if (whole)
+        [self setNeedsDisplay:YES];
+    else
+        [self setNeedsDisplayInRect:[self entryRect]];
     if (!running) {
         [_animation invalidate];
         _animation = nil;
@@ -262,7 +273,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
 - (void)tick:(NSTimer *)timer
 {
-    [self setNeedsDisplay:YES];
+    [self setNeedsDisplayInRect:[self clockRect]];
 }
 
 - (void)viewDidMoveToWindow
@@ -284,9 +295,45 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     LWGlass(path, _dark);
 }
 
-- (void)drawWall
+// the wall, its edge bleed and the tint, rendered once at the view's size
+- (NSImage *)fullWall
 {
-    [self drawWallInRect:[self bounds]];
+    NSSize size = [self bounds].size;
+    int w = (int)ceil(size.width), h = (int)ceil(size.height);
+    NSBitmapImageRep *rep;
+
+    if (_wallFull != nil && NSEqualSizes([_wallFull size], NSMakeSize(w, h)))
+        return _wallFull;
+    [_wallFull release];
+    _wallFull = nil;
+    if (w <= 0 || h <= 0)
+        return nil;
+    rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4
+                                                     hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+                                                  bytesPerRow:w * 4 bitsPerPixel:32] autorelease];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    [self drawWallInRect:NSMakeRect(0, 0, w, h)];
+    [[NSGraphicsContext currentContext] flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+    _wallFull = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+    [_wallFull addRepresentation:rep];
+    return _wallFull;
+}
+
+// only the dirty part of the cached wall, a copy at 1:1
+- (void)drawWallIn:(NSRect)dirty
+{
+    NSImage *wall = [self fullWall];
+    NSRect b = [self bounds];
+
+    if (wall == nil) {
+        [self drawWallInRect:b];
+        return;
+    }
+    // the image is unflipped, the view is flipped
+    [wall drawInRect:dirty fromRect:NSMakeRect(NSMinX(dirty), NSHeight(b) - NSMaxY(dirty), NSWidth(dirty), NSHeight(dirty))
+           operation:NSCompositeCopy fraction:1 respectFlipped:YES hints:nil];
 }
 
 - (void)drawWallInRect:(NSRect)b
@@ -342,12 +389,29 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     [NSGraphicsContext restoreGraphicsState];
 }
 
-- (void)drawClock
+- (CGFloat)clockSize
+{
+    return MIN(104, MAX(64, NSWidth([self bounds]) * 0.11));
+}
+
+- (CGFloat)clockTop
 {
     NSRect b = [self bounds];
+
+    return floor(NSHeight(b) * (NSHeight(b) <= 560 ? .04 : .09));
+}
+
+// the date and time lines with room for their 12px shadows
+- (NSRect)clockRect
+{
+    return NSMakeRect(0, [self clockTop] - 16, NSWidth([self bounds]), 24 + [self clockSize] * 1.3 + 32);
+}
+
+- (void)drawClock
+{
     NSDate *now = [NSDate date];
     NSDateFormatter *df = [[[NSDateFormatter alloc] init] autorelease];
-    CGFloat size = MIN(104, MAX(64, NSWidth(b) * 0.11)), top = floor(NSHeight(b) * (NSHeight(b) <= 560 ? .04 : .09));
+    CGFloat size = [self clockSize], top = [self clockTop];
     CGFloat alpha = 1 - _fade;
     NSString *date, *time;
     NSDictionary *dateAttrs, *timeAttrs;
@@ -367,9 +431,14 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
 - (void)drawFace:(Person *)p in:(NSRect)r alpha:(CGFloat)alpha
 {
-    NSImage *photo = p->picture ? [[[NSImage alloc] initWithContentsOfFile:p->picture] autorelease] : nil;
-
-    LWDrawFace(r, photo, p->realName, alpha);
+    // read from disk only when the person changes, not on every redraw
+    if (!(_photoPath == p->picture || [_photoPath isEqualToString:p->picture])) {
+        [_photo release];
+        [_photoPath release];
+        _photoPath = [p->picture copy];
+        _photo = p->picture ? [[NSImage alloc] initWithContentsOfFile:p->picture] : nil;
+    }
+    LWDrawFace(r, _photo, p->realName, alpha);
 }
 
 // a round glass button with an arrow or the spinner, at the right end of the field
@@ -410,14 +479,32 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     [arrow stroke];
 }
 
-- (void)drawPerson
+// the top of the face, name, field and hint block, the demo's grid with 12px between
+- (CGFloat)personTop
+{
+    NSRect b = [self bounds];
+    CGFloat bottom = NSHeight(b) * (NSHeight(b) <= 560 ? .18 : .21);
+    CGFloat block = 88 + 12 + 21 + 12 + 32 + 12 + 18;
+
+    return floor(NSHeight(b) - bottom - block);
+}
+
+// the field, its button and the hint line under it: all a keystroke changes. Full width as the hint is centred
+- (NSRect)entryRect
+{
+    CGFloat y = [self personTop] + 88 + 12 + 21 + 12;
+
+    return NSMakeRect(0, y - 8, NSWidth([self bounds]), 32 + 12 + 18 + 16);
+}
+
+- (void)drawPersonIn:(NSRect)dirty
 {
     NSRect b = [self bounds];
     Person *p = [self person];
-    CGFloat alpha = 1 - _fade, bottom = NSHeight(b) * (NSHeight(b) <= 560 ? .18 : .21);
-    // the demo's grid: face, name, field, hint with 12px between
-    CGFloat block = 88 + 12 + 21 + 12 + 32 + 12 + 18, top = floor(NSHeight(b) - bottom - block);
+    CGFloat alpha = 1 - _fade, top = [self personTop];
     CGFloat cx = floor(NSMidX(b) + _shake);
+    // the face, the name and the arrows to the next person, with their shadows
+    BOOL card = NSIntersectsRect(dirty, NSMakeRect(cx - 130, top - 30, 260, 88 + 12 + 21 + 40));
     NSDictionary *nameAttrs = @{ NSFontAttributeName: LWFont(@"Inter-SemiBold", 17), NSForegroundColorAttributeName: LWWhite(alpha),
                                  NSShadowAttributeName: LWTextShadow(3, .25) };
     NSRect face = NSMakeRect(cx - 44, top, 88, 88), field;
@@ -428,11 +515,12 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
         [self drawCentered:NSLocalizedString(@"No accounts yet", @"") at:top + 40 attributes:nameAttrs];
         return;
     }
-    [self drawFace:p in:face alpha:alpha];
-
-    name = p->realName;
-    ns = [name sizeWithAttributes:nameAttrs];
-    [name drawAtPoint:NSMakePoint(floor(cx - ns.width / 2), top + 88 + 12) withAttributes:nameAttrs];
+    if (card) {
+        [self drawFace:p in:face alpha:alpha];
+        name = p->realName;
+        ns = [name sizeWithAttributes:nameAttrs];
+        [name drawAtPoint:NSMakePoint(floor(cx - ns.width / 2), top + 88 + 12) withAttributes:nameAttrs];
+    }
 
     // other people are a step away on either side of the photo
     _prevRect = _nextRect = NSZeroRect;
@@ -442,15 +530,19 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
         _prevRect = NSMakeRect(cx - 44 - 52, top + 28, 32, 32);
         _nextRect = NSMakeRect(cx + 44 + 20, top + 28, 32, 32);
-        [@"‹" drawAtPoint:NSMakePoint(NSMinX(_prevRect) + 11, NSMinY(_prevRect) + 2) withAttributes:chev];
-        [@"›" drawAtPoint:NSMakePoint(NSMinX(_nextRect) + 11, NSMinY(_nextRect) + 2) withAttributes:chev];
+        if (card)
+            [@"‹" drawAtPoint:NSMakePoint(NSMinX(_prevRect) + 11, NSMinY(_prevRect) + 2) withAttributes:chev];
+        if (card)
+            [@"›" drawAtPoint:NSMakePoint(NSMinX(_nextRect) + 11, NSMinY(_nextRect) + 2) withAttributes:chev];
     }
 
     field = NSMakeRect(cx - 110, top + 88 + 12 + 21 + 12, 220, 32);
     _fieldRect = field;
+    _submitRect = NSMakeRect(NSMaxX(field) - 4 - 24, NSMinY(field) + 4, 24, 24);
+    if (!NSIntersectsRect(dirty, [self entryRect]))
+        return;
     LWDrawField(field, _password, _placeholder ?: NSLocalizedString(@"Enter Password", @""), YES, _accent, _dark, alpha, 32);
 
-    _submitRect = NSMakeRect(NSMaxX(field) - 4 - 24, NSMinY(field) + 4, 24, 24);
     [self drawSubmit:_submitRect];
 
     if (_hint != nil) {
@@ -523,12 +615,22 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     }
 }
 
+- (NSRect)hostRect
+{
+    return NSMakeRect(0, NSHeight([self bounds]) - 44, NSWidth([self bounds]) / 2, 44);
+}
+
 - (void)drawHost
 {
-    NSDictionary *sv = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
-    NSString *host = [[[NSProcessInfo processInfo] hostName] componentsSeparatedByString:@"."][0];
-    NSString *text = [NSString stringWithFormat:@"%@ %@ · %@", sv[@"ProductName"] ?: @"PureDarwin",
-                                                sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"", host ?: @"puredarwin"];
+    // the plist read and the host name lookup once, not on every redraw
+    if (_hostText == nil) {
+        NSDictionary *sv = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
+        NSString *host = [[[NSProcessInfo processInfo] hostName] componentsSeparatedByString:@"."][0];
+
+        _hostText = [[NSString stringWithFormat:@"%@ %@ · %@", sv[@"ProductName"] ?: @"PureDarwin",
+                                                sv[@"ProductUserVisibleVersion"] ?: sv[@"ProductVersion"] ?: @"", host ?: @"puredarwin"] retain];
+    }
+    NSString *text = _hostText;
     NSDictionary *attrs = @{ NSFontAttributeName: LWFont(@"Inter-Regular", 11), NSForegroundColorAttributeName: LWWhite(.78),
                              NSShadowAttributeName: LWTextShadow(2, .25) };
 
@@ -537,12 +639,19 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
 - (void)drawRect:(NSRect)dirty
 {
-    [self drawWall];
-    [self drawStatus];
-    [self drawClock];
-    [self drawPerson];
-    [self drawPower];
-    [self drawHost];
+    NSRect b = [self bounds];
+
+    // only what the dirty rect touches: a keystroke repaints the field band, not the clock and its shadows
+    [self drawWallIn:dirty];
+    if (NSIntersectsRect(dirty, NSMakeRect(NSMaxX(b) - 100, 0, 100, 36)))
+        [self drawStatus];
+    if (NSIntersectsRect(dirty, [self clockRect]))
+        [self drawClock];
+    [self drawPersonIn:dirty];
+    if (NSIntersectsRect(dirty, NSMakeRect(0, floor(NSHeight(b) * .95 - 36 - 6 - 15) - 16, NSWidth(b), 36 + 6 + 15 + 32)))
+        [self drawPower];
+    if (NSIntersectsRect(dirty, [self hostRect]))
+        [self drawHost];
 }
 
 - (Hit)hitAt:(NSPoint)p
@@ -614,7 +723,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     }
     if (!_hintBad || _lockedUntil == nil)
         [self say:nil bad:NO];
-    [self setNeedsDisplay:YES];
+    [self setNeedsDisplayInRect:[self entryRect]];
 }
 
 @end
