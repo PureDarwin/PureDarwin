@@ -198,6 +198,7 @@ static void mem_fault(struct cpu *c, u64 va, int acc, int dfsc)
 
 static int is_codepage(struct cpu *c, u64 pa)
 {
+	if (c->codemap_mask) return c->codemap && c->codemap[(pa >> 12) & c->codemap_mask];
 	u64 pg = (pa - c->codemap_base) >> 12;
 	return c->codemap && pa >= c->codemap_base && pg < c->codemap_pages && c->codemap[pg];
 }
@@ -320,6 +321,7 @@ void mem_wr(struct cpu *c, u64 va, int size, u64 v, int unpriv)
 {
 	if (wlog.on && wlog.n < 16) {
 		wlog.e[wlog.n].va = va; wlog.e[wlog.n].size = size;
+		wlog.e[wlog.n].old = c->user ? mem_rd(c, va, size, ACC_R, unpriv) : 0;	/* the x86-64 lockstep check undoes writes */
 		wlog.e[wlog.n].v = size == 8 ? v : v & ((1ull << (8 * size)) - 1);
 		wlog.n++;
 	}

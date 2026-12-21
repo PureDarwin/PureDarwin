@@ -108,6 +108,7 @@ struct cpu {
 	u8 *codemap;		/* one byte per page: holds translated code */
 	u64 codemap_base;
 	u64 codemap_pages;
+	u64 codemap_mask;	/* nonzero: codemap is indexed by page & mask, a hit only says maybe */
 	u64 jit_stats[8];
 
 	struct tlbent tlb[2][3][TLB_SIZE];	/* [el0/el1][acc]; big, keep near the end */
@@ -173,7 +174,7 @@ u64 mem_rd(struct cpu *c, u64 va, int size, int acc, int unpriv);
 void mem_wr(struct cpu *c, u64 va, int size, u64 v, int unpriv);
 u8 *mem_host(struct cpu *c, u64 va, int acc, int unpriv);
 
-struct wlog { int on, n; struct { u64 va, v; int size; } e[16]; };
+struct wlog { int on, n; struct { u64 va, v, old; int size; } e[16]; };	/* old: user mode only */
 extern struct wlog wlog;
 int simd_exec(struct cpu *c, u32 insn);
 void interp_one(struct cpu *c, u32 insn);
