@@ -25,13 +25,17 @@ static inline id _Nullable CFBridgingRelease(CFTypeRef CF_RELEASES_ARGUMENT _Nul
     return (__bridge_transfer id)value;
 }
 
+NS_ASSUME_NONNULL_BEGIN
+
 @protocol NSCopying
-- (id)copyWithZone:(NSZone *)zone;
+- (id)copyWithZone:(nullable NSZone *)zone;
 @end
 
 @protocol NSMutableCopying
-- (id)mutableCopyWithZone:(NSZone *)zone;
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
+
+NS_ASSUME_NONNULL_END
 
 typedef struct {
     unsigned long state;
