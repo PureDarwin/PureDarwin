@@ -3,8 +3,9 @@
 // The kernel runs this for an arm64 Mach-O when booted with pdpolyglot=1, as
 // /usr/libexec/pdpolyglot/runtime <path> <argv[1]>...
 // It maps the program and the arm64 dyld, builds the arm64 commpage and the initial
-// stack the arm64 kernel would have, and interprets dyld's entry. Guest addresses
-// are host addresses: the guest shares the runtime's address space, as with FEXCore.
+// stack the arm64 kernel would have, and runs dyld's entry, translated to x86-64 by
+// the a64x JIT where it can and interpreted where it cannot. Guest addresses are host
+// addresses: the guest shares the runtime's address space, as with FEXCore.
 
 #include "Common.h"
 
@@ -49,6 +50,17 @@ constexpr int32_t TrapAbsoluteTime = -3;
 constexpr int32_t TrapContinuousTime = -4;
 
 constexpr uint32_t NZCV_C = 1U << 29;
+
+constexpr uint32_t SysExit = 1;
+
+// BSD calls and Mach traps that replace guest memory, so translated code there goes stale
+constexpr uint32_t SysRead = 3;
+constexpr uint32_t SysMunmap = 73;
+constexpr uint32_t SysPread = 153;
+constexpr uint32_t SysMmap = 197;
+constexpr int32_t TrapVmAllocate = -10;
+constexpr int32_t TrapVmDeallocate = -12;
+constexpr int32_t TrapVmMap = -15;
 
 struct cpu CPU;
 
@@ -155,6 +167,21 @@ void Platform(struct cpu* c) {
   }
 }
 
+// The guest replaced [addr, addr + len): the JIT drops translations from there before
+// its next block. Ranges too large to walk drop everything.
+void NoteGuestWrite(struct cpu* c, uint64_t addr, uint64_t len) {
+  if (!c->jit || !len) {
+    return;
+  }
+  if (len >= (1ULL << 32)) {
+    c->ndirty = DIRTY_MAX + 1;
+    c->jit_dirty = 1;
+    c->jit_budget = 0;
+    return;
+  }
+  jit_note_write(c, addr, len);
+}
+
 // The guest dyld's range: its calls load guest libraries, so only they see the guest root
 uint64_t DyldLo, DyldHi;
 
@@ -180,6 +207,12 @@ void Svc(struct cpu* c, u32 imm) {
   if (x16 < 0) {
     memcpy(args, c->x, sizeof(args));
     c->x[0] = ForwardMach((uint32_t)-x16, args);
+    if (c->x[0] == 0 && x16 == TrapVmDeallocate) {
+      NoteGuestWrite(c, args[1], args[2]);
+    } else if (c->x[0] == 0 && (x16 == TrapVmAllocate || x16 == TrapVmMap) && args[1]) {
+      // the address comes back through the guest's pointer
+      NoteGuestWrite(c, *reinterpret_cast<uint64_t*>(args[1]), args[2]);
+    }
     return;
   }
   uint32_t number = (uint32_t)x16;
@@ -191,10 +224,23 @@ void Svc(struct cpu* c, u32 imm) {
   } else {
     memcpy(args, c->x, sizeof(args));
   }
+  if (number == SysExit && c->jit) {
+    // through libc, so the JIT's atexit report runs (A64X_JITSTATS, A64X_JITCHECK)
+    exit((int)args[0]);
+  }
   // dyld issues its own svc, libSystem's stubs live elsewhere
   RewriteGuestPaths = c->pc - 4 >= DyldLo && c->pc - 4 < DyldHi;
   CallResult r = ForwardBSD(number, args);
   c->x[0] = r.Value0;
+  if (!r.Error) {
+    if (number == SysMmap) {
+      NoteGuestWrite(c, r.Value0, args[1]);
+    } else if (number == SysMunmap) {
+      NoteGuestWrite(c, args[0], args[1]);
+    } else if (number == SysRead || number == SysPread) {
+      NoteGuestWrite(c, args[1], r.Value0);
+    }
+  }
   if (r.Error) {
     c->nzcv |= NZCV_C;
   } else {
@@ -306,7 +352,20 @@ int main(int argc, char** argv, char** envp, char** apple) {
     CPU.trace = 1;
     sscanf(trace, "%llx:%llx", (unsigned long long*)&CPU.trace_lo, (unsigned long long*)&CPU.trace_hi);
   }
-  Log("starting dyld at 0x%llx, sp 0x%llx", (unsigned long long)dyld.Entry, (unsigned long long)sp);
+  // PDPOLYGLOT_NOJIT=1 interprets everything, for comparing and bisecting
+  const char* nojit = getenv("PDPOLYGLOT_NOJIT");
+  if (!(nojit && *nojit && *nojit != '0')) {
+    jit_init(&CPU);
+  }
+  if (CPU.jit) {
+    // one byte per page, hashed: the whole address space would not fit, and a hit only
+    // sends the store to the JIT's exact list of pages with code
+    CPU.codemap_mask = (1U << 22) - 1;
+    CPU.codemap_base = 0;
+    CPU.codemap_pages = CPU.codemap_mask + 1;
+    CPU.codemap = static_cast<u8*>(calloc(CPU.codemap_pages, 1));
+  }
+  Log("%s, starting dyld at 0x%llx, sp 0x%llx", CPU.jit ? "JIT" : "interpreter", (unsigned long long)dyld.Entry, (unsigned long long)sp);
   // The guest leaves through exit(), which ends this process
   for (;;) {
     cpu_run(&CPU, ~0ULL >> 1);
