@@ -10,7 +10,7 @@
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
 # the login screen, which also asks fingerprintd for a fingerprint, dsuser that keeps local accounts in dslocal,
-# and pdaccountsd that changes them for people
+# dscl and dseditgroup over the same records, and pdaccountsd that changes them for people
 stdenv.mkDerivation {
   pname = "puredarwin-loginwindow";
   version = "0.1";
@@ -46,6 +46,8 @@ stdenv.mkDerivation {
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c LoginStyle.m -o objs/LoginStyle.o
     $cc $common -Wall $incs -c pdaccounts.c -o objs/pdaccounts.o
     $cc $common -Wall $incs -c dsuser.c -o objs/dsuser.o
+    $cc $common -Wall $incs -c dscl.c -o objs/dscl.o
+    $cc $common -Wall $incs -c dseditgroup.c -o objs/dseditgroup.o
     $cc $common -Wall $incs -c pdaccounts_client.c -o objs/pdaccounts_client.o
     $cc $common -Wall $incs -c pdaccountsd.c -o objs/pdaccountsd.o
     $cc $common -Wall $incs -c pdauthd.c -o objs/pdauthd.o
@@ -56,6 +58,8 @@ stdenv.mkDerivation {
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -framework IOKit -framework SystemConfiguration -lCoreFoundation -lobjc -lSystem -o loginwindow
     $cc $link objs/dsuser.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o dsuser
+    $cc $link objs/dscl.o objs/pdaccounts.o -lCoreFoundation -lobjc -lSystem -o dscl
+    $cc $link objs/dseditgroup.o objs/pdaccounts.o -lCoreFoundation -lobjc -lSystem -o dseditgroup
     $cc $link objs/pdaccountsd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdaccountsd
     $cc $link objs/pdauthd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
     $cc $link objs/SecurityAgent.o objs/LoginStyle.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
@@ -70,6 +74,9 @@ stdenv.mkDerivation {
     install -Dm755 loginwindow "$app/MacOS/loginwindow"
     install -Dm644 Info.plist "$app/Info.plist"
     install -Dm755 dsuser "$out/usr/sbin/dsuser"
+    # package scripts make their service users and groups with these, by these paths
+    install -Dm755 dscl "$out/usr/bin/dscl"
+    install -Dm755 dseditgroup "$out/usr/sbin/dseditgroup"
     install -Dm755 pdaccountsd "$out/usr/libexec/pdaccountsd"
     install -Dm644 org.puredarwin.pdaccountsd.plist "$out/System/Library/LaunchDaemons/org.puredarwin.pdaccountsd.plist"
     # pdauthd keeps administrator grants, SecurityAgent is the password dialog the Security framework runs
