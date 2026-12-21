@@ -363,6 +363,26 @@ static NSUInteger lastModifierFlags;
    pthread_mutex_unlock(&_eventQueueLock);
 }
 
+// merges with motion still waiting at the end of the queue: every event is followed by a display, so a view slower
+// than the pointer's reports kept following a drag long after the button was up
+-(void)_postMouseMotion:(NSEvent *)event {
+   NSEventType type=[event type];
+
+   if(type==NSMouseMoved || type==NSLeftMouseDragged || type==NSRightMouseDragged || type==NSOtherMouseDragged){
+    pthread_mutex_lock(&_eventQueueLock);
+
+    NSEvent *last=[_eventQueue lastObject];
+
+    if([last type]==type && [last windowNumber]==[event windowNumber] && [last modifierFlags]==[event modifierFlags]){
+     event=[NSEvent mouseEventWithType:type location:[event locationInWindow] modifierFlags:[event modifierFlags] window:[event window]
+                            clickCount:0 deltaX:[last deltaX]+[event deltaX] deltaY:[last deltaY]+[event deltaY]];
+     [_eventQueue removeLastObject];
+    }
+    pthread_mutex_unlock(&_eventQueueLock);
+   }
+   [self postEvent:event atStart:NO];
+}
+
 -(BOOL)containsAndRemovePeriodicEvents {
    BOOL result=NO;
 

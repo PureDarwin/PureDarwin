@@ -66,6 +66,7 @@ SOFTWARE. */
 - (void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)event;
 
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;
+- (void)_postMouseMotion:(NSEvent *)event;
 
 - (BOOL)containsAndRemovePeriodicEvents;
 

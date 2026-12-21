@@ -458,7 +458,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                       clickCount:0
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
+                                    [_display _postMouseMotion:e];
                                     break;
                                 }
                                 case NSLeftMouseDown:
@@ -489,7 +489,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                   clickCount:0
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
+                                    [_display _postMouseMotion:e];
                                     break;
                                 }
                                 case NSRightMouseDown:
@@ -520,7 +520,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                   clickCount:0
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
+                                    [_display _postMouseMotion:e];
                                     break;
                                 }
                                 case NSOtherMouseDown:
@@ -533,7 +533,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                                   clickCount:me.code == NSOtherMouseDragged ? 0 : 1
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
+                                    [_display _postMouseMotion:e];
                                     break;
                                 }
                                 case NSScrollWheel: {
