@@ -1,4 +1,4 @@
-# swift-foundation.nix - swift-foundation (FoundationEssentials and the collections it uses) of Swift 6.3.3,
+# swift-foundation.nix - swift-foundation (FoundationEssentials and the collections it uses) of Swift 6.4.4,
 # built on the swift runtime and Synchronization as /usr/lib/swift
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
@@ -24,19 +24,19 @@ let
   swiftSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-7/jT/U0sOsr4iWnCluyUWjnD/XH5CnPyAG9EQ+Nq+tI=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
   };
   sfSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift-foundation";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-sXlA1n7SmgneUxsS7+/xNwbIOyGvLmofNXxrIG1Pq9w=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-hQyqjUmxNR9jQQj5lvhpLpCxJ3jLou1JzR4xHDObcA0=";
   };
   icuSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift-foundation-icu";
-    rev = "swift-6.3.3-RELEASE";
+    rev = "swift-6.4.4-RELEASE";
     hash = "sha256-+Syca40t4KYTs6Y0qgfntziUebEmHdq1tNNbLau4bwc=";
   };
   collectionsSrc = fetchFromGitHub {
@@ -48,7 +48,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-foundation";
-  version = "6.3.3";
+  version = "6.4.4";
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];
