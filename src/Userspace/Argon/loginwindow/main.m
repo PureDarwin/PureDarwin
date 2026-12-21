@@ -92,6 +92,11 @@ static NSArray *loadPeople(void)
         rec = pda_copy_user(name);
         if (rec == NULL)
             continue;
+        // a service account an installer made, such as one with /usr/bin/false for a shell, is nobody to log in
+        if (!pda_is_person(rec)) {
+            CFRelease(rec);
+            continue;
+        }
         p = [[[Person alloc] init] autorelease];
         p->account = [[NSString alloc] initWithUTF8String:name];
         p->realName = [attr(rec, "realname") ?: p->account copy];
@@ -1459,8 +1464,11 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         [self setupPrompt:1 hint:NSLocalizedString(@"The passwords don't match.", @"") bad:YES];
         return;
     }
+    if (pda_lock() != 0)
+        NSLog(@"loginwindow: the account database can't be locked");
     rec = pda_copy_user([p->account UTF8String]);
     ok = rec != NULL && pda_set_password(rec, [_chosen UTF8String]) == 0 && pda_write_user(rec) == 0;
+    pda_unlock();
     if (rec)
         CFRelease(rec);
     [_chosen release];
@@ -1508,8 +1516,11 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
         return NO;
     memcpy(pw, v, n);
     pw[n] = '\0';
+    if (pda_lock() != 0)
+        NSLog(@"loginwindow: the account database can't be locked");
     rec = pda_copy_user([p->account UTF8String]);
     ok = rec != NULL && pda_set_password(rec, pw) == 0 && pda_write_user(rec) == 0;
+    pda_unlock();
     if (rec)
         CFRelease(rec);
     if (!ok)

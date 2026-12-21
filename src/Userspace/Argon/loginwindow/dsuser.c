@@ -43,6 +43,14 @@ need_root(void)
 		errx(1, "local accounts can only be changed by root");
 }
 
+// after any prompt, so nobody else waits on a person typing
+static void
+lock_accounts(void)
+{
+	if (pda_lock() != 0)
+		err(1, "the account database can't be locked");
+}
+
 // asks twice on the terminal, a password never goes through argv unless -p was given
 static char *
 ask_password(char *buf, size_t len)
@@ -110,6 +118,7 @@ cmd_add(int argc, char **argv)
 		errx(1, "people get user IDs from %d up", PDA_FIRST_UID);
 	if (password == NULL)
 		password = ask_password(pw, sizeof(pw));
+	lock_accounts();
 	if (pda_create_user(name, real, uid, shell, password, admin) != 0) {
 		if (errno == EEXIST)
 			errx(1, "%s already exists", name);
@@ -157,11 +166,14 @@ cmd_passwd(int argc, char **argv)
 	}
 	if (geteuid() != 0)
 		return passwd_through_daemon(name);
-	rec = pda_copy_user(name);
-	if (rec == NULL)
+	if (!pda_user_exists(name))
 		errx(1, "no local user %s", name);
 	if (password == NULL)
 		password = ask_password(pw, sizeof(pw));
+	lock_accounts();
+	rec = pda_copy_user(name);
+	if (rec == NULL)
+		errx(1, "no local user %s", name);
 	if (pda_set_password(rec, password) != 0 || pda_write_user(rec) != 0)
 		errx(1, "couldn't change %s's password", name);
 	memset(pw, 0, sizeof(pw));
@@ -177,6 +189,7 @@ cmd_picture(const char *name, const char *file)
 	struct stat sb;
 
 	need_root();
+	lock_accounts();
 	rec = pda_copy_user(name);
 	if (rec == NULL)
 		errx(1, "no local user %s", name);
@@ -205,6 +218,7 @@ cmd_delete(int argc, char **argv)
 		else
 			usage();
 	}
+	lock_accounts();
 	if (pda_remove_user(name, removeHome) != 0)
 		err(1, "couldn't remove %s", name);
 	return 0;
@@ -270,6 +284,7 @@ cmd_group(int argc, char **argv)
 	if (argc >= 1 && strcmp(argv[0], "list") == 0)
 		return cmd_group_list();
 	need_root();
+	lock_accounts();
 	if (argc >= 2 && strcmp(argv[0], "add") == 0) {
 		gid_t gid = 0;
 		int ch;

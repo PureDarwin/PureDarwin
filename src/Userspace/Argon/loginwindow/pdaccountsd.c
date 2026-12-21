@@ -121,6 +121,11 @@ op_list(request *r)
 		if (!CFStringGetCString(CFArrayGetValueAtIndex(names, i), name, sizeof(name), kCFStringEncodingUTF8) ||
 		    (rec = pda_copy_user(name)) == NULL)
 			continue;
+		// the accounts installers make for services are not people to manage here
+		if (!pda_is_person(rec)) {
+			CFRelease(rec);
+			continue;
+		}
 		if (!pda_attr(rec, "uid", uid, sizeof(uid)))
 			strcpy(uid, "0");
 		if (!pda_attr(rec, "realname", real, sizeof(real)))
@@ -184,6 +189,8 @@ op_passwd(request *r)
 	} else if (!authorized(r)) {
 		return fail(r, "The administrator name or password is incorrect.");
 	}
+	if (pda_lock() != 0)
+		return fail(r, "The account database could not be locked.");
 	if ((rec = pda_copy_user(user)) == NULL)
 		return fail(r, "There is no such user.");
 	if (pda_set_password(rec, new) != 0 || pda_write_user(rec) != 0) {
@@ -212,6 +219,8 @@ op_add(request *r)
 		return fail(r, "The password is too short.");
 	if (real != NULL && (strchr(real, ':') || strchr(real, '\n')))
 		return fail(r, "A full name cannot hold ':' or line breaks.");
+	if (pda_lock() != 0)
+		return fail(r, "The account database could not be locked.");
 	if (pda_create_user(user, real, 0, NULL, password, admin != NULL && strcmp(admin, "1") == 0) != 0)
 		return fail(r, errno == EEXIST ? "That account name is already taken." : "The account could not be created.");
 	fprintf(stderr, "pdaccountsd: uid %u added %s\n", (unsigned)r->uid, user);
@@ -240,6 +249,8 @@ op_delete(request *r)
 		return fail(r, "The administrator name or password is incorrect.");
 	if (user == NULL)
 		return fail(r, "The request is missing a value.");
+	if (pda_lock() != 0)
+		return fail(r, "The account database could not be locked.");
 	if (strcmp(user, r->name) == 0)
 		return fail(r, "You can't delete the account you are logged in with.");
 	if (is_admin(user) && admin_count() <= 1)
@@ -260,6 +271,8 @@ op_admin(request *r)
 
 	if (!authorized(r))
 		return fail(r, "The administrator name or password is incorrect.");
+	if (pda_lock() != 0)
+		return fail(r, "The account database could not be locked.");
 	if (user == NULL || on == NULL || (rec = pda_copy_user(user)) == NULL)
 		return fail(r, "There is no such user.");
 	CFRelease(rec);
@@ -305,6 +318,12 @@ op_picture(request *r)
 		CFRelease(rec);
 		return fail(r, "The administrator name or password is incorrect.");
 	}
+	// read again under the lock, somebody may have changed the record while the password was checked
+	CFRelease(rec);
+	if (pda_lock() != 0)
+		return fail(r, "The account database could not be locked.");
+	if ((rec = pda_copy_user(user)) == NULL)
+		return fail(r, "There is no such user.");
 	data = pdac_get_bytes(r->m, "data", &len);
 	if (chosen != NULL) {
 		// a built-in picture is named by path, the daemon never reads a file it was pointed at
@@ -381,6 +400,8 @@ serve(int fd)
 		op_picture(&r);
 	else
 		fail(&r, "The account service doesn't know that operation.");
+	// the operations take the lock once the caller is authorized, so a wrong password never holds it
+	pda_unlock();
 	pdac_free(&m);
 }
 

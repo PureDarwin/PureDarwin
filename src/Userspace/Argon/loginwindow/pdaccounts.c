@@ -11,8 +11,10 @@
 #include <fts.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <uuid/uuid.h>
@@ -61,7 +63,7 @@ write_file(const char *path, const UInt8 *bytes, CFIndex len, mode_t mode)
 	int fd;
 
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
 	if (fd < 0)
 		return -1;
 	if (fchmod(fd, mode) != 0 || write(fd, bytes, (size_t)len) != len || fsync(fd) != 0) {
@@ -94,6 +96,86 @@ make_dirs(void)
 	mkdir(PDA_NODE, 0755);
 	mkdir(PDA_USERS, 0700);
 	mkdir(PDA_GROUPS, 0755);
+}
+
+static int lock_fd = -1;
+
+int
+pda_lock(void)
+{
+	if (lock_fd >= 0)
+		return 0;
+	make_dirs();
+	lock_fd = open(PDA_NODE "/.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (lock_fd < 0)
+		return -1;
+	while (flock(lock_fd, LOCK_EX) != 0) {
+		if (errno == EINTR)
+			continue;
+		pda_unlock();
+		return -1;
+	}
+	return 0;
+}
+
+void
+pda_unlock(void)
+{
+	int saved = errno;
+
+	if (lock_fd >= 0)
+		close(lock_fd);
+	lock_fd = -1;
+	errno = saved;
+}
+
+int
+pda_parse_id(const char *text, uid_t *id)
+{
+	char *end;
+	long v;
+
+	// ids below zero are nobody and nogroup, kept as text the way macOS writes them
+	if (text == NULL || !((text[0] >= '0' && text[0] <= '9') || (text[0] == '-' && text[1] >= '0' && text[1] <= '9')))
+		return 0;
+	errno = 0;
+	v = strtol(text, &end, 10);
+	if (errno != 0 || *end != '\0' || v < -2 || v > INT_MAX)
+		return 0;
+	if (id)
+		*id = (uid_t)v;
+	return 1;
+}
+
+static int
+has_hash(CFDictionaryRef rec)
+{
+	CFTypeRef shadow = CFDictionaryGetValue(rec, CFSTR("ShadowHashData"));
+
+	if (shadow != NULL && CFGetTypeID(shadow) == CFArrayGetTypeID() && CFArrayGetCount(shadow) > 0)
+		shadow = CFArrayGetValueAtIndex(shadow, 0);
+	return shadow != NULL && CFGetTypeID(shadow) == CFDataGetTypeID() && CFDataGetLength(shadow) > 0;
+}
+
+// no hash and a "*" marker. A person whose first password is still to come has neither
+static int
+is_locked(CFDictionaryRef rec)
+{
+	char marker[64];
+
+	return !has_hash(rec) && pda_attr(rec, "passwd", marker, sizeof(marker)) && marker[0] == '*';
+}
+
+int
+pda_is_person(CFDictionaryRef rec)
+{
+	char shell[1024];
+
+	if (pda_attr(rec, "shell", shell, sizeof(shell)) &&
+	    (strcmp(shell, "/usr/bin/false") == 0 || strcmp(shell, "/bin/false") == 0 ||
+	     strcmp(shell, "/sbin/nologin") == 0 || strcmp(shell, "/usr/sbin/nologin") == 0))
+		return 0;
+	return !is_locked(rec);
 }
 
 CFMutableDictionaryRef
@@ -355,16 +437,12 @@ int
 pda_has_password(const char *name)
 {
 	CFMutableDictionaryRef rec = name_ok(name) ? pda_copy_user(name) : NULL;
-	CFTypeRef shadow;
-	int has = 0;
+	int has;
 
 	if (rec == NULL)
 		return -1;
-	shadow = CFDictionaryGetValue(rec, CFSTR("ShadowHashData"));
-	if (shadow != NULL && CFGetTypeID(shadow) == CFArrayGetTypeID() && CFArrayGetCount(shadow) > 0)
-		shadow = CFArrayGetValueAtIndex(shadow, 0);
-	if (shadow != NULL && CFGetTypeID(shadow) == CFDataGetTypeID() && CFDataGetLength(shadow) > 0)
-		has = 1;
+	// a locked account waits for no first password, nobody may get in without one
+	has = has_hash(rec) || is_locked(rec);
 	CFRelease(rec);
 	return has;
 }
@@ -409,7 +487,8 @@ pda_console_autologin(char *buf, size_t len)
 		rec = pda_copy_user(name);
 		if (rec == NULL)
 			continue;
-		n = pda_attr(rec, "uid", uid, sizeof(uid)) ? strtol(uid, NULL, 10) : -1;
+		// an installer's service account may hold a person's uid, the console never belongs to it
+		n = pda_is_person(rec) && pda_attr(rec, "uid", uid, sizeof(uid)) ? strtol(uid, NULL, 10) : -1;
 		CFRelease(rec);
 		if (n >= PDA_FIRST_UID && (first < 0 || n < first) && strlen(name) < len) {
 			first = n;
@@ -422,6 +501,15 @@ pda_console_autologin(char *buf, size_t len)
 	if (first < 0)
 		return has ? 0 : -1;
 	return !pda_has_password(buf);
+}
+
+// ':' and line breaks would split a passwd line, so they never reach the index
+static void
+index_clean(char *s)
+{
+	for (; *s; s++)
+		if (*s == ':' || *s == '\n' || *s == '\r')
+			*s = ' ';
 }
 
 int
@@ -449,10 +537,14 @@ pda_write_index(void)
 				snprintf(home, sizeof(home), "/Users/%s", name);
 			if (!pda_attr(rec, "shell", shell, sizeof(shell)))
 				snprintf(shell, sizeof(shell), "/bin/zsh");
-			// ':' and newlines would split a passwd line, so they never reach the index
-			for (char *c = real; *c; c++)
-				if (*c == ':' || *c == '\n')
-					*c = ' ';
+			// a name or number that would split the line leaves the record out, text loses the character
+			if (strpbrk(name, ":\n") || !pda_parse_id(uid, NULL) || !pda_parse_id(gid, NULL)) {
+				CFRelease(rec);
+				continue;
+			}
+			index_clean(real);
+			index_clean(home);
+			index_clean(shell);
 			snprintf(line, sizeof(line), "%s:*:%s:%s:%s:%s:%s\n", name, uid, gid, real, home, shell);
 			CFDataAppendBytes(out, (const UInt8 *)line, (CFIndex)strlen(line));
 		}
@@ -505,6 +597,30 @@ static void
 group_path(const char *name, char *buf, size_t len)
 {
 	snprintf(buf, len, PDA_GROUPS "/%s.plist", name);
+}
+
+int
+pda_user_exists(const char *name)
+{
+	char path[1024];
+	struct stat sb;
+
+	if (!name_ok(name))
+		return 0;
+	user_path(name, path, sizeof(path));
+	return lstat(path, &sb) == 0;
+}
+
+int
+pda_group_exists(const char *name)
+{
+	char path[1024];
+	struct stat sb;
+
+	if (!name_ok(name))
+		return 0;
+	group_path(name, path, sizeof(path));
+	return lstat(path, &sb) == 0;
 }
 
 CFMutableDictionaryRef
