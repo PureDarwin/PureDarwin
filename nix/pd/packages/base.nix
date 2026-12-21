@@ -321,6 +321,10 @@
     less = pkgs.less;
     appleSdk = pkgs.appleSdk;
   };
+  jq = callPackage ../../pkgs/base/jq.nix {
+    jq = pkgs.jq;
+    appleSdk = pkgs.appleSdk;
+  };
   vim = callPackage ../../pkgs/base/vim.nix {
     vim = pkgs.vim;
     appleSdk = pkgs.appleSdk;
