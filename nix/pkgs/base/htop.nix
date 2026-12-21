@@ -25,7 +25,6 @@ stdenv.mkDerivation {
   configurePhase = ''
     runHook preConfigure
 
-    mkdir -p sdk
     export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     export PATH="${darwinCrossToolchain}/bin:$PATH"
     export CC="${darwinCrossToolchain}/bin/${targetTriple}-clang"
