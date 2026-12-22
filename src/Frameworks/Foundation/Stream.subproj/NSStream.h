@@ -19,7 +19,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 
-/* Values match CFStreamStatus one-for-one; NSStream is the CFReadStream /
+/* Values match CFStreamStatus one-for-one. NSStream is the CFReadStream /
  * CFWriteStream bridge, so they must not drift. */
 typedef NS_ENUM(NSUInteger, NSStreamStatus) {
     NSStreamStatusNotOpen = 0,
@@ -32,7 +32,7 @@ typedef NS_ENUM(NSUInteger, NSStreamStatus) {
     NSStreamStatusError = 7
 };
 
-/* Values match CFStreamEventType one-for-one; the delegate is told of CF's
+/* Values match CFStreamEventType one-for-one. The delegate is told of CF's
  * client events as they are. */
 typedef NS_OPTIONS(NSUInteger, NSStreamEvent) {
     NSStreamEventNone = 0,
@@ -88,7 +88,7 @@ extern NSStreamPropertyKey NSStreamFileCurrentOffsetKey;
 
 @interface NSOutputStream : NSStream
 
-/* For subclasses as -[NSInputStream initWithData:] is; NSOutputStream's own
+/* For subclasses as -[NSInputStream initWithData:] is. NSOutputStream's own
  * instances are CF write streams into a growing buffer. */
 - (instancetype)initToMemory NS_DESIGNATED_INITIALIZER;
 

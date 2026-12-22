@@ -87,7 +87,7 @@ static void __NSWriteStreamClientCallBack(CFWriteStreamRef stream, CFStreamEvent
     if (!__NSStreamIsCF(self)) {
         return;
     }
-    /* CF reports every event; the delegate, the stream itself by default,
+    /* CF reports every event. The delegate, the stream itself by default,
      * handles the ones it wants. */
     CFStreamClientContext context = { 0, NULL, NULL, NULL, NULL };
     if (__NSStreamIsRead(self)) {
