@@ -9003,6 +9003,113 @@ fail:
     return err;
 }
 
+struct xattr_drop_item {
+    uint8_t key[APFSRW_MAX_KEY];
+    uint16_t klen;
+    uint64_t dstream_id;
+};
+
+struct xattr_drop_ctx {
+    uint64_t fileid;
+    struct xattr_drop_item *items;
+    uint32_t n, cap;
+};
+
+static int xattr_drop_cb(struct apfsrw *fs,
+    const struct apfs_btree_node_phys *node,
+    const struct apfs_btree_info *info, void *ctx)
+{
+    struct xattr_drop_ctx *c = (struct xattr_drop_ctx *)ctx;
+    uint32_t i;
+
+    for (i = 0; i < rd32(&node->btn_nkeys); i++) {
+        const void *keyp, *valp;
+        uint16_t klen, vlen;
+        struct xattr_drop_item *it;
+        int err = btree_entry(fs, node, info, i, &keyp, &klen, &valp, &vlen);
+
+        if (err != APFSRW_OK)
+            return err;
+        if (klen < 10 || klen > APFSRW_MAX_KEY ||
+            key_id(rd64(keyp)) != c->fileid ||
+            key_type(rd64(keyp)) != APFS_TYPE_XATTR)
+            continue;
+        if (c->n == c->cap) {
+            uint32_t ncap = c->cap ? c->cap * 2 : 8;
+            struct xattr_drop_item *ni = realloc(c->items,
+                (size_t)ncap * sizeof(*ni));
+
+            if (ni == NULL)
+                return APFSRW_ENOMEM;
+            c->items = ni;
+            c->cap = ncap;
+        }
+        it = &c->items[c->n++];
+        memcpy(it->key, keyp, klen);
+        it->klen = klen;
+        it->dstream_id = 0;
+        if (vlen >= 4 + sizeof(struct apfs_j_xattr_dstream) &&
+            (rd16(valp) & APFS_XATTR_DATA_STREAM) != 0 &&
+            rd16((const uint8_t *)valp + 2) >=
+                sizeof(struct apfs_j_xattr_dstream))
+            it->dstream_id = rd64((const uint8_t *)valp + 4 +
+                offsetof(struct apfs_j_xattr_dstream, xattr_obj_id));
+    }
+    return APFSRW_OK;
+}
+
+static int xattr_drop_all(struct apfsrw *fs, uint64_t fileid)
+{
+    struct xattr_drop_ctx c;
+    uint32_t i;
+    int err;
+
+    memset(&c, 0, sizeof(c));
+    c.fileid = fileid;
+    err = btree_walk_leaves_oid(fs, fs->root_tree_paddr, fileid, fileid,
+        xattr_drop_cb, &c);
+    if (err != APFSRW_OK && err != 1)
+        goto out;
+    err = APFSRW_OK;
+    for (i = 0; i < c.n; i++) {
+        if (c.items[i].dstream_id != 0) {
+            uint8_t dkey[8], dval[4];
+            uint16_t dvlen = 0;
+            uint32_t refcnt = 0;
+
+            wr64(dkey, make_jkey(c.items[i].dstream_id, APFS_TYPE_DSTREAM_ID));
+            err = fstree_get(fs, dkey, 8, dval, sizeof(dval), &dvlen);
+            if (err == APFSRW_OK && dvlen >= 4)
+                refcnt = rd32(dval);
+            else if (err != APFSRW_ENOENT)
+                goto out;
+            if (refcnt > 1) {
+                wr32(dval, refcnt - 1);
+                err = fstree_put(fs, dkey, 8, dval, 4, 1);
+                if (err != APFSRW_OK)
+                    goto out;
+            } else {
+                uint64_t freed = 0;
+
+                err = drop_extents(fs, c.items[i].dstream_id, &freed);
+                if (err != APFSRW_OK)
+                    goto out;
+                err = fstree_del(fs, dkey, 8);
+                if (err != APFSRW_OK && err != APFSRW_ENOENT)
+                    goto out;
+                fs->alloc_delta -= (int64_t)freed;
+            }
+        }
+        err = fstree_del(fs, c.items[i].key, c.items[i].klen);
+        if (err != APFSRW_OK && err != APFSRW_ENOENT)
+            goto out;
+        err = APFSRW_OK;
+    }
+out:
+    free(c.items);
+    return err;
+}
+
 int apfsrw_unlink(struct apfsrw *fs, const char *path)
 {
     uint64_t parent = 0, fileid = 0, isize = 0, priv = 0;
@@ -9067,18 +9174,11 @@ int apfsrw_unlink(struct apfsrw *fs, const char *path)
         goto fail;
     }
 
-    // Symlinks keep their target in an xattr. Drop it with the inode
-    if (dtype == APFSRW_DT_LNK) {
-        static const char xname[] = "com.apple.fs.symlink";
-        uint8_t xkey[8 + 2 + sizeof(xname)];
-
-        wr64(xkey, make_jkey(fileid, APFS_TYPE_XATTR));
-        wr16(xkey + 8, (uint16_t)sizeof(xname));
-        memcpy(xkey + 10, xname, sizeof(xname));
-        err = fstree_del(fs, xkey, (uint16_t)(10 + sizeof(xname)));
-        if (err != APFSRW_OK && err != APFSRW_ENOENT)
-            goto fail;
-    }
+    // Drop all extended attributes on this inode (including symlink targets
+    // and data-stream xattrs) before removing the inode itself.
+    err = xattr_drop_all(fs, fileid);
+    if (err != APFSRW_OK)
+        goto fail;
 
     // The directory entry in the parent
     err = drec_name_hash(fs, name, namelen, &hash);
