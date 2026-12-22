@@ -12,14 +12,11 @@
 }:
 
 let
+  swiftRelease = import ./swift-release.nix;
+  swiftSources = swiftRelease.sources fetchFromGitHub;
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   platdef = lib.optionalString (arch == "arm64") "-Xcc -DXNU_PLATFORM_MacOSX=1";
-  swiftSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
-  };
+  swiftSrc = swiftSources.swift;
   # Apache-2.0. Built without SYSTEM_PACKAGE, so the module is System, the name the OS library has
   src = fetchFromGitHub {
     owner = "apple";

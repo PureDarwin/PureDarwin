@@ -1,4 +1,4 @@
-# swift-foundation.nix - swift-foundation (FoundationEssentials and the collections it uses) of Swift 6.4.4,
+# swift-foundation.nix - swift-foundation (FoundationEssentials and the collections it uses) of Swift,
 # built on the swift runtime and Synchronization as /usr/lib/swift
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
@@ -18,37 +18,19 @@
 }:
 
 let
+  swiftRelease = import ./swift-release.nix;
+  swiftSources = swiftRelease.sources fetchFromGitHub;
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   platdef = lib.optionalString (arch == "arm64") "-DXNU_PLATFORM_MacOSX=1";
 
-  swiftSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
-  };
-  sfSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift-foundation";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-hQyqjUmxNR9jQQj5lvhpLpCxJ3jLou1JzR4xHDObcA0=";
-  };
-  icuSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift-foundation-icu";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-+Syca40t4KYTs6Y0qgfntziUebEmHdq1tNNbLau4bwc=";
-  };
-  collectionsSrc = fetchFromGitHub {
-    owner = "apple";
-    repo = "swift-collections";
-    rev = "1.1.6";
-    hash = "sha256-+f9Azcl+NbDvxlMsX0UbT3n87aYaBR1Kjp3rDqoLgkA=";
-  };
+  swiftSrc = swiftSources.swift;
+  sfSrc = swiftSources.foundation;
+  icuSrc = swiftSources.foundationIcu;
+  collectionsSrc = swiftSources.collections;
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-foundation";
-  version = "6.4.4";
+  inherit (swiftRelease) version;
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];

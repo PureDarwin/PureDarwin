@@ -19,27 +19,18 @@
 }:
 
 let
+  swiftRelease = import ./swift-release.nix;
+  swiftSources = swiftRelease.sources fetchFromGitHub;
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   platdef = lib.optionalString (arch == "arm64") "-DXNU_PLATFORM_MacOSX=1";
 
-  swiftSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
-  };
+  swiftSrc = swiftSources.swift;
   # the last release that still carried the open-source Darwin overlay
-  swift54 = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-5.4.3-RELEASE";
-    sparseCheckout = [ "stdlib/public/Darwin" "stdlib/public/SwiftShims" ];
-    hash = "sha256-9hXo8I4QAGWJ4ZXIfBtTExQ9+IBmVxeKuyC6guDW9t0=";
-  };
+  swift54 = swiftSources.swift54;
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-foundation-overlay";
-  version = "6.4.4";
+  inherit (swiftRelease) version;
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];

@@ -1,5 +1,5 @@
 # swift-sysroot.nix - the PD SDK with the PD dylibs, Foundation and CoreFoundation headers and the Swift clang
-# modules (Darwin, Foundation, CoreFoundation, ObjectiveC, dispatch) that the Swift 6.4.4 builds and apps compile against
+# modules (Darwin, Foundation, CoreFoundation, ObjectiveC, dispatch) that the Swift builds and apps compile against
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
@@ -25,12 +25,13 @@
 }:
 
 let
+  swiftRelease = import ./swift-release.nix;
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   sdk = "${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-sysroot";
-  version = "6.4.4";
+  inherit (swiftRelease) version;
 
   dontUnpack = true;
   nativeBuildInputs = [ python3 ];

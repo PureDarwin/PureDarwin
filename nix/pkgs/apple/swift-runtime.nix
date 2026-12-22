@@ -26,37 +26,22 @@
 , combineSrc
 }:
 
-# the Swift 6.4.4 runtime (stdlib, Concurrency, Onone) built from swift.org
+# the Swift runtime (stdlib, Concurrency, Onone) built from swift.org
 # sources with ObjC interop, plus the Darwin-platform overlays, as /usr/lib/swift.
 # The Foundation module is swift-foundation-overlay.nix.
 let
+  swiftRelease = import ./swift-release.nix;
+  swiftSources = swiftRelease.sources fetchFromGitHub;
   arch = if lib.hasPrefix "arm64" targetTriple then "arm64" else "x86_64";
   sdk = "${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
   tools = "${darwinCrossToolchain}/bin/${targetTriple}";
   # arm64 PD headers drop the x86 $INODE64 suffixes only with this, as the cross clang wrapper does
   platdef = lib.optionalString (arch == "arm64") "-DXNU_PLATFORM_MacOSX=1";
 
-  swiftSrc = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-6.4.4-RELEASE";
-    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
-  };
+  swiftSrc = swiftSources.swift;
   # the last releases that still carried the open-source Darwin overlays
-  swift54 = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-5.4.3-RELEASE";
-    sparseCheckout = [ "stdlib/public/Darwin" "stdlib/public/SwiftShims" ];
-    hash = "sha256-9hXo8I4QAGWJ4ZXIfBtTExQ9+IBmVxeKuyC6guDW9t0=";
-  };
-  swift59 = fetchFromGitHub {
-    owner = "swiftlang";
-    repo = "swift";
-    rev = "swift-5.9-RELEASE";
-    sparseCheckout = [ "stdlib/public/Platform" ];
-    hash = "sha256-wpMJ9jS/SYrYOyoEj/vIedDPF4urM4cG0TKBUqL3K9w=";
-  };
+  swift54 = swiftSources.swift54;
+  swift59 = swiftSources.swift59;
 
   # strong /usr/lib/swift dependencies of real apps that only need to exist for now
   placeholders = [
@@ -67,7 +52,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-runtime";
-  version = "6.4.4";
+  inherit (swiftRelease) version;
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];
@@ -248,7 +233,7 @@ stdenv.mkDerivation {
   # the upstream sources it is built from, for their licence and NOTICE files
   passthru.licenceSrcs = [ swiftSrc ];
   meta = {
-    description = "Swift 6.4.4 runtime and Darwin overlays for PureDarwin (/usr/lib/swift)";
+    description = "Swift runtime and Darwin overlays for PureDarwin (/usr/lib/swift)";
     license = lib.licenses.asl20;
     platforms = lib.platforms.unix;
   };

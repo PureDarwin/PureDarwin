@@ -18,21 +18,22 @@
 # swift.org's prebuilt toolchain, host tool only: its swift-frontend and
 # clang (Apple's llvm fork) emit Mach-O for every Darwin arch
 let
-  version = "6.4.4";
+  swiftRelease = import ../apple/swift-release.nix;
+  inherit (swiftRelease) version;
   isDarwin = stdenv.hostPlatform.isDarwin;
   # one universal installer serves both mac architectures
   macos = {
     url = "https://download.swift.org/swift-${version}-release/xcode/swift-${version}-RELEASE/swift-${version}-RELEASE-osx.pkg";
-    hash = "sha256-jsuRSu6YbqBHdthFoclAkpP/El4hKUV2O7aJB1bABeE=";
+    hash = swiftRelease.toolchainHashes.macos;
   };
   tarballs = {
     x86_64-linux = {
       url = "https://download.swift.org/swift-${version}-release/ubuntu2404/swift-${version}-RELEASE/swift-${version}-RELEASE-ubuntu24.04.tar.gz";
-      hash = "sha256-1Dxc11YoQRe2F//Hor+iYgc8J3frE8Ju9fL8aLbijvY=";
+      hash = swiftRelease.toolchainHashes.x86_64-linux;
     };
     aarch64-linux = {
       url = "https://download.swift.org/swift-${version}-release/ubuntu2404-aarch64/swift-${version}-RELEASE/swift-${version}-RELEASE-ubuntu24.04-aarch64.tar.gz";
-      hash = "sha256-fDyWazHZTib1Js9H2TCykV98EBnhCQqEBRsC6uaJwhE=";
+      hash = swiftRelease.toolchainHashes.aarch64-linux;
     };
     aarch64-darwin = macos;
     x86_64-darwin = macos;
