@@ -306,6 +306,16 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
     return nil;
 }
 
+// when the button moved and not when it was read, clicks read together after a stall are not a double click
+static NSTimeInterval buttonTime(const struct mach_event *event) {
+    struct timespec ts;
+
+    if(event->time != 0)
+        return event->time/1e3;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec/1e9;
+}
+
 -(void)machServiceLoop:(id)object {
     //NSLog(@"starting mach service loop");
 #if defined(__EMSCRIPTEN__)
@@ -320,7 +330,6 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
     unsigned clickCount = 0;
     unsigned rightClickCount = 0;
 #endif
-    struct timespec ts;
 
     while(1) {
         ReceiveMessage msg = {0};
@@ -466,8 +475,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                 case NSLeftMouseDown:
                                 case NSLeftMouseUp: {
                                     // a press soon after the previous one continues the click sequence
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    NSTimeInterval now = ts.tv_sec + ts.tv_nsec/1e9;
+                                    NSTimeInterval now = buttonTime(&me);
                                     if(me.code == NSLeftMouseDown) {
                                         clickCount = (now - lastClickTime > [_display doubleClickInterval]) ? 1 : clickCount + 1;
                                         lastClickTime = now;
@@ -497,8 +505,7 @@ static NSMenuItem *itemWithMenuNumber(NSMenu *root, int number, int *next) {
                                 case NSRightMouseDown:
                                 case NSRightMouseUp: {
                                     // a press soon after the previous one continues the click sequence
-                                    clock_gettime(CLOCK_MONOTONIC, &ts);
-                                    NSTimeInterval now = ts.tv_sec + ts.tv_nsec/1e9;
+                                    NSTimeInterval now = buttonTime(&me);
                                     if(me.code == NSRightMouseDown) {
                                         rightClickCount = (now - lastRightClickTime > [_display doubleClickInterval]) ? 1 : rightClickCount + 1;
                                         lastRightClickTime = now;

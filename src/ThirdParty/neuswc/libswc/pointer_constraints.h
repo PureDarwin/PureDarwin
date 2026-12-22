@@ -40,6 +40,10 @@ bool
 pointer_constraints_motion(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
                            wl_fixed_t ux, wl_fixed_t uy, wl_fixed_t *x, wl_fixed_t *y);
 
+// relative motion held back for a client that is not reading, true when there was any to send
+bool
+pointer_constraints_send_held(struct pointer *pointer);
+
 // re-evaluates which constraint is active after motion, focus or region changes
 void
 pointer_constraints_update(struct pointer *pointer);

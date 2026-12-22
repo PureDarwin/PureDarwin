@@ -78,6 +78,14 @@ struct pointer {
 	// where an absolute device last pointed, its deltas stay real while the cursor is locked
 	wl_fixed_t device_x, device_y;
 	bool device_valid;
+
+	// the newest motion for a focused client that is not reading, only the last position matters to it
+	struct {
+		bool held;
+		uint32_t time;
+		wl_fixed_t x, y;
+		struct wl_event_source *timer;
+	} motion;
 };
 
 bool
@@ -113,6 +121,13 @@ pointer_handle_absolute_motion(struct pointer *pointer, uint32_t time,
                                wl_fixed_t x, wl_fixed_t y);
 void
 pointer_handle_frame(struct pointer *pointer);
+
+// holds motion back while the focused client leaves its socket full, so that motion cannot use up its buffer
+bool
+pointer_hold_motion(struct pointer *pointer);
+// what was held, sent before any event that must come after it
+void
+pointer_send_held_motion(struct pointer *pointer);
 void
 pointer_warp(struct pointer *pointer, wl_fixed_t x, wl_fixed_t y);
 

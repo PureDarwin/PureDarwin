@@ -63,6 +63,13 @@ static struct {
 	struct wl_list relative_pointers;
 	struct constraint *active;
 	struct wl_listener focus_listener;
+
+	// summed while the focused client is not reading, unlike a position every delta counts
+	struct {
+		struct wl_client *client;
+		uint32_t time;
+		wl_fixed_t dx, dy, ux, uy;
+	} held;
 } state;
 
 static struct surface *
@@ -167,26 +174,43 @@ pointer_constraints_update(struct pointer *pointer)
 	}
 }
 
+bool
+pointer_constraints_send_held(struct pointer *pointer)
+{
+	struct wl_resource *resource;
+	uint64_t usec = (uint64_t)state.held.time * 1000;
+	bool sent = false;
+
+	if (state.held.ux == 0 && state.held.uy == 0 && state.held.dx == 0 && state.held.dy == 0)
+		return false;
+	wl_resource_for_each(resource, &state.relative_pointers) {
+		if (wl_resource_get_client(resource) != state.held.client)
+			continue;
+		// the accelerated pair as the cursor moves, the raw device counts for mouse-look
+		zwp_relative_pointer_v1_send_relative_motion(resource, usec >> 32, usec & 0xffffffff,
+		                                             state.held.dx, state.held.dy, state.held.ux, state.held.uy);
+		sent = true;
+	}
+	state.held.dx = state.held.dy = state.held.ux = state.held.uy = 0;
+	return sent;
+}
+
 static void
 send_relative(struct pointer *pointer, uint32_t time, wl_fixed_t dx, wl_fixed_t dy,
               wl_fixed_t ux, wl_fixed_t uy)
 {
-	struct wl_resource *resource;
-	uint64_t usec = (uint64_t)time * 1000;
-	bool sent = false;
-
 	if (!pointer->focus.client || (ux == 0 && uy == 0))
 		return;
-	wl_resource_for_each(resource, &state.relative_pointers) {
-		if (wl_resource_get_client(resource) != pointer->focus.client)
-			continue;
-		// the accelerated pair as the cursor moves, the raw device counts for mouse-look
-		zwp_relative_pointer_v1_send_relative_motion(resource, usec >> 32, usec & 0xffffffff,
-		                                             dx, dy, ux, uy);
-		sent = true;
-	}
+	if (state.held.client != pointer->focus.client)
+		state.held.dx = state.held.dy = state.held.ux = state.held.uy = 0;
+	state.held.client = pointer->focus.client;
+	state.held.time = time;
+	state.held.dx += dx;
+	state.held.dy += dy;
+	state.held.ux += ux;
+	state.held.uy += uy;
 	// relative events are grouped by wl_pointer.frame like the rest
-	if (sent)
+	if (!pointer_hold_motion(pointer) && pointer_constraints_send_held(pointer))
 		pointer->client_handler.pending = true;
 }
 

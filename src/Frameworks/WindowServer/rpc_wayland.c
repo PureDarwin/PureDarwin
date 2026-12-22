@@ -7,6 +7,7 @@
  */
 
 #include <WindowServer/rpc.h>
+#include <WindowServer/event_queue.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include "xdg-shell-client-protocol.h"
@@ -146,9 +147,7 @@ static struct {
     struct xkb_context *xkbContext;
     struct xkb_keymap *xkbKeymap;
     struct xkb_state *xkbState;
-    struct mach_event queue[64];
-    unsigned queueHead;
-    unsigned queueTail;
+    struct wsEventQueue queue;
     pthread_mutex_t queueLock;
     pthread_cond_t queueReady;
     pthread_t dispatchThread;
@@ -1656,25 +1655,6 @@ static void windowReleaseFrames(struct wsWindow *window) {
     window->front = NULL;
 }
 
-/* The NSEventType values NSApplication's translation switches on (Cocoa's numbers). Spelled out
- * here because AppKit's headers are Objective-C and this file is not. */
-enum {
-    WS_LEFT_MOUSE_DOWN  = 1,
-    WS_LEFT_MOUSE_UP    = 2,
-    WS_RIGHT_MOUSE_DOWN = 3,
-    WS_RIGHT_MOUSE_UP   = 4,
-    WS_MOUSE_MOVED      = 5,
-    WS_LEFT_MOUSE_DRAGGED  = 6,
-    WS_RIGHT_MOUSE_DRAGGED = 7,
-    WS_MOUSE_EXITED     = 9,
-    WS_KEY_DOWN         = 10,
-    WS_KEY_UP           = 11,
-    WS_SCROLL_WHEEL     = 22,
-    WS_OTHER_MOUSE_DOWN = 25,
-    WS_OTHER_MOUSE_UP   = 26,
-    WS_OTHER_MOUSE_DRAGGED = 27,
-};
-
 // when this process last saw user input, in nanoseconds of mach_absolute_time, published for idle time readers
 static _Atomic uint64_t lastInputTime;
 static int lastInputToken = -1;
@@ -1711,14 +1691,7 @@ uint64_t _windowServerLastInputTime(void) {
 
 static void queuePush(const struct mach_event *event) {
     pthread_mutex_lock(&ws.queueLock);
-
-    unsigned next = (ws.queueTail + 1) % (unsigned)(sizeof(ws.queue) / sizeof(ws.queue[0]));
-    if (next != ws.queueHead) {
-        ws.queue[ws.queueTail] = *event;
-        ws.queueTail = next;
-    }
-    /* A full queue drops the newest event rather than blocking the compositor
-     * thread; input is stale by then anyway. */
+    wsEventQueuePush(&ws.queue, event);
     pthread_cond_signal(&ws.queueReady);
     pthread_mutex_unlock(&ws.queueLock);
 }
@@ -2176,6 +2149,7 @@ static void pointerButton(void *data, struct wl_pointer *pointer, uint32_t seria
         return;
     }
     event.windowID = ws.pointerWindowID;
+    event.time = time;
     event.x = lastPointerX;
     event.y = window != NULL ? window->h - lastPointerY : lastPointerY;
     event.mods = currentModifiers;
@@ -2689,6 +2663,9 @@ static void *dispatchThreadMain(void *unused) {
         wl_display_flush(ws.display);
 
         int ready = poll(&pfd, 1, keyRepeatTimeout());
+        // a process that was stopped finds its wait over, the release of the key may be there to read
+        if (ready == 0)
+            ready = poll(&pfd, 1, 0);
         if (ready > 0) {
             if (wl_display_read_events(ws.display) < 0)
                 break;
@@ -2731,21 +2708,21 @@ __attribute__((constructor)) static void registerDiscoverer(void) {
 }
 
 int _windowServerReceiveMessage(PortMessage *msg) {
+    struct mach_event event;
+
     if (msg == NULL || !ws.connected) {
         return 0;
     }
 
     pthread_mutex_lock(&ws.queueLock);
-    while (ws.queueHead == ws.queueTail && ws.dispatchRunning) {
+    while (ws.queue.count == 0 && ws.dispatchRunning) {
         pthread_cond_wait(&ws.queueReady, &ws.queueLock);
     }
-    if (ws.queueHead == ws.queueTail) {
+    if (!wsEventQueuePop(&ws.queue, &event)) {
         pthread_mutex_unlock(&ws.queueLock);
         return 0;
     }
 
-    struct mach_event event = ws.queue[ws.queueHead];
-    ws.queueHead = (ws.queueHead + 1) % (unsigned)(sizeof(ws.queue) / sizeof(ws.queue[0]));
     pthread_mutex_unlock(&ws.queueLock);
 
     memset(msg, 0, sizeof(*msg));

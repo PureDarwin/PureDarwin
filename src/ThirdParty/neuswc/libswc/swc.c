@@ -61,6 +61,8 @@
 #include "xserver.h"
 #endif
 
+#include <fcntl.h>
+
 extern struct swc_launch swc_launch;
 extern const struct swc_bindings swc_bindings;
 extern struct swc_compositor swc_compositor;
@@ -157,6 +159,19 @@ swc_cursor_set_position(int32_t x, int32_t y)
 	return true;
 }
 
+// XNU ignores MSG_DONTWAIT when sending, which is all libwayland passes, so a client that stopped reading
+// blocked the compositor and every other application with it
+static void
+handle_client_created(struct wl_listener *listener, void *data)
+{
+	int fd = wl_client_get_fd(data);
+
+	(void)listener;
+	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+}
+
+static struct wl_listener client_created;
+
 EXPORT bool
 swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
                const struct swc_manager *manager)
@@ -165,6 +180,10 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 	swc.event_loop =
 	    event_loop ? event_loop : wl_display_get_event_loop(display);
 	swc.manager = manager;
+	client_created.notify = handle_client_created;
+	wl_display_add_client_created_listener(display, &client_created);
+	// what a client that stopped reading may be owed before it is cut off, the default 4 KiB is gone in seconds
+	wl_display_set_default_max_buffer_size(display, 1 << 20);
 	const char *default_seat = "seat0";
 	wl_signal_init(&swc.event_signal);
 

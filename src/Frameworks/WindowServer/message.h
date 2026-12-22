@@ -167,6 +167,8 @@ struct mach_event {
     int repeat;
     char chars[8];
     char charsIg[8];
+    // button events: when the button moved, in milliseconds, 0 when the display does not say
+    uint32_t time;
 };
 
 struct mach_activation_data {

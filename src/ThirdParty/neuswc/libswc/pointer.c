@@ -42,6 +42,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,52 @@ static struct {
 	bool active;
 } cursor_images[6];
 
+bool
+pointer_hold_motion(struct pointer *pointer)
+{
+	struct pollfd socket = { .events = POLLOUT };
+
+	if (!pointer->focus.client)
+		return false;
+	socket.fd = wl_client_get_fd(pointer->focus.client);
+	if (poll(&socket, 1, 0) != 0)
+		return false;
+	wl_event_source_timer_update(pointer->motion.timer, 50);
+	return true;
+}
+
+void
+pointer_send_held_motion(struct pointer *pointer)
+{
+	struct wl_resource *resource;
+	bool relative;
+
+	if (!pointer)
+		return;
+	relative = pointer_constraints_send_held(pointer);
+	if (!pointer->motion.held && !relative)
+		return;
+	wl_resource_for_each(resource, &pointer->focus.active)
+	{
+		if (pointer->motion.held)
+			wl_pointer_send_motion(resource, pointer->motion.time, pointer->motion.x, pointer->motion.y);
+		if (wl_resource_get_version(resource) >= WL_POINTER_FRAME_SINCE_VERSION)
+			wl_pointer_send_frame(resource);
+	}
+	pointer->motion.held = false;
+}
+
+// the client may start reading again with the mouse at rest
+static int
+retry_held_motion(void *data)
+{
+	struct pointer *pointer = data;
+
+	if (!pointer_hold_motion(pointer))
+		pointer_send_held_motion(pointer);
+	return 0;
+}
+
 EXPORT void
 swc_pointer_send_button(uint32_t time, uint32_t button, uint32_t state)
 {
@@ -69,6 +116,7 @@ swc_pointer_send_button(uint32_t time, uint32_t button, uint32_t state)
 		return;
 	}
 
+	pointer_send_held_motion(pointer);
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, &pointer->focus.active)
 	    wl_pointer_send_button(resource, serial, time, button, state);
@@ -93,6 +141,7 @@ swc_pointer_send_axis(uint32_t time, uint32_t axis, int32_t value120)
 		return;
 	}
 
+	pointer_send_held_motion(pointer);
 	value = wl_fixed_from_double((double)value120 / 120.0);
 
 	wl_resource_for_each(resource, &pointer->focus.active)
@@ -155,12 +204,16 @@ static void
 leave(struct input_focus_handler *handler, struct wl_list *resources,
       struct compositor_view *view)
 {
+	struct pointer *pointer = wl_container_of(handler, pointer, focus_handler);
 	struct wl_resource *resource;
 	uint32_t serial;
 
 	// a view whose surface is gone has no client left to tell
-	if (!view || !view->surface)
+	if (!view || !view->surface) {
+		pointer->motion.held = false;
 		return;
+	}
+	pointer_send_held_motion(pointer);
 	serial = wl_display_next_serial(swc.display);
 	wl_resource_for_each(resource, resources)
 	    wl_pointer_send_leave(resource, serial, view->surface->resource);
@@ -454,6 +507,13 @@ client_handle_motion(struct pointer_handler *handler, uint32_t time,
 	           pointer->focus.view->buffer_offset_y;
 	sx = x - wl_fixed_from_int(origin_x);
 	sy = y - wl_fixed_from_int(origin_y);
+	pointer->motion.held = pointer_hold_motion(pointer);
+	if (pointer->motion.held) {
+		pointer->motion.time = time;
+		pointer->motion.x = sx;
+		pointer->motion.y = sy;
+		return false;
+	}
 	wl_resource_for_each(resource, &pointer->focus.active)
 	    wl_pointer_send_motion(resource, time, sx, sy);
 	return true;
@@ -470,6 +530,7 @@ client_handle_button(struct pointer_handler *handler, uint32_t time,
 		return false;
 	}
 
+	pointer_send_held_motion(pointer);
 	wl_resource_for_each(resource, &pointer->focus.active)
 	    wl_pointer_send_button(resource, button->press.serial, time,
 	                           button->press.value, state);
@@ -490,6 +551,7 @@ client_handle_axis(struct pointer_handler *handler, uint32_t time,
 		return false;
 	}
 
+	pointer_send_held_motion(pointer);
 	if (pointer->client_axis_source != -1) {
 		assert(pointer->client_axis_source == source);
 		source = -1;
@@ -552,6 +614,10 @@ pointer_initialize(struct pointer *pointer)
 	pointer->client_handler.frame = client_handle_frame;
 	pointer->client_handler.pending = false;
 	pointer->client_axis_source = -1;
+	pointer->motion.held = false;
+	pointer->motion.timer = wl_event_loop_add_timer(swc.event_loop, retry_held_motion, pointer);
+	if (!pointer->motion.timer)
+		return false;
 	wl_list_init(&pointer->handlers);
 	wl_list_insert(&pointer->handlers, &pointer->client_handler.link);
 	wl_array_init(&pointer->buttons);
@@ -586,6 +652,7 @@ pointer_initialize(struct pointer *pointer)
 void
 pointer_finalize(struct pointer *pointer)
 {
+	wl_event_source_remove(pointer->motion.timer);
 	input_focus_finalize(&pointer->focus);
 	pixman_region32_fini(&pointer->region);
 }

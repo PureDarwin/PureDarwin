@@ -7,6 +7,7 @@
  */
 
 #include <WindowServer/rpc.h>
+#include <WindowServer/event_queue.h>
 #include <CoreGraphics/CGDirectDisplay_puredarwin.h>
 #include <CoreGraphics/CGWindowLevel.h>
 #include <CoreFoundation/CFBundle.h>
@@ -38,24 +39,6 @@
 #include <mach/mach_time.h>
 
 extern int wsX11Selected(void);
-
-// the NSEventType values NSApplication's translation switches on, spelled out as AppKit's headers are Objective-C
-enum {
-    WS_LEFT_MOUSE_DOWN  = 1,
-    WS_LEFT_MOUSE_UP    = 2,
-    WS_RIGHT_MOUSE_DOWN = 3,
-    WS_RIGHT_MOUSE_UP   = 4,
-    WS_MOUSE_MOVED      = 5,
-    WS_LEFT_MOUSE_DRAGGED  = 6,
-    WS_RIGHT_MOUSE_DRAGGED = 7,
-    WS_MOUSE_EXITED     = 9,
-    WS_KEY_DOWN         = 10,
-    WS_KEY_UP           = 11,
-    WS_SCROLL_WHEEL     = 22,
-    WS_OTHER_MOUSE_DOWN = 25,
-    WS_OTHER_MOUSE_UP   = 26,
-    WS_OTHER_MOUSE_DRAGGED = 27,
-};
 
 // window levels are the values CGWindowLevelForKey returns
 enum {
@@ -155,8 +138,7 @@ static struct {
     uint8_t xkbFirstEvent, xfixesFirstEvent, randrFirstEvent;
     int haveXfixes, haveRender, haveRandr, haveXinerama, haveShm, haveDmabuf, haveXfixesRegions;
     xcb_render_pictformat_t argbFormat;
-    struct mach_event queue[256];
-    unsigned queueHead, queueTail;
+    struct wsEventQueue queue;
     pthread_mutex_t queueLock;
     pthread_cond_t queueReady;
     pthread_t thread;
@@ -241,12 +223,7 @@ uint64_t _windowServerLastInputTime(void) {
 
 static void queuePush(const struct mach_event *event) {
     pthread_mutex_lock(&ws.queueLock);
-
-    unsigned next = (ws.queueTail + 1) % (unsigned)(sizeof(ws.queue) / sizeof(ws.queue[0]));
-    if (next != ws.queueHead) {
-        ws.queue[ws.queueTail] = *event;
-        ws.queueTail = next;
-    }
+    wsEventQueuePush(&ws.queue, event);
     pthread_cond_signal(&ws.queueReady);
     pthread_mutex_unlock(&ws.queueLock);
 }
@@ -2117,6 +2094,7 @@ static void buttonEvent(const xcb_button_press_event_t *ev, int pressed) {
     } else {
         return;
     }
+    event.time = ev->time;
     if (pressed)
         ws.lastButton = ev->detail;
     if (trace())
@@ -2922,20 +2900,19 @@ __attribute__((constructor)) static void registerDiscoverer(void) {
 }
 
 int _windowServerReceiveMessage(PortMessage *msg) {
+    struct mach_event event;
+
     if (msg == NULL || !ws.connected)
         return 0;
 
     pthread_mutex_lock(&ws.queueLock);
-    while (ws.queueHead == ws.queueTail && ws.running)
+    while (ws.queue.count == 0 && ws.running)
         pthread_cond_wait(&ws.queueReady, &ws.queueLock);
-    if (ws.queueHead == ws.queueTail) {
+    if (!wsEventQueuePop(&ws.queue, &event)) {
         pthread_mutex_unlock(&ws.queueLock);
         return 0;
     }
 
-    struct mach_event event = ws.queue[ws.queueHead];
-
-    ws.queueHead = (ws.queueHead + 1) % (unsigned)(sizeof(ws.queue) / sizeof(ws.queue[0]));
     pthread_mutex_unlock(&ws.queueLock);
 
     memset(msg, 0, sizeof(*msg));
