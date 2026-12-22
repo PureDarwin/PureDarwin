@@ -148,6 +148,17 @@ pdos_sleep_us(uint64_t us)
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
+// lets a thread that is due the cpu have it and comes straight back when there is none. No wait
+// is asserted, so nothing here sleeps
+void
+pdos_yield(void)
+{
+	// with interrupts off this thread may not switch away, as in pdos_sleep_us
+	if (!ml_get_interrupts_enabled())
+		return;
+	thread_block(THREAD_CONTINUE_NULL);
+}
+
 // memory
 
 struct pd_block {

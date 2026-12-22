@@ -69,7 +69,14 @@ pd_curthread(void)
 void
 pd_lkpi_yield(void)
 {
-	pdos_sleep_us(1);
+	// a yield never lets a lower priority thread in, so a loop polling a lock with cond_resched could
+	// spin against its holder. One call in 64 sleeps instead, counted across all threads
+	static unsigned int sCalls;
+
+	if ((++sCalls & 63) != 0)
+		pdos_yield();
+	else
+		pdos_sleep_us(1);
 }
 
 unsigned long

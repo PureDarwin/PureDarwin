@@ -28,6 +28,7 @@ int64_t pdos_uptime_us(void);
 int64_t pdos_user_monotonic_ns(void);
 void pdos_delay_us(uint64_t us);
 void pdos_sleep_us(uint64_t us);
+void pdos_yield(void);
 
 // memory, sizes are remembered by the backend
 void *pdos_malloc(size_t size, int zero, int canwait);
