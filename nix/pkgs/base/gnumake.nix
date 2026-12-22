@@ -34,6 +34,9 @@ stdenv.mkDerivation {
     export ac_cv_func_eaccess=no
     export ac_cv_func_setlocale=no
     export ac_cv_header_nlist_h=no
+    # libSystem only exports the suffixed names, so the link test misses it. Without it make -j dies at random
+    # with "duping jobs pipe", as a child that exits closes the pipe make just duplicated
+    export ac_cv_func_pselect=yes
 
     ./configure \
       --host=${targetTriple} \
