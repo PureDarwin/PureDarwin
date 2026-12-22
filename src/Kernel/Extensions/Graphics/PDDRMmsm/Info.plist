@@ -39,6 +39,17 @@
             <key>IOProviderClass</key>
             <string>IOPlatformDevice</string>
         </dict>
+        <key>PDX1E80100Display</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDDRMmsm</string>
+            <key>IOClass</key>
+            <string>PDX1E80100Display</string>
+            <key>IOProviderClass</key>
+            <string>IOPlatformDevice</string>
+            <key>IONameMatch</key>
+            <string>qcom,x1e80100-mdss</string>
+        </dict>
         <key>PDDRMFramebuffer</key>
         <dict>
             <key>CFBundleIdentifier</key>
@@ -47,6 +58,15 @@
             <string>PDDRMFramebufferMsm</string>
             <key>IOProviderClass</key>
             <string>PDDRMmsm</string>
+        </dict>
+        <key>PDX1E80100Framebuffer</key>
+        <dict>
+            <key>CFBundleIdentifier</key>
+            <string>org.puredarwin.driver.PDDRMmsm</string>
+            <key>IOClass</key>
+            <string>PDDRMFramebufferMsm</string>
+            <key>IOProviderClass</key>
+            <string>PDX1E80100Display</string>
         </dict>
     </dict>
     <key>OSBundleLibraries</key>

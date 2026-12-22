@@ -902,10 +902,10 @@ let
           "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
           "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
           "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
-          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem"
+          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem" "IOGOPFramebuffer"
         ];
       };
-      # No display driver yet, so neuswc composites on the CPU into IOGOPFramebuffer
+      # The X1E80100 display presenter scans out CPU-rendered buffers.
       yogaNeuswcEnv = pkgs.runCommand "puredarwin-yoga-neuswc-env" { } ''
         mkdir -p $out/etc
         printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=cpu"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
