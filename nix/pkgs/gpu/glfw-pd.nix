@@ -38,7 +38,7 @@ stdenv.mkDerivation {
   postPatch = ''
     sed -i -E 's/"lib([A-Za-z0-9_-]+)\.so\.([0-9]+)"/"lib\1.\2.dylib"/' src/*.c
     # PD's xkbcommon is a static library: it is linked in, and GLFW looks its symbols up in itself
-    sed -i 's|"libxkbcommon.0.dylib"|"/usr/local/lib/libglfw.3.dylib"|' src/wl_init.c
+    sed -i 's|"libxkbcommon.0.dylib"|"/usr/lib/libglfw.3.dylib"|' src/wl_init.c
   '';
 
   nativeBuildInputs = [ waylandScanner ];
@@ -112,19 +112,20 @@ stdenv.mkDerivation {
         -I${libSystem}/usr/include ${lib.concatMapStringsSep " " (d: "-I${lib.getDev d}/include") xHeaders} -I${xorgproto}/include -Iinclude \
         -c src/$f.c -o $f.o
     done
+    # in /usr/lib since MetalKit links it, and Chromium sandboxes refuse to open /usr/local/lib
     $CC -isysroot ${sdk} -mmacosx-version-min=26.5 -dynamiclib -fuse-ld=${nativeLd}/bin/ld -nostdlib \
       -L${libSystem}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
-      -install_name /usr/local/lib/libglfw.3.dylib -current_version ${version} -compatibility_version 3 \
+      -install_name /usr/lib/libglfw.3.dylib -current_version ${version} -compatibility_version 3 \
       *.o -Wl,-force_load,${xkbcommon}/lib/libxkbcommon.a -lSystem -o libglfw.3.dylib
     runHook postBuild
   '';
 
   installPhase = ''
     runHook preInstall
-    install -Dm755 libglfw.3.dylib $out/usr/local/lib/libglfw.3.dylib
-    ln -s libglfw.3.dylib $out/usr/local/lib/libglfw.dylib
+    install -Dm755 libglfw.3.dylib $out/usr/lib/libglfw.3.dylib
+    ln -s libglfw.3.dylib $out/usr/lib/libglfw.dylib
     mkdir -p $out/include
     cp -r include/GLFW $out/include/
     runHook postInstall

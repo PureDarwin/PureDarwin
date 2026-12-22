@@ -65,7 +65,7 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -L${libSystem}/usr/lib -L${libcxxDylib}/usr/lib -L${libcxxabiDylib}/usr/lib -L${llvm}/usr/lib \
-      -L${vulkanLoader}/usr/lib -F${iokit}/System/Library/Frameworks -L${corefoundation}/usr/lib -L${glfw}/usr/local/lib -L${mesa}/usr/lib -L${spirvCross}/usr/lib"
+      -L${vulkanLoader}/usr/lib -F${iokit}/System/Library/Frameworks -L${corefoundation}/usr/lib -L${glfw}/usr/lib -L${mesa}/usr/lib -L${spirvCross}/usr/lib"
     LIBS="-lEGL -lGL -lspirv-cross-c-shared -lglfw -lLLVM-21 -lvulkan -framework IOKit -lCoreFoundation -lc++ -lc++abi -lSystem"
 
     # PD libSystem exports dispatch_apply but not dispatch_apply_f (an export-list gap)
