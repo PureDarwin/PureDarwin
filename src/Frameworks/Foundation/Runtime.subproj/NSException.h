@@ -48,8 +48,8 @@ FOUNDATION_EXPORT NSExceptionName const NSInvalidUnarchiveOperationException;
 - (void)raise;
 
 - (NSExceptionName)name;
-- (NSString *)reason;
-- (NSDictionary *)userInfo;
+- (nullable NSString *)reason;
+- (nullable NSDictionary *)userInfo;
 - (NSArray *)callStackReturnAddresses;
 - (NSArray *)callStackSymbols;
 
