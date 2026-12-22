@@ -911,13 +911,19 @@ IOMemoryDescriptorIsHighPhysical(IOOptionBits type, vm_map_t map, bool contiguou
 	       && ((addr + len - 1) >> PAGE_SHIFT) > UINT32_MAX;
 }
 
-// one physical segment from the start covers the descriptor, as a single range does
+// the same for a mapping that exists: one physical segment from the start has to cover the descriptor
 static bool
-IOMemoryDescriptorFirstSegmentCoversAll(IOMemoryDescriptor * md)
+IOMemoryDescriptorIsMappedHigh(IOMemoryDescriptor * md, IOOptionBits type, vm_map_t map)
 {
 	IOByteCount segLen = 0;
+	addr64_t addr;
 
-	return md->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone) && (segLen >= md->getLength());
+	// only device memory may be asked, getPhysicalSegment panics for RAM that is no longer wired
+	if (((kIOMemoryTypePhysical != type) && (kIOMemoryTypePhysical64 != type)) || (map != kernel_map)) {
+		return false;
+	}
+	addr = md->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+	return addr && IOMemoryDescriptorIsHighPhysical(type, map, segLen >= md->getLength(), addr, md->getLength());
 }
 #endif /* __x86_64__ */
 
@@ -5743,8 +5749,7 @@ IOMemoryDescriptor::doUnmap(
 		err = KERN_SUCCESS;
 	}
 #if defined(__x86_64__)
-	else if (IOMemoryDescriptorIsHighPhysical(_flags & kIOMemoryTypeMask, addressMap,
-	    IOMemoryDescriptorFirstSegmentCoversAll(this), getPhysicalSegment(0, NULL, kIOMemoryMapperNone), getLength())) {
+	else if (IOMemoryDescriptorIsMappedHigh(this, _flags & kIOMemoryTypeMask, addressMap)) {
 		// made by ml_io_map_high in doMap
 		vm_map_offset_t start = trunc_page(address);
 
@@ -5850,9 +5855,7 @@ IOMemoryMap::redirect( task_t safeTask, bool doRedirect )
 
 #if defined(__x86_64__)
 			// a high physical mapping isn't backed by the device pager, so it can't be redirected
-			if (IOMemoryDescriptorIsHighPhysical(fMemory->_flags & kIOMemoryTypeMask, fAddressMap,
-			    IOMemoryDescriptorFirstSegmentCoversAll(fMemory.get()),
-			    fMemory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone), fMemory->getLength())) {
+			if (IOMemoryDescriptorIsMappedHigh(fMemory.get(), fMemory->_flags & kIOMemoryTypeMask, fAddressMap)) {
 				break;
 			}
 #endif /* __x86_64__ */
@@ -6270,9 +6273,7 @@ IOMemoryMap::redirect(IOMemoryDescriptor * newBackingMemory,
 	if (fAddress && fAddressMap) {
 		do{
 #if defined(__x86_64__)
-			if (IOMemoryDescriptorIsHighPhysical(fMemory->_flags & kIOMemoryTypeMask, fAddressMap,
-			    IOMemoryDescriptorFirstSegmentCoversAll(fMemory.get()),
-			    fMemory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone), fMemory->getLength())) {
+			if (IOMemoryDescriptorIsMappedHigh(fMemory.get(), fMemory->_flags & kIOMemoryTypeMask, fAddressMap)) {
 				err = kIOReturnUnsupported;
 				break;
 			}
