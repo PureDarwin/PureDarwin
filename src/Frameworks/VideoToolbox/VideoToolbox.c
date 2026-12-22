@@ -121,6 +121,7 @@ KEY(kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder)
 KEY(kVTVideoEncoderSpecification_EnableLowLatencyRateControl)
+KEY(kVTVideoEncoderSpecification_EncoderID)
 KEY(kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder)
 
 // --- pdvideod Unix-socket transport helpers ---
