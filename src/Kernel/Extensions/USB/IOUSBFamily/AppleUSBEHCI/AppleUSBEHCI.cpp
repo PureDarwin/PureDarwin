@@ -895,7 +895,7 @@ IOReturn AppleUSBEHCI::controlTransfer(USBDeviceAddress address,
 
 IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
                                          USBDeviceAddress address,
-                                         Endpoint *endpoint)
+                                         Endpoint *endpoint, UInt32 length, UInt32 *done)
 {
     // An interrupt read holds the lock while it waits out a NAK, and a few HID pollers back to back
     // kept enumeration, hub polling and device setup waiting for seconds. Let a waiting control or
@@ -911,7 +911,6 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
     if (endpoint->direction != kUSBIn || endpoint->transferType != kUSBInterrupt)
         return kIOReturnUnsupported;
 
-    UInt32 length = (UInt32)buffer->getLength();
     if (!length)
         return kIOReturnBadArgument;
     if (length > endpoint->maxPacketSize && endpoint->maxPacketSize)
@@ -968,6 +967,7 @@ IOReturn AppleUSBEHCI::interruptTransfer(IOMemoryDescriptor *buffer,
             usbDMASync(dataMem, _dmaCoherent);
             buffer->writeBytes(0, dataMem->getBytesNoCopy(), moved);
             _intrDataToggle[address & 0x7fU][epNum] ^= 1;
+            *done = moved;
         } else {
             ret = kIOUSBTransactionTimeout;
         }
@@ -1161,7 +1161,7 @@ fail:
 }
 
 IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                    Endpoint *endpoint, bool isWrite)
+                                    Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done)
 {
     EHCITransferGuard guard(_transferLock, &_asyncWaiters);
     // checked under the lock: a request can wait here while the device is removed
@@ -1172,8 +1172,7 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
     if (endpoint->transferType != kUSBBulk)
         return kIOReturnUnsupported;
 
-    UInt32 length = (UInt32)buffer->getLength();
-    if (!length)
+    if (!length && !isWrite)
         return kIOReturnBadArgument;
 
     UInt32 maxPacket = endpoint->maxPacketSize ? endpoint->maxPacketSize : 512;
@@ -1186,16 +1185,17 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
     UInt8 dirIndex = isWrite ? 1 : 0;
     UInt8 toggle = _bulkDataToggle[address & 0x7fU][epNum][dirIndex];
 
-    // coherent controllers read and write the client's pages in place, the rest bounce
-    bool direct = _dmaCoherent &&
+    // coherent controllers read and write the client's pages in place, the rest bounce.
+    // a zero length write is a zero length packet: one qTD without data
+    bool direct = length && _dmaCoherent &&
                   buildDirectChain(buffer, length, maxPacket, isWrite, tdIndex, tdLength, &tdCount);
     if (!direct) {
-        tdCount = (length + kEHCIBulkBytesPerTD - 1) / kEHCIBulkBytesPerTD;
+        tdCount = length ? (length + kEHCIBulkBytesPerTD - 1) / kEHCIBulkBytesPerTD : 1;
         if (tdCount > kEHCIBulkMaxTDs)
             return kIOReturnNoResources;
 
         dataMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, length,
+            kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, length ? length : 1,
             0x00000000ffffffffULL);
         if (!dataMem || dataMem->prepare() != kIOReturnSuccess) {
             if (dataMem)
@@ -1272,15 +1272,36 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
     IOReturn ret = enableAsyncSchedule(true)
                        ? waitForBulkChain(tdIndex, tdLength, tdCount, timeoutMs, &moved)
                        : kIOReturnTimeout;
-    enableAsyncSchedule(false);
+    bool stopped = enableAsyncSchedule(false);
+    if (ret == kIOReturnTimeout && stopped) {
+        // the schedule is off: the retired qTDs and the queue head's overlay of the one
+        // in progress hold what moved before the timeout
+        for (UInt32 i = 0; i < tdCount; i++) {
+            UInt32 tok = USBToHostLong(qTDAt(tdIndex[i])->flags);
+            if (tok & kEHCIqTDStatusActive) {
+                if (USBToHostLong(_asyncQH->currentqTDPtr) == qTDPhys(tdIndex[i])) {
+                    UInt32 left = (USBToHostLong(_asyncQH->qTDFlags) & kEHCIqTDBytesMask) >>
+                                  kEHCIqTDBytesShift;
+                    if (left <= tdLength[i])
+                        moved += tdLength[i] - left;
+                }
+                break;
+            }
+            moved += tdLength[i] - ((tok & kEHCIqTDBytesMask) >> kEHCIqTDBytesShift);
+        }
+        if (moved > length)
+            moved = length;
+    }
+    // what came in before an error is the caller's too, as the length says
+    *done = moved;
+    if (!direct && !isWrite && moved) {
+        usbDMASync(dataMem, _dmaCoherent);
+        buffer->writeBytes(0, data, moved);
+    }
 
     if (ret == kIOReturnSuccess) {
         _bulkDataToggle[address & 0x7fU][epNum][dirIndex] =
             (USBToHostLong(_asyncQH->qTDFlags) & kEHCIqTDDataToggle) ? 1 : 0;
-        if (!direct && !isWrite && moved) {
-            usbDMASync(dataMem, _dmaCoherent);
-            buffer->writeBytes(0, data, moved);
-        }
         if (_bulkTrace)
             EHCI_Log("bulk ok addr=%u ep=%u %s len=%u moved=%u toggle=%u->%u",
                      address, epNum, isWrite ? "OUT" : "IN", length, moved, toggle,
@@ -1915,15 +1936,16 @@ IOReturn AppleUSBEHCI::UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddre
 }
 
 IOReturn AppleUSBEHCI::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                    Endpoint *endpoint, bool isWrite)
+                                    Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done)
 {
-    if (!endpoint)
+    *done = 0;
+    if (!endpoint || !buffer || length > buffer->getLength())
         return kIOReturnBadArgument;
     if (endpoint->transferType == kUSBBulk)
-        return bulkTransfer(buffer, address, endpoint, isWrite);
+        return bulkTransfer(buffer, address, endpoint, isWrite, length, done);
     if (isWrite)
         return kIOReturnUnsupported;
-    return interruptTransfer(buffer, address, endpoint);
+    return interruptTransfer(buffer, address, endpoint, length, done);
 }
 
 IOReturn AppleUSBEHCI::UIMInitialize(IOService *)

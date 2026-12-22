@@ -30,7 +30,7 @@ public:
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint) override;
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) override;
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                  Endpoint *endpoint, bool isWrite) override;
+                                  Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done) override;
     virtual IOReturn UIMCreateControlEndpoint(UInt8 functionNumber, UInt8 endpointNumber,
                                               UInt16 maxPacketSize, UInt8 speed,
                                               USBDeviceAddress highSpeedHub,
@@ -228,8 +228,9 @@ IOReturn AppleUSBUHCI::UIMDeviceRequest(IOUSBDevRequest *, USBDeviceAddress)
 }
 
 IOReturn AppleUSBUHCI::UIMReadWrite(IOMemoryDescriptor *, USBDeviceAddress,
-                                    Endpoint *, bool)
+                                    Endpoint *, bool, UInt32, UInt32 *done)
 {
+    *done = 0;
     return kIOReturnUnsupported;
 }
 

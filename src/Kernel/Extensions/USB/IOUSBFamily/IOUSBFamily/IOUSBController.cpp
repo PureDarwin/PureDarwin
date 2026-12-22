@@ -134,41 +134,53 @@ IOReturn IOUSBController::DeviceRequest(IOUSBDevRequestDesc *request, USBDeviceA
     return ret;
 }
 
+/* reqCount bytes through the UIM. A synchronous caller (IOUSBPipe's marker
+ * completion) gets the bytes moved in the IOByteCount its parameter points
+ * at, an asynchronous one through the completion's remainder. The timeouts
+ * stay the UIM's own: it waits as long as its transfer type needs. */
+IOReturn IOUSBController::transfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
+                                   Endpoint *endpoint, IOUSBCompletion *completion,
+                                   IOByteCount reqCount, bool isWrite)
+{
+    if (!buffer || reqCount > buffer->getLength() || reqCount > 0xffffffffULL)
+        return kIOReturnBadArgument;
+    UInt32 done = 0;
+    IOReturn ret = UIMReadWrite(buffer, address, endpoint, isWrite, (UInt32)reqCount, &done);
+    if (done > reqCount)
+        done = (UInt32)reqCount;
+    if (completion && completion->action == &IOUSBSyncCompletion) {
+        if (completion->parameter)
+            *(IOByteCount *)completion->parameter = done;
+    } else if (completion && completion->action) {
+        (*completion->action)(completion->target, completion->parameter, ret, (UInt32)reqCount - done);
+    }
+    return ret;
+}
+
 IOReturn IOUSBController::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                 Endpoint *endpoint, IOUSBCompletion *completion)
 {
-    IOReturn ret = UIMReadWrite(buffer, address, endpoint, false);
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret,
-                               buffer ? (UInt32)buffer->getLength() : 0);
-    return ret;
+    return transfer(buffer, address, endpoint, completion, buffer ? buffer->getLength() : 0, false);
 }
 
 IOReturn IOUSBController::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                 Endpoint *endpoint, IOUSBCompletion *completion,
                                 UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount)
 {
-    /* Our UIM is fully synchronous - the timeout/reqCount refinements this
-     * overload exists for in real Apple source (per-call timeout tuning,
-     * partial-length reads) aren't things any UIM we have supports. */
-    return Read(buffer, address, endpoint, completion);
+    return transfer(buffer, address, endpoint, completion, reqCount, false);
 }
 
 IOReturn IOUSBController::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                  Endpoint *endpoint, IOUSBCompletion *completion)
 {
-    IOReturn ret = UIMReadWrite(buffer, address, endpoint, true);
-    if (completion && completion->action)
-        (*completion->action)(completion->target, completion->parameter, ret,
-                               buffer ? (UInt32)buffer->getLength() : 0);
-    return ret;
+    return transfer(buffer, address, endpoint, completion, buffer ? buffer->getLength() : 0, true);
 }
 
 IOReturn IOUSBController::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
                                  Endpoint *endpoint, IOUSBCompletion *completion,
                                  UInt32 noDataTimeout, UInt32 completionTimeout, IOByteCount reqCount)
 {
-    return Write(buffer, address, endpoint, completion);
+    return transfer(buffer, address, endpoint, completion, reqCount, true);
 }
 
 IOReturn IOUSBController::IsocIO(IOMemoryDescriptor *buffer, UInt64 frameStart, UInt32 numFrames,

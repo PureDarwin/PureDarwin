@@ -19,6 +19,8 @@
  * limitations under the License.
  * 
  * @APPLE_LICENSE_HEADER_END@
+ *
+ * Modified 2026-12-19 by The PureDarwin Project: UIMReadWrite takes the length to move and returns the length moved.
  */
 
 #ifndef _IOKIT_AppleUSBOHCI_H
@@ -377,7 +379,7 @@ public:
     virtual IOReturn UIMAbortPipe(USBDeviceAddress address, Endpoint *endpoint);
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint);
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address);
-    virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint, bool isWrite);
+    virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done);
     
 	virtual	IOReturn				AllocatePowerStateArray(void);
 

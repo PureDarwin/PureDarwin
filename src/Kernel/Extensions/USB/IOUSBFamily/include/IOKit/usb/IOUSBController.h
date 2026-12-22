@@ -92,6 +92,12 @@ public:
 
     virtual UInt32 GetBandwidthAvailableForDevice(USBDeviceAddress address);
 
+private:
+    IOReturn transfer(IOMemoryDescriptor *buffer, USBDeviceAddress address, Endpoint *endpoint,
+                      IOUSBCompletion *completion, IOByteCount reqCount, bool isWrite);
+
+public:
+
     /* Fetch the device + every configuration descriptor over the control
      * pipe (address must already be addressed/ready for control transfers)
      * and return a populated, unattached IOUSBDevice. Caller attaches/
@@ -113,8 +119,10 @@ public:
 
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address) = 0;
 
+    /* length bytes from the start of buffer; *done gets the bytes moved, a
+     * short packet ends a read with fewer. */
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) = 0;
+                                   Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done) = 0;
 
 protected:
     IOLock *_reqLock;

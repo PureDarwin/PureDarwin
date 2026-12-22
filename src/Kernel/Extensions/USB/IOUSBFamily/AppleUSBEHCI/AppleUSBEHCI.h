@@ -63,7 +63,7 @@ public:
     virtual IOReturn UIMClearPipeStall(USBDeviceAddress address, Endpoint *endpoint);
     virtual IOReturn UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAddress address);
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                  Endpoint *endpoint, bool isWrite);
+                                  Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done);
 
     virtual IOReturn UIMInitialize(IOService *provider);
     virtual IOReturn UIMFinalize();
@@ -207,9 +207,9 @@ protected:
                         UInt32 timeoutMs);
     IOReturn controlTransfer(USBDeviceAddress address, IOUSBDevRequest *request);
     IOReturn interruptTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                               Endpoint *endpoint);
+                               Endpoint *endpoint, UInt32 length, UInt32 *done);
     IOReturn bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                          Endpoint *endpoint, bool isWrite);
+                          Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done);
     bool buildDirectChain(IOMemoryDescriptor *buffer, UInt32 length, UInt32 maxPacket, bool isWrite,
                           UInt32 *tdIndex, UInt32 *tdLength, UInt32 *tdCount);
     IOReturn waitForBulkChain(const UInt32 *tdIndex, const UInt32 *tdLength,

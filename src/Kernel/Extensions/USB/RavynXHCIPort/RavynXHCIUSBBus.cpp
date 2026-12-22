@@ -117,14 +117,14 @@ IOReturn RavynXHCIUSBBus::UIMDeviceRequest(IOUSBDevRequest *request, USBDeviceAd
 }
 
 IOReturn RavynXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                       Endpoint *endpoint, bool isWrite)
+                                       Endpoint *endpoint, bool isWrite, UInt32 len, UInt32 *done)
 {
     UInt32 slotId = address;
-    if (slotId >= 64 || !endpoint || !buffer) return kIOReturnBadArgument;
+    *done = 0;
+    if (slotId >= 64 || !endpoint || !buffer || len > buffer->getLength()) return kIOReturnBadArgument;
     if (endpoint->transferType != kUSBBulk && endpoint->transferType != kUSBInterrupt)
         return kIOReturnUnsupported;
 
-    UInt32 len = (UInt32)buffer->getLength();
     if (!len) return kIOReturnSuccess;
 
     if (endpoint->transferType == kUSBInterrupt && isWrite)
@@ -132,7 +132,7 @@ IOReturn RavynXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddr
 
     // an interrupt IN read waits for its data as long as it takes (until an abort), a bulk one 5 s
     return fPort->bulkSync(slotId, endpoint->number, !isWrite, buffer, len,
-                           endpoint->transferType == kUSBInterrupt ? 0 : 5000, NULL);
+                           endpoint->transferType == kUSBInterrupt ? 0 : 5000, done);
 }
 
 IOReturn RavynXHCIUSBBus::Read(IOMemoryDescriptor *buffer, USBDeviceAddress address,

@@ -49,7 +49,7 @@ public:
     virtual UInt64 GetFrameNumber();
 
     virtual IOReturn UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                   Endpoint *endpoint, bool isWrite) APPLE_KEXT_OVERRIDE;
+                                   Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *done) APPLE_KEXT_OVERRIDE;
 
 private:
     RavynXHCIPort *fPort;

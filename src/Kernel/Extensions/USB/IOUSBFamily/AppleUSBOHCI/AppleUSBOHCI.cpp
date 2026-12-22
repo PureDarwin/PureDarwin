@@ -574,16 +574,18 @@ IOReturn AppleUSBOHCI::UIMAbortPipe(USBDeviceAddress, Endpoint *) { return kIORe
 IOReturn AppleUSBOHCI::UIMClearPipeStall(USBDeviceAddress, Endpoint *) { return kIOReturnSuccess; }
 
 IOReturn AppleUSBOHCI::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress address,
-                                    Endpoint *endpoint, bool isWrite)
+                                    Endpoint *endpoint, bool isWrite, UInt32 length, UInt32 *transferred)
 {
     // A single polled interrupt-IN transfer with a short timeout. Used by the
     // synchronous Read() path; returns kIOUSBTransactionTimeout when the device has
     // nothing to report (e.g. an idle mouse), which callers treat as "no data".
+    *transferred = 0;
     if (!buffer || !endpoint || isWrite)
         return kIOReturnUnsupported;
 
     OHCIRegistersPtr regs = _pOHCIRegisters;
-    UInt32 len = (UInt32)buffer->getLength();
+    UInt32 len = length;
+    if (len > buffer->getLength()) return kIOReturnBadArgument;
     if (len == 0 || len > (kOHCIPageSize - BOUNCE_DATA_OFF)) return kIOReturnBadArgument;
 
     UInt8 epNum = endpoint->number & 0x0F;
@@ -633,6 +635,7 @@ IOReturn AppleUSBOHCI::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddress
     UInt32 moved = (cbp == 0) ? len : (cbp - (gBouncePhys + BOUNCE_DATA_OFF));
     if (moved > len) moved = len;
     buffer->writeBytes(0, (void *)(gBounceVirt + BOUNCE_DATA_OFF), moved);
+    *transferred = moved;
     return kIOReturnSuccess;
 }
 
