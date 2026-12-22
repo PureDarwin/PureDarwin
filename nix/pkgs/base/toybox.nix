@@ -28,6 +28,9 @@ stdenv.mkDerivation {
     sed -i 's/NEWTOY(ln, "<1rt:Tvnfs"/NEWTOY(ln, "<1rt:Tvnhfs"/' toys/posix/ln.c
     sed -i 's/FLAG(n)||FLAG(T)/FLAG(n)||FLAG(h)||FLAG(T)/' toys/posix/ln.c
     sed -i 's/NEWTOY(cp, "<1(preserve):;/NEWTOY(cp, "<1(preserve):;c/' toys/posix/cp.c
+    # cp -p keeps extended attributes on macOS
+    sed -i 's/TT.pflags = _CP_mode|_CP_ownership|_CP_timestamps;/TT.pflags = _CP_mode|_CP_ownership|_CP_timestamps|_CP_xattr;/' toys/posix/cp.c
+    grep -q '_CP_timestamps|_CP_xattr;' toys/posix/cp.c
   '';
 
   configurePhase = ''
