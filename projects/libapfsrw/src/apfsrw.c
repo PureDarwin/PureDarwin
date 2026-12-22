@@ -7832,6 +7832,12 @@ static int put_special_dir(struct apfsrw *fs, uint64_t id, const char *name,
 int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     const uint8_t uuid[16], uint32_t *slot_out)
 {
+    return apfsrw_create_volume_flags(fs, name, role, uuid, 0, slot_out);
+}
+
+int apfsrw_create_volume_flags(struct apfsrw *fs, const char *name,
+    uint16_t role, const uint8_t uuid[16], uint32_t flags, uint32_t *slot_out)
+{
     uint8_t *block = NULL;
     uint64_t vomap = 0, vtree = 0, froot = 0, extref = 0, snap = 0, vsb = 0;
     uint64_t now = apfsrw_now_ns();
@@ -7844,6 +7850,8 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     int fresh, err;
 
     if (fs == NULL || name == NULL || uuid == NULL)
+        return APFSRW_EINVAL;
+    if ((flags & ~APFSRW_VOL_CASE_SENSITIVE) != 0)
         return APFSRW_EINVAL;
     namelen = strlen(name);
     if (namelen == 0 || namelen > 255)
@@ -7974,12 +7982,15 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     // Volume superblock: this volume's, with everything volume-specific replaced.
     // The five blocks above are what apfs_fs_alloc_count counts
     if (fresh) {
-        // case-insensitive and unencrypted, the fields newfs_apfs sets that nothing below replaces
+        // unencrypted volume; default is case-insensitive unless APFSRW_VOL_CASE_SENSITIVE is set
         memset(block, 0, fs->block_size);
         wr32(block + offsetof(struct apfs_obj_phys, o_type), APFS_OBJECT_TYPE_FS);
         wr32(block + offsetof(struct apfs_superblock, apfs_magic), APFS_APSB_MAGIC);
         wr64(block + offsetof(struct apfs_superblock, apfs_features), 0x2);
-        wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features), 0x1);
+        wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features),
+            (flags & APFSRW_VOL_CASE_SENSITIVE) ?
+            APFS_INCOMPAT_NORMALIZATION_INSENSITIVE :
+            APFS_INCOMPAT_CASE_INSENSITIVE);
         wr16(block + offsetof(struct apfs_superblock, apfs_meta_crypto) +
             offsetof(struct apfs_crypto_state, major_version), 5);
         wr32(block + offsetof(struct apfs_superblock, apfs_meta_crypto) +
@@ -7997,6 +8008,14 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
         err = read_object(fs, fs->fs_paddr, block);
         if (err != APFSRW_OK)
             goto fail;
+        if (flags & APFSRW_VOL_CASE_SENSITIVE) {
+            uint64_t cur = rd64(block +
+                offsetof(struct apfs_superblock, apfs_incompatible_features));
+            cur &= ~APFS_INCOMPAT_CASE_INSENSITIVE;
+            cur |= APFS_INCOMPAT_NORMALIZATION_INSENSITIVE;
+            wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features),
+                cur);
+        }
     }
     wr64(block + offsetof(struct apfs_obj_phys, o_oid), vsb_oid);
     wr64(block + offsetof(struct apfs_obj_phys, o_xid), fs->xid + 1);
