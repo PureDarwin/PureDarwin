@@ -1,0 +1,40 @@
+--- a/toys/posix/ls.c
++++ b/toys/posix/ls.c
+@@ -8,8 +8,6 @@
+  * Deviations from posix:
+  *   add -b (as default instead of -q: -b is unambiguous without collisions)
+  *   add -Z -ll --color
+- *   Posix says the -l date format should vary based on how recent it is
+- *   and we do --time-style=long-iso instead
+  * Deviations from gnu: -N switches off -q (no --show-control-chars)
+  *   No --quoting-style=shell-escape, mostly because no short or long opt for it
+ 
+@@ -525,16 +523,23 @@
+         zprint(zap, "s", totals[5]+1, (unsigned long)tmp);
+       }
+ 
+-      // print time, always in --time-style=long-iso
++      // print time, the year replaces the clock when older than six months (half
++      // of 365.2425 days) or in the future. -ll and --full-time stay ISO
+       tm = localtime(&(st->st_mtime));
+-      strftime(tmp, sizeof(tmp), " %F %H:%M", tm);
+-      if (TT.l>1) {
+-        char *s = tmp+strlen(tmp);
++      if (TT.l<2) {
++        time_t now = time(0), then = st->st_mtime;
+ 
++        strftime(tmp, sizeof(tmp), (then>now || then<=now-15778476)
++          ? " %b %e  %Y" : " %b %e %H:%M", tm);
++      } else {
++        char *s;
++
++        strftime(tmp, sizeof(tmp), " %F %H:%M", tm);
++        s = tmp+strlen(tmp);
+         s += sprintf(s, ":%02d.%09d ", tm->tm_sec, (int)st->st_mtim.tv_nsec);
+         strftime(s, sizeof(tmp)-(s-tmp), "%z", tm);
+       }
+-      zprint(zap, "s ", 17+(TT.l>1)*13, (unsigned long)tmp);
++      zprint(zap, "s ", 13+(TT.l>1)*17, (unsigned long)tmp);
+     }
+ 
+     if (FLAG(color)) {

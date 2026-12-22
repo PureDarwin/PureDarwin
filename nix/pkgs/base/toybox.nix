@@ -22,6 +22,8 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [ gnumake ];
 
+  # ls -l with POSIX dates, automake's mdate-sh and others read them
+  patches = [ ../../patches/toybox-ls-posix-date.patch ];
 
   postPatch = ''
     # BSD/macOS ln -h is a synonym for -n; cp -c asks for clonefile with fallback to regular copy
