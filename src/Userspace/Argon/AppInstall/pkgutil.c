@@ -4,6 +4,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
 #include <limits.h>
+#include <regex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,19 +45,41 @@ static void printString(const char *label, CFDictionaryRef d, CFStringRef key)
     printf("%s: %s\n", label, buf);
 }
 
-static int pkgs(void)
+// every receipt, or with a pattern only the ids all of which it matches, and 1 when there are none
+static int pkgs(const char *pattern)
 {
-    DIR *d = opendir(RECEIPTS);
+    DIR *d;
     struct dirent *e;
+    regex_t re;
+    int found = 0;
+
+    if (pattern != NULL) {
+        char *whole = NULL;
+        int bad = asprintf(&whole, "^(%s)$", pattern) < 0 || regcomp(&re, whole, REG_EXTENDED | REG_NOSUB) != 0;
+
+        free(whole);
+        if (bad) {
+            fprintf(stderr, "pkgutil: bad regular expression '%s'\n", pattern);
+            return 1;
+        }
+    }
+    d = opendir(RECEIPTS);
 
     while (d != NULL && (e = readdir(d)) != NULL) {
         size_t l = strlen(e->d_name);
-        if (l > 6 && strcmp(e->d_name + l - 6, ".plist") == 0)
-            printf("%.*s\n", (int)(l - 6), e->d_name);
+        if (l <= 6 || strcmp(e->d_name + l - 6, ".plist") != 0)
+            continue;
+        e->d_name[l - 6] = 0;
+        if (pattern != NULL && regexec(&re, e->d_name, 0, NULL, 0) != 0)
+            continue;
+        puts(e->d_name);
+        found = 1;
     }
     if (d)
         closedir(d);
-    return 0;
+    if (pattern != NULL)
+        regfree(&re);
+    return pattern != NULL && !found;
 }
 
 static int files(const char *id)
@@ -126,7 +149,9 @@ int main(int argc, char **argv)
         const char *next = i + 1 < argc ? argv[i + 1] : NULL;
 
         if (strcmp(a, "--pkgs") == 0 || strcmp(a, "--packages") == 0)
-            return pkgs();
+            return pkgs(NULL);
+        if (strncmp(a, "--pkgs=", 7) == 0)
+            return pkgs(a + 7);
         if (strcmp(a, "--files") == 0 && next)
             return files(next);
         if ((strcmp(a, "--pkg-info") == 0 || strcmp(a, "--info") == 0) && next)
@@ -136,6 +161,6 @@ int main(int argc, char **argv)
         if (strcmp(a, "--check-signature") == 0 && next)
             return checkSignature(next);
     }
-    fprintf(stderr, "usage: pkgutil --pkgs | --files id | --pkg-info id | --forget id | --check-signature path\n");
+    fprintf(stderr, "usage: pkgutil --pkgs[=regex] | --files id | --pkg-info id | --forget id | --check-signature path\n");
     return 1;
 }
