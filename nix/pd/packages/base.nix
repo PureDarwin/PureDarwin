@@ -365,6 +365,10 @@
     libutilDylib = self.libutilDylib;
     appleSdk = pkgs.appleSdk;
   };
+  tree = callPackage ../../pkgs/base/tree.nix {
+    tree = pkgs.tree;
+    appleSdk = pkgs.appleSdk;
+  };
   plisttools = callPackage ../../pkgs/base/plisttools.nix {
     appleSdk = pkgs.appleSdk;
   };
