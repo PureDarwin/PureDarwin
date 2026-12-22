@@ -166,10 +166,10 @@ stdenv.mkDerivation {
     export PATH=$W/bin:$PATH
     cmake -S $W/sfsrc -B $W/sf -G Ninja \
       --toolchain $W/pd-darwin.cmake \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
-      -DCMAKE_C_COMPILER_TARGET=${arch}-apple-macosx13.0 \
-      -DCMAKE_CXX_COMPILER_TARGET=${arch}-apple-macosx13.0 \
-      -DCMAKE_Swift_COMPILER_TARGET=${arch}-apple-macosx13.0 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
+      -DCMAKE_C_COMPILER_TARGET=${arch}-apple-macosx26.0 \
+      -DCMAKE_CXX_COMPILER_TARGET=${arch}-apple-macosx26.0 \
+      -DCMAKE_Swift_COMPILER_TARGET=${arch}-apple-macosx26.0 \
       -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
       -DCMAKE_INSTALL_PREFIX=/usr \
       -DCMAKE_INSTALL_NAME_DIR=/usr/lib/swift -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON \
