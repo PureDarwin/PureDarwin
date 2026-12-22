@@ -1,5 +1,5 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-// pdbless: lists, adds, orders and removes firmware boot entries (Boot####, BootOrder) through PDEFIVariables
+// pdbless: lists, adds, orders and removes firmware boot entries (Boot####, BootOrder, BootNext) through PDEFIVariables
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <errno.h>
@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/disk.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -188,7 +189,7 @@ static uint32_t make_option(uint8_t *buf, const char *label, unsigned part, uint
 	return o;
 }
 
-static int add(const char *disk, unsigned part, const char *loader, const char *label)
+static int add(const char *disk, unsigned part, const char *loader, const char *label, int last)
 {
 	static struct pd_efivar_request order, probe;
 	uint8_t opt[1024], guid[16], neworder[kPDEFIVarDataMax];
@@ -209,16 +210,21 @@ static int add(const char *disk, unsigned part, const char *loader, const char *
 		fprintf(stderr, "pdbless: the firmware refused %s\n", name);
 		return 1;
 	}
-	// the new entry goes first, the rest keep their order
+	// the new entry goes first, or last when asked, the rest keep their order
 	if (get_var("BootOrder", &order) != KERN_SUCCESS)
 		order.size = 0;
-	neworder[0] = (uint8_t)n, neworder[1] = (uint8_t)(n >> 8);
-	memcpy(neworder + 2, order.data, order.size);
-	if (set_var("BootOrder", neworder, order.size + 2) != KERN_SUCCESS) {
-		fprintf(stderr, "pdbless: added %s but could not put it first in BootOrder\n", name);
+	uint32_t at = last ? order.size : 0;
+	if (order.size + 2 > sizeof(neworder)) {
+		fprintf(stderr, "pdbless: BootOrder is full\n");
 		return 1;
 	}
-	printf("pdbless: %s \"%s\" on %ss%u, first in BootOrder\n", name, label, disk, part);
+	memcpy(neworder + (last ? 0 : 2), order.data, order.size);
+	neworder[at] = (uint8_t)n, neworder[at + 1] = (uint8_t)(n >> 8);
+	if (set_var("BootOrder", neworder, order.size + 2) != KERN_SUCCESS) {
+		fprintf(stderr, "pdbless: added %s but could not put it in BootOrder\n", name);
+		return 1;
+	}
+	printf("pdbless: %s \"%s\" on %ss%u, %s in BootOrder\n", name, label, disk, part, last ? "last" : "first");
 	return 0;
 }
 
@@ -262,13 +268,126 @@ static int set_order(const char *list)
 	return 0;
 }
 
+// the loader path of a load option, with backslashes, from its File() node, and its partition's GUID from HD()
+static int option_path(const uint8_t *opt, uint32_t size, char *out, size_t max, uint8_t guid[16])
+{
+	uint32_t o = 6, end;
+
+	while (o + 1 < size && (opt[o] | opt[o + 1]) != 0)
+		o += 2;
+	o += 2;
+	end = o + (opt[4] | opt[5] << 8);
+	if (end > size)
+		end = size;
+	while (o + 4 <= end) {
+		uint32_t len = opt[o + 2] | opt[o + 3] << 8;
+		if (len < 4 || o + len > end || opt[o] == 0x7F)
+			break;
+		if (opt[o] == 4 && opt[o + 1] == 1 && len >= 42)
+			memcpy(guid, opt + o + 24, 16);
+		if (opt[o] == 4 && opt[o + 1] == 4) {
+			size_t i = 0;
+			for (uint32_t k = o + 4; k + 1 < o + len && i + 1 < max; k += 2) {
+				uint16_t c = opt[k] | opt[k + 1] << 8;
+				if (c == 0)
+					break;
+				out[i++] = c == '/' ? '\\' : (c < 0x80 ? (char)c : '?');
+			}
+			out[i] = 0;
+			return 0;
+		}
+		o += len;
+	}
+	return -1;
+}
+
+// the entries that start the given loader, case ignored as FAT does, one hex number a line. With a partition only
+// those on it, another PureDarwin disk has the same paths
+static int find(const char *loader, const char *disk, unsigned part)
+{
+	static struct pd_efivar_request entry;
+	char name[16], path[256], want[256];
+	uint8_t on[16], guid[16];
+	uint64_t start, size;
+	size_t i;
+	int found = 0;
+
+	if (disk && esp_location(disk, part, &start, &size, on))
+		return 1;
+
+	for (i = 0; loader[i] && i + 1 < sizeof(want); i++)
+		want[i] = loader[i] == '/' ? '\\' : loader[i];
+	want[i] = 0;
+	// firmware numbers its entries from 0 and rarely gets past a few dozen
+	for (unsigned n = 0; n < 0x100; n++) {
+		snprintf(name, sizeof(name), "Boot%04X", n);
+		if (get_var(name, &entry) != KERN_SUCCESS)
+			continue;
+		memset(guid, 0, sizeof(guid));
+		if (option_path(entry.data, entry.size, path, sizeof(path), guid) == 0 && !strcasecmp(path, want) &&
+		    (disk == NULL || !memcmp(guid, on, 16))) {
+			printf("%04X\n", n);
+			found = 1;
+		}
+	}
+	return found ? 0 : 1;
+}
+
+// BootCurrent, the entry this boot came from
+static int show_current(void)
+{
+	static struct pd_efivar_request v;
+
+	if (get_var("BootCurrent", &v) != KERN_SUCCESS || v.size < 2) {
+		fprintf(stderr, "pdbless: no BootCurrent\n");
+		return 1;
+	}
+	printf("%04X\n", v.data[0] | v.data[1] << 8);
+	return 0;
+}
+
+// BootOrder as the list pdbless order takes. Started from a BIOS there are no variables, only the loader's stand-in
+// for them, and neither BootOrder nor BootCurrent, one of which every EFI firmware has
+static int show_order(void)
+{
+	static struct pd_efivar_request order;
+
+	if (get_var("BootOrder", &order) != KERN_SUCCESS) {
+		if (get_var("BootCurrent", &order) != KERN_SUCCESS) {
+			fprintf(stderr, "pdbless: no firmware variables\n");
+			return 1;
+		}
+		order.size = 0;
+	}
+	for (uint32_t i = 0; i + 1 < order.size; i += 2)
+		printf("%s%04X", i ? "," : "", order.data[i] | order.data[i + 1] << 8);
+	printf("\n");
+	return 0;
+}
+
+// BootNext, the entry the firmware starts once at the next boot and then forgets
+static int set_next(const char *hex)
+{
+	unsigned n = (unsigned)strtoul(hex, NULL, 16);
+	uint8_t v[2] = { (uint8_t)n, (uint8_t)(n >> 8) };
+
+	if (set_var("BootNext", v, 2) != KERN_SUCCESS) {
+		fprintf(stderr, "pdbless: the firmware refused BootNext\n");
+		return 1;
+	}
+	return 0;
+}
+
 static void usage(void)
 {
 	fprintf(stderr,
 	    "usage: pdbless list\n"
-	    "       pdbless add <disk> <partition> <loader path> <label>\n"
+	    "       pdbless add <disk> <partition> <loader path> <label> [last]\n"
 	    "       pdbless remove <entry, hex>\n"
-	    "       pdbless order <entry,entry,...>\n"
+	    "       pdbless order [entry,entry,...]\n"
+	    "       pdbless find <loader path> [<disk> <partition>]\n"
+	    "       pdbless next <entry>\n"
+	    "       pdbless current\n"
 	    "example: pdbless add disk0 1 /EFI/PureDarwin/BOOTX64.EFI PureDarwin\n");
 	exit(2);
 }
@@ -281,12 +400,20 @@ int main(int argc, char **argv)
 		return 1;
 	if (!strcmp(argv[1], "list") && argc == 2)
 		return list();
-	if (!strcmp(argv[1], "add") && argc == 6)
-		return add(argv[2], (unsigned)atoi(argv[3]), argv[4], argv[5]);
+	if (!strcmp(argv[1], "add") && (argc == 6 || (argc == 7 && !strcmp(argv[6], "last"))))
+		return add(argv[2], (unsigned)atoi(argv[3]), argv[4], argv[5], argc == 7);
 	if (!strcmp(argv[1], "remove") && argc == 3)
 		return remove_entry(argv[2]);
 	if (!strcmp(argv[1], "order") && argc == 3)
 		return set_order(argv[2]);
+	if (!strcmp(argv[1], "order") && argc == 2)
+		return show_order();
+	if (!strcmp(argv[1], "find") && (argc == 3 || argc == 5))
+		return find(argv[2], argc == 5 ? argv[3] : NULL, argc == 5 ? (unsigned)atoi(argv[4]) : 0);
+	if (!strcmp(argv[1], "next") && argc == 3)
+		return set_next(argv[2]);
+	if (!strcmp(argv[1], "current") && argc == 2)
+		return show_current();
 	usage();
 	return 2;
 }
