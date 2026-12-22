@@ -7,6 +7,15 @@
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
 
+// only elements and attributes have the ns field, other node types keep something else there
+static xmlNsPtr _PDXMLNamespace(xmlNodePtr node)
+{
+    if (node == NULL || (node->type != XML_ELEMENT_NODE && node->type != XML_ATTRIBUTE_NODE)) {
+        return NULL;
+    }
+    return node->ns;
+}
+
 /* Wrappers are created on demand, so the same xmlNode can be wrapped more than
  * once. Identity therefore comes from the underlying node, not the wrapper. */
 @implementation NSXMLNode
@@ -148,7 +157,56 @@
     if (node == NULL || node->name == NULL) {
         return nil;
     }
-    return [NSString stringWithUTF8String:(const char *)node->name];
+
+    NSString *local = [NSString stringWithUTF8String:(const char *)node->name];
+    xmlNsPtr  ns = _PDXMLNamespace(node);
+
+    if (ns == NULL || ns->prefix == NULL) {
+        return local;
+    }
+    return [NSString stringWithFormat:@"%s:%@", (const char *)ns->prefix, local];
+}
+
+- (NSString *)URI
+{
+    xmlNsPtr ns = _PDXMLNamespace((xmlNodePtr)_node);
+
+    return ns != NULL && ns->href != NULL ? [NSString stringWithUTF8String:(const char *)ns->href] : nil;
+}
+
+- (NSString *)localName
+{
+    NSString *name = [self name];
+
+    return name != nil ? [NSXMLNode localNameForName:name] : nil;
+}
+
+// an empty string for a name without a prefix, nil for a node without a name
+- (NSString *)prefix
+{
+    NSString *name = [self name];
+
+    if (name == nil) {
+        return nil;
+    }
+
+    NSString *prefix = [NSXMLNode prefixForName:name];
+
+    return prefix != nil ? prefix : @"";
+}
+
++ (NSString *)localNameForName:(NSString *)name
+{
+    NSRange colon = [name rangeOfString:@":"];
+
+    return colon.location == NSNotFound ? name : [name substringFromIndex:NSMaxRange(colon)];
+}
+
++ (NSString *)prefixForName:(NSString *)name
+{
+    NSRange colon = [name rangeOfString:@":"];
+
+    return colon.location == NSNotFound ? nil : [name substringToIndex:colon.location];
 }
 
 - (void)setName:(NSString *)name

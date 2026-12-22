@@ -68,6 +68,11 @@ typedef NS_OPTIONS(NSUInteger, NSXMLNodeOptions) {
 - (NSXMLNodeKind)kind;
 - (nullable NSString *)name;
 - (void)setName:(nullable NSString *)name;
+- (nullable NSString *)URI;
+- (nullable NSString *)localName;
+- (nullable NSString *)prefix;
++ (NSString *)localNameForName:(NSString *)name NS_SWIFT_NAME(localName(forName:));
++ (nullable NSString *)prefixForName:(NSString *)name NS_SWIFT_NAME(prefix(forName:));
 - (nullable NSString *)stringValue;
 - (void)setStringValue:(nullable NSString *)string;
 - (NSUInteger)childCount;

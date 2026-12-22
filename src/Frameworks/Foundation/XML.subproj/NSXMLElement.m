@@ -50,13 +50,11 @@
         if (child->type != XML_ELEMENT_NODE || child->name == NULL) {
             continue;
         }
-        if (xmlStrcmp(child->name, wanted) != 0) {
-            continue;
-        }
 
         NSXMLNode *wrapped = [NSXMLNode _wrap:child owner:[self _owner]];
 
-        if (wrapped != nil) {
+        // name may be the local name or have the prefix, as in sparkle:version
+        if (wrapped != nil && (xmlStrcmp(child->name, wanted) == 0 || [[wrapped name] isEqualToString:name])) {
             [result addObject:wrapped];
         }
     }
@@ -154,6 +152,19 @@
     }
 }
 
+// libxml2 keeps the prefix of an attribute apart from its name
+static xmlAttrPtr _PDXMLAttribute(xmlNodePtr node, NSString *name)
+{
+    NSString  *prefix = [NSXMLNode prefixForName:name];
+    xmlNsPtr   ns = prefix != nil ? xmlSearchNs(node->doc, node, (const xmlChar *)[prefix UTF8String]) : NULL;
+    xmlAttrPtr attr = NULL;
+
+    if (ns != NULL) {
+        attr = xmlHasNsProp(node, (const xmlChar *)[[NSXMLNode localNameForName:name] UTF8String], ns->href);
+    }
+    return attr != NULL ? attr : xmlHasProp(node, (const xmlChar *)[name UTF8String]);
+}
+
 - (NSXMLNode *)attributeForName:(NSString *)name
 {
     xmlNodePtr node = (xmlNodePtr)[self _node];
@@ -162,7 +173,7 @@
         return nil;
     }
 
-    xmlAttrPtr attr = xmlHasProp(node, (const xmlChar *)[name UTF8String]);
+    xmlAttrPtr attr = _PDXMLAttribute(node, name);
 
     return attr != NULL ? [NSXMLNode _wrap:(xmlNodePtr)attr owner:[self _owner]] : nil;
 }
@@ -175,7 +186,7 @@
         return;
     }
 
-    xmlAttrPtr attr = xmlHasProp(node, (const xmlChar *)[name UTF8String]);
+    xmlAttrPtr attr = _PDXMLAttribute(node, name);
 
     if (attr != NULL) {
         xmlRemoveProp(attr);
