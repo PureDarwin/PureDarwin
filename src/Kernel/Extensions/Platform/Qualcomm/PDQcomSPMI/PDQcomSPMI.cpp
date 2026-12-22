@@ -11,6 +11,39 @@
 #define super IOService
 OSDefineMetaClassAndStructors(PDQcomSPMI, IOService);
 
+IOReturn
+PDQcomSPMI::callPlatformFunction(const OSSymbol *function, bool wait,
+    void *param1, void *param2, void *param3, void *param4)
+{
+	if (!function->isEqualTo("PDSetPanelEnable"))
+		return super::callPlatformFunction(function, wait, param1, param2, param3, param4);
+
+	// Yoga PMIC GPIO4 was already configured by firmware. Change its level
+	// only while the other control bytes match the observed output setup.
+	const uint8_t sid = 3;
+	const uint16_t base = 0x8b40;
+	uint8_t control[7];
+	IOReturn result = read(sid, base, control, sizeof(control));
+	if (result != kIOReturnSuccess)
+		return result;
+	if (control[0] != 1 || control[1] != 0 || control[2] != 4 ||
+	    control[3] != 0 || (control[4] & 0x7f) || control[5] != 2 ||
+	    control[6] != 0x80)
+		return kIOReturnUnsupported;
+	const uint8_t level = param1 ? 0x80 : 0;
+	result = write(sid, base + 4, &level, sizeof(level));
+	if (result != kIOReturnSuccess)
+		return result;
+	// The observed PMIC transaction commits the output level and then
+	// reasserts peripheral enable. Preserve the inherited enable byte.
+	result = write(sid, base + 6, &control[6], sizeof(control[6]));
+	if (result != kIOReturnSuccess)
+		return result;
+	uint8_t actual;
+	result = read(sid, base + 4, &actual, sizeof(actual));
+	return result == kIOReturnSuccess && actual == level ? kIOReturnSuccess : kIOReturnIOError;
+}
+
 enum {
 	kAdcSid = 0,
 	kAdcBase = 0x9000,
