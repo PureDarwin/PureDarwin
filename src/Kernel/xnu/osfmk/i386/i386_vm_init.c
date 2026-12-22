@@ -77,6 +77,7 @@
 #include <mach/thread_status.h>
 #include <pexpert/i386/efi.h>
 #include <pexpert/pexpert.h>
+#include <pexpert/device_tree.h>
 #include <i386/i386_lowmem.h>
 #include <i386/misc_protos.h>
 #include <x86_64/lowglobals.h>
@@ -288,6 +289,77 @@ pd_igd_stolen_pages(ppnum_t *first, ppnum_t *last)
 	*last = (ppnum_t)((bdsm + size - 1) >> I386_PGSHIFT);
 	kprintf("IGD stolen memory 0x%llx-0x%llx\n", bdsm, bdsm + size - 1);
 	return TRUE;
+}
+
+// the ramdisk's pages lie in memory the loader hands over as free, without this the vm gives them away
+// and md0 reads back whatever took their place. runs before any page is allocated from the regions
+static void
+pd_ramdisk_keep(void)
+{
+	DTEntry entry;
+	void const *prop;
+	unsigned int size, i, n, kept;
+	uint64_t rd[2];
+	ppnum_t first, last;
+
+	if (SecureDTLookupEntry(NULL, "/chosen/memory-map", &entry) != kSuccess ||
+	    SecureDTGetProperty(entry, "RAMDisk", &prop, &size) != kSuccess || size < sizeof(rd)) {
+		return;
+	}
+	memcpy(rd, prop, sizeof(rd));
+	if (rd[1] == 0) {
+		return;
+	}
+	first = (ppnum_t)(rd[0] >> I386_PGSHIFT);
+	last = (ppnum_t)((rd[0] + rd[1] - 1) >> I386_PGSHIFT);
+
+	for (i = 0; i < pmap_memory_region_count; i++) {
+		pmap_memory_region_t *r = &pmap_memory_regions[i];
+		int moved = 0;
+
+		// alloc_up past alloc_down, everything in it is taken already
+		if (first > r->end || last < r->base || r->alloc_up > r->alloc_down) {
+			continue;
+		}
+		avail_remaining -= MIN(last, r->end) - MAX(first, r->base) + 1;
+		if (first <= r->base && last >= r->end) {
+			memmove(r, r + 1, (pmap_memory_region_count - i - 1) * sizeof(*r));
+			pmap_memory_region_count--;
+			moved = -1;
+		} else if (first > r->base && last < r->end) {
+			if (pmap_memory_region_count >= PMAP_MEMORY_REGIONS_SIZE) {
+				panic("no memory region left for the ramdisk");
+			}
+			memmove(r + 1, r, (pmap_memory_region_count - i) * sizeof(*r));
+			pmap_memory_region_count++;
+			r[1].base = r[1].alloc_up = last + 1;
+			r->end = r->alloc_down = first - 1;
+			moved = 1;
+		} else if (first > r->base) {
+			r->end = r->alloc_down = first - 1;
+		} else {
+			r->base = r->alloc_up = last + 1;
+		}
+		// the list of reserved regions follows the ones that moved, went or were split
+		for (n = 0, kept = 0; n < pmap_last_reserved_range_index; n++) {
+			uint32_t index = pmap_reserved_range_indices[n];
+
+			if (index == i && moved < 0) {
+				continue;
+			}
+			pmap_reserved_range_indices[kept++] = index > i ? index + moved : index;
+		}
+		if (moved > 0 && (r->attribute & EFI_MEMORY_KERN_RESERVED) && kept < PMAP_MAX_RESERVED_RANGES) {
+			pmap_reserved_range_indices[kept++] = i + 1;
+		}
+		pmap_last_reserved_range_index = kept;
+		if (moved < 0) {
+			i--;
+		} else {
+			i += moved;
+		}
+	}
+	kprintf("ramdisk pages 0x%x-0x%x kept from the vm\n", first, last);
 }
 
 /*
@@ -758,6 +830,8 @@ i386_vm_init(uint64_t   maxmem,
 			}
 		}
 	}
+
+	pd_ramdisk_keep();
 
 	if (memmap) {
 		kprint_memmap(maddr, msize, mcount);
