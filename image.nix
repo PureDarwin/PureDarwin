@@ -151,6 +151,7 @@ let
       . ${./nix/image/homes.sh}
       . ${./nix/image/system.sh}
       . ${./nix/image/links.sh}
+      . ${./nix/image/clt.sh}
       . ${./nix/image/perms.sh}
     '' + lib.optionalString nixStore ''
       ${perl}/bin/perl ${./nix/image/strip-store-paths.pl} "$staging"
