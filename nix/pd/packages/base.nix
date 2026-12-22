@@ -338,6 +338,9 @@
   mtree = callPackage ../../pkgs/base/mtree.nix {
     appleSdk = pkgs.appleSdk;
   };
+  gzip = callPackage ../../pkgs/base/gzip.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   less = callPackage ../../pkgs/base/less.nix {
     less = pkgs.less;
     appleSdk = pkgs.appleSdk;
