@@ -277,7 +277,7 @@ let
       # Archive Utility, the editors, and make,
       # cmake, meson and the autotools, so the image people download can fetch and build software
       ++ (with pd.x86_64; [ curl wget openssl pd.x86_64."certificates-bundle" git bash file nano less vim htop
-        unzip xz bzip2 gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python ])
+        unzip xz bzip2 gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python perl ])
       # the /usr/lib dylibs macOS ships and downloaded apps link: sqlite3 and ncurses (iTerm2), panel and
       # edit (Blender's Python), xar (Sparkle's updater in VLC and iTerm2), APR and APR-util (iTerm2)
       ++ (with pd.x86_64; [ libsqlite3Dylib libncursesDylib libpanelDylib libeditDylib libxarDylib
@@ -290,7 +290,8 @@ let
       { loader = linuxPackages.xnu-loader-ia32; efiBinary = "BOOTIA32.EFI"; }
     ];
     # every drm firmware family and the command line and build tools no longer fit the wayland-minimal root
-    rootMB = old.rootMB + 1400;
+    # perl and its library take about 70 MB of that
+    rootMB = old.rootMB + 1500;
     bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1 pdnouveau=1";
   });
   # the gpu image with the kernel and a shell on the serial port, for the virtio-gpu drm checks

@@ -416,7 +416,7 @@ let
     bison = pd.bison;
     flex = pd.flex;
     python = pd.python;
-    #perl = perlBuild;
+    perl = pd.perl;
     zsh = pd.zsh;
     # /bin/bash: Darwin software and Nix's sandbox profiles expect it.
     bash = pd.bash;
@@ -696,7 +696,7 @@ let
     bison = pd.bison;
     flex = pd.flex;
     python = pd.python;
-    #perl = perlBuild;
+    perl = pd.perl;
   };
 
   linuxPackages =
@@ -957,7 +957,7 @@ let
         inherit (imageExtraPackageSet)
           nix llvm bash zsh toybox file openssl curl wget libcurl-dylib libz-dylib openssh git xz unzip bzip2 bsdtar
           gnumake bmake ninja cmake clang meson pkgconf gnum4 autoconf automake bison flex
-          python migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
+          python perl migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
           corefoundation systemConfiguration icucore libobjc;
         cctools = pd.cctools;
         sudo = pd.sudo;
@@ -1510,7 +1510,7 @@ let
       '';
       # payloads the pdlinux desktop does not use: wine and its helpers, dxvk, and the in-guest development tools
       # (clang stays, mslc compiles Metal shaders through it)
-      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "nano" "pd-selftest" "nsalert-test" ];
+      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "perl" "nano" "pd-selftest" "nsalert-test" ];
       # meta.license and the WHENCE licence files of a firmware package made from linux-firmware
       linuxFirmwareLicence = pkgs.callPackage ./licences/linux-firmware.nix { };
       # wifi firmware the drivers load from /Library/Firmware/<driver>, kept out

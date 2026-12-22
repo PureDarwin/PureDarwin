@@ -397,7 +397,7 @@
   plisttools = callPackage ../../pkgs/base/plisttools.nix {
     appleSdk = pkgs.appleSdk;
   };
-  perl = callPackage ../../pkgs/base/perl.nix {
+  perl = callPackage ../../pkgs/base/perl {
     perl = pkgs.perl;
     appleSdk = pkgs.appleSdk;
     gnumake = pkgs.gnumake;

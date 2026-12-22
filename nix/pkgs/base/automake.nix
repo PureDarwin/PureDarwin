@@ -27,11 +27,15 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     make install DESTDIR="$out"
-    for f in "$out"/usr/bin/*; do
-      if [ -f "$f" ] && head -c2 "$f" | grep -q '^#!'; then
-        sed -i '1s|^#!.*perl.*$|#!/usr/bin/perl|' "$f"
-      fi
-    done
+    # configure found perl, m4 and sh in this build's store, the guest has its own
+    find "$out" -type f -exec sed -i -E \
+      -e 's|/nix/store/[^/ ]*-perl-[^/ ]*/bin/perl|/usr/bin/perl|g' \
+      -e 's|/nix/store/[^/ ]*-gnum4-[^/ ]*/bin/m4|/usr/bin/m4|g' \
+      -e 's|/nix/store/[^/ ]*-bash-[^/ ]*/bin/(ba)?sh|/bin/sh|g' {} +
+    if grep -rn "/nix/store/" "$out"; then
+      echo "a script still points into the store" >&2
+      exit 1
+    fi
     runHook postInstall
   '';
 
