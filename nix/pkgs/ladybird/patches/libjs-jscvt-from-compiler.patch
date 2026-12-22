@@ -1,0 +1,29 @@
+--- a/Libraries/LibJS/Rust/build.rs
++++ b/Libraries/LibJS/Rust/build.rs
+@@ -282,7 +282,7 @@
+             architecture: target.architecture,
+             object_format: target.object_format,
+         },
+-        has_jscvt: target.is_apple && matches!(target.architecture, flapc::Architecture::Aarch64),
++        has_jscvt: matches!(target.architecture, flapc::Architecture::Aarch64) && compiler_has_jscvt(),
+         has_lzcnt: false,
+         has_bmi1: false,
+         has_lse: false,
+@@ -292,6 +292,17 @@
+     })
+ }
+ 
++// fjcvtzs only where the target flags give the cpu FEAT_JSCVT, not every Apple arm64 cpu has it
++fn compiler_has_jscvt() -> bool {
++    let probe = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("jscvt-probe.c");
++    fs::write(&probe, "#ifdef __ARM_FEATURE_JCVT\nflap_has_jscvt\n#endif\n").expect("write the JSCVT probe");
++    cc::Build::new()
++        .file(&probe)
++        .cargo_warnings(false)
++        .try_expand()
++        .is_ok_and(|output| String::from_utf8_lossy(&output).contains("flap_has_jscvt"))
++}
++
+ fn assemble_interpreter(target: &Target, assembly_paths: &[PathBuf]) {
+     let mut build = cc::Build::new();
+     build.files(assembly_paths);

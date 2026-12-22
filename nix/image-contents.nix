@@ -71,6 +71,8 @@
 , argonMsmArm64Bundle ? null
 , argonDesktopMsmArm64Bundle
 , argonDesktopSc8280xpArm64Packages ? [ ]
+# board: packages: the packages with Ladybird.app built for the board's cores (nix/arm64.nix)
+, withBoardLadybirdArm64 ? (_: packages: packages)
 , kextsBuild
 , lib
 , nixPortPackages
@@ -944,7 +946,7 @@ let
         extraPackages = imageExtraPackagesArm64Configd
           ++ lib.optional (sudoArm64Build != null) sudoArm64Build
           ++ imageExtraPackagesArm64Sc8280xp
-          ++ argonDesktopSc8280xpArm64Packages
+          ++ withBoardLadybirdArm64 "x1e80100" argonDesktopSc8280xpArm64Packages
           # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
           ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild ];
@@ -1069,6 +1071,7 @@ let
       # Apple M1 (t8103): the KC goes to the boot loader on its own, the disk is for Apple's NVMe and its 4 KiB blocks
       imageArm64T8103Build = imageArm64VirtWaylandBuild.override {
         kc = kcArm64T8103DebugBuild;
+        extraPackages = withBoardLadybirdArm64 "t8103" imageExtraPackagesArm64Nox;
         gptBlockSize = 4096;
         python3 = pkgs.python3;
         imageFileName = "puredarwin-arm64-t8103.img";
@@ -2369,10 +2372,10 @@ let
       };
 
       # the arm64 desktop tree for pdlinux on an arm64 Linux host, without the Windows compatibility layer and its
-      # mingw compilers, which pdlinux does not use
+      # mingw compilers, which pdlinux does not use, and without Ladybird, as the x86_64 tree has none
       arm64DesktopTree = (imageArm64VirtWaylandBuild.override {
         baseSystem = splitBaseSystemArm64VirtUserland;
-        extraPackages = lib.filter (p: !(lib.any (n: lib.hasInfix n (lib.getName p)) [ "wine" "dxvk" "mingw" "cabextract" "fex" "kc-tools-guest" ]))
+        extraPackages = lib.filter (p: !(lib.any (n: lib.hasInfix n (lib.getName p)) [ "wine" "dxvk" "mingw" "cabextract" "fex" "kc-tools-guest" "ladybird" ]))
           imageExtraPackagesArm64Nox;
       }).systemTree;
       # the pdlinux root with the GPU Mesa built for X11 as well as Wayland: its Vulkan and GL carry the xcb and xlib

@@ -646,7 +646,7 @@ EOF
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
     xwayland libxcvt libxshmfence xkbcomp xlibLocale
-  ] ++ argonDesktopRootExtrasArm64;
+  ] ++ ladybirdArm64Packages ++ argonDesktopRootExtrasArm64;
   argonDesktopRootExtrasArm64 = with pdArm64; [
     # hdiutil, diskimagesd, DiskImageMounter and the rest of disk image, package and archive handling
     appinstall
@@ -2189,7 +2189,16 @@ EOF
     vulkanLoaderNox metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
-  ];
+  ] ++ ladybirdArm64Packages;
+  # Ladybird as the browser, as image-wayland has it, with the ffmpeg it loads for media and what ffmpeg links
+  ladybirdArm64Packages = with pdArm64; [ ladybird-app ffmpeg sdl2 libva ];
+  # Ladybird built for the cores of each board with a cpu in nix/boards.nix, by board. The rest run the generic build
+  ladybirdArm64Boards = lib.mapAttrs (_: b: pdArm64.ladybird.override { inherit (b) cpu; })
+    (lib.filterAttrs (_: b: b ? cpu) (import ./boards.nix).boards);
+  ladybirdAppArm64Boards = lib.mapAttrs (_: ladybird: pdArm64.ladybird-app.override { inherit ladybird; }) ladybirdArm64Boards;
+  # an image's packages with the generic Ladybird.app swapped for the board's build, when the board has one
+  withBoardLadybirdArm64 = board: packages: assert lib.elem pdArm64.ladybird-app packages;
+    map (p: if p == pdArm64.ladybird-app then ladybirdAppArm64Boards.${board} or p else p) packages;
   userlandArm32Bcm2835Build = userlandBuild.override {
     pname = "puredarwin-userland-arm32-bcm2835";
     puredarwinArch = "armv6";
@@ -2625,6 +2634,7 @@ in
 {
   # the arm64 PureDarwin package set itself
   inherit pdArm64;
+  inherit ladybirdArm64Boards ladybirdAppArm64Boards withBoardLadybirdArm64;
   inherit
     atspi2CoreArm64Build
     autoconfArm64Build

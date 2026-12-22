@@ -14,4 +14,7 @@ in {
   mesonEndian = "little";
   mesonPlatformCArgs = if arch == "arm64" then "'-DXNU_PLATFORM_MacOSX=1', " else "";
   clangTarget = "${arch}-apple-macosx26.5";
+  # Rust's and GN's names for the cpu, for Ladybird and Skia
+  rustTarget = "${if arch == "arm64" then "aarch64" else arch}-apple-darwin";
+  gnCpu = if arch == "x86_64" then "x64" else arch;
 }
