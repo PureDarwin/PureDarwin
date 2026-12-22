@@ -6,6 +6,7 @@
 , libSystem
 , targetTriple ? "x86_64-apple-darwin20.4"
 , appleSdk
+, ldid
 }:
 
 # crashreporterd, the corpse receiver writing .ips reports, and the pdsymbolicate and pdcrashes tools
@@ -17,6 +18,8 @@ stdenv.mkDerivation {
     root = ../../../src/Userspace/Daemons/crashreporterd;
     fileset = ../../../src/Userspace/Daemons/crashreporterd;
   };
+
+  nativeBuildInputs = [ ldid ];
 
   dontConfigure = true;
 
@@ -30,6 +33,7 @@ stdenv.mkDerivation {
       $CC $CFLAGS -c $f.c -o $f.o
     done
     $CC $LDFLAGS -o crashreporterd crashreporterd.o CRImages.o CRUnwind.o -lSystem
+    ldid -Scrashreporterd.entitlements crashreporterd
     runHook postBuild
   '';
 
