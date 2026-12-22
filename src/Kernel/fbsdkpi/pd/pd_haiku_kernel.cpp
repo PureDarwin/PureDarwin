@@ -435,6 +435,7 @@ struct pd_sem {
 	int32			count;
 	int32			deleted;
 	int32			waiters;
+	int32			multi;		// waiters that asked for more than one unit
 	char			name[B_OS_NAME_LENGTH];
 };
 
@@ -508,6 +509,8 @@ acquire_sem_etc(sem_id id, int32 count, uint32 flags, bigtime_t timeout)
 
 	status_t status = B_OK;
 	sem->waiters++;
+	if (count > 1)
+		sem->multi++;
 	while (sem->count < count) {
 		if (sem->deleted) {
 			status = B_BAD_SEM_ID;
@@ -533,6 +536,8 @@ acquire_sem_etc(sem_id id, int32 count, uint32 flags, bigtime_t timeout)
 	if (status == B_OK)
 		sem->count -= count;
 	sem->waiters--;
+	if (count > 1)
+		sem->multi--;
 	if (sem->deleted && sem->waiters == 0)
 		sem->used = 0;
 	pdos_wait_unlock(state);
@@ -560,7 +565,14 @@ release_sem_etc(sem_id id, int32 count, uint32 flags)
 		sem->count += sem->waiters > count ? sem->waiters : count;
 	} else
 		sem->count += count;
-	pdos_wakeup(sem, 1);
+	if ((flags & B_RELEASE_ALL) != 0 || sem->multi > 0)
+		pdos_wakeup(sem, 1);
+	else {
+		int32 wake = count < sem->waiters ? count : sem->waiters;
+
+		for (int32 i = 0; i < wake; i++)
+			pdos_wakeup(sem, 0);
+	}
 	pdos_wait_unlock(state);
 	return B_OK;
 }
