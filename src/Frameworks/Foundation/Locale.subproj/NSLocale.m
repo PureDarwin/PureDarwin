@@ -200,6 +200,11 @@ static NSString *_stringValue(NSLocale *locale, CFLocaleKey key) {
     return (name != NULL) ? (id)_ar(name) : nil;
 }
 
+// what CF sends for a locale it did not make
+- (NSString *)_copyDisplayNameForKey:(NSLocaleKey)key value:(id)value {
+    return [[self displayNameForKey:key value:value] retain];
+}
+
 - (NSString *)localizedStringForLocaleIdentifier:(NSString *)code {
     return code != nil ? [self displayNameForKey:NSLocaleIdentifier value:code] : nil;
 }

@@ -10,6 +10,7 @@
 
 // Note the header file is in the OpenSource set (stripped to almost nothing), but not the .c file
 
+#define CF_OBJC_DISPATCH_ENABLED 1
 #include <CoreFoundation/CFLocale.h>
 #include <CoreFoundation/CFLocale_Private.h>
 #include <CoreFoundation/CFString.h>
@@ -152,12 +153,12 @@ struct __CFLocale {
 };
  
 CF_PRIVATE Boolean __CFLocaleGetNullLocale(struct __CFLocale *locale) {
-    CF_OBJC_FUNCDISPATCHV(CFLocaleGetTypeID(), Boolean, (NSLocale *)locale, _nullLocale);
+    if (CF_IS_OBJC(CFLocaleGetTypeID(), locale)) return false;
     return locale->_nullLocale;
 }
 
 CF_PRIVATE void __CFLocaleSetNullLocale(struct __CFLocale *locale) {
-    CF_OBJC_FUNCDISPATCHV(CFLocaleGetTypeID(), void, (NSLocale *)locale, _setNullLocale);
+    if (CF_IS_OBJC(CFLocaleGetTypeID(), locale)) return;
     locale->_nullLocale = true;
 }
 
@@ -723,7 +724,12 @@ CFLocaleRef CFLocaleCopyCurrent(void) {
 }
 
 CF_PRIVATE CFDictionaryRef __CFLocaleGetPrefs(CFLocaleRef locale) {
-    CF_OBJC_FUNCDISPATCHV(CFLocaleGetTypeID(), CFDictionaryRef, (NSLocale *)locale, _prefs);
+    // +autoupdatingCurrentLocale has the current locale's preferences, a subclass for another locale has none
+    if (CF_IS_OBJC(CFLocaleGetTypeID(), locale)) {
+        CFLocaleRef current = (CFLocaleRef)CFAutorelease(CFLocaleCopyCurrent());
+        CFStringRef identifier = CFLocaleGetIdentifier(locale);
+        return identifier && CFEqual(identifier, current->_identifier) ? current->_prefs : NULL;
+    }
     return locale->_prefs;
 }
 

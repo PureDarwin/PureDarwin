@@ -114,6 +114,10 @@ typedef NSUInteger NSStringCompareOptions;
 - (CFComparisonResult)compare:(id)other;
 - (CFComparisonResult)_reverseCompare:(id)other;
 
+// NSLocale, for +autoupdatingCurrentLocale and subclasses
+- (id)localeIdentifier;
+- (id)_copyDisplayNameForKey:(id)key value:(id)value;
+
 @end
 
 #endif
