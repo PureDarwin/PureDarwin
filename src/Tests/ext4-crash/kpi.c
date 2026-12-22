@@ -282,6 +282,7 @@ void buf_setsize(buf_t b, uint32_t n) { b->size = n; }
 void buf_setdataptr(buf_t b, uintptr_t p) { b->data = (char *)p; }
 void buf_setflags(buf_t b, int32_t f) { b->flags |= f; }
 static int nstartwrite;
+int kpi_fail_commit;
 errno_t buf_biowait(buf_t b)
 {
 	if (!b->fsp) host_die("biowait before strategy");
@@ -295,6 +296,14 @@ errno_t VNOP_STRATEGY(struct buf *b)
 {
 	if (!b->iobuf)
 		host_die("strategy on a cached buf");
+	// E4H_FAILCOMMIT: that commit block never makes it to the disk and the write reports it
+	if (kpi_fail_commit && !(b->flags & B_READ) && b->count >= 12 &&
+	    ((uint32_t *)b->data)[0] == OSSwapHostToBigInt32(0xc03b3998u) && ((uint32_t *)b->data)[1] == OSSwapHostToBigInt32(2) &&
+	    __atomic_sub_fetch(&kpi_fail_commit, 1, __ATOMIC_SEQ_CST) == 0) {
+		b->error = EIO;
+		b->fsp = host_io(0, (unsigned long long)b->blkno * DEVBS, host_malloc(b->count, 0), b->count, 1);
+		return 0;
+	}
 	// queued on the device, completed by biowait
 	b->fsp = host_io((b->flags & B_READ) ? 0 : 1, (unsigned long long)b->blkno * DEVBS, b->data, b->count, 0);
 	return 0;
@@ -488,6 +497,58 @@ static int x_remove(vnode_t dvp, const char *name)
 	vrele(vp);
 	return e;
 }
+static int x_rmdir(vnode_t dvp, const char *name)
+{
+	struct componentname cn;
+	vnode_t vp;
+	int e = x_lookup(dvp, name, &vp);
+	if (e) return e;
+	cn_init(&cn, name, DELETE);
+	{
+		struct vnop_rmdir_args a = { .a_desc = &vnop_rmdir_desc, .a_dvp = dvp, .a_vp = vp, .a_cnp = &cn };
+		e = find_op(dvp, &vnop_rmdir_desc)(&a);
+	}
+	vrele(vp);
+	return e;
+}
+static int x_symlink(vnode_t dvp, const char *name, const char *target)
+{
+	struct componentname cn;
+	struct vnode_attr va;
+	vnode_t vp = NULL;
+	int e;
+	cn_init(&cn, name, CREATE);
+	VATTR_INIT(&va);
+	{
+		struct vnop_symlink_args a = { .a_desc = &vnop_symlink_desc, .a_dvp = dvp, .a_vpp = &vp, .a_cnp = &cn,
+		    .a_vap = &va, .a_target = (char *)target };
+		e = find_op(dvp, &vnop_symlink_desc)(&a);
+	}
+	if (e == 0) vrele(vp);
+	return e;
+}
+static int x_setsize(vnode_t vp, uint64_t size)
+{
+	struct vnode_attr va;
+	struct vnop_setattr_args a = { .a_desc = &vnop_setattr_desc, .a_vp = vp, .a_vap = &va };
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_data_size, size);
+	return find_op(vp, &vnop_setattr_desc)(&a);
+}
+static int x_setxattr(vnode_t vp, const char *name, const void *data, int len)
+{
+	struct uio u = { (char *)data, 0, len, UIO_WRITE };
+	struct vnop_setxattr_args a = { .a_desc = &vnop_setxattr_desc, .a_vp = vp, .a_name = name, .a_uio = &u };
+	return find_op(vp, &vnop_setxattr_desc)(&a);
+}
+// a whole write, a short one counts as out of space
+static int x_writeall(vnode_t vp, off_t off, const void *data, int len)
+{
+	struct uio u = { (char *)data, off, len, UIO_WRITE };
+	struct vnop_write_args a = { .a_desc = &vnop_write_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
+	int e = find_op(vp, &vnop_write_desc)(&a);
+	return e ? e : u.resid ? ENOSPC : 0;
+}
 static int x_rename(vnode_t dvp, const char *from, const char *to)
 {
 	struct componentname fc, tc;
@@ -573,6 +634,251 @@ static void writer(void *arg)
 	}
 }
 
+/* The reuse load: durable files, trees and rewritten files go away while new files take blocks,
+ * and nothing syncs in between. Markers: "/path" is durable with this content, "-/path" its removal
+ * starts, "~/path" its replacement by a file of another size starts. */
+static int nospc_seen;
+#define RU_FILES 10
+#define RU_MAX   (96 * 1024)
+static void ru_check(int e, const char *what)
+{
+	if (e == ENOSPC) { __atomic_add_fetch(&nospc_seen, 1, __ATOMIC_RELAXED); return; }
+	if (e) { kprintf("reuse: %s failed %d\n", what, e); host_die(what); }
+}
+static void ru_marker(const char *how, int id, const char *name, const void *data, int len)
+{
+	char mk[128];
+	snprintf(mk, sizeof(mk), "%s/w%d/%s", how, id, name);
+	host_marker(mk, data, (unsigned)len);
+}
+// 1 when all of it is on the disk, a file cut short by a full disk is removed again
+static int ru_file(vnode_t dir, const char *name, char *buf, int len, unsigned seed, int xattr)
+{
+	vnode_t vp;
+	int e = x_create(dir, name, 0, &vp);
+	ru_check(e, "create");
+	if (e) return 0;
+	fill(buf, len, seed);
+	e = x_writeall(vp, 0, buf, len);
+	ru_check(e, "write");
+	if (e == 0 && xattr)
+		(void)x_setxattr(vp, "reuse", buf, 2000);
+	vrele(vp);
+	if (e) { (void)x_remove(dir, name); return 0; }
+	return 1;
+}
+static void reuse_writer(void *arg)
+{
+	struct wargs *w = arg;
+	char name[64], path[96];
+	char *buf = host_malloc(RU_MAX, 0), *kept[RU_FILES + 4];
+	int klen[RU_FILES + 4];
+	int r, i;
+
+	for (i = 0; i < RU_FILES + 4; i++) kept[i] = host_malloc(RU_MAX, 0);
+	for (r = 0; r < nops_per_writer; r++) {
+		vnode_t sub = NULL, vp;
+		int have[RU_FILES + 4] = { 0 }, tree;
+
+		for (i = 0; i < RU_FILES; i++) {
+			klen[i] = 4096 + (int)(host_rand() % (RU_MAX - 4096));
+			snprintf(name, sizeof(name), "k%d_%d", r, i);
+			have[i] = ru_file(w->dir, name, kept[i], klen[i], (unsigned)(w->id * 100003 + r * 101 + i), i % 3 == 0);
+		}
+		// every other block written, so the extents need a tree block of their own
+		snprintf(name, sizeof(name), "x%d", r);
+		if (x_create(w->dir, name, 0, &vp) == 0) {
+			int b;
+			for (b = 0; b < 24; b += 2) {
+				fill(buf, 4096, (unsigned)(r * 31 + b));
+				ru_check(x_writeall(vp, (off_t)b * 4096, buf, 4096), "sparse write");
+			}
+			vrele(vp);
+		}
+		snprintf(name, sizeof(name), "t%d", r);
+		tree = x_create(w->dir, name, 1, &sub);
+		ru_check(tree, "mkdir");
+		tree = tree == 0;
+		for (i = RU_FILES; tree && i < RU_FILES + 4; i++) {
+			klen[i] = 300 + (int)(host_rand() % 9000);
+			snprintf(name, sizeof(name), "c%d", i);
+			have[i] = ru_file(sub, name, kept[i], klen[i], (unsigned)(w->id * 7001 + r * 211 + i), 0);
+		}
+		snprintf(name, sizeof(name), "l%d", r);
+		memset(buf, 'l', 200); buf[200] = 0;
+		ru_check(x_symlink(w->dir, name, buf), "symlink");
+		(void)x_fsync(w->dir);
+		for (i = 0; i < RU_FILES + 4; i++) {
+			if (!have[i]) continue;
+			if (i < RU_FILES) snprintf(path, sizeof(path), "k%d_%d", r, i);
+			else snprintf(path, sizeof(path), "t%d/c%d", r, i);
+			ru_marker("", w->id, path, kept[i], klen[i]);
+		}
+		if (host_rand() % 4 == 0) host_usleep(host_rand() % 20000);
+
+		// old data goes, new data comes, in turns and with no sync
+		for (i = 0; i < RU_FILES; i++) {
+			snprintf(name, sizeof(name), "k%d_%d", r, i);
+			if (have[i] && i % 5 == 4) {
+				ru_marker("~", w->id, name, NULL, 0);
+				if (x_lookup(w->dir, name, &vp) == 0) {
+					int nl = klen[i] / 2;
+					ru_check(x_setsize(vp, 0), "truncate");
+					fill(buf, nl, (unsigned)(r * 977 + i));
+					ru_check(x_writeall(vp, 0, buf, nl), "rewrite");
+					vrele(vp);
+				}
+			} else if (have[i]) {
+				ru_marker("-", w->id, name, NULL, 0);
+				ru_check(x_remove(w->dir, name), "remove");
+			}
+			if (i & 1) {
+				snprintf(name, sizeof(name), "n%d_%d", r, i);
+				(void)ru_file(w->dir, name, buf, 2048 + (int)(host_rand() % 60000), (unsigned)(r * 13 + i), 0);
+			}
+		}
+		snprintf(name, sizeof(name), "x%d", r);
+		(void)x_remove(w->dir, name);
+		snprintf(name, sizeof(name), "l%d", r);
+		(void)x_remove(w->dir, name);
+		if (tree) {
+			for (i = RU_FILES; i < RU_FILES + 4; i++) {
+				if (!have[i]) continue;
+				snprintf(path, sizeof(path), "t%d/c%d", r, i);
+				ru_marker("-", w->id, path, NULL, 0);
+				snprintf(name, sizeof(name), "c%d", i);
+				ru_check(x_remove(sub, name), "remove child");
+			}
+			vrele(sub);
+			snprintf(name, sizeof(name), "t%d", r);
+			ru_check(x_rmdir(w->dir, name), "rmdir");
+		}
+		for (i = 0; i < 6; i++) {
+			snprintf(name, sizeof(name), "m%d_%d", r, i);
+			(void)ru_file(w->dir, name, buf, 2048 + (int)(host_rand() % 40000), (unsigned)(r * 17 + i), 0);
+			if (i % 3 == 0) {
+				snprintf(name, sizeof(name), "d%d_%d", r, i);
+				if (x_create(w->dir, name, 1, &vp) == 0) vrele(vp);
+			}
+		}
+		// the round's leftovers go with the next one, so the disk stays as full as it began
+		if (r > 0) {
+			for (i = 0; i < RU_FILES; i++) {
+				snprintf(name, sizeof(name), "n%d_%d", r - 1, i);
+				if (i & 1) (void)x_remove(w->dir, name);
+				if (i < 6) {
+					snprintf(name, sizeof(name), "m%d_%d", r - 1, i);
+					(void)x_remove(w->dir, name);
+				}
+				if (i < 6 && i % 3 == 0) {
+					snprintf(name, sizeof(name), "d%d_%d", r - 1, i);
+					(void)x_rmdir(w->dir, name);
+				}
+				snprintf(name, sizeof(name), "k%d_%d", r - 1, i);
+				if (i % 5 == 4) (void)x_remove(w->dir, name);
+			}
+		}
+	}
+	for (i = 0; i < RU_FILES + 4; i++) host_free(kept[i]);
+	host_free(buf);
+}
+static int x_read(vnode_t vp, off_t off, void *data, int len)
+{
+	struct uio u = { data, off, len, UIO_READ };
+	struct vnop_read_args a = { .a_desc = &vnop_read_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
+	return find_op(vp, &vnop_read_desc)(&a);
+}
+/* E4H_LOAD=split: a file of single block extents, filled in from its end until the disk is full, must
+ * still have every block that was written. ops is how many blocks are free when it starts */
+static void split_load(vnode_t dir, int nfree)
+{
+	struct ext4mount *emp = vfs_fsprivate(&themount);
+	char want[4096], got[4096];
+	vnode_t vp;
+	int i, last, bad = 0;
+
+	if (x_create(dir, "split", 0, &vp)) host_die("create split");
+	while (ext4_free_blocks_count(emp) > (uint64_t)nfree) {     // ballast of its own, one block at a time
+		vnode_t b;
+		static int n;
+		char name[32];
+		snprintf(name, sizeof(name), "b%d", n++);
+		if (x_create(dir, name, 0, &b)) break;
+		memset(want, 'b', sizeof(want));
+		i = ext4_free_blocks_count(emp) > (uint64_t)nfree + 600 ? 512 : 1;
+		while (i-- > 0 && x_writeall(b, (off_t)i * 4096, want, 4096) == 0)
+			;
+		vrele(b);
+	}
+	(void)x_fsync(vp);
+	for (i = 1500; i > 0; i--) {
+		fill(want, 4096, (unsigned)i);
+		if (x_writeall(vp, (off_t)i * 2 * 4096, want, 4096)) break;
+	}
+	last = i;
+	for (i = 1500; i > last; i--) {
+		fill(want, 4096, (unsigned)i);
+		memset(got, 0, sizeof(got));
+		if (x_read(vp, (off_t)i * 2 * 4096, got, 4096) || memcmp(got, want, 4096)) bad++;
+	}
+	host_stat("SPLIT blocks written", (unsigned long long)(1500 - last));
+	host_stat("SPLIT blocks lost", (unsigned long long)bad);
+	vrele(vp);
+}
+/* E4H_LOAD=churn: a disk with room for little more than what is deleted each round, every write must fit */
+static void churn_load(vnode_t dir, int rounds)
+{
+	struct ext4mount *emp = vfs_fsprivate(&themount);
+	const int fsz = 1 << 20;
+	char *buf = host_malloc(fsz, 1);
+	unsigned long long t0;
+	char name[32];
+	vnode_t vp;
+	off_t off = 0;
+	int i, e, failed = 0;
+
+	for (i = 0; i < 4; i++) {
+		snprintf(name, sizeof(name), "c%d", i);
+		if (!ru_file(dir, name, buf, fsz, 1, 0)) host_die("churn setup");
+	}
+	if (x_create(dir, "fill", 0, &vp)) host_die("churn fill");
+	while (ext4_free_blocks_count(emp) > 24) {
+		if (x_writeall(vp, off, buf, 4096)) break;
+		off += 4096;
+	}
+	vrele(vp);
+	(void)x_fsync(dir);
+	t0 = host_now_us();
+	for (i = 0; i < rounds; i++) {
+		snprintf(name, sizeof(name), "c%d", i);
+		e = x_remove(dir, name);
+		if (e && !failed) host_die("churn remove");
+		snprintf(name, sizeof(name), "c%d", i + 4);
+		if (!ru_file(dir, name, buf, fsz, (unsigned)i, 0)) failed++;
+	}
+	host_stat("CHURN rounds", (unsigned long long)rounds);
+	host_stat("CHURN writes that did not fit", (unsigned long long)failed);
+	host_stat("CHURN ms", (host_now_us() - t0) / 1000);
+	host_free(buf);
+}
+// ballast until pct percent of the disk is used
+static void ru_ballast(vnode_t dir, int pct)
+{
+	struct ext4mount *emp = vfs_fsprivate(&themount);
+	char *buf = host_malloc(1 << 20, 1);
+	vnode_t vp;
+	off_t off = 0;
+	uint64_t want = emp->em_blocks_count * (uint64_t)(100 - pct) / 100;
+
+	if (x_create(dir, "ballast", 0, &vp)) host_die("ballast");
+	while (ext4_free_blocks_count(emp) > want + 256) {
+		if (x_writeall(vp, off, buf, 1 << 20)) break;
+		off += 1 << 20;
+	}
+	vrele(vp);
+	host_free(buf);
+}
+
 // the "other process": times lookup+getattr and a tiny write on a separate directory
 static void prober(void *arg)
 {
@@ -615,6 +921,7 @@ static int do_mount(void)
 	return ext4_vfsops.vfs_root(&themount, &rootvp, NULL);
 }
 
+int kpi_load, kpi_full_pct;
 int kpi_run(int mode, int writers, int ops)
 {
 	struct wargs w[8];
@@ -636,10 +943,16 @@ int kpi_run(int mode, int writers, int ops)
 	if (x_create(rootvp, "probe", 1, &pdir)) host_die("mkdir probe");
 	if (x_create(pdir, "p", 0, &vp)) host_die("create p");
 	vrele(vp);
-	{
+	if (kpi_full_pct)
+		ru_ballast(pdir, kpi_full_pct);
+	if (kpi_load == 2)
+		split_load(w[0].dir, ops);
+	else if (kpi_load == 3)
+		churn_load(w[0].dir, ops);
+	else {
 		void *wt[8], *pt, *st;
 		for (i = 0; i < nwriters; i++)
-			wt[i] = host_thread(writer, &w[i]);
+			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : writer, &w[i]);
 		pt = host_thread(prober, pdir);
 		st = host_thread(syncer, NULL);
 		for (i = 0; i < nwriters; i++)
@@ -647,6 +960,12 @@ int kpi_run(int mode, int writers, int ops)
 		stop_flag = 1;
 		host_join(pt);
 		host_join(st);
+	}
+	if (nospc_seen)
+		host_stat("ENOSPC", (unsigned long long)nospc_seen);
+	{
+		struct ext4mount *emp = vfs_fsprivate(&themount);
+		host_stat("COMMITS", emp->em_stats.jnl_commits);
 	}
 	host_marker("#end-of-load", "", 0);
 	if (mode == 2)                            // clean unmount at the end

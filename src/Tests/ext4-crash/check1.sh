@@ -14,15 +14,27 @@ for img in "$b.img" "$b.k.img"; do
 	: > "$b.cmds"
 	while read -r idx path; do
 		case $idx in \#*) continue ;; esac
-		echo "dump $path $b.d.$idx" >> "$b.cmds"
+		echo "dump $path $b.d.${idx%[-~]}" >> "$b.cmds"
 	done < "$b.mk"
 	debugfs -f "$b.cmds" "$img" > /dev/null 2>&1
 	while read -r idx path; do
 		case $idx in \#*) continue ;; esac
-		if ! cmp -s "$b.d.$idx" "$log/exp/$idx"; then res=FAIL why="$why lost:$path@$(basename $img)"; fi
+		how=${idx##*[0-9]} idx=${idx%[-~]}
+		# a file on its way out is gone or intact, a replaced one is intact or has another size
+		case $how in
+		-) [ -e "$b.d.$idx" ] || continue ;;
+		\~) [ "$(stat -c %s "$b.d.$idx" 2>/dev/null)" = "$(stat -c %s "$log/exp/$idx")" ] || { rm -f "$b.d.$idx"; continue; } ;;
+		esac
+		if ! cmp -s "$b.d.$idx" "$log/exp/$idx"; then res=FAIL why="$why ${how:+back-with-wrong-}lost:$path@$(basename $img)"; fi
 		rm -f "$b.d.$idx"
 	done < "$b.mk"
 done
 echo "$res $(basename $b) $(grep '^#' $b.mk | cut -c3-)$why"
-# failures move out of the generator's way, it only counts images still waiting for a checker
-if [ $res = ok ]; then rm -f "$b".*; else mkdir -p "$(dirname "$b")/../fail"; mv "$b".* "$(dirname "$b")/../fail/"; fi
+# failures move out of the generator's way, it only counts images still waiting for a checker. A bad kext fails
+# hundreds of times, so only the first few keep their images
+f="$(dirname "$b")/../fail"
+if [ $res = ok ]; then rm -f "$b".*; else
+	mkdir -p "$f"
+	[ "$(ls "$f" | grep -c '\.k\.img$')" -lt 4 ] || rm -f "$b".img "$b".k.img
+	mv "$b".* "$f/"
+fi

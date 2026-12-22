@@ -191,6 +191,7 @@ void host_lat(int op, unsigned long long us)
 	if (nlat[op] < LMAX) lat[op][nlat[op]++] = us;
 	pthread_mutex_unlock(&lmtx);
 }
+void host_stat(const char *name, unsigned long long v) { printf("%s %llu\n", name, v); }
 static int cmpu(const void *a, const void *b) { unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b; return x < y ? -1 : x > y; }
 extern unsigned long long kpi_max_hold;
 extern int kpi_trace_holds;
@@ -248,7 +249,11 @@ static int cmd_run(int argc, char **argv)
 	load(img);
 	kpi_trace_holds = getenv("E4H_TRACE") != NULL;
 	{ extern int kpi_fastzero; kpi_fastzero = getenv("E4H_FASTZERO") != NULL; }
-	recording = 1;
+	// E4H_LOAD=reuse deletes durable files while new ones are written, E4H_FULL=PCT fills the disk first
+	{ extern int kpi_load, kpi_full_pct; const char *l = getenv("E4H_LOAD"), *u = getenv("E4H_FULL");
+	  kpi_load = l == NULL ? 0 : !strcmp(l, "reuse") ? 1 : !strcmp(l, "split") ? 2 : !strcmp(l, "churn") ? 3 : 0; kpi_full_pct = u ? atoi(u) : 0; }
+	{ extern int kpi_fail_commit; const char *n = getenv("E4H_FAILCOMMIT"); kpi_fail_commit = n ? atoi(n) : 0; }
+	recording = getenv("E4H_NORECORD") == NULL;
 	e = kpi_run(unmount ? 2 : 0, writers, ops);
 	recording = 0;
 	lat_report();
@@ -308,6 +313,17 @@ static void throttle(const char *out, int max)
 		if (n < max) return;
 		usleep(50000);
 	}
+}
+
+// "" if the durable file of marker m must still be there after event n, "-" if its removal had
+// started by then (gone or intact), "~" if its replacement had (another size or intact)
+static const char *gone(size_t m, size_t n)
+{
+	size_t i;
+	for (i = m + 1; i <= n; i++)
+		if (evs[i].kind == EV_M && (evs[i].name[0] == '-' || evs[i].name[0] == '~') && !strcmp(evs[i].name + 1, evs[m].name))
+			return evs[i].name[0] == '-' ? "-" : "~";
+	return "";
 }
 
 /* crash after event N: durable = writes before the last flush <= N, plus a chosen
@@ -385,7 +401,7 @@ static int cmd_crash(int argc, char **argv)
 			snprintf(p, sizeof(p), "%s/c%06zu_%d.mk", out, N, t);
 			mf = fopen(p, "w");
 			for (i = 0; i <= N; i++)
-				if (evs[i].kind == EV_M && evs[i].name[0] == '/') fprintf(mf, "%zu %s\n", i, evs[i].name);
+				if (evs[i].kind == EV_M && evs[i].name[0] == '/') fprintf(mf, "%zu%s %s\n", i, gone(i, N), evs[i].name);
 			fprintf(mf, "# point %zu volatile %zu kept %zu\n", N, nvol, kept);
 			fclose(mf);
 			printf("%s/c%06zu_%d\n", out, N, t);

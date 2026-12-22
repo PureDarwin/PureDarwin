@@ -31,6 +31,7 @@ void  host_dev_flush(void);
 void *host_io(int kind, unsigned long long off, void *buf, unsigned len, int fast);
 void  host_io_wait(void *r);
 void  host_marker(const char *name, const void *data, unsigned len);
+void  host_stat(const char *name, unsigned long long v);
 void  host_lat(int op, unsigned long long us);
 unsigned host_rand(void);
 #endif
