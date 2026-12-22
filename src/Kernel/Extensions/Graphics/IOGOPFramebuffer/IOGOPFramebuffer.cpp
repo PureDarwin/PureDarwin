@@ -362,6 +362,9 @@ gop_drm_driver(IOPCIDevice *pci)
         PE_parse_boot_argn("pdnouveau", &on, sizeof(on));
         if (!on)
             return NULL;
+        // PDDRMnouveau leaves Turing and later alone unless pdnouveau=2
+        if (on < 2 && pci->configRead16(kIOPCIConfigDeviceID) >= 0x1e00)
+            return NULL;
         boot0 = nvidia_boot0(pci);
         if (!nouveau_supports(boot0, &chipset)) {
             IOLog("IOGOPFramebuffer: nvidia gpu %04x:%04x (boot0 0x%08x, chipset 0x%x) is not one nouveau "

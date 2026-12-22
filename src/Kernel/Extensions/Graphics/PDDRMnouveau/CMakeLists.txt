@@ -100,9 +100,10 @@ add_fbsdkpi_driver(PDDRMnouveau
     XNU_SOURCES ${nvxnu} "${CMAKE_CURRENT_SOURCE_DIR}/pstate_sysctl.cpp"
 )
 
-# nouveau attaches only when asked to with the pdnouveau=1 boot-arg
+# nouveau attaches only when asked to with the pdnouveau=1 boot-arg, to Turing (0x1e02) and later only with =2
 # its own framebuffer and presenter class names, so it shares the aux KC with amdgpu and i915
 target_compile_definitions(PDDRMnouveau.kext PRIVATE PDDRM_OPT_IN_BOOTARG="pdnouveau"
+    PDDRM_NV_GSP_FIRST_ID=0x1e00
     PDDRMFramebuffer=PDDRMFramebufferNV PDDRMPresenter=PDDRMPresenterNV PDDRMModeClient=PDDRMModeClientNV)
 target_include_directories(PDDRMnouveau.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Platform/IOACPIFamily/include"

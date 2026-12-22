@@ -142,6 +142,15 @@ PDFBSD_CLASS::probe(IOService *provider, SInt32 *score)
 			pci->setProperty("PDDRMStatus", "probe declined by the boot-arg " PDDRM_GATE_BOOTARG);
 		return NULL;
 	}
+#ifdef PDDRM_NV_GSP_FIRST_ID
+	// Turing and later start through the GSP firmware, which panicked on an RTX 4000, so they need =2
+	if (on < 2 && pci != NULL && pci->configRead16(kIOPCIConfigDeviceID) >= PDDRM_NV_GSP_FIRST_ID) {
+		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": not attaching to %04x, it needs GSP firmware, boot with %s=2 to try it\n",
+			pci->configRead16(kIOPCIConfigDeviceID), PDDRM_GATE_BOOTARG);
+		pci->setProperty("PDDRMStatus", "probe declined: a GSP card needs the boot-arg " PDDRM_GATE_BOOTARG "=2");
+		return NULL;
+	}
+#endif
 	return IOService::probe(provider, score);
 }
 #endif
