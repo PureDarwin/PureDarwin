@@ -10,6 +10,11 @@
 OSDefineMetaClassAndStructors(AppleUSBEHCI, IOUSBControllerV3)
 
 #define kAssignedAddrKey "assigned-addresses"
+
+// an inactive qTD in the async queue head's page. The bulk qTDs name it as their alternate, so the
+// queue stops at a short packet instead of filling the next qTD from the message after it
+#define kEHCIStopQTDOffset 2048U
+
 #define EHCI_MMIO32_FALLBACK_BASE 0xF1000000ULL
 
 static void
@@ -473,6 +478,10 @@ bool AppleUSBEHCI::setupAsyncSchedule(void)
         return false;
     _asyncQHPhys = (USBPhysicalAddress32)_asyncQHMem->getPhysicalAddress();
     bzero(_asyncQH, kEHCIPageSize);
+    EHCIGeneralTransferDescriptorSharedPtr stop =
+        (EHCIGeneralTransferDescriptorSharedPtr)((UInt8 *)_asyncQH + kEHCIStopQTDOffset);
+    stop->nextTD = HostToUSBLong(kEHCIqTDTerminate);
+    stop->altTD = HostToUSBLong(kEHCIqTDTerminate);
 
     _qTDMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryUnshared | kIODirectionInOut, kEHCIPageSize,
@@ -984,7 +993,6 @@ IOReturn AppleUSBEHCI::waitForBulkChain(const UInt32 *tdIndex, const UInt32 *tdL
         UInt32 moved = 0;
         bool halted = false;
         bool done = false;
-        bool shortPacket = false;
 
         if (USBToHostLong(_asyncQH->qTDFlags) & kEHCIqTDStatusHalted) {
             for (UInt32 i = 0; i < count; i++) {
@@ -1006,9 +1014,6 @@ IOReturn AppleUSBEHCI::waitForBulkChain(const UInt32 *tdIndex, const UInt32 *tdL
             UInt32 token = USBToHostLong(td->flags);
 
             if (token & kEHCIqTDStatusActive) {
-                // Everything ahead of this qTD is untouched, so a short packet
-                // on the qTD just behind it is what stopped the queue.
-                done = shortPacket;
                 break;
             }
 
@@ -1020,10 +1025,11 @@ IOReturn AppleUSBEHCI::waitForBulkChain(const UInt32 *tdIndex, const UInt32 *tdL
                 done = true;
                 break;
             }
-            if (remaining)
-                shortPacket = true;
-            if (i == count - 1)
+            // a short packet ends the transfer, the qTDs behind it stay untouched
+            if (remaining || i == count - 1) {
                 done = true;
+                break;
+            }
         }
 
         if (done) {
@@ -1131,7 +1137,7 @@ bool AppleUSBEHCI::buildDirectChain(IOMemoryDescriptor *buffer, UInt32 length, U
             EHCIGeneralTransferDescriptorSharedPtr qtd = qTDAt(n);
             bzero(qtd, sizeof(*qtd));
             qtd->nextTD = HostToUSBLong(last ? kEHCIqTDTerminate : qTDPhys(n + 1));
-            qtd->altTD = HostToUSBLong(kEHCIqTDTerminate);
+            qtd->altTD = HostToUSBLong(_asyncQHPhys + kEHCIStopQTDOffset);
             UInt32 pages = ((ptr[0] & 0xfffU) + bytes + 0xfffU) >> 12;
             for (UInt32 p = 0; p < pages && p < 5; p++)
                 qtd->bufferPtr[p] = HostToUSBLong(ptr[p]);
@@ -1221,6 +1227,7 @@ IOReturn AppleUSBEHCI::bulkTransfer(IOMemoryDescriptor *buffer, USBDeviceAddress
             fillQTD(qTDAt(i), last ? 0 : qTDPhys(i + 1),
                     isWrite ? kEHCIqTDPIDOut : kEHCIqTDPIDIn, 0,
                     dataPhys + offset, chunk, last);
+            qTDAt(i)->altTD = HostToUSBLong(_asyncQHPhys + kEHCIStopQTDOffset);
             offset += chunk;
         }
     }
