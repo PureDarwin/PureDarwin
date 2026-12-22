@@ -422,7 +422,8 @@ class VM:
                 buf += d
                 continue
             # a second with nothing new, so whatever is last on the line is waiting for an answer
-            tail = re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(B", b"", buf.replace(b"\r", b"")).rstrip()
+            # zsh pads its prompt with NULs on some consoles, they would hide the prompt's last character
+            tail = re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\(B", b"", buf.replace(b"\r", b"").replace(b"\0", b"")).rstrip()
             buf = b""
             if tail.endswith(b"login:"):
                 self.sock.sendall(b"user\n")
