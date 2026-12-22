@@ -417,7 +417,12 @@ void PrebuiltLoader::map(Diagnostics& diag, RuntimeState& state, const LoadOptio
     }
 
     // add to `state.loaded` but avoid duplicates with inserted dyld cache dylibs
+#if __PUREDARWIN__
+    // libobjc counts as inserted in every process, see loadInsertedLibraries()
+    {
+#else
     if ( state.config.pathOverrides.hasInsertedDylibs() ) {
+#endif
         for (const Loader* ldr : state.loaded) {
             if ( ldr == this )
                 return;

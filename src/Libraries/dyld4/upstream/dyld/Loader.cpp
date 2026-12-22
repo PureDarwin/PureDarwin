@@ -116,6 +116,34 @@ using mach_o::ChainedFixups;
 
 namespace dyld4 {
 
+#if BUILDING_DYLD
+// PureDarwin: the dylib at path is the one the cache holds at index, by the UUID in its load commands
+static bool pdOnDiskIsCachedDylib(RuntimeState& state, const char* path, uint32_t index)
+{
+    uint64_t mtime;
+    uint64_t inode;
+    const Header* cached = (const Header*)state.config.dyldCache.addr->getIndexedImageEntry(index, mtime, inode);
+    uuid_t want;
+    if ( (cached == nullptr) || !cached->getUuid(want) )
+        return false;
+    int fd = ::open(path, O_RDONLY, 0);
+    if ( fd == -1 )
+        return false;
+    bool same = false;
+    uint8_t page[4096];
+    ssize_t n = ::pread(fd, page, sizeof(page), 0);
+    const mach_header_64* mh = (const mach_header_64*)page;
+    if ( (n >= (ssize_t)sizeof(mach_header_64)) && (mh->magic == MH_MAGIC_64) && (sizeof(mach_header_64) + mh->sizeofcmds <= (size_t)n) ) {
+        uuid_t have;
+        if ( ((const Header*)mh)->getUuid(have) )
+            same = (memcmp(have, want, sizeof(uuid_t)) == 0);
+    }
+    ::close(fd);
+    return same;
+}
+#endif
+
+
 Loader::InitialOptions::InitialOptions()
     : inDyldCache(false)
     , hasObjc(false)
@@ -974,6 +1002,14 @@ const Loader* Loader::getLoader(Diagnostics& diag, RuntimeState& state, const ch
                                 if ( possiblePathHasFileOnDisk || !ProcessConfig::PathOverrides::isOnDiskOnlyType(type) )
                                     possiblePathIsInDyldCache = state.config.dyldCache.indexOfPath(possiblePath, dylibInCacheIndex);
                                 possiblePathOverridesCache = possiblePathHasFileOnDisk && (originalPathIsInDyldCache || possiblePathIsInDyldCache);
+#if BUILDING_DYLD
+                                // PureDarwin: a locally built cache keeps its dylibs on disk, so every one of them
+                                // would count as a root. Only one that is not the build the cache holds is
+                                if ( possiblePathOverridesCache && possiblePathIsInDyldCache && pdOnDiskIsCachedDylib(state, possiblePath, dylibInCacheIndex) ) {
+                                    possiblePathOverridesCache = false;
+                                    possiblePathHasFileOnDisk  = false;
+                                }
+#endif
                                 // rdar://121937452 (hardened apps cannot have libSystem overridden)
                                 if ( possiblePathOverridesCache && !state.config.security.allowLibSystemOverrides && ProcessConfig::DyldCache::isProtectedLibSystemPath(loadPath) ) {
                                     possiblePathOverridesCache = false;

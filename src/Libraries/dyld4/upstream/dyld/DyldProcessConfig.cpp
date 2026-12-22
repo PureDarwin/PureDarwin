@@ -59,6 +59,10 @@
 
 
 #include <string_view>
+#if BUILDING_DYLD && __x86_64__ && !TARGET_OS_SIMULATOR
+  #include <fcntl.h>
+  #include <unistd.h>
+#endif
 
 #if !TARGET_OS_EXCLAVEKIT
 #if  BUILDING_DYLD && !TARGET_OS_SIMULATOR
@@ -1401,6 +1405,23 @@ ProcessConfig::DyldCache::DyldCache(Process& process, const Security& security, 
         if ( !isSimHost ) {
             syscall.getDyldCache(opts, loadInfo);
         }
+#if BUILDING_DYLD && __x86_64__ && !TARGET_OS_SIMULATOR
+        // PureDarwin: a system update switches the cache on disk while the one booted with stays mapped. Its dylibs
+        // are the old generation's, so a process started after the switch loads everything from disk until the next
+        // boot rather than mix the two
+        if ( loadInfo.loadAddress != nullptr ) {
+            bool same = false;
+            int fd = ::open("/System/Library/dyld/dyld_shared_cache_x86_64", O_RDONLY, 0);
+            if ( fd != -1 ) {
+                dyld_cache_header onDisk;
+                same = (::pread(fd, &onDisk, sizeof(onDisk), 0) == (ssize_t)sizeof(onDisk))
+                    && (memcmp(onDisk.uuid, loadInfo.loadAddress->header.uuid, sizeof(onDisk.uuid)) == 0);
+                ::close(fd);
+            }
+            if ( !same )
+                loadInfo.loadAddress = nullptr;
+        }
+#endif
 
         if ( loadInfo.loadAddress != nullptr ) {
 #if TARGET_OS_EXCLAVEKIT
@@ -1474,7 +1495,10 @@ ProcessConfig::DyldCache::DyldCache(Process& process, const Security& security, 
 
 #if !TARGET_OS_EXCLAVEKIT
 #if BUILDING_DYLD
-#if TARGET_OS_OSX
+#if __PUREDARWIN__
+            // no shortcut from launchd's scan for roots at boot: an update can bring the first cache to a system
+            // that booted without one, and every cached dylib is a file that can be replaced
+#elif TARGET_OS_OSX
             // On macOS, we scan for roots at boot.  This is only done in PID 1, so we can only use
             // this result on the shared cache mapped at that point, not driverKit/Rosetta
             if ( !process.commPage.bootVolumeWritable

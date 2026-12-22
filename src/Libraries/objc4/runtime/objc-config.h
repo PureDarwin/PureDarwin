@@ -279,6 +279,7 @@
 // offset to a selector. When set to 0, small methods in the shared
 // cache have the same format as other small methods, with an offset
 // to a selref.
-#define CONFIG_SHARED_CACHE_RELATIVE_DIRECT_SELECTORS 1
+// PureDarwin: 0, its cache builder leaves the ObjC metadata as the dylibs have it
+#define CONFIG_SHARED_CACHE_RELATIVE_DIRECT_SELECTORS 0
 
 #endif
