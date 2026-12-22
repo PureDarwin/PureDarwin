@@ -185,6 +185,10 @@ let
     find $fw -name '*-570.*' -delete
     find $fw -name '*.zst' -exec ${pkgs.zstd}/bin/zstd -dq --rm {} \;
     find $fw -name '*.xz' -exec ${pkgs.xz}/bin/xz -dq {} \;
+    # the chips of a family share most images, 400 MB of repeats: each is kept once, the others link to it
+    (cd $fw && find . -type f -exec sha256sum {} + | sort) | while read -r sum f; do
+      if [ "$sum" = "''${prev-}" ]; then ln -srf "$fw/$first" "$fw/$f"; else prev=$sum first=$f; fi
+    done
     cp ${pkgs.linux-firmware.src}/LICENCE.nvidia $fw/LICENCE.nvidia 2>/dev/null || \
       cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.nvidia $fw/LICENCE.nvidia
   '';
@@ -194,7 +198,7 @@ let
   # the gm20b slice of it for the jetson tx1's ramdisk, which has no room for the gsp images
   nouveauFirmwareGm20b = pkgs.runCommand "puredarwin-nouveau-firmware-gm20b" { } ''
     mkdir -p $out/Library/Firmware/nvidia
-    cp -r ${nouveauFirmware}/Library/Firmware/nvidia/gm20b $out/Library/Firmware/nvidia/
+    cp -rL ${nouveauFirmware}/Library/Firmware/nvidia/gm20b $out/Library/Firmware/nvidia/
     cp ${nouveauFirmware}/Library/Firmware/nvidia/LICENCE.nvidia $out/Library/Firmware/nvidia/
   '';
   # the tegra210 xusb falcon image PDTegraXUSB loads, under the same nvidia licence as gm20b
