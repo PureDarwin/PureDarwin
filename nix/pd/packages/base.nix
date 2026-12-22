@@ -341,6 +341,9 @@
   gzip = callPackage ../../pkgs/base/gzip.nix {
     appleSdk = pkgs.appleSdk;
   };
+  patch = callPackage ../../pkgs/base/patch.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   less = callPackage ../../pkgs/base/less.nix {
     less = pkgs.less;
     appleSdk = pkgs.appleSdk;

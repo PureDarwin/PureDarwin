@@ -400,6 +400,7 @@ let
     openrsync = pd.openrsync;
     mtree = pd.mtree;
     gzip = pd.gzip;
+    patch = pd.patch;
     bmake = pd.bmake;
     gnumake = pd.gnumake;
     ninja = pd.ninja;
