@@ -8085,8 +8085,8 @@ fail:
 #define APFS_SM_STRUCT_SIZE 0x9d8U
 #define APFS_SM_FQ_SIZE 40U                 // spaceman_free_queue_t
 
-// checkpoint areas and free-queue node limits newfs_apfs (macOS 26.6) chose at these sizes.
-// between rows the smaller row applies
+// checkpoint areas and baseline free-queue node limits newfs_apfs (macOS 26.6) chose at these sizes.
+// between rows, free-queue limits and xp_data_blocks are adjusted for the exact block_count below
 static const struct mkc_row {
     uint64_t blocks;
     uint32_t desc, data;
@@ -8158,6 +8158,20 @@ static void mkc_setbits(uint8_t *bm, uint64_t first, uint64_t n)
         bm[k >> 3] |= (uint8_t)(1U << (k & 7));
 }
 
+static uint16_t mkc_fq_limit(uint64_t count, uint64_t div, uint16_t cap)
+{
+    uint64_t n = (count + div - 1) / div;
+
+    if (n == 0)
+        n = 1;
+    else if (n == 2)
+        // a split B-tree needs at least 1 root + 2 leaves
+        n = 3;
+    if (cap != 0 && n > cap)
+        n = cap;
+    return (uint16_t)n;
+}
+
 int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     const uint8_t uuid[16])
 {
@@ -8165,10 +8179,15 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     const uint32_t cpcib = (uint32_t)((bs - sizeof(struct apfs_chunk_info_block)) /
         sizeof(struct apfs_chunk_info));
     const uint32_t addr_off = APFS_SM_STRUCT_SIZE + 8 + 8 + 2 * APFS_IP_BM_BLOCKS;
+    // free-queue B-tree leaf capacity: 16B key + 8B val + 4B kvoff = 28B per entry
+    const uint64_t fq_epn = (bs - sizeof(struct apfs_btree_node_phys) -
+        sizeof(struct apfs_btree_info)) / 28U;
     const struct mkc_row *row = NULL;
     struct apfsrw *fs = NULL;
-    uint64_t chunks, cibs, ip_blocks, used_chunks, used, c;
+    uint64_t chunks, cibs, ip_blocks, used_chunks, used, c, main_div;
     uint64_t data_base, ipbm_base, ip_base, omap, max_fs;
+    uint32_t xp_data_blocks;
+    uint16_t fq_ip, fq_main;
     uint8_t *b = NULL;
     size_t i;
     int err;
@@ -8184,8 +8203,18 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     chunks = (block_count + bpc - 1) / bpc;
     cibs = (chunks + cpcib - 1) / cpcib;
     ip_blocks = 3 * (chunks + cibs);
+    // Match newfs_apfs free-queue node limits for arbitrary block counts
+    main_div = block_count < 262144ULL ? (32ULL * fq_epn) :
+        (block_count < 1048576ULL ? (16ULL * fq_epn) : (8ULL * fq_epn));
+    fq_main = mkc_fq_limit(block_count, main_div, 512);
+    fq_ip = mkc_fq_limit(ip_blocks, 8ULL * fq_epn, 0);
+    xp_data_blocks = row->data;
+    if (fq_main > row->fq_main)
+        xp_data_blocks += 4U * (uint32_t)(fq_main - row->fq_main);
+    if (fq_ip > row->fq_ip)
+        xp_data_blocks += 4U * (uint32_t)(fq_ip - row->fq_ip);
     data_base = 1 + row->desc;
-    ipbm_base = data_base + row->data;
+    ipbm_base = data_base + xp_data_blocks;
     ip_base = ipbm_base + APFS_IP_BM_BLOCKS;
     omap = ip_base + ip_blocks;
     used = omap + 2;
@@ -8306,8 +8335,8 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr64(&sm->sm_ip_bm_base, ipbm_base);
         wr64(&sm->sm_ip_base, ip_base);
         // free queues start empty, their trees are made on first use
-        wr16(sm->sm_fq + 24, row->fq_ip);
-        wr16(sm->sm_fq + APFS_SM_FQ_SIZE + 24, row->fq_main);
+        wr16(sm->sm_fq + 24, fq_ip);
+        wr16(sm->sm_fq + APFS_SM_FQ_SIZE + 24, fq_main);
         // bitmap slot 0 is live (xid 1), 1..15 are chained free
         wr16(&sm->sm_ip_bm_free_head, 1);
         wr16(&sm->sm_ip_bm_free_tail, APFS_IP_BM_BLOCKS - 1);
@@ -8371,7 +8400,7 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr64(&nx->nx_next_oid, APFS_OID_REAPER + 1);
         wr64(&nx->nx_next_xid, 2);
         wr32(&nx->nx_xp_desc_blocks, row->desc);
-        wr32(&nx->nx_xp_data_blocks, row->data);
+        wr32(&nx->nx_xp_data_blocks, xp_data_blocks);
         wr64(&nx->nx_xp_desc_base, 1);
         wr64(&nx->nx_xp_data_base, data_base);
         wr32(&nx->nx_xp_desc_next, 2);
@@ -8386,7 +8415,7 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr32(&nx->nx_max_file_systems, (uint32_t)max_fs);
         // min_block_count is the main free-queue limit up to 128 MiB, NX_EPH_MIN_BLOCK_COUNT above
         wr64(b + APFS_NX_EPH_INFO_OFF,
-            ((uint64_t)(block_count > 32768 ? 8 : row->fq_main) << 32) | (4U << 16) | 1U);
+            ((uint64_t)(block_count > 32768 ? 8 : fq_main) << 32) | (4U << 16) | 1U);
         seal_object(fs, b);
         err = write_block(fs, 2, b);
         if (err == APFSRW_OK && apfsrw_sync(fs) != 0)
