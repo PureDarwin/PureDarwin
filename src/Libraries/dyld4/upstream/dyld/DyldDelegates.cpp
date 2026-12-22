@@ -248,6 +248,24 @@ bool SyscallDelegate::isTranslated() const
 #endif
 }
 
+#if BUILDING_DYLD
+// PureDarwin: the store layout reaches the system's files through links into /nix/store, so F_GETPATH names the
+// store. Name the file by its path without the store entry, as a copied root would, when that path still reaches
+// the same file
+static void pdStoreLogicalPath(char path[])
+{
+    if ( strncmp(path, "/nix/store/", 11) != 0 )
+        return;
+    const char* rest = strchr(path + 11, '/');
+    if ( rest == nullptr )
+        return;
+    struct stat a;
+    struct stat b;
+    if ( (::stat(path, &a) == 0) && (::stat(rest, &b) == 0) && (a.st_dev == b.st_dev) && (a.st_ino == b.st_ino) )
+        memmove(path, rest, strlen(rest) + 1);
+}
+#endif
+
 bool SyscallDelegate::getCWD(char path[PATH_MAX]) const
 {
 #if !BUILDING_UNIT_TESTS
@@ -590,6 +608,8 @@ bool SyscallDelegate::realpath(const char* input, char output[1024]) const
         // path is actual file, use F_GETPATH
         bool success = (fcntl(fd, F_GETPATH, output) == 0);
         ::close(fd);
+        if ( success )
+            pdStoreLogicalPath(output);
         return success;
     }
     // no such file, try realpath()ing the directory part, then add back leaf part
@@ -612,6 +632,7 @@ bool SyscallDelegate::realpath(const char* input, char output[1024]) const
     bool success = (fcntl(fd, F_GETPATH, output) == 0);
     ::close(fd);
     if ( success ) {
+        pdStoreLogicalPath(output);
         strlcat(output, "/", PATH_MAX);
         strlcat(output, leaf, PATH_MAX);
         return true;
@@ -631,6 +652,8 @@ bool SyscallDelegate::realpathdir(const char* dirPath, char output[1024]) const
     // use F_GETPATH to get real dir path
     bool success = (::fcntl(fd, F_GETPATH, output) == 0);
     ::close(fd);
+    if ( success )
+        pdStoreLogicalPath(output);
     return success;
 #else
     return false; // FIXME
@@ -939,6 +962,8 @@ bool SyscallDelegate::getpath(int fd, char realerPath[]) const
 {
 #if BUILDING_DYLD
     bool success = (::fcntl(fd, F_GETPATH, realerPath) == 0);
+    if ( success )
+        pdStoreLogicalPath(realerPath);
     return success;
 #elif BUILDING_CLOSURE_UTIL || BUILDING_SHARED_CACHE_UTIL
     if ( _overlayPath != nullptr ) {

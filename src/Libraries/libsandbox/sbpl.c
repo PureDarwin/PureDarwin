@@ -2937,10 +2937,28 @@ compile_system_rules(struct compiler *c)
 	    "(allow file-write-data (regex #\"^/dev/dri/renderD[0-9]+$\"))"
 	    // libdrm-virtgpu's Venus device node: Mesa opens it and the shim knows the fd, without it Venus finds no GPU
 	    "(allow file-read* file-write-data (literal \"/dev/null\"))";
+	// the store layout reaches the system's files through links into /nix/store by way of /run/current-system,
+	// and resolving a path reads every link on the way: the generation's own links, and the system's entries in
+	// the folders it shares with people (activate.sh's merged), each one a link. Metadata only, so a profile
+	// written for a copied root still reads what it names
+	static const char links[] =
+	    "(allow file-read-metadata (literal \"/run\") (literal \"/run/current-system\") (literal \"/nix\")"
+	    " (literal \"/nix/store\") (regex #\"^/nix/store/[^/]*-puredarwin-system-[^/]*$\")"
+	    " (regex #\"^/nix/store/[^/]*-puredarwin-system-[^/]*/sw$\")"
+	    " (regex #\"^/nix/store/[^/]*-puredarwin-system-[^/]*/dyld$\"))"
+	    "(allow file-read-metadata (require-all (vnode-type SYMLINK) (require-any"
+	    " (regex #\"^/[^/]*$\") (regex #\"^/System/[^/]*$\") (regex #\"^/System/Library/[^/]*$\")"
+	    " (regex #\"^/usr/[^/]*$\") (regex #\"^/usr/bin/[^/]*$\") (regex #\"^/usr/local/[^/]*$\")"
+	    " (regex #\"^/usr/local/[^/]*/[^/]*$\") (regex #\"^/Applications/[^/]*$\")"
+	    " (regex #\"^/Applications/Utilities/[^/]*$\") (regex #\"^/Library/[^/]*$\")"
+	    " (regex #\"^/Library/Firmware/[^/]*$\"))))";
 	const char *home = getenv("HOME");
 	char *user = NULL;
 
 	compile_source(c, rules, "pd-system", 0);
+	if (!c->failed) {
+		compile_source(c, links, "pd-system", 0);
+	}
 	// IOSurface IDs and ports cross processes through iosurfaced, where macOS has the IOSurfaceRoot user client
 	// every process may open. Only where the profile filters lookups already: a first mach rule would start
 	// enforcing them for a profile that never named one

@@ -32,6 +32,7 @@
 #include <sys/resource.h>
 #include <sys/process_policy.h>
 #include <sys/event.h>
+#include <sys/stat.h>
 #include <mach/message.h>
 
 #include "libproc_internal.h"
@@ -252,6 +253,37 @@ proc_kmsgbuf(void * buffer, uint32_t  buffersize)
 	return retval;
 }
 
+/*
+ * PureDarwin: the store layout reaches the system's programs through links into /nix/store, so the kernel names
+ * the store. Name the program by its path without the store entry, as a copied root would, when that path still
+ * reaches the same file. No libc here, so the string work is done by hand
+ */
+static void
+pd_store_logical_path(char *path)
+{
+	static const char store[] = "/nix/store/";
+	const char *rest;
+	struct stat a, b;
+	size_t i;
+	int saved = errno;
+
+	for (i = 0; i < sizeof(store) - 1; i++) {
+		if (path[i] != store[i]) {
+			return;
+		}
+	}
+	for (rest = path + i; *rest != '\0' && *rest != '/'; rest++) {
+	}
+	if (*rest == '/' && stat(path, &a) == 0 && stat(rest, &b) == 0 &&
+	    a.st_dev == b.st_dev && a.st_ino == b.st_ino) {
+		for (i = 0; rest[i] != '\0'; i++) {
+			path[i] = rest[i];
+		}
+		path[i] = '\0';
+	}
+	errno = saved;
+}
+
 int
 proc_pidpath(int pid, void * buffer, uint32_t  buffersize)
 {
@@ -268,6 +300,7 @@ proc_pidpath(int pid, void * buffer, uint32_t  buffersize)
 
 	retval = __proc_info(PROC_INFO_CALL_PIDINFO, pid, PROC_PIDPATHINFO, (uint64_t)0, buffer, buffersize);
 	if (retval != -1) {
+		pd_store_logical_path(buffer);
 		len = (int)strlen(buffer);
 		return len;
 	}

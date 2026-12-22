@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -23,13 +24,28 @@ static CFStringRef cfstr(const char *s)
     return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
 }
 
+// the store layout reaches the system's files through links into /nix/store, so a real path names the store.
+// Name the file by its path without the store entry when that path still reaches the same file
+static void storeLogicalPath(char *path)
+{
+    struct stat a, b;
+    const char *rest;
+
+    if (strncmp(path, "/nix/store/", 11) != 0 || (rest = strchr(path + 11, '/')) == NULL)
+        return;
+    if (stat(path, &a) == 0 && stat(rest, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        memmove(path, rest, strlen(rest) + 1);
+}
+
 // an app by path, by bundle name with or without .app, or by display name
 static CFURLRef findApp(const char *name)
 {
     char real[PATH_MAX];
 
-    if ((strchr(name, '/') != NULL || access(name, F_OK) == 0) && realpath(name, real) != NULL)
+    if ((strchr(name, '/') != NULL || access(name, F_OK) == 0) && realpath(name, real) != NULL) {
+        storeLogicalPath(real);
         return fileURL(real, true);
+    }
 
     CFStringRef want = cfstr(name);
     CFArrayRef apps = LSCopyAllApplicationURLs();
@@ -74,6 +90,7 @@ static CFURLRef itemURL(const char *arg)
         fprintf(stderr, "The file %s does not exist.\n", arg);
         return NULL;
     }
+    storeLogicalPath(real);
     return fileURL(real, false);
 }
 
