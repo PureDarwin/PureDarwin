@@ -1515,11 +1515,10 @@ ext4_ext_grow_root(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode,
 /*
  * Give an extents inode a valid, empty extent tree.
  *
- * ext4_inode_free_extents() deliberately zeroes i_block when it releases the
- * last extent, and ext4_inode_append_extent() re-initialises the header on its
- * next call - so any path that grows a file *without* allocating a block (a
- * sparse ftruncate) has to do it itself, or the inode is left with a zeroed
- * header that ext4_bmap() rightly refuses ("bad extent magic 0x0").
+ * ext4_inode_append_extent() re-initialises a zeroed header on its next call,
+ * but any path that grows a file *without* allocating a block (a sparse
+ * ftruncate) has to do it itself, or the inode is left with a zeroed header
+ * that ext4_bmap() rightly refuses ("bad extent magic 0x0").
  */
 void
 ext4_inode_init_extent_header(struct ext4_inode *inode)
@@ -1741,8 +1740,8 @@ ext4_inode_free_extents(struct ext4mount *emp, struct ext4_inode *inode)
 	if ((le32(inode->i_flags) & EXT4_EXTENTS_FL) == 0)
 		return 0;
 	/*
-	 * magic == 0 means this inode's extents were already freed (this
-	 * function itself zeroes i_block on the way out, below). Callers can
+	 * magic == 0 means this inode's extents were already freed by a kext
+	 * that zeroed i_block on the way out, an empty tree now. Callers can
 	 * legitimately reach here twice for the same inode - e.g.
 	 * ext4_vnop_remove()'s stale-vnode fallback racing the primary
 	 * ext4_drop_inode() path - so treat "already empty" as success
@@ -1758,7 +1757,9 @@ ext4_inode_free_extents(struct ext4mount *emp, struct ext4_inode *inode)
 	if (error)
 		return error;
 
+	// an empty tree, not zeroes: e2fsck takes an inode table block with many of those for garbage
 	memset(inode->i_block, 0, sizeof(inode->i_block));
+	ext4_inode_init_extent_header(inode);
 	inode->i_blocks_lo = 0;
 	inode->i_size_lo = 0;
 	inode->i_size_high = 0;
