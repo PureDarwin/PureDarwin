@@ -33,7 +33,8 @@ static const char *pdinstallPath(void)
 #define HEAD_H 52
 #define BAR_H 54
 #define PAD 22
-#define MIN_FREE 8000000000ULL
+// 8 GiB as pdinstall counts them, and what aligning the partition takes
+#define MIN_FREE ((8ULL << 30) + (2ULL << 20))
 #define ESP_BYTES (300ULL << 20)
 
 static NSColor *rgba(int r, int g, int b, CGFloat a)
@@ -1291,7 +1292,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         if (_error)
             [NSApp terminate:self];
         else
-            execl("/sbin/reboot", "reboot", (char *)NULL);
+            execl("/bin/shutdown", "shutdown", "-r", (char *)NULL);
         break;
     default:
         _step++;

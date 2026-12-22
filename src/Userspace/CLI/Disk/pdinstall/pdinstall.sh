@@ -24,9 +24,10 @@ run() {
 }
 
 cleanup() {
-	umount "$BOOTESP" 2>/dev/null
-	umount "$ESP" 2>/dev/null
-	umount "$TARGET" 2>/dev/null
+	# the folder goes with the mount, an empty one in /Volumes is a disk on the desktop
+	for m in "$BOOTESP" "$ESP" "$TARGET"; do
+		umount "$m" 2>/dev/null && rmdir "$m"
+	done
 }
 
 usage() {

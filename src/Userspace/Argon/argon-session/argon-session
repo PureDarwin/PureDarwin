@@ -63,9 +63,15 @@ while [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     sleep 1
 done
 
+# the install drive and ISO carry this file. Nobody has an account there yet and writing disks takes root, so they
+# open the installer in this root session without a login. Only root can make a file in /, and pdinstall leaves it off
+# the system it installs, which asks for its accounts as always
+installer="/Applications/Install PureDarwin.app/Contents/MacOS/Installer"
+[ -f /.pd-install-media ] && [ -x "$installer" ] || installer=
+
 # with local accounts the screen asks who is there, the compositor stays up across logins
 loginwindow=/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
-if [ -s /var/db/dslocal/nodes/Default/users.passwd ] && [ -x "$loginwindow" ]; then
+if [ -z "$installer" ] && [ -s /var/db/dslocal/nodes/Default/users.passwd ] && [ -x "$loginwindow" ]; then
     while kill -0 $compositor 2>/dev/null; do
         "$loginwindow"
         echo "argon-session: loginwindow exited with status $?" >&2
@@ -107,17 +113,14 @@ menubar=$!
 keep /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder -desktop &
 finder=$!
 
-if [ $# -eq 0 ]; then
+if [ -n "$installer" ]; then
+    # Terminal is in the Dock
+    set -- "$installer"
+elif [ $# -eq 0 ]; then
     set -- /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
 fi
 # the first app is only the opening window, quitting it must leave the desktop running
 "$@" &
-
-# the install drive opens the installer too
-installer="/Applications/Install PureDarwin.app/Contents/MacOS/Installer"
-if [ -f /.pd-install-media ] && [ -x "$installer" ]; then
-    "$installer" &
-fi
 
 wait $compositor
 kill $menubar $dock $pddecor $finder 2>/dev/null

@@ -1880,9 +1880,10 @@ let
         cp ${pd.userland}/System/Library/LaunchDaemons/org.puredarwin.pdkext.plist $out/System/Library/LaunchDaemons/
       '';
       # chown and sysctl from the userland, activation sets owners with one and the other tells which generation booted
+      # reboot and shutdown are what an update, the login window and the installer restart with
       updateCommandFiles = pkgs.runCommand "puredarwin-update-commands" { } ''
         mkdir -p $out/bin
-        for c in chown sysctl; do cp "$(find ${pd.userlandNox} -path "*/bin/$c" | head -n 1)" $out/bin/$c; done
+        for c in chown sysctl reboot shutdown halt poweroff; do cp "$(find ${pd.userlandNox} -path "*/bin/$c" | head -n 1)" $out/bin/$c; done
       '';
       imageWaylandMinimalBuild = pkgs.callPackage ../image.nix {
         systemNix = imageExtraPackageSet.nix;
