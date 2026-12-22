@@ -2197,6 +2197,8 @@ static char titlebarBandKey;
 }
 
 -(void)_serverDidGiveKeyFocus {
+   // the compositor raises the window it focuses
+   [self _orderRelativeToWindow:0 above:YES];
    if([self canBecomeKeyWindow] && ![self isKeyWindow])
     [self makeKeyWindow];
    [NSApp _menuBarActivateWindow:self];
@@ -3490,9 +3492,17 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 }
 
 -(void)miniaturize:sender {
+    static NSUInteger count;
+
+    _miniaturizeCount = ++count;
     _isMiniaturized = YES;
     _isZoomed = NO;
     [self _updateWSState];
+}
+
+// the higher, the later the window was minimized
+-(NSUInteger)_miniaturizeCount {
+    return _miniaturizeCount;
 }
 
 -(void)deminiaturize:sender {

@@ -189,6 +189,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
     NSMutableDictionary *_deviceDictionary;
     BOOL _isZoomed;
     BOOL _isMiniaturized;
+    NSUInteger _miniaturizeCount;
 
     NSString *shmPath;
     NSString *bundleID;
