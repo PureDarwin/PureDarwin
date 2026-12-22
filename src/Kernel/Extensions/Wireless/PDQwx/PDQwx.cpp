@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Qualcomm WCN6855 (QCNFA765) PCIe 802.11ax, OpenBSD's qwx(4) on IO80211Family, with the pci and bus_dma calls it makes
+// Qualcomm WCN6855 (QCNFA765) PCIe 802.11ax and WCN7850 PCIe 802.11be, OpenBSD's qwx(4) on IO80211Family, with the pci and bus_dma calls it makes
 
 #include "IO80211Controller.h"
 #include "pd_qwx_glue.h"
@@ -24,6 +24,7 @@ vnode_t vfs_rootvnode(void);
 }
 
 #define QWX_FIRMWARE_DIR	"/Library/Firmware/qwx"
+#define QWZ_FIRMWARE_DIR	"/Library/Firmware/qwz"
 #define QWX_ROOT_WAIT_S		90
 #define QWX_MAX_INTRS		4
 #define QWX_MAX_DEVICES		4
@@ -67,6 +68,7 @@ private:
 
 	struct pd_qwx_dma fDma;
 	struct device *fDev;
+	const struct pd_qw_ops *fOps;
 	bool fAttached;
 };
 
@@ -164,6 +166,7 @@ bool PDQwx::start(IOService *provider)
 {
 	struct pci_attach_args pa;
 	char variant[32];
+	char unit[8];
 
 	fPCI = OSDynamicCast(IOPCIDevice, provider);
 	if (fPCI == NULL || !super::start(provider))
@@ -188,8 +191,10 @@ bool PDQwx::start(IOService *provider)
 	pa.pa_id = fPCI->configRead32(kIOPCIConfigVendorID);
 	IOLog("PDQwx: pci %04x:%04x\n", pa.pa_id & 0xffff, pa.pa_id >> 16);
 
-	fDev = pd_qwx_alloc("qwx0");
-	if (fDev == NULL || !pd_qwx_match(&pa) || pd_qwx_attach(fDev, &pa) != 0) {
+	fOps = (pa.pa_id >> 16) == 0x1107 ? &pd_qwz_ops : &pd_qwx_ops;
+	snprintf(unit, sizeof(unit), "%s0", fOps->name);
+	fDev = fOps->alloc(unit);
+	if (fDev == NULL || !fOps->match(&pa) || fOps->attach(fDev, &pa) != 0) {
 		IOLog("PDQwx: the pci side did not attach\n");
 		teardown();
 		return false;
@@ -197,12 +202,12 @@ bool PDQwx::start(IOService *provider)
 	fAttached = true;
 	if (PE_parse_boot_argn("qwxvariant", variant, sizeof(variant)) && variant[0] != '\0') {
 		IOLog("PDQwx: board variant %s\n", variant);
-		pd_qwx_set_variant(fDev, variant);
+		fOps->set_variant(fDev, variant);
 	}
 
 	// qwx reads the mac address from the running firmware, so the radio needs the root fs
-	if (!waitForRoot() || pd_qwx_attach_hook(fDev) != 0) {
-		IOLog("PDQwx: firmware did not come up, see %s\n", QWX_FIRMWARE_DIR);
+	if (!waitForRoot() || fOps->attach_hook(fDev) != 0) {
+		IOLog("PDQwx: firmware did not come up, see /Library/Firmware/%s\n", fOps->name);
 		teardown();
 		return false;
 	}
@@ -210,7 +215,7 @@ bool PDQwx::start(IOService *provider)
 		IOLog("PDQwx: firmware up, dma32 %llu KiB in use, peak %llu KiB\n",
 		    fDma.inUse / 1024, fDma.peak / 1024);
 	IOLog("PDQwx: %u interrupts by firmware up\n", fIntrCount);
-	if (!attach80211(pd_qwx_ic(fDev))) {
+	if (!attach80211(fOps->ic(fDev))) {
 		teardown();
 		return false;
 	}
@@ -221,7 +226,7 @@ bool PDQwx::start(IOService *provider)
 void PDQwx::teardown()
 {
 	if (fAttached)
-		pd_qwx_detach(fDev);
+		fOps->detach(fDev);
 	fAttached = false;
 	// the handlers run qwx on the softc, so they go before it is freed
 	for (int i = 0; i < QWX_MAX_INTRS; i++) {
@@ -232,7 +237,7 @@ void PDQwx::teardown()
 		OSSafeReleaseNULL(fIntrs[i].source);
 	}
 	if (fDev != NULL)
-		pd_qwx_free(fDev);
+		fOps->free(fDev);
 	fDev = NULL;
 	if (fDma.allocSym != NULL)
 		IOLog("PDQwx: dma32 %llu KiB still in use at teardown, peak %llu KiB\n",
@@ -261,7 +266,7 @@ const OSString *PDQwx::newVendorString() const
 
 const OSString *PDQwx::newModelString() const
 {
-	return OSString::withCString("WCN6855 802.11ax");
+	return OSString::withCString(fOps == &pd_qwz_ops ? "WCN7850 802.11be" : "WCN6855 802.11ax");
 }
 
 // the no-hardware check, kept out of the way unless the qwxfwtest boot-arg asks for it
@@ -324,7 +329,8 @@ int loadfirmware(const char *name, u_char **bufp, size_t *sizep)
 
 	if (!rootMounted())
 		return ENOENT;
-	snprintf(path, sizeof(path), "%s/%s", QWX_FIRMWARE_DIR, name);
+	snprintf(path, sizeof(path), "%s/%s",
+	    strncmp(name, "qwz-", 4) == 0 ? QWZ_FIRMWARE_DIR : QWX_FIRMWARE_DIR, name);
 	ctx = vfs_context_create(NULL);
 	error = vnode_open(path, FREAD, 0, 0, &vp, ctx);
 	if (error != 0) {
