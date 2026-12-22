@@ -163,7 +163,7 @@ stdenv.mkDerivation {
     export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
     gn gen out/Release --args='
       target_os="mac"
-      target_cpu="x64"
+      target_cpu="${cross.info.gnCpu}"
       is_official_build=true
       is_debug=false
       is_component_build=false

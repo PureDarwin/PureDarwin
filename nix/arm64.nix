@@ -645,7 +645,7 @@ EOF
     metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
-  ] ++ argonDesktopRootExtrasArm64;
+  ] ++ ladybirdArm64Packages ++ argonDesktopRootExtrasArm64;
   argonDesktopRootExtrasArm64 = with pdArm64; [
     # hdiutil, diskimagesd, DiskImageMounter and the rest of disk image, package and archive handling
     appinstall
@@ -2170,7 +2170,9 @@ EOF
     vulkanLoaderNox metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
-  ];
+  ] ++ ladybirdArm64Packages;
+  # Ladybird as the browser, as image-wayland has it, with the ffmpeg it loads for media and what ffmpeg links
+  ladybirdArm64Packages = with pdArm64; [ ladybird-app ffmpeg sdl2 libva ];
   userlandArm32Bcm2835Build = userlandBuild.override {
     pname = "puredarwin-userland-arm32-bcm2835";
     puredarwinArch = "armv6";

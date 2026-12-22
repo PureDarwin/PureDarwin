@@ -58,6 +58,10 @@ let
   };
   inherit (pkgs) stdenv fetchurl fetchFromGitHub writeShellScriptBin;
   ladybirdSrc = import ./source.nix { inherit fetchFromGitHub; };
+  # the cc crate reads CFLAGS_<target> with the dashes as underscores
+  rustEnvSuffix = builtins.replaceStrings [ "-" ] [ "_" ] cross.info.rustTarget;
+  # the cross clang assembles for plain armv8-a, upstream emits fjcvtzs on every Apple arm64 target
+  rustCcExtra = lib.optionalString (cross.info.arch == "arm64") " -march=armv8-a+jscvt";
 
   cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
     src = ladybirdSrc;
@@ -202,8 +206,8 @@ stdenv.mkDerivation {
     runHook preConfigure
 
     # offline cargo vendor config
-    export CFLAGS_x86_64_apple_darwin="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include"
-    export CXXFLAGS_x86_64_apple_darwin="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include"
+    export CFLAGS_${rustEnvSuffix}="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include${rustCcExtra}"
+    export CXXFLAGS_${rustEnvSuffix}="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include${rustCcExtra}"
     export CARGO_HOME=$PWD/.cargo-home
     mkdir -p $CARGO_HOME
     cat > $CARGO_HOME/config.toml <<EOF
@@ -213,7 +217,7 @@ replace-with = "vendored-sources"
 [source.vendored-sources]
 directory = "${cargoDeps}/source-registry-0"
 
-[target.x86_64-apple-darwin]
+[target.${cross.info.rustTarget}]
 linker = "${ladybird-rust}/bin/pd-darwin-linker"
 EOF
     export CARGO_NET_OFFLINE=true
@@ -229,7 +233,7 @@ EOF
 ${cross.cmakeToolchain}
 set(CMAKE_OBJC_COMPILER "${cross.cc}")
 set(CMAKE_OBJCXX_COMPILER "${cross.cxx}")
-set(CMAKE_OSX_ARCHITECTURES "x86_64" CACHE STRING "" FORCE)
+set(CMAKE_OSX_ARCHITECTURES "${cross.info.arch}" CACHE STRING "" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "26.5" CACHE STRING "" FORCE)
 set(CMAKE_FIND_FRAMEWORK FIRST CACHE STRING "" FORCE)
 list(APPEND CMAKE_FIND_ROOT_PATH ${lib.concatMapStringsSep " " (d: "${d}") (depList ++ [ corefoundation foundation appkit cocoa coregraphics coretext coreservices corevideo quartzcore iosurface iokit audiotoolbox carbon appFrameworks metalObjc openglFramework systemConfiguration security coredata ])})
@@ -252,7 +256,7 @@ EOF
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=$out \
       -DCMAKE_PREFIX_PATH="${lib.concatStringsSep ";" depList}" \
-      -DRUST_TARGET_TRIPLE=x86_64-apple-darwin \
+      -DRUST_TARGET_TRIPLE=${cross.info.rustTarget} \
       -DLADYBIRD_CACHE_DIR="$LADYBIRD_CACHE" \
       -DENABLE_NETWORK_DOWNLOADS=OFF \
       -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF \

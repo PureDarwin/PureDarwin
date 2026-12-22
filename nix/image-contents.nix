@@ -2242,10 +2242,10 @@ let
       };
 
       # the arm64 desktop tree for pdlinux on an arm64 Linux host, without the Windows compatibility layer and its
-      # mingw compilers, which pdlinux does not use
+      # mingw compilers, which pdlinux does not use, and without Ladybird, as the x86_64 tree has none
       arm64DesktopTree = (imageArm64VirtWaylandBuild.override {
         baseSystem = splitBaseSystemArm64VirtUserland;
-        extraPackages = lib.filter (p: !(lib.any (n: lib.hasInfix n (lib.getName p)) [ "wine" "dxvk" "mingw" "cabextract" "fex" "kc-tools-guest" ]))
+        extraPackages = lib.filter (p: !(lib.any (n: lib.hasInfix n (lib.getName p)) [ "wine" "dxvk" "mingw" "cabextract" "fex" "kc-tools-guest" "ladybird" ]))
           imageExtraPackagesArm64Nox;
       }).systemTree;
       # the pdlinux root with the GPU Mesa built for X11 as well as Wayland: its Vulkan and GL carry the xcb and xlib
