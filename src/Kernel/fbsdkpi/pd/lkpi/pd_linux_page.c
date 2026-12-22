@@ -11,7 +11,7 @@
 
 #include "../../pd_fbsd_os.h"
 
-#define PD_PAGE_HASH	1024
+#define PD_PAGE_HASH	65536
 // the offset bits in a page. linux/page.h makes PAGE_MASK the linux one, the page bits
 #define PD_PAGE_OFFSET	((vm_paddr_t)PAGE_SIZE - 1)
 
