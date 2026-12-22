@@ -1806,12 +1806,30 @@ static CGFloat backingScale(NSView *self){
    }
 }
 
+// views in front of this one lose their pixels when its layers are drawn again, the window buttons over a browser's page
+-(void)_displayViewsInFront {
+   NSRect visible=[self visibleRect];
+
+   for(NSView *view=self;[view superview]!=nil;view=[view superview]){
+    NSArray *siblings=[NSArray arrayWithArray:[[view superview] subviews]];
+
+    for(NSUInteger i=[siblings indexOfObjectIdenticalTo:view]+1;i<[siblings count];i++){
+     NSView *front=[siblings objectAtIndex:i];
+     NSRect covered=NSIntersectionRect([self convertRect:visible toView:front],[front bounds]);
+
+     if(![front isHidden] && !NSIsEmptyRect(covered))
+      [front displayRectIgnoringOpacity:covered];
+    }
+   }
+}
+
 // only the layer tree changed, so recomposite it over what the views last drew: as with CoreAnimation
 // a sublayer or contents change does not run -drawRect: (Gecko commits ~60 frames a second)
 -(void)layerContextNeedsDisplay:(CALayerContext *)context {
    if(![self canDraw])
     return;
    [self _drawLayerContext];
+   [self _displayViewsInFront];
    [[self window] flushWindow];
 }
 

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-// akff2.m - drag and drop, clipboard, idle time and keyboard layout checks that need a running desktop
+// akff2.m - drag and drop, clipboard, idle time, keyboard layout and layer redraw checks that need a running desktop
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <QuartzCore/CALayer.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -211,6 +212,52 @@ static void FlushOutput(void)
     sync();
 }
 
+@interface FrontView : NSView {
+@public
+    int drawn;
+}
+@end
+
+@implementation FrontView
+
+- (void)drawRect:(NSRect)rect
+{
+    drawn++;
+}
+
+@end
+
+// a layer change draws the layers again without the views, whatever is in front of them has to follow
+static void TestLayerUnderSibling(void)
+{
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 200, 120) styleMask:NSTitledWindowMask
+                                                     backing:NSBackingStoreBuffered defer:NO];
+    NSView *back = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)];
+    FrontView *front = [[FrontView alloc] initWithFrame:NSMakeRect(10, 10, 40, 40)];
+    FrontView *beside = [[FrontView alloc] initWithFrame:NSMakeRect(210, 10, 40, 40)];
+    Class layerClass = NSClassFromString(@"CALayer");
+    CALayer *layer = [layerClass layer];
+    int before, untouched;
+
+    [back setLayer:[layerClass layer]];
+    [back setWantsLayer:YES];
+    [layer setFrame:CGRectMake(0, 0, 200, 120)];
+    [[back layer] addSublayer:layer];
+    [[window contentView] addSubview:back];
+    [[window contentView] addSubview:front];
+    [[window contentView] addSubview:beside];
+    [window makeKeyAndOrderFront:nil];
+    Spin(1.0);
+    before = front->drawn;
+    untouched = beside->drawn;
+    CHECK(before > 0);
+    [layer setBackgroundColor:[[NSColor redColor] CGColor]];
+    Spin(1.0);
+    CHECK(front->drawn > before);
+    CHECK(beside->drawn == untouched);
+    [window orderOut:nil];
+}
+
 int main(int argc, char **argv)
 {
     atexit(FlushOutput);
@@ -252,6 +299,8 @@ int main(int argc, char **argv)
             TestDrag();
         if (!strcmp(mode, "all") || !strcmp(mode, "layouts"))
             TestLayouts();
+        if (!strcmp(mode, "all") || !strcmp(mode, "layers"))
+            TestLayerUnderSibling();
     }
     printf("%s: %d failure(s)\n", failures ? "FAILED" : "PASSED", failures);
     return failures != 0;
