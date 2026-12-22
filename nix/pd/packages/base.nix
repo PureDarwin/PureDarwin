@@ -645,6 +645,28 @@
   frameworkLinkStubs = callPackage ../../pkgs/toolchain/framework-link-stubs.nix {
     appleSdk = pkgs.appleSdk;
   };
+  # the frameworks' headers and export lists, taken by the recipes in scope.nix's linksFrameworks
+  frameworkStubs = import ../../pkgs/toolchain/framework-stubs ({
+    inherit lib;
+    inherit (pkgs) runCommand writeText python3;
+    packages = self.frameworkStubsCheck.packages;
+  } // lib.optionalAttrs (self ? targetTriple) { inherit (self) targetTriple; });
+  # fails when a stub and the built package disagree, the flake check framework-stubs
+  frameworkStubsCheck =
+    let
+      packages = {
+        inherit (self) foundation corefoundation coregraphics coretext quartzcore corevideo applicationservices coreservices
+          windowserver iokit libobjc audiotoolbox appFrameworks cocoa carbon coredata iosurface onyx2d security
+          systemConfiguration diskArbitration;
+        openglFramework = self.openglFrameworkNox;
+        metalObjc = self.metalObjcPdNox;
+      };
+    in
+    pkgs.callPackage ../../pkgs/toolchain/framework-stubs/check.nix ({
+      inherit packages;
+      inherit (self) darwinCrossToolchain;
+      stubs = self.frameworkStubs;
+    } // lib.optionalAttrs (self ? targetTriple) { inherit (self) targetTriple; }) // { inherit packages; };
   linkStubSmoke = callPackage ../../pkgs/toolchain/link-stub-smoke.nix {
     appleSdk = pkgs.appleSdk;
   };

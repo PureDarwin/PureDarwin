@@ -219,7 +219,7 @@
     # compiles and links against AppKit only, the real framework comes from the image at run time
     appkit = self.appkit-sdk;
     linkStubs = self.frameworkLinkStubs;
-    metalObjc = self.metalObjcPdNoxBuild;
+    metalObjc = self.frameworkStubs.metalObjc;
     inherit (pkgs) perl;
     mingwGcc = pkgs.pkgsCross.mingwW64.buildPackages.gcc;
     mingwBintools = pkgs.pkgsCross.mingwW64.buildPackages.bintools;

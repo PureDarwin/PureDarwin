@@ -48,5 +48,6 @@ in
     inherit (out.legacyPackages.pd.wasm32) web-check web-check-gl wgsl-check;
     appkit-sdk = self.checks.${system}.appkit-sdk;
     appkit-sdk-arm64 = self.checks.${system}.appkit-sdk-arm64;
+    framework-stubs = self.checks.${system}.framework-stubs;
   };
 }

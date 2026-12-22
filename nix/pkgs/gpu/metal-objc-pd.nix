@@ -549,7 +549,7 @@ MTLTYPES
     license = with licenses; [ mpl20 mit bsd0 asl20 ];
     platforms = platforms.unix;
   };
-  passthru = lib.optionalAttrs withAppKit { inherit core; };
+  passthru = lib.optionalAttrs withAppKit { inherit core; appkitFrameworks = [ "MetalKit" ]; };
   };
   core = build false;
 in

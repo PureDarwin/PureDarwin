@@ -343,7 +343,7 @@ EOF
     description = "CoreMedia, UniformTypeIdentifiers, ImageIO, UserNotifications, ScreenCaptureKit and GameKit for PureDarwin";
     platforms = lib.platforms.unix;
   };
-  passthru = lib.optionalAttrs withAppKit { inherit core; };
+  passthru = lib.optionalAttrs withAppKit { inherit core appkitFrameworks; };
   };
   core = build false;
 in
