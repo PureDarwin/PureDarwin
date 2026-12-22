@@ -61,6 +61,7 @@ add_fbsdkpi_driver(PDDRMmsm
     XNU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../../../fbsdkpi/xnu/PDDRMPlatformDevice.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../../fbsdkpi/xnu/PDDRMFramebuffer.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/pd_msm_bootfb.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/pd_msm_x1e80100_display.cpp"
 )
 
 # the adreno attaches only when asked to with the pdmsm=1 boot-arg

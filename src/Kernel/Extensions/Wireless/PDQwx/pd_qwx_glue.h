@@ -21,6 +21,20 @@ void	pd_qwx_set_variant(struct device *, const char *);
 struct ieee80211com *pd_qwx_ic(struct device *);
 int	pd_qwx_fwcheck(int);
 
+// one table per chip family, PDQwx picks it by pci device id
+struct pd_qw_ops {
+	const char *name;		/* "qwx" or "qwz", also the firmware dir and the unit prefix */
+	struct device *(*alloc)(const char *);
+	void	(*free)(struct device *);
+	int	(*match)(struct pci_attach_args *);
+	int	(*attach)(struct device *, struct pci_attach_args *);
+	int	(*attach_hook)(struct device *);
+	void	(*detach)(struct device *);
+	void	(*set_variant)(struct device *, const char *);
+	struct ieee80211com *(*ic)(struct device *);
+};
+extern const struct pd_qw_ops pd_qwx_ops, pd_qwz_ops;
+
 #ifdef __cplusplus
 }
 #endif

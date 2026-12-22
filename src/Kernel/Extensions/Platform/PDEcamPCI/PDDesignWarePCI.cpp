@@ -56,13 +56,32 @@ class PDDesignWareMSI : public IOPCIMessagedInterruptController
 public:
     volatile UInt8 *dbi;
     IOSimpleLock *lock;
+    const OSSymbol *controllerName;
     
+    OSPtr<const OSSymbol> copyName(const IORegistryPlane *plane = NULL) const APPLE_KEXT_OVERRIDE;
+    void free(void) APPLE_KEXT_OVERRIDE;
     void setMasked(IOInterruptVectorNumber vectorNumber, bool masked);
     void enableVector(IOInterruptVectorNumber vectorNumber, IOInterruptVector *vector) APPLE_KEXT_OVERRIDE;
     void disableVectorHard(IOInterruptVectorNumber vectorNumber, IOInterruptVector *vector) APPLE_KEXT_OVERRIDE;
 };
 
 OSDefineMetaClassAndStructors(PDDesignWareMSI, IOPCIMessagedInterruptController)
+
+// the family registers each controller by this name, a name shared by two hosts gives both
+// hosts' devices to the controller that registered last
+OSPtr<const OSSymbol> PDDesignWareMSI::copyName(const IORegistryPlane *plane) const
+{
+    if (!controllerName)
+        return IOPCIMessagedInterruptController::copyName(plane);
+    controllerName->retain();
+    return controllerName;
+}
+
+void PDDesignWareMSI::free(void)
+{
+    OSSafeReleaseNULL(controllerName);
+    IOPCIMessagedInterruptController::free();
+}
 
 void PDDesignWareMSI::setMasked(IOInterruptVectorNumber vectorNumber, bool masked)
 {
@@ -338,6 +357,11 @@ void PDDesignWarePCI::initMSI(IOService *provider)
     
     msi->dbi = dbiBase;
     msi->lock = msiLock;
+    {
+        char msiName[64];
+        snprintf(msiName, sizeof(msiName), "PDDesignWareMSI-%s", name);
+        msi->controllerName = OSSymbol::withCString(msiName);
+    }
     if (!msi->init(DWC_MSI_VECTORS)) {
         IOLog("PDDesignWarePCI: %s msi controller init failed, intx only\n", name);
         goto fail;

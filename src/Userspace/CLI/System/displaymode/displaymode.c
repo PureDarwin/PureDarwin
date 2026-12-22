@@ -26,7 +26,7 @@
 
 // the mode client of PDDRMFramebuffer
 #define MODE_CLIENT_TYPE	0x7064646dU	// 'pddm'
-enum { kModeSet = 0, kModeAdd = 1, kModeSetEDID = 2 };
+enum { kModeSet = 0, kModeAdd = 1, kModeSetEDID = 2, kModeSetPower = 4 };
 
 // struct pd_drm_fb_mode in the kernel's pd_drm_fb.h, field for field
 struct kmode {
@@ -416,6 +416,30 @@ switch_mode(struct display *d, uint32_t id)
 		return -1;
 	}
 	return 0;
+}
+
+static int
+set_power(io_connect_t conn, uint64_t enabled)
+{
+	kern_return_t kr = IOConnectCallScalarMethod(conn, kModeSetPower, &enabled, 1, NULL, NULL);
+	if (kr != KERN_SUCCESS)
+		fprintf(stderr, "displaymode: panel power %s failed (0x%x)\n",
+		    enabled == 2 ? "toggle" : enabled ? "on" : "off", kr);
+	return kr != KERN_SUCCESS;
+}
+
+static int
+cmd_power(struct display *d, const char *state)
+{
+	const int toggle = strcmp(state, "toggle") == 0;
+	if (!toggle && strcmp(state, "off") != 0 && strcmp(state, "on") != 0)
+		return 2;
+	io_connect_t conn = open_client(d);
+	if (conn == IO_OBJECT_NULL)
+		return 1;
+	int result = set_power(conn, toggle ? 2 : strcmp(state, "on") == 0);
+	IOServiceClose(conn);
+	return result;
 }
 
 static int
@@ -934,6 +958,8 @@ usage(void)
 	    "usage: displaymode [list] [-v]                 displays and their modes, * marks the one in use\n"
 	    "       displaymode set DISPLAY WxH[@HZ] [-n]   switch, the highest refresh without @HZ, and keep it\n"
 	    "                                               across reboots (-n only switches)\n"
+	    "       displaymode power DISPLAY on|off|toggle\n"
+	    "                                               set panel power, toggle turns it off for two seconds (root)\n"
 	    "       displaymode cvt W H HZ [-r | -2]        a CVT timing, -r reduced blanking, -2 reduced blanking v2\n"
 	    "       displaymode add DISPLAY W H HZ [-r | -2] [-s]\n"
 	    "                                               add that CVT timing as a mode, -s switches to it and keeps it\n"
@@ -975,6 +1001,8 @@ main(int argc, char **argv)
 	}
 	if (strcmp(cmd, "set") == 0 && argc >= 4)
 		return cmd_set(d, argv[3], !(argc > 4 && strcmp(argv[4], "-n") == 0));
+	if (strcmp(cmd, "power") == 0 && argc == 4)
+		return cmd_power(d, argv[3]);
 	if (strcmp(cmd, "add") == 0)
 		return cmd_add(d, argc - 3, argv + 3);
 	if (strcmp(cmd, "edid") == 0)

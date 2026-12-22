@@ -24,6 +24,8 @@ class PDQcomSPMI : public IOService {
 public:
 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
+	IOReturn callPlatformFunction(const OSSymbol *function, bool wait,
+	    void *param1, void *param2, void *param3, void *param4) override;
 
 	IOReturn read(uint8_t sid, uint16_t addr, void *buf, size_t len);
 	IOReturn write(uint8_t sid, uint16_t addr, const void *buf, size_t len);

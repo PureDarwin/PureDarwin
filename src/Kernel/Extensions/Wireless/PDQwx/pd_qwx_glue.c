@@ -41,7 +41,17 @@ pd_qwx_mountroot(struct device *dev, void (*fn)(struct device *))
 	printf("%s: no room for the attach hook\n", dev->dv_xname);
 }
 
-static void
+int
+pd_qwx_hook_set(struct device *dev)
+{
+	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
+		if (pd_qwx_hooks[i].dev == dev)
+			return 1;
+	}
+	return 0;
+}
+
+void
 (*pd_qwx_take_hook(struct device *dev))(struct device *)
 {
 	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
@@ -91,11 +101,7 @@ pd_qwx_attach(struct device *dev, struct pci_attach_args *pa)
 	pd80211_unlock();
 
 	// qwx_pci_attach registers its hook only once everything is set up
-	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
-		if (pd_qwx_hooks[i].dev == dev)
-			return 0;
-	}
-	return ENXIO;
+	return pd_qwx_hook_set(dev) ? 0 : ENXIO;
 }
 
 // the firmware half, run once the root file system is there
@@ -333,3 +339,8 @@ fail:
 	free(saved, M_DEVBUF, tail > 0 ? tail : hlen);
 	return NULL;
 }
+
+const struct pd_qw_ops pd_qwx_ops = {
+	"qwx", pd_qwx_alloc, pd_qwx_free, pd_qwx_match, pd_qwx_attach,
+	pd_qwx_attach_hook, pd_qwx_detach, pd_qwx_set_variant, pd_qwx_ic,
+};

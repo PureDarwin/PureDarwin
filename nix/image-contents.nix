@@ -858,6 +858,8 @@ let
           "AppleUSBEHCI" "AppleUSBOHCI"
           # the e1000 nic is pci only, the x13s has none
           "PDFBSDem"
+          # room for qwz in PDQwx: no sata and no allwinner sd slot here
+          "RavynAHCIPort" "PDSun50iSD"
         ];
       };
       kcArm64Sc8280xpDebugBuild = boardKc "sc8280xp" kernelArm64Sc8280xpDebugBuild {
@@ -881,10 +883,21 @@ let
           { node = "/soc@0/pinctrl@f100000"; spi = 208; }
         ] ++ [
           { node = "/soc@0/pinctrl@f100000"; prop = "ngpios"; type = "u"; value = "239"; }
+        ] ++ lib.concatMap (host: [
+          # PDDesignWarePCI's iMSI: msi0-3 as GIC INTIDs, and a block below 4 GiB for the msi target
+          { inherit (host) node; prop = "interrupt-parent"; type = "x"; value = "0x7ff00002"; }
+          { inherit (host) node; prop = "interrupts"; type = "u"; value = host.msi; }
+          { inherit (host) node; prop = "puredarwin,dma32-size"; type = "x"; value = host.dma32; }
+        ]) [
+          { node = "/soc@0/pci@1bf8000"; dma32 = "0x100000"; msi = [ "805" "806" "869" "870" ]; }  # pcie6a, the nvme, SPI 773 774 837 838
+          # pcie4 also holds the wi-fi rings and firmware memory
+          { node = "/soc@0/pci@1c08000"; dma32 = "0x4000000"; msi = [ "173" "174" "175" "176" ]; }  # pcie4, the wcn7850, SPI 141-144
         ];
       };
       yogaKc = boardKc "x1e80100" kernelArm64X1e80100DebugBuild {
         extraKexts = [
+          "${kextsArm64Build}/System/Library/Extensions/IO80211Family.kext"
+          "${kextsArm64Build}/System/Library/Extensions/PDQwx.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
           "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
           "${kextsArm64Build}/System/Library/Extensions/PDQcomSCM.kext"
@@ -902,10 +915,12 @@ let
           "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
           "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
           "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
-          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem"
+          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem" "IOGOPFramebuffer"
+          # room for the wi-fi kexts: this board has no sata, allwinner sd or usb gadget port, and no hfs disk
+          "RavynAHCIPort" "PDSun50iSD" "PDGadgetFamily" "PDUSBNCM" "hfs" "HFSEncodings"
         ];
       };
-      # No display driver yet, so neuswc composites on the CPU into IOGOPFramebuffer
+      # The X1E80100 display presenter scans out CPU-rendered buffers.
       yogaNeuswcEnv = pkgs.runCommand "puredarwin-yoga-neuswc-env" { } ''
         mkdir -p $out/etc
         printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=cpu"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
@@ -918,7 +933,7 @@ let
           ++ argonDesktopSc8280xpArm64Packages
           # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
-          ++ [ yogaNeuswcEnv adspFirmwareBuild ];
+          ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild ];
         kc = yogaKc;
         xnuLoader = yogaLoader;
         apfsprogs = pkgs.apfsprogs;
@@ -1602,6 +1617,27 @@ let
         cp -L $dir/hw2.0/Notice.txt $fw/Notice.WCN6855.txt
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENSE.QualcommAtheros_ath10k $fw/ 2>/dev/null || \
           cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
+      '';
+      # WCN7850 firmware for PDQwx from linux-firmware, under the names qwz(4) asks for
+      qwzFirmwareBuild = pkgs.runCommand "puredarwin-qwz-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" "ath12k/WCN7850/hw2.0/Notice.txt" ]) ''
+        fw=$out/Library/Firmware/qwz
+        mkdir -p $fw
+        dir=${pkgs.linux-firmware}/lib/firmware/ath12k/WCN7850/hw2.0
+        for f in amss m3 board-2; do
+          src=$dir/$f.bin
+          dst=$fw/qwz-wcn7850-hw2.0-$f
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o "$dst"
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > "$dst"
+          elif [ -e "$src" ]; then cp -L "$src" "$dst"
+          else echo "no $f.bin for the wcn7850" >&2; exit 1
+          fi
+        done
+        if [ -e $dir/Notice.txt.zst ]; then ${pkgs.zstd}/bin/zstd -dqf $dir/Notice.txt.zst -o $fw/Notice.WCN7850.txt
+        else cp -L $dir/Notice.txt $fw/Notice.WCN7850.txt
+        fi
+        for l in LICENSE.qcom NOTICE.qcom; do
+          cp ${pkgs.linux-firmware.src}/LICENSES/$l $fw/ 2>/dev/null || cp ${pkgs.linux-firmware.src}/$l $fw/
+        done
       '';
       # adreno a690: a660 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
       # qcvss8280.mbn is the x13s's video decoder firmware for PDQcomIris, from the same folder and licence

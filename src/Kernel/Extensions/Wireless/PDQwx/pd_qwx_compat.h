@@ -42,6 +42,8 @@ struct cfdriver {
 #define DVACT_POWERDOWN	6
 // PDQwx runs the hook itself once the root file system is mounted
 void	pd_qwx_mountroot(struct device *, void (*)(struct device *));
+void	(*pd_qwx_take_hook(struct device *))(struct device *);
+int	pd_qwx_hook_set(struct device *);
 #define config_mountroot(dev, fn)	pd_qwx_mountroot((dev), (fn))
 
 // registers
@@ -148,6 +150,7 @@ struct pci_matchid {
 #define PCI_PRODUCT(id)		(((id) >> 16) & 0xffff)
 #define PCI_VENDOR_QUALCOMM	0x17cb
 #define PCI_PRODUCT_QUALCOMM_QCNFA765	0x1103
+#define PCI_PRODUCT_QUALCOMM_WCN7850	0x1107
 #define PCI_ID_REG		0x00
 #define PCI_COMMAND_STATUS_REG	0x04
 #define PCI_COMMAND_MASTER_ENABLE	0x00000004
