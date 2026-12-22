@@ -451,6 +451,8 @@ NSString *const NSSelectedObjectBinding = @"selectedObject";
 NSString *const NSSelectedObjectsBinding = @"selectedObjects";
 NSString *const NSTextColorBinding = @"textColor";
 NSString *const NSVisibleBinding = @"visible";
+NSString *const NSMaxValueBinding = @"maxValue";
+NSString *const NSMinValueBinding = @"minValue";
 NSString *const NSInsertsNullPlaceholderBindingOption = @"NSInsertsNullPlaceholder";
 
 NSString *const NSImageNameAdvanced = @"NSAdvanced";
