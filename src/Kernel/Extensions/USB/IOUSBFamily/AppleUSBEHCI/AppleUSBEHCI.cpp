@@ -1050,8 +1050,19 @@ bool AppleUSBEHCI::buildDirectChain(IOMemoryDescriptor *buffer, UInt32 length, U
         if (!_bulkDMA)
             return false;
     }
-    if (_bulkDMA->setMemoryDescriptor(buffer, true) != kIOReturnSuccess)
+    // completing the command copies the prepared range back from its bounce pages: prepare only the bytes
+    // asked for, and start a read from the caller's own, so past a short packet the buffer stays as it was
+    if (_bulkDMA->setMemoryDescriptor(buffer, false) != kIOReturnSuccess)
         return false;
+    if (_bulkDMA->prepare(0, length) != kIOReturnSuccess) {
+        _bulkDMA->clearMemoryDescriptor(true);
+        return false;
+    }
+    if (!isWrite && _bulkDMA->synchronize(kIODirectionOut) != kIOReturnSuccess) {
+        _bulkDMA->complete(true, false);
+        _bulkDMA->clearMemoryDescriptor(true);
+        return false;
+    }
 
     UInt64 off = 0;
     while (off < length) {
