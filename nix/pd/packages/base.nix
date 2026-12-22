@@ -335,6 +335,9 @@
   openrsync = callPackage ../../pkgs/base/openrsync.nix {
     appleSdk = pkgs.appleSdk;
   };
+  mtree = callPackage ../../pkgs/base/mtree.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   less = callPackage ../../pkgs/base/less.nix {
     less = pkgs.less;
     appleSdk = pkgs.appleSdk;

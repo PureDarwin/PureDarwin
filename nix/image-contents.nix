@@ -398,6 +398,7 @@ let
     stty = pd.stty;
     # /usr/bin/rsync
     openrsync = pd.openrsync;
+    mtree = pd.mtree;
     bmake = pd.bmake;
     gnumake = pd.gnumake;
     ninja = pd.ninja;
