@@ -672,8 +672,9 @@ IODMACommand::walkAll(uint32_t op)
 					panic("fMapper copying");
 				}
 
+				// a transfer that ends early copies its bounce pages back whole, so they must not hold old data
 				kr = vm_page_alloc_list(state->fCopyPageCount,
-				    (kma_flags_t)(KMA_LOMEM | KMA_NOPAGEWAIT), &mapBase);
+				    (kma_flags_t)(KMA_LOMEM | KMA_NOPAGEWAIT | KMA_ZERO), &mapBase);
 				if (KERN_SUCCESS != kr) {
 					DEBG("vm_page_alloc_list(%d) failed (%d)\n", state->fCopyPageCount, kr);
 					mapBase = NULL;
