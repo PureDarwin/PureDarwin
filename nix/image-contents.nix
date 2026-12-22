@@ -881,6 +881,14 @@ let
           { node = "/soc@0/pinctrl@f100000"; spi = 208; }
         ] ++ [
           { node = "/soc@0/pinctrl@f100000"; prop = "ngpios"; type = "u"; value = "239"; }
+        ] ++ lib.concatMap (host: [
+          # PDDesignWarePCI's iMSI: msi0-3 as GIC INTIDs, and a block below 4 GiB for the msi target
+          { inherit (host) node; prop = "interrupt-parent"; type = "x"; value = "0x7ff00002"; }
+          { inherit (host) node; prop = "interrupts"; type = "u"; value = host.msi; }
+          { inherit (host) node; prop = "puredarwin,dma32-size"; type = "x"; value = "0x100000"; }
+        ]) [
+          { node = "/soc@0/pci@1bf8000"; msi = [ "805" "806" "869" "870" ]; }  # pcie6a, the nvme, SPI 773 774 837 838
+          { node = "/soc@0/pci@1c08000"; msi = [ "173" "174" "175" "176" ]; }  # pcie4, the wcn7850, SPI 141-144
         ];
       };
       yogaKc = boardKc "x1e80100" kernelArm64X1e80100DebugBuild {
