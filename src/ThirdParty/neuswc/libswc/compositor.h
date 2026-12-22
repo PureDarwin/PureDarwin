@@ -97,6 +97,8 @@ struct compositor_view {
 	// app windows get rounded corners and a drop shadow drawn around them, like macOS
 	uint32_t corner_radius;
 	uint32_t shadow;
+	// set once the running repaint has drawn the shadow
+	bool shadow_drawn;
 
 	/* Global stacking layer for this view */
 	uint32_t stack_layer;

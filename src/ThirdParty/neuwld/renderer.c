@@ -482,7 +482,8 @@ target_image(struct wld_renderer *renderer)
 
 void
 wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffer,
-                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region, uint32_t radius)
+                         int32_t dst_x, int32_t dst_y, pixman_region32_t *region,
+                         int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t radius)
 {
 	static struct mask_cache cache[MASK_CACHE_SIZE];
 	pixman_image_t *src, *dst, *mask;
@@ -494,15 +495,15 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 	if (!renderer->target || !pixman_region32_not_empty(region))
 		return;
 	if (renderer->impl->blend_region_mask) {
-		mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+		mask = cached_mask(cache, w, h, radius, 0, 255, &generation);
 		if (mask)
-			renderer->impl->blend_region_mask(renderer, (struct buffer *)buffer, dst_x, dst_y, region, mask, generation);
+			renderer->impl->blend_region_mask(renderer, (struct buffer *)buffer, dst_x, dst_y, region, mask, generation, x, y);
 		return;
 	}
 	renderer->impl->flush(renderer);
 	if (!wld_map(buffer) || !wld_map(renderer->target))
 		return;
-	mask = cached_mask(cache, buffer->width, buffer->height, radius, 0, 255, &generation);
+	mask = cached_mask(cache, w, h, radius, 0, 255, &generation);
 	src = pixman_image_create_bits(format_wld_to_pixman(buffer->format), buffer->width, buffer->height,
 	                               buffer->map, buffer->pitch);
 	dst = target_image(renderer);
@@ -512,7 +513,8 @@ wld_blend_region_rounded(struct wld_renderer *renderer, struct wld_buffer *buffe
 		pixman_region32_translate(&clip, dst_x, dst_y);
 		pixman_image_set_clip_region32(dst, &clip);
 		extents = pixman_region32_extents(region);
-		pixman_image_composite32(PIXMAN_OP_OVER, src, mask, dst, extents->x1, extents->y1, extents->x1, extents->y1,
+		pixman_image_composite32(PIXMAN_OP_OVER, src, mask, dst, extents->x1, extents->y1,
+		                         extents->x1 + dst_x - x, extents->y1 + dst_y - y,
 		                         extents->x1 + dst_x, extents->y1 + dst_y,
 		                         extents->x2 - extents->x1, extents->y2 - extents->y1);
 		pixman_region32_fini(&clip);

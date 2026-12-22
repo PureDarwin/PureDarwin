@@ -1034,12 +1034,13 @@ static bool bind_mask(struct gl_renderer *r, pixman_image_t *mask, unsigned gene
 
 // a window's rounded corners, its buffer through the corner mask
 static void blend_region_mask(struct wld_renderer *base, struct buffer *buffer, int32_t dst_x, int32_t dst_y,
-                              pixman_region32_t *region, pixman_image_t *mask, unsigned generation)
+                              pixman_region32_t *region, pixman_image_t *mask, unsigned generation,
+                              int32_t mask_x, int32_t mask_y)
 {
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if(!r->target || !upload(r,&buffer->base,boxes,count) || !bind_mask(r,mask,generation,dst_x,dst_y)) {
+	if(!r->target || !upload(r,&buffer->base,boxes,count) || !bind_mask(r,mask,generation,mask_x,mask_y)) {
 		r->mask_active=false;
 		return;
 	}

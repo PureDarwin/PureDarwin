@@ -365,9 +365,10 @@ static void blend_region(struct wld_renderer *base, struct buffer *src,
 
 static void blend_region_mask(struct wld_renderer *base, struct buffer *src,
                               int32_t dst_x, int32_t dst_y, pixman_region32_t *region,
-                              pixman_image_t *mask, unsigned generation)
+                              pixman_image_t *mask, unsigned generation,
+                              int32_t mask_x, int32_t mask_y)
 {
-	blit_boxes(nvgl_renderer(base), src, dst_x, dst_y, region, true, mask, generation, dst_x, dst_y);
+	blit_boxes(nvgl_renderer(base), src, dst_x, dst_y, region, true, mask, generation, mask_x, mask_y);
 }
 
 static void fill_region_mask(struct wld_renderer *base, uint32_t color, pixman_region32_t *region,
