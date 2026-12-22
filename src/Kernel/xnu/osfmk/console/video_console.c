@@ -126,7 +126,7 @@ static boolean_t gc_enabled     = FALSE;
 // PD: set once a panic moved the console onto a drm scanout, see vc_panic_takeover
 static boolean_t gc_panic_console = FALSE;
 /*
- * PD: after the backtrace the panic report goes on with process, boot args, versions, uptime, zone
+ * PD: after the backtrace the panic report goes on with the kexts in it, process, boot args, versions, uptime, zone
  * and compressor info, the kext list and stackshot notes. On a screen that pushes the panic message
  * and backtrace out of view, so the screen stops there unless the boot-arg pd_panic_full=1 is set.
  * Serial and the panic log still get everything.

@@ -1622,6 +1622,9 @@ invalid:
 	paniclog_append_noflush("Backtrace terminated-invalid frame pointer %p\n", frame);
 out:
 
+	// the screen keeps the panic message and this backtrace, the rest goes to serial and the log
+	vc_panic_screen_trim();
+
 	/* Identify kernel modules in the backtrace and display their
 	 * load addresses and dependencies. This routine should walk
 	 * the kmod list safely.
@@ -1638,8 +1641,6 @@ out:
 		write_lbr_to_panic_log();
 	}
 
-	// the screen keeps the panic message and this backtrace, the rest goes to serial and the log
-	vc_panic_screen_trim();
 	panic_display_system_configuration(FALSE);
 
 	doprnt_hide_pointers = old_doprnt_hide_pointers;
