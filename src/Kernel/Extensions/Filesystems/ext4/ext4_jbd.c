@@ -1460,6 +1460,23 @@ ext4_jnl_pin(struct ext4mount *emp, uint32_t grp, uint32_t index)
 	emp->em_hold_freed = 1;
 }
 
+// blocks the bitmaps call free that can't be used yet, *soon of them after the next commit
+uint64_t
+ext4_jnl_pinned_count(struct ext4mount *emp, uint64_t *soon)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	uint64_t n;
+
+	*soon = 0;
+	if (j == NULL)
+		return 0;
+	IOLockLock(j->j_ctx_lock);
+	*soon = j->j_pins.n + j->j_cpins.n;
+	n = *soon + j->j_lpins.n;
+	IOLockUnlock(j->j_ctx_lock);
+	return n;
+}
+
 // first block of [from, limit) in a group that is free in its bitmap and not pinned, limit if none.
 // *pinned is set when it passed a block that the next commit gives back
 uint32_t

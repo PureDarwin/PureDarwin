@@ -500,6 +500,7 @@ int  ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk);
  * crash brings its old owner back. Prepare before the bitmap changes, pin after. */
 int  ext4_jnl_pin_prepare(struct ext4mount *emp, uint32_t grp);
 void ext4_jnl_pin(struct ext4mount *emp, uint32_t grp, uint32_t index);
+uint64_t ext4_jnl_pinned_count(struct ext4mount *emp, uint64_t *soon);
 uint32_t ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map,
                uint32_t from, uint32_t limit, int *pinned);
 /* Overlay pending (logged, not yet checkpointed) contents of pblk into out.

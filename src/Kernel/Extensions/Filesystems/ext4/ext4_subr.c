@@ -1540,6 +1540,88 @@ ext4_inode_init_extent_header(struct ext4_inode *inode)
 	eh->eh_generation = 0;
 }
 
+// how many tree blocks mapping lblk to pblk takes: every full node from the leaf up is split,
+// and a full root is also moved down a level
+static int
+ext4_ext_blocks_needed(struct ext4mount *emp, const struct ext4_inode *inode, uint32_t lblk,
+    uint64_t pblk, uint32_t *need)
+{
+	const struct ext4_extent_header *eh = (const struct ext4_extent_header *)inode->i_block;
+	uint16_t max = ext4_ext_root_max(), entries, depth, i;
+	uint32_t full = 0, levels = 0;
+	char *node;
+	int error = 0;
+
+	node = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
+	if (node == NULL)
+		return ENOMEM;
+	for (;;) {
+		entries = le16(eh->eh_entries);
+		depth = le16(eh->eh_depth);
+		full = entries >= max ? full + 1 : 0;
+		levels++;
+		if (depth == 0)
+			break;
+
+		const struct ext4_extent_idx *ix = (const struct ext4_extent_idx *)(eh + 1);
+		uint64_t child;
+
+		if (entries == 0) {
+			error = EIO;
+			goto out;
+		}
+		for (i = (uint16_t)(entries - 1); i > 0 && le32(ix[i].ei_block) > lblk; i--)
+			;
+		child = le32(ix[i].ei_leaf_lo) | ((uint64_t)le16(ix[i].ei_leaf_hi) << 32);
+		error = ext4_ext_read_block(emp, child, node);
+		if (error)
+			goto out;
+		eh = (const struct ext4_extent_header *)node;
+		if (le16(eh->eh_magic) != EXT4_EXT_MAGIC || le16(eh->eh_depth) + 1 != depth) {
+			error = EIO;
+			goto out;
+		}
+		max = ext4_ext_block_max(emp);
+	}
+	// a block that continues an extent takes no new entry, as in ext4_ext_insert
+	const struct ext4_extent *ex = (const struct ext4_extent *)(eh + 1);
+
+	for (i = 0; i < entries && le32(ex[i].ee_block) <= lblk; i++)
+		;
+	if (i > 0 && le16(ex[i - 1].ee_len) < 32768 &&
+	    lblk == le32(ex[i - 1].ee_block) + le16(ex[i - 1].ee_len) &&
+	    pblk == (le32(ex[i - 1].ee_start_lo) | ((uint64_t)le16(ex[i - 1].ee_start_hi) << 32)) +
+	    le16(ex[i - 1].ee_len))
+		full = 0;
+	if (i < entries && le16(ex[i].ee_len) < 32768 && lblk + 1 == le32(ex[i].ee_block) &&
+	    pblk + 1 == (le32(ex[i].ee_start_lo) | ((uint64_t)le16(ex[i].ee_start_hi) << 32)))
+		full = 0;
+	*need = full == levels ? full + 1 : full;
+out:
+	_FREE(node, M_TEMP);
+	return error;
+}
+
+// a split that runs out of space half way loses the entries it moved, so look for the room first
+static int
+ext4_ext_room_check(struct ext4mount *emp, const struct ext4_inode *inode, uint32_t lblk, uint64_t pblk)
+{
+	const struct ext4_extent_header *eh = (const struct ext4_extent_header *)inode->i_block;
+	uint64_t nfree = ext4_free_blocks_count(emp), soon = 0, pinned = ext4_jnl_pinned_count(emp, &soon);
+	uint32_t need = 0;
+	int error;
+
+	nfree = nfree > pinned ? nfree - pinned : 0;
+	if (nfree >= (uint64_t)le16(eh->eh_depth) + 2)
+		return 0;
+	error = ext4_ext_blocks_needed(emp, inode, lblk, pblk, &need);
+	if (error || need <= nfree)
+		return error;
+	if (soon != 0)
+		emp->em_space_pinned = 1;
+	return ENOSPC;
+}
+
 int
 ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
     struct ext4_inode *inode, uint32_t lblk, uint64_t pblk)
@@ -1562,6 +1644,9 @@ ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
 		eh->eh_generation = 0;
 	}
 
+	error = ext4_ext_room_check(emp, inode, lblk, pblk);
+	if (error)
+		return error;
 	error = ext4_ext_insert(emp, ino, inode, (char *)inode->i_block,
 	    ext4_ext_root_max(), lblk, pblk, &did_split, &split_blk, &split_lblk);
 	if (error)
