@@ -24,6 +24,7 @@ let
     "XML.subproj/NSXMLParser"
     "String.subproj/NSString"
     "String.subproj/NSCFString"
+    "String.subproj/NSStringMethods"
     "Runtime.subproj/NSObjectDescription"
     "Runtime.subproj/NSUUID"
     "Runtime.subproj/NSFoundationAdditions"

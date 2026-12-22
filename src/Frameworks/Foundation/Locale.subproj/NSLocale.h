@@ -74,6 +74,15 @@ typedef NS_ENUM(NSUInteger, NSLocaleLanguageDirection) {
 - (NSString *)localeIdentifier;
 - (nullable id)objectForKey:(NSLocaleKey)key;
 - (NSString *)displayNameForKey:(NSLocaleKey)key value:(id)value;
+- (nullable NSString *)localizedStringForLocaleIdentifier:(NSString *)identifier;
+- (nullable NSString *)localizedStringForLanguageCode:(NSString *)code;
+- (nullable NSString *)localizedStringForCountryCode:(NSString *)code;
+- (nullable NSString *)localizedStringForScriptCode:(NSString *)code;
+- (nullable NSString *)localizedStringForVariantCode:(NSString *)code;
+- (nullable NSString *)localizedStringForCollationIdentifier:(NSString *)identifier;
+- (nullable NSString *)localizedStringForCollatorIdentifier:(NSString *)identifier;
+- (nullable NSString *)localizedStringForCurrencyCode:(NSString *)code;
+- (nullable NSString *)localizedStringForCalendarIdentifier:(NSString *)identifier;
 
 @property (readonly, copy) NSString *languageCode;
 @property (readonly, copy) NSString *countryCode;

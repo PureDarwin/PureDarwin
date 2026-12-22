@@ -48,6 +48,7 @@ typedef NSString *NSStreamPropertyKey NS_TYPED_EXTENSIBLE_ENUM;
 /* Aliased to CF's own key at load time rather than a matching string literal,
  * so the two can never drift apart. */
 extern NSStreamPropertyKey NSStreamFileCurrentOffsetKey;
+extern NSStreamPropertyKey const NSStreamDataWrittenToMemoryStreamKey;
 
 @interface NSStream : NSObject
 
@@ -92,6 +93,7 @@ extern NSStreamPropertyKey NSStreamFileCurrentOffsetKey;
  * instances are CF write streams into a growing buffer. */
 - (instancetype)initToMemory NS_DESIGNATED_INITIALIZER;
 
++ (instancetype)outputStreamToMemory;
 + (instancetype)outputStreamToFileAtPath:(NSString *)path append:(BOOL)shouldAppend;
 + (instancetype)outputStreamWithURL:(NSURL *)url append:(BOOL)shouldAppend;
 

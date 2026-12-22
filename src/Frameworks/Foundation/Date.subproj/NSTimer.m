@@ -9,6 +9,7 @@
 #import <Foundation/NSTimer.h>
 #include <CoreFoundation/CFObjCMessage.h>
 #import <Foundation/NSDate.h>
+#import <Foundation/NSInvocation.h>
 
 #include <dispatch/dispatch.h>
 #include <pthread.h>
@@ -68,6 +69,22 @@
     _repeats = repeats;
     _valid = YES;
     return self;
+}
+
+// the invocation is what the timer keeps and calls, with its arguments kept alive for as long
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval invocation:(NSInvocation *)invocation repeats:(BOOL)repeats {
+    [invocation retainArguments];
+    return [self timerWithTimeInterval:interval repeats:repeats block:^(NSTimer *timer) {
+        [invocation invoke];
+    }];
+}
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval invocation:(NSInvocation *)invocation
+                                    repeats:(BOOL)repeats {
+    NSTimer *timer = [self timerWithTimeInterval:interval invocation:invocation repeats:repeats];
+
+    [timer _schedule];
+    return timer;
 }
 
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval

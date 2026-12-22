@@ -12,7 +12,7 @@
 #import <Foundation/NSDate.h>
 #include <dispatch/dispatch.h>
 
-@class NSDictionary;
+@class NSDictionary, NSInvocation;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -41,6 +41,11 @@ NS_ASSUME_NONNULL_BEGIN
                           selector:(SEL)selector
                           userInfo:(id)userInfo
                            repeats:(BOOL)repeats;
+
++ (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
+                                 invocation:(NSInvocation *)invocation repeats:(BOOL)repeats;
++ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval
+                        invocation:(NSInvocation *)invocation repeats:(BOOL)repeats;
 
 + (NSTimer *)scheduledTimerWithTimeInterval:(NSTimeInterval)interval
                                     repeats:(BOOL)repeats

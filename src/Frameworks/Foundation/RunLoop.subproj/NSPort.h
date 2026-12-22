@@ -37,6 +37,7 @@ FOUNDATION_EXPORT NSString * const NSPortDidBecomeInvalidNotification;
     mach_port_t _machPort;
     BOOL _ownsPort;
     BOOL _valid;
+    BOOL _deallocating;
     id _delegate;
     // the CFMachPort and its run loop source once the port is scheduled
     void *_cfPort;

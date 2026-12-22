@@ -51,13 +51,12 @@ void NSForwardingHandler(struct NSForwardFrame *frame);
 #if defined(__APPLE__)
 #define NS_FWD_SYM(name) "_" #name
 #define NS_FWD_CALL(name) "_" #name
-#define NS_FWD_CFI(directive) ""
 #else
 #define NS_FWD_SYM(name) #name
 #define NS_FWD_CALL(name) #name "@PLT"
-// exceptions unwind through the trampoline, so ELF needs its frame described
-#define NS_FWD_CFI(directive) directive "\n"
 #endif
+// exceptions unwind through the trampoline, so its frame is described
+#define NS_FWD_CFI(directive) directive "\n"
 
 __asm__(
 "   .text                                   \n"
@@ -110,8 +109,13 @@ __asm__(
 "   .globl _NSForwardingTrampoline          \n"
 "   .p2align 2                              \n"
 "_NSForwardingTrampoline:                   \n"
+"   .cfi_startproc                          \n"
 "   stp   x29, x30, [sp, #-16]!             \n"
+"   .cfi_def_cfa_offset 16                  \n"
+"   .cfi_offset w30, -8                     \n"
+"   .cfi_offset w29, -16                    \n"
 "   mov   x29, sp                           \n"
+"   .cfi_def_cfa w29, 16                    \n"
 "   sub   sp, sp, #160                      \n"
 "   stp   x0, x1, [sp, #0]                  \n"
 "   stp   x2, x3, [sp, #16]                 \n"
@@ -131,6 +135,7 @@ __asm__(
 "   mov   sp, x29                           \n"
 "   ldp   x29, x30, [sp], #16               \n"
 "   ret                                     \n"
+"   .cfi_endproc                            \n"
 );
 
 extern void NSForwardingTrampoline(void);
@@ -303,6 +308,19 @@ static void _NSForwardingStretHandler(void *returnBuffer, id target, SEL selecto
 }
 
 @implementation NSObject (NSForwarding)
+
+// the runtime's own only abort, an app may catch this one
+- (void)doesNotRecognizeSelector:(SEL)selector {
+    [NSException raise:NSInvalidArgumentException format:@"-[%s %s]: unrecognized selector sent to instance %p",
+                       object_getClassName(self), sel_getName(selector), self];
+    abort();
+}
+
++ (void)doesNotRecognizeSelector:(SEL)selector {
+    [NSException raise:NSInvalidArgumentException format:@"+[%s %s]: unrecognized selector sent to class %p",
+                       class_getName(self), sel_getName(selector), self];
+    abort();
+}
 
 /* objc4's NSObject has doesNotRecognizeSelector: but no -forwardInvocation:.
  * Without this default the handler would message a selector that is itself

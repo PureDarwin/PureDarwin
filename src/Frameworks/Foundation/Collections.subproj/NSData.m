@@ -549,6 +549,82 @@ static NSData *base64Decode(const uint8_t *in, NSUInteger length, NSDataBase64De
 }
 
 
+- (NSRange)rangeOfData:(NSData *)data options:(NSDataSearchOptions)options range:(NSRange)range
+{
+    const char *bytes = [self bytes], *wanted = [data bytes];
+    NSUInteger length = [self length], size = [data length];
+
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise:NSRangeException format:@"*** -[NSData %s]: range {%lu, %lu} exceeds data length %lu",
+                           sel_getName(_cmd), (unsigned long)range.location, (unsigned long)range.length,
+                           (unsigned long)length];
+    if (size == 0 || size > range.length)
+        return NSMakeRange(NSNotFound, 0);
+
+    NSUInteger first = range.location, last = NSMaxRange(range) - size;
+
+    if (options & NSDataSearchAnchored) {
+        NSUInteger at = (options & NSDataSearchBackwards) ? last : first;
+
+        return memcmp(bytes + at, wanted, size) == 0 ? NSMakeRange(at, size) : NSMakeRange(NSNotFound, 0);
+    }
+    if (options & NSDataSearchBackwards) {
+        for (NSUInteger at = last + 1; at-- > first;) {
+            if (bytes[at] == wanted[0] && memcmp(bytes + at, wanted, size) == 0)
+                return NSMakeRange(at, size);
+        }
+        return NSMakeRange(NSNotFound, 0);
+    }
+
+    const char *found = memmem(bytes + first, range.length, wanted, size);
+
+    return found != NULL ? NSMakeRange((NSUInteger)(found - bytes), size) : NSMakeRange(NSNotFound, 0);
+}
+
+- (instancetype)initWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)options error:(NSError **)error
+{
+    NSData *data = [NSData dataWithContentsOfFile:path options:options error:error];
+
+    if (data == nil) {
+        [self release];
+        return nil;
+    }
+    return [self initWithData:data];
+}
+
+static void _deallocateBytes(void *bytes, void *info)
+{
+    void (^deallocator)(void *) = (void (^)(void *))info;
+
+    deallocator(bytes);
+    [deallocator release];
+}
+
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length
+                        deallocator:(void (^)(void *bytes, NSUInteger length))deallocator
+{
+    CFAllocatorContext context = {0};
+    CFAllocatorRef allocator;
+    CFDataRef data;
+
+    if (deallocator == nil)
+        return [self initWithBytesNoCopy:bytes length:length freeWhenDone:NO];
+    context.info = [^(void *given) { deallocator(given, length); } copy];
+    context.deallocate = _deallocateBytes;
+    allocator = CFAllocatorCreate(kCFAllocatorDefault, &context);
+    if ([self isKindOfClass:[NSMutableData class]]) {
+        // mutable data owns its storage, so the bytes are copied and given back at once
+        self = [self initWithBytes:bytes length:length];
+        CFAllocatorDeallocate(allocator, bytes);
+    } else {
+        data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, bytes, (CFIndex)length, allocator);
+        [self release];
+        self = (id)data;
+    }
+    CFRelease(allocator);
+    return self;
+}
+
 @end
 
 @implementation NSMutableData

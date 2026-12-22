@@ -37,8 +37,43 @@ extern Boolean _CFCharacterSetIsLongCharacterMember(CFCharacterSetRef set,
 }
 
 static NSCharacterSet *_predefined(CFCharacterSetPredefinedSet which) {
-    return (NSCharacterSet *)CFCharacterSetCreateCopy(kCFAllocatorDefault,
-                                                      CFCharacterSetGetPredefined(which));
+    return (NSCharacterSet *)CFCharacterSetGetPredefined(which);
+}
+
++ (NSCharacterSet *)symbolCharacterSet {
+    return _predefined(kCFCharacterSetSymbol);
+}
+
++ (NSCharacterSet *)nonBaseCharacterSet {
+    return _predefined(kCFCharacterSetNonBase);
+}
+
++ (NSCharacterSet *)illegalCharacterSet {
+    return _predefined(kCFCharacterSetIllegal);
+}
+
++ (NSCharacterSet *)decomposableCharacterSet {
+    return _predefined(kCFCharacterSetDecomposable);
+}
+
++ (NSCharacterSet *)capitalizedLetterCharacterSet {
+    return _predefined(kCFCharacterSetCapitalizedLetter);
+}
+
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data {
+    return __NSAutoreleaseCF(CFCharacterSetCreateWithBitmapRepresentation(kCFAllocatorDefault, (CFDataRef)data));
+}
+
+- (NSData *)bitmapRepresentation {
+    return __NSAutoreleaseCF(CFCharacterSetCreateBitmapRepresentation(kCFAllocatorDefault, (CFCharacterSetRef)self));
+}
+
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)other {
+    return CFCharacterSetIsSupersetOfSet((CFCharacterSetRef)self, (CFCharacterSetRef)other);
+}
+
+- (BOOL)hasMemberInPlane:(uint8_t)plane {
+    return CFCharacterSetHasMemberInPlane((CFCharacterSetRef)self, plane);
 }
 
 + (NSCharacterSet *)alphanumericCharacterSet {
@@ -238,6 +273,41 @@ static void __NSCharacterSetBridgeInit(void) {
     CFCharacterSetAddCharactersInRange(set, CFRangeMake((CFIndex)range.location,
                                                         (CFIndex)range.length));
     return (NSMutableCharacterSet *)__NSAutoreleaseCF(set);
+}
+
+// the inherited constructors answer the shared sets, a mutable set is a copy the caller may change
+static id _mutableSet(NSCharacterSet *set) {
+    return [[set mutableCopy] autorelease];
+}
+
++ (NSMutableCharacterSet *)alphanumericCharacterSet { return _mutableSet([NSCharacterSet alphanumericCharacterSet]); }
++ (NSMutableCharacterSet *)controlCharacterSet { return _mutableSet([NSCharacterSet controlCharacterSet]); }
++ (NSMutableCharacterSet *)decimalDigitCharacterSet { return _mutableSet([NSCharacterSet decimalDigitCharacterSet]); }
++ (NSMutableCharacterSet *)letterCharacterSet { return _mutableSet([NSCharacterSet letterCharacterSet]); }
++ (NSMutableCharacterSet *)lowercaseLetterCharacterSet { return _mutableSet([NSCharacterSet lowercaseLetterCharacterSet]); }
++ (NSMutableCharacterSet *)newlineCharacterSet { return _mutableSet([NSCharacterSet newlineCharacterSet]); }
++ (NSMutableCharacterSet *)punctuationCharacterSet { return _mutableSet([NSCharacterSet punctuationCharacterSet]); }
++ (NSMutableCharacterSet *)uppercaseLetterCharacterSet { return _mutableSet([NSCharacterSet uppercaseLetterCharacterSet]); }
++ (NSMutableCharacterSet *)whitespaceAndNewlineCharacterSet { return _mutableSet([NSCharacterSet whitespaceAndNewlineCharacterSet]); }
++ (NSMutableCharacterSet *)whitespaceCharacterSet { return _mutableSet([NSCharacterSet whitespaceCharacterSet]); }
++ (NSMutableCharacterSet *)symbolCharacterSet { return _mutableSet([NSCharacterSet symbolCharacterSet]); }
++ (NSMutableCharacterSet *)nonBaseCharacterSet { return _mutableSet([NSCharacterSet nonBaseCharacterSet]); }
++ (NSMutableCharacterSet *)illegalCharacterSet { return _mutableSet([NSCharacterSet illegalCharacterSet]); }
++ (NSMutableCharacterSet *)decomposableCharacterSet { return _mutableSet([NSCharacterSet decomposableCharacterSet]); }
++ (NSMutableCharacterSet *)capitalizedLetterCharacterSet { return _mutableSet([NSCharacterSet capitalizedLetterCharacterSet]); }
++ (NSMutableCharacterSet *)URLFragmentAllowedCharacterSet { return _mutableSet([NSCharacterSet URLFragmentAllowedCharacterSet]); }
++ (NSMutableCharacterSet *)URLHostAllowedCharacterSet { return _mutableSet([NSCharacterSet URLHostAllowedCharacterSet]); }
++ (NSMutableCharacterSet *)URLPasswordAllowedCharacterSet { return _mutableSet([NSCharacterSet URLPasswordAllowedCharacterSet]); }
++ (NSMutableCharacterSet *)URLPathAllowedCharacterSet { return _mutableSet([NSCharacterSet URLPathAllowedCharacterSet]); }
++ (NSMutableCharacterSet *)URLQueryAllowedCharacterSet { return _mutableSet([NSCharacterSet URLQueryAllowedCharacterSet]); }
++ (NSMutableCharacterSet *)URLUserAllowedCharacterSet { return _mutableSet([NSCharacterSet URLUserAllowedCharacterSet]); }
+
++ (NSMutableCharacterSet *)characterSetWithCharactersInString:(NSString *)string {
+    return _mutableSet([NSCharacterSet characterSetWithCharactersInString:string]);
+}
+
++ (NSMutableCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data {
+    return _mutableSet([NSCharacterSet characterSetWithBitmapRepresentation:data]);
 }
 
 @end

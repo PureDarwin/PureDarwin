@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/mount.h>
@@ -999,6 +1000,58 @@ static BOOL _copyFileBytes(const char *from, const char *to, mode_t mode,
 
 /* Deletable means the containing directory is writable, which is what the
  * POSIX rules actually turn on. */
+// links are compared themselves, not what they lead to, and directories with everything in them
+- (BOOL)contentsEqualAtPath:(NSString *)path1 andPath:(NSString *)path2 {
+    struct stat a, b;
+
+    if (path1 == nil || path2 == nil || lstat([path1 fileSystemRepresentation], &a) != 0
+        || lstat([path2 fileSystemRepresentation], &b) != 0 || (a.st_mode & S_IFMT) != (b.st_mode & S_IFMT))
+        return NO;
+    if (a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        return YES;
+    if (S_ISDIR(a.st_mode)) {
+        NSArray *names = [self contentsOfDirectoryAtPath:path1 error:NULL];
+        NSArray *others = [self contentsOfDirectoryAtPath:path2 error:NULL];
+
+        if (names == nil || others == nil || [names count] != [others count])
+            return NO;
+        for (NSString *name in names) {
+            @autoreleasepool {
+                if (![self contentsEqualAtPath:[path1 stringByAppendingPathComponent:name]
+                                       andPath:[path2 stringByAppendingPathComponent:name]])
+                    return NO;
+            }
+        }
+        return YES;
+    }
+    if (S_ISLNK(a.st_mode))
+        return [[self destinationOfSymbolicLinkAtPath:path1 error:NULL]
+            isEqualToString:[self destinationOfSymbolicLinkAtPath:path2 error:NULL]];
+    if (S_ISCHR(a.st_mode) || S_ISBLK(a.st_mode))
+        return a.st_rdev == b.st_rdev;
+    if (!S_ISREG(a.st_mode) || a.st_size != b.st_size)
+        return NO;
+
+    int first = open([path1 fileSystemRepresentation], O_RDONLY | O_CLOEXEC);
+    int second = open([path2 fileSystemRepresentation], O_RDONLY | O_CLOEXEC);
+    char *mine = malloc(65536), *theirs = malloc(65536);
+    BOOL equal = first >= 0 && second >= 0;
+
+    for (off_t at = 0; equal && at < a.st_size;) {
+        ssize_t got = pread(first, mine, 65536, at);
+
+        equal = got > 0 && pread(second, theirs, (size_t)got, at) == got && memcmp(mine, theirs, (size_t)got) == 0;
+        at += got;
+    }
+    free(mine);
+    free(theirs);
+    if (first >= 0)
+        close(first);
+    if (second >= 0)
+        close(second);
+    return equal;
+}
+
 - (BOOL)isDeletableFileAtPath:(NSString *)path {
     if (access([path fileSystemRepresentation], F_OK) != 0) {
         return NO;

@@ -77,8 +77,8 @@ func _formatNumber(_ value: Double, locale: Locale, grouping: NumberFormatStyleC
 	let f = NumberFormatter()
 	f.locale = NSLocale(localeIdentifier: locale.identifier)
 	f.numberStyle = NSNumberFormatterStyle(rawValue: 1)!
-	let dec = f.decimalSeparator.isEmpty ? "." : f.decimalSeparator
-	let grp = f.groupingSeparator.isEmpty ? "," : f.groupingSeparator
+	let dec: String = f.decimalSeparator.isEmpty ? "." : f.decimalSeparator
+	let grp: String = f.groupingSeparator.isEmpty ? "," : f.groupingSeparator
 	var minInt = 1, minFrac = 0, maxFrac = 6
 	var text: String
 	switch precision?.option {

@@ -38,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSString *)resourcePath;
 - (NSString *)builtInPlugInsPath;
 - (NSString *)pathForAuxiliaryExecutable:(NSString *)executableName;
+- (NSURL *)URLForAuxiliaryExecutable:(NSString *)executableName;
 - (NSString *)privateFrameworksPath;
 - (NSString *)sharedFrameworksPath;
 - (NSString *)sharedSupportPath;

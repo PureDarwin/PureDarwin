@@ -10,6 +10,7 @@
 #import <Foundation/NSException.h>
 #include <CoreFoundation/CFBase.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSDecimalNumber.h>
 #include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/ForFoundationOnly.h>
@@ -696,11 +697,30 @@ static void __NSCFNumberBridgeInit(void) {
 }
 #endif
 
+// CoreFoundation has the class and its first few accessors, the rest of NSNumber's come from here
 @interface __NSCFBoolean : NSObject
+- (BOOL)boolValue;
 @end
-@implementation __NSCFBoolean (PDCopy)
+@implementation __NSCFBoolean (NSNumberMethods)
 - (id)copyWithZone:(NSZone *)zone {
     (void)zone;
     return [self retain];
 }
+
+- (const char *)objCType { return "c"; }
+- (unsigned char)unsignedCharValue { return [self boolValue]; }
+- (short)shortValue { return [self boolValue]; }
+- (unsigned short)unsignedShortValue { return [self boolValue]; }
+- (long)longValue { return [self boolValue]; }
+- (unsigned long)unsignedLongValue { return [self boolValue]; }
+- (long long)longLongValue { return [self boolValue]; }
+- (unsigned long long)unsignedLongLongValue { return [self boolValue]; }
+- (NSUInteger)unsignedIntegerValue { return [self boolValue]; }
+- (NSString *)stringValue { return [self boolValue] ? @"1" : @"0"; }
+- (NSString *)descriptionWithLocale:(id)locale { return [self stringValue]; }
+- (NSDecimal)decimalValue { return [[NSNumber numberWithInt:[self boolValue]] decimalValue]; }
+- (void)getValue:(void *)value { *(char *)value = [self boolValue]; }
+- (NSComparisonResult)compare:(NSNumber *)other { return [[NSNumber numberWithInt:[self boolValue]] compare:other]; }
+- (BOOL)isEqualToNumber:(NSNumber *)other { return [self compare:other] == NSOrderedSame; }
+- (BOOL)isEqualToValue:(NSValue *)other { return [self isEqual:other]; }
 @end

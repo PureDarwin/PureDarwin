@@ -12,6 +12,7 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSArray.h>
+#include <dispatch/dispatch.h>
 #include <objc/message.h>
 
 @implementation NSNotification
@@ -44,6 +45,11 @@
     [_object release];
     [_userInfo release];
     [super dealloc];
+}
+
+// for a post from the object's own -dealloc, where a later release would run -dealloc again
+- (void)_forgetObject {
+    _object = nil;
 }
 
 - (NSString *)name {
@@ -134,10 +140,11 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
 
 + (NSNotificationCenter *)defaultCenter {
     static NSNotificationCenter *shared = nil;
+    static dispatch_once_t once;
 
-    if (shared == nil) {
+    dispatch_once(&once, ^{
         shared = [[self alloc] init];
-    }
+    });
     return shared;
 }
 
@@ -167,7 +174,9 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
     entry->_selector = selector;
     entry->_name = [name copy];
     entry->_object = object;
-    [_observers addObject:entry];
+    @synchronized(_observers) {
+        [_observers addObject:entry];
+    }
     [entry release];
 }
 
@@ -185,7 +194,9 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
     entry->_selector = @selector(_fire:);
     entry->_name = [name copy];
     entry->_object = object;
-    [_observers addObject:entry];
+    @synchronized(_observers) {
+        [_observers addObject:entry];
+    }
     [entry release];
     return observer;
 }
@@ -195,21 +206,23 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
 }
 
 - (void)removeObserver:(id)observer name:(NSNotificationName)name object:(id)object {
-    NSUInteger i = [_observers count];
+    @synchronized(_observers) {
+        NSUInteger i = [_observers count];
 
-    while (i-- > 0) {
-        NSNotificationObservation *entry = [_observers objectAtIndex:i];
+        while (i-- > 0) {
+            NSNotificationObservation *entry = [_observers objectAtIndex:i];
 
-        if (entry->_observer != observer) {
-            continue;
+            if (entry->_observer != observer) {
+                continue;
+            }
+            if (name != nil && ![entry->_name isEqualToString:name]) {
+                continue;
+            }
+            if (object != nil && entry->_object != object) {
+                continue;
+            }
+            [_observers removeObjectAtIndex:i];
         }
-        if (name != nil && ![entry->_name isEqualToString:name]) {
-            continue;
-        }
-        if (object != nil && entry->_object != object) {
-            continue;
-        }
-        [_observers removeObjectAtIndex:i];
     }
 }
 
@@ -218,7 +231,12 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
     id object = [notification object];
     /* Copy first: an observer is allowed to add or remove registrations while
      * it is being notified. */
-    NSArray *snapshot = [_observers copy];
+    NSArray *snapshot;
+
+    @synchronized(_observers) {
+        snapshot = [_observers copy];
+    }
+
     NSUInteger count = [snapshot count];
 
     for (NSUInteger i = 0; i < count; i++) {
@@ -235,7 +253,9 @@ OBJC_EXPORT id objc_loadWeakRetained(id *location);
         if (entry->_zeroing) {
             target = objc_loadWeakRetained(&entry->_weakObserver);
             if (target == nil) {
-                [_observers removeObjectIdenticalTo:entry];
+                @synchronized(_observers) {
+                    [_observers removeObjectIdenticalTo:entry];
+                }
                 continue;
             }
         }

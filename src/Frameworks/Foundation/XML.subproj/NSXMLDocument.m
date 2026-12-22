@@ -4,11 +4,15 @@
 #include <libxml/parser.h>
 
 @interface NSXMLNode (PDInternal)
-- (instancetype)_initWithNode:(void *)node owner:(id)owner ownsNode:(BOOL)ownsNode;
+- (instancetype)_initWithNode:(void *)node owner:(id)owner;
 + (id)_wrap:(xmlNodePtr)node owner:(id)owner;
 - (void *)_node;
 - (id)_owner;
-- (void)_setOwned;
+- (void)_insertChildren:(NSArray *)children atIndex:(NSUInteger)index;
+- (void)_removeChildAtIndex:(NSUInteger)index;
+- (void)_setChildren:(NSArray *)children;
+- (void)_replaceChildAtIndex:(NSUInteger)index withNode:(NSXMLNode *)node;
+- (void)_addAttribute:(NSXMLNode *)attribute replacing:(NSXMLNode *)old;
 @end
 
 @implementation NSXMLDocument
@@ -21,7 +25,7 @@
         [self release];
         return nil;
     }
-    return [self _initWithNode:doc owner:nil ownsNode:NO];
+    return [self _initWithNode:doc owner:nil];
 }
 
 - (instancetype)initWithKind:(NSXMLDocumentContentKind)kind options:(NSXMLNodeOptions)options
@@ -107,16 +111,6 @@ static int pd_parser_options(NSXMLNodeOptions options)
     return [self initWithData:data options:options error:error];
 }
 
-- (void)dealloc
-{
-    xmlDocPtr doc = (xmlDocPtr)[self _node];
-
-    if (doc != NULL) {
-        xmlFreeDoc(doc);
-    }
-    [super dealloc];
-}
-
 - (NSXMLElement *)rootElement
 {
     xmlDocPtr doc = (xmlDocPtr)[self _node];
@@ -129,15 +123,40 @@ static int pd_parser_options(NSXMLNodeOptions options)
 
 - (void)setRootElement:(NSXMLNode *)root
 {
-    xmlDocPtr  doc = (xmlDocPtr)[self _node];
-    xmlNodePtr node = (xmlNodePtr)[root _node];
+    if (root != nil)
+        [self _setChildren:[NSArray arrayWithObject:root]];
+}
 
-    if (doc == NULL || node == NULL) {
-        return;
-    }
+- (void)addChild:(NSXMLNode *)child
+{
+    [self insertChild:child atIndex:[self childCount]];
+}
 
-    xmlDocSetRootElement(doc, node);
-    [root _setOwned];
+- (void)insertChild:(NSXMLNode *)child atIndex:(NSUInteger)index
+{
+    if (child != nil)
+        [self _insertChildren:[NSArray arrayWithObject:child] atIndex:index];
+}
+
+- (void)insertChildren:(NSArray *)children atIndex:(NSUInteger)index
+{
+    [self _insertChildren:children atIndex:index];
+}
+
+- (void)removeChildAtIndex:(NSUInteger)index
+{
+    [self _removeChildAtIndex:index];
+}
+
+- (void)setChildren:(NSArray *)children
+{
+    [self _setChildren:children];
+}
+
+- (void)replaceChildAtIndex:(NSUInteger)index withNode:(NSXMLNode *)node
+{
+    if (node != nil)
+        [self _replaceChildAtIndex:index withNode:node];
 }
 
 - (NSData *)XMLData

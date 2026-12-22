@@ -9,10 +9,13 @@
 #ifndef NSThread_h
 #define NSThread_h
 
+#import <Foundation/NSDate.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>
 
-@class NSArray, NSMutableDictionary, NSString;
+@class NSArray, NSDate, NSMutableArray, NSMutableDictionary, NSString;
+
+FOUNDATION_EXPORT NSString *const NSThreadWillExitNotification;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -31,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
     BOOL _cancelled;
     NSString *_name;
     void (^_block)(void);
+    void *_startedThread;
+    NSMutableArray *_pendingPerforms;
 }
 
 + (NSThread *)currentThread;
@@ -39,6 +44,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isMultiThreaded;
 + (NSArray *)callStackReturnAddresses;
 + (NSArray *)callStackSymbols;
++ (void)sleepForTimeInterval:(NSTimeInterval)interval;
++ (void)sleepUntilDate:(NSDate *)date;
++ (void)exit;
 + (void)detachNewThreadSelector:(SEL)selector
                        toTarget:(id)target
                      withObject:(nullable id)object;
@@ -72,6 +80,10 @@ NS_ASSUME_NONNULL_BEGIN
                       waitUntilDone:(BOOL)wait
                               modes:(NSArray *)modes;
 - (void)performSelectorInBackground:(SEL)selector withObject:(id)object;
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(nullable id)object
+          waitUntilDone:(BOOL)wait;
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(nullable id)object
+          waitUntilDone:(BOOL)wait modes:(nullable NSArray *)modes;
 @end
 
 

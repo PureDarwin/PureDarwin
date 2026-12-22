@@ -52,7 +52,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -L${libobjc}/usr/lib \
       -L${foundation}/usr/lib -F${iokit}/System/Library/Frameworks"
     # re-exported and linked frameworks, found by install name
-    for m in ${coregraphics}:CoreGraphics ${coretext}:CoreText ${appFrameworks}:ImageIO ${corevideo}:CoreVideo ${appFrameworks}:CoreMedia \
+    for m in ${coregraphics}:CoreGraphics ${coretext}:CoreText ${appFrameworks}:ImageIO ${appFrameworks}:ColorSync ${corevideo}:CoreVideo ${appFrameworks}:CoreMedia \
         ${audiotoolbox}:CoreAudio ${audiotoolbox}:AudioToolbox ${iosurface}:IOSurface ${coreservices}:CoreServices; do
       n=''${m##*:}; LDFLAGS="$LDFLAGS -Wl,-dylib_file,/System/Library/Frameworks/$n.framework/Versions/A/$n:''${m%%:*}/System/Library/Frameworks/$n.framework/Versions/A/$n"
     done
@@ -100,6 +100,8 @@ stdenv.mkDerivation {
     $CC $LDFLAGS hitheme_test.o $(fw ${coregraphics} CoreGraphics) -lCoreFoundation -lSystem -o hitheme_test
     $CC $CFLAGS -x objective-c -c $src/fnd_test.m -o fnd_test.o
     $CC $LDFLAGS fnd_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnd_test
+    $CC $CFLAGS -x objective-c -c $src/fnddoc_test.m -o fnddoc_test.o
+    $CC $LDFLAGS fnddoc_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnddoc_test
     $CC $CFLAGS -c $src/jrs_test.c -o jrs_test.o
     $CC $LDFLAGS jrs_test.o -lCoreFoundation -lSystem -o jrs_test
     $CC $CFLAGS -c $src/fscat_test.c -o fscat_test.o

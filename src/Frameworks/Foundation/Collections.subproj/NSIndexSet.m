@@ -332,6 +332,97 @@ static void removeRange(NSIndexSet *self, NSRange range) {
     }
 }
 
+static const NSRange everyIndex = {0, NSNotFoundIndex};
+
+// the block may change a mutable set, so the runs are copied first
+- (void)enumerateRangesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                    usingBlock:(void (^)(NSRange range, BOOL *stop))block {
+    NSUInteger count = _rangeCount;
+    NSRange *runs = count > 0 ? malloc(count * sizeof(NSRange)) : NULL;
+    BOOL stop = NO;
+
+    if (count > 0)
+        memcpy(runs, _ranges, count * sizeof(NSRange));
+    for (NSUInteger i = 0; i < count && !stop; i++) {
+        NSRange run = NSIntersectionRange(runs[(options & NSEnumerationReverse) ? count - 1 - i : i], range);
+
+        if (run.length > 0)
+            block(run, &stop);
+    }
+    free(runs);
+}
+
+- (void)enumerateRangesWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(NSRange range, BOOL *stop))block {
+    [self enumerateRangesInRange:everyIndex options:options usingBlock:block];
+}
+
+- (void)enumerateRangesUsingBlock:(void (^)(NSRange range, BOOL *stop))block {
+    [self enumerateRangesInRange:everyIndex options:0 usingBlock:block];
+}
+
+- (void)enumerateIndexesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                     usingBlock:(void (^)(NSUInteger index, BOOL *stop))block {
+    [self enumerateRangesInRange:range options:options usingBlock:^(NSRange run, BOOL *stop) {
+        for (NSUInteger i = 0; i < run.length && !*stop; i++)
+            block((options & NSEnumerationReverse) ? NSMaxRange(run) - 1 - i : run.location + i, stop);
+    }];
+}
+
+- (NSUInteger)countOfIndexesInRange:(NSRange)range {
+    NSUInteger total = 0;
+
+    for (NSUInteger i = 0; i < _rangeCount; i++)
+        total += NSIntersectionRange(_ranges[i], range).length;
+    return total;
+}
+
+- (BOOL)intersectsIndexesInRange:(NSRange)range {
+    return [self countOfIndexesInRange:range] > 0;
+}
+
+- (NSUInteger)indexInRange:(NSRange)range options:(NSEnumerationOptions)options
+               passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    __block NSUInteger found = NSNotFound;
+
+    [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger index, BOOL *stop) {
+        if (predicate(index, stop)) {
+            found = index;
+            *stop = YES;
+        }
+    }];
+    return found;
+}
+
+- (NSUInteger)indexWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexInRange:everyIndex options:options passingTest:predicate];
+}
+
+- (NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexInRange:everyIndex options:0 passingTest:predicate];
+}
+
+- (NSIndexSet *)indexesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                   passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    NSMutableIndexSet *found = [[NSMutableIndexSet alloc] init];
+    NSIndexSet *result;
+
+    [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger index, BOOL *stop) {
+        if (predicate(index, stop))
+            [found addIndex:index];
+    }];
+    result = [[found copy] autorelease];
+    [found release];
+    return result;
+}
+
+- (NSIndexSet *)indexesWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexesInRange:everyIndex options:options passingTest:predicate];
+}
+
+- (NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate {
+    return [self indexesInRange:everyIndex options:0 passingTest:predicate];
+}
+
 @end
 
 @implementation NSMutableIndexSet

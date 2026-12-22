@@ -16,12 +16,17 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSOperation.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSNotification.h>
 
 #include <CoreFoundation/CFRunLoop.h>
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <time.h>
 
 static pthread_key_t threadKey;
 static pthread_once_t threadKeyOnce = PTHREAD_ONCE_INIT;
@@ -35,6 +40,11 @@ typedef struct {
     id target;
     id object;
 } NSThreadStartInfo;
+
+extern CFRunLoopRef _CFRunLoopGet0(pthread_t thread);
+
+// guards the main thread's object, and the calls that wait for a thread to start
+static pthread_mutex_t performLock = PTHREAD_MUTEX_INITIALIZER;
 
 static void destroyThread(void *value) {
     [(id)value release];
@@ -50,6 +60,12 @@ static void initializeThreadKey(void) {
     pthread_once(&threadKeyOnce, createThreadKey);
 }
 
+@interface NSThread (PDPerform)
+- (void)__performOnRunLoop:(void (^)(CFRunLoopRef))perform;
+- (void)__didStart;
+- (void)__willExit;
+@end
+
 static void *startDetachedThread(void *context) {
     NSThreadStartInfo *info = context;
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -61,6 +77,7 @@ static void *startDetachedThread(void *context) {
     [info->object release];
     [info->target release];
     free(info);
+    [[NSThread currentThread] __willExit];
     [pool drain];
     return NULL;
 }
@@ -82,7 +99,70 @@ static void *startDetachedThread(void *context) {
     [_sharedDictionary release];
     [_name release];
     [_block release];
+    [_pendingPerforms release];
     [super dealloc];
+}
+
+// the calls that came before the thread ran are queued on its run loop
+- (void)__didStart {
+    NSArray *pending;
+
+    pthread_mutex_lock(&performLock);
+    _startedThread = (void *)pthread_self();
+    pending = _pendingPerforms;
+    _pendingPerforms = nil;
+    pthread_mutex_unlock(&performLock);
+    for (void (^perform)(CFRunLoopRef) in pending)
+        perform(CFRunLoopGetCurrent());
+    [pending release];
+}
+
+// queues PERFORM on the thread's run loop, now or once the thread has started
+- (void)__performOnRunLoop:(void (^)(CFRunLoopRef))perform {
+    void *started;
+
+    pthread_mutex_lock(&performLock);
+    started = _startedThread;
+    if (started == NULL) {
+        void (^kept)(CFRunLoopRef) = [perform copy];
+
+        if (_pendingPerforms == nil)
+            _pendingPerforms = [NSMutableArray new];
+        [_pendingPerforms addObject:kept];
+        [kept release];
+    }
+    pthread_mutex_unlock(&performLock);
+    if (started != NULL)
+        perform(_main ? CFRunLoopGetMain() : _CFRunLoopGet0((pthread_t)started));
+}
+
+- (void)__willExit {
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSThreadWillExitNotification object:self];
+    _executing = NO;
+    _finished = YES;
+}
+
++ (void)sleepForTimeInterval:(NSTimeInterval)interval {
+    struct timespec left;
+
+    // also turns NaN away
+    if (!(interval > 0))
+        return;
+    if (interval > (NSTimeInterval)INT32_MAX)
+        interval = (NSTimeInterval)INT32_MAX;
+    left.tv_sec = (time_t)interval;
+    left.tv_nsec = (long)((interval - (NSTimeInterval)left.tv_sec) * 1e9);
+    while (nanosleep(&left, &left) != 0 && errno == EINTR)
+        ;
+}
+
++ (void)sleepUntilDate:(NSDate *)date {
+    [self sleepForTimeInterval:[date timeIntervalSinceNow]];
+}
+
++ (void)exit {
+    [[self currentThread] __willExit];
+    pthread_exit(NULL);
 }
 
 + (NSThread *)currentThread {
@@ -90,18 +170,24 @@ static void *startDetachedThread(void *context) {
 
     NSThread *thread = pthread_getspecific(threadKey);
     if (thread == nil) {
-        thread = [NSThread new];
-        thread->_main = pthread_equal(pthread_self(), mainPthread);
+        thread = pthread_equal(pthread_self(), mainPthread) ? [self mainThread] : [NSThread new];
         pthread_setspecific(threadKey, thread);
-        if (thread->_main)
-            mainThread = thread;
+        if (!thread->_main)
+            [thread __didStart];
     }
     return thread;
 }
 
 + (NSThread *)mainThread {
-    if (mainThread == nil)
-        [self currentThread];
+    pthread_once(&threadKeyOnce, createThreadKey);
+    pthread_mutex_lock(&performLock);
+    // any thread may ask first, the main thread then finds its object here
+    if (mainThread == nil) {
+        mainThread = [NSThread new];
+        mainThread->_main = YES;
+        mainThread->_startedThread = (void *)mainPthread;
+    }
+    pthread_mutex_unlock(&performLock);
     return mainThread;
 }
 
@@ -117,9 +203,12 @@ static void *startThreadObject(void *context) {
     NSThread *thread = (NSThread *)context;
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
+    // the key owns the start's reference, so +currentThread is this object and +exit does not leak it
+    pthread_once(&threadKeyOnce, createThreadKey);
+    pthread_setspecific(threadKey, thread);
+    [thread __didStart];
     [thread __runThreadBody];
     [pool drain];
-    [thread release];
     return NULL;
 }
 
@@ -151,9 +240,7 @@ static void *startThreadObject(void *context) {
     _executing = YES;
 
     [self main];
-
-    _executing = NO;
-    _finished = YES;
+    [self __willExit];
 
     [_block release];
     _block = NULL;
@@ -170,7 +257,7 @@ static void *startThreadObject(void *context) {
 
     pthread_t thread;
 
-    /* Retained for the thread's lifetime; startThreadObject releases it. */
+    /* Retained for the thread's lifetime, its thread key releases it. */
     [self retain];
 
     if (pthread_create(&thread, NULL, startThreadObject, self) != 0) {
@@ -323,86 +410,121 @@ id NSThreadSharedInstanceDoNotCreate(NSString *className) {
 
 @implementation NSObject (NSThreadPerformAdditions)
 
-- (void)performSelectorOnMainThread:(SEL)selector
-                         withObject:(id)object
-                      waitUntilDone:(BOOL)wait {
-    if (selector == NULL) {
-        return;
-    }
+// what both threads of a waiting call share, freed by whichever lets go last
+struct PDPerformWait {
+    pthread_mutex_t lock;
+    pthread_cond_t finished;
+    BOOL isFinished;
+    int owners;
+};
 
-    CFRunLoopRef main = CFRunLoopGetMain();
-
-    /* Already there, or no main run loop to hop to: just call it. Hopping in
-     * the first case would deadlock a waitUntilDone:YES against itself. */
-    if (main == NULL || [NSThread isMainThread]) {
-        CF_PERFORM1(self, selector, object);
-        return;
-    }
-
-    /* The block holds plain pointers, no objects: a block's own copy and dispose of captured objects then has
-     * nothing to count, the retains here and the releases in the call are the whole story. */
-    if (!wait) {
-        struct PDPerformCall {
-            void *target;
-            void *argument;
-            SEL selector;
-        } *call = malloc(sizeof(*call));
-
-        call->target = [self retain];
-        call->argument = [object retain];
-        call->selector = selector;
-        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-            @try {
-                CF_PERFORM1((id)call->target, call->selector, (id)call->argument);
-            } @finally {
-                [(id)call->argument release];
-                [(id)call->target release];
-                free(call);
-            }
-        });
-        CFRunLoopWakeUp(main);
-        return;
-    }
-
-    // the waiter and the main thread meet on a plain mutex and condition, so no object's count is shared between them
-    struct PDWaitState {
-        pthread_mutex_t lock;
-        pthread_cond_t finished;
-        BOOL isFinished;
-    } *state = calloc(1, sizeof(*state));
-
-    pthread_mutex_init(&state->lock, NULL);
-    pthread_cond_init(&state->finished, NULL);
-    void *waitTarget = self, *waitArgument = object;
-
-    CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-        // the waiting thread goes on even when the call raises, and keeps the target and argument alive meanwhile
-        @try {
-            CF_PERFORM1((id)waitTarget, selector, (id)waitArgument);
-        } @finally {
-            pthread_mutex_lock(&state->lock);
-            state->isFinished = YES;
-            pthread_cond_signal(&state->finished);
-            pthread_mutex_unlock(&state->lock);
-        }
-    });
-    CFRunLoopWakeUp(main);
+static void releasePerformWait(struct PDPerformWait *state) {
+    int left;
 
     pthread_mutex_lock(&state->lock);
-    while (!state->isFinished)
-        pthread_cond_wait(&state->finished, &state->lock);
+    left = --state->owners;
     pthread_mutex_unlock(&state->lock);
+    if (left != 0)
+        return;
     pthread_cond_destroy(&state->finished);
     pthread_mutex_destroy(&state->lock);
     free(state);
 }
 
-// the modes are not told apart, the common modes serve every one
-- (void)performSelectorOnMainThread:(SEL)selector
-                         withObject:(id)object
-                      waitUntilDone:(BOOL)wait
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(id)object
+          waitUntilDone:(BOOL)wait modes:(NSArray *)modes {
+    if (selector == NULL || modes != nil && [modes count] == 0)
+        return;
+    if (thread == nil)
+        thread = [NSThread mainThread];
+    if (wait && thread == [NSThread currentThread]) {
+        CF_PERFORM1(self, selector, object);
+        return;
+    }
+    if ([thread isFinished])
+        [NSException raise:NSDestinationInvalidException
+                    format:@"*** -[%s %s]: target thread exited", object_getClassName(self), sel_getName(_cmd)];
+
+    /* The block holds plain pointers, no objects: a block's own copy and dispose of captured objects then has
+     * nothing to count, the retains here and the releases in the call are the whole story. */
+    struct PDPerformWait *state = NULL;
+    void *target = [self retain], *argument = [object retain];
+    CFTypeRef deliveryModes = modes != nil ? (CFTypeRef)[modes copy] : CFRetain(kCFRunLoopCommonModes);
+
+    if (wait) {
+        state = calloc(1, sizeof(*state));
+        pthread_mutex_init(&state->lock, NULL);
+        pthread_cond_init(&state->finished, NULL);
+        state->owners = 2;
+    }
+
+    void *deliveryModesPointer = (void *)deliveryModes;
+    void (^queue)(CFRunLoopRef) = ^(CFRunLoopRef runLoop) {
+        CFRunLoopPerformBlock(runLoop, (CFTypeRef)deliveryModesPointer, ^{
+            // the waiting thread goes on even when the call raises
+            @try {
+                CF_PERFORM1((id)target, selector, (id)argument);
+            } @finally {
+                [(id)argument release];
+                [(id)target release];
+                if (state != NULL) {
+                    pthread_mutex_lock(&state->lock);
+                    state->isFinished = YES;
+                    pthread_cond_signal(&state->finished);
+                    pthread_mutex_unlock(&state->lock);
+                    releasePerformWait(state);
+                }
+            }
+        });
+        CFRelease((CFTypeRef)deliveryModesPointer);
+        CFRunLoopWakeUp(runLoop);
+    };
+
+    [thread __performOnRunLoop:queue];
+    if (!wait)
+        return;
+
+    BOOL isFinished;
+
+    pthread_mutex_lock(&state->lock);
+    while (!state->isFinished && ![thread isFinished]) {
+        struct timespec until;
+
+        // a thread that ends without running its loop never signals, so look at it now and then
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += 100000000;
+        if (until.tv_nsec >= 1000000000) {
+            until.tv_nsec -= 1000000000;
+            until.tv_sec++;
+        }
+        pthread_cond_timedwait(&state->finished, &state->lock, &until);
+    }
+    isFinished = state->isFinished;
+    pthread_mutex_unlock(&state->lock);
+    releasePerformWait(state);
+    if (!isFinished)
+        [NSException raise:NSDestinationInvalidException
+                    format:@"*** -[%s %s]: target thread exited while waiting for the perform",
+                           object_getClassName(self), sel_getName(_cmd)];
+}
+
+- (void)performSelector:(SEL)selector onThread:(NSThread *)thread withObject:(id)object waitUntilDone:(BOOL)wait {
+    [self performSelector:selector onThread:thread withObject:object waitUntilDone:wait modes:nil];
+}
+
+- (void)performSelectorOnMainThread:(SEL)selector withObject:(id)object waitUntilDone:(BOOL)wait
                               modes:(NSArray *)modes {
-    [self performSelectorOnMainThread:selector withObject:object waitUntilDone:wait];
+    if (selector == NULL)
+        return;
+    if ([NSThread isMainThread] && wait) {
+        CF_PERFORM1(self, selector, object);
+        return;
+    }
+    [self performSelector:selector onThread:[NSThread mainThread] withObject:object waitUntilDone:wait modes:modes];
+}
+
+- (void)performSelectorOnMainThread:(SEL)selector withObject:(id)object waitUntilDone:(BOOL)wait {
+    [self performSelectorOnMainThread:selector withObject:object waitUntilDone:wait modes:nil];
 }
 
 - (NSQualityOfService)qualityOfService {

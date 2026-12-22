@@ -21,6 +21,10 @@
 
 NSString * const NSPortDidBecomeInvalidNotification = @"NSPortDidBecomeInvalidNotification";
 
+@interface NSNotification (PDInternal)
+- (void)_forgetObject;
+@end
+
 @implementation NSPort
 
 + (NSPort *)port {
@@ -51,6 +55,7 @@ NSString * const NSPortDidBecomeInvalidNotification = @"NSPortDidBecomeInvalidNo
 }
 
 - (void)dealloc {
+    _deallocating = YES;
     [self invalidate];
     [super dealloc];
 }
@@ -81,8 +86,13 @@ NSString * const NSPortDidBecomeInvalidNotification = @"NSPortDidBecomeInvalidNo
     }
     _machPort = MACH_PORT_NULL;
 
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:NSPortDidBecomeInvalidNotification object:self];
+    NSNotification *notification = [[NSNotification alloc] initWithName:NSPortDidBecomeInvalidNotification
+                                                                 object:self userInfo:nil];
+
+    [[NSNotificationCenter defaultCenter] postNotification:notification];
+    if (_deallocating)
+        [notification _forgetObject];
+    [notification release];
 }
 
 - (BOOL)isValid {

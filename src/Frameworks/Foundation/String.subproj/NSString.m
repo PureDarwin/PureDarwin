@@ -435,6 +435,11 @@ static NSString *_normalized(NSString *string, CFStringNormalizationForm form) {
     return (id)result;
 }
 
+// UTF-16 and UTF-32 of no fixed order take it from a leading mark, which is not part of the text
+static Boolean _encodingTakesByteOrderMark(NSStringEncoding encoding) {
+    return encoding == NSUTF16StringEncoding || encoding == NSUTF32StringEncoding;
+}
+
 - (instancetype)initWithBytes:(const void *)bytes
                        length:(NSUInteger)length
                      encoding:(NSStringEncoding)encoding {
@@ -444,7 +449,7 @@ static NSString *_normalized(NSString *string, CFStringNormalizationForm form) {
                                                  (const UInt8 *)bytes,
                                                  (CFIndex)length,
                                                  __NSStringCFEncoding(encoding),
-                                                 false);
+                                                 _encodingTakesByteOrderMark(encoding));
     return (id)result;
 }
 
@@ -771,18 +776,9 @@ static CFOptionFlags __NSStringCFCompareFlags(NSStringCompareOptions options) {
     NSUInteger len = [self length];
     if (index >= len)
         return NSMakeRange(index, 0);
-    unichar c = [self characterAtIndex:index];
-    if (c >= 0xDC00 && c <= 0xDFFF && index > 0) {
-        unichar prev = [self characterAtIndex:index - 1];
-        if (prev >= 0xD800 && prev <= 0xDBFF)
-            return NSMakeRange(index - 1, 2);
-    }
-    if (c >= 0xD800 && c <= 0xDBFF && index + 1 < len) {
-        unichar next = [self characterAtIndex:index + 1];
-        if (next >= 0xDC00 && next <= 0xDFFF)
-            return NSMakeRange(index, 2);
-    }
-    return NSMakeRange(index, 1);
+    // CF knows combining marks and joined emoji as well as surrogate pairs
+    CFRange found = CFStringGetRangeOfComposedCharactersAtIndex((CFStringRef)self, (CFIndex)index);
+    return NSMakeRange((NSUInteger)found.location, (NSUInteger)found.length);
 }
 
 @end

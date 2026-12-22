@@ -200,6 +200,42 @@ static NSString *_stringValue(NSLocale *locale, CFLocaleKey key) {
     return (name != NULL) ? (id)_ar(name) : nil;
 }
 
+- (NSString *)localizedStringForLocaleIdentifier:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleIdentifier value:code] : nil;
+}
+
+- (NSString *)localizedStringForLanguageCode:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleLanguageCode value:code] : nil;
+}
+
+- (NSString *)localizedStringForCountryCode:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleCountryCode value:code] : nil;
+}
+
+- (NSString *)localizedStringForScriptCode:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleScriptCode value:code] : nil;
+}
+
+- (NSString *)localizedStringForVariantCode:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleVariantCode value:code] : nil;
+}
+
+- (NSString *)localizedStringForCollationIdentifier:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleCollationIdentifier value:code] : nil;
+}
+
+- (NSString *)localizedStringForCollatorIdentifier:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleCollatorIdentifier value:code] : nil;
+}
+
+- (NSString *)localizedStringForCurrencyCode:(NSString *)code {
+    return code != nil ? [self displayNameForKey:NSLocaleCurrencyCode value:code] : nil;
+}
+
+- (NSString *)localizedStringForCalendarIdentifier:(NSString *)code {
+    return code != nil ? [self displayNameForKey:(NSLocaleKey)kCFLocaleCalendarIdentifier value:code] : nil;
+}
+
 - (NSString *)languageCode { return _stringValue(self, kCFLocaleLanguageCode); }
 - (NSString *)countryCode { return _stringValue(self, kCFLocaleCountryCode); }
 - (NSString *)scriptCode { return _stringValue(self, kCFLocaleScriptCode); }

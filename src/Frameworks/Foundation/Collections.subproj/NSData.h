@@ -35,6 +35,11 @@ typedef NS_OPTIONS(NSUInteger, NSDataBase64DecodingOptions) {
     NSDataBase64DecodingIgnoreUnknownCharacters = 1UL << 0,
 };
 
+typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) {
+    NSDataSearchBackwards = 1UL << 0,
+    NSDataSearchAnchored = 1UL << 1,
+};
+
 typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
     NSDataWritingAtomic = 1 << 0,
     NSDataWritingWithoutOverwriting = 1 << 1
@@ -65,6 +70,10 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
                        freeWhenDone:(BOOL)freeWhenDone;
 - (instancetype)initWithData:(NSData *)data;
 - (nullable instancetype)initWithContentsOfFile:(NSString *)path;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)options
+                                          error:(NSError * _Nullable * _Nullable)error;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length
+                        deallocator:(nullable void (^)(void *bytes, NSUInteger length))deallocator;
 
 /* The URL forms, for file URLs. Nothing here fetches over the network, so a
  * non-file URL reports failure rather than pretending. */
@@ -88,6 +97,7 @@ typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
 - (void)getBytes:(void *)buffer range:(NSRange)range;
 - (NSData *)subdataWithRange:(NSRange)range;
 - (BOOL)isEqualToData:(NSData *)other;
+- (NSRange)rangeOfData:(NSData *)data options:(NSDataSearchOptions)options range:(NSRange)range;
 
 - (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options;
 - (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;

@@ -13,7 +13,7 @@
 #include <stdarg.h>
 #import <Foundation/NSRange.h>
 
-@class NSData, NSArray, NSError, NSURL;
+@class NSData, NSArray, NSError, NSURL, NSLocale;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -57,7 +57,13 @@ typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
     NSBackwardsSearch       = 4,
     NSAnchoredSearch        = 8,
     NSNumericSearch         = 64,
+    NSDiacriticInsensitiveSearch = 128,
+    NSWidthInsensitiveSearch = 256,
+    NSForcedOrderingSearch  = 512,
+    NSRegularExpressionSearch = 1024,
 };
+
+typedef NSString *NSStringTransform NS_EXTENSIBLE_STRING_ENUM;
 
 typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
     NSStringEnumerationByLines = 0,
@@ -193,6 +199,61 @@ typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
            range:(NSRange)range
   remainingRange:(NSRange *)leftover;
 
+@end
+
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformStripCombiningMarks;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformToLatin;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformFullwidthToHalfwidth;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToKatakana;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToHiragana;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformHiraganaToKatakana;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformMandarinToLatin;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToHangul;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToArabic;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToHebrew;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToThai;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToCyrillic;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformLatinToGreek;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformToXMLHex;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformToUnicodeName;
+FOUNDATION_EXPORT NSStringTransform const NSStringTransformStripDiacritics;
+
+@interface NSString (NSStringMethods)
+- (void)enumerateSubstringsInRange:(NSRange)range options:(NSStringEnumerationOptions)options
+                        usingBlock:(void (^)(NSString * _Nullable substring, NSRange substringRange,
+                                             NSRange enclosingRange, BOOL *stop))block;
+- (NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range;
+@property (readonly, copy) NSString *localizedUppercaseString;
+@property (readonly, copy) NSString *localizedLowercaseString;
+@property (readonly, copy) NSString *localizedCapitalizedString;
+- (NSString *)uppercaseStringWithLocale:(nullable NSLocale *)locale;
+- (NSString *)lowercaseStringWithLocale:(nullable NSLocale *)locale;
+- (NSString *)capitalizedStringWithLocale:(nullable NSLocale *)locale;
+- (NSRange)rangeOfString:(NSString *)string options:(NSStringCompareOptions)options range:(NSRange)range
+                  locale:(nullable NSLocale *)locale;
+- (NSRange)localizedStandardRangeOfString:(NSString *)string;
+- (BOOL)localizedStandardContainsString:(NSString *)string;
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)string;
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)options range:(NSRange)range
+                       locale:(nullable id)locale;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set options:(NSStringCompareOptions)options range:(NSRange)range;
+- (NSString *)commonPrefixWithString:(NSString *)string options:(NSStringCompareOptions)options;
+- (NSString *)stringByFoldingWithOptions:(NSStringCompareOptions)options locale:(nullable NSLocale *)locale;
+- (nullable NSString *)stringByApplyingTransform:(NSStringTransform)transform reverse:(BOOL)reverse;
+- (nullable NSString *)stringByAddingPercentEscapesUsingEncoding:(NSStringEncoding)encoding;
+- (BOOL)canBeConvertedToEncoding:(NSStringEncoding)encoding;
++ (NSString *)localizedNameOfStringEncoding:(NSStringEncoding)encoding;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically encoding:(NSStringEncoding)encoding
+             error:(NSError * _Nullable * _Nullable)error;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path usedEncoding:(nullable NSStringEncoding *)used
+                                          error:(NSError * _Nullable * _Nullable)error;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url usedEncoding:(nullable NSStringEncoding *)used
+                                         error:(NSError * _Nullable * _Nullable)error;
++ (nullable instancetype)stringWithContentsOfFile:(NSString *)path usedEncoding:(nullable NSStringEncoding *)used
+                                            error:(NSError * _Nullable * _Nullable)error;
++ (nullable instancetype)stringWithContentsOfURL:(NSURL *)url usedEncoding:(nullable NSStringEncoding *)used
+                                           error:(NSError * _Nullable * _Nullable)error;
 @end
 
 

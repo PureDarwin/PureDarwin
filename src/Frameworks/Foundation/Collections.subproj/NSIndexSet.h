@@ -47,6 +47,28 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger index, BOOL *stop))block;
 - (void)enumerateIndexesWithOptions:(NSEnumerationOptions)options
                          usingBlock:(void (^)(NSUInteger index, BOOL *stop))block;
+- (void)enumerateIndexesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                     usingBlock:(void (^)(NSUInteger index, BOOL *stop))block;
+
+- (NSUInteger)countOfIndexesInRange:(NSRange)range;
+- (BOOL)intersectsIndexesInRange:(NSRange)range;
+
+- (NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSUInteger)indexWithOptions:(NSEnumerationOptions)options
+                   passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSUInteger)indexInRange:(NSRange)range options:(NSEnumerationOptions)options
+               passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesWithOptions:(NSEnumerationOptions)options
+                       passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+- (NSIndexSet *)indexesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                   passingTest:(BOOL (^)(NSUInteger index, BOOL *stop))predicate;
+
+- (void)enumerateRangesUsingBlock:(void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesWithOptions:(NSEnumerationOptions)options
+                        usingBlock:(void (^)(NSRange range, BOOL *stop))block;
+- (void)enumerateRangesInRange:(NSRange)range options:(NSEnumerationOptions)options
+                    usingBlock:(void (^)(NSRange range, BOOL *stop))block;
 
 @end
 

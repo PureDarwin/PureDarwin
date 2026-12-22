@@ -20,7 +20,16 @@ typedef NS_ENUM(NSUInteger, NSXMLDocumentContentKind) {
 - (nullable instancetype)initWithXMLString:(NSString *)string options:(NSXMLNodeOptions)options error:(NSError * _Nullable * _Nullable)error;
 
 - (nullable NSXMLElement *)rootElement;
+/* removes every other child of the document */
 - (void)setRootElement:(NSXMLElement *)root;
+
+/* comments, processing instructions and at most one element, anything else raises */
+- (void)addChild:(NSXMLNode *)child;
+- (void)insertChild:(NSXMLNode *)child atIndex:(NSUInteger)index;
+- (void)insertChildren:(NSArray<NSXMLNode *> *)children atIndex:(NSUInteger)index;
+- (void)removeChildAtIndex:(NSUInteger)index;
+- (void)setChildren:(nullable NSArray<NSXMLNode *> *)children;
+- (void)replaceChildAtIndex:(NSUInteger)index withNode:(NSXMLNode *)node;
 
 - (NSData *)XMLData;
 - (NSData *)XMLDataWithOptions:(NSXMLNodeOptions)options NS_SWIFT_NAME(xmlData(options:));

@@ -25,6 +25,9 @@ typedef NS_ENUM(NSInteger, NSTaskTerminationReason) {
 };
 
 @interface NSTask : NSObject {
+    void (^_terminationHandler)(NSTask *);
+    void *_exitSource;
+    void *_launchRunLoop;
     NSString *_launchPath;
     NSArray *_arguments;
     NSDictionary *_environment;
@@ -37,9 +40,16 @@ typedef NS_ENUM(NSInteger, NSTaskTerminationReason) {
     NSTaskTerminationReason _terminationReason;
     BOOL _isRunning;
     BOOL _hasTerminated;
+    BOOL _hasNotified;
 }
 
 + (NSTask *)launchedTaskWithLaunchPath:(NSString *)path arguments:(NSArray *)arguments;
+
++ (nullable NSTask *)launchedTaskWithExecutableURL:(NSURL *)url arguments:(NSArray *)arguments
+                                             error:(NSError * _Nullable * _Nullable)error
+                                terminationHandler:(nullable void (^)(NSTask *task))terminationHandler;
+
+@property (nullable, copy) void (^terminationHandler)(NSTask *task);
 
 - (void)setLaunchPath:(NSString *)path;
 - (NSString *)launchPath;

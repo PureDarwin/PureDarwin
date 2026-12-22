@@ -60,12 +60,38 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)waitForDataInBackgroundAndNotify;
 - (void)readInBackgroundAndNotify;
 - (void)readInBackgroundAndNotifyForModes:(nullable NSArray *)modes;
+- (void)readToEndOfFileInBackgroundAndNotify;
+- (void)readToEndOfFileInBackgroundAndNotifyForModes:(nullable NSArray *)modes;
+- (void)acceptConnectionInBackgroundAndNotify;
+- (void)acceptConnectionInBackgroundAndNotifyForModes:(nullable NSArray *)modes;
+
+- (nullable NSData *)readDataToEndOfFileAndReturnError:(NSError * _Nullable * _Nullable)error
+    NS_REFINED_FOR_SWIFT;
+- (nullable NSData *)readDataUpToLength:(NSUInteger)length error:(NSError * _Nullable * _Nullable)error
+    NS_REFINED_FOR_SWIFT;
+- (BOOL)writeData:(NSData *)data error:(NSError * _Nullable * _Nullable)error
+    NS_REFINED_FOR_SWIFT;
+- (BOOL)getOffset:(unsigned long long *)offsetInFile error:(NSError * _Nullable * _Nullable)error
+    NS_REFINED_FOR_SWIFT;
+- (BOOL)seekToEndReturningOffset:(unsigned long long * _Nullable)offsetInFile
+                           error:(NSError * _Nullable * _Nullable)error
+    NS_REFINED_FOR_SWIFT;
+- (BOOL)seekToOffset:(unsigned long long)offset error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)synchronizeAndReturnError:(NSError * _Nullable * _Nullable)error;
+- (BOOL)closeAndReturnError:(NSError * _Nullable * _Nullable)error;
+
+@property (nullable, copy) void (^readabilityHandler)(NSFileHandle *handle);
+@property (nullable, copy) void (^writeabilityHandler)(NSFileHandle *handle);
 
 @end
 
 FOUNDATION_EXPORT NSString *const NSFileHandleDataAvailableNotification;
 FOUNDATION_EXPORT NSString *const NSFileHandleReadCompletionNotification;
 FOUNDATION_EXPORT NSString *const NSFileHandleNotificationDataItem;
+FOUNDATION_EXPORT NSString *const NSFileHandleReadToEndOfFileCompletionNotification;
+FOUNDATION_EXPORT NSString *const NSFileHandleConnectionAcceptedNotification;
+FOUNDATION_EXPORT NSString *const NSFileHandleNotificationFileHandleItem;
 
 
 NS_ASSUME_NONNULL_END

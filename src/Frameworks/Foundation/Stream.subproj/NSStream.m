@@ -306,6 +306,10 @@ static void __NSWriteStreamClientCallBack(CFWriteStreamRef stream, CFStreamEvent
     return (id)stream;
 }
 
++ (instancetype)outputStreamToMemory {
+    return [[[self alloc] initToMemory] autorelease];
+}
+
 + (instancetype)outputStreamToFileAtPath:(NSString *)path append:(BOOL)shouldAppend {
     CFURLRef url = __NSStreamCopyFileURL(path);
     if (!url) {

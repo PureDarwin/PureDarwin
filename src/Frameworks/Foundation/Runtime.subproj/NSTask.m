@@ -17,7 +17,11 @@
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSError.h>
+#include <CoreFoundation/CFRunLoop.h>
+#include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -95,6 +99,18 @@ static void _freeStringVector(char **vector) {
     free(vector);
 }
 
+// sets errno when it is not, a directory has the execute bit too
+static BOOL _isExecutable(NSString *path) {
+    struct stat status;
+
+    if (access([path fileSystemRepresentation], X_OK) != 0 || stat([path fileSystemRepresentation], &status) != 0)
+        return NO;
+    if (!S_ISDIR(status.st_mode))
+        return YES;
+    errno = EACCES;
+    return NO;
+}
+
 @implementation NSTask
 
 + (NSTask *)launchedTaskWithLaunchPath:(NSString *)path arguments:(NSArray *)arguments {
@@ -104,6 +120,16 @@ static void _freeStringVector(char **vector) {
     [task setArguments:arguments];
     [task launch];
     return task;
+}
+
++ (NSTask *)launchedTaskWithExecutableURL:(NSURL *)url arguments:(NSArray *)arguments error:(NSError **)error
+                       terminationHandler:(void (^)(NSTask *task))terminationHandler {
+    NSTask *task = [[[self alloc] init] autorelease];
+
+    [task setExecutableURL:url];
+    [task setArguments:arguments];
+    [task setTerminationHandler:terminationHandler];
+    return [task launchAndReturnError:error] ? task : nil;
 }
 
 - (instancetype)init {
@@ -124,7 +150,21 @@ static void _freeStringVector(char **vector) {
     [_standardInput release];
     [_standardOutput release];
     [_standardError release];
+    [_terminationHandler release];
     [super dealloc];
+}
+
+- (void (^)(NSTask *))terminationHandler {
+    @synchronized (self) {
+        return [[_terminationHandler retain] autorelease];
+    }
+}
+
+- (void)setTerminationHandler:(void (^)(NSTask *))handler {
+    @synchronized (self) {
+        [_terminationHandler autorelease];
+        _terminationHandler = [handler copy];
+    }
 }
 
 - (void)setLaunchPath:(NSString *)path {
@@ -219,9 +259,14 @@ static void _freeStringVector(char **vector) {
                     format:@"NSTask launched with no launch path"];
         return;
     }
-    if (_isRunning) {
+    if (_processIdentifier > 0) {
         [NSException raise:NSInvalidArgumentException
-                    format:@"NSTask %@ is already running", _launchPath];
+                    format:@"NSTask %@ was already launched", _launchPath];
+        return;
+    }
+    if (!_isExecutable(_launchPath)) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"NSTask launch path %@ is not accessible", _launchPath];
         return;
     }
 
@@ -236,6 +281,12 @@ static void _freeStringVector(char **vector) {
     int stdoutFd = _descriptorForStream(_standardOutput, YES);
     int stderrFd = _descriptorForStream(_standardError, YES);
 
+    int highest = getdtablesize();
+
+    // every descriptor but the three streams is closed at exec, a pipe's other end would keep it from ending
+    if (highest > 65536)
+        highest = 65536;
+
     pid_t pid = fork();
 
     if (pid == 0) {
@@ -245,6 +296,9 @@ static void _freeStringVector(char **vector) {
         if (stdinFd >= 0)  { dup2(stdinFd,  STDIN_FILENO); }
         if (stdoutFd >= 0) { dup2(stdoutFd, STDOUT_FILENO); }
         if (stderrFd >= 0) { dup2(stderrFd, STDERR_FILENO); }
+
+        for (int fd = STDERR_FILENO + 1; fd < highest; fd++)
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
 
         execve(launchPath, argv, envp != NULL ? envp : environ);
         _exit(127);
@@ -262,6 +316,8 @@ static void _freeStringVector(char **vector) {
     _processIdentifier = (int)pid;
     _isRunning = YES;
     _hasTerminated = NO;
+    _launchRunLoop = (void *)CFRetain(CFRunLoopGetCurrent());
+    [self _watchForExit];
 
     /* The parent holds its own copies of the pipe ends; close ours so the
      * child sees EOF when it is the only writer left. */
@@ -276,9 +332,57 @@ static void _freeStringVector(char **vector) {
     }
 }
 
+// a running task stays alive until its exit has been seen
+- (void)_watchForExit {
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)_processIdentifier,
+        DISPATCH_PROC_EXIT, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+
+    if (source == NULL)
+        return;
+    [self retain];
+    _exitSource = (void *)source;
+    dispatch_source_set_event_handler_f(source, _exitSeen);
+    dispatch_source_set_cancel_handler_f(source, _exitSourceDone);
+    dispatch_set_context(source, self);
+    dispatch_resume(source);
+}
+
+static void _exitSeen(void *context) {
+    @autoreleasepool {
+        [(NSTask *)context _reapWaiting:YES];
+    }
+}
+
+static void _exitSourceDone(void *context) {
+    [(NSTask *)context release];
+}
+
+// once per run, by whichever thread collected the status
+- (void)_didTerminate {
+    void (^handler)(NSTask *) = [self terminationHandler];
+    CFRunLoopRef runLoop = (CFRunLoopRef)_launchRunLoop;
+
+    if (handler != nil)
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            handler(self);
+        });
+    CFRunLoopPerformBlock(runLoop, kCFRunLoopCommonModes, ^{
+        _hasNotified = YES;
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSTaskDidTerminateNotification object:self];
+    });
+    CFRunLoopWakeUp(runLoop);
+    // the block keeps the task, so the task must not keep the loop. The pointer is only compared from here on
+    CFRelease(runLoop);
+    if (_exitSource != NULL) {
+        dispatch_source_cancel((dispatch_source_t)_exitSource);
+        dispatch_release((dispatch_source_t)_exitSource);
+        _exitSource = NULL;
+    }
+}
+
 // -launch raises, this reports the same failures through the error
 - (BOOL)launchAndReturnError:(NSError **)error {
-    if (_launchPath == nil || access([_launchPath fileSystemRepresentation], X_OK) != 0) {
+    if (_launchPath == nil || !_isExecutable(_launchPath)) {
         if (error != NULL)
             *error = [NSError errorWithDomain:@"NSPOSIXErrorDomain" code:_launchPath == nil ? ENOENT : errno userInfo:nil];
         return NO;
@@ -295,37 +399,31 @@ static void _freeStringVector(char **vector) {
 
 /* Reaps the child if it has exited. Returns YES once the exit status is known. */
 - (BOOL)_reapWaiting:(BOOL)block {
-    if (_hasTerminated) {
-        return YES;
+    @synchronized (self) {
+        int status = 0;
+        pid_t result;
+
+        if (_hasTerminated)
+            return YES;
+        if (_processIdentifier < 0)
+            return NO;
+        do {
+            result = waitpid((pid_t)_processIdentifier, &status, block ? 0 : WNOHANG);
+        } while (result < 0 && errno == EINTR);
+        if (result == 0)
+            return NO;
+        // someone else collected the status when the call fails, the task has ended all the same
+        if (result > 0 && WIFSIGNALED(status)) {
+            _terminationStatus = WTERMSIG(status);
+            _terminationReason = NSTaskTerminationReasonUncaughtSignal;
+        } else if (result > 0) {
+            _terminationStatus = WEXITSTATUS(status);
+            _terminationReason = NSTaskTerminationReasonExit;
+        }
+        _isRunning = NO;
+        _hasTerminated = YES;
     }
-    if (_processIdentifier < 0) {
-        return NO;
-    }
-
-    int status = 0;
-    pid_t result;
-
-    do {
-        result = waitpid((pid_t)_processIdentifier, &status, block ? 0 : WNOHANG);
-    } while (result < 0 && errno == EINTR);
-
-    if (result != (pid_t)_processIdentifier) {
-        return NO;
-    }
-
-    if (WIFEXITED(status)) {
-        _terminationStatus = WEXITSTATUS(status);
-        _terminationReason = NSTaskTerminationReasonExit;
-    } else if (WIFSIGNALED(status)) {
-        _terminationStatus = WTERMSIG(status);
-        _terminationReason = NSTaskTerminationReasonUncaughtSignal;
-    }
-
-    _isRunning = NO;
-    _hasTerminated = YES;
-
-    [[NSNotificationCenter defaultCenter] postNotificationName:NSTaskDidTerminateNotification
-                                                        object:self];
+    [self _didTerminate];
     return YES;
 }
 
@@ -367,6 +465,8 @@ static void _freeStringVector(char **vector) {
 }
 
 - (int)terminationStatus {
+    if ([self isRunning])
+        [NSException raise:NSInvalidArgumentException format:@"*** -[NSTask terminationStatus]: task still running"];
     return _terminationStatus;
 }
 
@@ -374,8 +474,22 @@ static void _freeStringVector(char **vector) {
     return _terminationReason;
 }
 
+// polls the run loop in the default mode, so timers and notifications go on meanwhile
 - (void)waitUntilExit {
-    [self _reapWaiting:YES];
+    BOOL isLaunchThread = _launchRunLoop == (void *)CFRunLoopGetCurrent();
+
+    if (_processIdentifier < 0)
+        return;
+    while ([self isRunning] || isLaunchThread && !_hasNotified) {
+        BOOL hasEnded = _hasTerminated;
+
+        // an empty run loop returns at once, and has no notification left to give after the exit
+        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true) == kCFRunLoopRunFinished) {
+            if (hasEnded)
+                break;
+            usleep(2000);
+        }
+    }
 }
 
 @end

@@ -3,10 +3,9 @@
  * implementation uses, so parsing and XPath are real rather than an
  * approximation of them.
  *
- * The tree belongs to the document (or, for a node built standalone, to that
- * node until it is added to a parent). Wrappers are handed out around
- * xmlNodePtr and keep the owner alive, so a node outliving the variable that
- * produced it still points at live memory.
+ * There is one wrapper per libxml2 node while anyone holds it, found through
+ * the node's _private field. The wrapper of the topmost node, a document or a
+ * standalone node, owns the tree, and every other wrapper retains that one.
  */
 
 #import <Foundation/NSObject.h>
@@ -52,17 +51,19 @@ typedef NS_OPTIONS(NSUInteger, NSXMLNodeOptions) {
 
 @class NSXMLElement, NSXMLDocument;
 
-@interface NSXMLNode : NSObject {
+@interface NSXMLNode : NSObject <NSCopying> {
     void     *_node;    /* xmlNodePtr / xmlAttrPtr / xmlDocPtr */
-    id        _owner;   /* whoever frees the tree this node lives in */
-    BOOL      _ownsNode;
+    id        _owner;   /* the topmost node's wrapper, nil in that wrapper itself */
 }
 
 + (id)document NS_SWIFT_NAME(document());
++ (id)documentWithRootElement:(NSXMLElement *)element;
 + (id)elementWithName:(NSString *)name;
 + (id)elementWithName:(NSString *)name stringValue:(NSString *)string;
++ (id)elementWithName:(NSString *)name children:(nullable NSArray<NSXMLNode *> *)children attributes:(nullable NSArray<NSXMLNode *> *)attributes;
 + (id)attributeWithName:(NSString *)name stringValue:(NSString *)string;
 + (id)textWithStringValue:(NSString *)string;
++ (id)processingInstructionWithName:(NSString *)name stringValue:(NSString *)string;
 + (id)commentWithStringValue:(NSString *)string;
 
 - (NSXMLNodeKind)kind;
@@ -77,9 +78,17 @@ typedef NS_OPTIONS(NSUInteger, NSXMLNodeOptions) {
 - (void)setStringValue:(nullable NSString *)string;
 - (NSUInteger)childCount;
 - (nullable NSArray<NSXMLNode *> *)children;
+/* nil without children, raises NSRangeException for an index past the last child */
 - (nullable NSXMLNode *)childAtIndex:(NSUInteger)index NS_SWIFT_NAME(child(at:));
+- (NSUInteger)index;
+- (NSUInteger)level;
 - (nullable NSXMLNode *)parent;
 - (nullable NSXMLDocument *)rootDocument;
+- (nullable NSXMLNode *)nextSibling;
+- (nullable NSXMLNode *)previousSibling;
+/* document order, attributes and namespaces are not visited */
+- (nullable NSXMLNode *)nextNode NS_SWIFT_NAME(next());
+- (nullable NSXMLNode *)previousNode NS_SWIFT_NAME(previous());
 - (void)detach;
 
 - (NSString *)XMLString;

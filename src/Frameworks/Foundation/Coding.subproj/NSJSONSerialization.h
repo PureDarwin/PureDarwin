@@ -11,7 +11,7 @@
 
 #import <Foundation/NSObject.h>
 
-@class NSData, NSError, NSString;
+@class NSData, NSError, NSInputStream, NSOutputStream, NSString;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -40,6 +40,11 @@ typedef NS_OPTIONS(NSUInteger, NSJSONWritingOptions) {
 + (nullable id)JSONObjectWithData:(NSData *)data
                  options:(NSJSONReadingOptions)options
                    error:(NSError * _Nullable * _Nullable)error;
+
++ (nullable id)JSONObjectWithStream:(NSInputStream *)stream options:(NSJSONReadingOptions)options
+                              error:(NSError * _Nullable * _Nullable)error;
++ (NSInteger)writeJSONObject:(id)object toStream:(NSOutputStream *)stream options:(NSJSONWritingOptions)options
+                       error:(NSError * _Nullable * _Nullable)error;
 
 @end
 

@@ -38,12 +38,22 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSCharacterSet *)URLQueryAllowedCharacterSet;
 + (NSCharacterSet *)URLUserAllowedCharacterSet;
 
++ (NSCharacterSet *)symbolCharacterSet;
++ (NSCharacterSet *)nonBaseCharacterSet;
++ (NSCharacterSet *)illegalCharacterSet;
++ (NSCharacterSet *)decomposableCharacterSet;
++ (NSCharacterSet *)capitalizedLetterCharacterSet;
+
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;
 + (NSCharacterSet *)characterSetWithCharactersInString:(NSString *)string;
 + (NSCharacterSet *)characterSetWithRange:(NSRange)range;
 
 - (BOOL)characterIsMember:(unichar)character;
 - (BOOL)longCharacterIsMember:(UTF32Char)character;
 - (NSCharacterSet *)invertedSet;
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)other;
+- (BOOL)hasMemberInPlane:(uint8_t)plane;
+@property (readonly, copy) NSData *bitmapRepresentation;
 
 @end
 

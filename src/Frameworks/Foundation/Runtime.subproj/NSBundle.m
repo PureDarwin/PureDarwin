@@ -233,6 +233,12 @@ static NSString *bundleDirectoryPath(CFURLRef url) {
     return [[NSFileManager defaultManager] isExecutableFileAtPath:path] ? path : nil;
 }
 
+- (NSURL *)URLForAuxiliaryExecutable:(NSString *)executableName {
+    NSString *path = [self pathForAuxiliaryExecutable:executableName];
+
+    return path != nil ? [NSURL fileURLWithPath:path] : nil;
+}
+
 - (NSURL *)builtInPlugInsURL {
     return [(NSURL *)CFBundleCopyBuiltInPlugInsURL(_bundle) autorelease];
 }

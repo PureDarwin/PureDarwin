@@ -128,3 +128,32 @@ typedef NS_OPTIONS(NSUInteger, NSURLBookmarkResolutionOptions) {
     NSURLBookmarkResolutionWithSecurityScope = (1UL << 10),
     NSURLBookmarkResolutionWithoutImplicitStartAccessing = (1UL << 15),
 };
+
+typedef NSUInteger NSURLBookmarkFileCreationOptions;
+
+@interface NSURL (NSURLBookmarks)
+- (nullable NSData *)bookmarkDataWithOptions:(NSURLBookmarkCreationOptions)options
+              includingResourceValuesForKeys:(nullable NSArray *)keys relativeToURL:(nullable NSURL *)relativeURL
+                                       error:(NSError * _Nullable * _Nullable)error;
+- (nullable instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData
+                                             options:(NSURLBookmarkResolutionOptions)options
+                                       relativeToURL:(nullable NSURL *)relativeURL
+                                 bookmarkDataIsStale:(BOOL * _Nullable)isStale
+                                               error:(NSError * _Nullable * _Nullable)error;
++ (nullable instancetype)URLByResolvingBookmarkData:(NSData *)bookmarkData
+                                            options:(NSURLBookmarkResolutionOptions)options
+                                      relativeToURL:(nullable NSURL *)relativeURL
+                                bookmarkDataIsStale:(BOOL * _Nullable)isStale
+                                              error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSDictionary *)resourceValuesForKeys:(NSArray *)keys fromBookmarkData:(NSData *)bookmarkData;
++ (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL
+                  options:(NSURLBookmarkFileCreationOptions)options error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL
+                                             error:(NSError * _Nullable * _Nullable)error;
+- (nullable instancetype)initByResolvingAliasFileAtURL:(NSURL *)url options:(NSURLBookmarkResolutionOptions)options
+                                                 error:(NSError * _Nullable * _Nullable)error;
++ (nullable instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSURLBookmarkResolutionOptions)options
+                                                error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)startAccessingSecurityScopedResource;
+- (void)stopAccessingSecurityScopedResource;
+@end
