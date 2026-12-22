@@ -209,7 +209,7 @@ stdenv.mkDerivation {
     fwdir=$out/System/Library/Frameworks/Foundation.framework
     mkdir -p "$fwdir/Versions/A/Resources"
     ln -s ../../../../../../usr/lib/libFoundation.dylib "$fwdir/Versions/A/Foundation"
-    ln -s ../../../../../usr/include/Foundation "$fwdir/Versions/A/Headers"
+    ln -s ../../../../../../usr/include/Foundation "$fwdir/Versions/A/Headers"
     cp Info.plist "$fwdir/Versions/A/Resources/Info.plist"
     ln -s A "$fwdir/Versions/Current"
     ln -s Versions/Current/Foundation "$fwdir/Foundation"
