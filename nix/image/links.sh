@@ -44,7 +44,8 @@ for applet in \
   whoami \
   xargs
 do
-  [ -e "$staging/bin/$applet" ] || ln -s toybox "$staging/bin/$applet"
+  # /bin comes first in PATH, a toybox link there would hide the real command in /usr/bin
+  [ -e "$staging/bin/$applet" ] || [ -e "$staging/usr/bin/$applet" ] || ln -s toybox "$staging/bin/$applet"
 done
 # the rest of the configured toybox applets, only where no real command of that name is installed,
 # applets.txt also names config switches (toybox_fork) that are no commands
