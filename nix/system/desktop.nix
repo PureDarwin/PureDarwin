@@ -208,21 +208,12 @@ let
   utilityApp = args:
     pkgs.callPackage ../pkgs/apps/utility-app.nix ({
       librsvg = pkgs.librsvg;
-      iokit = iokitBuild;
       inherit darwinCrossToolchain nativeLd;
-      libSystem = libSystemBuild;
-      libobjc = libobjcBuild;
-      corefoundation = coreFoundationBuild;
-      foundation = foundationBuild;
-      appkit = appkitBuild;
-      onyx2d = onyx2dBuild;
-      coretext = coretextBuild;
-      quartzcore = quartzcoreBuild;
-      coregraphics = coregraphicsBuild;
-      applicationservices = applicationservicesBuild;
-      coreservices = coreServicesBuild;
-      windowserver = windowserverBuild;
-      openglFramework = openglFrameworkNoxBuild;
+      # only linked against, so the stubs do
+      libSystem = pd.x86_64.libSystemForLink;
+      appkit = pd.x86_64.appkit-sdk;
+      inherit (pd.x86_64.frameworkStubs) iokit libobjc corefoundation foundation onyx2d coretext quartzcore coregraphics
+        applicationservices coreservices windowserver openglFramework;
       mesa = mesaNoxBuild;
     } // args);
   textEditorBuild = pd.x86_64.text-editor;

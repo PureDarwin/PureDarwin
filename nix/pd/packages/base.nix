@@ -363,8 +363,6 @@
     automake = pkgs.automake;
     gnumake = pkgs.gnumake;
     ncurses = self.ncurses;
-    corefoundation = self.corefoundation;
-    iokit = self.iokit;
   };
   nano = callPackage ../../pkgs/base/nano.nix {
     nano = pkgs.nano;
@@ -654,7 +652,7 @@
   frameworkLinkStubs = callPackage ../../pkgs/toolchain/framework-link-stubs.nix {
     appleSdk = pkgs.appleSdk;
   };
-  # the frameworks' headers and export lists, taken by the recipes in scope.nix's linksFrameworks
+  # the frameworks' headers and export lists, what scope.nix gives the recipes in place of the frameworks
   frameworkStubs = import ../../pkgs/toolchain/framework-stubs ({
     inherit lib;
     inherit (pkgs) runCommand writeText python3;

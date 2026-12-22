@@ -14,28 +14,15 @@ let
   # recipes that read libSystem's built products (static XPC libraries, guest headers, the dylib itself), the
   # rest only link against it and see the SDK's tbd
   needsLibSystemBuild = [ "cmake.nix" "openssh.nix" "airjitd.nix" "launchctl.nix" "launchd.nix" "systemstarter.nix" "swift-runtime.nix" "swift-supplemental.nix" "swift-sysroot.nix" "swift-tests.nix" "swift-foundation.nix" "swift-foundation-overlay.nix" "swift-frameworks.nix" "cryptokit.nix" "link-stub-check.nix" "link-stub-smoke.nix" ];
-  # recipes that only compile and link against the frameworks take their stubs, so a change inside a framework does not
-  # rebuild them. The value is the part of app-frameworks a recipe uses, null for all of it
-  linksFrameworks = {
+  # recipes compile and link against the frameworks' stubs, so a change inside a framework rebuilds that framework alone.
+  # These read the built frameworks
+  needsFrameworkBuild = [ "appkit-sdk/default.nix" "appkit-sdk/check.nix" ];
+  # the part of app-frameworks a recipe uses, so that a new export in the rest does not rebuild it. All of it without an entry
+  usesAppFrameworks = {
     "apps/wine.nix" = [ "ApplicationServices" "CoreMIDI" "ModelIO" ];
     "apps/ffmpeg.nix" = [ "CoreMedia" "VideoToolbox" ];
     "apps/sdl2.nix" = [ "AVFoundation" "CoreMedia" ];
     "ladybird/qt6.nix" = [ "Accelerate" "ApplicationServices" "ColorSync" "ImageIO" "ModelIO" "UniformTypeIdentifiers" ];
-    "ladybird/angle.nix" = null;
-    "ladybird/skia.nix" = null;
-    "ladybird/deps.nix" = null;
-    "ladybird/extra-deps.nix" = null;
-    "ladybird/default.nix" = null;
-    "mesa/mesa.nix" = null;
-    "mesa/vulkan-loader.nix" = null;
-    "x11/libdrm.nix" = null;
-    "gpu/libdrm-virtgpu.nix" = null;
-    "apple/swift-runtime.nix" = null;
-    "apple/swift-sysroot.nix" = null;
-    "base/curl.nix" = null;
-    "base/libcurl-dylib.nix" = null;
-    "base/git.nix" = null;
-    "base/cmake.nix" = null;
   };
   # the checked-in export list is the x86_64 one, other targets link the built libSystem
   hasLinkStub = targetTriple == null || lib.hasPrefix "x86_64" targetTriple;
@@ -47,10 +34,10 @@ lib.makeScope pkgs.newScope (self:
     # apps/wine.nix of a recipe's path
     recipeName = f: let p = toString f; in "${baseNameOf (dirOf p)}/${baseNameOf p}";
     frameworkArgs = f:
-      if lib.isFunction f || !(linksFrameworks ? ${recipeName f}) then { }
-      else builtins.intersectAttrs (fnArgs f) (self.frameworkStubs
-        // lib.optionalAttrs (linksFrameworks.${recipeName f} != null) {
-          appFrameworks = self.frameworkStubs.appFrameworks.only linksFrameworks.${recipeName f};
+      if lib.isFunction f || lib.elem (recipeName f) needsFrameworkBuild then { }
+      else builtins.intersectAttrs (fnArgs f) (self.frameworkStubs // { appkit = self.appkit-sdk; }
+        // lib.optionalAttrs (usesAppFrameworks ? ${recipeName f}) {
+          appFrameworks = self.frameworkStubs.appFrameworks.only usesAppFrameworks.${recipeName f};
         });
     linkCallPackage = f: args:
       self.callPackage f (frameworkArgs f // (lib.optionalAttrs

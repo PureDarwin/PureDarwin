@@ -44,6 +44,6 @@ let
       isStub = true;
       # the named frameworks and what they re-export, so that a new export in another one rebuilds nothing here
       only = names: let all = withReexports names; in make "-some" (f: lib.elem f all);
-    } // lib.optionalAttrs (package ? core) { core = make "-core" (f: !(lib.elem f package.appkitFrameworks)); };
+    } // lib.optionalAttrs (lib.elem name [ "appFrameworks" "metalObjc" ] && package ? core) { core = make "-core" (f: !(lib.elem f package.appkitFrameworks)); };
 in
 lib.mapAttrs stub packages

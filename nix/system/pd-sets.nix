@@ -109,8 +109,7 @@ let
       zlib = xvfbZlibBuild;
       xz = xzBuild;
       curl = curlBuild;
-      corefoundation = coreFoundationBuild;
-      systemConfiguration = systemConfigurationBuild;
+      inherit (pd.x86_64.frameworkStubs) corefoundation systemConfiguration;
     };
   ninjaBuild = pd.x86_64.ninja;
   gnum4Build = pd.x86_64.gnum4;

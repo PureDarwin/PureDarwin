@@ -466,10 +466,10 @@
                 installKernel = false;
                 extraCmakeFlags = [
                   "-DPUREDARWIN_ENABLE_DISKARBITRATION=ON"
-                  "-DPUREDARWIN_COREFOUNDATION_PREFIX=${self.corefoundation}"
-                  "-DPUREDARWIN_IOKIT_PREFIX=${self.iokit}"
-                  "-DPUREDARWIN_SECURITY_PREFIX=${self.security}"
-                  "-DPUREDARWIN_SYSTEMCONFIGURATION_PREFIX=${self.systemConfiguration}"
+                  "-DPUREDARWIN_COREFOUNDATION_PREFIX=${self.frameworkStubs.corefoundation}"
+                  "-DPUREDARWIN_IOKIT_PREFIX=${self.frameworkStubs.iokit}"
+                  "-DPUREDARWIN_SECURITY_PREFIX=${self.frameworkStubs.security}"
+                  "-DPUREDARWIN_SYSTEMCONFIGURATION_PREFIX=${self.frameworkStubs.systemConfiguration}"
                 ];
               }).overrideAttrs (old: {
                 installPhase = ''
@@ -511,9 +511,9 @@
                 installKernel = false;
                 extraCmakeFlags = [
                   "-DPUREDARWIN_ENABLE_IOKITCF=ON"
-                  "-DPUREDARWIN_COREFOUNDATION_PREFIX=${self.corefoundation}"
-                  "-DPUREDARWIN_LIBOBJC_PREFIX=${self.libobjc}"
-                  "-DPUREDARWIN_FOUNDATION_PREFIX=${self.foundation}"
+                  "-DPUREDARWIN_COREFOUNDATION_PREFIX=${self.frameworkStubs.corefoundation}"
+                  "-DPUREDARWIN_LIBOBJC_PREFIX=${self.frameworkStubs.libobjc}"
+                  "-DPUREDARWIN_FOUNDATION_PREFIX=${self.frameworkStubs.foundation}"
                 ];
               }).overrideAttrs (old: {
                 installPhase = ''
@@ -568,10 +568,10 @@
               });
   systemConfiguration = self.mkSystemConfiguration {
                 libSystem = self.libSystemForLink;
-                corefoundation = self.corefoundation;
-                libobjc = self.libobjc;
-                security = self.security;
-                iokit = self.iokit;
+                corefoundation = self.frameworkStubs.corefoundation;
+                libobjc = self.frameworkStubs.libobjc;
+                security = self.frameworkStubs.security;
+                iokit = self.frameworkStubs.iokit;
                 symptomReporter = self.symptomReporter;
               };
   tcc = self.mkPureDarwin {

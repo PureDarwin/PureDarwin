@@ -58,7 +58,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib \
       -dynamiclib -install_name /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
       -compatibility_version 45 -current_version 2685.60.111 \
-      -Wl,-reexport_library,${appkit}/System/Library/Frameworks/AppKit.framework/Versions/A/AppKit \
+      -Wl,-reexport_library,${appkit}/${appkit.linkFile or "System/Library/Frameworks/AppKit.framework/Versions/A/AppKit"} \
       -Wl,-reexport_library,${swiftFrameworks}/usr/lib/swift/libswiftAppKit.dylib \
       empty.o -lSystem -o AppKit
     $CC -fuse-ld=${nativeLd}/bin/ld -nostdlib -isysroot $SDK -mmacosx-version-min=26.5 \
