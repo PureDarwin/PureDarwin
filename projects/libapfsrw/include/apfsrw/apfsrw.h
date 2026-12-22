@@ -173,9 +173,13 @@ struct apfsrw_volume_entry {
 };
 int apfsrw_list_volumes(struct apfsrw *fs, struct apfsrw_volume_entry *out,
     uint32_t cap, uint32_t *count);
-// New empty volume in the first free slot, modelled on this handle's
+// New empty volume in the first free slot, modelled on this handle's.
+// flags may include APFSRW_VOL_CASE_SENSITIVE (0 keeps the default / template case mode).
+#define APFSRW_VOL_CASE_SENSITIVE 0x01U
 int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     const uint8_t uuid[16], uint32_t *slot_out);
+int apfsrw_create_volume_flags(struct apfsrw *fs, const char *name,
+    uint16_t role, const uint8_t uuid[16], uint32_t flags, uint32_t *slot_out);
 // write an empty container of block_count 4096-byte blocks to path (FILE or FILE@@BYTEOFFSET),
 // laid out as newfs_apfs does. A regular file grows to fit. Add volumes with apfsrw_create_volume
 int apfsrw_mkcontainer(const char *path, uint64_t block_count,

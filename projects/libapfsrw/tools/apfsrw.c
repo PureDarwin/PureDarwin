@@ -28,8 +28,8 @@ static void usage(const char *argv0)
         "  %s mkdir IMAGE PATH\n"
         "  %s symlink IMAGE PATH TARGET\n"
         "  %s populate IMAGE SRCDIR\n"
-        "  %s mkcontainer IMAGE BLOCKS [NAME]  (4096-byte blocks, NAME makes volume 0)\n"
-        "  %s newvol IMAGE NAME ROLE\n"
+        "  %s mkcontainer [-s|--case-sensitive] IMAGE BLOCKS [NAME]  (4096-byte blocks, NAME makes volume 0)\n"
+        "  %s newvol [-s|--case-sensitive] IMAGE NAME ROLE\n"
         "  %s copyvol [--keep-owner] [--compressed] [--xattrs] [--flags] [--src-xid N]\n"
         "      [--skip SRCPATH]... [--only LISTFILE]\n"
         "      SRC DST [SRCPATH [DSTPATH]]  (image to image; default --owner0, decompressed)\n"
@@ -827,20 +827,28 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "mkcontainer") == 0) {
         uint64_t blocks;
         uint8_t uuid[16];
-        uint32_t slot = 0;
+        uint32_t slot = 0, vol_flags = 0;
+        int argi = 2;
 
-        if (argc != 4 && argc != 5) {
+        if (argc > 2 && (strcmp(argv[2], "-s") == 0 ||
+            strcmp(argv[2], "--case-sensitive") == 0)) {
+            vol_flags = APFSRW_VOL_CASE_SENSITIVE;
+            argi = 3;
+        }
+        if ((argc - argi != 2 && argc - argi != 3) ||
+            (vol_flags != 0 && argc - argi != 3)) {
             usage(argv[0]);
             return 2;
         }
-        blocks = strtoull(argv[3], NULL, 0);
+        blocks = strtoull(argv[argi + 1], NULL, 0);
         random_uuid(uuid);
-        err = apfsrw_mkcontainer(argv[2], blocks, uuid);
-        if (err == APFSRW_OK && argc == 5) {
+        err = apfsrw_mkcontainer(argv[argi], blocks, uuid);
+        if (err == APFSRW_OK && argc - argi == 3) {
             random_uuid(uuid);
-            err = apfsrw_open_volume(argv[2], 1, 0, APFSRW_SLOT_CONTAINER, &fs);
+            err = apfsrw_open_volume(argv[argi], 1, 0, APFSRW_SLOT_CONTAINER, &fs);
             if (err == APFSRW_OK)
-                err = apfsrw_create_volume(fs, argv[4], 0, uuid, &slot);
+                err = apfsrw_create_volume_flags(fs, argv[argi + 2], 0, uuid,
+                    vol_flags, &slot);
             apfsrw_close(fs);
         }
         fprintf(stderr, "apfsrw: mkcontainer: %s\n",
@@ -850,17 +858,23 @@ int main(int argc, char **argv)
 
     if (strcmp(argv[1], "newvol") == 0) {
         uint8_t uuid[16];
-        uint32_t slot = 0;
+        uint32_t slot = 0, vol_flags = 0;
+        int argi = 2;
 
-        if (argc != 5) {
+        if (argc > 2 && (strcmp(argv[2], "-s") == 0 ||
+            strcmp(argv[2], "--case-sensitive") == 0)) {
+            vol_flags = APFSRW_VOL_CASE_SENSITIVE;
+            argi = 3;
+        }
+        if (argc - argi != 3) {
             usage(argv[0]);
             return 2;
         }
         random_uuid(uuid);
-        if (open_container(argv[2], 1, &fs) != APFSRW_OK)
+        if (open_container(argv[argi], 1, &fs) != APFSRW_OK)
             return 1;
-        err = apfsrw_create_volume(fs, argv[3], parse_role(argv[4]), uuid,
-            &slot);
+        err = apfsrw_create_volume_flags(fs, argv[argi + 1],
+            parse_role(argv[argi + 2]), uuid, vol_flags, &slot);
         if (err == APFSRW_OK)
             fprintf(stderr, "apfsrw: newvol: slot %u (disk?s%u)\n", slot,
                 slot + 1);
