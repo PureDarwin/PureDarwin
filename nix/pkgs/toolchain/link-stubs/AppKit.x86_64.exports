@@ -3052,6 +3052,7 @@ _OBJC_IVAR_$_NSWindow._maxSize
 _OBJC_IVAR_$_NSWindow._menu
 _OBJC_IVAR_$_NSWindow._menuView
 _OBJC_IVAR_$_NSWindow._minSize
+_OBJC_IVAR_$_NSWindow._miniaturizeCount
 _OBJC_IVAR_$_NSWindow._miniwindowImage
 _OBJC_IVAR_$_NSWindow._miniwindowTitle
 _OBJC_IVAR_$_NSWindow._mouseDownLocationInWindow
