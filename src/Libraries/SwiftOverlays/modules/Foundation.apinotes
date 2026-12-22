@@ -17,6 +17,8 @@ Classes:
   SwiftBridge: FoundationEssentials.URL
 - Name: NSUUID
   SwiftBridge: FoundationEssentials.UUID
+- Name: NSError
+  SwiftBridge: Swift.Error
 - Name: NSBundle
   SwiftName: Bundle
 - Name: NSNotificationCenter
@@ -69,6 +71,9 @@ Classes:
   SwiftName: XMLNode
 - Name: NSNetService
   SwiftName: NetService
+Protocols:
+- Name: NSStreamDelegate
+  SwiftName: StreamDelegate
 Typedefs:
 - Name: NSTimeInterval
   SwiftName: TimeInterval
@@ -76,7 +81,13 @@ Typedefs:
   SwiftName: NSNotification.Name
 - Name: NSRunLoopMode
   SwiftName: RunLoop.Mode
+- Name: NSStreamPropertyKey
+  SwiftName: Stream.PropertyKey
 Tags:
+- Name: NSStreamStatus
+  SwiftName: Stream.Status
+- Name: NSStreamEvent
+  SwiftName: Stream.Event
 - Name: NSStringCompareOptions
   SwiftName: NSString.CompareOptions
 - Name: NSStringEnumerationOptions

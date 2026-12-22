@@ -12,6 +12,7 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSDate.h>
+#include <CoreFoundation/CFRunLoop.h>
 
 @class NSDate, NSString, NSTimer, NSMutableArray, NSMutableDictionary, NSInputSource, NSPort;
 
@@ -38,7 +39,7 @@ FOUNDATION_EXPORT NSRunLoopMode const NSModalPanelRunLoopMode;
 + (NSRunLoop *)mainRunLoop;
 
 - (NSString *)currentMode;
-- (struct __CFRunLoop *)getCFRunLoop;
+- (CFRunLoopRef)getCFRunLoop CF_RETURNS_NOT_RETAINED;
 
 - (void)addInputSource:(NSInputSource *)source forMode:(NSRunLoopMode)mode;
 - (void)addPort:(NSPort *)port forMode:(NSRunLoopMode)mode;

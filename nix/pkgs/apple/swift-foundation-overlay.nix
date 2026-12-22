@@ -25,8 +25,8 @@ let
   swiftSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-7/jT/U0sOsr4iWnCluyUWjnD/XH5CnPyAG9EQ+Nq+tI=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
   };
   # the last release that still carried the open-source Darwin overlay
   swift54 = fetchFromGitHub {
@@ -39,7 +39,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swift-foundation-overlay";
-  version = "6.3.3";
+  version = "6.4.4";
 
   dontUnpack = true;
   outputs = [ "out" "dev" ];

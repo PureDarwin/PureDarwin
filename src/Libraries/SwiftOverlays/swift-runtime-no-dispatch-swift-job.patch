@@ -1,0 +1,16 @@
+diff --git a/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp b/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
+--- a/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
++++ b/stdlib/public/Concurrency/DispatchGlobalExecutor.cpp
+@@ -76,9 +76,10 @@
+ static void dispatchEnqueue(dispatch_queue_t queue, SwiftJob *job,
+                             dispatch_qos_class_t qos, void *executorQueue) {
+   job->schedulerPrivate[Job::DispatchQueueIndex] = executorQueue;
+-#if defined(__APPLE__)
++#if defined(__APPLE__) && !defined(SWIFT_CONCURRENCY_NO_DISPATCH_SWIFT_JOB)
+   // dispatch_async_swift_job is SPI available in macOS 12 and iOS 15, so older
+-  // deployment targets need the dispatch_async_f fallback below.
++  // deployment targets need the dispatch_async_f fallback below. A libdispatch
++  // that lacks the SPI defines SWIFT_CONCURRENCY_NO_DISPATCH_SWIFT_JOB.
+   if (__builtin_available(macOS 12.0, iOS 15.0, tvOS 15.0, watchOS 8.0, *)) {
+     dispatch_async_swift_job(queue, job, qos);
+     return;

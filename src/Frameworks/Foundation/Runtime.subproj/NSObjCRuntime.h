@@ -70,6 +70,15 @@ typedef struct _NSZone NSZone;
 #define NS_ENUM(...)                CF_ENUM(__VA_ARGS__)
 #define NS_OPTIONS(type, name)      CF_OPTIONS(type, name)
 #define NS_CLOSED_ENUM(type, name)  CF_CLOSED_ENUM(type, name)
+#if __has_attribute(ns_error_domain)
+#define NS_ERROR_ENUM(_domain, _name) \
+    enum _name : NSInteger _name; enum __attribute__((ns_error_domain(_domain))) _name : NSInteger
+#else
+#define NS_ERROR_ENUM(_domain, _name) NS_ENUM(NSInteger, _name)
+#endif
+#ifndef NS_UNAVAILABLE
+#define NS_UNAVAILABLE __attribute__((unavailable))
+#endif
 #define NS_TYPED_ENUM               _NS_TYPED_ENUM
 #define NS_TYPED_EXTENSIBLE_ENUM    _NS_TYPED_EXTENSIBLE_ENUM
 #define NS_STRING_ENUM              _NS_TYPED_ENUM

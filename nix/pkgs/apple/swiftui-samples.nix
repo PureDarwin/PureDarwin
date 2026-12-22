@@ -29,13 +29,13 @@ let
   swiftSrc = fetchFromGitHub {
     owner = "swiftlang";
     repo = "swift";
-    rev = "swift-6.3.3-RELEASE";
-    hash = "sha256-7/jT/U0sOsr4iWnCluyUWjnD/XH5CnPyAG9EQ+Nq+tI=";
+    rev = "swift-6.4.4-RELEASE";
+    hash = "sha256-lfgmY0h9E0gZnEprciLF2O+Nr6HUPFrWUpLiBbQtrMw=";
   };
 in
 stdenv.mkDerivation {
   pname = "puredarwin-swiftui-samples";
-  version = "6.3.3";
+  version = "6.4.4";
 
   dontUnpack = true;
   dontFixup = true;
