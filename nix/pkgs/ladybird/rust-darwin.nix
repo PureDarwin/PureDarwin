@@ -1,5 +1,5 @@
 # copyright (c) 2026 the puredarwin project, spdx-license-identifier: mpl-2.0 or bsd-2-clause
-# pure nix rust 1.98.0 cross-toolchain targeting darwin (host linux, target x86_64-apple-darwin)
+# pure nix rust 1.98.0 cross-toolchain targeting darwin (host linux, target x86_64- or aarch64-apple-darwin)
 { lib
 , pkgs
 , darwinCrossToolchain
@@ -29,9 +29,13 @@ let
     url = "https://static.rust-lang.org/dist/rust-std-${version}-x86_64-unknown-linux-gnu.tar.xz";
     sha256 = "18vnz11ql4kvlc53grld33x8bx8028lchgailb627bd5jmn2w0pm";
   };
+  stdDarwinHashes = {
+    x86_64-apple-darwin = "1jwh70vp9qb03cz2xvhyksa7bzyfga75d7g5jajbh1q41sfzl8w9";
+    aarch64-apple-darwin = "1kmjah6m82bjkgnwz44dhv5rzr8zi5b521iqhh55zyrnxmlm5h28";
+  };
   stdDarwinSrc = fetchurl {
-    url = "https://static.rust-lang.org/dist/rust-std-${version}-x86_64-apple-darwin.tar.xz";
-    sha256 = "1jwh70vp9qb03cz2xvhyksa7bzyfga75d7g5jajbh1q41sfzl8w9";
+    url = "https://static.rust-lang.org/dist/rust-std-${version}-${cross.info.rustTarget}.tar.xz";
+    sha256 = stdDarwinHashes.${cross.info.rustTarget};
   };
 in
 stdenv.mkDerivation {
@@ -50,7 +54,7 @@ stdenv.mkDerivation {
     for d in work/*/; do
       sh "$d/install.sh" --prefix=$out --disable-ldconfig
     done
-    # darwin linker wrapper for cargo target x86_64-apple-darwin
+    # darwin linker wrapper for cargo target ${cross.info.rustTarget}
     cat > $out/bin/pd-darwin-linker <<'EOF'
 #!/bin/sh
 exec ${cross.cc} ${cross.ldflags} "$@" -lSystem

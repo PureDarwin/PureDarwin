@@ -49,6 +49,8 @@
 , ladybird-skia
 , ladybird-qtbase
 , targetTriple ? "x86_64-apple-darwin20.4"
+# clang's -mcpu for a build for one board's cores (nix/boards.nix), null for the generic build
+, cpu ? null
 }:
 
 let
@@ -58,6 +60,10 @@ let
   };
   inherit (pkgs) stdenv fetchurl fetchFromGitHub writeShellScriptBin;
   ladybirdSrc = import ./source.nix { inherit fetchFromGitHub; };
+  # the cc crate reads CFLAGS_<target> with the dashes as underscores
+  rustEnvSuffix = builtins.replaceStrings [ "-" ] [ "_" ] cross.info.rustTarget;
+  # the patched LibJS build script emits fjcvtzs only when these flags give the cpu FEAT_JSCVT
+  rustCcExtra = lib.optionalString (cpu != null) " -mcpu=${cpu}";
 
   cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
     src = ladybirdSrc;
@@ -177,8 +183,8 @@ let
   ];
   depLibFlags = lib.concatMapStringsSep " " (d: "-L${d}/lib") depList;
 in
-stdenv.mkDerivation {
-  pname = "puredarwin-ladybird";
+stdenv.mkDerivation ({
+  pname = "puredarwin-ladybird${lib.optionalString (cpu != null) "-${cpu}"}";
   version = "0.1";
   src = ladybirdSrc;
 
@@ -202,8 +208,8 @@ stdenv.mkDerivation {
     runHook preConfigure
 
     # offline cargo vendor config
-    export CFLAGS_x86_64_apple_darwin="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include"
-    export CXXFLAGS_x86_64_apple_darwin="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include"
+    export CFLAGS_${rustEnvSuffix}="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include${rustCcExtra}"
+    export CXXFLAGS_${rustEnvSuffix}="-isysroot ${cross.sdk} -mmacosx-version-min=26.5 -I${libSystem}/usr/include${rustCcExtra}"
     export CARGO_HOME=$PWD/.cargo-home
     mkdir -p $CARGO_HOME
     cat > $CARGO_HOME/config.toml <<EOF
@@ -213,7 +219,7 @@ replace-with = "vendored-sources"
 [source.vendored-sources]
 directory = "${cargoDeps}/source-registry-0"
 
-[target.x86_64-apple-darwin]
+[target.${cross.info.rustTarget}]
 linker = "${ladybird-rust}/bin/pd-darwin-linker"
 EOF
     export CARGO_NET_OFFLINE=true
@@ -229,7 +235,7 @@ EOF
 ${cross.cmakeToolchain}
 set(CMAKE_OBJC_COMPILER "${cross.cc}")
 set(CMAKE_OBJCXX_COMPILER "${cross.cxx}")
-set(CMAKE_OSX_ARCHITECTURES "x86_64" CACHE STRING "" FORCE)
+set(CMAKE_OSX_ARCHITECTURES "${cross.info.arch}" CACHE STRING "" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "26.5" CACHE STRING "" FORCE)
 set(CMAKE_FIND_FRAMEWORK FIRST CACHE STRING "" FORCE)
 list(APPEND CMAKE_FIND_ROOT_PATH ${lib.concatMapStringsSep " " (d: "${d}") (depList ++ [ corefoundation foundation appkit cocoa coregraphics coretext coreservices corevideo quartzcore iosurface iokit audiotoolbox carbon appFrameworks metalObjc openglFramework systemConfiguration security coredata ])})
@@ -252,7 +258,7 @@ EOF
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=$out \
       -DCMAKE_PREFIX_PATH="${lib.concatStringsSep ";" depList}" \
-      -DRUST_TARGET_TRIPLE=x86_64-apple-darwin \
+      -DRUST_TARGET_TRIPLE=${cross.info.rustTarget} \
       -DLADYBIRD_CACHE_DIR="$LADYBIRD_CACHE" \
       -DENABLE_NETWORK_DOWNLOADS=OFF \
       -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF \
@@ -288,4 +294,7 @@ QTCONF
   passthru = { inherit cargoDeps; };
   # Ladybird is BSD-2-Clause, as upstream's LICENSE
   meta = { platforms = lib.platforms.unix; license = lib.licenses.bsd2; };
-}
+} // lib.optionalAttrs (cross.info.arch == "arm64") {
+  # upstream emits fjcvtzs on every Apple arm64 target, not every arm64 board has FEAT_JSCVT
+  patches = [ ./patches/libjs-jscvt-from-compiler.patch ];
+})

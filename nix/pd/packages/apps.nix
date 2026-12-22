@@ -182,17 +182,7 @@
   ladybird-qtbase = callPackage ../../pkgs/ladybird/qt6.nix { inherit pkgs ladybirdDeps; appkit = self.appkit-sdk; };
   ladybird = callPackage ../../pkgs/ladybird/default.nix { inherit pkgs ladybirdDeps ladybirdExtraDeps; openssl = self.opensslThreads; appkit = self.appkit-sdk; };
   # Ladybird.app in /Applications, the default browser of the desktop images
-  ladybird-app = pkgs.runCommand "puredarwin-ladybird-app" {
-    meta.license = lib.licenses.bsd2;
-    # Ladybird and the Qt, ANGLE and Skia it carries, for the image's licences and sources
-    passthru.licenceComponents = [ self.ladybird self.ladybird-qtbase ];
-  } ''
-    mkdir -p $out/Applications
-    cp -a ${self.ladybird}/bundle/Ladybird.app $out/Applications/
-    chmod -R u+w $out/Applications/Ladybird.app
-    # the cross build makes an empty app_icon.icns without iconutil, the Dock and Finder take AppIcon.png first
-    cp ${self.ladybird.src}/UI/Icons/macos/app_icon.iconset/icon_512x512.png $out/Applications/Ladybird.app/Contents/Resources/AppIcon.png
-  '';
+  ladybird-app = callPackage ../../pkgs/ladybird/app.nix { inherit pkgs; };
   # the minimal built-in browser, compiled against the same libraries webkitgtk was
   web = callPackage ../../pkgs/apps/web.nix {
     src = ../../../src/Userspace/Argon/Web;

@@ -110,7 +110,7 @@ stdenv.mkDerivation {
 ${cross.cmakeToolchain}
 set(CMAKE_OBJC_COMPILER "${cross.cc}")
 set(CMAKE_OBJCXX_COMPILER "${cross.cxx}")
-set(CMAKE_OSX_ARCHITECTURES "x86_64" CACHE STRING "" FORCE)
+set(CMAKE_OSX_ARCHITECTURES "${cross.info.arch}" CACHE STRING "" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "" FORCE)
 set(CMAKE_FRAMEWORK_PATH "${lib.concatStringsSep ";" fwDirs}" CACHE STRING "" FORCE)
 set(CMAKE_FIND_FRAMEWORK FIRST CACHE STRING "" FORCE)
