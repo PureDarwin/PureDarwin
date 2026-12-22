@@ -170,7 +170,7 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font,CGFloat size,const CGAff
    // Keep the exact backing font when copying size/matrix/features/variations on a
    // graphics or memory font, since multiple @font-face subsets share one PostScript name.
    if(font!=NULL && !switchFace){
-    KTFont *kt=(KTFont *)font;
+    KTFont *kt=[(KTFont *)font _ktFont];
     if(kt->_fromGraphicsFont && kt->_font!=NULL){
      CFDictionaryRef variations=extra ? CFDictionaryGetValue(extra,kCTFontVariationAttribute) : NULL;
      CGFontRef varFont=variations ? CGFontCreateCopyWithVariations(kt->_font,variations) : NULL;

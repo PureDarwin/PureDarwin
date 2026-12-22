@@ -87,6 +87,8 @@ CFDictionaryRef CTCopyTraitsDictionary(uint32_t symbolic, CGFloat weight, CGFloa
 
 // internal accessors on KTFont, the object behind CTFontRef
 @interface KTFont (CoreTextInternal)
+// the receiver, or the font inside an NSFont, which is a CTFontRef too but has other ivars
+- (KTFont *)_ktFont;
 - (CTFace *)_ctFace;
 - (hb_font_t *)_hbFont;
 - (CTFontDescriptorRef)_ctDescriptor;

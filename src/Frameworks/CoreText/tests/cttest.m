@@ -10,9 +10,14 @@
 #import <Foundation/Foundation.h>
 #import <CoreText/CoreText.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
 #include <stdio.h>
 
 static int failures;
+
+@interface NSObject (NSFontClass)
++ (id)systemFontOfSize:(CGFloat)size;
+@end
 
 #define CHECK(cond, ...) do { if (cond) printf("ok   "); else { printf("FAIL "); failures++; } printf(__VA_ARGS__); printf("\n"); } while (0)
 
@@ -72,6 +77,26 @@ int main(int argc, char **argv) {
         CHECK(CTFontGetCapHeight(font) > 10 && CTFontGetXHeight(font) > 6 && CTFontGetXHeight(font) < CTFontGetCapHeight(font),
               "cap height %.2f x height %.2f", CTFontGetCapHeight(font), CTFontGetXHeight(font));
         CHECK(CTFontGetUnitsPerEm(font) >= 1000, "units per em %u glyphs %ld", CTFontGetUnitsPerEm(font), (long)CTFontGetGlyphCount(font));
+
+        // an NSFont is a CTFontRef with other ivars than KTFont, reading them past its end took its name for a graphics
+        // font. The odd sizes of the neighbours are what such a read finds
+        dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
+        NSMutableArray *appFonts = [NSMutableArray array];
+        int appCopies = 0;
+
+        for (int i = 0; i < 64; i++) {
+            id appFont = [NSClassFromString(@"NSFont") systemFontOfSize:12.1 + i];
+
+            if (appFont) [appFonts addObject:appFont];
+        }
+        for (id appFont in appFonts) {
+            CTFontRef copy = CTFontCreateCopyWithAttributes((CTFontRef)appFont, 24, NULL, NULL);
+            CGFloat scale = 24 / CTFontGetSize((CTFontRef)appFont);
+
+            appCopies += copy && CTFontGetSize(copy) == 24 && fabs(CTFontGetBoundingBox(copy).size.width - CTFontGetBoundingBox((CTFontRef)appFont).size.width * scale) < 0.01;
+            if (copy) CFRelease(copy);
+        }
+        CHECK(appCopies == 64, "NSFont copied as a CTFont, %d of 64", appCopies);
 
         UniChar chars[] = { 'A', 'V', 0xD83D, 0xDE00 };
         CGGlyph glyphs[4];

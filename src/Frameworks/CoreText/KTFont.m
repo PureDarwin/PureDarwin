@@ -205,7 +205,7 @@ static const KTLineMetrics *KTFontSubstituteMetrics(KTFont *self) {
 
 // the substitutes report no leading but keep a line gap of 0.2 em in frames and text views, as macOS does
 CGFloat CTFontGetLineGapInternal(CTFontRef font) {
-   KTFont *self=(KTFont *)font;
+   KTFont *self=[(KTFont *)font _ktFont];
 
    if(self==nil)
     return 0;
@@ -486,6 +486,10 @@ static int outlineCubic(const FT_Vector *c1,const FT_Vector *c2,const FT_Vector 
 @end
 
 @implementation KTFont (CoreTextInternal)
+
+-(KTFont *)_ktFont {
+   return self;
+}
 
 // fonts AppKit made from a graphics font find their file through the graphics font's FreeType face or name
 -(CTFace *)_ctFace {
