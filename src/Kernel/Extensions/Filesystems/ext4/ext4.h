@@ -333,6 +333,10 @@ struct ext4mount {
 	 * diagnostics only. */
 	void            *em_lock_owner;
 	const char      *em_lock_owner_tag;
+	/* set within one outermost em_fs_lock hold: it freed blocks, and an allocation
+	 * failed that would find space once the blocks freed lately are committed */
+	int              em_hold_freed;
+	int              em_space_pinned;
 };
 
 /* in-core inode (attached to vnode fsnode) */
@@ -462,6 +466,9 @@ void ext4_fs_lock_tagged(struct ext4mount *emp, const char *who);
 int  ext4_fs_lock_meta(struct ext4mount *emp, int try);
 void ext4_fs_unlock(struct ext4mount *emp);
 void ext4_fs_unlock_nocommit(struct ext4mount *emp);
+/* Unlock after a vnop that returned error. 1 if it ran out of space that a commit has
+ * now given back, the caller then runs it again. *tries starts at 0. */
+int  ext4_fs_unlock_retry(struct ext4mount *emp, int error, int *tries);
 
 /* Validate a directory block's rec_len chain. Returns 0 if walkable. */
 int  ext4_dir_block_check(struct ext4mount *emp, const void *block,
@@ -489,6 +496,12 @@ int  ext4_jnl_room_low(struct ext4mount *emp);
 void ext4_jnl_kick(struct ext4mount *emp);
 /* 1 if pblk is still being committed and must not be reallocated yet. */
 int  ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk);
+/* A freed block stays pinned until the txn that freed it is committed: before that a
+ * crash brings its old owner back. Prepare before the bitmap changes, pin after. */
+int  ext4_jnl_pin_prepare(struct ext4mount *emp, uint32_t grp);
+void ext4_jnl_pin(struct ext4mount *emp, uint32_t grp, uint32_t index);
+uint32_t ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map,
+               uint32_t from, uint32_t limit, int *pinned);
 /* Overlay pending (logged, not yet checkpointed) contents of pblk into out.
  * Returns 1 if an overlay was applied. */
 int  ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out);

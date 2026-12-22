@@ -107,6 +107,13 @@ struct e4j_txblk {
 	char    *data;          /* em_blocksize bytes */
 };
 
+/* Blocks freed by a transaction: free in the bitmap already, but the disk still has them in use until that
+ * transaction is committed, so nobody may write to them. One bitmap per group with such blocks. */
+struct e4j_pins {
+	uint8_t **map;          /* by group, NULL when the group has none */
+	uint64_t  n;
+};
+
 /* Open txn j_tx (under em_fs_lock) and committing txn j_ctx, written without em_fs_lock and immutable until
  * cleared. Lock order em_fs_lock -> j_cmtx -> j_ctx_lock; the committer never takes em_fs_lock or a cached buf. */
 struct e4jnl {
@@ -134,6 +141,11 @@ struct e4jnl {
 	uint64_t  j_last_tid;        /* tid given to the last rotated txn */
 	uint64_t  j_ctx_tid;         /* tid of j_ctx */
 	uint64_t  j_done_tid;        /* every tid <= this is on disk */
+	/* freed blocks, changed under em_fs_lock and j_ctx_lock but for j_cpins, which the committer empties */
+	struct e4j_pins j_pins;      /* by the open txn */
+	struct e4j_pins j_cpins;     /* by the committing one */
+	struct e4j_pins j_lpins;     /* by a txn whose commit failed: in use on disk for good, until the next mount */
+	int       j_ctx_partial;     /* j_ctx ends inside a vnop that freed blocks, they stay pinned with its rest */
 	IOLock   *j_ctx_lock;
 	IOLock   *j_cmtx;            /* serialises commits */
 	/* commit thread: vnops only wake it, so no syscall pays for a commit it did not ask for */
@@ -631,9 +643,67 @@ e4j_thread(void *arg, wait_result_t wr)
 	thread_terminate(current_thread());
 }
 
-static void
-e4j_free(struct e4jnl *j)
+static int
+e4j_pins_init(struct ext4mount *emp, struct e4j_pins *p)
 {
+	p->map = (uint8_t **)_MALLOC(sizeof(*p->map) * emp->em_groups_count, M_TEMP, M_WAITOK | M_ZERO);
+	return p->map != NULL ? 0 : ENOMEM;
+}
+
+static void
+e4j_pins_clear(struct ext4mount *emp, struct e4j_pins *p)
+{
+	uint32_t g;
+
+	for (g = 0; p->n != 0 && g < emp->em_groups_count; g++) {
+		if (p->map[g] != NULL)
+			_FREE(p->map[g], M_TEMP);
+		p->map[g] = NULL;
+	}
+	p->n = 0;
+}
+
+// a block is in one set only: it can't be freed again before it was allocated again
+static void
+e4j_pins_move(struct ext4mount *emp, struct e4j_pins *to, struct e4j_pins *from)
+{
+	uint32_t g, i;
+
+	for (g = 0; from->n != 0 && g < emp->em_groups_count; g++) {
+		if (from->map[g] == NULL)
+			continue;
+		if (to->map[g] == NULL) {
+			to->map[g] = from->map[g];
+		} else {
+			for (i = 0; i < emp->em_blocksize; i++)
+				to->map[g][i] |= from->map[g][i];
+			_FREE(from->map[g], M_TEMP);
+		}
+		from->map[g] = NULL;
+	}
+	to->n += from->n;
+	from->n = 0;
+}
+
+static void
+e4j_pins_free(struct ext4mount *emp, struct e4j_pins *p)
+{
+	uint32_t g;
+
+	if (p->map == NULL)
+		return;
+	for (g = 0; g < emp->em_groups_count; g++)
+		if (p->map[g] != NULL)
+			_FREE(p->map[g], M_TEMP);
+	_FREE(p->map, M_TEMP);
+}
+
+static void
+e4j_free(struct ext4mount *emp, struct e4jnl *j)
+{
+	e4j_pins_free(emp, &j->j_pins);
+	e4j_pins_free(emp, &j->j_cpins);
+	e4j_pins_free(emp, &j->j_lpins);
 	if (j->j_map)
 		_FREE(j->j_map, M_TEMP);
 	if (j->j_sb)
@@ -787,7 +857,8 @@ ext4_jnl_mount(struct ext4mount *emp)
 	j->j_ctx_lock = IOLockAlloc();
 	j->j_cmtx = IOLockAlloc();
 	j->j_kick_lock = IOLockAlloc();
-	if (!j->j_tx || !j->j_ctx || !j->j_ctx_lock || !j->j_cmtx || !j->j_kick_lock) {
+	if (!j->j_tx || !j->j_ctx || !j->j_ctx_lock || !j->j_cmtx || !j->j_kick_lock ||
+	    e4j_pins_init(emp, &j->j_pins) || e4j_pins_init(emp, &j->j_cpins) || e4j_pins_init(emp, &j->j_lpins)) {
 		error = ENOMEM;
 		goto fail;
 	}
@@ -808,7 +879,7 @@ fail:
 	if (blk)
 		_FREE(blk, M_TEMP);
 	if (j)
-		e4j_free(j);
+		e4j_free(emp, j);
 	return error;
 }
 
@@ -857,7 +928,7 @@ ext4_jnl_unmount(struct ext4mount *emp)
 	for (i = 0; i < j->j_ctx_count; i++)
 		if (j->j_ctx[i].data)
 			_FREE(j->j_ctx[i].data, M_TEMP);
-	e4j_free(j);
+	e4j_free(emp, j);
 }
 
 /*
@@ -894,7 +965,7 @@ ext4_jnl_should_commit(struct ext4mount *emp)
 
 // caller holds em_fs_lock: the open txn becomes the committing one; 1 if it did
 static int
-e4j_rotate(struct e4jnl *j)
+e4j_rotate(struct ext4mount *emp, struct e4jnl *j)
 {
 	struct e4j_txblk *t;
 	uint32_t cap;
@@ -915,6 +986,8 @@ e4j_rotate(struct e4jnl *j)
 	j->j_tx = t;
 	j->j_tx_cap = cap;
 	j->j_tx_count = 0;
+	j->j_ctx_partial = 0;
+	e4j_pins_move(emp, &j->j_cpins, &j->j_pins);
 	IOLockUnlock(j->j_ctx_lock);
 	return 1;
 }
@@ -1116,6 +1189,13 @@ out:
 	}
 	j->j_ctx_count = 0;
 	j->j_done_tid = j->j_ctx_tid;
+	// only now are the blocks it freed out of use on the disk too
+	if (error)
+		e4j_pins_move(emp, &j->j_lpins, &j->j_cpins);
+	else if (j->j_ctx_partial)
+		e4j_pins_move(emp, &j->j_pins, &j->j_cpins);
+	else
+		e4j_pins_clear(emp, &j->j_cpins);
 	IOLockUnlock(j->j_ctx_lock);
 	if (error)
 		E4LOG("journal commit failed: %d", error);
@@ -1150,7 +1230,7 @@ ext4_jnl_rotate_if_due(struct ext4mount *emp)
 
 	if (!ext4_jnl_should_commit(emp))
 		return 0;
-	return e4j_rotate(j);
+	return e4j_rotate(emp, j);
 }
 
 /* Make every metadata change logged so far durable, waiting without em_fs_lock; a caller that already
@@ -1167,7 +1247,9 @@ ext4_jnl_commit(struct ext4mount *emp)
 	if (emp->em_lock_owner == IOThreadSelf()) {
 		IOLockLock(j->j_cmtx);
 		error = e4j_commit_ctx(emp, j);
-		if (e4j_rotate(j)) {
+		if (e4j_rotate(emp, j)) {
+			// the caller may be half way through freeing a file the log still has whole
+			j->j_ctx_partial = emp->em_hold_freed;
 			e = e4j_commit_ctx(emp, j);
 			if (error == 0)
 				error = e;
@@ -1185,7 +1267,7 @@ ext4_jnl_commit(struct ext4mount *emp)
 	else
 		target = j->j_done_tid;
 	IOLockUnlock(j->j_ctx_lock);
-	(void)e4j_rotate(j);
+	(void)e4j_rotate(emp, j);
 	ext4_fs_unlock_nocommit(emp);
 
 	for (;;) {
@@ -1205,7 +1287,7 @@ ext4_jnl_commit(struct ext4mount *emp)
 		idle = j->j_tx_count == 0 && j->j_ctx_count == 0;
 		IOLockUnlock(j->j_ctx_lock);
 		if (!idle)
-			(void)e4j_rotate(j);
+			(void)e4j_rotate(emp, j);
 		ext4_fs_unlock_nocommit(emp);
 		if (idle)
 			break;
@@ -1335,6 +1417,83 @@ ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk)
 	}
 	IOLockUnlock(j->j_ctx_lock);
 	return busy;
+}
+
+// before a free: room for the bitmap block and for the pin, so the pin lands in the txn that logs the bitmap
+int
+ext4_jnl_pin_prepare(struct ext4mount *emp, uint32_t grp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	int error;
+
+	if (j == NULL)
+		return 0;
+	if (j->j_tx_count >= j->j_tx_limit) {
+		error = ext4_jnl_commit(emp);
+		if (error)
+			return error;
+	}
+	if (j->j_pins.map[grp] == NULL) {
+		uint8_t *m = (uint8_t *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK | M_ZERO);
+
+		if (m == NULL)
+			return ENOMEM;
+		IOLockLock(j->j_ctx_lock);
+		j->j_pins.map[grp] = m;
+		IOLockUnlock(j->j_ctx_lock);
+	}
+	return 0;
+}
+
+// the block is not to be used again until the open txn is committed
+void
+ext4_jnl_pin(struct ext4mount *emp, uint32_t grp, uint32_t index)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	if (j == NULL)
+		return;
+	IOLockLock(j->j_ctx_lock);
+	ext4_bitmap_set(j->j_pins.map[grp], index);
+	j->j_pins.n++;
+	IOLockUnlock(j->j_ctx_lock);
+	emp->em_hold_freed = 1;
+}
+
+// first block of [from, limit) in a group that is free in its bitmap and not pinned, limit if none.
+// *pinned is set when it passed a block that the next commit gives back
+uint32_t
+ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map, uint32_t from,
+    uint32_t limit, int *pinned)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+	const uint8_t *p[3] = { NULL, NULL, NULL };
+	uint32_t i;
+
+	if (j != NULL) {
+		IOLockLock(j->j_ctx_lock);
+		p[0] = j->j_pins.map[grp];
+		p[1] = j->j_cpins.map[grp];
+		p[2] = j->j_lpins.map[grp];
+	}
+	for (i = from; i < limit; i++) {
+		uint8_t used = map[i >> 3], bit = (uint8_t)(1u << (i & 7));
+		int soon;
+
+		if ((i & 7) == 0 && used == 0xff) {
+			i += 7;
+			continue;
+		}
+		if (used & bit)
+			continue;
+		soon = (p[0] != NULL && (p[0][i >> 3] & bit)) || (p[1] != NULL && (p[1][i >> 3] & bit));
+		if (!soon && !(p[2] != NULL && (p[2][i >> 3] & bit)))
+			break;
+		*pinned |= soon;
+	}
+	if (j != NULL)
+		IOLockUnlock(j->j_ctx_lock);
+	return i < limit ? i : limit;
 }
 
 // newest copy wins: open txn, then the committing one, then the disk

@@ -831,6 +831,7 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 {
 	uint32_t start_grp = 0;
 	uint32_t pass;
+	int pinned = 0;
 
 	if (goal >= emp->em_first_data_block && goal < emp->em_blocks_count) {
 		start_grp = (uint32_t)((goal - emp->em_first_data_block) /
@@ -882,16 +883,25 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 			start_bit = (uint32_t)(goal - group_first);
 
 		for (uint32_t n = 0; n < limit; n++) {
+			uint32_t end = n < limit - start_bit ? limit : start_bit, next;
+
 			i = start_bit + n;
 			if (i >= limit)
 				i -= limit;
+			next = ext4_jnl_find_free(emp, grp, map, i, end, &pinned);
+			n += next - i;
+			if (next == end) {
+				n--;
+				continue;
+			}
+			i = next;
 			uint64_t pblk = group_first + i;
 			buf_t zbp = NULL;
 
-			if (pblk < emp->em_first_data_block || ext4_bitmap_test(map, i))
+			if (ext4_jnl_block_busy(emp, pblk)) {
+				pinned = 1;
 				continue;
-			if (ext4_jnl_block_busy(emp, pblk))
-				continue;
+			}
 			if (ext4_block_is_metadata(emp, pblk)) {
 				E4LOG("alloc_block: refusing metadata pblk=%llu "
 				    "grp=%u bit=%u", (unsigned long long)pblk,
@@ -943,6 +953,8 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 		}
 		buf_brelse(bp);
 	}
+	if (pinned)
+		emp->em_space_pinned = 1;
 	return ENOSPC;
 }
 
@@ -1046,6 +1058,9 @@ ext4_free_block_locked(struct ext4mount *emp, uint64_t pblk)
 	group_first = emp->em_first_data_block + (uint64_t)grp * emp->em_blocks_per_group;
 	index = (uint32_t)(pblk - group_first);
 
+	error = ext4_jnl_pin_prepare(emp, grp);
+	if (error)
+		return error;
 	error = ext4_read_group_desc(emp, grp, &gd);
 	if (error)
 		return error;
@@ -1063,6 +1078,7 @@ ext4_free_block_locked(struct ext4mount *emp, uint64_t pblk)
 	error = ext4_meta_bwrite(emp, bp);
 	if (error)
 		return error;
+	ext4_jnl_pin(emp, grp, index);
 	ext4_gd_add_free_blocks(emp, &gd, 1);
 	error = ext4_write_group_desc(emp, grp, &gd);
 	if (error)

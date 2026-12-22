@@ -1353,7 +1353,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	int ioflag = ap->a_ioflag, lflag;
 	uint32_t lblk, last_lblk;
 	bool grew_size = false;
-	int error = 0;
+	int error = 0, tries = 0;
 
 	if (vnode_isdir(vp))
 		return EISDIR;
@@ -1408,7 +1408,16 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 			}
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 		}
-		ext4_fs_unlock(emp);
+		if (ext4_fs_unlock_retry(emp, error, &tries)) {
+			// go on after what this step did back
+			if (done != 0) {
+				lblk += done;
+				mapped_end = (uint64_t)lblk * bs;
+				tries = 0;
+			}
+			error = 0;
+			continue;
+		}
 		if (error) {
 			// the blocks this step did back before the filesystem filled up are written too:
 			// counting only whole steps left up to 63 allocated blocks past the end of the
@@ -2644,11 +2653,12 @@ static int
 ext4_vnop_mknod(struct vnop_mknod_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_mknod_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_mknod_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2656,11 +2666,12 @@ static int
 ext4_vnop_create(struct vnop_create_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_create_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_create_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2668,11 +2679,12 @@ static int
 ext4_vnop_mkdir(struct vnop_mkdir_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_mkdir_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_mkdir_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2680,11 +2692,12 @@ static int
 ext4_vnop_symlink(struct vnop_symlink_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_symlink_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_symlink_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2705,7 +2718,7 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 	struct ext4node *ep = VTOE(ap->a_vp);
 	struct ext4mount *emp = ep->e_mount;
 	bool resize = vnode_isreg(ap->a_vp) && VATTR_IS_ACTIVE(ap->a_vap, va_data_size);
-	int error;
+	int error, tries = 0;
 
 	if (resize) {
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
@@ -2721,9 +2734,10 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 			(void)ubc_setsize(ap->a_vp, new_size);
 		}
 	}
-	ext4_fs_lock(emp);
-	error = ext4_vnop_setattr_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_setattr_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	if (resize)
 		IORWLockUnlock((IORWLock *)ep->e_tlock);
 	return error;
@@ -2777,7 +2791,7 @@ static int
 ext4_vnop_rename(struct vnop_rename_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_fdvp)->e_mount;
-	int error;
+	int error, tries = 0;
 
 	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
 	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp) && ubc_pages_resident(ap->a_fvp))
@@ -2786,9 +2800,10 @@ ext4_vnop_rename(struct vnop_rename_args *ap)
 	if (ap->a_tvp != NULL && vnode_isreg(ap->a_tvp) &&
 	    le16(VTOE(ap->a_tvp)->e_raw.i_links_count) == 1 && !vnode_isinuse(ap->a_tvp, 0))
 		ext4_discard_pages(ap->a_tvp);
-	ext4_fs_lock(emp);
-	error = ext4_vnop_rename_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_rename_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2815,11 +2830,12 @@ static int
 ext4_vnop_link(struct vnop_link_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_link_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_link_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2878,11 +2894,12 @@ static int
 ext4_vnop_blockmap(struct vnop_blockmap_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_blockmap_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_blockmap_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2963,7 +2980,7 @@ ext4_vnop_setxattr(struct vnop_setxattr_args *ap)
 	struct ext4mount *emp = ep->e_mount;
 	size_t len = (size_t)uio_resid(ap->a_uio);
 	void *buf;
-	int error;
+	int error, tries = 0, options = ap->a_options & (XATTR_CREATE | XATTR_REPLACE);
 
 	if (!ext4_xattr_native(ap->a_vp, ap->a_name) || len > emp->em_blocksize)
 		return ENOTSUP;
@@ -2975,9 +2992,13 @@ ext4_vnop_setxattr(struct vnop_setxattr_args *ap)
 	error = uiomove(buf, (int)len, ap->a_uio);
 	if (error == 0) {
 		ext4_fs_lock(emp);
-		error = ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len,
-		    ap->a_options & (XATTR_CREATE | XATTR_REPLACE));
-		ext4_fs_unlock(emp);
+		error = ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len, options);
+		while (ext4_fs_unlock_retry(emp, error, &tries)) {
+			ext4_fs_lock(emp);
+			// the failed try saw the old value and may have dropped it
+			error = ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len,
+			    options & ~XATTR_REPLACE);
+		}
 	}
 	_FREE(buf, M_TEMP);
 	// no room here, or a replace of an attribute that may live in AppleDouble
