@@ -431,3 +431,39 @@
 
 /* No comment provided by engineer. */
 "Not enough room on this disk." = "Not enough room on this disk.";
+
+/* No comment provided by engineer. */
+"Upgrade" = "Upgrade";
+
+/* No comment provided by engineer. */
+"PureDarwin %@, files stay" = "PureDarwin %@, files stay";
+
+/* No comment provided by engineer. */
+"Old system" = "Old system";
+
+/* No comment provided by engineer. */
+"The new system goes into the free space, or beside the old one when there is none" = "The new system goes into the free space, or beside the old one when there is none";
+
+/* No comment provided by engineer. */
+"Your files, accounts, settings and added apps come along" = "Your files, accounts, settings and added apps come along";
+
+/* No comment provided by engineer. */
+"The old system stays on the disk until you delete it" = "The old system stays on the disk until you delete it";
+
+/* No comment provided by engineer. */
+"Before it goes on" = "Before it goes on";
+
+/* No comment provided by engineer. */
+"Go On" = "Go On";
+
+/* No comment provided by engineer. */
+"The old system was not shut down. You can quit, start it once and shut it down. Or go on, then its last changes are written to the disk first." = "The old system was not shut down. You can quit, start it once and shut it down. Or go on, then its last changes are written to the disk first.";
+
+/* No comment provided by engineer. */
+"The old system's disk has errors. It is not changed. If you go on, everything that can be read is copied, and you are told what could not be." = "The old system's disk has errors. It is not changed. If you go on, everything that can be read is copied, and you are told what could not be.";
+
+/* No comment provided by engineer. */
+"Some files could not be read and are missing in the new system, the details list them. The old system still starts. If you go on, the new one starts from now on." = "Some files could not be read and are missing in the new system, the details list them. The old system still starts. If you go on, the new one starts from now on.";
+
+/* No comment provided by engineer. */
+"The upgrade works and your files are kept. But this disk can't take later updates because its boot partition is too small. A fresh install avoids that, it erases the disk." = "The upgrade works and your files are kept. But this disk can't take later updates because its boot partition is too small. A fresh install avoids that, it erases the disk.";

@@ -27,6 +27,9 @@ static const char *pdinstallPath(void)
     return access("/sbin/pdinstall", X_OK) == 0 ? "/sbin/pdinstall" : "/usr/sbin/pdinstall";
 }
 
+// what moves a PureDarwin from before the store layout to today's system and keeps the files
+#define PDUPGRADE "/sbin/pdupgrade"
+
 #define WIN_W 800
 #define WIN_H 560
 #define SIDE_W 200
@@ -122,6 +125,7 @@ static NSColor *accent(void)
 }
 
 typedef enum { StepIntro, StepLicence, StepNetwork, StepSystem, StepDestination, StepType, StepInstall, StepDone, StepCount } Step;
+typedef enum { UseUpgrade, UseFree, UseWhole } Use;
 
 // translated where drawn, a static initialiser cannot call NSLocalizedString
 static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"Network", @"System", @"Destination", @"Installation Type",
@@ -163,6 +167,9 @@ static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"N
 @property unsigned long long need;
 @property BOOL boot;
 @property BOOL removable;
+// the partition with a PureDarwin that pdupgrade can upgrade, and its release
+@property (copy) NSString *oldPart;
+@property (copy) NSString *oldRelease;
 @property (retain) NSMutableArray *parts;
 @end
 
@@ -176,6 +183,8 @@ static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"N
 - (void)dealloc
 {
     [_name release];
+    [_oldPart release];
+    [_oldRelease release];
     [_parts release];
     [super dealloc];
 }
@@ -190,6 +199,14 @@ static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"N
 - (BOOL)canUseFree
 {
     return _freeBytes >= MAX(MIN_FREE, _need) + ([self hasEsp] ? 0 : ESP_BYTES) && [_parts count] > 0;
+}
+- (BOOL)canUpgrade
+{
+    return !_boot && _oldPart != nil;
+}
+- (BOOL)canUse:(Use)use
+{
+    return use == UseUpgrade ? [self canUpgrade] : use == UseFree ? [self canUseFree] : [self canUseWhole];
 }
 - (BOOL)canUseWhole
 {
@@ -246,7 +263,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     BOOL _sheet;
     NSMutableArray *_disks;
     NSInteger _selected;
-    BOOL _useFree;
+    Use _use;
 
     // what pdinstall offers, @{ name, bytes, title } each, the system on the drive first
     NSMutableArray *_systems;
@@ -261,7 +278,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 
     NSRect _goRect, _backRect, _agreeRect, _disagreeRect, _detailsRect;
     NSRect _diskRects[8];
-    NSRect _segRects[2];
+    NSRect _segRects[3];
 
     pid_t _child;
     dispatch_source_t _source;
@@ -269,6 +286,11 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     NSMutableArray *_log;
     NSString *_now;
     NSString *_error;
+    // what pdupgrade wants to know first, its option for a yes, and the ones agreed to
+    NSString *_ask;
+    NSMutableArray *_agreedTo;
+    // the button that return presses, where the answer is no unless the person picks yes
+    BOOL _yes;
     NSString *_result;
     double _progress;
     BOOL _details;
@@ -287,6 +309,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:PDWiFiChangedNotification object:nil];
     _systems = [[NSMutableArray alloc] init];
     _log = [[NSMutableArray alloc] init];
+    _agreedTo = [[NSMutableArray alloc] init];
     _pending = [[NSMutableString alloc] init];
     _selected = -1;
     _details = YES;
@@ -423,6 +446,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     }
     if (f != NULL)
         pclose(f);
+    [self loadOldSystems];
     _selected = -1;
     for (NSUInteger i = 0; i < [_disks count]; i++) {
         if (![_disks[i] boot]) {
@@ -431,6 +455,27 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         }
     }
     [self chooseMode];
+}
+
+// pdupgrade find: "old PARTITION RELEASE STATE", one that is done has nothing left to do
+- (void)loadOldSystems
+{
+    FILE *f = access(PDUPGRADE, X_OK) == 0 ? popen(PDUPGRADE " find 2>/dev/null", "r") : NULL;
+    char part[32], release[32], state[32];
+
+    while (f != NULL && fscanf(f, "old %31s %31s %31s\n", part, release, state) == 3) {
+        if (strcmp(state, "done") == 0)
+            continue;
+        for (Disk *d in _disks) {
+            NSString *prefix = [d.name stringByAppendingString:@"s"], *name = [NSString stringWithUTF8String:part];
+            if (d.oldPart == nil && [name hasPrefix:prefix]) {
+                d.oldPart = name;
+                d.oldRelease = [NSString stringWithUTF8String:release];
+            }
+        }
+    }
+    if (f != NULL)
+        pclose(f);
 }
 
 - (NSDictionary *)chosenSystem
@@ -501,10 +546,11 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [self setNeedsDisplay:YES];
 }
 
-// free space when there is room for it, otherwise the whole disk
+// an old PureDarwin is upgraded unless the person wants something else, then free space, otherwise the whole disk
 - (void)chooseMode
 {
-    _useFree = [[self selectedDisk] canUseFree];
+    Disk *d = [self selectedDisk];
+    _use = [d canUpgrade] ? UseUpgrade : [d canUseFree] ? UseFree : UseWhole;
 }
 
 - (Disk *)selectedDisk
@@ -515,14 +561,16 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 - (BOOL)destinationOK
 {
     Disk *d = [self selectedDisk];
-    return d != nil && !d.boot && (_useFree ? [d canUseFree] : [d canUseWhole]);
+    return d != nil && !d.boot && [d canUse:_use];
 }
 
 // the selected disk as it will be afterwards
 - (NSArray *)plannedSlices
 {
     Disk *d = [self selectedDisk];
-    if (!_useFree)
+    if (_use == UseUpgrade)
+        return [d slices];
+    if (_use == UseWhole)
         return @[ [Slice kind:@"esp" label:@"EFI" start:0 bytes:ESP_BYTES], [Slice kind:@"pd" label:@"PureDarwin" start:ESP_BYTES
                                                                                  bytes:d.size - ESP_BYTES] ];
     NSMutableArray *a = [NSMutableArray array];
@@ -1066,12 +1114,19 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
                y:y + 44 x:x + 12];
     NSRect r = NSMakeRect(x, y + 60, w, 36);
     NSString *sub = d.boot ? NSLocalizedString(@"PureDarwin is running from this drive", @"")
-                  : _useFree ? NSLocalizedString(@"What's on the disk stays where it is", @"") : NSLocalizedString(@"Everything on the disk is deleted", @"");
+                  : _use == UseUpgrade ? [NSString stringWithFormat:NSLocalizedString(@"PureDarwin %@, files stay", @""), d.oldRelease]
+                  : _use == UseFree ? NSLocalizedString(@"What's on the disk stays where it is", @"") : NSLocalizedString(@"Everything on the disk is deleted", @"");
     [P.cardLine setFill];
     NSRectFill(NSMakeRect(x, NSMinY(r), w, 1));
     [NSLocalizedString(@"Use", @"") drawAtPoint:NSMakePoint(x + 12, NSMinY(r) + 2) withAttributes:text(@"Inter-Regular", 13, P.fg)];
     [sub drawAtPoint:NSMakePoint(x + 12, NSMinY(r) + 19) withAttributes:text(@"Inter-Regular", 11, P.muted)];
-    [self segment:@[ NSLocalizedString(@"Free Space", @""), NSLocalizedString(@"Whole Disk", @"") ] on:_useFree ? 0 : 1 enabled:@[ @([d canUseFree]), @([d canUseWhole]) ] in:r rects:_segRects];
+    NSArray *uses = @[ NSLocalizedString(@"Upgrade", @""), NSLocalizedString(@"Free Space", @""), NSLocalizedString(@"Whole Disk", @"") ];
+    NSArray *can = @[ @([d canUpgrade]), @([d canUseFree]), @([d canUseWhole]) ];
+    // without an old PureDarwin there is nothing to upgrade
+    NSUInteger from = [d canUpgrade] ? 0 : 1;
+    NSRange shown = NSMakeRange(from, 3 - from);
+    _segRects[0] = NSZeroRect;
+    [self segment:[uses subarrayWithRange:shown] on:(NSInteger)_use - (NSInteger)from enabled:[can subarrayWithRange:shown] in:r rects:_segRects + from];
 }
 
 - (void)drawType:(CGFloat)y
@@ -1082,7 +1137,9 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     [self card:NSMakeRect(x, y, w, 60 + 44)];
     [self diskBar:[self plannedSlices] in:NSMakeRect(x + 12, y + 12, w - 24, 26)];
     [self barKey:@[ @[ @"EFI", [self sliceColour:@"esp"] ], @[ NSLocalizedString(@"Kept", @""), [self sliceColour:@"keep"] ],
-                    @[ [NSString stringWithFormat:NSLocalizedString(@"PureDarwin, %@", @""), sizeString([self plannedBytes])], accent() ] ]
+                    _use == UseUpgrade
+                        ? @[ [NSString stringWithFormat:NSLocalizedString(@"Free, %@", @""), sizeString(d.freeBytes)], rgb(0xb9, 0xb4, 0xaf) ]
+                        : @[ [NSString stringWithFormat:NSLocalizedString(@"PureDarwin, %@", @""), sizeString([self plannedBytes])], accent() ] ]
                y:y + 44 x:x + 12];
     NSRect r = NSMakeRect(x, y + 60, w, 44);
     [self row:r title:NSLocalizedString(@"Format", @"") sub:NSLocalizedString(@"ext4, journaled, readable from Linux", @"") divider:YES];
@@ -1094,7 +1151,11 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     systemText([self chosenSystem], &name, &about);
     NSString *put = [self fromDrive] ? NSLocalizedString(@"The system on this drive is copied onto it", @"")
                                      : [NSString stringWithFormat:NSLocalizedString(@"%@ is downloaded onto it", @""), name];
-    NSArray *steps = _useFree
+    NSArray *steps = _use == UseUpgrade
+        ? @[ NSLocalizedString(@"The new system goes into the free space, or beside the old one when there is none", @""), put,
+             NSLocalizedString(@"Your files, accounts, settings and added apps come along", @""),
+             NSLocalizedString(@"The old system stays on the disk until you delete it", @"") ]
+        : _use == UseFree
         ? @[ [NSString stringWithFormat:NSLocalizedString(@"A new partition is made in the %1$@ of free space on %2$@", @""), sizeString(d.freeBytes), d.name],
              put, NSLocalizedString(@"The loader goes next to the other systems' in the EFI partition", @"") ]
         : @[ [NSString stringWithFormat:NSLocalizedString(@"%@ is erased and gets a new partition table", @""), d.name],
@@ -1170,11 +1231,11 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     [mark stroke];
     y += 98;
 
-    NSString *head = _error ? NSLocalizedString(@"The install did not finish", @"") : NSLocalizedString(@"PureDarwin is installed", @"");
+    NSString *head = _ask ? NSLocalizedString(@"Before it goes on", @"") : _error ? NSLocalizedString(@"The install did not finish", @"") : NSLocalizedString(@"PureDarwin is installed", @"");
     NSDictionary *ha = text(@"Inter-Bold", 20, P.fg);
     [head drawAtPoint:NSMakePoint(floor(x + w / 2 - [head sizeWithAttributes:ha].width / 2), y) withAttributes:ha];
     y += 36;
-    NSString *body = _error ?: NSLocalizedString(@"Remove the install drive and restart. The firmware starts the new system from its PureDarwin entry.", @"");
+    NSString *body = _ask ? [self question] : _error ?: NSLocalizedString(@"Remove the install drive and restart. The firmware starts the new system from its PureDarwin entry.", @"");
     NSDictionary *ba = text(@"Inter-Regular", 13, P.lead);
     CGFloat bw = MIN(w, 380), by = y;
     // centred lines: wrap off screen width first, then draw each line centred
@@ -1197,8 +1258,10 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     y = by + 18;
 
     Disk *d = [self selectedDisk];
-    NSArray *rows = _error ? @[ @[ NSLocalizedString(@"Log", @""), @"/tmp/pdinstall.log" ] ]
+    NSArray *rows = _error ? @[ @[ NSLocalizedString(@"Log", @""), _use == UseUpgrade ? @"/tmp/pdupgrade.log" : @"/tmp/pdinstall.log" ] ]
                            : @[ @[ NSLocalizedString(@"Installed on", @""), _result ?: d.name ?: @"" ], @[ NSLocalizedString(@"Format", @""), NSLocalizedString(@"ext4, journaled", @"") ] ];
+    if (!_error && _use == UseUpgrade && d.oldPart != nil)
+        rows = @[ rows[0], @[ NSLocalizedString(@"Old system", @""), [_result isEqualToString:d.oldPart] ? @"/Previous System" : d.oldPart ] ];
     [self card:NSMakeRect(x, y, w, [rows count] * 38)];
     for (NSUInteger i = 0; i < [rows count]; i++) {
         NSRect r = NSMakeRect(x, y + i * 38, w, 38);
@@ -1233,9 +1296,9 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
 {
     switch (_step) {
     case StepNetwork: return [self connected] ? NSLocalizedString(@"Continue", @"") : NSLocalizedString(@"Continue Without a Network", @"");
-    case StepType: return _useFree ? NSLocalizedString(@"Install", @"") : NSLocalizedString(@"Erase and Install", @"");
+    case StepType: return _use == UseUpgrade ? NSLocalizedString(@"Upgrade", @"") : _use == UseFree ? NSLocalizedString(@"Install", @"") : NSLocalizedString(@"Erase and Install", @"");
     case StepInstall: return NSLocalizedString(@"Continue", @"");
-    case StepDone: return _error ? NSLocalizedString(@"Quit", @"") : NSLocalizedString(@"Restart", @"");
+    case StepDone: return _ask ? NSLocalizedString(@"Go On", @"") : _error ? NSLocalizedString(@"Quit", @"") : NSLocalizedString(@"Restart", @"");
     default: return NSLocalizedString(@"Continue", @"");
     }
 }
@@ -1251,9 +1314,15 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     return YES;
 }
 
+// a question whose answer is no by default, with both buttons
+- (BOOL)defaultNo
+{
+    return _step == StepDone && [_ask isEqualToString:@"no-updates"];
+}
+
 - (BOOL)backEnabled
 {
-    return _step > StepIntro && _step < StepInstall;
+    return (_step > StepIntro && _step < StepInstall) || [self defaultNo];
 }
 
 - (NSString *)note
@@ -1265,7 +1334,7 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
         return NSLocalizedString(@"Pick another disk.", @"");
     if (_step == StepDestination && d != nil && ![self destinationOK])
         return NSLocalizedString(@"Not enough room on this disk.", @"");
-    if (_step == StepType && !_useFree)
+    if (_step == StepType && _use == UseWhole)
         return [NSString stringWithFormat:NSLocalizedString(@"Everything on %@ is deleted.", @""), d.name];
     return @"";
 }
@@ -1339,10 +1408,11 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     default: [self drawDone:y]; break;
     }
 
-    _goRect = [self button:[self goTitle] rightEdge:WIN_W - 18 primary:YES enabled:[self goEnabled]];
+    BOOL no = [self defaultNo] && !_yes;
+    _goRect = [self button:[self goTitle] rightEdge:WIN_W - 18 primary:!no enabled:[self goEnabled]];
     _backRect = NSZeroRect;
     if ([self backEnabled])
-        _backRect = [self button:NSLocalizedString(@"Go Back", @"") rightEdge:NSMinX(_goRect) - 8 primary:NO enabled:YES];
+        _backRect = [self button:NSLocalizedString(@"Go Back", @"") rightEdge:NSMinX(_goRect) - 8 primary:no enabled:YES];
     NSString *note = [self note];
     if ([note length])
         [note drawAtPoint:NSMakePoint(SIDE_W + 18, WIN_H - BAR_H + 19) withAttributes:text(@"Inter-Regular", 12, P.muted)];
@@ -1350,7 +1420,21 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
         [self drawSheet];
 }
 
-// one protocol line from pdinstall
+// pdupgrade's questions, in the words of the option that answers them
+- (NSString *)question
+{
+    if ([_ask isEqualToString:@"replay"])
+        return NSLocalizedString(@"The old system was not shut down. You can quit, start it once and shut it down. Or go on, then its last changes are written to the disk first.", @"");
+    if ([_ask isEqualToString:@"damaged"])
+        return NSLocalizedString(@"The old system's disk has errors. It is not changed. If you go on, everything that can be read is copied, and you are told what could not be.", @"");
+    if ([_ask isEqualToString:@"without-lost"])
+        return NSLocalizedString(@"Some files could not be read and are missing in the new system, the details list them. The old system still starts. If you go on, the new one starts from now on.", @"");
+    if ([_ask isEqualToString:@"no-updates"])
+        return NSLocalizedString(@"The upgrade works and your files are kept. But this disk can't take later updates because its boot partition is too small. A fresh install avoids that, it erases the disk.", @"");
+    return _error;
+}
+
+// one protocol line from pdinstall or pdupgrade
 - (void)handleLine:(NSString *)l
 {
     if ([l hasPrefix:@"step "]) {
@@ -1361,15 +1445,28 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
         _progress = [[l substringFromIndex:9] doubleValue];
     } else if ([l hasPrefix:@"run "]) {
         [_log addObject:[@"# " stringByAppendingString:[l substringFromIndex:4]]];
+    } else if ([l hasPrefix:@"ask "]) {
+        NSArray *w = [l componentsSeparatedByString:@" "];
+        [_ask release];
+        _ask = [w[1] retain];
+        _yes = NO;
+        [_log addObject:[l substringFromIndex:4]];
+    } else if ([l hasPrefix:@"lost "]) {
+        [_log addObject:l];
     } else if ([l hasPrefix:@"error "]) {
         [_error release];
         _error = [[l substringFromIndex:6] retain];
         [_log addObject:l];
     } else if ([l hasPrefix:@"done "]) {
         NSString *r = [l substringFromIndex:5];
-        NSRange on = [r rangeOfString:@" on "];
         [_result release];
-        _result = [(on.location != NSNotFound ? [r substringFromIndex:NSMaxRange(on)] : r) retain];
+        _result = nil;
+        // the first partition it names is the one with the new system
+        for (NSString *w in [r componentsSeparatedByString:@" "])
+            if (_result == nil && [w hasPrefix:@"disk"])
+                _result = [w retain];
+        if (_result == nil)
+            _result = [r retain];
         _progress = 100;
     }
 }
@@ -1405,8 +1502,19 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     Disk *d = [self selectedDisk];
     int fds[2];
     posix_spawn_file_actions_t fa;
-    const char *argv[] = { pdinstallPath(), _useFree ? "free" : "erase", [d.name UTF8String], "--system",
-                           [([self chosenSystem][@"name"] ?: @"medium") UTF8String], "-y", NULL };
+    BOOL up = _use == UseUpgrade;
+    const char *argv[12] = { up ? PDUPGRADE : pdinstallPath(), up ? "run" : _use == UseFree ? "free" : "erase",
+                             [up ? d.oldPart : d.name UTF8String], "--system", [([self chosenSystem][@"name"] ?: @"medium") UTF8String], "-y" };
+    int argn = 6;
+
+    for (NSString *o in _agreedTo)
+        if (argn < 11)
+            argv[argn++] = [[@"--" stringByAppendingString:o] UTF8String];
+    [_ask release];
+    [_error release];
+    [_result release];
+    _ask = _error = _result = nil;
+    _progress = 0;
 
     if (pipe(fds) != 0)
         return;
@@ -1457,7 +1565,10 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
         [self startInstall];
         break;
     case StepDone:
-        if (_error)
+        if (_ask) {
+            [_agreedTo addObject:_ask];
+            [self startInstall];
+        } else if (_error)
             [NSApp terminate:self];
         else
             execl("/bin/shutdown", "shutdown", "-r", (char *)NULL);
@@ -1483,6 +1594,17 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
 {
     if (![self backEnabled])
         return;
+    if ([self defaultNo]) {
+        // nothing was changed, another disk or way can be picked
+        [_ask release];
+        [_error release];
+        _ask = _error = nil;
+        [_agreedTo removeAllObjects];
+        [self loadDisks];
+        _step = StepDestination;
+        [self setNeedsDisplay:YES];
+        return;
+    }
     _step--;
     if (_step == StepNetwork)
         [self loadNetworks];
@@ -1498,13 +1620,23 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     [self setNeedsDisplay:YES];
 }
 
-- (void)pickMode:(BOOL)useFree
+- (void)pickUse:(Use)use
 {
-    Disk *d = [self selectedDisk];
-    if (d == nil || !(useFree ? [d canUseFree] : [d canUseWhole]))
+    if (![[self selectedDisk] canUse:use])
         return;
-    _useFree = useFree;
+    _use = use;
     [self setNeedsDisplay:YES];
+}
+
+// the next way in that direction that this disk has room for
+- (void)stepUse:(int)by
+{
+    for (int u = (int)_use + by; u >= UseUpgrade && u <= UseWhole; u += by) {
+        if ([[self selectedDisk] canUse:(Use)u]) {
+            [self pickUse:(Use)u];
+            return;
+        }
+    }
 }
 
 - (void)mouseDown:(NSEvent *)event
@@ -1552,15 +1684,16 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
             return;
         }
     }
-    for (int m = 0; m < 2; m++) {
+    for (int m = UseUpgrade; m <= UseWhole; m++) {
         if (NSPointInRect(p, _segRects[m])) {
-            [self pickMode:m == 0];
+            [self pickUse:(Use)m];
             return;
         }
     }
 }
 
-// return goes on, escape goes back, the arrows pick a system or a disk, and up or down the way the disk is used
+// return goes on, escape goes back, the arrows pick a system or a disk, and up or down the way the disk is used. Tab and
+// the arrows pick between the buttons of a question
 - (void)keyDown:(NSEvent *)event
 {
     NSString *k = [event charactersIgnoringModifiers];
@@ -1573,7 +1706,12 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
             [self agree:NO];
         return;
     }
-    if ((c == '\r' || c == '\n') && [self goEnabled])
+    if ([self defaultNo] && (c == '\t' || c == 25 || c == 0xF702 || c == 0xF703)) {
+        _yes = !_yes;
+        [self setNeedsDisplay:YES];
+    } else if ([self defaultNo] && !_yes && (c == '\r' || c == '\n'))
+        [self back];
+    else if ((c == '\r' || c == '\n') && [self goEnabled])
         [self advance];
     else if (c == 27)
         [self back];
@@ -1582,7 +1720,7 @@ static void systemText(NSDictionary *s, NSString **name, NSString **about)
     else if (_step == StepDestination && (c == 0xF702 || c == 0xF703))
         [self pickDisk:_selected + (c == 0xF703 ? 1 : -1)];
     else if (_step == StepDestination && (c == 0xF700 || c == 0xF701))
-        [self pickMode:c == 0xF700];
+        [self stepUse:c == 0xF700 ? -1 : 1];
     else if (_step == StepInstall && c == 'd') {
         _details = !_details;
         [self setNeedsDisplay:YES];

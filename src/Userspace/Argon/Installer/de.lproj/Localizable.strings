@@ -431,3 +431,39 @@
 
 /* No comment provided by engineer. */
 "Not enough room on this disk." = "Auf dieser Festplatte ist nicht genug Platz.";
+
+/* No comment provided by engineer. */
+"Upgrade" = "Aktualisieren";
+
+/* No comment provided by engineer. */
+"PureDarwin %@, files stay" = "PureDarwin %@, Dateien bleiben";
+
+/* No comment provided by engineer. */
+"Old system" = "Altes System";
+
+/* No comment provided by engineer. */
+"The new system goes into the free space, or beside the old one when there is none" = "Das neue System kommt in den freien Speicher oder, wenn der fehlt, neben das alte";
+
+/* No comment provided by engineer. */
+"Your files, accounts, settings and added apps come along" = "Deine Dateien, Accounts, Einstellungen und eigenen Apps kommen mit";
+
+/* No comment provided by engineer. */
+"The old system stays on the disk until you delete it" = "Das alte System bleibt auf dem Volume, bis du es löschst";
+
+/* No comment provided by engineer. */
+"Before it goes on" = "Bevor es weitergeht";
+
+/* No comment provided by engineer. */
+"Go On" = "Fortsetzen";
+
+/* No comment provided by engineer. */
+"The old system was not shut down. You can quit, start it once and shut it down. Or go on, then its last changes are written to the disk first." = "Das alte System wurde nicht heruntergefahren. Du kannst beenden, es einmal starten und herunterfahren. Oder du setzt fort, dann werden zuerst seine letzten Änderungen auf das Volume geschrieben.";
+
+/* No comment provided by engineer. */
+"The old system's disk has errors. It is not changed. If you go on, everything that can be read is copied, and you are told what could not be." = "Das Volume des alten Systems hat Fehler. Es wird nicht verändert. Wenn du fortsetzt, wird alles kopiert, was lesbar ist, und du erfährst, was es nicht war.";
+
+/* No comment provided by engineer. */
+"Some files could not be read and are missing in the new system, the details list them. The old system still starts. If you go on, the new one starts from now on." = "Einige Dateien waren nicht lesbar und fehlen im neuen System, die Details nennen sie. Noch startet das alte System. Wenn du fortsetzt, startet ab jetzt das neue.";
+
+/* No comment provided by engineer. */
+"The upgrade works and your files are kept. But this disk can't take later updates because its boot partition is too small. A fresh install avoids that, it erases the disk." = "Das Upgrade funktioniert und deine Dateien bleiben erhalten. Dieses Volume kann danach aber keine Updates mehr bekommen, weil seine Boot-Partition zu klein ist. Eine Neuinstallation vermeidet das, sie löscht das Volume.";
