@@ -1665,8 +1665,9 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 
 	if (ep->e_vtype != VREG)
 		return EISDIR;
-	if (new_blocks < old_blocks) {
-		if ((new_size % bs) != 0 && new_blocks != 0) {
+	if (new_size < old_size) {
+		// also when no block goes: a later write past the end would bring the cut off bytes back
+		if ((new_size % bs) != 0) {
 			uint64_t pblk = 0;
 			uint32_t tail = (uint32_t)(new_size % bs);
 
@@ -1679,10 +1680,12 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 					return error;
 			}
 		}
-		error = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw, new_blocks);
-		if (error)
-			return error;
-	} else if (new_blocks > old_blocks || new_size > old_size) {
+		if (new_blocks < old_blocks) {
+			error = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw, new_blocks);
+			if (error)
+				return error;
+		}
+	} else if (new_size > old_size) {
 		/* Growing allocates nothing, so nothing else will re-create the
 		 * extent header that ext4_inode_free_extents() zeroes when a file
 		 * is truncated to zero and then grown again. */
