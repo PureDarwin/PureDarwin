@@ -55,6 +55,7 @@
 #define RBBM_PERFCTR_CNTL               0x0500
 #define RBBM_PERFCTR_GPU_BUSY_MASKED    0x050b
 #define RBBM_RAC_THRESHOLD_CNT          0x0044
+#define RBBM_SECVID_TRUST_CNTL          0xf400
 #define RBBM_SECVID_TSB_CNTL            0xf803
 #define RBBM_SECVID_TSB_TRUSTED_BASE    0xf800
 #define RBBM_SECVID_TSB_TRUSTED_SIZE    0xf802
@@ -194,8 +195,8 @@ ring_wait(struct pd_msm_dev *mdev, int ms)
     mdev->gpu.iommu->dump_fault(mdev->gpu.iommu_priv);
     return (-ETIMEDOUT);
 }
-// spec 7.3
-static int
+// spec 7.3. The a618 makes the same query and is told the service is not there [a618 spec 10]
+int
 a6xx_sip_c1b(void)
 {
     u64 in[7] = { 0x42000601, 0x1, 0x02000c1b }, out[4], out6;
@@ -213,7 +214,7 @@ a6xx_sip_c1b(void)
 }
 
 static int
-a6xx_hw_init(struct pd_msm_dev *mdev, struct a6xx_state *st)
+a690_hw_init(struct pd_msm_dev *mdev, struct a6xx_state *st)
 {
     int i;
     
@@ -315,7 +316,7 @@ a6xx_cp_start(struct pd_msm_dev *mdev, struct a6xx_state *st)
     
     gpu_write64(mdev, CP_SQE_INSTR_BASE, st->sqe->iova);
     gpu_write64(mdev, CP_RB_BASE, g->ring->iova);
-    gpu_write(mdev, CP_RB_CNTL, RB_CNTL_32K);
+    gpu_write(mdev, CP_RB_CNTL, st->chip->rb_cntl);
     gpu_write64(mdev, CP_RB_RPTR_ADDR, g->memptrs->iova + MEMPTRS_RPTR);
     gpu_write(mdev, CP_SQE_CNTL, 1);
     
@@ -508,6 +509,7 @@ a6xx_secure_exit(struct pd_msm_dev *mdev, struct a6xx_state *st)
 #define RBBM_INT_CLEAR_CMD      0x0037
 #define CP_SCRATCH_2            0x0885          // CP_SCRATCH[0] is 0x0883 in crashdec
 #define GMU_PWR_COL_KEEPALIVE   0x1f8c3         // run1 0x03d7e30c
+#define CP_ALWAYS_ON_COUNTER    0x0980          // 64 bits, the low word first [XML a6xx.xml]
 
 #define CP_MEM_WRITE            0x3d
 #define CP_INDIRECT_BUFFER      0x3f
@@ -612,6 +614,32 @@ a6xx_completed(struct pd_msm_dev *mdev)
     return (READ_ONCE(*(volatile u32 *)mdev->gpu.memptrs->cpu));
 }
 
+// gpu.lock held. The cp's always-on counter, the clock its CP_REG_TO_MEM timestamps copy. The
+// keepalive holds the gx powered for the reads, as around the fence ack. The high word is read
+// before and after the low one, so a carry between the two reads is seen and the low word reread
+static int
+a6xx_timestamp(struct pd_msm_dev *mdev, u64 *value)
+{
+    struct a6xx_state *st = mdev->gpu.gen;
+    u32 hi, hi2, lo;
+    int tries;
+
+    gmu_write(st, GMU_PWR_COL_KEEPALIVE, 1);
+    hi = gpu_read(mdev, CP_ALWAYS_ON_COUNTER + 1);
+    for (tries = 0; tries < 3; tries++) {
+        lo = gpu_read(mdev, CP_ALWAYS_ON_COUNTER);
+        hi2 = gpu_read(mdev, CP_ALWAYS_ON_COUNTER + 1);
+        if (hi2 == hi)
+            break;
+        hi = hi2;
+    }
+    gmu_write(st, GMU_PWR_COL_KEEPALIVE, 0);
+    if (tries == 3)
+        return (-EIO);
+    *value = (u64)hi << 32 | lo;
+    return (0);
+}
+
 // polled waits, so the interrupt is acked here
 static void
 a6xx_fence_ack(struct pd_msm_dev *mdev)
@@ -697,7 +725,8 @@ a6xx_init(struct pd_msm_dev *mdev)
     if (st == NULL)
         return (-ENOMEM);
     g->gen = st;
-    if ((error = a6xx_gmu_find(mdev, st)) != 0)
+    st->chip = mdev->info != NULL && mdev->info->gen != NULL ? mdev->info->gen : &a6xx_chip_a690;
+    if ((error = st->chip->gmu_find(mdev, st)) != 0)
         return (error);
     // zap shader: the gpu's zap-shader child names a reserved-memory node
     zap_np = of_get_child_by_name(mdev->pdev->dev.of_node, "zap-shader");
@@ -827,10 +856,11 @@ a6xx_start(struct pd_msm_dev *mdev)
     bool oob = false;
     int error;
     
-    // TODO: a6xx firmware _besides_ a660 (mdev->info->???)
-    if ((error = request_firmware(&sqe, "qcom/a660_sqe.fw", dev)) != 0 ||
-        (error = request_firmware(&gmu, "qcom/a660_gmu.bin", dev)) != 0 ||
-        (error = request_firmware(&zap, "qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn", dev)) != 0) {
+    const struct a6xx_chip *chip = st->chip;
+
+    if ((error = request_firmware(&sqe, chip->sqe_fw, dev)) != 0 ||
+        (error = request_firmware(&gmu, chip->gmu_fw, dev)) != 0 ||
+        (chip->zap_fw != NULL && (error = request_firmware(&zap, chip->zap_fw, dev)) != 0)) {
         dev_err(dev, "a6xx: firmware: %d\n", error);
         goto out;
     }
@@ -860,28 +890,32 @@ a6xx_start(struct pd_msm_dev *mdev)
     memcpy(st->sqe->cpu, sqe->data + 4, sqe->size - 4);
     wmb();
     
-    if ((error = a6xx_gmu_power(mdev, st)) != 0)
+    if ((error = chip->gmu_power(mdev, st)) != 0)
         goto out;
     
-    if ((error = a6xx_gmu_load(mdev, st, gmu)) != 0 || (error = a6xx_gmu_start(mdev, st)) != 0)
+    if ((error = chip->gmu_load(mdev, st, gmu)) != 0 || (error = chip->gmu_start(mdev, st)) != 0)
         goto out;
     
-    if ((error = a6xx_gmu_oob_gpu(st, true)) != 0)
+    if ((error = chip->oob_gpu(st, true)) != 0)
         goto out;
     
     oob = true;
     
-    if ((error = a6xx_hw_init(mdev, st)) != 0 || (error = a6xx_cp_start(mdev, st)) != 0)
+    if ((error = chip->hw_init(mdev, st)) != 0 || (error = a6xx_cp_start(mdev, st)) != 0)
         goto out;
     
-    if (!st->zap_done) {
-        if ((error = a6xx_zap(mdev, st, zap)) != 0)
+    if (zap == NULL) {
+        // no zap shader: the host lets the cp out of secure mode itself [a618 spec 8.3]
+        gpu_write(mdev, RBBM_SECVID_TRUST_CNTL, 0);
+    } else {
+        if (!st->zap_done) {
+            if ((error = a6xx_zap(mdev, st, zap)) != 0)
+                goto out;
+            st->zap_done = true;
+        }
+        if ((error = a6xx_secure_exit(mdev, st)) != 0)
             goto out;
-        st->zap_done = true;
     }
-    
-    if ((error = a6xx_secure_exit(mdev, st)) != 0)
-        goto out;
     
     // clear stale completion status before enabling delivery
     gpu_write(mdev, RBBM_INT_CLEAR_CMD, INT0_CACHE_FLUSH_TS);
@@ -946,7 +980,7 @@ out:
     a6xx_regdump(mdev, st, oob);
     // the gpu oob is handed back on every path once granted
     if (oob && !st->oob_retained)
-        a6xx_gmu_oob_gpu(st, false);
+        chip->oob_gpu(st, false);
     if (sqe != NULL)
         release_firmware(sqe);
     if (gmu != NULL)
@@ -992,7 +1026,7 @@ a6xx_irq_stop(struct pd_msm_dev *mdev)
     if (!st->oob_retained) {
         // Hold GPU accessibility across register writes and callback drain
         // This must precede clocks/power removal
-        error = a6xx_gmu_oob_gpu(st, true);
+        error = st->chip->oob_gpu(st, true);
         if (error != 0)
             return error; // report failure and retain device/resources
         
@@ -1003,12 +1037,25 @@ a6xx_irq_stop(struct pd_msm_dev *mdev)
     if (error != 0)
         return error;
     
-    error = a6xx_gmu_oob_gpu(st, false);
+    error = st->chip->oob_gpu(st, false);
     if (error == 0)
         st->oob_retained = false;
     
     return error;
 }
+
+const struct a6xx_chip a6xx_chip_a690 = {
+    .sqe_fw = "qcom/a660_sqe.fw",
+    .gmu_fw = "qcom/a660_gmu.bin",
+    .zap_fw = "qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn",
+    .rb_cntl = RB_CNTL_32K,
+    .gmu_find = a6xx_gmu_find,
+    .gmu_power = a6xx_gmu_power,
+    .gmu_load = a6xx_gmu_load,
+    .gmu_start = a6xx_gmu_start,
+    .oob_gpu = a6xx_gmu_oob_gpu,
+    .hw_init = a690_hw_init,
+};
 
 const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs = {
     .init = a6xx_init,
@@ -1020,4 +1067,5 @@ const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs = {
     .selftest_ib = a6xx_selftest_ib,
     .fill_ib = a6xx_fill_ib,
     .irq_stop = a6xx_irq_stop,
+    .timestamp = a6xx_timestamp,
 };

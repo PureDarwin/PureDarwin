@@ -368,6 +368,27 @@ pd_msm_gpu_completed(struct pd_msm_dev *mdev)
 	return (mdev->info->funcs->completed(mdev));
 }
 
+int
+pd_msm_gpu_timestamp(struct pd_msm_dev *mdev, u64 *value)
+{
+	struct pd_msm_gpu *g = &mdev->gpu;
+	int error;
+
+	if (mdev->info->funcs->timestamp == NULL)
+		return (-EINVAL);
+	if ((error = pd_msm_op_enter(mdev)) != 0)
+		return (error);
+	// the first open starts the gpu, and the counter is in its powered part
+	mutex_lock(&g->lock);
+	if (g->stopping || !g->running)
+		error = -ENODEV;
+	else
+		error = mdev->info->funcs->timestamp(mdev, value);
+	mutex_unlock(&g->lock);
+	pd_msm_op_leave(mdev);
+	return (error);
+}
+
 static int
 pd_msm_gpu_wait_irq(struct pd_msm_dev *mdev, u32 target, s64 timeout_ns)
 {
