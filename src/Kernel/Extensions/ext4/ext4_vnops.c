@@ -2081,6 +2081,70 @@ ext4_vnop_rmdir_impl(struct vnop_rmdir_args *ap)
 	return ext4_drop_inode(ep);
 }
 
+/*
+ * 1 if the directory dep is dir or somewhere below it, by the ".." entries. Moving dir there would cut
+ * both off the tree, and the VFS only looks at the new parent itself. Reads the disk and no vnode, so it
+ * may run under em_fs_lock, which also keeps every other rename away meanwhile.
+ */
+static int
+ext4_dir_is_below(struct ext4node *dep, ino_t dir, int *below)
+{
+	struct ext4mount *emp = dep->e_mount;
+	struct ext4_inode raw = dep->e_raw;
+	uint32_t bs = emp->em_blocksize;
+	uint64_t steps = 0, mark = 1;
+	ino_t ino = dep->e_ino, seen = 0;
+
+	*below = 0;
+	while (ino != EXT4_ROOT_INO) {
+		const char *blk;
+		uint64_t pblk = 0;
+		buf_t bp = NULL;
+		uint32_t p = 0;
+		ino_t up = 0;
+
+		if (ino == dir) {
+			*below = 1;
+			return 0;
+		}
+		// a damaged disk can have a file, a freed inode or a loop here. For the loop an inode is remembered,
+		// for twice as long each time, until it comes again
+		if (ino == seen || ext4_mode_to_vtype(le16(raw.i_mode)) != VDIR || le16(raw.i_links_count) == 0)
+			goto damaged;
+		if (++steps == mark) {
+			seen = ino;
+			mark *= 2;
+		}
+		if (ext4_bmap(emp, ino, &raw, 0, &pblk) != 0 || pblk == 0 || ext4_blkread(emp, pblk, &bp) != 0)
+			goto damaged;
+		blk = (const char *)buf_dataptr(bp);
+		while (p + 8 <= bs) {
+			const struct ext4_dir_entry_2 *de = (const struct ext4_dir_entry_2 *)(blk + p);
+			uint32_t reclen = le16(de->rec_len);
+
+			if (reclen < 8 || (reclen & 3) != 0 || reclen > bs - p || 8u + de->name_len > reclen)
+				break;
+			if (de->inode != 0 && de->name_len == 2 && de->name[0] == '.' && de->name[1] == '.') {
+				up = le32(de->inode);
+				break;
+			}
+			p += reclen;
+		}
+		buf_brelse(bp);
+		if (up == 0)
+			goto damaged;
+		ino = up;
+		if (ext4_read_inode(emp, ino, &raw) != 0)
+			goto damaged;
+	}
+	return 0;
+
+damaged:
+	E4LOG("nothing can move into directory %llu, its parents do not lead to the root (inode %llu)",
+	    (unsigned long long)dep->e_ino, (unsigned long long)ino);
+	return EIO;
+}
+
 static int
 ext4_vnop_rename_impl(struct vnop_rename_args *ap, int excl)
 {
@@ -2117,6 +2181,15 @@ ext4_vnop_rename_impl(struct vnop_rename_args *ap, int excl)
 		tep = NULL;
 	} else {
 		return error;
+	}
+	if (moving_dir && cross_dir) {
+		int below;
+
+		error = ext4_dir_is_below(tdep, fep->e_ino, &below);
+		if (error)
+			return error;
+		if (below)
+			return EINVAL;
 	}
 	if (moving_dir) {
 		if (tep && tep->e_vtype != VDIR)
