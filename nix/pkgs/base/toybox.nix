@@ -60,7 +60,8 @@ stdenv.mkDerivation {
       TIMEOUT TRUNCATE TTY UNAME UNIQ VI WC WHICH WHOAMI XARGS YES \
       MD5SUM CKSUM SHA1SUM SHA256SUM SHA512SUM \
       CAL CHGRP CPIO EGREP FGREP GETCONF GROUPS INSTALL LOGGER SHUF \
-      TAC TIME UUIDGEN W WHO XXD ZCAT BZCAT; do
+      TAC TIME UUIDGEN W WHO XXD ZCAT BZCAT \
+      OD STRINGS UNLINK; do
       if LC_ALL=C grep -q "^CONFIG_''${opt}=" .config 2>/dev/null; then
         sed -i "s/^CONFIG_''${opt}=.*/CONFIG_''${opt}=y/" .config
       elif LC_ALL=C grep -q "^# CONFIG_''${opt} is not set" .config 2>/dev/null; then
@@ -142,6 +143,17 @@ WRAP
     grep -qx sha256sum $out/applets.txt
     grep -qx sha512sum $out/applets.txt
     grep -qx sha1sum $out/applets.txt
+    # od, strings and unlink live in /usr/bin on macOS, scripts call them by name
+    grep -qx od $out/applets.txt
+    grep -qx strings $out/applets.txt
+    grep -qx unlink $out/applets.txt
+    printf ab > od-test
+    [ "$($out/bin/toybox od -An -tc od-test | tr -s ' ')" = " a b" ]
+    printf 'x\0hello\0y' > strings-test
+    [ "$($out/bin/toybox strings strings-test)" = "hello" ]
+    touch unlink-test
+    $out/bin/toybox unlink unlink-test
+    [ ! -e unlink-test ]
   '';
 
   dontFixup = true;
