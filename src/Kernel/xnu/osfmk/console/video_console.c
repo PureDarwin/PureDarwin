@@ -1858,6 +1858,190 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
 	}
 }
 
+/*
+ * PD: a panel mounted on its side, such as a tablet's. Text is laid out for the upright screen,
+ * vinfo.v_width by vinfo.v_height, while memory keeps the panel's order: upright pixel (x, y) is
+ * column y of line v_width - 1 - x. Characters are drawn at twice their size, these panels are dense.
+ * Only 32 bit pixels. The scanout's driver names it here before handing it to initialize_screen.
+ */
+#define VC_SIDE_SCALE   2
+#define VC_SIDE_WIDTH   (ISO_CHAR_WIDTH * VC_SIDE_SCALE)
+#define VC_SIDE_HEIGHT  (ISO_CHAR_HEIGHT * VC_SIDE_SCALE)
+
+static vm_offset_t vc_side_base;
+
+// a scroll repaints most of the screen, so nothing here works pixel by pixel: the font turned to
+// columns, bit n is row n, and the pixels of every four rows in the current colours
+typedef struct { uint32_t pixel[4 * VC_SIDE_SCALE]; } vc_side_rows;
+static uint16_t vc_side_font[256][ISO_CHAR_WIDTH];
+static vc_side_rows vc_side_pattern[16];
+static uint32_t vc_side_fore, vc_side_back;
+
+void vc_sideways_console_set(vm_offset_t base);
+
+// base 0 forgets it
+void
+vc_sideways_console_set(vm_offset_t base)
+{
+	vc_side_base = base;
+}
+
+static inline uint32_t *
+vc_side_line(unsigned int x)
+{
+	return (uint32_t *)(vinfo.v_baseaddr + (unsigned long)(vinfo.v_width - 1 - x) * vinfo.v_rowbytes);
+}
+
+static void
+vc_side_initialize(__unused struct vc_info * vinfo_p)
+{
+	unsigned int ch, col, row;
+
+	for (ch = 0; ch < 256; ch++) {
+		for (col = 0; col < ISO_CHAR_WIDTH; col++) {
+			uint16_t bits = 0;
+			for (row = 0; row < ISO_CHAR_HEIGHT; row++) {
+				bits |= ((iso_font[ch * ISO_CHAR_HEIGHT + row] >> col) & 1) << row;
+			}
+			vc_side_font[ch][col] = bits;
+		}
+	}
+	vinfo.v_rows = vinfo.v_height / VC_SIDE_HEIGHT;
+	vinfo.v_columns = vinfo.v_width / VC_SIDE_WIDTH;
+	vinfo.v_rowscanbytes = vinfo.v_rowbytes;
+}
+
+static void
+vc_side_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
+    unsigned int scrreg_bottom, int which)
+{
+	unsigned int first = 0, last = 0, x, y;
+
+	switch (which) {
+	case 0:         /* To end of screen	 */
+		gc_clear_line(xx, yy, 0);
+		first = yy + 1;
+		last = scrreg_bottom;
+		break;
+	case 1:         /* To start of screen	 */
+		gc_clear_line(xx, yy, 1);
+		first = scrreg_top;
+		last = yy;
+		break;
+	case 2:         /* Whole screen		 */
+		first = scrreg_top;
+		last = scrreg_bottom;
+		break;
+	}
+	first *= VC_SIDE_HEIGHT;
+	last = (which == 2 && last == vinfo.v_rows) ? vinfo.v_height : last * VC_SIDE_HEIGHT;
+	for (x = 0; x < vinfo.v_width; x++) {
+		uint32_t *line = vc_side_line(x);
+		for (y = first; y < last; y++) {
+			line[y] = vc_color_back;
+		}
+	}
+}
+
+// makes the patterns for the current colours. Returns the bits to flip: the cursor swaps the two
+// colours around every character, which needs no new patterns
+static uint16_t
+vc_side_colors(void)
+{
+	unsigned int bits, i;
+
+	if (vc_color_fore == vc_side_back && vc_color_back == vc_side_fore) {
+		return 0xffff;
+	}
+	if (vc_color_fore != vc_side_fore || vc_color_back != vc_side_back) {
+		vc_side_fore = vc_color_fore;
+		vc_side_back = vc_color_back;
+		for (bits = 0; bits < 16; bits++) {
+			for (i = 0; i < 4 * VC_SIDE_SCALE; i++) {
+				vc_side_pattern[bits].pixel[i] =
+				    ((bits >> (i / VC_SIDE_SCALE)) & 1) ? vc_side_fore : vc_side_back;
+			}
+		}
+	}
+	return 0;
+}
+
+static void
+vc_side_paint_char(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
+    unsigned char ch_previous, int attrs_previous)
+{
+	const uint16_t *now = vc_side_font[ch], *before = vc_side_font[ch_previous];
+	boolean_t compare = ch_previous && !attrs_previous && !attrs;
+	uint16_t flip = vc_side_colors();
+	unsigned int col, i;
+
+	if (attrs & ATTR_REVERSE) {
+		flip ^= 0xffff;
+	}
+	if (attrs & ATTR_UNDER) {
+		flip ^= 1 << (ISO_CHAR_HEIGHT - 1);
+	}
+	// one column of the character is VC_SIDE_SCALE runs in memory
+	for (col = 0; col < ISO_CHAR_WIDTH; col++) {
+		uint16_t bits = now[col];
+
+		if (compare && bits == before[col]) {
+			continue;
+		}
+		if ((attrs & ATTR_BOLD) && col) {
+			bits |= now[col - 1];
+		}
+		bits ^= flip;
+		for (i = 0; i < VC_SIDE_SCALE; i++) {
+			vc_side_rows *run = (vc_side_rows *)(vc_side_line(xx * VC_SIDE_WIDTH + col * VC_SIDE_SCALE + i) +
+			    yy * VC_SIDE_HEIGHT);
+			run[0] = vc_side_pattern[bits & 15];
+			run[1] = vc_side_pattern[(bits >> 4) & 15];
+			run[2] = vc_side_pattern[(bits >> 8) & 15];
+			run[3] = vc_side_pattern[bits >> 12];
+		}
+	}
+}
+
+static void
+vc_side_reverse_cursor(unsigned int xx, unsigned int yy)
+{
+	unsigned int x, y;
+
+	for (x = 0; x < VC_SIDE_WIDTH; x++) {
+		uint32_t *line = vc_side_line(xx * VC_SIDE_WIDTH + x) + yy * VC_SIDE_HEIGHT;
+		for (y = 0; y < VC_SIDE_HEIGHT; y++) {
+			line[y] = ~line[y];
+		}
+	}
+}
+
+static void
+vc_side_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+{
+	unsigned int by = num * VC_SIDE_HEIGHT, x, y;
+
+	for (x = 0; x < vinfo.v_width; x++) {
+		uint32_t *line = vc_side_line(x);
+		for (y = scrreg_bottom * VC_SIDE_HEIGHT; y-- > scrreg_top * VC_SIDE_HEIGHT + by;) {
+			line[y] = line[y - by];
+		}
+	}
+}
+
+static void
+vc_side_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
+{
+	unsigned int by = num * VC_SIDE_HEIGHT, x, y;
+
+	for (x = 0; x < vinfo.v_width; x++) {
+		uint32_t *line = vc_side_line(x);
+		for (y = scrreg_top * VC_SIDE_HEIGHT; y + by < scrreg_bottom * VC_SIDE_HEIGHT; y++) {
+			line[y] = line[y + by];
+		}
+	}
+}
+
 static void
 vc_update_color(int color, boolean_t fore)
 {
@@ -3117,6 +3301,15 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 			gc_ops.hide_cursor  = vc_reverse_cursor;
 			gc_ops.show_cursor  = vc_reverse_cursor;
 			gc_ops.update_color = vc_update_color;
+			if (vc_side_base != 0 && vinfo.v_baseaddr == vc_side_base && vinfo.v_depth == 32) {
+				gc_ops.initialize   = vc_side_initialize;
+				gc_ops.paint_char   = vc_side_paint_char;
+				gc_ops.scroll_down  = vc_side_scroll_down;
+				gc_ops.scroll_up    = vc_side_scroll_up;
+				gc_ops.clear_screen = vc_side_clear_screen;
+				gc_ops.hide_cursor  = vc_side_reverse_cursor;
+				gc_ops.show_cursor  = vc_side_reverse_cursor;
+			}
 			gc_initialize(&vinfo);
 		}
 	}

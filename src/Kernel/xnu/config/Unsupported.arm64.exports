@@ -33,3 +33,4 @@ _PE_console_mirror_putc
 _msgbufp
 _pd_dump_threads
 _vc_panic_console_set
+_vc_sideways_console_set
