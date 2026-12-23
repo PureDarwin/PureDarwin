@@ -92,6 +92,8 @@ void pdos_wait_unlock(int state);
 #define PDOS_WAIT_INTR		2
 int pdos_wait_sleep(const void *event, int64_t timeout_us, int interruptible, int *state);
 void pdos_wakeup(const void *event, int all);
+// whether a signal, or with fatal set a kill, waits for the calling thread. never for a kernel thread. may block
+int pdos_signal_pending(int fatal);
 
 // kernel threads
 void *pdos_thread_start(void (*fn)(void *), void *arg);
