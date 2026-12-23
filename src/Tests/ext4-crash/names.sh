@@ -10,7 +10,7 @@ for l in lock save rotate unlink tree meta append; do
 	load=names; [ $l = append ] && load=append
 	out=$(E4H_SEED=${3:-1} E4H_NAMES=$l E4H_LOAD=$load E4H_NORECORD=1 timeout 120 "$e" run "$i" "$i.log" 4 800 0 0 1 2>/dev/null) || { echo "$l: the load failed"; bad=1; continue; }
 	n=$(echo "$out" | awk '/damaged|gone|lost|two names/ { n += $NF } END { print n + 0 }')
-	if e2fsck -fn "$i.log/final.img" > "$w/$l.fsck" 2>&1 && [ "$n" = 0 ]; then echo "$l: ok"; else echo "$l: $n files or records damaged or lost, see $w/$l.fsck"; bad=1; fi
+	if e2fsck -fn "$i.log/final.img" > "$w/$l.fsck" 2>&1 && python3 -I "$(dirname "$0")/reach.py" "$i.log/final.img" >> "$w/$l.fsck" 2>&1 && [ "$n" = 0 ]; then echo "$l: ok"; else echo "$l: $n files or records damaged or lost, see $w/$l.fsck"; bad=1; fi
 	rm -rf "$i" "$i.log"
 done
 exit $bad

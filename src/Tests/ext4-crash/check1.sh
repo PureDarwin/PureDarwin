@@ -16,6 +16,8 @@ if dumpe2fs -h "$b.img" 2>/dev/null | grep -q '^First orphan inode'; then
 	if grep -vE 'Clearing orphaned inode|could be (narrower|shorter)|^[^:]*: [0-9]+/[0-9]+ files|^$' "$b.e.preen" | grep -q .; then res=FAIL why="$why orphans-after-debugfs-replay"; fi
 fi
 if ! e2fsck -fn "$b.img" > "$b.e.fsck" 2>&1; then res=FAIL why="$why fsck-after-debugfs-replay"; fi
+# directories cut off the tree in a circle, which e2fsck does not see
+if ! python3 -I "$(dirname "$0")/reach.py" "$b.k.img" "$b.img" > "$b.reach" 2>&1; then res=FAIL why="$why unreachable-inodes"; fi
 # the model load: the tree must be the one after some operation since the last sync
 if [ -s "$log/hist" ]; then
 	n=$(sed -n 's/^# point \([0-9]*\).*/\1/p' "$b.mk")
