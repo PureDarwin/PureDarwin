@@ -276,7 +276,7 @@ let
       # Archive Utility, the editors, and make,
       # cmake, meson and the autotools, so the image people download can fetch and build software
       ++ (with pd.x86_64; [ curl wget openssl pd.x86_64."certificates-bundle" git bash file nano less vim htop
-        unzip xz bzip2 gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python perl ])
+        unzip zip xz bzip2 gnumake bmake ninja cmake meson pkgconf gnum4 autoconf automake bison flex python perl ])
       # the /usr/lib dylibs macOS ships and downloaded apps link: sqlite3 and ncurses (iTerm2), panel and
       # edit (Blender's Python), xar (Sparkle's updater in VLC and iTerm2), APR and APR-util (iTerm2)
       ++ (with pd.x86_64; [ libsqlite3Dylib libncursesDylib libpanelDylib libeditDylib libxarDylib

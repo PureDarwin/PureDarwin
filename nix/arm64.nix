@@ -2155,7 +2155,7 @@ EOF
   imageExtraPackagesArm64VirtFull = imageExtraPackagesArm64Nox
     ++ [ securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build sudoArm64Build ]
     ++ imageExtraPackagesArm64Tools ++ argonDesktopRootExtrasArm64
-    ++ (with pdArm64; [ less vim unzip bzip2 ]);
+    ++ (with pdArm64; [ less vim unzip zip bzip2 ]);
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
     localeData foundation freetype2 fontconfig libpng libjpeg zlib
