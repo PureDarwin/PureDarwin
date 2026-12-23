@@ -21,48 +21,6 @@
 #include "pd_fbsd_os.h"
 #include "pd_msm.h"
 
-// the chips, what each reports to userspace as the reference driver does and its generation
-// (observations/msm-uapi-params.txt). adding one is an entry here and a compatible below
-static const struct pd_msm_info a306_info = {
-	.name = "adreno 306",
-	.model = "Qualcomm Adreno 306",
-	.gpu_id = 307,
-	.chip_id = 0x03000600ull,
-	.gmem_size = 0x20000,
-	.gmem_base = 0x100000,
-	.max_freq = 400000000,
-	.core_clk = "gfx3d",
-	// a3xx addresses are 32 bits, the kernel's own buffers sit at the top
-	.va_start = 0x01000000ull,
-	.va_end = 0xfff00000ull,
-	.funcs = &pd_msm_a3xx_funcs,
-};
-
-// the a690 on sc8280xp (thinkpad x13s). observed no gpu id, mesa matches the chip id instead
-static const struct pd_msm_info a690_info = {
-    .name = "adreno 690",
-    .model = "Qualcomm Adreno 690",
-    .gpu_id = 0,
-    .chip_id = 0xffff06090000ull,
-    .gmem_size = 0x400000,
-    .gmem_base = 0,
-    .max_freq = 690000000,
-    .core_clk = NULL,               // the gmu sets the gpu clock through hfi votes
-    // Linux's layout [A690 spec 6.3, msm-uapi.md]: each file's buffers in its own TTBR0 table, from
-    // VA_START to 2^48 (VA_SIZE 0xffff00000000), the kernel's in the TTBR1 half, bit 48 set
-    // with UCHE_TRAP_BASE at its top as Linux reports it
-    .va_start = 0x100000000ull,
-    .va_end = 0x0001000000000000ull,
-    .kva_start = 0x0001000000000000ull,
-    .kva_end = 0x0001fffffffff000ull,
-    .dma_max = ~0ull,
-    .uche_trap_base = 0x0001fffffffff000ull,
-    .highest_bank_bit = 16,
-    .ubwc_swizzle = 6,
-    .macrotile_mode = 1,
-    .funcs = &pd_msm_a6xx_funcs,
-};
-
 // MSM_INFO_SET_METADATA's largest blob: turnip's image metadata is a few dozen bytes
 #define PD_MSM_METADATA_MAX	(64 * 1024)
 
@@ -122,6 +80,8 @@ get_param(struct drm_device *drm, void *data, struct drm_file *file)
 	case MSM_PARAM_PP_PGTABLE:	p->value = 0; break;
 	case MSM_PARAM_FAULTS:		p->value = 0; break;
 	case MSM_PARAM_SUSPENDS:	p->value = 0; break;
+	case MSM_PARAM_TIMESTAMP:
+		return (pd_msm_gpu_timestamp(to_pd_msm(drm), &p->value));
 	default:
 		return (get_param_a6xx(info, p));
 	}
@@ -629,12 +589,6 @@ pd_msm_probe(struct platform_device *pdev)
 	return (0);
 }
 
-static const struct of_device_id pd_msm_match[] = {
-	{ .compatible = "qcom,adreno-306.0", .data = &a306_info },
-    { .compatible = "qcom,adreno-690.0", .data = &a690_info },
-	{ }
-};
-
 static void
 pd_msm_shutdown(struct platform_device *pdev)
 {
@@ -656,12 +610,14 @@ static struct platform_driver pd_msm_platform_driver = {
 };
 
 // each soc's clock and power provider goes in before the gpu can probe, they match by
-// compatible so the others stay idle (sc8280xp's would sit next to msm8916's)
+// compatible so the others stay idle (sc8280xp's and sc7180's would sit next to msm8916's)
 static int __init
 pd_msm_init(void)
 {
 	pd_msm_gcc8916_register();
     pd_msm_gpucc8280_register();
+    pd_msm_gpucc7180_register();
+    pd_msm_disp7180_start();
 	return (platform_driver_register(&pd_msm_platform_driver));
 }
 module_init(pd_msm_init);

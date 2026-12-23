@@ -5,6 +5,7 @@
 #include <IOKit/usb/IOUSBInterface.h>
 #include <IOKit/usb/IOUSBPipe.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include "PDTouchpad.h"
 
 // Any USB HID interface as an IOHIDDevice, IOHIDFamily builds the elements and IOHIDEventDriver
 // turns its reports into events, so keyboards, mice and QEMU's usb-tablet need nothing specific
@@ -35,6 +36,8 @@ private:
 	void pollLoop(void);
 	IOReturn classRequest(bool in, UInt8 request, UInt16 value, void *data, UInt16 length, UInt32 *done);
 	static void setLEDs(void *target, UInt8 leds);
+	bool findTouchpad(void);
+	void touchpadReport(UInt32 reportID);
 
 	IOUSBInterface *fInterface;
 	IOUSBPipe *fInPipe;
@@ -43,6 +46,10 @@ private:
 	UInt16 fMaxPacket;
 	volatile bool fRunning, fPolling;
 	bool fLEDHandler;
+	bool fNotTouchpad;
+	UInt8 fPadIndex;
+	OSArray *fPadElements;
+	PDTouchpad fPad;
 };
 
 #endif

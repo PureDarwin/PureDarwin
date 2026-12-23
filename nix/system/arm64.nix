@@ -331,6 +331,7 @@ let
     kernelArm64Sc8280xpBuild
     kernelArm64Sc8280xpDebugBuild
     kernelArm64Sdm670Build
+    kernelArm64Sc7180DebugBuild
     kernelArm64X1e80100DebugBuild
     kernelArm64Virt4kDebugBuild
     compilerRtArmv6Build
@@ -377,7 +378,7 @@ in
     imageExtraPackagesArm64Configd imageExtraPackagesArm64Nox imageExtraPackagesArm64Sc8280xp
     imageExtraPackagesArm64VirtFull iokitArm64Build iomediacheckArm64Build ioregArm64Build iosurfaceArm64Build
     jsoncArm64Build kernelArm64Bcm2837Build kernelArm64Bcm2837DebugBuild kernelArm64Build kernelArm64S8000Build
-    kernelArm64S8000DebugBuild kernelArm64Sc8280xpBuild kernelArm64Sc8280xpDebugBuild kernelArm64Sdm670Build
+    kernelArm64S8000DebugBuild kernelArm64Sc8280xpBuild kernelArm64Sc8280xpDebugBuild kernelArm64Sdm670Build kernelArm64Sc7180DebugBuild
     kernelArm64Sun50iBuild kernelArm64Sun50iDebugBuild kernelArm64T8010Build kernelArm64T8010DebugBuild
     kernelArm64T8103Build kernelArm64T8103DebugBuild kernelArm64Virt4kDebugBuild kernelArm64VirtAmpBuild
     kernelArm64VirtBuild kernelArm64VirtDebugBuild kernelArm64X1e80100DebugBuild kextsArm64Build launchctlArm64Build

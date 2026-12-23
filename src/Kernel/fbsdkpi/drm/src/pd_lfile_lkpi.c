@@ -8,6 +8,8 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 
+#include "../include/pd_drm_entry.h"
+
 #define LINUX_IOCTL_MIN_PTR	0x10000UL
 
 struct pd_lfile_ops {
@@ -104,13 +106,9 @@ pd_lfile_ioctl(void *obj, unsigned int cmd, void *data, size_t len)
 
 	if (filp->f_op->unlocked_ioctl == NULL)
 		return ENOTTY;
-	linux_set_current(curthread);
-	task = current;
-	task->bsd_ioctl_data = data;
-	task->bsd_ioctl_len = len;
+	task = pd_drm_enter(data, len);
 	ret = filp->f_op->unlocked_ioctl(filp, cmd, LINUX_IOCTL_MIN_PTR);
-	task->bsd_ioctl_data = NULL;
-	task->bsd_ioctl_len = 0;
+	ret = pd_drm_leave(task, ret);
 	// linux ioctls return 0 or -errno, anything positive is a driver bug
 	if (ret > 0) {
 		printf("pd_lfile: ioctl 0x%08x returned %ld, failing it\n", cmd, ret);

@@ -15,6 +15,7 @@ let
     t8103 = { machine = "T8103"; configs = [ "RELEASE" "DEBUG" ]; kc = "kc-arm64"; };
     sc8280xp = { machine = "SC8280XP"; configs = [ "RELEASE" "DEBUG" ]; kc = "kc-arm64"; };
     sdm670 = { machine = "SDM670"; configs = [ "RELEASE" ]; kc = "kc-arm64"; };
+    sc7180 = { machine = "SC7180"; configs = [ "DEBUG" ]; kc = "kc-arm64"; };
   };
 
   kernel = { lib, mkPureDarwinBuild, kernelSource, arm64CrossToolchain }: board: machine: config: mkPureDarwinBuild {

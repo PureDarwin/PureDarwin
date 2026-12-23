@@ -23,6 +23,45 @@ pd_msm_bootfb(uint64_t *phys, uint32_t *width, uint32_t *height, uint32_t *pitch
     return 0;
 }
 
+// Tells drivers that share the panel's power or chip that it is up and will not be reset again
+extern "C" void pd_msm_panel_ready(void)
+{
+    IOService::publishResource("PDInternalPanelReady", kOSBooleanTrue);
+}
+
+extern "C" void vc_sideways_console_set(vm_offset_t base);
+extern "C" int switch_to_video_console(void);
+extern "C" void vc_progress_set(boolean_t enable, uint32_t vc_delay);
+
+// Gives the kernel text console a panel mounted on its side: base is the mapped scanout, lines of
+// pitch bytes, width by height the upright size. The platform expert keeps no record of it, so no
+// framebuffer driver takes it for one with an ordinary layout
+extern "C" void pd_msm_sideways_console(void *base, uint32_t width, uint32_t height, uint32_t pitch)
+{
+    IOPlatformExpert *pe = IOService::getPlatform();
+    PE_Video video;
+
+    if (pe == NULL)
+        return;
+    bzero(&video, sizeof(video));
+    video.v_baseAddr = (unsigned long)base;
+    video.v_rowBytes = pitch;
+    video.v_width = width;
+    video.v_height = height;
+    video.v_depth = 32;
+    video.v_display = kPEGraphicsMode;
+    video.v_scale = kPEScaleFactor1x;
+    vc_sideways_console_set((vm_offset_t)base);
+    vc_progress_set(FALSE, 0);
+    pe->setConsoleInfo(&video, kPEReleaseScreen);
+    pe->setConsoleInfo(NULL, kPETextMode);
+    pe->setConsoleInfo(NULL, kPEAcquireScreen);
+    pe->setConsoleInfo(NULL, kPEEnableScreen);
+    switch_to_video_console();
+    // the progress images know nothing of the layout
+    vc_progress_set(FALSE, 0);
+}
+
 #include <IOKit/IOKitKeys.h>
 #include <libkern/c++/OSArray.h>
 #include <kdp/kdp_callout.h>

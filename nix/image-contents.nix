@@ -6,6 +6,7 @@
 # the x86_64 PureDarwin package set (nix/pd/scope.nix)
   pd
 , darwinCrossToolchain
+, arm64CrossToolchain
 , exoBuild
 , fastfetchNoGLArm64Build
 , vmprobeArm64Build
@@ -46,6 +47,7 @@
 , kernelArm64Sc8280xpBuild
 , kernelArm64Sc8280xpDebugBuild
 , kernelArm64Sdm670Build
+, kernelArm64Sc7180DebugBuild
 , kernelArm64X1e80100DebugBuild
 , kernelArm64Virt4kDebugBuild
 , compilerRtArmv6Build
@@ -951,6 +953,85 @@ let
         bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
+      # the msm gpu driver in the collection, and, as for the sc8280xp, the drivers of other boards out of it
+      kcArm64Sc7180DebugBuild = boardKc "sc7180" kernelArm64Sc7180DebugBuild {
+        extraKexts = [
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMDri.kext"
+          "${drmMsmArm64Build}/System/Library/Extensions/PDDRMmsm.kext"
+        ];
+        omitKexts = [
+          "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" "PDTegraDisplay"
+          "PDPowerVR" "PDSun60iDisplay" "PDSg2002SD" "PDSg2002Eth"
+          "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
+          "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem"
+        ];
+      };
+      # the trogdor wormdingler board (lenovo duet 3): a ChromeOS kernel partition with a ramdisk
+      chromebookSc7180 = pkgs.callPackage ./chromebook-sc7180.nix {
+        kc = kcArm64Sc7180DebugBuild;
+        inherit arm64CrossToolchain;
+        xnu-loader = xnu-loader.outPath;
+      };
+      # the same board with its root on a USB stick in the USB-C port: the disk image for the stick, and in it
+      # a kernel partition that mounts the stick's root by its UUID, runs launchd, then the boot check
+      sc7180RootUUID = "7d3c5a90-2b4e-4f61-8a17-c0e5d2b9f381";
+      chromebookSc7180Usb = pkgs.callPackage ./chromebook-sc7180.nix {
+        kc = kcArm64Sc7180DebugBuild;
+        inherit arm64CrossToolchain;
+        xnu-loader = xnu-loader.outPath;
+        rootUUID = sc7180RootUUID;
+        extraBootArgs = "pdmsm=1 pdduetcheck=1";
+        name = "puredarwin-sc7180-wormdingler-usb";
+      };
+      # the firmware loads only the kernel partition, so the image's ESP and loader go unused on this board
+      imageArm64Sc7180Build = pkgs.callPackage ../image.nix {
+        baseSystem = splitBaseSystemArm64VirtMinimal;
+        extraPackages = imageExtraPackagesArm64Configd
+          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
+          # freedreno and turnip are the same drivers for every Adreno the msm driver runs
+          ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
+          ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
+          ++ [ chromebookSc7180.firmware chromebookSc7180.checkJob ];
+        kc = kcArm64Sc7180DebugBuild;
+        xnuLoader = xnuLoaderArm64;
+        apfsprogs = pkgs.apfsprogs;
+        efiBinary = "BOOTAA64.EFI";
+        espMB = 256;
+        rootMB = 4096;
+        rootUUID = sc7180RootUUID;
+        chromeosKernel = "${chromebookSc7180Usb.kpart}/puredarwin-sc7180-wormdingler-usb.kpart";
+        imageFileName = "puredarwin-arm64-sc7180-wormdingler.img";
+      };
+      # the same board with the Argon desktop, composited by the adreno onto the internal panel: the x13s's
+      # desktop packages, whose drivers are for any Adreno, without Wine and the Metal and Vulkan demos
+      sc7180DesktopBootArgs = "pdmsm=1 pddisp7180=1 pdmsmfb=1 hid-legacy-shim=1";
+      chromebookSc7180Desktop = pkgs.callPackage ./chromebook-sc7180.nix {
+        kc = kcArm64Sc7180DebugBuild;
+        inherit arm64CrossToolchain;
+        xnu-loader = xnu-loader.outPath;
+        rootUUID = sc7180RootUUID;
+        extraBootArgs = sc7180DesktopBootArgs;
+        name = "puredarwin-sc7180-wormdingler-desktop";
+      };
+      sc7180NeuswcEnv = pkgs.runCommand "puredarwin-sc7180-neuswc-env" { } ''
+        mkdir -p $out/etc
+        printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=gles SWC_WAIT_HW_FB=30"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
+      '';
+      imageArm64Sc7180DesktopBuild = imageArm64Sc7180Build.override {
+        extraPackages = imageExtraPackagesArm64Configd
+          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
+          ++ lib.filter (p: !(lib.elem (p.pname or p.name) [
+            "puredarwin-wine" "puredarwin-metal-pd" "puredarwin-metal-objc" "puredarwin-mps" "puredarwin-glfw"
+            "puredarwin-spirv-cross" "puredarwin-metalperformanceshaders" "puredarwin-swift-runtime" "puredarwin-swift-supplemental"
+            "puredarwin-swift-foundation" "puredarwin-swift-foundation-overlay" "puredarwin-swift-frameworks"
+            "puredarwin-app-frameworks" "puredarwin-framework-compat" "puredarwin-appinstall"
+          ])) argonDesktopSc8280xpArm64Packages
+          ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
+          ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
+          ++ [ chromebookSc7180.firmware chromebookSc7180.checkJob sc7180NeuswcEnv ];
+        chromeosKernel = "${chromebookSc7180Desktop.kpart}/puredarwin-sc7180-wormdingler-desktop.kpart";
+        imageFileName = "puredarwin-arm64-sc7180-wormdingler-desktop.img";
+      };
       imageExtraPackages = lib.attrValues imageExtraPackageSet;
       # image-store-minimal plus Nix and a toolchain, a PD guest that builds natively
       builderPackageSet = {
@@ -2778,6 +2859,18 @@ EOF
       image-arm64-sc8280xp = imageArm64Sc8280xpBuild;
       bootimg-arm64-sdm670-sargo = bootimgArm64Sdm670 "sargo";
       bootimg-arm64-sdm670-bonito = bootimgArm64Sdm670 "bonito-tianma";
+      bootimg-arm64-sc7180-wormdingler = chromebookSc7180.kpart;
+      # the USB stick's image, and beside it the kernel partition it carries, to update that alone
+      image-arm64-sc7180-wormdingler = pkgs.runCommand "puredarwin-sc7180-wormdingler-usb" { } ''
+        mkdir -p $out
+        ln -s ${imageArm64Sc7180Build}/* $out/
+        ln -s ${chromebookSc7180Usb.kpart}/* $out/
+      '';
+      image-arm64-sc7180-wormdingler-desktop = pkgs.runCommand "puredarwin-sc7180-wormdingler-desktop" { } ''
+        mkdir -p $out
+        ln -s ${imageArm64Sc7180DesktopBuild}/* $out/
+        ln -s ${chromebookSc7180Desktop.kpart}/* $out/
+      '';
       kc-arm64-t8010 = kcArm64T8010ReleaseBuild;
       kc-arm64-virt4k-debug = kcArm64Virt4kDebugBuild;
       kc-arm64-sun50i = kcArm64Sun50iReleaseBuild;
@@ -2786,6 +2879,7 @@ EOF
       kc-arm64-sun50i-debug = kcArm64Sun50iDebugBuild;
       kc-arm64-sc8280xp = kcArm64Sc8280xpReleaseBuild;
       kc-arm64-sdm670 = kcArm64Sdm670Build;
+      kc-arm64-sc7180-debug = kcArm64Sc7180DebugBuild;
       kc-arm64-sc8280xp-debug = kcArm64Sc8280xpDebugBuild;
       kc-arm64-bcm2837 = kcArm64Bcm2837ReleaseBuild;
       kc-arm64-bcm2837-debug = kcArm64Bcm2837DebugBuild;

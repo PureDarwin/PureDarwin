@@ -3966,8 +3966,52 @@ STARTUP(KMEM, STARTUP_RANK_LAST, pd_sun50i_gic_startup);
 
 #endif /* SUN50I */
 
+#if !defined(SUN50I)
+#include <pexpert/device_tree.h>
+// the qualcomm apss watchdog the loader armed and describes as /arm-io/wdt ("qcom,kpss-wdt"), petted from the
+// timer interrupt and the idle loop, so it resets only a kernel that runs neither
+static vm_offset_t pd_wdt;
+#define PD_WDT_RST          0x04
+
+void pd_wdt_pet(void);
+void
+pd_wdt_pet(void)
+{
+	if (pd_wdt) {
+		*(volatile uint32_t *)(pd_wdt + PD_WDT_RST) = 1;
+	}
+}
+
+static void
+pd_wdt_startup(void)
+{
+	DTEntry armio, wdt;
+	void const *prop;
+	unsigned int size;
+	uint64_t base;
+
+	if (SecureDTLookupEntry(NULL, "/arm-io", &armio) != kSuccess ||
+	    SecureDTLookupEntry(NULL, "/arm-io/wdt", &wdt) != kSuccess)
+		return;
+	if (SecureDTGetProperty(wdt, "compatible", &prop, &size) != kSuccess || size < 13 ||
+	    strncmp(prop, "qcom,kpss-wdt", 13) != 0)
+		return;
+	if (SecureDTGetProperty(armio, "ranges", &prop, &size) != kSuccess || size < 16)
+		return;
+	base = ((const uint64_t *)prop)[1];
+	if (SecureDTGetProperty(wdt, "reg", &prop, &size) != kSuccess || size < 16)
+		return;
+	pd_wdt = ml_io_map(base + ((const uint64_t *)prop)[0], ((const uint64_t *)prop)[1]);
+	pd_wdt_pet();
+}
+STARTUP(KMEM, STARTUP_RANK_LAST, pd_wdt_startup);
+#endif /* !SUN50I */
+
 #if HAS_GICV3_FIQ
 #include <pexpert/device_tree.h>
+// the virtual timer's INTID: the loader's /arm-io/gic "timer-ppi" from the board's /timer node, the
+// board header's QEMUVIRT_TIMER_PPI_VIRT without it (19 on the sc7180, 27 on the sc8280xp)
+static uint32_t pd_timer_intid = QEMUVIRT_TIMER_PPI_VIRT;
 static vm_offset_t pd_gicv2_cpuif;
 #define PD_GICV2_GICC_AIAR  0x020
 #define PD_GICV2_GICC_AEOIR 0x024
@@ -4013,11 +4057,12 @@ sleh_irq(arm_saved_state_t *state)
 			sleh_interrupt_handler_epilogue();
 			return;
 		}
-		if (intid == QEMUVIRT_TIMER_PPI_VIRT) {
+		if (intid == pd_timer_intid) {
 			sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_TIMER);
 			cdp->cpu_decrementer = -1;
 			ml_interrupt_masked_debug_start(rtclock_intr, DBG_INTR_TYPE_TIMER);
 			rtclock_intr(TRUE);
+			pd_wdt_pet();
 			ml_interrupt_masked_debug_end();
 			__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
 			__builtin_arm_isb(ISB_SY);
@@ -4179,6 +4224,9 @@ pd_gicd_startup(void)
 	if (SecureDTLookupEntry(NULL, "/arm-io", &armio) != kSuccess ||
 	    SecureDTLookupEntry(NULL, "/arm-io/gic", &gic) != kSuccess)
 		return;
+	if (SecureDTGetProperty(gic, "timer-ppi", &prop, &size) == kSuccess && size == sizeof(uint32_t) &&
+	    *(const uint32_t *)prop >= 16 && *(const uint32_t *)prop < 32)
+		pd_timer_intid = *(const uint32_t *)prop;
 	if (SecureDTGetProperty(gic, "compatible", &prop, &size) != kSuccess || size < 10 ||
 	    strncmp(prop, "arm,gic-v3", 10) != 0)
 		return;

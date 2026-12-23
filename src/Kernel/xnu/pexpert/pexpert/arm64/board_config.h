@@ -360,11 +360,13 @@
 
 #endif  /* ARM64_BOARD_CONFIG_VMAPPLE */
 
-#if defined(ARM64_BOARD_CONFIG_X1E80100) || defined(ARM64_BOARD_CONFIG_SC8280XP) || defined(ARM64_BOARD_CONFIG_SDM670)
+#if defined(ARM64_BOARD_CONFIG_X1E80100) || defined(ARM64_BOARD_CONFIG_SC8280XP) || defined(ARM64_BOARD_CONFIG_SDM670) || defined(ARM64_BOARD_CONFIG_SC7180)
 #if defined(ARM64_BOARD_CONFIG_X1E80100)
 #include <pexpert/arm64/X1E80100.h>
 #elif defined(ARM64_BOARD_CONFIG_SDM670)
 #include <pexpert/arm64/SDM670.h>
+#elif defined(ARM64_BOARD_CONFIG_SC7180)
+#include <pexpert/arm64/SC7180.h>
 #else
 #include <pexpert/arm64/SC8280XP.h>
 #endif

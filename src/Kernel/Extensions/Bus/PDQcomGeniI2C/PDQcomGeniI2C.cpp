@@ -4,7 +4,9 @@
 #include "geni_regs.h"
 
 #include <IOKit/IOLib.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <kern/clock.h>
+#include <kern/thread.h>
 #include <pexpert/pexpert.h>
 
 #define CONTROLLER_WAIT_NS      (5ULL * 1000 * 1000 * 1000)
@@ -14,6 +16,46 @@ static const UInt32 kEventsWanted = kGeniEventFinished | kGeniEventI2CErrors | k
     kGeniEventRxLast;
 
 OSDefineMetaClassAndStructors(PDQcomGeniI2C, PDI2CController);
+
+#define PANEL_WAIT_NS           (60ULL * 1000 * 1000 * 1000)
+#define PANEL_SETTLE_MS         100
+
+// An engine firmware has no use for: its clock is off and its bus timing unset. The values are those
+// the engine runs with at the speed its device tree node asks for
+struct PDGeniBoard {
+    const char *compatible;         // starts the board's compatible string
+    UInt64 engine;
+    UInt64 clockVote;               // register whose clockBit asks for the serial clock
+    UInt32 clockBit;
+    UInt64 clockStatus;             // bit 31 is clear once it runs
+    UInt32 divider, counters;
+    UInt64 pins[2];                 // SDA and SCL configuration registers
+    UInt32 pinFunction;
+    UInt64 attention;               // level register of the device's active low attention line
+    UInt8 attentionDevice;
+};
+
+static const PDGeniBoard kBoards[] = {
+    // the touchscreen, 400 kHz from the 19.2 MHz crystal
+    { "google,wormdingler", 0x00890000, 0x00152008, 1u << 14, 0x001174f0, 0x21, 0x00502c16,
+      { 0x03573000, 0x03574000 }, 0x4, 0x03909004, 0x01 },
+};
+
+static IOMemoryMap *
+mapRegister(UInt64 phys)
+{
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(phys, sizeof(UInt32), kIODirectionInOut);
+    IOMemoryMap *map = md != NULL ? md->map(kIOMapInhibitCache) : NULL;
+
+    OSSafeReleaseNULL(md);
+    return map;
+}
+
+static volatile UInt32 *
+registerIn(IOMemoryMap *map)
+{
+    return (volatile UInt32 *)map->getVirtualAddress();
+}
 
 static inline UInt32
 rd(volatile UInt8 *base, UInt32 off)
@@ -52,6 +94,8 @@ PDQcomGeniI2C::start(IOService *provider)
     }
     fRegs = (volatile UInt8 *)fMap->getVirtualAddress();
 
+    setupBoard(provider);
+
     // the first read. if its clock were off this would stall the core (x13s observed)
     // firmware leaves the keyboard engine's clocks on, so it is not checked
     UInt32 fw = rd(fRegs, kGeniFirmwareRevision);
@@ -67,14 +111,135 @@ PDQcomGeniI2C::start(IOService *provider)
     }
 
     registerService();
+    if (fBoard != NULL) {
+        thread_t thread;
+
+        retain();
+        if (kernel_thread_start(&PDQcomGeniI2C::panelThread, this, &thread) != KERN_SUCCESS) {
+            release();
+            return false;
+        }
+        thread_deallocate(thread);
+        return true;
+    }
     IOLog("PDQcomGeniI2C: %u device(s) on the bus\n", publishDevices(provider));
     return true;
+}
+
+// Finds what the board needs for this engine
+void
+PDQcomGeniI2C::setupBoard(IOService *provider)
+{
+    IORegistryEntry *root = IORegistryEntry::fromPath("/", gIODTPlane);
+    // the loader keeps the board's own compatible list under this name
+    OSData *compatible = root != NULL ? OSDynamicCast(OSData, root->getProperty("pd,board-compatible")) : NULL;
+    IODeviceMemory *window = provider->getDeviceMemoryWithIndex(0);
+    const UInt64 engine = window != NULL ? window->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+
+    for (const PDGeniBoard &b : kBoards) {
+        size_t length = strlen(b.compatible);
+
+        if (engine == b.engine && compatible != NULL &&
+            compatible->getLength() >= length && memcmp(compatible->getBytesNoCopy(), b.compatible, length) == 0) {
+            fBoard = &b;
+        }
+    }
+    OSSafeReleaseNULL(root);
+}
+
+// Starts the engine's clock and gives it its pins
+bool
+PDQcomGeniI2C::startEngine(void)
+{
+    IOMemoryMap *vote = NULL, *status = NULL;
+    bool running = false;
+
+    vote = mapRegister(fBoard->clockVote);
+    status = mapRegister(fBoard->clockStatus);
+    fAttentionMap = mapRegister(fBoard->attention);
+    if (vote != NULL && status != NULL) {
+        *registerIn(vote) |= fBoard->clockBit;
+        barrier();
+        for (UInt32 i = 0; i < 200 && !running; i++) {
+            running = !(*registerIn(status) & (1u << 31));
+            IODelay(1);
+        }
+    }
+    OSSafeReleaseNULL(vote);
+    OSSafeReleaseNULL(status);
+    for (UInt32 i = 0; running && i < 2; i++) {
+        IOMemoryMap *pin = mapRegister(fBoard->pins[i]);
+
+        if (pin == NULL) {
+            running = false;
+            break;
+        }
+        if (*registerIn(pin) != fBoard->pinFunction) {
+            IOLog("PDQcomGeniI2C: bus pin %u was 0x%x\n", i, *registerIn(pin));
+            *registerIn(pin) = fBoard->pinFunction;
+            barrier();
+        }
+        pin->release();
+    }
+    if (!running) {
+        IOLog("PDQcomGeniI2C: the engine's clock or pins did not come up\n");
+    }
+    return running;
+}
+
+// The bus and its device take their power from the panel's supplies, so nobody answers before the panel is up
+void
+PDQcomGeniI2C::panelThread(void *arg, wait_result_t /*result*/)
+{
+    PDQcomGeniI2C *self = (PDQcomGeniI2C *)arg;
+    OSDictionary *match = resourceMatching("PDInternalPanelReady");
+    IOService *found = match != NULL ? waitForMatchingService(match, PANEL_WAIT_NS) : NULL;
+
+    OSSafeReleaseNULL(match);
+    if (found == NULL) {
+        IOLog("PDQcomGeniI2C: the panel is not up, its bus stays idle\n");
+    } else if (!self->isInactive()) {
+        found->release();
+        IOSleep(PANEL_SETTLE_MS);
+        if (self->startEngine()) {
+            IOLog("PDQcomGeniI2C: %u device(s) on the panel's bus\n", self->publishDevices(self->getProvider()));
+        }
+    } else {
+        found->release();
+    }
+    self->release();
+    thread_terminate(current_thread());
+}
+
+void
+PDQcomGeniI2C::programEngine(void)
+{
+    if (fBoard != NULL) {
+        wr(fRegs, kGeniClockSelect, 0);
+        wr(fRegs, kGeniClockDivider, fBoard->divider);
+        wr(fRegs, kGeniI2CClockCounters, fBoard->counters);
+        // four bytes to a fifo word, the first in the low bits
+        wr(fRegs, kGeniTxPacking0, kGeniPackBytes0);
+        wr(fRegs, kGeniTxPacking1, kGeniPackBytes1);
+        wr(fRegs, kGeniRxPacking0, kGeniPackBytes0);
+        wr(fRegs, kGeniRxPacking1, kGeniPackBytes1);
+    }
+}
+
+PDI2CController::Attention
+PDQcomGeniI2C::attention(UInt8 addr)
+{
+    if (fBoard == NULL || fAttentionMap == NULL || addr != fBoard->attentionDevice) {
+        return kAttentionUnknown;
+    }
+    return (*registerIn(fAttentionMap) & 1) ? kAttentionIdle : kAttentionPending;
 }
 
 void
 PDQcomGeniI2C::free(void)
 {
     teardownInterrupt();
+    OSSafeReleaseNULL(fAttentionMap);
     OSSafeReleaseNULL(fMap);
     PDI2CController::free();
 }
@@ -286,6 +451,7 @@ PDQcomGeniI2C::runTransfer(const Transfer *t)
     const bool quiet = (t->options & kPDI2CTransferQuiet) != 0;
     UInt32 st;
 
+    programEngine();
     wr(fRegs, kGeniDmaEnable, 0);
     wr(fRegs, kGeniTxWatermark, 0);
     barrier();

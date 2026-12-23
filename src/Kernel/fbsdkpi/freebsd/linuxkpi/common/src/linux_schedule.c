@@ -130,17 +130,22 @@ wake_up_task(struct task_struct *task, unsigned int state)
 }
 
 #ifdef PD_LINUXKPI
-// kernel threads on xnu take no signals
+int pdos_signal_pending(int fatal);
+
+// only the calling thread's signals can be read. A sleep that was cut short counts as well: its cause may
+// be gone by now, and a caller that sees no signal would go back to sleep
 bool
 linux_signal_pending(struct task_struct *task)
 {
-	return (false);
+	if (task != current)
+		return (false);
+	return (task->bsd_interrupt_value != 0 || pdos_signal_pending(0) != 0);
 }
 
 bool
 linux_fatal_signal_pending(struct task_struct *task)
 {
-	return (false);
+	return (task == current && pdos_signal_pending(1) != 0);
 }
 #else
 bool

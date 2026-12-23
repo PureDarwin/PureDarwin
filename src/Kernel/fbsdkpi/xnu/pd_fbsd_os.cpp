@@ -27,6 +27,8 @@
 #include <sys/uio.h>
 #include <sys/time.h>
 #include <sys/sysctl.h>
+#include <sys/proc.h>
+#include <sys/signal.h>
 
 #include "pd_fbsd_os.h"
 #include "pd_fbsd_xnu.h"
@@ -38,6 +40,7 @@ extern uint64_t pmap_find_pa(pmap_t pmap, addr64_t va);
 #endif
 extern boolean_t ml_set_interrupts_enabled(boolean_t enable);
 extern boolean_t ml_get_interrupts_enabled(void);
+extern int thread_issignal(proc_t p, thread_t th, sigset_t mask);
 }
 
 static lck_grp_t *sGroup;
@@ -113,15 +116,17 @@ pdos_uptime_us(void)
 int64_t
 pdos_user_monotonic_ns(void)
 {
-	struct timespec now;
+	clock_sec_t sec;
+	clock_nsec_t nsec;
 	struct { int64_t sec; int32_t usec; int32_t pad; } boot = {};
 	size_t len = sizeof(boot);
 
-	nanotime(&now);
+	// not nanotime, which in here is the drivers' own and reads the uptime
+	clock_get_calendar_nanotime(&sec, &nsec);
 	// what libc's _boottime_fallback_usec reads when the commpage has none, as on a machine without an RTC
 	if (sysctlbyname("kern.boottime", &boot, &len, NULL, 0) != 0)
 		return pdos_uptime_us() * 1000;
-	return (int64_t)now.tv_sec * 1000000000ll + now.tv_nsec - (boot.sec * 1000000000ll + boot.usec * 1000ll);
+	return (int64_t)sec * 1000000000ll + nsec - (boot.sec * 1000000000ll + boot.usec * 1000ll);
 }
 
 void
@@ -1027,6 +1032,18 @@ void
 pdos_wakeup(const void *event, int all)
 {
 	thread_wakeup_prim((event_t)event, all ? FALSE : TRUE, THREAD_AWAKENED);
+}
+
+int
+pdos_signal_pending(int fatal)
+{
+	proc_t p = current_proc();
+
+	if (p == NULL || proc_pid(p) == 0)
+		return 0;
+	if (proc_exiting(p))
+		return 1;
+	return thread_issignal(p, current_thread(), fatal ? sigmask(SIGKILL) : ~(sigset_t)0) != 0;
 }
 
 // threads

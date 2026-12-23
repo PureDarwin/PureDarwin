@@ -31,6 +31,7 @@ static struct {
     const struct pd_msm_display_device *display;
     bool active;
     bool shutting_down;
+    bool frames;                        // the pair is all there is: no framebuffer behind it
     u64 flips;
 } sfb;
 
@@ -60,7 +61,7 @@ fb_setup(struct pd_drm_fb_info *info)
     if (sfb.display && !sfb.active) {
         for (unsigned i = 0; i < 2; i++) {
             struct pd_msm_bo *bo = pd_msm_bo_new(&sfb.mdev->drm,
-                (size_t)sfb.info.pitch * sfb.info.height, 0);
+                (size_t)sfb.info.pitch * sfb.info.height, sfb.frames ? PD_MSM_BO_KERNEL : 0);
             if (IS_ERR(bo)) {
                 err = PTR_ERR(bo);
                 break;
@@ -78,10 +79,14 @@ fb_setup(struct pd_drm_fb_info *info)
         } else
             sfb.active = true;
     }
+    // the aperture is the first of the pair, which the kernel's console must not take for the screen
+    struct pd_drm_fb_info shown = sfb.info;
+    if (!err && sfb.frames)
+        shown.phys = sfb.pair[0]->chunks[0].phys;
     mutex_unlock(&sfb.lock);
     if (err)
         return err;
-    *info = sfb.info;
+    *info = shown;
     return 0;
 }
 
@@ -203,7 +208,7 @@ pd_msm_fb_bo(u32 *width, u32 *height, u32 *pitch)
 {
     struct pd_msm_bo *bo;
     
-    if (pd_drm_fb == NULL)
+    if (pd_drm_fb == NULL || sfb.frames)
         return NULL;
     mutex_lock(&sfb.lock);
     if (sfb.bo == NULL) {
@@ -335,11 +340,18 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
     
     if (pdos_bootarg_int("pdmsmfb", 0) == 0)
         return;
-    if (pd_msm_bootfb(&phys, &width, &height, &pitch, &depth) != 0) {
+    const struct pd_msm_display_device *panel = pd_msm_disp7180_display();
+    if (panel != NULL) {
+        phys = 0;
+        width = panel->width;
+        height = panel->height;
+        pitch = width * 4;
+        depth = 32;
+    } else if (pd_msm_bootfb(&phys, &width, &height, &pitch, &depth) != 0) {
         printf("pd msm: fb: no boot framebuffer\n");
         return;
-    }
-    printf("pd msm: fb: boot framebuffer %ux%u, %u bpp, pitch %u, at phys 0x%llx\n", width, height,
+    } else
+        printf("pd msm: fb: boot framebuffer %ux%u, %u bpp, pitch %u, at phys 0x%llx\n", width, height,
            depth, pitch, (unsigned long long)phys);
     // smmu maps 4 KB pages and freedreno imports a linear 32 bpp buffer only at a 64-byte
     // pitch (fd6_layout.c: pitchalign 6)
@@ -348,7 +360,8 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
         return;
     }
     struct device_node *gpu = mdev->pdev->dev.of_node;
-    sfb.display = pd_msm_display_match(gpu, phys, width, height, pitch);
+    sfb.display = panel != NULL ? panel : pd_msm_display_match(gpu, phys, width, height, pitch);
+    sfb.frames = panel != NULL;
     // Preserve the existing A306 single-buffer provider.
     if (!sfb.display && !of_device_is_compatible(gpu, "qcom,adreno-306.0")) {
         printf("pd msm: fb: no matching native scanout; keeping firmware framebuffer\n");

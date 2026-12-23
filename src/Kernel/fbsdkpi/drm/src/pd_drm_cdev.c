@@ -14,6 +14,7 @@
 #include <drm/drm_file.h>
 
 #include "../../pd_dri_cdev.h"
+#include "../include/pd_drm_entry.h"
 
 #define LINUX_IOCTL_MIN_PTR	0x10000UL
 
@@ -149,18 +150,13 @@ pd_dri_read(void *cookie, void *buffer, size_t size, int nonblock)
 
 	if (filp->f_op->read == NULL)
 		return -EINVAL;
-	linux_set_current(curthread);
-	task = current;
 	if (nonblock)
 		filp->f_flags |= O_NONBLOCK;
 	else
 		filp->f_flags &= ~O_NONBLOCK;
-	task->bsd_ioctl_data = buffer;
-	task->bsd_ioctl_len = size;
+	task = pd_drm_enter(buffer, size);
 	ret = filp->f_op->read(filp, (char *)LINUX_IOCTL_MIN_PTR, size, &pos);
-	task->bsd_ioctl_data = NULL;
-	task->bsd_ioctl_len = 0;
-	return ret;
+	return pd_drm_leave(task, ret);
 }
 
 long pd_drm_tunable_long(const char *path, long def);
@@ -179,15 +175,11 @@ pd_dri_ioctl(void *cookie, unsigned int cmd, void *data, size_t len)
 
 	if (filp->f_op->unlocked_ioctl == NULL)
 		return ENOTTY;
-	linux_set_current(curthread);
-	task = current;
-	task->bsd_ioctl_data = data;
-	task->bsd_ioctl_len = len;
+	task = pd_drm_enter(data, len);
 	if (trace)
 		printf("pd_dri: ioctl 0x%08x len %zu\n", cmd, len);
 	ret = filp->f_op->unlocked_ioctl(filp, cmd, LINUX_IOCTL_MIN_PTR);
-	task->bsd_ioctl_data = NULL;
-	task->bsd_ioctl_len = 0;
+	ret = pd_drm_leave(task, ret);
 	if (trace)
 		printf("pd_dri: ioctl 0x%08x -> %ld\n", cmd, ret);
 	// linux ioctls return 0 or -errno, anything positive is a driver bug

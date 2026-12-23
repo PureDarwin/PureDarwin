@@ -86,6 +86,8 @@ int of_address_to_resource(struct device_node *np, int index, struct resource *r
 void *of_iomap(struct device_node *np, int index);
 int of_property_match_string(struct device_node *np, const char *prop, const char *s);
 bool of_device_is_compatible(struct device_node *np, const char *compat);
+// a match table entry, as platform drivers list the compatibles they take
+struct of_device_id { char compatible[128]; const void *data; };
 
 // clocks and power domains
 struct clk {
@@ -100,6 +102,23 @@ int clk_prepare_enable(struct clk *c);
 int clk_set_rate(struct clk *c, unsigned long rate);
 unsigned long clk_get_rate(struct clk *c);
 int pd_power_domains_on(struct device_node *np);
+// linux/pd_providers.h: a soc's clock and power providers, keyed by the provider node's compatible.
+// The test that registers one defines the two add calls
+struct pd_clk_ops {
+    void *(*xlate)(void *priv, const struct of_phandle_args *spec);
+    int (*enable)(void *hw);
+    void (*disable)(void *hw);
+    int (*set_rate)(void *hw, unsigned long rate);
+    unsigned long (*get_rate)(void *hw);
+    long (*round_rate)(void *hw, unsigned long rate);
+};
+struct pd_power_ops {
+    void *(*xlate)(void *priv, const struct of_phandle_args *spec);
+    int (*power_on)(void *hw);
+    int (*power_off)(void *hw);
+};
+int pd_clk_provider_add(const char *compatible, const struct pd_clk_ops *ops, void *priv);
+int pd_power_provider_add(const char *compatible, const struct pd_power_ops *ops, void *priv);
 
 // firmware files, registered by name
 struct firmware { size_t size; const u8 *data; };

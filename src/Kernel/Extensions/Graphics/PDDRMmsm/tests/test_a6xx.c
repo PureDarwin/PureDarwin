@@ -594,6 +594,85 @@ TEST(full_ring_is_refused)
     CHECK(n > 1);
 }
 
+// the timestamp parameter: CP_ALWAYS_ON_COUNTER, read with the keepalive held
+
+static int sCounterReads, sReadsWithoutKeepalive;
+static u32 sCounterHi[4], sCounterLo[4];
+static int sHiReads, sLoReads;
+
+// answers the counter's two words in turn, and notes a read made while the gx could power down
+static bool
+counter_read(struct fake_win *w, u32 off, u32 *v)
+{
+    if (off != CP_ALWAYS_ON_COUNTER * 4 && off != (CP_ALWAYS_ON_COUNTER + 1) * 4)
+        return (false);
+    sCounterReads++;
+    if (fake_reg(F.gmuw, GMU_OFF(GMU_PWR_COL_KEEPALIVE)) != 1)
+        sReadsWithoutKeepalive++;
+    if (off == CP_ALWAYS_ON_COUNTER * 4)
+        *v = sCounterLo[sLoReads < 3 ? sLoReads++ : 3];
+    else
+        *v = sCounterHi[sHiReads < 3 ? sHiReads++ : 3];
+    return (true);
+}
+
+static void
+counter_soc(void)
+{
+    soc();
+    a6xx_init(&F.mdev);
+    CHECK_EQ(a6xx_start(&F.mdev), 0);
+    sCounterReads = sReadsWithoutKeepalive = sHiReads = sLoReads = 0;
+    F.gpuw->on_read = counter_read;
+}
+
+TEST(timestamp_reads_the_cp_counter)
+{
+    u64 v = 0;
+
+    counter_soc();
+    for (int i = 0; i < 4; i++) {
+        sCounterHi[i] = 0x01234567;
+        sCounterLo[i] = 0x89abcdef;
+    }
+    CHECK_EQ(a6xx_timestamp(&F.mdev, &v), 0);
+    CHECK(v == 0x0123456789abcdefull);
+    CHECK_EQ(sCounterReads, 3);
+    CHECK_EQ(sReadsWithoutKeepalive, 0);
+    CHECK_EQ(fake_reg(F.gmuw, GMU_OFF(GMU_PWR_COL_KEEPALIVE)), 0);
+}
+
+// the low word wraps between the first two reads: the high word moves, so the low one is read again
+TEST(timestamp_rereads_across_a_carry)
+{
+    u64 v = 0;
+
+    counter_soc();
+    sCounterHi[0] = 1;
+    sCounterHi[1] = sCounterHi[2] = sCounterHi[3] = 2;
+    sCounterLo[0] = 5;
+    sCounterLo[1] = sCounterLo[2] = sCounterLo[3] = 6;
+    CHECK_EQ(a6xx_timestamp(&F.mdev, &v), 0);
+    CHECK(v == 0x200000006ull);
+    CHECK_EQ(sCounterReads, 5);
+    CHECK_EQ(sReadsWithoutKeepalive, 0);
+}
+
+// a high word that never settles is an error, not a torn value
+TEST(timestamp_fails_when_the_counter_never_settles)
+{
+    u64 v = 0x77;
+
+    counter_soc();
+    for (int i = 0; i < 4; i++) {
+        sCounterHi[i] = i;
+        sCounterLo[i] = 0;
+    }
+    CHECK_EQ(a6xx_timestamp(&F.mdev, &v), -EIO);
+    CHECK(v == 0x77);
+    CHECK_EQ(fake_reg(F.gmuw, GMU_OFF(GMU_PWR_COL_KEEPALIVE)), 0);
+}
+
 // gmu image
 
 TEST(gmu_image_places_blocks)
@@ -824,6 +903,9 @@ TEST_MAIN("a6xx",
     T(gmu_that_never_boots_fails),
     T(oob_not_granted_fails),
     T(submit_emits_fence_and_completes),
+    T(timestamp_reads_the_cp_counter),
+    T(timestamp_rereads_across_a_carry),
+    T(timestamp_fails_when_the_counter_never_settles),
     T(submissions_wrap_the_ring),
     T(full_ring_is_refused),
     T(gmu_image_places_blocks),

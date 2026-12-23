@@ -92,6 +92,9 @@ struct pd_msm_gpu_funcs {
     // count copies of value written from dst on: one packet, returns its length in dwords
     u32         (*fill_ib)(u32 *ib, u64 dst, u32 value, u32 count);
     int         (*irq_stop)(struct pd_msm_dev *mdev);
+    // MSM_PARAM_TIMESTAMP: the always-on counter the cp's own timestamps count, read with gpu.lock
+    // held while the gpu runs. NULL when the generation has none
+    int         (*timestamp)(struct pd_msm_dev *mdev, u64 *value);
 };
 
 // one chip, from the compatible's match data: what userspace is told and how it is driven
@@ -115,6 +118,7 @@ struct pd_msm_info {
     u32         ubwc_swizzle;
     u32         macrotile_mode;
 	const struct pd_msm_gpu_funcs *funcs;
+    const void  *gen;           // the generation's own per-chip description, NULL for its default
 };
 
 struct pd_msm_gpu {
@@ -191,6 +195,8 @@ int pd_msm_gpu_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *
     const u32 *ib_dwords, int nib, struct pd_msm_bo *const *bos, u32 nr_bos, struct dma_fence *fence,
     u32 *seqno);
 u32 pd_msm_gpu_completed(struct pd_msm_dev *mdev);
+// MSM_PARAM_TIMESTAMP: -EINVAL when the generation has no counter, -ENODEV when the gpu is not running
+int pd_msm_gpu_timestamp(struct pd_msm_dev *mdev, u64 *value);
 // waits for seqno up to timeout_ns, 0 or -ETIMEDOUT
 int pd_msm_gpu_wait(struct pd_msm_dev *mdev, u32 seqno, s64 timeout_ns);
 int pd_msm_iommu_map(struct pd_msm_dev *mdev, void *pt, u64 iova, u64 phys, size_t size);
@@ -234,6 +240,12 @@ void pd_msm_sync_release(struct pd_msm_submit_sync *s);
 // the generations
 extern const struct pd_msm_gpu_funcs pd_msm_a3xx_funcs;
 extern const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs;
+// pd_msm_a618.c: the a618's part of the a6xx code, pd_msm_info.gen for it
+struct a6xx_chip;
+extern const struct a6xx_chip a6xx_chip_a618;
+
+// pd_msm_chips.c: each chip's pd_msm_info, by the gpu node's compatible
+extern const struct of_device_id pd_msm_match[];
 
 // the iommus: pd_msm_smmu.c drives msm8916's qcom msm-iommu-v1
 extern const struct pd_msm_iommu pd_msm_iommu_v1;
@@ -247,6 +259,13 @@ void pd_msm_gcc8916_register(void);
 // pd_msm_gpucc8280.c: sc8280xp's gcc gpu clocks, gpucc and the cx gdsc
 void pd_msm_gpucc8280_register(void);
 void __iomem *pd_msm_gpucc8280_window(int which);
+// pd_msm_gpucc7180.c: sc7180's gcc gpu clocks, gpucc and the cx gdsc
+void pd_msm_gpucc7180_register(void);
+void __iomem *pd_msm_gpucc7180_window(int which);
+// pd_msm_disp7180.c: lights sc7180's internal panel, under pddisp7180=1
+void pd_msm_disp7180_start(void);
+// the panel as a display to flip on, NULL without it
+const struct pd_msm_display_device *pd_msm_disp7180_display(void);
 
 // pd_msm_gpu.c: flight staging from the pdmsmstage boot-arg, 0 runs everything
 int pd_msm_stage(void);

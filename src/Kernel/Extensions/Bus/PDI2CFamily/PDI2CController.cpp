@@ -127,3 +127,10 @@ PDI2CDevice::transfer(const UInt8 *tx, UInt32 txLen, UInt8 *rx, UInt32 rxLen, IO
     PDI2CController *bus = OSDynamicCast(PDI2CController, getProvider());
     return bus != NULL ? bus->transfer(fAddr, tx, txLen, rx, rxLen, options) : kIOReturnNotAttached;
 }
+
+PDI2CController::Attention
+PDI2CDevice::attention(void) const
+{
+    PDI2CController *bus = OSDynamicCast(PDI2CController, getProvider());
+    return bus != NULL ? bus->attention(fAddr) : PDI2CController::kAttentionUnknown;
+}

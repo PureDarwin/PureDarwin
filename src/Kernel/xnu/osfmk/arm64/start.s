@@ -101,6 +101,26 @@
 94:	mov		w10, #1
 	str		w10, [x9, #0x618]
 .endmacro
+#elif defined(PD_EARLY_RAMLOG_PHYS)
+/* one byte appended to each copy of xnu-loader's DRAM ring at its physical address: MMU off, or on through
+ * the V=P entry built below, x9-x12 */
+.macro PD_EARLY_PUTC
+	MOV64	x9, PD_EARLY_RAMLOG_PHYS
+	mov		x12, #8
+91:	ldr		w10, [x9, #4]				// head: bytes ever written
+	mov		w11, #0xfff0				// the ring's data size, a full ring is left alone
+	cmp		w10, w11
+	b.hs	92f
+	add		x11, x9, x10
+	add		w10, w10, #1
+	str		w10, [x9, #4]
+	mov		w10, #($0)
+	strb	w10, [x11, #16]
+92:	add		x9, x9, #0x10000			// the next of the 8 copies
+	subs	x12, x12, #1
+	b.ne	91b
+	dsb		sy
+.endmacro
 #else
 .macro PD_EARLY_PUTC
 .endmacro
@@ -541,6 +561,30 @@ pd_early_putc_x15:
 4:	mov		w10, #1
 	str		w10, [x9, #0x618]
 	ret
+#elif defined(PD_EARLY_RAMLOG_PHYS)
+/* the low byte of x15 into the ring, as PD_EARLY_PUTC writes it, through pd_early_ramlog_base, x9-x12 clobbered */
+	.text
+	.align 2
+pd_early_putc_x15:
+	adrp	x9, EXT(pd_early_ramlog_base)@page
+	ldr		x9, [x9, EXT(pd_early_ramlog_base)@pageoff]
+	mov		x12, #8
+1:	ldr		w10, [x9, #4]				// head: bytes ever written
+	mov		w11, #0xfff0				// the ring's data size, a full ring is left alone
+	cmp		w10, w11
+	b.hs	2f
+	add		x11, x9, x10
+	add		w10, w10, #1
+	str		w10, [x9, #4]
+	mov		w10, w15
+	strb	w10, [x11, #16]
+2:	add		x9, x9, #0x10000			// the next of the 8 copies
+	subs	x12, x12, #1
+	b.ne	1b
+	dsb		sy
+	ret
+#endif
+#if defined(PD_EARLY_GENI_UART_PHYS) || defined(PD_EARLY_RAMLOG_PHYS)
 
 /* x13 as 16 hex digits, lr kept in x20 */
 pd_early_hex_x13:
@@ -773,6 +817,13 @@ Lkernelcache_base_found:
 	add		x9, x25, #(2 * PGBYTES)
 	MOV64	x10, (ARM_TTE_TYPE_BLOCK | ARM_TTE_VALID | ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE) | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_NX | ARM_TTE_BLOCK_PNX)
 	str		x10, [x9]
+	dsb		ish
+#endif
+#ifdef PD_EARLY_RAMLOG_PHYS
+	/* the ring's 32MB block as device memory in its V=P L2 entry, below the kernel's V=P range (dram at 4GB up) */
+	add		x9, x25, #(2 * PGBYTES)
+	MOV64	x10, (((PD_EARLY_RAMLOG_PHYS >> ARM_TT_L2_SHIFT) << ARM_TT_L2_SHIFT) | ARM_TTE_TYPE_BLOCK | ARM_TTE_VALID | ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE) | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_NX | ARM_TTE_BLOCK_PNX)
+	str		x10, [x9, #((PD_EARLY_RAMLOG_PHYS >> ARM_TT_L2_SHIFT) << 3)]
 	dsb		ish
 #endif
 	PD_EARLY_PUTC 0x32						// 2: bootstrap mappings built

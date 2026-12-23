@@ -353,6 +353,30 @@ arm_auxkc_init(void *mh, void *base)
 uint64_t pd_early_uart_base = PD_EARLY_GENI_UART_PHYS;
 #endif
 
+#ifdef PD_EARLY_RAMLOG_PHYS
+// start.s's checkpoints and fault dump write the ring here: physical through its V=P entry until arm_vm_init,
+// mapped after
+uint64_t pd_early_ramlog_base = PD_EARLY_RAMLOG_PHYS;
+
+// one byte appended to each copy of the ring, as start.s's PD_EARLY_PUTC does
+static void
+pd_early_mark(char c)
+{
+	for (unsigned int i = 0; i < 8; i++) {
+		volatile uint32_t *h = (volatile uint32_t *)(pd_early_ramlog_base + i * 0x10000);
+		uint32_t head = h[1];
+		if (head < 0xfff0) {
+			((volatile uint8_t *)h)[16 + head] = (uint8_t)c;
+			h[1] = head + 1;
+		}
+	}
+	__builtin_arm_dsb(0xf);
+}
+#define PD_MARK(c) pd_early_mark(c)
+#else
+#define PD_MARK(c) do { } while (0)
+#endif
+
 __startup_func
 void
 arm_init(
@@ -365,7 +389,9 @@ arm_init(
 	DTEntry chosen = NULL;
 	unsigned int dt_entry_size = 0;
 
+	PD_MARK('a');
 	arm_slide_rebase_and_sign_image();
+	PD_MARK('b');
 
 #if defined(SUN50I)
 	// start.s left VBAR on its early fault handler at a physical address, reachable only
@@ -387,6 +413,7 @@ arm_init(
 #endif /* APPLEVIRTUALPLATFORM */
 
 	cpu_data_init(&BootCpuData);
+	PD_MARK('c');
 #if defined(HAS_APPLE_PAC)
 	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
 	BootCpuData.rop_key = ml_default_rop_pid();
@@ -394,6 +421,7 @@ arm_init(
 #endif /* defined(HAS_APPLE_PAC) */
 
 	PE_init_platform(FALSE, args); /* Get platform expert set up */
+	PD_MARK('d');
 
 #if __arm64__
 	configure_timer_apple_regs();
@@ -483,6 +511,7 @@ arm_init(
 #endif
 
 	ml_parse_cpu_topology();
+	PD_MARK('e');
 
 
 	boot_cpu_id = ml_get_boot_cpu_number();
@@ -518,7 +547,9 @@ arm_init(
 	rtclock_early_init();
 
 	kernel_debug_string_early("kernel_startup_bootstrap");
+	PD_MARK('f');
 	kernel_startup_bootstrap();
+	PD_MARK('g');
 
 	/*
 	 * Initialize the timer callout world
@@ -593,7 +624,12 @@ arm_init(
 	gDramSize = *dram_size;
 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
 
+	PD_MARK('h');
 	arm_vm_init(xmaxmem, args);
+#ifdef PD_EARLY_RAMLOG_PHYS
+	pd_early_ramlog_base = ml_io_map(PD_EARLY_RAMLOG_PHYS, 0x80000);
+	PD_MARK('i');
+#endif
 #ifdef PD_EARLY_GENI_UART_PHYS
 	pd_early_uart_base = ml_io_map(PD_EARLY_GENI_UART_PHYS, 0x4000);
 #endif
@@ -611,6 +647,7 @@ arm_init(
 	/* Setup debugging output. */
 	const unsigned int serial_exists = serial_init();
 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+	PD_MARK('j');
 	kprintf("kprintf initialized\n");
 
 	serialmode = 0;
@@ -655,6 +692,7 @@ arm_init(
 
 	/* setup console output */
 	PE_init_printf(FALSE);
+	PD_MARK('k');
 
 #if __arm64__
 #if DEBUG

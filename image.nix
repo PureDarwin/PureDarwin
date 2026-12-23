@@ -56,6 +56,8 @@
 , python3 ? null
 # the commit the image is built from, named in its install manifest
 , pdSourceRevision ? "unknown"
+# the file for a ChromeOS kernel partition after the root, for firmware that starts its kernel from one
+, chromeosKernel ? null
 # 4096 for disks read in 4 KiB blocks, Apple's NVMe: the GPT is rewritten for them once the image is written
 , gptBlockSize ? 512
 # put the system tree in /nix/store and reach the Apple paths through /run/current-system
@@ -219,6 +221,9 @@ stdenv.mkDerivation ({
     printf '%s' "$PD_BOOT_ARGS" > boot-args.txt
   '' + lib.optionalString (!netbootOnly) ''
     . ${./nix/image/gpt.sh}
+  '' + lib.optionalString (!netbootOnly && chromeosKernel != null) ''
+    . ${./nix/image/gpt-chromeos.sh}
+  '' + lib.optionalString (!netbootOnly) ''
     . ${./nix/image/esp.sh}
   '' + lib.optionalString (!netbootOnly && (grubMultiboot != null || grubEfi != null)) ''
     . ${./nix/image/esp-grub.sh}
@@ -256,6 +261,8 @@ stdenv.mkDerivation ({
 } // userEnv // releaseEnv // lib.optionalAttrs nixStore {
   PD_SYSTEM = system;
   PD_SYSTEM_CLOSURE = systemClosure;
+} // lib.optionalAttrs (chromeosKernel != null) {
+  PD_CHROMEOS_KERNEL = chromeosKernel;
 } // lib.optionalAttrs sharedCache {
   PD_CACHE_BUILDER = pdCacheBuilder;
 } // lib.optionalAttrs (!netbootOnly) {

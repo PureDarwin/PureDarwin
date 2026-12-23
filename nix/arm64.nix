@@ -2229,6 +2229,7 @@ EOF
   kernelArm64Sc8280xpBuild = boardKernels.sc8280xp.release;
   kernelArm64Sc8280xpDebugBuild = boardKernels.sc8280xp.debug;
   kernelArm64Sdm670Build = boardKernels.sdm670.release;
+  kernelArm64Sc7180DebugBuild = boardKernels.sc7180.debug;
   kextsArm64Build = mkPureDarwinBuild ({
     pname = "puredarwin-kexts-arm64";
     src = kextsOnlySource;
@@ -2870,6 +2871,7 @@ in
     kernelArm64Sc8280xpBuild
     kernelArm64Sc8280xpDebugBuild
     kernelArm64Sdm670Build
+    kernelArm64Sc7180DebugBuild
     compilerRtArmv6Build
     libSystemArmv6Build
     libcxxabiDylibArmv6Build
