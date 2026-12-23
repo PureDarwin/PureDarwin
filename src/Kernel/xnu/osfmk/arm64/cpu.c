@@ -990,6 +990,10 @@ cpu_idle(void)
 	// an idle cpu (with wfi=0 a busy one) keeps a board watchdog quiet, see sleh.c
 	extern void pd_sun50i_wdt_pet(void);
 	pd_sun50i_wdt_pet();
+#else
+	// the same for the qualcomm watchdog the loader describes, a no-op on boards without one
+	extern void pd_wdt_pet(void);
+	pd_wdt_pet();
 #endif
 
 	if (wfi) {
