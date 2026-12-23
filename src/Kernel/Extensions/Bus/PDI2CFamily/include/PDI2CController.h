@@ -29,6 +29,10 @@ public:
     IOReturn transfer(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx, UInt32 rxLen,
                       IOOptionBits options = 0);
 
+    // the level of a device's attention line, for a board whose interrupt controller has no driver
+    enum Attention { kAttentionUnknown, kAttentionIdle, kAttentionPending };
+    virtual Attention attention(UInt8 /*addr*/) { return kAttentionUnknown; }
+
 protected:
     // one transfer called with the bus lock held. timeoutUs bounds each phase
     virtual IOReturn transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx,
@@ -54,6 +58,7 @@ public:
     UInt8 address(void) const { return fAddr; }
     IOReturn transfer(const UInt8 *tx, UInt32 txLen, UInt8 *rx, UInt32 rxLen,
                       IOOptionBits options = 0);
+    PDI2CController::Attention attention(void) const;
 
 private:
     UInt8 fAddr;
