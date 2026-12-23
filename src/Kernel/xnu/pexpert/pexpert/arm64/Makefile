@@ -39,7 +39,8 @@ PRIVATE_KERNELFILES = \
 	SUN50I.h \
 	X1E80100.h \
 	SC8280XP.h \
-	SDM670.h
+	SDM670.h \
+	SC7180.h
 
 
 # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).
