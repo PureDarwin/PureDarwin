@@ -1536,6 +1536,7 @@ _wcslen
 _wcsncpy
 _wcwidth
 _popen$DARWIN_EXTSN
+_select
 _select$1050
 _pselect$1050
 _sendfile
