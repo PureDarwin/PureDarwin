@@ -59,6 +59,8 @@ The same queries against the A690. Most of the parameters that return EINVAL on 
     HAS_PRR                     1
     SYSPROF, COMM, CMDLINE      EINVAL (write-only parameters)
 
+PDDRMmsm answers TIMESTAMP on a6xx from CP_ALWAYS_ON_COUNTER, a 64-bit register at word 0x0980 [XML a6xx.xml]. It is the counter whose registers the command processor copies to memory for timestamps [A690 section 4]. The a3xx code has no counter for it, so TIMESTAMP stays EINVAL on the A306.
+
 GPU_ID 0 is deliberate on this chip: Mesa then matches the device by CHIP_ID. A CHIP_ID whose bits 47:32 are 0xffff matches the device table entry for FD690 whatever the fuse bits say, and Mesa derives the GPU id 690 from the core, major and minor bytes when it needs a number (a690-sc8280xp-bringup.md, section 1, from Mesa's device table). Under Linux, Mesa 26.0.8 reported the renderer "FD690" with these values. A PureDarwin driver for this chip should report the same GPU_ID and CHIP_ID rather than inventing 690.
 
 Buffers on the A690: GEM_INFO with MSM_INFO_GET_IOVA handed out 0x100000000, 0x100001000 and 0x100003000 for 4, 8 and 16 KB buffers. These are the first addresses of the VA_START range, page granular. Submit queues at priorities 0, 1 and 2 are accepted (ids 1 to 3), and priority 3 returns EINVAL, which agrees with PRIORITIES 3.
