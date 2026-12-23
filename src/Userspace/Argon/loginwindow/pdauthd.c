@@ -639,6 +639,36 @@ requester_look(uid_t uid, agent_look *look)
 	}
 }
 
+// an update leaves the agent's account out where its id is taken already, then the id is somebody else's
+static int
+agent_account_ok(void)
+{
+	static const char *const files[] = { "/etc/passwd", PDA_INDEX };
+	int found = 0, other = 0;
+
+	for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+		FILE *f = fopen(files[i], "re");
+		char *line = NULL;
+		size_t cap = 0;
+		if (f == NULL)
+			continue;
+		while (getline(&line, &cap, f) > 0) {
+			char *rest = line, *name = strsep(&rest, ":");
+			strsep(&rest, ":");
+			char *uid = strsep(&rest, ":"), *gid = strsep(&rest, ":");
+			if (name[0] == '#' || uid == NULL || gid == NULL || atoi(uid) != PDAUTH_AGENT_UID)
+				continue;
+			if (strcmp(name, PDAUTH_AGENT_USER) == 0 && atoi(gid) == PDAUTH_AGENT_GID)
+				found = 1;
+			else
+				other = 1;
+		}
+		free(line);
+		fclose(f);
+	}
+	return found && !other;
+}
+
 /*
  * Runs SecurityAgent and reads its answer on a pipe only pdauthd holds. 1 with name and password filled in, 0 for
  * cancel, a closed dialog or no screen.
@@ -662,6 +692,10 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	// the agent's uid and gid are fixed numbers, as the account's are in the image: no directory lookup stands
 	// between a request and its dialog (a flat-file account can take minutes to resolve here)
 	if (root) {
+		if (!agent_account_ok()) {
+			fprintf(stderr, "pdauthd: uid %d is not only %s's, no dialog\n", PDAUTH_AGENT_UID, PDAUTH_AGENT_USER);
+			return 0;
+		}
 		if ((display = session_display(p->uid)) < 0) {
 			fprintf(stderr, "pdauthd: no login session display for uid %u, no dialog\n", p->uid);
 			return 0;
