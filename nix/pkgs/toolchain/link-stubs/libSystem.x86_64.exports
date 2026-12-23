@@ -2633,6 +2633,7 @@ _sched_get_priority_min
 _sched_yield
 _seed48
 _seekdir$INODE64
+_select
 _select$1050
 _select$DARWIN_EXTSN
 _select$DARWIN_EXTSN$NOCANCEL
