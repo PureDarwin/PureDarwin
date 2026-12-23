@@ -472,6 +472,22 @@ static BOOL magnify = YES;
     return item;
 }
 
+// an app started before an update runs from the old system in the store, it is still the one its tile stands for
+- (NSString *)currentPathOfApp:(NSString *)app
+{
+    NSRange tree = [app rangeOfString:@"-puredarwin-system-tree-"];
+    NSString *path;
+
+    if (![app hasPrefix:@"/nix/store/"] || tree.location == NSNotFound)
+        return app;
+    NSRange rest = [app rangeOfString:@"/" options:0 range:NSMakeRange(NSMaxRange(tree), [app length] - NSMaxRange(tree))];
+    if (rest.location == NSNotFound)
+        return app;
+    path = [app substringFromIndex:rest.location];
+    // one the new system no longer has keeps a tile of its own while it runs
+    return [[NSFileManager defaultManager] fileExistsAtPath:path] ? path : app;
+}
+
 // the .app bundles running now that have no fixed tile, agents and background apps left out
 - (NSArray *)runningExtraApps
 {
@@ -491,7 +507,7 @@ static BOOL magnify = YES;
         r = [exe rangeOfString:@".app/Contents/MacOS/"];
         if (r.location == NSNotFound)
             continue;
-        app = [exe substringToIndex:r.location + 4];
+        app = [self currentPathOfApp:[exe substringToIndex:r.location + 4]];
         for (DockItem *item in _items)
             fixed |= item->path != nil && [item->path isEqualToString:app] && ![_extra containsObject:app];
         if (fixed || [apps containsObject:app] || [app hasPrefix:@"/System/Library/CoreServices/"])
