@@ -743,48 +743,6 @@ fprintf_l(FILE *stream, locale_t loc, const char *format, ...)
 }
 
 #if !defined(__arm__) && !defined(__arm64__) && !defined(__aarch64__) && !defined(__riscv)
-extern int __pd_readdir_r_inode64(DIR *dirp, struct dirent *entry, struct dirent **result) __asm("_readdir_r$INODE64");
-int __pd_readdir_r_plain(DIR *dirp, struct dirent *entry, struct dirent **result) __asm("_readdir_r");
-int
-__pd_readdir_r_plain(DIR *dirp, struct dirent *entry, struct dirent **result)
-{
-    return __pd_readdir_r_inode64(dirp, entry, result);
-}
-
-extern DIR *__pd_opendir_inode64(const char *name) __asm("_opendir$INODE64");
-DIR *__pd_opendir_plain(const char *name) __asm("_opendir");
-DIR *
-__pd_opendir_plain(const char *name)
-{
-    return __pd_opendir_inode64(name);
-}
-
-extern void __pd_rewinddir_inode64(DIR *dirp) __asm("_rewinddir$INODE64");
-void __pd_rewinddir_plain(DIR *dirp) __asm("_rewinddir");
-void
-__pd_rewinddir_plain(DIR *dirp)
-{
-    __pd_rewinddir_inode64(dirp);
-}
-
-extern DIR *__pd_fdopendir_inode64(int fd) __asm("_fdopendir$INODE64");
-DIR *__pd_fdopendir_plain(int fd) __asm("_fdopendir");
-DIR *
-__pd_fdopendir_plain(int fd)
-{
-    return __pd_fdopendir_inode64(fd);
-}
-
-extern int __pd_alphasort_inode64(const struct dirent **a, const struct dirent **b)
-    __asm("_alphasort$INODE64");
-int __pd_alphasort_plain(const struct dirent **a, const struct dirent **b)
-    __asm("_alphasort");
-int
-__pd_alphasort_plain(const struct dirent **a, const struct dirent **b)
-{
-    return __pd_alphasort_inode64(a, b);
-}
-
 /*
  * daemon(3) is __DARWIN_ALIAS'd to _daemon$1050 on x86; arm64 builds libc with
  * __DARWIN_ONLY_VERS_1050 and emits the plain name, so only x86 needs the
@@ -796,22 +754,6 @@ int
 __pd_daemon_plain(int nochdir, int noclose)
 {
     return __pd_daemon_1050(nochdir, noclose);
-}
-
-extern int __pd_scandir_inode64(const char *dirname, struct dirent ***namelist,
-    int (*select)(const struct dirent *),
-    int (*compar)(const struct dirent **, const struct dirent **))
-    __asm("_scandir$INODE64");
-int __pd_scandir_plain(const char *dirname, struct dirent ***namelist,
-    int (*select)(const struct dirent *),
-    int (*compar)(const struct dirent **, const struct dirent **))
-    __asm("_scandir");
-int
-__pd_scandir_plain(const char *dirname, struct dirent ***namelist,
-    int (*select)(const struct dirent *),
-    int (*compar)(const struct dirent **, const struct dirent **))
-{
-    return __pd_scandir_inode64(dirname, namelist, select, compar);
 }
 #endif
 

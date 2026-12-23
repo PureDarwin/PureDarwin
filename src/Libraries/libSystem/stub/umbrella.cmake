@@ -67,6 +67,12 @@ if(PUREDARWIN_ARM64)
     set(_ls_arch_public "public ${CMAKE_CURRENT_BINARY_DIR}/libSystem.arm64.exports\n")
 endif()
 
+# x86_64 has the 32-bit inode calls too, under the plain names
+set(_ls_inode32)
+if(TARGET libc_inode32_static)
+    set(_ls_inode32 "archive $<TARGET_FILE:libc_inode32_static>\narchive $<TARGET_FILE:libc_internal_inode32_static>\n")
+endif()
+
 # Components in priority order: when two define the same name the first one
 # exports it. That is also the umbrella's re-export order.
 set(_ls_libs ${CMAKE_BINARY_DIR}/src/Libraries)
@@ -87,7 +93,7 @@ archive $<TARGET_FILE:XPC_libinfo_static>
 component libsystem_c
 archive $<TARGET_FILE:libc_static>
 archive $<TARGET_FILE:libc_internal_static>
-archive $<TARGET_FILE:CrashReporterClient>
+${_ls_inode32}archive $<TARGET_FILE:CrashReporterClient>
 extra $<TARGET_FILE:libSystem_glue_c>
 component libsystem_m
 archive $<TARGET_FILE:openlibm_static>
@@ -148,6 +154,9 @@ set(_ls_deps
     XPC_libxpc_static XPC_libxpc_objc_static XPC_libnv_static XPC_launchd_mig_static
     corecrypto_static commoncrypto_static libresolv_static
     libSystem_glue_c libSystem_glue_sandbox libSystem_glue_compiler_rt libSystem_glue_macho)
+if(TARGET libc_inode32_static)
+    list(APPEND _ls_deps libc_inode32_static libc_internal_inode32_static)
+endif()
 set(_ls_dep_files)
 foreach(_t ${_ls_deps})
     list(APPEND _ls_dep_files $<TARGET_FILE:${_t}>)
@@ -250,6 +259,12 @@ set(_ls_extra_libdispatch
     # libdispatch.aliases: the munmap destructor is the vm_deallocate one under mach
     -Wl,-alias,__dispatch_data_destructor_vm_deallocate,__dispatch_data_destructor_munmap
     -Wl,-exported_symbol,__dispatch_data_destructor_munmap)
+if(PUREDARWIN_ARCH STREQUAL "x86_64")
+    # libdispatch.aliases again, the plain names are the same functions
+    foreach(_s _dispatch_assert_queue _dispatch_assert_queue_not _dispatch_queue_create_with_target)
+        list(APPEND _ls_extra_libdispatch "-Wl,-alias,${_s}$V2,${_s}" "-Wl,-exported_symbol,${_s}")
+    endforeach()
+endif()
 
 set(_ls_stub_files)
 foreach(_c ${_ls_components})

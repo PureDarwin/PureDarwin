@@ -1475,6 +1475,7 @@ _popen
 _pclose
 _alphasort$INODE64
 _scandir$INODE64
+_scandir_b$INODE64
 _isupper
 _NDR_record
 _mach_msg
@@ -1536,7 +1537,6 @@ _wcslen
 _wcsncpy
 _wcwidth
 _popen$DARWIN_EXTSN
-_select
 _select$1050
 _pselect$1050
 _sendfile
@@ -1850,6 +1850,7 @@ _div
 _tmpfile
 _open_memstream
 _nftw$INODE64
+_ftw$INODE64
 _close$NOCANCEL
 _openat$NOCANCEL
 _poll$NOCANCEL
@@ -2876,3 +2877,27 @@ _ruserok
 _bindresvport
 _bindresvport_sa
 _lstat
+# the calls with 32-bit inode numbers and the select from before 10.5
+_select
+_pselect
+_readdir
+_seekdir
+_telldir
+_glob
+_scandir_b
+_nftw
+_ftw
+_statfs
+_fstatfs
+_fstatat
+_getfsstat
+_getmntinfo
+_fts_open
+_fts_open_b
+_fts_read
+_fts_children
+_fts_set
+_fts_close
+_statx_np
+_fstatx_np
+_lstatx_np

@@ -290,6 +290,7 @@ ___fpclassifyd
 ___fpclassifyf
 ___freedtoa
 ___fstat64_extended
+___fstat_extended
 ___getdirentries64
 ___getlogin
 ___gettimeofday
@@ -313,6 +314,7 @@ ___libkernel_init_late
 ___libkernel_platform_init
 ___libkernel_voucher_init
 ___lstat64_extended
+___lstat_extended
 ___mac_syscall
 ___malloc_init
 ___maskrune
@@ -377,6 +379,7 @@ ___srget
 ___stack_chk_fail
 ___stack_chk_guard
 ___stat64_extended
+___stat_extended
 ___stderrp
 ___stdinp
 ___stdoutp
@@ -1141,8 +1144,10 @@ _dispatch_after
 _dispatch_after_f
 _dispatch_apply
 _dispatch_apply_f
+_dispatch_assert_queue
 _dispatch_assert_queue$V2
 _dispatch_assert_queue_barrier
+_dispatch_assert_queue_not
 _dispatch_assert_queue_not$V2
 _dispatch_async
 _dispatch_async_and_wait
@@ -1216,6 +1221,7 @@ _dispatch_queue_attr_make_with_autorelease_frequency
 _dispatch_queue_attr_make_with_overcommit
 _dispatch_queue_attr_make_with_qos_class
 _dispatch_queue_create
+_dispatch_queue_create_with_target
 _dispatch_queue_create_with_target$V2
 _dispatch_queue_get_label
 _dispatch_queue_get_qos_class
@@ -1505,11 +1511,14 @@ _fsgetpath
 _fstat
 _fstat$INODE64
 _fstat64
+_fstatat
 _fstatat$INODE64
 _fstatat64
+_fstatfs
 _fstatfs$INODE64
 _fstatfs64
 _fstatvfs
+_fstatx_np
 _fstatx_np$INODE64
 _fsync
 _fsync$NOCANCEL
@@ -1519,12 +1528,20 @@ _ftime
 _ftok
 _ftruncate
 _ftrylockfile
+_fts_children
 _fts_children$INODE64
+_fts_close
 _fts_close$INODE64
+_fts_open
 _fts_open$INODE64
+_fts_open_b
 _fts_open_b$INODE64
+_fts_read
 _fts_read$INODE64
+_fts_set
 _fts_set$INODE64
+_ftw
+_ftw$INODE64
 _funlockfile
 _futimens
 _futimes
@@ -1549,12 +1566,14 @@ _getcwd
 _getdate
 _getdate_err
 _getdelim
+_getdirentries
 _getdtablesize
 _getegid
 _getentropy
 _getenv
 _geteuid
 _getfsent
+_getfsstat
 _getfsstat$INODE64
 _getfsstat64
 _getgid
@@ -1583,6 +1602,7 @@ _getline
 _getloadavg
 _getlogin
 _getlogin_r
+_getmntinfo
 _getmntinfo$INODE64
 _getmode
 _getnameinfo
@@ -1644,6 +1664,7 @@ _getutxline
 _getwc
 _getwchar
 _getxattr
+_glob
 _glob$INODE64
 _globfree
 _gmtime
@@ -1874,6 +1895,7 @@ _lseek
 _lstat
 _lstat$INODE64
 _lstat64
+_lstatx_np
 _lstatx_np$INODE64
 _lutimes
 _mach_absolute_time
@@ -2121,6 +2143,7 @@ _nexttoward
 _nexttowardf
 _nexttowardl
 _nextwctype
+_nftw
 _nftw$INODE64
 _nice
 _nl_langinfo
@@ -2353,6 +2376,7 @@ _processor_set_tasks
 _processor_set_tasks_with_flavor
 _processor_set_threads
 _processor_start
+_pselect
 _pselect$1050
 _pselect$DARWIN_EXTSN
 _psignal
@@ -2511,6 +2535,7 @@ _rcmd
 _rcmd_af
 _read
 _read$NOCANCEL
+_readdir
 _readdir$INODE64
 _readdir_r
 _readdir_r$INODE64
@@ -2627,11 +2652,14 @@ _scalbnf
 _scalbnl
 _scandir
 _scandir$INODE64
+_scandir_b
+_scandir_b$INODE64
 _scanf
 _sched_get_priority_max
 _sched_get_priority_min
 _sched_yield
 _seed48
+_seekdir
 _seekdir$INODE64
 _select
 _select$1050
@@ -2783,9 +2811,11 @@ _stat
 _stat$INODE64
 _stat64
 _stat_with_subsystem
+_statfs
 _statfs$INODE64
 _statfs64
 _statvfs
+_statx_np
 _statx_np$INODE64
 _stpcpy
 _stpncpy
@@ -2980,6 +3010,7 @@ _tcsendbreak
 _tcsetattr
 _tcsetpgrp
 _tdelete
+_telldir
 _telldir$INODE64
 _tfind
 _tgamma

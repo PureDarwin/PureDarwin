@@ -635,6 +635,7 @@ target_sources(libc_internal_static PRIVATE
     gen/FreeBSD/opendir.c        # _opendir$INODE64
     gen/FreeBSD/readdir.c        # _readdir$INODE64 / _readdir_r$INODE64
     gen/FreeBSD/scandir.c        # _scandir$INODE64 / _alphasort$INODE64
+    gen/FreeBSD/scandir_b.c      # _scandir_b$INODE64
     gen/FreeBSD/closedir.c       # _closedir
     gen/FreeBSD/rewinddir.c      # _rewinddir$INODE64 / _rewinddir
     gen/FreeBSD/telldir.c        # telldir/seekdir support used by the above
@@ -940,3 +941,27 @@ set_source_files_properties(
     gen/FreeBSD/closedir.c gen/FreeBSD/telldir.c gen/FreeBSD/rewinddir.c
     gen/FreeBSD/seekdir.c
     PROPERTIES COMPILE_FLAGS "-include${CMAKE_CURRENT_SOURCE_DIR}/gen/__dirent.h")
+
+# macOS's x86_64 libc also has the calls with 32-bit inode numbers, under the plain names. The files and
+# definitions are Apple's, VARIANT_INODE32 in Libc's xcodescripts/variants.xcconfig. Each file takes the
+# flags of the library that has its 64-bit build
+if(PUREDARWIN_ARCH STREQUAL "x86_64")
+    function(pd_libc_inode32 _name _from)
+        add_darwin_static_library(${_name})
+        set_target_properties(${_name} PROPERTIES EXCLUDE_FROM_ALL TRUE)
+        target_sources(${_name} PRIVATE ${ARGN})
+        foreach(_prop COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
+            get_target_property(_val ${_from} ${_prop})
+            if(_val)
+                set_target_properties(${_name} PROPERTIES ${_prop} "${_val}")
+            endif()
+        endforeach()
+        target_compile_definitions(${_name} PRIVATE BUILDING_VARIANT VARIANT_INODE32 __DARWIN_64_BIT_INO_T=0)
+        add_dependencies(${_name} ${_from})
+    endfunction()
+    pd_libc_inode32(libc_inode32_static libc_static
+        gen/fts.c gen/nftw.c gen/FreeBSD/getmntinfo.c gen/FreeBSD/glob.c sys/statx_np.c)
+    pd_libc_inode32(libc_internal_inode32_static libc_internal_static
+        gen/FreeBSD/opendir.c gen/FreeBSD/readdir.c gen/FreeBSD/rewinddir.c gen/FreeBSD/scandir.c
+        gen/FreeBSD/scandir_b.c gen/FreeBSD/seekdir.c gen/FreeBSD/telldir.c)
+endif()

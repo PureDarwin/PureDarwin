@@ -73,6 +73,7 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
         list(REMOVE_DUPLICATES _libsystem_export_lines)
     else()
         list(FILTER _libsystem_export_lines EXCLUDE REGEX "\\$(UNIX2003|INODE64|1050)$")
+        list(FILTER _libsystem_export_lines EXCLUDE REGEX "^_(fts_.*|n?ftw|scandir_b|seekdir|telldir|[fl]?statx_np)$")
     endif()
     list(FILTER _libsystem_export_lines EXCLUDE REGEX "__ZNSt3__1plIc.*ERKS9_PKS6_")
     # Symbols that only exist on x86. Exporting one that was never built makes
