@@ -1,5 +1,8 @@
 #include "PDUSBHIDDevice.h"
 #include "PDHIDEventQueue.h"
+#include "IOHIDInterface.h"
+#include "IOHIDElement.h"
+#include "IOHIDUsageTables.h"
 
 #include <IOKit/IOLib.h>
 #include <IOKit/usb/IOUSBDevice.h>
@@ -233,11 +236,116 @@ PDUSBHIDDevice::handleStop(IOService *provider)
 void
 PDUSBHIDDevice::free(void)
 {
+	OSSafeReleaseNULL(fPadElements);
 	OSSafeReleaseNULL(fReadBuffer);
 	OSSafeReleaseNULL(fInPipe);
 	OSSafeReleaseNULL(fDescriptor);
 	OSSafeReleaseNULL(fInterface);
 	super::free();
+}
+
+// The parsed elements sit in the interface that start() publishes, after this device began to read
+bool
+PDUSBHIDDevice::findTouchpad(void)
+{
+	OSIterator *clients;
+	OSObject *client;
+
+	if (fPadElements != NULL) return true;
+	if (fNotTouchpad) return false;
+	clients = getClientIterator();
+	while (clients != NULL && (client = clients->getNextObject()) != NULL) {
+		IOHIDInterface *interface = OSDynamicCast(IOHIDInterface, client);
+
+		if (interface == NULL) continue;
+		if (pdNumberProperty(this, kIOHIDPrimaryUsagePageKey) == kHIDPage_Digitizer &&
+		    pdNumberProperty(this, kIOHIDPrimaryUsageKey) == kHIDUsage_Dig_TouchPad) {
+			fPadElements = interface->createMatchingElements();
+			fPadIndex = PDHIDAllocateMouseIndex();
+			IOLog("PDUSBHIDDevice: touchpad, mouse %u\n", fPadIndex);
+		}
+		fNotTouchpad = fPadElements == NULL;
+		break;
+	}
+	OSSafeReleaseNULL(clients);
+	return fPadElements != NULL;
+}
+
+// No gesture service sits above the raw mouse queue, so a touchpad's frames become mouse events here
+void
+PDUSBHIDDevice::touchpadReport(UInt32 reportID)
+{
+	PDTouchpadFrame frame = {};
+	PDTouchpadMotion motion;
+	IOHIDElement *contact = NULL;
+	SInt64 sumX = 0, sumY = 0;
+	SInt32 x = 0, y = 0;
+	bool touch = false, finger = true, current = false;
+	clock_sec_t sec;
+	clock_usec_t usec;
+
+	// a contact's elements share their parent collection and follow each other
+	for (unsigned int i = 0; i <= fPadElements->getCount(); i++) {
+		IOHIDElement *e = OSDynamicCast(IOHIDElement, fPadElements->getObject(i));
+		IOHIDElement *parent = e ? e->getParentElement() : NULL;
+		UInt32 page, usage;
+
+		if (parent != contact || e == NULL) {
+			if (touch && finger) {
+				sumX += x;
+				sumY += y;
+				frame.fingers++;
+			}
+			touch = false;
+			finger = true;
+			contact = parent;
+		}
+		if (e == NULL || e->getReportID() != reportID || e->getType() == kIOHIDElementTypeFeature ||
+		    e->getType() == kIOHIDElementTypeCollection)
+			continue;
+		current = true;
+		page = e->getUsagePage();
+		usage = e->getUsage();
+		if (page == kHIDPage_Button) {
+			frame.pressed |= e->getValue() != 0;
+		} else if (page == kHIDPage_Digitizer && usage == kHIDUsage_Dig_TipSwitch) {
+			touch = e->getValue() != 0;
+		} else if (page == kHIDPage_Digitizer && usage == kHIDUsage_Dig_TouchValid) {
+			finger = e->getValue() != 0;    // clear for a palm
+		} else if (page == kHIDPage_GenericDesktop && usage == kHIDUsage_GD_X) {
+			x = (SInt32)e->getValue();
+			frame.width = (SInt32)(e->getLogicalMax() - e->getLogicalMin());
+		} else if (page == kHIDPage_GenericDesktop && usage == kHIDUsage_GD_Y) {
+			y = (SInt32)e->getValue();
+		}
+	}
+	if (!current) return;
+	if (frame.fingers) {
+		frame.x = (SInt32)(sumX / frame.fingers);
+		frame.y = (SInt32)(sumY / frame.fingers);
+	}
+	clock_get_system_microtime(&sec, &usec);
+	frame.ms = (UInt64)sec * 1000 + usec / 1000;
+
+	UInt32 held = fPad.buttons;
+
+	motion = fPad.frame(frame);
+	// the queue carries signed bytes, a large motion goes out in several steps
+	while (motion.dx || motion.dy || motion.wheel || motion.buttons != held) {
+		SInt32 dx = motion.dx > 127 ? 127 : motion.dx < -127 ? -127 : motion.dx;
+		SInt32 dy = motion.dy > 127 ? 127 : motion.dy < -127 ? -127 : motion.dy;
+		SInt32 wheel = motion.wheel > 127 ? 127 : motion.wheel < -127 ? -127 : motion.wheel;
+
+		held = motion.buttons;
+		PDHIDPushMouseEvent(fPadIndex, (UInt8)held, (SInt8)dx, (SInt8)dy, (SInt8)wheel);
+		motion.dx -= dx;
+		motion.dy -= dy;
+		motion.wheel -= wheel;
+	}
+	if (motion.tap) {
+		PDHIDPushMouseEvent(fPadIndex, (UInt8)motion.tap, 0, 0, 0);
+		PDHIDPushMouseEvent(fPadIndex, 0, 0, 0, 0);
+	}
 }
 
 void
@@ -265,6 +373,8 @@ PDUSBHIDDevice::pollLoop(void)
 
 			if (report != NULL) {
 				handleReport(report, kIOHIDReportTypeInput);
+				if (findTouchpad())     // a touchpad's descriptor has report IDs
+					touchpadReport(*(const UInt8 *)report->getBytesNoCopy());
 				report->release();
 			}
 		} else if (kr == kIOReturnNotAttached || kr == kIOReturnNoDevice) {
