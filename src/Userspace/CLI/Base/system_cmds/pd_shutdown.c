@@ -19,7 +19,7 @@ base_name(const char *path)
 static int
 usage(const char *argv0)
 {
-	fprintf(stderr, "usage: %s [-h | -P | -r]\n", argv0);
+	fprintf(stderr, "usage: %s [-h | -P | -r] [now]\n", argv0);
 	return 1;
 }
 
@@ -40,6 +40,9 @@ main(int argc, char **argv)
 		sig = SIGTERM;
 	}
 
+	// the usual "shutdown -h now", now is the only time there is
+	if (argc == 3 && strcmp(argv[2], "now") == 0)
+		argc = 2;
 	if (argc > 2) {
 		return usage(argv[0]);
 	}
