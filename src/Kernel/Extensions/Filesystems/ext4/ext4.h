@@ -68,6 +68,11 @@
 #define EXT4_RO_COMPAT_SUPPORTED (0x0001 | 0x0002 | 0x0008 | EXT4_FEATURE_RO_COMPAT_GDT_CSUM | \
     0x0020 | 0x0040 | EXT4_FEATURE_RO_COMPAT_METADATA_CSUM)
 
+// xnu's headers keep it from kexts: rename(2) looks both names up again when a file system answers it
+#ifndef ERECYCLE
+#define ERECYCLE (-5)
+#endif
+
 /* bg_flags */
 #define EXT4_BG_INODE_UNINIT    0x0001  /* inode bitmap not initialized on disk */
 #define EXT4_BG_BLOCK_UNINIT    0x0002  /* block bitmap not initialized on disk */
@@ -296,14 +301,18 @@ struct ext4mount {
 	 * em_fs_lock (IORecursiveLock*): the mount-wide metadata lock. Every
 	 * vnop that reads or mutates fs metadata (directory blocks, e_raw,
 	 * extent trees, sizes) runs under it. Recursive because a vnop holding
-	 * it can synchronously re-enter the driver on the same thread (a
-	 * uiomove page fault paging in from this same fs, vnode_create
-	 * draining into vnop_inactive, ubc_msync triggering pageout).
-	 * VNOP_RECLAIM deliberately does NOT take it: a thread holding
-	 * em_fs_lock can block in vnode_getwithvid() waiting for another
-	 * thread's reclaim to finish, so reclaim taking this lock would
-	 * deadlock. Lock order: em_fs_lock -> e_lock -> em_alloc_lock;
-	 * em_hash_lock is a leaf.
+	 * it can re-enter the driver on the same thread (a page fault in
+	 * uiomove, ubc_msync triggering pageout).
+	 *
+	 * Lock order: vnode state -> em_fs_lock -> e_lock -> em_alloc_lock,
+	 * em_hash_lock is a leaf. "Vnode state" is whatever makes xnu's
+	 * vnode_getwithvid() and vnode_get() sleep. xnu calls into us with it
+	 * set, and those calls take em_fs_lock:
+	 *   suspended:   rmdir of a directory that is not empty, VNOP_READDIR
+	 *   terminating: vclean, VNOP_INACTIVE and pageouts
+	 * So nothing that waits for a vnode may run with em_fs_lock held. That
+	 * is vnode_getwithvid(), vnode_get(), vnode_create() (it may reclaim a
+	 * vnode of another ext4 mount) and waiting for e_alloc_wip.
 	 */
 	void            *em_fs_lock;
 	/* op counters, logged at unmount (and by the PD-DIAG sysctl-less
@@ -359,7 +368,9 @@ struct ext4node {
 	int               e_freed;
 	// truncated to zero from a non-zero size, its data goes to disk at the next close for writing
 	int               e_replaced;
+	int               e_mapped;     // some process has the file mapped, see ext4_mapped_io
 	uint32_t          e_xflags;     // BSD flags ext4 has no inode bit for, kept in trusted.bsdflags
+	uint32_t          e_dir_seq;    // directories: counts removed and replaced names, see ext4_vnop_lookup
 	uint32_t          e_dbg_last_lblk; /* diagnostic: last logical block logged */
 	void             *e_lock;       /* IOLock*: guards e_raw/e_size/e_vtype against
 	                                    the cache-hit refresh in ext4_vget() racing
@@ -524,6 +535,14 @@ int  ext4_vget(struct ext4mount *emp, ino_t ino, vnode_t dvp, vnode_t *vpp,
 
 /* ext4_vfsops.c */
 extern struct vfsops ext4_vfsops;
+
+// catches a wait for a vnode with em_fs_lock held, it would only hang once in a while
+#if DEBUG || DEVELOPMENT || EXT4_HOST_TEST
+#define EXT4_ASSERT_FS_UNLOCKED(emp) do { if ((emp)->em_lock_owner == IOThreadSelf()) \
+	panic("ext4: waiting for a vnode with em_fs_lock held by %s", (emp)->em_lock_owner_tag); } while (0)
+#else
+#define EXT4_ASSERT_FS_UNLOCKED(emp) ((void)(emp))
+#endif
 
 /* logging */
 extern void kprintf(const char *fmt, ...);
