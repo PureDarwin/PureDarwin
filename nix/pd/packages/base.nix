@@ -383,6 +383,9 @@
   pdUpdateHelper = callPackage ../../pkgs/base/pd-update-helper.nix {
     appleSdk = pkgs.appleSdk;
   };
+  pdupgrade = callPackage ../../pkgs/base/pdupgrade.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   pmset = callPackage ../../pkgs/base/pmset.nix {
     appleSdk = pkgs.appleSdk;
   };

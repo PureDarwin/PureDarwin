@@ -1931,7 +1931,7 @@ let
       # the text install drive: image-minimal with the disk and network tools and a root shell that says how to install
       imageInstallerCliBuild = imageMinimalBuild.override {
         extraPackages = strippedExtraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.curl pd.nano updateCommandFiles
-          installerCommands installMediaMarker
+          installerCommands installMediaMarker pd.pdupgrade
           (pkgs.runCommand "puredarwin-installer-cli-files" { passthru.licenceComponents = [ pd.openssh ]; } ''
             install -Dm444 ${./image/installer-howto.txt} $out/usr/share/pdinstall/howto
             # the ssh client alone, a drive whose root has no password runs no server
@@ -1947,7 +1947,7 @@ let
       # the install and rescue drive: the desktop with the disk tools, pdinstall and Install PureDarwin
       imageInstallerBuild = imageWaylandMinimalBuild.override (old: {
         extraPackages = old.extraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.installer
-          installerCommands installMediaMarker
+          installerCommands installMediaMarker pd.pdupgrade
         ];
         imageFileName = "puredarwin-installer.img";
         # the root is sized to what is on it, the installed system gets its room from the disk it goes to
