@@ -7832,6 +7832,12 @@ static int put_special_dir(struct apfsrw *fs, uint64_t id, const char *name,
 int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     const uint8_t uuid[16], uint32_t *slot_out)
 {
+    return apfsrw_create_volume_flags(fs, name, role, uuid, 0, slot_out);
+}
+
+int apfsrw_create_volume_flags(struct apfsrw *fs, const char *name,
+    uint16_t role, const uint8_t uuid[16], uint32_t flags, uint32_t *slot_out)
+{
     uint8_t *block = NULL;
     uint64_t vomap = 0, vtree = 0, froot = 0, extref = 0, snap = 0, vsb = 0;
     uint64_t now = apfsrw_now_ns();
@@ -7844,6 +7850,8 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     int fresh, err;
 
     if (fs == NULL || name == NULL || uuid == NULL)
+        return APFSRW_EINVAL;
+    if ((flags & ~APFSRW_VOL_CASE_SENSITIVE) != 0)
         return APFSRW_EINVAL;
     namelen = strlen(name);
     if (namelen == 0 || namelen > 255)
@@ -7974,12 +7982,15 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
     // Volume superblock: this volume's, with everything volume-specific replaced.
     // The five blocks above are what apfs_fs_alloc_count counts
     if (fresh) {
-        // case-insensitive and unencrypted, the fields newfs_apfs sets that nothing below replaces
+        // unencrypted volume; default is case-insensitive unless APFSRW_VOL_CASE_SENSITIVE is set
         memset(block, 0, fs->block_size);
         wr32(block + offsetof(struct apfs_obj_phys, o_type), APFS_OBJECT_TYPE_FS);
         wr32(block + offsetof(struct apfs_superblock, apfs_magic), APFS_APSB_MAGIC);
         wr64(block + offsetof(struct apfs_superblock, apfs_features), 0x2);
-        wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features), 0x1);
+        wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features),
+            (flags & APFSRW_VOL_CASE_SENSITIVE) ?
+            APFS_INCOMPAT_NORMALIZATION_INSENSITIVE :
+            APFS_INCOMPAT_CASE_INSENSITIVE);
         wr16(block + offsetof(struct apfs_superblock, apfs_meta_crypto) +
             offsetof(struct apfs_crypto_state, major_version), 5);
         wr32(block + offsetof(struct apfs_superblock, apfs_meta_crypto) +
@@ -7997,6 +8008,14 @@ int apfsrw_create_volume(struct apfsrw *fs, const char *name, uint16_t role,
         err = read_object(fs, fs->fs_paddr, block);
         if (err != APFSRW_OK)
             goto fail;
+        if (flags & APFSRW_VOL_CASE_SENSITIVE) {
+            uint64_t cur = rd64(block +
+                offsetof(struct apfs_superblock, apfs_incompatible_features));
+            cur &= ~APFS_INCOMPAT_CASE_INSENSITIVE;
+            cur |= APFS_INCOMPAT_NORMALIZATION_INSENSITIVE;
+            wr64(block + offsetof(struct apfs_superblock, apfs_incompatible_features),
+                cur);
+        }
     }
     wr64(block + offsetof(struct apfs_obj_phys, o_oid), vsb_oid);
     wr64(block + offsetof(struct apfs_obj_phys, o_xid), fs->xid + 1);
@@ -8085,8 +8104,8 @@ fail:
 #define APFS_SM_STRUCT_SIZE 0x9d8U
 #define APFS_SM_FQ_SIZE 40U                 // spaceman_free_queue_t
 
-// checkpoint areas and free-queue node limits newfs_apfs (macOS 26.6) chose at these sizes.
-// between rows the smaller row applies
+// checkpoint areas and baseline free-queue node limits newfs_apfs (macOS 26.6) chose at these sizes.
+// between rows, free-queue limits and xp_data_blocks are adjusted for the exact block_count below
 static const struct mkc_row {
     uint64_t blocks;
     uint32_t desc, data;
@@ -8158,6 +8177,20 @@ static void mkc_setbits(uint8_t *bm, uint64_t first, uint64_t n)
         bm[k >> 3] |= (uint8_t)(1U << (k & 7));
 }
 
+static uint16_t mkc_fq_limit(uint64_t count, uint64_t div, uint16_t cap)
+{
+    uint64_t n = (count + div - 1) / div;
+
+    if (n == 0)
+        n = 1;
+    else if (n == 2)
+        // a split B-tree needs at least 1 root + 2 leaves
+        n = 3;
+    if (cap != 0 && n > cap)
+        n = cap;
+    return (uint16_t)n;
+}
+
 int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     const uint8_t uuid[16])
 {
@@ -8165,10 +8198,15 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     const uint32_t cpcib = (uint32_t)((bs - sizeof(struct apfs_chunk_info_block)) /
         sizeof(struct apfs_chunk_info));
     const uint32_t addr_off = APFS_SM_STRUCT_SIZE + 8 + 8 + 2 * APFS_IP_BM_BLOCKS;
+    // free-queue B-tree leaf capacity: 16B key + 8B val + 4B kvoff = 28B per entry
+    const uint64_t fq_epn = (bs - sizeof(struct apfs_btree_node_phys) -
+        sizeof(struct apfs_btree_info)) / 28U;
     const struct mkc_row *row = NULL;
     struct apfsrw *fs = NULL;
-    uint64_t chunks, cibs, ip_blocks, used_chunks, used, c;
+    uint64_t chunks, cibs, ip_blocks, used_chunks, used, c, main_div;
     uint64_t data_base, ipbm_base, ip_base, omap, max_fs;
+    uint32_t xp_data_blocks;
+    uint16_t fq_ip, fq_main;
     uint8_t *b = NULL;
     size_t i;
     int err;
@@ -8184,8 +8222,18 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
     chunks = (block_count + bpc - 1) / bpc;
     cibs = (chunks + cpcib - 1) / cpcib;
     ip_blocks = 3 * (chunks + cibs);
+    // Match newfs_apfs free-queue node limits for arbitrary block counts
+    main_div = block_count < 262144ULL ? (32ULL * fq_epn) :
+        (block_count < 1048576ULL ? (16ULL * fq_epn) : (8ULL * fq_epn));
+    fq_main = mkc_fq_limit(block_count, main_div, 512);
+    fq_ip = mkc_fq_limit(ip_blocks, 8ULL * fq_epn, 0);
+    xp_data_blocks = row->data;
+    if (fq_main > row->fq_main)
+        xp_data_blocks += 4U * (uint32_t)(fq_main - row->fq_main);
+    if (fq_ip > row->fq_ip)
+        xp_data_blocks += 4U * (uint32_t)(fq_ip - row->fq_ip);
     data_base = 1 + row->desc;
-    ipbm_base = data_base + row->data;
+    ipbm_base = data_base + xp_data_blocks;
     ip_base = ipbm_base + APFS_IP_BM_BLOCKS;
     omap = ip_base + ip_blocks;
     used = omap + 2;
@@ -8306,8 +8354,8 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr64(&sm->sm_ip_bm_base, ipbm_base);
         wr64(&sm->sm_ip_base, ip_base);
         // free queues start empty, their trees are made on first use
-        wr16(sm->sm_fq + 24, row->fq_ip);
-        wr16(sm->sm_fq + APFS_SM_FQ_SIZE + 24, row->fq_main);
+        wr16(sm->sm_fq + 24, fq_ip);
+        wr16(sm->sm_fq + APFS_SM_FQ_SIZE + 24, fq_main);
         // bitmap slot 0 is live (xid 1), 1..15 are chained free
         wr16(&sm->sm_ip_bm_free_head, 1);
         wr16(&sm->sm_ip_bm_free_tail, APFS_IP_BM_BLOCKS - 1);
@@ -8371,7 +8419,7 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr64(&nx->nx_next_oid, APFS_OID_REAPER + 1);
         wr64(&nx->nx_next_xid, 2);
         wr32(&nx->nx_xp_desc_blocks, row->desc);
-        wr32(&nx->nx_xp_data_blocks, row->data);
+        wr32(&nx->nx_xp_data_blocks, xp_data_blocks);
         wr64(&nx->nx_xp_desc_base, 1);
         wr64(&nx->nx_xp_data_base, data_base);
         wr32(&nx->nx_xp_desc_next, 2);
@@ -8386,7 +8434,7 @@ int apfsrw_mkcontainer(const char *path, uint64_t block_count,
         wr32(&nx->nx_max_file_systems, (uint32_t)max_fs);
         // min_block_count is the main free-queue limit up to 128 MiB, NX_EPH_MIN_BLOCK_COUNT above
         wr64(b + APFS_NX_EPH_INFO_OFF,
-            ((uint64_t)(block_count > 32768 ? 8 : row->fq_main) << 32) | (4U << 16) | 1U);
+            ((uint64_t)(block_count > 32768 ? 8 : fq_main) << 32) | (4U << 16) | 1U);
         seal_object(fs, b);
         err = write_block(fs, 2, b);
         if (err == APFSRW_OK && apfsrw_sync(fs) != 0)
@@ -8974,6 +9022,113 @@ fail:
     return err;
 }
 
+struct xattr_drop_item {
+    uint8_t key[APFSRW_MAX_KEY];
+    uint16_t klen;
+    uint64_t dstream_id;
+};
+
+struct xattr_drop_ctx {
+    uint64_t fileid;
+    struct xattr_drop_item *items;
+    uint32_t n, cap;
+};
+
+static int xattr_drop_cb(struct apfsrw *fs,
+    const struct apfs_btree_node_phys *node,
+    const struct apfs_btree_info *info, void *ctx)
+{
+    struct xattr_drop_ctx *c = (struct xattr_drop_ctx *)ctx;
+    uint32_t i;
+
+    for (i = 0; i < rd32(&node->btn_nkeys); i++) {
+        const void *keyp, *valp;
+        uint16_t klen, vlen;
+        struct xattr_drop_item *it;
+        int err = btree_entry(fs, node, info, i, &keyp, &klen, &valp, &vlen);
+
+        if (err != APFSRW_OK)
+            return err;
+        if (klen < 10 || klen > APFSRW_MAX_KEY ||
+            key_id(rd64(keyp)) != c->fileid ||
+            key_type(rd64(keyp)) != APFS_TYPE_XATTR)
+            continue;
+        if (c->n == c->cap) {
+            uint32_t ncap = c->cap ? c->cap * 2 : 8;
+            struct xattr_drop_item *ni = realloc(c->items,
+                (size_t)ncap * sizeof(*ni));
+
+            if (ni == NULL)
+                return APFSRW_ENOMEM;
+            c->items = ni;
+            c->cap = ncap;
+        }
+        it = &c->items[c->n++];
+        memcpy(it->key, keyp, klen);
+        it->klen = klen;
+        it->dstream_id = 0;
+        if (vlen >= 4 + sizeof(struct apfs_j_xattr_dstream) &&
+            (rd16(valp) & APFS_XATTR_DATA_STREAM) != 0 &&
+            rd16((const uint8_t *)valp + 2) >=
+                sizeof(struct apfs_j_xattr_dstream))
+            it->dstream_id = rd64((const uint8_t *)valp + 4 +
+                offsetof(struct apfs_j_xattr_dstream, xattr_obj_id));
+    }
+    return APFSRW_OK;
+}
+
+static int xattr_drop_all(struct apfsrw *fs, uint64_t fileid)
+{
+    struct xattr_drop_ctx c;
+    uint32_t i;
+    int err;
+
+    memset(&c, 0, sizeof(c));
+    c.fileid = fileid;
+    err = btree_walk_leaves_oid(fs, fs->root_tree_paddr, fileid, fileid,
+        xattr_drop_cb, &c);
+    if (err != APFSRW_OK && err != 1)
+        goto out;
+    err = APFSRW_OK;
+    for (i = 0; i < c.n; i++) {
+        if (c.items[i].dstream_id != 0) {
+            uint8_t dkey[8], dval[4];
+            uint16_t dvlen = 0;
+            uint32_t refcnt = 0;
+
+            wr64(dkey, make_jkey(c.items[i].dstream_id, APFS_TYPE_DSTREAM_ID));
+            err = fstree_get(fs, dkey, 8, dval, sizeof(dval), &dvlen);
+            if (err == APFSRW_OK && dvlen >= 4)
+                refcnt = rd32(dval);
+            else if (err != APFSRW_ENOENT)
+                goto out;
+            if (refcnt > 1) {
+                wr32(dval, refcnt - 1);
+                err = fstree_put(fs, dkey, 8, dval, 4, 1);
+                if (err != APFSRW_OK)
+                    goto out;
+            } else {
+                uint64_t freed = 0;
+
+                err = drop_extents(fs, c.items[i].dstream_id, &freed);
+                if (err != APFSRW_OK)
+                    goto out;
+                err = fstree_del(fs, dkey, 8);
+                if (err != APFSRW_OK && err != APFSRW_ENOENT)
+                    goto out;
+                fs->alloc_delta -= (int64_t)freed;
+            }
+        }
+        err = fstree_del(fs, c.items[i].key, c.items[i].klen);
+        if (err != APFSRW_OK && err != APFSRW_ENOENT)
+            goto out;
+        err = APFSRW_OK;
+    }
+out:
+    free(c.items);
+    return err;
+}
+
 int apfsrw_unlink(struct apfsrw *fs, const char *path)
 {
     uint64_t parent = 0, fileid = 0, isize = 0, priv = 0;
@@ -9038,18 +9193,11 @@ int apfsrw_unlink(struct apfsrw *fs, const char *path)
         goto fail;
     }
 
-    // Symlinks keep their target in an xattr. Drop it with the inode
-    if (dtype == APFSRW_DT_LNK) {
-        static const char xname[] = "com.apple.fs.symlink";
-        uint8_t xkey[8 + 2 + sizeof(xname)];
-
-        wr64(xkey, make_jkey(fileid, APFS_TYPE_XATTR));
-        wr16(xkey + 8, (uint16_t)sizeof(xname));
-        memcpy(xkey + 10, xname, sizeof(xname));
-        err = fstree_del(fs, xkey, (uint16_t)(10 + sizeof(xname)));
-        if (err != APFSRW_OK && err != APFSRW_ENOENT)
-            goto fail;
-    }
+    // Drop all extended attributes on this inode (including symlink targets
+    // and data-stream xattrs) before removing the inode itself.
+    err = xattr_drop_all(fs, fileid);
+    if (err != APFSRW_OK)
+        goto fail;
 
     // The directory entry in the parent
     err = drec_name_hash(fs, name, namelen, &hash);
