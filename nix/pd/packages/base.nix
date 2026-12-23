@@ -444,6 +444,10 @@
     unzip = pkgs.unzip;
     appleSdk = pkgs.appleSdk;
   };
+  zip = callPackage ../../pkgs/base/zip.nix {
+    zip = pkgs.zip;
+    appleSdk = pkgs.appleSdk;
+  };
   xz = callPackage ../../pkgs/base/xz.nix {
     xz = pkgs.xz;
     appleSdk = pkgs.appleSdk;
