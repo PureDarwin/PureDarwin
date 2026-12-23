@@ -89,7 +89,9 @@ io_map(
 		virtual_space_start = round_page(virtual_space_start);
 
 		start = virtual_space_start;
-		virtual_space_start += round_page(size);
+		// what is mapped below: a range that does not start on a page boundary spans one
+		// more page than its size alone, and the next early mapping must not take that page
+		virtual_space_start += alloc_size;
 
 		assert(flags == VM_WIMG_WCOMB || flags == VM_WIMG_IO);
 
