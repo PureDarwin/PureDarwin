@@ -261,7 +261,7 @@ static int cmd_run(int argc, char **argv)
 	{ extern int kpi_fastzero; kpi_fastzero = getenv("E4H_FASTZERO") != NULL; }
 	// E4H_LOAD=reuse deletes durable files while new ones are written, E4H_FULL=PCT fills the disk first
 	{ extern int kpi_load, kpi_full_pct; extern const char *kpi_names; const char *l = getenv("E4H_LOAD"), *u = getenv("E4H_FULL");
-	  kpi_load = l == NULL ? 0 : !strcmp(l, "reuse") ? 1 : !strcmp(l, "split") ? 2 : !strcmp(l, "churn") ? 3 : !strcmp(l, "links") ? 4 : !strcmp(l, "model") ? 5 : !strcmp(l, "race") ? 6 : !strcmp(l, "append") ? 7 : !strcmp(l, "names") ? 8 : 0; if (getenv("E4H_NAMES")) kpi_names = getenv("E4H_NAMES"); kpi_full_pct = u ? atoi(u) : 0; }
+	  kpi_load = l == NULL ? 0 : !strcmp(l, "reuse") ? 1 : !strcmp(l, "split") ? 2 : !strcmp(l, "churn") ? 3 : !strcmp(l, "links") ? 4 : !strcmp(l, "model") ? 5 : !strcmp(l, "race") ? 6 : !strcmp(l, "append") ? 7 : !strcmp(l, "names") ? 8 : !strcmp(l, "below") ? 9 : 0; if (getenv("E4H_NAMES")) kpi_names = getenv("E4H_NAMES"); kpi_full_pct = u ? atoi(u) : 0; }
 	{ extern int kpi_fail_commit; const char *n = getenv("E4H_FAILCOMMIT"); kpi_fail_commit = n ? atoi(n) : 0; }
 	{ extern int kpi_seed; const char *n = getenv("E4H_SEED"); if (n) kpi_seed = atoi(n); }
 	recording = getenv("E4H_NORECORD") == NULL;

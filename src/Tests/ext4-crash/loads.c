@@ -6,6 +6,7 @@
  * the names it touches will be. After a crash the tree must be the one after some operation since the
  * last sync, and what has not changed since that sync must be there to the byte.
  * race: many threads on the same few names, e2fsck judges the result.
+ * below: directories moved below themselves, alone and by two renames at once (E4H_LOAD=below).
  */
 #include "ext4.h"
 #include <libkern/libkern.h>
@@ -619,4 +620,85 @@ void append_load(vnode_t dir, int threads)
 	host_stat("APPEND records written", (unsigned long long)(threads * nops_per_writer));
 	host_stat("APPEND records lost", (unsigned long long)(threads * nops_per_writer - k));
 	vrele(vp); host_free(b);
+}
+
+/* ---- below ---- */
+static vnode_t below_x, below_y, below_xin, below_yin, below_top;
+static int below_res[2];
+static void below_mover(void *arg)
+{
+	int me = (int)(long)arg;
+
+	host_usleep((unsigned)(kpi_seed * 7 + me * 3) % 20);
+	below_res[me] = me ? x_rename2(below_top, "y", below_xin, "y") : x_rename2(below_top, "x", below_yin, "x");
+}
+static void below_want(int e, int want, const char *what)
+{
+	char m[120];
+	if (e == want) return;
+	snprintf(m, sizeof(m), "below: %s gave %d, not %d", what, e, want); host_die(m);
+}
+static vnode_t below_dir(vnode_t d, const char *name)
+{
+	vnode_t v;
+	below_want(x_create(d, name, 1, &v), 0, "mkdir");
+	return v;
+}
+static void below_links(vnode_t v, uint32_t want, const char *what)
+{
+	uint64_t size; uint32_t n; unsigned uid;
+	below_want(x_stat(v, &size, &n, &uid), 0, "stat"); below_want((int)n, (int)want, what);
+}
+void below_load(vnode_t dir, int rounds)
+{
+	vnode_t a, b, c, e, f, up, v;
+	int i, won[2] = { 0, 0 };
+	void *t[2];
+
+	// a disk whose /odd has a wrong ".." (below.sh makes it): an error, nothing changed, and it must come back
+	if (x_lookup(rootvp, "odd", &a) == 0) {
+		below_want(x_lookup(a, "in", &b), 0, "lookup below the wrong parent");
+		c = below_dir(dir, "c");
+		below_want(x_rename2(dir, "c", b, "c"), EIO, "a move below the wrong parent");
+		below_want(x_lookup(dir, "c", &v), 0, "the directory after it"); vrele(v);
+		below_want(x_lookup(b, "c", &v), ENOENT, "its new name after it");
+		below_links(dir, 3, "links of the old parent after it"); below_links(b, 2, "links of the new parent after it");
+		vrele(a); vrele(b); vrele(c);
+		return;
+	}
+	a = below_dir(dir, "a"); b = below_dir(a, "b"); c = below_dir(b, "c"); e = below_dir(dir, "e"); f = below_dir(e, "empty");
+	below_want(x_rename2(dir, "a", a, "new"), EINVAL, "a to a/new");
+	below_want(x_rename2(dir, "a", b, "new"), EINVAL, "a to a/b/new");
+	below_want(x_rename2(dir, "a", b, "c"), EINVAL, "a over a/b/c");
+	below_want(x_rename2(dir, "a", c, "new"), EINVAL, "a to a/b/c/new");
+	below_links(dir, 4, "links of the parent"); below_links(a, 3, "links of a"); below_links(b, 3, "links of b");
+	below_want(x_rename2(b, "c", a, "c"), 0, "a/b/c up to a/c");
+	below_links(b, 2, "links of b without c"); below_links(a, 4, "links of a with c");
+	below_want(x_rename2(a, "c", b, "c"), 0, "a/c to the sibling b");
+	below_want(x_rename2(b, "c", e, "empty"), 0, "a/b/c over the empty e/empty");
+	below_links(e, 3, "links of e"); below_links(b, 2, "links of b at the end");
+	below_want(x_rename2(dir, "a", c, "a"), 0, "a into the directory that was below it");
+	below_want(x_rename2(dir, "e", b, "e"), EINVAL, "e below a, which is below e now");
+	below_want(x_rename2(c, "a", dir, "a"), 0, "a back up");
+	vrele(a); vrele(b); vrele(c); vrele(e); vrele(f);
+
+	a = below_dir(dir, "deep");
+	for (up = a, i = 0; i < 300; i++) { v = below_dir(up, "l"); if (up != a) vrele(up); up = v; }
+	below_want(x_rename2(dir, "deep", up, "new"), EINVAL, "300 below");
+	below_want(x_rename2(dir, "e", up, "e"), 0, "another one to 300 below"); below_want(x_rename2(up, "e", dir, "e"), 0, "and back");
+	vrele(up); vrele(a);
+
+	// x below y and y below x at once: one of them at most
+	below_top = dir; below_x = below_dir(dir, "x"); below_y = below_dir(dir, "y"); below_xin = below_dir(below_x, "in"); below_yin = below_dir(below_y, "in");
+	for (i = 0; i < rounds; i++) {
+		kpi_seed++;
+		t[0] = host_thread(below_mover, (void *)0L); t[1] = host_thread(below_mover, (void *)1L);
+		host_join(t[0]); host_join(t[1]);
+		if (!below_res[0] == !below_res[1]) host_die("below: both or none of the two moves worked");
+		won[!below_res[0] ? 0 : 1]++;
+		below_want(below_res[!below_res[0] ? 1 : 0], EINVAL, "the slower move");
+		if (!below_res[0]) below_want(x_rename2(below_yin, "x", dir, "x"), 0, "x back"); else below_want(x_rename2(below_xin, "y", dir, "y"), 0, "y back");
+	}
+	host_stat("BELOW x first", (unsigned long long)won[0]); host_stat("BELOW y first", (unsigned long long)won[1]);
+	vrele(below_x); vrele(below_y); vrele(below_xin); vrele(below_yin);
 }

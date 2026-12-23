@@ -1197,6 +1197,8 @@ int kpi_run(int mode, int writers, int ops)
 		churn_load(w[0].dir, ops);
 	else if (kpi_load == 7)
 		append_load(w[0].dir, 6);
+	else if (kpi_load == 9)
+		below_load(w[0].dir, ops);
 	else {
 		void *wt[24], *pt, *st;
 		for (i = 0; i < nwriters; i++)

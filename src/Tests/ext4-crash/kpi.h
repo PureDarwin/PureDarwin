@@ -46,6 +46,7 @@ void names_writer(void *w);
 void names_result(vnode_t dir);
 extern const char *kpi_names;
 void append_load(vnode_t dir, int threads);
+void below_load(vnode_t dir, int rounds);
 int  model_verify(int writers);
 extern int kpi_fault;
 #endif
