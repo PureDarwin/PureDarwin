@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <sys/mman.h>
 #include <sys/select.h>
 #include <time.h>
@@ -47,6 +48,12 @@ on_alarm(int sig)
 	(void)sig;
 	(void)write(1, msg, n);
 	_exit(2);
+}
+
+static void
+on_usr1(int sig)
+{
+	(void)sig;
 }
 
 static void
@@ -268,6 +275,7 @@ main(int argc, char **argv)
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	signal(SIGALRM, on_alarm);
+	signal(SIGUSR1, on_usr1);
 	begin("open");
 	fd = open(node, O_RDWR | O_CLOEXEC);
 	check(fd >= 0, node);
@@ -409,6 +417,32 @@ main(int argc, char **argv)
 		    r == 0 ? "signalled" : strerror(errno), ms);
 		// ETIME itself, as mesa's vk_drm_syncobj tests for: ETIMEDOUT reads as an error there
 		check(r == -1 && errno == ETIME && ms > 250 && ms < 2000, "a 300 ms deadline times out (ETIME) after about 300 ms");
+
+		// a signal ends a wait that nothing else would. The child sends several, in case the first is early
+		begin("signal");
+		pid_t child = fork();
+		if (child == 0) {
+			for (int i = 0; i < 20; i++) {
+				usleep(100000);
+				kill(getppid(), SIGUSR1);
+			}
+			_exit(0);
+		}
+		struct drm_syncobj_wait w = {
+			.handles = (uintptr_t)&never, .count_handles = 1, .timeout_nsec = FOREVER,
+			.flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT,
+		};
+		t0 = now_ms();
+		r = child > 0 ? ioctl(fd, DRM_IOCTL_SYNCOBJ_WAIT, &w) : 0;
+		int error = errno;
+		ms = now_ms() - t0;
+		if (child > 0) {
+			kill(child, SIGKILL);
+			waitpid(child, NULL, 0);
+		}
+		printf("msmsync: a wait without a deadline: %s after %.1f ms\n", r == 0 ? "returned" : strerror(error), ms);
+		errno = error;
+		check(r == -1 && error == EINTR, "a signal ends a wait without a deadline (EINTR)");
 		syncobj_destroy(never);
 	}
 	alarm(0);
