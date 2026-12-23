@@ -37,6 +37,8 @@ private:
     IOReturn command(UInt8 opcode, UInt8 arg);
     UInt32 reportCommand(UInt8 *buf, UInt8 opcode, IOHIDReportType type, UInt8 id) const;
     bool readInput(bool polled);
+    bool findTouchscreen(void);
+    void touchReport(UInt32 reportID);
     static void interruptAction(OSObject *owner, IOInterruptEventSource *sender, int count);
     static void timerAction(OSObject *owner, IOTimerEventSource *sender);
 
@@ -47,6 +49,14 @@ private:
     UInt16 fCommandRegister, fDataRegister, fMaxInput;
     UInt16 fVendorID, fProductID, fVersionID;
     UInt32 fReports, fLastLength;
+
+    // a touchscreen's first finger moves the pointer and holds its button
+    OSArray *fTouchElements;
+    bool fNotTouchscreen, fTouching, fIgnoring;
+    UInt8 fTouchIndex;
+    UInt16 fTouchX, fTouchY;
+    UInt32 fTouchContact, fRotation;
+
     UInt8 fBuffer[kMaxReport], fLast[kMaxReport];
 };
 

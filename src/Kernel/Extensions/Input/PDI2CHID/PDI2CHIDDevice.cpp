@@ -2,9 +2,14 @@
 // HID over I2C, from the Microsoft HID over I2C Protocol Specification 1.0
 #include "PDI2CHIDDevice.h"
 #include "IOKit/IOReturn.h"
+#include "IOHIDInterface.h"
+#include "IOHIDElement.h"
+#include "IOHIDUsageTables.h"
+#include "PDHIDEventQueue.h"
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <pexpert/pexpert.h>
 
 #define super IOHIDDevice
@@ -51,6 +56,28 @@ nodeU32(IORegistryEntry *entry, const char *key, UInt32 dflt)
 {
     OSData *d = OSDynamicCast(OSData, entry->getProperty(key));
     return (d != NULL && d->getLength() >= sizeof(UInt32)) ? *(const UInt32 *)d->getBytesNoCopy() : dflt;
+}
+
+// how far, clockwise in degrees, the panel a touchscreen's node points at is mounted from upright
+static UInt32
+panelRotation(IORegistryEntry *node)
+{
+    UInt32 phandle = nodeU32(node, "panel", 0), rotation = 0;
+    IORegistryIterator *iter;
+    IORegistryEntry *entry;
+
+    if (phandle == 0) {
+        return 0;
+    }
+    iter = IORegistryIterator::iterateOver(gIODTPlane, kIORegistryIterateRecursively);
+    while (iter != NULL && (entry = iter->getNextObject()) != NULL) {
+        if (nodeU32(entry, "AAPL,phandle", nodeU32(entry, "phandle", 0)) == phandle) {
+            rotation = nodeU32(entry, "rotation", 0);
+            break;
+        }
+    }
+    OSSafeReleaseNULL(iter);
+    return rotation;
 }
 
 IOReturn
@@ -101,6 +128,8 @@ PDI2CHIDDevice::handleStart(IOService *provider)
     fVersionID = LE16(24);
     // something that ACKs and returns anything else is not an I2C-HID device
     if (LE16(0) != HID_DESC_LENGTH || rdescLength == 0 || rdescLength > kMaxReportDescriptor) {
+        IOLog("PDI2CHID: 0x%02x answers no HID descriptor: %02x %02x %02x %02x %02x %02x\n", fBus->address(),
+              d[0], d[1], d[2], d[3], d[4], d[5]);
         return false;
     }
 #undef LE16
@@ -130,6 +159,9 @@ PDI2CHIDDevice::handleStart(IOService *provider)
         IOLog("PDI2CHID: 0x%02x power/reset 0x%x/0x%x\n", fBus->address(), rp, rr);
     }
 
+    IOLog("PDI2CHID: 0x%02x is %04x:%04x, %u byte report descriptor\n", fBus->address(), fVendorID, fProductID,
+          rdescLength);
+
     // IOHIDEventDriver personalities only match transports that publish this
     setProperty("HIDDefaultBehavior", kOSBooleanTrue);
     return true;
@@ -156,7 +188,8 @@ PDI2CHIDDevice::start(IOService *provider)
 
     // read when the device pulls its interrupt line. The nub has one
     // only when its node has interrupts and an interrupt controller resolves them
-    if (!forcePoll && interruptControllerReady(provider)) {
+    const bool watched = fBus->attention() != PDI2CController::kAttentionUnknown;
+    if (!forcePoll && !watched && interruptControllerReady(provider)) {
         fInterrupt = IOInterruptEventSource::interruptEventSource(this, &PDI2CHIDDevice::interruptAction,
                                                                   provider, 0);
     }
@@ -174,7 +207,11 @@ PDI2CHIDDevice::start(IOService *provider)
         return false;
     }
     fTimer->setTimeoutMS(POLL_INTERVAL_MS);
-    IOLog("PDI2CHID: Interrupt setup failed. Fallback to polling every %u ms\n", POLL_INTERVAL_MS);
+    if (watched) {
+        IOLog("PDI2CHID: watching the attention line every %u ms\n", POLL_INTERVAL_MS);
+    } else {
+        IOLog("PDI2CHID: Interrupt setup failed. Fallback to polling every %u ms\n", POLL_INTERVAL_MS);
+    }
     return true;
 }
 
@@ -203,6 +240,7 @@ void PDI2CHIDDevice::free(void)
     OSSafeReleaseNULL(fTimer);
     OSSafeReleaseNULL(fInterrupt);
     OSSafeReleaseNULL(fDescriptor);
+    OSSafeReleaseNULL(fTouchElements);
     super::free();
 }
 
@@ -238,8 +276,135 @@ PDI2CHIDDevice::readInput(bool polled)
     if (md != NULL) {
         handleReport(md, kIOHIDReportTypeInput);
         md->release();
+        if (findTouchscreen()) {        // a touchscreen's descriptor has report IDs
+            touchReport(fBuffer[2]);
+        }
     }
     return true;
+}
+
+// The parsed elements sit in the interface that start() publishes
+bool
+PDI2CHIDDevice::findTouchscreen(void)
+{
+    OSIterator *clients;
+    OSObject *client;
+
+    if (fTouchElements != NULL || fNotTouchscreen) {
+        return fTouchElements != NULL;
+    }
+    clients = getClientIterator();
+    while (clients != NULL && (client = clients->getNextObject()) != NULL) {
+        IOHIDInterface *interface = OSDynamicCast(IOHIDInterface, client);
+        OSArray *elements = interface != NULL ? interface->createMatchingElements() : NULL;
+
+        if (interface == NULL) {
+            continue;
+        }
+        for (unsigned int i = 0; elements != NULL && i < elements->getCount() && fTouchElements == NULL; i++) {
+            IOHIDElement *e = OSDynamicCast(IOHIDElement, elements->getObject(i));
+
+            if (e != NULL && e->getType() == kIOHIDElementTypeCollection &&
+                e->getUsagePage() == kHIDPage_Digitizer && e->getUsage() == kHIDUsage_Dig_TouchScreen) {
+                fTouchElements = elements;
+                fTouchElements->retain();
+                fTouchIndex = PDHIDAllocateMouseIndex();
+                fRotation = panelRotation(fBus);
+                IOLog("PDI2CHID: touchscreen, pointer %u, turned %u\n", fTouchIndex, fRotation);
+            }
+        }
+        OSSafeReleaseNULL(elements);
+        fNotTouchscreen = fTouchElements == NULL;
+        break;
+    }
+    OSSafeReleaseNULL(clients);
+    return fTouchElements != NULL;
+}
+
+// The compositor reads the raw pointer queue, so touches become absolute pointer events here
+void
+PDI2CHIDDevice::touchReport(UInt32 reportID)
+{
+    struct { bool finger, tip; UInt32 id; UInt16 x, y; } now = {}, chosen = {};
+    IOHIDElement *contact = NULL;
+    bool current = false, any = false, found = false;
+
+    // a contact's elements share their parent collection and follow each other
+    for (unsigned int i = 0; i <= fTouchElements->getCount(); i++) {
+        IOHIDElement *e = OSDynamicCast(IOHIDElement, fTouchElements->getObject(i));
+        IOHIDElement *parent = e != NULL ? e->getParentElement() : NULL;
+
+        if (e == NULL || parent != contact) {
+            if (now.finger && now.tip) {
+                any = true;
+                if (!found && (!fTouching || now.id == fTouchContact)) {
+                    chosen = now;
+                    found = true;
+                }
+            }
+            bzero(&now, sizeof(now));
+            contact = parent;
+            now.finger = parent != NULL && parent->getUsagePage() == kHIDPage_Digitizer &&
+                parent->getUsage() == kHIDUsage_Dig_Finger;
+        }
+        if (e == NULL || !now.finger || e->getReportID() != reportID ||
+            e->getType() == kIOHIDElementTypeFeature || e->getType() == kIOHIDElementTypeCollection) {
+            continue;
+        }
+        current = true;
+        UInt32 page = e->getUsagePage(), usage = e->getUsage(), value = e->getValue();
+        if (page == kHIDPage_Digitizer && usage == kHIDUsage_Dig_TipSwitch) {
+            now.tip = value != 0;
+        } else if (page == kHIDPage_Digitizer && usage == kHIDUsage_Dig_ContactIdentifier) {
+            now.id = value;
+        } else if (page == kHIDPage_GenericDesktop && (usage == kHIDUsage_GD_X || usage == kHIDUsage_GD_Y)) {
+            UInt32 low = e->getLogicalMin(), range = e->getLogicalMax() - low, at = value - low;
+            UInt16 part = range == 0 ? 0 : at >= range ? 0xffff : (UInt16)((UInt64)at * 0xffff / range);
+
+            (usage == kHIDUsage_GD_X ? now.x : now.y) = part;
+        }
+    }
+    if (!current) {
+        return;
+    }
+    // once the first finger lifts, the others do not take over the pointer
+    if (fIgnoring) {
+        fIgnoring = any;
+        return;
+    }
+    if (!found) {
+        if (fTouching) {
+            PDHIDPushAbsoluteMouseEvent(fTouchIndex, 0, fTouchX, fTouchY, 0);
+            fTouching = false;
+            fIgnoring = any;
+        }
+        return;
+    }
+    switch (fRotation) {
+    case 90:
+        fTouchX = chosen.y;
+        fTouchY = 0xffff - chosen.x;
+        break;
+    case 180:
+        fTouchX = 0xffff - chosen.x;
+        fTouchY = 0xffff - chosen.y;
+        break;
+    case 270:
+        fTouchX = 0xffff - chosen.y;
+        fTouchY = chosen.x;
+        break;
+    default:
+        fTouchX = chosen.x;
+        fTouchY = chosen.y;
+        break;
+    }
+    if (!fTouching) {
+        // arrive first, so that the press lands on what is under the finger
+        PDHIDPushAbsoluteMouseEvent(fTouchIndex, 0, fTouchX, fTouchY, 0);
+        fTouchContact = chosen.id;
+        fTouching = true;
+    }
+    PDHIDPushAbsoluteMouseEvent(fTouchIndex, 1, fTouchX, fTouchY, 0);
 }
 
 void
@@ -258,7 +423,14 @@ void
 PDI2CHIDDevice::timerAction(OSObject *owner, IOTimerEventSource *sender)
 {
     PDI2CHIDDevice *self = OSDynamicCast(PDI2CHIDDevice, owner);
-    self->readInput(true);
+    PDI2CController::Attention line = self->fBus->attention();
+    if (line == PDI2CController::kAttentionUnknown) {
+        self->readInput(true);
+    } else if (line == PDI2CController::kAttentionPending) {
+        for (int i = 0; i < DRAIN_MAX && self->readInput(false) &&
+             self->fBus->attention() == PDI2CController::kAttentionPending; i++) {
+        }
+    }
     sender->setTimeoutMS(POLL_INTERVAL_MS);
 }
 
