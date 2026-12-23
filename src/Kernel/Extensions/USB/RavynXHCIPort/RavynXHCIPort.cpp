@@ -356,6 +356,7 @@ RavynXHCIPort::probe(IOService *provider, SInt32 *score)
 #define kDWC3_GCTL_PRTCAP(v)    (((v) >> 12) & 3)   // port compat direction, 1 = host
 #define kDWC3_GSNPSID       0xc120
 #define kDWC3_USB31_ID      0x3331                  // GSNPSID[31:16] of a DWC_usb31 core
+#define kDWC3_USB3_ID       0x5533                  // GSNPSID[31:16] of a DWC_usb3 core, as on the sc7180
 #define kDWC3_GUSB2PHYCFG   0xc200
 #define kDWC3_GUSB3PIPECTL  0xc2c0
 
@@ -383,7 +384,7 @@ interruptControllerReady(IOService *provider)
 }
 
 // a dwc3 core the firmware leaves clocked, powered, in host mode and halted across ExitBootServices
-// (as on the x13s), so nothing here writes. a gated clock hangs the first read, so it is logged first
+// (as on the x13s) or across its jump to the kernel (as the sc7180 chromebooks' does), so nothing here writes. a gated clock hangs the first read, so it is logged first
 bool RavynXHCIPort::startDWC3(IOService *provider)
 {
     fBARMap = provider->mapDeviceMemoryWithIndex(0, kIOMapInhibitCache);
@@ -399,8 +400,8 @@ bool RavynXHCIPort::startDWC3(IOService *provider)
     UInt32 gctl = dwc[kDWC3_GCTL / 4];
     XHCI_Log("dwc3: GSNPSID=%08x GCTL=%08x GUSB2PHYCFG=%08x GUSB3IPECTL=%08x",
              id, gctl, dwc[kDWC3_GUSB2PHYCFG / 4], dwc[kDWC3_GUSB3PIPECTL / 4]);
-    if ((id >> 16) != kDWC3_USB31_ID) {
-        XHCI_Log("dwc3: not a usb31 core, leaving it alone");
+    if ((id >> 16) != kDWC3_USB31_ID && (id >> 16) != kDWC3_USB3_ID) {
+        XHCI_Log("dwc3: not a usb3 or usb31 core, leaving it alone");
         return false;
     }
     if (kDWC3_GCTL_PRTCAP(gctl) != 1) {
