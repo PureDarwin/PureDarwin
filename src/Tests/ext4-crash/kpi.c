@@ -16,8 +16,12 @@
 #include <IOKit/IOLib.h>
 #include <stdarg.h>
 #include "host.h"
+#include "kpi.h"
 
 #define DEVBS 512u
+
+struct vnodeop_desc { const char *vdesc_name; };
+static int (*find_op(vnode_t vp, struct vnodeop_desc *d))(void *);
 
 /* ---- memory, logging, time ---- */
 void *_MALLOC(size_t n, int type, int flags) { (void)type; return host_malloc(n, (flags & M_ZERO) != 0); }
@@ -57,6 +61,9 @@ IORecursiveLock *IORecursiveLockAlloc(void) { return (IORecursiveLock *)host_mtx
 void IORecursiveLockFree(IORecursiveLock *l) { host_mtx_free(l); }
 /* hold-time tracing of the outermost recursive hold (em_fs_lock) */
 static __thread int rdepth;
+// a page of the caller can be busy in another thread that waits for em_fs_lock, so none of these may run under it
+int kpi_loose;                          // E4H_LOOSE: go on, to see what else is wrong
+static void not_locked(const char *what) { if (rdepth && !kpi_loose) host_die(what); }
 static __thread unsigned long long rstart;
 static __thread void *racq;
 unsigned long long kpi_max_hold;
@@ -95,7 +102,8 @@ struct vnode {
 	mount_t mp;
 	int (**ops)(void *);
 	uint32_t vid;
-	int refs, recycled, isroot;
+	int refs, recycled, isroot;     // refs are iocounts, recycled means it goes away with the last one
+	int use, dying, dead;           // opens, inside reclaim, reclaimed
 	off_t size;
 	dev_t rdev;
 	struct vnode *next;
@@ -125,7 +133,17 @@ int vnode_create(uint32_t flavor, uint32_t size, void *data, vnode_t *vpp)
 	return 0;
 }
 int vnode_get(vnode_t v) { host_mtx_lock(vnlock); v->refs++; host_mtx_unlock(vnlock); return 0; }
-int vnode_getwithvid(vnode_t v, uint32_t vid) { int e = 0; host_mtx_lock(vnlock); if (v->vid != vid || v->recycled) e = ENOENT; else v->refs++; host_mtx_unlock(vnlock); return e; }
+// waits for a reclaim to finish, as xnu does
+int vnode_getwithvid(vnode_t v, uint32_t vid)
+{
+	int e = 0;
+	host_mtx_lock(vnlock);
+	while (v->dying) host_cv_wait_on(vnlock, v);
+	if (v->vid != vid || v->dead) e = ENOENT; else v->refs++;
+	host_mtx_unlock(vnlock);
+	return e;
+}
+int vnode_put(vnode_t v) { vrele(v); return 0; }
 uint32_t vnode_vid(vnode_t v) { return v->vid; }
 void *vnode_fsnode(vnode_t v) { return v->fsnode; }
 void vnode_clearfsnode(vnode_t v) { v->fsnode = NULL; }
@@ -133,8 +151,8 @@ mount_t vnode_mount(vnode_t v) { return v->mp; }
 int vnode_isdir(vnode_t v) { return v->type == VDIR; }
 int vnode_isreg(vnode_t v) { return v->type == VREG; }
 int vnode_islnk(vnode_t v) { return v->type == VLNK; }
-int vnode_isinuse(vnode_t v, int c) { (void)v; (void)c; return 0; }
-int vnode_isrecycled(vnode_t v) { return v->recycled; }
+int vnode_isinuse(vnode_t v, int c) { return v->use > c; }
+int vnode_isrecycled(vnode_t v) { return v->recycled || v->dead; }
 int vnode_recycle(vnode_t v) { v->recycled = 1; return 0; }
 int vnode_removefsref(vnode_t v) { (void)v; return 0; }
 void vnode_settag(vnode_t v, int t) { (void)v; (void)t; }
@@ -147,7 +165,7 @@ int vnode_iterate(mount_t mp, int flags, int (*cb)(struct vnode *, void *), void
 	(void)flags;
 	host_mtx_lock(vnlock); v = allvn; host_mtx_unlock(vnlock);
 	for (; v; v = v->next)
-		if (v->mp == mp && !v->recycled)
+		if (v->mp == mp && !v->recycled && !v->dead)
 			(void)cb(v, arg);
 	return 0;
 }
@@ -174,6 +192,7 @@ errno_t VNOP_IOCTL(vnode_t vp, u_long cmd, caddr_t data, int fflag, vfs_context_
 	switch (cmd) {
 	case DKIOCSYNCHRONIZECACHE: host_dev_flush(); return 0;
 	case DKIOCGETBLOCKSIZE: *(uint32_t *)data = DEVBS; return 0;
+	case DKIOCGETBLOCKCOUNT: *(uint64_t *)data = host_dev_size() / DEVBS; return 0;
 	case DKIOCISWRITABLE: *(uint32_t *)data = 1; return 0;
 	}
 	return ENOTTY;
@@ -186,6 +205,7 @@ struct buf {
 	uint32_t count, size;
 	char *data;
 	int flags, error, done, iobuf, invalid, busy, valid;
+	void *owner;
 	struct buf *next;
 	void *fsp;
 };
@@ -212,6 +232,7 @@ static struct buf *bc_get(daddr64_t blkno, int size)
 		}
 		if (!b->busy)
 			break;
+		if (b->owner == host_self()) host_die("deadlock: a buffer this thread already holds");
 		host_cv_wait_on(bmtx, b);
 	}
 	if ((int)b->size != size) {               // a different-size view of the same block: reread it
@@ -221,6 +242,7 @@ static struct buf *bc_get(daddr64_t blkno, int size)
 		b->valid = 0;
 	}
 	b->busy = 1;
+	b->owner = host_self();
 	b->flags = 0;
 	b->error = 0;
 	host_mtx_unlock(bmtx);
@@ -231,6 +253,7 @@ static void bc_rel(struct buf *b)
 	host_mtx_lock(bmtx);
 	if (b->invalid) { b->valid = 0; b->invalid = 0; }
 	b->busy = 0;
+	b->owner = NULL;
 	host_cv_wakeup(bmtx, b, 0);
 	host_mtx_unlock(bmtx);
 }
@@ -244,7 +267,11 @@ errno_t buf_meta_bread(vnode_t vp, daddr64_t blkno, int size, kauth_cred_t cred,
 	struct buf *b = bc_get(blkno, size);
 	(void)vp; (void)cred;
 	if (!b->valid) {
-		host_dev_read((unsigned long long)blkno * DEVBS, b->data, (unsigned)size);
+		if (host_dev_read((unsigned long long)blkno * DEVBS, b->data, (unsigned)size)) {
+			bc_rel(b);
+			*bpp = NULL;
+			return EIO;
+		}
 		b->valid = 1;
 	}
 	*bpp = b;
@@ -259,15 +286,30 @@ void buf_brelse(buf_t b)
 int kpi_fastzero;
 errno_t buf_bwrite(buf_t b)
 {
+	int e = 0;
 	if (kpi_fastzero && b->invalid)      // diagnosis only: zero-fill writes cost nothing
 		host_io_wait(host_io(1, (unsigned long long)b->blkno * DEVBS, b->data, b->count, 1));
 	else
-		host_dev_write((unsigned long long)b->blkno * DEVBS, b->data, b->count);
-	b->valid = 1;
+		e = host_dev_write((unsigned long long)b->blkno * DEVBS, b->data, b->count);
+	b->valid = e == 0;
 	bc_rel(b);
+	return e ? EIO : 0;
+}
+// the write reaches the device some time after the call returned, the buffer stays busy until then
+static int nasync;
+static void bawrite_main(void *arg)
+{
+	host_usleep(host_rand() % 30000);
+	(void)buf_bwrite(arg);
+	__atomic_sub_fetch(&nasync, 1, __ATOMIC_SEQ_CST);
+}
+errno_t buf_bawrite(buf_t b)
+{
+	__atomic_add_fetch(&nasync, 1, __ATOMIC_SEQ_CST);
+	b->owner = NULL;
+	(void)host_thread(bawrite_main, b);   // detached: never joined
 	return 0;
 }
-errno_t buf_bawrite(buf_t b) { return buf_bwrite(b); }
 void buf_markinvalid(buf_t b) { b->invalid = 1; }
 uintptr_t buf_dataptr(buf_t b) { return (uintptr_t)b->data; }
 daddr64_t buf_blkno(buf_t b) { return b->blkno; }
@@ -286,7 +328,7 @@ int kpi_fail_commit;
 errno_t buf_biowait(buf_t b)
 {
 	if (!b->fsp) host_die("biowait before strategy");
-	host_io_wait(b->fsp);
+	if (host_io_wait(b->fsp)) b->error = EIO;
 	b->fsp = NULL;
 	if (!(b->flags & B_READ)) __atomic_sub_fetch(&nstartwrite, 1, __ATOMIC_SEQ_CST);
 	return b->error;
@@ -316,8 +358,15 @@ off_t uio_offset(uio_t u) { return u->off; }
 user_ssize_t uio_resid(uio_t u) { return u->resid; }
 void uio_setoffset(uio_t u, off_t o) { u->off = o; }
 void uio_setresid(uio_t u, user_ssize_t r) { u->resid = r; }
+// E4H_MAPPED: every file is used as if a process had it mapped
+int kpi_mapped;
+int uio_isuserspace(uio_t u) { (void)u; return kpi_mapped; }
+uio_t uio_create(int n, off_t off, int seg, int rw) { (void)n; (void)seg; struct uio *u = host_malloc(sizeof(*u), 1); u->off = off; u->rw = rw; return u; }
+int uio_addiov(uio_t u, user_addr_t b, user_size_t n) { u->base = (char *)b; u->resid = (user_ssize_t)n; return 0; }
+void uio_free(uio_t u) { host_free(u); }
 int uiomove(const char *cp, int n, struct uio *u)
 {
+	not_locked("uiomove under em_fs_lock");
 	if (n > u->resid) n = (int)u->resid;
 	if (u->rw == UIO_READ) memcpy(u->base, cp, (size_t)n);
 	else memcpy((char *)cp, u->base, (size_t)n);
@@ -327,12 +376,11 @@ int uiomove(const char *cp, int n, struct uio *u)
 
 /* ---- UBC and cluster I/O: write-through, so no resident pages ---- */
 off_t ubc_getsize(vnode_t v) { return v->size; }
-int ubc_setsize(vnode_t v, off_t s) { v->size = s; return 1; }
+int ubc_setsize(vnode_t v, off_t s) { if (s < v->size) not_locked("ubc_setsize drops pages under em_fs_lock"); v->size = s; return 1; }
 int ubc_pages_resident(vnode_t v) { (void)v; return 0; }
-errno_t ubc_msync(vnode_t v, off_t a, off_t b, off_t *r, int f) { (void)v; (void)a; (void)b; (void)r; (void)f; return 0; }
+errno_t ubc_msync(vnode_t v, off_t a, off_t b, off_t *r, int f) { not_locked("ubc_msync under em_fs_lock"); (void)v; (void)a; (void)b; (void)r; (void)f; return 0; }
 kern_return_t ubc_upl_commit_range(upl_t u, upl_offset_t o, upl_size_t s, int f) { (void)u; (void)o; (void)s; (void)f; return 0; }
 
-static int (*find_op(vnode_t vp, struct vnodeop_desc *d))(void *);
 
 static int blockmap(vnode_t vp, off_t off, size_t sz, daddr64_t *bpn, size_t *run, int flags)
 {
@@ -340,26 +388,49 @@ static int blockmap(vnode_t vp, off_t off, size_t sz, daddr64_t *bpn, size_t *ru
 	    .a_size = sz, .a_bpn = bpn, .a_run = run, .a_poff = NULL, .a_flags = flags, .a_context = NULL };
 	return find_op(vp, &vnop_blockmap_desc)(&a);
 }
+// one page at a time, in as many pieces as its blocks need
+static int page_io(vnode_t vp, off_t bstart, char *blk, int write, off_t eof)
+{
+	uint32_t o = 0;
+	while (o < 4096 && bstart + o < eof) {
+		daddr64_t bpn = 0;
+		size_t run = 0;
+		int e = blockmap(vp, bstart + o, 4096 - o, &bpn, &run, write ? VNODE_WRITE : VNODE_READ);
+		if (e) return e;
+		if (run == 0) host_die("blockmap run of 0");
+		if (run > 4096 - o) run = 4096 - o;
+		if (bpn == -1 && write) host_die("write blockmap gave a hole");
+		if (bpn == -1) memset(blk + o, 0, run);
+		else if (host_io_wait(host_io(write, (unsigned long long)bpn * DEVBS, blk + o, (unsigned)run, 1))) return EIO;
+		o += (uint32_t)run;
+	}
+	return 0;
+}
+// E4H_FAULT=N: every Nth write finds an invalid user page after its first page
+int kpi_fault;
+static int nfault;
 int cluster_write(vnode_t vp, struct uio *u, off_t oldEOF, off_t newEOF, off_t headOff, off_t tailOff, int flags)
 {
 	char blk[4096];
-	(void)oldEOF; (void)newEOF; (void)headOff; (void)tailOff; (void)flags;
+	(void)headOff; (void)tailOff; (void)flags;
+	not_locked("cluster_write under em_fs_lock");
+	int faulty = kpi_fault && __atomic_add_fetch(&nfault, 1, __ATOMIC_RELAXED) % kpi_fault == 0, page = 0;
+	// IO_HEADZEROFILL: what lies between the old end and the write reads as zeros
 	while (u->resid > 0) {
 		off_t bstart = u->off & ~(off_t)4095;
-		uint32_t boff = (uint32_t)(u->off - bstart);
-		uint32_t n = 4096 - boff;
-		daddr64_t bpn = 0;
-		size_t run = 0;
+		uint32_t boff = (uint32_t)(u->off - bstart), n = 4096 - boff;
 		int e;
+		if (faulty && page++) return EFAULT;
 		if ((user_ssize_t)n > u->resid) n = (uint32_t)u->resid;
-		e = blockmap(vp, bstart, 4096, &bpn, &run, VNODE_WRITE);
-		if (e) return e;
-		if (bpn == -1) host_die("write blockmap gave a hole");
-		host_io_wait(host_io(0, (unsigned long long)bpn * DEVBS, blk, 4096, 1));
 		if (bstart >= oldEOF) memset(blk, 0, 4096);
-		else if (bstart + 4096 > oldEOF) memset(blk + (oldEOF - bstart), 0, (size_t)(bstart + 4096 - oldEOF));
+		else {
+			e = page_io(vp, bstart, blk, 0, bstart + 4096);
+			if (e) return e;
+			if (bstart + 4096 > oldEOF) memset(blk + (oldEOF - bstart), 0, (size_t)(bstart + 4096 - oldEOF));
+		}
 		memcpy(blk + boff, u->base, n);
-		host_io_wait(host_io(1, (unsigned long long)bpn * DEVBS, blk, 4096, 1));   // UBC absorbs the delay
+		e = page_io(vp, bstart, blk, 1, newEOF);   // UBC absorbs the delay
+		if (e) return e;
 		u->base += n; u->off += n; u->resid -= n;
 	}
 	return 0;
@@ -368,19 +439,15 @@ int cluster_read(vnode_t vp, struct uio *u, off_t filesize, int flags)
 {
 	char blk[4096];
 	(void)flags;
+	not_locked("cluster_read under em_fs_lock");
 	while (u->resid > 0 && u->off < filesize) {
 		off_t bstart = u->off & ~(off_t)4095;
-		uint32_t boff = (uint32_t)(u->off - bstart);
-		uint32_t n = 4096 - boff;
-		daddr64_t bpn = 0;
-		size_t run = 0;
+		uint32_t boff = (uint32_t)(u->off - bstart), n = 4096 - boff;
 		int e;
 		if ((user_ssize_t)n > u->resid) n = (uint32_t)u->resid;
 		if ((off_t)n > filesize - u->off) n = (uint32_t)(filesize - u->off);
-		e = blockmap(vp, bstart, 4096, &bpn, &run, VNODE_READ);
+		e = page_io(vp, bstart, blk, 0, bstart + 4096);
 		if (e) return e;
-		if (bpn == -1) memset(blk, 0, 4096);
-		else host_io_wait(host_io(0, (unsigned long long)bpn * DEVBS, blk, 4096, 1));
 		memcpy(u->base, blk + boff, n);
 		u->base += n; u->off += n; u->resid -= n;
 	}
@@ -389,11 +456,10 @@ int cluster_read(vnode_t vp, struct uio *u, off_t filesize, int flags)
 int cluster_pagein(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl) { (void)v; (void)u; (void)o; (void)f; (void)s; (void)fs; (void)fl; host_die("pagein"); return EIO; }
 int cluster_pageout(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl) { (void)v; (void)u; (void)o; (void)f; (void)s; (void)fs; (void)fl; host_die("pageout"); return EIO; }
 
-struct vnodeop_desc { const char *vdesc_name; };
 /* ---- op descriptors and the default ops the tables name ---- */
 #define D(n) struct vnodeop_desc vnop_##n##_desc = { .vdesc_name = #n };
 D(advlock) D(blktooff) D(blockmap) D(close) D(create) D(default) D(fsync) D(getattr) D(getxattr)
-D(inactive) D(ioctl) D(link) D(listxattr) D(lookup) D(mkdir) D(mknod) D(mmap) D(offtoblk) D(open)
+D(inactive) D(ioctl) D(link) D(listxattr) D(lookup) D(mkdir) D(mknod) D(mmap) D(mnomap) D(offtoblk) D(open)
 D(pagein) D(pageout) D(pathconf) D(read) D(readdir) D(readlink) D(reclaim) D(remove) D(removexattr)
 D(rename) D(renamex) D(revoke) D(rmdir) D(select) D(setattr) D(setxattr) D(strategy) D(symlink) D(write)
 #define S(n) int n(void *a) { (void)a; return ENOTSUP; }
@@ -419,23 +485,43 @@ static int (*find_op(vnode_t vp, struct vnodeop_desc *d))(void *)
 }
 
 /* ---- the workload ---- */
-static struct mount themount;
-static vnode_t rootvp;
+struct mount themount;
+vnode_t rootvp;
 
-static void vrele(vnode_t v)
+int kpi_reclaim_pct;
+// vnode_put: inactive and reclaim run with the last iocount still held, a lookup meanwhile waits for the reclaim
+void vrele(vnode_t v)
 {
-	int last;
-	host_mtx_lock(vnlock); last = --v->refs == 0; host_mtx_unlock(vnlock);
-	if (!last || v->isroot)
-		return;
-	{
+	host_mtx_lock(vnlock);
+	if (v->refs == 1 && !v->use) {
+		host_mtx_unlock(vnlock);
 		struct vnop_inactive_args a = { .a_desc = &vnop_inactive_desc, .a_vp = v };
 		(void)find_op(v, &vnop_inactive_desc)(&a);
+		host_mtx_lock(vnlock);
+		if (v->refs == 1 && !v->use && !v->isroot &&
+		    (v->recycled || (kpi_reclaim_pct && (int)(host_rand() % 100) < kpi_reclaim_pct))) {
+			struct vnop_reclaim_args r = { .a_desc = &vnop_reclaim_desc, .a_vp = v };
+			v->dying = 1;
+			host_mtx_unlock(vnlock);
+			(void)find_op(v, &vnop_reclaim_desc)(&r);
+			host_mtx_lock(vnlock);
+			v->dying = 0; v->dead = 1; v->vid = 0;
+			host_cv_wakeup(vnlock, v, 0);
+		}
 	}
-	if (v->recycled) {
-		struct vnop_reclaim_args a = { .a_desc = &vnop_reclaim_desc, .a_vp = v };
-		(void)find_op(v, &vnop_reclaim_desc)(&a);
-	}
+	v->refs--;
+	host_mtx_unlock(vnlock);
+}
+// vrele runs inactive for every vnode nobody has open, so there is nothing to remember here
+errno_t vnode_ref(vnode_t v) { (void)v; return 0; }
+void vnode_rele(vnode_t v) { (void)v; }
+void x_open(vnode_t v) { host_mtx_lock(vnlock); v->use++; host_mtx_unlock(vnlock); }
+// the caller keeps its iocount
+void x_close(vnode_t v)
+{
+	struct vnop_close_args a = { .a_desc = &vnop_close_desc, .a_vp = v, .a_fflag = FWRITE };
+	(void)find_op(v, &vnop_close_desc)(&a);
+	host_mtx_lock(vnlock); v->use--; host_mtx_unlock(vnlock);
 }
 static void cn_init(struct componentname *cn, const char *name, int op)
 {
@@ -446,7 +532,7 @@ static void cn_init(struct componentname *cn, const char *name, int op)
 	cn->cn_namelen = (int)strlen(name);
 	cn->cn_pnlen = cn->cn_namelen + 1;
 }
-static int x_lookup(vnode_t dvp, const char *name, vnode_t *vpp)
+int x_lookup(vnode_t dvp, const char *name, vnode_t *vpp)
 {
 	struct componentname cn;
 	struct vnop_lookup_args a = { .a_desc = &vnop_lookup_desc, .a_dvp = dvp, .a_vpp = vpp, .a_cnp = &cn };
@@ -454,7 +540,8 @@ static int x_lookup(vnode_t dvp, const char *name, vnode_t *vpp)
 	*vpp = NULL;
 	return find_op(dvp, &vnop_lookup_desc)(&a);
 }
-static int x_create(vnode_t dvp, const char *name, int dir, vnode_t *vpp)
+static __thread unsigned kpi_uid;
+int x_create(vnode_t dvp, const char *name, int dir, vnode_t *vpp)
 {
 	struct componentname cn;
 	struct vnode_attr va;
@@ -463,6 +550,7 @@ static int x_create(vnode_t dvp, const char *name, int dir, vnode_t *vpp)
 	VATTR_INIT(&va);
 	VATTR_SET(&va, va_type, dir ? VDIR : VREG);
 	VATTR_SET(&va, va_mode, dir ? 0755 : 0644);
+	if (kpi_uid) VATTR_SET(&va, va_uid, kpi_uid);
 	if (dir) {
 		struct vnop_mkdir_args a = { .a_desc = &vnop_mkdir_desc, .a_dvp = dvp, .a_vpp = vpp, .a_cnp = &cn, .a_vap = &va };
 		e = find_op(dvp, &vnop_mkdir_desc)(&a);
@@ -472,46 +560,31 @@ static int x_create(vnode_t dvp, const char *name, int dir, vnode_t *vpp)
 	}
 	return e;
 }
-static int x_write(vnode_t vp, off_t off, const void *data, int len)
+static void set_mapped(vnode_t vp)
+{
+	struct vnop_mmap_args a = { .a_desc = &vnop_mmap_desc, .a_vp = vp };
+	if (kpi_mapped) (void)find_op(vp, &vnop_mmap_desc)(&a);
+}
+int x_write(vnode_t vp, off_t off, const void *data, int len)
 {
 	struct uio u = { (char *)data, off, len, UIO_WRITE };
 	struct vnop_write_args a = { .a_desc = &vnop_write_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
+	set_mapped(vp);
 	return find_op(vp, &vnop_write_desc)(&a);
 }
-static int x_fsync(vnode_t vp)
+int x_fsync(vnode_t vp)
 {
 	struct vnop_fsync_args a = { .a_desc = &vnop_fsync_desc, .a_vp = vp, .a_waitfor = MNT_WAIT };
 	return find_op(vp, &vnop_fsync_desc)(&a);
 }
-static int x_remove(vnode_t dvp, const char *name)
+int x_symlink_id(vnode_t dvp, const char *name, const char *target, unsigned uid)
 {
-	struct componentname cn;
-	vnode_t vp;
-	int e = x_lookup(dvp, name, &vp);
-	if (e) return e;
-	cn_init(&cn, name, DELETE);
-	{
-		struct vnop_remove_args a = { .a_desc = &vnop_remove_desc, .a_dvp = dvp, .a_vp = vp, .a_cnp = &cn };
-		e = find_op(dvp, &vnop_remove_desc)(&a);
-	}
-	vrele(vp);
+	kpi_uid = uid;
+	int e = x_symlink(dvp, name, target);
+	kpi_uid = 0;
 	return e;
 }
-static int x_rmdir(vnode_t dvp, const char *name)
-{
-	struct componentname cn;
-	vnode_t vp;
-	int e = x_lookup(dvp, name, &vp);
-	if (e) return e;
-	cn_init(&cn, name, DELETE);
-	{
-		struct vnop_rmdir_args a = { .a_desc = &vnop_rmdir_desc, .a_dvp = dvp, .a_vp = vp, .a_cnp = &cn };
-		e = find_op(dvp, &vnop_rmdir_desc)(&a);
-	}
-	vrele(vp);
-	return e;
-}
-static int x_symlink(vnode_t dvp, const char *name, const char *target)
+int x_symlink(vnode_t dvp, const char *name, const char *target)
 {
 	struct componentname cn;
 	struct vnode_attr va;
@@ -519,6 +592,7 @@ static int x_symlink(vnode_t dvp, const char *name, const char *target)
 	int e;
 	cn_init(&cn, name, CREATE);
 	VATTR_INIT(&va);
+	if (kpi_uid) VATTR_SET(&va, va_uid, kpi_uid);
 	{
 		struct vnop_symlink_args a = { .a_desc = &vnop_symlink_desc, .a_dvp = dvp, .a_vpp = &vp, .a_cnp = &cn,
 		    .a_vap = &va, .a_target = (char *)target };
@@ -527,7 +601,7 @@ static int x_symlink(vnode_t dvp, const char *name, const char *target)
 	if (e == 0) vrele(vp);
 	return e;
 }
-static int x_setsize(vnode_t vp, uint64_t size)
+int x_setsize(vnode_t vp, uint64_t size)
 {
 	struct vnode_attr va;
 	struct vnop_setattr_args a = { .a_desc = &vnop_setattr_desc, .a_vp = vp, .a_vap = &va };
@@ -535,38 +609,168 @@ static int x_setsize(vnode_t vp, uint64_t size)
 	VATTR_SET(&va, va_data_size, size);
 	return find_op(vp, &vnop_setattr_desc)(&a);
 }
-static int x_setxattr(vnode_t vp, const char *name, const void *data, int len)
+int x_setxattr(vnode_t vp, const char *name, const void *data, int len)
 {
 	struct uio u = { (char *)data, 0, len, UIO_WRITE };
 	struct vnop_setxattr_args a = { .a_desc = &vnop_setxattr_desc, .a_vp = vp, .a_name = name, .a_uio = &u };
 	return find_op(vp, &vnop_setxattr_desc)(&a);
 }
 // a whole write, a short one counts as out of space
-static int x_writeall(vnode_t vp, off_t off, const void *data, int len)
+int x_writeall(vnode_t vp, off_t off, const void *data, int len)
 {
 	struct uio u = { (char *)data, off, len, UIO_WRITE };
 	struct vnop_write_args a = { .a_desc = &vnop_write_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
+	set_mapped(vp);
 	int e = find_op(vp, &vnop_write_desc)(&a);
 	return e ? e : u.resid ? ENOSPC : 0;
 }
-static int x_rename(vnode_t dvp, const char *from, const char *to)
+int x_create_id(vnode_t dvp, const char *name, int dir, unsigned uid, vnode_t *vpp)
+{
+	kpi_uid = uid;
+	int e = x_create(dvp, name, dir, vpp);
+	kpi_uid = 0;
+	return e;
+}
+int x_append(vnode_t vp, const void *data, int len)
+{
+	struct uio u = { (char *)data, 0, len, UIO_WRITE };
+	struct vnop_write_args a = { .a_desc = &vnop_write_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = IO_APPEND };
+	set_mapped(vp);
+	int e = find_op(vp, &vnop_write_desc)(&a);
+	return e ? e : u.resid ? ENOSPC : 0;
+}
+int x_read(vnode_t vp, off_t off, void *data, int len, int *got)
+{
+	struct uio u = { data, off, len, UIO_READ };
+	struct vnop_read_args a = { .a_desc = &vnop_read_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
+	set_mapped(vp);
+	int e = find_op(vp, &vnop_read_desc)(&a);
+	if (got) *got = len - (int)u.resid;
+	return e;
+}
+// the vnode was looked up earlier, so another thread may have changed the name meanwhile, as in xnu
+int x_removevp(vnode_t dvp, vnode_t vp, const char *name)
+{
+	struct componentname cn;
+	struct vnop_remove_args a = { .a_desc = &vnop_remove_desc, .a_dvp = dvp, .a_vp = vp, .a_cnp = &cn };
+	cn_init(&cn, name, DELETE);
+	return find_op(dvp, &vnop_remove_desc)(&a);
+}
+int x_rmdirvp(vnode_t dvp, vnode_t vp, const char *name)
+{
+	struct componentname cn;
+	struct vnop_rmdir_args a = { .a_desc = &vnop_rmdir_desc, .a_dvp = dvp, .a_vp = vp, .a_cnp = &cn };
+	cn_init(&cn, name, DELETE);
+	return find_op(dvp, &vnop_rmdir_desc)(&a);
+}
+int x_remove(vnode_t dvp, const char *name)
+{
+	vnode_t vp;
+	int e = x_lookup(dvp, name, &vp);
+	if (e) return e;
+	e = x_removevp(dvp, vp, name);
+	vrele(vp);
+	return e;
+}
+int x_rmdir(vnode_t dvp, const char *name)
+{
+	vnode_t vp;
+	int e = x_lookup(dvp, name, &vp);
+	if (e) return e;
+	e = x_rmdirvp(dvp, vp, name);
+	vrele(vp);
+	return e;
+}
+int x_renamevp(vnode_t fdvp, vnode_t fvp, const char *from, vnode_t tdvp, vnode_t tvp, const char *to)
 {
 	struct componentname fc, tc;
-	vnode_t fvp, tvp = NULL;
-	int e = x_lookup(dvp, from, &fvp);
-	if (e) return e;
-	if (x_lookup(dvp, to, &tvp) != 0) tvp = NULL;
+	struct vnop_rename_args a = { .a_desc = &vnop_rename_desc, .a_fdvp = fdvp, .a_fvp = fvp, .a_fcnp = &fc,
+	    .a_tdvp = tdvp, .a_tvp = tvp, .a_tcnp = &tc };
 	cn_init(&fc, from, DELETE); cn_init(&tc, to, RENAME);
-	{
-		struct vnop_rename_args a = { .a_desc = &vnop_rename_desc, .a_fdvp = dvp, .a_fvp = fvp, .a_fcnp = &fc,
-		    .a_tdvp = dvp, .a_tvp = tvp, .a_tcnp = &tc };
-		e = find_op(dvp, &vnop_rename_desc)(&a);
-	}
+	return find_op(fdvp, &vnop_rename_desc)(&a);
+}
+static int rename_once(vnode_t fdvp, const char *from, vnode_t tdvp, const char *to)
+{
+	vnode_t fvp, tvp = NULL;
+	int e = x_lookup(fdvp, from, &fvp);
+	if (e) return e;
+	if (x_lookup(tdvp, to, &tvp) != 0) tvp = NULL;
+	// the VFS answers these before the file system sees them
+	if (tvp && (vnode_isdir(fvp) != vnode_isdir(tvp))) e = vnode_isdir(tvp) ? EISDIR : ENOTDIR;
+	else if (fvp != tvp) e = x_renamevp(fdvp, fvp, from, tdvp, tvp, to);
 	vrele(fvp);
 	if (tvp) vrele(tvp);
 	return e;
 }
-static int x_getattr(vnode_t vp)
+int x_rename2(vnode_t fdvp, const char *from, vnode_t tdvp, const char *to)
+{
+	int e, n = 0;
+	do e = rename_once(fdvp, from, tdvp, to); while (e == -5 && ++n < 1024);  // as renameat does
+	return e == -5 ? ENOENT : e;
+}
+int x_rename(vnode_t dvp, const char *from, const char *to) { return x_rename2(dvp, from, dvp, to); }
+int x_link(vnode_t vp, vnode_t dvp, const char *name)
+{
+	struct componentname cn;
+	struct vnop_link_args a = { .a_desc = &vnop_link_desc, .a_vp = vp, .a_tdvp = dvp, .a_cnp = &cn };
+	cn_init(&cn, name, CREATE);
+	return find_op(vp, &vnop_link_desc)(&a);
+}
+int x_readlink(vnode_t vp, char *buf, int cap, int *got)
+{
+	struct uio u = { buf, 0, cap, UIO_READ };
+	struct vnop_readlink_args a = { .a_desc = &vnop_readlink_desc, .a_vp = vp, .a_uio = &u };
+	int e = find_op(vp, &vnop_readlink_desc)(&a);
+	*got = cap - (int)u.resid;
+	return e;
+}
+int x_getxattr(vnode_t vp, const char *name, void *data, int cap, int *got)
+{
+	struct uio u = { data, 0, cap, UIO_READ };
+	size_t sz = 0;
+	struct vnop_getxattr_args a = { .a_desc = &vnop_getxattr_desc, .a_vp = vp, .a_name = name, .a_uio = &u, .a_size = &sz };
+	int e = find_op(vp, &vnop_getxattr_desc)(&a);
+	*got = cap - (int)u.resid;
+	return e;
+}
+int x_removexattr(vnode_t vp, const char *name)
+{
+	struct vnop_removexattr_args a = { .a_desc = &vnop_removexattr_desc, .a_vp = vp, .a_name = name };
+	return find_op(vp, &vnop_removexattr_desc)(&a);
+}
+int x_listxattr(vnode_t vp, char *buf, int cap, int *got)
+{
+	struct uio u = { buf, 0, cap, UIO_READ };
+	size_t sz = 0;
+	struct vnop_listxattr_args a = { .a_desc = &vnop_listxattr_desc, .a_vp = vp, .a_uio = &u, .a_size = &sz };
+	int e = find_op(vp, &vnop_listxattr_desc)(&a);
+	*got = cap - (int)u.resid;
+	return e;
+}
+int x_readdir(vnode_t dvp, off_t *off, char *buf, int cap, int *got, int *eof)
+{
+	struct uio u = { buf, *off, cap, UIO_READ };
+	int n = 0;
+	struct vnop_readdir_args a = { .a_desc = &vnop_readdir_desc, .a_vp = dvp, .a_uio = &u, .a_eofflag = eof, .a_numdirent = &n };
+	int e = find_op(dvp, &vnop_readdir_desc)(&a);
+	*got = cap - (int)u.resid;
+	*off = u.off;
+	return e;
+}
+int x_stat(vnode_t vp, uint64_t *size, uint32_t *nlink, unsigned *uid)
+{
+	struct vnode_attr va;
+	struct vnop_getattr_args a = { .a_desc = &vnop_getattr_desc, .a_vp = vp, .a_vap = &va };
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_data_size);
+	VATTR_WANTED(&va, va_nlink);
+	VATTR_WANTED(&va, va_uid);
+	int e = find_op(vp, &vnop_getattr_desc)(&a);
+	*size = va.va_data_size; *nlink = (uint32_t)va.va_nlink; *uid = va.va_uid;
+	return e;
+}
+int x_type(vnode_t vp) { return vp->type; }
+int x_getattr(vnode_t vp)
 {
 	struct vnode_attr va;
 	struct vnop_getattr_args a = { .a_desc = &vnop_getattr_desc, .a_vp = vp, .a_vap = &va };
@@ -578,17 +782,16 @@ static int x_getattr(vnode_t vp)
 }
 
 // deterministic file content for name/seed
-static void fill(char *buf, int len, unsigned seed)
+void fill(char *buf, int len, unsigned seed)
 {
 	int i;
 	for (i = 0; i < len; i++) { seed = seed * 1103515245u + 12345u; buf[i] = (char)('a' + (seed >> 16) % 26); }
 }
 
 static int stop_flag;
-static int nops_per_writer = 1500;
-static int nwriters = 2;
+int nops_per_writer = 1500;
+int nwriters = 2;
 
-struct wargs { int id; vnode_t dir; };
 static void writer(void *arg)
 {
 	struct wargs *w = arg;
@@ -640,12 +843,12 @@ static void writer(void *arg)
 static int nospc_seen;
 #define RU_FILES 10
 #define RU_MAX   (96 * 1024)
-static void ru_check(int e, const char *what)
+void ru_check(int e, const char *what)
 {
 	if (e == ENOSPC) { __atomic_add_fetch(&nospc_seen, 1, __ATOMIC_RELAXED); return; }
 	if (e) { kprintf("reuse: %s failed %d\n", what, e); host_die(what); }
 }
-static void ru_marker(const char *how, int id, const char *name, const void *data, int len)
+void ru_marker(const char *how, int id, const char *name, const void *data, int len)
 {
 	char mk[128];
 	snprintf(mk, sizeof(mk), "%s/w%d/%s", how, id, name);
@@ -782,12 +985,6 @@ static void reuse_writer(void *arg)
 	for (i = 0; i < RU_FILES + 4; i++) host_free(kept[i]);
 	host_free(buf);
 }
-static int x_read(vnode_t vp, off_t off, void *data, int len)
-{
-	struct uio u = { data, off, len, UIO_READ };
-	struct vnop_read_args a = { .a_desc = &vnop_read_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
-	return find_op(vp, &vnop_read_desc)(&a);
-}
 /* E4H_LOAD=split: a file of single block extents, filled in from its end until the disk is full, must
  * still have every block that was written. ops is how many blocks are free when it starts */
 static void split_load(vnode_t dir, int nfree)
@@ -819,7 +1016,7 @@ static void split_load(vnode_t dir, int nfree)
 	for (i = 1500; i > last; i--) {
 		fill(want, 4096, (unsigned)i);
 		memset(got, 0, sizeof(got));
-		if (x_read(vp, (off_t)i * 2 * 4096, got, 4096) || memcmp(got, want, 4096)) bad++;
+		if (x_read(vp, (off_t)i * 2 * 4096, got, 4096, NULL) || memcmp(got, want, 4096)) bad++;
 	}
 	host_stat("SPLIT blocks written", (unsigned long long)(1500 - last));
 	host_stat("SPLIT blocks lost", (unsigned long long)bad);
@@ -860,6 +1057,47 @@ static void churn_load(vnode_t dir, int rounds)
 	host_stat("CHURN writes that did not fit", (unsigned long long)failed);
 	host_stat("CHURN ms", (host_now_us() - t0) / 1000);
 	host_free(buf);
+}
+/* E4H_LOAD=links: a link that is always replaced by a rename, between trees that come and go. After any
+ * crash it must still be there and name one of its targets, marker "@/path" says from when on */
+static void links_writer(void *arg)
+{
+	struct wargs *w = arg;
+	char target[80], name[32], buf[4096];
+	vnode_t sub, vp;
+	int r, i;
+
+	for (r = 0; r < nops_per_writer; r++) {
+		snprintf(target, sizeof(target), "/nix/store/%032d-puredarwin-system-0.1", r);
+		ru_check(x_symlink(w->dir, "new", target), "symlink");
+		ru_check(x_rename(w->dir, "new", "cur"), "rename link");
+		if (r == 0) {
+			(void)x_fsync(w->dir);
+			ru_marker("@", w->id, "cur", NULL, 0);
+		}
+		snprintf(name, sizeof(name), "s%d", r);
+		ru_check(x_create(w->dir, name, 1, &sub), "mkdir");
+		for (i = 0; i < 3; i++) {
+			char c[8];
+			snprintf(c, sizeof(c), "%d", i);
+			ru_check(x_create(sub, c, i < 2, &vp), "create");
+			if (i == 2) {
+				fill(buf, sizeof(buf), (unsigned)r);
+				ru_check(x_writeall(vp, 0, buf, sizeof(buf)), "write");
+			}
+			vrele(vp);
+		}
+		if (r % 5 == w->id % 5)
+			(void)x_fsync(w->dir);
+		for (i = 0; i < 3; i++) {
+			char c[8];
+			snprintf(c, sizeof(c), "%d", i);
+			ru_check(i < 2 ? x_rmdir(sub, c) : x_remove(sub, c), "remove");
+		}
+		vrele(sub);
+		ru_check(x_rmdir(w->dir, name), "rmdir");
+		if (host_rand() % 8 == 0) host_usleep(host_rand() % 20000);
+	}
 }
 // ballast until pct percent of the disk is used
 static void ru_ballast(vnode_t dir, int pct)
@@ -924,21 +1162,29 @@ static int do_mount(void)
 int kpi_load, kpi_full_pct;
 int kpi_run(int mode, int writers, int ops)
 {
-	struct wargs w[8];
+	struct wargs w[24];
 	vnode_t pdir = NULL, vp;
 	int i, e;
 	char name[16];
 
 	e = do_mount();
 	if (e) { kprintf("mount failed %d\n", e); return e; }
+	if (mode == 4) {                          // model_verify, then a clean unmount
+		i = model_verify(writers);
+		while (__atomic_load_n(&nasync, __ATOMIC_SEQ_CST))
+			host_usleep(1000);
+		e = ext4_vfsops.vfs_unmount(&themount, 0, NULL);
+		return i ? i : e;
+	}
 	if (mode == 1) {                          // replay check: mount (replays), unmount clean
 		return ext4_vfsops.vfs_unmount(&themount, 0, NULL);
 	}
 	nwriters = writers; nops_per_writer = ops;
 	for (i = 0; i < nwriters; i++) {
 		snprintf(name, sizeof(name), "w%d", i);
-		if (x_create(rootvp, name, 1, &w[i].dir)) host_die("mkdir w");
 		w[i].id = i;
+		if ((kpi_load == 6 || kpi_load == 8) && i) { w[i].dir = w[0].dir; continue; }   // the race load shares one directory
+		if (x_create(rootvp, name, 1, &w[i].dir)) host_die("mkdir w");
 	}
 	if (x_create(rootvp, "probe", 1, &pdir)) host_die("mkdir probe");
 	if (x_create(pdir, "p", 0, &vp)) host_die("create p");
@@ -949,10 +1195,12 @@ int kpi_run(int mode, int writers, int ops)
 		split_load(w[0].dir, ops);
 	else if (kpi_load == 3)
 		churn_load(w[0].dir, ops);
+	else if (kpi_load == 7)
+		append_load(w[0].dir, 6);
 	else {
-		void *wt[8], *pt, *st;
+		void *wt[24], *pt, *st;
 		for (i = 0; i < nwriters; i++)
-			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : writer, &w[i]);
+			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : kpi_load == 4 ? links_writer : kpi_load == 5 ? model_writer : kpi_load == 6 ? race_writer : kpi_load == 8 ? names_writer : writer, &w[i]);
 		pt = host_thread(prober, pdir);
 		st = host_thread(syncer, NULL);
 		for (i = 0; i < nwriters; i++)
@@ -960,6 +1208,7 @@ int kpi_run(int mode, int writers, int ops)
 		stop_flag = 1;
 		host_join(pt);
 		host_join(st);
+		if (kpi_load == 8) names_result(w[0].dir);
 	}
 	if (nospc_seen)
 		host_stat("ENOSPC", (unsigned long long)nospc_seen);
@@ -967,8 +1216,15 @@ int kpi_run(int mode, int writers, int ops)
 		struct ext4mount *emp = vfs_fsprivate(&themount);
 		host_stat("COMMITS", emp->em_stats.jnl_commits);
 	}
+	while (__atomic_load_n(&nasync, __ATOMIC_SEQ_CST))
+		host_usleep(1000);
 	host_marker("#end-of-load", "", 0);
+	for (i = 0; mode == 2 && kpi_load >= 5 && i < nwriters; i++)
+		if (kpi_load == 5 || i == 0) vrele(w[i].dir);
 	if (mode == 2)                            // clean unmount at the end
 		return ext4_vfsops.vfs_unmount(&themount, 0, NULL);
 	return 0;
 }
+
+// the kext's assertions
+void panic(const char *f, ...) { char b[256]; va_list ap; va_start(ap, f); vsnprintf(b, sizeof(b), f, ap); va_end(ap); host_die(b); __builtin_unreachable(); }

@@ -4,6 +4,7 @@
 void *host_malloc(unsigned long n, int zero);
 void  host_free(void *p);
 void  host_log(const char *fmt, __builtin_va_list ap);
+void  host_print(const char *msg);
 void  host_die(const char *msg);
 unsigned long long host_now_us(void);
 void  host_usleep(unsigned us);
@@ -25,13 +26,16 @@ void *host_thread(void (*fn)(void *), void *arg);
 void  host_join(void *t);
 void  host_thread_exit(void);
 /* device */
-void  host_dev_read(unsigned long long off, void *buf, unsigned len);
-void  host_dev_write(unsigned long long off, const void *buf, unsigned len);
+int   host_dev_read(unsigned long long off, void *buf, unsigned len);
+int   host_dev_write(unsigned long long off, const void *buf, unsigned len);
 void  host_dev_flush(void);
 void *host_io(int kind, unsigned long long off, void *buf, unsigned len, int fast);
-void  host_io_wait(void *r);
+int   host_io_wait(void *r);       /* nonzero: past the end of the device */
+unsigned long long host_dev_size(void);
 void  host_marker(const char *name, const void *data, unsigned len);
 void  host_stat(const char *name, unsigned long long v);
 void  host_lat(int op, unsigned long long us);
 unsigned host_rand(void);
+/* the model load's history, from the event log: e4h verify */
+int   host_history(int i, const char **name, const void **data, unsigned *len);
 #endif
