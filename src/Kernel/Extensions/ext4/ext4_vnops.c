@@ -1238,7 +1238,7 @@ ext4_drop_inode(struct ext4node *ep)
 
 	ep->e_raw.i_links_count = le16(links);
 	if (links > 0) {
-		ext4_touch_inode(&ep->e_raw);
+		ext4_touch_ctime(&ep->e_raw);
 		return ext4_write_inode(ep->e_mount, ep->e_ino, &ep->e_raw);
 	}
 
@@ -2401,7 +2401,7 @@ ext4_vnop_link_impl(struct vnop_link_args *ap)
 		return error;
 
 	ep->e_raw.i_links_count = le16((uint16_t)(links + 1));
-	ext4_touch_inode(&ep->e_raw);
+	ext4_touch_ctime(&ep->e_raw);
 	error = ext4_write_inode(ep->e_mount, ep->e_ino, &ep->e_raw);
 	if (error) {
 		(void)ext4_dir_remove(tdp, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen,
