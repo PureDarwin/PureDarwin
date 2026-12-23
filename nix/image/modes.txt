@@ -1,0 +1,21 @@
+# modes.txt - the modes the store drops, "path mode [uid:gid]" per line, a path may be a glob: the image's staging
+# step sets them on a copied root, activate on a store root every time it runs
+# the shared temporary directories, sticky and world-writable
+private/tmp 1777
+private/var/tmp 1777
+private/tmp/.X11-unix 1777
+# the per-user folders confstr hands out: libSystem's dirhelper runs in each process, so the shared parent is
+# sticky and world-writable like /tmp and each user makes their own
+private/var/folders/pd 1777
+# dbus-daemon writes its pidfile and socket here after dropping to messagebus, see perms.sh
+private/var/run/dbus 1777
+private/var/root 700
+etc/services 444
+etc/protocols 444
+# the account files hold password hashes
+etc/master.passwd 600
+private/var/db/dslocal/nodes/Default/users/*.plist 600
+etc/sudoers 440
+etc/sudoers.d/* 440
+# root:admin 0755, see ownership.sh
+Applications 755 0:80

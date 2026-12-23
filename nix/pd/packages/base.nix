@@ -380,6 +380,9 @@
   pdbless = callPackage ../../pkgs/base/pdbless.nix {
     appleSdk = pkgs.appleSdk;
   };
+  pdUpdateHelper = callPackage ../../pkgs/base/pd-update-helper.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   pmset = callPackage ../../pkgs/base/pmset.nix {
     appleSdk = pkgs.appleSdk;
   };

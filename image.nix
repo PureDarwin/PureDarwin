@@ -58,8 +58,17 @@
 , pdSourceRevision ? "unknown"
 # 4096 for disks read in 4 KiB blocks, Apple's NVMe: the GPT is rewritten for them once the image is written
 , gptBlockSize ? 512
-# put the system tree in /nix/store and reach the Apple paths through /run/current-system
-, nixStore ? false
+# the Nix the system itself runs, for pd-update. Images built with one get the store layout by default
+, systemNix ? null
+# pdbless and pdupdatehelper, what pd-update puts the boot files on the ESP with
+, updateTools ? [ ]
+# put the system tree in /nix/store and reach the Apple paths through /run/current-system, so pd-update can switch
+# generations. The default for every image that has a Nix to update with and a disk to keep generations on: not a
+# ramdisk or netboot system, not a rootfs tarball, and an ext4 root (the HFS+ and APFS roots ignore letter case, and
+# store paths hold files whose names differ only by it)
+, nixStore ? systemNix != null && !useRamdisk && !netbootOnly && !rootfsTarball && rootFsType == "ext4"
+# the release stream a store-layout system follows for pd-update, the streams are in /etc/pd-update.conf
+, updateChannel ? "unstable"
 # public keys for root's ssh login, to drive a guest without a password
 , rootAuthorizedKeys ? [ ]
 # bundle ids pdkext starts at boot, a non-empty list also ships the KC's aux.kc
@@ -87,19 +96,34 @@ assert grubProtocol == "multiboot2" || grubProtocol == "linux";
 # Both occupy the gap between the GPT entries and the ESP
 assert legacyBoot == null || grubMultiboot == null;
 assert rootFsType == "ext4" || rootFsType == "hfs" || rootFsType == "apfs";
-assert sharedCache -> (pdCacheBuilder != null && !nixStore);
+assert sharedCache -> pdCacheBuilder != null;
 assert rootFsType == "hfs" -> (hfsprogs != null && libdmg-hfsplus != null);
 assert rootFsType == "apfs" -> (apfsprogs != null && libapfsrw != null);
-assert nixStore -> !useRamdisk;
+# a ramdisk's store is only there to be installed from, pdinstall copies the live system to a disk
+assert nixStore && useRamdisk -> xnuLoader != null;
+assert nixStore -> updateTools != [ ];
 # the login window logs in the first person, so there has to be one
 assert autoLogin -> defaultUser != null;
 
 let
 
+  # a store-layout system also carries pd-update, which switches it to another generation, with its tools
+  pdUpdate = callPackage ./nix/pkgs/base/pd-update { };
+  # and its auxiliary KC in the tree, where it moves with the kernel it was linked against
+  auxKc = runCommand "puredarwin-aux-kc" { } "install -Dm644 ${kc}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc";
+  systemPackages = lib.unique (extraPackages ++ lib.optionals nixStore ([ pdUpdate ] ++ updateTools
+    ++ lib.optional (systemNix != null) systemNix ++ lib.optional (auxLoad != [ ]) auxKc));
+  # the kernel collection alone, the auxiliary one beside it is in the tree
+  bootKernel = runCommand "puredarwin-boot-kernel" { } "install -Dm444 ${kc}/kernel $out/kernel";
+  # xnu-loader's directory for each firmware, the main one first
+  loaders = [ { loader = xnuLoader; inherit efiBinary; } ] ++ extraLoaders;
+  # the image file name without puredarwin- and .img, as store-minimal
+  flavour = lib.removePrefix "puredarwin-" (lib.removeSuffix ".img" imageFileName);
+
   # /usr/share/licenses and the GPL source bundle, from the packages the image carries
   licenceSet = callPackage ./nix/licences {
-    packages = [ baseSystem ] ++ extraPackages;
-    name = lib.removePrefix "puredarwin-" (lib.removeSuffix ".img" imageFileName);
+    packages = [ baseSystem ] ++ systemPackages;
+    name = flavour;
     version = pdRelease.release;
   };
 
@@ -125,7 +149,7 @@ let
     dontUnpack = true;
     dontFixup = true;
     PD_BASE_SYSTEM = baseSystem;
-    PD_EXTRA_PACKAGES = words (map toString extraPackages);
+    PD_EXTRA_PACKAGES = words (map toString systemPackages);
     PD_LICENCES = licenceSet.licences;
     PD_GLIB_DEV = glib.dev;
     PD_APPLE_SDK = appleSdk;
@@ -154,6 +178,8 @@ let
       . ${./nix/image/clt.sh}
       . ${./nix/image/perms.sh}
     '' + lib.optionalString nixStore ''
+      # launchctl runs it before the system daemons load, it switches to the generation the loader booted
+      install -m 555 ${./nix/image/rc.server} "$staging/etc/rc.server"
       ${perl}/bin/perl ${./nix/image/strip-store-paths.pl} "$staging"
     '' + ''
       runHook postInstall
@@ -162,12 +188,39 @@ let
     # a password lands in the Nix store either way, see defaultUser
     PD_USER_PASSWORD = defaultUser.password;
   });
-  # the system closure, NixOS-shaped: sw/ is the tree, the version file sits beside it
-  system = runCommand "puredarwin-system-0.1" { } ''
+  # the dyld shared cache over this tree's libraries. A generation of its own, so a switch moves the cache with
+  # the dylibs it was built from
+  systemCache = runCommand "puredarwin-dyld-cache-0.1" { PD_CACHE_BUILDER = pdCacheBuilder; } ''
+    . ${./nix/image/shared-cache.sh}
+    build_shared_cache ${systemTree} $out
+  '';
+  # the system closure, NixOS-shaped: sw/ is the tree, activate makes it the running generation (the image
+  # build runs it too), channel and flavour pick the stream index pd-update reads, dyld/ is the shared cache
+  system = runCommand "puredarwin-system-0.1" { } (''
     mkdir $out
     ln -s ${systemTree} $out/sw
+  '' + lib.optionalString sharedCache ''
+    ln -s ${systemCache}/System/Library/dyld $out/dyld
+  '' + ''
     echo 0.1 > $out/puredarwin-version
-  '';
+    echo ${updateChannel} > $out/channel
+    echo ${flavour} > $out/flavour
+    substitute ${./nix/image/activate.sh} $out/activate --subst-var-by system $out
+    cp ${./nix/image/setuid.txt} $out/setuid
+    cp ${./nix/image/modes.txt} $out/modes
+    chmod 555 $out/activate
+  '' + lib.optionalString (xnuLoader != null) ''
+    # what install-boot puts on the ESP
+    mkdir $out/loader
+    echo ${efiBinary} > $out/loader/main
+    ${lib.concatMapStrings (e: ''
+      ln -s ${e.loader}/img/EFI/BOOT/${e.efiBinary} $out/loader/${e.efiBinary}
+    '') loaders}
+    ln -s ${bootKernel}/kernel $out/kernel
+    printf '%s' ${lib.escapeShellArg bootArgs} > $out/boot-args
+    substitute ${./nix/image/install-boot.sh} $out/install-boot --subst-var-by system $out
+    chmod 555 $out/install-boot
+  '');
 
   systemClosure = closureInfo { rootPaths = [ system ]; };
 
@@ -190,7 +243,8 @@ stdenv.mkDerivation ({
   PD_XNU_LOADER = if xnuLoader != null then "${xnuLoader}" else "";
   PD_EFI_BINARY = efiBinary;
   PD_EXTRA_LOADERS = words (map (e: "${e.loader}:${e.efiBinary}") extraLoaders);
-  PD_BOOT_ARGS = bootArgs;
+  # a store-layout image names its generation, rc.server makes that one the running system
+  PD_BOOT_ARGS = bootArgs + lib.optionalString nixStore " pd_system=${system}";
   PD_ESP_MB = toString espMB;
   PD_ROOT_MB = toString rootMB;
   PD_ROOT_FS_TYPE = rootFsType;
@@ -213,6 +267,8 @@ stdenv.mkDerivation ({
   PD_GPT_BLOCK_SIZE = toString gptBlockSize;
   PD_SOURCE_REVISION = pdSourceRevision;
   PD_OWNERSHIP = ./nix/image/ownership.sh;
+  PD_SETUID = ./nix/image/setuid.txt;
+  PD_MODES = ./nix/image/modes.txt;
 
   buildPhase = ''
     runHook preBuild
@@ -226,8 +282,13 @@ stdenv.mkDerivation ({
     . ${./nix/image/stage.sh}
   '' + lib.optionalString nixStore ''
     . ${./nix/image/store.sh}
-  '' + lib.optionalString sharedCache ''
-    . ${./nix/image/shared-cache.sh}
+  '' + ''
+    . ${./nix/image/extras.sh}
+  '' + lib.optionalString (sharedCache && !nixStore) ''
+    # a copied root holds a copy of the cache, a store root links to its generation's
+    mkdir -p "$staging/System/Library"
+    cp -r ${systemCache}/System/Library/dyld "$staging/System/Library/dyld"
+    chmod -R u+w "$staging/System/Library/dyld"
   '' + lib.optionalString useRamdisk ''
     . ${./nix/image/ramdisk.sh}
   '' + lib.optionalString (!netbootOnly) (''
@@ -247,7 +308,7 @@ stdenv.mkDerivation ({
     runHook postInstall
   '';
 
-  passthru = { inherit systemTree system baseSystem extraPackages; inherit (licenceSet) licences sources; };
+  passthru = { inherit systemTree system systemCache baseSystem extraPackages; inherit (licenceSet) licences sources; };
 
   meta = with lib; {
     description = "Bootable PureDarwin GPT disk image (xnu-loader ESP + kc-tools kernel collection + ext4 BaseSystem root + APFS test container)";
@@ -256,8 +317,6 @@ stdenv.mkDerivation ({
 } // userEnv // releaseEnv // lib.optionalAttrs nixStore {
   PD_SYSTEM = system;
   PD_SYSTEM_CLOSURE = systemClosure;
-} // lib.optionalAttrs sharedCache {
-  PD_CACHE_BUILDER = pdCacheBuilder;
 } // lib.optionalAttrs (!netbootOnly) {
   PD_PYTHON3 = "${python3}/bin/python3";
   PD_INSTALL_MANIFEST = ./tools/pd-install-manifest.py;

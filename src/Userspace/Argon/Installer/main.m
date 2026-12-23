@@ -34,7 +34,7 @@ static const char *pdinstallPath(void)
 #define BAR_H 54
 #define PAD 22
 #define MIN_FREE 8000000000ULL
-#define ESP_BYTES (200ULL << 20)
+#define ESP_BYTES (300ULL << 20)
 
 static NSColor *rgba(int r, int g, int b, CGFloat a)
 {

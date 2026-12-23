@@ -21,6 +21,8 @@ ramdisk_img="$PWD/ramdisk.img"
 # the size is a count of -b sized blocks, so MB * 1024*1024/4096
 fakeroot bash <<FAKESCRIPT
 chown -R 0:0 "$staging"
+. "$PD_OWNERSHIP"
+set_ownership "$staging"
 mke2fs -q -F -t ext4 \
   -b 4096 \
   -O ^orphan_file \

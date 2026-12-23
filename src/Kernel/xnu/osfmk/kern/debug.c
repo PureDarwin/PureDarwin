@@ -372,6 +372,9 @@ uuid_string_t auxkc_uuid_string;
 static boolean_t debugger_is_panic = TRUE;
 
 TUNABLE(unsigned int, debug_boot_arg, "debug", 0);
+// PureDarwin: a new system on its first start restarts after a panic, so the previous one comes back by itself.
+// Cleared through kern.pd_trial when it came up
+TUNABLE_WRITEABLE(unsigned int, pd_trial, "pd_trial", 0);
 
 TUNABLE_DEV_WRITEABLE(unsigned int, verbose_panic_flow_logging, "verbose_panic_flow_logging", 0);
 
@@ -1661,7 +1664,7 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
 		PEHaltRestart(kPEPanicDiagnosticsDone);
 	}
 
-	if (debug_boot_arg & DB_REBOOT_ALWAYS) {
+	if ((debug_boot_arg & DB_REBOOT_ALWAYS) || pd_trial) {
 		kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options);
 	}
 

@@ -114,6 +114,8 @@
 , kcGpuBuild
 , gpuDefaultPackages
 , mesaDefaultBuild
+# the dyld shared cache builder for the build host, for the images that ship a shared cache
+, pdCacheBuilder ? null
 }:
 
 let
@@ -972,6 +974,8 @@ let
         stage2Lba = 34;
       };
       imageHfsBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystem;
         extraPackages = imageExtraPackages;
         kc = kcBuild;
@@ -984,6 +988,8 @@ let
         #testAudioFile = /home/vali/development/darwin/stillalive.pcm;
       };
       imageApfsBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystem;
         extraPackages = imageExtraPackages;
         kc = kcBuild;
@@ -994,6 +1000,8 @@ let
         imageFileName = "puredarwin-apfs.img";
       };
       imageDebugBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystem;
         extraPackages = lib.attrValues imageExtraPackageSet;
         kc = kcDebugBuild;
@@ -1376,6 +1384,8 @@ let
           pd.mesaDemosNox
       ]);
       imageWaylandBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemWayland;
         # the same desktop session as image-wayland-minimal, over the full userland
         # Ladybird is the browser
@@ -1388,6 +1398,17 @@ let
         apfsprogs = pkgs.apfsprogs;
         imageFileName = "puredarwin-wayland.img";
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 ahci_debug=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
+      };
+      # image-wayland with the system tree copied into the root, the layout before the store, to compare against
+      imageWaylandCopiedBuild = imageWaylandBuild.override {
+        nixStore = false;
+        imageFileName = "puredarwin-wayland-copied.img";
+      };
+      # image-wayland with its generation's dyld shared cache, to measure what the cache buys
+      imageWaylandCacheBuild = imageWaylandBuild.override {
+        sharedCache = true;
+        inherit pdCacheBuilder;
+        imageFileName = "puredarwin-wayland-cache.img";
       };
       # the system tree without kernel, kexts, kernel collections, firmware and boot files, for pdlinux
       # Mesa and the Vulkan loader are the ones with the X11 window system platforms next to Wayland, and the X client
@@ -1748,6 +1769,8 @@ let
       # csr-active-config and the kernel's own fbt symbols, as the full images have, so dtrace sees every provider
       minimalBootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 pdnouveau=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1";
       imageMinimalBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemMinimal;
         extraPackages = strippedExtraPackages;
         kc = kcBuild;
@@ -1793,18 +1816,18 @@ let
         auxLoad = [ "org.puredarwin.example.AuxHello" ];
         imageFileName = "puredarwin-aux-test.img";
       };
-      # image-minimal with the system tree in /nix/store, the Apple paths link through /run/current-system
+      # image-minimal under another name, kept for the pd-update tests that build it. Every image with a Nix has the
+      # system tree in /nix/store now
       imageStoreMinimalBuild = imageMinimalBuild.override {
-        nixStore = true;
-        extraPackages = strippedExtraPackages ++ [ imageExtraPackageSet.nix ];
         imageFileName = "puredarwin-store-minimal.img";
-        rootMB = 1024;
       };
       # BIOS boot through GRUB and xnu-loader's Multiboot2 ELF. UEFI still works
       grubMultibootBoot = xnu-loader.packages.${system}.kernel-grub-bios;
       # GRUB (BIOS and UEFI) loading xnu-loader through the Linux boot protocol,
       # with the kernel collection and boot-args in a cpio initrd
       imageGrubLinuxMinimalBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemMinimal;
         extraPackages = strippedExtraPackages;
         kc = kcBuild;
@@ -1856,10 +1879,17 @@ let
         cp ${pd.userland}/usr/sbin/pdkext $out/usr/sbin/pdkext
         cp ${pd.userland}/System/Library/LaunchDaemons/org.puredarwin.pdkext.plist $out/System/Library/LaunchDaemons/
       '';
+      # chown and sysctl from the userland, activation sets owners with one and the other tells which generation booted
+      updateCommandFiles = pkgs.runCommand "puredarwin-update-commands" { } ''
+        mkdir -p $out/bin
+        for c in chown sysctl; do cp "$(find ${pd.userlandNox} -path "*/bin/$c" | head -n 1)" $out/bin/$c; done
+      '';
       imageWaylandMinimalBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemStripped;
         extraPackages = lib.unique (strippedExtraPackages ++ waylandDesktopPackages ++ [ binShBuild ]
-          ++ gpuDefaultPackages ++ [ pdkextFiles ]);
+          ++ gpuDefaultPackages ++ [ pdkextFiles updateCommandFiles ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
@@ -1882,6 +1912,8 @@ let
             mkdir -p $out/bin
             for c in mount umount; do cp "$(find ${pd.userlandNox} -path "*/sbin/$c" | head -n 1)" $out/sbin/$c; done
             cp "$(find ${pd.userlandNox} -path '*/bin/sync' | head -n 1)" $out/bin/sync
+            # pdinstall finds the disk it runs from with BSD stat flags, toybox's stat has none
+            cp "$(find ${pd.userlandNox} -path '*/bin/stat' | head -n 1)" $out/bin/stat
           '')
           # the session opens Install PureDarwin on the drive that has this file, pdinstall leaves it behind
           (pkgs.runCommand "puredarwin-install-media-marker" { } "mkdir -p $out; echo 1 > $out/.pd-install-media")
@@ -1894,8 +1926,10 @@ let
       installerRamdiskBuild = imageInstallerBuild.override (old: {
         netbootOnly = true;
         useRamdisk = true;
-        # the tree is about 650 MB, the rest is what the live system can write
-        ramdiskMB = 1024;
+        # pdinstall copies the live system to the disk, so what it installs gets the store layout and pd-update
+        nixStore = true;
+        # the tree is about 1200 MB, the rest is what the live system can write
+        ramdiskMB = 1536;
         bootArgs = old.bootArgs + " rd=md0";
       });
       # a hybrid ISO: the ESP (loader, kernel, ramdisk) is a file inside the ISO that El Torito boots from a CD,
@@ -2412,6 +2446,8 @@ let
       wslBootArgs = "keepsyms=1 rd=md0 pd_pivot_root=1";
       wslDebugBootArgs = "-v keepsyms=1 serial=3 rd=md0 pd_pivot_root=1";
       wslImage = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemMinimal;
         extraPackages = strippedExtraPackages;
         kc = kcBuild;
@@ -2834,6 +2870,8 @@ EOF
       opengl-framework-nox = pd.openglFrameworkNox;
       mesa-demos-nox = pd.mesaDemosNox;
       image-wayland = imageWaylandBuild;
+      image-wayland-copied = imageWaylandCopiedBuild;
+      image-wayland-cache = imageWaylandCacheBuild;
       # the same image under the desktop's name
       image-argon = imageWaylandBuild;
       # the Argon image with one local account, so it boots to the login screen
@@ -2880,6 +2918,7 @@ EOF
       msdos-cmds = pd.msdosCmds;
       pdbless = pd.pdbless;
       image-aux-test = imageAuxTestBuild;
+      image-store-minimal = imageStoreMinimalBuild;
       image-builder = imageBuilderBuild;
       # the 32-bit uefi loader, so other images can carry it next to BOOTX64.EFI
       xnu-loader-ia32 = xnuLoaderIa32;

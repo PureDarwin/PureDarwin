@@ -260,6 +260,10 @@ rec {
     # header-only, so let it fall back to the pkg-config file written below.
     postPatch = ''
       substituteInPlace src/libexpr/meson.build --replace-fail "method : 'cmake'," ""
+      # meson asks the build machine whether link() takes a symlink. Linux does, PureDarwin answers EPERM and the
+      # optimiser then fails the whole copy of a path that holds one
+      substituteInPlace src/libstore/meson.build \
+        --replace-fail "'CAN_LINK_SYMLINK', can_link_symlink.to_int()" "'CAN_LINK_SYMLINK', 0"
     '';
 
     configurePhase =

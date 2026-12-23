@@ -36,6 +36,16 @@ macOS hosts build components, including the kernel and libSystem, but not images
 
 See [Getting Started](https://www.puredarwin.org/handbook/getting-started.html) for the full version.
 
+## Updating an installed system
+
+Installed systems and disk images with an ext4 root keep each system in `/nix/store`. `pd-update switch` moves to the latest one of the stream, `pd-update rollback` goes back, and `pd-update list` shows what is there. Changes made in `/etc` are kept, the system's own version is then beside the file as `<name>.pd-new`.
+
+With UEFI, a new system is tried once at the next boot. If its kernel panics, the machine restarts by itself and the previous system starts. If it hangs without a panic, press the reset button, and the previous system starts too. `pd-update list` then marks the new one as "did not start".
+
+A system that starts but never offers a login is not noticed and stays the default. Choose "PureDarwin previous" in the firmware's boot menu then, and run `pd-update rollback`.
+
+With a BIOS, or a firmware without boot variables, there is only one boot entry and no such trial. A system that does not start there has to be repaired from an install medium.
+
 ## Contributing
 
 Development happens on `main`. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and `CODING_STYLE.md` for how code should look.

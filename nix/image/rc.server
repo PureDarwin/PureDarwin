@@ -1,0 +1,36 @@
+#!/bin/sh
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+# rc.server - launchctl runs this before it loads the system daemons. On a store-layout system the loader names
+# the generation it booted with pd_system=. The kernel has pointed /run/current-system at it already, here the rest
+# follows, /etc, the setuid programs and the links, and an activation that was cut off is finished
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+act=/nix/var/pd-activate
+run=$(readlink /run/current-system)
+# the generation the files outside the store belong to
+last=$(readlink /run/activated-system) || last=$run
+pd=$(sysctl -n kern.bootargs 2>/dev/null | tr ' ' '\n' | sed -n 's/^pd_system=//p' | tail -n 1)
+if [ -n "$pd" ] && [ ! -x "$pd/activate" ]; then
+  echo "rc.server: $pd is not in the store, $run stays"
+  pd=
+fi
+if [ -z "$pd" ]; then
+  # nothing names the kernel's generation, an unfinished activation still has to end
+  [ -s $act/unfinished ] || exit 0
+  pd=$(sed -n 's/^to //p' $act/unfinished)
+  [ -x "$pd/activate" ] || pd=$run
+fi
+if [ "$run" != "$pd" ] || [ "$last" != "$pd" ] || [ -s $act/unfinished ]; then
+  "$pd/activate" --early
+fi
+if [ -x "$pd/install-boot" ]; then
+  # a default tried for the first time came up this far, so it stays first
+  "$pd/install-boot" --confirm
+elif [ "$last" != "$pd" ]; then
+  # a generation from before the boot files brings no rc.server for the next boot, so its entry becomes the default
+  bless=$last/sw/usr/sbin/pdbless
+  cur=$("$bless" current 2>/dev/null)
+  if [ -n "$cur" ]; then
+    "$bless" order "$cur$("$bless" order | tr ',' '\n' | grep -vixF "$cur" | sed 's/^/,/' | tr -d '\n')"
+  fi
+fi
+exit 0

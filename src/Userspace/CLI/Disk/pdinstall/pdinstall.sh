@@ -12,6 +12,7 @@ TARGET=/Volumes/PDInstall
 ESP=/Volumes/PDInstallEFI
 BOOTESP=/Volumes/PDBootEFI
 STANDALONE=/usr/standalone/PureDarwin
+SYSTEM=/run/current-system
 
 say() { echo "$*"; echo "$*" >> "$LOG"; }
 fail() { say "error $*"; cleanup; exit 1; }
@@ -131,9 +132,9 @@ copy_system() {
 	say "run tar -C / -cf - $* | tar -C $TARGET -xpf -"
 	(tar -C / -cf - "$@" | tar -C "$TARGET" -xpf -) >> "$LOG" 2>&1 || fail "copying the system failed"
 	say "progress 70"
-	# /private without the running system's temporary and runtime state
-	(cd / && tar -cf - --exclude private/tmp/* --exclude private/var/run/* --exclude private/var/tmp/* \
-	    --exclude private/var/vm/* private) | tar -C "$TARGET" -xpf - >> "$LOG" 2>&1 || fail "copying /private failed"
+	# /private without the running system's temporary and runtime state, the patterns quoted for tar to match
+	(cd / && tar -cf - --exclude 'private/tmp/*' --exclude 'private/var/run/*' --exclude 'private/var/tmp/*' \
+	    --exclude 'private/var/vm/*' private) | tar -C "$TARGET" -xpf - >> "$LOG" 2>&1 || fail "copying /private failed"
 	[ -L /tmp ] && ln -s "$(readlink /tmp)" "$TARGET/tmp" || mkdir -p "$TARGET/tmp"
 	mkdir -p "$TARGET/dev" "$TARGET/Volumes" "$TARGET/private/tmp" "$TARGET/private/var/run"
 	chmod 1777 "$TARGET/private/tmp"
@@ -150,7 +151,11 @@ install_loader() {
 	mkdir -p "$ESP"
 	run mount -t msdos "/dev/${disk}s${esp}" "$ESP"
 	# the system tree carries its own loader and kernel, a live CD's ESP is not a partition we can mount
-	if [ -f "$STANDALONE/kernel" ]; then
+	loader=
+	if [ -f "$SYSTEM/kernel" ] && [ -f "$SYSTEM/loader/BOOTX64.EFI" ]; then
+		src=$SYSTEM
+		loader=loader/
+	elif [ -f "$STANDALONE/kernel" ]; then
 		src=$STANDALONE
 	else
 		boot=$(boot_disk)
@@ -160,18 +165,22 @@ install_loader() {
 		[ -f "$BOOTESP/EFI/PureDarwin/kernel" ] && src="$BOOTESP/EFI/PureDarwin"
 	fi
 	uuid=$ROOTUUID
+	argsfile="$src/boot-args.txt"
+	[ -n "$loader" ] && argsfile=$SYSTEM/boot-args
 	# the installed system boots from its own disk, never the live ramdisk
 	args=$(sed -e 's/ *boot-uuid=[^ ]*//' -e 's/ *root-uuid=[^ ]*//' -e 's/ *ext4-uuid=[^ ]*//' -e 's/ *rd=[^ ]*//' \
-	    "$src/boot-args.txt" 2>/dev/null)
+	    "$argsfile" 2>/dev/null)
+	# the kernel names the generation it belongs to
+	[ -n "$loader" ] && args="$args pd_system=$(readlink "$SYSTEM")"
 
 	mkdir -p "$ESP/EFI/PureDarwin"
-	run cp "$src/BOOTX64.EFI" "$src/kernel" "$ESP/EFI/PureDarwin/"
+	run cp "$src/${loader}BOOTX64.EFI" "$src/kernel" "$ESP/EFI/PureDarwin/"
 	# ext4-uuid is the filesystem's own uuid, boot-uuid would be matched against the gpt partition's
 	printf '%s ext4-uuid=%s' "$args" "$uuid" > "$ESP/EFI/PureDarwin/boot-args.txt"
 	say "run boot-args: $(cat "$ESP/EFI/PureDarwin/boot-args.txt")"
 	if [ "$removable" = 1 ]; then
 		mkdir -p "$ESP/EFI/BOOT"
-		run cp "$src/BOOTX64.EFI" "$src/kernel" "$ESP/EFI/BOOT/"
+		run cp "$src/${loader}BOOTX64.EFI" "$src/kernel" "$ESP/EFI/BOOT/"
 		cp "$ESP/EFI/PureDarwin/boot-args.txt" "$ESP/EFI/BOOT/boot-args.txt"
 	fi
 	umount "$BOOTESP" 2>/dev/null
@@ -219,7 +228,7 @@ cmd_erase() {
 	say "progress 2"
 	gpt destroy "$disk" >> "$LOG" 2>&1
 	run gpt create -f "$disk"
-	run gpt add -t efi -s 200m -l EFI "$disk"
+	run gpt add -t efi -s 300m -l EFI "$disk"
 	run gpt add -t linux-data -l PureDarwin "$disk"
 	sleep 1
 	[ -b "/dev/${disk}s2" ] || fail "the new partitions did not appear"
@@ -249,9 +258,9 @@ cmd_free() {
 	say "progress 2"
 	before=$(gpt show "$disk" | awk '$3 ~ /^[0-9]+$/ { print $3 }' | sort -n | tr '\n' ' ')
 	if [ -z "$esp" ]; then
-		run gpt add -t efi -b "$start" -s 409600 -l EFI "$disk"
-		start=$((start + 409600))
-		size=$((size - 409600))
+		run gpt add -t efi -b "$start" -s 614400 -l EFI "$disk"
+		start=$((start + 614400))
+		size=$((size - 614400))
 		sleep 1
 		esp=$(parts_of_type "$disk" "EFI System" | head -1)
 		[ -n "$esp" ] || fail "the EFI system partition did not appear"

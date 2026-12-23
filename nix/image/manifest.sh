@@ -8,8 +8,8 @@ echo "Image X11 executables:"
 for executable in Xvfb Xorg xeyes xterm i3 i3bar i3-msg startx dmenu; do
   found=
   for candidate in \
-    "$staging/bin/$executable" \
-    "$staging/usr/bin/$executable"
+    "$PD_SYSTEM_TREE/bin/$executable" \
+    "$PD_SYSTEM_TREE/usr/bin/$executable"
   do
     if [ -x "$candidate" ]; then
       echo "  $candidate"

@@ -1,0 +1,8 @@
+# setuid.txt - the programs installed setuid root, "path mode" per line: ownership.sh sets the mode in a copied
+# root, activate makes root-owned copies in a store root, as the store keeps no setuid bit
+usr/bin/sudo 4755
+# setuid root as on macOS: terminals such as Alacritty start the shell with login -flp, which quietly does
+# nothing without root
+usr/bin/login 4555
+# setuid root as Apple ships it (INSTALL_MODE_FLAG 04555), task_for_pid on other processes needs root
+usr/bin/top 4555

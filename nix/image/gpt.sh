@@ -8,18 +8,27 @@ APFS_GUID=7C3457EF-0000-11AA-AA11-00306543ECAC
 HFS_GUID=48465300-0000-11AA-AA11-00306543ECAC
 
 img=puredarwin.img
-esp_sectors=$((PD_ESP_MB * 2048))
-# rootMB is a floor, the partition grows to the tree that gets staged (the system tree and,
-# for a nix image, the store closure) plus a quarter and 64 MiB, and to an inode per 16 KiB
-# (mke2fs's ratio) for every path in it
+# espMB is a floor too: pd-update keeps up to four sets of boot files on a store image's ESP while it writes a fifth
+esp_mb=$PD_ESP_MB
+if [ -n "$PD_NIX_STORE" ] && [ -n "$PD_XNU_LOADER" ]; then
+  esp_need=$(($(du -s -m -c -L "$PD_KC/kernel" "$PD_XNU_LOADER/img" | tail -1 | cut -f1) * 6))
+  [ "$esp_mb" -ge "$esp_need" ] || esp_mb=$esp_need
+fi
+esp_sectors=$((esp_mb * 2048))
+# rootMB is a floor, the partition grows to the tree that gets staged (the system tree, or for a
+# store image the closure twice, room for the next generation beside it) plus a quarter and 64 MiB,
+# and to an inode per 16 KiB (mke2fs's ratio) for every path in it
 root_mb=$PD_ROOT_MB
 root_src=("$PD_SYSTEM_TREE")
 if [ -n "$PD_NIX_STORE" ]; then
-  mapfile -t -O 1 root_src < "$PD_SYSTEM_CLOSURE/store-paths"
-  root_src[0]=$PD_SYSTEM_TREE
+  mapfile -t root_src < "$PD_SYSTEM_CLOSURE/store-paths"
 fi
 staged_mb=$(du -s -m -c "${root_src[@]}" | tail -1 | cut -f1)
 staged_paths=$(find "${root_src[@]}" | wc -l)
+if [ -n "$PD_NIX_STORE" ]; then
+  staged_mb=$((staged_mb * 2))
+  staged_paths=$((staged_paths * 2))
+fi
 need_mb=$((staged_mb + staged_mb / 4 + 64))
 inode_mb=$((staged_paths * 16 / 1024 + 64))
 [ "$need_mb" -lt "$inode_mb" ] && need_mb=$inode_mb
@@ -42,7 +51,7 @@ esac
 img_sectors=$((2048 + esp_sectors + root_sectors + 2048))
 truncate -s $((img_sectors * 512)) $img
 sgdisk \
-  -n 1:2048:+${PD_ESP_MB}M -t 1:EF00 -c 1:"EFI System Partition" \
+  -n 1:2048:+${esp_mb}M -t 1:EF00 -c 1:"EFI System Partition" \
   -n 2:0:+${root_mb}M -t 2:$root_guid -c 2:"$root_label" "${root_uuid[@]}" \
   $img >/dev/null
 
