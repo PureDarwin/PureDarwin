@@ -38,6 +38,8 @@ ext4_fs_lock_tagged(struct ext4mount *emp, const char *who)
 			return;
 		emp->em_lock_owner = IOThreadSelf();
 		emp->em_lock_owner_tag = who;
+		emp->em_hold_freed = 0;
+		emp->em_space_pinned = 0;
 		// log nearly full: commit with the lock dropped so other vnops do not wait on the log write
 		if (tries++ >= 2 || !ext4_jnl_room_low(emp))
 			break;
@@ -63,6 +65,8 @@ ext4_fs_lock_meta(struct ext4mount *emp, int try)
 	if (++emp->em_lock_depth == 1) {
 		emp->em_lock_owner = IOThreadSelf();
 		emp->em_lock_owner_tag = "journal";
+		emp->em_hold_freed = 0;
+		emp->em_space_pinned = 0;
 	}
 	return 1;
 }
@@ -95,6 +99,20 @@ void
 ext4_fs_unlock_nocommit(struct ext4mount *emp)
 {
 	ext4_fs_unlock_common(emp, 0);
+}
+
+// each round waits for a commit, more only help if other writers took what it gave back
+#define EXT4_SPACE_TRIES 8
+
+int
+ext4_fs_unlock_retry(struct ext4mount *emp, int error, int *tries)
+{
+	int again = error == ENOSPC && emp->em_space_pinned && (*tries)++ < EXT4_SPACE_TRIES;
+
+	ext4_fs_unlock(emp);
+	if (again)
+		(void)ext4_jnl_commit(emp);
+	return again;
 }
 
 /* forward decls of the vfsops */

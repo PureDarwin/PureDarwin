@@ -68,6 +68,11 @@
 #define EXT4_RO_COMPAT_SUPPORTED (0x0001 | 0x0002 | 0x0008 | EXT4_FEATURE_RO_COMPAT_GDT_CSUM | \
     0x0020 | 0x0040 | EXT4_FEATURE_RO_COMPAT_METADATA_CSUM)
 
+// xnu's headers keep it from kexts: rename(2) looks both names up again when a file system answers it
+#ifndef ERECYCLE
+#define ERECYCLE (-5)
+#endif
+
 /* bg_flags */
 #define EXT4_BG_INODE_UNINIT    0x0001  /* inode bitmap not initialized on disk */
 #define EXT4_BG_BLOCK_UNINIT    0x0002  /* block bitmap not initialized on disk */
@@ -296,14 +301,18 @@ struct ext4mount {
 	 * em_fs_lock (IORecursiveLock*): the mount-wide metadata lock. Every
 	 * vnop that reads or mutates fs metadata (directory blocks, e_raw,
 	 * extent trees, sizes) runs under it. Recursive because a vnop holding
-	 * it can synchronously re-enter the driver on the same thread (a
-	 * uiomove page fault paging in from this same fs, vnode_create
-	 * draining into vnop_inactive, ubc_msync triggering pageout).
-	 * VNOP_RECLAIM deliberately does NOT take it: a thread holding
-	 * em_fs_lock can block in vnode_getwithvid() waiting for another
-	 * thread's reclaim to finish, so reclaim taking this lock would
-	 * deadlock. Lock order: em_fs_lock -> e_lock -> em_alloc_lock;
-	 * em_hash_lock is a leaf.
+	 * it can re-enter the driver on the same thread (a page fault in
+	 * uiomove, ubc_msync triggering pageout).
+	 *
+	 * Lock order: vnode state -> em_fs_lock -> e_lock -> em_alloc_lock,
+	 * em_hash_lock is a leaf. "Vnode state" is whatever makes xnu's
+	 * vnode_getwithvid() and vnode_get() sleep. xnu calls into us with it
+	 * set, and those calls take em_fs_lock:
+	 *   suspended:   rmdir of a directory that is not empty, VNOP_READDIR
+	 *   terminating: vclean, VNOP_INACTIVE and pageouts
+	 * So nothing that waits for a vnode may run with em_fs_lock held. That
+	 * is vnode_getwithvid(), vnode_get(), vnode_create() (it may reclaim a
+	 * vnode of another ext4 mount) and waiting for e_alloc_wip.
 	 */
 	void            *em_fs_lock;
 	/* op counters, logged at unmount (and by the PD-DIAG sysctl-less
@@ -333,6 +342,10 @@ struct ext4mount {
 	 * diagnostics only. */
 	void            *em_lock_owner;
 	const char      *em_lock_owner_tag;
+	/* set within one outermost em_fs_lock hold: it freed blocks, and an allocation
+	 * failed that would find space once the blocks freed lately are committed */
+	int              em_hold_freed;
+	int              em_space_pinned;
 };
 
 /* in-core inode (attached to vnode fsnode) */
@@ -355,7 +368,9 @@ struct ext4node {
 	int               e_freed;
 	// truncated to zero from a non-zero size, its data goes to disk at the next close for writing
 	int               e_replaced;
+	int               e_mapped;     // some process has the file mapped, see ext4_mapped_io
 	uint32_t          e_xflags;     // BSD flags ext4 has no inode bit for, kept in trusted.bsdflags
+	uint32_t          e_dir_seq;    // directories: counts removed and replaced names, see ext4_vnop_lookup
 	uint32_t          e_dbg_last_lblk; /* diagnostic: last logical block logged */
 	void             *e_lock;       /* IOLock*: guards e_raw/e_size/e_vtype against
 	                                    the cache-hit refresh in ext4_vget() racing
@@ -462,6 +477,9 @@ void ext4_fs_lock_tagged(struct ext4mount *emp, const char *who);
 int  ext4_fs_lock_meta(struct ext4mount *emp, int try);
 void ext4_fs_unlock(struct ext4mount *emp);
 void ext4_fs_unlock_nocommit(struct ext4mount *emp);
+/* Unlock after a vnop that returned error. 1 if it ran out of space that a commit has
+ * now given back, the caller then runs it again. *tries starts at 0. */
+int  ext4_fs_unlock_retry(struct ext4mount *emp, int error, int *tries);
 
 /* Validate a directory block's rec_len chain. Returns 0 if walkable. */
 int  ext4_dir_block_check(struct ext4mount *emp, const void *block,
@@ -489,6 +507,13 @@ int  ext4_jnl_room_low(struct ext4mount *emp);
 void ext4_jnl_kick(struct ext4mount *emp);
 /* 1 if pblk is still being committed and must not be reallocated yet. */
 int  ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk);
+/* A freed block stays pinned until the txn that freed it is committed: before that a
+ * crash brings its old owner back. Prepare before the bitmap changes, pin after. */
+int  ext4_jnl_pin_prepare(struct ext4mount *emp, uint32_t grp);
+void ext4_jnl_pin(struct ext4mount *emp, uint32_t grp, uint32_t index);
+uint64_t ext4_jnl_pinned_count(struct ext4mount *emp, uint64_t *soon);
+uint32_t ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map,
+               uint32_t from, uint32_t limit, int *pinned);
 /* Overlay pending (logged, not yet checkpointed) contents of pblk into out.
  * Returns 1 if an overlay was applied. */
 int  ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out);
@@ -510,6 +535,14 @@ int  ext4_vget(struct ext4mount *emp, ino_t ino, vnode_t dvp, vnode_t *vpp,
 
 /* ext4_vfsops.c */
 extern struct vfsops ext4_vfsops;
+
+// catches a wait for a vnode with em_fs_lock held, it would only hang once in a while
+#if DEBUG || DEVELOPMENT || EXT4_HOST_TEST
+#define EXT4_ASSERT_FS_UNLOCKED(emp) do { if ((emp)->em_lock_owner == IOThreadSelf()) \
+	panic("ext4: waiting for a vnode with em_fs_lock held by %s", (emp)->em_lock_owner_tag); } while (0)
+#else
+#define EXT4_ASSERT_FS_UNLOCKED(emp) ((void)(emp))
+#endif
 
 /* logging */
 extern void kprintf(const char *fmt, ...);

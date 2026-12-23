@@ -22,6 +22,7 @@
 #include <sys/xattr.h>
 #include <string.h>
 #include <vm/vm_kern.h>
+#include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <miscfs/fifofs/fifo.h>
 #include <sys/stat.h>
@@ -55,73 +56,74 @@ int (**ext4_vnodeop_p)(void *);
  * at a time makes every read contend with every other vnop on the mount. */
 #define EXT4_READ_BATCH_BLOCKS  32
 
+static void ext4_free_when_unused(vnode_t vp);
 static int ext4_ensure_block(struct ext4node *ep, uint32_t lblk,
     uint64_t *pblk_out);
 static int ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk,
     uint64_t *pblk_out, bool *allocated);
 
 /*
- * Create (or return) a vnode for inode `ino`.  Backed by a per-mount inode
- * hash so a given inode has exactly one in-core vnode: repeated lookups (after
- * name-cache misses, or from concurrent threads) return the existing vnode via
- * vnode_getwithvid() rather than minting duplicates whose cached inode state
- * would drift out of sync.
+ * Getting a vnode for an inode is two steps, because no thread may wait for a
+ * vnode with em_fs_lock held (see the lock order at em_fs_lock in ext4.h).
+ * ext4_vget_begin() runs under em_fs_lock and only looks at the per-mount inode
+ * hash, which keeps an inode at one vnode. If the inode is not there it adds a
+ * placeholder with the inode read. ext4_vget_finish() runs without the lock and
+ * does what can sleep on a vnode: vnode_getwithvid(), waiting for another
+ * thread's placeholder, vnode_create().
+ *
+ * A placeholder stands for a live inode: a name can only be removed through the
+ * vnode of its inode, and there is none until the placeholder is filled in.
  */
-int
-ext4_vget(struct ext4mount *emp, ino_t ino, vnode_t dvp, vnode_t *vpp,
-    struct componentname *cnp)
+struct ext4_vget {
+	ino_t            ino;
+	vnode_t          vp;    // cached vnode, vid tells if it is still this inode's
+	uint32_t         vid;
+	struct ext4node *ep;    // our own placeholder, vnode_create is still to be called
+};
+
+static int
+ext4_vget_begin(struct ext4mount *emp, ino_t ino, struct ext4_vget *g)
 {
 	IOLock *hlock = (IOLock *)emp->em_hash_lock;
 	struct ext4_node_bucket *bucket = &emp->em_node_hash[EXT4_NODE_HASH(ino)];
 	struct ext4node *ep;
-	struct vnode_fsparam vfsp;
 	struct ext4_inode raw;
 	enum vtype vtype;
-	uint64_t size;
 	int error;
 
-	/* Fast path: an existing (or being-created) vnode for this inode. */
+	memset(g, 0, sizeof(*g));
+	g->ino = ino;
+
 	IOLockLock(hlock);
-restart:
 	LIST_FOREACH(ep, bucket, e_hash) {
 		if (ep->e_ino != ino)
 			continue;
-		if (ep->e_alloc_wip) {
-			/* Another thread is inside vnode_create(); wait for it. */
-			IOLockSleep(hlock, &ep->e_vp, THREAD_UNINT);
-			goto restart;
+		if (!ep->e_alloc_wip) {
+			g->vp = ep->e_vp;
+			g->vid = vnode_vid(ep->e_vp);
 		}
-		{
-			vnode_t vp = ep->e_vp;
-			uint32_t vid = vnode_vid(vp);
-			IOLockUnlock(hlock);
-			if (vnode_getwithvid(vp, vid) == 0) {
-				/* The in-core e_raw is authoritative: every
-				 * mutation happens under em_fs_lock and is
-				 * written back through the journal. (This used
-				 * to re-read the inode table on every cache
-				 * hit as a defensive hack against the
-				 * pre-locking races - one inode-table read per
-				 * path-component lookup.) */
-				*vpp = vp;
-				return 0;
-			}
-			/* vnode was being reclaimed; retry from the top. */
-			IOLockLock(hlock);
-			goto restart;
-		}
+		IOLockUnlock(hlock);
+		return 0;
+	}
+	IOLockUnlock(hlock);
+
+	// placeholders are only added under em_fs_lock, so nobody else adds this inode meanwhile
+	error = ext4_read_inode(emp, ino, &raw);
+	if (error)
+		return error;
+	vtype = ext4_mode_to_vtype(le16(raw.i_mode));
+	if (vtype == VNON) {
+		E4LOG("inode %llu has invalid mode 0%o",
+		    (unsigned long long)ino, le16(raw.i_mode));
+		return EIO;
 	}
 
-	/* Not present: insert a placeholder so concurrent callers wait. */
 	ep = (struct ext4node *)_MALLOC(sizeof(*ep), M_TEMP, M_WAITOK | M_ZERO);
-	if (ep == NULL) {
-		IOLockUnlock(hlock);
+	if (ep == NULL)
 		return ENOMEM;
-	}
 	ep->e_lock = IOLockAlloc();
 	ep->e_tlock = IORWLockAlloc();
 	if (ep->e_lock == NULL || ep->e_tlock == NULL) {
-		IOLockUnlock(hlock);
 		if (ep->e_lock)
 			IOLockFree((IOLock *)ep->e_lock);
 		if (ep->e_tlock)
@@ -132,25 +134,9 @@ restart:
 	ep->e_mount     = emp;
 	ep->e_ino       = ino;
 	ep->e_alloc_wip = 1;
-	LIST_INSERT_HEAD(bucket, ep, e_hash);
-	IOLockUnlock(hlock);
-
-	/* Heavy lifting (disk read, vnode_create) done without the hash lock. */
-	error = ext4_read_inode(emp, ino, &raw);
-	if (error)
-		goto fail;
-
-	vtype = ext4_mode_to_vtype(le16(raw.i_mode));
-	size  = le32(raw.i_size_lo) | ((uint64_t)le32(raw.i_size_high) << 32);
-	if (vtype == VNON) {
-		E4LOG("inode %llu has invalid mode 0%o",
-		    (unsigned long long)ino, le16(raw.i_mode));
-		error = EIO;
-		goto fail;
-	}
-	ep->e_raw   = raw;
-	ep->e_size  = size;
-	ep->e_vtype = vtype;
+	ep->e_raw       = raw;
+	ep->e_size      = le32(raw.i_size_lo) | ((uint64_t)le32(raw.i_size_high) << 32);
+	ep->e_vtype     = vtype;
 	{
 		uint32_t xv = 0;
 		size_t xs = 0;
@@ -158,7 +144,47 @@ restart:
 		    xs == sizeof(xv))
 			ep->e_xflags = le32(xv);
 	}
+	IOLockLock(hlock);
+	LIST_INSERT_HEAD(bucket, ep, e_hash);
+	IOLockUnlock(hlock);
+	g->ep = ep;
+	return 0;
+}
 
+// EAGAIN: the cached vnode went away or another thread was creating it, look again from the start
+static int
+ext4_vget_finish(struct ext4mount *emp, struct ext4_vget *g, vnode_t dvp,
+    vnode_t *vpp, struct componentname *cnp)
+{
+	IOLock *hlock = (IOLock *)emp->em_hash_lock;
+	struct ext4_node_bucket *bucket = &emp->em_node_hash[EXT4_NODE_HASH(g->ino)];
+	struct ext4node *ep = g->ep;
+	struct vnode_fsparam vfsp;
+	enum vtype vtype;
+	int error;
+
+	EXT4_ASSERT_FS_UNLOCKED(emp);
+	if (g->vp != NULLVP) {
+		// also ENOENT if it is another file's vnode by now
+		if (vnode_getwithvid(g->vp, g->vid) != 0)
+			return EAGAIN;
+		*vpp = g->vp;
+		return 0;
+	}
+	if (ep == NULL) {
+		IOLockLock(hlock);
+again:
+		LIST_FOREACH(ep, bucket, e_hash) {
+			if (ep->e_ino == g->ino && ep->e_alloc_wip) {
+				IOLockSleep(hlock, &ep->e_vp, THREAD_UNINT);
+				goto again;
+			}
+		}
+		IOLockUnlock(hlock);
+		return EAGAIN;
+	}
+
+	vtype = ep->e_vtype;
 	memset(&vfsp, 0, sizeof(vfsp));
 	vfsp.vnfs_mp        = emp->em_mp;
 	vfsp.vnfs_vtype     = vtype;
@@ -167,38 +193,93 @@ restart:
 	vfsp.vnfs_fsnode    = ep;
 	vfsp.vnfs_vops      = vtype == VFIFO ? ext4_fifoop_p :
 	    (vtype == VCHR || vtype == VBLK) ? ext4_specop_p : ext4_vnodeop_p;
-	vfsp.vnfs_markroot  = (ino == EXT4_ROOT_INO);
+	vfsp.vnfs_markroot  = (g->ino == EXT4_ROOT_INO);
 	vfsp.vnfs_marksystem = 0;
-	vfsp.vnfs_rdev      = (vtype == VCHR || vtype == VBLK) ? ext4_inode_rdev(&raw) : 0;
-	vfsp.vnfs_filesize  = size;
+	vfsp.vnfs_rdev      = (vtype == VCHR || vtype == VBLK) ? ext4_inode_rdev(&ep->e_raw) : 0;
+	vfsp.vnfs_filesize  = ep->e_size;
 	vfsp.vnfs_cnp       = cnp;
 	vfsp.vnfs_flags     = VNFS_ADDFSREF;
 	if (cnp == NULL || !(cnp->cn_flags & MAKEENTRY))
 		vfsp.vnfs_flags |= VNFS_NOCACHE;
 
-	error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &vfsp, vpp);
-	if (error)
-		goto fail;
-
-	vnode_settag(*vpp, VT_OTHER);
+	// straight into e_vp: the name cache can hand the vnode out before vnode_create returns
+	error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &vfsp, &ep->e_vp);
+	if (error == 0) {
+		*vpp = ep->e_vp;
+		vnode_settag(*vpp, VT_OTHER);
+	}
 
 	IOLockLock(hlock);
-	ep->e_vp        = *vpp;
 	ep->e_alloc_wip = 0;
+	if (error && !ep->e_unhashed) {
+		LIST_REMOVE(ep, e_hash);
+		ep->e_unhashed = 1;
+	}
 	IOLockWakeup(hlock, &ep->e_vp, false);   /* wake all waiters */
 	IOLockUnlock(hlock);
-	return 0;
-
-fail:
-	IOLockLock(hlock);
-	LIST_REMOVE(ep, e_hash);
-	ep->e_alloc_wip = 0;
-	IOLockWakeup(hlock, &ep->e_vp, false);
-	IOLockUnlock(hlock);
-	IOLockFree((IOLock *)ep->e_lock);
-	IORWLockFree((IORWLock *)ep->e_tlock);
-	_FREE(ep, M_TEMP);
+	if (error) {
+		IOLockFree((IOLock *)ep->e_lock);
+		IORWLockFree((IORWLock *)ep->e_tlock);
+		_FREE(ep, M_TEMP);
+	}
 	return error;
+}
+
+/*
+ * How often a lookup starts over because the file changed under it. Every round
+ * waits for another thread that finished replacing or reclaiming the file, so
+ * this is no polling, and the count only ends a lookup that always loses.
+ */
+#define EXT4_VGET_ROUNDS 1000
+
+// drops a vnode that ext4_vget_finish found if its inode was freed while we waited
+static int
+ext4_vget_stale(struct ext4mount *emp, vnode_t *vpp)
+{
+	int freed;
+
+	ext4_fs_lock(emp);
+	freed = VTOE(*vpp)->e_freed;
+	ext4_fs_unlock_nocommit(emp);
+	if (freed) {
+		vnode_put(*vpp);
+		*vpp = NULLVP;
+	}
+	return freed;
+}
+
+// the vnode of an inode by number, call without em_fs_lock
+int
+ext4_vget(struct ext4mount *emp, ino_t ino, vnode_t dvp, vnode_t *vpp,
+    struct componentname *cnp)
+{
+	struct ext4_vget g;
+	int error, round;
+
+	for (round = 0; round < EXT4_VGET_ROUNDS; round++) {
+		ext4_fs_lock(emp);
+		error = ext4_vget_begin(emp, ino, &g);
+		ext4_fs_unlock_nocommit(emp);
+		if (error)
+			return error;
+		error = ext4_vget_finish(emp, &g, dvp, vpp, cnp);
+		if (error == 0 && ext4_vget_stale(emp, vpp))
+			return ENOENT;
+		if (error != EAGAIN)
+			return error;
+	}
+	E4LOG("no vnode for inode %llu after %d rounds", (unsigned long long)ino, round);
+	return EBUSY;
+}
+
+// the vnode of a file just made, whose placeholder was added in the same hold of em_fs_lock
+static int
+ext4_vget_new(struct ext4mount *emp, struct ext4_vget *g, vnode_t dvp,
+    vnode_t *vpp, struct componentname *cnp)
+{
+	int error = ext4_vget_finish(emp, g, dvp, vpp, cnp);
+
+	return error == EAGAIN ? ext4_vget(emp, g->ino, dvp, vpp, cnp) : error;
 }
 
 /*
@@ -254,35 +335,16 @@ out:
 	return error;
 }
 
+// what the name means now, call under em_fs_lock
 static int
-ext4_vnop_lookup_impl(struct vnop_lookup_args *ap)
+ext4_lookup_name(struct ext4node *dep, struct componentname *cnp, ino_t *ino)
 {
-	vnode_t dvp = ap->a_dvp;
-	vnode_t *vpp = ap->a_vpp;
-	struct componentname *cnp = ap->a_cnp;
-	struct ext4node *dep = VTOE(dvp);
-	ino_t ino;
-	int error;
+	int error = dep->e_freed ? ENOENT : ext4_dir_lookup(dep, cnp->cn_nameptr, cnp->cn_namelen, ino);
 
-	*vpp = NULLVP;
-
-	if (cnp->cn_namelen == 1 && cnp->cn_nameptr[0] == '.') {
-		error = vnode_get(dvp);
-		if (error)
-			return error;
-		*vpp = dvp;
-		return 0;
-	}
-
-	error = ext4_dir_lookup(dep, cnp->cn_nameptr, cnp->cn_namelen, &ino);
-	if (error) {
-		if (error == ENOENT && (cnp->cn_flags & ISLASTCN) &&
-		    (cnp->cn_nameiop == CREATE || cnp->cn_nameiop == RENAME))
-			return EJUSTRETURN;
-		return error;
-	}
-
-	return ext4_vget(dep->e_mount, ino, dvp, vpp, cnp);
+	if (error == ENOENT && (cnp->cn_flags & ISLASTCN) &&
+	    (cnp->cn_nameiop == CREATE || cnp->cn_nameiop == RENAME))
+		return EJUSTRETURN;
+	return error;
 }
 
 // BSD file flags: the three Linux ext4 has bits for live in i_flags, the rest in trusted.bsdflags
@@ -311,6 +373,12 @@ ext4_set_bsd_flags(struct ext4node *ep, uint32_t flags)
 {
 	uint32_t f = le32(ep->e_raw.i_flags) & ~(EXT4_IMMUTABLE_FL | EXT4_APPEND_FL | EXT4_NODUMP_FL);
 	uint32_t extra = flags & ~EXT4_NATIVE_BSD_FLAGS;
+
+	// ext4 keeps no decmpfs data, so a file can't become HFS-compressed here. Saying no is how
+	// libarchive and ditto learn the volume has no compression and write the data plainly,
+	// taking the flag would leave a file whose contents they put in a resource fork
+	if ((flags & UF_COMPRESSED) && !(ext4_bsd_flags(ep) & UF_COMPRESSED))
+		return ENOTSUP;
 
 	if (flags & SF_IMMUTABLE)
 		f |= EXT4_IMMUTABLE_FL;
@@ -407,6 +475,74 @@ ext4_discard_pages(vnode_t vp)
 		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_INVALIDATE);
 }
 
+#define EXT4_BOUNCE_SIZE	(64 * 1024)
+
+/*
+ * A write holds its target pages while it copies into them, a read the pages it copies out of. When the user
+ * buffer is a mapping of the same page, the copy faults on it and waits for its own thread. Only a mapped file
+ * can meet itself like this, so its data goes through a kernel buffer and no page is held during the user copy.
+ */
+static int
+ext4_mapped_io(vnode_t vp, struct uio *uio, off_t old_eof, off_t new_eof, int ioflag, int write)
+{
+	char *buf = (char *)_MALLOC(EXT4_BOUNCE_SIZE, M_TEMP, M_WAITOK);
+	int error = 0;
+
+	if (buf == NULL)
+		return ENOMEM;
+	while (error == 0 && uio_resid(uio) > 0) {
+		off_t off = uio_offset(uio);
+		user_ssize_t resid = uio_resid(uio);
+		int n = EXT4_BOUNCE_SIZE - (int)(off & PAGE_MASK);
+		uio_t k = uio_create(1, off, UIO_SYSSPACE, write ? UIO_WRITE : UIO_READ);
+
+		if (k == NULL) {
+			error = ENOMEM;
+			break;
+		}
+		if (resid < n)
+			n = (int)resid;
+		uio_addiov(k, CAST_USER_ADDR_T(buf), (user_size_t)n);
+		if (write) {
+			error = uiomove(buf, n, uio);
+			if (error == 0)
+				error = cluster_write(vp, k, old_eof, new_eof, trunc_page_64(off), 0, ioflag);
+			if (error) {
+				// count what reached the file, not what was copied in
+				uio_setoffset(uio, uio_offset(k));
+				uio_setresid(uio, resid - (n - uio_resid(k)));
+			} else if (off + n > old_eof) {
+				old_eof = off + n;
+			}
+		} else {
+			error = cluster_read(vp, k, old_eof, ioflag);
+			n -= (int)uio_resid(k);
+			if (error == 0 && n > 0)
+				error = uiomove(buf, n, uio);
+		}
+		uio_free(k);
+		if (n == 0)
+			break;
+	}
+	_FREE(buf, M_TEMP);
+	return error;
+}
+
+// the VFS calls these for the first mapping and after the last one, one at a time for each file
+static int
+ext4_vnop_mmap(struct vnop_mmap_args *ap)
+{
+	__atomic_store_n(&VTOE(ap->a_vp)->e_mapped, 1, __ATOMIC_RELEASE);
+	return 0;
+}
+
+static int
+ext4_vnop_mnomap(struct vnop_mnomap_args *ap)
+{
+	__atomic_store_n(&VTOE(ap->a_vp)->e_mapped, 0, __ATOMIC_RELEASE);
+	return 0;
+}
+
 static int
 ext4_vnop_read_impl(struct vnop_read_args *ap)
 {
@@ -423,6 +559,8 @@ ext4_vnop_read_impl(struct vnop_read_args *ap)
 	if (uio_resid(uio) == 0)
 		return 0;
 	// file data lives in the UBC, the one cache mmap and read(2) share
+	if (__atomic_load_n(&ep->e_mapped, __ATOMIC_ACQUIRE) && uio_isuserspace(uio))
+		return ext4_mapped_io(vp, uio, (off_t)ext4_size_snapshot(ep), 0, ap->a_ioflag, 0);
 	return cluster_read(vp, uio, (off_t)ext4_size_snapshot(ep), ap->a_ioflag);
 }
 
@@ -658,6 +796,7 @@ ext4_dir_remove(struct ext4node *dep, const char *name, size_t namelen,
 	uint32_t bs = emp->em_blocksize;
 	uint64_t off;
 
+	dep->e_dir_seq++;
 	ext4_dir_drop_htree(dep);
 
 	for (off = 0; off < dep->e_size; off += bs) {
@@ -718,6 +857,7 @@ ext4_dir_replace(struct ext4node *dep, const char *name, size_t namelen,
 	uint32_t bs = emp->em_blocksize;
 	uint64_t off;
 
+	dep->e_dir_seq++;
 	ext4_dir_drop_htree(dep);
 
 	for (off = 0; off < dep->e_size; off += bs) {
@@ -780,6 +920,7 @@ ext4_dir_update_dotdot(struct ext4node *dep, ino_t parent)
 	uint32_t p;
 	int error;
 
+	dep->e_dir_seq++;
 	error = ext4_bmap(emp, dep->e_ino, &dep->e_raw, 0, &pblk);
 	if (error)
 		return error;
@@ -1044,8 +1185,10 @@ ext4_finish_free_inode(struct ext4node *ep)
 	if (error)
 		return error;
 	// dirty pages of a deleted file can still be pushed out after this, they must land nowhere
+	IOLockLock((IOLock *)ep->e_lock);
 	ep->e_freed = 1;
 	ep->e_size = 0;
+	IOLockUnlock((IOLock *)ep->e_lock);
 	if (ep->e_vp) {
 		IOLock *hlock = (IOLock *)ep->e_mount->em_hash_lock;
 		IOLockLock(hlock);
@@ -1086,6 +1229,10 @@ static int
 ext4_drop_inode(struct ext4node *ep)
 {
 	int error;
+
+	// freed once already, the inode may be another file's by now
+	if (ep->e_freed || ep->e_pending_free)
+		return 0;
 	uint16_t links = ext4_links_after_unlink(le16(ep->e_raw.i_links_count),
 	    ep->e_vtype);
 
@@ -1106,7 +1253,9 @@ ext4_drop_inode(struct ext4node *ep)
 	 * unlink must) and defer the actual free to VNOP_RECLAIM/INACTIVE,
 	 * once nothing references the vnode anymore.
 	 */
-	if (ep->e_vp && vnode_isinuse(ep->e_vp, 0)) {
+	// A program may have looked the file up and not opened it yet, only the kernel knows. So a file is never
+	// freed here but when the last user lets go of the vnode (ext4_free_when_unused)
+	if (ep->e_vp && (ep->e_vtype != VDIR || vnode_isinuse(ep->e_vp, 0))) {
 		// on the orphan list until the last close, so a crash before it frees nothing twice and leaks nothing
 		error = ext4_orphan_add(ep->e_mount, ep->e_ino, &ep->e_raw);
 		if (error)
@@ -1120,63 +1269,6 @@ ext4_drop_inode(struct ext4node *ep)
 		return error;
 	if (ep->e_vp)
 		vnode_recycle(ep->e_vp);
-	return 0;
-}
-
-static int
-ext4_drop_inode_ino(struct ext4mount *emp, ino_t ino)
-{
-	struct ext4_inode raw;
-	enum vtype vtype;
-	struct timeval tv;
-	uint16_t links;
-	int error;
-
-	error = ext4_read_inode(emp, ino, &raw);
-	if (error)
-		return error;
-
-	/* Same last-link-only teardown as ext4_drop_inode(); see its comment. */
-	vtype = ext4_mode_to_vtype(le16(raw.i_mode));
-	links = ext4_links_after_unlink(le16(raw.i_links_count), vtype);
-	raw.i_links_count = le16(links);
-	if (links > 0) {
-		microtime(&tv);
-		raw.i_ctime = le32((uint32_t)tv.tv_sec);
-		return ext4_write_inode(emp, ino, &raw);
-	}
-
-	error = ext4_xattr_release_block(emp, &raw);
-	if (!error)
-		error = ext4_inode_free_extents(emp, &raw);
-	if (error)
-		return error;
-	microtime(&tv);
-	raw.i_dtime = le32((uint32_t)tv.tv_sec);
-	raw.i_ctime = le32((uint32_t)tv.tv_sec);
-	error = ext4_write_inode(emp, ino, &raw);
-	if (error)
-		return error;
-	error = ext4_free_inode(emp, ino, vtype);
-	if (error)
-		return error;
-
-	{
-		struct ext4_node_bucket *bucket =
-		    &emp->em_node_hash[EXT4_NODE_HASH(ino)];
-		IOLock *hlock = (IOLock *)emp->em_hash_lock;
-		struct ext4node *ep;
-
-		IOLockLock(hlock);
-		LIST_FOREACH(ep, bucket, e_hash) {
-			if (ep->e_ino == ino && !ep->e_unhashed) {
-				LIST_REMOVE(ep, e_hash);
-				ep->e_unhashed = 1;
-				break;
-			}
-		}
-		IOLockUnlock(hlock);
-	}
 	return 0;
 }
 
@@ -1347,18 +1439,23 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	int ioflag = ap->a_ioflag, lflag;
 	uint32_t lblk, last_lblk;
 	bool grew_size = false;
-	int error = 0;
+	int error = 0, tries = 0;
 
 	if (vnode_isdir(vp))
 		return EISDIR;
 	if (!vnode_isreg(vp))
 		return EINVAL;
 
+	// writers inside the file share the lock. One that moves the end has it alone: two of them
+	// would append at the same offset, or take back a size the other one has just grown
 	IORWLockRead((IORWLock *)ep->e_tlock);
-
-	IOLockLock((IOLock *)ep->e_lock);
-	orig_size = ep->e_size;
-	IOLockUnlock((IOLock *)ep->e_lock);
+	orig_size = ext4_size_snapshot(ep);
+	if ((ioflag & IO_APPEND) || uio_offset(uio) < 0 ||
+	    (uint64_t)uio_offset(uio) + (uint64_t)uio_resid(uio) > orig_size) {
+		IORWLockUnlock((IORWLock *)ep->e_tlock);
+		IORWLockWrite((IORWLock *)ep->e_tlock);
+		orig_size = ext4_size_snapshot(ep);
+	}
 	if (ioflag & IO_APPEND)
 		uio_setoffset(uio, (off_t)orig_size);
 	offset = uio_offset(uio);
@@ -1402,7 +1499,16 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 			}
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 		}
-		ext4_fs_unlock(emp);
+		if (ext4_fs_unlock_retry(emp, error, &tries)) {
+			// go on after what this step did back
+			if (done != 0) {
+				lblk += done;
+				mapped_end = (uint64_t)lblk * bs;
+				tries = 0;
+			}
+			error = 0;
+			continue;
+		}
 		if (error) {
 			// the blocks this step did back before the filesystem filled up are written too:
 			// counting only whole steps left up to 63 allocated blocks past the end of the
@@ -1438,13 +1544,34 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	lflag = ioflag & ~(IO_TAILZEROFILL | IO_HEADZEROFILL | IO_NOZEROVALID | IO_NOZERODIRTY);
 	head_off = trunc_page_64(offset);
 	// blocks past the old EOF read back as zero, holes and fresh blocks alike
-	error = cluster_write(vp, uio, (off_t)orig_size, (off_t)new_eof, head_off, 0,
-	    lflag | IO_NOZERODIRTY);
+	if (__atomic_load_n(&ep->e_mapped, __ATOMIC_ACQUIRE) && uio_isuserspace(uio))
+		error = ext4_mapped_io(vp, uio, (off_t)orig_size, (off_t)new_eof, lflag | IO_NOZERODIRTY, 1);
+	else
+		error = cluster_write(vp, uio, (off_t)orig_size, (off_t)new_eof, head_off, 0,
+		    lflag | IO_NOZERODIRTY);
 	if (unwritten_resid)
 		uio_setresid(uio, uio_resid(uio) + unwritten_resid);
 
-	if (error && new_eof > orig_size)
+	if (error && new_eof > orig_size) {
+		int terr = 0;
+
 		ubc_setsize(vp, (off_t)orig_size);
+		// blocks left past the end would show this write's data once the file grows again
+		tries = 0;
+		if (grew_size) {
+			do {
+				ext4_fs_lock(emp);
+				if (!ep->e_freed)
+					terr = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw,
+					    (orig_size + bs - 1) / bs);
+				if (terr == 0 && !ep->e_freed) {
+					ep->e_raw.i_size_lo = le32((uint32_t)orig_size);
+					ep->e_raw.i_size_high = le32((uint32_t)(orig_size >> 32));
+					terr = ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+				}
+			} while (ext4_fs_unlock_retry(emp, terr, &tries));
+		}
+	}
 
 	IOLockLock((IOLock *)ep->e_lock);
 	if (error == 0 && new_eof > ep->e_size)
@@ -1459,20 +1586,24 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		grew_size = false;
 		microtime(&tv);
 		ext4_fs_lock(emp);
-		ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
-		ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
-		ep->e_raw.i_ctime = le32((uint32_t)tv.tv_sec);
-		ep->e_raw.i_mtime = le32((uint32_t)tv.tv_sec);
-		(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		if (!ep->e_freed) {
+			ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
+			ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
+			ep->e_raw.i_ctime = le32((uint32_t)tv.tv_sec);
+			ep->e_raw.i_mtime = le32((uint32_t)tv.tv_sec);
+			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		}
 		ext4_fs_unlock(emp);
 	}
 out:
 	// a failed write takes back the size the allocation steps gave i_size
 	if (grew_size && (le32(ep->e_raw.i_size_lo) | ((uint64_t)le32(ep->e_raw.i_size_high) << 32)) > ep->e_size) {
 		ext4_fs_lock(emp);
-		ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
-		ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
-		(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		if (!ep->e_freed) {
+			ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
+			ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
+			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
+		}
 		ext4_fs_unlock(emp);
 	}
 	IORWLockUnlock((IORWLock *)ep->e_tlock);
@@ -1588,6 +1719,9 @@ ext4_vnop_setattr_impl(struct vnop_setattr_args *ap)
 	struct vnode_attr *vap = ap->a_vap;
 	int error = 0;
 
+	// deleted while this waited for the lock, the inode may be another file's by now
+	if (ep->e_freed)
+		return ENOENT;
 	if (VATTR_IS_ACTIVE(vap, va_data_size)) {
 		error = ext4_resize_file(ep, vap->va_data_size);
 		if (error)
@@ -1625,8 +1759,15 @@ ext4_vnop_setattr_impl(struct vnop_setattr_args *ap)
 	return ext4_write_inode(ep->e_mount, ep->e_ino, &ep->e_raw);
 }
 
+// 0 once rmdir has been here, an open directory takes no new names then
 static int
-ext4_vnop_create_impl(struct vnop_create_args *ap)
+ext4_dir_alive(const struct ext4node *dep)
+{
+	return !dep->e_freed && !dep->e_pending_free && le16(dep->e_raw.i_links_count) != 0;
+}
+
+static int
+ext4_vnop_create_impl(struct vnop_create_args *ap, struct ext4_vget *g)
 {
 	vnode_t dvp = ap->a_dvp;
 	vnode_t *vpp = ap->a_vpp;
@@ -1647,6 +1788,8 @@ ext4_vnop_create_impl(struct vnop_create_args *ap)
 	*vpp = NULLVP;
 	if (!vnode_isdir(dvp))
 		return ENOTDIR;
+	if (!ext4_dir_alive(dep))
+		return ENOENT;
 	if (VATTR_IS_ACTIVE(vap, va_type))
 		vtype = vap->va_type;
 	if (vtype != VREG && vtype != VSOCK && vtype != VFIFO && vtype != VCHR && vtype != VBLK)
@@ -1725,16 +1868,16 @@ ext4_vnop_create_impl(struct vnop_create_args *ap)
 	if (vtype == VCHR || vtype == VBLK)
 		VATTR_SET_SUPPORTED(vap, va_rdev);
 
-	return ext4_vget(emp, ino, dvp, vpp, cnp);
+	return ext4_vget_begin(emp, ino, g);
 }
 
 static int
-ext4_vnop_create_impl(struct vnop_create_args *ap);
+ext4_vnop_create_impl(struct vnop_create_args *ap, struct ext4_vget *g);
 
 static int
-ext4_vnop_mknod_impl(struct vnop_mknod_args *ap)
+ext4_vnop_mknod_impl(struct vnop_mknod_args *ap, struct ext4_vget *g)
 {
-	return ext4_vnop_create_impl((struct vnop_create_args *)ap);
+	return ext4_vnop_create_impl((struct vnop_create_args *)ap, g);
 }
 
 static int
@@ -1773,7 +1916,7 @@ ext4_seed_dir_block(struct ext4mount *emp, uint64_t pblk, ino_t self, ino_t pare
 }
 
 static int
-ext4_vnop_mkdir_impl(struct vnop_mkdir_args *ap)
+ext4_vnop_mkdir_impl(struct vnop_mkdir_args *ap, struct ext4_vget *g)
 {
 	vnode_t dvp = ap->a_dvp;
 	vnode_t *vpp = ap->a_vpp;
@@ -1793,6 +1936,8 @@ ext4_vnop_mkdir_impl(struct vnop_mkdir_args *ap)
 	*vpp = NULLVP;
 	if (!vnode_isdir(dvp))
 		return ENOTDIR;
+	if (!ext4_dir_alive(dep))
+		return ENOENT;
 	if (cnp->cn_namelen == 0 || cnp->cn_namelen > 255)
 		return ENAMETOOLONG;
 
@@ -1867,47 +2012,39 @@ ext4_vnop_mkdir_impl(struct vnop_mkdir_args *ap)
 	VATTR_SET_SUPPORTED(vap, va_uid);
 	VATTR_SET_SUPPORTED(vap, va_gid);
 
-	return ext4_vget(emp, ino, dvp, vpp, cnp);
+	return ext4_vget_begin(emp, ino, g);
 }
 
+// the inode number of a deleted file can be in use again, by a file with a node of its own
 static int
-ext4_vnop_remove_impl(struct vnop_remove_args *ap)
+ext4_is_node(const struct ext4node *ep, ino_t ino)
 {
-	struct ext4node *dep = VTOE(ap->a_dvp);
-	struct ext4node *ep = VTOE(ap->a_vp);
-	ino_t removed;
+	return ep->e_ino == ino && !ep->e_freed;
+}
+
+// EAGAIN: the name means another file by now, whose vnode g finds
+static int
+ext4_remove_locked(struct ext4node *dep, struct componentname *cnp, vnode_t vp, struct ext4_vget *g)
+{
+	struct ext4node *ep = VTOE(vp);
+	ino_t ino;
 	int error;
 
-	if (vnode_isdir(ap->a_vp))
-		return EISDIR;
-	error = ext4_dir_remove(dep, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen,
-	    &removed, NULL);
+	error = ext4_dir_lookup(dep, cnp->cn_nameptr, cnp->cn_namelen, &ino);
+	if (error)
+		return error;
+	if (!ext4_is_node(ep, ino)) {
+		error = ext4_vget_begin(dep->e_mount, ino, g);
+		return error ? error : EAGAIN;
+	}
+	error = ext4_dir_remove(dep, cnp->cn_nameptr, cnp->cn_namelen, NULL, NULL);
 	if (error)
 		return error;
 	ext4_touch_inode(&dep->e_raw);
 	(void)ext4_write_inode(dep->e_mount, dep->e_ino, &dep->e_raw);
-	cache_purge(ap->a_dvp);
-	cache_purge(ap->a_vp);
-	if (removed == ep->e_ino)
-		return ext4_drop_inode(ep);
-	E4LOG("remove: stale vnode for '%.*s' (vp ino %llu, dir ino %llu)",
-	    (int)ap->a_cnp->cn_namelen, ap->a_cnp->cn_nameptr,
-	    (unsigned long long)ep->e_ino, (unsigned long long)removed);
-	/*
-	 * `removed` is whatever the directory entry actually pointed to,
-	 * which can diverge from the vnode VFS handed us (a lookup/unlink
-	 * race, or the name got recreated under us). It must NOT be freed
-	 * blindly: if it's still a live, open inode (e.g. an unrelated file
-	 * that happens to share this number in some other, still-unexplained
-	 * way), dropping its extents corrupts that file out from under
-	 * whoever has it open. Only free it if nothing has it open.
-	 */
-	if (ext4_ino_is_live(dep->e_mount, removed)) {
-		E4LOG("remove: refusing to free live ino %llu (dir said "
-		    "removed, but it's still open)", (unsigned long long)removed);
-		return 0;
-	}
-	return ext4_drop_inode_ino(dep->e_mount, removed);
+	cache_purge(dep->e_vp);
+	cache_purge(vp);
+	return ext4_drop_inode(ep);
 }
 
 static int
@@ -1915,18 +2052,23 @@ ext4_vnop_rmdir_impl(struct vnop_rmdir_args *ap)
 {
 	struct ext4node *dep = VTOE(ap->a_dvp);
 	struct ext4node *ep = VTOE(ap->a_vp);
-	ino_t removed;
+	ino_t ino;
 	int error;
 
 	if (!vnode_isdir(ap->a_vp))
 		return ENOTDIR;
 	if (ap->a_cnp->cn_namelen == 1 && ap->a_cnp->cn_nameptr[0] == '.')
 		return EINVAL;
+	error = ext4_dir_lookup(dep, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen, &ino);
+	if (error)
+		return error;
+	// removed or moved away since the VFS looked it up
+	if (!ext4_is_node(ep, ino))
+		return ENOENT;
 	error = ext4_dir_is_empty(ep);
 	if (error)
 		return error;
-	error = ext4_dir_remove(dep, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen,
-	    &removed, NULL);
+	error = ext4_dir_remove(dep, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen, NULL, NULL);
 	if (error)
 		return error;
 	if (le16(dep->e_raw.i_links_count) > 0)
@@ -1936,21 +2078,11 @@ ext4_vnop_rmdir_impl(struct vnop_rmdir_args *ap)
 	(void)ext4_write_inode(dep->e_mount, dep->e_ino, &dep->e_raw);
 	cache_purge(ap->a_dvp);
 	cache_purge(ap->a_vp);
-	if (removed == ep->e_ino)
-		return ext4_drop_inode(ep);
-	E4LOG("rmdir: stale vnode for '%.*s' (vp ino %llu, dir ino %llu)",
-	    (int)ap->a_cnp->cn_namelen, ap->a_cnp->cn_nameptr,
-	    (unsigned long long)ep->e_ino, (unsigned long long)removed);
-	if (ext4_ino_is_live(dep->e_mount, removed)) {
-		E4LOG("rmdir: refusing to free live ino %llu (dir said "
-		    "removed, but it's still open)", (unsigned long long)removed);
-		return 0;
-	}
-	return ext4_drop_inode_ino(dep->e_mount, removed);
+	return ext4_drop_inode(ep);
 }
 
 static int
-ext4_vnop_rename_impl(struct vnop_rename_args *ap)
+ext4_vnop_rename_impl(struct vnop_rename_args *ap, int excl)
 {
 	struct ext4node *fdep = VTOE(ap->a_fdvp);
 	struct ext4node *fep = VTOE(ap->a_fvp);
@@ -1958,29 +2090,43 @@ ext4_vnop_rename_impl(struct vnop_rename_args *ap)
 	struct ext4node *tep = ap->a_tvp ? VTOE(ap->a_tvp) : NULL;
 	bool moving_dir = vnode_isdir(ap->a_fvp);
 	bool cross_dir = ap->a_fdvp != ap->a_tdvp;
+	ino_t ino;
 	int error;
 
 	if (ap->a_fvp == ap->a_tvp)
 		return 0;
-	/*
-	 * Different vnode pointers must never cause us to replace and then free
-	 * the same underlying inode. This can happen if stale/duplicate vnodes
-	 * survived earlier filesystem corruption.
-	 */
-	if (tep != NULL && fep->e_ino == tep->e_ino) {
-		E4LOG("rename: source and target vnodes share ino %llu",
-		    (unsigned long long)fep->e_ino);
-		return 0;
+	// the VFS looked both names up before em_fs_lock was taken, another thread may have been faster.
+	// ERECYCLE makes it look them up and check the caller's rights again
+	if (!ext4_dir_alive(tdep))
+		return ENOENT;
+	error = ext4_dir_lookup(fdep, ap->a_fcnp->cn_nameptr, ap->a_fcnp->cn_namelen, &ino);
+	if (error)
+		return error;
+	if (!ext4_is_node(fep, ino))
+		return ERECYCLE;
+	error = ext4_dir_lookup(tdep, ap->a_tcnp->cn_nameptr, ap->a_tcnp->cn_namelen, &ino);
+	if (error == 0) {
+		if (excl)
+			return EEXIST;
+		// two names of one file: nothing to do
+		if (ino == fep->e_ino)
+			return 0;
+		if (tep == NULL || !ext4_is_node(tep, ino))
+			return ERECYCLE;
+	} else if (error == ENOENT) {
+		tep = NULL;
+	} else {
+		return error;
 	}
 	if (moving_dir) {
-		if (tep && !vnode_isdir(ap->a_tvp))
+		if (tep && tep->e_vtype != VDIR)
 			return ENOTDIR;
 		if (tep) {
 			error = ext4_dir_is_empty(tep);
 			if (error)
 				return error;
 		}
-	} else if (tep && vnode_isdir(ap->a_tvp)) {
+	} else if (tep && tep->e_vtype == VDIR) {
 		return EISDIR;
 	}
 
@@ -2001,7 +2147,7 @@ ext4_vnop_rename_impl(struct vnop_rename_args *ap)
 			    ext4_ft_to_vtype(old_ft), NULL, NULL);
 			return error;
 		}
-		if (vnode_isdir(ap->a_tvp) && le16(tdep->e_raw.i_links_count) > 0)
+		if (tep->e_vtype == VDIR && le16(tdep->e_raw.i_links_count) > 0)
 			tdep->e_raw.i_links_count =
 			    le16((uint16_t)(le16(tdep->e_raw.i_links_count) - 1));
 		(void)ext4_drop_inode(tep);
@@ -2040,7 +2186,7 @@ ext4_vnop_rename_impl(struct vnop_rename_args *ap)
 }
 
 static int
-ext4_vnop_symlink_impl(struct vnop_symlink_args *ap)
+ext4_vnop_symlink_impl(struct vnop_symlink_args *ap, struct ext4_vget *g)
 {
 	vnode_t dvp = ap->a_dvp;
 	vnode_t *vpp = ap->a_vpp;
@@ -2060,6 +2206,8 @@ ext4_vnop_symlink_impl(struct vnop_symlink_args *ap)
 	*vpp = NULLVP;
 	if (!vnode_isdir(dvp))
 		return ENOTDIR;
+	if (!ext4_dir_alive(dep))
+		return ENOENT;
 	if (cnp->cn_namelen == 0 || cnp->cn_namelen > 255)
 		return ENAMETOOLONG;
 	if (len > emp->em_blocksize)
@@ -2102,7 +2250,7 @@ ext4_vnop_symlink_impl(struct vnop_symlink_args *ap)
 		buf_t bp = NULL;
 
 		raw.i_flags = le32(EXT4_EXTENTS_FL);
-		error = ext4_alloc_block(emp, 0, &pblk);
+		error = ext4_alloc_block_nozero(emp, 0, &pblk);
 		if (error)
 			goto fail_inode;
 		error = ext4_inode_append_extent(emp, ino, &raw, 0, pblk);
@@ -2111,12 +2259,13 @@ ext4_vnop_symlink_impl(struct vnop_symlink_args *ap)
 			goto fail_inode;
 		}
 		raw.i_blocks_lo = le32(emp->em_blocksize / 512);
-		error = ext4_blkread(emp, pblk, &bp);
+		error = ext4_blkget(emp, pblk, &bp);
 		if (error)
 			goto fail_extents;
 		memset((void *)buf_dataptr(bp), 0, emp->em_blocksize);
 		memcpy((void *)buf_dataptr(bp), ap->a_target, len);
-		error = buf_bawrite(bp);
+		// journaled like a directory block, so the link never becomes durable without its target
+		error = ext4_meta_bwrite(emp, bp);
 		if (error)
 			goto fail_extents;
 	}
@@ -2130,7 +2279,7 @@ ext4_vnop_symlink_impl(struct vnop_symlink_args *ap)
 	ext4_touch_inode(&dep->e_raw);
 	(void)ext4_write_inode(emp, dep->e_ino, &dep->e_raw);
 	cache_purge(dvp);
-	return ext4_vget(emp, ino, dvp, vpp, cnp);
+	return ext4_vget_begin(emp, ino, g);
 
 fail_extents:
 	(void)ext4_inode_free_extents(emp, &raw);
@@ -2154,6 +2303,10 @@ ext4_vnop_link_impl(struct vnop_link_args *ap)
 		return ENOTDIR;
 	if (ap->a_cnp->cn_namelen == 0 || ap->a_cnp->cn_namelen > 255)
 		return ENAMETOOLONG;
+	// its last name, or the directory, went away before the lock was taken. The inode may already
+	// be another file's, a name for it would give two files the same inode and blocks
+	if (ep->e_freed || le16(ep->e_raw.i_links_count) == 0 || !ext4_dir_alive(tdp))
+		return ENOENT;
 
 	error = ext4_dir_lookup(tdp, ap->a_cnp->cn_nameptr, ap->a_cnp->cn_namelen,
 	    &existing);
@@ -2498,25 +2651,30 @@ ext4_vnop_close(struct vnop_close_args *ap)
 	return 0;
 }
 
-static int
-ext4_vnop_inactive_impl(struct vnop_inactive_args *ap)
+/*
+ * Frees a file whose last name is gone (see ext4_drop_inode) once nothing has it
+ * open: its cached pages first, without em_fs_lock because a busy page can need a
+ * pageout, which takes it. Not if it was opened again by its inode number in
+ * between, then the next last close does it.
+ */
+static void
+ext4_free_deleted(vnode_t vp)
 {
-	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
+	struct ext4mount *emp = ep->e_mount;
 
-	/*
-	 * Last close of a file that was unlinked while still open (see
-	 * ext4_drop_inode): now that nothing references it anymore, actually
-	 * free its extents/blocks/inode-bitmap entry, and push it toward
-	 * reclaim so the vnode doesn't linger holding a freed inode number.
-	 */
-	if (ep && ep->e_pending_free) {
+	if (!ep->e_pending_free || vnode_isinuse(vp, 0))
+		return;
+	ext4_discard_pages(vp);
+	ext4_fs_lock(emp);
+	if (ep->e_pending_free && !vnode_isinuse(vp, 0)) {
 		ep->e_pending_free = 0;
-		(void)ext4_orphan_del(ep->e_mount, ep->e_ino, le32(ep->e_raw.i_dtime));
+		(void)ext4_orphan_del(emp, ep->e_ino, le32(ep->e_raw.i_dtime));
 		(void)ext4_finish_free_inode(ep);
+		// so the vnode does not linger with a freed inode number
 		vnode_recycle(vp);
 	}
-	return 0;
+	ext4_fs_unlock(emp);
 }
 
 static int
@@ -2625,61 +2783,109 @@ ext4_vnop_default(__unused struct vnop_generic_args *ap)
 static int
 ext4_vnop_lookup(struct vnop_lookup_args *ap)
 {
-	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	struct componentname *cnp = ap->a_cnp;
+	struct ext4node *dep = VTOE(ap->a_dvp);
+	struct ext4mount *emp = dep->e_mount;
+	struct ext4_vget g;
+	ino_t ino, now;
+	uint32_t seq;
+	int error, round, same;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_lookup_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	*ap->a_vpp = NULLVP;
+	if (cnp->cn_namelen == 1 && cnp->cn_nameptr[0] == '.') {
+		error = vnode_get(ap->a_dvp);
+		if (error == 0)
+			*ap->a_vpp = ap->a_dvp;
+		return error;
+	}
+
+	for (round = 0; round < EXT4_VGET_ROUNDS; round++) {
+		ext4_fs_lock(emp);
+		seq = dep->e_dir_seq;
+		error = ext4_lookup_name(dep, cnp, &ino);
+		if (error == 0)
+			error = ext4_vget_begin(emp, ino, &g);
+		ext4_fs_unlock(emp);
+		if (error)
+			return error;
+		error = ext4_vget_finish(emp, &g, ap->a_dvp, ap->a_vpp, cnp);
+		if (error == EAGAIN)
+			continue;
+		if (error)
+			return error;
+		if (g.ep != NULL)
+			return 0;
+
+		// the wait can be long: the name may be gone or mean another file, whose inode may even
+		// have the same number. A node belongs to one life of an inode, so e_freed tells them apart
+		if (dep->e_dir_seq == seq && !VTOE(*ap->a_vpp)->e_freed)
+			return 0;
+		ext4_fs_lock(emp);
+		same = !VTOE(*ap->a_vpp)->e_freed && ext4_lookup_name(dep, cnp, &now) == 0 && now == ino;
+		ext4_fs_unlock(emp);
+		if (same)
+			return 0;
+		vnode_put(*ap->a_vpp);
+		*ap->a_vpp = NULLVP;
+	}
+	E4LOG("lookup of '%.*s' lost %d rounds", (int)cnp->cn_namelen, cnp->cn_nameptr, round);
+	return EBUSY;
 }
 
 static int
 ext4_vnop_mknod(struct vnop_mknod_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	struct ext4_vget g;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_mknod_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_mknod_impl(ap, &g);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
+	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
 
 static int
 ext4_vnop_create(struct vnop_create_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	struct ext4_vget g;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_create_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_create_impl(ap, &g);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
+	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
 
 static int
 ext4_vnop_mkdir(struct vnop_mkdir_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	struct ext4_vget g;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_mkdir_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_mkdir_impl(ap, &g);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
+	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
 
 static int
 ext4_vnop_symlink(struct vnop_symlink_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	int error;
+	struct ext4_vget g;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_symlink_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_symlink_impl(ap, &g);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
+	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
 
 /*
@@ -2699,7 +2905,7 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 	struct ext4node *ep = VTOE(ap->a_vp);
 	struct ext4mount *emp = ep->e_mount;
 	bool resize = vnode_isreg(ap->a_vp) && VATTR_IS_ACTIVE(ap->a_vap, va_data_size);
-	int error;
+	int error, tries = 0;
 
 	if (resize) {
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
@@ -2715,9 +2921,10 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 			(void)ubc_setsize(ap->a_vp, new_size);
 		}
 	}
-	ext4_fs_lock(emp);
-	error = ext4_vnop_setattr_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_setattr_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	if (resize)
 		IORWLockUnlock((IORWLock *)ep->e_tlock);
 	return error;
@@ -2752,42 +2959,76 @@ ext4_vnop_write(struct vnop_write_args *ap)
 	return ext4_vnop_write_impl(ap);
 }
 
+/*
+ * The VFS looked the name up before em_fs_lock was taken. If another thread replaced
+ * the file since, the new one goes: unlink() has no way back into the VFS. The VFS
+ * checked the caller's rights on the old file only, so the new one has to have the
+ * same owner and no flags that forbid it.
+ */
 static int
 ext4_vnop_remove(struct vnop_remove_args *ap)
 {
-	struct ext4mount *emp = VTOE(ap->a_dvp)->e_mount;
-	struct ext4node *rep_ = VTOE(ap->a_vp);
-	int error;
+	struct ext4node *dep = VTOE(ap->a_dvp), *was = VTOE(ap->a_vp), *ep;
+	struct ext4mount *emp = dep->e_mount;
+	vnode_t vp = ap->a_vp, next;
+	struct ext4_vget g;
+	int error, round;
 
-	if (le16(rep_->e_raw.i_links_count) == 1 && !vnode_isinuse(ap->a_vp, 0))
-		ext4_discard_pages(ap->a_vp);
-	ext4_fs_lock(emp);
-	error = ext4_vnop_remove_impl(ap);
-	ext4_fs_unlock(emp);
+	if (vnode_isdir(vp))
+		return EISDIR;
+	for (round = 0; round < EXT4_VGET_ROUNDS; round++) {
+		ext4_fs_lock(emp);
+		error = ext4_remove_locked(dep, ap->a_cnp, vp, &g);
+		ext4_fs_unlock(emp);
+		if (error != EAGAIN)
+			break;
+		error = ext4_vget_finish(emp, &g, NULLVP, &next, NULL);
+		if (error == EAGAIN)
+			continue;
+		if (error)
+			break;
+		if (vp != ap->a_vp)
+			(void)vnode_put(vp);
+		vp = next;
+		ep = VTOE(vp);
+		if (ep->e_vtype == VDIR || ep->e_raw.i_uid != was->e_raw.i_uid ||
+		    (ext4_bsd_flags(ep) & (SF_IMMUTABLE | UF_IMMUTABLE | SF_APPEND | UF_APPEND)) != 0) {
+			error = EPERM;
+			break;
+		}
+	}
+	if (error == 0)
+		ext4_free_when_unused(vp);
+	if (vp != ap->a_vp)
+		(void)vnode_put(vp);
+	return error == EAGAIN ? EBUSY : error;
+}
+
+static int
+ext4_rename_common(struct vnop_rename_args *ap, int excl)
+{
+	struct ext4mount *emp = VTOE(ap->a_fdvp)->e_mount;
+	int error, tries = 0;
+
+	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
+	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp) && ubc_pages_resident(ap->a_fvp))
+		(void)ubc_msync(ap->a_fvp, 0, ubc_getsize(ap->a_fvp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_rename_impl(ap, excl);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
+	if (error == 0 && ap->a_tvp != NULL)
+		ext4_free_when_unused(ap->a_tvp);
 	return error;
 }
 
 static int
 ext4_vnop_rename(struct vnop_rename_args *ap)
 {
-	struct ext4mount *emp = VTOE(ap->a_fdvp)->e_mount;
-	int error;
-
-	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
-	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp) && ubc_pages_resident(ap->a_fvp))
-		(void)ubc_msync(ap->a_fvp, 0, ubc_getsize(ap->a_fvp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
-	// a file this rename replaces loses its blocks
-	if (ap->a_tvp != NULL && vnode_isreg(ap->a_tvp) &&
-	    le16(VTOE(ap->a_tvp)->e_raw.i_links_count) == 1 && !vnode_isinuse(ap->a_tvp, 0))
-		ext4_discard_pages(ap->a_tvp);
-	ext4_fs_lock(emp);
-	error = ext4_vnop_rename_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	return ext4_rename_common(ap, 0);
 }
 
-// renamex_np: RENAME_EXCL is a rename that may not replace anything, which the VFS has already
-// checked (an existing target is EEXIST before this is called), the swap and seclude modes are not supported
+// renamex_np: RENAME_EXCL is a rename that may not replace anything, the swap and seclude modes are not supported
 static int
 ext4_vnop_renamex(struct vnop_renamex_args *ap)
 {
@@ -2802,18 +3043,19 @@ ext4_vnop_renamex(struct vnop_renamex_args *ap)
 		return ENOTSUP;
 	if ((ap->a_flags & VFS_RENAME_EXCL) && ap->a_tvp != NULL)
 		return EEXIST;
-	return ext4_vnop_rename(&a);
+	return ext4_rename_common(&a, (ap->a_flags & VFS_RENAME_EXCL) != 0);
 }
 
 static int
 ext4_vnop_link(struct vnop_link_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_link_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_link_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2872,11 +3114,12 @@ static int
 ext4_vnop_blockmap(struct vnop_blockmap_args *ap)
 {
 	struct ext4mount *emp = VTOE(ap->a_vp)->e_mount;
-	int error;
+	int error, tries = 0;
 
-	ext4_fs_lock(emp);
-	error = ext4_vnop_blockmap_impl(ap);
-	ext4_fs_unlock(emp);
+	do {
+		ext4_fs_lock(emp);
+		error = ext4_vnop_blockmap_impl(ap);
+	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
 
@@ -2892,19 +3135,20 @@ ext4_vnop_rmdir(struct vnop_rmdir_args *ap)
 	return error;
 }
 
+// The caller holds the vnode. Dropping a use count now makes the VFS call VNOP_INACTIVE once every holder is gone,
+// for a file nobody ever opened it would not
+static void
+ext4_free_when_unused(vnode_t vp)
+{
+	if (VTOE(vp)->e_pending_free && vnode_ref(vp) == 0)
+		vnode_rele(vp);
+}
+
 static int
 ext4_vnop_inactive(struct vnop_inactive_args *ap)
 {
-	struct ext4node *ep = VTOE(ap->a_vp);
-	struct ext4mount *emp = ep->e_mount;
-	int error;
-
-	if (ep->e_pending_free)
-		ext4_discard_pages(ap->a_vp);
-	ext4_fs_lock(emp);
-	error = ext4_vnop_inactive_impl(ap);
-	ext4_fs_unlock(emp);
-	return error;
+	ext4_free_deleted(ap->a_vp);
+	return 0;
 }
 
 /*
@@ -2957,7 +3201,7 @@ ext4_vnop_setxattr(struct vnop_setxattr_args *ap)
 	struct ext4mount *emp = ep->e_mount;
 	size_t len = (size_t)uio_resid(ap->a_uio);
 	void *buf;
-	int error;
+	int error, tries = 0, options = ap->a_options & (XATTR_CREATE | XATTR_REPLACE);
 
 	if (!ext4_xattr_native(ap->a_vp, ap->a_name) || len > emp->em_blocksize)
 		return ENOTSUP;
@@ -2969,9 +3213,15 @@ ext4_vnop_setxattr(struct vnop_setxattr_args *ap)
 	error = uiomove(buf, (int)len, ap->a_uio);
 	if (error == 0) {
 		ext4_fs_lock(emp);
-		error = ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len,
-		    ap->a_options & (XATTR_CREATE | XATTR_REPLACE));
-		ext4_fs_unlock(emp);
+		error = ep->e_freed ? ENOENT :
+		    ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len, options);
+		while (ext4_fs_unlock_retry(emp, error, &tries)) {
+			ext4_fs_lock(emp);
+			// the failed try saw the old value and may have dropped it
+			error = ep->e_freed ? ENOENT :
+			    ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len,
+			    options & ~XATTR_REPLACE);
+		}
 	}
 	_FREE(buf, M_TEMP);
 	// no room here, or a replace of an attribute that may live in AppleDouble
@@ -2992,7 +3242,7 @@ ext4_vnop_removexattr(struct vnop_removexattr_args *ap)
 	if (vfs_isrdonly(vnode_mount(ap->a_vp)))
 		return EROFS;
 	ext4_fs_lock(emp);
-	error = ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, NULL, 0, 0);
+	error = ep->e_freed ? ENOENT : ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, NULL, 0, 0);
 	ext4_fs_unlock(emp);
 	return error == ENOATTR ? ENOTSUP : error;
 }
@@ -3050,6 +3300,8 @@ static const struct vnodeopv_entry_desc ext4_vnodeop_entries[] = {
 	{ &vnop_link_desc,     (VOPFUNC)ext4_vnop_link },
 	{ &vnop_readdir_desc,  (VOPFUNC)ext4_vnop_readdir },
 	{ &vnop_readlink_desc, (VOPFUNC)ext4_vnop_readlink },
+	{ &vnop_mmap_desc,     (VOPFUNC)ext4_vnop_mmap },
+	{ &vnop_mnomap_desc,   (VOPFUNC)ext4_vnop_mnomap },
 	{ &vnop_pagein_desc,   (VOPFUNC)ext4_vnop_pagein },
 	{ &vnop_pageout_desc,  (VOPFUNC)ext4_vnop_pageout },
 	{ &vnop_blockmap_desc, (VOPFUNC)ext4_vnop_blockmap },
