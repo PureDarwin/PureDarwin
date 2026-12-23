@@ -7,11 +7,17 @@
 
 // register offsets from the engine's base
 enum {
+    kGeniClockDivider       = 0x048,    // divides the serial clock, bit 0 enables it
+    kGeniClockSelect        = 0x07c,    // which of the serial clock's rates to use
     kGeniFirmwareRevision   = 0x068,    // which protocol image firmware loaded
     kGeniDmaEnable          = 0x258,    // 0: FIFO mode
+    kGeniTxPacking0         = 0x260,    // how a word's bits go out, two bytes to a register
+    kGeniTxPacking1         = 0x264,
     kGeniI2CWriteLength     = 0x26c,    // bytes in the next write command
     kGeniI2CReadLength      = 0x270,    // bytes in the next read command
     kGeniI2CClockCounters   = 0x278,    // bus timing, as firmware programmed it
+    kGeniRxPacking0         = 0x284,    // and how they come in
+    kGeniRxPacking1         = 0x288,
     kGeniCommand            = 0x600,    // starts a command: opcode + parameters
     kGeniCommandControl     = 0x604,    // aborts a command
     kGeniEventStatus        = 0x610,    // latched command events and bus errors
@@ -25,6 +31,12 @@ enum {
     kGeniEngineIrqEnable    = 0xe1c,    // which event groups reach the engine's interrupt line
     kGeniHardwareParams0    = 0xe24,    // FIFO depth and width (TX)
     kGeniHardwareParams1    = 0xe28,    // FIFO depth and width (RX)
+};
+
+// kGeniTxPacking and kGeniRxPacking for four whole bytes, as the engine reads back when it works
+enum {
+    kGeniPackBytes0         = 0x7f8fe,
+    kGeniPackBytes1         = 0xffefe,
 };
 
 // kGeniFirmwareRevision

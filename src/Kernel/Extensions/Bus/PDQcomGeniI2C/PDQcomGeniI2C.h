@@ -7,6 +7,8 @@
 #include <IOKit/IOCommandGate.h>
 #include <IOKit/IOInterruptEventSource.h>
 
+struct PDGeniBoard;
+
 // A Qualcomm GENI serial engine running the I2C protocol
 // Interrupt driven when its node has an interrupt otherwise polled
 class PDQcomGeniI2C : public PDI2CController {
@@ -15,6 +17,7 @@ class PDQcomGeniI2C : public PDI2CController {
 public:
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual void free(void) APPLE_KEXT_OVERRIDE;
+    virtual Attention attention(UInt8 addr) APPLE_KEXT_OVERRIDE;
 
 protected:
     virtual IOReturn transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx,
@@ -31,6 +34,11 @@ private:
         IOOptionBits options;
     };
 
+    void setupBoard(IOService *provider);
+    bool startEngine(void);
+    static void panelThread(void *self, wait_result_t result);
+    void programEngine(void);
+
     bool setupInterrupt(IOService *provider);
     void teardownInterrupt(void);
     void interruptOccurred(IOInterruptEventSource *sender, int count);
@@ -43,6 +51,10 @@ private:
     UInt32 sleepEvents(UInt32 timeoutUs);
     void drainRx(void);
     void abortCommand(void);
+
+    // what firmware left undone for this engine, NULL when nothing
+    const PDGeniBoard *fBoard;
+    IOMemoryMap *fAttentionMap;
 
     IOMemoryMap *fMap;
     volatile UInt8 *fRegs;
