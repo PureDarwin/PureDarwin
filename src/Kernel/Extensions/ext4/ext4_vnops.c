@@ -2499,14 +2499,16 @@ done:
 	return error;
 }
 
+// the target into buf, a block long, and its length into lenp
 static int
-ext4_vnop_readlink_impl(struct vnop_readlink_args *ap)
+ext4_vnop_readlink_impl(struct vnop_readlink_args *ap, char *buf, size_t *lenp)
 {
 	vnode_t vp = ap->a_vp;
-	struct uio *uio = ap->a_uio;
 	struct ext4node *ep = VTOE(vp);
 	struct ext4mount *emp = ep->e_mount;
 	uint64_t size = ep->e_size;
+	uint64_t pblk = 0;
+	buf_t bp = NULL;
 	int error;
 
 	if (!vnode_islnk(vp))
@@ -2516,26 +2518,24 @@ ext4_vnop_readlink_impl(struct vnop_readlink_args *ap)
 	// an xattr block counts in i_blocks without holding the target, as Linux reads it
 	if (size < 60 && le32(ep->e_raw.i_blocks_lo) ==
 	    (ext4_inode_xattr_block(emp, &ep->e_raw) ? emp->em_blocksize / 512 : 0)) {
-		return uiomove((caddr_t)ep->e_raw.i_block, (int)size, uio);
+		memcpy(buf, ep->e_raw.i_block, (size_t)size);
+		*lenp = (size_t)size;
+		return 0;
 	}
 
 	/* slow symlink: target in the first data block */
-	{
-		uint64_t pblk = 0;
-		buf_t bp = NULL;
-		error = ext4_bmap(emp, ep->e_ino, &ep->e_raw, 0, &pblk);
-		if (error)
-			return error;
-		if (pblk == 0)
-			return EIO;
-		error = ext4_blkread(emp, pblk, &bp);
-		if (error)
-			return error;
-		error = uiomove((caddr_t)buf_dataptr(bp),
-		    (int)(size > emp->em_blocksize ? emp->em_blocksize : size), uio);
-		buf_brelse(bp);
+	error = ext4_bmap(emp, ep->e_ino, &ep->e_raw, 0, &pblk);
+	if (error)
 		return error;
-	}
+	if (pblk == 0)
+		return EIO;
+	error = ext4_blkread(emp, pblk, &bp);
+	if (error)
+		return error;
+	*lenp = (size_t)(size > emp->em_blocksize ? emp->em_blocksize : size);
+	memcpy(buf, (char *)buf_dataptr(bp), *lenp);
+	buf_brelse(bp);
+	return 0;
 }
 
 static int
@@ -3152,7 +3152,8 @@ ext4_vnop_readlink(struct vnop_readlink_args *ap)
 {
 	struct ext4node *ep = VTOE(ap->a_vp);
 	struct ext4mount *emp = ep->e_mount;
-	char fast[60];
+	char fast[60], *buf;
+	size_t len = 0;
 	uint64_t size = ep->e_size;
 	int error;
 
@@ -3165,9 +3166,16 @@ ext4_vnop_readlink(struct vnop_readlink_args *ap)
 			return uiomove(fast, (int)size, ap->a_uio);
 	}
 
+	// copied out after the lock is gone: the program's page can need this file system to come in
+	buf = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
+	if (buf == NULL)
+		return ENOMEM;
 	ext4_fs_lock(emp);
-	error = ext4_vnop_readlink_impl(ap);
+	error = ext4_vnop_readlink_impl(ap, buf, &len);
 	ext4_fs_unlock(emp);
+	if (!error)
+		error = uiomove(buf, (int)len, ap->a_uio);
+	_FREE(buf, M_TEMP);
 	return error;
 }
 
