@@ -10390,6 +10390,115 @@ renameat(__unused proc_t p, struct renameat_args *uap, __unused int32_t *retval)
 }
 
 /*
+ * PureDarwin: a store-layout system is reached through /run/current-system, which also leads to launchd, dyld and
+ * libSystem. pd_system= names the system this kernel belongs to, so before launchd the link follows it. Otherwise
+ * the previous boot entry would start the old kernel with the userland that just failed.
+ * Without the argument, or on any error, the link stays as it is.
+ */
+#define PD_STORE   "/nix/store/"
+#define PD_LINK    "/run/current-system"
+#define PD_NEWLINK "/run/.current-system.boot"
+#define PD_FILESLINK "/run/activated-system"
+void
+vfs_select_pd_system(void)
+{
+	vfs_context_t ctx = vfs_context_current();
+	const char *what = NULL, *arg = NULL, *s = PE_boot_args();
+	char *want, *have;
+	struct nameidata nd;
+	size_t len = 0;
+	int error = 0, n = 0;
+
+	// the last one counts, as in rc.server
+	while (*s != 0) {
+		size_t l = 0;
+		while (s[l] != 0 && s[l] != ' ') {
+			l++;
+		}
+		if (l > 10 && strncmp(s, "pd_system=", 10) == 0) {
+			arg = s + 10;
+			len = l - 10;
+		}
+		s += l;
+		while (*s == ' ') {
+			s++;
+		}
+	}
+	if (arg == NULL) {
+		return;
+	}
+
+	want = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_ZERO);
+	have = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_ZERO);
+
+	// one plain name in the store, nothing that leads out of it
+	if (len > 255 || strncmp(arg, PD_STORE, strlen(PD_STORE)) != 0) {
+		what = "not a store path";
+		goto out;
+	}
+	memcpy(want, arg, len);
+	if (want[strlen(PD_STORE)] == 0 || want[strlen(PD_STORE)] == '.' || strchr(want + strlen(PD_STORE), '/') != NULL) {
+		what = "not a store path";
+		goto out;
+	}
+
+	snprintf(have, MAXPATHLEN, "%s/sw/sbin/launchd", want);
+	NDINIT(&nd, LOOKUP, OP_LOOKUP, FOLLOW, UIO_SYSSPACE, CAST_USER_ADDR_T(have), ctx);
+	error = namei(&nd);
+	if (error) {
+		what = "it has no launchd";
+		goto out;
+	}
+	if (!vnode_isreg(nd.ni_vp)) {
+		error = EINVAL;
+	}
+	vnode_put(nd.ni_vp);
+	nameidone(&nd);
+	if (error) {
+		what = "its launchd is not a file";
+		goto out;
+	}
+
+	bzero(have, MAXPATHLEN);
+	error = readlinkat_internal(ctx, AT_FDCWD, NULLVP, CAST_USER_ADDR_T(PD_LINK), UIO_SYSSPACE,
+	    CAST_USER_ADDR_T(have), MAXPATHLEN - 1, UIO_SYSSPACE, &n);
+	if (error == 0 && strcmp(have, want) == 0) {
+		goto out;
+	}
+
+	// the files outside the store are still the replaced system's. activate keeps this record, one from before it
+	// did leaves none, and rc.server has to know
+	if (have[0]) {
+		(void)symlinkat_internal(ctx, CAST_USER_ADDR_T(have), AT_FDCWD, CAST_USER_ADDR_T(PD_FILESLINK), UIO_SYSSPACE);
+	}
+	// a new link and a rename, so there is always one, the old or the new
+	(void)unlinkat_internal(ctx, AT_FDCWD, NULLVP, CAST_USER_ADDR_T(PD_NEWLINK), UIO_SYSSPACE, 0);
+	error = symlinkat_internal(ctx, CAST_USER_ADDR_T(want), AT_FDCWD, CAST_USER_ADDR_T(PD_NEWLINK), UIO_SYSSPACE);
+	if (error) {
+		what = "no new link";
+		goto out;
+	}
+	error = renameat_internal(ctx, AT_FDCWD, CAST_USER_ADDR_T(PD_NEWLINK), AT_FDCWD, CAST_USER_ADDR_T(PD_LINK),
+	    UIO_SYSSPACE, 0);
+	if (error) {
+		what = "the link could not be replaced";
+		goto out;
+	}
+	printf("pd_system: %s runs, it was %s\n", want, have[0] ? have : "none");
+	// on the disk before anything uses it
+	if (vnode_get(rootvnode) == 0) {
+		(void)VFS_SYNC(rootvnode->v_mount, MNT_WAIT, ctx);
+		vnode_put(rootvnode);
+	}
+out:
+	if (what) {
+		printf("pd_system: %.*s: %s, error %d, " PD_LINK " stays\n", (int)MIN(len, 255), arg, what, error);
+	}
+	zfree(ZV_NAMEI, have);
+	zfree(ZV_NAMEI, want);
+}
+
+/*
  * Make a directory file.
  *
  * Returns:	0			Success

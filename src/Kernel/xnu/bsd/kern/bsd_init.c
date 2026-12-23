@@ -1116,6 +1116,9 @@ bsdinit_task(void)
 
 	bsd_init_kprintf("bsd_do_post - done");
 
+	// the userland that belongs to this kernel, before launchd and dyld are looked up
+	vfs_select_pd_system();
+
 	load_init_program(p);
 	lock_trace = 1;
 }

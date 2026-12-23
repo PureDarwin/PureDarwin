@@ -456,6 +456,7 @@ typedef uint32_t vfs_switch_root_flags_t;
 int vfs_switch_root(const char *, const char *, vfs_switch_root_flags_t);
 
 int     vfs_mountroot(void);
+void    vfs_select_pd_system(void);
 void    vfs_unmountall(int only_non_system);
 int     safedounmount(struct mount *, int, vfs_context_t);
 int     dounmount(struct mount *, int, int, vfs_context_t);
