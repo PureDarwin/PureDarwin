@@ -85,7 +85,7 @@ EOF
     ninja -C build FEXCore FEXCore_Base JemallocLibs fmt xxhash softfloat_3e cephes_128bit
 
     mkdir -p obj
-    for f in syscalls signals procfs procpeer events net; do
+    for f in syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink; do
       $CC $PD_CFLAGS -DELFTRANS_FEX -I${el} -O2 -Wall -Wextra -c ${el}/$f.c -o obj/$f.o
     done
     $CC $PD_CFLAGS -O2 -I${pdpolyglotSrc}/fex-compat -c ${pdpolyglotSrc}/runtime/LinuxCompat.c -o obj/LinuxCompat.o

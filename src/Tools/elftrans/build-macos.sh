@@ -21,7 +21,7 @@ $cc -I"$out/mig" -w -c "$out/mig/mach_excServer.c" -o "$out/obj/mach_excServer.o
 $cc -w -c "$src/src/Libraries/pd-epoll-shim/epoll.c" -o "$out/obj/epoll.o"
 
 if [ "$arch" = "arm64" ]; then
-    for f in elftrans syscalls signals procfs procpeer events net; do
+    for f in elftrans syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink; do
         $cc -DELFTRANS_HOST_MACOS -I"$out/inc" -I"$el" -I"$out/mig" -Wall \
             -c "$el/$f.c" -o "$out/obj/$f.o"
     done
@@ -34,7 +34,7 @@ if [ "$arch" = "arm64" ]; then
         pdpg="$src/src/Userspace/Compat/pdpolyglot"
         cxx="xcrun clang++ -arch arm64 -std=c++20 -O2 -fno-exceptions"
         mkdir -p "$out/obj-x86"
-        for f in syscalls signals procfs procpeer events net; do
+        for f in syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink; do
             $cc -DELFTRANS_HOST_MACOS -DELFTRANS_FEX -I"$out/inc" -I"$el" -Wall                 -c "$el/$f.c" -o "$out/obj-x86/$f.o"
         done
         $cc -I"$pdpg/fex-compat" -c "$pdpg/runtime/LinuxCompat.c" -o "$out/obj-x86/LinuxCompat.o"
@@ -49,7 +49,7 @@ else
             CC="xcrun clang -arch x86_64" BUILDDIR="$out/capstone" || true
         test -f "$out/capstone/libcapstone.a"
     fi
-    for f in elftrans syscalls signals procfs procpeer events net macho; do
+    for f in elftrans syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink macho; do
         $cc -DELFTRANS_HOST_MACOS -DELFTRANS_MACHO -I"$out/inc" -I"$el" -I"$out/mig" -I"$cs/include" -Wall \
             -c "$el/$f.c" -o "$out/obj/$f.o"
     done

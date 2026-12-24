@@ -40,7 +40,7 @@ stdenv.mkDerivation {
       -I$DARWIN_SDK_ROOT/usr/include -user /dev/null -server mig/mach_excServer.c -sheader mig/mach_exc_server.h \
       -header mig/mach_exc.h "$DARWIN_SDK_ROOT/usr/include/mach/mach_exc.defs"
 
-    for f in elftrans syscalls signals procfs procpeer events net; do
+    for f in elftrans syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink; do
       ${cc} -isysroot "$DARWIN_SDK_ROOT" -mmacosx-version-min=26.5 \
         -I${libSystem}/usr/include -I${../../../src/Tools/elftrans} -Imig \
         -O2 -Wall -Wextra \
@@ -56,7 +56,7 @@ stdenv.mkDerivation {
       -L${libSystem}/usr/lib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-pagezero_size,0x10000 -Wl,-image_base,0x100000000 \
-      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o mach_excServer.o -lSystem
+      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o mach_excServer.o -lSystem
 
     ${guestAs} ${../../../src/Tools/elftrans/hello-linux-arm64.S} -o hello-linux.o
     ${guestLd} -pie --no-dynamic-linker -nostdlib -e _start -o hello-static hello-linux.o
@@ -68,7 +68,7 @@ stdenv.mkDerivation {
 
     # static PIE glibc programs on AArch64 (works on both PureDarwin arm64 and stock macOS arm64)
     ${guestMuslCc} -D_GNU_SOURCE -O1 -static-pie -L${arm64Gnu.glibc.static}/lib \
-      ${../../../src/Tools/elftrans/hello-musl-threads.c} -o musl-threads-static
+      ${../../../src/Tools/elftrans}/hello-musl-threads.c -o musl-threads-static
     elfaot musl-threads-static hello-musl-threads
     for t in signals abort syscalls process proc net; do
       ${guestMuslCc} -D_GNU_SOURCE -O1 -static-pie -L${arm64Gnu.glibc.static}/lib \
@@ -84,15 +84,16 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-pagezero_size,0x1000 \
       -Wl,-image_base,0x100000000000 -Wl,-no_pie -Wl,-segaddr,__GUEST,0x10000 \
-      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o mach_excServer.o -lSystem
+      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o mach_excServer.o -lSystem
 
     as ${../../../src/Tools/elftrans/hello-linux.S} -o hello-linux.o
     ld -static -nostdlib -e _start -o hello-static hello-linux.o
     elfaot hello-static hello-linux
 
-    # a static non-PIE musl program, loaded at the address it was linked for
+    # a static non-PIE musl program, loaded at the address it was linked for. Sources are named through their folder,
+    # a file taken alone is called by its store path, which the compiler writes into the symbol table
     ${guestMuslCc} -O1 -static -fno-pie -no-pie \
-      ${../../../src/Tools/elftrans/hello-musl-threads.c} -o musl-threads-static
+      ${../../../src/Tools/elftrans}/hello-musl-threads.c -o musl-threads-static
     elfaot musl-threads-static hello-musl-threads
     for t in signals abort syscalls process proc net; do
       ${guestMuslCc} -O1 -static -fno-pie -no-pie \
@@ -110,7 +111,7 @@ stdenv.mkDerivation {
 
     cc -O0 -fno-pic -no-pie -nostdlib -static \
       -Wl,-e,_start -Wl,--emit-relocs \
-      ${../../../src/Tools/elftrans/hello-data-pointer.c} \
+      ${../../../src/Tools/elftrans}/hello-data-pointer.c \
       -o data-pointer-static
     elfaot data-pointer-static hello-data-pointer
 

@@ -390,18 +390,13 @@ comm(void)
     return slash ? slash + 1 : name;
 }
 
+// the program's own threads, those that serve it here are not among them
 static int
 threads(void)
 {
-    thread_act_array_t list;
-    mach_msg_type_number_t n = 0;
+    int tids[1024], n = signals_tids(tids, 1024);
 
-    if (task_threads(mach_task_self(), &list, &n) != KERN_SUCCESS)
-        return 1;
-    for (mach_msg_type_number_t i = 0; i < n; i++)
-        mach_port_deallocate(mach_task_self(), list[i]);
-    vm_deallocate(mach_task_self(), (vm_address_t)list, n * sizeof(*list));
-    return (int)n;
+    return n > 0 ? n : 1;
 }
 
 static void
@@ -474,17 +469,51 @@ gen_environ(Buf *b)
     }
 }
 
-static void
-gen_mounts(Buf *b)
+// the name a mount has seen from this process's root, which may be another mount (chroot): NULL when it is outside it
+static const char *
+mount_name(const struct statfs *m, const char *root)
 {
-    struct statfs *m;
-    int n = getmntinfo(&m, MNT_NOWAIT);
+    size_t n = strlen(root);
 
-    for (int i = 0; i < n; i++)
-        put(b, "%s %s %s %s 0 0\n", m[i].f_mntfromname, m[i].f_mntonname, m[i].f_fstypename,
-            m[i].f_flags & MNT_RDONLY ? "ro" : "rw");
-    put(b, "proc /proc proc rw 0 0\nsysfs /sys sysfs ro 0 0\n");
+    if (!strcmp(root, "/"))
+        return m->f_mntonname;
+    if (strncmp(m->f_mntonname, root, n) || (m->f_mntonname[n] && m->f_mntonname[n] != '/'))
+        return NULL;
+    return m->f_mntonname[n] ? m->f_mntonname + n : "/";
 }
+
+// /proc/self/mountinfo names each mount and its parent by number, /proc/mounts does not
+static void
+list_mounts(Buf *b, int numbered)
+{
+    struct statfs *m, top;
+    int n = getmntinfo(&m, MNT_NOWAIT), id = 21;
+    const char *root = statfs("/", &top) ? "/" : top.f_mntonname, *name;
+
+    for (int i = 0; i < n; i++) {
+        const char *mode = m[i].f_flags & MNT_RDONLY ? "ro" : "rw";
+        struct stat st;
+
+        if (!(name = mount_name(&m[i], root)))
+            continue;
+        if (!numbered) {
+            put(b, "%s %s %s %s 0 0\n", m[i].f_mntfromname, name, m[i].f_fstypename, mode);
+            continue;
+        }
+        if (stat(name, &st))
+            continue;
+        put(b, "%d %d %d:%d / %s %s,relatime - %s %s %s\n", strcmp(name, "/") ? id : 20, strcmp(name, "/") ? 20 : 1,
+            (int)major(st.st_dev), (int)minor(st.st_dev), name, mode, m[i].f_fstypename, m[i].f_mntfromname, mode);
+        id++;
+    }
+    if (numbered)
+        put(b, "%d 20 0:4 / /proc rw,relatime - proc proc rw\n%d 20 0:5 / /sys ro,relatime - sysfs sysfs ro\n", id, id + 1);
+    else
+        put(b, "proc /proc proc rw 0 0\nsysfs /sys sysfs ro 0 0\n");
+}
+
+static void gen_mounts(Buf *b) { list_mounts(b, 0); }
+static void gen_mountinfo(Buf *b) { list_mounts(b, 1); }
 
 static void
 gen_cpulist(Buf *b)
@@ -527,15 +556,40 @@ gen_devices(Buf *b)
     put(b, "\nBlock devices:\n  8 sd\n");
 }
 
+static void
+gen_net(Buf *b, const char *name)
+{
+    char *text = procnet_text(name);
+
+    if (text)
+        put(b, "%s", text);
+    free(text);
+}
+
+static void gen_tcp(Buf *b) { gen_net(b, "tcp"); }
+static void gen_tcp6(Buf *b) { gen_net(b, "tcp6"); }
+static void gen_udp(Buf *b) { gen_net(b, "udp"); }
+static void gen_udp6(Buf *b) { gen_net(b, "udp6"); }
+static void gen_unix(Buf *b) { gen_net(b, "unix"); }
+
 // relative to /proc/self or /, the self files listed with the "self/" prefix
 static const Node nodes[] = {
     { "proc", F_DIR, NULL, NULL },
     { "proc/self", F_LINK, NULL, NULL },
     { "proc/thread-self", F_LINK, NULL, NULL },
+    { "proc/net", F_DIR, NULL, NULL },
     { "self", F_DIR, NULL, NULL },
     { "self/fd", F_DIR, NULL, NULL },
+    { "self/fdinfo", F_DIR, NULL, NULL },
+    { "self/net", F_DIR, NULL, NULL },
+    { "self/net/tcp", F_FILE, gen_tcp, NULL },
+    { "self/net/tcp6", F_FILE, gen_tcp6, NULL },
+    { "self/net/udp", F_FILE, gen_udp, NULL },
+    { "self/net/udp6", F_FILE, gen_udp6, NULL },
+    { "self/net/unix", F_FILE, gen_unix, NULL },
     { "self/exe", F_LINK, NULL, NULL },
     { "self/cwd", F_LINK, NULL, NULL },
+    { "self/root", F_LINK, NULL, NULL },
     { "self/maps", F_FILE, gen_maps, NULL },
     { "self/smaps", F_FILE, gen_smaps, NULL },
     { "self/task", F_DIR, NULL, NULL },
@@ -545,6 +599,7 @@ static const Node nodes[] = {
     { "self/environ", F_FILE, gen_environ, NULL },
     { "self/comm", F_FILE, gen_comm, NULL },
     { "self/mounts", F_FILE, gen_mounts, NULL },
+    { "self/mountinfo", F_FILE, gen_mountinfo, NULL },
     { "self/oom_score_adj", F_FILE, NULL, "0\n" },
     { "self/cgroup", F_FILE, NULL, "0::/\n" },
     { "self/limits", F_FILE, NULL, "Limit                     Soft Limit           Hard Limit           Units\n" },
@@ -563,6 +618,9 @@ static const Node nodes[] = {
     { "proc/sys/kernel/pid_max", F_FILE, gen_pid_max, NULL },
     { "proc/sys/kernel/hostname", F_FILE, gen_hostname, NULL },
     { "proc/sys/kernel/randomize_va_space", F_FILE, NULL, "2\n" },
+    // what an id that has no name here is shown as
+    { "proc/sys/kernel/overflowuid", F_FILE, NULL, "65534\n" },
+    { "proc/sys/kernel/overflowgid", F_FILE, NULL, "65534\n" },
     { "proc/sys/kernel/yama", F_DIR, NULL, NULL },
     { "proc/sys/kernel/yama/ptrace_scope", F_FILE, NULL, "1\n" },
     { "proc/sys/vm", F_DIR, NULL, NULL },
@@ -571,6 +629,10 @@ static const Node nodes[] = {
     // the lowest address mmap hands out, as Linux's default: CUDA places its reservations above it
     { "proc/sys/vm/mmap_min_addr", F_FILE, NULL, "65536\n" },
     { "proc/sys/fs", F_DIR, NULL, NULL },
+    { "proc/sys/fs/inotify", F_DIR, NULL, NULL },
+    { "proc/sys/fs/inotify/max_queued_events", F_FILE, NULL, "16384\n" },
+    { "proc/sys/fs/inotify/max_user_instances", F_FILE, NULL, "128\n" },
+    { "proc/sys/fs/inotify/max_user_watches", F_FILE, NULL, "512\n" },
     { "proc/sys/fs/file-max", F_FILE, NULL, "9223372036854775807\n" },
     { "proc/sys/fs/nr_open", F_FILE, NULL, "1048576\n" },
     // NVIDIA's driver as its user libraries look for it on Linux: loaded, and the device files are
@@ -654,6 +716,9 @@ key_of(const char *path, char *key, size_t size, int *fdnum)
     } else {
         snprintf(key, size, "%s", path + 1);
     }
+    // /proc/net is the process's own view of the network
+    if (!strncmp(key, "proc/net", 8) && (!key[8] || key[8] == '/'))
+        memcpy(key, "self", 4);
     // trailing slashes off
     for (size_t n = strlen(key); n > 1 && key[n - 1] == '/'; n--)
         key[n - 1] = 0;
@@ -662,8 +727,12 @@ key_of(const char *path, char *key, size_t size, int *fdnum)
     if (!strncmp(key, "self/task/", 10)) {
         char *end;
 
-        (void)strtol(key + 10, &end, 10);
-        if (end != key + 10 && (*end == '/' || !*end))
+        int tids[1024], n = signals_tids(tids, 1024), alive = 0;
+        long tid = strtol(key + 10, &end, 10);
+        for (int i = 0; i < n; i++)
+            alive |= tids[i] == tid;
+        // a thread that ended is no longer there, which is how a sandbox makes sure it did
+        if (alive && end != key + 10 && (*end == '/' || !*end))
             memmove(key + 4, end, strlen(end) + 1);
     }
     if (!strncmp(key, "self/fd/", 8)) {
@@ -688,6 +757,39 @@ present(const char *path)
     if (nvidia < 0)
         nvidia = access("/dev/nvidiactl", F_OK) == 0;
     return nvidia;
+}
+
+// the descriptor of a key self/fdinfo/N, -1 for others and for one that is not open
+static int
+fdinfo_of(const char *key)
+{
+    char *end;
+    long n;
+
+    if (strncmp(key, "self/fdinfo/", 12) || key[12] < '0' || key[12] > '9')
+        return -1;
+    n = strtol(key + 12, &end, 10);
+    return *end || n > INT_MAX || fds_hidden((int)n) || fcntl((int)n, F_GETFD) < 0 ? -1 : (int)n;
+}
+
+static void
+gen_fdinfo(Buf *b, int fd)
+{
+    off_t pos = lseek(fd, 0, SEEK_CUR);
+    struct stat st;
+
+    if (fstat(fd, &st))
+        memset(&st, 0, sizeof(st));
+    put(b, "pos:\t%lld\nflags:\t0%o\nmnt_id:\t20\nino:\t%llu\n", pos < 0 ? 0LL : (long long)pos,
+        (unsigned)linux_status_flags(fcntl(fd, F_GETFL)) | (fcntl(fd, F_GETFD) & FD_CLOEXEC ? 0x80000u : 0u),
+        (unsigned long long)(S_ISSOCK(st.st_mode) ? procnet_inode(fd) : st.st_ino));
+    int ended = 0, pid = events_pidfd(fd, &ended);
+    if (pid > 0) {
+        // -1 once it was waited for
+        if (ended && kill(pid, 0) && errno == ESRCH)
+            pid = -1;
+        put(b, "Pid:\t%d\nNSpid:\t%d\n", pid, pid);
+    }
 }
 
 static const Node *
@@ -721,6 +823,50 @@ file_of(const char *text, size_t n)
     return fd;
 }
 
+// the directories made last, several as other threads may still read theirs
+#define MADE 32
+static char made[MADE][PATH_MAX];
+static unsigned made_next;
+static pthread_mutex_t made_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void
+unmake(char *dir)
+{
+    char entry[PATH_MAX];
+    struct dirent *e;
+    DIR *d;
+
+    if (!dir[0])
+        return;
+    d = opendir(dir);
+    while (d && (e = readdir(d))) {
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
+            snprintf(entry, sizeof(entry), "%s/%s", dir, e->d_name);
+            unlink(entry);
+        }
+    }
+    if (d)
+        closedir(d);
+    rmdir(dir);
+    dir[0] = 0;
+}
+
+// the process ends, and the other threads make no more: the lock is kept then. The end may come from a signal that
+// arrived while the lock was held, so the wait for it is a short one
+void
+procfs_cleanup(int ending)
+{
+    for (int tries = 0; pthread_mutex_trylock(&made_lock); tries++) {
+        if (tries == 200)
+            return;
+        usleep(1000);
+    }
+    for (unsigned i = 0; i < MADE; i++)
+        unmake(made[i]);
+    if (!ending)
+        pthread_mutex_unlock(&made_lock);
+}
+
 // a directory with one empty entry per name, opened and then removed: getdents lists what was in it
 static int
 dir_of(const char *const *names, unsigned n)
@@ -740,23 +886,14 @@ dir_of(const char *const *names, unsigned n)
             close(f);
     }
     fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    // the entries stay until the next one is made: a removed directory reads as empty
-    static char last[PATH_MAX];
-    if (last[0]) {
-        DIR *d = opendir(last);
-        struct dirent *e;
-
-        while (d && (e = readdir(d))) {
-            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
-                snprintf(entry, sizeof(entry), "%s/%s", last, e->d_name);
-                unlink(entry);
-            }
-        }
-        if (d)
-            closedir(d);
-        rmdir(last);
-    }
-    snprintf(last, sizeof(last), "%s", path);
+    int error = errno;
+    // the entries stay until MADE more are made: a removed directory reads as empty
+    pthread_mutex_lock(&made_lock);
+    unmake(made[made_next]);
+    snprintf(made[made_next], sizeof(made[0]), "%s", path);
+    made_next = (made_next + 1) % MADE;
+    pthread_mutex_unlock(&made_lock);
+    errno = error;
     return fd < 0 ? -linux_error(errno) : fd;
 }
 
@@ -768,16 +905,22 @@ open_dir(const char *key)
     unsigned n = 0;
     size_t klen = strlen(key);
 
-    if (!strcmp(key, "self/fd")) {
-        int max = getdtablesize();
+    if (!strcmp(key, "self/fd") || !strcmp(key, "self/fdinfo")) {
+        int *fds, count = fds_list(&fds), rc;
+        char (*text)[16] = calloc(count > 0 ? (size_t)count : 1, sizeof(*text));
+        const char **all = calloc(count > 0 ? (size_t)count : 1, sizeof(*all));
 
-        for (int fd = 0; fd < max && n < 256; fd++) {
-            if (fcntl(fd, F_GETFD) != -1) {
-                snprintf(store[n], sizeof(store[n]), "%d", fd);
-                names[n] = store[n], n++;
+        if (count < 0 || !text || !all) {
+            rc = -12;
+        } else {
+            for (int i = 0; i < count; i++) {
+                snprintf(text[i], sizeof(text[i]), "%d", fds[i]);
+                all[i] = text[i];
             }
+            rc = dir_of(all, (unsigned)count);
         }
-        return dir_of(names, n);
+        free(fds), free(text), free(all);
+        return rc;
     }
     // a directory's children are the nodes one level below it
     for (unsigned i = 0; i < sizeof(nodes) / sizeof(nodes[0]) && n < 256; i++) {
@@ -796,8 +939,14 @@ open_dir(const char *key)
         return dir_of(names, n);
     }
     if (!strcmp(key, "proc")) {
-        snprintf(store[0], sizeof(store[0]), "%d", getpid());
-        names[n++] = store[0];
+        // this process and the others that answer for themselves
+        pid_t pids[200];
+        int k = procpeer_pids(pids, 200);
+
+        for (int i = 0; i < k && n < 256; i++) {
+            snprintf(store[i], sizeof(store[i]), "%d", (int)pids[i]);
+            names[n++] = store[i];
+        }
     }
     if (!strcmp(key, "sys/devices/system/cpu")) {
         int c = ncpu();
@@ -810,6 +959,90 @@ open_dir(const char *key)
     return dir_of(names, n);
 }
 
+// the directories of /proc and /sys that are open, by descriptor: a name relative to one is looked up from here
+#define DIR_KEYS 65536
+static char *dir_keys[DIR_KEYS];
+static pthread_mutex_t dir_lock = PTHREAD_MUTEX_INITIALIZER;
+
+const char *
+procfs_at(int fd, const char *path, char *out)
+{
+    const char *full = path;
+    char self[32];
+
+    // what is below /proc/self/root and /proc/self/cwd is no part of /proc
+    if (path && !strncmp(path, "/proc/", 6)) {
+        const char *rest = path + 6;
+        size_t n;
+
+        snprintf(self, sizeof(self), "%d", (int)getpid());
+        n = !strncmp(rest, "self/", 5) ? 4 : strncmp(rest, self, strlen(self)) || rest[strlen(self)] != '/' ? 0 : strlen(self);
+        if (n && !strncmp(rest + n, "/root/", 6))
+            return snprintf(out, PATH_MAX, "/%s", rest + n + 6) < PATH_MAX ? out : path;
+        if (n && !strncmp(rest + n, "/cwd/", 5))
+            return snprintf(out, PATH_MAX, "./%s", rest + n + 5) < PATH_MAX ? out : path;
+    }
+
+    if (fd < 0 || fd >= DIR_KEYS || !dir_keys[fd] || !path || !*path || *path == '/')
+        return path;
+    // a bad pointer faults here and not with the lock held
+    if (strlen(path) >= PATH_MAX)
+        return path;
+    pthread_mutex_lock(&dir_lock);
+    if (dir_keys[fd]) {
+        // "." and "./" are the directory itself
+        while (path[0] == '.' && (path[1] == '/' || !path[1]))
+            path += path[1] ? 2 : 1;
+        if (snprintf(out, PATH_MAX, "%s%s%s", dir_keys[fd], *path ? "/" : "", path) < PATH_MAX)
+            full = out;
+    }
+    pthread_mutex_unlock(&dir_lock);
+    return full;
+}
+
+void
+procfs_dup(int fd, int newfd)
+{
+    if (fd < 0 || fd >= DIR_KEYS || newfd < 0 || newfd >= DIR_KEYS || !dir_keys[fd])
+        return;
+    pthread_mutex_lock(&dir_lock);
+    if (dir_keys[fd] && !dir_keys[newfd])
+        dir_keys[newfd] = strdup(dir_keys[fd]);
+    pthread_mutex_unlock(&dir_lock);
+}
+
+void
+procfs_close(int fd)
+{
+    if (fd < 0 || fd >= DIR_KEYS || !dir_keys[fd])
+        return;
+    pthread_mutex_lock(&dir_lock);
+    free(dir_keys[fd]);
+    dir_keys[fd] = NULL;
+    pthread_mutex_unlock(&dir_lock);
+}
+
+// a fork takes the locks along: held by the forking thread, none stays locked in the child
+void
+procfs_fork_prepare(void)
+{
+    pthread_mutex_lock(&made_lock);
+    pthread_mutex_lock(&dir_lock);
+    pthread_mutex_lock(&maps_lock);
+}
+
+void
+procfs_fork_done(int child)
+{
+    // the directories are the parent's to remove
+    if (child)
+        for (unsigned i = 0; i < MADE; i++)
+            made[i][0] = 0;
+    pthread_mutex_unlock(&maps_lock);
+    pthread_mutex_unlock(&dir_lock);
+    pthread_mutex_unlock(&made_lock);
+}
+
 int
 procfs_open(const char *path, int linux_flags, long *result)
 {
@@ -818,7 +1051,17 @@ procfs_open(const char *path, int linux_flags, long *result)
 
     // another process's: it answers for itself
     if (procpeer_route(path, &peer, peer_path, sizeof(peer_path))) {
+        struct stat st;
+
         *result = procpeer_open(peer, peer_path, linux_flags);
+        // names relative to it go to that process as well
+        if (*result >= 0 && *result < DIR_KEYS && !fstat((int)*result, &st) && S_ISDIR(st.st_mode)) {
+            pthread_mutex_lock(&dir_lock);
+            free(dir_keys[*result]);
+            if (asprintf(&dir_keys[*result], "/proc/%d%s", (int)peer, peer_path + 10) < 0)
+                dir_keys[*result] = NULL;
+            pthread_mutex_unlock(&dir_lock);
+        }
         return 1;
     }
     char key[PATH_MAX];
@@ -834,7 +1077,26 @@ procfs_open(const char *path, int linux_flags, long *result)
         if (fcntl(fdnum, F_GETPATH, real) < 0) {
             *result = -2;
         } else {
-            int fd = open(real, (linux_flags & 3) == 0 ? O_RDONLY : (linux_flags & 3) == 1 ? O_WRONLY : O_RDWR);
+            struct stat now, held;
+            int fd, mode = fcntl(fdnum, F_GETFL) & O_ACCMODE;
+            int wanted = (linux_flags & 3) == 0 ? O_RDONLY : (linux_flags & 3) == 1 ? O_WRONLY : O_RDWR;
+            char memfd[PATH_MAX];
+
+            if (memfd_path(fdnum, real, memfd, sizeof(memfd))) {
+                fd = open(memfd, wanted | O_SHLOCK | (linux_flags & 0x80000 ? O_CLOEXEC : 0) |
+                    (linux_flags & 0x200 ? O_TRUNC : 0) | (linux_flags & 0x400 ? O_APPEND : 0));
+            // a file whose name is gone or now another's: the same open file again, there is no second open of it on
+            // Darwin. Offset and access mode are the first descriptor's, more than that one may do is refused
+            } else if (stat(real, &now) ? 1 :
+                !fstat(fdnum, &held) && (now.st_ino != held.st_ino || now.st_dev != held.st_dev)) {
+                fd = -1, errno = EACCES;
+                if (mode == O_RDWR || mode == wanted)
+                    fd = fcntl(fdnum, linux_flags & 0x80000 ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+            } else {
+                fd = open(real, wanted | (linux_flags & 0x80000 ? O_CLOEXEC : 0) |
+                    (linux_flags & 0x800 ? O_NONBLOCK : 0) | (linux_flags & 0x200 ? O_TRUNC : 0) |
+                    (linux_flags & 0x400 ? O_APPEND : 0));
+            }
             *result = fd < 0 ? -linux_error(errno) : fd;
         }
         return 1;
@@ -843,6 +1105,14 @@ procfs_open(const char *path, int linux_flags, long *result)
         int fd = open(guest_exe, O_RDONLY | O_CLOEXEC);
 
         *result = fd < 0 ? -linux_error(errno) : fd;
+        return 1;
+    }
+    if ((fdnum = fdinfo_of(key)) >= 0) {
+        Buf b = { 0 };
+
+        gen_fdinfo(&b, fdnum);
+        *result = file_of(b.p ? b.p : "", b.n);
+        free(b.p);
         return 1;
     }
     if (!(node = find(key))) {
@@ -860,8 +1130,25 @@ procfs_open(const char *path, int linux_flags, long *result)
         *result = -13;
         return 1;
     }
+    if (!strcmp(key, "self/root") || !strcmp(key, "self/cwd")) {
+        int fd = open(key[5] == 'r' ? "/" : ".", O_RDONLY | (linux_flags & 0x80000 ? O_CLOEXEC : 0));
+
+        *result = fd < 0 ? -linux_error(errno) : fd;
+        return 1;
+    }
     if (node->kind == F_DIR || node->kind == F_LINK) {
-        *result = open_dir(node->kind == F_LINK ? "self" : key);
+        const char *name = node->kind == F_LINK ? "self" : key;
+
+        *result = open_dir(name);
+        if (*result >= 0 && *result < DIR_KEYS) {
+            pthread_mutex_lock(&dir_lock);
+            free(dir_keys[*result]);
+            if (asprintf(&dir_keys[*result], strncmp(name, "self", 4) ? "/%s" : "/proc/%s", name) < 0)
+                dir_keys[*result] = NULL;
+            pthread_mutex_unlock(&dir_lock);
+            if (!(linux_flags & 0x80000))
+                fcntl((int)*result, F_SETFD, 0);
+        }
         return 1;
     }
     {
@@ -883,17 +1170,25 @@ link_target(const char *key, int fdnum, char *out, size_t size)
     if (fdnum >= 0) {
         struct stat st;
 
-        if (fcntl(fdnum, F_GETPATH, out) >= 0)
+        if (fcntl(fdnum, F_GETPATH, out) >= 0) {
+            char path[PATH_MAX], *name;
+
+            if (memfd_path(fdnum, out, path, sizeof(path)) && (name = strchr(strrchr(path, '/'), ':')))
+                snprintf(out, size, "/memfd%s (deleted)", name);
+            tty_guest_path(out, size);
             return 0;
+        }
         // no path: pipes and sockets are named the way Linux names them
         if (fstat(fdnum, &st))
             return -2;
         snprintf(out, size, "%s:[%llu]", S_ISFIFO(st.st_mode) ? "pipe" : S_ISSOCK(st.st_mode) ? "socket" :
-                 "anon_inode", (unsigned long long)st.st_ino);
+                 "anon_inode", (unsigned long long)(S_ISSOCK(st.st_mode) ? procnet_inode(fdnum) : st.st_ino));
         return 0;
     }
     if (!strcmp(key, "self/exe"))
         return snprintf(out, size, "%s", guest_exe) < (int)size ? 0 : -36;
+    if (!strcmp(key, "self/root"))
+        return snprintf(out, size, "/") < (int)size ? 0 : -36;
     if (!strcmp(key, "self/cwd"))
         return getcwd(out, size) ? 0 : -linux_error(errno);
     if (!strcmp(key, "proc/self") || !strcmp(key, "proc/thread-self"))
@@ -958,12 +1253,21 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
         if (!strncmp(key, "sys/devices/system/cpu/cpu", 26) && strtol(key + 26, &end, 10) < ncpu() && !*end &&
             end != key + 26) {
             kind = F_DIR;
+        } else if (fdinfo_of(key) >= 0) {
+            kind = F_FILE;
         } else {
             *result = -2;
             return 1;
         }
     } else {
         kind = fdnum >= 0 ? F_LINK : node->kind;
+    }
+    if (fdnum >= 0 && follow) {
+        // the open file itself, which may have no name
+        *result = fstat(fdnum, st) ? -2 : 0;
+        if (!*result && S_ISSOCK(st->st_mode))
+            st->st_ino = procnet_inode(fdnum);
+        return 1;
     }
     if (kind == F_LINK && follow) {
         long rc = link_target(key, fdnum, target, sizeof(target));
@@ -981,6 +1285,11 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
     memset(st, 0, sizeof(*st));
     st->st_mode = kind == F_DIR ? S_IFDIR | 0555 : kind == F_LINK ? S_IFLNK | 0777 : S_IFREG | 0444;
     st->st_nlink = kind == F_DIR ? 2 : 1;
+    // a directory's links count its subdirectories, here the threads
+    if (!strcmp(key, "self/task")) {
+        int tids[1024];
+        st->st_nlink = (nlink_t)(2 + signals_tids(tids, 1024));
+    }
     st->st_uid = geteuid(), st->st_gid = getegid();
     st->st_blksize = 1024;
     st->st_ino = 0x10000 + (ino_t)(node ? node - nodes : 0);

@@ -7,6 +7,7 @@
 // through the VM, so an unmapped address is an error and not a fault. A guest such as pdlinux looks at its other
 // processes this way, all of them elftrans processes of the same user.
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -220,8 +221,9 @@ server(void *unused)
     }
 }
 
-static void
-remove_socket(void)
+// this process answers no more, called where it ends: guests leave through _exit, past any atexit handler
+void
+procpeer_end(void)
 {
     struct sockaddr_un sa;
 
@@ -235,14 +237,13 @@ remove_socket(void)
 void
 procpeer_start(void)
 {
-    static int registered;
     struct sockaddr_un sa;
     pthread_t thread;
 
     peer_dir_setup();
     if (listener >= 0)
         close(listener);
-    listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    listener = fds_hide(socket(AF_UNIX, SOCK_STREAM, 0));
     if (listener < 0)
         return;
     fcntl(listener, F_SETFD, FD_CLOEXEC);
@@ -255,8 +256,6 @@ procpeer_start(void)
         return;
     }
     pthread_detach(thread);
-    if (!registered++)
-        atexit(remove_socket);
 }
 
 // another process's /proc path: its pid, and the same path as that process names it for itself
@@ -277,6 +276,29 @@ procpeer_route(const char *path, pid_t *pid, char *self_path, size_t size)
     *pid = (pid_t)n;
     snprintf(self_path, size, "/proc/self%s", end);
     return 1;
+}
+
+// this process and the others that have a socket here
+int
+procpeer_pids(pid_t *out, int max)
+{
+    struct dirent *e;
+    DIR *d;
+    int n = 0;
+
+    out[n++] = getpid();
+    peer_dir_setup();
+    if (!(d = opendir(peer_dir)))
+        return n;
+    while (n < max && (e = readdir(d))) {
+        long pid = strtol(e->d_name, NULL, 10);
+
+        // one that was killed leaves its socket behind
+        if (pid > 0 && pid != getpid() && !kill((pid_t)pid, 0))
+            out[n++] = (pid_t)pid;
+    }
+    closedir(d);
+    return n;
 }
 
 static int

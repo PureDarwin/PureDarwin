@@ -786,6 +786,66 @@ elftrans_source_of(const char *path)
     return found;
 }
 
+// elfaot runs as a child of the guest's process, which must see neither it nor its end
+typedef struct Converter {
+    pid_t pid;
+    int done, status;
+    struct Converter *next;
+} Converter;
+static Converter *converters;
+static pthread_mutex_t converter_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t converter_done = PTHREAD_COND_INITIALIZER;
+#define RECENT 16
+static _Atomic pid_t recent[RECENT];
+
+// from a signal handler too, so without the lock
+int
+elftrans_guest_child(pid_t pid)
+{
+    for (int i = 0; i < RECENT; i++)
+        if (atomic_load(&recent[i]) == pid)
+            return 0;
+    return 1;
+}
+
+int
+elftrans_take_converter(pid_t pid, int status)
+{
+    int found = 0;
+
+    if (elftrans_guest_child(pid))
+        return 0;
+    pthread_mutex_lock(&converter_lock);
+    for (Converter *c = converters; c && !found; c = c->next)
+        if (c->pid == pid)
+            c->done = found = 1, c->status = status;
+    pthread_cond_broadcast(&converter_done);
+    pthread_mutex_unlock(&converter_lock);
+    return found;
+}
+
+// a fork takes the locks along, as in procfs.c. The conversions under way are the parent's
+void
+elftrans_convert_fork_prepare(void)
+{
+    pthread_mutex_lock(&converter_lock);
+    pthread_mutex_lock(&aot_source_lock);
+}
+
+void
+elftrans_convert_fork_done(int child)
+{
+    if (child) {
+        converters = NULL;
+        pthread_cond_init(&converter_done, NULL);
+        // a child of the child's may well get one of these numbers
+        for (int i = 0; i < RECENT; i++)
+            atomic_store(&recent[i], 0);
+    }
+    pthread_mutex_unlock(&aot_source_lock);
+    pthread_mutex_unlock(&converter_lock);
+}
+
 static int prepare_aot_uncached(const char *source, char *out, size_t capacity);
 
 // the converted copy of source: the file itself when elfaot already made it, else the cache's copy, made
@@ -846,14 +906,61 @@ prepare_aot_uncached(const char *source, char *out, size_t capacity)
         if (valid) return 0;
     }
     unlink(temporary);
+    int gate[2];
+    if (pipe(gate)) return -1;
+    pthread_mutex_lock(&converter_lock);
     pid_t child = fork();
-    if (child < 0) return -1;
+    if (child < 0) {
+        pthread_mutex_unlock(&converter_lock);
+        close(gate[0]), close(gate[1]);
+        return -1;
+    }
     if (!child) {
+        // nothing before the parent has noted the pid: its SIGCHLD must not reach the guest
+        char byte;
+        sigset_t none;
+        close(gate[1]);
+        read(gate[0], &byte, 1);
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        if (getenv("ELFTRANS_TRACE") == NULL) {
+            int null = open("/dev/null", O_WRONLY);
+            if (null >= 0) dup2(null, 2);
+        }
         execl(converter ? converter : "/usr/bin/elfaot", "elfaot", source, temporary, (char *)NULL);
         _exit(127);
     }
-    int status;
-    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status) ||
+    int status, reaped;
+    Converter me = { .pid = child, .next = converters };
+    converters = &me;
+    static unsigned next_recent;
+    atomic_store(&recent[next_recent++ % RECENT], child);
+    pthread_mutex_unlock(&converter_lock);
+    close(gate[0]), close(gate[1]);
+    do
+        reaped = waitpid(child, &status, 0);
+    while (reaped < 0 && errno == EINTR);
+    pthread_mutex_lock(&converter_lock);
+    // a guest thread waiting for any child got it first: it left the status here, or is about to.
+    // Nobody has it when the guest ignores SIGCHLD, then the file tells
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 1;
+    while (reaped != child && !me.done && !pthread_cond_timedwait(&converter_done, &converter_lock, &until)) {}
+    int unknown = reaped != child && !me.done;
+    if (reaped != child) status = me.done ? me.status : 0;
+    for (Converter **link = &converters; *link; link = &(*link)->next)
+        if (*link == &me) {
+            *link = me.next;
+            break;
+        }
+    pthread_mutex_unlock(&converter_lock);
+    if (unknown) {
+        fd = open(temporary, O_RDONLY);
+        status = fd < 0 || read_footer(fd, &footer, &payload_size) || !footer_matches(&footer, &st) ? 1 << 8 : 0;
+        if (fd >= 0) close(fd);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) ||
         rename(temporary, out)) {
         unlink(temporary);
         return -1;
@@ -911,20 +1018,13 @@ main(int argc, char **argv)
     const char *library_path = NULL;
 
     // an exec from a guest: --exec (no library argument), its argv[0], mask and ignored signals
-    const char *argv0 = NULL;
+    const char *argv0 = NULL, *epolls = NULL;
     uint64_t inherit_mask = 0, inherit_ignored = 0;
     int from_exec = 0;
 
     elftrans_page = (size_t)sysconf(_SC_PAGESIZE);
 
-    // Linux starts a process with a soft limit of 1024 descriptors, Darwin with 256
-    {
-        struct rlimit files;
-        if (!getrlimit(RLIMIT_NOFILE, &files) && files.rlim_cur < 1024 && files.rlim_max >= 1024) {
-            files.rlim_cur = 1024;
-            setrlimit(RLIMIT_NOFILE, &files);
-        }
-    }
+    fds_start();
 #if defined(ELFTRANS_HOST_MACOS) && !defined(__aarch64__)
     // stock macOS has no 64-bit FS base, set_fs_base uses an LDT descriptor whose base is 32 bits: the guest
     // window above 1 GB is given back so thread stacks and TLS can be made below 4 GB (see sys_mmap)
@@ -944,6 +1044,8 @@ main(int argc, char **argv)
             inherit_mask = strtoull(argv[2], NULL, 16);
         else if (!strcmp(argv[1], "--sigign"))
             inherit_ignored = strtoull(argv[2], NULL, 16);
+        else if (!strcmp(argv[1], "--epoll"))
+            epolls = argv[2];
         else
             break;
         argv += 2, argc -= 2;
@@ -1005,6 +1107,8 @@ main(int argc, char **argv)
     }
     if (from_exec)
         signals_inherit(inherit_mask, inherit_ignored);
+    if (epolls)
+        events_exec_restore(epolls);
 
     void *stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (stack == MAP_FAILED) {
@@ -1051,8 +1155,9 @@ main(int argc, char **argv)
         elftrans_restore(&g);
     }
 #else
-    __asm__ volatile("mov %0, %%rsp\n\txor %%rbp, %%rbp\n\tjmp *%1"
-        :: "r"(sp), "r"(main_obj.has_interp ? library.entry : main_obj.entry) : "memory");
+    // rdx is a function for the program to call at its exit, a static glibc program calls whatever is there
+    __asm__ volatile("mov %0, %%rsp\n\txor %%ebp, %%ebp\n\tjmp *%1"
+        :: "r"(sp), "a"(main_obj.has_interp ? library.entry : main_obj.entry), "d"(0L) : "memory");
     __builtin_unreachable();
 #endif
 }

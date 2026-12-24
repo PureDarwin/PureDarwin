@@ -3,6 +3,7 @@
 #define _DARWIN_C_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -16,6 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/uio.h>
+#include <sys/ucred.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include "elftrans.h"
@@ -23,41 +25,60 @@
 #define LINUX_AF_UNIX 1
 #define LINUX_AF_INET 2
 #define LINUX_AF_INET6 10
+#define LINUX_AF_NETLINK 16
 
 // a Linux sockaddr as Darwin's: the family is a 16-bit field there, a length and an 8-bit family here
 // Linux's abstract socket names (a leading NUL, no file behind them) have no Darwin counterpart: each is a socket file
-// in one directory, named by the abstract name in hex, or by a hash of it when the hex would not fit sun_path
-#define ABSTRACT_DIR "/tmp/.elftrans-abstract"
+// in one directory (fds_shared_dir), named by the abstract name in hex, or by a hash of it when the hex would not fit
+// sun_path
+#define ABSTRACT_DIR ".elftrans-abstract"
 
-static void
+// the file's name when path is one of them, else NULL
+static const char *
+abstract_file(const char *path)
+{
+    static const char dir[] = "/tmp/" ABSTRACT_DIR;
+
+    if (strncmp(path, dir, sizeof(dir) - 1))
+        return NULL;
+    path += sizeof(dir) - 1;
+    path += *path == '-' ? 1 + strspn(path + 1, "0123456789") : 0;
+    return *path == '/' ? path + 1 : NULL;
+}
+
+static int
 abstract_path(const uint8_t *name, size_t n, char *out, size_t size)
 {
     static const char hex[] = "0123456789abcdef";
-    size_t used = (size_t)snprintf(out, size, ABSTRACT_DIR "/");
 
+    if (fds_shared_dir(ABSTRACT_DIR, out, size - 1))
+        return -1;
+    size_t used = strlen(out);
+    out[used++] = '/';
     if (used + 2 * n + 1 <= size) {
         for (size_t i = 0; i < n; i++) {
             out[used++] = hex[name[i] >> 4];
             out[used++] = hex[name[i] & 15];
         }
         out[used] = 0;
-        return;
+        return 0;
     }
     // FNV-1a over the name, marked so it is never read back as hex
     uint64_t h = 0xcbf29ce484222325ull;
     for (size_t i = 0; i < n; i++)
         h = (h ^ name[i]) * 0x100000001b3ull;
     snprintf(out + used, size - used, "h%016llx", (unsigned long long)h);
+    return 0;
 }
 
 // the abstract name behind a path abstract_path made, back into out (without the leading NUL); its length, or 0
 static size_t
 abstract_name(const char *path, uint8_t *out, size_t size)
 {
-    const char *p = path + sizeof(ABSTRACT_DIR);
+    const char *p = abstract_file(path);
     size_t n = 0;
 
-    if (strncmp(path, ABSTRACT_DIR "/", sizeof(ABSTRACT_DIR)) || *p == 'h')
+    if (!p || *p == 'h')
         return 0;
     for (; p[0] && p[1] && n < size; p += 2) {
         int hi = p[0] <= '9' ? p[0] - '0' : p[0] - 'a' + 10, lo = p[1] <= '9' ? p[1] - '0' : p[1] - 'a' + 10;
@@ -83,9 +104,9 @@ net_to_native(const void *guest, uint32_t length, struct sockaddr_storage *nativ
 
         // the abstract namespace (a leading NUL): its name is every byte after the NUL, kept as a file
         if (path && !in[2]) {
-            mkdir(ABSTRACT_DIR, 01777);
             un->sun_family = AF_UNIX;
-            abstract_path(in + 3, length - 3, un->sun_path, sizeof(un->sun_path));
+            if (abstract_path(in + 3, length - 3, un->sun_path, sizeof(un->sun_path)))
+                return EACCES;
             un->sun_len = (uint8_t)(offsetof(struct sockaddr_un, sun_path) + strlen(un->sun_path));
             *native_length = un->sun_len;
             return 0;
@@ -276,6 +297,25 @@ iov_window(const struct iovec *in, int count, size_t skip, size_t limit, struct 
         at += len;
     }
     return n;
+}
+
+// a guest's buffers, the first MOST_BYTES of them when they hold more. fewer has room for 1024
+const struct iovec *
+guest_iov(const struct iovec *iov, int *count, struct iovec *fewer)
+{
+    size_t total = 0;
+
+    if (*count < 0 || *count > 1024)
+        return iov;
+    for (int i = 0; i < *count; i++) {
+        if (iov[i].iov_len > INT64_MAX)
+            return iov;
+        total = total + iov[i].iov_len > INT64_MAX ? INT64_MAX : total + iov[i].iov_len;
+    }
+    if (total <= MOST_BYTES)
+        return iov;
+    *count = iov_window(iov, *count, 0, MOST_BYTES, fewer);
+    return fewer;
 }
 
 static void
@@ -499,6 +539,12 @@ net_socket(int domain, int linux_type, int protocol)
 {
     int family = native_family(domain), type = linux_type & 0xf;
 
+    if (domain == LINUX_AF_NETLINK) {
+        if (type != SOCK_RAW && type != SOCK_DGRAM)
+            return -94;
+        // NETLINK_ROUTE and the silent uevents are the ones there are
+        return protocol && protocol != NETLINK_UEVENT ? -93 : events_netlink(linux_type & ~0xf, protocol);
+    }
     if (family < 0)
         return -97;
     if (linux_type & ~(0xf | 0x800 | 0x80000))
@@ -519,17 +565,79 @@ net_bind_connect(int fd, const void *address, uint32_t length, int connecting)
 {
     struct sockaddr_storage native;
     socklen_t native_length;
-    int error = net_to_native(address, length, &native, &native_length);
+    uint16_t family = 1;
+    int error, type = 0;
 
+    void *netlink = events_netlink_of(fd);
+    if (netlink) {
+        // family, padding, pid and groups. Connected to the kernel is what it always is
+        uint32_t name[3] = {0};
+        if (!address || length < sizeof(name))
+            return -22;
+        memcpy(name, address, sizeof(name));
+        if ((name[0] & 0xffff) != LINUX_AF_NETLINK)
+            return -22;
+        if (connecting && netlink_destination(netlink, address, length))
+            return -1;
+        if (connecting)
+            return name[1] ? -111 : 0;
+        netlink_bind(netlink, name[1], name[2]);
+        return 0;
+    }
+    if (connecting && address && length >= 2)
+        memcpy(&family, address, 2);
+    if (!family) {
+        // AF_UNSPEC takes a datagram socket's peer away, whether it had one or not
+        native_length = sizeof(type);
+        if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &native_length))
+            return -linux_error(errno);
+        if (type != SOCK_DGRAM)
+            return -97;
+        return disconnectx(fd, SAE_ASSOCID_ANY, SAE_CONNID_ANY) && errno != ENOTCONN ? -linux_error(errno) : 0;
+    }
+    error = net_to_native(address, length, &native, &native_length);
     if (error)
         return -linux_error(error);
-    if (connecting)
-        return connect(fd, (struct sockaddr *)&native, native_length) ? -linux_error(errno) : 0;
-    // an abstract name goes when its socket closes, its file here does not: a leftover one is taken over
-    if (native.ss_family == AF_UNIX &&
-        !strncmp(((struct sockaddr_un *)&native)->sun_path, ABSTRACT_DIR "/", sizeof(ABSTRACT_DIR)))
+    int abstract = native.ss_family == AF_UNIX && abstract_file(((struct sockaddr_un *)&native)->sun_path);
+    if (connecting) {
+        if (!connect(fd, (struct sockaddr *)&native, native_length))
+            return 0;
+        // an interrupted connect goes on by itself, and the kernel refuses to be asked twice: wait for the first
+        struct sockaddr_storage peer;
+        socklen_t peer_length = sizeof(peer);
+        int why = errno, flags = fcntl(fd, F_GETFL);
+        if (flags >= 0 && !(flags & O_NONBLOCK) &&
+            (why == EINTR || (why == EISCONN && getpeername(fd, (struct sockaddr *)&peer, &peer_length)))) {
+            struct pollfd ready = { .fd = fd, .events = POLLOUT };
+            int ended;
+            while ((ended = poll(&ready, 1, -1)) < 0 && errno == EINTR && !signals_pending()) {}
+            if (ended < 0)
+                return -linux_error(errno);
+            native_length = sizeof(type);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &type, &native_length))
+                return -linux_error(errno);
+            return type ? -linux_error(type) : 0;
+        }
+        errno = why;
+        // nobody has an abstract name: there is no file to miss
+        return errno == ENOENT && abstract ? -111 : -linux_error(errno);
+    }
+    if (!bind(fd, (struct sockaddr *)&native, native_length))
+        return 0;
+    // an abstract name goes when its socket closes, its file here does not: one nobody listens on is taken over
+    if (errno != EADDRINUSE || !abstract)
+        return -linux_error(errno);
+    int probe, left;
+    socklen_t size = sizeof(type);
+    getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size);
+    if ((probe = socket(AF_UNIX, type, 0)) < 0)
+        return -linux_error(errno);
+    fcntl(probe, F_SETFL, O_NONBLOCK);
+    left = connect(probe, (struct sockaddr *)&native, native_length) && errno == ECONNREFUSED;
+    close(probe);
+    if (left)
         unlink(((struct sockaddr_un *)&native)->sun_path);
-    return bind(fd, (struct sockaddr *)&native, native_length) ? -linux_error(errno) : 0;
+    return left && !bind(fd, (struct sockaddr *)&native, native_length) ? 0 : -98;
 }
 
 long
@@ -546,6 +654,10 @@ net_accept(int fd, void *address, uint32_t *length, int linux_flags)
         return -linux_error(errno);
     if (address && length)
         net_to_linux((struct sockaddr *)&native, native_length, address, length);
+    // a listener's O_NONBLOCK comes along on Darwin and not on Linux, its SO_PASSCRED on Linux and not on Darwin
+    if (!(linux_flags & 0x800))
+        fcntl(out, F_SETFL, fcntl(out, F_GETFL) & ~O_NONBLOCK);
+    net_pass_credentials(out, net_passes_credentials(fd));
     return finish_fd(out, linux_flags);
 }
 
@@ -557,6 +669,11 @@ net_name(int fd, void *address, uint32_t *length, int peer)
 
     if (!length)
         return -14;
+    void *netlink = events_netlink_of(fd);
+    if (netlink) {
+        netlink_name(peer ? NULL : netlink, address, length);
+        return 0;
+    }
     if ((peer ? getpeername : getsockname)(fd, (struct sockaddr *)&native, &native_length))
         return -linux_error(errno);
     net_to_linux((struct sockaddr *)&native, native_length, address, length);
@@ -568,9 +685,7 @@ send_flags(int linux_flags)
 {
     int flags = 0;
 
-    // MSG_OOB, MSG_PEEK, MSG_DONTROUTE, MSG_DONTWAIT, MSG_EOR, MSG_WAITALL, MSG_NOSIGNAL, MSG_MORE
-    if (linux_flags & ~(0x1 | 0x2 | 0x4 | 0x40 | 0x80 | 0x100 | 0x4000 | 0x8000 | 0x40000000))
-        return -1;
+    // MSG_MORE and the ones Linux passes over have nothing here
     flags |= linux_flags & 0x1 ? MSG_OOB : 0;
     flags |= linux_flags & 0x2 ? MSG_PEEK : 0;
     flags |= linux_flags & 0x4 ? MSG_DONTROUTE : 0;
@@ -580,23 +695,40 @@ send_flags(int linux_flags)
     return flags;
 }
 
+// what a write to a socket or another file returns. Linux's SIGPIPE is for the thread that wrote, sockets of the
+// guest's have none of their own from Darwin (finish_fd)
+long
+net_sent(int fd, ssize_t sent, int linux_flags)
+{
+    int error = errno, quiet = 0;
+    socklen_t size = sizeof(quiet);
+
+    if (sent >= 0)
+        return sent;
+    if (error == EPIPE && !(linux_flags & 0x4000) && !getsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &quiet, &size) && quiet)
+        signals_raise(13);
+    return -linux_error(error);
+}
+
 long
 net_sendto(int fd, const void *buf, size_t n, int linux_flags, const void *address, uint32_t length)
 {
     struct sockaddr_storage native;
     socklen_t native_length = 0;
     int flags = send_flags(linux_flags);
-    ssize_t sent;
-
     if (flags < 0)
         return -22;
+    void *netlink = events_netlink_of(fd);
+    if (netlink) {
+        struct iovec v = { (void *)(uintptr_t)buf, n };
+        long refused = netlink_destination(netlink, address, length);
+
+        return refused ? refused : netlink_send(netlink, &v, 1);
+    }
     if (net_is_seqpacket(fd)) {
         struct iovec v = { (void *)buf, n };
 
-        sent = net_seq_send(fd, &v, 1, NULL, 0, flags);
-        if (sent < 0 && errno == EPIPE && !(linux_flags & 0x4000))
-            kill(getpid(), SIGPIPE);
-        return sent < 0 ? -linux_error(errno) : sent;
+        return net_sent(fd, net_seq_send(fd, &v, 1, NULL, 0, flags), linux_flags);
     }
     if (address) {
         int error = net_to_native(address, length, &native, &native_length);
@@ -604,10 +736,35 @@ net_sendto(int fd, const void *buf, size_t n, int linux_flags, const void *addre
         if (error)
             return -linux_error(error);
     }
-    sent = sendto(fd, buf, n, flags, address ? (struct sockaddr *)&native : NULL, native_length);
-    if (sent < 0 && errno == EPIPE && !(linux_flags & 0x4000))
-        kill(getpid(), SIGPIPE);
-    return sent < 0 ? -linux_error(errno) : sent;
+    return net_sent(fd, sendto(fd, buf, guest_count(n), flags, address ? (struct sockaddr *)&native : NULL, native_length), linux_flags);
+}
+
+// the length of the next datagram, once there is one: Linux's MSG_TRUNC asks for that. -1 when it is not known, -2 with
+// errno when SO_RCVTIMEO passed or a signal came first
+int
+net_datagram_size(int fd, int flags)
+{
+    int type = 0, whole = -1;
+    socklen_t size = sizeof(type);
+    struct pollfd p = { fd, POLLIN, 0 };
+
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) || type != SOCK_DGRAM)
+        return -1;
+    if (!(flags & MSG_DONTWAIT) && !(fcntl(fd, F_GETFL) & O_NONBLOCK)) {
+        struct timeval limit = {0};
+        int wait = -1, ready;
+
+        size = sizeof(limit);
+        if (!getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, &size) && (limit.tv_sec || limit.tv_usec))
+            wait = limit.tv_sec > INT_MAX / 1000 - 1 ? INT_MAX : (int)limit.tv_sec * 1000 + (limit.tv_usec + 999) / 1000;
+        if ((ready = poll(&p, 1, wait)) <= 0) {
+            if (!ready)
+                errno = EAGAIN;
+            return -2;
+        }
+    }
+    size = sizeof(whole);
+    return getsockopt(fd, SOL_SOCKET, SO_NREAD, &whole, &size) ? -1 : whole;
 }
 
 long
@@ -630,10 +787,17 @@ net_recvfrom(int fd, void *buf, size_t n, int linux_flags, void *address, uint32
             *length = 0;
         return got < 0 ? -linux_error(errno) : got;
     }
-    got = recvfrom(fd, buf, n, flags, address ? (struct sockaddr *)&native : NULL, address ? &native_length : NULL);
+    int whole = linux_flags & 0x20 ? net_datagram_size(fd, flags) : -1;
+    if (whole == -2)
+        return -linux_error(errno);
+    got = recvfrom(fd, buf, guest_count(n), flags, address ? (struct sockaddr *)&native : NULL, address ? &native_length : NULL);
     if (got < 0)
         return -linux_error(errno);
-    if (address && length)
+    if (whole > got)
+        got = whole;
+    if (address && length && events_netlink_of(fd))
+        netlink_name(NULL, address, length);
+    else if (address && length)
         net_to_linux((struct sockaddr *)&native, native_length, address, length);
     return got;
 }
@@ -682,7 +846,45 @@ net_option(int level, int option, int *native_level, int *native_option)
 int
 net_option_ignored(int level, int option)
 {
-    return (level == 1 && (option == 12 || option == 16 || option == 25 || option == 47)) ||
+    return (level == 1 && (option == 12 || option == 25 || option == 47)) ||
            (level == 0 && (option == 10 || option == 11)) || (level == 6 && (option == 9 || option == 12 ||
                                                                              option == 18 || option == 23));
+}
+
+// SO_PASSCRED per descriptor number: Darwin's sockets have no such flag
+static _Atomic uint8_t passes[65536];
+
+void
+net_pass_credentials(int fd, int on)
+{
+    if (fd >= 0 && fd < (int)sizeof(passes))
+        passes[fd] = on != 0;
+}
+
+// the descriptor goes, its number may be another socket's next
+void
+net_forget(int fd)
+{
+    net_pass_credentials(fd, 0);
+}
+
+int
+net_passes_credentials(int fd)
+{
+    return fd >= 0 && fd < (int)sizeof(passes) && passes[fd];
+}
+
+// the process at the other end of a unix socket, the one that used it last: pid, uid and gid
+long
+net_peer_credentials(int fd, int32_t *out)
+{
+    struct xucred cred;
+    pid_t pid;
+    socklen_t size = sizeof(cred), pid_size = sizeof(pid);
+
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cred, &size) ||
+        getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pid_size))
+        return -linux_error(errno);
+    out[0] = pid, out[1] = (int32_t)cred.cr_uid, out[2] = cred.cr_ngroups ? (int32_t)cred.cr_groups[0] : 0;
+    return 0;
 }

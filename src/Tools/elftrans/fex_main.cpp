@@ -44,6 +44,9 @@ int is_syscall_site(uintptr_t) { return 0; }
 int register_mapped_aot(int, off_t, uintptr_t, size_t) { return 0; }
 int aot_open(int) { return -1; }
 const char* elftrans_source_of(const char* path) { return path; }
+// nothing is converted here, so every child is the guest's own
+int elftrans_guest_child(pid_t) { return 1; }
+int elftrans_take_converter(pid_t, int) { return 0; }
 
 int prepare_aot(const char* source, char* out, size_t capacity) {
   return (size_t)snprintf(out, capacity, "%s", source) >= capacity ? -1 : 0;
@@ -415,6 +418,10 @@ int MapElf(const char* path, LoadedObject* obj) {
 } // namespace
 
 extern "C" {
+
+// elftrans.c's converter and its locks are not part of this program, a fork has none to take along
+void elftrans_convert_fork_prepare(void) {}
+void elftrans_convert_fork_done(int) {}
 
 void fex_set_fs_base(uint64_t base) {
   if (current_frame) current_frame->State.fs_cached = base;

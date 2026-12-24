@@ -38,37 +38,104 @@ transfer(int fd, unsigned char *buffer, size_t size, int output)
 }
 
 #ifndef ELFAOT_NO_X86
-// one run of x86-64 code: every 2-byte syscall becomes int3 then nop, an int 0x80 (the 32-bit ABI) is refused
+// whether ordinary programs have this instruction (hlt they do, glibc ends an _exit with it). Tables kept among the code (a cipher's, for one) read as
+// instructions too, and soon come to one of these or to bytes that are none
+static int
+is_ordinary(const cs_insn *insn)
+{
+    switch (insn->id) {
+    case X86_INS_IN: case X86_INS_INSB: case X86_INS_INSD: case X86_INS_INSW:
+    case X86_INS_OUT: case X86_INS_OUTSB: case X86_INS_OUTSD: case X86_INS_OUTSW:
+    case X86_INS_CLI: case X86_INS_STI: case X86_INS_INT: case X86_INS_INT1:
+    case X86_INS_IRET: case X86_INS_IRETD: case X86_INS_IRETQ: case X86_INS_RETF: case X86_INS_RETFQ:
+    case X86_INS_LJMP: case X86_INS_LCALL: case X86_INS_XLATB: case X86_INS_ENTER: case X86_INS_LOOP:
+    case X86_INS_LOOPE: case X86_INS_LOOPNE: case X86_INS_CMC: case X86_INS_SAHF: case X86_INS_LAHF:
+        return 0;
+    default:
+        return 1;
+    }
+}
+
+// read from start on, whether the bytes at at are a syscall instruction with ordinary code before and after
+#define LEAD 400
+#define SETTLED 64
+#define TAIL 32
+static int
+reads_as_syscall(csh decoder, cs_insn *insn, const unsigned char *code, uint64_t size, uint64_t start, uint64_t at)
+{
+    uint64_t end = size - at > TAIL ? at + TAIL : size, from = start ? start + SETTLED : 0;
+    int seen = 0;
+
+    for (uint64_t pos = start; pos < end;) {
+        const uint8_t *p = code + pos;
+        size_t left = size - pos;
+        uint64_t pc = pos;
+
+        if (!cs_disasm_iter(decoder, &p, &left, &pc, insn)) {
+            // ud1, where a compiler wants a trap: capstone does not know it
+            unsigned prefix = code[pos] == 0x67;
+            if (left >= 16 && code[pos + prefix] == 0x0f && code[pos + prefix + 1] == 0xb9) {
+                pos += prefix + 2;
+                continue;
+            }
+            // the very end of the section may cut one short
+            if (pos >= from && left >= 16)
+                return 0;
+            pos++;
+            continue;
+        }
+        if (pos >= from && !is_ordinary(insn))
+            return 0;
+        if (pos == at)
+            seen = insn->id == X86_INS_SYSCALL && insn->size == 2;
+        pos += insn->size;
+    }
+    return seen;
+}
+
+// whether the two bytes at code[at] are a syscall instruction for certain. x86 code read from a wrong place falls into
+// step with the right one, mostly within a few instructions: it is read from sixteen places in a row well before, and
+// all but a few must say so
+#define STARTS 16
+static int
+is_syscall(csh decoder, cs_insn *insn, const unsigned char *code, uint64_t size, uint64_t at)
+{
+    unsigned yes = 0;
+
+    if (at <= LEAD)
+        return reads_as_syscall(decoder, insn, code, size, 0, at);
+    for (unsigned k = 0; k < STARTS && yes + STARTS - k >= STARTS * 3 / 4; k++)
+        yes += reads_as_syscall(decoder, insn, code, size, at - LEAD + k, at) != 0;
+    return yes >= STARTS * 3 / 4;
+}
+
+// one run of x86-64 code: every 2-byte syscall becomes int3 then nop. What is not certain to be one stays as it is: a
+// table must not change, and a syscall left alone is served the slower way when it runs
 static int
 scan_x86(csh decoder, unsigned char *file, uint64_t offset, uint64_t size, uint64_t address, uint64_t *sites,
     unsigned *count)
 {
-    const uint8_t *code = file + offset;
-    size_t left = size;
-    uint64_t pc = address;
+    const unsigned char *code = file + offset;
+    unsigned first = *count;
     cs_insn *insn = cs_malloc(decoder);
+    int result = 0;
 
     if (!insn) return -1;
-    while (left) {
-        const uint8_t *start = code;
-
-        // bytes that decode to nothing are skipped one at a time
-        if (!cs_disasm_iter(decoder, &code, &left, &pc, insn)) {
-            ++code, --left, ++pc;
+    for (uint64_t at = 0; at + 1 < size && !result; at++) {
+        if (code[at] != 0x0f || code[at + 1] != 0x05)
             continue;
-        }
-        if (insn->id == X86_INS_SYSCALL && insn->size == 2) {
-            if (*count == ELFAOT_MAX_SYSCALLS) break;
-            file[start - file] = 0xcc;
-            file[start - file + 1] = 0x90;
-            sites[(*count)++] = insn->address;
-        } else if (insn->id == X86_INS_INT && insn->size == 2 && start[1] == 0x80) {
-            fprintf(stderr, "elfaot: int 0x80 at %#llx\n", (unsigned long long)insn->address);
-            break;
-        }
+        if (!is_syscall(decoder, insn, code, size, at))
+            continue;
+        if (*count == ELFAOT_MAX_SYSCALLS) result = -1;
+        else sites[(*count)++] = address + at;
+    }
+    // changed only now: the code before a site is read again for the next one
+    for (unsigned i = first; i < *count && !result; i++) {
+        file[offset + (sites[i] - address)] = 0xcc;
+        file[offset + (sites[i] - address) + 1] = 0x90;
     }
     cs_free(insn, 1);
-    return left ? -1 : 0;
+    return result;
 }
 #endif
 
