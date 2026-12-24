@@ -6,6 +6,7 @@
 #include <objc/runtime.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/xattr.h>
 static int failed, passed, index_, only = -1;
@@ -809,6 +810,866 @@ static void xml(void) {
       });
       bad == 0);
 }
+static NSString *all(NSString *pattern, NSRegularExpressionOptions options, NSString *text) {
+    NSError *error = nil;
+    NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:pattern options:options error:&error];
+    NSMutableArray *found = [NSMutableArray array];
+    if (r == nil)
+        return [NSString stringWithFormat:@"no expression, %@", error];
+    for (NSTextCheckingResult *m in [r matchesInString:text options:0 range:NSMakeRange(0, [text length])])
+        [found addObject:[text substringWithRange:[m range]]];
+    return [found componentsJoinedByString:@"|"];
+}
+static NSArray *detect(NSTextCheckingTypes types, NSString *text) {
+    return [[NSDataDetector dataDetectorWithTypes:types error:NULL] matchesInString:text options:0 range:NSMakeRange(0, [text length])];
+}
+static void regexes(void) {
+    NSRange (^whole)(NSString *) = ^(NSString *s) { return NSMakeRange(0, [s length]); };
+    T("regex word boundary and class", EQ(all(@"\\b\\w{3}\\b", 0, @"one three two"), @"one|two"));
+    T("regex lazy", EQ(all(@"<.+?>", 0, @"<a><b>"), @"<a>|<b>"));
+    T("regex lookahead", EQ(all(@"\\w+(?=!)", 0, @"hey you! there"), @"you") && EQ(all(@"(?<!\\$)\\b\\d+", 0, @"$5 7"), @"7"));
+    T("regex ignore case and lines", EQ(all(@"^b$", NSRegularExpressionCaseInsensitive | NSRegularExpressionAnchorsMatchLines, @"a\nB\nc"), @"B"));
+    T("regex literal option", EQ(all(@"a.c", NSRegularExpressionIgnoreMetacharacters, @"abc a.c"), @"a.c"));
+    T("regex unicode", EQ(all(@"\\p{Lu}", 0, @"a\u00c9b\u0416"), @"\u00c9|\u0416"));
+    T("regex bad pattern", NSError *e = nil;
+      ![NSRegularExpression regularExpressionWithPattern:@"(a" options:0 error:&e] && e != nil && [[e domain] isEqual:NSCocoaErrorDomain]);
+    T("regex groups by number and name", NSString *s = @"key=val";
+      NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"(?<k>\\w+)=(?<v>\\w+)(x)?" options:0 error:NULL];
+      NSTextCheckingResult *m = [r firstMatchInString:s options:0 range:whole(s)];
+      [r numberOfCaptureGroups] == 3 && [m numberOfRanges] == 4 && NSEqualRanges([m rangeAtIndex:2], NSMakeRange(4, 3)) &&
+      [m rangeAtIndex:3].location == NSNotFound && NSEqualRanges([m rangeWithName:@"v"], NSMakeRange(4, 3)) &&
+      [m rangeWithName:@"nope"].location == NSNotFound && [m regularExpression] == r && [m resultType] == NSTextCheckingTypeRegularExpression);
+    T("regex enumerate stops", __block int n = 0;
+      [[NSRegularExpression regularExpressionWithPattern:@"a" options:0 error:NULL]
+          enumerateMatchesInString:@"aaaa" options:0 range:NSMakeRange(0, 4)
+                        usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop) { *stop = ++n == 2; }];
+      n == 2);
+    T("regex enumerate reports completion", __block BOOL done = NO;
+      [[NSRegularExpression regularExpressionWithPattern:@"z" options:0 error:NULL]
+          enumerateMatchesInString:@"aaaa" options:NSMatchingReportCompletion range:NSMakeRange(0, 4)
+                        usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop) { done |= m == nil && (f & NSMatchingCompleted); }];
+      done);
+    T("regex template", NSString *s = @"john smith";
+      NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"(\\w+) (\\w+)" options:0 error:NULL];
+      EQ([r stringByReplacingMatchesInString:s options:0 range:whole(s) withTemplate:@"$2, $1 \\$1 $10"], @"smith, john $1 john0"));
+    T("regex replace in place", NSMutableString *s = [NSMutableString stringWithString:@"a1b22"];
+      NSUInteger n = [[NSRegularExpression regularExpressionWithPattern:@"\\d+" options:0 error:NULL] replaceMatchesInString:s options:0 range:whole(s) withTemplate:@"<$0>"];
+      n == 2 && EQ(s, @"a<1>b<22>"));
+    T("regex escapes", EQ(all([NSRegularExpression escapedPatternForString:@"1+1=(2)"], 0, @"so 1+1=(2)"), @"1+1=(2)") &&
+                           EQ([NSRegularExpression escapedTemplateForString:@"$1\\"], @"\\$1\\\\"));
+    T("regex copy and equality", NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"a" options:1 error:NULL];
+      [[[r copy] autorelease] isEqual:r] && [r isEqual:[NSRegularExpression regularExpressionWithPattern:@"a" options:1 error:NULL]] &&
+      ![r isEqual:[NSRegularExpression regularExpressionWithPattern:@"a" options:0 error:NULL]]);
+    T("regex archive", NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"a+" options:1 error:NULL];
+      [[NSKeyedUnarchiver unarchiveObjectWithData:[NSKeyedArchiver archivedDataWithRootObject:r]] isEqual:r]);
+    T("regex range checked", BOOL raised = NO; @try {
+        [[NSRegularExpression regularExpressionWithPattern:@"a" options:0 error:NULL] matchesInString:@"a" options:0 range:NSMakeRange(0, 5)];
+    } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; } raised);
+    T("predicate MATCHES", [[NSPredicate predicateWithFormat:@"SELF MATCHES '\\\\d{3}(-\\\\d+)?'"] evaluateWithObject:@"123-45"] &&
+                               ![[NSPredicate predicateWithFormat:@"SELF MATCHES '\\\\d{3}'"] evaluateWithObject:@"1234"]);
+    T("checking result offset", NSTextCheckingResult *m = [NSTextCheckingResult linkCheckingResultWithRange:NSMakeRange(3, 4) URL:[NSURL URLWithString:@"a:b"]];
+      NSEqualRanges([[m resultByAdjustingRangesWithOffset:2] range], NSMakeRange(5, 4)) && [[m resultByAdjustingRangesWithOffset:-3] URL] != nil && ![m date]);
+
+    T("detector links", NSString *s = @"See https://example.org/a_(b)?q=1. Or www.example.com, mail me@example.net (http://x.org/y).";
+      NSArray *found = detect(NSTextCheckingTypeLink, s);
+      EQ([[found valueForKey:@"URL"] valueForKey:@"absoluteString"],
+         (@[ @"https://example.org/a_(b)?q=1", @"http://www.example.com", @"mailto:me@example.net", @"http://x.org/y" ])));
+    T("detector no false links", [detect(NSTextCheckingTypeLink, @"open readme.txt, a.out or 3.14 and e.g. this") count] == 0);
+    T("detector phones", NSString *s = @"Call 555-123-4567 or +49 30 1234567, order 12345, 2026-12-22";
+      EQ([detect(NSTextCheckingTypePhoneNumber, s) valueForKey:@"phoneNumber"], (@[ @"555-123-4567", @"+49 30 1234567" ])));
+    T("detector dates", NSString *s = @"due 2026-12-22 14:30, then March 5, 2027 at 3pm and 7 July 2027.";
+      NSArray *found = detect(NSTextCheckingTypeDate, s);
+      NSDateFormatter *f = [[[NSDateFormatter alloc] init] autorelease];
+      [f setLocale:[[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"] autorelease]];
+      [f setDateFormat:@"yyyy-MM-dd HH:mm"];
+      NSMutableArray *got = [NSMutableArray array];
+      for (NSTextCheckingResult *m in found)
+          [got addObject:[f stringFromDate:[m date]]];
+      EQ(got, (@[ @"2026-12-22 14:30", @"2027-03-05 15:00", @"2027-07-07 12:00" ])));
+    T("detector zone", NSTextCheckingResult *m = [detect(NSTextCheckingTypeDate, @"at 2026-01-02T03:04:05Z") lastObject];
+      [[m timeZone] secondsFromGMT] == 0 && [[m date] timeIntervalSince1970] == 1767323045);
+    T("detector no false dates", [detect(NSTextCheckingTypeDate, @"version 2026-13-45, 99/99/2020, room 5") count] == 0);
+    T("detector address", NSTextCheckingResult *m = [detect(NSTextCheckingTypeAddress, @"Ship to 1 Main Street, Springfield, IL 62701 today") lastObject];
+      EQ([[m addressComponents] objectForKey:NSTextCheckingCityKey], @"Springfield") && EQ([[m addressComponents] objectForKey:NSTextCheckingZIPKey], @"62701") &&
+      EQ([[m addressComponents] objectForKey:NSTextCheckingStreetKey], @"1 Main Street"));
+    T("detector flight", NSTextCheckingResult *m = [detect(NSTextCheckingTypeTransitInformation, @"on flight UA 123 to") lastObject];
+      EQ([[m components] objectForKey:NSTextCheckingFlightKey], @"123") && EQ([[m components] objectForKey:NSTextCheckingAirlineKey], @"UA"));
+    T("detector types and errors", NSError *e = nil;
+      ![NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeSpelling error:&e] && e != nil &&
+      [[NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:NULL] checkingTypes] == NSTextCheckingTypeLink);
+    T("detector range and stop", __block int n = 0; NSString *s = @"http://a.com http://b.com http://c.com";
+      [[NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:NULL]
+          enumerateMatchesInString:s options:0 range:NSMakeRange(13, [s length] - 13)
+                        usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop) { n++; *stop = YES; }];
+      n == 1);
+}
+static NSStringEncoding guess(NSString *text, NSStringEncoding in, NSDictionary *options, NSString **out, BOOL *lossy) {
+    return [NSString stringEncodingForData:[text dataUsingEncoding:in] encodingOptions:options convertedString:out usedLossyConversion:lossy];
+}
+static void encodings(void) {
+    NSString *ja = @"\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3092\u66f8\u3044\u3066\u3001\u6587\u5b57\u30b3\u30fc\u30c9\u3092\u5224\u5b9a\u3057\u307e\u3059\u3002";
+    NSString *ru = @"\u042d\u0442\u043e \u043e\u0431\u044b\u0447\u043d\u044b\u0439 \u0440\u0443\u0441\u0441\u043a\u0438\u0439 \u0442\u0435\u043a\u0441\u0442 \u0434\u043b\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0438 \u043a\u043e\u0434\u0438\u0440\u043e\u0432\u043a\u0438.";
+    T("encoding utf8", NSString *s = nil; BOOL lossy = YES; guess(ja, NSUTF8StringEncoding, nil, &s, &lossy) == NSUTF8StringEncoding && EQ(s, ja) && !lossy);
+    T("encoding utf16 mark", NSString *s = nil; guess(ja, NSUTF16StringEncoding, nil, &s, NULL) != 0 && EQ(s, ja));
+    T("encoding shift jis", NSString *s = nil; guess(ja, NSShiftJISStringEncoding, nil, &s, NULL) == NSShiftJISStringEncoding && EQ(s, ja));
+    T("encoding euc", NSString *s = nil; guess(ja, NSJapaneseEUCStringEncoding, nil, &s, NULL) == NSJapaneseEUCStringEncoding && EQ(s, ja));
+    T("encoding cyrillic", NSString *s = nil; guess(ru, NSWindowsCP1251StringEncoding, nil, &s, NULL) == NSWindowsCP1251StringEncoding && EQ(s, ru));
+    T("encoding only suggested", NSString *s = nil;
+      guess(@"caf\u00e9", NSISOLatin1StringEncoding,
+            (@{ NSStringEncodingDetectionSuggestedEncodingsKey : @[ @(NSISOLatin1StringEncoding) ], NSStringEncodingDetectionUseOnlySuggestedEncodingsKey : @YES }),
+            &s, NULL) == NSISOLatin1StringEncoding && EQ(s, @"caf\u00e9"));
+    T("encoding lossy", NSString *s = nil; BOOL lossy = NO;
+      NSDictionary *o = @{ NSStringEncodingDetectionSuggestedEncodingsKey : @[ @(NSUTF8StringEncoding) ], NSStringEncodingDetectionUseOnlySuggestedEncodingsKey : @YES,
+                           NSStringEncodingDetectionLossySubstitutionKey : @"?" };
+      NSStringEncoding e = [NSString stringEncodingForData:[NSData dataWithBytes:"ab\xff" "c\xc3\xa9" length:6] encodingOptions:o convertedString:&s usedLossyConversion:&lossy];
+      e == NSUTF8StringEncoding && lossy && EQ(s, @"ab?c\u00e9"));
+    T("encoding not lossy", NSString *s = @"x";
+      NSDictionary *o = @{ NSStringEncodingDetectionSuggestedEncodingsKey : @[ @(NSUTF8StringEncoding) ], NSStringEncodingDetectionUseOnlySuggestedEncodingsKey : @YES,
+                           NSStringEncodingDetectionAllowLossyKey : @NO };
+      [NSString stringEncodingForData:[NSData dataWithBytes:"ab\xff" length:3] encodingOptions:o convertedString:&s usedLossyConversion:NULL] == 0 && s == nil);
+}
+static NSString *took(NSDateComponentsFormatter *f, NSDateComponentsFormatterUnitsStyle style, double seconds) {
+    [f setUnitsStyle:style];
+    return [f stringFromTimeInterval:seconds];
+}
+static void formatters(void) {
+    NSLocale *us = [[[NSLocale alloc] initWithLocaleIdentifier:@"en_US"] autorelease], *de = [[[NSLocale alloc] initWithLocaleIdentifier:@"de_DE"] autorelease];
+    NSCalendar *c = [[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian] autorelease];
+    NSDateComponentsFormatter *f = [[[NSDateComponentsFormatter alloc] init] autorelease];
+    NSDateComponents *long_ = [[[NSDateComponents alloc] init] autorelease];
+    [c setLocale:us];
+    [f setCalendar:c];
+    [long_ setYear:3], [long_ setMonth:9], [long_ setDay:26], [long_ setHour:19], [long_ setSecond:17];
+    // the texts Apple's documentation gives for each style
+#define STYLE(name, style, text) T(name, [f setUnitsStyle:NSDateComponentsFormatterUnitsStyle##style]; EQ([f stringFromDateComponents:long_], text))
+    STYLE("components abbreviated", Abbreviated, @"3y 9mo 26d 19h 17s");
+    STYLE("components short", Short, @"3 yrs, 9 mths, 26 days, 19 hr, 17 sec");
+    STYLE("components full", Full, @"3 years, 9 months, 26 days, 19 hours, 17 seconds");
+    STYLE("components spelled", SpellOut, @"three years, nine months, twenty-six days, nineteen hours, seventeen seconds");
+    STYLE("components brief", Brief, @"3yrs 9mths 26days 19hr 17sec");
+    [f setAllowedUnits:NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond];
+    T("components positional", EQ(took(f, 0, 4200), @"1:10:00") && EQ(took(f, 0, 3610), @"1:00:10") && EQ(took(f, 0, 65), @"1:05"));
+    T("components units limited", EQ(took(f, 1, 90000), @"25h"));
+    T("components maximum", [f setMaximumUnitCount:2]; NSString *s = took(f, 1, 4230); [f setMaximumUnitCount:0]; EQ(s, @"1h 11m") || EQ(s, @"1h 10m"));
+    T("components maximum rounds up", [f setMaximumUnitCount:1]; NSString *s = took(f, 1, 3599); [f setMaximumUnitCount:0]; EQ(s, @"1h"));
+    T("components phrases", [f setIncludesTimeRemainingPhrase:YES]; NSString *s = took(f, 3, 1800); [f setIncludesApproximationPhrase:YES];
+      NSString *t = took(f, 3, 1800); [f setIncludesTimeRemainingPhrase:NO]; [f setIncludesApproximationPhrase:NO];
+      EQ(s, @"30 minutes remaining") && EQ(t, @"About 30 minutes remaining"));
+    T("components collapse", [f setAllowedUnits:NSCalendarUnitMinute | NSCalendarUnitSecond]; NSString *a = took(f, 1, 63); [f setCollapsesLargestUnit:YES];
+      NSString *b = took(f, 1, 63); [f setCollapsesLargestUnit:NO]; EQ(a, @"1m 3s") && EQ(b, @"63s"));
+    T("components fraction", [f setAllowedUnits:NSCalendarUnitHour]; [f setAllowsFractionalUnits:YES]; NSString *s = took(f, 1, 5400); [f setAllowsFractionalUnits:NO];
+      EQ(s, @"1.5h"));
+    [f setAllowedUnits:NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute | NSCalendarUnitSecond];
+#define ZERO(name, behavior, seconds, text)                                                                            \
+    T(name, [f setZeroFormattingBehavior:NSDateComponentsFormatterZeroFormattingBehavior##behavior]; EQ(took(f, 1, seconds), text))
+    ZERO("zero default", Default, 3610, @"1h 10s");
+    ZERO("zero drop leading", DropLeading, 600, @"10m 0s");
+    ZERO("zero drop middle", DropMiddle, 3605, @"0d 1h 5s");
+    ZERO("zero drop trailing", DropTrailing, 3600, @"0d 1h");
+    ZERO("zero drop all", DropAll, 3600, @"1h");
+    ZERO("zero pad", Pad, 3600, @"0d 1h 0m 0s");
+    T("zero pad positional", EQ(took(f, 0, 3600), @"0d 1:00:00"));
+    T("components of nothing", [f setZeroFormattingBehavior:NSDateComponentsFormatterZeroFormattingBehaviorDefault]; EQ(took(f, 1, 0), @"0s"));
+    T("components negative", EQ(took(f, 1, -70), @"-1m 10s"));
+    T("components bad unit raises", BOOL raised = NO; @try { [f setAllowedUnits:NSCalendarUnitEra]; } @catch (NSException *e) { raised = YES; } raised);
+    T("components German", [c setLocale:de]; [f setCalendar:c]; NSString *s = took(f, 3, 7200); [c setLocale:us]; EQ(s, @"2 Stunden"));
+
+    NSMeasurementFormatter *m = [[[NSMeasurementFormatter alloc] init] autorelease];
+    NSMeasurement *(^of)(double, NSUnit *) = ^(double v, NSUnit *u) { return [[[NSMeasurement alloc] initWithDoubleValue:v unit:u] autorelease]; };
+    [m setLocale:us];
+    T("measurement default style", [m unitStyle] == NSFormattingUnitStyleMedium);
+    T("measurement preferred unit", EQ([m stringFromMeasurement:of(5, [NSUnitLength kilometers])], @"3.107 mi"));
+    [m setUnitOptions:NSMeasurementFormatterUnitOptionsProvidedUnit];
+    T("measurement provided unit", EQ([m stringFromMeasurement:of(5, [NSUnitLength kilometers])], @"5 km"));
+    T("measurement long", [m setUnitStyle:NSFormattingUnitStyleLong]; EQ([m stringFromMeasurement:of(1, [NSUnitLength kilometers])], @"1 kilometer") &&
+      EQ([m stringFromMeasurement:of(1234.5, [NSUnitMass grams])], @"1,234.5 grams") && EQ([m stringFromUnit:[NSUnitLength kilometers]], @"kilometers"));
+    T("measurement digits", [m setUnitStyle:NSFormattingUnitStyleMedium]; [[m numberFormatter] setMaximumFractionDigits:0]; NSString *s = [m stringFromMeasurement:of(2.6, [NSUnitLength meters])];
+      [m setNumberFormatter:nil]; EQ(s, @"3 m"));
+    T("measurement without unit", [m setUnitOptions:NSMeasurementFormatterUnitOptionsProvidedUnit | NSMeasurementFormatterUnitOptionsTemperatureWithoutUnit];
+      EQ([m stringFromMeasurement:of(72, [NSUnitTemperature fahrenheit])], @"72\u00b0"));
+    T("measurement natural scale", [m setUnitOptions:NSMeasurementFormatterUnitOptionsNaturalScale]; [m setLocale:de]; [m setUnitStyle:NSFormattingUnitStyleLong];
+      EQ([m stringFromMeasurement:of(12000, [NSUnitLength meters])], @"12 Kilometer"));
+    T("measurement own unit", [m setLocale:us]; EQ([m stringFromMeasurement:of(3, [[[NSUnit alloc] initWithSymbol:@"zorks"] autorelease])], @"3 zorks"));
+
+    NSListFormatter *l = [[[NSListFormatter alloc] init] autorelease];
+    T("list", [l setLocale:us]; EQ([l stringFromItems:(@[ @"a", @"b", @"c" ])], @"a, b, and c") && EQ([l stringFromItems:(@[ @"a", @"b" ])], @"a and b") &&
+      EQ([l stringFromItems:@[ @"a" ]], @"a") && EQ([l stringFromItems:@[]], @""));
+    T("list German", [l setLocale:de]; EQ([l stringForObjectValue:(@[ @"a", @"b", @"c" ])], @"a, b und c") && ![l stringForObjectValue:@"a"]);
+    T("list item formatter", [l setLocale:us]; NSNumberFormatter *n = [[[NSNumberFormatter alloc] init] autorelease]; [n setMinimumFractionDigits:1]; [n setLocale:us];
+      [l setItemFormatter:n]; EQ([l stringFromItems:(@[ @1, @2 ])], @"1.0 and 2.0") || EQ([l stringFromItems:(@[ @1, @2 ])], @"1 and 2.0"));
+
+    NSDateIntervalFormatter *d = [[[NSDateIntervalFormatter alloc] init] autorelease];
+    [d setLocale:us], [d setTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]];
+    [d setDateStyle:NSDateIntervalFormatterMediumStyle], [d setTimeStyle:NSDateIntervalFormatterNoStyle];
+    T("date interval", NSString *s = [d stringFromDate:[NSDate dateWithTimeIntervalSince1970:0] toDate:[NSDate dateWithTimeIntervalSince1970:4 * 86400]];
+      printf("  interval <%s>\n", [s UTF8String]); [s hasPrefix:@"Jan 1"] && [s hasSuffix:@"5, 1970"]);
+    T("date interval template", [d setDateTemplate:@"yMMMM"];
+      NSString *s = [d stringFromDateInterval:[[[NSDateInterval alloc] initWithStartDate:[NSDate dateWithTimeIntervalSince1970:0] duration:40 * 86400] autorelease]];
+      printf("  interval <%s>\n", [s UTF8String]); [s hasPrefix:@"January"] && [s hasSuffix:@"February 1970"]);
+}
+@protocol Small
+- (id)me;
+- (int)twice:(int)n;
+@end
+@interface Big : NSObject <Small>
+- (int)secret;
+@end
+@implementation Big
+- (id)me { return self; }
+- (int)twice:(int)n { return 2 * n; }
+- (int)secret { return 7; }
+@end
+static NSRect R(double x, double y, double w, double h) { return NSMakeRect(x, y, w, h); }
+@interface Indexed : NSObject {
+@public
+    NSMutableArray *things;
+    int inserts, removes;
+}
+@property NSArray *plain;
+@end
+@implementation Indexed
+- (NSArray *)things { return [NSArray arrayWithArray:things]; }
+- (void)insertObject:(id)object inThingsAtIndex:(NSUInteger)index { inserts++; [things insertObject:object atIndex:index]; }
+- (void)removeThingsAtIndexes:(NSIndexSet *)indexes { removes++; [things removeObjectsAtIndexes:indexes]; }
+@end
+
+static int distributedHits;
+static BOOL distributedOnMain;
+@interface DistributedWatcher : NSObject
+@end
+@implementation DistributedWatcher
+- (void)heard:(NSNotification *)note { distributedHits++; distributedOnMain = [NSThread isMainThread]; }
+@end
+
+// objects are compared as strings, and the main thread delivers
+static void distributed(void) {
+    NSDistributedNotificationCenter *center = [NSDistributedNotificationCenter defaultCenter];
+    DistributedWatcher *watcher = [[[DistributedWatcher alloc] init] autorelease];
+    NSMutableString *object = [NSMutableString stringWithString:@"org.puredarwin.test-object"];
+
+    __block int blockHits = 0;
+    id token = [center addObserverForName:@"PDTestNote" object:object queue:nil usingBlock:^(NSNotification *note) { blockHits++; }];
+    [center addObserver:watcher selector:@selector(heard:) name:@"PDTestNote" object:object];
+    [center postNotificationName:@"PDTestNote" object:@"org.puredarwin.test-object" userInfo:nil deliverImmediately:YES];
+    [center postNotificationName:@"PDTestNote" object:@"another" userInfo:nil deliverImmediately:YES];
+    spin(1);
+    T("distributed object by value", distributedHits == 1);
+    T("distributed block object by value", blockHits == 1);
+    [center removeObserver:token];
+    T("distributed on the main thread", distributedOnMain);
+    [center removeObserver:watcher name:@"PDTestNote" object:@"org.puredarwin.test-object"];
+    [center postNotificationName:@"PDTestNote" object:object userInfo:nil deliverImmediately:YES];
+    spin(0.5);
+    T("distributed observer removed", distributedHits == 1);
+}
+
+// collections CF code made hold the same objects under other callbacks
+static void mixed_collections(void) {
+    const void *key = @"k", *value = @"v";
+    NSArray *array = (NSArray *)CFArrayCreate(NULL, &value, 1, &kCFTypeArrayCallBacks);
+    NSDictionary *dictionary = (NSDictionary *)CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    NSSet *set = (NSSet *)CFSetCreate(NULL, &value, 1, &kCFTypeSetCallBacks);
+
+    T("mixed arrays", [array isEqual:@[ @"v" ]] && [@[ @"v" ] isEqual:array] && ![array isEqual:@[ @"w" ]]);
+    T("mixed dictionaries", [dictionary isEqual:@{ @"k" : @"v" }] && [@{ @"k" : @"v" } isEqual:dictionary] && ![dictionary isEqual:@{ @"k" : @"w" }]);
+    T("mixed sets", [set isEqual:[NSSet setWithObject:@"v"]] && [[NSSet setWithObject:@"v"] isEqual:set] && ![set isEqual:[NSSet set]]);
+    T("mixed hashes", [array hash] == [@[ @"v" ] hash] && [dictionary hash] == [@{ @"k" : @"v" } hash] && [set hash] == [[NSSet setWithObject:@"v"] hash]);
+    [array release];
+    [dictionary release];
+    [set release];
+}
+
+@interface Validated : NSObject {
+    NSString *_name;
+    id _child;
+}
+@property(retain) id child;
+@end
+@implementation Validated
+@synthesize child = _child;
+- (BOOL)validateName:(id *)value error:(NSError **)error {
+    if (*value == nil) {
+        if (error)
+            *error = [NSError errorWithDomain:@"Validated" code:7 userInfo:nil];
+        return NO;
+    }
+    *value = [*value uppercaseString];
+    return YES;
+}
+@end
+
+static void validation(void) {
+    Validated *object = [[Validated new] autorelease], *child = [[Validated new] autorelease];
+    __block id value = @"abc";
+    NSError *error = nil;
+
+    object.child = child;
+    T("validate changes the value", [object validateValue:&value forKey:@"name" error:NULL] && [value isEqual:@"ABC"]);
+    T("validate refuses", ({ id none = nil; ![object validateValue:&none forKey:@"name" error:&error] && [error code] == 7; }));
+    T("validate without a method", ({ id any = @1; [object validateValue:&any forKey:@"other" error:NULL] && [any isEqual:@1]; }));
+    T("validate a key path", ({ id text = @"x"; [object validateValue:&text forKeyPath:@"child.name" error:NULL] && [text isEqual:@"X"]; }));
+}
+
+// a property list's collections against made ones, both ways round
+static void parsed_collections(void) {
+    NSData *xml = [@"<plist version=\"1.0\"><dict><key>a</key><array><string>x</string><integer>1</integer><dict><key>k</key><true/></dict></array></dict></plist>" dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *parsed = [NSPropertyListSerialization propertyListWithData:xml options:0 format:NULL error:NULL];
+    NSDictionary *made = @{ @"a" : @[ @"x", @1, @{ @"k" : @YES } ] };
+    NSDictionary *mutable = [NSPropertyListSerialization propertyListWithData:xml options:NSPropertyListMutableContainers format:NULL error:NULL];
+
+    T("parsed array", [parsed[@"a"] isEqual:made[@"a"]] && [made[@"a"] isEqual:parsed[@"a"]] && [parsed[@"a"] hash] == [made[@"a"] hash]);
+    T("parsed dictionary", [parsed isEqual:made] && [made isEqual:parsed] && [parsed hash] == [made hash]);
+    T("parsed mutable", [mutable isEqual:made] && [made isEqual:mutable] && [parsed isEqual:mutable]);
+    T("parsed in a set", [[NSSet setWithObject:parsed[@"a"]] containsObject:made[@"a"]] && [[NSSet setWithObject:made[@"a"]] isEqual:[NSSet setWithObject:parsed[@"a"]]]);
+}
+
+static BOOL outOfRange(void (^body)(void)) {
+    @try {
+        body();
+    } @catch (NSException *e) {
+        return [[e name] isEqual:NSRangeException];
+    }
+    return NO;
+}
+#define RAISES(name, ...) T(name, outOfRange(^{ (void)(__VA_ARGS__); }))
+
+// each index and range past the end raises NSRangeException and leaves the object as it was
+static void range_checks(void) {
+    NSArray *array = [NSArray arrayWithObjects:@"a", @"b", nil];
+    NSMutableArray *list = [NSMutableArray arrayWithObjects:@"a", @"b", nil];
+    NSString *text = [NSString stringWithFormat:@"%@ and more text", @"abc"], *literal = @"abc", *wide = @"a\u00e9\u4e00", *tiny = [NSString stringWithFormat:@"%c%c", 'a', 'b'];
+    NSMutableString *buffer = [NSMutableString stringWithString:@"abc"];
+    NSData *data = [NSData dataWithBytes:"abcd" length:4];
+    NSMutableData *bytes = [NSMutableData dataWithBytes:"abcd" length:4];
+    NSMutableAttributedString *rich = [[[NSMutableAttributedString alloc] initWithString:@"abc"] autorelease];
+    id objects[4];
+    id *into = objects;
+    unichar units[8];
+    unichar *chars = units;
+    NSUInteger huge = NSUIntegerMax;
+
+    RAISES("array index", [array objectAtIndex:2]);
+    RAISES("array index -1", [array objectAtIndex:huge]);
+    RAISES("empty array", [[NSArray array] objectAtIndex:0]);
+    RAISES("array subscript", array[5]);
+    RAISES("array range", [array subarrayWithRange:NSMakeRange(1, 2)]);
+    RAISES("array range overflow", [array subarrayWithRange:NSMakeRange(1, huge)]);
+    RAISES("array objects", [array getObjects:into range:NSMakeRange(1, 2)]);
+    RAISES("array at indexes", [array objectsAtIndexes:[NSIndexSet indexSetWithIndex:9]]);
+    RAISES("list index", [list objectAtIndex:2]);
+    RAISES("list insert", [list insertObject:@"x" atIndex:3]);
+    RAISES("list remove", [list removeObjectAtIndex:2]);
+    RAISES("list replace", [list replaceObjectAtIndex:2 withObject:@"x"]);
+    RAISES("list subscript", list[3] = @"x");
+    RAISES("list remove range", [list removeObjectsInRange:NSMakeRange(1, 2)]);
+    RAISES("list replace range", [list replaceObjectsInRange:NSMakeRange(3, 0) withObjectsFromArray:array]);
+    RAISES("list exchange", [list exchangeObjectAtIndex:0 withObjectAtIndex:2]);
+    T("list remove last of none", ({ [[NSMutableArray array] removeLastObject]; YES; }));
+    T("list replace with nil", ({ BOOL raised = NO; id none = nil; @try { [list replaceObjectAtIndex:0 withObject:none]; } @catch (NSException *e) { raised = [[e name] isEqual:NSInvalidArgumentException]; } raised; }));
+    T("list insert at the end", ({ [list insertObject:@"c" atIndex:2]; [list removeObjectAtIndex:2]; [list isEqual:array]; }));
+
+    for (NSString *string in @[ text, literal, wide, tiny, buffer ]) {
+        NSUInteger length = [string length];
+        RAISES("string character", [string characterAtIndex:length]);
+        RAISES("string characters", [string getCharacters:chars range:NSMakeRange(length, 1)]);
+        RAISES("string from", [string substringFromIndex:length + 1]);
+        RAISES("string to", [string substringToIndex:length + 1]);
+        RAISES("string range", [string substringWithRange:NSMakeRange(1, length)]);
+        RAISES("string range overflow", [string substringWithRange:NSMakeRange(1, huge)]);
+        T("string ends", [[string substringFromIndex:length] isEqual:@""] && [[string substringToIndex:length] isEqual:string]);
+    }
+    RAISES("buffer insert", [buffer insertString:@"x" atIndex:4]);
+    RAISES("buffer delete", [buffer deleteCharactersInRange:NSMakeRange(2, 2)]);
+    RAISES("buffer replace", [buffer replaceCharactersInRange:NSMakeRange(4, 0) withString:@"x"]);
+    RAISES("buffer replace all", [buffer replaceOccurrencesOfString:@"a" withString:@"x" options:0 range:NSMakeRange(0, 4)]);
+    T("buffer unchanged", [buffer isEqual:@"abc"]);
+
+    RAISES("data range", [data subdataWithRange:NSMakeRange(2, 3)]);
+    RAISES("data range overflow", [data subdataWithRange:NSMakeRange(2, huge)]);
+    RAISES("data bytes", [data getBytes:chars range:NSMakeRange(4, 1)]);
+    T("data end", [[data subdataWithRange:NSMakeRange(4, 0)] length] == 0 && [[data subdataWithRange:NSMakeRange(1, 2)] isEqual:[NSData dataWithBytes:"bc" length:2]]);
+    T("data of nothing", [[[NSData data] subdataWithRange:NSMakeRange(0, 0)] length] == 0);
+    RAISES("data replace", [bytes replaceBytesInRange:NSMakeRange(5, 0) withBytes:"x" length:1]);
+    RAISES("data reset", [bytes resetBytesInRange:NSMakeRange(5, 1)]);
+    T("data replaces past the end", ({ NSMutableData *d = [NSMutableData dataWithBytes:"abcd" length:4]; [d replaceBytesInRange:NSMakeRange(3, 2) withBytes:"xy"]; [d isEqual:[NSData dataWithBytes:"abcxy" length:5]]; }));
+    T("data resets past the end", ({ NSMutableData *d = [NSMutableData dataWithBytes:"abcd" length:4]; [d resetBytesInRange:NSMakeRange(3, 3)]; [d isEqual:[NSData dataWithBytes:"abc\0\0\0" length:6]]; }));
+    T("data grows", ({ [bytes replaceBytesInRange:NSMakeRange(4, 0) withBytes:"e" length:1]; [bytes isEqual:[NSData dataWithBytes:"abcde" length:5]]; }));
+
+    RAISES("rich substring", [rich attributedSubstringFromRange:NSMakeRange(2, 2)]);
+    RAISES("rich attributes", [rich attributesAtIndex:3 effectiveRange:NULL]);
+    RAISES("rich replace", [rich replaceCharactersInRange:NSMakeRange(2, 2) withString:@"x"]);
+    RAISES("rich delete", [rich deleteCharactersInRange:NSMakeRange(4, 0)]);
+    RAISES("rich set", [rich setAttributes:@{} range:NSMakeRange(2, 2)]);
+    T("thread sleeps until", ({ NSDate *start = [NSDate date]; [NSThread sleepUntilDate:[start dateByAddingTimeInterval:0.3]]; [[NSDate date] timeIntervalSinceDate:start] >= 0.29; }));
+}
+
+@interface Plural : NSObject {
+@public
+    NSMutableArray *things;
+}
+@end
+@implementation Plural
+- (NSArray *)things { return things; }
+- (void)insertThings:(NSArray *)list atIndexes:(NSIndexSet *)indexes { [things insertObjects:list atIndexes:indexes]; }
+- (void)removeThingsAtIndexes:(NSIndexSet *)indexes { [things removeObjectsAtIndexes:indexes]; }
+- (void)replaceThingsAtIndexes:(NSIndexSet *)indexes withThings:(NSArray *)list { [things replaceObjectsAtIndexes:indexes withObjects:list]; }
+@end
+
+@interface PluralWatcher : NSObject {
+@public
+    NSMutableArray *seen;
+}
+@end
+@implementation PluralWatcher
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    [seen addObject:[NSString stringWithFormat:@"%@:%lu", [change objectForKey:NSKeyValueChangeKindKey],
+                                               (unsigned long)[[change objectForKey:NSKeyValueChangeIndexesKey] count]]];
+}
+@end
+
+// observers hear of what the accessors for several objects change
+static void plural_accessors(void) {
+    Plural *object = [[[Plural alloc] init] autorelease];
+    PluralWatcher *watcher = [[[PluralWatcher alloc] init] autorelease];
+
+    object->things = [NSMutableArray array];
+    watcher->seen = [NSMutableArray array];
+    [object addObserver:watcher forKeyPath:@"things" options:0 context:NULL];
+    NSMutableArray *proxy = [object mutableArrayValueForKey:@"things"];
+    [proxy addObject:@"a"];
+    [object insertThings:@[ @"b", @"c" ] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 2)]];
+    [proxy replaceObjectAtIndex:0 withObject:@"z"];
+    [proxy removeAllObjects];
+    T("plural accessors notify", EQ(watcher->seen, (@[ @"2:1", @"2:2", @"4:1", @"3:3" ])) && [object->things count] == 0);
+    [object removeObserver:watcher forKeyPath:@"things"];
+}
+
+// the array proxy goes through the indexed accessors of an object that has them
+static void array_accessors(void) {
+    Indexed *object = [[[Indexed alloc] init] autorelease];
+    object->things = [NSMutableArray array];
+    NSMutableArray *proxy = [object mutableArrayValueForKey:@"things"];
+    [proxy addObject:@"a"];
+    [proxy addObject:@"c"];
+    [proxy insertObject:@"b" atIndex:1];
+    T("array proxy inserts", [object->things isEqual:(@[ @"a", @"b", @"c" ])] && object->inserts == 3);
+    [proxy replaceObjectAtIndex:0 withObject:@"z"];
+    T("array proxy replaces", [[object->things firstObject] isEqual:@"z"] && object->inserts == 4 && object->removes == 1);
+    [proxy removeLastObject];
+    T("array proxy removes last", [proxy count] == 2 && object->removes == 2);
+    [proxy removeAllObjects];
+    T("array proxy removes all", [object->things count] == 0 && object->removes == 3);
+    [[object mutableArrayValueForKey:@"plain"] addObject:@"x"];
+    T("array proxy without accessors", [object.plain isEqual:@[ @"x" ]]);
+}
+
+static void extras(void) {
+    T("protocol checker forwards", id p = [NSProtocolChecker protocolCheckerWithTarget:[[Big new] autorelease] protocol:@protocol(Small)];
+      [p twice:4] == 8 && [p me] == p && [p conformsToProtocol:@protocol(Small)] && [p respondsToSelector:@selector(twice:)] && ![p respondsToSelector:@selector(secret)]);
+    T("protocol checker refuses", id p = [NSProtocolChecker protocolCheckerWithTarget:[[Big new] autorelease] protocol:@protocol(Small)]; BOOL raised = NO;
+      @try { [p secret]; } @catch (NSException *e) { raised = [[e name] isEqual:NSInvalidArgumentException]; } raised);
+    T("integral rect options", NSRect r = R(1.3, 2.6, 4.5, 5.2);
+      NSEqualRects(NSIntegralRectWithOptions(r, NSAlignAllEdgesInward), R(2, 3, 3, 4)) && NSEqualRects(NSIntegralRectWithOptions(r, NSAlignAllEdgesOutward), R(1, 2, 5, 6)) &&
+      NSEqualRects(NSIntegralRectWithOptions(r, NSAlignAllEdgesNearest), R(1, 3, 5, 5)) &&
+      NSEqualRects(NSIntegralRectWithOptions(r, NSAlignMinXNearest | NSAlignMinYNearest | NSAlignWidthOutward | NSAlignHeightOutward), R(1, 3, 5, 6)));
+    T("integral rect half when flipped", NSEqualRects(NSIntegralRectWithOptions(R(0, 0.5, 1, 1), NSAlignAllEdgesNearest), R(0, 1, 1, 1)) &&
+      NSEqualRects(NSIntegralRectWithOptions(R(0, 0.5, 1, 1), NSAlignAllEdgesNearest | NSAlignRectFlipped), R(0, 0, 1, 1)));
+    T("integral rect needs two", BOOL raised = NO; @try { NSIntegralRectWithOptions(R(0, 0, 1, 1), NSAlignMinXInward); } @catch (NSException *e) { raised = YES; } raised);
+    T("unarchive transformer", NSValueTransformer *t = [NSValueTransformer valueTransformerForName:NSKeyedUnarchiveFromDataTransformerName];
+      NSData *d = [t reverseTransformedValue:@[ @1 ]]; [d isKindOfClass:[NSData class]] && EQ([t transformedValue:d], @[ @1 ]) && ![t transformedValue:nil]);
+    T("foundation version", NSFoundationVersionNumber > 1000);
+    T("volume values", NSURL *u = [NSURL fileURLWithPath:@"/usr/lib"];
+      NSDictionary *v = [u resourceValuesForKeys:@[ NSURLVolumeNameKey, NSURLVolumeLocalizedNameKey, NSURLVolumeIsReadOnlyKey, NSURLVolumeIsLocalKey, NSURLVolumeURLKey, NSURLVolumeIsRootFileSystemKey ] error:NULL];
+      printf("  %s\n", [[v description] UTF8String]);
+      [[v objectForKey:NSURLVolumeNameKey] length] > 0 && EQ([v objectForKey:NSURLVolumeIsReadOnlyKey], @NO) && EQ([v objectForKey:NSURLVolumeIsLocalKey], @YES) &&
+      EQ([[v objectForKey:NSURLVolumeURLKey] path], @"/") && EQ([v objectForKey:NSURLVolumeIsRootFileSystemKey], @YES));
+    T("is volume", id a = nil; id b = nil; id c = nil; [[NSURL fileURLWithPath:@"/"] getResourceValue:&a forKey:NSURLIsVolumeKey error:NULL];
+      [[NSURL fileURLWithPath:@"/dev"] getResourceValue:&b forKey:NSURLIsVolumeKey error:NULL]; [[NSURL fileURLWithPath:@"/usr"] getResourceValue:&c forKey:NSURLIsVolumeKey error:NULL];
+      EQ(a, @YES) && EQ(b, @YES) && EQ(c, @NO));
+    T("metadata query", NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]]; NSFileManager *m = [NSFileManager defaultManager];
+      __block int started = 0; __block int finished = 0;
+      [m createDirectoryAtPath:[dir stringByAppendingPathComponent:@"in/Some.app/Contents"] withIntermediateDirectories:YES attributes:nil error:NULL];
+      [m createDirectoryAtPath:[dir stringByAppendingPathComponent:@".hid"] withIntermediateDirectories:YES attributes:nil error:NULL];
+      for (NSString *n in (@[ @"b.txt", @"in/a.TXT", @"in/c.png", @".hid/d.txt", @"in/Some.app/Contents/e.txt" ]))
+          [@"hello" writeToFile:[dir stringByAppendingPathComponent:n] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+      NSMetadataQuery *q = [[[NSMetadataQuery alloc] init] autorelease]; BOOL early = [q startQuery];
+      [q setPredicate:[NSPredicate predicateWithFormat:@"kMDItemFSName LIKE[c] '*.txt'"]]; [q setSearchScopes:@[ dir ]];
+      [q setSortDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:NSMetadataItemFSNameKey ascending:YES] ]]; [q setValueListAttributes:@[ NSMetadataItemFSSizeKey ]];
+      id x = [[NSNotificationCenter defaultCenter] addObserverForName:NSMetadataQueryDidStartGatheringNotification object:q queue:nil usingBlock:^(NSNotification *n) { started++; }];
+      id y = [[NSNotificationCenter defaultCenter] addObserverForName:NSMetadataQueryDidFinishGatheringNotification object:q queue:nil usingBlock:^(NSNotification *n) { finished++; }];
+      BOOL ok = [q startQuery]; BOOL again = [q startQuery];
+      for (int i = 0; i < 100 && !finished; i++)
+          spin(0.05);
+      [q stopQuery]; [[NSNotificationCenter defaultCenter] removeObserver:x]; [[NSNotificationCenter defaultCenter] removeObserver:y];
+      NSArray *names = [[q results] valueForKey:NSMetadataItemFSNameKey]; [m removeItemAtPath:dir error:NULL];
+      !early && ok && !again && started == 1 && finished == 1 && EQ(names, (@[ @"a.TXT", @"b.txt" ])) && [q isStopped] && ![q isGathering] &&
+      [[[[q valueLists] objectForKey:NSMetadataItemFSSizeKey] lastObject] count] <= 2);
+    if (getuid() == 0)
+        T("system clock change", __block int hits = 0;
+          id x = [[NSNotificationCenter defaultCenter] addObserverForName:NSSystemClockDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) { hits++; }];
+          spin(0.2); struct timeval now; gettimeofday(&now, NULL); settimeofday(&now, NULL);
+          for (int i = 0; i < 40 && !hits; i++)
+              spin(0.05);
+          [[NSNotificationCenter defaultCenter] removeObserver:x]; hits > 0);
+}
+@interface NSUndoManager (DocumentedUndo)
+- (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))handler;
+- (void)setActionIsDiscardable:(BOOL)discardable;
+- (BOOL)undoActionIsDiscardable;
+@end
+
+// text that registers how to take each change back
+@interface Undoable : NSObject {
+@public
+    NSMutableString *_text;
+    NSUndoManager *_manager;
+    NSString *_title;
+}
+- (void)add:(NSString *)text;
+- (void)drop:(NSString *)text;
+@end
+
+@implementation Undoable
+- (void)add:(NSString *)text {
+    [_text appendString:text];
+    [_manager registerUndoWithTarget:self selector:@selector(drop:) object:text];
+}
+- (void)drop:(NSString *)text {
+    [_text deleteCharactersInRange:NSMakeRange([_text length] - [text length], [text length])];
+    [_manager registerUndoWithTarget:self selector:@selector(add:) object:text];
+}
+- (NSString *)title { return _title; }
+- (void)setTitle:(NSString *)title {
+    [_manager registerUndoWithTarget:self selector:@selector(setTitle:) object:_title];
+    title = [title copy];
+    [_title release];
+    _title = title;
+}
+- (BOOL)is:(NSString *)text { return [_text isEqual:text]; }
+@end
+
+@interface NSDateFormatter (NotDeclaredYet)
+- (NSArray *)monthSymbols;
+- (NSArray *)shortMonthSymbols;
+- (void)setShortMonthSymbols:(NSArray *)symbols;
+- (NSArray *)veryShortStandaloneWeekdaySymbols;
+- (NSArray *)eraSymbols;
+- (NSString *)AMSymbol;
+- (void)setAMSymbol:(NSString *)symbol;
+- (void)setTwoDigitStartDate:(NSDate *)date;
+@end
+
+// no methods at all, only instance variables, as Sparkle has them
+@interface Bare : NSObject {
+@public
+    BOOL finished;
+    int _count;
+    double _isRatio;
+    NSRange span;
+    id _name;
+}
+@end
+@implementation Bare
+@end
+
+@interface NSData (NotDeclaredYet)
+- (id)initWithBase64Encoding:(NSString *)string;
+- (NSString *)base64Encoding;
+@end
+
+static void bare_variables(void) {
+    NSData *data = [[[NSData alloc] initWithBase64Encoding:@"aGV\n-sbG8="] autorelease];
+    Bare *b = [[Bare new] autorelease];
+    NSRange range = NSMakeRange(3, 4), back = { 0, 0 };
+    BOOL raised = NO;
+
+    [b setValue:@YES forKey:@"finished"];
+    [b setValue:@7 forKey:@"count"];
+    [b setValue:@0.5 forKey:@"ratio"];
+    [b setValue:[NSValue valueWithBytes:&range objCType:@encode(NSRange)] forKey:@"span"];
+    [b setValue:@"n" forKey:@"name"];
+    T("sets variables", b->finished && b->_count == 7 && b->_isRatio == 0.5 && b->span.location == 3 && b->span.length == 4 && EQ(b->_name, @"n"));
+    [[b valueForKey:@"span"] getValue:&back];
+    T("gets variables", [[b valueForKey:@"finished"] boolValue] && [[b valueForKey:@"count"] intValue] == 7 && [[b valueForKey:@"ratio"] doubleValue] == 0.5);
+    T("gets structures", back.location == 3 && back.length == 4 && EQ([b valueForKey:@"name"], @"n"));
+    @try { [b setValue:nil forKey:@"count"]; } @catch (NSException *e) { raised = EQ([e name], NSInvalidArgumentException); }
+    T("older Base64 names", [data length] == 5 && memcmp([data bytes], "hello", 5) == 0 && EQ([data base64Encoding], @"aGVsbG8="));
+    T("nil for a number", raised && b->_count == 7);
+}
+
+static void date_formatters(void) {
+    NSDateFormatter *f = [NSDateFormatter new], *g;
+    NSArray *own = [NSArray arrayWithObjects:@"m1", @"m2", @"m3", @"m4", @"m5", @"m6", @"m7", @"m8", @"m9", @"m10", @"m11", @"m12", nil];
+    NSDate *day, *found = nil;
+    NSRange range = NSMakeRange(3, 10);
+    NSError *error = nil;
+    NSString *text = nil;
+
+    [f setLocale:[[[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"] autorelease]];
+    [f setTimeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]];
+    [f setDateFormat:@"yyyy-MM-dd"];
+    day = [f dateFromString:@"2001-03-04"];
+    T("month symbols", [[f monthSymbols] count] == 12 && EQ([[f monthSymbols] objectAtIndex:0], @"January") && EQ([[f shortMonthSymbols] objectAtIndex:11], @"Dec"));
+    T("other symbols", [[f veryShortStandaloneWeekdaySymbols] count] == 7 && [[f eraSymbols] count] == 2 && EQ([f AMSymbol], @"AM"));
+    g = [[f copy] autorelease];
+    [g setShortMonthSymbols:own];
+    [g setAMSymbol:@"early"];
+    [g setDateFormat:@"MMM a"];
+    T("own symbols", EQ([g shortMonthSymbols], own) && EQ([g stringFromDate:day], @"m3 early"));
+    T("own symbols are copied", EQ([[[g copy] autorelease] stringFromDate:day], @"m3 early"));
+    T("a copy is its own", EQ([f dateFormat], @"yyyy-MM-dd") && EQ([[f shortMonthSymbols] objectAtIndex:2], @"Mar") && EQ([f stringFromDate:day], @"2001-03-04"));
+    [g setShortMonthSymbols:nil];
+    T("symbols of the locale again", EQ([g stringFromDate:day], @"Mar early"));
+    [g setDateFormat:@"dd.MM.yy"];
+    [g setTwoDigitStartDate:day];
+    T("two digits before the start", EQ([f stringFromDate:[g dateFromString:@"03.03.01"]], @"2101-03-03"));
+    T("two digits after the start", EQ([f stringFromDate:[g dateFromString:@"05.03.01"]], @"2001-03-05"));
+    T("date in a range", [f getObjectValue:&found forString:@"on 2001-03-04, late" range:&range error:&error] && EQ(found, day) && range.location == 3 && range.length == 10);
+    T("no date", ![f getObjectValue:&found forString:@"never" range:NULL error:&error] && [error code] == 2048 && EQ([error domain], NSCocoaErrorDomain));
+    T("date of a cell", [f getObjectValue:&found forString:@"2001-03-04" errorDescription:&text] && EQ(found, day));
+    T("no date of a cell", ![f getObjectValue:&found forString:@"never" errorDescription:&text] && [text length] > 0);
+    [f release];
+}
+
+// archived as the object and class it names
+@interface Swapped : NSObject <NSCoding>
+@end
+@interface Standin : NSObject <NSCoding> {
+@public
+    id other;
+}
+@end
+@implementation Swapped
+- (id)initWithCoder:(NSCoder *)coder { return [super init]; }
+- (void)encodeWithCoder:(NSCoder *)coder { }
+@end
+@implementation Standin
+- (id)initWithCoder:(NSCoder *)coder { return [super init]; }
+- (void)encodeWithCoder:(NSCoder *)coder { }
+- (Class)classForCoder { return other ? [super classForCoder] : [Swapped class]; }
+- (id)replacementObjectForCoder:(NSCoder *)coder { return other ?: self; }
+@end
+
+static id through_archive(id object) {
+    return [NSKeyedUnarchiver unarchiveObjectWithData:[NSKeyedArchiver archivedDataWithRootObject:object]];
+}
+
+// a class whose +initialize registers dependent keys, which runs again for the class made to observe it
+@interface DependentKeys : NSObject
+@property(nonatomic, copy) NSString *first;
+@end
+@implementation DependentKeys
++ (void)initialize { [self setKeys:[NSArray arrayWithObject:@"first"] triggerChangeNotificationsForDependentKey:@"whole"]; }
+- (NSString *)whole { return _first; }
+@end
+@interface DependentObserver : NSObject
+@end
+static int dependent_changes;
+@implementation DependentObserver
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context { dependent_changes++; }
+@end
+
+// two of these can point at each other
+@interface Knot : NSObject <NSCoding> { @public id other, maybe; NSString *name; }
+@end
+@implementation Knot
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeObject:other forKey:@"other"];
+    [(NSKeyedArchiver *)coder encodeConditionalObject:maybe forKey:@"maybe"];
+    [coder encodeObject:name forKey:@"name"];
+    [coder encodeInt:7 forKey:@"seven"];
+}
+- (id)initWithCoder:(NSCoder *)coder {
+    other = [coder decodeObjectForKey:@"other"];
+    maybe = [coder decodeObjectForKey:@"maybe"];
+    name = [[coder decodeObjectForKey:@"name"] copy];
+    return [coder decodeIntForKey:@"seven"] == 7 ? self : nil;
+}
+@end
+@interface OtherKnot : Knot
+@end
+@implementation OtherKnot
+@end
+@interface ArchiverWatch : NSObject <NSKeyedArchiverDelegate> { @public int encoded, finished; }
+@end
+@implementation ArchiverWatch
+- (id)archiver:(NSKeyedArchiver *)archiver willEncodeObject:(id)object { return [object isEqual:@"secret"] ? @"public" : object; }
+- (void)archiver:(NSKeyedArchiver *)archiver didEncodeObject:(id)object { encoded++; }
+- (void)archiverDidFinish:(NSKeyedArchiver *)archiver { finished++; }
+@end
+
+static void archiver_graph(void) {
+    Knot *a = [Knot new], *b = [Knot new], *lone = [Knot new];
+    a->other = b, b->other = a, a->maybe = lone, b->maybe = a, a->name = @"a", b->name = @"b";
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:[NSArray arrayWithObjects:a, b, a, nil]];
+    NSDictionary *raw = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    T("archive header", EQ([raw objectForKey:@"$archiver"], @"NSKeyedArchiver") && [[raw objectForKey:@"$version"] intValue] == 100000 &&
+        EQ([[raw objectForKey:@"$objects"] objectAtIndex:0], @"$null") && [[raw objectForKey:@"$top"] objectForKey:@"root"] != nil);
+    NSArray *back = [NSKeyedUnarchiver unarchiveObjectWithData:data];
+    Knot *x = [back objectAtIndex:0], *y = [back objectAtIndex:1];
+    T("shared objects and cycles", [back count] == 3 && [back objectAtIndex:2] == x && x->other == y && y->other == x && EQ(x->name, @"a") && EQ(y->name, @"b"));
+    T("conditional objects", x->maybe == nil && y->maybe == x);
+
+    NSURL *url = [NSURL URLWithString:@"b/c" relativeToURL:[NSURL URLWithString:@"http://example.com/a/"]];
+    NSDictionary *values = [NSDictionary dictionaryWithObjectsAndKeys:[NSDate dateWithTimeIntervalSinceReferenceDate:5.5], @"date", [NSSet setWithObjects:@"1", @2, nil], @"set",
+        url, @"url", [NSNull null], @"null", [NSData dataWithBytes:"abc" length:3], @"data", @1.25, @"number", @YES, @"yes", nil];
+    NSDictionary *got = [NSKeyedUnarchiver unarchiveObjectWithData:[NSKeyedArchiver archivedDataWithRootObject:values]];
+    T("archived values", EQ(got, values) && EQ([[got objectForKey:@"url"] absoluteString], @"http://example.com/a/b/c"));
+
+    T("archive files", [NSKeyedArchiver archiveRootObject:values toFile:@"/tmp/fnddoc.archive"] && EQ([NSKeyedUnarchiver unarchiveObjectWithFile:@"/tmp/fnddoc.archive"], values) &&
+        [NSKeyedUnarchiver unarchiveObjectWithFile:@"/tmp/fnddoc.none"] == nil);
+
+    ArchiverWatch *watch = [ArchiverWatch new];
+    NSMutableData *out = [NSMutableData data];
+    NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initForWritingWithMutableData:out];
+    [archiver setDelegate:watch];
+    [archiver setOutputFormat:NSPropertyListXMLFormat_v1_0];
+    [archiver setClassName:@"OtherKnot" forClass:[Knot class]];
+    T("a name for one archiver", EQ([archiver classNameForClass:[Knot class]], @"OtherKnot") && [NSKeyedArchiver classNameForClass:[Knot class]] == nil);
+    lone->name = @"secret";
+    [archiver encodeObject:lone forKey:@"knot"];
+    [archiver encodeBool:YES forKey:@"flag"];
+    [archiver finishEncoding];
+    BOOL late = NO;
+    @try { [archiver encodeObject:@"x" forKey:@"late"]; } @catch (NSException *e) { late = EQ([e name], NSInvalidArchiveOperationException); }
+    T("nothing after finishEncoding", late && [archiver encodedData] == out && watch->finished == 1 && watch->encoded == 2);
+    NSKeyedUnarchiver *reader = [[NSKeyedUnarchiver alloc] initForReadingWithData:out];
+    Knot *read = [reader decodeObjectForKey:@"knot"];
+    T("delegate, class name and XML", [out length] > 5 && memcmp([out bytes], "<?xml", 5) == 0 && [read class] == [OtherKnot class] && EQ(read->name, @"public") && [reader decodeBoolForKey:@"flag"]);
+}
+
+static void kvo_initialize(void) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        DependentKeys *object = [[DependentKeys alloc] init];
+        DependentObserver *observer = [[DependentObserver alloc] init];
+        [object addObserver:observer forKeyPath:@"whole" options:0 context:NULL];
+        [object setFirst:@"x"];
+        [object removeObserver:observer forKeyPath:@"whole"];
+        dispatch_semaphore_signal(done);
+    });
+    T("+initialize may register dependent keys while its class is observed", dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5000000000LL)) == 0);
+    T("a dependent key notifies", dependent_changes == 1);
+}
+
+static void coder_classes(void) {
+    NSObject *plain = [[NSObject new] autorelease];
+    Standin *one = [[Standin new] autorelease];
+
+    T("the class for coders is the object's own", [plain classForCoder] == [NSObject class] && [plain classForKeyedArchiver] == [NSObject class] && [NSObject classForKeyedUnarchiver] == [NSObject class]);
+    T("an object stands for itself in an archive", [plain replacementObjectForCoder:nil] == plain && [plain awakeAfterUsingCoder:nil] == plain && [[NSObject classFallbacksForKeyedArchiver] count] == 0);
+    T("archives use the class for coders", [through_archive(one) isKindOfClass:[Swapped class]]);
+    one->other = @"instead";
+    T("archives write the replacement object", EQ(through_archive(one), @"instead"));
+}
+
+static void undoing(void) {
+    T("protocols by name", NSProtocolFromString(@"NSURLSessionDelegate") && NSProtocolFromString(@"NSStreamDelegate"));
+    NSString *was = [[NSProcessInfo processInfo] processName];
+    [[NSProcessInfo processInfo] setProcessName:@"renamed"];
+    T("process name can be set", ![was isEqual:@"renamed"] && EQ([[NSProcessInfo processInfo] processName], @"renamed"));
+    [[NSProcessInfo processInfo] setProcessName:was];
+    T("a Mac app", ![(id)[NSProcessInfo processInfo] isMacCatalystApp] && ![(id)[NSProcessInfo processInfo] isiOSAppOnMac]);
+    Undoable *u = [Undoable new];
+    NSUndoManager *m = [NSUndoManager new];
+    NSMutableArray *posted = [NSMutableArray array];
+    BOOL (^raises)(void (^)(void)) = ^(void (^block)(void)) {
+        @try { block(); } @catch (NSException *e) { return EQ([e name], NSInternalInconsistencyException); }
+        return NO;
+    };
+
+    u->_text = [NSMutableString new];
+    u->_manager = m;
+    T("undo nothing", ![m canUndo] && ![m canRedo] && [m groupingLevel] == 0 && EQ([m undoActionName], @"") && [m undoMenuItemTitle] == nil && [m redoMenuItemTitle] == nil);
+    [u add:@"a"];
+    T("undo without a name", EQ([m undoMenuItemTitle], @"Undo") && [m redoMenuItemTitle] == nil);
+    [m setActionName:@"Typing"];
+    [u add:@"b"];
+    T("undo event group", [m groupingLevel] == 1 && [m canUndo] && EQ([m undoMenuItemTitle], @"Undo Typing"));
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    T("undo event closes", [m groupingLevel] == 0 && [m canUndo] && EQ([m undoActionName], @"Typing"));
+    [u add:@"c"];
+    [m undo];
+    T("undo last event", [u is:@"ab"] && [m canRedo] && [m canUndo] && [m groupingLevel] == 0);
+    [m undo];
+    T("undo whole event", [u is:@""] && ![m canUndo] && EQ([m redoMenuItemTitle], @"Redo Typing"));
+    [m redo];
+    T("redo in order", [u is:@"ab"] && [m canRedo] && EQ([m undoActionName], @"Typing"));
+    [m redo];
+    T("redo again", [u is:@"abc"] && ![m canRedo]);
+    [m undo];
+    [u add:@"x"];
+    T("undo new action clears redo", [u is:@"abx"] && ![m canRedo]);
+    [m removeAllActions];
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    T("undo remove all", ![m canUndo] && [m groupingLevel] == 0);
+
+    [m setGroupsByEvent:NO];
+    [u->_text setString:@""];
+    T("undo needs a group", raises(^{ [u add:@"n"]; }));
+    [u->_text setString:@""];
+    [m beginUndoGrouping];
+    [u add:@"1"];
+    [m beginUndoGrouping];
+    [u add:@"2"];
+    T("undo two open", raises(^{ [m undo]; }));
+    [m endUndoGrouping];
+    [m undoNestedGroup];
+    T("undo nested", [u is:@"1"] && [m groupingLevel] == 1);
+    [m endUndoGrouping];
+    T("undo unmatched end", raises(^{ [m endUndoGrouping]; }));
+    T("undo unmatched enable", raises(^{ [m enableUndoRegistration]; }));
+    [m undo];
+    T("undo outer", [u is:@""] && ![m canUndo]);
+    [m setLevelsOfUndo:2];
+    for (NSString *part in @[ @"p", @"q", @"r" ]) {
+        [m beginUndoGrouping];
+        [u add:part];
+        [m endUndoGrouping];
+    }
+    [m undo];
+    [m undo];
+    T("undo levels", [u is:@"p"] && ![m canUndo]);
+    [m setLevelsOfUndo:0];
+    [m removeAllActions];
+
+    [m setGroupsByEvent:YES];
+    [u setTitle:@"old"];
+    [m removeAllActions];
+    [[m prepareWithInvocationTarget:u] setValue:@"kept" forKey:@"title"];
+    [m undo];
+    T("undo records setValue:forKey:", EQ([u title], @"kept") && [m canRedo]);
+    [m removeAllActions];
+    [m registerUndoWithTarget:u handler:^(id target) { [target setTitle:@"block"]; }];
+    [m setActionIsDiscardable:YES];
+    T("undo discardable", [m undoActionIsDiscardable]);
+    [m undo];
+    T("undo block", EQ([u title], @"block"));
+    [m removeAllActions];
+    [u setTitle:@"t"];
+    [m removeAllActionsWithTarget:u];
+    T("undo remove target", ![m canUndo]);
+    [m disableUndoRegistration];
+    [u setTitle:@"off"];
+    [m enableUndoRegistration];
+    T("undo disabled", ![m canUndo]);
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+
+    id token = [[NSNotificationCenter defaultCenter] addObserverForName:nil object:m queue:nil usingBlock:^(NSNotification *n) {
+        [posted addObject:[[[n name] stringByReplacingOccurrencesOfString:@"NSUndoManager" withString:@""] stringByReplacingOccurrencesOfString:@"Notification" withString:@""]];
+    }];
+    [u setTitle:@"seen"];
+    T("undo open posts", EQ(posted, (@[ @"DidOpenUndoGroup" ])));
+    [posted removeAllObjects];
+    [m undo];
+    T("undo posts", [posted indexOfObject:@"WillCloseUndoGroup"] < [posted indexOfObject:@"DidCloseUndoGroup"] &&
+        [posted indexOfObject:@"DidCloseUndoGroup"] < [posted indexOfObject:@"WillUndoChange"] && [posted indexOfObject:@"WillUndoChange"] < [posted indexOfObject:@"DidUndoChange"] && EQ([posted lastObject], @"DidUndoChange"));
+    [[NSNotificationCenter defaultCenter] removeObserver:token];
+    [m release];
+    [u release];
+}
+
 int main(int c, char **v) {
     @autoreleasepool {
         if (c > 1)
@@ -826,6 +1687,23 @@ int main(int c, char **v) {
         notes();
         locales();
         xml();
+        regexes();
+        encodings();
+        formatters();
+        extras();
+        mixed_collections();
+    validation();
+    parsed_collections();
+    undoing();
+    coder_classes();
+    kvo_initialize();
+    archiver_graph();
+    date_formatters();
+    bare_variables();
+    range_checks();
+    array_accessors();
+    plural_accessors();
+        distributed();
         printf("DONE %d passed, %d failed\n", passed, failed);
     }
     return failed != 0;

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <CoreServices/CoreServices.h>
+#include <stdlib.h>
 #include <string.h>
 #include "common.h"
 
@@ -16,6 +17,10 @@ int main(void)
     CHECK(FSFindFolder(kUserDomain, kApplicationSupportFolderType, true, &ref) == noErr &&
           FSRefMakePath(&ref, path, sizeof(path)) == noErr, "FSFindFolder app support: %s", path);
     CHECK(FSFindFolder(kUserDomain, kTemporaryFolderType, false, &ref) == noErr, "FSFindFolder temporary");
+    CHECK(FSFindFolder(kUserDomain, 'dtop', false, &ref) == noErr && FSRefMakePath(&ref, path, sizeof(path)) == noErr &&
+          FSPathMakeRef((const UInt8 *)getenv("HOME"), &ref2, NULL) == noErr && FSCompareFSRefs(&ref, &ref2) == noErr, "FSFindFolder home: %s", path);
+    CHECK(FSFindFolder(kLocalDomain, 'dtop', false, &ref) == noErr && FSRefMakePath(&ref, path, sizeof(path)) == noErr &&
+          strcmp((char *)path, "/") == 0, "FSFindFolder local top: %s", path);
 
     CFStringRef uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, CFSTR("html"), NULL);
     CHECK(uti && CFEqual(uti, kUTTypeHTML), "html extension is public.html");

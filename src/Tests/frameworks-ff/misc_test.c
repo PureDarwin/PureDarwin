@@ -14,6 +14,17 @@ int main(void)
     int (*getDests)(cups_dest_t **) = cups ? dlsym(cups, "cupsGetDests") : NULL;
     cups_dest_t *dests = (void *)1;
     CHECK(getDests && getDests(&dests) == 0 && dests == NULL, "no print destinations");
+    void *(*openFile)(const char *) = cups ? dlsym(cups, "ppdOpenFile") : NULL;
+    CHECK(openFile && openFile("/none.ppd") == NULL, "no printer description opens");
+    void *as = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW);
+    OSStatus (*isRemote)(void *, Boolean *) = as ? dlsym(as, "PMPrinterIsRemote") : NULL;
+    OSStatus (*makeAndModel)(void *, CFStringRef *) = as ? dlsym(as, "PMPrinterGetMakeAndModelName") : NULL;
+    CFStringRef (*printerName)(void *) = as ? dlsym(as, "PMPrinterGetName") : NULL;
+    Boolean remote = true;
+    CFStringRef model = CFSTR("x");
+    CHECK(isRemote && isRemote(NULL, &remote) != noErr && !remote, "no printer is remote");
+    CHECK(makeAndModel && makeAndModel(NULL, &model) != noErr && model == NULL, "no printer has a model");
+    CHECK(printerName && printerName(NULL) == NULL, "no printer has a name");
     void *bsm = dlopen("/usr/lib/libbsm.0.dylib", RTLD_NOW);
     CHECK(bsm && dlsym(bsm, "audit_token_to_pid"), "libbsm has audit_token_to_pid");
 

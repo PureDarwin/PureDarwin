@@ -102,6 +102,16 @@ stdenv.mkDerivation {
     $CC $LDFLAGS fnd_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnd_test
     $CC $CFLAGS -x objective-c -c $src/fnddoc_test.m -o fnddoc_test.o
     $CC $LDFLAGS fnddoc_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnddoc_test
+    $CC $CFLAGS -x objective-c -c $src/types_test.m -o types_test.o
+    $CC $LDFLAGS types_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o types_test
+    $CC $CFLAGS -x objective-c -c $src/url_test.m -o url_test.o
+    $CC $LDFLAGS url_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o url_test
+    $CC $CFLAGS -I${coreservices}/usr/include -c $src/open_items_test.c -o open_items_test.o
+    $CC $LDFLAGS open_items_test.o $(fw ${coreservices} CoreServices) -lCoreFoundation -lSystem -o open_items_test
+    $CC $CFLAGS -x objective-c -c $src/invocation_test.m -o invocation_test.o
+    $CC $LDFLAGS invocation_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o invocation_test
+    $CC $CFLAGS -x objective-c -c $src/capi_test.m -o capi_test.o
+    $CC $LDFLAGS capi_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o capi_test
     $CC $CFLAGS -c $src/jrs_test.c -o jrs_test.o
     $CC $LDFLAGS jrs_test.o -lCoreFoundation -lSystem -o jrs_test
     $CC $CFLAGS -c $src/fscat_test.c -o fscat_test.o
