@@ -13,6 +13,7 @@
 #import "CalendarMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
+#import "PDKeyCatcher.h"
 #import <AppKit/NSInterfaceTheme.h>
 #include <math.h>
 #include <pwd.h>
@@ -38,6 +39,7 @@ static uint64_t powerKey(void)
 @interface NSMenu (PDCancelTracking)
 + (void)_pdSetTrackingExitRects:(NSArray *)rects;
 + (NSInteger)_pdTrackingExitIndex;
++ (NSInteger)_pdTrackingExitStep;
 @end
 
 static const CGFloat ItemPad = 9;
@@ -222,9 +224,11 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
     NSRect b = [self bounds];
     NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.25, 0.25) xRadius:LookoutRadius yRadius:LookoutRadius];
     NSDictionary *row = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: ink() };
-    NSDictionary *rowOn = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: [NSColor whiteColor] };
-    NSDictionary *head = @{ NSFontAttributeName: lookoutFont(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x7a, 0x7a, 0x7a, 1), lookoutRGB(0x9a, 0x9a, 0x9a, 1)) };
-    NSDictionary *grey = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 12), NSForegroundColorAttributeName: lightDark(lookoutRGB(0x7a, 0x7a, 0x7a, 1), lookoutRGB(0x9a, 0x9a, 0x9a, 1)) };
+    NSDictionary *rowOn = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 13), NSForegroundColorAttributeName: PDThemeColor(@"menuSelectedText", darkNow()) ?: [NSColor whiteColor] };
+    // a theme's faint text goes with its panel
+    NSColor *faint = PDThemeColor(@"menuDisabledText", darkNow()) ?: lightDark(lookoutRGB(0x7a, 0x7a, 0x7a, 1), lookoutRGB(0x9a, 0x9a, 0x9a, 1));
+    NSDictionary *head = @{ NSFontAttributeName: lookoutFont(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: faint };
+    NSDictionary *grey = @{ NSFontAttributeName: lookoutFont(@"Inter-Regular", 12), NSForegroundColorAttributeName: faint };
     NSDictionary *selected = selection < (NSInteger)[hits count] ? hits[selection] : nil;
     NSString *group = nil;
 
@@ -236,9 +240,12 @@ static void lookoutCentred(NSString *text, NSDictionary *attrs, CGFloat midX, CG
     BOOL themedPanel = PDThemeDrawPart(@"menuBarPanel", nil, b, [self isFlipped], darkNow());
     [NSGraphicsContext restoreGraphicsState];
     if (!themedPanel) {
-        [(darkNow() ? lookoutRGB(44, 42, 44, 0.82) : lookoutRGB(240, 238, 236, 0.82)) setFill];
+        CGFloat alpha = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency] ? 1 : 0.82;
+        BOOL contrast = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast];
+
+        [(darkNow() ? lookoutRGB(44, 42, 44, alpha) : lookoutRGB(240, 238, 236, alpha)) setFill];
         [panel fill];
-        [(darkNow() ? lookoutRGB(255, 255, 255, 0.12) : lookoutRGB(0, 0, 0, 0.25)) setStroke];
+        [(darkNow() ? lookoutRGB(255, 255, 255, contrast ? 0.8 : 0.12) : lookoutRGB(0, 0, 0, contrast ? 0.8 : 0.25)) setStroke];
         [panel setLineWidth:0.5];
         [panel stroke];
     }
@@ -637,7 +644,8 @@ static NSSize statusImageSize(NSDictionary *item)
     NSFont *font = [NSFont menuBarFontOfSize:FontSize];
 
     if (bold)
-        font = [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask];
+        // semibold, as boldSystemFontOfSize: is
+        font = [[NSFontManager sharedFontManager] fontWithFamily:[font familyName] traits:0 weight:8 size:[font pointSize]];
     return font;
 }
 
@@ -734,10 +742,15 @@ static NSSize statusImageSize(NSDictionary *item)
     // the demo's rgba(246,240,236,.72), the compositor blurs the desktop under it
     // a theme's bar replaces the panel colour and its bottom line
     if (!PDThemeDrawPart(@"systemMenuBarBackground", nil, bounds, [self isFlipped], darkNow())) {
-        [(darkNow() ? lookoutRGB(40, 38, 40, 0.72) : [NSColor colorWithCalibratedRed:0.965 green:0.941 blue:0.925 alpha:0.72]) setFill];
+        CGFloat alpha = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency] ? 1 : 0.72;
+
+        [(darkNow() ? lookoutRGB(40, 38, 40, alpha) : [NSColor colorWithCalibratedRed:0.965 green:0.941 blue:0.925 alpha:alpha]) setFill];
         NSRectFill(bounds);
         // the panel colour darkened by 8%, solid because NSRectFill copies rather than blends
-        [(darkNow() ? lookoutRGB(0x1c, 0x1c, 0x1c, 1) : [NSColor colorWithCalibratedRed:0.888 green:0.869 blue:0.851 alpha:1]) setFill];
+        if ([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast])
+            [[NSColor colorWithCalibratedWhite:darkNow() ? 0.7 : 0.3 alpha:1] setFill];
+        else
+            [(darkNow() ? lookoutRGB(0x1c, 0x1c, 0x1c, 1) : [NSColor colorWithCalibratedRed:0.888 green:0.869 blue:0.851 alpha:1]) setFill];
         NSRectFill(NSMakeRect(0, 0, NSWidth(bounds), 1));
     }
 
@@ -1189,7 +1202,18 @@ static void askLoginWindow(const char *name)
 
 - (void)pick:(NSMenuItem *)item
 {
-    [_delegate menuBarView:self pickedPath:[item representedObject]];
+    if ([_catcher isUp]) {
+        // the app acts on its key window, so it gets the keyboard back first
+        [self endKeys];
+        [self performSelector:@selector(pickPath:) withObject:[item representedObject] afterDelay:0.15];
+        return;
+    }
+    [self pickPath:[item representedObject]];
+}
+
+- (void)pickPath:(NSArray *)path
+{
+    [_delegate menuBarView:self pickedPath:path];
 }
 
 - (void)pickStatus:(NSMenuItem *)item
@@ -1265,8 +1289,6 @@ static void askLoginWindow(const char *name)
 {
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
     NSInteger open = NoMenu;
-    NSMenu *menu;
-    CGFloat left;
 
     // a click anywhere else on the bar closes an open extras menu, as on macOS
     BOOL onVolume = [_status count] == 2 && p.x >= [self volumeX] && p.x < [self volumeX] + IconSize + 2 * ItemPad;
@@ -1334,7 +1356,15 @@ static void askLoginWindow(const char *name)
         }
     }
 
-    // each pass shows one menu, sliding onto another title ends it and the loop opens that one
+    [self openMenus:open];
+}
+
+// each pass shows one menu, sliding onto another title or an arrow key ends it and the loop opens that one
+- (void)openMenus:(NSInteger)open
+{
+    NSMenu *menu;
+    CGFloat left;
+
     while (open != NoMenu && (menu = [self menuAtIndex:open left:&left]) != nil) {
         NSMutableArray *indexes = [NSMutableArray array];
         NSInteger exit;
@@ -1345,10 +1375,71 @@ static void askLoginWindow(const char *name)
         [NSMenu _pdSetTrackingExitRects:[self exitRectsExcept:open indexes:indexes]];
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(left, 0) inView:self];
         exit = [NSMenu _pdTrackingExitIndex];
-        open = exit >= 0 ? [[indexes objectAtIndex:exit] integerValue] : NoMenu;
+        if ([NSMenu _pdTrackingExitStep] != 0)
+            open = [self titleAfter:open step:[NSMenu _pdTrackingExitStep]];
+        else
+            open = exit >= 0 ? [[indexes objectAtIndex:exit] integerValue] : NoMenu;
     }
     _open = NoMenu;
     [self setNeedsDisplay:YES];
+}
+
+// the beak comes after the last title
+- (NSInteger)titleAfter:(NSInteger)i step:(NSInteger)step
+{
+    NSInteger count = [_titleRects count] + 1;
+
+    return (i - BeakIndex + step + count) % count + BeakIndex;
+}
+
+- (void)toggleKeys
+{
+    if ([_catcher isUp]) {
+        [self endKeys];
+        return;
+    }
+    if (_open != NoMenu)
+        return;
+    if (_catcher == nil)
+        _catcher = [[PDKeyCatcher alloc] initWithTarget:(id<PDKeyCatching>)self];
+    [_catcher begin];
+    _open = BeakIndex;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)endKeys
+{
+    [_catcher end];
+    _open = NoMenu;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)keysLost
+{
+    [self endKeys];
+}
+
+- (void)catchKey:(NSEvent *)event
+{
+    NSString *chars = [event charactersIgnoringModifiers];
+
+    switch ([chars length] > 0 ? [chars characterAtIndex:0] : 0) {
+    case NSLeftArrowFunctionKey:
+    case NSRightArrowFunctionKey:
+        _open = [self titleAfter:_open step:[chars characterAtIndex:0] == NSRightArrowFunctionKey ? 1 : -1];
+        [self setNeedsDisplay:YES];
+        break;
+    case NSDownArrowFunctionKey:
+    case '\r':
+    case 3:
+    case ' ':
+        [self openMenus:_open];
+        [self endKeys];
+        break;
+    case 27:
+        [self endKeys];
+        break;
+    }
 }
 
 @end

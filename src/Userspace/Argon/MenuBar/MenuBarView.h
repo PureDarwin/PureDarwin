@@ -19,6 +19,8 @@
 - (void)menuBarView:(MenuBarView *)view activateStatusItem:(NSDictionary *)item path:(NSArray *)path;
 @end
 
+@class PDKeyCatcher;
+
 @interface MenuBarView : NSView {
     id<MenuBarViewDelegate> _delegate;
     NSDictionary *_menuData;
@@ -33,6 +35,7 @@
     NSTextField *_lookoutField;
     NSMutableArray *_lookoutResults;
     NSInteger _lookoutSelection;
+    PDKeyCatcher *_catcher;
 }
 
 - (void)setDelegate:(id<MenuBarViewDelegate>)delegate;
@@ -41,5 +44,7 @@
 - (void)tick:(NSTimer *)timer;
 // Command-Space: opens Lookout, or closes it when it is already up
 - (void)toggleLookout;
+// Control-F2: the arrow keys go through the titles, or the keyboard goes back to the app
+- (void)toggleKeys;
 
 @end

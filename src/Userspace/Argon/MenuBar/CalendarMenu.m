@@ -146,9 +146,12 @@ static int firstWeekday(void)
 
     [[NSColor clearColor] set];
     NSRectFillUsingOperation(b, NSCompositeCopy);
-    [(dark() ? rgb(44, 44, 46, 0.96) : rgb(250, 247, 245, 0.97)) setFill];
+    BOOL solid = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency];
+    CGFloat edge = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast] ? 0.75 : 0.12;
+
+    [(dark() ? rgb(44, 44, 46, solid ? 1 : 0.96) : rgb(250, 247, 245, solid ? 1 : 0.97)) setFill];
     [frame fill];
-    [(dark() ? rgb(255, 255, 255, 0.12) : rgb(0, 0, 0, 0.12)) setStroke];
+    [(dark() ? rgb(255, 255, 255, edge) : rgb(0, 0, 0, edge)) setStroke];
     [frame stroke];
 
     // the month and year in the locale's order and words

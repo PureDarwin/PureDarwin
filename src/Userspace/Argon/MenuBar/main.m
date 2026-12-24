@@ -9,8 +9,11 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #import <AppKit/AppKit.h>
+#import <AppKit/NSInterfaceTheme.h>
 #import "PDMenuServer.h"
 #import "MenuBarView.h"
+#import "PDAccessibilityState.h"
+#import "StickyKeys.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <dispatch/dispatch.h>
@@ -28,6 +31,7 @@ uint32_t notify_set_state(int token, uint64_t state64);
 uint32_t notify_get_state(int token, uint64_t *state64);
 uint32_t notify_cancel(int token);
 uint32_t notify_check(int token, int *check);
+uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
 #endif
 #include <execinfo.h>
 #include <errno.h>
@@ -96,10 +100,33 @@ static void pushWindowStyle(void)
         style |= (40ull << 8) | (14ull << 16) | (150ull << 24);
     int token;
 
-    if (style == 0 || notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
+    // a theme with square windows squares the compositor's corners too
+    if (PDThemeMetric(@"windowCornerRadius") <= 0)
+        style |= 1;
+    // and windowFlat takes the shadows away
+    if (PDThemeMetric(@"windowFlat") > 0)
+        style |= 2;
+    // pushed even when it is the default, a theme the last session had may have changed it
+    if (notify_register_check("org.puredarwin.WindowServer.windowstyle", &token) != NOTIFY_STATUS_OK)
         return;
     notify_set_state(token, style);
     notify_post("org.puredarwin.WindowServer.windowstyle");
+    notify_cancel(token);
+}
+
+// the compositor outlives a login and may hold the last person's choices, so theirs are sent even when none is on
+static void pushAccessibility(void)
+{
+    uint64_t state = PDAccessibilityState(), old = 0;
+    int token;
+
+    if (notify_register_check(PDAccessibilityStateName, &token) != NOTIFY_STATUS_OK)
+        return;
+    notify_get_state(token, &old);
+    if (state != old) {
+        notify_set_state(token, state);
+        notify_post(PDAccessibilityStateName);
+    }
     notify_cancel(token);
 }
 
@@ -108,6 +135,7 @@ static void pushWindowStyle(void)
     NSRect frame = NSMakeRect(0, 0, 1024, MenuBarHeight);
 
     pushWindowStyle();
+    pushAccessibility();
 
     // a display mode change moves the screen edges
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(placeBar:)
@@ -144,6 +172,13 @@ static void pushWindowStyle(void)
     _clock = [[NSTimer scheduledTimerWithTimeInterval:10 target:_view selector:@selector(tick:)
                                              userInfo:nil repeats:YES] retain];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(dropExitedClients:) userInfo:nil repeats:YES];
+
+    PDWatchStickyKeys();
+
+    int token;
+
+    // the compositor posts it for Control-F2 once keyboard navigation is on
+    notify_register_dispatch("org.puredarwin.MenuBar.keyboard", &token, dispatch_get_main_queue(), ^(int t) { [_view toggleKeys]; });
 
     // the compositor posts this for Command-Space. notify_check reads shared memory, so a tenth of a
     // second costs next to nothing
@@ -277,6 +312,11 @@ static BOOL clientIsFinder(NSString *client)
     }
     if (clientName == nil || menuData == nil)
         return;
+    // pddecor, which speaks for programs that are not AppKit's, takes a menu back this way
+    if ([[menuData objectForKey:@"items"] count] == 0) {
+        [self dropClient:clientName];
+        return;
+    }
     BOOL first = [_menus objectForKey:clientName] == nil;
     BOOL finder = first && clientIsFinder(clientName);
 

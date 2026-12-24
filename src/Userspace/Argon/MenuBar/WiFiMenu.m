@@ -170,9 +170,12 @@ static NSDictionary *t(NSString *face, CGFloat size, NSColor *colour)
 
     [[NSColor clearColor] set];
     NSRectFillUsingOperation(b, NSCompositeCopy);
-    [(dark() ? c(44, 44, 46, 0.96) : c(250, 247, 245, 0.97)) setFill];
+    BOOL solid = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency];
+    CGFloat edge = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast] ? 0.75 : 0.12;
+
+    [(dark() ? c(44, 44, 46, solid ? 1 : 0.96) : c(250, 247, 245, solid ? 1 : 0.97)) setFill];
     [frame fill];
-    [(dark() ? c(255, 255, 255, 0.12) : c(0, 0, 0, 0.12)) setStroke];
+    [(dark() ? c(255, 255, 255, edge) : c(0, 0, 0, edge)) setStroke];
     [frame stroke];
 
     for (NSUInteger k = 0; k < [_items count]; k++) {
