@@ -3,7 +3,7 @@
 # Store-layout images carry it (image.nix nixStore), the switch itself is the system's activate
 { lib, runCommand }:
 let
-  version = "0.2";
+  version = "0.3";
 in
 runCommand "puredarwin-pd-update-${version}" {
   inherit version;

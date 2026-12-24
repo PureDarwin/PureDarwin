@@ -9,6 +9,10 @@
 #        pd-update gc [--keep N]                        remove all but the newest N generations (3), the running and
 #                                                       booted ones and the one rollback goes to, then what nothing uses
 #        pd-update finish                               the rest of a switch that was cut off, the boot does this too
+#        pd-update systems                              the systems the stream offers: name, arch, path, bytes, title
+#        pd-update check [--from STORE] SYSTEM          whether a system, named or a path, can be had with good
+#                                                       signatures: its path, the bytes it takes and to download
+#        pd-update fetch --root DIR [--from STORE] SYSTEM   into the store under DIR, a disk pdinstall fills
 #        pd-update version
 # a system is a store path holding sw/ (the tree), kernel, loader, activate, install-boot, channel and flavour. The streams, their indexes and
 # binary caches are listed in /etc/pd-update.conf
@@ -20,6 +24,8 @@ conf=${PD_UPDATE_CONF:-/etc/pd-update.conf}
 state=/var/db/pd-update
 # what activate keeps while it runs
 act=/nix/var/pd-activate
+# a network that went away is an error after a minute or two, not after nix's 25
+net_options="--option connect-timeout 15 --option stalled-download-timeout 60 --option download-attempts 3"
 
 die() { echo "pd-update: $*" >&2; exit 1; }
 say() { echo "pd-update: $*"; }
@@ -39,6 +45,9 @@ number_of() {
 }
 
 need_root() { [ "$(id -u)" = 0 ] || die "$1 needs root"; }
+
+# an install drive is sized to the one system on it
+not_on_media() { [ ! -f /.pd-install-media ] || die "this is an install drive, it does not update itself, make a new one"; }
 
 # one pd-update at a time changes the ESP, the profile and the running system
 only_one() {
@@ -76,21 +85,54 @@ conf_field() {
   awk -v s="$1" -v n="$2" '!/^[ \t]*#/ && $1 == s { print $n; exit }' "$conf"
 }
 
-# the latest system of this machine's stream and flavour: the first puredarwin-system store path in its index,
-# a text file naming one, or any page that names it (a Hydra build page)
-latest() {
+# read_index NAME: the stream's file for a flavour, or systems, the list of them all
+read_index() {
   c=$(channel)
   index=$(conf_field "$c" 2)
   [ -n "$index" ] || die "stream $c is not in $conf"
+  url=$(echo "$index" | sed "s|%f|$1|g")
+  # nix fetches it, it has the only http client every system carries. With a cache of its own, from the usual one it
+  # would give an old copy when there is no network
+  # a server that takes the request and says nothing is given up on, sooner than for a system's files
+  tmp=$(mktemp -d /tmp/pd-update.XXXXXX) || die "could not make a temporary folder"
+  # shellcheck disable=SC2086
+  body=$(XDG_CACHE_HOME=$tmp nix eval --raw --impure $net_options \
+    --option stalled-download-timeout 30 --option download-attempts 2 \
+    --expr "builtins.readFile (builtins.fetchurl \"$url\")" 2>&1)
+  rc=$?
+  rm -rf "${tmp:?}"
+  [ "$rc" = 0 ] || die "could not read $url: $body"
+  printf '%s\n' "$body"
+}
+
+# the latest system of this machine's stream and flavour: the first puredarwin-system store path in its index,
+# a text file naming one, or any page that names it (a Hydra build page)
+latest() {
   flavour=$(cat "$(running)/flavour" 2>/dev/null || echo default)
-  url=$(echo "$index" | sed "s|%f|$flavour|g")
-  # nix fetches it, it has the only http client every system carries
-  # a server that takes the request and says nothing is given up on
-  body=$(nix eval --raw --impure --option tarball-ttl 0 --option stalled-download-timeout 30 --option download-attempts 2 \
-    --expr "builtins.readFile (builtins.fetchurl \"$url\")" 2>&1) || die "could not read $url: $body"
+  body=$(read_index "$flavour") || exit 1
   p=$(printf '%s\n' "$body" | grep -o '/nix/store/[a-z0-9]\{32\}-puredarwin-system[^"<[:space:]]*' | head -n 1)
-  [ -n "$p" ] || die "$url names no system"
+  [ -n "$p" ] || die "stream $(channel) names no system for $flavour"
   echo "$p"
+}
+
+# the stream's systems for this processor, "name arch path bytes title" per line as nix/channel.nix writes them
+cmd_systems() {
+  body=$(read_index systems) || exit 1
+  printf '%s\n' "$body" | awk -v a="$(uname -m)" '
+    $2 == a && $3 ~ /^\/nix\/store\/[a-z0-9]+-puredarwin-system/ && $4 ~ /^[0-9]+$/ { gsub(/[^ -~]/, ""); print; n++ }
+    END { exit n == 0 }' || die "stream $(channel) offers no system for $(uname -m)"
+}
+
+# the store path of a system given by name or as a path
+system_path() {
+  case $1 in
+    /nix/store/*) echo "$1" ;;
+    *)
+      list=$(cmd_systems) || exit 1
+      p=$(printf '%s\n' "$list" | awk -v n="$1" '$1 == n { print $3; exit }')
+      [ -n "$p" ] || die "stream $(channel) offers no system $1, it has: $(printf '%s\n' "$list" | awk '{ printf "%s ", $1 }')"
+      echo "$p" ;;
+  esac
 }
 
 # the generation's boot files onto the ESP before the profile moves, so a full ESP changes nothing. What boots next
@@ -105,21 +147,68 @@ install_boot() {
   "$1/install-boot" || die "$1 was not made the boot default, the profile and the running system are unchanged"
 }
 
-# the system into the store from --from, the stream's cache, or a substituter, checked against the stream's key
-fetch() {
-  # one that is here already, a generation switched back to, needs no network
-  nix-store --check-validity "$1" 2>/dev/null && [ -x "$1/activate" ] && return 0
+# where systems come from: --from or the stream's cache, and the stream's key
+source_of() {
   c=$(channel)
   sub=$(conf_field "$c" 3)
   key=$(conf_field "$c" 4)
   from=${from:-$sub}
+}
+
+# the system into the store from --from, the stream's cache, or a substituter, checked against the stream's key.
+# With $root into the store under it, which nix checks the same way
+root=
+fetch() {
+  # one that is here already, a generation switched back to, needs no network
+  nix-store ${root:+--store "local?root=$root"} --check-validity "$1" 2>/dev/null && [ -x "$root$1/activate" ] && return 0
+  source_of
   if [ -n "$from" ]; then
-    nix copy ${key:+--option extra-trusted-public-keys "$key"} --from "$from" "$1" ||
-      die "could not copy $1 from $from"
+    # shellcheck disable=SC2086
+    nix copy $net_options ${key:+--option extra-trusted-public-keys "$key"} ${root:+--to "local?root=$root"} \
+      --from "$from" "$1" || die "could not copy $1 from $from"
+  elif [ -n "$root" ]; then
+    die "stream $c has no binary cache in $conf"
   else
     nix-store --realise "$1" > /dev/null || die "could not fetch $1"
   fi
-  [ -x "$1/activate" ] || die "$1 is not a PureDarwin system, it has no activate"
+  [ -x "$root$1/activate" ] || die "$1 is not a PureDarwin system, it has no activate"
+}
+
+# check [--from STORE] SYSTEM: asks the cache for every path's signature and size, so that an installer knows before
+# it erases anything. What is fetched later is checked again
+cmd_check() {
+  from=
+  [ "${1:-}" = --from ] && { from=${2:?--from needs a store or URL}; shift 2; }
+  [ $# -eq 1 ] || die "usage: pd-update check [--from STORE] SYSTEM"
+  path=$(system_path "$1") || exit 1
+  source_of
+  [ -n "$from" ] || die "stream $c has no binary cache in $conf"
+  # shellcheck disable=SC2086
+  info=$(nix path-info $net_options --refresh --store "$from" --recursive --json "$path" 2>&1) ||
+    die "$from does not have $path: $info"
+  # shellcheck disable=SC2086
+  out=$(nix store verify $net_options --store "$from" --recursive --no-contents \
+    ${key:+--option extra-trusted-public-keys "$key"} "$path" 2>&1) ||
+    die "the signatures of $path are not good: $(printf '%s\n' "$out" | grep -v '^checking' | tail -n 3)"
+  total() { printf '%s\n' "$info" | grep -o "\"$1\": *[0-9]*" | awk '{ sub(/.*:/, ""); t += $0 } END { printf "%.0f", t }'; }
+  echo "$path $(total narSize) $(total downloadSize)"
+}
+
+cmd_fetch() {
+  need_root fetch
+  from=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --from) from=${2:?--from needs a store or URL}; shift 2 ;;
+      --root) root=${2:?--root needs a folder}; shift 2 ;;
+      -*) die "unknown option $1" ;;
+      *) break ;;
+    esac
+  done
+  { [ $# -eq 1 ] && [ -d "$root" ]; } || die "usage: pd-update fetch --root DIR [--from STORE] SYSTEM"
+  path=$(system_path "$1") || exit 1
+  fetch "$path"
+  echo "$path"
 }
 
 activate() {
@@ -148,6 +237,7 @@ cmd_finish() {
 
 cmd_switch() {
   need_root switch
+  not_on_media
   from=
   while [ $# -gt 0 ]; do
     case $1 in
@@ -227,6 +317,7 @@ cmd_rollback() {
 # the default for the next boot, on the ESP and in the profile, the running system stays as it is
 cmd_boot() {
   need_root boot
+  not_on_media
   from=
   while [ $# -gt 0 ]; do
     case $1 in
@@ -329,6 +420,9 @@ case ${1:-} in
   gc) shift; cmd_gc "$@" ;;
   boot) shift; cmd_boot "$@" ;;
   finish) shift; cmd_finish "$@" ;;
+  systems) cmd_systems ;;
+  check) shift; cmd_check "$@" ;;
+  fetch) shift; cmd_fetch "$@" ;;
   version|--version) echo "pd-update $version" ;;
   *) sed -n 's/^#  *\(usage: \)\{0,1\}\(pd-update [a-z].*\)/\2/p' "$0" >&2; exit 2 ;;
 esac

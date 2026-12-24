@@ -25,6 +25,12 @@ let
     inherit (r) arch;
     image = out.packages.${r.image};
   }) releases;
+  # the systems a stream offers by name, to pdinstall --system and Install PureDarwin
+  systems = {
+    desktop = { image = out.packages.image-wayland; arch = "x86_64"; title = "The Argon desktop with its apps and the browser"; };
+    nvidia = { image = out.packages.image-nvidia; arch = "x86_64"; title = "The desktop with NVIDIA's driver"; };
+    minimal = { image = out.packages.image-minimal; arch = "x86_64"; title = "A text console and the core system"; };
+  };
   # all release images' GPL and LGPL sources as the one puredarwin-<version>-sources.tar.zst
   sourcesTarball = rel.mkSourcesTarball (map (r: out.packages.${r.image}) (builtins.attrValues releases));
 in
@@ -33,6 +39,10 @@ in
   # the source of every GPL and LGPL component of each release image
   sources = builtins.mapAttrs (target: r: out.packages.${r.image}.sources) releases;
   sources-tarball = sourcesTarball;
+  # the systems pd-update and the installer fetch, and the stream's index naming them. Whoever serves a stream
+  # puts the files at its URL with tools/release/publish-channel.sh
+  systems = builtins.mapAttrs (_: s: s.image.system) systems;
+  channel.unstable = pkgs.callPackage ./channel.nix { } { stream = "unstable"; inherit systems; };
   # the Secure Boot release image with unsigned loaders, signed after the build with the release hardware
   # key (tools/release/tag-release.sh sign-sb). Present once nix/secureboot/PUREDARWIN.cer is committed
 } // lib.optionalAttrs (out.packages ? image-sb-unsigned) {
