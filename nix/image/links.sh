@@ -75,7 +75,7 @@ ln -sf ../../bin/env "$staging/usr/bin/env"
 
 # macOS keeps these in /usr/bin (and chown, sysctl in /usr/sbin) where the image puts them in /bin, installers
 # and scripts such as Homebrew's name the /usr/bin path (/usr/bin/uname -m, /usr/bin/curl), so leave the link
-for tool in awk basename bzip2 cpio cut curl diff dirname false file find grep gzip head id install mktemp od openssl patch \
+for tool in awk basename bc bzip2 cpio cut dc diff dirname false file find grep gzip head id install mktemp od openssl patch \
   printenv printf readlink realpath scp sed sftp sort ssh ssh-add ssh-agent ssh-keygen ssh-keyscan stat stty strings \
   sw_vers tail tee touch tr true uname uniq unlink unzip wc which xargs xz zip
 do
