@@ -13,6 +13,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+NSString *const kCAContextCIFilterBehavior = @"kCAContextCIFilterBehavior";
+
 // PD_CAMETAL_TRACE: which ids are made and where they are hosted
 static int traceOn(void) {
     static int on = -1;

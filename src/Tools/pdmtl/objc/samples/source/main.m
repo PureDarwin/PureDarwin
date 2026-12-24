@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <objc/message.h>
 
+// not in our header yet
+@protocol TextureRange
+- (void)setTextures:(const id<MTLTexture> *)textures withRange:(NSRange)range;
+@end
+
 static int run(id<MTLDevice> device, NSString *source, MTLCompileOptions *options, float scale) {
   NSError *error = nil;
   id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
@@ -204,8 +209,7 @@ static int texel(id<MTLDevice> device) {
   id<MTLCommandBuffer> cb = [queue commandBuffer];
   id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
   [enc setComputePipelineState:pipeline];
-  [enc setTexture:ti atIndex:0];
-  [enc setTexture:to atIndex:1];
+  [(id<TextureRange>)enc setTextures:(const id<MTLTexture>[]){ ti, to } withRange:NSMakeRange(0, 2)];
   [enc dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
   [enc endEncoding];
   [cb commit];

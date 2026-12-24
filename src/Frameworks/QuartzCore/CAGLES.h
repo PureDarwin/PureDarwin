@@ -5,6 +5,13 @@
 
 typedef struct CAGLESTarget CAGLESTarget;
 
+// the calls below make the device's context current. A scope that starts with CAGLES_KEEP_CALLER gives an app's own OpenGL
+// context back when it ends
+typedef struct { void *binding[6]; int saved; } CAGLESCaller;
+CAGLESCaller CAGLESSaveCaller(void);
+void CAGLESRestoreCaller(CAGLESCaller *caller);
+#define CAGLES_KEEP_CALLER CAGLESCaller _caller __attribute__((cleanup(CAGLESRestoreCaller)))=CAGLESSaveCaller()
+
 // a target of the given pixel size on the shared ES device, NULL when there is none: colour texture, depth and stencil
 CAGLESTarget *CAGLESTargetCreate(int width,int height);
 void CAGLESTargetDestroy(CAGLESTarget *target);

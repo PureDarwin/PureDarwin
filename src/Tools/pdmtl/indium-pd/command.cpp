@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <map>
 
 extern "C" {
 #include "vulkan/vk.h"
@@ -24,6 +25,19 @@ namespace IndiumPD {
 
 	static std::shared_ptr<Texture> asTexture(const std::shared_ptr<Indium::Texture> &t) {
 		return std::dynamic_pointer_cast<Texture>(t);
+	}
+
+	// the region has to lie inside both levels, false when the copy has to be done in memory
+	static bool copyOnGPU(const Texture &s, size_t sslice, size_t slevel, Indium::Origin so, const Texture &d, size_t dslice, size_t dlevel,
+	                      Indium::Origin dorg, size_t w, size_t h) {
+		struct PDTexRegion from = {}, to = {};
+
+		if (!w || !h || !s.describe(&from.t) || !d.describe(&to.t))
+			return false;
+		s.layout(&from.l), d.layout(&to.l);
+		from.level = (uint32_t)slevel, from.slice = (uint32_t)sslice, from.x = (uint32_t)so.x, from.y = (uint32_t)so.y;
+		to.level = (uint32_t)dlevel, to.slice = (uint32_t)dslice, to.x = (uint32_t)dorg.x, to.y = (uint32_t)dorg.y;
+		return pdmtl_copy_texture(&from, &to, (uint32_t)w, (uint32_t)h);
 	}
 
 	static void report(const char *what, int rc) {
@@ -253,11 +267,16 @@ namespace IndiumPD {
 		}
 	}
 
+	// a pass's visibility results by arena offset, made when its jobs run
+	struct Visibility {
+		std::map<uint32_t, uint32_t> ids;
+	};
+
 	class RenderEncoder: public Indium::RenderCommandEncoder {
 	public:
 		RenderEncoder(std::shared_ptr<CommandBuffer> cb, const Indium::RenderPassDescriptor &pass): _cb(cb), _pass(pass) {
 			auto &c = pass.colorAttachments;
-			for (size_t i = 0; i < c.size() && i < 4; i++) {
+			for (size_t i = 0; i < c.size() && i < PD_DRAW_RTS; i++) {
 				auto t = asTexture(c[i].texture);
 				// a pass that only clears a surface still changes it
 				cb->noteSurfaceWrite(t);
@@ -274,6 +293,9 @@ namespace IndiumPD {
 				_depth = asTexture(pass.depthAttachment->texture);
 			else if (pass.stencilAttachment && pass.stencilAttachment->texture)
 				_depth = asTexture(pass.stencilAttachment->texture);
+			// without a colour attachment the depth texture gives the default viewport
+			if ((c.empty() || !c[0].texture) && _depth)
+				_viewport = { 0, 0, (double)_depth->width(), (double)_depth->height(), 0, 1 };
 			{
 				int which = (pass.depthAttachment && pass.depthAttachment->loadAction == Indium::LoadAction::Clear ? PDMTL_CLEAR_DEPTH : 0) |
 				            (pass.stencilAttachment && pass.stencilAttachment->loadAction == Indium::LoadAction::Clear ? PDMTL_CLEAR_STENCIL : 0);
@@ -293,6 +315,11 @@ namespace IndiumPD {
 			auto cb = _cb.lock();
 			if (!cb)
 				return;
+			if (_vis)
+				cb->add([vis = _vis] {
+					for (auto &r: vis->ids)
+						pdmtl_visibility_end(r.second);
+				});
 			for (size_t i = 0; i < c.size(); i++) {
 				auto act = c[i].storeAction;
 				if (act != Indium::StoreAction::MultisampleResolve && act != Indium::StoreAction::StoreAndMultisampleResolve)
@@ -307,8 +334,10 @@ namespace IndiumPD {
 					size_t w = std::min(s->width(), std::max<size_t>(d->width() >> level, 1));
 					size_t h = std::min(s->height(), std::max<size_t>(d->height() >> level, 1));
 					s->pullSurface();
-					pdmtl_sync(s->offset(), s->totalBytes());
 					d->pullSurface();
+					if (copyOnGPU(*s, 0, 0, { 0, 0, 0 }, *d, slice, level, { 0, 0, 0 }, w, h))
+						return;
+					pdmtl_sync(s->offset(), s->totalBytes());
 					pdmtl_sync(d->offset(), d->totalBytes());
 					for (size_t y = 0; y < h; y++)
 						memcpy(d->levelBytes(level, slice) + y * d->levelBytesPerRow(level), s->levelBytes(0, 0) + y * s->levelBytesPerRow(0), w * bpp);
@@ -360,7 +389,33 @@ namespace IndiumPD {
 		void setTriangleFillMode(Indium::TriangleFillMode m) override { _lines = m == Indium::TriangleFillMode::Lines; }
 		void setStencilReferenceValue(uint32_t v) override { _sref[0] = _sref[1] = v; }
 		void setStencilReferenceValue(uint32_t front, uint32_t back) override { _sref[0] = front, _sref[1] = back; }
-		void setVisibilityResultMode(Indium::VisibilityResultMode, size_t) override {}
+		// the draws that follow add to the result at offset, which starts at zero once in each pass
+		void setVisibilityResultMode(Indium::VisibilityResultMode mode, size_t offset) override {
+			auto cb = _cb.lock();
+			auto b = asBuffer(_pass.visibilityResultBuffer);
+
+			_visMode = Indium::VisibilityResultMode::Disabled;
+			if (mode == Indium::VisibilityResultMode::Disabled || !cb || !b)
+				return;
+			if (offset > b->length() || b->length() - offset < sizeof(uint64_t))
+				return report("visibility result outside its buffer", -1);
+			_visMode = mode, _visOff = b->offset() + (uint32_t)offset;
+			cb->keepResource(b);
+			if (!_vis)
+				_vis = std::make_shared<Visibility>();
+			// attachments have a single sample here, each of its pixels stands for all of them
+			size_t samples = 1;
+			for (auto &c: _pass.colorAttachments) {
+				if (c.texture)
+					samples = std::max(samples, c.texture->sampleCount());
+			}
+			if (_depth)
+				samples = std::max(samples, _depth->sampleCount());
+			cb->add([vis = _vis, off = _visOff, samples] {
+				if (!vis->ids.count(off))
+					vis->ids[off] = pdmtl_visibility_begin(off, (unsigned)samples);
+			});
+		}
 
 		void drawPrimitives(Indium::PrimitiveType type, size_t start, size_t count, size_t instances, size_t baseInstance) override {
 			draw(type, count, instances, 0, false, 2, (uint32_t)start, 0, (uint32_t)baseInstance);
@@ -421,7 +476,7 @@ namespace IndiumPD {
 			setVertexSamplerStates(s, r);
 		}
 		void setVertexTexture(std::shared_ptr<Indium::Texture> t, size_t index) override {
-			if (index < PD_DRAW_TEXS)
+			if (index < PD_METAL_TEXS)
 				_vtex[index] = asTexture(t);
 		}
 		void setVertexTextures(const std::vector<std::shared_ptr<Indium::Texture>> &t, Indium::Range<size_t> r) override {
@@ -456,7 +511,7 @@ namespace IndiumPD {
 			setFragmentSamplerStates(s, r);
 		}
 		void setFragmentTexture(std::shared_ptr<Indium::Texture> t, size_t index) override {
-			if (index < PD_DRAW_TEXS)
+			if (index < PD_METAL_TEXS)
 				_ftex[index] = asTexture(t);
 		}
 		void setFragmentTextures(std::vector<std::shared_ptr<Indium::Texture>> &t, Indium::Range<size_t> r) override {
@@ -507,25 +562,29 @@ namespace IndiumPD {
 				return;
 			auto &desc = _pipeline->descriptor();
 			auto vf = std::dynamic_pointer_cast<Function>(desc.vertexFunction), ff = std::dynamic_pointer_cast<Function>(desc.fragmentFunction);
-			if (!vf || !ff)
+			if (!vf || (!ff && desc.fragmentFunction))
 				return;
 
 			memset(&r, 0, sizeof(r));
 			pdmtl_fn_ref(vf->fn(), &r.vfn, &r.vmOff, &r.vmSize);
-			pdmtl_fn_ref(ff->fn(), &r.ffn, &r.fmOff, &r.fmSize);
+			if (ff)
+				pdmtl_fn_ref(ff->fn(), &r.ffn, &r.fmOff, &r.fmSize);
 			r.prim = (uint32_t)type, r.count = (uint32_t)count, r.instances = (uint32_t)instances;
 			r.indexed = indexed, r.indexOff = indexOff, r.indexBytes = indexBytes;
 			fillBuffers(*cb, r.vbuf, _vbuf, PD_DRAW_BUFS);
 			fillBuffers(*cb, r.fbuf, _fbuf, PD_DRAW_BUFS);
 			fillBuffers(*cb, r.ext.vbufHigh, _vbuf, PD_DRAW_HIGH_BUFS, PD_DRAW_BUFS);
 			fillBuffers(*cb, r.ext.fbufHigh, _fbuf, PD_DRAW_HIGH_BUFS, PD_DRAW_BUFS);
-			for (size_t i = 0; i < PD_DRAW_TEXS; i++) {
-				if (_ftex[i] && _ftex[i]->describe(&r.ftex[i])) {
-					_ftex[i]->layout(&r.ext.ftexLayout[i]);
+			for (size_t i = 0; i < PD_METAL_TEXS; i++) {
+				bool high = i >= PD_DRAW_TEXS;
+				size_t h = i - PD_DRAW_TEXS;
+
+				if (_ftex[i] && _ftex[i]->describe(high ? &r.ext.ftexHigh[h] : &r.ftex[i])) {
+					_ftex[i]->layout(high ? &r.ext.ftexLayoutHigh[h] : &r.ext.ftexLayout[i]);
 					cb->keepResource(_ftex[i]);
 				}
-				if (_vtex[i] && _vtex[i]->describe(&r.ext.vtex[i])) {
-					_vtex[i]->layout(&r.ext.vtexLayout[i]);
+				if (_vtex[i] && _vtex[i]->describe(high ? &r.ext.vtexHigh[h] : &r.ext.vtex[i])) {
+					_vtex[i]->layout(high ? &r.ext.vtexLayoutHigh[h] : &r.ext.vtexLayout[i]);
 					cb->keepResource(_vtex[i]);
 				}
 			}
@@ -563,13 +622,13 @@ namespace IndiumPD {
 						x->layout[l.first].stride = stride, x->layout[l.first].step = (uint8_t)l.second.stepFunction;
 						x->layout[l.first].rate = (uint32_t)l.second.stepRate;
 					}
-					remapVertexBuffers(r, x);
+					remapVertexBuffers(r, x, vf->fn());
 				}
 			}
 
-			// colour attachment 0 is the target, 1-3 ride in rt[]
+			// colour attachment 0 is the target, 1-3 ride in rt[], 4-7 in the extension
 			auto &c = _pass.colorAttachments;
-			for (size_t i = 0; i < c.size() && i < 4; i++) {
+			for (size_t i = 0; i < c.size() && i < PD_DRAW_RTS; i++) {
 				struct PDDrawTex d;
 				auto t = asTexture(c[i].texture);
 				if (!t || !t->describe(&d))
@@ -578,6 +637,9 @@ namespace IndiumPD {
 				if (i == 0) {
 					r.targetOff = d.off, r.tw = d.w, r.th = d.h, r.tbpr = d.bpr, r.tfmt = d.fmt;
 					r.blend = _pipeline->blend(0);
+				} else if (i >= 4) {
+					r.ext.rtHigh[i - 4] = d;
+					r.ext.rtBlendHigh[i - 4] = _pipeline->blend(i);
 				} else {
 					r.rt[i] = d;
 					r.rtBlend[i] = _pipeline->blend(i);
@@ -600,14 +662,41 @@ namespace IndiumPD {
 			r.viewport[0] = _viewport.originX, r.viewport[1] = _viewport.originY;
 			r.viewport[2] = _viewport.width, r.viewport[3] = _viewport.height;
 			r.viewport[4] = _viewport.znear, r.viewport[5] = _viewport.zfar;
+			// other buffers' jobs may run between these, so the result is chosen for each draw
+			auto runCounted = [vis = _visMode == Indium::VisibilityResultMode::Disabled ? nullptr : _vis, off = _visOff,
+			                   exact = _visMode == Indium::VisibilityResultMode::Counting](struct PDDrawRequest &r) {
+				if (vis)
+					pdmtl_visibility_use(vis->ids[off], exact);
+				runDraw(r);
+				if (vis)
+					pdmtl_visibility_use(0, 0);
+			};
+			const struct pdmtl_argref *refs;
+			if (pdmtl_fn_argrefs(vf->fn(), &refs) || (ff && pdmtl_fn_argrefs(ff->fn(), &refs))) {
+				std::weak_ptr<CommandBuffer> weak = cb;
+				cb->add([r, args, argOff, indices, vf, ff, weak, runCounted]() mutable {
+					std::vector<std::shared_ptr<void>> keep;
+					bool ok = !args || indirectDraw(r, argOff);
+
+					ok = ok && bindArguments(vf->fn(), { r.vbuf, r.ext.vbufHigh, PD_DRAW_BUFS, r.ext.vtex, r.ext.vtexLayout, r.ext.vsamp, r.ext.layout }, keep);
+					ok = ok && (!ff || bindArguments(ff->fn(), { r.fbuf, r.ext.fbufHigh, PD_DRAW_BUFS, r.ftex, r.ext.ftexLayout, r.samp, nullptr }, keep));
+					if (ok)
+						runCounted(r);
+					if (auto cb = weak.lock()) {
+						for (auto &k: keep)
+							cb->keepResource(k);
+					}
+				});
+				return;
+			}
 			// the index and argument buffers live until the draw has run, as a command buffer keeps what it uses
 			if (args)
-				cb->add([r, args, argOff, indices]() mutable {
+				cb->add([r, args, argOff, indices, runCounted]() mutable {
 					if (indirectDraw(r, argOff))
-						runDraw(r);
+						runCounted(r);
 				});
 			else
-				cb->add([r, indices]() mutable { runDraw(r); });
+				cb->add([r, indices, runCounted]() mutable { runCounted(r); });
 		}
 
 	public:
@@ -674,7 +763,12 @@ namespace IndiumPD {
 		Indium::Viewport _viewport {};
 		// vertex buffers only the vertex descriptor reads (stage_in) may sit above the request's slots (sokol puts
 		// them at 23 up): each moves to a free low slot, with its attributes and layout
-		void remapVertexBuffers(struct PDDrawRequest &r, struct PDDrawExt *x) {
+		void remapVertexBuffers(struct PDDrawRequest &r, struct PDDrawExt *x, struct pdmtl_fn *fn) {
+			// what an argument buffer names is bound later, its index only looks free
+			const struct pdmtl_argref *refs;
+			uint32_t taken = 0;
+			for (int i = 0, n = pdmtl_fn_argrefs(fn, &refs); i < n; i++)
+				taken |= refs[i].kind == PDMTL_ARG_BUFFER ? 1u << refs[i].slot : 0;
 			for (unsigned b = PD_DRAW_BUFS; b < PD_METAL_BUFS && b < PD_VERTEX_ATTRS; b++) {
 				bool used = false;
 				for (unsigned a = 0; a < PD_VERTEX_ATTRS; a++)
@@ -682,7 +776,7 @@ namespace IndiumPD {
 				if (!used || !_vbuf[b].size)
 					continue;
 				unsigned s = 0;
-				while (s < PD_DRAW_BUFS && (r.vbuf[s].size || x->layout[s].stride))
+				while (s < PD_DRAW_BUFS && (r.vbuf[s].size || x->layout[s].stride || taken >> s & 1))
 					s++;
 				if (s == PD_DRAW_BUFS)
 					return;
@@ -697,12 +791,15 @@ namespace IndiumPD {
 		}
 
 		Binding _vbuf[PD_METAL_BUFS], _fbuf[PD_METAL_BUFS];
-		std::shared_ptr<Texture> _ftex[PD_DRAW_TEXS], _vtex[PD_DRAW_TEXS], _depth;
+		std::shared_ptr<Texture> _ftex[PD_METAL_TEXS], _vtex[PD_METAL_TEXS], _depth;
 		uint32_t _samp[16] = {}, _vsamp[16] = {};
 		std::shared_ptr<DepthStencilState> _ds;
 		uint32_t _cull = 0, _scissor[4] = {}, _sref[2] = {};
 		bool _ccw = false, _clamp = false, _lines = false, _scissorOn = false;
 		float _blendColor[4] = {}, _bias[3] = {};
+		Indium::VisibilityResultMode _visMode = Indium::VisibilityResultMode::Disabled;
+		uint32_t _visOff = 0;
+		std::shared_ptr<Visibility> _vis;
 	};
 
 	class ComputeEncoder: public Indium::ComputeCommandEncoder {
@@ -737,7 +834,7 @@ namespace IndiumPD {
 			setSamplerStates(s, r);
 		}
 		void setTexture(std::shared_ptr<Indium::Texture> t, size_t index) override {
-			if (index < PD_DRAW_TEXS)
+			if (index < PD_METAL_TEXS)
 				_tex[index] = asTexture(t);
 		}
 		void setTextures(const std::vector<std::shared_ptr<Indium::Texture>> &t, Indium::Range<size_t> r) override {
@@ -776,13 +873,33 @@ namespace IndiumPD {
 			r.imageblock[0] = _ib[0], r.imageblock[1] = _ib[1];
 			fillBuffers(*cb, r.buf, _buf, PD_CS_BUFS);
 			r.ext.magic = PD_EXT_MAGIC, r.ext.size = sizeof(r.ext);
-			for (size_t i = 0; i < PD_DRAW_TEXS; i++) {
-				if (_tex[i] && _tex[i]->describe(&r.tex[i])) {
-					_tex[i]->layout(&r.ext.texLayout[i]);
+			for (size_t i = 0; i < PD_METAL_TEXS; i++) {
+				bool high = i >= PD_DRAW_TEXS;
+				size_t h = i - PD_DRAW_TEXS;
+
+				if (_tex[i] && _tex[i]->describe(high ? &r.ext.texHigh[h] : &r.tex[i])) {
+					_tex[i]->layout(high ? &r.ext.texLayoutHigh[h] : &r.ext.texLayout[i]);
 					cb->keepResource(_tex[i]);
 				}
 			}
 			memcpy(r.samp, _samp, sizeof(r.samp));
+			auto f = _pipeline->function();
+			const struct pdmtl_argref *refs;
+			if (pdmtl_fn_argrefs(f->fn(), &refs)) {
+				std::weak_ptr<CommandBuffer> weak = cb;
+				cb->add([r, args, argOff, f, weak]() mutable {
+					std::vector<std::shared_ptr<void>> keep;
+
+					if ((!args || indirectDispatch(r, argOff)) &&
+					    bindArguments(f->fn(), { r.buf, nullptr, PD_CS_BUFS, r.tex, r.ext.texLayout, r.samp, nullptr }, keep))
+						runCompute(r);
+					if (auto cb = weak.lock()) {
+						for (auto &k: keep)
+							cb->keepResource(k);
+					}
+				});
+				return;
+			}
 			if (args)
 				cb->add([r, args, argOff]() mutable {
 					if (indirectDispatch(r, argOff))
@@ -796,7 +913,7 @@ namespace IndiumPD {
 		Indium::DispatchType _type;
 		std::shared_ptr<ComputePipelineState> _pipeline;
 		Binding _buf[PD_CS_BUFS];
-		std::shared_ptr<Texture> _tex[PD_DRAW_TEXS];
+		std::shared_ptr<Texture> _tex[PD_METAL_TEXS];
 		uint32_t _samp[16] = {}, _tgmem[4] = {}, _ib[2] = {};
 	};
 
@@ -913,9 +1030,13 @@ namespace IndiumPD {
 		void copy(std::shared_ptr<Indium::Texture> src, std::shared_ptr<Indium::Texture> dst) override {
 			auto s = asTexture(src), d = asTexture(dst);
 			add([=] {
-					s->pullSurface();
-					pdmtl_sync(s->offset(), s->totalBytes());
+				s->pullSurface();
 				d->pullSurface();
+				if (s->levels() == 1 && d->levels() == 1 && s->totalBytes() == d->totalBytes() && s->width() == d->width() && s->height() == d->height() &&
+				    s->textureType() == Indium::TextureType::e2D && d->textureType() == Indium::TextureType::e2D &&
+				    copyOnGPU(*s, 0, 0, { 0, 0, 0 }, *d, 0, 0, { 0, 0, 0 }, s->width(), s->height()))
+					return;
+				pdmtl_sync(s->offset(), s->totalBytes());
 				pdmtl_sync(d->offset(), d->totalBytes());
 				memcpy(d->bytes(), s->bytes(), std::min(s->totalBytes(), d->totalBytes()));
 				pdmtl_dirty(d->offset(), d->totalBytes());
@@ -940,10 +1061,8 @@ namespace IndiumPD {
 				size_t bpp = formatBytes(pf), blk = formatBlock(pf), rows = formatRows(pf, size.height), row = formatRowBytes(pf, size.width);
 				if (slevel >= s->levels() || dlevel >= d->levels())
 					return;
-					s->pullSurface();
-					pdmtl_sync(s->offset(), s->totalBytes());
+				s->pullSurface();
 				d->pullSurface();
-				pdmtl_sync(d->offset(), d->totalBytes());
 				// the region has to lie inside both levels, as Metal's validation insists: a larger one would run off the arena
 				size_t sh = formatRows(pf, std::max<size_t>(s->height() >> slevel, 1)), dh = formatRows(pf, std::max<size_t>(d->height() >> dlevel, 1));
 				size_t sw = formatRowBytes(pf, std::max<size_t>(s->width() >> slevel, 1)), dw = formatRowBytes(pf, std::max<size_t>(d->width() >> dlevel, 1));
@@ -958,6 +1077,10 @@ namespace IndiumPD {
 						fprintf(stderr, "indium-pd: texture copy of %zux%zu rows at %zu,%zu to %zu,%zu is not inside both levels (%zux%zu to %zux%zu), cut to %zux%zu\n",
 						        row, rows, sx, sy, dx, dy, sw, sh, dw, dh, n, r);
 				}
+				if (n == row && r == rows && copyOnGPU(*s, sslice, slevel, so, *d, dslice, dlevel, dorg, size.width, size.height))
+					return;
+				pdmtl_sync(s->offset(), s->totalBytes());
+				pdmtl_sync(d->offset(), d->totalBytes());
 				for (size_t y = 0; y < r; y++) {
 					memcpy(d->levelBytes(dlevel, dslice) + (dy + y) * d->levelBytesPerRow(dlevel) + dx,
 					       s->levelBytes(slevel, sslice) + (sy + y) * s->levelBytesPerRow(slevel) + sx, n);
@@ -1023,11 +1146,31 @@ namespace IndiumPD {
 		return std::make_shared<ComputeEncoder>(shared_from_this(), type);
 	}
 
+	// on the clock of mach_absolute_time
+	static double hostSeconds() {
+#ifdef __APPLE__
+		return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+#else
+		return (double)nowUs() / 1e6;
+#endif
+	}
+
 	void CommandBuffer::commit() {
 		auto d = _device.lock();
 
-		if (d)
-			d->submit(shared_from_this());
+		_committed = hostSeconds();
+		if (!d)
+			return;
+		for (auto &t: _surfaceWrites) {
+			if (auto link = t->surfaceLink(); link && link->begin)
+				link->begin();
+		}
+		for (auto &u: _drawableUses) {
+			std::lock_guard<std::mutex> lock(u->mu);
+			u->last = shared_from_this();
+		}
+		_drawableUses.clear();
+		d->submit(shared_from_this());
 	}
 
 	void CommandBuffer::presentDrawable(std::shared_ptr<Indium::Drawable> drawable) {
@@ -1038,7 +1181,22 @@ namespace IndiumPD {
 		_scheduled.push_back(std::move(handler));
 	}
 
+	void CommandBuffer::noteDrawable(const std::shared_ptr<Texture> &texture) {
+		if (auto use = texture ? texture->drawableUse() : nullptr)
+			_drawableUses.insert(std::move(use));
+	}
+
+	bool CommandBuffer::afterJobs(Job f) {
+		std::lock_guard<std::mutex> lock(_mu);
+
+		if (_jobsDone)
+			return false;
+		_afterJobs.push_back(std::move(f));
+		return true;
+	}
+
 	void CommandBuffer::noteSurfaceWrite(std::shared_ptr<Texture> texture) {
+		noteDrawable(texture);
 		auto owner = texture ? texture->surfaceOwner() : nullptr;
 		if (owner && std::find(_surfaceWrites.begin(), _surfaceWrites.end(), owner) == _surfaceWrites.end())
 			_surfaceWrites.push_back(std::move(owner));
@@ -1048,6 +1206,7 @@ namespace IndiumPD {
 		if (!texture)
 			return;
 		_resources.insert(texture);
+		noteDrawable(texture);
 		auto owner = texture->surfaceOwner();
 		if (owner && std::find(_surfaceUses.begin(), _surfaceUses.end(), owner) == _surfaceUses.end())
 			_surfaceUses.push_back(std::move(owner));
@@ -1063,22 +1222,80 @@ namespace IndiumPD {
 		_cv.wait(lock, [this] { return _done; });
 	}
 
-	void CommandBuffer::execute() {
-		auto self = shared_from_this();
+	// MetalExtras.mm sets it: a layer may already show a surface that was written just now
+	__attribute__((visibility("hidden"))) void (*surfacesWritten)(void);
 
-		for (auto &h: _scheduled) {
-			h(self);
+	void CommandBuffer::pushSurfaces() {
+		if (!_surfacesStale || _surfaceWrites.empty())
+			return;
+		_surfacesStale = false;
+		for (auto &t: _surfaceWrites) {
+			if (auto link = t->surfaceLink(); link && link->push) {
+				pdmtl_sync(t->offset(), t->totalBytes());
+				link->push(t->bytes(), t->bytesPerRow());
+			}
 		}
-		// surfaces are read now rather than at encoding, when work queued before this buffer had yet to change them
+		if (surfacesWritten)
+			surfacesWritten();
+	}
+
+	void CommandBuffer::pullSurfaces() {
 		for (auto &t: _surfaceUses)
 			t->pullSurface();
 		for (auto &t: _surfaceWrites)
 			t->pullSurface();
-		for (auto &j: _jobs) {
-			j();
+	}
+
+	bool CommandBuffer::execute() {
+		auto self = shared_from_this();
+
+		if (!_started) {
+			_started = true;
+			// scheduling is the wait in the device's queue
+			kernelStart = _committed;
+			kernelEnd = hostSeconds();
+			for (auto &h: _scheduled) {
+				h(self);
+			}
+			_start = hostSeconds();
+			for (auto &w: _waits)
+				w.readyAtStart = w.ready();
+			// surfaces are read now rather than at encoding, when work queued before this buffer had yet to change them
+			pullSurfaces();
+		}
+		for (;;) {
+			for (; _nextWait < _waits.size() && _waits[_nextWait].job == _nextJob; _nextWait++) {
+				auto &w = _waits[_nextWait];
+
+				if (w.readyAtStart)
+					continue;
+				// other queues run meanwhile: they see this buffer's surfaces, and it sees what they wrote
+				pdmtl_finish();
+				pushSurfaces();
+				if (!w.ready())
+					return false;
+				pullSurfaces();
+			}
+			if (_nextJob == _jobs.size())
+				break;
+			_surfacesStale = true;
+			_jobs[_nextJob++]();
 		}
 		for (auto &d: _present) {
 			d->present();
+		}
+		for (;;) {
+			std::vector<Job> after;
+			{
+				std::lock_guard<std::mutex> lock(_mu);
+				after.swap(_afterJobs);
+				if (after.empty()) {
+					_jobsDone = true;
+					break;
+				}
+			}
+			for (auto &f: after)
+				f();
 		}
 		// the batch goes to the GPU, buffers it wrote come back for the CPU
 		uint64_t finishStart = profiling() ? nowUs() : 0;
@@ -1086,15 +1303,17 @@ namespace IndiumPD {
 		if (finishStart)
 			profileFinish(nowUs() - finishStart);
 		// what it rendered into surfaces goes back to them, before anyone is told the work completed
+		pushSurfaces();
 		for (auto &t: _surfaceWrites) {
-			if (auto link = t->surfaceLink(); link && link->push) {
-				pdmtl_sync(t->offset(), t->totalBytes());
-				link->push(t->bytes(), t->bytesPerRow());
-			}
+			if (auto link = t->surfaceLink(); link && link->end)
+				link->end();
 		}
+		gpuStart = _start;
+		gpuEnd = hostSeconds();
 		_surfaceWrites.clear();
 		_surfaceUses.clear();
 		_jobs.clear();
+		_waits.clear();
 		_resources.clear();
 		_present.clear();
 		for (auto &h: _completed) {
@@ -1105,6 +1324,7 @@ namespace IndiumPD {
 			_done = true;
 		}
 		_cv.notify_all();
+		return true;
 	}
 };
 
@@ -1117,8 +1337,52 @@ namespace IndiumPD {
 		return cb != nullptr;
 	}
 
+	// for MetalExtras.mm, in the same library
+	__attribute__((visibility("hidden"))) void addWait(std::shared_ptr<Indium::CommandBuffer> commandBuffer, std::function<bool()> ready) {
+		if (auto cb = std::dynamic_pointer_cast<CommandBuffer>(commandBuffer))
+			cb->addWait(std::move(ready));
+	}
+
+	__attribute__((visibility("hidden"))) void eventSignaled() {
+		Device::eventSignaled();
+	}
+
+	// for MetalExtras.mm, in the same library
+	__attribute__((visibility("hidden"))) double commandTime(std::shared_ptr<Indium::CommandBuffer> commandBuffer, bool gpu, bool end) {
+		auto cb = std::dynamic_pointer_cast<CommandBuffer>(commandBuffer);
+
+		if (!cb)
+			return 0;
+		return gpu ? (end ? cb->gpuEnd : cb->gpuStart) : (end ? cb->kernelEnd : cb->kernelStart);
+	}
+
+	// for MTLDrawable.mm, in the same library: shows the drawable once the committed buffer that uses it has run, as
+	// -[MTLDrawable present] does, also from that buffer's own scheduled handler. shown is called after that
+	__attribute__((visibility("hidden"))) void presentAfterUse(std::shared_ptr<Indium::Drawable> drawable, std::function<void()> shown) {
+		auto d = std::dynamic_pointer_cast<Drawable>(drawable);
+		auto show = [drawable, shown] {
+			drawable->present();
+			shown();
+		};
+		std::shared_ptr<CommandBuffer> last;
+
+		if (d) {
+			auto use = std::static_pointer_cast<Texture>(d->texture())->drawableUse();
+			std::lock_guard<std::mutex> lock(use->mu);
+			last = use->last.lock();
+		}
+		if (!last || !last->afterJobs(show))
+			show();
+	}
+
 	void finishSubmitted() {
 		pdmtl_finish();
+	}
+
+	// for MetalExtras.mm, in the same library
+	__attribute__((visibility("hidden"))) void pushSurfaces(const std::weak_ptr<Indium::CommandBuffer> &commandBuffer) {
+		if (auto cb = std::dynamic_pointer_cast<CommandBuffer>(commandBuffer.lock()))
+			cb->pushSurfaces();
 	}
 
 	void setStoreAction(std::shared_ptr<Indium::RenderCommandEncoder> encoder, int attachment, Indium::StoreAction action) {

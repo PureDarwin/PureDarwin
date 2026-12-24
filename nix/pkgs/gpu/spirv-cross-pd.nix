@@ -28,7 +28,7 @@ in stdenv.mkDerivation {
     $CXX -fuse-ld=${nativeLd}/bin/ld -nostdlib -isysroot ${sdk} -mmacosx-version-min=26.5 \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
-      -dynamiclib -install_name /usr/lib/libspirv-cross-c-shared.dylib $objs \
+      -Wl,-exported_symbol,'_spvc_*' -dynamiclib -install_name /usr/lib/libspirv-cross-c-shared.dylib $objs \
       -L${libcxxDylib}/usr/lib -L${libcxxabiDylib}/usr/lib -L${libSystem}/usr/lib \
       -lc++ -lc++abi -lSystem -o libspirv-cross-c-shared.dylib
     runHook postBuild

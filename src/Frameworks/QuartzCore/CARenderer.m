@@ -39,6 +39,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 static void forgetImportedTextures(const unsigned *names,int count);
 
+@interface NSObject (PDMetalSurfaceWrites)
++(void)_pdWaitForSurfaceWrites:(CFTypeRef)surface;
+@end
+
 @implementation CARenderer
 
 -(CGRect)bounds {
@@ -63,6 +67,7 @@ static void forgetImportedTextures(const unsigned *names,int count);
 }
 
 +(CARenderer *)rendererWithGLESSize:(CGSize)size {
+   CAGLES_KEEP_CALLER;
    CAGLESTarget *target=CAGLESTargetCreate((int)size.width,(int)size.height);
    CARenderer *renderer;
 
@@ -88,6 +93,8 @@ static void forgetImportedTextures(const unsigned *names,int count);
 }
 
 -(void)deleteGLESTextures:(const unsigned *)names count:(int)count {
+   CAGLES_KEEP_CALLER;
+
    if(_gles==NULL || count<=0 || !CAGLESBegin(_gles))
     return;
    forgetImportedTextures(names,count);
@@ -104,6 +111,7 @@ static void forgetImportedTextures(const unsigned *names,int count);
 }
 
 -(BOOL)exportGLESFrameFD:(int *)fd stride:(int *)stride fourcc:(unsigned *)fourcc modifier:(unsigned long long *)modifier bufferID:(unsigned long long *)bufferID {
+   CAGLES_KEEP_CALLER;
    struct O2GLESDMABuf buf;
 
    if(_gles==NULL || !CAGLESBegin(_gles) || !CAGLESTargetExport(_gles,&buf,bufferID))
@@ -116,6 +124,8 @@ static void forgetImportedTextures(const unsigned *names,int count);
 }
 
 -(void)advanceGLESFrameWithIdle:(BOOL (^)(unsigned long long))idle {
+   CAGLES_KEEP_CALLER;
+
    if(_gles==NULL)
     return;
    for(int i=0;i<2;i++){
@@ -141,6 +151,8 @@ static void forgetImportedTextures(const unsigned *names,int count);
 }
 
 -(BOOL)readPixelsRGBA:(void *)buffer {
+   CAGLES_KEEP_CALLER;
+
    return _gles!=NULL && CAGLESTargetRead(_gles,buffer);
 }
 
@@ -513,6 +525,21 @@ static BOOL contentsIsSurface(id contents) {
           CFGetTypeID((CFTypeRef)contents)==surfaceAPI.typeID();
 }
 
+// Metal work committed before the layer tree may still be drawing into a surface the tree shows. A process that has not
+// loaded Metal has no such class
+static void waitForSurfaceWrites(CFTypeRef surface) {
+   static Class device;
+
+   if(device==Nil){
+    Class found=objc_lookUpClass("MTLDeviceInternal");
+
+    if(found==Nil || ![found respondsToSelector:@selector(_pdWaitForSurfaceWrites:)])
+     return;
+    device=found;
+   }
+   [device _pdWaitForSurfaceWrites:surface];
+}
+
 // what each texture last showed, so a surface is uploaded again when its seed or the contents change
 static NSMapTable *uploadedContents;
 static NSMapTable *uploadedSeeds;
@@ -533,6 +560,19 @@ static void noteTexture(GLuint texture,id contents,uint32_t seed) {
    }
    NSMapInsert(uploadedContents,key,(void *)contents);
    NSMapInsert(uploadedSeeds,key,(void *)((uintptr_t)seed+1));
+}
+
+__attribute__((visibility("hidden"))) BOOL CALayerTreeHasNewSurface(CALayer *layer) {
+   id contents=[layer isHidden] ? nil : [layer contents];
+
+   if(contentsIsSurface(contents) &&
+      !textureIsCurrent([[layer _textureId] unsignedIntValue],contents,surfaceAPI.seed((CFTypeRef)contents)))
+    return YES;
+   if(![layer isHidden])
+    for(CALayer *child in [layer sublayers])
+     if(CALayerTreeHasNewSurface(child))
+      return YES;
+   return NO;
 }
 
 // the biplanar 4:2:0 formats video decoders hand out: 8-bit and 10-bit (in 16-bit samples), video and full range
@@ -1051,6 +1091,8 @@ static void drawMaskCoverage(CALayer *mask,float z,GLenum op){
    BOOL surface=contentsIsSurface(contents);
    if(contents!=nil && !surface && ![contents isKindOfClass:[O2Image class]])
     contents=nil;
+   if(surface)
+    waitForSurfaceWrites((CFTypeRef)contents);
    NSNumber *textureId=[layer _textureId];
    GLuint    texture=[textureId unsignedIntValue];
    GLboolean loadPixelData=GL_FALSE;
@@ -1285,6 +1327,8 @@ static void assignTextureIds(CALayer *layer){
 
 -(void)render {
    if(_gles!=NULL){
+    CAGLES_KEEP_CALLER;
+
     if(!CAGLESBegin(_gles))
      return;
     CAGLCurrent=CAGLESOps();

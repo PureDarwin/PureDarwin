@@ -7,6 +7,7 @@
 #import "CAGLES.h"
 #include <string.h>
 #include <stdlib.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <unistd.h>
 
@@ -248,6 +249,29 @@ static BOOL refresh(CAGLESTarget *target) {
    return makeNames(target);
 }
 
+static int (*captureBinding)(void **);
+static void (*restoreBinding)(void *const *);
+
+CAGLESCaller CAGLESSaveCaller(void) {
+   static dispatch_once_t once;
+   CAGLESCaller caller={{NULL},0};
+
+   dispatch_once(&once,^{
+    captureBinding=dlsym(RTLD_DEFAULT,"CGLPDCaptureBinding");
+    restoreBinding=dlsym(RTLD_DEFAULT,"CGLPDRestoreBinding");
+   });
+   // binding[2] is the EGL context, a thread without one has nothing to get back
+   caller.saved=captureBinding!=NULL && restoreBinding!=NULL && captureBinding(caller.binding) && caller.binding[2]!=NULL;
+   return caller;
+}
+
+void CAGLESRestoreCaller(CAGLESCaller *caller) {
+   void *now[6];
+
+   if(caller->saved && captureBinding(now) && now[2]!=caller->binding[2])
+    restoreBinding(caller->binding);
+}
+
 CAGLESTarget *CAGLESTargetCreate(int width,int height) {
    CAGLESTarget *target;
 
@@ -269,13 +293,8 @@ CAGLESTarget *CAGLESTargetCreate(int width,int height) {
 void CAGLESTargetDestroy(CAGLESTarget *target) {
    if(target==NULL)
     return;
-   void *binding[6];
-   int (*capture)(void **) = dlsym(RTLD_DEFAULT,"CGLPDCaptureBinding");
-   void (*restore)(void *const *) = dlsym(RTLD_DEFAULT,"CGLPDRestoreBinding");
-   int saved = capture && restore && capture(binding);
+   CAGLES_KEEP_CALLER;
    deleteNames(target);
-   if(saved)
-    restore(binding);
    free(target);
 }
 

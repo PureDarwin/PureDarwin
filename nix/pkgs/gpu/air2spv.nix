@@ -26,6 +26,8 @@ stdenv.mkDerivation {
       ../../../src/Tools/airjitd/ir.c
       ../../../src/Tools/airjitd/select.h
       ../../../src/Tools/airjitd/select.c
+      ../../../src/Tools/airjitd/visibility.h
+      ../../../src/Tools/airjitd/visibility.c
       ../../../src/Tools/airjitd/vulkan
     ];
   };
@@ -39,7 +41,7 @@ stdenv.mkDerivation {
     CFLAGS="-std=gnu11 -O2 -Wall -Wno-unused-parameter -I${lib.getDev llvm}/include -I${spirv-headers}/include"
     $CC $CFLAGS $LIB main.c -o air2spv -L${lib.getLib llvm}/lib -lLLVM
     # the executor opens the loader at run time: rpath it so it is found without LD_LIBRARY_PATH
-    $CC $CFLAGS -DAIRJITD_VULKAN -I${vulkan-headers}/include $LIB vkreplay.c ../airjitd/select.c ../airjitd/vulkan/vk.c -o vkreplay \
+    $CC $CFLAGS -DAIRJITD_VULKAN -I${vulkan-headers}/include $LIB vkreplay.c ../airjitd/select.c ../airjitd/visibility.c ../airjitd/vulkan/vk.c -o vkreplay \
       -L${lib.getLib llvm}/lib -lLLVM -Wl,-rpath,${vulkan-loader}/lib -ldl -lm
     runHook postBuild
   '';

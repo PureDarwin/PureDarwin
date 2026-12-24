@@ -45,7 +45,7 @@ stdenv.mkDerivation {
       case $f in airjitd/main.c|airjitd/static_llvm_shim.c|airjitd/dump.c) continue ;; esac
       srcs="$srcs $f"
     done
-    srcs="$srcs airjitd/vulkan/vk.c pdmtl/pdmtl.c pdmtl/pdmtl_window.c pdmtl/linux/darwin.c pdmtl/demo/demo.c"
+    srcs="$srcs airjitd/vulkan/vk.c pdmtl/pdmtl.c pdmtl/argbuf.c pdmtl/pdmtl_window.c pdmtl/linux/darwin.c pdmtl/demo/demo.c"
     for f in spv translate iface air cfg a2s; do
       srcs="$srcs air2spv/$f.c"
     done

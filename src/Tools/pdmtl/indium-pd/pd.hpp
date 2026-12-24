@@ -3,6 +3,7 @@
 // airjitd's executor through pdmtl. Resources live in pdmtl's arena, encoders record PD requests
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -76,6 +77,14 @@ namespace IndiumPD {
 		std::shared_ptr<void> _backing;
 	};
 
+	class CommandBuffer;
+
+	// the last committed command buffer that uses a drawable
+	struct DrawableUse {
+		std::mutex mu;
+		std::weak_ptr<CommandBuffer> last;
+	};
+
 	class Texture: public Indium::Texture, public std::enable_shared_from_this<Texture> {
 	public:
 		Texture(std::shared_ptr<Device> device, const Indium::TextureDescriptor &desc);
@@ -130,10 +139,14 @@ namespace IndiumPD {
 		uint32_t offset() const { return _off; }
 		uint32_t totalBytes() const { return (uint32_t)_total; }
 		struct pdmtl_drawable *drawable() const { return _drawable; }
+		// which committed buffer uses the drawable, shared with views, null for ordinary textures
+		std::shared_ptr<DrawableUse> drawableUse() const { return _use; }
 		// an IOSurface the texture mirrors, null for ordinary textures
 		std::shared_ptr<SurfaceLink> surfaceLink() const { return _link; }
 		std::shared_ptr<Texture> surfaceOwner();
 		void setSurfaceLink(std::shared_ptr<SurfaceLink> link) { _link = std::move(link); }
+		// its name in argument buffers, 0 until one takes it
+		uint64_t argumentId = 0;
 
 	private:
 		std::shared_ptr<SurfaceLink> _link;
@@ -143,6 +156,7 @@ namespace IndiumPD {
 		size_t _bpr = 0;
 		bool _owned = true;
 		struct pdmtl_drawable *_drawable = nullptr;
+		std::shared_ptr<DrawableUse> _use;
 		std::shared_ptr<Texture> _parent; // a view keeps the bytes it shows alive
 		std::shared_ptr<void> _backing;
 		bool _cpuWritten = false;
@@ -181,11 +195,26 @@ namespace IndiumPD {
 		Function(std::shared_ptr<Device> device, struct pdmtl_fn *fn, const std::string &name);
 		std::shared_ptr<Indium::Device> device() override;
 		struct pdmtl_fn *fn() const { return _fn; }
+		// one whose argument buffer resources keep off the buffer indexes in taken, nullptr when this one does
+		std::shared_ptr<Function> avoiding(uint32_t taken);
 
 	private:
 		std::weak_ptr<Device> _device;
-		struct pdmtl_fn *_fn;
+		// as the library has it, and with its argument buffers flattened
+		struct pdmtl_fn *_plain, *_fn;
 	};
+
+	// a request's bindings for one stage, for the resources its argument buffers name
+	struct ArgumentSlots {
+		struct PDDrawBuffer *buffers, *highBuffers;
+		size_t lowBuffers;
+		struct PDDrawTex *textures;
+		struct PDTexLayout *layouts;
+		uint32_t *samplers;
+		const struct PDVertexLayout *vertexLayouts;
+	};
+	// on the device's thread, before the job runs: false when the function cannot run
+	bool bindArguments(struct pdmtl_fn *fn, const ArgumentSlots &to, std::vector<std::shared_ptr<void>> &keep);
 
 	class Library: public Indium::Library {
 	public:
@@ -230,7 +259,8 @@ namespace IndiumPD {
 
 	class CommandBuffer;
 
-	// one executor thread per device: committed command buffers run there in order
+	// one executor thread per device: committed command buffers run there in order, except that a queue whose
+	// next buffer waits for an event lets the other queues go on
 	class Device: public Indium::Device, public std::enable_shared_from_this<Device> {
 	public:
 		Device();
@@ -254,6 +284,8 @@ namespace IndiumPD {
 		void submit(std::shared_ptr<CommandBuffer> cb);
 		// waits for every committed command buffer
 		void waitIdle();
+		// an event got a new value: buffers that wait for one are tried again
+		static void eventSignaled();
 
 	private:
 		void run();
@@ -261,6 +293,8 @@ namespace IndiumPD {
 		std::mutex _mu;
 		std::condition_variable _cv, _idle, _poll;
 		std::deque<std::shared_ptr<CommandBuffer>> _queue;
+		// counts signals, so a buffer found waiting is only tried again after one
+		uint64_t _signals = 1;
 		bool _busy = false, _stop = false, _woken = false;
 		std::thread _worker;
 	};
@@ -270,8 +304,10 @@ namespace IndiumPD {
 		CommandQueue(std::shared_ptr<Device> device): _device(device) {}
 		std::shared_ptr<Indium::CommandBuffer> commandBuffer() override;
 		std::shared_ptr<Indium::Device> device() override { return _device.lock(); }
+		const uint64_t id = ++_count;
 
 	private:
+		static inline std::atomic<uint64_t> _count { 0 };
 		std::weak_ptr<Device> _device;
 	};
 
@@ -282,7 +318,7 @@ namespace IndiumPD {
 
 	class CommandBuffer: public Indium::CommandBuffer, public std::enable_shared_from_this<CommandBuffer> {
 	public:
-		CommandBuffer(std::shared_ptr<Device> device, std::shared_ptr<CommandQueue> queue): _device(device), _queue(queue) {}
+		CommandBuffer(std::shared_ptr<Device> device, std::shared_ptr<CommandQueue> queue): queueId(queue->id), _device(device), _queue(queue) {}
 		std::shared_ptr<Indium::RenderCommandEncoder> renderCommandEncoder(const Indium::RenderPassDescriptor &descriptor) override;
 		std::shared_ptr<Indium::BlitCommandEncoder> blitCommandEncoder() override;
 		std::shared_ptr<Indium::BlitCommandEncoder> blitCommandEncoder(const Indium::BlitPassDescriptor &descriptor) override;
@@ -298,25 +334,49 @@ namespace IndiumPD {
 		std::shared_ptr<Indium::Device> device() override { return _device.lock(); }
 
 		void add(Job job) { _jobs.push_back(std::move(job)); }
+		// f runs on the device's thread once the jobs have, false when they already did
+		bool afterJobs(Job f);
+		// the jobs added after this one run once ready says so, see Device::eventSignaled
+		void addWait(std::function<bool()> ready) { _waits.push_back({ _jobs.size(), std::move(ready) }); }
 		void keepResource(const std::shared_ptr<void> &resource) { if (resource) _resources.insert(resource); }
 		// a texture the jobs use: one backed by a surface takes the surface's contents when the buffer runs
 		void keepResource(const std::shared_ptr<Texture> &texture);
 		// a surface-backed texture this command buffer renders into, copied back to its surface once it ran
 		void noteSurfaceWrite(std::shared_ptr<Texture> texture);
-		// on the device's thread
-		void execute();
+		// on the device's thread, false when it stopped at a wait and has to be called again
+		bool execute();
+		const uint64_t queueId;
+		// the device's signal count when it last stopped at a wait
+		uint64_t blockedAt = 0;
+		// copies what the jobs so far rendered into surfaces back to them
+		void pushSurfaces();
+		// host times in seconds, 0 until the step they belong to is over
+		std::atomic<double> kernelStart { 0 }, kernelEnd { 0 }, gpuStart { 0 }, gpuEnd { 0 };
 
 	private:
 		std::vector<std::shared_ptr<Texture>> _surfaceWrites, _surfaceUses;
+		std::unordered_set<std::shared_ptr<DrawableUse>> _drawableUses;
 		std::weak_ptr<Device> _device;
 		std::weak_ptr<CommandQueue> _queue;
-		std::vector<Job> _jobs;
+		struct Wait {
+			size_t job;
+			std::function<bool()> ready;
+			bool readyAtStart = false;
+		};
+		void pullSurfaces();
+		void noteDrawable(const std::shared_ptr<Texture> &texture);
+
+		std::vector<Job> _jobs, _afterJobs;
+		std::vector<Wait> _waits;
+		size_t _nextJob = 0, _nextWait = 0;
+		bool _started = false;
 		std::unordered_set<std::shared_ptr<void>> _resources;
 		std::vector<std::shared_ptr<Indium::Drawable>> _present;
 		std::vector<Handler> _scheduled, _completed;
+		double _committed = 0, _start = 0;
 		std::mutex _mu;
 		std::condition_variable _cv;
-		bool _done = false;
+		bool _done = false, _jobsDone = false, _surfacesStale = false;
 	};
 
 	// INDIUM_PD_PROFILE=1: once a second, frames and where their time went (jobs by part, waits, presents)
@@ -342,7 +402,7 @@ namespace IndiumPD {
 		Drawable(std::shared_ptr<Device> device, struct pdmtl_drawable *drawable, std::shared_ptr<Flight> flight = nullptr);
 		~Drawable() override;
 		std::shared_ptr<Indium::Texture> texture() override { return _texture; }
-		// on the device's thread when a command buffer presents it, else right away
+		// right away, on the device's thread when a command buffer presents it. presentAfterUse waits for the work
 		void present() override;
 		bool presented() const { return _presented; }
 

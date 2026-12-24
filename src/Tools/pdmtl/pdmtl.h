@@ -52,6 +52,31 @@ struct pdmtl_constant_info {
 
 unsigned pdmtl_fn_constants(const struct pdmtl_fn *fn, struct pdmtl_constant_info *out, unsigned max);
 
+// one resource a function reads out of an argument buffer: the 8 bytes at off of the buffer bound at buffer name
+// what the executor has to bind at slot. A ref may read a buffer an earlier ref bound
+enum { PDMTL_ARG_BUFFER, PDMTL_ARG_TEXTURE, PDMTL_ARG_SAMPLER, PDMTL_ARG_CONSTANT };
+#define PD_ARGREFS 48
+
+struct pdmtl_argref {
+  uint8_t kind, buffer, slot;
+  uint32_t off;
+};
+
+// a copy of fn whose argument buffer resources are ordinary parameters, or fn itself when it reads none. taken has a
+// bit for each buffer index they must not get
+struct pdmtl_fn *pdmtl_fn_flatten(struct pdmtl_fn *fn, uint32_t taken);
+// fn's refs in the order to resolve them, -1 when it reads an argument buffer in a way the executor cannot follow
+int pdmtl_fn_argrefs(const struct pdmtl_fn *fn, const struct pdmtl_argref **refs);
+
+// a member of an argument buffer struct: kind PDMTL_ARG_*, its index, byte offset, element size, array length or 0
+struct pdmtl_argmember {
+  int kind;
+  uint32_t index, off, size, count;
+};
+
+unsigned pdmtl_fn_argmembers(const struct pdmtl_fn *fn, unsigned buffer, struct pdmtl_argmember *out, unsigned max,
+                             uint32_t *size, uint32_t *align);
+
 // dispatchThreads:threadsPerThreadgroup: with buffers at [[buffer(i)]], 0 or a daemon error
 int pdmtl_dispatch_threads(struct pdmtl_fn *fn, const struct pdmtl_buf *bufs, unsigned nbufs, const uint64_t grid[3],
                            const uint64_t tpg[3]);
@@ -108,6 +133,9 @@ void pdmtl_fill_depth(const struct PDDrawTex *t, float depth, unsigned stencil, 
 // shared buffers use page faults or content hashes, and a sync comes before reading GPU-written bytes
 void pdmtl_resident(int on);
 void pdmtl_dirty(uint32_t off, uint32_t len);
+// a new range that reads as zero: 0 when the caller has to clear it, else pdmtl_zero_fill before the CPU uses it
+int pdmtl_zero(uint32_t off, uint32_t len);
+void pdmtl_zero_fill(uint32_t off, uint32_t len);
 // managed buffers upload ranges reported by didModifyRange:
 void pdmtl_managed(uint32_t off, uint32_t len, int on);
 void pdmtl_modified(uint32_t off, uint32_t len);
@@ -115,9 +143,17 @@ void pdmtl_sync(uint32_t off, uint32_t len);
 void pdmtl_sync_all(void);
 // the end of a command buffer: its batch is submitted, and buffers the GPU wrote come back
 void pdmtl_finish(void);
+// visibility results: 8 bytes at arena offset off, the samples that pass in the draws run while the result is in use
+// (id 0: none). Written when the range is synced, bound by a later job, or at pdmtl_finish
+uint32_t pdmtl_visibility_begin(uint32_t off, unsigned samples);
+void pdmtl_visibility_use(uint32_t id, int exact);
+void pdmtl_visibility_end(uint32_t id);
 
 // levels 1 and up from level 0 by a 2x2 box filter, every slice (generateMipmapsForTexture)
 struct PDTexLayout;
+struct PDTexRegion;
+// a copy between two textures without leaving the GPU, 0 when the caller has to do it in memory
+int pdmtl_copy_texture(const struct PDTexRegion *src, const struct PDTexRegion *dst, uint32_t w, uint32_t h);
 void pdmtl_generate_mipmaps(const struct PDDrawTex *t, const struct PDTexLayout *l);
 
 #endif

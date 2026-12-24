@@ -5,6 +5,9 @@
 
 typedef uint32_t CAContextID;
 
+// an option other projects pass as "ignore", filters over a hosted layer are never applied here
+extern NSString *const kCAContextCIFilterBehavior;
+
 @interface CAContext : NSObject
 
 + (instancetype)remoteContextWithOptions:(NSDictionary *)options;

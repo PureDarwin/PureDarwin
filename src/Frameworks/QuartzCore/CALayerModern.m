@@ -251,3 +251,11 @@ static void PDResizeAxis(CGFloat delta, BOOL minFlexible, BOOL sizeFlexible, BOO
 }
 
 @end
+
+// the compiler leaves out a protocol that no class here adopts, an app that looks it up by name would find nothing
+__attribute__((used)) static void keepProtocols(void)
+{
+    Protocol *const protocols[] = { @protocol(CALayerDelegate) };
+
+    (void)protocols;
+}

@@ -27,7 +27,7 @@
 
 @property(nonatomic, assign) id<CAMetalDisplayLinkDelegate> delegate;
 @property(nonatomic) CAFrameRateRange preferredFrameRateRange;
-@property(nonatomic) NSInteger preferredFrameLatency;
+@property(nonatomic) float preferredFrameLatency;
 @property(getter=isPaused, nonatomic) BOOL paused;
 
 @end

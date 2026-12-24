@@ -6,6 +6,7 @@
 #import <Foundation/NSArray.h>
 #import <OpenGL/gl.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>
 #include <dispatch/dispatch.h>
@@ -24,7 +25,37 @@
 static CALayerContext *liveContexts[MAX_LIVE_CONTEXTS];
 static os_unfair_lock liveContextsLock=OS_UNFAIR_LOCK_INIT;
 
+// a surface shown under this layer changed since it was last drawn
+BOOL CALayerTreeHasNewSurface(CALayer *layer) __attribute__((visibility("hidden")));
+
 @implementation CALayerContext
+
+// Metal calls this on its own thread when the GPU's work reached surfaces. A client sets a surface as contents as soon
+// as it committed that work, so a frame may have been drawn without it
++(void)_surfacesWritten {
+   static atomic_bool scheduled;
+
+   if(atomic_exchange(&scheduled,true))
+    return;
+   dispatch_async(dispatch_get_main_queue(),^{
+    CALayerContext *contexts[MAX_LIVE_CONTEXTS];
+    int count=0;
+
+    atomic_store(&scheduled,false);
+    os_unfair_lock_lock(&liveContextsLock);
+    for(int i=0;i<MAX_LIVE_CONTEXTS;i++)
+     if(liveContexts[i]!=nil)
+      contexts[count++]=[liveContexts[i] retain];
+    os_unfair_lock_unlock(&liveContextsLock);
+    @autoreleasepool {
+     for(int i=0;i<count;i++){
+      if(CALayerTreeHasNewSurface(contexts[i]->_layer) && [contexts[i]->_delegate respondsToSelector:@selector(layerContextNeedsDisplay:)])
+       [contexts[i]->_delegate performSelector:@selector(layerContextNeedsDisplay:) withObject:contexts[i]];
+      [contexts[i] release];
+     }
+    }
+   });
+}
 
 +(void)_transactionCommitted {
    CALayerContext *contexts[MAX_LIVE_CONTEXTS];
@@ -216,6 +247,9 @@ static void prepareLayerTree(CALayer *layer) {
     [_renderer render];
     return;
    }
+   // an app that made its own context current once draws into it after this
+   CGLContextObj previous=CGLGetCurrentContext();
+
    CGLSetCurrentContext(_glContext);
 
    glEnable(GL_DEPTH_TEST);
@@ -249,6 +283,8 @@ static void prepareLayerTree(CALayer *layer) {
    [self assignTextureIdsToLayerTree:layer];
    
    [_renderer render];
+   if(previous!=_glContext)
+    CGLSetCurrentContext(previous);
    }
 }
 
@@ -335,8 +371,6 @@ static void releasePixels(void *info,const void *data,size_t size){
 
    if(width==0 || height==0)
     return NULL;
-   if(!_usesES)
-    CGLSetCurrentContext(_glContext);
    pixels=malloc(row*height);
    flipped=malloc(row*height);
    if(pixels==NULL || flipped==NULL){
@@ -359,8 +393,13 @@ static void releasePixels(void *info,const void *data,size_t size){
     }
    }
    else {
+    CGLContextObj previous=CGLGetCurrentContext();
+
+    CGLSetCurrentContext(_glContext);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
     glReadPixels(0,0,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+    if(previous!=_glContext)
+     CGLSetCurrentContext(previous);
    }
    for(size_t y=0;y<height;y++)
     memcpy(flipped+y*row,pixels+(_usesES ? y : height-1-y)*row,row);

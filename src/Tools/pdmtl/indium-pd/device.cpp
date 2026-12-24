@@ -6,6 +6,8 @@
 #include <indium/pd-sync.hpp>
 
 #include <algorithm>
+#include <unordered_map>
+#include <string>
 #include <mutex>
 #include <cstdio>
 #include <cstdlib>
@@ -48,7 +50,10 @@ namespace Indium {
 	size_t Texture::bufferOffset() const { return 0; }
 	size_t Texture::bufferBytesPerRow() const { return 0; }
 
-	static const size_t arenaBytes = (size_t)3 << 30;
+	// every resource has its bytes in here, at offsets of 32 bits. The windows' images come out of windowBytes, 20 MB for
+	// one of 1280x800, an app with many windows (Steam) ran out of 64 MB. Only what is written takes memory
+	static const size_t windowBytes = (size_t)576 << 20;
+	static const size_t arenaBytes = ((size_t)4 << 30) - ((size_t)1 << 20);
 
 	// Metal loads into every process that links it (Wine's Mac driver, to list GPUs): the arena, the Vulkan executor
 	// and its fault handling start with the first resource or queue, as a Mac device costs nothing until used
@@ -66,7 +71,7 @@ namespace Indium {
 			fprintf(stderr, "indium-pd: no memory for the arena\n");
 			abort();
 		}
-		IndiumPD::heap.init(arenaBytes - ((size_t)64 << 20));
+		IndiumPD::heap.init(arenaBytes - windowBytes);
 
 		// a window system's extensions mean presenting, which is always through the executor's Vulkan device
 		if (count) {
@@ -134,6 +139,16 @@ namespace IndiumPD {
 			return off;
 		}
 		fprintf(stderr, "indium-pd: arena full (%zu bytes wanted)\n", size);
+		// what fills it, the sizes that take the most first
+		std::map<uint32_t, uint32_t> sizes;
+		for (auto &u: _used)
+			sizes[u.second]++;
+		for (int k = 0; k < 12 && !sizes.empty(); k++) {
+			auto most = std::max_element(sizes.begin(), sizes.end(),
+			                             [](const auto &a, const auto &b) { return (uint64_t)a.first * a.second < (uint64_t)b.first * b.second; });
+			fprintf(stderr, "indium-pd:   %u of %u bytes\n", most->second, most->first);
+			sizes.erase(most);
+		}
 		abort();
 	}
 
@@ -324,9 +339,12 @@ namespace IndiumPD {
 
 		_off = heap.alloc(total);
 		_total = total;
-		memset(pdmtl_arena() + _off, 0, total);
 		// bytes a texture freed before may still sit on the GPU
 		pdmtl_dirty(_off, (uint32_t)total);
+		// a small one is cleared at once, a row of texels is bound as a buffer
+		if (total < 65536 || desc.textureType == Indium::TextureType::eTextureBuffer || desc.textureType == Indium::TextureType::e1D ||
+		    !pdmtl_zero(_off, (uint32_t)total))
+			memset(pdmtl_arena() + _off, 0, total);
 	}
 
 	Texture::Texture(std::shared_ptr<Device> device, const Indium::TextureDescriptor &desc, uint32_t off, std::shared_ptr<void> backing,
@@ -337,7 +355,8 @@ namespace IndiumPD {
 			pdmtl_dirty(_off, (uint32_t)_total);
 	}
 
-	Texture::Texture(std::shared_ptr<Device> device, struct pdmtl_drawable *drawable): _device(device), _owned(false), _drawable(drawable) {
+	Texture::Texture(std::shared_ptr<Device> device, struct pdmtl_drawable *drawable)
+	    : _device(device), _owned(false), _drawable(drawable), _use(std::make_shared<DrawableUse>()) {
 		// format 18: an sRGB swapchain (pdmtl_window_set_srgb)
 		_desc = Indium::TextureDescriptor::texture2DDescriptor(drawable->texture.fmt == 18 ? Indium::PixelFormat::BGRA8Unorm_sRGB :
 		                                                       Indium::PixelFormat::BGRA8Unorm, drawable->texture.w,
@@ -360,6 +379,7 @@ namespace IndiumPD {
 	}
 
 	uint8_t *Texture::bytes() const {
+		pdmtl_zero_fill(_off, (uint32_t)_total);
 		return pdmtl_arena() + _off;
 	}
 
@@ -431,7 +451,7 @@ namespace IndiumPD {
 
 	Texture::Texture(std::shared_ptr<Texture> parent, Indium::PixelFormat format, Indium::TextureType type, size_t level0,
 	                 size_t levelCount, size_t slice0, size_t sliceCount, const Indium::TextureSwizzleChannels &swizzle)
-	    : _device(parent->_device), _desc(parent->_desc), _owned(false), _drawable(parent->_drawable), _parent(parent) {
+	    : _device(parent->_device), _desc(parent->_desc), _owned(false), _drawable(parent->_drawable), _use(parent->_use), _parent(parent) {
 		_desc.pixelFormat = format, _desc.textureType = type, _desc.swizzle = swizzle;
 		_desc.width = mipDim(parent->_desc.width, level0), _desc.height = mipDim(parent->_desc.height, level0);
 		_desc.mipmapLevelCount = levelCount;
@@ -529,6 +549,9 @@ namespace IndiumPD {
 		         (d.magFilter == Indium::SamplerMinMagFilter::Linear ? 4u : 0) | (uint32_t)d.sAddressMode << 8 |
 		         (uint32_t)d.tAddressMode << 12 | (uint32_t)d.rAddressMode << 16 | (uint32_t)d.mipFilter << 4 |
 		         (d.normalizedCoordinates ? 0x80000000u : 0) | PD_SAMP_VALID;
+		// Never, the default, is a sampler without a compare function
+		if (d.compareFunction != Indium::CompareFunction::Never)
+			_flags |= ((uint32_t)d.compareFunction + 1) << 20;
 		if (getenv("PD_INDIUM_TRACE")) {
 			static int shown;
 
@@ -559,8 +582,22 @@ namespace IndiumPD {
 		       (o->writeMask & 0xff) << 20;
 	}
 
-	Function::Function(std::shared_ptr<Device> device, struct pdmtl_fn *fn, const std::string &name): _device(device), _fn(fn) {
+	Function::Function(std::shared_ptr<Device> device, struct pdmtl_fn *fn, const std::string &name)
+		: _device(device), _plain(fn), _fn(pdmtl_fn_flatten(fn, 0)) {
 		_name = name;
+	}
+
+	std::shared_ptr<Function> Function::avoiding(uint32_t taken) {
+		const struct pdmtl_argref *r;
+		bool clash = false;
+
+		for (int i = 0, n = pdmtl_fn_argrefs(_fn, &r); i < n; i++)
+			clash |= r[i].kind == PDMTL_ARG_BUFFER && (taken >> r[i].slot & 1);
+		if (!clash)
+			return nullptr;
+		auto other = std::make_shared<Function>(*this);
+		other->_fn = pdmtl_fn_flatten(_plain, taken);
+		return other;
 	}
 
 	std::shared_ptr<Indium::Device> Function::device() {
@@ -627,6 +664,19 @@ namespace IndiumPD {
 	RenderPipelineState::RenderPipelineState(std::shared_ptr<Device> device, const Indium::RenderPipelineDescriptor &desc)
 		: _device(device), _desc(desc) {
 		_maxTotalThreadsPerThreadgroup = 1024;
+
+		// only here is it known which buffers vertex fetch reads
+		uint32_t taken = 0;
+		if (desc.vertexDescriptor) {
+			for (auto &a: desc.vertexDescriptor->attributes)
+				taken |= a.second.bufferIndex < PD_METAL_BUFS ? 1u << a.second.bufferIndex : 0;
+			for (auto &l: desc.vertexDescriptor->layouts)
+				taken |= l.first < PD_METAL_BUFS ? 1u << l.first : 0;
+		}
+		auto f = std::dynamic_pointer_cast<Function>(desc.vertexFunction);
+		auto other = f && taken ? f->avoiding(taken) : nullptr;
+		if (other)
+			_desc.vertexFunction = other;
 	}
 
 	std::shared_ptr<Indium::Device> RenderPipelineState::device() {
@@ -673,17 +723,38 @@ namespace IndiumPD {
 		return cached;
 	}
 
+	static std::mutex devicesLock;
+	static std::vector<Device *> devices;
+
 	Device::Device() {
+		{
+			std::lock_guard<std::mutex> lock(devicesLock);
+			devices.push_back(this);
+		}
 		_worker = std::thread([this] { run(); });
 	}
 
 	Device::~Device() {
+		{
+			std::lock_guard<std::mutex> lock(devicesLock);
+			devices.erase(std::find(devices.begin(), devices.end(), this));
+		}
 		{
 			std::lock_guard<std::mutex> lock(_mu);
 			_stop = true;
 		}
 		_cv.notify_all();
 		_worker.join();
+	}
+
+	void Device::eventSignaled() {
+		std::lock_guard<std::mutex> all(devicesLock);
+
+		for (auto *d: devices) {
+			std::lock_guard<std::mutex> lock(d->_mu);
+			d->_signals++;
+			d->_cv.notify_all();
+		}
 	}
 
 	std::shared_ptr<Indium::CommandQueue> Device::newCommandQueue() {
@@ -693,7 +764,8 @@ namespace IndiumPD {
 
 	std::shared_ptr<Indium::RenderPipelineState> Device::newRenderPipelineState(const Indium::RenderPipelineDescriptor &desc) {
 		Indium::ensureStarted();
-		if (!desc.vertexFunction || !desc.fragmentFunction)
+		// without a fragment function only depth, stencil and visibility results are written
+		if (!desc.vertexFunction)
 			return nullptr;
 		return std::make_shared<RenderPipelineState>(shared_from_this(), desc);
 	}
@@ -739,10 +811,26 @@ namespace IndiumPD {
 
 	std::shared_ptr<Indium::Library> Device::newLibrary(const void *data, size_t length) {
 		Indium::ensureStarted();
+		// a library's functions stay in the arena, pipelines and queued jobs name them there. A program that loads the
+		// same one again and again (FNA after a failed link, every frame) gets the first
+		static std::mutex lock;
+		static std::unordered_map<std::string, struct pdmtl_lib *> loaded;
+		std::lock_guard<std::mutex> guard(lock);
+		std::string key;
+
+		if (length <= (1u << 20)) {
+			key.assign((const char *)data, length);
+			auto it = loaded.find(key);
+			if (it != loaded.end())
+				return std::make_shared<Library>(shared_from_this(), it->second);
+		}
+
 		struct pdmtl_lib *lib = pdmtl_lib_load_data(data, length);
 
 		if (!lib)
 			return nullptr;
+		if (!key.empty())
+			loaded.emplace(std::move(key), lib);
 		return std::make_shared<Library>(shared_from_this(), lib);
 	}
 
@@ -802,16 +890,38 @@ namespace IndiumPD {
 
 	void Device::run() {
 		std::unique_lock<std::mutex> lock(_mu);
+		// the oldest buffer whose queue does not wait for an event
+		auto next = [this] {
+			std::unordered_set<uint64_t> waiting;
+
+			for (auto it = _queue.begin(); it != _queue.end(); ++it) {
+				if (waiting.count((*it)->queueId))
+					continue;
+				if ((*it)->blockedAt != _signals)
+					return it;
+				waiting.insert((*it)->queueId);
+			}
+			return _queue.end();
+		};
 
 		for (;;) {
-			_cv.wait(lock, [this] { return _stop || !_queue.empty(); });
-			if (_queue.empty())
+			_cv.wait(lock, [&] { return _stop || next() != _queue.end(); });
+			auto it = next();
+			// only at the end: what is left waits for a signal nobody can send any more
+			if (it == _queue.end())
 				break;
-			auto cb = std::move(_queue.front());
-			_queue.pop_front();
+			auto cb = *it;
+			uint64_t signals = _signals;
+			size_t index = it - _queue.begin();
 			_busy = true;
 			lock.unlock();
-			cb->execute();
+			bool done = cb->execute();
+			lock.lock();
+			if (done)
+				_queue.erase(_queue.begin() + index);
+			else
+				cb->blockedAt = signals;
+			lock.unlock();
 			cb.reset();
 			lock.lock();
 			_busy = false;

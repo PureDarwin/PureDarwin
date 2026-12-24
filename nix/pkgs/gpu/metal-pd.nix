@@ -24,7 +24,7 @@
 , targetTriple ? "x86_64-apple-darwin20.4"
 }:
 
-# metal-window and Indium's tests (see metal-window.nix and indium-pd.nix) on PureDarwin's own userland: airjitd's executor with the Vulkan backend, PD libSystem/libc++/libLLVM and the vulkan loader,
+# metal-window and Indium's tests (see metal-window.nix and indium-pd.nix) on PureDarwin's own userland: airjitd's executor with the Vulkan backend, PD libSystem/libc++/libLLVMDrivers and the vulkan loader,
 # windows from GLFW on Xorg. Run them as metal-pd window|cube|lighting|... [--cpu|--copy|--lavapipe] [args]
 let
   sdk = "${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
@@ -66,7 +66,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 \
       -L${libSystem}/usr/lib -L${libcxxDylib}/usr/lib -L${libcxxabiDylib}/usr/lib -L${llvm}/usr/lib \
       -L${vulkanLoader}/usr/lib -F${iokit}/System/Library/Frameworks -L${corefoundation}/usr/lib -L${glfw}/usr/lib -L${mesa}/usr/lib -L${spirvCross}/usr/lib"
-    LIBS="-lEGL -lGL -lspirv-cross-c-shared -lglfw -lLLVM-21 -lvulkan -framework IOKit -lCoreFoundation -lc++ -lc++abi -lSystem"
+    LIBS="-lEGL -lGL -lspirv-cross-c-shared -lglfw -lLLVMDrivers -lvulkan -framework IOKit -lCoreFoundation -lc++ -lc++abi -lSystem"
 
     # PD libSystem exports dispatch_apply but not dispatch_apply_f (an export-list gap)
     cat > pd_apply_f.c <<'EOF'
@@ -78,7 +78,7 @@ stdenv.mkDerivation {
     EOF
 
     objs=""
-    for f in airjitd/*.c airjitd/llvm/*.c airjitd/vulkan/vk.c airjitd/opengl/*.c pdmtl/pdmtl.c pdmtl/pdmtl_window.c pd_apply_f.c \
+    for f in airjitd/*.c airjitd/llvm/*.c airjitd/vulkan/vk.c airjitd/opengl/*.c pdmtl/pdmtl.c pdmtl/argbuf.c pdmtl/pdmtl_window.c pd_apply_f.c \
              air2spv/spv.c air2spv/translate.c air2spv/iface.c air2spv/air.c air2spv/cfg.c air2spv/a2s.c; do
       case $f in airjitd/main.c|airjitd/static_llvm_shim.c|airjitd/dump.c) continue ;; esac
       o=$(echo "$f" | tr / _); o=''${o%.c}.o

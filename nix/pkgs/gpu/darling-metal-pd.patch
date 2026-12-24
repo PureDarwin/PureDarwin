@@ -2962,11 +2962,16 @@
  #endif // _METAL_MTLDRAWABLEINTERNAL_H_
 --- a/src/Metal/MTLDrawable.mm
 +++ b/src/Metal/MTLDrawable.mm
-@@ -3,55 +3,101 @@
+@@ -3,55 +3,110 @@
  
  #import <Metal/MTLDrawableInternal.h>
  #import <Metal/stubs.h>
 +#include <mach/mach_time.h>
++#include <functional>
++
++namespace IndiumPD {
++	void presentAfterUse(std::shared_ptr<Indium::Drawable> drawable, std::function<void()> shown);
++};
  
  @implementation MTLDrawableInternal
  
@@ -3036,8 +3041,13 @@
  
  - (void)present
  {
- 	_drawable->present();
-+	[self didPresent];
+-	_drawable->present();
++	MTLDrawableInternal* d = [self retain];
++
++	IndiumPD::presentAfterUse(_drawable, [d] {
++		[d didPresent];
++		[d release];
++	});
  }
  
 +// presented as soon as possible: the swapchain shows each image in order

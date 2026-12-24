@@ -50,7 +50,7 @@ stdenv.mkDerivation {
     INC="-Ipdmtl/linux -Iairjitd -Ipdmtl -I${lib.getDev llvm}/include -I${vulkan-headers}/include \
       -I${spirv-headers}/include -I${lib.getDev glfw}/include -I${lib.getDev libGL}/include -I${lib.getDev spirv-cross}/include"
     objs=""
-    for f in airjitd/*.c airjitd/llvm/*.c airjitd/vulkan/vk.c airjitd/opengl/*.c pdmtl/pdmtl.c pdmtl/pdmtl_window.c pdmtl/linux/darwin.c \
+    for f in airjitd/*.c airjitd/llvm/*.c airjitd/vulkan/vk.c airjitd/opengl/*.c pdmtl/pdmtl.c pdmtl/argbuf.c pdmtl/pdmtl_window.c pdmtl/linux/darwin.c \
              air2spv/spv.c air2spv/translate.c air2spv/iface.c air2spv/air.c air2spv/cfg.c air2spv/a2s.c; do
       case $f in airjitd/main.c|airjitd/static_llvm_shim.c|airjitd/dump.c) continue ;; esac
       o=$(echo "$f" | tr / _); o=''${o%.c}.o

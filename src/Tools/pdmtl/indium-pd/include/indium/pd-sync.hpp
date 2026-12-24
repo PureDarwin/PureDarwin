@@ -34,10 +34,13 @@ namespace IndiumPD {
 	size_t textureStorageSize(const Indium::TextureDescriptor &descriptor);
 
 	// a texture whose bytes follow memory outside the arena, an IOSurface: pull copies it in before the texture is
-	// used and says whether it did, push copies the texture out after a command buffer rendered into it
+	// used and says whether it did, push copies the texture out after a command buffer rendered into it, begin is
+	// called when that buffer is committed and end when its work is done, a buffer that waits for an event pushes earlier too
 	struct SurfaceLink {
+		std::function<void()> begin;
 		std::function<bool(uint8_t *bytes, size_t bytesPerRow)> pull;
 		std::function<void(const uint8_t *bytes, size_t bytesPerRow)> push;
+		std::function<void()> end;
 	};
 	bool linkSurface(std::shared_ptr<Indium::Texture> texture, std::shared_ptr<SurfaceLink> link);
 	size_t tightRowBytes(Indium::PixelFormat format, size_t width);

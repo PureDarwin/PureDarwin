@@ -52,6 +52,16 @@ static NSString *const source = @
   "  return tex.sample(nearest, in.uv);\n"
   "}\n"
   "\n"
+  // SPIRV-Cross writes gl_ClipDistance this way
+  "struct COut { float4 position [[position]]; float clip [[clip_distance]] [1]; float clip0 [[user(clip0)]]; };\n"
+  "vertex COut clip_vertex(uint vid [[vertex_id]], constant float4 *pos [[buffer(0)]]) {\n"
+  "  COut o = {};\n"
+  "  o.position = pos[vid];\n"
+  "  o.clip[0] = pos[vid].x;\n"
+  "  o.clip0 = o.clip[0];\n"
+  "  return o;\n"
+  "}\n"
+  "\n"
   "constant uint fc_count [[function_constant(0)]];\n"
   "constant bool fc_flag [[function_constant(1)]];\n"
   "constant uint fc_used = is_function_constant_defined(fc_count) ? fc_count : 7;\n"
@@ -290,8 +300,8 @@ int main(void) {
     printf("compiled in %.0f ms, functions: %s\n", (now() - t) * 1000,
            [[library.functionNames componentsJoinedByString:@" "] UTF8String]);
 
-    if (library.functionNames.count != 6) {
-      printf("functionNames: %lu names, want 6\n", (unsigned long)library.functionNames.count);
+    if (library.functionNames.count != 7) {
+      printf("functionNames: %lu names, want 7\n", (unsigned long)library.functionNames.count);
       fails++;
     }
 

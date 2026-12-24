@@ -1,7 +1,10 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // pdmtl over airjitd: one arena stands in for the bridge, jobs go through pd_exec_* (Vulkan when
 // AIRJITD_VULKAN=1 and the executor takes the job, otherwise the CPU JIT)
+// memmem
+#define _GNU_SOURCE
 #include "pdmtl.h"
+#include "visibility.h"
 
 #include <sys/mman.h>
 #include <dlfcn.h>
@@ -26,6 +29,8 @@
 #include "vulkan/vk.h"
 #endif
 
+#include "argbuf.h"
+
 #include <llvm-c/BitReader.h>
 #include <llvm-c/BitWriter.h>
 #include <llvm-c/Core.h>
@@ -34,6 +39,8 @@
 struct pdmtl_fn {
   char name[96];
   uint32_t id, off, size;
+  struct pdmtl_argref *refs;
+  int nrefs;
 };
 
 struct pdmtl_lib {
@@ -537,16 +544,85 @@ static void uncast_init_stores(LLVMModuleRef mod) {
   }
 }
 
-struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_constant *c, unsigned nc) {
+static LLVMModuleRef fn_module(const struct pdmtl_fn *fn, LLVMContextRef ctx) {
   size_t nl = strlen(fn->name) + 1;
-  const uint8_t *bc = arena + fn->off + 6 + nl;
-  size_t bclen = fn->size - 6 - nl;
-  LLVMContextRef ctx = LLVMContextCreate();
-  LLVMMemoryBufferRef buf = LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)bc, bclen, fn->name);
+  LLVMMemoryBufferRef buf =
+      LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)arena + fn->off + 6 + nl, fn->size - 6 - nl, fn->name);
   LLVMModuleRef mod = 0;
+
+  return LLVMParseBitcodeInContext2(ctx, buf, &mod) ? 0 : mod;
+}
+
+// a function like fn with mod as its code
+static struct pdmtl_fn *fn_from_module(const struct pdmtl_fn *fn, LLVMModuleRef mod, const char *what) {
+  struct pdmtl_fn *out = calloc(1, sizeof(*out));
+  LLVMMemoryBufferRef w = LLVMWriteBitcodeToMemoryBuffer(mod);
+  size_t nl = strlen(fn->name) + 1, wl = LLVMGetBufferSize(w);
+
+  snprintf(out->name, sizeof(out->name), "%s", fn->name);
+  out->id = next_id++;
+  out->size = (uint32_t)(6 + nl + wl);
+  out->off = alloc(out->size, what);
+  memcpy(arena + out->off, arena + fn->off, 6 + nl);
+  memcpy(arena + out->off + 6 + nl, LLVMGetBufferStart(w), wl);
+  LLVMDisposeMemoryBuffer(w);
+  return out;
+}
+
+struct pdmtl_fn *pdmtl_fn_flatten(struct pdmtl_fn *fn, uint32_t taken) {
+  struct pdmtl_argref refs[PD_ARGREFS];
+  struct pdmtl_fn *out = fn;
+  LLVMContextRef ctx;
+  LLVMModuleRef mod;
+  char err[160] = "";
+  int n;
+
+  // only a shader with a struct of resources names this kind of parameter
+  if (fn->nrefs || !memmem(arena + fn->off, fn->size, "air.indirect_buffer", 19))
+    return fn;
+  ctx = LLVMContextCreate();
+  if ((mod = fn_module(fn, ctx))) {
+    if ((n = pd_argbuf_flatten(mod, fn->name, taken, refs, err, sizeof(err))) < 0) {
+      fprintf(stderr, "pdmtl: %s: %s, its draws are skipped\n", fn->name, err);
+      out = calloc(1, sizeof(*out));
+      *out = *fn, out->nrefs = -1;
+    } else if (n) {
+      out = fn_from_module(fn, mod, "argument buffers");
+      out->refs = malloc((size_t)n * sizeof(*refs)), out->nrefs = n;
+      memcpy(out->refs, refs, (size_t)n * sizeof(*refs));
+    }
+    LLVMDisposeModule(mod);
+  }
+  LLVMContextDispose(ctx);
+  return out;
+}
+
+int pdmtl_fn_argrefs(const struct pdmtl_fn *fn, const struct pdmtl_argref **refs) {
+  *refs = fn->refs;
+  return fn->nrefs;
+}
+
+unsigned pdmtl_fn_argmembers(const struct pdmtl_fn *fn, unsigned buffer, struct pdmtl_argmember *out, unsigned max,
+                             uint32_t *size, uint32_t *align) {
+  LLVMContextRef ctx = LLVMContextCreate();
+  LLVMModuleRef mod = fn_module(fn, ctx);
+  unsigned n = 0;
+
+  *size = *align = 0;
+  if (mod) {
+    n = pd_argbuf_members(mod, fn->name, buffer, out, max, size, align);
+    LLVMDisposeModule(mod);
+  }
+  LLVMContextDispose(ctx);
+  return n;
+}
+
+struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_constant *c, unsigned nc) {
+  LLVMContextRef ctx = LLVMContextCreate();
+  LLVMModuleRef mod = fn_module(fn, ctx);
   struct pdmtl_fn *out = fn;
 
-  if (LLVMParseBitcodeInContext2(ctx, buf, &mod)) {
+  if (!mod) {
     LLVMContextDispose(ctx);
     return fn;
   }
@@ -615,17 +691,7 @@ struct pdmtl_fn *pdmtl_fn_specialize(struct pdmtl_fn *fn, const struct pdmtl_con
       LLVMGetArrayLength2(LLVMGlobalGetValueType(ctors)))
     fprintf(stderr, "pdmtl: %s keeps static initialisers the executor does not run\n", fn->name);
 
-  LLVMMemoryBufferRef w = LLVMWriteBitcodeToMemoryBuffer(mod);
-  size_t wl = LLVMGetBufferSize(w);
-
-  out = calloc(1, sizeof(*out));
-  snprintf(out->name, sizeof(out->name), "%s", fn->name);
-  out->id = next_id++;
-  out->size = (uint32_t)(6 + nl + wl);
-  out->off = alloc(out->size, "function specialization");
-  memcpy(arena + out->off, arena + fn->off, 6 + nl);
-  memcpy(arena + out->off + 6 + nl, LLVMGetBufferStart(w), wl);
-  LLVMDisposeMemoryBuffer(w);
+  out = fn_from_module(fn, mod, "function specialization");
 done:
   LLVMDisposeModule(mod);
   LLVMContextDispose(ctx);
@@ -633,14 +699,11 @@ done:
 }
 
 unsigned pdmtl_fn_constants(const struct pdmtl_fn *fn, struct pdmtl_constant_info *out, unsigned max) {
-  size_t nl = strlen(fn->name) + 1;
   LLVMContextRef ctx = LLVMContextCreate();
-  LLVMMemoryBufferRef buf =
-      LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)arena + fn->off + 6 + nl, fn->size - 6 - nl, fn->name);
-  LLVMModuleRef mod = 0;
+  LLVMModuleRef mod = fn_module(fn, ctx);
   unsigned n = 0;
 
-  if (!LLVMParseBitcodeInContext2(ctx, buf, &mod)) {
+  if (mod) {
     unsigned nfc = LLVMGetNamedMetadataNumOperands(mod, "air.function_constants");
     LLVMValueRef *md = calloc(nfc ? nfc : 1, sizeof(*md));
 
@@ -753,9 +816,20 @@ void pdmtl_fn_ref(const struct pdmtl_fn *fn, uint32_t *id, uint32_t *off, uint32
   *id = fn->id, *off = fn->off, *size = fn->size;
 }
 
+static void vis_write(uint32_t off, uint32_t len);
+
+// a job that binds visibility results sees them written
+static void vis_before(const struct PDDrawBuffer *b, unsigned n) {
+  for (unsigned i = 0; i < n; i++) {
+    if (b[i].size)
+      vis_write(b[i].off, b[i].size);
+  }
+}
+
 int pdmtl_exec_compute(void *req) {
   struct PDComputeRequest *r = (struct PDComputeRequest *)(arena + PD_BRIDGE_REQ);
 
+  vis_before(((struct PDComputeRequest *)req)->buf, PD_CS_BUFS);
   memcpy(r, req, sizeof(*r));
   GUARDED_JOB(pd_exec_compute(r, arena, (uint32_t)arena_size, ready));
 }
@@ -763,6 +837,12 @@ int pdmtl_exec_compute(void *req) {
 int pdmtl_exec_draw(void *req) {
   struct PDDrawRequest *r = (struct PDDrawRequest *)(arena + PD_BRIDGE_REQ);
 
+  {
+    const struct PDDrawRequest *q = req;
+
+    vis_before(q->vbuf, PD_DRAW_BUFS), vis_before(q->fbuf, PD_DRAW_BUFS);
+    vis_before(q->ext.vbufHigh, PD_DRAW_HIGH_BUFS), vis_before(q->ext.fbufHigh, PD_DRAW_HIGH_BUFS);
+  }
   memcpy(r, req, sizeof(*r));
   GUARDED_JOB(pd_exec_draw(r, arena, (uint32_t)arena_size, 1, ready));
 }
@@ -770,6 +850,7 @@ int pdmtl_exec_draw(void *req) {
 int pdmtl_exec_tile(void *req) {
   struct PDTileRequest *r = (struct PDTileRequest *)(arena + PD_BRIDGE_REQ);
 
+  vis_before(((struct PDTileRequest *)req)->buf, PD_CS_BUFS);
   memcpy(r, req, sizeof(*r));
   GUARDED_JOB(pd_exec_tile(r, arena, (uint32_t)arena_size, ready));
 }
@@ -810,6 +891,26 @@ void pdmtl_resident(int on) {
   (void)on;
 }
 
+int pdmtl_zero(uint32_t off, uint32_t len) {
+#ifdef AIRJITD_OPENGL
+  if (pd_gl_enabled())
+    return 0;
+#endif
+#ifdef AIRJITD_VULKAN
+  return pd_vk_zero(off, len);
+#else
+  (void)off, (void)len;
+  return 0;
+#endif
+}
+
+void pdmtl_zero_fill(uint32_t off, uint32_t len) {
+#ifdef AIRJITD_VULKAN
+  pd_vk_zero_fill(off, len);
+#endif
+  (void)off, (void)len;
+}
+
 void pdmtl_dirty(uint32_t off, uint32_t len) {
 #ifdef AIRJITD_OPENGL
   pd_gl_dirty(off, len);
@@ -838,7 +939,7 @@ void pdmtl_modified(uint32_t off, uint32_t len) {
   (void)off, (void)len;
 }
 
-void pdmtl_sync(uint32_t off, uint32_t len) {
+static void sync_bytes(uint32_t off, uint32_t len) {
 #ifdef AIRJITD_OPENGL
   if (pd_gl_sync(off, len)) fprintf(stderr, "pdmtl: OpenGL readback failed\n");
 #endif
@@ -848,7 +949,30 @@ void pdmtl_sync(uint32_t off, uint32_t len) {
   (void)off, (void)len;
 }
 
+// visibility results inside the range reach their buffer: their queries run, then all that are known are written
+static void vis_write(uint32_t off, uint32_t len) {
+  uint64_t samples;
+  uint32_t at;
+
+  if (!pd_vis_pending(off, len))
+    return;
+#ifdef AIRJITD_VULKAN
+  pd_vk_flush(1);
+#endif
+  while (pd_vis_take(&at, &samples)) {
+    sync_bytes(at, sizeof(samples));
+    memcpy(arena + at, &samples, sizeof(samples));
+    pdmtl_modified(at, sizeof(samples));
+  }
+}
+
+void pdmtl_sync(uint32_t off, uint32_t len) {
+  vis_write(off, len);
+  sync_bytes(off, len);
+}
+
 void pdmtl_sync_all(void) {
+  vis_write(0, UINT32_MAX);
 #ifdef AIRJITD_OPENGL
   if (pd_gl_sync(0, UINT32_MAX)) fprintf(stderr, "pdmtl: OpenGL readback failed\n");
 #endif
@@ -857,7 +981,20 @@ void pdmtl_sync_all(void) {
 #endif
 }
 
+uint32_t pdmtl_visibility_begin(uint32_t off, unsigned samples) {
+  return pd_vis_begin(off, samples);
+}
+
+void pdmtl_visibility_use(uint32_t id, int exact) {
+  pd_vis_use(id, exact);
+}
+
+void pdmtl_visibility_end(uint32_t id) {
+  pd_vis_end(id);
+}
+
 void pdmtl_finish(void) {
+  vis_write(0, UINT32_MAX);
 #ifdef AIRJITD_OPENGL
   if (pd_gl_enabled())
     pd_gl_finish();
@@ -972,6 +1109,19 @@ static void gen_mips(const struct PDDrawTex *t, const struct PDTexLayout *l) {
       }
     }
   }
+}
+
+int pdmtl_copy_texture(const struct PDTexRegion *src, const struct PDTexRegion *dst, uint32_t w, uint32_t h) {
+#ifdef AIRJITD_OPENGL
+  if (pd_gl_enabled())
+    return 0;
+#endif
+#ifdef AIRJITD_VULKAN
+  return pd_vk_copy(src, dst, w, h);
+#else
+  (void)src, (void)dst, (void)w, (void)h;
+  return 0;
+#endif
 }
 
 void pdmtl_generate_mipmaps(const struct PDDrawTex *t, const struct PDTexLayout *l) {
