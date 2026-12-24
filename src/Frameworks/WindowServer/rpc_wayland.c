@@ -43,6 +43,9 @@
 #include <mach/mach_time.h>
 #include <xkbcommon/xkbcommon.h>
 
+// a window's GPU buffers take turns, Onyx2D has as many (O2_WINDOW_SPARES and the one drawn in)
+#define WS_DMA_SLOTS 4
+
 // a finished frame the compositor reads while AppKit draws the next one into the backing store
 struct wsFrame {
     struct wl_buffer *buffer;
@@ -86,6 +89,9 @@ struct wsWindow {
     int shmFd;
     struct wsFrame frames[WS_FRAMES];
     struct wsFrame *front;
+    // the app drew a newer picture than the one last put on the surface: it was hidden, not configured
+    // yet or every frame was busy. Changed under pixelsLock, like everything that attaches a buffer
+    int drawnUnshown;
     // a GPU buffer the window shows instead of the frames above, made once from the window's dma-buf
     struct {
         struct wl_buffer *buffer;
@@ -93,7 +99,7 @@ struct wsWindow {
         // set when presented, cleared by the compositor's release
         int busy;
         unsigned long used;
-    } dma[3];
+    } dma[WS_DMA_SLOTS];
     int dmaCurrent;
     int dmaActive;
     double x, y, w, h;
@@ -636,9 +642,18 @@ static bool setDisplayMode(int32_t modeID) {
     return true;
 }
 
+// the compositor takes a mode back when the app exits, unless it is told to keep it
+static void keepDisplayMode(void) {
+    if (ws.positionManager == NULL || ws.positionVersion < 4)
+        return;
+    pd_window_position_manager_v1_keep_display_mode(ws.positionManager);
+    wl_display_flush(ws.display);
+}
+
 static const struct CGDirectDisplayModeProvider modeProvider = {
     .copyModes = copyDisplayModes,
     .setMode = setDisplayMode,
+    .keepMode = keepDisplayMode,
 };
 
 /* Defined with the rest of the input handling, below. */
@@ -648,7 +663,10 @@ static void constraintsApply(void);
 static void *dispatchThreadMain(void *unused);
 static int windowCreateBuffer(struct wsWindow *window);
 static int windowShowFront(struct wsWindow *window);
+static int windowShow(struct wsWindow *window);
 static int windowPresent(struct wsWindow *window);
+static int windowTakesPicture(struct wsWindow *window);
+static int windowHasRole(struct wsWindow *window);
 static void windowReleaseBuffer(struct wsWindow *window);
 static void windowReleaseFrames(struct wsWindow *window);
 
@@ -881,7 +899,7 @@ static void registryGlobal(void *data, struct wl_registry *registry, uint32_t na
     } else if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {
         ws.dataDeviceManager = wl_registry_bind(registry, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
     } else if (strcmp(interface, pd_window_position_manager_v1_interface.name) == 0) {
-        ws.positionVersion = version < 2 ? version : 2;
+        ws.positionVersion = version < 4 ? version : 4;
         ws.positionManager = wl_registry_bind(registry, name, &pd_window_position_manager_v1_interface, ws.positionVersion);
     } else if (strcmp(interface, zxdg_decoration_manager_v1_interface.name) == 0) {
         ws.decorationManager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
@@ -1048,13 +1066,19 @@ static void xdgSurfaceConfigure(void *data, struct xdg_surface *surface, uint32_
     int resizing = window->configureQueued && window->acked && window->hasAttachedBuffer;
 
     window->configureQueued = 0;
+    // the app may be hiding the window right now, its state and its buffer change together
+    pthread_mutex_lock(&ws.pixelsLock);
     xdg_surface_ack_configure(surface, serial);
     window->acked = 1;
     // a rebuilt role starts unmapped: put the last finished frame back, or wait for the first flush
     if (!resizing) {
-        windowShowFront(window);
+        if (window->drawnUnshown)
+            windowShow(window);
+        else
+            windowShowFront(window);
         wl_surface_commit(window->surface);
     }
+    pthread_mutex_unlock(&ws.pixelsLock);
 
     pthread_mutex_lock(&ws.queueLock);
     window->configured = 1;
@@ -1087,8 +1111,7 @@ static void layerSurfaceConfigure(void *data, struct zwlr_layer_surface_v1 *surf
         windowCreateBuffer(window);
     }
     // a new layer surface is unmapped until a buffer goes on it, one AppKit ordered out stays unmapped
-    if (window->state != MINIMIZED && window->state != HIDDEN && !windowShowFront(window))
-        windowPresent(window);
+    windowShow(window);
     pthread_mutex_unlock(&ws.pixelsLock);
     wl_surface_commit(window->surface);
 
@@ -1117,6 +1140,7 @@ enum {
     kWSMainMenuLevel = 24,
     kWSPopUpMenuLevel = 101,
     kWSScreenSaverLevel = 1000,
+    kWSShieldingLevel = 2147483630,
 };
 
 /* Desktop sorts below normal and the dock/menu levels above it. Anything that
@@ -1127,6 +1151,10 @@ static int layerForWindowLevel(int level, uint32_t *layerOut) {
     }
     // without Argon a menu goes next to its window, the screen position AppKit chose means nothing there
     if (ws.rootless && level >= kWSDockLevel)
+        return 0;
+    // SDL raises a full screen window to this level while it is key and drops it after. A new role each time
+    // takes the keyboard away, which starts the next round, so it stays a toplevel and the compositor lifts it
+    if (level >= kWSShieldingLevel && ws.positionVersion >= 3)
         return 0;
     if (level <= kWSDesktopIconLevel) {
         *layerOut = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
@@ -1332,6 +1360,8 @@ static int windowCreateBuffer(struct wsWindow *window) {
 }
 
 static void windowReleaseBuffer(struct wsWindow *window) {
+    // a picture nobody has seen yet goes with it, the app draws again at the new size
+    window->drawnUnshown = 0;
     if (window->pixels != NULL) {
         munmap(window->pixels, window->pixelsSize);
         window->pixels = NULL;
@@ -1350,6 +1380,17 @@ static void frameReleased(void *data, struct wl_buffer *buffer) {
     frame->busy = 0;
     pthread_cond_broadcast(&ws.queueReady);
     pthread_mutex_unlock(&ws.queueLock);
+
+    // a picture that found every frame busy goes out now, the app may not draw again
+    pthread_mutex_lock(&ws.pixelsLock);
+    for (struct wsWindow *w = ws.windows; w != NULL; w = w->next) {
+        if (frame < w->frames || frame >= w->frames + WS_FRAMES)
+            continue;
+        if (w->drawnUnshown && windowTakesPicture(w) && windowPresent(w))
+            wl_surface_commit(w->surface);
+        break;
+    }
+    pthread_mutex_unlock(&ws.pixelsLock);
 }
 
 static const struct wl_buffer_listener frameListener = {
@@ -1426,7 +1467,8 @@ static struct wsFrame *windowFreeFrame(struct wsWindow *window, int w, int h) {
             if (!window->frames[i].busy)
                 pick = &window->frames[i];
         }
-        if (pick != NULL || !ws.dispatchRunning)
+        // the dispatch thread is the one that reads the releases, waiting there would never see one
+        if (pick != NULL || !ws.dispatchRunning || pthread_equal(pthread_self(), ws.dispatchThread))
             break;
         if (pthread_cond_timedwait(&ws.queueReady, &ws.queueLock, &deadline) != 0)
             break;
@@ -1498,16 +1540,24 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, 
     struct timespec start;
 
     // the compositor ends the connection for a buffer on a surface that was never configured
-    if ((windowHasRole(window)) && !window->acked)
-        return 0;
     clock_gettime(CLOCK_MONOTONIC, &start);
     pthread_mutex_lock(&ws.pixelsLock);
+    if (windowHasRole(window) && !window->acked) {
+        window->drawnUnshown = 1;
+        pthread_mutex_unlock(&ws.pixelsLock);
+        return 0;
+    }
     if (window->pixels == NULL || window->pixelsW <= 0 || window->pixelsH <= 0) {
         pthread_mutex_unlock(&ws.pixelsLock);
         return 0;
     }
 
     int w = window->pixelsW, h = window->pixelsH;
+
+    // what changed in the pictures nobody saw was not kept
+    if (window->drawnUnshown)
+        dx = dy = 0, dw = w, dh = h;
+
     int x0 = dx < 0 ? 0 : dx, y0 = dy < 0 ? 0 : dy;
     int x1 = dx + dw > w ? w : dx + dw, y1 = dy + dh > h ? h : dy + dh;
 
@@ -1516,6 +1566,7 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, 
 
     struct wsFrame *frame = windowFreeFrame(window, w, h);
     if (frame == NULL) {
+        window->drawnUnshown = 1;
         pthread_mutex_unlock(&ws.pixelsLock);
         return 0;
     }
@@ -1609,13 +1660,14 @@ static int windowPresentDamage(struct wsWindow *window, int dx, int dy, int dw, 
             }
         }
     }
-    pthread_mutex_unlock(&ws.pixelsLock);
 
     window->front = frame;
+    window->drawnUnshown = 0;
     window->dmaActive = 0;
     windowAttachBuffer(window, frame->buffer);
     if (x0 < x1)
         wl_surface_damage_buffer(window->surface, x0, y0, x1 - x0, y1 - y0);
+    pthread_mutex_unlock(&ws.pixelsLock);
     gfxStatsAdd(copied, (size_t)(x1 - x0) * (size_t)(y1 - y0), (size_t)w * (size_t)h, &start);
     return 1;
 }
@@ -1624,14 +1676,21 @@ static int windowPresent(struct wsWindow *window) {
     return windowPresentDamage(window, 0, 0, INT32_MAX / 2, INT32_MAX / 2);
 }
 
+// whether a buffer may go on the surface, one on a hidden window would put it back on screen
+static int windowTakesPicture(struct wsWindow *window) {
+    return windowHasRole(window) && window->acked && window->state != MINIMIZED && window->state != HIDDEN;
+}
+
 // puts the last presented frame back on the surface, unless the window is meant to be unmapped
 static int windowShowFront(struct wsWindow *window) {
-    if (window->dmaActive && window->dma[window->dmaCurrent].buffer != NULL && window->state != MINIMIZED && window->state != HIDDEN && window->acked) {
+    if (!windowTakesPicture(window))
+        return 0;
+    if (window->dmaActive && window->dma[window->dmaCurrent].buffer != NULL) {
         windowAttachBuffer(window, window->dma[window->dmaCurrent].buffer);
         wl_surface_damage_buffer(window->surface, 0, 0, INT32_MAX, INT32_MAX);
         return 1;
     }
-    if (window->front == NULL || window->state == MINIMIZED || window->state == HIDDEN || !window->acked)
+    if (window->front == NULL || window->front->buffer == NULL)
         return 0;
 
     pthread_mutex_lock(&ws.queueLock);
@@ -1642,8 +1701,18 @@ static int windowShowFront(struct wsWindow *window) {
     return 1;
 }
 
+// a window that comes back shows its newest picture. With every frame busy it shows the last one, and the
+// release of a frame brings the new one. The caller holds pixelsLock and commits
+static int windowShow(struct wsWindow *window) {
+    if (!windowTakesPicture(window))
+        return 0;
+    if (!window->drawnUnshown && windowShowFront(window))
+        return 1;
+    return windowPresent(window) || windowShowFront(window);
+}
+
 static void windowReleaseFrames(struct wsWindow *window) {
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < WS_DMA_SLOTS; i++)
         if (window->dma[i].buffer != NULL) {
             wl_buffer_destroy(window->dma[i].buffer);
             window->dma[i].buffer = NULL;
@@ -2656,6 +2725,9 @@ static const struct wl_seat_listener seatListener = {
 static void *dispatchThreadMain(void *unused) {
     struct pollfd pfd = { .fd = wl_display_get_fd(ws.display), .events = POLLIN };
 
+    // pthread_create may not have stored it yet
+    ws.dispatchThread = pthread_self();
+
     // wl_display_dispatch by hand, so the wait can end in time for a key repeat
     while (ws.dispatchRunning) {
         while (wl_display_prepare_read(ws.display) != 0)
@@ -2931,11 +3003,21 @@ static int windowCreatePopup(struct wsWindow *window) {
     return 1;
 }
 
+// a game's full screen window: above the menu bar and as large as its display
+static int windowIsFullScreen(struct wsWindow *window) {
+    double x, y, w, h;
+
+    if (window->level <= kWSMainMenuLevel || window->level >= kWSPopUpMenuLevel || ws.screenW <= 0 || ws.screenH <= 0)
+        return 0;
+    outputFrame(window->layerDisplayID, &x, &y, &w, &h);
+    return window->x <= x && window->y <= y && window->x + window->w >= x + w && window->y + window->h >= y + h;
+}
+
 static void windowSetLayerProperties(struct wsWindow *window, uint32_t layer) {
     if (ws.layerShellVersion >= 4) {
         uint32_t keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
 
-        if (window->level == kWSModalPanelLevel || window->level >= kWSScreenSaverLevel)
+        if (window->level == kWSModalPanelLevel || window->level >= kWSScreenSaverLevel || windowIsFullScreen(window))
             keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
         else if (window->level <= kWSPopUpMenuLevel)
             keys = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
@@ -3028,10 +3110,12 @@ static void windowDestroyRole(struct wsWindow *window);
 static void windowDropPopup(struct wsWindow *window) {
     if (window->popup == NULL)
         return;
+    pthread_mutex_lock(&ws.pixelsLock);
     wl_surface_attach(window->surface, NULL, 0, 0);
     window->hasAttachedBuffer = 0;
     wl_surface_commit(window->surface);
     windowDestroyRole(window);
+    pthread_mutex_unlock(&ws.pixelsLock);
     pthread_mutex_lock(&ws.queueLock);
     window->configured = 0;
     pthread_mutex_unlock(&ws.queueLock);
@@ -3123,6 +3207,7 @@ static kern_return_t windowDestroy(struct wsRPCWindow *msg) {
                 ws.lockWindowID = 0;
             }
             pthread_mutex_unlock(&ws.constraintLock);
+            pthread_mutex_lock(&ws.pixelsLock);
             *link = window->next;
             windowReleaseBuffer(window);
             windowDestroyRole(window);
@@ -3130,6 +3215,7 @@ static kern_return_t windowDestroy(struct wsRPCWindow *msg) {
             if (window->alphaModifier != NULL) { wp_alpha_modifier_surface_v1_destroy(window->alphaModifier); }
             if (window->surface != NULL)    { wl_surface_destroy(window->surface); }
             windowReleaseFrames(window);
+            pthread_mutex_unlock(&ws.pixelsLock);
             free(window);
             if (ws.display != NULL) {
                 wl_display_flush(ws.display);
@@ -3202,6 +3288,15 @@ static void windowUnmap(struct wsWindow *window) {
     wl_surface_commit(window->surface);
 }
 
+// the state goes first and under the same lock, so a configure that arrives meanwhile does not map the window again
+static void windowTakeOff(struct wsWindow *window, int state) {
+    pthread_mutex_lock(&ws.pixelsLock);
+    window->state = state;
+    windowUnmap(window);
+    windowDropPopup(window);
+    pthread_mutex_unlock(&ws.pixelsLock);
+}
+
 static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
     struct wsWindow *window = windowForID(msg->windowID);
 
@@ -3266,6 +3361,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
              * into an orphaned object. It cannot stay attached though: giving
              * a wl_surface a new role while a buffer is attached is a protocol
              * error, so detach first and re-attach once reconfigured. */
+            pthread_mutex_lock(&ws.pixelsLock);
             wl_surface_attach(window->surface, NULL, 0, 0);
             window->hasAttachedBuffer = 0;
             wl_surface_commit(window->surface);
@@ -3273,6 +3369,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
             window->configured = 0;
             windowCreateRole(window, msg->title);
             wl_surface_commit(window->surface);
+            pthread_mutex_unlock(&ws.pixelsLock);
             wl_display_flush(ws.display);
 
             pthread_mutex_lock(&ws.queueLock);
@@ -3307,8 +3404,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                  * through a taskbar protocol - and a window minimized that way
                  * can never be restored. Unmapping looks the same and is
                  * reversible, which is what -deminiaturize: needs. */
-                windowUnmap(window);
-                windowDropPopup(window);
+                windowTakeOff(window, MINIMIZED);
                 break;
             case MAXIMIZED:
                 if (window->toplevel != NULL && window->state == FULLSCREEN)
@@ -3345,8 +3441,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                     } else if (window->toplevel != NULL && !window->acked) {
                         // Unmapping an xdg-toplevel requires a fresh configure before its next buffer.
                         wl_surface_commit(window->surface);
-                    } else if (windowHasRole(window) &&
-                               (windowShowFront(window) || windowPresent(window))) {
+                    } else if (windowShow(window)) {
                         wl_surface_commit(window->surface);
                     }
                     pthread_mutex_unlock(&ws.pixelsLock);
@@ -3358,8 +3453,7 @@ static kern_return_t windowModifyState(struct wsRPCWindow *msg) {
                     xdg_toplevel_unset_maximized(window->toplevel);
                 /* Wayland has no hide; the surface is unmapped by attaching a
                  * null buffer. */
-                windowUnmap(window);
-                windowDropPopup(window);
+                windowTakeOff(window, HIDDEN);
                 break;
             default:
                 break;
@@ -3477,7 +3571,13 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *reply, int *replyLe
             struct wsRPCWindow *msg = (struct wsRPCWindow *)data;
             struct wsWindow *window = windowForID(msg->windowID);
 
-            if (window == NULL || !windowEnsureRole(window)) {
+            if (window == NULL)
+                return KERN_SUCCESS;
+            // drawn while hidden, shown when the window comes back
+            if ((window->state == MINIMIZED || window->state == HIDDEN) &&
+                (!msg->damageValid || (msg->damageW > 0 && msg->damageH > 0)))
+                window->drawnUnshown = 1;
+            if (!windowEnsureRole(window)) {
                 return KERN_SUCCESS;
             }
             windowTraceSurface(window, "flush");
@@ -3956,7 +4056,7 @@ int _windowServerDMABufIdle(int windowID, uint64_t bufferID) {
 
     if (window == NULL)
         return 1;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < WS_DMA_SLOTS; i++)
         if (window->dma[i].buffer != NULL && window->dma[i].id == bufferID)
             return !__atomic_load_n(&window->dma[i].busy, __ATOMIC_ACQUIRE);
     return 1;
@@ -4018,7 +4118,7 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
     static unsigned long useClock;
     int slot = -1;
 
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < WS_DMA_SLOTS; i++)
         if (window->dma[i].buffer != NULL && window->dma[i].id == bufferID)
             slot = i;
     if (slot < 0) {
@@ -4054,14 +4154,14 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
         if (buffer == NULL)
             return 0;
         // a free slot, else the least recently used one
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < WS_DMA_SLOTS; i++)
             if (window->dma[i].buffer == NULL) {
                 slot = i;
                 break;
             }
         if (slot < 0) {
             slot = 0;
-            for (int i = 1; i < 3; i++)
+            for (int i = 1; i < WS_DMA_SLOTS; i++)
                 if (window->dma[i].used < window->dma[slot].used)
                     slot = i;
             wl_buffer_destroy(window->dma[slot].buffer);
@@ -4078,7 +4178,10 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
             return 1;
         dx = dy = 0, dw = width, dh = height;
     }
+    // the GPU's picture is the newest one now, a frame's release must not put an older one over it
+    pthread_mutex_lock(&ws.pixelsLock);
     window->dmaActive = 1;
+    window->drawnUnshown = 0;
     if (getenv("PD_WS_STATS") != NULL) {
         static int count;
 
@@ -4099,6 +4202,7 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
                 fprintf(stderr, "WindowServer: wayland dma-buf flush %d errno %d, display error %d\n", flushed, errno, wl_display_get_error(ws.display));
         }
     }
+    pthread_mutex_unlock(&ws.pixelsLock);
     return 1;
 }
 
@@ -4164,7 +4268,7 @@ int _windowServerFrameDMABufIdle(void *handle, uint64_t bufferID) {
 
     if (presenter == NULL)
         return 1;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < WS_DMA_SLOTS; i++)
         if (presenter->dma[i].buffer != NULL && presenter->dma[i].id == bufferID)
             return !__atomic_load_n(&presenter->dma[i].busy, __ATOMIC_ACQUIRE);
     return 1;
@@ -4186,7 +4290,7 @@ void _windowServerDestroyFramePresenter(void *handle) {
     struct wsWindow *presenter = handle;
     if (!presenter) return;
     for (int i = 0; i < WS_FRAMES; i++) frameDestroy(&presenter->frames[i]);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < WS_DMA_SLOTS; i++)
         if (presenter->dma[i].buffer != NULL)
             wl_buffer_destroy(presenter->dma[i].buffer);
     free(presenter);
