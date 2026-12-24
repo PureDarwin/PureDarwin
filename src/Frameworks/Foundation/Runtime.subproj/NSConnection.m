@@ -48,6 +48,7 @@
 #include <objc/runtime.h>
 #include <string.h>
 
+NSString * const NSConnectionReplyMode = @"NSConnectionReplyMode";
 NSString * const NSConnectionDidDieNotification = @"NSConnectionDidDieNotification";
 NSString * const NSFailedAuthenticationException = @"NSFailedAuthenticationException";
 NSString * const NSInvalidPortNameServerException = @"NSInvalidPortNameServerException";

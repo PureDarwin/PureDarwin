@@ -18,11 +18,35 @@
 - (void)removeConstraint:(NSLayoutConstraint *)constraint;
 @end
 
+@interface NSObject (PDLayoutItem)
+- (id)superview;
+- (id)owningView;
+@end
+
+// a view's superview, or the view a layout guide belongs to
+static id PDLayoutParent(id item) {
+    if ([item respondsToSelector:@selector(superview)])
+        return [item superview];
+    return [item respondsToSelector:@selector(owningView)] ? [item owningView] : nil;
+}
+
+// the closest view holding both items, or a lone item's own view, as for its size
+static id PDHoldingView(id first, id second) {
+    if (second == nil || second == first)
+        return [first respondsToSelector:@selector(addConstraint:)] ? first : PDLayoutParent(first);
+    for (id view = first; view != nil; view = PDLayoutParent(view)) {
+        for (id other = second; other != nil; other = PDLayoutParent(other))
+            if (other == view)
+                return view;
+    }
+    return nil;
+}
+
 @implementation NSLayoutConstraint
 
 @synthesize firstAttribute = _firstAttribute;
 @synthesize secondAttribute = _secondAttribute, relation = _relation, multiplier = _multiplier;
-@synthesize priority = _priority, shouldBeArchived = _shouldBeArchived;
+@synthesize shouldBeArchived = _shouldBeArchived;
 
 - (id)firstItem {
     return objc_loadWeak(&_firstItem);
@@ -85,8 +109,14 @@
         _multiplier = [coder decodeDoubleForKey:@"NSMultiplier"];
     _constant = [coder containsValueForKey:@"NSConstantV2"] ? [coder decodeDoubleForKey:@"NSConstantV2"]
                                                             : [coder decodeDoubleForKey:@"NSConstant"];
+    // a standard distance has no number in the nib: 8 between siblings, 20 to the edge of a superview, as in visual formats
+    if ([[coder decodeObjectForKey:@"NSSymbolicConstant"] isEqual:@"NSSpace"] && _constant == 0) {
+        id first = [self firstItem], second = [self secondItem];
+
+        _constant = PDLayoutParent(first) == second || PDLayoutParent(second) == first ? 20 : 8;
+    }
     if ([coder containsValueForKey:@"NSPriority"])
-        _priority = [coder decodeIntegerForKey:@"NSPriority"];
+        _priority = [coder decodeFloatForKey:@"NSPriority"];
     _identifier = [[coder decodeObjectForKey:@"NSLayoutIdentifier"] copy];
     _active = YES;
     return self;
@@ -103,11 +133,40 @@
     [super dealloc];
 }
 
+static NSString *PDSide(id item, NSLayoutAttribute attribute) {
+    static NSString *const names[] = { @"", @"left", @"right", @"top", @"bottom", @"leading", @"trailing", @"width", @"height",
+                                       @"centerX", @"centerY", @"lastBaseline", @"firstBaseline" };
+
+    return [NSString stringWithFormat:@"%@:%p.%@", [item class], item,
+                                      (NSUInteger)attribute < sizeof(names) / sizeof(names[0]) ? names[attribute] : @"unknown"];
+}
+
+- (NSString *)description {
+    NSMutableString *text = [NSMutableString stringWithFormat:@"<%@:%p %@ %@ ", [self class], self, PDSide([self firstItem], _firstAttribute),
+                                             _relation < 0 ? @"<=" : _relation > 0 ? @">=" : @"=="];
+
+    if ([self secondItem] == nil)
+        [text appendFormat:@"%g", _constant];
+    else {
+        [text appendString:PDSide([self secondItem], _secondAttribute)];
+        if (_multiplier != 1)
+            [text appendFormat:@"*%g", _multiplier];
+        if (_constant != 0)
+            [text appendFormat:@" %c %g", _constant < 0 ? '-' : '+', fabs(_constant)];
+    }
+    if (_priority != 1000)
+        [text appendFormat:@" @%g", (double)_priority];
+    if (_identifier != nil)
+        [text appendFormat:@" '%@'", _identifier];
+    [text appendString:_active ? @" active>" : @" inactive>"];
+    return text;
+}
+
 - (NSString *)identifier {
     return _identifier;
 }
 
-// a new constant lays out the owner's subviews at once, there is no deferred layout pass
+// a new constant asks for a layout pass
 - (void)setConstant:(CGFloat)constant {
     if (constant == _constant)
         return;
@@ -115,20 +174,19 @@
     [objc_loadWeak(&_owner) _pdLayoutConstraints];
 }
 
-- (BOOL)isActive {
-    return _active;
+- (NSLayoutPriority)priority {
+    return _priority;
 }
 
-// the closest view holding both items, or the superview of a lone item for its size
-static id PDHoldingView(id first, id second) {
-    if (second == nil || second == first)
-        return [first respondsToSelector:@selector(superview)] && [first superview] ? [first superview] : first;
-    for (id view = first; view != nil; view = [view respondsToSelector:@selector(superview)] ? [view superview] : nil) {
-        for (id other = second; other != nil; other = [other respondsToSelector:@selector(superview)] ? [other superview] : nil)
-            if (other == view)
-                return view;
-    }
-    return nil;
+- (void)setPriority:(NSLayoutPriority)priority {
+    if (priority == _priority)
+        return;
+    _priority = priority;
+    [objc_loadWeak(&_owner) _pdLayoutConstraints];
+}
+
+- (BOOL)isActive {
+    return _active;
 }
 
 // active constraints are held by a view, as when it adds them

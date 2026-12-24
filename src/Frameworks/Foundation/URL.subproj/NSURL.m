@@ -430,15 +430,48 @@ static inline id __NSAutoreleaseCF(CFTypeRef cf) {
     return [self isFileURL] ? self : nil;
 }
 
-+ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL {
-    if (path == nil) return nil;
-    NSString *full = path;
-    if (baseURL != nil && ![path hasPrefix:@"/"]) {
-        NSString *basePath = [baseURL path];
-        if (basePath != nil)
-            full = [basePath stringByAppendingPathComponent:path];
+// the path without the base, for a URL that has none the same as its path
+- (nullable NSString *)relativePath {
+    if (CFURLGetBaseURL([self _cfurl]) == NULL)
+        return [self path];
+    return [(id)CFURLCopyFileSystemPath([self _cfurl], kCFURLPOSIXPathStyle) autorelease];
+}
+
+// a path is taken relative to the base by the rules for URLs, so a base that is a directory ends in a slash
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory relativeToURL:(nullable NSURL *)baseURL {
+    if (path == nil) {
+        [self release];
+        return nil;
     }
-    return [self fileURLWithPath:full isDirectory:isDir];
+    return [self _initWithCFURL:CFURLCreateWithFileSystemPathRelativeToBase(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle,
+                                                                           isDirectory, baseURL ? [baseURL _cfurl] : NULL)];
+}
+
+// without a slash at the end the disk says whether it is a directory
+- (instancetype)initFileURLWithPath:(NSString *)path relativeToURL:(nullable NSURL *)baseURL {
+    BOOL directory = [path hasSuffix:@"/"];
+
+    if (path != nil && !directory) {
+        CFURLRef file = CFURLCreateWithFileSystemPathRelativeToBase(kCFAllocatorDefault, (CFStringRef)path, kCFURLPOSIXPathStyle, false,
+                                                                    baseURL ? [baseURL _cfurl] : NULL);
+
+        if (file != NULL) {
+            CFURLRef full = CFURLCopyAbsoluteURL(file);
+
+            [[NSFileManager defaultManager] fileExistsAtPath:[(NSURL *)full path] isDirectory:&directory];
+            CFRelease(full);
+            CFRelease(file);
+        }
+    }
+    return [self initFileURLWithPath:path isDirectory:directory relativeToURL:baseURL];
+}
+
++ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory relativeToURL:(nullable NSURL *)baseURL {
+    return [[[self alloc] initFileURLWithPath:path isDirectory:isDirectory relativeToURL:baseURL] autorelease];
+}
+
++ (instancetype)fileURLWithPath:(NSString *)path relativeToURL:(nullable NSURL *)baseURL {
+    return [[[self alloc] initFileURLWithPath:path relativeToURL:baseURL] autorelease];
 }
 
 @end

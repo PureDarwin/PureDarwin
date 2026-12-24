@@ -809,18 +809,18 @@ BOOL pd_write_plist(CFPropertyListRef plist, NSString *path,
     if (self == other) {
         return YES;
     }
-    if (__NSDictionaryIsForeign(self) || __NSDictionaryIsForeign(other)) {
-        if ([other count] != [self count])
-            return NO;
-        for (id key in [[self keyEnumerator] allObjects]) {
-            id left = [self objectForKey:key], right = [other objectForKey:key];
-
-            if (right == nil || (left != right && ![left isEqual:right]))
-                return NO;
-        }
+    if (!__NSDictionaryIsForeign(self) && !__NSDictionaryIsForeign(other) && CFEqual((CFTypeRef)self, (CFTypeRef)other))
         return YES;
+    // CF calls two dictionaries unequal when their callbacks differ, the objects decide
+    if ([other count] != [self count])
+        return NO;
+    for (id key in [[self keyEnumerator] allObjects]) {
+        id left = [self objectForKey:key], right = [other objectForKey:key];
+
+        if (right == nil || (left != right && ![left isEqual:right]))
+            return NO;
     }
-    return CFEqual((CFTypeRef)self, (CFTypeRef)other) ? YES : NO;
+    return YES;
 }
 
 - (NSArray *)allValues {

@@ -152,6 +152,48 @@ static id boxedReturnValue(id self, SEL selector) {
 
 // scalar and struct setters take the unboxed value, the way the getter boxed it
 // returns NO for object setters, which take the value as it is
+// a number or structure taken out of its object, NO for a type key-value coding has no object for
+static BOOL unboxValue(id value, const char *type, void *bytes) {
+    switch (type[0]) {
+        case 'c': *(char *)bytes = [value charValue]; return YES;
+        case 'C': *(unsigned char *)bytes = [value unsignedCharValue]; return YES;
+        case 's': *(short *)bytes = [value shortValue]; return YES;
+        case 'S': *(unsigned short *)bytes = [value unsignedShortValue]; return YES;
+        case 'i': *(int *)bytes = [value intValue]; return YES;
+        case 'I': *(unsigned *)bytes = [value unsignedIntValue]; return YES;
+        case 'l': *(long *)bytes = [value longValue]; return YES;
+        case 'L': *(unsigned long *)bytes = [value unsignedLongValue]; return YES;
+        case 'q': *(long long *)bytes = [value longLongValue]; return YES;
+        case 'Q': *(unsigned long long *)bytes = [value unsignedLongLongValue]; return YES;
+        case 'f': *(float *)bytes = [value floatValue]; return YES;
+        case 'd': *(double *)bytes = [value doubleValue]; return YES;
+        case 'B': *(BOOL *)bytes = [value boolValue]; return YES;
+        case '{': [value getValue:bytes]; return YES;
+    }
+    return NO;
+}
+
+// the other way round, for an instance variable without a method
+static id boxValue(const char *type, const void *bytes) {
+    switch (type[0]) {
+        case 'c': return [NSNumber numberWithChar:*(const char *)bytes];
+        case 'C': return [NSNumber numberWithUnsignedChar:*(const unsigned char *)bytes];
+        case 's': return [NSNumber numberWithShort:*(const short *)bytes];
+        case 'S': return [NSNumber numberWithUnsignedShort:*(const unsigned short *)bytes];
+        case 'i': return [NSNumber numberWithInt:*(const int *)bytes];
+        case 'I': return [NSNumber numberWithUnsignedInt:*(const unsigned *)bytes];
+        case 'l': return [NSNumber numberWithLong:*(const long *)bytes];
+        case 'L': return [NSNumber numberWithUnsignedLong:*(const unsigned long *)bytes];
+        case 'q': return [NSNumber numberWithLongLong:*(const long long *)bytes];
+        case 'Q': return [NSNumber numberWithUnsignedLongLong:*(const unsigned long long *)bytes];
+        case 'f': return [NSNumber numberWithFloat:*(const float *)bytes];
+        case 'd': return [NSNumber numberWithDouble:*(const double *)bytes];
+        case 'B': return [NSNumber numberWithBool:*(const BOOL *)bytes];
+        case '{': return [NSValue valueWithBytes:bytes objCType:type];
+    }
+    return nil;
+}
+
 static BOOL setThroughSetter(id self, SEL setter, id value, NSString *key) {
     NSMethodSignature *signature = [self methodSignatureForSelector:setter];
     const char *type;
@@ -173,24 +215,9 @@ static BOOL setThroughSetter(id self, SEL setter, id value, NSString *key) {
     NSGetSizeAndAlignment(type, &size, &alignment);
     if (size == 0 || (bytes = calloc(1, size)) == NULL)
         return NO;
-    switch (type[0]) {
-        case 'c': *(char *)bytes = [value charValue]; break;
-        case 'C': *(unsigned char *)bytes = [value unsignedCharValue]; break;
-        case 's': *(short *)bytes = [value shortValue]; break;
-        case 'S': *(unsigned short *)bytes = [value unsignedShortValue]; break;
-        case 'i': *(int *)bytes = [value intValue]; break;
-        case 'I': *(unsigned *)bytes = [value unsignedIntValue]; break;
-        case 'l': *(long *)bytes = [value longValue]; break;
-        case 'L': *(unsigned long *)bytes = [value unsignedLongValue]; break;
-        case 'q': *(long long *)bytes = [value longLongValue]; break;
-        case 'Q': *(unsigned long long *)bytes = [value unsignedLongLongValue]; break;
-        case 'f': *(float *)bytes = [value floatValue]; break;
-        case 'd': *(double *)bytes = [value doubleValue]; break;
-        case 'B': *(BOOL *)bytes = [value boolValue]; break;
-        case '{': [value getValue:bytes]; break;
-        default:
-            free(bytes);
-            return NO;
+    if (!unboxValue(value, type, bytes)) {
+        free(bytes);
+        return NO;
     }
     invocation = [NSInvocation invocationWithMethodSignature:signature];
     [invocation setTarget:self];
@@ -311,6 +338,8 @@ static inline void PDKVCSend(id target, SEL sel, id object)
 @interface _PDKVMutableArrayProxy : NSMutableArray {
     id _target;
     NSString *_key;
+    // the target's own indexed accessors, used when it has one to insert and one to remove
+    SEL _insertSel, _insertManySel, _removeSel, _removeManySel, _replaceSel, _replaceManySel;
 }
 - (instancetype)initWithTarget:(id)target key:(NSString *)key;
 @end
@@ -321,6 +350,16 @@ static inline void PDKVCSend(id target, SEL sel, id object)
     if (self) {
         _target = [target retain];
         _key = [key copy];
+        if ([key length] > 0) {
+            NSString *cap = [[[key substringToIndex:1] uppercaseString] stringByAppendingString:[key substringFromIndex:1]];
+
+            _insertSel = [self _accessor:[NSString stringWithFormat:@"insertObject:in%@AtIndex:", cap]];
+            _insertManySel = [self _accessor:[NSString stringWithFormat:@"insert%@:atIndexes:", cap]];
+            _removeSel = [self _accessor:[NSString stringWithFormat:@"removeObjectFrom%@AtIndex:", cap]];
+            _removeManySel = [self _accessor:[NSString stringWithFormat:@"remove%@AtIndexes:", cap]];
+            _replaceSel = [self _accessor:[NSString stringWithFormat:@"replaceObjectIn%@AtIndex:withObject:", cap]];
+            _replaceManySel = [self _accessor:[NSString stringWithFormat:@"replace%@AtIndexes:with%@:", cap, cap]];
+        }
     }
     return self;
 }
@@ -347,22 +386,80 @@ static inline void PDKVCSend(id target, SEL sel, id object)
         [_target setValue:copy forKey:_key];
     }
 }
+- (SEL)_accessor:(NSString *)name {
+    SEL selector = NSSelectorFromString(name);
+
+    return [_target respondsToSelector:selector] ? selector : NULL;
+}
+- (BOOL)_usesAccessors {
+    return (_insertSel || _insertManySel) && (_removeSel || _removeManySel);
+}
+// each sent through its IMP, with the parameter types the accessors are documented with
+- (void)_send:(SEL)selector index:(NSUInteger)index {
+    ((void (*)(id, SEL, NSUInteger))[_target methodForSelector:selector])(_target, selector, index);
+}
+- (void)_send:(SEL)selector object:(id)first object:(id)second {
+    ((void (*)(id, SEL, id, id))[_target methodForSelector:selector])(_target, selector, first, second);
+}
 - (void)addObject:(id)anObject {
+    if ([self _usesAccessors]) { [self insertObject:anObject atIndex:[self count]]; return; }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a addObject:anObject]; }];
 }
 - (void)insertObject:(id)anObject atIndex:(NSUInteger)index {
+    if ([self _usesAccessors]) {
+        if (_insertSel)
+            ((void (*)(id, SEL, id, NSUInteger))[_target methodForSelector:_insertSel])(_target, _insertSel, anObject, index);
+        else
+            [self _send:_insertManySel object:[NSArray arrayWithObject:anObject] object:[NSIndexSet indexSetWithIndex:index]];
+        return;
+    }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a insertObject:anObject atIndex:index]; }];
 }
 - (void)removeLastObject {
+    if ([self _usesAccessors]) {
+        NSUInteger count = [self count];
+
+        if (count > 0)
+            [self removeObjectAtIndex:count - 1];
+        return;
+    }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a removeLastObject]; }];
 }
 - (void)removeObjectAtIndex:(NSUInteger)index {
+    if ([self _usesAccessors]) {
+        if (_removeSel)
+            [self _send:_removeSel index:index];
+        else
+            PDKVCSend(_target, _removeManySel, [NSIndexSet indexSetWithIndex:index]);
+        return;
+    }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a removeObjectAtIndex:index]; }];
 }
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)anObject {
+    if ([self _usesAccessors]) {
+        if (_replaceSel) {
+            ((void (*)(id, SEL, NSUInteger, id))[_target methodForSelector:_replaceSel])(_target, _replaceSel, index, anObject);
+        } else if (_replaceManySel) {
+            [self _send:_replaceManySel object:[NSIndexSet indexSetWithIndex:index] object:[NSArray arrayWithObject:anObject]];
+        } else {
+            [self removeObjectAtIndex:index];
+            [self insertObject:anObject atIndex:index];
+        }
+        return;
+    }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a replaceObjectAtIndex:index withObject:anObject]; }];
 }
 - (void)removeAllObjects {
+    if ([self _usesAccessors]) {
+        NSUInteger count = [self count];
+
+        if (_removeManySel && count > 0)
+            PDKVCSend(_target, _removeManySel, [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, count)]);
+        else
+            while (count > 0)
+                [self removeObjectAtIndex:--count];
+        return;
+    }
     [self _mutateWithBlock:^(NSMutableArray *a) { [a removeAllObjects]; }];
 }
 @end
@@ -510,6 +607,9 @@ static inline void PDKVCSend(id target, SEL sel, id object)
             if (type != NULL && (type[0] == '@' || type[0] == '#')) {
                 return object_getIvar(self, ivar);
             }
+            id boxed = type != NULL ? boxValue(type, (const char *)self + ivar_getOffset(ivar)) : nil;
+            if (boxed != nil)
+                return boxed;
         }
     }
     return [self valueForUndefinedKey:key];
@@ -559,6 +659,21 @@ static inline void PDKVCSend(id target, SEL sel, id object)
                 if (notifies) {
                     [self didChangeValueForKey:key];
                 }
+                return;
+            }
+            // nil for a number or structure goes to -setNilValueForKey:
+            NSUInteger size = 0;
+            if (type != NULL && strchr("cCsSiIlLqQfdB{", type[0]) != NULL)
+                NSGetSizeAndAlignment(type, &size, NULL);
+            if (size != 0) {
+                char bytes[size];
+
+                if (value == nil)
+                    [self setNilValueForKey:key];
+                else if (unboxValue(value, type, bytes))
+                    memcpy((char *)self + ivar_getOffset(ivar), bytes, size);
+                if (notifies)
+                    [self didChangeValueForKey:key];
                 return;
             }
         }
@@ -621,6 +736,25 @@ static inline void PDKVCSend(id target, SEL sel, id object)
         [result setObject:(value != nil) ? value : (id)[NSNull null] forKey:key];
     }
     return result;
+}
+
+- (BOOL)validateValue:(id *)value forKey:(NSString *)key error:(NSError **)error {
+    if ([key length] > 0) {
+        NSString *name = [NSString stringWithFormat:@"validate%@%@:error:", [[key substringToIndex:1] uppercaseString], [key substringFromIndex:1]];
+        SEL selector = NSSelectorFromString(name);
+
+        if ([self respondsToSelector:selector])
+            return ((BOOL (*)(id, SEL, id *, NSError **))objc_msgSend)(self, selector, value, error);
+    }
+    return YES;
+}
+
+- (BOOL)validateValue:(id *)value forKeyPath:(NSString *)keyPath error:(NSError **)error {
+    NSRange dot = [keyPath rangeOfString:@"."];
+
+    if (dot.location == NSNotFound)
+        return [self validateValue:value forKey:keyPath error:error];
+    return [[self valueForKey:[keyPath substringToIndex:dot.location]] validateValue:value forKeyPath:[keyPath substringFromIndex:NSMaxRange(dot)] error:error];
 }
 
 - (void)setValuesForKeysWithDictionary:(NSDictionary *)values {

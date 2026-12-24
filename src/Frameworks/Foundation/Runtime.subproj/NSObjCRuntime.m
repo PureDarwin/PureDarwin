@@ -73,8 +73,8 @@ Protocol *NSProtocolFromString(NSString *name) {
 static const char *_sizeAndAlignment(const char *typePtr, NSUInteger *sizep, NSUInteger *alignp);
 
 /* Struct/union bodies are "{name=field...}"; skip to just past the '='. */
-static const char *_skipAggregateName(const char *typePtr) {
-    while (*typePtr != '\0' && *typePtr != '=' && *typePtr != '}' && *typePtr != ')') {
+static const char *_skipAggregateName(const char *typePtr, char close) {
+    while (*typePtr != '\0' && *typePtr != '=' && *typePtr != close) {
         typePtr++;
     }
     if (*typePtr == '=') {
@@ -88,7 +88,7 @@ static const char *_aggregate(const char *typePtr, char close, BOOL isUnion,
     NSUInteger size = 0;
     NSUInteger align = 1;
 
-    typePtr = _skipAggregateName(typePtr);
+    typePtr = _skipAggregateName(typePtr, close);
 
     while (*typePtr != '\0' && *typePtr != close) {
         /* Field names appear as "name" before each member; drop them. */
@@ -140,7 +140,7 @@ static const char *_sizeAndAlignment(const char *typePtr, NSUInteger *sizep, NSU
 
     /* Method-encoding qualifiers carry no storage of their own. */
     while (*typePtr == 'r' || *typePtr == 'n' || *typePtr == 'N' || *typePtr == 'o'
-           || *typePtr == 'O' || *typePtr == 'R' || *typePtr == 'V') {
+           || *typePtr == 'O' || *typePtr == 'R' || *typePtr == 'V' || *typePtr == 'A') {
         typePtr++;
     }
 
@@ -176,6 +176,15 @@ static const char *_sizeAndAlignment(const char *typePtr, NSUInteger *sizep, NSU
             /* Block encodings are "@?"; the '?' is part of the type. */
             if (*typePtr == '?') {
                 typePtr++;
+                /* "@?<v@?>" has the block's signature too */
+                if (*typePtr == '<') {
+                    int depth = 0;
+
+                    do {
+                        depth += (*typePtr == '<') - (*typePtr == '>');
+                        typePtr++;
+                    } while (*typePtr != '\0' && depth > 0);
+                }
             }
             break;
 

@@ -22,6 +22,8 @@ typedef NSString *NSValueTransformerName;
 FOUNDATION_EXPORT NSValueTransformerName const NSNegateBooleanTransformerName;
 FOUNDATION_EXPORT NSValueTransformerName const NSIsNilTransformerName;
 FOUNDATION_EXPORT NSValueTransformerName const NSIsNotNilTransformerName;
+FOUNDATION_EXPORT NSValueTransformerName const NSUnarchiveFromDataTransformerName;
+FOUNDATION_EXPORT NSValueTransformerName const NSKeyedUnarchiveFromDataTransformerName;
 
 @interface NSValueTransformer : NSObject
 

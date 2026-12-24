@@ -6,6 +6,7 @@
 , libSystem
 , libobjc
 , corefoundation
+, icu
 , dnssdInclude
 , notifyInclude
 , libffi
@@ -74,6 +75,8 @@ let
     "Date.subproj/NSCalendar"
     "Formatters.subproj/NSNumberFormatter"
     "Formatters.subproj/NSByteCountFormatter"
+    "Formatters.subproj/NSUnitFormatters"
+    "Formatters.subproj/NSDateIntervalFormatter"
     "RunLoop.subproj/NSSocket_bsd"
     "RunLoop.subproj/NSSelectInputSource"
     "RunLoop.subproj/NSRunLoop"
@@ -114,6 +117,9 @@ let
     "URL.subproj/NSNetServices"
     "Notifications.subproj/NSDistributedNotificationCenter"
     "String.subproj/NSRegularExpression"
+    "String.subproj/NSDataDetector"
+    "String.subproj/NSStringDetection"
+    "FileManager.subproj/NSMetadata"
     "Coding.subproj/NSJSONSerialization"
     "Collections.subproj/NSConstantCollections"
     "Collections.subproj/NSObjectTables"
@@ -122,6 +128,7 @@ let
     "RunLoop.subproj/NSPortMessage"
     "RunLoop.subproj/NSPortNameServer"
     "URL.subproj/NSURLQueryItem"
+    "URL.subproj/NSURLConnection"
     "URL.subproj/NSURLRequest"
     "URL.subproj/NSURLFileTypeMappings"
     "URL.subproj/NSURLSession"
@@ -172,6 +179,7 @@ stdenv.mkDerivation {
       -I${libSystem}/usr/include \
       -I${libobjc}/usr/include \
       -I${corefoundation}/include \
+      -I${icu}/include -DU_DISABLE_RENAMING=1 \
       -I${libffi}/include \
       -I${dnssdInclude} \
       -I${libxml2}/include/libxml2 \
@@ -188,14 +196,15 @@ stdenv.mkDerivation {
 
     ${cc} -isysroot "$DARWIN_SDK_ROOT" -dynamiclib \
       -fuse-ld=${nativeLd}/bin/ld -nostdlib \
-      -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib \
+      -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${icu}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libFoundation.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-fixup_chains \
       ${libffi}/lib/libffi.a \
       ${libxml2}/lib/libxml2.a \
-      -lobjc -lCoreFoundation -lSystem \
+      -lobjc -lCoreFoundation -licui18n -lSystem \
       -o libFoundation.dylib $objs
 
     runHook postBuild

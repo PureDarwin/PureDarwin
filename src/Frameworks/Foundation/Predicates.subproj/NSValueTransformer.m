@@ -12,10 +12,16 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSNull.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSArchiver.h>
+#import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSKeyedUnarchiver.h>
 
 NSValueTransformerName const NSNegateBooleanTransformerName = @"NSNegateBoolean";
 NSValueTransformerName const NSIsNilTransformerName = @"NSIsNil";
 NSValueTransformerName const NSIsNotNilTransformerName = @"NSIsNotNil";
+NSValueTransformerName const NSUnarchiveFromDataTransformerName = @"NSUnarchiveFromData";
+NSValueTransformerName const NSKeyedUnarchiveFromDataTransformerName = @"NSKeyedUnarchiveFromData";
 
 static NSMutableDictionary *transformers(void) {
     static NSMutableDictionary *shared = nil;
@@ -71,19 +77,62 @@ static NSMutableDictionary *transformers(void) {
 
 @end
 
+// an archive in an NSData becomes the object in it, and an object its archive
+@interface NSKeyedUnarchiveFromDataTransformer : NSValueTransformer
+@end
+
+@implementation NSKeyedUnarchiveFromDataTransformer
+
++ (BOOL)allowsReverseTransformation {
+    return YES;
+}
+
+- (id)transformedValue:(id)value {
+    return [value isKindOfClass:[NSData class]] ? [NSKeyedUnarchiver unarchiveObjectWithData:value] : nil;
+}
+
+- (id)reverseTransformedValue:(id)value {
+    return value != nil ? [NSKeyedArchiver archivedDataWithRootObject:value] : nil;
+}
+
+@end
+
+@interface NSUnarchiveFromDataTransformer : NSValueTransformer
+@end
+
+@implementation NSUnarchiveFromDataTransformer
+
++ (BOOL)allowsReverseTransformation {
+    return YES;
+}
+
+- (id)transformedValue:(id)value {
+    return [value isKindOfClass:[NSData class]] ? [NSUnarchiver unarchiveObjectWithData:value] : nil;
+}
+
+- (id)reverseTransformedValue:(id)value {
+    return value != nil ? [NSArchiver archivedDataWithRootObject:value] : nil;
+}
+
+@end
+
 @implementation NSValueTransformer
 
 + (void)initialize {
     if (self != [NSValueTransformer class]) {
         return;
     }
-    /* The three transformers Cocoa registers by default. */
+    /* The transformers Cocoa registers by default. */
     [self setValueTransformer:[[[NSNegateBooleanTransformer alloc] init] autorelease]
                       forName:NSNegateBooleanTransformerName];
     [self setValueTransformer:[[[NSIsNilTransformer alloc] init] autorelease]
                       forName:NSIsNilTransformerName];
     [self setValueTransformer:[[[NSIsNotNilTransformer alloc] init] autorelease]
                       forName:NSIsNotNilTransformerName];
+    [self setValueTransformer:[[[NSUnarchiveFromDataTransformer alloc] init] autorelease]
+                      forName:NSUnarchiveFromDataTransformerName];
+    [self setValueTransformer:[[[NSKeyedUnarchiveFromDataTransformer alloc] init] autorelease]
+                      forName:NSKeyedUnarchiveFromDataTransformerName];
 }
 
 + (void)setValueTransformer:(NSValueTransformer *)transformer

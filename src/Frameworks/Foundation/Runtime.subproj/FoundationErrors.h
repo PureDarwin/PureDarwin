@@ -61,6 +61,13 @@ enum {
     NSXPCConnectionReplyInvalid = 4101,
 };
 
+// NSCocoaErrorDomain codes for archives
+enum {
+    NSCoderReadCorruptError = 4864,
+    NSCoderValueNotFoundError = 4865,
+    NSCoderInvalidValueError = 4866,
+};
+
 
 NS_ASSUME_NONNULL_END
 

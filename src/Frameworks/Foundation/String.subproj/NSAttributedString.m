@@ -16,6 +16,8 @@
 #include <CoreFoundation/ForFoundationOnly.h>
 #include <objc/runtime.h>
 
+extern void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) __attribute__((visibility("hidden")));
+
 /* Bridged onto CFAttributedString, so instances are CF objects: the class
  * factories return CF objects directly and -init* discards the placeholder
  * allocation, the same shape NSArray/NSDictionary use here. */
@@ -76,6 +78,8 @@ static inline void CFToNSRange(CFRange cf, NSRangePointer out) {
 
 - (NSDictionary *)attributesAtIndex:(NSUInteger)index effectiveRange:(NSRangePointer)range {
     CFRange effective = CFRangeMake(0, 0);
+
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 1), [self length]);
     CFDictionaryRef result = CFAttributedStringGetAttributes(
         (CFAttributedStringRef)self, (CFIndex)index,
         (range != NULL) ? &effective : NULL);
@@ -258,12 +262,14 @@ longestEffectiveRange:(NSRangePointer)range
 }
 
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)string {
+    __NSCheckRange(self, _cmd, range, [self length]);
     CFAttributedStringReplaceString((CFMutableAttributedStringRef)self,
                                     NSToCFRange(range), (CFStringRef)string);
 }
 
 - (void)replaceCharactersInRange:(NSRange)range
             withAttributedString:(NSAttributedString *)string {
+    __NSCheckRange(self, _cmd, range, [self length]);
     CFAttributedStringReplaceAttributedString((CFMutableAttributedStringRef)self,
                                               NSToCFRange(range),
                                               (CFAttributedStringRef)string);
@@ -274,6 +280,7 @@ longestEffectiveRange:(NSRangePointer)range
 }
 
 - (void)setAttributes:(NSDictionary *)attributes range:(NSRange)range {
+    __NSCheckRange(self, _cmd, range, [self length]);
     CFAttributedStringSetAttributes((CFMutableAttributedStringRef)self,
                                     NSToCFRange(range),
                                     (CFDictionaryRef)attributes, true);

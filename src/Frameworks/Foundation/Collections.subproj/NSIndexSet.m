@@ -9,6 +9,9 @@
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSData.h>
+#include <CoreFoundation/CFByteOrder.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -50,7 +53,9 @@ static void addRange(NSIndexSet *self, NSRange range) {
         return;
     }
 
-    NSUInteger i = 0;
+    // indexes mostly come in order, then only the last run matters
+    NSUInteger last = self->_rangeCount;
+    NSUInteger i = last > 0 && self->_ranges[last - 1].location <= range.location ? last - 1 : 0;
     while (i < self->_rangeCount &&
            NSMaxRange(self->_ranges[i]) < range.location) {
         i++;
@@ -289,11 +294,36 @@ static void removeRange(NSIndexSet *self, NSRange range) {
     return [[NSMutableIndexSet alloc] initWithIndexSet:self];
 }
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+// PD's own keys, the runs as little endian pairs of location and length
 - (void)encodeWithCoder:(NSCoder *)coder {
+    NSMutableData *runs = [NSMutableData dataWithCapacity:_rangeCount * 16];
+
+    for (NSUInteger i = 0; i < _rangeCount; i++) {
+        uint64_t run[2] = { CFSwapInt64HostToLittle(_ranges[i].location), CFSwapInt64HostToLittle(_ranges[i].length) };
+
+        [runs appendBytes:run length:sizeof(run)];
+    }
+    [coder encodeObject:runs forKey:@"PD.runs"];
 }
 
 - (id)initWithCoder:(NSCoder *)coder {
-    return [self init];
+    if ((self = [self init]) == nil)
+        return nil;
+
+    NSData *runs = [coder containsValueForKey:@"PD.runs"] ? [coder decodeObjectForKey:@"PD.runs"] : nil;
+    for (NSUInteger at = 0; at + 16 <= [runs length]; at += 16) {
+        uint64_t run[2];
+
+        [runs getBytes:run range:NSMakeRange(at, 16)];
+        run[0] = CFSwapInt64LittleToHost(run[0]), run[1] = CFSwapInt64LittleToHost(run[1]);
+        if (run[0] < NSNotFoundIndex && run[1] <= NSNotFoundIndex - run[0])
+            addRange(self, NSMakeRange(run[0], run[1]));
+    }
+    return self;
 }
 
 - (void)enumerateIndexesUsingBlock:(void (^)(NSUInteger index, BOOL *stop))block {
@@ -439,11 +469,9 @@ static const NSRange everyIndex = {0, NSNotFoundIndex};
     if (other == nil) {
         return;
     }
-    NSUInteger index = [other firstIndex];
-    while (index != NSNotFoundIndex) {
-        [self addIndex:index];
-        index = [other indexGreaterThanIndex:index];
-    }
+    [other enumerateRangesUsingBlock:^(NSRange range, BOOL *stop) {
+        addRange(self, range);
+    }];
 }
 
 - (void)removeIndex:(NSUInteger)index {
@@ -458,11 +486,9 @@ static const NSRange everyIndex = {0, NSNotFoundIndex};
     if (other == nil) {
         return;
     }
-    NSUInteger index = [other firstIndex];
-    while (index != NSNotFoundIndex) {
-        [self removeIndex:index];
-        index = [other indexGreaterThanIndex:index];
-    }
+    [other enumerateRangesUsingBlock:^(NSRange range, BOOL *stop) {
+        removeRange(self, range);
+    }];
 }
 
 - (void)removeAllIndexes {
@@ -472,20 +498,24 @@ static const NSRange everyIndex = {0, NSNotFoundIndex};
 
 // indexes from START on move by DELTA. Moving down drops the ones the shift lands on, as Cocoa does
 - (void)shiftIndexesStartingAtIndex:(NSUInteger)start by:(NSInteger)delta {
-    NSMutableArray *kept = [NSMutableArray array];
+    NSRange *runs = _ranges;
+    NSUInteger count = _rangeCount, down = delta < 0 ? -(NSUInteger)delta : 0, kept = start > down ? start - down : 0;
 
-    for (NSUInteger i = [self firstIndex]; i != NSNotFound; i = [self indexGreaterThanIndex:i]) {
-        if (i < start) {
-            if (delta < 0 && (NSInteger)i >= (NSInteger)start + delta)
-                continue;
-            [kept addObject:[NSNumber numberWithUnsignedInteger:i]];
-        } else if ((NSInteger)i + delta >= 0) {
-            [kept addObject:[NSNumber numberWithUnsignedInteger:(NSUInteger)((NSInteger)i + delta)]];
-        }
+    if (count == 0 || delta == 0)
+        return;
+    _ranges = NULL;
+    _rangeCount = _rangeCapacity = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger first = runs[i].location, end = NSMaxRange(runs[i]);
+
+        if (first < kept)
+            addRange(self, NSMakeRange(first, MIN(end, kept) - first));
+        // below zero there is nothing
+        first = MAX(MAX(first, start), down);
+        if (first < end)
+            addRange(self, NSMakeRange(first + (NSUInteger)delta, end - first));
     }
-    [self removeAllIndexes];
-    for (NSNumber *n in kept)
-        [self addIndex:[n unsignedIntegerValue]];
+    free(runs);
 }
 
 @end

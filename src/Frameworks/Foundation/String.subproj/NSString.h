@@ -277,6 +277,23 @@ FOUNDATION_EXPORT NSStringTransform const NSStringTransformStripDiacritics;
 @end
 
 
+typedef NSString *NSStringEncodingDetectionOptionsKey NS_TYPED_ENUM;
+
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionSuggestedEncodingsKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionDisallowedEncodingsKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionUseOnlySuggestedEncodingsKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionAllowLossyKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionFromWindowsKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionLossySubstitutionKey;
+FOUNDATION_EXPORT NSStringEncodingDetectionOptionsKey const NSStringEncodingDetectionLikelyLanguageKey;
+
+@interface NSString (NSStringEncodingDetection)
++ (NSStringEncoding)stringEncodingForData:(NSData *)data
+                          encodingOptions:(nullable NSDictionary *)options
+                          convertedString:(NSString *_Nullable *_Nullable)string
+                      usedLossyConversion:(nullable BOOL *)usedLossyConversion;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif /* NSString_h */

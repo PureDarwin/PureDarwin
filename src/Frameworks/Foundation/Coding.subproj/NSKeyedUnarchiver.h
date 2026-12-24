@@ -35,6 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 + (nullable id)unarchiveObjectWithData:(NSData *)data;
++ (nullable id)unarchiveObjectWithFile:(NSString *)path;
 + (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError * _Nullable * _Nullable)error;
 + (nullable id)unarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError * _Nullable * _Nullable)error;
 + (nullable NSArray *)unarchivedArrayOfObjectsOfClass:(Class)cls fromData:(NSData *)data error:(NSError * _Nullable * _Nullable)error;

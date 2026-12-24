@@ -275,16 +275,16 @@ static CFMutableSetRef _setFromArguments(id firstObject, va_list arguments) {
     if (self == other) {
         return YES;
     }
-    if (__NSSetIsForeign(self) || __NSSetIsForeign(other)) {
-        if ([other count] != [self count])
-            return NO;
-        for (id object in [[self objectEnumerator] allObjects]) {
-            if ([other member:object] == nil)
-                return NO;
-        }
+    if (!__NSSetIsForeign(self) && !__NSSetIsForeign(other) && CFEqual((CFTypeRef)self, (CFTypeRef)other))
         return YES;
+    // CF calls two sets unequal when their callbacks differ, the objects decide
+    if ([other count] != [self count])
+        return NO;
+    for (id object in [[self objectEnumerator] allObjects]) {
+        if ([other member:object] == nil)
+            return NO;
     }
-    return CFEqual((CFTypeRef)self, (CFTypeRef)other) ? YES : NO;
+    return YES;
 }
 
 - (void)makeObjectsPerformSelector:(SEL)selector {

@@ -25,9 +25,11 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSNull.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSKeyedUnarchiver.h>
+#include <CoreFoundation/CFRunLoop.h>
 #include <notify.h>
 #include <dispatch/dispatch.h>
 #include <sys/file.h>
@@ -194,14 +196,59 @@ static const char *_logPath(void) {
         return;
     }
 
-    /* Deliver through the inherited centre so observer matching, including
-     * the name and object filters, behaves exactly as it does locally. */
-    for (NSDictionary *record in pending) {
+    /* As on macOS the main thread's run loop delivers them, in the order they were posted. */
+    if ([pending count] == 0) {
+        return;
+    }
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        [self _deliver:pending];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+/* The inherited centre matches objects by identity, here they are strings that count as the
+ * same when they are equal. Those observed are kept, and a record's object is swapped for its twin. */
+static NSString *_sharedObject(NSString *object, BOOL keep) {
+    static NSMutableSet *known;
+    NSString *twin;
+
+    if (object == nil) {
+        return nil;
+    }
+    @synchronized([NSDistributedNotificationCenter class]) {
+        if (known == nil) {
+            known = [[NSMutableSet alloc] init];
+        }
+        twin = [known member:object];
+        if (twin == nil && keep) {
+            twin = [[object copy] autorelease];
+            [known addObject:twin];
+        }
+    }
+    return twin ? twin : object;
+}
+
+- (void)addObserver:(id)observer selector:(SEL)selector name:(NSNotificationName)name object:(id)object {
+    [super addObserver:observer selector:selector name:name object:_sharedObject(object, YES)];
+}
+
+- (id)addObserverForName:(NSNotificationName)name object:(id)object queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *))block {
+    return [super addObserverForName:name object:_sharedObject(object, YES) queue:queue usingBlock:block];
+}
+
+- (void)removeObserver:(id)observer name:(NSNotificationName)name object:(id)object {
+    [super removeObserver:observer name:name object:_sharedObject(object, NO)];
+}
+
+/* Deliver through the inherited centre so observer matching, including
+ * the name and object filters, behaves exactly as it does locally. */
+- (void)_deliver:(NSArray *)records {
+    for (NSDictionary *record in records) {
         id object = [record objectForKey:kObjectKey];
         id userInfo = [record objectForKey:kUserInfoKey];
 
         [super postNotificationName:[record objectForKey:kNameKey]
-                             object:([object isKindOfClass:[NSNull class]] ? nil : object)
+                             object:([object isKindOfClass:[NSNull class]] ? nil : _sharedObject(object, NO))
                            userInfo:([userInfo isKindOfClass:[NSNull class]] ? nil : userInfo)];
     }
 }

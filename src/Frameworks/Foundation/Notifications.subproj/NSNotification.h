@@ -40,6 +40,9 @@ typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
 
 @end
 
+// posted when something set the system clock
+FOUNDATION_EXPORT NSNotificationName const NSSystemClockDidChangeNotification;
+
 @interface NSNotificationCenter : NSObject {
     NSMutableArray *_observers;
 }

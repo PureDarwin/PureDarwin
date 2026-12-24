@@ -38,11 +38,13 @@
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 1), [self length]);
     return [self _isASCII] ? (unichar)(unsigned char)_data[index] : [[self _decoded] characterAtIndex:index];
 }
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
+    __NSCheckRange(self, _cmd, range, [self length]);
     if (![self _isASCII]) {
         [[self _decoded] getCharacters:buffer range:range];
         return;
@@ -67,6 +69,8 @@
 
 #elif ARGON_LIBOBJC2
 #include <string.h>
+
+extern void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) __attribute__((visibility("hidden")));
 
 // clang's gnustep-2 literal: flags give the encoding, length counts UTF-16 units, size counts bytes
 enum { NSConstantStringASCII = 0, NSConstantStringUTF8 = 1, NSConstantStringUTF16 = 2 };
@@ -94,6 +98,7 @@ enum { NSConstantStringASCII = 0, NSConstantStringUTF8 = 1, NSConstantStringUTF1
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 1), [self length]);
     if ([self _isUTF16])
         return ((const unichar *)_data)[index];
     if ((_flags & 3) == NSConstantStringASCII)
@@ -103,6 +108,7 @@ enum { NSConstantStringASCII = 0, NSConstantStringUTF8 = 1, NSConstantStringUTF1
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
+    __NSCheckRange(self, _cmd, range, [self length]);
     if ([self _isUTF16]) {
         memcpy(buffer, (const unichar *)_data + range.location, range.length * sizeof(unichar));
         return;
@@ -158,11 +164,13 @@ static inline uintptr_t tinyBits(id string)
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 1), [self length]);
     return (unichar)((tinyBits(self) >> (57 - index * 7)) & 0x7f);
 }
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
+    __NSCheckRange(self, _cmd, range, [self length]);
     for (NSUInteger i = 0; i < range.length; i++)
         buffer[i] = [self characterAtIndex:range.location + i];
 }

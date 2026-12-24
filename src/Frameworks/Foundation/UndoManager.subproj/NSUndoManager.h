@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 
 FOUNDATION_EXPORT NSString *const NSUndoManagerCheckpointNotification;
+FOUNDATION_EXPORT NSString *const NSUndoManagerDidCloseUndoGroupNotification;
 FOUNDATION_EXPORT NSString *const NSUndoManagerDidOpenUndoGroupNotification;
 FOUNDATION_EXPORT NSString *const NSUndoManagerDidRedoChangeNotification;
 FOUNDATION_EXPORT NSString *const NSUndoManagerDidUndoChangeNotification;

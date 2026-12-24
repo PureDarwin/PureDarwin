@@ -41,6 +41,21 @@ __attribute__((objc_root_class))
 @end
 
 
+// forwards only the messages of one protocol to its target, any other raises
+@interface NSProtocolChecker : NSProxy {
+    id _target;
+    Protocol *_protocol;
+}
+
++ (instancetype)protocolCheckerWithTarget:(NSObject *)anObject protocol:(Protocol *)aProtocol;
+- (instancetype)initWithTarget:(NSObject *)anObject protocol:(Protocol *)aProtocol;
+
+@property (readonly, retain) Protocol *protocol;
+@property (nullable, readonly, retain) NSObject *target;
+
+@end
+
+
 NS_ASSUME_NONNULL_END
 
 #endif /* NSProxy_h */

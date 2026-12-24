@@ -39,6 +39,7 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
     NSString *_HTTPMethod;
     NSMutableDictionary *_headers;
     NSData *_HTTPBody;
+    NSInputStream *_HTTPBodyStream;
     BOOL _shouldHandleCookies;
     BOOL _allowsCellularAccess;
 }
@@ -74,6 +75,7 @@ typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
 @property (copy) NSString *HTTPMethod;
 @property (copy) NSDictionary *allHTTPHeaderFields;
 @property (copy) NSData *HTTPBody;
+@property (retain) NSInputStream *HTTPBodyStream;
 @property BOOL HTTPShouldHandleCookies;
 @property BOOL allowsCellularAccess;
 

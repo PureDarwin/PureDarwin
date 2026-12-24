@@ -10,6 +10,7 @@
 #include <stdarg.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSEnumerator.h>
 
@@ -115,11 +116,43 @@
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [[NSCountedSet alloc] initWithArray:[self allObjects]];
+    NSCountedSet *copy = [[NSCountedSet alloc] initWithCapacity:0];
+
+    [copy->_counts addEntriesFromDictionary:_counts];
+    return copy;
 }
 
 - (id)mutableCopyWithZone:(NSZone *)zone {
-    return [[NSCountedSet alloc] initWithArray:[self allObjects]];
+    return [self copyWithZone:zone];
+}
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+// NS.objects as in every archived set, the key of the counts is PD's own
+- (void)encodeWithCoder:(NSCoder *)coder {
+    NSArray *objects = [self allObjects];
+    NSMutableArray *counts = [NSMutableArray array];
+
+    for (id object in objects)
+        [counts addObject:[_counts objectForKey:object]];
+    [coder encodeObject:objects forKey:@"NS.objects"];
+    [coder encodeObject:counts forKey:@"PD.counts"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSArray *objects = [coder decodeObjectForKey:@"NS.objects"], *counts = [coder decodeObjectForKey:@"PD.counts"];
+    NSUInteger i = 0;
+
+    self = [self initWithCapacity:[objects count]];
+    for (id object in objects) {
+        NSUInteger count = i < [counts count] ? [[counts objectAtIndex:i] unsignedIntegerValue] : 1;
+
+        [_counts setObject:[NSNumber numberWithUnsignedInteger:MAX(count, 1)] forKey:object];
+        i++;
+    }
+    return self;
 }
 
 - (void)removeAllObjects {

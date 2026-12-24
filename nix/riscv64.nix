@@ -141,6 +141,7 @@ let
   foundationRiscv64Build = mkRiscv64Build ./pkgs/apple/foundation.nix {
     libobjc = libobjcRiscv64Build;
     corefoundation = coreFoundationRiscv64Build;
+    icu = icuCoreRiscv64Build;
     libffi = libffiRiscv64Build;
     libxml2 = libxml2Riscv64Build;
     dnssdInclude = ../src/Libraries/mDNSResponder/mDNSShared;

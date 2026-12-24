@@ -9,6 +9,7 @@
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSCoder.h>
+#import <Foundation/NSException.h>
 #include <math.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -55,6 +56,59 @@ NSRect NSIntegralRect(NSRect r) {
     CGFloat minX = floor(NSMinX(r));
     CGFloat minY = floor(NSMinY(r));
     return NSMakeRect(minX, minY, ceil(NSMaxX(r)) - minX, ceil(NSMaxY(r)) - minY);
+}
+
+// VALUE as a whole number, CHOICE is what alignment() returns
+static CGFloat aligned(CGFloat value, int choice, BOOL inwardIsUp, BOOL halfGoesDown) {
+    if (choice == 2)
+        return halfGoesDown ? ceil(value - 0.5) : floor(value + 0.5);
+    return (choice == 0) == inwardIsUp ? ceil(value) : floor(value);
+}
+
+// 0 inward, 1 outward, 2 nearest, -1 when the edge is not aligned
+static int alignment(NSAlignmentOptions options, int bit) {
+    int choice = -1;
+
+    for (int i = 0; i < 3; i++) {
+        if ((options >> (bit + 8 * i)) & 1) {
+            if (choice >= 0)
+                [NSException raise:NSInvalidArgumentException format:@"NSIntegralRectWithOptions: inconsistent alignment options 0x%llx", options];
+            choice = i;
+        }
+    }
+    return choice;
+}
+
+static void alignAxis(CGFloat *origin, CGFloat *size, int low, int high, int length, BOOL flipped, NSAlignmentOptions options) {
+    CGFloat first = *origin, last = *origin + *size;
+
+    if ((low >= 0) + (high >= 0) + (length >= 0) != 2)
+        [NSException raise:NSInvalidArgumentException format:@"NSIntegralRectWithOptions: inconsistent alignment options 0x%llx", options];
+    if (low >= 0)
+        first = aligned(first, low, YES, flipped);
+    if (high >= 0)
+        last = aligned(last, high, NO, flipped);
+    if (length >= 0) {
+        CGFloat whole = aligned(*size, length, NO, NO);
+
+        if (low >= 0)
+            last = first + whole;
+        else
+            first = last - whole;
+    }
+    *origin = first;
+    *size = last > first ? last - first : 0;
+}
+
+NSRect NSIntegralRectWithOptions(NSRect r, NSAlignmentOptions options) {
+    // a rectangle with a negative size is the same area named from its other corner
+    if (r.size.width < 0)
+        r = NSMakeRect(r.origin.x + r.size.width, r.origin.y, -r.size.width, r.size.height);
+    if (r.size.height < 0)
+        r = NSMakeRect(r.origin.x, r.origin.y + r.size.height, r.size.width, -r.size.height);
+    alignAxis(&r.origin.x, &r.size.width, alignment(options, 0), alignment(options, 2), alignment(options, 4), NO, options);
+    alignAxis(&r.origin.y, &r.size.height, alignment(options, 1), alignment(options, 3), alignment(options, 5), (options & NSAlignRectFlipped) != 0, options);
+    return r;
 }
 
 void NSDivideRect(NSRect r, NSRect *slice, NSRect *remainder, CGFloat amount, NSRectEdge edge) {

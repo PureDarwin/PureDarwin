@@ -85,7 +85,20 @@ static NSArray<NSString *> *copyArguments(void) {
     return env;
 }
 
+// set through setProcessName:, not thread safe as documented
+static NSString *_givenName;
+
+- (void)setProcessName:(NSString *)name {
+    NSString *copy = [name copy];
+
+    [_givenName release];
+    _givenName = copy;
+}
+
 - (NSString *)processName {
+    if (_givenName != nil)
+        return [[_givenName retain] autorelease];
+
     const char *argv0 = (*_NSGetArgv())[0];
     if (argv0 == NULL) {
         return _string("");
@@ -197,6 +210,15 @@ static NSDictionary *systemVersionPlist(void) {
         return [NSString stringWithFormat:@"Version %@", version];
     }
     return [NSString stringWithFormat:@"Version %@ (Build %@)", version, build];
+}
+
+// neither kind of app from iOS runs here
+- (BOOL)isMacCatalystApp {
+    return NO;
+}
+
+- (BOOL)isiOSAppOnMac {
+    return NO;
 }
 
 - (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version {

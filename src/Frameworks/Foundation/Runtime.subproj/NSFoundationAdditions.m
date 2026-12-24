@@ -155,52 +155,6 @@ struct { void *isa; } __NSDictionary0__struct = { &OBJC_CLASS_$___NSDictionary0 
 }
 @end
 
-// the connection API before URL sessions: no loads are made through it, every request fails at once
-@interface NSURLConnection : NSObject {
-    id _delegate;
-}
-@end
-
-@implementation NSURLConnection
-+ (BOOL)canHandleRequest:(id)request { return NO; }
-+ (NSData *)sendSynchronousRequest:(id)request returningResponse:(id *)response error:(NSError **)error
-{
-    if (response)
-        *response = nil;
-    if (error)
-        *error = [NSError errorWithDomain:@"NSURLErrorDomain" code:-1001 userInfo:nil];
-    return nil;
-}
-+ (instancetype)connectionWithRequest:(id)request delegate:(id)delegate
-{
-    return [[[self alloc] initWithRequest:request delegate:delegate startImmediately:YES] autorelease];
-}
-- (instancetype)initWithRequest:(id)request delegate:(id)delegate { return [self initWithRequest:request delegate:delegate startImmediately:YES]; }
-- (instancetype)initWithRequest:(id)request delegate:(id)delegate startImmediately:(BOOL)start
-{
-    if ((self = [super init])) {
-        _delegate = [delegate retain];
-        if (start)
-            [self start];
-    }
-    return self;
-}
-- (void)dealloc { [_delegate release]; [super dealloc]; }
-- (void)start
-{
-    [self retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if ([_delegate respondsToSelector:@selector(connection:didFailWithError:)])
-            [_delegate performSelector:@selector(connection:didFailWithError:) withObject:self
-                            withObject:[NSError errorWithDomain:@"NSURLErrorDomain" code:-1001 userInfo:nil]];
-        [self release];
-    });
-}
-- (void)cancel { }
-- (void)scheduleInRunLoop:(id)runLoop forMode:(NSString *)mode { }
-- (void)setDelegateQueue:(id)queue { }
-@end
-
 // cookie properties, port and stream names and keys that only name things
 NSString *const NSHTTPCookieDiscard = @"Discard";
 NSString *const NSHTTPCookieMaximumAge = @"Max-Age";
@@ -216,7 +170,6 @@ NSString *const NSStreamNetworkServiceTypeCallSignaling = @"kCFStreamNetworkServ
 NSString *const NSStreamNetworkServiceTypeVideo = @"kCFStreamNetworkServiceTypeVideo";
 NSString *const NSStreamNetworkServiceTypeVoIP = @"kCFStreamNetworkServiceTypeVoIP";
 NSString *const NSStreamNetworkServiceTypeVoice = @"kCFStreamNetworkServiceTypeVoice";
-NSString *const NSStringEncodingDetectionSuggestedEncodingsKey = @"NSStringEncodingDetectionSuggestedEncodingsKey";
 NSString *const NSThreadWillExitNotification = @"NSThreadWillExitNotification";
 NSString *const NSURLErrorFailingURLPeerTrustErrorKey = @"NSURLErrorFailingURLPeerTrustErrorKey";
 NSString *const NSURLFileScheme = @"file";

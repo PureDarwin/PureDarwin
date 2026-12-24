@@ -136,10 +136,5 @@ FOUNDATION_EXPORT NSDictionary *_NSDictionaryOfVariableBindings(NSString *commaS
 - (void)enumerateByteRangesUsingBlock:(void (^)(const void *bytes, NSRange byteRange, BOOL *stop))block;
 @end
 
-@interface NSRegularExpression (NSExtraReplacing)
-- (NSUInteger)replaceMatchesInString:(NSMutableString *)string options:(NSMatchingOptions)options range:(NSRange)range
-                        withTemplate:(NSString *)templ;
-@end
-
 
 NS_ASSUME_NONNULL_END

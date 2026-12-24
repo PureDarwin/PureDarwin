@@ -113,6 +113,36 @@ static inline BOOL __NSArrayIsForeign(id array) {
     return _CFIsObjC(CFArrayGetTypeID(), (void *)array) ? YES : NO;
 }
 
+// a range of the array's indexes, or NSRangeException as Apple documents for these methods
+static void __NSArrayCheckRange(NSArray *array, SEL cmd, NSRange range) {
+    NSUInteger count = [array count];
+
+    if (range.location > count || range.length > count - range.location) {
+        [NSException raise:NSRangeException
+                    format:@"-[%@ %@]: range {%lu, %lu} extends beyond bounds [0 .. %lu]",
+                           NSStringFromClass([array class]), NSStringFromSelector(cmd),
+                           (unsigned long)range.location, (unsigned long)range.length,
+                           count == 0 ? 0UL : (unsigned long)(count - 1)];
+    }
+}
+
+// CF stops the program for these, Foundation raises something an app can catch
+static void __NSArrayCheckIndex(NSArray *array, SEL cmd, NSUInteger index, NSUInteger limit) {
+    if (index >= limit) {
+        [NSException raise:NSRangeException
+                    format:@"-[%@ %@]: index %lu beyond bounds [0 .. %ld]",
+                           NSStringFromClass([array class]), NSStringFromSelector(cmd),
+                           (unsigned long)index, (long)limit - 1];
+    }
+}
+
+static void __NSArrayCheckObject(NSArray *array, SEL cmd, id object) {
+    if (object == nil) {
+        [NSException raise:NSInvalidArgumentException format:@"-[%@ %@]: object is nil",
+                           NSStringFromClass([array class]), NSStringFromSelector(cmd)];
+    }
+}
+
 extern Boolean _CFArrayIsMutable(CFArrayRef);
 
 // macOS raises on a mutator sent to an immutable CFarray
@@ -245,12 +275,14 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         __NSArrayAbstract(self, _cmd);
         return nil;
     }
+    __NSArrayCheckIndex(self, _cmd, index, (NSUInteger)CFArrayGetCount((CFArrayRef)self));
     return (id)CFArrayGetValueAtIndex((CFArrayRef)self, (CFIndex)index);
 }
 
 // CFArrayGetValues sends this to arrays that are not CFArrays
 - (void)getObjects:(id __unsafe_unretained *)objects range:(NSRange)range {
     if (!__NSArrayIsForeign(self)) {
+        __NSArrayCheckRange(self, _cmd, range);
         CFArrayGetValues((CFArrayRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
                          (const void **)objects);
         return;
@@ -464,17 +496,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 }
 
 - (NSArray *)subarrayWithRange:(NSRange)range {
-    CFIndex count = CFArrayGetCount((CFArrayRef)self);
-
-    if (range.location > (NSUInteger)count ||
-        range.location + range.length > (NSUInteger)count) {
-        [NSException raise:NSRangeException
-                    format:@"-[NSArray subarrayWithRange:]: range {%lu, %lu} "
-                           @"beyond count %ld",
-                           (unsigned long)range.location,
-                           (unsigned long)range.length, (long)count];
-        return nil;
-    }
+    __NSArrayCheckRange(self, _cmd, range);
 
     CFMutableArrayRef values = CFArrayCreateMutable(kCFAllocatorDefault,
                                                      (CFIndex)range.length,
@@ -497,20 +519,20 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
     if (self == other) {
         return YES;
     }
-    if (__NSArrayIsForeign(self) || __NSArrayIsForeign(other)) {
-        NSUInteger count = [self count];
-
-        if ([other count] != count)
-            return NO;
-        for (NSUInteger i = 0; i < count; i++) {
-            id left = [self objectAtIndex:i], right = [other objectAtIndex:i];
-
-            if (left != right && ![left isEqual:right])
-                return NO;
-        }
+    if (!__NSArrayIsForeign(self) && !__NSArrayIsForeign(other) && CFEqual((CFTypeRef)self, (CFTypeRef)other))
         return YES;
+    // CF calls two arrays unequal when their callbacks differ, the objects decide
+    NSUInteger count = [self count];
+
+    if ([other count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        id left = [self objectAtIndex:i], right = [other objectAtIndex:i];
+
+        if (left != right && ![left isEqual:right])
+            return NO;
     }
-    return CFEqual((CFTypeRef)self, (CFTypeRef)other) ? YES : NO;
+    return YES;
 }
 
 /* Key-value coding over a collection: the result is the values of that key
@@ -629,6 +651,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return;
     }
     __NSArrayCheckMutable(self, _cmd);
+    __NSArrayCheckIndex(self, _cmd, index, (NSUInteger)CFArrayGetCount((CFArrayRef)self) + 1);
     CFArrayInsertValueAtIndex((CFMutableArrayRef)self, (CFIndex)index,
                               (const void *)object);
 }
@@ -637,6 +660,8 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 - (void)setObject:(id)object atIndex:(NSUInteger)index {
     if (!__NSArrayIsForeign(self)) {
         __NSArrayCheckMutable(self, _cmd);
+        __NSArrayCheckObject(self, _cmd, object);
+        __NSArrayCheckIndex(self, _cmd, index, (NSUInteger)CFArrayGetCount((CFArrayRef)self) + 1);
         CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index, object);
         return;
     }
@@ -650,6 +675,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(const id *)objects count:(NSUInteger)count {
     if (!__NSArrayIsForeign(self)) {
         __NSArrayCheckMutable(self, _cmd);
+        __NSArrayCheckRange(self, _cmd, range);
         CFArrayReplaceValues((CFMutableArrayRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
                              (const void **)objects, (CFIndex)count);
         return;
@@ -769,6 +795,7 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return;
     }
     __NSArrayCheckMutable(self, _cmd);
+    __NSArrayCheckIndex(self, _cmd, index, (NSUInteger)CFArrayGetCount((CFArrayRef)self));
     CFArrayRemoveValueAtIndex((CFMutableArrayRef)self, (CFIndex)index);
 }
 
@@ -838,6 +865,8 @@ static void __NSArrayAbstract(id self, SEL _cmd) {
         return;
     }
     __NSArrayCheckMutable(self, _cmd);
+    __NSArrayCheckObject(self, _cmd, object);
+    __NSArrayCheckIndex(self, _cmd, index, (NSUInteger)CFArrayGetCount((CFArrayRef)self));
     CFArraySetValueAtIndex((CFMutableArrayRef)self, (CFIndex)index, object);
 }
 
@@ -1027,19 +1056,6 @@ static CFComparisonResult ns_array_compare_block(const void *left,
         }
     }];
     return found;
-}
-
-// a range of the array's indexes, or NSRangeException as Apple documents for these methods
-static void __NSArrayCheckRange(NSArray *array, SEL cmd, NSRange range) {
-    NSUInteger count = [array count];
-
-    if (range.location > count || range.length > count - range.location) {
-        [NSException raise:NSRangeException
-                    format:@"-[%@ %@]: range {%lu, %lu} extends beyond bounds [0 .. %lu]",
-                           NSStringFromClass([array class]), NSStringFromSelector(cmd),
-                           (unsigned long)range.location, (unsigned long)range.length,
-                           count == 0 ? 0UL : (unsigned long)(count - 1)];
-    }
 }
 
 - (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range {

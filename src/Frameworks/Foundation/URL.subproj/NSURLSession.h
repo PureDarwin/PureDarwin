@@ -14,6 +14,8 @@ FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
 FOUNDATION_EXPORT NSErrorDomain const NSURLErrorDomain;
 FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLErrorKey;
 FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLStringErrorKey;
+// set only for a transfer that can be resumed, which none can yet
+FOUNDATION_EXPORT NSString *const NSURLSessionDownloadTaskResumeData;
 
 enum {
     NSURLErrorUnknown = -1,
@@ -25,8 +27,10 @@ enum {
     NSURLErrorCannotConnectToHost = -1004,
     NSURLErrorNetworkConnectionLost = -1005,
     NSURLErrorHTTPTooManyRedirects = -1007,
+    NSURLErrorResourceUnavailable = -1008,
     NSURLErrorNotConnectedToInternet = -1009,
     NSURLErrorZeroByteResource = -1014,
+    NSURLErrorRequestBodyStreamExhausted = -1021,
     NSURLErrorFileDoesNotExist = -1100,
     NSURLErrorFileIsDirectory = -1101,
     NSURLErrorNoPermissionsToReadFile = -1102,

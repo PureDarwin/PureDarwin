@@ -68,6 +68,17 @@ typedef NS_ENUM(NSInteger, NSDecodingFailurePolicy) {
 @end
 
 
+// how an object takes part in coding other than through NSCoding itself
+@interface NSObject (NSCoderMethods)
+- (nullable Class)classForCoder;
+- (nullable id)replacementObjectForCoder:(NSCoder *)coder;
+- (nullable id)awakeAfterUsingCoder:(NSCoder *)coder;
+- (nullable Class)classForKeyedArchiver;
+- (nullable id)replacementObjectForKeyedArchiver:(NSCoder *)archiver;
++ (NSArray *)classFallbacksForKeyedArchiver;
++ (Class)classForKeyedUnarchiver;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif /* ! __FOUNDATION_NSCODER__ */

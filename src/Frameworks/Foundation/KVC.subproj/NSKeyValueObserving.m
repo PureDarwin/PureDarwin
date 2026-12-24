@@ -16,6 +16,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSLock.h>
+#include <dispatch/dispatch.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSObjCRuntime.h>
 #include <objc/runtime.h>
@@ -177,12 +178,12 @@ static NSMutableDictionary *observationsByObject(void) {
     return shared;
 }
 
-static NSLock *observationLock(void) {
-    static NSLock *shared = nil;
+// recursive: a class method of the app, such as +initialize with setKeys:triggerChange..., can run while it is held
+static NSRecursiveLock *observationLock(void) {
+    static NSRecursiveLock *shared;
+    static dispatch_once_t once;
 
-    if (shared == nil) {
-        shared = [[NSLock alloc] init];
-    }
+    dispatch_once(&once, ^{ shared = [[NSRecursiveLock alloc] init]; });
     return shared;
 }
 
@@ -323,6 +324,31 @@ static void kvoReplaceObjectAtIndexIMP(id self, SEL _cmd, NSUInteger idx, id obj
     if (key != nil) [self didChange:NSKeyValueChangeReplacement valuesAtIndexes:set forKey:key];
 }
 
+// the accessors that take several objects, which -mutableArrayValueForKey: sends as well
+static void kvoInsertAtIndexesIMP(id self, SEL _cmd, NSArray *objects, NSIndexSet *indexes) {
+    NSString *key = kvoKeyForSelector(_cmd);
+    IMP superImp = class_getMethodImplementation(kvoOriginalClassOf(self), _cmd);
+    if (key != nil) [self willChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
+    ((void (*)(id, SEL, id, id))superImp)(self, _cmd, objects, indexes);
+    if (key != nil) [self didChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
+}
+
+static void kvoRemoveAtIndexesIMP(id self, SEL _cmd, NSIndexSet *indexes) {
+    NSString *key = kvoKeyForSelector(_cmd);
+    IMP superImp = class_getMethodImplementation(kvoOriginalClassOf(self), _cmd);
+    if (key != nil) [self willChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
+    ((void (*)(id, SEL, id))superImp)(self, _cmd, indexes);
+    if (key != nil) [self didChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
+}
+
+static void kvoReplaceAtIndexesIMP(id self, SEL _cmd, NSIndexSet *indexes, NSArray *objects) {
+    NSString *key = kvoKeyForSelector(_cmd);
+    IMP superImp = class_getMethodImplementation(kvoOriginalClassOf(self), _cmd);
+    if (key != nil) [self willChange:NSKeyValueChangeReplacement valuesAtIndexes:indexes forKey:key];
+    ((void (*)(id, SEL, id, id))superImp)(self, _cmd, indexes, objects);
+    if (key != nil) [self didChange:NSKeyValueChangeReplacement valuesAtIndexes:indexes forKey:key];
+}
+
 static NSMutableDictionary *kvoSubclassMap(void) {
     static NSMutableDictionary *shared = nil;
     if (shared == nil)
@@ -419,6 +445,27 @@ static BOOL kvoWrapKeyOnSubclass(Class orig, Class kvoCls, NSString *key) {
     if (repM != NULL) {
         if (class_getMethodImplementation(kvoCls, repSel) == class_getMethodImplementation(orig, repSel))
             class_addMethod(kvoCls, repSel, (IMP)kvoReplaceObjectAtIndexIMP, method_getTypeEncoding(repM));
+        [kvoSetterKeyMap() setObject:key forKey:[NSString stringWithUTF8String:buf]];
+        wrapped = YES;
+    }
+
+    const struct { const char *start, *end; IMP wrapper; } plurals[] = {
+        { "insert", ":atIndexes:", (IMP)kvoInsertAtIndexesIMP },
+        { "remove", "AtIndexes:", (IMP)kvoRemoveAtIndexesIMP },
+        { "replace", "AtIndexes:with", (IMP)kvoReplaceAtIndexesIMP },
+    };
+    for (size_t i = 0; i < sizeof(plurals) / sizeof(plurals[0]); i++) {
+        snprintf(buf, sizeof(buf), "%s%c%s%s", plurals[i].start, cap, rest, plurals[i].end);
+        if (plurals[i].wrapper == (IMP)kvoReplaceAtIndexesIMP) {
+            size_t used = strlen(buf);
+            snprintf(buf + used, sizeof(buf) - used, "%c%s:", cap, rest);
+        }
+        SEL selector = sel_registerName(buf);
+        Method method = class_getInstanceMethod(orig, selector);
+        if (method == NULL)
+            continue;
+        if (class_getMethodImplementation(kvoCls, selector) == class_getMethodImplementation(orig, selector))
+            class_addMethod(kvoCls, selector, plurals[i].wrapper, method_getTypeEncoding(method));
         [kvoSetterKeyMap() setObject:key forKey:[NSString stringWithUTF8String:buf]];
         wrapped = YES;
     }

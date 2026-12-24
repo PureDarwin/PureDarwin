@@ -25,6 +25,8 @@ typedef const struct __NSAppleEventManagerSuspension *NSAppleEventManagerSuspens
              andEventID:(AEEventID)eventID;
 - (void)removeEventHandlerForEventClass:(AEEventClass)eventClass andEventID:(AEEventID)eventID;
 
+// for AppKit: is there a handler for the event
+- (BOOL)_handlesEventClass:(AEEventClass)eventClass andEventID:(AEEventID)eventID;
 // hands an event to its registered handler, the event is current while the handler runs
 - (BOOL)dispatchAppleEvent:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply;
 

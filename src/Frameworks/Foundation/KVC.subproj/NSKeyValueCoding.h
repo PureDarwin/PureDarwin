@@ -33,6 +33,10 @@ FOUNDATION_EXPORT NSString *const NSUndefinedKeyException;
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key;
 - (void)setNilValueForKey:(NSString *)key;
 
+// ask the object's -validate<Key>:error:, a key without one takes every value
+- (BOOL)validateValue:(id _Nullable *_Nonnull)value forKey:(NSString *)key error:(NSError **)error;
+- (BOOL)validateValue:(id _Nullable *_Nonnull)value forKeyPath:(NSString *)keyPath error:(NSError **)error;
+
 - (NSDictionary *)dictionaryWithValuesForKeys:(NSArray *)keys;
 - (void)setValuesForKeysWithDictionary:(NSDictionary *)values;
 

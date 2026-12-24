@@ -189,6 +189,10 @@ static void PDNilCheck(id self, SEL cmd, id object) {
     return [[NSMutableOrderedSet alloc] initWithArray:ARRAY];
 }
 
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
 - (void)encodeWithCoder:(NSCoder *)coder {
     if ([coder allowsKeyedCoding])
         [coder encodeObject:[NSArray arrayWithArray:ARRAY] forKey:@"NS.objects"];

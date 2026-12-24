@@ -150,3 +150,69 @@
 }
 
 @end
+
+static BOOL allows(Protocol *protocol, SEL selector) {
+    return protocol_getMethodDescription(protocol, selector, YES, YES).name != NULL ||
+           protocol_getMethodDescription(protocol, selector, NO, YES).name != NULL;
+}
+
+@implementation NSProtocolChecker
+
++ (instancetype)protocolCheckerWithTarget:(NSObject *)target protocol:(Protocol *)protocol {
+    return [[(NSProtocolChecker *)[self alloc] initWithTarget:target protocol:protocol] autorelease];
+}
+
+- (instancetype)initWithTarget:(NSObject *)target protocol:(Protocol *)protocol {
+    _target = [target retain];
+    _protocol = protocol;
+    return self;
+}
+
+- (void)dealloc {
+    [_target release];
+    [super dealloc];
+}
+
+- (Protocol *)protocol {
+    return _protocol;
+}
+
+- (NSObject *)target {
+    return _target;
+}
+
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    struct objc_method_description method = protocol_getMethodDescription(_protocol, selector, YES, YES);
+
+    if (method.name == NULL)
+        method = protocol_getMethodDescription(_protocol, selector, NO, YES);
+    // not nil, a message outside the protocol has to reach forwardInvocation: to be refused there
+    if (method.types == NULL)
+        return [_target methodSignatureForSelector:selector];
+    return [NSMethodSignature signatureWithObjCTypes:method.types];
+}
+
+- (void)forwardInvocation:(NSInvocation *)invocation {
+    if (!allows(_protocol, [invocation selector]))
+        [NSException raise:NSInvalidArgumentException
+                    format:@"NSProtocolChecker: %s is not in the protocol %s", sel_getName([invocation selector]), protocol_getName(_protocol)];
+    [invocation invokeWithTarget:_target];
+    // the target answering with itself would hand out what the checker is there to guard
+    if ([[invocation methodSignature] methodReturnType][0] == '@') {
+        id result = nil, checker = self;
+
+        [invocation getReturnValue:&result];
+        if (result != nil && result == _target)
+            [invocation setReturnValue:&checker];
+    }
+}
+
+- (BOOL)respondsToSelector:(SEL)selector {
+    return allows(_protocol, selector) ? [_target respondsToSelector:selector] : (BOOL)class_respondsToSelector(object_getClass(self), selector);
+}
+
+- (BOOL)conformsToProtocol:(Protocol *)protocol {
+    return protocol_conformsToProtocol(_protocol, protocol) || protocol_isEqual(_protocol, protocol);
+}
+
+@end

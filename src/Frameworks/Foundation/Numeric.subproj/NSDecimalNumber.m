@@ -9,6 +9,7 @@
 // decimal arithmetic on a 128-bit mantissa of at most 38 digits and a power of ten from -128 to 127
 
 #import <Foundation/NSDecimalNumber.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <limits.h>
+#include <CoreFoundation/CFByteOrder.h>
 #include <CoreFoundation/CFNumber.h>
 
 typedef unsigned __int128 u128;
@@ -606,6 +608,41 @@ static id <NSDecimalNumberBehaviors> defaultBehavior;
             store(&_decimal, x);
         else
             finish(&_decimal, x.m, x.e, x.neg, NO, NSRoundPlain);
+    }
+    return self;
+}
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+// the keys that the number formatters of AppKit's own nibs use
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInt:_decimal._exponent forKey:@"NS.exponent"];
+    [coder encodeInt:_decimal._length forKey:@"NS.length"];
+    [coder encodeBool:_decimal._isNegative forKey:@"NS.negative"];
+    [coder encodeBool:_decimal._isCompact forKey:@"NS.compact"];
+    [coder encodeInt:(int)CFByteOrderGetCurrent() forKey:@"NS.mantissa.bo"];
+    [coder encodeBytes:(const uint8_t *)_decimal._mantissa length:sizeof(_decimal._mantissa) forKey:@"NS.mantissa"];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    NSUInteger length = 0;
+    const uint8_t *bytes = [coder decodeBytesForKey:@"NS.mantissa" returnedLength:&length];
+    BOOL swap = [coder decodeIntForKey:@"NS.mantissa.bo"] != (int)CFByteOrderGetCurrent();
+    int digits = [coder decodeIntForKey:@"NS.length"];
+
+    if ((self = [super init]) == nil)
+        return nil;
+    memset(&_decimal, 0, sizeof(_decimal));
+    _decimal._exponent = [coder decodeIntForKey:@"NS.exponent"];
+    _decimal._isNegative = [coder decodeBoolForKey:@"NS.negative"];
+    _decimal._isCompact = [coder decodeBoolForKey:@"NS.compact"];
+    if (bytes != NULL && digits > 0 && digits <= NSDecimalMaxSize && length >= digits * sizeof(uint16_t)) {
+        memcpy(_decimal._mantissa, bytes, digits * sizeof(uint16_t));
+        for (int i = 0; i < digits && swap; i++)
+            _decimal._mantissa[i] = CFSwapInt16(_decimal._mantissa[i]);
+        _decimal._length = digits;
     }
     return self;
 }

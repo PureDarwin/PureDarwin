@@ -22,6 +22,10 @@
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSMeasurement.h>
+#import <Foundation/NSMeasurementFormatter.h>
+#import <Foundation/NSDateComponentsFormatter.h>
+#import <Foundation/NSDateIntervalFormatter.h>
+#import <Foundation/NSListFormatter.h>
 #import <Foundation/NSOrderedCollectionDifference.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSAutoreleasePool.h>
@@ -111,6 +115,8 @@
 #import <Foundation/NSNetServices.h>
 #import <Foundation/NSDistributedNotificationCenter.h>
 #import <Foundation/NSRegularExpression.h>
+#import <Foundation/NSDataDetector.h>
+#import <Foundation/NSMetadata.h>
 #import <Foundation/NSJSONSerialization.h>
 #import <Foundation/NSPortNameServer.h>
 #import <Foundation/NSURLQueryItem.h>
@@ -118,6 +124,7 @@
 #import <Foundation/NSURLAuthenticationChallenge.h>
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSURLSession.h>
+#import <Foundation/NSURLConnection.h>
 #import <Foundation/NSURLCache.h>
 #import <Foundation/NSPersonNameComponents.h>
 #import <Foundation/NSURLProtocol.h>

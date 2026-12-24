@@ -162,3 +162,35 @@ static void NSCoderAbstract(id self, SEL _cmd) {
 }
 
 @end
+
+@implementation NSObject (NSCoderMethods)
+
+- (Class)classForCoder {
+    return [self class];
+}
+
+- (id)replacementObjectForCoder:(NSCoder *)coder {
+    return self;
+}
+
+- (id)awakeAfterUsingCoder:(NSCoder *)coder {
+    return self;
+}
+
+- (Class)classForKeyedArchiver {
+    return [self classForCoder];
+}
+
+- (id)replacementObjectForKeyedArchiver:(NSCoder *)archiver {
+    return [self replacementObjectForCoder:archiver];
+}
+
++ (NSArray *)classFallbacksForKeyedArchiver {
+    return @[];
+}
+
++ (Class)classForKeyedUnarchiver {
+    return self;
+}
+
+@end

@@ -15,128 +15,263 @@
 #include <stdlib.h>
 #include <ffi.h>
 
+static const char *_skipQualifiers(const char *type) {
+    while (*type != '\0' && strchr("rnNoORVA", *type) != NULL)
+        type++;
+    return type;
+}
+
+static const char *_skipDigits(const char *type) {
+    while (*type >= '0' && *type <= '9')
+        type++;
+    return type;
+}
+
+/* past a quoted name if there is one: an object's class, or a struct's field */
+static const char *_skipName(const char *type) {
+    const char *end = *type == '"' ? strchr(type + 1, '"') : NULL;
+
+    return end != NULL ? end + 1 : type;
+}
+
+/* past the bracket that closes the one at `type`, quoted names may hold brackets */
+static const char *_skipBrackets(const char *type) {
+    int depth = 0;
+
+    while (*type != '\0') {
+        const char *after = _skipName(type);
+
+        if (after != type) {
+            type = after;
+            continue;
+        }
+        if (strchr("{([<", *type) != NULL)
+            depth++;
+        else if (strchr("})]>", *type) != NULL)
+            depth--;
+        type++;
+        if (depth == 0)
+            break;
+    }
+    return type;
+}
+
 /* Returns the position just past the type starting at `type`, descending into
  * struct/union/array bodies. */
 static const char *_skipType(const char *type) {
-    if (type == NULL || *type == '\0') {
-        return type;
-    }
-
-    /* Leading qualifiers: const, in, out, inout, bycopy, byref, oneway. */
-    while (*type == 'r' || *type == 'n' || *type == 'N' || *type == 'o' ||
-           *type == 'O' || *type == 'R' || *type == 'V') {
-        type++;
-    }
-
+    type = _skipQualifiers(type);
     switch (*type) {
+        case '\0':
+            return type;
         case '{':
-        case '(': {
-            char open = *type;
-            char close = (open == '{') ? '}' : ')';
-            int depth = 0;
-
-            for (; *type != '\0'; type++) {
-                if (*type == open) {
-                    depth++;
-                } else if (*type == close) {
-                    depth--;
-                    if (depth == 0) {
-                        return type + 1;
-                    }
-                }
-            }
-            return type;
-        }
-        case '[': {
-            int depth = 0;
-
-            for (; *type != '\0'; type++) {
-                if (*type == '[') {
-                    depth++;
-                } else if (*type == ']') {
-                    depth--;
-                    if (depth == 0) {
-                        return type + 1;
-                    }
-                }
-            }
-            return type;
-        }
+        case '(':
+        case '[':
+            return _skipBrackets(type);
         case '^':
             return _skipType(type + 1);
+        case '@':
+            /* a block is "@?" or "@?<v@?>" with its signature, an object may name its class */
+            if (type[1] == '?')
+                return type[2] == '<' ? _skipBrackets(type + 2) : type + 2;
+            return _skipName(type + 1);
         case 'b':
-            type++;
-            while (*type >= '0' && *type <= '9') {
-                type++;
-            }
-            return type;
+            return _skipDigits(type + 1);
         default:
             return type + 1;
     }
 }
 
-static const char *_skipDigits(const char *type) {
-    while (*type >= '0' && *type <= '9') {
+/* the first member of a struct or union, or the closing bracket when the encoding lists none */
+static const char *_firstMember(const char *type) {
+    char close = *type == '{' ? '}' : ')';
+
+    while (*type != '\0' && *type != '=' && *type != close)
         type++;
+    return *type == '=' ? _skipName(type + 1) : type;
+}
+
+static BOOL _isMember(const char *type) {
+    return *type != '\0' && *type != '}' && *type != ')';
+}
+
+enum { PDFloats = 1, PDDoubles = 2, PDLongDoubles = 4, PDOthers = 8 };
+
+/* What scalars lie in the bytes [start, end) of a value of this type at offset, unions count all their members. */
+static int _kindsInBytes(const char *type, size_t offset, size_t start, size_t end) {
+    NSUInteger size = 0, align = 1;
+    int kinds = 0;
+
+    type = _skipQualifiers(type);
+    NSGetSizeAndAlignment(type, &size, &align);
+    if (offset >= end || offset + size <= start)
+        return 0;
+    if (*type == '[') {
+        const char *element = _skipDigits(type + 1);
+        NSUInteger step = 0;
+
+        NSGetSizeAndAlignment(element, &step, NULL);
+        for (size_t at = 0; step > 0 && at < size && offset + at < end; at += step)
+            kinds |= _kindsInBytes(element, offset + at, start, end);
+        return kinds;
     }
-    return type;
+    if (*type == '{' || *type == '(') {
+        BOOL isStruct = *type == '{';
+        size_t at = 0;
+
+        for (const char *member = _firstMember(type); _isMember(member); member = _skipName(_skipType(member))) {
+            NSGetSizeAndAlignment(member, &size, &align);
+            if (isStruct && align > 1)
+                at = (at + align - 1) & ~(size_t)(align - 1);
+            kinds |= _kindsInBytes(member, offset + at, start, end);
+            if (isStruct)
+                at += size;
+        }
+        return kinds;
+    }
+    if (*type == 'D')
+        return sizeof(long double) == sizeof(double) ? PDDoubles : PDLongDoubles;
+    return *type == 'f' ? PDFloats : *type == 'd' ? PDDoubles : PDOthers;
+}
+
+/* one that comes back on the x87 stack, in a struct or not */
+static BOOL _isOnlyLongDouble(const char *type) {
+    NSUInteger size = 0;
+
+    NSGetSizeAndAlignment(type, &size, NULL);
+    return size == sizeof(long double) && _kindsInBytes(type, 0, 0, size) == PDLongDoubles;
+}
+
+/* For NSForwarding.m: the registers a value goes in as an argument or result, 'i' for a general one and 'f' for a
+ * vector one, "" when it goes in memory. Room for five characters. *part is how much of the value each one holds. */
+__attribute__((visibility("hidden")))
+void __NSRegistersOfType(const char *type, char *registers, size_t *part) {
+    NSUInteger size = 0;
+    int count = 0;
+
+    NSGetSizeAndAlignment(type, &size, NULL);
+    *part = 8;
+#if defined(__x86_64__)
+    /* System V: two eightbytes at most, each in a vector register when only floating point lies in it */
+    for (size_t at = 0; size <= 16 && at < size; at += 8) {
+        int kinds = _kindsInBytes(type, 0, at, at + 8);
+
+        if (kinds & PDLongDoubles) {
+            count = 0;
+            break;
+        }
+        registers[count++] = kinds & PDOthers ? 'i' : 'f';
+    }
+#else
+    /* AAPCS64: one to four floating point members of one type, else two words at most */
+    int kinds = _kindsInBytes(type, 0, 0, size);
+    size_t width = kinds == PDFloats ? sizeof(float) : sizeof(double);
+
+    if ((kinds == PDFloats || kinds == PDDoubles) && size <= 4 * width) {
+        for (*part = width; (size_t)count < size / width; count++)
+            registers[count] = 'f';
+    } else if (size <= 16) {
+        for (size_t at = 0; at < size; at += 8)
+            registers[count++] = 'i';
+    }
+#endif
+    registers[count] = '\0';
 }
 
 static ffi_type *_ffiTypeForEncoding(const char *type);
 
-/* Struct types are built once and intentionally leaked: they must outlive
- * every cif that references them, and signatures are cached for the process
- * lifetime anyway. */
-static ffi_type *_ffiStructForEncoding(const char *type) {
-    const char *cursor = type + 1;
+typedef struct {
+    ffi_type **items;
+    size_t count, capacity;
+} _FFIElements;
 
-    while (*cursor != '\0' && *cursor != '=' && *cursor != '}') {
-        cursor++;
+static void _addElement(_FFIElements *elements, ffi_type *type) {
+    if (elements->count + 1 >= elements->capacity) {
+        elements->capacity = elements->capacity ? elements->capacity * 2 : 8;
+        elements->items = reallocf(elements->items, elements->capacity * sizeof(ffi_type *));
+        if (elements->items == NULL)
+            [NSException raise:NSMallocException format:@"no memory for the types of a call"];
     }
-    if (*cursor == '=') {
-        cursor++;
+    elements->items[elements->count++] = type;
+    elements->items[elements->count] = NULL;
+}
+
+/* libffi has no unions: pieces as wide as the alignment, floating point where every member has that there */
+static void _addUnion(_FFIElements *elements, const char *type, size_t size, size_t align) {
+    size_t step = align > 0 ? align : 1;
+
+    for (size_t at = 0; at < size; at += step) {
+        int kinds = _kindsInBytes(type, 0, at, at + step);
+        ffi_type *piece = step == 1 ? &ffi_type_uint8 : step == 2 ? &ffi_type_uint16 : step == 4 ? &ffi_type_uint32 : &ffi_type_uint64;
+
+        if (step == 16)
+            piece = &ffi_type_longdouble;
+        else if (step == 4 && kinds == PDFloats)
+            piece = &ffi_type_float;
+#if defined(__x86_64__)
+        else if (step == 8 && (kinds & PDOthers) == 0)
+#else
+        else if (step == 8 && kinds == PDDoubles)
+#endif
+            piece = &ffi_type_double;
+        _addElement(elements, piece);
     }
+}
 
-    size_t capacity = 8;
-    size_t count = 0;
-    ffi_type **elements = calloc(capacity + 1, sizeof(ffi_type *));
+/* the members of a struct, an array counts as that many of them */
+static void _addMember(_FFIElements *elements, const char *type) {
+    type = _skipQualifiers(type);
+    if (*type == '[') {
+        for (long count = strtol(type + 1, NULL, 10); count > 0; count--)
+            _addMember(elements, _skipDigits(type + 1));
+    } else if (*type == 'b') {
+        NSUInteger size = 0;
 
-    if (elements == NULL) {
-        return &ffi_type_pointer;
+        NSGetSizeAndAlignment(type, &size, NULL);
+        while (size-- > 0)
+            _addElement(elements, &ffi_type_uint8);
+    } else {
+        _addElement(elements, _ffiTypeForEncoding(type));
     }
+}
 
-    while (*cursor != '\0' && *cursor != '}') {
-        if (count == capacity) {
-            capacity *= 2;
-            ffi_type **grown = realloc(elements, (capacity + 1) * sizeof(ffi_type *));
-
-            if (grown == NULL) {
-                break;
-            }
-            elements = grown;
-        }
-        elements[count++] = _ffiTypeForEncoding(cursor);
-        cursor = _skipType(cursor);
-    }
-    elements[count] = NULL;
-
+/* Made for one call, _freeFFIType takes it back. */
+static ffi_type *_ffiAggregate(const char *type) {
+    NSUInteger size = 0, align = 1;
+    _FFIElements elements = { NULL, 0, 0 };
     ffi_type *result = calloc(1, sizeof(ffi_type));
 
-    if (result == NULL) {
-        free(elements);
-        return &ffi_type_pointer;
-    }
+    if (result == NULL)
+        [NSException raise:NSMallocException format:@"no memory for the types of a call"];
+    NSGetSizeAndAlignment(type, &size, &align);
     result->type = FFI_TYPE_STRUCT;
-    result->elements = elements;
+    if (size > 64) {
+        /* always in memory, so libffi needs the size and no members */
+        result->size = size;
+        result->alignment = (unsigned short)align;
+        _addElement(&elements, &ffi_type_uint8);
+    } else if (*type == '(') {
+        _addUnion(&elements, type, size, align);
+    } else {
+        for (const char *member = _firstMember(type); _isMember(member); member = _skipName(_skipType(member)))
+            _addMember(&elements, member);
+    }
+    if (elements.items == NULL)
+        elements.items = calloc(1, sizeof(ffi_type *));
+    result->elements = elements.items;
     return result;
 }
 
-static ffi_type *_ffiTypeForEncoding(const char *type) {
-    while (*type == 'r' || *type == 'n' || *type == 'N' || *type == 'o' ||
-           *type == 'O' || *type == 'R' || *type == 'V') {
-        type++;
-    }
+static void _freeFFIType(ffi_type *type) {
+    if (type == NULL || type->type != FFI_TYPE_STRUCT)
+        return;
+    for (ffi_type **element = type->elements; element != NULL && *element != NULL; element++)
+        _freeFFIType(*element);
+    free(type->elements);
+    free(type);
+}
 
+static ffi_type *_ffiTypeForEncoding(const char *type) {
+    type = _skipQualifiers(type);
     switch (*type) {
         case 'c': return &ffi_type_sint8;
         case 'C': return &ffi_type_uint8;
@@ -153,14 +288,9 @@ static ffi_type *_ffiTypeForEncoding(const char *type) {
         case 'D': return &ffi_type_longdouble;
         case 'B': return &ffi_type_uint8;
         case 'v': return &ffi_type_void;
-        case '*':
-        case '@':
-        case '#':
-        case ':':
-        case '^':
-        case '?': return &ffi_type_pointer;
-        case '{': return _ffiStructForEncoding(type);
-        case '[': return &ffi_type_pointer;
+        case '{':
+        case '(': return _ffiAggregate(type);
+        /* objects, selectors, pointers, and an array, which as an argument is one */
         default:  return &ffi_type_pointer;
     }
 }
@@ -464,7 +594,20 @@ static void _sizeAndAlignOfEncoding(const char *type, size_t *sizeOut, size_t *a
         return;
     }
 
-    IMP implementation = class_getMethodImplementation(object_getClass(target), selector);
+    IMP implementation;
+
+#if defined(__x86_64__) && !ARGON_LIBOBJC2
+    /* a missing method is forwarded by another entry point when the result goes in memory */
+    char registers[5];
+    size_t part;
+    const char *returns = _skipQualifiers([_signature methodReturnType]);
+
+    __NSRegistersOfType(returns, registers, &part);
+    if ((*returns == '{' || *returns == '(') && registers[0] == '\0' && !_isOnlyLongDouble(returns))
+        implementation = class_getMethodImplementation_stret(object_getClass(target), selector);
+    else
+#endif
+        implementation = class_getMethodImplementation(object_getClass(target), selector);
 
     if (implementation == NULL) {
         [NSException raise:NSInvalidArgumentException
@@ -472,35 +615,40 @@ static void _sizeAndAlignOfEncoding(const char *type, size_t *sizeOut, size_t *a
         return;
     }
 
-    NSUInteger count = [_signature numberOfArguments];
-    ffi_type **argumentTypes = calloc(count > 0 ? count : 1, sizeof(ffi_type *));
-    void **argumentValues = calloc(count > 0 ? count : 1, sizeof(void *));
+    NSUInteger count = [_signature numberOfArguments], length = [_signature methodReturnLength];
+    ffi_type **argumentTypes = calloc(count + 1, sizeof(ffi_type *));
+    void **argumentValues = calloc(count + 1, sizeof(void *));
+    ffi_type *returnType = NULL;
 
-    for (NSUInteger i = 0; i < count; i++) {
-        argumentTypes[i] = _ffiTypeForEncoding([_signature getArgumentTypeAtIndex:i]);
-        argumentValues[i] = (char *)_frame + [_signature _offsetOfArgumentAtIndex:i];
-    }
+    /* the method may throw through here */
+    @try {
+        for (NSUInteger i = 0; i < count; i++) {
+            argumentTypes[i] = _ffiTypeForEncoding([_signature getArgumentTypeAtIndex:i]);
+            argumentValues[i] = (char *)_frame + [_signature _offsetOfArgumentAtIndex:i];
+        }
+        /* libffi takes a struct of one long double from the wrong registers */
+        returnType = _isOnlyLongDouble([_signature methodReturnType]) ? &ffi_type_longdouble : _ffiTypeForEncoding([_signature methodReturnType]);
 
-    ffi_type *returnType = _ffiTypeForEncoding([_signature methodReturnType]);
-    ffi_cif cif;
+        ffi_cif cif;
 
-    if (ffi_prep_cif(&cif, FFI_DEFAULT_ABI, (unsigned)count, returnType,
-                     argumentTypes) == FFI_OK) {
+        if (ffi_prep_cif(&cif, FFI_DEFAULT_ABI, (unsigned)count, returnType, argumentTypes) != FFI_OK)
+            [NSException raise:NSInvalidArgumentException
+                        format:@"%s has a type that cannot be passed: %s", sel_getName(selector), [_signature _types]];
+
         /* libffi writes at least a full register for small returns. */
-        long double scratch;
-        void *destination = ([_signature methodReturnLength] > 0)
-            ? ((returnType->size < sizeof(long double)) ? (void *)&scratch : _returnValue)
-            : (void *)&scratch;
+        __attribute__((aligned(16))) char scratch[64];
+        void *destination = length >= sizeof(scratch) ? _returnValue : (void *)scratch;
 
         ffi_call(&cif, FFI_FN(implementation), destination, argumentValues);
-
-        if ([_signature methodReturnLength] > 0 && destination == (void *)&scratch) {
-            memcpy(_returnValue, &scratch, [_signature methodReturnLength]);
-        }
+        if (length > 0 && destination == (void *)scratch)
+            memcpy(_returnValue, scratch, length);
+    } @finally {
+        for (NSUInteger i = 0; i < count; i++)
+            _freeFFIType(argumentTypes[i]);
+        _freeFFIType(returnType);
+        free(argumentTypes);
+        free(argumentValues);
     }
-
-    free(argumentTypes);
-    free(argumentValues);
 }
 
 - (void)invokeWithTarget:(id)target {

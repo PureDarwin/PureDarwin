@@ -74,15 +74,11 @@ NSString *const NSUnionOfSetsKeyValueOperator = @"@unionOfSets";
 NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
 NSString *const NSStringEncodingErrorKey = @"NSStringEncodingErrorKey";
 NSString *const NSURLErrorBackgroundTaskCancelledReasonKey = @"NSURLErrorBackgroundTaskCancelledReasonKey";
-NSString *const NSUndoManagerDidCloseUndoGroupNotification = @"NSUndoManagerDidCloseUndoGroupNotification";
 NSString *const NSStreamDataWrittenToMemoryStreamKey = @"kCFStreamPropertyDataWritten";
 NSString *const NSExtensionPointName = @"NSExtensionPointName";
+// the number CoreFoundation reports too, high enough that every check for an older system passes
+double const NSFoundationVersionNumber = 4040.0;
 NSString *const NSLanguageIdentifierAttributeName = @"NSLanguage";
-
-NSString *const NSMetadataQueryDidFinishGatheringNotification = @"NSMetadataQueryDidFinishGatheringNotification";
-NSString *const NSMetadataQueryDidUpdateNotification = @"NSMetadataQueryDidUpdateNotification";
-NSString *const NSMetadataQueryLocalComputerScope = @"NSMetadataQueryLocalComputerScope";
-NSString *const NSMetadataItemFSNameKey = @"kMDItemFSName";
 
 NSString *const NSLinguisticTagSchemeLexicalClass = @"LexicalClass";
 NSString *const NSLinguisticTagSchemeLemma = @"Lemma";

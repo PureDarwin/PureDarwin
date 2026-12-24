@@ -22,6 +22,8 @@ extern CFStringRef _NSCopyFormattingDescription(void *value, const void *locale)
 #include <CoreFoundation/CFRuntime.h>
 #include <objc/runtime.h>
 
+extern void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) __attribute__((visibility("hidden")));
+
 /* The compiler emits every @"..." with its isa pointing at
  * ___CFConstantStringClassReference, so that symbol has to *be* a class.
  * CoreFoundation only references it (CFRuntime.c) - Foundation owns the class,
@@ -61,6 +63,7 @@ extern int __CFConstantStringClassReference[];
 - (unichar)characterAtIndex:(NSUInteger)index {
     UniChar character = 0;
 
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 1), (NSUInteger)CFStringGetLength((CFStringRef)self));
     _CFStringCheckAndGetCharacterAtIndex((CFStringRef)self,
                                           (CFIndex)index,
                                           &character);
@@ -68,6 +71,7 @@ extern int __CFConstantStringClassReference[];
 }
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range {
+    __NSCheckRange(self, _cmd, range, (NSUInteger)CFStringGetLength((CFStringRef)self));
     _CFStringCheckAndGetCharacters((CFStringRef)self,
                                    CFRangeMake((CFIndex)range.location,
                                                (CFIndex)range.length),
@@ -175,10 +179,12 @@ extern int __CFConstantStringClassReference[];
     if (string == nil) {
         return;
     }
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 0), [self length]);
     CFStringInsert((CFMutableStringRef)self, (CFIndex)index, (CFStringRef)string);
 }
 
 - (void)deleteCharactersInRange:(NSRange)range {
+    __NSCheckRange(self, _cmd, range, [self length]);
     CFStringDelete((CFMutableStringRef)self,
                    CFRangeMake((CFIndex)range.location, (CFIndex)range.length));
 }
@@ -190,6 +196,7 @@ extern int __CFConstantStringClassReference[];
     if (target == nil || replacement == nil) {
         return 0;
     }
+    __NSCheckRange(self, _cmd, searchRange, [self length]);
     return (NSUInteger)CFStringFindAndReplace((CFMutableStringRef)self,
         (CFStringRef)target, (CFStringRef)replacement,
         CFRangeMake((CFIndex)searchRange.location, (CFIndex)searchRange.length),
@@ -197,6 +204,7 @@ extern int __CFConstantStringClassReference[];
 }
 
 - (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)string {
+    __NSCheckRange(self, _cmd, range, [self length]);
     __CFStringCheckAndReplace((CFMutableStringRef)self,
                               CFRangeMake((CFIndex)range.location,
                                           (CFIndex)range.length),
@@ -484,6 +492,7 @@ extern int __CFConstantStringClassReference[];
 }
 
 - (NSString *)substringWithRange:(NSRange)range {
+    __NSCheckRange(self, _cmd, range, [self length]);
     CFStringRef result = CFStringCreateWithSubstring(kCFAllocatorDefault,
         (CFStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length));
 
@@ -516,7 +525,10 @@ extern int __CFConstantStringClassReference[];
 }
 
 - (NSString *)substringFromIndex:(NSUInteger)index {
-    return [self substringWithRange:NSMakeRange(index, [self length] - index)];
+    NSUInteger length = [self length];
+
+    __NSCheckRange(self, _cmd, NSMakeRange(index, 0), length);
+    return [self substringWithRange:NSMakeRange(index, length - index)];
 }
 
 - (NSString *)substringToIndex:(NSUInteger)index {
@@ -566,6 +578,8 @@ static void __NSCFStringBridgeInit(void) {
     // on wasm CFRuntime sets it once the runtime has built the real class
     __CFConstantStringClassReferencePtr = __CFConstantStringClassReference;
 #endif
+    // looked up so it is realized, a literal's class can be asked about before the first message to one
+    objc_lookUpClass("__NSCFConstantString");
 }
 #endif
 

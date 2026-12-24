@@ -31,16 +31,28 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSZone.h>
 #include <objc/runtime.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/ForFoundationOnly.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dispatch/dispatch.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+extern void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) __attribute__((visibility("hidden")));
+
 @interface NSCFData : NSMutableData
+@end
+
+// what +alloc gives until -init makes the CFData. One of each that never goes away, as callers from other languages
+// release the result of +alloc and that of -init
+@interface __NSPlaceholderData : NSData
+@end
+
+@interface __NSPlaceholderMutableData : NSMutableData
 @end
 
 /* Convenience constructors are autoreleased; CFAutorelease is the CF-side entry
@@ -103,12 +115,41 @@ extern Boolean _CFIsObjC(CFTypeID typeID, void *obj);
 static inline BOOL __NSDataIsForeign(id data) {
 	Class cls = object_getClass(data);
 
-	if (cls == [NSData class] || cls == [NSMutableData class])
+	if (cls == [NSData class] || cls == [NSMutableData class] || cls == [__NSPlaceholderData class] ||
+	    cls == [__NSPlaceholderMutableData class])
 		return NO;
 	return _CFIsObjC(CFDataGetTypeID(), (void *)data) ? YES : NO;
 }
 
+@implementation __NSPlaceholderData
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+@end
+
+@implementation __NSPlaceholderMutableData
+- (id)retain { return self; }
+- (oneway void)release {}
+- (id)autorelease { return self; }
+- (NSUInteger)retainCount { return NSUIntegerMax; }
+@end
+
 @implementation NSData
+
++ (instancetype)allocWithZone:(NSZone *)zone
+{
+	static id plain, changing;
+	static dispatch_once_t once;
+
+	if (self != [NSData class] && self != [NSMutableData class])
+		return [super allocWithZone:zone];
+	dispatch_once(&once, ^{
+		plain = NSAllocateObject([__NSPlaceholderData class], 0, NULL);
+		changing = NSAllocateObject([__NSPlaceholderMutableData class], 0, NULL);
+	});
+	return self == [NSData class] ? plain : changing;
+}
 
 + (instancetype)data
 {
@@ -256,6 +297,7 @@ static inline BOOL __NSDataIsForeign(id data) {
 
 - (void)getBytes:(void *)buffer range:(NSRange)range
 {
+	__NSCheckRange(self, _cmd, range, [self length]);
 	// CFDataGetBytes sends this to a data object that is not a CFData
 	if (__NSDataIsForeign(self)) {
 		memcpy(buffer, (const uint8_t *)[self bytes] + range.location, range.length);
@@ -271,8 +313,9 @@ static inline BOOL __NSDataIsForeign(id data) {
 {
 	const uint8_t	*base = (const uint8_t *)[self bytes];
 
+	__NSCheckRange(self, _cmd, range, [self length]);
 	if (base == NULL) {
-		return nil;
+		return [NSData data];
 	}
 	return [NSData dataWithBytes:base + range.location
 			      length:range.length];
@@ -527,6 +570,15 @@ static NSData *base64Decode(const uint8_t *in, NSUInteger length, NSDataBase64De
     return base64Encode(self, options);
 }
 
+// the two older names
+- (instancetype)initWithBase64Encoding:(NSString *)string {
+    return [self initWithBase64EncodedString:string options:NSDataBase64DecodingIgnoreUnknownCharacters];
+}
+
+- (NSString *)base64Encoding {
+    return [self base64EncodedStringWithOptions:0];
+}
+
 - (instancetype)initWithBase64EncodedString:(NSString *)string options:(NSDataBase64DecodingOptions)options {
     NSData *ascii = [string dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:NO];
     NSData *decoded = ascii == nil ? nil : base64Decode([ascii bytes], [ascii length], options);
@@ -764,6 +816,9 @@ static void _deallocateBytes(void *bytes, void *info)
                   withBytes:(const void *)bytes
                      length:(NSUInteger)length
 {
+	// only the start has to lie in the data, what the range has past the end is not there to be replaced
+	__NSCheckRange(self, _cmd, NSMakeRange(range.location, 0), [self length]);
+	range.length = MIN(range.length, [self length] - range.location);
 	if (__NSDataIsForeign(self)) {
 		NSUInteger old = [self length];
 		NSUInteger tail = old - NSMaxRange(range);
@@ -792,8 +847,12 @@ static void _deallocateBytes(void *bytes, void *info)
 
 - (void)resetBytesInRange:(NSRange)range
 {
-	uint8_t	*base = (uint8_t *)[self mutableBytes];
+	uint8_t	*base;
 
+	__NSCheckRange(self, _cmd, NSMakeRange(range.location, 0), [self length]);
+	if (NSMaxRange(range) > [self length])
+		[self setLength:NSMaxRange(range)];
+	base = (uint8_t *)[self mutableBytes];
 	if (base == NULL) {
 		return;
 	}

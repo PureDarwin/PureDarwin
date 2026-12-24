@@ -11,6 +11,7 @@
 #import <Foundation/NSURLFileTypeMappings.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSStream.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSString.h>
@@ -28,6 +29,7 @@ const float NSURLSessionTaskPriorityHigh = 0.75f;
 NSErrorDomain const NSURLErrorDomain = @"NSURLErrorDomain";
 NSString *const NSURLErrorFailingURLErrorKey = @"NSErrorFailingURLKey";
 NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKey";
+NSString *const NSURLSessionDownloadTaskResumeData = @"NSURLSessionDownloadTaskResumeData";
 
 @interface NSObject (NSURLSessionDelegates)
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data;
@@ -161,7 +163,13 @@ NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKe
 
 // loads read whole files and send nothing, so sent counts are the request body and nothing goes out early
 - (int64_t)countOfBytesSent { return 0; }
-- (int64_t)countOfBytesExpectedToSend { return (int64_t)[[_originalRequest HTTPBody] length]; }
+- (int64_t)countOfBytesExpectedToSend {
+    NSString *length = [_originalRequest valueForHTTPHeaderField:@"Content-Length"];
+
+    if ([_originalRequest HTTPBodyStream] != nil)
+        return length ? [length longLongValue] : NSURLSessionTransferSizeUnknown;
+    return (int64_t)[[_originalRequest HTTPBody] length];
+}
 
 - (int64_t)countOfBytesExpectedToReceive {
     long long length = _response ? [_response expectedContentLength] : -1;
@@ -219,7 +227,7 @@ NSString *const NSURLErrorFailingURLStringErrorKey = @"NSErrorFailingURLStringKe
 // HTTP and HTTPS go through libcurl, looked up at runtime so Foundation does not link it. The option and info
 // numbers are curl's stable ABI values from curl.h
 enum {
-    PD_CURLOPT_WRITEDATA = 10001, PD_CURLOPT_URL = 10002, PD_CURLOPT_POSTFIELDS = 10015, PD_CURLOPT_USERAGENT = 10018,
+    PD_CURLOPT_WRITEDATA = 10001, PD_CURLOPT_URL = 10002, PD_CURLOPT_READDATA = 10009, PD_CURLOPT_READFUNCTION = 20012, PD_CURLOPT_POST = 47, PD_CURLOPT_POSTFIELDS = 10015, PD_CURLOPT_USERAGENT = 10018,
     PD_CURLOPT_HTTPHEADER = 10023, PD_CURLOPT_HEADERDATA = 10029, PD_CURLOPT_CUSTOMREQUEST = 10036,
     PD_CURLOPT_CAINFO = 10065, PD_CURLOPT_ACCEPT_ENCODING = 10102, PD_CURLOPT_WRITEFUNCTION = 20011,
     PD_CURLOPT_HEADERFUNCTION = 20079, PD_CURLOPT_POSTFIELDSIZE_LARGE = 30120, PD_CURLOPT_NOBODY = 44,
@@ -266,6 +274,13 @@ static size_t pdCurlBody(char *bytes, size_t size, size_t count, void *context) 
     return size * count;
 }
 
+// the request's body stream, 0 at its end and curl's abort value when it fails
+static size_t pdCurlRead(char *bytes, size_t size, size_t count, void *context) {
+    NSInteger got = [(NSInputStream *)context read:(uint8_t *)bytes maxLength:size * count];
+
+    return got < 0 ? 0x10000000 : (size_t)got;
+}
+
 // one header line per call. A redirect or a 100 Continue starts a new status line, which clears what came before
 static size_t pdCurlHeader(char *bytes, size_t size, size_t count, void *context) {
     NSMutableDictionary *headers = context;
@@ -296,12 +311,20 @@ static NSInteger pdCurlErrorCode(int code) {
     case 7: return NSURLErrorCannotConnectToHost;
     case 28: return NSURLErrorTimedOut;
     case 47: return NSURLErrorHTTPTooManyRedirects;
+    case 42: case 65: return NSURLErrorRequestBodyStreamExhausted;
     case 52: return NSURLErrorZeroByteResource;
     case 55: case 56: return NSURLErrorNetworkConnectionLost;
     case 60: case 51: case 77: return NSURLErrorServerCertificateUntrusted;
     case 35: case 58: case 59: case 83: return NSURLErrorSecureConnectionFailed;
     }
     return NSURLErrorUnknown;
+}
+
+static NSString *headerNamed(NSDictionary *fields, NSString *name) {
+    for (NSString *key in fields)
+        if ([key caseInsensitiveCompare:name] == NSOrderedSame)
+            return key;
+    return name;
 }
 
 static NSError *urlError(NSInteger code, NSURL *url, NSString *description) {
@@ -435,6 +458,7 @@ static NSURL *downloadFile(NSData *data) {
     NSMutableData *body = [NSMutableData data];
     NSString *method = [request HTTPMethod] ? [request HTTPMethod] : @"GET";
     NSTimeInterval timeout = [request timeoutInterval] > 0 ? [request timeoutInterval] : [_configuration timeoutIntervalForRequest];
+    NSInputStream *stream = nil;
     void *headers = NULL, *curl;
     long status = 0;
     char *effective = NULL;
@@ -449,6 +473,9 @@ static NSURL *downloadFile(NSData *data) {
     [fields addEntriesFromDictionary:[request allHTTPHeaderFields]];
     for (NSString *name in fields)
         headers = pdCurl.slist_append(headers, [[NSString stringWithFormat:@"%@: %@", name, [fields objectForKey:name]] UTF8String]);
+    // curl would ask the server first and wait before it sends a larger body, a Mac does not unless told to
+    if ([fields objectForKey:headerNamed(fields, @"Expect")] == nil)
+        headers = pdCurl.slist_append(headers, "Expect:");
 
     pdCurl.setopt(curl, PD_CURLOPT_URL, [[url absoluteString] UTF8String]);
     pdCurl.setopt(curl, PD_CURLOPT_NOSIGNAL, 1L);
@@ -472,9 +499,19 @@ static NSURL *downloadFile(NSData *data) {
     if ([request HTTPBody] != nil) {
         pdCurl.setopt(curl, PD_CURLOPT_POSTFIELDS, [[request HTTPBody] bytes]);
         pdCurl.setopt(curl, PD_CURLOPT_POSTFIELDSIZE_LARGE, (long long)[[request HTTPBody] length]);
+    } else if ((stream = [request HTTPBodyStream]) != nil) {
+        NSString *length = [fields objectForKey:headerNamed(fields, @"Content-Length")];
+
+        pdCurl.setopt(curl, PD_CURLOPT_POST, 1L);
+        pdCurl.setopt(curl, PD_CURLOPT_READFUNCTION, pdCurlRead);
+        pdCurl.setopt(curl, PD_CURLOPT_READDATA, stream);
+        // without a length the body goes out in chunks
+        pdCurl.setopt(curl, PD_CURLOPT_POSTFIELDSIZE_LARGE, length ? [length longLongValue] : -1LL);
+        [stream open];
     }
 
     result = pdCurl.perform(curl);
+    [stream close];
     if (result != 0) {
         NSString *why = [NSString stringWithUTF8String:pdCurl.strerror(result)];
 

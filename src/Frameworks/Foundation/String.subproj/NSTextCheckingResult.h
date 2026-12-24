@@ -13,7 +13,7 @@
 @class NSArray;
 #import <Foundation/NSRange.h>
 
-@class NSString, NSArray, NSDictionary, NSOrthography;
+@class NSString, NSArray, NSDictionary, NSOrthography, NSDate, NSTimeZone, NSURL, NSRegularExpression;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -30,10 +30,34 @@ typedef NS_OPTIONS(uint64_t, NSTextCheckingType) {
     NSTextCheckingTypeReplacement   = 1ULL << 8,
     NSTextCheckingTypeCorrection    = 1ULL << 9,
     NSTextCheckingTypeRegularExpression = 1ULL << 10,
+    NSTextCheckingTypePhoneNumber   = 1ULL << 11,
+    NSTextCheckingTypeTransitInformation = 1ULL << 12,
 };
 
 /* Callers spell the mask type plural. */
 typedef uint64_t NSTextCheckingTypes;
+
+// the system's own kinds are the low half, the high half is for the kinds an app makes up
+enum : uint64_t {
+    NSTextCheckingAllSystemTypes = 0xffffffffULL,
+    NSTextCheckingAllCustomTypes = 0xffffffffULL << 32,
+    NSTextCheckingAllTypes = NSTextCheckingAllSystemTypes | NSTextCheckingAllCustomTypes,
+};
+
+typedef NSString *NSTextCheckingKey NS_TYPED_EXTENSIBLE_ENUM;
+
+// the parts of an address or of transit information
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingNameKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingJobTitleKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingOrganizationKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingStreetKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingCityKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingStateKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingZIPKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingCountryKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingPhoneKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingAirlineKey;
+FOUNDATION_EXPORT NSTextCheckingKey const NSTextCheckingFlightKey;
 
 @interface NSTextCheckingResult : NSObject <NSCopying> {
     NSTextCheckingType _resultType;
@@ -41,6 +65,10 @@ typedef uint64_t NSTextCheckingTypes;
     NSString *_replacementString;
     NSArray *_ranges;
     NSArray *_alternativeStrings;
+    // the date, URL, phone number, components, details, orthography or expression the kind of result calls for
+    id _value;
+    NSTimeZone *_timeZone;
+    double _duration;
 }
 
 + (NSTextCheckingResult *)spellCheckingResultWithRange:(NSRange)range;
@@ -61,9 +89,35 @@ typedef uint64_t NSTextCheckingTypes;
 
 /* Regular-expression results carry the overall match at index 0 and one entry
  * per capture group after it. */
-+ (NSTextCheckingResult *)regularExpressionCheckingResultWithRanges:(NSArray *)ranges;
 - (NSUInteger)numberOfRanges;
 - (NSRange)rangeAtIndex:(NSUInteger)index;
+- (NSRange)rangeWithName:(NSString *)name;
++ (NSTextCheckingResult *)regularExpressionCheckingResultWithRanges:(const NSRange *)ranges count:(NSUInteger)count
+                                                  regularExpression:(NSRegularExpression *)regularExpression;
+- (NSTextCheckingResult *)resultByAdjustingRangesWithOffset:(NSInteger)offset;
+
++ (NSTextCheckingResult *)orthographyCheckingResultWithRange:(NSRange)range orthography:(NSOrthography *)orthography;
++ (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date;
++ (NSTextCheckingResult *)dateCheckingResultWithRange:(NSRange)range date:(NSDate *)date timeZone:(NSTimeZone *)timeZone
+                                             duration:(double)duration;
++ (NSTextCheckingResult *)addressCheckingResultWithRange:(NSRange)range components:(NSDictionary *)components;
++ (NSTextCheckingResult *)linkCheckingResultWithRange:(NSRange)range URL:(NSURL *)url;
++ (NSTextCheckingResult *)quoteCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)dashCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacementString;
++ (NSTextCheckingResult *)phoneNumberCheckingResultWithRange:(NSRange)range phoneNumber:(NSString *)phoneNumber;
++ (NSTextCheckingResult *)transitInformationCheckingResultWithRange:(NSRange)range components:(NSDictionary *)components;
+
+// each is nil for a result of another kind
+@property (nullable, readonly, copy) NSOrthography *orthography;
+@property (nullable, readonly, copy) NSArray *grammarDetails;
+@property (nullable, readonly, copy) NSDate *date;
+@property (nullable, readonly, copy) NSTimeZone *timeZone;
+@property (readonly) double duration;
+@property (nullable, readonly, copy) NSDictionary *components;
+@property (nullable, readonly, copy) NSDictionary *addressComponents;
+@property (nullable, readonly, copy) NSURL *URL;
+@property (nullable, readonly, copy) NSString *phoneNumber;
+@property (nullable, readonly, copy) NSRegularExpression *regularExpression;
 
 @end
 

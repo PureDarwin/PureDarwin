@@ -68,7 +68,7 @@ enum {
 
 - (NSArray<NSString *> *)arguments;
 - (NSDictionary<NSString *, NSString *> *)environment;
-- (NSString *)processName;
+@property (copy) NSString *processName;
 - (NSString *)globallyUniqueString;
 - (int)processIdentifier;
 - (NSString *)hostName;

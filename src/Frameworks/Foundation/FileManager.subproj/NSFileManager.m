@@ -1128,7 +1128,7 @@ static BOOL _copyFileBytes(const char *from, const char *to, mode_t mode,
     return (NSUInteger)[[self objectForKey:NSFileSystemFileNumber] unsignedLongValue];
 }
 
-- (NSUInteger)fileSystemNumber {
+- (NSInteger)fileSystemNumber {
     return (NSUInteger)[[self objectForKey:NSFileSystemNumber] unsignedLongValue];
 }
 

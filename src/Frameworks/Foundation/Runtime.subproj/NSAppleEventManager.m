@@ -1,7 +1,8 @@
 // NSAppleEventManager.m - the event handler table for Apple events delivered to this process
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
-// PD has no Apple event transport between processes, only events the process dispatches itself arrive
+// PD has no Apple event transport between processes. Events the process dispatches itself arrive, and the ones AppKit
+// makes for files and addresses that are opened with the running app
 #import <Foundation/NSAppleEventManager.h>
 #include <CoreFoundation/CFObjCMessage.h>
 #import <Foundation/NSDictionary.h>
@@ -67,6 +68,12 @@ static NSNumber *handlerKey(AEEventClass eventClass, AEEventID eventID) {
 - (void)removeEventHandlerForEventClass:(AEEventClass)eventClass andEventID:(AEEventID)eventID {
     @synchronized(self) {
         [_handlers removeObjectForKey:handlerKey(eventClass, eventID)];
+    }
+}
+
+- (BOOL)_handlesEventClass:(AEEventClass)eventClass andEventID:(AEEventID)eventID {
+    @synchronized(self) {
+        return [_handlers objectForKey:handlerKey(eventClass, eventID)] != nil;
     }
 }
 

@@ -18,6 +18,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 
+FOUNDATION_EXPORT NSString * const NSConnectionReplyMode;
 FOUNDATION_EXPORT NSString * const NSConnectionDidDieNotification;
 FOUNDATION_EXPORT NSString * const NSFailedAuthenticationException;
 FOUNDATION_EXPORT NSString * const NSInvalidPortNameServerException;

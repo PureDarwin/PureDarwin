@@ -93,6 +93,7 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
     [_HTTPMethod release];
     [_headers release];
     [_HTTPBody release];
+    [_HTTPBodyStream release];
     [super dealloc];
 }
 
@@ -105,6 +106,7 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
     copy->_HTTPMethod = [_HTTPMethod copy];
     [copy->_headers setDictionary:_headers];
     copy->_HTTPBody = [_HTTPBody copy];
+    copy->_HTTPBodyStream = [_HTTPBodyStream retain];
     copy->_shouldHandleCookies = _shouldHandleCookies;
     copy->_allowsCellularAccess = _allowsCellularAccess;
     return copy;
@@ -151,7 +153,7 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
 }
 
 - (NSInputStream *)HTTPBodyStream {
-    return nil;
+    return _HTTPBodyStream;
 }
 
 - (BOOL)HTTPShouldHandleCookies {
@@ -173,7 +175,8 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
         return NO;
     NSURLRequest *request = other;
     return (_URL == request->_URL || [_URL isEqual:request->_URL]) && [_HTTPMethod isEqualToString:request->_HTTPMethod] &&
-           [_headers isEqual:request->_headers] && (_HTTPBody == request->_HTTPBody || [_HTTPBody isEqual:request->_HTTPBody]);
+           [_headers isEqual:request->_headers] && (_HTTPBody == request->_HTTPBody || [_HTTPBody isEqual:request->_HTTPBody]) &&
+           _HTTPBodyStream == request->_HTTPBodyStream;
 }
 
 - (NSUInteger)hash {
@@ -188,7 +191,7 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
 
 @implementation NSMutableURLRequest
 
-@dynamic URL, mainDocumentURL, cachePolicy, timeoutInterval, networkServiceType, HTTPMethod, allHTTPHeaderFields, HTTPBody;
+@dynamic URL, mainDocumentURL, cachePolicy, timeoutInterval, networkServiceType, HTTPMethod, allHTTPHeaderFields, HTTPBody, HTTPBodyStream;
 @dynamic HTTPShouldHandleCookies, allowsCellularAccess;
 
 - (void)setURL:(NSURL *)URL {
@@ -230,6 +233,17 @@ static NSString *headerValue(NSDictionary *headers, NSString *field) {
     NSData *old = _HTTPBody;
     _HTTPBody = [body copy];
     [old release];
+    [_HTTPBodyStream release];
+    _HTTPBodyStream = nil;
+}
+
+// a request has one body, so data and stream take each other's place
+- (void)setHTTPBodyStream:(NSInputStream *)stream {
+    NSInputStream *old = _HTTPBodyStream;
+    _HTTPBodyStream = [stream retain];
+    [old release];
+    [_HTTPBody release];
+    _HTTPBody = nil;
 }
 
 - (void)setHTTPShouldHandleCookies:(BOOL)flag {

@@ -147,3 +147,13 @@ void NSAssertionFailure(const char *function, const char *file, int line,
                                                                 line, reason]
                            userInfo:nil] raise];
 }
+
+// what a method does with a range past the end of its object, an app may catch it
+__attribute__((visibility("hidden")))
+void __NSCheckRange(id self, SEL cmd, NSRange range, NSUInteger length) {
+    if (range.location > length || range.length > length - range.location) {
+        [NSException raise:NSRangeException format:@"-[%s %s]: range {%lu, %lu} out of bounds, length %lu",
+                           object_getClassName(self), sel_getName(cmd), (unsigned long)range.location,
+                           (unsigned long)range.length, (unsigned long)length];
+    }
+}

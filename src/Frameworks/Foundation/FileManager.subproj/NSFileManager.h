@@ -202,7 +202,7 @@ NS_ASSUME_NONNULL_END
 - (NSDate *)fileModificationDate;
 - (NSDate *)fileCreationDate;
 - (NSUInteger)fileSystemFileNumber;
-- (NSUInteger)fileSystemNumber;
+- (NSInteger)fileSystemNumber;
 - (BOOL)fileIsImmutable;
 - (BOOL)fileIsAppendOnly;
 - (BOOL)fileExtensionHidden;

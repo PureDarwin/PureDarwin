@@ -227,6 +227,20 @@ NSString *NSFileTypeForHFSTypeCode(uint32_t code)
     return [NSString stringWithFormat:@"'%c%c%c%c'", c[0], c[1], c[2], c[3]];
 }
 
+// the reverse, 0 for anything that is not four characters in single quotes
+uint32_t NSHFSTypeCodeFromFileType(NSString *type)
+{
+    NSData *d = [type dataUsingEncoding:NSMacOSRomanStringEncoding];
+    const uint8_t *c = [d bytes];
+
+    if ([d length] != 6 || c[0] != '\'' || c[5] != '\'')
+        return 0;
+    return (uint32_t)c[1] << 24 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 8 | c[4];
+}
+
+// files here carry no HFS type
+NSString *NSHFSTypeOfFile(NSString *path) { return nil; }
+
 // what NSDictionaryOfVariableBindings(a, b) expands to: the names come as one comma separated string, the values follow
 NSDictionary *_NSDictionaryOfVariableBindings(NSString *names, ...)
 {
@@ -558,18 +572,15 @@ static BOOL likeMatch(const unichar *s, NSUInteger sn, const unichar *p, NSUInte
 
 @end
 
-@implementation NSRegularExpression (NSExtraReplacing)
-
-- (NSUInteger)replaceMatchesInString:(NSMutableString *)string options:(NSMatchingOptions)options range:(NSRange)range
-                        withTemplate:(NSString *)templ
+// the compiler leaves out a protocol that no class here adopts, an app that looks it up by name would find nothing
+__attribute__((used)) static void keepProtocols(void)
 {
-    NSUInteger count = [self numberOfMatchesInString:string options:options range:range];
+    Protocol *const protocols[] = {
+        @protocol(NSMachPortDelegate), @protocol(NSMetadataQueryDelegate), @protocol(NSNetServiceBrowserDelegate),
+        @protocol(NSNetServiceDelegate), @protocol(NSPortDelegate), @protocol(NSStreamDelegate),
+        @protocol(NSURLAuthenticationChallengeSender), @protocol(NSURLProtocolClient), @protocol(NSURLSessionDataDelegate),
+        @protocol(NSURLSessionDelegate), @protocol(NSURLSessionTaskDelegate),
+    };
 
-    if (count == 0)
-        return 0;
-    NSString *replaced = [self stringByReplacingMatchesInString:string options:options range:range withTemplate:templ];
-    [string setString:replaced];
-    return count;
+    (void)protocols;
 }
-
-@end

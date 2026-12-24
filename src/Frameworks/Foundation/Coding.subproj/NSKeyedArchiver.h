@@ -12,10 +12,24 @@
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 
-@class NSData, NSMutableArray, NSMutableData, NSError;
+#import <Foundation/NSPropertyListSerialization.h>
+#include <CoreFoundation/CFDictionary.h>
+
+@class NSData, NSMutableArray, NSMutableData, NSMutableDictionary, NSMutableIndexSet, NSError, NSKeyedArchiver;
 
 NS_ASSUME_NONNULL_BEGIN
 
+
+FOUNDATION_EXPORT NSString *const NSKeyedArchiveRootObjectKey;
+
+@protocol NSKeyedArchiverDelegate <NSObject>
+@optional
+- (nullable id)archiver:(NSKeyedArchiver *)archiver willEncodeObject:(id)object;
+- (void)archiver:(NSKeyedArchiver *)archiver didEncodeObject:(nullable id)object;
+- (void)archiver:(NSKeyedArchiver *)archiver willReplaceObject:(nullable id)object withObject:(nullable id)newObject;
+- (void)archiverWillFinish:(NSKeyedArchiver *)archiver;
+- (void)archiverDidFinish:(NSKeyedArchiver *)archiver;
+@end
 
 /* Keyed coding backed by a binary property-list representation. */
 @interface NSKeyedArchiver : NSCoder
@@ -25,6 +39,13 @@ NS_ASSUME_NONNULL_BEGIN
     NSMutableArray *_containers;
     id _root;
     BOOL _requiresSecureCoding;
+    NSMutableArray *_objects, *_kept;
+    CFMutableDictionaryRef _indexes;
+    NSMutableIndexSet *_written;
+    NSMutableDictionary *_classIndexes, *_replacements, *_names;
+    NSData *_encoded;
+    id _delegate;
+    NSPropertyListFormat _outputFormat;
 }
 
 + (NSData *)archivedDataWithRootObject:(id)object;
@@ -37,11 +58,20 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initRequiringSecureCoding:(BOOL)secure;
 - (instancetype)initForWritingWithMutableData:(NSMutableData *)data;
 
++ (BOOL)archiveRootObject:(id)object toFile:(NSString *)path;
+
+- (void)setClassName:(nullable NSString *)name forClass:(Class)cls;
+- (nullable NSString *)classNameForClass:(Class)cls;
+
+@property(nullable, assign) id<NSKeyedArchiverDelegate> delegate;
+@property NSPropertyListFormat outputFormat;
+@property BOOL requiresSecureCoding;
+
 - (void)finishEncoding;
 - (NSData *)encodedData;
 
 - (void)encodeBytes:(const uint8_t *)bytes length:(NSUInteger)length forKey:(NSString *)key;
-- (void)encodeConditionalObject:(id)object forKey:(NSString *)key;
+- (void)encodeConditionalObject:(nullable id)object forKey:(NSString *)key;
 
 @end
 

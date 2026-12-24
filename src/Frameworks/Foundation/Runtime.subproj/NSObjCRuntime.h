@@ -235,6 +235,7 @@ typedef NS_OPTIONS(NSUInteger, NSSortOptions) {
     NSSortStable     = (1UL << 4)
 };
 
+FOUNDATION_EXPORT double const NSFoundationVersionNumber;
 FOUNDATION_EXPORT const char *NSGetSizeAndAlignment(const char *typePtr,
                                                     NSUInteger *sizep,
                                                     NSUInteger *alignp);

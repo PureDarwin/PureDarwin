@@ -188,6 +188,7 @@ FOUNDATION_EXPORT NSRect NSUnionRect(NSRect a, NSRect b);
 FOUNDATION_EXPORT NSRect NSInsetRect(NSRect r, CGFloat dx, CGFloat dy);
 FOUNDATION_EXPORT NSRect NSOffsetRect(NSRect r, CGFloat dx, CGFloat dy);
 FOUNDATION_EXPORT NSRect NSIntegralRect(NSRect r);
+FOUNDATION_EXPORT NSRect NSIntegralRectWithOptions(NSRect r, NSAlignmentOptions opts);
 FOUNDATION_EXPORT void NSDivideRect(NSRect r, NSRect *slice, NSRect *remainder,
                                     CGFloat amount, NSRectEdge edge);
 

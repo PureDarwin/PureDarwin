@@ -117,6 +117,9 @@ static id realObject(NSKeyedUnarchiver *unarchiver, uint32_t index) {
         return result;
     }
 
+    // the name in archives and nibs from elsewhere
+    if([name isEqualToString:@"NSDecimalNumberPlaceholder"])
+        name = @"NSDecimalNumber";
     Class cls = lookupClass(unarchiver, name);
     // a class this process lacks: its superclasses as the archive lists them, nearest first
     for(NSString *other in [classRecord objectForKey:@"$classes"]) {
@@ -246,6 +249,12 @@ static NSMutableDictionary *globalClasses;
     id result = [unarchiveValue(unarchiver, root) retain];
     [unarchiver release];
     return [result autorelease];
+}
+
++ (id)unarchiveObjectWithFile:(NSString *)path {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+
+    return data != nil ? [self unarchiveObjectWithData:data] : nil;
 }
 
 static NSError *unexpectedClassError(NSString *what) {
