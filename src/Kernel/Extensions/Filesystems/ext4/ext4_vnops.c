@@ -1758,7 +1758,9 @@ ext4_vnop_setattr_impl(struct vnop_setattr_args *ap)
 			return error;
 		VATTR_SET_SUPPORTED(vap, va_flags);
 	}
-	ext4_touch_ctime(&ep->e_raw);
+	// exec and mmap record an access this way, that is no change to the file (utimes sets both times)
+	if (vap->va_active != VNODE_ATTR_BIT(va_access_time))
+		ext4_touch_ctime(&ep->e_raw);
 	return ext4_write_inode(ep->e_mount, ep->e_ino, &ep->e_raw);
 }
 
