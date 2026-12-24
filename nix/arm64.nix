@@ -908,6 +908,7 @@ EOF
     du -sh $out
   '';
   neuswcMsmArm64Build = mkArm64Build ./pkgs/wayland/neuswc.nix {
+    inherit (pdArm64) xwayland libxcb libXau libXdmcp;
     pdwmSource = ../src/Userspace/Argon/pdwm/pdwm.c;
     corefoundation = coreFoundationArm64Build;
     fontconfig = fontconfigArm64Build;
