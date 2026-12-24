@@ -425,6 +425,7 @@ bool RavynAHCIPort::start(IOService *provider)
         bzero(&portState, sizeof(portState));
         portState.valid = true;
         portState.port = (uint32_t)p;
+        portState.probing = true;
 
         if (fInterruptsEnabled)
             portWrite32(p, PORT_IE, 0xFFFFFFFFU);
@@ -469,6 +470,7 @@ bool RavynAHCIPort::start(IOService *provider)
             AHCI_Debug("Port %d LBA1 signature='%.8s'", p, gptSig);
         }
 
+        portState.probing = false;
         RavynAHCIDisk *diskNub = new RavynAHCIDisk();
         if (!diskNub) {
             AHCI_Log("Failed to allocate disk nub for port %d", p);
@@ -801,46 +803,82 @@ RavynAHCIPort::interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *
 void
 RavynAHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
 {
+    /* Under fCommandLock: the issuer holds it from its CI check until it sleeps, so
+     * a completion in between waits for the sleep instead of being lost, and an
+     * error is never recorded against the command after the one that failed. */
+    IOLockLock(fCommandLock);
     uint32_t is = hbaRead32(AHCI_IS);
-    if (!is)
-        return;
 
-    /* Ack each port that fired (write-1-to-clear), then the global bits. */
+    /* Ack each port that fired (write-1-to-clear), then the global bits. The ack
+     * hides errors from runCommand(), so keep them for it. */
     for (int p = 0; p < 32; p++) {
         if (!(is & (1U << p))) continue;
-        portWrite32(p, PORT_IS, portRead32(p, PORT_IS));
+        uint32_t portIS = portRead32(p, PORT_IS);
+        fPortErrors[p] |= portIS & PORT_IS_FATAL;
+        portWrite32(p, PORT_IS, portIS);
     }
-    hbaWrite32(AHCI_IS, is);
-
-    /* issueCommand() re-checks CI/IS itself on wake. The wakeup is posted
-     * under fCommandLock: the issuer holds it from its CI check until
-     * IOLockSleepDeadline() drops it, so a completion landing in between
-     * waits for the sleep instead of being lost and costing a full 1 ms. */
-    IOLockLock(fCommandLock);
-    IOLockWakeup(fCommandLock, &fWaitChannel, true);
+    if (is) {
+        hbaWrite32(AHCI_IS, is);
+        IOLockWakeup(fCommandLock, &fWaitChannel, true);
+    }
     IOLockUnlock(fCommandLock);
 }
 
-/*
- * A command that times out, faults (TFES), or finds CI already set on
- * entry leaves the port's single command slot permanently occupied -
- * nothing else ever clears it, since the HBA only clears CI on a
- * completion that already isn't coming. Every later I/O to this port
- * then hits "Slot 0 already active" forever, which cascades into a
- * storm of I/O errors up through IOBlockStorageDriver. Recover the
- * port (stop engine, COMRESET, restart engine) so the slot is clear
- * again for the next command; the caller still fails the command that
- * triggered this.
- */
+/* Wait up to a millisecond, or until the ISR wakes us. Called with fCommandLock held. */
 void
-RavynAHCIPort::recoverWedgedPort(uint32_t port)
+RavynAHCIPort::pauseLocked(void)
 {
+    if (fInterruptsEnabled) {
+        AbsoluteTime deadline;
+        clock_interval_to_deadline(1, kMillisecondScale, &deadline);
+        IOLockSleepDeadline(fCommandLock, &fWaitChannel, deadline, THREAD_UNINT);
+    } else {
+        // Spin rather than IOSleep(): a command can come from start() with the timer
+        // interrupt masked, and a sleeping thread would never wake up there.
+        ahciSpinMicros(1000);
+    }
+}
+
+/* waitWhileBusy() for the command path, which may wait long enough that spinning is no option. */
+bool
+RavynAHCIPort::waitReadyLocked(uint32_t port, uint32_t timeoutMs)
+{
+    uint64_t giveUp;
+
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &giveUp);
+    while (portRead32(port, PORT_TFD) & (PORT_TFD_BSY | PORT_TFD_DRQ)) {
+        if (mach_absolute_time() >= giveUp) {
+            AHCI_Log("Port %u still busy after %u ms TFD=%08x", port, timeoutMs, portRead32(port, PORT_TFD));
+            return false;
+        }
+        pauseLocked();
+    }
+    return true;
+}
+
+/*
+ * A command that times out or faults leaves the port's only slot occupied, and
+ * nothing but a reset clears it. FRE goes on before the reset and ST only after
+ * BSY is clear, for the reasons given in rebasePort(). False when the disk did
+ * not come back, then the engine stays off and runCommand() starts it later.
+ */
+bool
+RavynAHCIPort::recoverWedgedPort(const PortState &portState)
+{
+    const uint32_t port = portState.port;
     stopPortEngine(port);
-    if (!resetPort(port))
-        AHCI_Log("warning: recovery reset did not complete on port %u", port);
-    startPortEngine(port);
+    portWrite32(port, PORT_CMD, portRead32(port, PORT_CMD) | PORT_CMD_FRE);
+    bool linked = resetPort(port);
     portWrite32(port, PORT_SERR, 0xFFFFFFFFU);
     portWrite32(port, PORT_IS,   0xFFFFFFFFU);
+    if (!linked) {
+        AHCI_Log("warning: recovery reset did not complete on port %u", port);
+        return false;
+    }
+    if (!waitReadyLocked(port, portState.probing ? AHCI_TIMEOUT_MS : AHCI_COMMAND_TIMEOUT_MS))
+        return false;
+    startPortEngine(port);
+    return true;
 }
 
 bool
@@ -877,16 +915,48 @@ RavynAHCIPort::issueCommand(PortState &portState,
     while (fCommandBusy)
         IOLockSleep(fCommandLock, &fCommandBusy, THREAD_UNINT);
     fCommandBusy = true;
-    auto unlock = [&]() {
-        fCommandBusy = false;
-        IOLockWakeup(fCommandLock, &fCommandBusy, false);
-        IOLockUnlock(fCommandLock);
-    };
 
-    if (!waitWhileBusy(portState.port, 1000)) {
-        unlock();
-        return false;
+    /*
+     * Reads and writes can be repeated. A flush can not: after an error the disk may drop the sector it could not
+     * write, and the next flush succeeds. While start() probes, a dead disk must not cost minutes.
+     */
+    const uint32_t tries = (portState.probing || ataCommand == ATA_CMD_FLUSH_EXT) ? 1 : AHCI_COMMAND_TRIES;
+    uint64_t lastTry;
+    clock_interval_to_deadline(AHCI_RETRY_LIMIT_MS, kMillisecondScale, &lastTry);
+    bool done = false, again = true;
+    for (uint32_t i = 1; !done && again && i <= tries && (i == 1 || mach_absolute_time() < lastTry); i++) {
+        done = runCommand(portState, ataCommand, lba, sectorCount, buffer, byteCount, write, sg, nsg, &again);
+        if (!done)
+            AHCI_Log("Command 0x%02x lba=%llu try %u of %u failed port=%u", ataCommand,
+                     (unsigned long long)lba, i, tries, portState.port);
     }
+
+    fCommandBusy = false;
+    IOLockWakeup(fCommandLock, &fCommandBusy, false);
+    IOLockUnlock(fCommandLock);
+    return done;
+}
+
+/* One try, with fCommandLock held. *again says whether another one makes sense. */
+bool
+RavynAHCIPort::runCommand(PortState &portState,
+                          uint8_t      ataCommand,
+                          uint64_t     lba,
+                          uint16_t     sectorCount,
+                          void     * buffer,
+                          uint32_t     byteCount,
+                          bool       write,
+                          const AHCIPhysRegionDesc *sg,
+                          uint32_t     nsg,
+                          bool     * again)
+{
+    const bool nonData = (byteCount == 0);
+
+    *again = false;
+    if (!waitReadyLocked(portState.port, 1000))
+        return false;
+    if (!(portRead32(portState.port, PORT_CMD) & PORT_CMD_ST))
+        startPortEngine(portState.port);
 
     volatile AHCICmdHeader *hdr =
         (volatile AHCICmdHeader *)(portState.memVirt + kPortCLBOffset);
@@ -899,7 +969,6 @@ RavynAHCIPort::issueCommand(PortState &portState,
     const uint32_t dmaCapacity = kPortMemBytes - kPortDMAOffset;
     if (!nonData && !sg && byteCount > dmaCapacity) {
         AHCI_Log("Command buffer too big: %u (max %u)", byteCount, dmaCapacity);
-        unlock();
         return false;
     }
 
@@ -971,60 +1040,50 @@ RavynAHCIPort::issueCommand(PortState &portState,
     if (ci & 1U) {
         AHCI_Log("Slot 0 already active on port %u, CI=%08x",
                 portState.port, ci);
-        recoverWedgedPort(portState.port);
-        unlock();
+        *again = recoverWedgedPort(portState);
         return false;
     }
 
+    fPortErrors[portState.port] = 0;
     portWrite32(portState.port, PORT_CI, 1U);
 
-    for (uint32_t i = 0; i < AHCI_TIMEOUT_MS; i++) {
-        uint32_t is    = portRead32(portState.port, PORT_IS);
+    /* By the clock: the ISR can wake us early, so counting rounds would end too soon */
+    uint64_t giveUp;
+    clock_interval_to_deadline(portState.probing ? AHCI_TIMEOUT_MS : AHCI_COMMAND_TIMEOUT_MS,
+                               kMillisecondScale, &giveUp);
+    for (bool first = true;; first = false) {
+        uint32_t is    = portRead32(portState.port, PORT_IS) | fPortErrors[portState.port];
         uint32_t ciNow = portRead32(portState.port, PORT_CI);
         uint32_t tfd   = portRead32(portState.port, PORT_TFD);
 
-        if (is & PORT_IS_TFES) {
+        if (is & PORT_IS_FATAL) {
             AHCI_Log("Command 0x%02x failed port=%u IS=%08x TFD=%08x",
                     ataCommand, portState.port, is, tfd);
-            recoverWedgedPort(portState.port);
-            unlock();
+            /* ABRT alone on a command without data means the disk does not take it */
+            bool rejected = nonData && (is & PORT_IS_TFES) && ((tfd >> 8) & 0xFF) == 0x04;
+            *again = recoverWedgedPort(portState) && !rejected;
             return false;
         }
 
         if ((ciNow & 1U) == 0) {
             if (!nonData && !write && !sg)
                 bcopy((const void *)dmaBuf, buffer, byteCount);
-            unlock();
             return true;
         }
 
         /* QEMU and fast SSDs finish most commands within tens of
          * microseconds: look again briefly before paying for a sleep. */
-        if (i == 0) {
+        if (first) {
             for (uint32_t s = 0; s < 25 && (portRead32(portState.port, PORT_CI) & 1U); s++)
                 ahciSpinMicros(2);
             if ((portRead32(portState.port, PORT_CI) & 1U) == 0)
                 continue;
         }
 
-        if (fInterruptsEnabled) {
-            AbsoluteTime deadline;
-            clock_interval_to_deadline(1, kMillisecondScale, &deadline);
-            // Lock is already held (see IOLockLock() above); this releases
-            // it while waiting and reacquires before returning, same as the
-            // IODelay() it replaces - just wakeable early by the ISR.
-            IOLockSleepDeadline(fCommandLock, &fWaitChannel, deadline, THREAD_UNINT);
-        } else {
-            // Busy-wait 1ms rather than IOSleep(): a command can be issued from
-            // IOService matching/start() with the scheduler timer interrupt
-            // masked, in which case IOSleep() parks the thread on a callout
-            // that never fires and the command hangs forever. IODelay() spins
-            // on the always-running timebase counter and needs no interrupt,
-            // so the completion poll makes progress regardless of context.
-            ahciSpinMicros(1000);
-        }
+        if (mach_absolute_time() >= giveUp)
+            break;
+        pauseLocked();
     }
-
 
     AHCI_Log("Command 0x%02x timeout port=%u CI=%08x IS=%08x TFD=%08x CMD=%08x SERR=%08x SACT=%08x prdbc=%u irq=%d",
             ataCommand, portState.port,
@@ -1036,8 +1095,7 @@ RavynAHCIPort::issueCommand(PortState &portState,
             portRead32(portState.port, PORT_SACT),
             (unsigned)hdr[0].prdbc,
             (int)fInterruptsEnabled);
-    recoverWedgedPort(portState.port);
-    unlock();
+    *again = recoverWedgedPort(portState);
     return false;
 }
 

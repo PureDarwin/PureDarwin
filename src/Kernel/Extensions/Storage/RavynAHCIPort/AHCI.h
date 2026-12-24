@@ -97,6 +97,8 @@
 #define PORT_IS_HBFS    (1U << 29)
 #define PORT_IS_TFES    (1U << 30)
 #define PORT_IS_CPDS    (1U << 31)
+/* the port stops on these until it is restarted */
+#define PORT_IS_FATAL   (PORT_IS_TFES | PORT_IS_HBFS | PORT_IS_HBDS | PORT_IS_IFS)
 
 #define PORT_CMD_SUD    (1U << 1)
 #define PORT_CMD_POD    (1U << 2)
@@ -221,7 +223,10 @@ enum {
     kPortMemBytes  = 0x5000    // 0x1000 fixed overhead + 16 KiB DMA = 20 KiB
 };
 
-#define AHCI_TIMEOUT_MS       5000  /* 5-second command timeout */
+#define AHCI_TIMEOUT_MS       5000  /* enumeration: ready after reset, IDENTIFY */
+#define AHCI_COMMAND_TIMEOUT_MS 30000 /* a hard drive can need over 10 s to spin up */
+#define AHCI_COMMAND_TRIES    3
+#define AHCI_RETRY_LIMIT_MS   45000 /* no new try after this, the other disks wait meanwhile */
 #define AHCI_RESET_TIMEOUT_MS 1000
 
 #endif /* _AHCI_H */

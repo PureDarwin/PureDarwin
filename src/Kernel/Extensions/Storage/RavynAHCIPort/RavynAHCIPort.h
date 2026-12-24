@@ -72,6 +72,7 @@ private:
         IOPhysicalAddress          memPhys;
         uint64_t                   sectorCount;
         bool                       lba48;
+        bool                       probing;    /* start() is still looking at the disk: short waits, one try */
         char                       model[41];
         char                       serial[21];
         char                       firmware[9];
@@ -86,6 +87,7 @@ private:
     IOInterruptEventSource * fInterruptSource;
     bool                  fInterruptsEnabled;  /* false => issueCommand falls back to pure polling */
     uint32_t              fWaitChannel;        /* IOLockSleep/Wakeup event address, no real content */
+    uint32_t              fPortErrors[32];     /* fatal PxIS bits the ISR acked, under fCommandLock */
     bool                  fS64A;               /* CAP.S64A: PRDs may point above 4 GiB */
     bool                  fCommandBusy;        /* a command owns slot 0 + dmaBuf, even while its issuer sleeps */
     /* One nub per populated SATA port (indexed like fPorts) -- the storage
@@ -108,7 +110,7 @@ private:
     bool stopPortEngine(uint32_t port);
     bool startPortEngine(uint32_t port);
     bool resetPort(uint32_t port);
-    void recoverWedgedPort(uint32_t port);
+    bool recoverWedgedPort(const PortState &portState);
     bool rebasePort(PortState &portState);
     bool waitWhileBusy(uint32_t port, uint32_t timeoutMs);
 
@@ -124,6 +126,18 @@ private:
                       bool        write,
                       const AHCIPhysRegionDesc *sg = NULL,
                       uint32_t    nsg = 0);
+    bool runCommand(PortState  &portState,
+                      uint8_t     ataCommand,
+                      uint64_t    lba,
+                      uint16_t    sectorCount,
+                      void      * buffer,
+                      uint32_t    byteCount,
+                      bool        write,
+                      const AHCIPhysRegionDesc *sg,
+                      uint32_t    nsg,
+                      bool * again);
+    void pauseLocked(void);
+    bool waitReadyLocked(uint32_t port, uint32_t timeoutMs);
 
     uint32_t buildSG(IOMemoryDescriptor *buffer, uint64_t offset, uint32_t bytes,
                      AHCIPhysRegionDesc *sg, uint32_t *nsg) const;
