@@ -169,6 +169,7 @@ static const struct {
   { "pd_rt_read_tex_u", (void *)&pd_read_tex_u },
   { "pd_rt_write_tex_u", (void *)&pd_write_tex_u },
   { "pd_rt_sample_full", (void *)&pd_sample_full },
+  { "pd_rt_sample_compare", (void *)&pd_sample_compare },
   { "pd_rt_read_tex_l", (void *)&pd_read_tex_l },
   { "pd_rt_write_tex_l", (void *)&pd_write_tex_l },
   { "pd_rt_read_tex_lu", (void *)&pd_read_tex_lu },
@@ -182,6 +183,16 @@ static uint64_t const_sampler_state(LLVMValueRef init) {
   if (!LLVMIsAConstantInt(init) && LLVMGetTypeKind(LLVMTypeOf(init)) == LLVMArrayTypeKind)
     init = LLVMGetAggregateElement(init, 0);
   return init && LLVMIsAConstantInt(init) ? LLVMConstIntGetZExtValue(init) : 0;
+}
+
+// its compare function as PD_SAMP_COMPARE has it
+static uint32_t const_sampler_compare(LLVMValueRef init) {
+  // MTLCompareFunction + 1 for less, less_equal, greater, greater_equal, equal, not_equal, always, none
+  static const uint8_t fn[16] = { 0, 2, 4, 5, 7, 3, 6, 8, 0 };
+  struct a2s_sampler_desc d;
+
+  a2s_sampler_state(const_sampler_state(init), &d);
+  return (uint32_t)fn[d.compare] << 20;
 }
 
 void air_const_samplers(LLVMModuleRef mod) {
@@ -200,7 +211,7 @@ void air_const_samplers(LLVMModuleRef mod) {
       continue;
 
     parts[0] = LLVMConstInt(i32, PD_SAMPLER_MAGIC, 0);
-    parts[1] = LLVMConstInt(i32, a2s_sampler_flags(const_sampler_state(init)), 0);
+    parts[1] = LLVMConstInt(i32, a2s_sampler_flags(const_sampler_state(init)) | const_sampler_compare(init), 0);
     snprintf(name, sizeof(name), "pd_sampler%.*s", (int)(l - 19), n + 19);
     ng = LLVMAddGlobalInAddressSpace(mod, at, name, LLVMGetPointerAddressSpace(LLVMTypeOf(g)));
     LLVMSetInitializer(ng, LLVMConstArray2(i32, parts, 2));
@@ -651,24 +662,29 @@ static LLVMValueRef air_lanes_to_mem(struct air_fn *a, LLVMValueRef v, LLVMTypeR
 }
 
 // air.sample_texture_<type>[_grad].<ty>(tex, sampler, coord[, slice], [gradients,] i1, offset, i1, lod, min lod,
-// i32): a float right after an i1 is the lod (or bias), any other the min lod
+// i32): a float right after an i1 is the lod (or bias), any other the min lod. The depth forms carry an i32 before
+// the coordinate and return one lane, the compare forms the reference after the coordinate (and the slice)
 static int air_sample(struct air_fn *a) {
-  const char *ty = a->op + 15;
+  int compare = !strncmp(a->op, "sample_compare_", 15), depth = compare || !strncmp(a->op, "sample_depth_", 13);
+  const char *ty = a->op + (compare ? 21 : depth ? 13 : 15);
   int array = strstr(ty, "_array") != 0, three = !strncmp(ty, "3d", 2), grad = strstr(ty, "_grad") != 0;
   LLVMTypeRef f32 = air_f32(a), ptr = air_ptr(a), i32 = air_i32(a), v4f = LLVMVectorType(f32, 4);
-  LLVMTypeRef pts[9] = { ptr, ptr, ptr, i32, ptr, i32, f32, ptr, ptr };
-  LLVMValueRef args[9], out, off = 0, gx = 0, gy = 0, given = 0, lod = 0, mode;
-  unsigned k = 3, prev_i1 = 0;
+  LLVMTypeRef pts[10] = { ptr, ptr, ptr, i32, ptr, i32, f32, ptr, ptr, ptr };
+  LLVMValueRef args[10], out, off = 0, gx = 0, gy = 0, given = 0, lod = 0, mode, ref = 0;
+  unsigned at = depth && a->np > 3 && LLVMGetTypeKind(LLVMTypeOf(LLVMGetParam(a->fn, 2))) == LLVMIntegerTypeKind ? 3 : 2;
+  unsigned k = at + 1, prev_i1 = 0;
 
-  if (a->np < 3)
+  if (a->np < k + (compare ? 1 : 0))
     return AIR_SKIP;
 
   air_begin(a);
   out = LLVMBuildAlloca(a->b, v4f, "out");
   args[0] = LLVMBuildAddrSpaceCast(a->b, air_param(a, 0), ptr, "");
   args[1] = LLVMBuildAddrSpaceCast(a->b, air_param(a, 1), ptr, "");
-  args[2] = air_lanes_to_mem(a, air_param(a, 2), f32, 3);
+  args[2] = air_lanes_to_mem(a, air_param(a, at), f32, 3);
   args[3] = array && k < a->np ? air_as_i32(a, air_param(a, k++)) : air_int(a, 0);
+  if (compare)
+    ref = air_to_f32(a, air_param(a, k++));
 
   for (; k < a->np; k++) {
     LLVMValueRef p = air_param(a, k);
@@ -716,7 +732,14 @@ static int air_sample(struct air_fn *a) {
   args[5] = mode;
   args[6] = lod ? air_to_f32(a, lod) : const_fp(f32, 0.0);
   args[8] = out;
-  air_call(a, (void *)&pd_sample_full, air_void(a), pts, args, 9);
+  if (compare) {
+    pts[8] = f32, args[8] = ref, args[9] = out;
+    air_call(a, (void *)&pd_sample_compare, air_void(a), pts, args, 10);
+  } else {
+    air_call(a, (void *)&pd_sample_full, air_void(a), pts, args, 9);
+  }
+  if (depth)
+    return air_return_texel(a, LLVMBuildLoad2(a->b, f32, out, ""));
   return air_return_texel(a, air_narrow_half4(a, LLVMBuildLoad2(a->b, v4f, out, "")));
 }
 
@@ -1268,6 +1291,7 @@ static const air_lowering lowerings[IR_END] = {
   [IR_DERIV] = air_deriv,
   [IR_DISCARD] = air_discard,
   [IR_SAMPLE] = air_sample,
+  [IR_SAMPLE_DEPTH] = air_sample,
   [IR_TEX_READ] = air_texture_rw,
   [IR_TEX_WRITE] = air_texture_rw,
   [IR_TEX_QUERY] = air_texture_size,

@@ -908,9 +908,21 @@ static float weight8(float f) {
   return (float)(int)(f * 256 + 0.5f) / 256;
 }
 
+// a compare sample's function and reference
+struct shadow {
+  unsigned fn;
+  float ref;
+};
+
+// texels are compared before they are filtered
+static void shadow_texel(const struct shadow *sh, float *p) {
+  if (sh)
+    p[0] = pd_compare(sh->fn, sh->ref, p[0]) ? 1 : 0;
+}
+
 // level k sampled at normalized c (u, v and a 3D texture's w), nearest or linear
 static void sample_level(const struct PDTex *t, unsigned k, unsigned slice, const float *c, int linear, const unsigned *m,
-                         const int32_t *o, float *out) {
+                         const int32_t *o, const struct shadow *sh, float *out) {
   int three = t->type == PD_TEXTYPE_3D;
   float fx = c[0] * lvl_dim(t->w, k) + o[0], fy = c[1] * lvl_dim(t->h, k) + o[1];
   float fz = three ? c[2] * lvl_dim(t->depth, k) + o[2] : 0, p[8][4], wx, wy, wz;
@@ -919,6 +931,7 @@ static void sample_level(const struct PDTex *t, unsigned k, unsigned slice, cons
 
   if (!linear) {
     texel_at(t, k, ifloor(fx), ifloor(fy), ifloor(fz), slice, m, out);
+    shadow_texel(sh, out);
     return;
   }
 
@@ -927,6 +940,7 @@ static void sample_level(const struct PDTex *t, unsigned k, unsigned slice, cons
   wx = weight8(fx - x0), wy = weight8(fy - y0), wz = three ? weight8(fz - z0) : 0;
   for (i = 0; i < (three ? 8u : 4u); i++) {
     texel_at(t, k, x0 + (int)(i & 1), y0 + (int)(i >> 1 & 1), z0 + (int)(i >> 2), slice, m, p[i]);
+    shadow_texel(sh, p[i]);
   }
   for (ch = 0; ch < 4; ch++) {
     float a = (p[0][ch] * (1 - wx) + p[1][ch] * wx) * (1 - wy) + (p[2][ch] * (1 - wx) + p[3][ch] * wx) * wy;
@@ -978,8 +992,8 @@ static float footprint_lod(const struct PDTex *t, const float *dx, const float *
   return r > 0 ? 0.5f * log2f(r) : -64;
 }
 
-void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
-                    uint32_t mode, float lod, const float *g, float *out) {
+static void sample_any(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
+                       uint32_t mode, float lod, const float *g, const struct shadow *sh, float *out) {
   static const int32_t zo[3];
   uint32_t fl = smp && smp->magic == PD_SAMPLER_MAGIC ? smp->flags : 0;
   unsigned m[3], nl, n = 2, k, ch, mip;
@@ -996,7 +1010,7 @@ void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const fl
     }
   }
   // the 2D path textures without a layout always took
-  if (!t || !t->type || (fl && !(fl & PD_SAMP_NORMALIZED))) {
+  if (!sh && (!t || !t->type || (fl && !(fl & PD_SAMP_NORMALIZED)))) {
     pd_sample_ex(t, smp, c[0], c[1], o[0], o[1], mode == PD_LOD_LEVEL, mode == PD_LOD_LEVEL || mode == PD_LOD_BIAS ? lod : 0, out);
     return;
   }
@@ -1052,6 +1066,8 @@ void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const fl
   if (cube)
     slice = slice * 6 + (unsigned)face;
 
+  if (sh && fl && !(fl & PD_SAMP_NORMALIZED))
+    uvw[0] /= (float)t->w, uvw[1] /= (float)t->h;
   nl = tex_nlevels(t);
   mip = fl ? PD_SAMP_MIP(fl) : 0;
   if (l < 0)
@@ -1059,24 +1075,45 @@ void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const fl
   if (l > nl - 1)
     l = (float)(nl - 1);
   if (nl < 2 || mip == 0) {
-    sample_level(t, 0, slice, uvw, linear, m, o, out);
+    sample_level(t, 0, slice, uvw, linear, m, o, sh, out);
     return;
   }
   if (mip == 1) {
-    sample_level(t, (unsigned)floorf(l + 0.5f), slice, uvw, linear, m, o, out);
+    sample_level(t, (unsigned)floorf(l + 0.5f), slice, uvw, linear, m, o, sh, out);
     return;
   }
   k = (unsigned)floorf(l);
-  sample_level(t, k, slice, uvw, linear, m, o, a);
+  sample_level(t, k, slice, uvw, linear, m, o, sh, a);
   if (k + 1 >= nl || l == (float)k) {
     memcpy(out, a, sizeof(a));
     return;
   }
-  sample_level(t, k + 1, slice, uvw, linear, m, o, b);
+  sample_level(t, k + 1, slice, uvw, linear, m, o, sh, b);
   l = weight8(l - (float)k);
   for (ch = 0; ch < 4; ch++) {
     out[ch] = a[ch] * (1 - l) + b[ch] * l;
   }
+}
+
+void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
+                    uint32_t mode, float lod, const float *g, float *out) {
+  sample_any(t, smp, c, slice, o, mode, lod, g, 0, out);
+}
+
+void pd_sample_compare(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
+                       uint32_t mode, float lod, const float *g, float ref, float *out) {
+  uint32_t cmp = smp && smp->magic == PD_SAMPLER_MAGIC ? PD_SAMP_COMPARE(smp->flags) : 0;
+  // a sampler without a compare function never passes
+  struct shadow sh = { cmp ? cmp - 1 : 0, ref };
+
+  if (!t || !t->data) {
+    out[0] = 0;
+    return;
+  }
+  // the reference is limited to what a unorm format holds
+  if (t->fmt == PD_FMT_DEPTH16 || t->fmt == PD_FMT_DEPTH24_S8)
+    sh.ref = ref < 0 ? 0 : ref > 1 ? 1 : ref;
+  sample_any(t, smp, c, slice, o, mode, lod, g, &sh, out);
 }
 
 void pd_read_tex_l(const struct PDTex *t, uint32_t x, uint32_t y, uint32_t s, uint32_t lod, float *out) {

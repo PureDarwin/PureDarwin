@@ -64,6 +64,12 @@ static const struct {
   { "fwidth", 0, IR_DERIV },
   { "discard_fragment", 0, IR_DISCARD },
   { "sample_texture_", 1, IR_SAMPLE },
+  { "sample_depth_", 1, IR_SAMPLE_DEPTH },
+  { "sample_compare_depth_", 1, IR_SAMPLE_DEPTH },
+  { "gather_texture_", 1, IR_GATHER },
+  { "gather_depth_", 1, IR_GATHER },
+  { "gather_compare_depth_", 1, IR_GATHER },
+  { "read_depth_", 1, IR_READ_DEPTH },
   { "read_texture_", 1, IR_TEX_READ },
   { "write_texture_", 1, IR_TEX_WRITE },
   { "get_read_sampler", 0, IR_READ_SAMPLER },
@@ -100,7 +106,7 @@ static enum ir_op parse_op(const struct ir_call *c, unsigned nargs, int float_re
     return IR_IB_LOAD;
   if (!strcmp(b, "store") && !strncmp(c->rest, "implicit_imageblock", 19))
     return IR_IB_STORE;
-  if (!strncmp(b, "get_", 4) && strstr(b, "_texture_"))
+  if (!strncmp(b, "get_", 4) && (strstr(b, "_texture_") || strstr(b, "_depth_2d") || strstr(b, "_depth_cube")))
     return IR_TEX_QUERY;
 
   // integer variants carry the signedness right after the base: air.min.s.v2i16

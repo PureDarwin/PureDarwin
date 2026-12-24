@@ -32,6 +32,7 @@
 #endif
 
 #include "../../air2spv/air2spv.h"
+#include "../visibility.h"
 
 // set when the device is a forwarded one (Venus): its host compiles our shaders, with its own memory limits
 static int gpu_remote;
@@ -66,13 +67,14 @@ void logv2(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
   X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkAllocateMemory) X(vkFreeMemory)            \
   X(vkCreateBufferView) X(vkDestroyBufferView)                                                                         \
   X(vkBindBufferMemory) X(vkMapMemory) X(vkUnmapMemory) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements)              \
-  X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) X(vkCmdCopyBufferToImage)                            \
+  X(vkBindImageMemory) X(vkCreateImageView) X(vkDestroyImageView) X(vkCmdCopyBufferToImage) X(vkCmdCopyImage)                       \
   X(vkCmdCopyImageToBuffer) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateShaderModule)                             \
   X(vkDestroyShaderModule) X(vkCreateDescriptorSetLayout) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool)         \
   X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreatePipelineLayout) X(vkCreateComputePipelines)          \
   X(vkCreateGraphicsPipelines) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants)                   \
   X(vkCmdDispatch) X(vkCreateRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCmdBeginRenderPass)        \
-  X(vkCmdEndRenderPass) X(vkCmdBindIndexBuffer) X(vkCmdDraw) X(vkCmdDrawIndexed) X(vkCmdBindVertexBuffers)
+  X(vkCmdEndRenderPass) X(vkCmdBindIndexBuffer) X(vkCmdDraw) X(vkCmdDrawIndexed) X(vkCmdBindVertexBuffers)            \
+  X(vkCreateQueryPool) X(vkGetQueryPoolResults) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery)
 
 #define VK_DECL(f) static PFN_##f f;
 VK_GLOBAL(VK_DECL)
@@ -183,6 +185,12 @@ static struct {
   uint32_t cache_control;
   // samplerAnisotropy: maxSamplerAnisotropy, else 0
   float anisotropy;
+  // where a bound range may start inside its buffer, a multiple of this
+  uint32_t bind_align;
+  // occlusionQueryPrecise: visibility results can count
+  uint32_t exact_queries;
+  // shaderClipDistance
+  uint32_t clip_distance;
 } lim;
 
 // samplers the kext did not know: compute jobs (CoreImage) address texels, draws normalized coordinates
@@ -1034,6 +1042,9 @@ static int vk_init(void) {
   lim.bias_clamp = f2.features.depthBiasClamp, lim.draw_params = f11.shaderDrawParameters;
   lim.max_invocations = p2.properties.limits.maxComputeWorkGroupInvocations;
   lim.max_push = p2.properties.limits.maxPushConstantsSize;
+  lim.bind_align = (uint32_t)p2.properties.limits.minStorageBufferOffsetAlignment;
+  if (lim.bind_align < p2.properties.limits.minTexelBufferOffsetAlignment)
+    lim.bind_align = (uint32_t)p2.properties.limits.minTexelBufferOffsetAlignment;
   lim.quad_compute = (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) &&
                      (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) && sg.subgroupSize >= 4;
   lim.dyn_image_index = f2.features.shaderStorageImageArrayDynamicIndexing;
@@ -1067,6 +1078,8 @@ static int vk_init(void) {
     // finds the formats unsampled and declines
     want.textureCompressionASTC_LDR = f2.features.textureCompressionASTC_LDR;
     want.samplerAnisotropy = f2.features.samplerAnisotropy;
+    want.shaderClipDistance = lim.clip_distance = f2.features.shaderClipDistance;
+    want.occlusionQueryPrecise = lim.exact_queries = f2.features.occlusionQueryPrecise;
     f2.features = want;
     f12 = (VkPhysicalDeviceVulkan12Features){ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
     f13 = (VkPhysicalDeviceVulkan13Features){ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
@@ -1203,9 +1216,54 @@ static void hblocks_reset(int a);
 static void spools_reset(int a);
 static void sblocks_reset(int a);
 
+// visibility results: every draw is a pass of its own and gets a query of its own, read when its arena is done
+#define VIS_QUERIES 256
+static struct vis_queries {
+  VkQueryPool pool;
+  unsigned n;
+  uint32_t id[VIS_QUERIES];
+} vis_queries[2];
+
+// the index of a fresh query for the draw being recorded into cb, outside its render pass
+static uint32_t vis_query(VkCommandBuffer cb) {
+  struct vis_queries *v = &vis_queries[cur_arena];
+
+  if (!v->pool) {
+    VkQueryPoolCreateInfo ci = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+
+    ci.queryType = VK_QUERY_TYPE_OCCLUSION, ci.queryCount = VIS_QUERIES;
+    if (vkCreateQueryPool(dev, &ci, 0, &v->pool) != VK_SUCCESS) {
+      v->pool = 0;
+      decline("no query pool");
+    }
+  }
+  if (v->n == VIS_QUERIES)
+    decline("more than %u visibility queries in a batch", VIS_QUERIES);
+  vkCmdResetQueryPool(cb, v->pool, v->n, 1);
+  return v->n;
+}
+
+// the arena's commands have run: their queries' samples go to the results
+static void vis_collect(void) {
+  struct vis_queries *v = &vis_queries[cur_arena];
+  static uint64_t got[VIS_QUERIES][2];
+
+  if (!v->n)
+    return;
+  memset(got, 0, sizeof(got[0]) * v->n);
+  // the second word says whether the query ran, a batch that was dropped has none that did
+  vkGetQueryPoolResults(dev, v->pool, 0, v->n, sizeof(got[0]) * v->n, got, sizeof(got[0]),
+                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+  for (unsigned i = 0; i < v->n; i++) {
+    pd_vis_done(v->id[i], got[i][1] ? got[i][0] : 0);
+  }
+  v->n = 0;
+}
+
 static void arena_free(void) {
   unsigned i;
 
+  vis_collect();
   if (arena.cb)
     vkFreeCommandBuffers(dev, pool, 1, &arena.cb);
   if (arena.fb)
@@ -1438,9 +1496,10 @@ static void map_limits(void) {
     return;
   e = getenv("AIRJITD_VK_BLOCK_MB");
   hblock_bytes = (VkDeviceSize)(e && atoi(e) > 0 ? atoi(e) : 16) << 20;
-  // AIRJITD_VK_MAP_MB: the most host memory mapped at once (0 or unset: 768 MB, under venus's 1 GB hostmem)
+  // AIRJITD_VK_MAP_MB: the most host memory mapped at once (0 or unset: 512 MB, venus's 1 GB of hostmem is
+  // shared by every program that draws)
   e = getenv("AIRJITD_VK_MAP_MB");
-  map_budget = (VkDeviceSize)(e && atoi(e) > 0 ? atoi(e) : 768) << 20;
+  map_budget = (VkDeviceSize)(e && atoi(e) > 0 ? atoi(e) : 512) << 20;
 }
 
 static void *map_mem(VkDeviceMemory m, VkDeviceSize size) {
@@ -1598,6 +1657,31 @@ static int stage_take(VkDeviceSize size, int readback, struct buf *out) {
     }
   }
   return 0;
+}
+
+// idle blocks go back until no more than keep bytes are mapped, the first ones, used the most, last
+static void trim_blocks(VkDeviceSize keep) {
+  for (unsigned i = HBLOCKS; i-- > 0;) {
+    for (unsigned a = 0; a < 2 && mapped_bytes > keep; a++) {
+      struct hblock *b = &hblocks[a][i];
+
+      if (!b->m || b->used)
+        continue;
+      unmap_mem(b->m, b->size);
+      vkFreeMemory(dev, b->m, 0);
+      memset(b, 0, sizeof(*b));
+    }
+    for (unsigned n = 0; i < SBLOCKS && n < 6 && mapped_bytes > keep; n++) {
+      struct sblock *b = &sblocks[n & 1][n >> 1][i];
+
+      if (!b->b || b->used)
+        continue;
+      vkDestroyBuffer(dev, b->b, 0);
+      unmap_mem(b->m, hblock_bytes);
+      vkFreeMemory(dev, b->m, 0);
+      memset(b, 0, sizeof(*b));
+    }
+  }
 }
 
 // copies through a staging piece: its regions move by the piece's offset in the block's buffer
@@ -1839,6 +1923,9 @@ static uint32_t mip_dim(uint32_t n, unsigned k) {
   return n ? n : 1;
 }
 
+// levels times slices of one texture, enough for a terrain array of 37 slices with 10 levels
+#define TEX_REGIONS 512
+
 // the copy regions of a texture in the bridge: level k of slice s at its offset from t->off, rows of its
 // own pitch. Answers how many, and the byte span they cover
 static unsigned tex_regions(const struct PDDrawTex *t, const struct PDTexLayout *l, unsigned f, VkBufferImageCopy *cp,
@@ -1906,16 +1993,79 @@ static int rect_region(const struct img *r, VkBufferImageCopy *cp, unsigned ncp,
   return 1;
 }
 
+// bridge ranges of new textures nobody wrote yet: they read as zero, but the bytes are only cleared once the CPU looks
+// at them. The GPU's copy is cleared where it lives, so a game's temporary targets never touch the bridge
+#define ZERO_MAX 1024
+static struct zero_range {
+  uint32_t off, len;
+} zeros[ZERO_MAX];
+static _Atomic unsigned nzeros;
+static uint8_t *zero_base;
+static pthread_mutex_t zero_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// forgets the ranges that touch [off, off + len), clearing their bytes first when fill is set
+static void zero_end(uint32_t off, uint32_t len, int fill) {
+  if (!nzeros || !len)
+    return;
+  pthread_mutex_lock(&zero_lock);
+  for (unsigned i = 0; i < nzeros;) {
+    struct zero_range z = zeros[i];
+
+    if (z.off >= (uint64_t)off + len || off >= (uint64_t)z.off + z.len) {
+      i++;
+      continue;
+    }
+    if (fill)
+      memset(zero_base + z.off, 0, z.len);
+    zeros[i] = zeros[nzeros - 1];
+    nzeros--;
+  }
+  pthread_mutex_unlock(&zero_lock);
+}
+
+void pd_vk_zero_fill(uint32_t off, uint32_t len) {
+  zero_end(off, len, 1);
+}
+
+// the whole range still reads as zero. Bytes of a range that only partly does are cleared for the caller to read
+static int zero_take(const uint8_t *base, uint32_t off, uint64_t len) {
+  int all = 0;
+
+  if (!nzeros)
+    return 0;
+  pthread_mutex_lock(&zero_lock);
+  for (unsigned i = 0; i < nzeros && !all; i++)
+    all = base == zero_base && off >= zeros[i].off && off + len <= (uint64_t)zeros[i].off + zeros[i].len;
+  pthread_mutex_unlock(&zero_lock);
+  if (!all)
+    zero_end(off, (uint32_t)len, 1);
+  return all;
+}
+
 // a texture's bytes from the bridge into r, recorded on the job's (or batch's) command buffer
 static void img_upload(struct img *r, uint8_t *base) {
-  VkBufferImageCopy cp[96];
+  VkBufferImageCopy cp[TEX_REGIONS];
   VkCommandBuffer cb;
   struct buf st;
   uint64_t span, lo, hi;
-  unsigned ncp = tex_regions(&r->t, r->l.flags ? &r->l : 0, r->t.fmt, cp, 96, &span);
+  unsigned ncp = tex_regions(&r->t, r->l.flags ? &r->l : 0, r->t.fmt, cp, TEX_REGIONS, &span);
 
   uint64_t t0 = now_us();
 
+  // compressed images can't be cleared
+  if (fmts[r->t.fmt].kind == 'c') {
+    pd_vk_zero_fill(r->t.off, (uint32_t)span);
+  } else if (zero_take(base, r->t.off, span)) {
+    VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS };
+    VkClearColorValue none = { { 0 } };
+
+    cb = begin();
+    barrier(cb, r->i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdClearColorImage(cb, r->i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &all);
+    barrier(cb, r->i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+    submit(cb);
+    return;
+  }
   st = new_buf(span, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   prof.newbuf_us += now_us() - t0, prof.newbuf_n++;
   t0 = now_us();
@@ -1941,7 +2091,7 @@ static struct img new_img_l(uint8_t *base, uint32_t bsize, const struct PDDrawTe
   VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
   VkMemoryRequirements rq;
   VkFormatProperties fp;
-  VkBufferImageCopy cp[96];
+  VkBufferImageCopy cp[TEX_REGIONS];
   VkDeviceMemory m;
   struct img r = { 0 };
   unsigned bpp, ncp, levels = 1, layers = 1, depth = 1;
@@ -1954,7 +2104,7 @@ static struct img new_img_l(uint8_t *base, uint32_t bsize, const struct PDDrawTe
   bpp = fmts[t->fmt].bpp;
   if (l && !(l->flags & PD_TEXLAYOUT_SET))
     l = 0;
-  ncp = tex_regions(t, l, t->fmt, cp, 96, &span);
+  ncp = tex_regions(t, l, t->fmt, cp, TEX_REGIONS, &span);
   if (t->off > bsize || span > bsize - t->off || t->bpr < fmt_row_bytes(t->fmt, t->w))
     decline("texture outside the bridge");
   if (arena.nimg == 64)
@@ -2089,6 +2239,17 @@ static void depth_upload(struct img *r, uint8_t *base) {
   uint64_t npx = (uint64_t)r->t.w * r->t.h, dsize = r->t.fmt == 28 ? 0 : npx * (r->t.fmt == 25 ? 2 : 4);
   unsigned nc = 0;
 
+  if (zero_take(base, r->t.off, (uint64_t)r->t.bpr * r->t.h)) {
+    VkImageSubresourceRange all = { r->aspect, 0, 1, 0, 1 };
+    VkClearDepthStencilValue none = { 0 };
+
+    cb = begin();
+    barrier_a(cb, r->i, r->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdClearDepthStencilImage(cb, r->i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &all);
+    barrier_a(cb, r->i, r->aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+    submit(cb);
+    return;
+  }
   // the depth plane tightly packed (words, or halves for D16), then the stencil bytes
   st = new_buf(dsize + npx + 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   depth_planes(r, base + r->t.off, st.map, (uint8_t *)st.map + dsize, 0);
@@ -2130,6 +2291,9 @@ static struct img new_depth(uint8_t *base, uint32_t bsize, const struct PDDrawTe
   ci.imageType = VK_IMAGE_TYPE_2D, ci.format = r.f, ci.extent.width = t->w, ci.extent.height = t->h, ci.extent.depth = 1;
   ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT, ci.tiling = VK_IMAGE_TILING_OPTIMAL;
   ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  // a later pass samples it, as shadow maps are
+  if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)
+    ci.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
   if (arena.nimg == 64)
     decline("too many images");
   CK(vkCreateImage(dev, &ci, 0, &r.i));
@@ -2245,12 +2409,16 @@ enum { RES_BUF, RES_IMG, RES_DEPTH };
 #define RES_CHUNKED (4u << 20)
 #define RES_CHUNK (256u << 10)
 #define RES_STAGE (4u << 20)
+// the largest buffer kept as one copy for all the ranges bound in it
+#define RES_WIDE (64u << 20)
 
 struct resident {
   // chunks[] holds the page generation each chunk was uploaded at
   int chunk_gens;
   // bytes hashed and binds this second, for the once-a-second report
   uint64_t hashed_b, binds;
+  // bytes asked for inside an out of date wide copy, it uploads again once they add up to its size
+  uint64_t wide_want;
   // the command buffer whose bytes the chunk hashes already match, scanned once per command buffer
   uint64_t scan_epoch;
   uint32_t off, size;
@@ -3261,6 +3429,9 @@ static void res_destroy(struct resident *r) {
 // ends the batch and submits it, wait: until it has run, and its arena is freed
 // a job is recording: a flush in it frees what the job already bound, so the job starts over in the next batch
 static int in_job, job_restarts, restart_pending;
+// restarts after an upload that took several batches: each leaves one more buffer up to date
+#define UPLOAD_RESTARTS 64
+static int upload_restarts, upload_restarted;
 static unsigned res_cap;
 
 // after a flush inside a job: what it recorded since is dropped and the job runs again from the start
@@ -3316,7 +3487,7 @@ void pd_vk_flush(int wait) {
 static void flush_impl(int wait, const char *why) {
   VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
   uint64_t t0 = now_us();
-  int restart;
+  int restart, submitted = !!batch;
 
   if (state != 1 || !resident_mode)
     return;
@@ -3367,7 +3538,9 @@ static void flush_impl(int wait, const char *why) {
   // the caller finishes what it flushed for (a readback, an eviction), then the job starts over
   if (restart)
     restart_pending = 1;
-  job_mark = arena_mark();
+  // without a batch the arena stays, and what the job bound in it still counts for the next flush
+  if (submitted)
+    job_mark = arena_mark();
 }
 
 // what the GPU wrote into r, back into the bridge (the batch must have run)
@@ -3383,6 +3556,8 @@ static void res_readback(struct resident *r) {
        r->off, r->size, (void *)(res_base + r->off), (void *)res_base, res_bsize);
   direct = 1;
   range_hash_invalidate(r->off, r->size);
+  // the image can be one level of a larger texture whose other bytes still have to read as zero
+  pd_vk_zero_fill(r->off, r->size);
   if (r->kind == RES_BUF) {
     // in pieces no larger than a staging block piece, a big buffer is never mapped whole
     for (uint32_t at = 0; at < r->size; at += 4u << 20) {
@@ -3427,7 +3602,8 @@ static void readback_group(VkCommandBuffer cb, struct readback_piece *piece, uns
   }
 }
 
-static uint64_t finish_private_kept, finish_private_bytes, finish_read_bytes;
+static uint64_t finish_private_kept, finish_private_bytes, finish_read_bytes, finish_managed_bytes;
+static int in_managed(uint32_t off, uint32_t len);
 static int in_private(uint32_t off, uint32_t len);
 
 static void res_readback_buffers(void) {
@@ -3446,7 +3622,7 @@ static void res_readback_buffers(void) {
       continue;
     }
     if (r->live && r->kind == RES_BUF)
-      todo[n++] = r, finish_read_bytes += r->size;
+      todo[n++] = r, finish_read_bytes += r->size, finish_managed_bytes += in_managed(r->off, r->size) ? r->size : 0;
   }
   direct = 1;
   for (unsigned i = 0; i < n; i++) {
@@ -3504,6 +3680,7 @@ static void vk_sync_locked(uint32_t off, uint32_t len);
 void pd_vk_sync(uint32_t off, uint32_t len) {
   pd_vk_lock();
   vk_sync_locked(off, len);
+  pd_vk_zero_fill(off, len);
   pd_vk_unlock();
 }
 
@@ -3658,8 +3835,26 @@ void pd_vk_modified(uint32_t off, uint32_t len) {
 
 static void vk_dirty_locked(uint32_t off, uint32_t len);
 
+int pd_vk_zero(uint32_t off, uint32_t len) {
+  int taken = 0;
+
+  pd_vk_lock();
+  if (state == 1 && resident_mode && res_base && len && (uint64_t)off + len <= res_bsize) {
+    pthread_mutex_lock(&zero_lock);
+    if (nzeros < ZERO_MAX) {
+      zero_base = res_base;
+      zeros[nzeros] = (struct zero_range){ off, len };
+      nzeros++, taken = 1;
+    }
+    pthread_mutex_unlock(&zero_lock);
+  }
+  pd_vk_unlock();
+  return taken;
+}
+
 void pd_vk_dirty(uint32_t off, uint32_t len) {
   pd_vk_lock();
+  zero_end(off, len, 0);
   vk_dirty_locked(off, len);
   pd_vk_unlock();
 }
@@ -3674,6 +3869,8 @@ static void vk_dirty_locked(uint32_t off, uint32_t len) {
 }
 
 void pd_vk_set_resident(int on, uint8_t *base, uint32_t bsize) {
+  if (!on || res_base != base || res_bsize != bsize)
+    pd_vk_zero_fill(0, 0xffffffffu);
   if (!on || res_base != base || res_bsize != bsize) {
     range_hash_invalidate_all();
     if (!watch_reset()) {
@@ -3704,7 +3901,21 @@ static void res_written(struct resident *r) {
 // a slot for a resource over [off, off + size) made as key: the one that matches, else a fresh one. A
 // different resource over overlapping bytes with newer GPU contents goes back to the bridge first
 // what res_slot did this second, reported with the transfer line
-static struct { uint64_t hits, stale_hits, misses, walked, syncs, sync_bytes, sync_us, inside; } slot_stats;
+static struct { uint64_t hits, stale_hits, misses, walked, syncs, sync_bytes, sync_us, inside, wide; } slot_stats;
+
+static struct resident *res_oldest(void) {
+  struct resident *lru = 0;
+
+  // out of date ones first, most are what is left of freed resources
+  for (unsigned i = 0; i < res_cap; i++) {
+    struct resident *s = &residents[i];
+
+    if (s->live && !s->gpu_newer && (!in_job || s->used <= job_use_mark) &&
+        (!lru || (s->stale != lru->stale ? s->stale : s->used < lru->used)))
+      lru = s;
+  }
+  return lru;
+}
 
 static struct resident *res_slot(uint32_t off, uint32_t size, uint64_t key, int kind, int *fresh) {
   struct resident *r = 0, *lru = 0;
@@ -3762,24 +3973,24 @@ static struct resident *res_slot(uint32_t off, uint32_t size, uint64_t key, int 
     res_cap = e && atoi(e) > 1 && atoi(e) < MAX_RESIDENT ? (unsigned)atoi(e) : MAX_RESIDENT;
   }
   overlap_ts = now_us();
-  for (i = 0; i < res_cap; i++) {
-    if (!residents[i].live) {
+  for (i = 0; i < res_cap && !r; i++) {
+    if (!residents[i].live)
       r = &residents[i];
-      break;
-    }
-    if (!residents[i].gpu_newer && (!in_job || residents[i].used <= job_use_mark) &&
-        (!lru || residents[i].used < lru->used))
-      lru = &residents[i];
   }
+  if (!r)
+    lru = res_oldest();
   pd_vk_last.res_lru_us += now_us() - overlap_ts;
-  // full: the least recently used goes, once nothing in flight uses it
+  // full: the least recently used go, once nothing in flight uses them. Many at a time, each flush waits for the GPU
   if (!r) {
     if (!lru)
       decline("resident table full");
     pd_vk_flush(1);
-    res_destroy(lru);
-    restart_point();
     r = lru;
+    for (i = 0; i < 1 + res_cap / 16 && lru; i++) {
+      res_destroy(lru);
+      lru = res_oldest();
+    }
+    restart_point();
   }
   r->off = off, r->size = size, r->key = key, r->kind = kind, r->live = 1, r->used = ++use_clock;
   res_index_add(r);
@@ -3946,11 +4157,18 @@ static void chunk_hashes(const uint8_t *p, uint32_t size, unsigned n, uint64_t *
   range_hash_stats[RH_BUFFER].bytes += size, pd_vk_last.buffer_hash_bytes += size;
 }
 
+// uploads run in batches of their own past this many staging blocks, or when no other block can be mapped
+#define UPLOAD_BLOCKS 3
+static int upload_full(void) {
+  map_limits();
+  return sblocks[cur_arena][0][UPLOAD_BLOCKS].used > 0 || mapped_bytes + hblock_bytes > map_budget;
+}
+
 static VkBuffer res_buffer_chunked(uint8_t *base, uint32_t off, uint32_t size, int writes, struct resident **out,
                                    struct resident *r, int fresh) {
   uint64_t *hashes = 0;
   unsigned n = (size + RES_CHUNK - 1) / RES_CHUNK, i = 0;
-  int all, managed_now = in_managed(off, size);
+  int all, managed_now = in_managed(off, size), split = 0;
 
   if (fresh)
     res_buffer_memory(r, size);
@@ -4049,9 +4267,22 @@ static VkBuffer res_buffer_chunked(uint8_t *base, uint32_t off, uint32_t size, i
     cb = begin();
     vkCmdCopyBuffer(cb, st.b, r->b, nc, c);
     submit(cb);
+    // the copies so far run now and the next ones take the same staging again
+    if (resident_mode && in_job && i < n && upload_full()) {
+      pd_vk_flush(1);
+      if (mapped_bytes + hblock_bytes > map_budget)
+        trim_blocks(map_budget / 4);
+      split = 1;
+    }
   }
   r->stale = 0, r->scan_epoch = hash_epoch;
   free(hashes);
+  // what the job bound before went with its batch. The last copies are submitted first, a restart drops the open batch
+  if (split) {
+    pd_vk_flush(0);
+    restart_pending = upload_restarted = 1;
+    restart_point();
+  }
 done:
   if (out)
     *out = writes ? r : 0;
@@ -4062,6 +4293,55 @@ done:
 // are copied into the batch to keep the table from churning
 // where res_buffer's bytes start in the buffer it returned, and how many: a small buffer is a piece of a shared one
 static VkDeviceSize res_boff, res_brange;
+
+// games keep many meshes in one buffer and bind it at another offset for each draw. Reads of such a range use one
+// copy of the whole buffer, a copy per offset uploads the same bytes again and again. A managed buffer's extent is
+// known, for a shared one a larger copy that holds the range serves
+static int res_widen(uint32_t *off, uint32_t *size) {
+  uint32_t woff = *off, wsize = *size;
+  struct resident *r = 0;
+  unsigned i = managed_before((uint64_t)*off + 1);
+
+  if (!*size || (bisect() & 64))
+    return 0;
+  if (in_managed(*off, *size)) {
+    woff = managed[i - 1].off, wsize = managed[i - 1].len;
+    if (wsize > RES_WIDE || (woff == *off && wsize == *size))
+      return 0;
+    r = res_lookup(woff, wsize, 0x627566ull, RES_BUF);
+  } else {
+    r = res_lookup(*off, *size, 0x627566ull, RES_BUF);
+    if (r && !r->stale)
+      return 0;
+    r = 0;
+    for (unsigned k = 0; k < MAX_RESIDENT; k++) {
+      struct resident *s = &residents[k];
+
+      if (s->live && s->kind == RES_BUF && !s->stale && !s->managed && s->size <= RES_WIDE && s->size > *size &&
+          s->off <= *off && (uint64_t)*off + *size <= (uint64_t)s->off + s->size && (!r || s->size > r->size))
+        r = s;
+    }
+    if (!r)
+      return 0;
+    woff = r->off, wsize = r->size;
+  }
+  if (lim.bind_align > 1 && (*off - woff) % lim.bind_align)
+    return 0;
+  // what the GPU wrote in there stays with its own copies
+  for (unsigned k = 0; k < newer_count; k++) {
+    if (overlaps(&residents[newer_residents[k]], woff, wsize))
+      return 0;
+  }
+  if (r && r->stale) {
+    r->wide_want += *size;
+    if (r->wide_want < wsize)
+      return 0;
+  }
+  if (r)
+    r->wide_want = 0;
+  *off = woff, *size = wsize;
+  return 1;
+}
 
 static VkBuffer res_buffer(uint8_t *base, uint32_t off, uint32_t size, int writes, struct resident **out) {
   int fresh;
@@ -4160,6 +4440,12 @@ static VkBuffer res_buffer(uint8_t *base, uint32_t off, uint32_t size, int write
     if (out)
       *out = 0;
     return b.b;
+  }
+  if (!writes) {
+    uint32_t at = off, len = size;
+
+    if (res_widen(&off, &size))
+      res_boff = at - off, res_brange = len, slot_stats.wide++;
   }
   r = res_slot(off, size, 0x627566ull, RES_BUF, &fresh);
   if (size > RES_CHUNKED || in_managed(off, size))
@@ -4265,14 +4551,14 @@ static struct img *res_image(uint8_t *base, uint32_t bsize, const struct PDDrawT
                              struct resident **out) {
   int fresh;
   uint64_t span;
-  VkBufferImageCopy cp[96];
+  VkBufferImageCopy cp[TEX_REGIONS];
   struct resident *r;
 
   if (l && !(l->flags & PD_TEXLAYOUT_SET))
     l = 0;
   if (t->fmt >= NFMTS)
     decline("texture format %u", t->fmt);
-  tex_regions(t, l, t->fmt, cp, 96, &span);
+  tex_regions(t, l, t->fmt, cp, TEX_REGIONS, &span);
   r = res_slot(t->off, (uint32_t)span, layout_key(t, l, dim3), RES_IMG, &fresh);
   if (fresh) {
     keep_objects = 1;
@@ -4297,7 +4583,9 @@ static VkImageView res_view(struct img *im, int view) {
   if (im->tv[view])
     return im->tv[view];
   vi.image = im->i, vi.format = im->f, vi.viewType = (VkImageViewType)view;
-  vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, vi.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
+  // a view shaders sample has one aspect, a format with both gives the depth
+  vi.subresourceRange.aspectMask = im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : im->aspect;
+  vi.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
   vi.subresourceRange.layerCount = view == VK_IMAGE_VIEW_TYPE_2D || view == VK_IMAGE_VIEW_TYPE_3D ? 1 : VK_REMAINING_ARRAY_LAYERS;
   if (im->t.fmt == 2) {
     vi.components.r = vi.components.g = vi.components.b = VK_COMPONENT_SWIZZLE_ZERO;
@@ -4341,12 +4629,23 @@ static int vk_clear_locked(const struct PDDrawTex *t, const float *value, uint32
   struct resident *r = 0;
   VkCommandBuffer cb;
 
-  if (state != 1 || !resident_mode || _setjmp(job_fail))
+  if (state != 1 || !resident_mode)
     return 0;
+  if (_setjmp(job_fail)) {
+    keep_objects = 0;
+    return 0;
+  }
   for (unsigned i = 0; i < MAX_RESIDENT; i++) {
     struct resident *s = &residents[i];
     if (s->live && s->kind != RES_BUF && s->off == t->off && s->im.t.w == t->w && s->im.t.h == t->h && s->im.t.fmt == t->fmt)
       r = s;
+  }
+  // the first use of an attachment is often its clear
+  if (!r && t->fmt < NFMTS && !external_by_off(t->off)) {
+    if (fmts[t->fmt].kind == 'd')
+      res_depth(res_base, res_bsize, t, &r);
+    else
+      res_image(res_base, res_bsize, t, 0, 0, &r);
   }
   if (!r)
     return 0;
@@ -4368,6 +4667,104 @@ static int vk_clear_locked(const struct PDDrawTex *t, const float *value, uint32
   submit(cb);
   res_written(r);
   return 1;
+}
+
+// the resident image a copy reads or writes, with its bytes up to date
+static struct img *copy_image(const struct PDTexRegion *g, struct resident **out) {
+  const struct PDTexLayout *l = g->l.flags & PD_TEXLAYOUT_SET ? &g->l : 0;
+
+  if (l && !g->level && !g->slice) {
+    VkBufferImageCopy cp[TEX_REGIONS];
+    struct resident *r;
+    uint64_t span;
+
+    // a pass draws into level 0 as a plain image, while that is the newest one the copy uses it too
+    tex_regions(&g->t, 0, g->t.fmt, cp, TEX_REGIONS, &span);
+    r = res_lookup(g->t.off, (uint32_t)span, layout_key(&g->t, 0, 0), RES_IMG);
+    if (r && r->gpu_newer && !r->stale)
+      l = 0;
+  }
+  if (fmts[g->t.fmt].kind == 'd')
+    return res_depth(res_base, res_bsize, &g->t, out);
+  return res_image(res_base, res_bsize, &g->t, l, 0, out);
+}
+
+static VkImageSubresourceLayers copy_layers(const struct PDTexRegion *g, const struct img *im, VkOffset3D *at) {
+  VkImageSubresourceLayers s = { im->aspect, g->level, g->slice, 1 };
+
+  at->x = (int32_t)g->x, at->y = (int32_t)g->y, at->z = 0;
+  // a 3D texture's slices are its depth
+  if (g->l.flags & PD_TEXLAYOUT_SET && g->l.type == 7)
+    at->z = (int32_t)g->slice, s.baseArrayLayer = 0;
+  return s;
+}
+
+static int one_image(const struct PDTexRegion *g) {
+  return !g->level && !g->slice && (!(g->l.flags & PD_TEXLAYOUT_SET) || (g->l.levels <= 1 && g->l.slices <= 1));
+}
+
+static int vk_copy_locked(const struct PDTexRegion *src, const struct PDTexRegion *dst, uint32_t w, uint32_t h) {
+  struct resident *sr = 0, *dr = 0;
+  struct img *si, *di;
+  struct external_attachment *external;
+  VkImageCopy c = { 0 };
+  VkCommandBuffer cb;
+  int depth;
+
+  if (state != 1 || !resident_mode || src->t.fmt >= NFMTS || dst->t.fmt >= NFMTS)
+    return 0;
+  depth = fmts[src->t.fmt].kind == 'd' || fmts[dst->t.fmt].kind == 'd';
+  if (fmts[src->t.fmt].bpp != fmts[dst->t.fmt].bpp)
+    return 0;
+  if ((depth || fmts[src->t.fmt].kind == 'c' || fmts[dst->t.fmt].kind == 'c') && src->t.fmt != dst->t.fmt)
+    return 0;
+  if (depth && (!one_image(src) || !one_image(dst)))
+    return 0;
+  // a lent image is the presenter's, its bytes are not in a resident. It takes copies but is not read
+  if (external_by_off(src->t.off) || _setjmp(job_fail))
+    return 0;
+  if ((external = external_by_off(dst->t.off))) {
+    int whole = !dst->x && !dst->y && w == dst->t.w && h == dst->t.h;
+
+    // bytes the CPU put there are still on their way
+    if (depth || !one_image(dst) || (external->written && !whole))
+      return 0;
+    si = copy_image(src, &sr);
+    if (!sr->live || sr->off != src->t.off || sr->stale)
+      return 0;
+    c.srcSubresource = copy_layers(src, si, &c.srcOffset);
+    c.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, c.dstSubresource.layerCount = 1;
+    c.dstOffset.x = (int32_t)dst->x, c.dstOffset.y = (int32_t)dst->y;
+    c.extent.width = w, c.extent.height = h, c.extent.depth = 1;
+    cb = begin();
+    vkCmdCopyImage(cb, si->i, VK_IMAGE_LAYOUT_GENERAL, external->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    submit(cb);
+    external->written = 0;
+    return 1;
+  }
+  si = copy_image(src, &sr);
+  di = copy_image(dst, &dr);
+  // making room for one can evict the other or write it back
+  if (sr == dr || overlaps(sr, dr->off, dr->size) || !sr->live || sr->off != src->t.off || sr->stale || dr->stale)
+    return 0;
+  c.srcSubresource = copy_layers(src, si, &c.srcOffset);
+  c.dstSubresource = copy_layers(dst, di, &c.dstOffset);
+  c.extent.width = w, c.extent.height = h, c.extent.depth = 1;
+  cb = begin();
+  // draws recorded before this ordered themselves against transfers, see draw_barrier
+  vkCmdCopyImage(cb, si->i, VK_IMAGE_LAYOUT_GENERAL, di->i, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  submit(cb);
+  res_written(dr);
+  return 1;
+}
+
+int pd_vk_copy(const struct PDTexRegion *src, const struct PDTexRegion *dst, uint32_t w, uint32_t h) {
+  int rc;
+
+  pd_vk_lock();
+  rc = vk_copy_locked(src, dst, w, h);
+  pd_vk_unlock();
+  return rc;
 }
 
 // the sampler message's flags word: bit 31 normalized, bits 0/2 min/mag linear, address modes at 8 12 16
@@ -4425,6 +4822,9 @@ static VkSampler bound_sampler(uint32_t flags) {
   } else if (flags & 0x40000000u) {
     ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST, ci.maxLod = 0.25f;
   }
+  // MTLCompareFunction has Vulkan's order
+  if (PD_SAMP_COMPARE(flags))
+    ci.compareEnable = VK_TRUE, ci.compareOp = (VkCompareOp)(PD_SAMP_COMPARE(flags) - 1);
   return keep_sampler(&ci);
 }
 
@@ -4440,7 +4840,7 @@ static float half_to_float(uint16_t h) {
 }
 
 // a constexpr sampler from its whole AIR state: the flags word's filters and addressing, plus the border colour,
-// anisotropy and lod clamp only the state carries. Comparison samplers wait for sample_compare in air2spv
+// anisotropy, lod clamp and compare function only the state carries
 static VkSampler const_sampler(uint64_t state) {
   uint32_t flags = a2s_sampler_flags(state);
   struct a2s_sampler_desc d;
@@ -4461,6 +4861,12 @@ static VkSampler const_sampler(uint64_t state) {
   } else {
     // level 0 only, as bound_sampler does
     ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST, ci.maxLod = 0.25f, ci.minLod = 0;
+  }
+  // compare_func by its AIR value, 0 and 8 are none
+  if (d.compare > 0 && d.compare < 8) {
+    static const VkCompareOp op[8] = { VK_COMPARE_OP_NEVER, VK_COMPARE_OP_LESS, VK_COMPARE_OP_LESS_OR_EQUAL, VK_COMPARE_OP_GREATER,
+                                       VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_EQUAL, VK_COMPARE_OP_NOT_EQUAL, VK_COMPARE_OP_ALWAYS };
+    ci.compareEnable = VK_TRUE, ci.compareOp = op[d.compare];
   }
   if (d.anisotropy > 1 && lim.anisotropy > 1) {
     ci.anisotropyEnable = VK_TRUE;
@@ -4595,6 +5001,7 @@ static uint64_t function_hash(const uint8_t *mtl, uint32_t size) {
 static struct shader *translate_pinned(const uint8_t *mtl, uint32_t size, uint32_t set, uint32_t pcb,
                                        const struct a2s_pin *pins, unsigned npins) {
   struct a2s_options o = { 1, set, pcb, 0, !lim.quad_compute, 0, !lim.dyn_image_index, !lim.demote, pins, npins };
+  o.clip_distance = (int)lim.clip_distance;
   uint64_t t0 = now_us();
   uint64_t key = function_hash(mtl, size) ^ ((uint64_t)set << 56 | (uint64_t)pcb << 40);
   struct pin_plan *plan = 0;
@@ -4676,6 +5083,36 @@ static struct shader *translate_pinned(const uint8_t *mtl, uint32_t size, uint32
   return shader_use(s);
 }
 
+// the fragment stage of a pipeline without a fragment function: it writes nothing, depth and stencil still do
+static struct shader *no_fragment(void) {
+  // OpCapability Shader, OpMemoryModel Logical GLSL450, OpEntryPoint Fragment %1 "main", OriginUpperLeft, then a
+  // void function that returns
+  static const uint32_t empty[] = {
+    0x07230203, 0x00010000, 0, 5, 0, 0x00020011, 1, 0x0003000e, 0, 1, 0x0005000f, 4, 1, 0x6e69616d, 0,
+    0x00030010, 1, 7, 0x00020013, 2, 0x00030021, 3, 2, 0x00050036, 2, 1, 0, 3, 0x000200f8, 4, 0x000100fd, 0x00010038,
+  };
+  const uint64_t key = 0x6e6f667261676d74ull;
+  VkShaderModuleCreateInfo ci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+  struct shader *s;
+
+  for (unsigned i = 0; i < nshaders; i++) {
+    if (shaders[i].key == key)
+      return shader_use(&shaders[i]);
+  }
+  s = shader_slot();
+  ci.codeSize = sizeof(empty), ci.pCode = empty;
+  if (vkCreateShaderModule(dev, &ci, 0, &s->mod) != VK_SUCCESS)
+    decline("shader module rejected");
+  s->words = malloc(sizeof(empty)), s->nwords = sizeof(empty) / 4;
+  memcpy(s->words, empty, sizeof(empty));
+  s->refl = calloc(1, sizeof(*s->refl));
+  s->refl->stage = A2S_FRAGMENT, s->refl->pc_base = 64;
+  s->key = key;
+  if (s == &shaders[nshaders])
+    nshaders++;
+  return shader_use(s);
+}
+
 static struct shader *translate(const uint8_t *mtl, uint32_t size, uint32_t set, uint32_t pcb) {
   return translate_pinned(mtl, size, set, pcb, 0, 0);
 }
@@ -4730,7 +5167,7 @@ static void texcache_drop(unsigned i) {
 }
 
 static struct img sampled_img(uint8_t *base, uint32_t bsize, const struct PDDrawTex *t, int dim3) {
-  VkBufferImageCopy cp[96];
+  VkBufferImageCopy cp[TEX_REGIONS];
   uint64_t span, key;
   unsigned i, slot = TEXCACHE;
   struct img im;
@@ -4741,7 +5178,7 @@ static struct img sampled_img(uint8_t *base, uint32_t bsize, const struct PDDraw
   }
   if (!texcache_on || t->fmt >= NFMTS)
     return new_img_l(base, bsize, t, 0, 0, dim3, -1);
-  tex_regions(t, 0, t->fmt, cp, 96, &span);
+  tex_regions(t, 0, t->fmt, cp, TEX_REGIONS, &span);
   if (t->off > bsize || span > bsize - t->off || span > TEXCACHE_BYTES / 4)
     return new_img_l(base, bsize, t, 0, 0, dim3, -1);
   key = range_hash(base + t->off, span, RH_TEXTURE) ^ layout_key(t, 0, dim3);
@@ -4823,7 +5260,7 @@ static uint64_t upload_skips;
 static int uploadskip_on = -1;
 static struct {
   VkRenderPass rp;
-  VkImageView v[5];
+  VkImageView v[PD_DRAW_RTS + 1];
   uint32_t n, w, h;
   uint64_t used;
   VkFramebuffer fb;
@@ -4866,10 +5303,10 @@ static struct img attachment_img(uint8_t *base, uint32_t bsize, const struct PDD
   }
   if (hit < ATTPOOL) {
     uint64_t span;
-    VkBufferImageCopy cp[96];
+    VkBufferImageCopy cp[TEX_REGIONS];
 
     // a reused image takes this job's bytes, which may sit at another offset
-    tex_regions(t, 0, t->fmt, cp, 96, &span);
+    tex_regions(t, 0, t->fmt, cp, TEX_REGIONS, &span);
     if (t->off > bsize || span > bsize - t->off || t->bpr < fmt_row_bytes(t->fmt, t->w))
       decline("texture outside the bridge");
     attpool[hit].im.t = *t;
@@ -4976,9 +5413,9 @@ struct stage_res {
   VkBuffer bufs[32];
   // a buffer's offset and range in bufs (0 and the whole buffer, or a piece of a shared one)
   VkDeviceSize boff[32], brange[32];
-  struct img *imgs[16], *att[8], *scratch;
+  struct img *imgs[PD_METAL_TEXS], *att[PD_DRAW_RTS], *scratch;
   // texture_buffer bindings: views over a buffer holding the texture's bytes
-  VkBufferView bviews[16];
+  VkBufferView bviews[PD_METAL_TEXS];
   VkSampler samp[48];
   // resident mode: what the stage writes, gpu_newer once the job is recorded
   struct resident *wres[48];
@@ -4990,7 +5427,7 @@ static void stage_written(struct stage_res *s, struct resident *r) {
     s->wres[s->nwres++] = r;
 }
 
-static struct img jobimgs[64];
+static struct img jobimgs[96];
 static unsigned njobimgs;
 
 // the view a shader's texture declaration takes
@@ -5015,6 +5452,62 @@ static VkBuffer unbound_buffer(void) {
     zeros = b.b;
   }
   return zeros;
+}
+
+// a texture the shader reads but the encoder never bound: one texel of zeros in the view and element kind the
+// shader declares, cleared once and kept for the daemon's life
+static struct img *unbound_image(const struct a2s_resource *r) {
+  static struct img zeros[3][7];
+  int view = view_type(r), kind = r->elem == 'u' ? 1 : r->elem == 's' ? 2 : 0;
+  int cube = view == VK_IMAGE_VIEW_TYPE_CUBE || view == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+  struct img *z = &zeros[kind][view], n = { 0 };
+  VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+  VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+  VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+  VkCommandBufferAllocateInfo ca = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+  VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+  VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+  VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+  VkClearColorValue zero = { { 0 } };
+  VkMemoryRequirements rq;
+  VkCommandBuffer cb;
+
+  if (z->v)
+    return z;
+  if (view == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY && !lim.cube_array)
+    decline("cube arrays");
+
+  n.f = kind == 1 ? VK_FORMAT_R8G8B8A8_UINT : kind == 2 ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UNORM;
+  n.aspect = VK_IMAGE_ASPECT_COLOR_BIT, all.layerCount = cube ? 6 : 1;
+  ci.imageType = view == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D, ci.format = n.f;
+  ci.extent = (VkExtent3D){ 1, 1, 1 }, ci.mipLevels = 1, ci.arrayLayers = all.layerCount;
+  ci.samples = VK_SAMPLE_COUNT_1_BIT, ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+  ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  ci.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+  CK(vkCreateImage(dev, &ci, 0, &n.i));
+  vkGetImageMemoryRequirements(dev, n.i, &rq);
+  ai.allocationSize = rq.size, ai.memoryTypeIndex = mem_type_pref(rq.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  CK(vkAllocateMemory(dev, &ai, 0, &n.mem));
+  CK(vkBindImageMemory(dev, n.i, n.mem, 0));
+
+  // a command buffer of its own, submitted ahead of the batch that reads the image
+  ca.commandPool = pool, ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ca.commandBufferCount = 1;
+  CK(vkAllocateCommandBuffers(dev, &ca, &cb));
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  CK(vkBeginCommandBuffer(cb, &bi));
+  barrier(cb, n.i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+  vkCmdClearColorImage(cb, n.i, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+  barrier(cb, n.i, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+  CK(vkEndCommandBuffer(cb));
+  si.commandBufferCount = 1, si.pCommandBuffers = &cb;
+  CK(vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE));
+  CK(vkQueueWaitIdle(queue));
+  vkFreeCommandBuffers(dev, pool, 1, &cb);
+
+  vi.image = n.i, vi.format = n.f, vi.viewType = (VkImageViewType)view, vi.subresourceRange = all;
+  CK(vkCreateImageView(dev, &vi, 0, &n.v));
+  *z = n;
+  return z;
 }
 
 // a storage binding of BGRA8 bytes on a device without BGRA8 storage images: an RGBA8 image over the same
@@ -5042,7 +5535,7 @@ static int bgra_as_rgba(const struct a2s_resource *r, const struct PDDrawTex *t)
 }
 
 static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, uint8_t *base, uint32_t bsize,
-                           const struct PDDrawBuffer *bufs, unsigned nb, const struct PDDrawTex *texs, const uint32_t *samp,
+                           const struct PDDrawBuffer *bufs, unsigned nb, const struct PDDrawTex *texs, unsigned nt, const uint32_t *samp,
                            VkBuffer *written, unsigned *nwritten, struct buf *wmaps, const struct PDDrawBuffer **wsrc,
                            const struct PDTexLayout *layouts);
 
@@ -5050,20 +5543,20 @@ static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, ui
 static uint64_t bind_kind_us[4], bind_kind_n[4];
 
 static void bind_stage(struct stage_res *s, uint8_t *base, uint32_t bsize, const struct PDDrawBuffer *bufs, unsigned nb,
-                       const struct PDDrawTex *texs, const uint32_t *samp, VkBuffer *written, unsigned *nwritten,
+                       const struct PDDrawTex *texs, unsigned nt, const uint32_t *samp, VkBuffer *written, unsigned *nwritten,
                        struct buf *wmaps, const struct PDDrawBuffer **wsrc, const struct PDTexLayout *layouts) {
   for (unsigned i = 0; i < s->r->nres; i++) {
     const struct a2s_resource *r = &s->r->res[i];
     uint64_t tk = now_us();
     unsigned kind = r->kind == A2S_RES_BUFFER ? 0 : r->kind == A2S_RES_TEXTURE ? (r->texel ? 1 : 2) : 3;
 
-    bind_stage_one(s, r, base, bsize, bufs, nb, texs, samp, written, nwritten, wmaps, wsrc, layouts);
+    bind_stage_one(s, r, base, bsize, bufs, nb, texs, nt, samp, written, nwritten, wmaps, wsrc, layouts);
     bind_kind_us[kind] += now_us() - tk, bind_kind_n[kind]++;
   }
 }
 
 static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, uint8_t *base, uint32_t bsize,
-                           const struct PDDrawBuffer *bufs, unsigned nb, const struct PDDrawTex *texs, const uint32_t *samp,
+                           const struct PDDrawBuffer *bufs, unsigned nb, const struct PDDrawTex *texs, unsigned nt, const uint32_t *samp,
                            VkBuffer *written, unsigned *nwritten, struct buf *wmaps, const struct PDDrawBuffer **wsrc,
                            const struct PDTexLayout *layouts) {
   {
@@ -5108,7 +5601,7 @@ static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, ui
       uint32_t size;
       struct buf b;
 
-      if (r->metal >= 16 || !texs[r->metal].w)
+      if (r->metal >= nt || !texs[r->metal].w)
         decline("texture buffer %u not bound", r->metal);
       tt = &texs[r->metal];
       if (tt->fmt >= NFMTS || fmts[tt->fmt].kind == 'c' || fmts[tt->fmt].kind == 'd')
@@ -5132,6 +5625,7 @@ static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, ui
       } else {
         b = new_buf(size, r->storage ? VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                                      : VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT);
+        pd_vk_zero_fill(tt->off, (uint32_t)size);
         to_map(b.map, base + tt->off, size);
         pd_vk_last.up_bytes += size;
         vi.buffer = b.b;
@@ -5148,8 +5642,12 @@ static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, ui
     } else if (r->kind == A2S_RES_TEXTURE) {
       struct PDDrawTex tt;
 
-      if (r->metal >= 16 || !texs[r->metal].w)
+      if (r->metal >= PD_METAL_TEXS || ((r->metal >= nt || !texs[r->metal].w) && r->storage))
         decline("texture %u not bound", r->metal);
+      if (r->metal >= nt || !texs[r->metal].w) {
+        s->imgs[r->metal] = unbound_image(r);
+        return;
+      }
       tt = texs[r->metal];
       if (bgra_as_rgba(r, &tt))
         tt.fmt = FMT_RGBA8;
@@ -5163,6 +5661,23 @@ static void bind_stage_one(struct stage_res *s, const struct a2s_resource *r, ui
         const struct PDTexLayout *l = layouts && (layouts[r->metal].flags & PD_TEXLAYOUT_SET) ? &layouts[r->metal] : 0;
         int view = view_type(r);
 
+        // depth is kept as the attachment it was drawn as: one level, one slice
+        if (tt.fmt < NFMTS && fmts[tt.fmt].kind == 'd') {
+          VkFormatProperties fp;
+          struct img *im;
+
+          if (!resident_mode || r->storage || r->elem != 'f' || (l && (l->levels > 1 || l->slices > 1)) ||
+              (view != VK_IMAGE_VIEW_TYPE_2D && view != VK_IMAGE_VIEW_TYPE_2D_ARRAY))
+            decline("depth texture %u with %u levels and %u slices", r->metal, l ? l->levels : 1, l ? l->slices : 1);
+          format_props(fmts[tt.fmt].vk, &fp);
+          if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+            decline("depth format %u is not sampled here", tt.fmt);
+          im = res_depth(base, bsize, &tt, 0);
+          jobimgs[njobimgs] = *im;
+          jobimgs[njobimgs].v = res_view(im, view);
+          s->imgs[r->metal] = &jobimgs[njobimgs++];
+          return;
+        }
         if (!l && view != VK_IMAGE_VIEW_TYPE_2D && view != VK_IMAGE_VIEW_TYPE_3D)
           decline("texture %u is an array or cube without a layout", r->metal);
         if (resident_mode) {
@@ -5410,31 +5925,31 @@ static VkDescriptorSet alloc_set(VkDescriptorSetLayout l) {
 // spec constants: 0-2 the threadgroup, 8-10 the workgroup, 3-4 tile size, 16 + i bound sampler i
 // addresses texels
 struct spec {
-  VkSpecializationMapEntry e[32];
-  uint32_t v[32];
+  VkSpecializationMapEntry e[64];
+  uint32_t v[64];
   VkSpecializationInfo info;
 };
 
 static void spec_add(struct spec *sp, uint32_t id, uint32_t v) {
   unsigned n = sp->info.mapEntryCount;
 
-  if (n == 32)
+  if (n == 64)
     return;
   sp->e[n].constantID = id, sp->e[n].offset = n * 4, sp->e[n].size = 4, sp->v[n] = v;
   sp->info.mapEntryCount = n + 1, sp->info.dataSize = (n + 1) * 4;
 }
 
 static VkSpecializationInfo *spec_init(struct spec *sp, const struct a2s_reflect *r, const uint32_t *samp,
-                                       const struct PDDrawTex *texs) {
+                                       const struct PDDrawTex *texs, unsigned nt) {
   memset(sp, 0, sizeof(*sp));
   sp->info.pMapEntries = sp->e, sp->info.pData = sp->v;
   for (unsigned i = 0; i < r->nres; i++) {
     const struct a2s_resource *x = &r->res[i];
     if (x->kind == A2S_RES_SAMPLER)
       spec_add(sp, x->spec_id, (uint32_t)sampler_pixel(x->metal < 16 ? samp[x->metal] : 0));
-    if (x->kind == A2S_RES_TEXTURE && x->unorm_spec && texs && x->metal < 16 && texs[x->metal].fmt < NFMTS)
+    if (x->kind == A2S_RES_TEXTURE && x->unorm_spec && texs && x->metal < nt && texs[x->metal].fmt < NFMTS)
       spec_add(sp, A2S_SPEC_UNORM + x->metal, fmts[texs[x->metal].fmt].kind == 'n');
-    if (x->kind == A2S_RES_TEXTURE && x->bgra_spec && texs && x->metal < 16)
+    if (x->kind == A2S_RES_TEXTURE && x->bgra_spec && texs && x->metal < nt)
       spec_add(sp, A2S_SPEC_BGRA + x->metal, (uint32_t)bgra_as_rgba(x, &texs[x->metal]));
   }
   return &sp->info;
@@ -5528,17 +6043,46 @@ static int split_group(const struct a2s_reflect *r, const uint32_t tpg[3], uint3
   return 0;
 }
 
+// a stage's textures in one table: the request's own while no slot past 15 is bound
+struct tex_table {
+  struct PDDrawTex t[PD_METAL_TEXS];
+  struct PDTexLayout l[PD_METAL_TEXS];
+};
+
+static unsigned all_texs(struct tex_table *all, const struct PDDrawTex **t, const struct PDTexLayout **l, const struct PDDrawTex *high,
+                         const struct PDTexLayout *lhigh) {
+  unsigned n = 0;
+
+  for (unsigned i = 0; high && i < PD_DRAW_HIGH_TEXS; i++)
+    n |= high[i].w;
+  if (!n)
+    return PD_DRAW_TEXS;
+  memcpy(all->t, *t, PD_DRAW_TEXS * sizeof(**t));
+  memcpy(all->t + PD_DRAW_TEXS, high, PD_DRAW_HIGH_TEXS * sizeof(*high));
+  if (*l)
+    memcpy(all->l, *l, PD_DRAW_TEXS * sizeof(**l));
+  else
+    memset(all->l, 0, PD_DRAW_TEXS * sizeof(**l));
+  memcpy(all->l + PD_DRAW_TEXS, lhigh, PD_DRAW_HIGH_TEXS * sizeof(*lhigh));
+  *t = all->t, *l = all->l;
+  return PD_METAL_TEXS;
+}
+
 static int compute_like(uint8_t *base, uint32_t bsize, const uint8_t *mtl, uint32_t msize, const uint32_t tpg[3],
                         const uint32_t groups[3], const uint64_t grid[3], const struct PDDrawBuffer *bufs,
                         const struct PDDrawTex *texs, const uint32_t *samp, const struct PDDrawTex *rt, int tile,
-                        uint32_t ib_width, const uint32_t *tgmem, const struct PDTexLayout *layouts) {
+                        uint32_t ib_width, const uint32_t *tgmem, const struct PDComputeExt *x) {
+  static struct tex_table all;
+  const struct PDTexLayout *layouts = x ? x->texLayout : 0;
+  const struct PDComputeExt *more = pd_compute_more(x);
+  unsigned nt = all_texs(&all, &texs, &layouts, more ? more->texHigh : 0, more ? more->texLayoutHigh : 0);
   struct shader *sh;
   struct stage_res s;
   struct spec sp;
   struct pipe *pp;
   struct buf wmaps[32];
   const struct PDDrawBuffer *wsrc[32];
-  struct img *outs[24];
+  struct img *outs[PD_METAL_TEXS + PD_DRAW_RTS];
   uint32_t pc[A2S_MAX_PC], phys[3], disp[3], nout = 0, nw = 0, k;
   uint64_t key, t0;
   VkDescriptorSet set;
@@ -5574,11 +6118,11 @@ static int compute_like(uint8_t *base, uint32_t bsize, const uint8_t *mtl, uint3
     }
     s.att[k] = &jobimgs[njobimgs++];
   }
-  bind_stage(&s, base, bsize, bufs, PD_CS_BUFS, texs, samp, 0, &nw, wmaps, wsrc, layouts);
+  bind_stage(&s, base, bsize, bufs, PD_CS_BUFS, texs, nt, samp, 0, &nw, wmaps, wsrc, layouts);
   pd_vk_last.upload += now_us() - t0;
 
   t0 = now_us();
-  spec_init(&sp, sh->refl, samp, texs);
+  spec_init(&sp, sh->refl, samp, texs, nt);
   for (k = 0; k < 3; k++) {
     spec_add(&sp, k, tpg[k]);
     spec_add(&sp, A2S_SPEC_PHYS_SIZE + k, phys[k]);
@@ -5704,15 +6248,15 @@ static void second_summary(void) {
          (unsigned long long)sec.newbuf_n, (unsigned long long)sec.newbuf_us / 1000,
          (unsigned long long)sec.att_us / 1000, (unsigned long long)sec.bind_us / 1000,
          (unsigned long long)sec.newimg_n, (unsigned long long)sec.newimg_us / 1000);
-  logmsg("AIRJITD: resident slots this second: %llu inside a newer buffer, %llu hits %llu stale %llu new, %llu newer walked, %llu syncs %llu MB %llu ms",
-         (unsigned long long)slot_stats.inside, (unsigned long long)slot_stats.hits, (unsigned long long)slot_stats.stale_hits, (unsigned long long)slot_stats.misses,
+  logmsg("AIRJITD: resident slots this second: %llu inside a newer buffer, %llu inside a wide one, %llu hits %llu stale %llu new, %llu newer walked, %llu syncs %llu MB %llu ms",
+         (unsigned long long)slot_stats.inside, (unsigned long long)slot_stats.wide, (unsigned long long)slot_stats.hits, (unsigned long long)slot_stats.stale_hits, (unsigned long long)slot_stats.misses,
          (unsigned long long)slot_stats.walked, (unsigned long long)slot_stats.syncs,
          (unsigned long long)(slot_stats.sync_bytes >> 20), (unsigned long long)slot_stats.sync_us / 1000);
   memset(&slot_stats, 0, sizeof(slot_stats));
-  logmsg("AIRJITD: finish this second: %llu MB read back, %llu private buffers kept on the GPU (%llu MB)",
-         (unsigned long long)(finish_read_bytes >> 20), (unsigned long long)finish_private_kept,
+  logmsg("AIRJITD: finish this second: %llu MB read back (%llu MB managed), %llu private buffers kept on the GPU (%llu MB)",
+         (unsigned long long)(finish_read_bytes >> 20), (unsigned long long)(finish_managed_bytes >> 20), (unsigned long long)finish_private_kept,
          (unsigned long long)(finish_private_bytes >> 20));
-  finish_private_kept = finish_private_bytes = finish_read_bytes = 0;
+  finish_private_kept = finish_private_bytes = finish_read_bytes = finish_managed_bytes = 0;
   logmsg("AIRJITD: written pages this second: %llu queries %llu ms, %llu pages written",
          (unsigned long long)pagemod_queries, (unsigned long long)pagemod_us / 1000, (unsigned long long)pagemod_written);
   pagemod_queries = pagemod_us = pagemod_written = 0;
@@ -5838,11 +6382,12 @@ static int run_job(int (*fn)(void *, uint8_t *, uint32_t), void *r, uint8_t *bas
     return PD_VK_FALLBACK;
   njobimgs = 0, job_count++, nhostmaps = 0, job_is_tile = 0;
   draw_rect.on = 0;
-  job_restarts = 0;
+  job_restarts = upload_restarts = upload_restarted = 0;
   jr = _setjmp(job_fail);
   in_job = 0;
   // flushed in the middle: once more from the start in the fresh batch
-  if (jr == 2 && job_restarts++ < 2) {
+  if (jr == 2 && (upload_restarted ? upload_restarts++ < UPLOAD_RESTARTS : job_restarts++ < 2)) {
+    upload_restarted = 0;
     sec.restarts++;
     draw_rect.on = 0, keep_objects = 0, direct = 0, nhostmaps = 0, njobimgs = 0;
     goto again;
@@ -5867,8 +6412,15 @@ static int run_job(int (*fn)(void *, uint8_t *, uint32_t), void *r, uint8_t *bas
     return PD_VK_FALLBACK;
   }
   if (resident_mode) {
+    // a job starts with room to map a quarter of the budget: what the finished batches left mapped goes back
+    map_limits();
+    if (mapped_bytes > map_budget / 4 * 3) {
+      pd_vk_flush(1);
+      trim_blocks(map_budget / 4);
+    }
     // a batch whose arena is filling up runs now; cap batch size and staging so Venus never stalls on a giant CS or exhausts hostmem
-    if (arena.nbuf > ARENA_BUFS - 64 || arena.nmem > ARENA_BUFS || arena.nview > ARENA_VIEWS - 32 || arena.nbview > ARENA_VIEWS - 32 || arena.npool > ARENA_POOLS - 4 || arena.nimg > 48)
+    if (arena.nbuf > ARENA_BUFS - 64 || arena.nmem > ARENA_BUFS || arena.nview > ARENA_VIEWS - 32 || arena.nbview > ARENA_VIEWS - 32 || arena.npool > ARENA_POOLS - 4 || arena.nimg > 48 ||
+        vis_queries[cur_arena].n == VIS_QUERIES)
       pd_vk_flush(1);
     else if (batch && (batch_jobs >= 32 || sblocks[cur_arena][0][1].used > 0 || sblocks[cur_arena][2][1].used > 0))
       pd_vk_flush(0);
@@ -5912,7 +6464,7 @@ static int do_compute(void *vr, uint8_t *base, uint32_t bsize) {
     return 0;
   unknown_pixel = 1;
   return compute_like(base, bsize, base + q->mOff, q->mSize, tpg, groups, grid, q->buf, q->tex, q->samp, 0, 0, q->imageblock[0], q->tgmem,
-                      pd_compute_ext(&q->ext) ? q->ext.texLayout : 0);
+                      pd_compute_ext(&q->ext));
 }
 
 static int do_tile(void *vr, uint8_t *base, uint32_t bsize) {
@@ -5930,7 +6482,7 @@ static int do_tile(void *vr, uint8_t *base, uint32_t bsize) {
   }
   unknown_pixel = 1;
   return compute_like(base, bsize, base + q->mOff, q->mSize, tpg, groups, grid, q->buf, q->tex, q->samp, q->rt, 1, 0, q->tgmem,
-                      pd_compute_ext(&q->ext) ? q->ext.texLayout : 0);
+                      pd_compute_ext(&q->ext));
 }
 
 int pd_vk_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t bsize) {
@@ -6032,17 +6584,17 @@ static struct pipe *draw_pipe(struct PDDrawRequest *q, const struct PDDrawExt *x
                                               VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                                               VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP };
   const struct a2s_reflect *fr = fs->refl, *vr = vs->refl;
-  VkPipelineColorBlendAttachmentState cba[4];
-  uint32_t keyw[64], nk = 0, k, map[4], n = 0;
+  VkPipelineColorBlendAttachmentState cba[PD_DRAW_RTS];
+  uint32_t keyw[96], nk = 0, k, map[PD_DRAW_RTS], n = 0;
   struct pipe *pp;
 
   // what goes into the key: both shaders, formats, blend, primitive, sampler addressing
   keyw[nk++] = q->prim | (uint32_t)q->indexed << 8;
   for (k = 0; k < natt; k++) {
-    uint32_t st = k == 0 ? q->blend : q->rtBlend[k];
+    uint32_t st = k == 0 ? q->blend : k < 4 ? q->rtBlend[k] : pd_draw_more(x) ? x->rtBlendHigh[k - 4] : 0;
     int written = 0;
 
-    // attachments 1-3 with state 0 store unblended (bridge.h), attachment 0 falls back to source over
+    // attachments past 0 with state 0 store unblended (bridge.h), attachment 0 falls back to source over
     cba[k] = blend_state(k && !st ? 0xf0000001u : st, atts[k] && fmts[atts[k]->t.fmt].kind == 'u');
     for (unsigned o = 0; o < fr->nout; o++) {
       written |= fr->out[o].target == k;
@@ -6070,7 +6622,7 @@ static struct pipe *draw_pipe(struct PDDrawRequest *q, const struct PDDrawExt *x
     keyw[nk++] = x->raster;
     keyw[nk++] = (uint32_t)fnv((const uint8_t *)&x->depthBias, 3 * sizeof(float), 0);
     keyw[nk++] = (uint32_t)fnv((const uint8_t *)x->blendColor, sizeof(x->blendColor), 0);
-    for (k = 0; k < vs->refl->nvin && nk < 62; k++) {
+    for (k = 0; k < vs->refl->nvin && nk < 94; k++) {
       unsigned loc = vs->refl->vin[k].location;
       const struct PDVertexAttr *at = loc < PD_VERTEX_ATTRS ? &x->attr[loc] : &x->attr[0];
       keyw[nk++] = (uint32_t)fnv((const uint8_t *)at, sizeof(*at), loc);
@@ -6087,8 +6639,8 @@ static struct pipe *draw_pipe(struct PDDrawRequest *q, const struct PDDrawExt *x
   }
 
   {
-    VkAttachmentDescription ad[5];
-    VkAttachmentReference cref[4], iref[4], zref;
+    VkAttachmentDescription ad[PD_DRAW_RTS + 1];
+    VkAttachmentReference cref[PD_DRAW_RTS], iref[PD_DRAW_RTS], zref;
     VkSubpassDescription sd = { 0 };
     VkRenderPassCreateInfo rpi = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO };
 
@@ -6258,14 +6810,20 @@ static void presync_textures(const struct PDDrawTex *texs, const struct PDTexLay
   for (unsigned i = 0; i < n; i++) {
     const struct PDDrawTex *t = &texs[i];
     const struct PDTexLayout *l = layouts && (layouts[i].flags & PD_TEXLAYOUT_SET) ? &layouts[i] : 0;
-    VkBufferImageCopy cp[96];
+    VkBufferImageCopy cp[TEX_REGIONS];
     uint64_t span;
     uint64_t key;
     struct resident *exact;
 
     if (!t->w || t->fmt >= NFMTS)
       continue;
-    tex_regions(t, l, t->fmt, cp, 96, &span);
+    // depth is sampled from the attachment it was drawn as
+    if (fmts[t->fmt].kind == 'd') {
+      exact = res_lookup(t->off, t->bpr * t->h, layout_key(t, 0, 0x7a), RES_DEPTH);
+      if (exact && !exact->stale)
+        continue;
+    }
+    tex_regions(t, l, t->fmt, cp, TEX_REGIONS, &span);
     key = layout_key(t, l, 0);
     exact = res_lookup(t->off, (uint32_t)span, key, RES_IMG);
     if (!exact)
@@ -6294,15 +6852,20 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   struct spec vsp, fsp;
   struct buf wmaps[32];
   const struct PDDrawBuffer *wsrc[32];
-  struct PDDrawTex att[4];
-  struct img *atts[4] = { 0 }, *outs[4], *zimg = 0;
-  struct resident *attres[4] = { 0 }, *zres = 0;
-  unsigned att_slot[4] = { ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL };
-  const struct PDDrawExt *x = pd_draw_ext(q);
+  struct PDDrawTex att[PD_DRAW_RTS] = { 0 };
+  struct img *atts[PD_DRAW_RTS] = { 0 }, *outs[PD_DRAW_RTS], *zimg = 0;
+  struct resident *attres[PD_DRAW_RTS] = { 0 }, *zres = 0;
+  unsigned att_slot[PD_DRAW_RTS] = { ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL, ATTPOOL };
+  const struct PDDrawExt *x = pd_draw_ext(q), *more = pd_draw_more(x);
+  static struct tex_table fall, vall;
+  const struct PDDrawTex *ftex = q->ftex, *vtex = x ? x->vtex : q->ftex;
+  const struct PDTexLayout *flay = x ? x->ftexLayout : 0, *vlay = x ? x->vtexLayout : 0;
+  unsigned nft = all_texs(&fall, &ftex, &flay, more ? more->ftexHigh : 0, more ? more->ftexLayoutHigh : 0);
+  unsigned nvt = all_texs(&vall, &vtex, &vlay, more ? more->vtexHigh : 0, more ? more->vtexLayoutHigh : 0);
   struct PDDrawBuffer vbuf[PD_METAL_BUFS] = { 0 }, fbuf[PD_METAL_BUFS] = { 0 };
   uint32_t vpc[A2S_MAX_PC], fpc[A2S_MAX_PC], *fw, nw = 0, natt = 0, nout = 0, k;
   uint64_t nogrid[3] = { 0, 0, 0 }, t0;
-  VkImageView views[5];
+  VkImageView views[PD_DRAW_RTS + 1];
   VkFramebuffer fb;
   unsigned pooled = 0;
   VkDescriptorSet sets[2];
@@ -6326,9 +6889,9 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   if (resident_mode) {
     presync_buffers(vbuf, PD_METAL_BUFS);
     presync_buffers(fbuf, PD_METAL_BUFS);
-    presync_textures(q->ftex, x ? x->ftexLayout : 0, PD_DRAW_TEXS);
+    presync_textures(ftex, flay, nft);
     if (x)
-      presync_textures(x->vtex, x->vtexLayout, PD_DRAW_TEXS);
+      presync_textures(vtex, vlay, nvt);
   }
 
   logv2("AIRJITD: vulkan draw %u/%u: translate", q->vfn, q->ffn);
@@ -6344,7 +6907,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
       pins[np].size = fbuf[i].size < PIN_MAX_BYTES ? fbuf[i].size : PIN_MAX_BYTES;
       np++;
     }
-    fs = translate_pinned(base + q->fmOff, q->fmSize, 1, 64, pins, np);
+    fs = q->fmSize ? translate_pinned(base + q->fmOff, q->fmSize, 1, 64, pins, np) : no_fragment();
   }
   logv2("AIRJITD: vulkan draw %u/%u: translated", q->vfn, q->ffn);
   if (vs->refl->stage != A2S_VERTEX || fs->refl->stage != A2S_FRAGMENT)
@@ -6387,7 +6950,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   }
 
   for (k = 0; k < fs->refl->nout; k++) {
-    if (fs->refl->out[k].target >= 4)
+    if (fs->refl->out[k].target >= PD_DRAW_RTS)
       decline("render target %u", fs->refl->out[k].target);
   }
 
@@ -6398,6 +6961,8 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   for (k = 1; k < 4; k++) {
     att[k] = q->rt[k];
   }
+  if (more)
+    memcpy(att + 4, more->rtHigh, sizeof(more->rtHigh));
   // the pixels this draw can touch: its viewport, cut by the scissor and the target
   {
     double x0 = q->viewport[0], y0 = q->viewport[1], x1 = x0 + q->viewport[2], y1 = y0 + q->viewport[3];
@@ -6460,7 +7025,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
     }
   }
   uint64_t ta = now_us();
-  for (k = 0; k < 4; k++) {
+  for (k = 0; k < PD_DRAW_RTS; k++) {
     if (!att[k].w)
       continue;
     if (att[k].fmt < NFMTS && fmts[att[k].fmt].kind == 'c')
@@ -6504,18 +7069,17 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   vsr.r = vs->refl, fsr.r = fs->refl;
   // the vertex stage has its own textures and samplers in the extension
   ta = now_us();
-  bind_stage(&vsr, base, bsize, vbuf, PD_METAL_BUFS, x ? x->vtex : q->ftex, x ? x->vsamp : q->samp, 0, &nw, wmaps, wsrc,
-             x ? x->vtexLayout : 0);
-  bind_stage(&fsr, base, bsize, fbuf, PD_METAL_BUFS, q->ftex, q->samp, 0, &nw, wmaps, wsrc, x ? x->ftexLayout : 0);
+  bind_stage(&vsr, base, bsize, vbuf, PD_METAL_BUFS, vtex, nvt, x ? x->vsamp : q->samp, 0, &nw, wmaps, wsrc, vlay);
+  bind_stage(&fsr, base, bsize, fbuf, PD_METAL_BUFS, ftex, nft, q->samp, 0, &nw, wmaps, wsrc, flay);
   prof.bind_us += now_us() - ta;
-  for (k = 0; k < 4; k++) {
+  for (k = 0; k < PD_DRAW_RTS; k++) {
     fsr.att[k] = atts[k];
   }
   pd_vk_last.upload += now_us() - t0;
 
   t0 = now_us();
-  spec_init(&vsp, vs->refl, x ? x->vsamp : q->samp, x ? x->vtex : q->ftex);
-  spec_init(&fsp, fs->refl, q->samp, q->ftex);
+  spec_init(&vsp, vs->refl, x ? x->vsamp : q->samp, vtex, nvt);
+  spec_init(&fsp, fs->refl, q->samp, ftex, nft);
   logv2("AIRJITD: vulkan draw %u/%u: create pipeline", q->vfn, q->ffn);
   pp = draw_pipe(q, x, vs, fs, atts, natt, zimg, &vsp, &fsp);
   logv2("AIRJITD: vulkan draw %u/%u: pipeline created", q->vfn, q->ffn);
@@ -6540,7 +7104,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
     }
     // pool-mode colour views and resident-image views outlive this draw, so their framebuffers are reused
     // until res_destroy drops a view, transient and external views stay per draw
-    if (attpool_enabled() && n && n <= 5 &&
+    if (attpool_enabled() && n && n <= PD_DRAW_RTS + 1 &&
         ((!zimg && pooled == n) || (resident_mode && resident_views))) {
       fb = cached_fb(pp->rp, views, n, q->tw, q->th);
     } else {
@@ -6626,9 +7190,13 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
     tb = now_us();
     cb = begin();
     job_fence(cb);
+    int exact = 0;
+    uint32_t vis = pd_vis_current(&exact), vq = vis ? vis_query(cb) : 0;
     rbi.renderPass = pp->rp, rbi.framebuffer = fb, rbi.renderArea = ra;
     vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
     in_pass = resident_mode;
+    if (vis)
+      vkCmdBeginQuery(cb, vis_queries[cur_arena].pool, vq, exact && lim.exact_queries ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
     if (!draw_binding_cache_valid || bound_graphics_pipeline != pp->p)
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pp->p), bound_graphics_pipeline = pp->p;
     else
@@ -6688,6 +7256,11 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
       vkCmdDraw(cb, q->count, q->instances ? q->instances : 1, x ? x->firstVertex : 0, x ? x->baseInstance : 0);
     }
     draw_binding_cache_valid = 1;
+    if (vis) {
+      vkCmdEndQuery(cb, vis_queries[cur_arena].pool, vq);
+      vis_queries[cur_arena].id[vis_queries[cur_arena].n++] = vis;
+      pd_vis_queued(vis);
+    }
     vkCmdEndRenderPass(cb);
     in_pass = 0;
     if (resident_mode && cb == batch)
@@ -6700,7 +7273,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
 
   // resident: the attachments, depth and written resources stay on the GPU until someone reads them
   if (resident_mode) {
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < PD_DRAW_RTS; k++) {
       int written = 0;
       for (unsigned o = 0; o < fs->refl->nout; o++) {
         written |= fs->refl->out[o].target == k;
@@ -6720,7 +7293,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   }
 
   t0 = now_us();
-  for (k = 0; k < 4; k++) {
+  for (k = 0; k < PD_DRAW_RTS; k++) {
     if (atts[k] && !external_by_image(atts[k]->i))
       outs[nout++] = atts[k];
   }
@@ -6728,7 +7301,7 @@ static int do_draw(void *vr, uint8_t *base, uint32_t bsize) {
   read_imgs(base, outs, nout);
   draw_rect.on = 0;
   // a whole-target readback leaves the pooled image equal to the bridge: remember what it holds
-  for (k = 0; k < 4; k++) {
+  for (k = 0; k < PD_DRAW_RTS; k++) {
     int partial = draw_rect.w && att[k].w == draw_rect.tw && att[k].h == draw_rect.th &&
                   (uint64_t)draw_rect.w * draw_rect.h < (uint64_t)att[k].w * att[k].h;
 

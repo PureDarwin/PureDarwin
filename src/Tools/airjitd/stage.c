@@ -16,6 +16,7 @@ static const struct {
   unsigned kind;
 } param_attrs[] = {
   { "air.buffer", PK_BUFFER },
+  { "air.indirect_buffer", PK_BUFFER },
   { "air.texture", PK_TEXTURE },
   { "air.sampler", PK_SAMPLER },
   { "air.vertex_id", PK_VERTEX_ID },

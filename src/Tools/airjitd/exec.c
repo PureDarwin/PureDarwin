@@ -7,9 +7,11 @@
 #include <string.h>
 
 #include "airjitd.h"
+#include "capture.h"
 #include "compute.h"
 #include "raster.h"
 #include "tile.h"
+#include "visibility.h"
 #ifdef AIRJITD_OPENGL
 #include "opengl/gl.h"
 #endif
@@ -37,9 +39,8 @@ static void fell_back(const char *backend, const char *job, const char *why) {
   logmsg("AIRJITD: %s declined a %s, run on the cpu: %s", backend, job, why);
 }
 
-#ifdef AIRJITD_VULKAN
 // the bytes a texture spans with its levels and slices
-static uint32_t tex_span(const struct PDDrawTex *t, const struct PDTexLayout *l) {
+uint32_t pd_tex_span(const struct PDDrawTex *t, const struct PDTexLayout *l) {
   uint32_t end = t->bpr * t->h, k;
 
   if (!l || !(l->flags & PD_TEXLAYOUT_SET))
@@ -53,9 +54,10 @@ static uint32_t tex_span(const struct PDDrawTex *t, const struct PDTexLayout *l)
   return end * (l->slices ? l->slices : 1);
 }
 
+#ifdef AIRJITD_VULKAN
 static void dirty_tex(const struct PDDrawTex *t, const struct PDTexLayout *l) {
   if (t->w)
-    pd_vk_dirty(t->off, tex_span(t, l));
+    pd_vk_dirty(t->off, pd_tex_span(t, l));
 }
 
 // a job the Vulkan executor declined runs on the CPU against the bridge: GPU-written copies of what it binds
@@ -73,7 +75,7 @@ static void sync_textures(const struct PDDrawTex *tex, const struct PDTexLayout 
 
     if (!tex[i].w)
       continue;
-    if ((span = tex_span(&tex[i], layout ? &layout[i] : 0)))
+    if ((span = pd_tex_span(&tex[i], layout ? &layout[i] : 0)))
       pd_vk_sync(tex[i].off, span);
   }
 }
@@ -96,10 +98,15 @@ static void before_cpu_draw(const struct PDDrawRequest *r) {
     if (bytes <= UINT32_MAX)
       pd_vk_sync(r->indexOff, (uint32_t)bytes);
   }
-  pd_vk_sync(target.off, tex_span(&target, 0));
+  pd_vk_sync(target.off, pd_tex_span(&target, 0));
   sync_textures(r->ftex, x ? x->ftexLayout : 0, PD_DRAW_TEXS);
   for (unsigned i = 1; i < 4; i++)
     sync_textures(&r->rt[i], 0, 1);
+  if (pd_draw_more(x)) {
+    sync_textures(x->ftexHigh, x->ftexLayoutHigh, PD_DRAW_HIGH_TEXS);
+    sync_textures(x->vtexHigh, x->vtexLayoutHigh, PD_DRAW_HIGH_TEXS);
+    sync_textures(x->rtHigh, 0, 4);
+  }
   if (x) {
     sync_textures(x->vtex, x->vtexLayout, PD_DRAW_TEXS);
     sync_textures(&x->depth, 0, 1);
@@ -112,6 +119,8 @@ static void before_cpu_compute(const struct PDDrawBuffer *buf, const struct PDDr
     return;
   sync_buffers(buf, PD_CS_BUFS);
   sync_textures(tex, x ? x->texLayout : 0, PD_DRAW_TEXS);
+  if (pd_compute_more(x))
+    sync_textures(x->texHigh, x->texLayoutHigh, PD_DRAW_HIGH_TEXS);
   if (rt)
     sync_textures(rt, 0, 4);
 }
@@ -139,6 +148,9 @@ static void after_cpu_draw(const struct PDDrawRequest *r) {
   for (unsigned k = 1; k < 4; k++) {
     dirty_tex(&r->rt[k], 0);
   }
+  for (unsigned k = 0; pd_draw_more(x) && k < 4; k++) {
+    dirty_tex(&x->rtHigh[k], 0);
+  }
   if (x && x->depth.w)
     dirty_tex(&x->depth, 0);
 }
@@ -151,19 +163,35 @@ static void after_cpu_compute(const struct PDDrawBuffer *buf, const struct PDDra
   for (unsigned k = 0; k < PD_DRAW_TEXS; k++) {
     dirty_tex(&tex[k], x ? &x->texLayout[k] : 0);
   }
+  for (unsigned k = 0; pd_compute_more(x) && k < PD_DRAW_HIGH_TEXS; k++) {
+    dirty_tex(&x->texHigh[k], &x->texLayoutHigh[k]);
+  }
   for (unsigned k = 0; rt && k < 4; k++) {
     dirty_tex(&rt[k], 0);
   }
 }
 #endif
 
-int pd_exec_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t serial, pd_stage_ready ready) {
+// a draw on the CPU, its samples go to the visibility result in use
+static int cpu_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t serial) {
+  uint32_t vis = pd_vis_current(0);
+  int rc;
+
+  pd_raster_passed = 0;
+  rc = pd_run_draw(r, base, size, serial);
+  if (vis)
+    pd_vis_add(vis, pd_raster_passed);
+  return rc;
+}
+
+static int exec_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t serial, pd_stage_ready ready) {
   int rc;
 
   pd_exec_on_vulkan = 0;
   pd_exec_on_opengl = 0;
 #ifdef AIRJITD_OPENGL
-  if (pd_gl_enabled()) {
+  // the OpenGL executor counts no samples, those draws run on the CPU
+  if (pd_gl_enabled() && !pd_vis_current(0)) {
 #ifdef AIRJITD_VULKAN
     before_cpu_draw(r);
 #endif
@@ -194,18 +222,18 @@ int pd_exec_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t
 #endif
 
   if ((rc = ready(r->vfn, base + r->vmOff, r->vmSize, "vertex stage")) ||
-      (rc = ready(r->ffn, base + r->fmOff, r->fmSize, "fragment stage")))
+      (r->fmSize && (rc = ready(r->ffn, base + r->fmOff, r->fmSize, "fragment stage"))))
     return rc;
 #ifdef AIRJITD_VULKAN
   before_cpu_draw(r);
-  rc = pd_run_draw(r, base, size, serial);
+  rc = cpu_draw(r, base, size, serial);
   after_cpu_draw(r);
 #ifdef AIRJITD_OPENGL
   if (!rc) pd_gl_dirty(0, UINT32_MAX);
 #endif
   return rc;
 #else
-  rc = pd_run_draw(r, base, size, serial);
+  rc = cpu_draw(r, base, size, serial);
 #ifdef AIRJITD_OPENGL
   if (!rc) pd_gl_dirty(0, UINT32_MAX);
 #endif
@@ -213,7 +241,7 @@ int pd_exec_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t
 #endif
 }
 
-int pd_exec_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size, pd_stage_ready ready) {
+static int exec_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size, pd_stage_ready ready) {
   int rc;
 
   pd_exec_on_vulkan = 0;
@@ -310,4 +338,38 @@ int pd_exec_tile(struct PDTileRequest *r, uint8_t *base, uint32_t size, pd_stage
 #endif
   return rc;
 #endif
+}
+
+int pd_exec_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size, uint32_t serial, pd_stage_ready ready) {
+  int rc;
+
+  if (!pd_capture_draw(r))
+    return exec_draw(r, base, size, serial, ready);
+#ifdef AIRJITD_VULKAN
+  before_cpu_draw(r);
+#endif
+  pd_capture_draw_bytes(r, base, size, 0);
+  rc = exec_draw(r, base, size, serial, ready);
+#ifdef AIRJITD_VULKAN
+  before_cpu_draw(r);
+#endif
+  pd_capture_draw_bytes(r, base, size, 1);
+  return rc;
+}
+
+int pd_exec_compute(struct PDComputeRequest *r, uint8_t *base, uint32_t size, pd_stage_ready ready) {
+  int rc;
+
+  if (!pd_capture_compute(r))
+    return exec_compute(r, base, size, ready);
+#ifdef AIRJITD_VULKAN
+  before_cpu_compute(r->buf, r->tex, pd_compute_ext(&r->ext), 0);
+#endif
+  pd_capture_compute_bytes(r, base, size, 0);
+  rc = exec_compute(r, base, size, ready);
+#ifdef AIRJITD_VULKAN
+  before_cpu_compute(r->buf, r->tex, pd_compute_ext(&r->ext), 0);
+#endif
+  pd_capture_compute_bytes(r, base, size, 1);
+  return rc;
 }

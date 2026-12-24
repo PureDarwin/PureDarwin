@@ -147,6 +147,8 @@ struct a2s_options {
   // SPIR-V for Tint's reader, on the way to WebGPU: version 1.3, whose entry points list only their input
   // and output variables (Tint keeps a reference to every listed variable and only drops those for I/O)
   int webgpu;
+  // [[clip_distance]] outputs clip, for devices with shaderClipDistance, else they are dropped
+  int clip_distance;
 };
 
 struct a2s_pin {
@@ -206,8 +208,8 @@ static inline uint32_t a2s_sampler_flags(uint64_t s) {
 #define A2S_SPEC_IMAGEBLOCK 5
 // 12 + i: [[threadgroup(i)]] memory's length in 32 bit words (setThreadgroupMemoryLength / 4)
 #define A2S_SPEC_TGMEM 12
-// 48 + i: written texture i has a normalized format (NaN is written as 0, as Metal does)
-#define A2S_SPEC_UNORM 48
+// 128 + i: written texture i has a normalized format (NaN is written as 0, as Metal does)
+#define A2S_SPEC_UNORM 128
 // 64 + i: storage texture i holds BGRA bytes in an RGBA image (devices without BGRA storage), reads and
 // writes swap red and blue
 #define A2S_SPEC_BGRA 64

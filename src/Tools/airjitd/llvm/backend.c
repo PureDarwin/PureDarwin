@@ -296,11 +296,19 @@ static int result_layout(struct StageInfo *si, LLVMTypeRef retty) {
     LLVMGetStructElementTypes(retty, elems);
   } else {
     elems[0] = retty;
+    if (LLVMGetTypeKind(retty) == LLVMVoidTypeKind)
+      ne = 0;
   }
 
   for (i = 0; i < ne; i++) {
     LLVMTypeRef et = elems[i];
     unsigned cnt = 1;
+
+    // clip distances
+    if (LLVMGetTypeKind(et) == LLVMArrayTypeKind) {
+      cnt = (unsigned)LLVMGetArrayLength2(et);
+      et = LLVMGetElementType(et);
+    }
 
     if (LLVMGetTypeKind(et) == LLVMVectorTypeKind) {
       cnt = LLVMGetVectorSize(et);

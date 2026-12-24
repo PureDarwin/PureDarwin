@@ -12,4 +12,6 @@
 // blended into the target
 int pd_run_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t bsize, uint32_t serial);
 
+extern uint64_t pd_raster_passed;
+
 #endif

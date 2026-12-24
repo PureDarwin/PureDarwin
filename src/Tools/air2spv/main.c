@@ -30,7 +30,7 @@ static uint8_t *slurp(const char *path, size_t *len) {
 }
 
 int main(int argc, char **argv) {
-  struct a2s_options opt = { 1, 0, 0, 0, 0, 0, 0, 0 };
+  struct a2s_options opt = { .quantize_half = 1, .clip_distance = 1 };
   struct a2s_reflect refl;
   const char *in = 0, *out = 0, *rj = 0, *vin = 0;
   struct a2s_pin pins[8];

@@ -725,8 +725,9 @@ static int write_fragment(struct pd_frag *f, int x, int y, const float *in) {
   unsigned n = unpack_result(fs, f->out, all), i, at = 0, cn = 0;
   int has0 = 0;
 
+  // a void fragment function, or none: the attachments keep their contents
   if (n == 0)
-    return PD_ERR_SHORT_FRAGMENT;
+    return 0;
 
   write_attachments(f, x, y, all);
 
@@ -774,20 +775,6 @@ static int write_fragment(struct pd_frag *f, int x, int y, const float *in) {
   return 0;
 }
 
-// the MTLCompareFunction values
-static int compare(unsigned fn, float a, float b) {
-  switch (fn & 7) {
-  case 0: return 0;
-  case 1: return a < b;
-  case 2: return a == b;
-  case 3: return a <= b;
-  case 4: return a > b;
-  case 5: return a != b;
-  case 6: return a >= b;
-  default: return 1;
-  }
-}
-
 // the MTLStencilOperation applied to value s with reference ref
 static uint8_t stencil_op(unsigned op, uint8_t s, uint8_t ref) {
   switch (op & 7) {
@@ -827,7 +814,7 @@ static int zs_test(struct pd_draw *d, int x, int y, int front, float z, int appl
   z = z < lo ? lo : z > hi ? hi : z;
   if (d->stest) {
     s = pd_stencil_load(d->zfmt, px);
-    if (!compare(st, (float)(ref & rm), (float)(s & rm)))
+    if (!pd_compare(st, (float)(ref & rm), (float)(s & rm)))
       pass = 0, op = st >> 3;
   }
   if (pass && d->ztest) {
@@ -836,7 +823,7 @@ static int zs_test(struct pd_draw *d, int x, int y, int front, float z, int appl
 
     // compared at the attachment's precision
     pd_depth_store(d->zfmt, q, z);
-    if (!compare(e->depthState, pd_depth_load(d->zfmt, q), cur))
+    if (!pd_compare(e->depthState, pd_depth_load(d->zfmt, q), cur))
       pass = 0, op = st >> 6;
     else if (apply && (e->depthState & PD_DEPTH_WRITE))
       pd_depth_store(d->zfmt, px, z);
@@ -865,11 +852,15 @@ static float written_depth(struct pd_frag *f, float z) {
   return z;
 }
 
+// pixels that passed the depth and stencil tests, for visibility results
+uint64_t pd_raster_passed;
+
 // pixels [x0, x1) x [y0, y1) of the triangle
 static int raster_rows(struct pd_frag *f, const struct pd_tri *t, int x0, int x1, int y0, int y1) {
   int x, y, rc;
   float z = 0;
   int64_t s = t->farea > 0 ? 1 : -1;
+  uint64_t passed = 0;
 
   for (y = y0; y < y1; y++) {
     int64_t py = (int64_t)y * PD_SUBPIXEL + PD_SUBPIXEL / 2;
@@ -909,6 +900,7 @@ static int raster_rows(struct pd_frag *f, const struct pd_tri *t, int x0, int x1
 
       if (f->d->zs && !zs_test(f->d, x, y, t->front, f->d->fs->writesDepth ? written_depth(f, z) : z, 1))
         continue;
+      passed++;
 
       // a depth-only pass is done once the depth and stencil are written
       if (f->d->x && (f->d->x->raster & PD_RASTER_SET) && (f->d->x->raster & PD_RASTER_NOCOLOR))
@@ -919,6 +911,7 @@ static int raster_rows(struct pd_frag *f, const struct pd_tri *t, int x0, int x1
     }
   }
 
+  __atomic_fetch_add(&pd_raster_passed, passed, __ATOMIC_RELAXED);
   return 0;
 }
 
@@ -1495,6 +1488,13 @@ static int setup_draw(struct pd_draw *d) {
   return 0;
 }
 
+static void shade_nothing(void *args, void *out) {
+  (void)args, (void)out;
+}
+
+// the fragment stage of a pipeline without a fragment function
+static struct StageInfo no_fragment = { .entry = shade_nothing };
+
 int pd_run_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t bsize, uint32_t serial) {
   static struct pd_draw d;
   unsigned t;
@@ -1504,7 +1504,7 @@ int pd_run_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t bsize, uint32_t
 
   memset(&d, 0, sizeof(d));
   d.r = r, d.base = base, d.bsize = bsize;
-  d.vs = pd_stage(r->vfn), d.fs = pd_stage(r->ffn);
+  d.vs = pd_stage(r->vfn), d.fs = r->fmSize ? pd_stage(r->ffn) : &no_fragment;
   d.target = base + r->targetOff;
 
   for (t = 0; t < PD_DRAW_TEXS; t++) {

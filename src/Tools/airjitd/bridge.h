@@ -17,6 +17,10 @@
 #define PD_METAL_BUFS 31
 #define PD_DRAW_HIGH_BUFS (PD_METAL_BUFS - PD_DRAW_BUFS)
 #define PD_DRAW_TEXS 16
+// the slots a stage can use, the ones past PD_DRAW_TEXS travel at the end of the extensions
+#define PD_METAL_TEXS 32
+#define PD_DRAW_HIGH_TEXS (PD_METAL_TEXS - PD_DRAW_TEXS)
+#define PD_DRAW_RTS 8
 #define PD_CS_BUFS 31
 
 enum {
@@ -85,6 +89,13 @@ struct PDTexLayout {
   struct PDTexLevel level[PD_TEX_LEVELS];
 };
 
+// where a copy between two textures starts: one level and slice (a 3D texture's depth) and the texel in it
+struct PDTexRegion {
+  struct PDDrawTex t;
+  struct PDTexLayout l;
+  uint32_t level, slice, x, y;
+};
+
 // attribute i (air.vertex_input location i): MTLVertexFormat (0 unset) at offset in vertex buffer `buffer`,
 // whose layout has the stride and MTLVertexStepFunction (2 per instance, every `rate`)
 #define PD_VERTEX_ATTRS 31
@@ -139,12 +150,20 @@ struct PDDrawExt {
   struct PDTexLayout ftexLayout[PD_DRAW_TEXS], vtexLayout[PD_DRAW_TEXS];
   // slots 16 through 30 follow the original extension without moving the kernel's fields
   struct PDDrawBuffer vbufHigh[PD_DRAW_HIGH_BUFS], fbufHigh[PD_DRAW_HIGH_BUFS];
+  // texture slots 16 through 31 and colour attachments 4 through 7
+  struct PDDrawTex ftexHigh[PD_DRAW_HIGH_TEXS], vtexHigh[PD_DRAW_HIGH_TEXS];
+  struct PDTexLayout ftexLayoutHigh[PD_DRAW_HIGH_TEXS], vtexLayoutHigh[PD_DRAW_HIGH_TEXS];
+  struct PDDrawTex rtHigh[4];
+  uint32_t rtBlendHigh[4];
 };
 
 // compute and tile requests: their textures' layouts
 struct PDComputeExt {
   uint32_t magic, size;
   struct PDTexLayout texLayout[PD_DRAW_TEXS];
+  // slots 16 through 31
+  struct PDDrawTex texHigh[PD_DRAW_HIGH_TEXS];
+  struct PDTexLayout texLayoutHigh[PD_DRAW_HIGH_TEXS];
 };
 
 // a draw at PD_BRIDGE_REQ: both stage metallibs, the bound buffers, the indices and the target
@@ -182,15 +201,25 @@ struct PDComputeRequest {
 // a request's extension when the sender filled it in
 static inline const struct PDDrawExt *pd_draw_ext(const struct PDDrawRequest *r) {
   return r->ext.magic == PD_EXT_MAGIC &&
-      (r->ext.size == offsetof(struct PDDrawExt, vbufHigh) || r->ext.size == sizeof(struct PDDrawExt)) ? &r->ext : 0;
+      (r->ext.size == offsetof(struct PDDrawExt, vbufHigh) || r->ext.size == offsetof(struct PDDrawExt, ftexHigh) ||
+       r->ext.size == sizeof(struct PDDrawExt)) ? &r->ext : 0;
 }
 
 static inline const struct PDDrawBuffer *pd_draw_high_buffers(const struct PDDrawExt *x, int vertex) {
-  return x && x->size == sizeof(*x) ? (vertex ? x->vbufHigh : x->fbufHigh) : 0;
+  return x && x->size >= offsetof(struct PDDrawExt, ftexHigh) ? (vertex ? x->vbufHigh : x->fbufHigh) : 0;
+}
+
+// the extension when it also carries the high textures and attachments
+static inline const struct PDDrawExt *pd_draw_more(const struct PDDrawExt *x) {
+  return x && x->size == sizeof(*x) ? x : 0;
 }
 
 static inline const struct PDComputeExt *pd_compute_ext(const struct PDComputeExt *x) {
-  return x->magic == PD_EXT_MAGIC && x->size == sizeof(struct PDComputeExt) ? x : 0;
+  return x->magic == PD_EXT_MAGIC && (x->size == offsetof(struct PDComputeExt, texHigh) || x->size == sizeof(*x)) ? x : 0;
+}
+
+static inline const struct PDComputeExt *pd_compute_more(const struct PDComputeExt *x) {
+  return x && x->size == sizeof(*x) ? x : 0;
 }
 
 // samp[] words (sel 257 type 3: bit 31 normalized, bits 0/2 min/mag linear, addressing at 8/12/16) carry this

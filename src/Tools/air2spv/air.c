@@ -293,25 +293,33 @@ static uint32_t join_lane(struct a2s *a, uint32_t v, unsigned n, uint32_t et, ui
 }
 
 // air.sample_texture_<type>[_grad](tex, sampler, coord[, slice], [gradients,] i1, offset, i1, lod, min lod, i32):
-// a float right after an i1 is the lod (or bias), any other the min lod
+// a float right after an i1 is the lod (or bias), any other the min lod. The depth forms carry an i32 before the
+// coordinate, the compare forms the reference value after it (and the slice). A gather has its component, an i32,
+// after the offset and no lod
 static int air_sample(struct a2s *a, struct call *c) {
   struct handle tex = a2s_handle(a, arg_v(c, 0)), smp = a2s_handle(a, arg_v(c, 1));
-  const char *ty = c->op + 15;
-  int arrayed = strstr(ty, "_array") != 0, grad = strstr(ty, "_grad") != 0;
+  int arrayed = strstr(c->op, "_array") != 0, grad = strstr(c->op, "_grad") != 0;
+  int gather = !strncmp(c->op, "gather_", 7), compare = strstr(c->op, "_compare_") != 0;
+  uint32_t ref = 0, comp = 0;
   uint32_t img, sm, si, w[16], n = 0, mask = 0, v4, ft = spv_t_float(&a->s), coord, gx = 0, gy = 0;
   int explicit_lod = a->stage != A2S_FRAGMENT, lod_given = 0, prev_i1 = 0;
   uint32_t lod = 0, bias = 0, off = 0;
   LLVMValueRef ov = 0, lv = 0, lg = 0;
-  unsigned k = 3;
+  unsigned at = 2, k;
 
   if (tex.cube_as_array)
     a2s_fail(a, "cube texture sampled and read by texel");
-  coord = arg(a, c, 2);
+  if (strstr(c->op, "depth_") && LLVMGetTypeKind(arg_t(c, at)) == LLVMIntegerTypeKind)
+    at++;
+  k = at + 1;
+  coord = arg(a, c, at);
   // an array's layer joins the coordinate as a float
-  if (arrayed && c->n > 3) {
+  if (arrayed && c->n > k) {
     uint32_t layer = a2s_op1(a, SpvOpConvertUToF, ft, arg(a, c, k++));
-    coord = join_lane(a, coord, a2s_lanes(arg_t(c, 2)), ft, layer);
+    coord = join_lane(a, coord, a2s_lanes(arg_t(c, at)), ft, layer);
   }
+  if (compare)
+    ref = arg(a, c, k++);
 
   for (; k < c->n; k++) {
     LLVMValueRef v = arg_v(c, k);
@@ -321,6 +329,10 @@ static int air_sample(struct a2s *a, struct call *c) {
 
     if (LLVMGetTypeKind(vt) == LLVMVectorTypeKind && isint) {
       ov = v;
+    } else if (gather) {
+      // the first plain integer after the offset
+      if (isint && !i1 && ov && !comp)
+        comp = a2s_value(a, v);
     } else if (LLVMGetTypeKind(vt) == LLVMVectorTypeKind) {
       if (!gx)
         gx = a2s_value(a, v);
@@ -362,7 +374,7 @@ static int air_sample(struct a2s *a, struct call *c) {
 
   // texel coordinates over the level 0 size give what a normalized sampler takes
   if ((smp.pixel_const || smp.pixel_spec) && !arrayed && !tex.cube && !tex.three) {
-    LLVMTypeRef ct = arg_t(c, 2);
+    LLVMTypeRef ct = arg_t(c, at);
     unsigned nl = a2s_lanes(ct);
     uint32_t iv = spv_t_vec(&a->s, spv_t_int(&a->s), nl), fv = a2s_type(a, ct), sz, div;
 
@@ -374,7 +386,13 @@ static int air_sample(struct a2s *a, struct call *c) {
 
   si = a2s_op2(a, SpvOpSampledImage, spv_t_sampled(&a->s, tex.type), img, sm);
   w[0] = si;
-  if (grad && gx && gy)
+  if (gather)
+    w[n++] = compare ? ref : comp ? comp : spv_c_i32(&a->s, 0);
+  else if (compare)
+    w[n++] = ref;
+  if (gather)
+    ;
+  else if (grad && gx && gy)
     mask |= SpvImageOperandsGradMask;
   else if (lod_given || explicit_lod)
     mask |= SpvImageOperandsLodMask;
@@ -396,8 +414,17 @@ static int air_sample(struct a2s *a, struct call *c) {
       w[n++] = off;
   }
 
-  v4 = a2s_op(a, mask & (SpvImageOperandsLodMask | SpvImageOperandsGradMask) ? SpvOpImageSampleExplicitLod : SpvOpImageSampleImplicitLod,
-              spv_t_vec(&a->s, elem_type(a, tex), 4), w, n);
+  if (gather) {
+    v4 = a2s_op(a, compare ? SpvOpImageDrefGather : SpvOpImageGather, spv_t_vec(&a->s, elem_type(a, tex), 4), w, n);
+  } else if (compare) {
+    // one lane, the others are never read
+    v4 = a2s_op(a, mask & (SpvImageOperandsLodMask | SpvImageOperandsGradMask) ? SpvOpImageSampleDrefExplicitLod
+                                                                            : SpvOpImageSampleDrefImplicitLod, ft, w, n);
+    v4 = a2s_op(a, SpvOpCompositeConstruct, spv_t_vec(&a->s, ft, 4), (uint32_t[]){ v4, v4, v4, v4 }, 4);
+  } else {
+    v4 = a2s_op(a, mask & (SpvImageOperandsLodMask | SpvImageOperandsGradMask) ? SpvOpImageSampleExplicitLod : SpvOpImageSampleImplicitLod,
+                spv_t_vec(&a->s, elem_type(a, tex), 4), w, n);
+  }
   // a signed image's texels as unsigned lanes, as reads give them
   if (tex.res >= 0 && a->r->res[tex.res].elem == 's')
     v4 = a2s_op1(a, SpvOpBitcast, spv_t_vec(&a->s, spv_t_uint(&a->s), 4), v4);
@@ -461,7 +488,7 @@ static int air_read_tex(struct a2s *a, struct call *c) {
   unsigned next;
 
   w[n++] = img;
-  w[n++] = texel_coord(a, c, tex, c->op + 13, &next);
+  w[n++] = texel_coord(a, c, tex, c->op + (c->op[5] == 'd' ? 11 : 13), &next);
   // texel buffers have no levels
   if (!storage && !(tex.res >= 0 && a->r->res[tex.res].texel)) {
     w[n++] = SpvImageOperandsLodMask;
@@ -1353,8 +1380,11 @@ int a2s_air_call(struct a2s *a, LLVMValueRef in, const char *name) {
   case IR_DISCARD:
     return air_discard(a, &c);
   case IR_SAMPLE:
+  case IR_SAMPLE_DEPTH:
+  case IR_GATHER:
     return air_sample(a, &c);
   case IR_TEX_READ:
+  case IR_READ_DEPTH:
     return air_read_tex(a, &c);
   case IR_TEX_WRITE:
     return air_write_tex(a, &c);

@@ -1498,11 +1498,22 @@ int pd_gl_draw(struct PDDrawRequest *r, uint8_t *base, uint32_t size) {
     decline("invalid draw ranges or dimensions");
     goto done;
   }
+  if (!r->fmSize) {
+    decline("no fragment function");
+    goto done;
+  }
 
   if ((!color_format(r->tfmt).internal) || r->count > 0x7fffffffu || r->instances > 0x7fffffffu ||
       r->prim > PD_PRIM_TRIANGLE_STRIP) {
     decline("draw format or primitive is not supported yet");
     goto done;
+  }
+
+  for (unsigned i = 0; pd_draw_more(ext) && i < PD_DRAW_HIGH_TEXS; i++) {
+    if (ext->ftexHigh[i].w || ext->vtexHigh[i].w || (i < 4 && ext->rtHigh[i].w)) {
+      decline("texture slots past 15 and attachments past 3 are not supported yet");
+      goto done;
+    }
   }
 
   if (r->rt[1].w || r->rt[2].w || r->rt[3].w || (ext && (ext->raster & PD_RASTER_NOCOLOR))) {

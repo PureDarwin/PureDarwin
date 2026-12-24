@@ -63,9 +63,12 @@
   X(DERIV, "air.dfdx, dfdy, fwidth: screen derivatives in a fragment function")                                       \
   X(DISCARD, "air.discard_fragment")                                                                                   \
   X(SAMPLE, "air.sample_texture_*")                                                                                    \
+  X(SAMPLE_DEPTH, "air.sample_depth_*, sample_compare_depth_*")                                                        \
+  X(GATHER, "air.gather_texture_*, gather_depth_*, gather_compare_depth_*")                                            \
+  X(READ_DEPTH, "air.read_depth_*")                                                                                    \
   X(TEX_READ, "air.read_texture_*")                                                                                    \
   X(TEX_WRITE, "air.write_texture_*")                                                                                  \
-  X(TEX_QUERY, "air.get_<property>_texture_*")                                                                         \
+  X(TEX_QUERY, "air.get_<property>_texture_*|depth_*")                                                                     \
   X(READ_SAMPLER, "air.get_read_sampler: MSL 4's texel-read sampler, used only by the reads")                         \
   X(BARRIER_WG, "air.wg.barrier: threadgroup barrier")                                                                 \
   X(BARRIER_SIMD, "air.simdgroup.barrier")                                                                             \

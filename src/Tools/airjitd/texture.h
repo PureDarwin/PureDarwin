@@ -208,6 +208,22 @@ enum {
 };
 void pd_sample_full(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
                     uint32_t mode, float lod, const float *g, float *out);
+// the same for a depth texture and a reference: the share of the filtered texels the sampler's compare function lets pass
+void pd_sample_compare(const struct PDTex *t, const struct PDSampler *smp, const float *c, uint32_t slice, const int32_t *o,
+                       uint32_t mode, float lod, const float *g, float ref, float *out);
+// the MTLCompareFunction values
+static inline int pd_compare(unsigned fn, float a, float b) {
+  switch (fn & 7) {
+  case 0: return 0;
+  case 1: return a < b;
+  case 2: return a == b;
+  case 3: return a <= b;
+  case 4: return a > b;
+  case 5: return a != b;
+  case 6: return a >= b;
+  default: return 1;
+  }
+}
 // fragments with mipmapped textures run the derivative passes: implicit lods take them then
 void pd_lod_active(int on);
 // texel access at a level and slice (a 3D texture's z), and sizes at a level

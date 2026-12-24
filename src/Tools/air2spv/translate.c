@@ -1325,6 +1325,58 @@ static int is_handle_ptr(struct a2s *a, LLVMValueRef v) {
   return s && s->kind == VK_HANDLE;
 }
 
+static unsigned call_align(LLVMValueRef call, unsigned arg) {
+  unsigned kind = LLVMGetEnumAttributeKindForName("align", 5);
+  LLVMAttributeRef at = LLVMGetCallSiteEnumAttribute(call, (LLVMAttributeIndex)(arg + 1), kind);
+
+  return at ? (unsigned)LLVMGetEnumAttributeValue(at) : 1;
+}
+
+// llvm.memcpy, llvm.memmove and llvm.memset of a constant size: words where both sides are known to be word
+// aligned, else bytes, as a load only reads the one word its address is in.
+// A memmove reads all of its source before the first write
+static void mem_intrinsic(struct a2s *a, LLVMValueRef in, const char *nm) {
+  int words, set = !strncmp(nm, "llvm.memset.", 12), move = !strncmp(nm, "llvm.memmove.", 13);
+  LLVMValueRef len = LLVMGetOperand(in, 2);
+  LLVMTypeRef i32 = LLVMInt32TypeInContext(a->ctx), i8 = LLVMInt8TypeInContext(a->ctx);
+  unsigned da = call_align(in, 0), sa = set ? 4 : call_align(in, 1), n, off, nv = 0;
+  uint32_t v[4096], ut = spv_t_uint(&a->s), byte = 0, fill = 0;
+  struct aptr d, s = { 0 };
+
+  if (!LLVMIsAConstantInt(len) || LLVMConstIntGetZExtValue(len) > 4096)
+    a2s_fail(a, "%s of a variable or large size", nm);
+  n = (unsigned)LLVMConstIntGetZExtValue(len);
+  if (!n)
+    return;
+
+  d = a2s_ptr(a, LLVMGetOperand(in, 0));
+  if (set) {
+    byte = a2s_op2(a, SpvOpBitwiseAnd, ut, a2s_value(a, LLVMGetOperand(in, 1)), spv_c_u32(&a->s, 0xff));
+    fill = a2s_op2(a, SpvOpIMul, ut, byte, spv_c_u32(&a->s, 0x01010101));
+  } else {
+    s = a2s_ptr(a, LLVMGetOperand(in, 1));
+  }
+  words = (da >= 4 || (!d.dyn && !(d.cst & 3))) && (set || sa >= 4 || (!s.dyn && !(s.cst & 3)));
+
+  for (int pass = 0; pass < 2; pass++) {
+    for (off = 0, nv = 0; off < n;) {
+      LLVMTypeRef t = words && n - off >= 4 ? i32 : i8;
+      unsigned size = t == i32 ? 4 : 1;
+      struct aptr sp = s, dp = d;
+
+      sp.cst += off, dp.cst += off;
+      if (!pass && !set && (move || !off))
+        v[nv] = a2s_load_mem(a, t, sp, size == 4 ? sa : 1);
+      if (pass) {
+        if (!set && !move && off)
+          v[nv] = a2s_load_mem(a, t, sp, size == 4 ? sa : 1);
+        a2s_store_mem(a, t, set ? (size == 4 ? fill : byte) : v[nv], dp, size == 4 ? da : 1);
+      }
+      nv++, off += size;
+    }
+  }
+}
+
 void a2s_inst(struct a2s *a, LLVMValueRef in) {
   LLVMOpcode op = LLVMGetInstructionOpcode(in);
   LLVMTypeRef t = LLVMTypeOf(in);
@@ -1494,6 +1546,10 @@ void a2s_inst(struct a2s *a, LLVMValueRef in) {
       snprintf(an, sizeof(an), "air.fma.%s", strchr(nm + 5, '.') + 1);
       if (a2s_air_call(a, in, an))
         return;
+    }
+    if (!strncmp(nm, "llvm.memcpy.", 12) || !strncmp(nm, "llvm.memmove.", 13) || !strncmp(nm, "llvm.memset.", 12)) {
+      mem_intrinsic(a, in, nm);
+      return;
     }
     if (a2s_air_call(a, in, nm))
       return;

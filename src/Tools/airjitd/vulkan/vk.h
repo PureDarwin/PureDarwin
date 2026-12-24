@@ -73,6 +73,10 @@ int pd_vk_resident(void);
 void pd_vk_lock(void);
 void pd_vk_unlock(void);
 void pd_vk_dirty(uint32_t off, uint32_t len);
+// a new texture's range reads as zero without its bytes being cleared, 0 when the caller has to clear them.
+// pd_vk_zero_fill clears them before the CPU touches them, pd_vk_sync does it too
+int pd_vk_zero(uint32_t off, uint32_t len);
+void pd_vk_zero_fill(uint32_t off, uint32_t len);
 // managed-storage buffers: resident buffers inside one upload only what pd_vk_modified names, with no hashing
 void pd_vk_managed(uint32_t off, uint32_t len, int on);
 void pd_vk_modified(uint32_t off, uint32_t len);
@@ -90,6 +94,8 @@ void pd_vk_flush(int wait);
 void pd_vk_finish(void);
 // a resident attachment cleared on the GPU (which: 1 depth or colour, 2 stencil), 0 when not resident
 int pd_vk_clear(const struct PDDrawTex *t, const float *value, uint32_t stencil, int which);
+// w x h texels from one texture's level and slice to another's on the GPU, inside both, 0 when the caller has to copy
+int pd_vk_copy(const struct PDTexRegion *src, const struct PDTexRegion *dst, uint32_t w, uint32_t h);
 
 // an image the caller owns stands in for any draw attachment at bridge offset off: drawn in place
 // (layout GENERAL before and after), never uploaded or read back. image 0 removes the binding

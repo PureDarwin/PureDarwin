@@ -191,12 +191,12 @@ static void texture_param(struct a2s *a, LLVMValueRef p, unsigned loc, const cha
   struct a2s_resource *r = add_res(a, A2S_RES_TEXTURE, loc, BIND_TEXTURE + loc);
   const char *lt = strchr(tname, '<');
   uint32_t st, it, var;
-  int cube = !strncmp(tname, "texturecube", 11), arrayed = strstr(tname, "_array") != 0, as_array = 0;
+  int cube = !strncmp(tname, "texturecube", 11) || !strncmp(tname, "depthcube", 9), arrayed = strstr(tname, "_array") != 0, as_array = 0;
   SpvDim dim = !strncmp(tname, "texture3d", 9) ? SpvDim3D : cube ? SpvDimCube : SpvDim2D;
 
   int texel = !strncmp(tname, "texture_buffer", 14);
 
-  if (!strncmp(tname, "depth", 5) || !strncmp(tname, "texture1d", 9))
+  if (!strncmp(tname, "texture1d", 9))
     a2s_note(a, "texture type %s treated as 2D", tname);
 
   r->elem = lt && !strncmp(lt + 1, "uint", 4) ? 'u' : lt && !strncmp(lt + 1, "int", 3) ? 's' : 'f';
@@ -653,7 +653,7 @@ static void arg(struct a2s *a, LLVMValueRef desc, int list) {
       md_int(f[2], &loc);
   }
 
-  if (!strcmp(kind, "air.buffer")) {
+  if (!strcmp(kind, "air.buffer") || !strcmp(kind, "air.indirect_buffer")) {
     if (as == 3 || LLVMGetPointerAddressSpace(LLVMTypeOf(p)) == 3)
       tg_param(a, p, loc);
     else
@@ -747,6 +747,7 @@ static void output_var(struct a2s *a, LLVMTypeRef t, int member, LLVMValueRef md
   char s[96], elem = 'f';
   uint32_t ty, var;
   int bi = -1, loc = -1, skip = 0, index = 0;
+  unsigned clips = 0;
 
   for (j = 0; j < nf; j++) {
     unsigned v;
@@ -763,8 +764,14 @@ static void output_var(struct a2s *a, LLVMTypeRef t, int member, LLVMValueRef md
     } else if (!strcmp(s, "air.sample_mask")) {
       bi = SpvBuiltInSampleMask;
     } else if (!strcmp(s, "air.clip_distance")) {
-      skip = 1;
-      a2s_note(a, "clip distance output dropped");
+      clips = LLVMGetTypeKind(t) == LLVMArrayTypeKind ? (unsigned)LLVMGetArrayLength2(t) : 1;
+      if (a->opt->clip_distance && clips <= 8) {
+        bi = SpvBuiltInClipDistance;
+        spv_cap(&a->s, SpvCapabilityClipDistance);
+      } else {
+        skip = 1;
+        a2s_note(a, "clip distance output dropped");
+      }
     } else if (!strcmp(s, "air.render_target_array_index") || !strcmp(s, "air.viewport_array_index")) {
       skip = 1;
       a2s_note(a, "%s output dropped, layer and viewport 0 are drawn", s);
@@ -808,7 +815,8 @@ static void output_var(struct a2s *a, LLVMTypeRef t, int member, LLVMValueRef md
     return;
   }
 
-  ty = bi == SpvBuiltInSampleMask ? spv_t_array(&a->s, spv_t_uint(&a->s), spv_c_u32(&a->s, 1))
+  ty = bi == SpvBuiltInClipDistance ? spv_t_array(&a->s, spv_t_float(&a->s), spv_c_u32(&a->s, clips))
+       : bi == SpvBuiltInSampleMask ? spv_t_array(&a->s, spv_t_uint(&a->s), spv_c_u32(&a->s, 1))
        : bi == SpvBuiltInFragDepth || bi == SpvBuiltInPointSize ? spv_t_float(&a->s)
                                                                  : io_type(a, t, &elem);
   if (loc >= 0 && a->stage == A2S_VERTEX)
@@ -933,7 +941,7 @@ unsigned a2s_pin_loads(struct a2s *a) {
     const struct a2s_pin *pin = 0;
 
     if (nf < 2 || !md_int(f[0], &pi) || pi >= LLVMCountParams(a->fn) || !md_str(f[1], kind, sizeof(kind)) ||
-        strcmp(kind, "air.buffer"))
+        (strcmp(kind, "air.buffer") && strcmp(kind, "air.indirect_buffer")))
       continue;
     for (int j = 2; j + 1 < nf; j++) {
       unsigned v;
@@ -1052,8 +1060,20 @@ static uint32_t out_value(struct a2s *a, int i, uint32_t v) {
   // a sample mask output is an array of one, point size and depth plain floats
   if (a->outs[i].builtin == SpvBuiltInSampleMask)
     return a2s_op(a, SpvOpCompositeConstruct, a->outs[i].type, &v, 1);
+  // clip distances are an array of plain floats, whatever layout the value's own array type has
+  if (a->outs[i].builtin == SpvBuiltInClipDistance) {
+    uint32_t d[8] = { v };
+    unsigned n = 1;
 
-  (void)t;
+    if (LLVMGetTypeKind(t) == LLVMArrayTypeKind) {
+      n = (unsigned)LLVMGetArrayLength2(t);
+      for (unsigned k = 0; k < n; k++) {
+        d[k] = a2s_op(a, SpvOpCompositeExtract, spv_t_float(&a->s), (uint32_t[]){ v, k }, 2);
+      }
+    }
+    return a2s_op(a, SpvOpCompositeConstruct, a->outs[i].type, d, n);
+  }
+
   return v;
 }
 
