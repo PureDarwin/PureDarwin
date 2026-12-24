@@ -16,6 +16,9 @@
 #include <dirent.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
+#include <errno.h>
+#include <limits.h>
 #include <unistd.h>
 
 typedef char **Handle;
@@ -114,7 +117,7 @@ OSErr Gestalt(OSType selector, SInt32 *response)
     if (response == NULL)
         return -50;
     switch (selector) {
-    case 'sysv': *response = 0x1060; return noErr;   /* the 4 digit form tops out at 10.6, newer versions are in sys1 to sys3 */
+    case 'sysv': *response = 0x1090; return noErr;   /* each digit tops out at 9, newer versions are in sys1 to sys3 */
     case 'sys1': *response = 26; return noErr;
     case 'sys2': *response = 5; return noErr;
     case 'sys3': *response = 0; return noErr;
@@ -543,4 +546,35 @@ OSStatus MPExitCriticalRegion(void *criticalRegion)
         pthread_cond_signal(&s->cond);
     pthread_mutex_unlock(&s->lock);
     return r;
+}
+
+// the mark Time Machine reads, kept as an attribute of the file. byPath asks for a list of paths, which nothing reads here
+#define kBackupExcludeAttr "com.apple.metadata:com_apple_backup_excludeItem"
+enum { kPDIOErr = -36 }; // ioErr
+
+OSStatus CSBackupSetItemExcluded(CFURLRef item, Boolean exclude, Boolean excludeByPath)
+{
+    char path[PATH_MAX];
+
+    if (item == NULL || !CFURLGetFileSystemRepresentation(item, true, (UInt8 *)path, sizeof(path)))
+        return paramErr;
+    if (!exclude)
+        return removexattr(path, kBackupExcludeAttr, 0) == 0 || errno == ENOATTR ? noErr : kPDIOErr;
+    CFDataRef value = CFPropertyListCreateData(NULL, CFSTR("com.apple.backupd"), kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+    if (value == NULL)
+        return memFullErr;
+    int failed = setxattr(path, kBackupExcludeAttr, CFDataGetBytePtr(value), (size_t)CFDataGetLength(value), 0, 0);
+    CFRelease(value);
+    return failed ? kPDIOErr : noErr;
+}
+
+Boolean CSBackupIsItemExcluded(CFURLRef item, Boolean *excludeByPath)
+{
+    char path[PATH_MAX];
+
+    if (excludeByPath)
+        *excludeByPath = false;
+    if (item == NULL || !CFURLGetFileSystemRepresentation(item, true, (UInt8 *)path, sizeof(path)))
+        return false;
+    return getxattr(path, kBackupExcludeAttr, NULL, 0, 0, 0) >= 0;
 }

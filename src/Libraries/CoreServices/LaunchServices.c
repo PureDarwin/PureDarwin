@@ -17,6 +17,7 @@
 
 #include <CoreServices/LaunchServices.h>
 #include <CoreServices/FileManager.h>
+#include <CoreServices/OpenItems.h>
 #include <CoreServices/UTType.h>
 #include <spawn.h>
 #include <signal.h>
@@ -27,6 +28,7 @@
 // the browser build has no Mach-O executables or process table, see executableRunsHere
 #ifndef __EMSCRIPTEN__
 #include <libkern/OSByteOrder.h>
+#include <libproc.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <sys/sysctl.h>
@@ -429,6 +431,12 @@ static CFURLRef copyHandlerForURL(CFURLRef inURL)
         CFStringRef key = copyLowercase(scheme);
         CFURLRef handler = key ? CFDictionaryGetValue(sSchemeMap, key) : NULL;
 
+        // its app may have been installed since this program looked
+        if (key != NULL && handler == NULL) {
+            LSRefreshApplicationRegistry();
+            buildRegistryIfNeeded();
+            handler = CFDictionaryGetValue(sSchemeMap, key);
+        }
         if (key != NULL) {
             CFRelease(key);
         }
@@ -517,17 +525,83 @@ CFURLRef LSCopyDefaultApplicationURLForContentType(CFStringRef inContentType,
     return (CFURLRef)CFRetain(handler);
 }
 
+static Boolean listContains(CFDictionaryRef entry, CFStringRef key, CFStringRef value)
+{
+    CFArrayRef list = CFDictionaryGetValue(entry, key);
+
+    if (list == NULL || CFGetTypeID(list) != CFArrayGetTypeID())
+        return false;
+    for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
+        CFStringRef item = CFArrayGetValueAtIndex(list, i);
+        if (CFGetTypeID(item) == CFStringGetTypeID() && CFStringCompare(item, value, kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+            return true;
+    }
+    return false;
+}
+
+// a document or URL type without a role claims all of them
+static Boolean roleMatches(CFDictionaryRef entry, LSRolesMask mask)
+{
+    CFStringRef role = CFDictionaryGetValue(entry, CFSTR("CFBundleTypeRole"));
+
+    if (mask == kLSRolesAll || role == NULL || CFGetTypeID(role) != CFStringGetTypeID())
+        return true;
+    if (CFEqual(role, CFSTR("Editor")))
+        return (mask & (kLSRolesEditor | kLSRolesViewer)) != 0;
+    if (CFEqual(role, CFSTR("Viewer")))
+        return (mask & kLSRolesViewer) != 0;
+    if (CFEqual(role, CFSTR("Shell")))
+        return (mask & kLSRolesShell) != 0;
+    return (mask & kLSRolesNone) != 0;
+}
+
+// every application whose Info.plist lists value under listKey in one of its types, preferred first when it is given
+static CFMutableArrayRef copyClaimants(CFStringRef typesKey, CFStringRef listKey, CFStringRef value, LSRolesMask mask, CFURLRef preferred)
+{
+    CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+
+    if (preferred != NULL)
+        CFArrayAppendValue(result, preferred);
+    buildRegistryIfNeeded();
+    for (CFIndex i = 0; value != NULL && i < CFArrayGetCount(sApplicationURLs); i++) {
+        CFURLRef app = CFArrayGetValueAtIndex(sApplicationURLs, i);
+        CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, app);
+        CFArrayRef types = bundle ? CFBundleGetValueForInfoDictionaryKey(bundle, typesKey) : NULL;
+
+        for (CFIndex j = 0; types != NULL && CFGetTypeID(types) == CFArrayGetTypeID() && j < CFArrayGetCount(types); j++) {
+            CFDictionaryRef entry = CFArrayGetValueAtIndex(types, j);
+            if (CFGetTypeID(entry) == CFDictionaryGetTypeID() && listContains(entry, listKey, value) && roleMatches(entry, mask)) {
+                if (!CFArrayContainsValue(result, CFRangeMake(0, CFArrayGetCount(result)), app))
+                    CFArrayAppendValue(result, app);
+                break;
+            }
+        }
+        if (bundle != NULL)
+            CFRelease(bundle);
+    }
+    return result;
+}
+
 CFArrayRef LSCopyApplicationURLsForURL(CFURLRef inURL, LSRolesMask inRoleMask)
 {
     CFURLRef handler = LSCopyDefaultApplicationURLForURL(inURL, inRoleMask, NULL);
-    if (handler == NULL) {
+    CFMutableArrayRef result;
+
+    if (inURL == NULL)
+        return NULL;
+    CFStringRef value = urlIsFile(inURL) ? CFURLCopyPathExtension(inURL) : CFURLCopyScheme(inURL);
+    if (urlIsFile(inURL))
+        result = copyClaimants(CFSTR("CFBundleDocumentTypes"), CFSTR("CFBundleTypeExtensions"), value, inRoleMask, handler);
+    else
+        result = copyClaimants(CFSTR("CFBundleURLTypes"), CFSTR("CFBundleURLSchemes"), value, inRoleMask, handler);
+    if (value != NULL)
+        CFRelease(value);
+    if (handler != NULL)
+        CFRelease(handler);
+    if (CFArrayGetCount(result) == 0) {
+        CFRelease(result);
         return NULL;
     }
-
-    const void *values[1] = { handler };
-    CFArrayRef result = CFArrayCreate(kCFAllocatorDefault, values, 1, &kCFTypeArrayCallBacks);
-    CFRelease(handler);
-
     return result;
 }
 
@@ -626,22 +700,26 @@ static Boolean executableRunsHere(const char *path)
     return true;
 }
 
-// a live process running this executable, matched by its name as the kernel keeps it
+// this user's live process running this executable. The name only narrows it down, any program can have the same one
 static pid_t runningInstance(const char *executable)
 {
     int mib[3] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
     struct kinfo_proc *procs;
     size_t len = 0;
     const char *base = strrchr(executable, '/') ? strrchr(executable, '/') + 1 : executable;
+    char wanted[PATH_MAX], path[PROC_PIDPATHINFO_MAXSIZE];
     pid_t found = 0;
 
+    if (realpath(executable, wanted) == NULL)
+        return 0;
     if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0 || (procs = malloc(len + 16 * sizeof(*procs))) == NULL)
         return 0;
     len += 16 * sizeof(*procs);
     if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
         for (size_t i = 0; i < len / sizeof(*procs) && found == 0; i++) {
             if (procs[i].kp_proc.p_stat != SZOMB && procs[i].kp_proc.p_pid != getpid() &&
-                strncmp(procs[i].kp_proc.p_comm, base, MAXCOMLEN) == 0)
+                procs[i].kp_eproc.e_ucred.cr_uid == geteuid() && strncmp(procs[i].kp_proc.p_comm, base, MAXCOMLEN) == 0 &&
+                proc_pidpath(procs[i].kp_proc.p_pid, path, sizeof(path)) > 0 && strcmp(path, wanted) == 0)
                 found = procs[i].kp_proc.p_pid;
         }
     }
@@ -791,9 +869,10 @@ char **_LSSessionEnvironment(void)
     return out;
 }
 
-/* Spawn the bundle's executable with the item paths as arguments. */
+/* Spawn the bundle's executable with the item paths and then the caller's own arguments. outPid is the new process,
+ * or the running one that was activated or given the items */
 static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags,
-                                 char *const environment[])
+                                 CFArrayRef arguments, char *const environment[], pid_t *outPid)
 {
     CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, appURL);
     if (bundle == NULL) {
@@ -833,15 +912,44 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     }
 
     CFIndex itemCount = itemURLs ? CFArrayGetCount(itemURLs) : 0;
-    // one instance per app, a second launch without documents activates the first
+    // one instance per app, a second launch activates the first
     pid_t running = (flags & kLSLaunchNewInstance) ? 0 : runningInstance(executable);
     if (running > 0 && itemCount == 0) {
         reopenInstance(running);
+        if (outPid != NULL)
+            *outPid = running;
         return noErr;
     }
+    // the running app opens them, one that can not gets a second instance with them as arguments
+    Boolean private = false;
+    for (CFIndex i = 0; i < itemCount; i++)
+        private = private || _LSItemIsPrivate(CFArrayGetValueAtIndex(itemURLs, i));
+    if (running > 0) {
+        OSStatus given = _LSGiveItems(running, itemURLs);
 
-    char **argv = calloc((size_t)itemCount + 2, sizeof(*argv));
+        // an app that hangs or has no handler for a private address is an error, a second copy would not help
+        if (given == noErr || (private && given != -600 /* procNotFound */)) {
+            if (given == noErr && outPid != NULL)
+                *outPid = running;
+            return given;
+        }
+    }
+
+    // arguments show up in ps, a private address goes through a pipe and AppKit reads it
+    char pipeVariable[64];
+    int itemsPipe = -1;
+    if (private) {
+        if ((itemsPipe = _LSOpenItemsPipe(itemURLs)) < 0)
+            return kLSDataErr;
+        snprintf(pipeVariable, sizeof(pipeVariable), "%s=%d", _LSItemsPipeVariable(), itemsPipe);
+        itemCount = 0;
+    }
+
+    CFIndex argumentCount = arguments ? CFArrayGetCount(arguments) : 0;
+    char **argv = calloc((size_t)(itemCount + argumentCount) + 2, sizeof(*argv));
     if (argv == NULL) {
+        if (itemsPipe >= 0)
+            close(itemsPipe);
         return kLSUnknownErr;
     }
 
@@ -860,10 +968,25 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
             CFURLRef absolute = CFURLCopyAbsoluteURL(item);
             CFStringRef string = CFURLGetString(absolute);
 
-            if (CFStringGetCString(string, buffer, sizeof(buffer), kCFStringEncodingUTF8))
-                argv[argc++] = strdup(buffer);
+            CFIndex room = CFStringGetMaximumSizeForEncoding(CFStringGetLength(string), kCFStringEncodingUTF8) + 1;
+            char *whole = malloc((size_t)room);
+
+            if (whole != NULL && CFStringGetCString(string, whole, room, kCFStringEncodingUTF8))
+                argv[argc++] = whole;
+            else
+                free(whole);
             CFRelease(absolute);
         }
+    }
+    for (CFIndex i = 0; i < argumentCount; i++) {
+        CFStringRef string = CFArrayGetValueAtIndex(arguments, i);
+        CFIndex room = CFStringGetMaximumSizeForEncoding(CFStringGetLength(string), kCFStringEncodingUTF8) + 1;
+        char *whole = malloc((size_t)room);
+
+        if (whole != NULL && CFStringGetCString(string, whole, room, kCFStringEncodingUTF8))
+            argv[argc++] = whole;
+        else
+            free(whole);
     }
     argv[argc] = NULL;
 
@@ -891,6 +1014,10 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
                 posix_spawn_file_actions_addinherit_np(&actions, fd);
 #endif
         }
+#ifndef __EMSCRIPTEN__
+        if (itemsPipe >= 0)
+            posix_spawn_file_actions_addinherit_np(&actions, itemsPipe);
+#endif
         // only stdin, stdout and stderr go to the app: a launcher holding hundreds of descriptors,
         // the Dock with its GPU and Wayland ones, otherwise left every app at its open file limit
         if (posix_spawnattr_init(&attr) == 0) {
@@ -900,8 +1027,26 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
             attrPtr = &attr;
         }
     }
-    int status = posix_spawn(&pid, executable, actionsPtr, attrPtr, argv,
-                             environment ? environment : _LSSessionEnvironment());
+    char *const *childEnvironment = environment ? environment : _LSSessionEnvironment();
+    char **withPipe = NULL;
+    int status = 0;
+    if (itemsPipe >= 0) {
+        size_t n = 0;
+        while (childEnvironment[n] != NULL)
+            n++;
+        if ((withPipe = calloc(n + 2, sizeof(*withPipe))) == NULL) {
+            status = ENOMEM;
+        } else {
+            withPipe[0] = pipeVariable;
+            memcpy(withPipe + 1, childEnvironment, n * sizeof(*withPipe));
+            childEnvironment = withPipe;
+        }
+    }
+    if (status == 0)
+        status = posix_spawn(&pid, executable, actionsPtr, attrPtr, argv, childEnvironment);
+    free(withPipe);
+    if (itemsPipe >= 0)
+        close(itemsPipe);
     if (attrPtr != NULL)
         posix_spawnattr_destroy(&attr);
     if (actionsPtr != NULL)
@@ -912,6 +1057,8 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     }
     free(argv);
 
+    if (status == 0 && outPid != NULL)
+        *outPid = pid;
     return (status == 0) ? noErr : kLSUnknownErr;
 }
 
@@ -922,7 +1069,7 @@ static OSStatus launchApplication(CFURLRef inAppURL, CFArrayRef inItemURLs, LSLa
         return kLSApplicationNotFoundErr;
     }
 
-    OSStatus status = spawnApplication(inAppURL, inItemURLs, flags, environment);
+    OSStatus status = spawnApplication(inAppURL, inItemURLs, flags, NULL, environment, NULL);
 
     if (status == noErr && outLaunchedURL != NULL) {
         *outLaunchedURL = (CFURLRef)CFRetain(inAppURL);
@@ -936,9 +1083,10 @@ OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemURLs,
     return launchApplication(inAppURL, inItemURLs, 0, outLaunchedURL, NULL);
 }
 
-OSStatus _LSOpenApplicationAtURLWithEnvironment(CFURLRef appURL, CFArrayRef itemURLs, char *const environment[])
+OSStatus _LSLaunchApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags, CFArrayRef arguments,
+                              char *const environment[], pid_t *outPid)
 {
-    return launchApplication(appURL, itemURLs, 0, NULL, environment);
+    return appURL != NULL ? spawnApplication(appURL, itemURLs, flags, arguments, environment, outPid) : kLSApplicationNotFoundErr;
 }
 
 // a web link with no browser app in the system: under pdlinux the loader's stand-in hands it to the host's browser
@@ -1145,31 +1293,97 @@ OSStatus LSCopyApplicationForMIMEType(CFStringRef inMIMEType, LSRolesMask inRole
     return *outAppURL != NULL ? noErr : kLSApplicationNotFoundErr;
 }
 
-CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme)
+static CFStringRef copyBundleIdentifier(CFURLRef app)
 {
-    CFURLRef app = copyOverrideHandler(CFSTR("LSHandlerURLScheme"), inURLScheme);
-    CFStringRef bundleID = NULL;
+    CFBundleRef bundle = app ? CFBundleCreate(kCFAllocatorDefault, app) : NULL;
+    CFStringRef identifier = bundle ? CFBundleGetIdentifier(bundle) : NULL;
+    CFStringRef result = identifier ? CFStringCreateCopy(kCFAllocatorDefault, identifier) : NULL;
+
+    if (bundle != NULL)
+        CFRelease(bundle);
+    return result;
+}
+
+// the user's choice, else the first application that claims the value
+static CFURLRef copyDefaultHandler(CFStringRef kind, CFStringRef value)
+{
+    CFURLRef app = copyOverrideHandler(kind, value);
 
     buildRegistryIfNeeded();
-    if (app == NULL && inURLScheme != NULL) {
-        CFStringRef key = copyLowercase(inURLScheme);
-        CFURLRef found = key ? CFDictionaryGetValue(sSchemeMap, key) : NULL;
-        if (key)
-            CFRelease(key);
-        if (found)
+    if (app == NULL && value != NULL) {
+        CFStringRef key = copyLowercase(value);
+        CFURLRef found = CFDictionaryGetValue(CFEqual(kind, CFSTR("LSHandlerURLScheme")) ? sSchemeMap : sContentTypeMap, key);
+        CFRelease(key);
+        if (found != NULL)
             app = CFRetain(found);
     }
-    if (app != NULL) {
-        CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, app);
-        if (bundle != NULL) {
-            CFStringRef identifier = CFBundleGetIdentifier(bundle);
-            if (identifier)
-                bundleID = CFStringCreateCopy(kCFAllocatorDefault, identifier);
-            CFRelease(bundle);
-        }
-        CFRelease(app);
+    return app;
+}
+
+// the bundle identifiers of a list of applications, NULL when there is none, releases the list
+static CFArrayRef identifiersOf(CFArrayRef apps)
+{
+    CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+
+    for (CFIndex i = 0; i < CFArrayGetCount(apps); i++) {
+        CFStringRef identifier = copyBundleIdentifier(CFArrayGetValueAtIndex(apps, i));
+        if (identifier == NULL)
+            continue;
+        if (!CFArrayContainsValue(result, CFRangeMake(0, CFArrayGetCount(result)), identifier))
+            CFArrayAppendValue(result, identifier);
+        CFRelease(identifier);
     }
-    return bundleID;
+    CFRelease(apps);
+    if (CFArrayGetCount(result) == 0) {
+        CFRelease(result);
+        return NULL;
+    }
+    return result;
+}
+
+CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme)
+{
+    CFURLRef app = copyDefaultHandler(CFSTR("LSHandlerURLScheme"), inURLScheme);
+    CFStringRef identifier = copyBundleIdentifier(app);
+
+    if (app != NULL)
+        CFRelease(app);
+    return identifier;
+}
+
+CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme)
+{
+    if (inURLScheme == NULL)
+        return NULL;
+    CFURLRef app = copyDefaultHandler(CFSTR("LSHandlerURLScheme"), inURLScheme);
+    CFArrayRef apps = copyClaimants(CFSTR("CFBundleURLTypes"), CFSTR("CFBundleURLSchemes"), inURLScheme, kLSRolesAll, app);
+
+    if (app != NULL)
+        CFRelease(app);
+    return identifiersOf(apps);
+}
+
+CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef inContentType, LSRolesMask inRole)
+{
+    if (inContentType == NULL)
+        return NULL;
+    CFURLRef app = copyOverrideHandler(CFSTR("LSHandlerContentType"), inContentType);
+    CFArrayRef apps = copyClaimants(CFSTR("CFBundleDocumentTypes"), CFSTR("LSItemContentTypes"), inContentType, inRole, app);
+
+    if (app != NULL)
+        CFRelease(app);
+    return identifiersOf(apps);
+}
+
+CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole)
+{
+    CFArrayRef all = LSCopyAllRoleHandlersForContentType(inContentType, inRole);
+
+    if (all == NULL)
+        return NULL;
+    CFStringRef first = CFRetain(CFArrayGetValueAtIndex(all, 0));
+    CFRelease(all);
+    return first;
 }
 
 OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme, CFStringRef inHandlerBundleID)

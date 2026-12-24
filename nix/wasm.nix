@@ -728,6 +728,7 @@ let
     cc WindowServer $fw/WindowServer rpc_web.c
     cc CGL $fw/OpenGL CGL_web.c
     cc CoreServices $top/src/Libraries/CoreServices LaunchServices.c
+    cc CoreServices $top/src/Libraries/CoreServices OpenItems.c
     cc CoreServices $top/src/Libraries/CoreServices UTType.c
     cc CoreServices $top/src/Libraries/CoreServices MultiprocessingCompat.c
     for f in $(cd $fw/AppKit && find . -name '*.m' | sed 's|^\./||' | grep -v '^CoreData_/' | sort); do cc AppKit $fw/AppKit $f; done

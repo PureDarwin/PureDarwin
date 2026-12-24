@@ -9,6 +9,7 @@
 #ifndef __CORESERVICES_LAUNCHSERVICES__
 #define __CORESERVICES_LAUNCHSERVICES__
 
+#include <sys/types.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreServices/FileManager.h>
 #include <CoreServices/UTType.h>
@@ -105,8 +106,8 @@ CF_EXPORT OSStatus LSOpenApplicationAtURL(CFURLRef inAppURL, CFArrayRef inItemUR
                                           CFURLRef *outLaunchedURL);
 
 /* PureDarwin AppKit entry point. The caller owns the null-terminated envp. */
-CF_EXPORT OSStatus _LSOpenApplicationAtURLWithEnvironment(CFURLRef appURL, CFArrayRef itemURLs,
-                                                        char *const environment[]);
+CF_EXPORT OSStatus _LSLaunchApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchFlags flags,
+                                        CFArrayRef arguments, char *const environment[], pid_t *outPid);
 
 /* Display name and kind, from the bundle's Info.plist where available. */
 CF_EXPORT CFStringRef LSCopyDisplayNameForURL(CFURLRef inURL);
@@ -122,6 +123,9 @@ CF_EXPORT void LSRefreshApplicationRegistry(void);
 
 CF_EXPORT OSStatus LSCopyApplicationForMIMEType(CFStringRef inMIMEType, LSRolesMask inRoleMask, CFURLRef *outAppURL);
 CF_EXPORT CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef inURLScheme);
+CF_EXPORT CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef inURLScheme);
+CF_EXPORT CFStringRef LSCopyDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole);
+CF_EXPORT CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef inContentType, LSRolesMask inRole);
 CF_EXPORT OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef inURLScheme, CFStringRef inHandlerBundleID);
 CF_EXPORT OSStatus LSSetDefaultRoleHandlerForContentType(CFStringRef inContentType, LSRolesMask inRole, CFStringRef inHandlerBundleID);
 CF_EXPORT OSStatus LSGetApplicationForItem(const FSRef *inItemRef, LSRolesMask inRoleMask, FSRef *outAppRef, CFURLRef *outAppURL);

@@ -101,6 +101,7 @@ const CFStringRef kUTTypeContent = CFSTR("public.content");
 const CFStringRef kUTTypeData = CFSTR("public.data");
 const CFStringRef kUTTypeDirectory = CFSTR("public.directory");
 const CFStringRef kUTTypeFolder = CFSTR("public.folder");
+const CFStringRef kUTTypeVolume = CFSTR("public.volume");
 const CFStringRef kUTTypeText = CFSTR("public.text");
 const CFStringRef kUTTypePlainText = CFSTR("public.plain-text");
 const CFStringRef kUTTypeUTF8PlainText = CFSTR("public.utf8-plain-text");

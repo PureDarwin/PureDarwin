@@ -165,7 +165,12 @@ _MPSignalSemaphore
 _MPWaitOnSemaphore
 _FSMoveObjectToTrashSync
 __LSSessionEnvironment
-__LSOpenApplicationAtURLWithEnvironment
+__LSLaunchApplication
+_FindNextComponent
+_CountComponents
+_OpenAComponent
+_OpenComponent
+_CloseComponent
 _kUTTypeUTF16PlainText
 _kUTTypeUTF16ExternalPlainText
 _kUTTypeRTFD

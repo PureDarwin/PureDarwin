@@ -19,6 +19,7 @@ CF_EXPORT const CFStringRef kUTTypeContent;
 CF_EXPORT const CFStringRef kUTTypeData;
 CF_EXPORT const CFStringRef kUTTypeDirectory;
 CF_EXPORT const CFStringRef kUTTypeFolder;
+CF_EXPORT const CFStringRef kUTTypeVolume;
 CF_EXPORT const CFStringRef kUTTypeText;
 CF_EXPORT const CFStringRef kUTTypePlainText;
 CF_EXPORT const CFStringRef kUTTypeUTF8PlainText;

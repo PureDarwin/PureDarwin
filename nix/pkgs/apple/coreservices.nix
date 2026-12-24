@@ -51,10 +51,12 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-fixup_chains \
       -Wl,-reexported_symbols_list,src/Libraries/CoreServices/CoreServices.reexports \
       src/Libraries/CoreServices/MultiprocessingCompat.c \
       src/Libraries/CoreServices/LaunchServices.c \
+      src/Libraries/CoreServices/OpenItems.c \
       src/Libraries/CoreServices/FSEvents.c \
       src/Libraries/CoreServices/FileManager.c \
       src/Libraries/CoreServices/UTType.c \
@@ -62,6 +64,7 @@ stdenv.mkDerivation {
       src/Libraries/CoreServices/UnicodeUtilities.c \
       src/Libraries/CoreServices/AEDescriptors.c \
       src/Libraries/CoreServices/CarbonCoreExtras.c \
+      src/Libraries/CoreServices/ComponentManager.c \
       src/Libraries/CoreServices/TextEncodings.c \
       src/Libraries/CoreServices/LaunchServicesPrivate.c \
       -L${foundation}/usr/lib -lFoundation \

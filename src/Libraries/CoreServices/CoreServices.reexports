@@ -10,3 +10,4 @@ _nanf
 _nextafterf
 _feclearexcept
 _fetestexcept
+_fesetround

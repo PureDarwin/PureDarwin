@@ -40,6 +40,7 @@ CF_EXPORT CFStringRef LSSharedFileListItemCopyDisplayName(LSSharedFileListItemRe
 typedef struct __MDItem *MDItemRef;
 CF_EXPORT const CFStringRef kMDItemWhereFroms;
 CF_EXPORT const CFStringRef kMDItemPath;
+CF_EXPORT const CFStringRef kMDItemTextContent;
 CF_EXPORT const CFStringRef kMDItemDisplayName;
 CF_EXPORT MDItemRef MDItemCreate(CFAllocatorRef allocator, CFStringRef path);
 CF_EXPORT CFTypeRef MDItemCopyAttribute(MDItemRef item, CFStringRef name);

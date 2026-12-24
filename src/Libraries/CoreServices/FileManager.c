@@ -204,6 +204,9 @@ static const char *folderPath(OSType type, short domain, int *userOnly)
     case kPublicFolderType: *userOnly = 1; return "Public";
     case kTrashFolderType: *userOnly = 1; return ".Trash";
     case kCurrentUserFolderType: *userOnly = 1; return "";
+    // the domain's own top folder. The public documents have no value for kDomainTopLevelFolderType, this is what
+    // Mozilla's programs pass for the home folder
+    case 'dtop': return "";
     case kSystemFolderType: return domain == kSystemDomain ? "System" : NULL;
     default: return NULL;
     }

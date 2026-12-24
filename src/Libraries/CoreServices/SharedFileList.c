@@ -21,6 +21,7 @@ const CFStringRef kLSSharedFileListFavoriteItems = CFSTR("com.apple.LSSharedFile
 
 const CFStringRef kMDItemWhereFroms = CFSTR("kMDItemWhereFroms");
 const CFStringRef kMDItemPath = CFSTR("kMDItemPath");
+const CFStringRef kMDItemTextContent = CFSTR("kMDItemTextContent");
 const CFStringRef kMDItemDisplayName = CFSTR("kMDItemDisplayName");
 
 // insertion positions, compared by address only
