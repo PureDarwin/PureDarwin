@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
+#import <AVFoundation/AVMetadata.h>
 #include <dispatch/dispatch.h>
 
 typedef NSString *AVMediaType;
@@ -37,7 +38,9 @@ extern AVCaptureSessionPreset const AVCaptureSessionPresetHigh;
 extern AVCaptureSessionPreset const AVCaptureSessionPresetMedium;
 extern AVCaptureSessionPreset const AVCaptureSessionPresetLow;
 extern AVCaptureSessionPreset const AVCaptureSessionPreset352x288;
+extern AVCaptureSessionPreset const AVCaptureSessionPreset320x240;
 extern AVCaptureSessionPreset const AVCaptureSessionPreset640x480;
+extern AVCaptureSessionPreset const AVCaptureSessionPreset960x540;
 extern AVCaptureSessionPreset const AVCaptureSessionPreset1280x720;
 extern AVCaptureSessionPreset const AVCaptureSessionPreset1920x1080;
 extern AVCaptureSessionPreset const AVCaptureSessionPresetInputPriority;

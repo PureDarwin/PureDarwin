@@ -12,6 +12,8 @@
 #include <CoreMediaIO/PDCMIOCamera.h>
 #include <pthread.h>
 #include "AVCaptureConvert.h"
+#import "AVMetadata.h"
+#import "AVMetadataPrivate.h"
 
 typedef NSString *AVMediaType;
 typedef NSString *AVCaptureDeviceType;
@@ -38,7 +40,9 @@ NSString *const AVCaptureSessionPresetHigh = @"AVCaptureSessionPresetHigh";
 NSString *const AVCaptureSessionPresetMedium = @"AVCaptureSessionPresetMedium";
 NSString *const AVCaptureSessionPresetLow = @"AVCaptureSessionPresetLow";
 NSString *const AVCaptureSessionPreset352x288 = @"AVCaptureSessionPreset352x288";
+NSString *const AVCaptureSessionPreset320x240 = @"AVCaptureSessionPreset320x240";
 NSString *const AVCaptureSessionPreset640x480 = @"AVCaptureSessionPreset640x480";
+NSString *const AVCaptureSessionPreset960x540 = @"AVCaptureSessionPreset960x540";
 NSString *const AVCaptureSessionPreset1280x720 = @"AVCaptureSessionPreset1280x720";
 NSString *const AVCaptureSessionPreset1920x1080 = @"AVCaptureSessionPreset1920x1080";
 NSString *const AVCaptureSessionPresetInputPriority = @"AVCaptureSessionPresetInputPriority";
@@ -956,6 +960,40 @@ static OSStatus tapProc(AudioObjectID device, const AudioTimeStamp *now, const A
 
 @end
 
+// the still camera from before AVCapturePhotoOutput, it takes no pictures
+@interface AVCaptureStillImageOutput : AVCaptureOutput {
+    NSDictionary *_outputSettings;
+}
+@end
+
+@implementation AVCaptureStillImageOutput
+
+- (void)dealloc
+{
+    [_outputSettings release];
+    [super dealloc];
+}
+
+- (NSDictionary *)outputSettings { return _outputSettings; }
+- (void)setOutputSettings:(NSDictionary *)settings
+{
+    [_outputSettings autorelease];
+    _outputSettings = [settings copy];
+}
+
+- (NSArray *)connections { return @[]; }
+- (id)connectionWithMediaType:(AVMediaType)mediaType { return nil; }
+- (BOOL)isCapturingStillImage { return NO; }
+
+- (void)captureStillImageAsynchronouslyFromConnection:(AVCaptureConnection *)connection
+                                    completionHandler:(void (^)(CMSampleBufferRef, NSError *))handler
+{
+    if (handler)
+        handler(NULL, [NSError errorWithDomain:NSOSStatusErrorDomain code:-50 userInfo:nil]);
+}
+
+@end
+
 // camera frames as pixel buffers on the delegate's queue, in the format its settings ask for or the camera's own
 @interface AVCaptureVideoDataOutput : AVCaptureOutput {
     NSDictionary *_videoSettings;
@@ -1571,9 +1609,28 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 - (CMTime)duration { return kCMTimeInvalid; }
 - (BOOL)isPlayable { return NO; }
 - (BOOL)isReadable { return NO; }
+- (NSArray *)metadata { return @[]; }
+
+- (NSArray *)commonMetadata
+{
+    return [AVMetadataItem metadataItemsFromArray:[self metadata] withKey:nil keySpace:AVMetadataKeySpaceCommon];
+}
+
+- (NSArray *)availableMetadataFormats
+{
+    return [[self metadata] count] != 0 ? @[ AVMetadataFormatID3Metadata ] : @[];
+}
+
+- (NSArray *)metadataForFormat:(AVMetadataFormat)format
+{
+    return [format isEqual:AVMetadataFormatID3Metadata] ? [self metadata] : @[];
+}
 
 - (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)outError
 {
+    // metadata is read when it is asked for
+    if ([@[ @"metadata", @"commonMetadata", @"availableMetadataFormats" ] containsObject:key])
+        return AVKeyValueStatusLoaded;
     if (outError)
         *outError = avError(AVErrorFileFormatNotRecognized, @"No media formats can be read on this system.");
     return AVKeyValueStatusFailed;
@@ -1591,8 +1648,44 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 }
 @end
 
+// where an app supplies an asset's bytes itself. Assets are never read, so its delegate is never asked for any
+@interface AVAssetResourceLoader : NSObject {
+    id _delegate; // not retained
+    dispatch_queue_t _queue;
+    BOOL _preloads;
+}
+@end
+
+@implementation AVAssetResourceLoader
+
+- (void)setDelegate:(id)delegate queue:(dispatch_queue_t)queue
+{
+    if (queue)
+        dispatch_retain(queue);
+    if (_queue)
+        dispatch_release(_queue);
+    _delegate = delegate;
+    _queue = queue;
+}
+
+- (void)dealloc
+{
+    if (_queue)
+        dispatch_release(_queue);
+    [super dealloc];
+}
+
+- (id)delegate { return _delegate; }
+- (dispatch_queue_t)delegateQueue { return _queue; }
+- (BOOL)preloadsEligibleContentKeys { return _preloads; }
+- (void)setPreloadsEligibleContentKeys:(BOOL)preloads { _preloads = preloads; }
+
+@end
+
 @interface AVURLAsset : AVAsset {
     NSURL *_URL;
+    AVAssetResourceLoader *_resourceLoader;
+    NSArray *_metadata;
 }
 @end
 
@@ -1612,12 +1705,38 @@ typedef NS_ENUM(NSInteger, AVKeyValueStatus) {
 
 - (void)dealloc
 {
+    [_resourceLoader release];
     [_URL release];
+    [_metadata release];
     [super dealloc];
 }
 
 - (NSURL *)URL { return _URL; }
+- (AVAssetResourceLoader *)resourceLoader
+{
+    @synchronized(self) {
+        if (_resourceLoader == nil)
+            _resourceLoader = [[AVAssetResourceLoader alloc] init];
+        return _resourceLoader;
+    }
+}
 
+- (NSArray *)metadata
+{
+    @synchronized(self) {
+        if (_metadata == nil)
+            _metadata = [AVMetadataItemsOfFile(_URL) copy];
+    }
+    return _metadata;
+}
+
+@end
+
+@implementation AVAsset (PDCreation)
++ (instancetype)assetWithURL:(NSURL *)URL
+{
+    return [[[AVURLAsset alloc] initWithURL:URL options:nil] autorelease];
+}
 @end
 
 @interface AVAssetReader : NSObject
@@ -1879,6 +1998,18 @@ NSString *const AVCaptureDeviceTypeContinuityCamera = @"AVCaptureDeviceTypeConti
 NSString *const AVCaptureDeviceTypeDeskViewCamera = @"AVCaptureDeviceTypeDeskViewCamera";
 NSString *const AVVideoCodecKey = @"AVVideoCodecKey";
 NSString *const AVVideoCodecTypeJPEG = @"jpeg";
+NSString *const AVVideoCodecHEVC = @"hvc1";
+NSString *const AVVideoCleanApertureWidthKey = @"Width";
+NSString *const AVVideoCleanApertureHeightKey = @"Height";
+NSString *const AVVideoCleanApertureHorizontalOffsetKey = @"HorizontalOffset";
+NSString *const AVVideoCleanApertureVerticalOffsetKey = @"VerticalOffset";
+NSString *const AVFormatIDKey = @"AVFormatIDKey";
+NSString *const AVSampleRateKey = @"AVSampleRateKey";
+NSString *const AVNumberOfChannelsKey = @"AVNumberOfChannelsKey";
+NSString *const AVLinearPCMBitDepthKey = @"AVLinearPCMBitDepthKey";
+NSString *const AVLinearPCMIsBigEndianKey = @"AVLinearPCMIsBigEndianKey";
+NSString *const AVLinearPCMIsFloatKey = @"AVLinearPCMIsFloatKey";
+NSString *const AVLinearPCMIsNonInterleaved = @"AVLinearPCMIsNonInterleaved";
 NSString *const AVVideoScalingModeKey = @"AVVideoScalingModeKey";
 NSString *const AVVideoScalingModeResizeAspectFill = @"AVVideoScalingModeResizeAspectFill";
 
@@ -1971,6 +2102,158 @@ NSString *const AVFileTypeMPEG4 = @"public.mpeg-4";
 NSString *const AVFileTypeWAVE = @"com.microsoft.waveform-audio";
 NSString *const AVAssetExportPresetPassthrough = @"AVAssetExportPresetPassthrough";
 NSString *const AVPlayerItemDidPlayToEndTimeNotification = @"AVPlayerItemDidPlayToEndTimeNotification";
+NSString *const AVPlayerItemFailedToPlayToEndTimeNotification = @"AVPlayerItemFailedToPlayToEndTimeNotification";
+NSString *const AVPlayerItemFailedToPlayToEndTimeErrorKey = @"AVPlayerItemFailedToPlayToEndTimeErrorKey";
+NSString *const AVPlayerItemPlaybackStalledNotification = @"AVPlayerItemPlaybackStalledNotification";
+NSString *const AVURLAssetPreferPreciseDurationAndTimingKey = @"AVURLAssetPreferPreciseDurationAndTimingKey";
+NSString *const AVAudioTimePitchAlgorithmSpectral = @"AVAudioTimePitchAlgorithmSpectral";
+NSString *const AVAudioTimePitchAlgorithmTimeDomain = @"AVAudioTimePitchAlgorithmTimeDomain";
+NSString *const AVAudioTimePitchAlgorithmVarispeed = @"AVAudioTimePitchAlgorithmVarispeed";
+
+// a mix of volumes and taps per track, kept for whoever asks and applied to nothing
+@interface AVAudioMixInputParameters : NSObject <NSCopying, NSMutableCopying> {
+@protected
+    int32_t _trackID;
+    CFTypeRef _audioTapProcessor;
+    NSString *_audioTimePitchAlgorithm;
+}
+@end
+@interface AVMutableAudioMixInputParameters : AVAudioMixInputParameters
+@end
+@implementation AVAudioMixInputParameters
+- (int32_t)trackID { return _trackID; }
+- (CFTypeRef)audioTapProcessor { return _audioTapProcessor; }
+- (NSString *)audioTimePitchAlgorithm { return _audioTimePitchAlgorithm; }
+- (id)copyTo:(Class)class
+{
+    AVAudioMixInputParameters *copy = [[class alloc] init];
+    copy->_trackID = _trackID;
+    copy->_audioTapProcessor = _audioTapProcessor ? CFRetain(_audioTapProcessor) : NULL;
+    copy->_audioTimePitchAlgorithm = [_audioTimePitchAlgorithm copy];
+    return copy;
+}
+- (id)copyWithZone:(NSZone *)zone { return [self copyTo:[AVAudioMixInputParameters class]]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [self copyTo:[AVMutableAudioMixInputParameters class]]; }
+- (void)dealloc
+{
+    if (_audioTapProcessor)
+        CFRelease(_audioTapProcessor);
+    [_audioTimePitchAlgorithm release];
+    [super dealloc];
+}
+@end
+@implementation AVMutableAudioMixInputParameters
++ (instancetype)audioMixInputParameters { return [[[self alloc] init] autorelease]; }
++ (instancetype)audioMixInputParametersWithTrack:(id)track { return [self audioMixInputParameters]; }
+- (void)setTrackID:(int32_t)trackID { _trackID = trackID; }
+- (void)setAudioTapProcessor:(CFTypeRef)tap
+{
+    if (tap)
+        CFRetain(tap);
+    if (_audioTapProcessor)
+        CFRelease(_audioTapProcessor);
+    _audioTapProcessor = tap;
+}
+- (void)setAudioTimePitchAlgorithm:(NSString *)algorithm
+{
+    [_audioTimePitchAlgorithm autorelease];
+    _audioTimePitchAlgorithm = [algorithm copy];
+}
+- (void)setVolume:(float)volume atTime:(CMTime)time { }
+- (void)setVolumeRampFromStartVolume:(float)start toEndVolume:(float)end timeRange:(CMTimeRange)range { }
+@end
+
+@interface AVAudioMix : NSObject <NSCopying, NSMutableCopying> {
+@protected
+    NSArray *_inputParameters;
+}
+@end
+@interface AVMutableAudioMix : AVAudioMix
+@end
+@implementation AVAudioMix
+- (NSArray *)inputParameters { return _inputParameters ? _inputParameters : @[]; }
+- (id)copyTo:(Class)class
+{
+    AVAudioMix *copy = [[class alloc] init];
+    copy->_inputParameters = [_inputParameters copy];
+    return copy;
+}
+- (id)copyWithZone:(NSZone *)zone { return [self copyTo:[AVAudioMix class]]; }
+- (id)mutableCopyWithZone:(NSZone *)zone { return [self copyTo:[AVMutableAudioMix class]]; }
+- (void)dealloc
+{
+    [_inputParameters release];
+    [super dealloc];
+}
+@end
+@implementation AVMutableAudioMix
++ (instancetype)audioMix { return [[[self alloc] init] autorelease]; }
+- (void)setInputParameters:(NSArray *)parameters
+{
+    [_inputParameters autorelease];
+    _inputParameters = [parameters copy];
+}
+@end
+
+// a composition is made of asset tracks, and no asset has one
+@interface AVComposition : AVAsset
+@end
+@implementation AVComposition
+@end
+@interface AVMutableComposition : AVComposition
+@end
+@implementation AVMutableComposition
++ (instancetype)composition { return [[[self alloc] init] autorelease]; }
+- (id)addMutableTrackWithMediaType:(AVMediaType)mediaType preferredTrackID:(int32_t)trackID { return nil; }
+- (void)removeTrack:(id)track { }
+- (BOOL)insertTimeRange:(CMTimeRange)range ofAsset:(AVAsset *)asset atTime:(CMTime)time error:(NSError **)outError
+{
+    if (outError)
+        *outError = avError(AVErrorDecoderNotFound, @"No media formats can be read on this system.");
+    return NO;
+}
+@end
+
+// frames of a playing item, of which there are none
+@interface AVPlayerItemOutput : NSObject {
+    BOOL _suppressesPlayerRendering;
+}
+@end
+@implementation AVPlayerItemOutput
+- (CMTime)itemTimeForHostTime:(CFTimeInterval)hostTime { return kCMTimeZero; }
+- (CMTime)itemTimeForMachAbsoluteTime:(int64_t)time { return kCMTimeZero; }
+- (BOOL)suppressesPlayerRendering { return _suppressesPlayerRendering; }
+- (void)setSuppressesPlayerRendering:(BOOL)suppresses { _suppressesPlayerRendering = suppresses; }
+@end
+@interface AVPlayerItemVideoOutput : AVPlayerItemOutput {
+    id _delegate; // not retained
+    dispatch_queue_t _queue;
+}
+@end
+@implementation AVPlayerItemVideoOutput
+- (instancetype)initWithPixelBufferAttributes:(NSDictionary *)attributes { return [self init]; }
+- (instancetype)initWithOutputSettings:(NSDictionary *)settings { return [self init]; }
+- (BOOL)hasNewPixelBufferForItemTime:(CMTime)time { return NO; }
+- (CVPixelBufferRef)copyPixelBufferForItemTime:(CMTime)time itemTimeForDisplay:(CMTime *)outTime { return NULL; }
+- (void)setDelegate:(id)delegate queue:(dispatch_queue_t)queue
+{
+    if (queue)
+        dispatch_retain(queue);
+    if (_queue)
+        dispatch_release(_queue);
+    _delegate = delegate;
+    _queue = queue;
+}
+- (id)delegate { return _delegate; }
+- (dispatch_queue_t)delegateQueue { return _queue; }
+- (void)requestNotificationOfMediaDataChangeWithAdvanceInterval:(NSTimeInterval)interval { }
+- (void)dealloc
+{
+    if (_queue)
+        dispatch_release(_queue);
+    [super dealloc];
+}
+@end
 
 // there are no demuxers, so an item is an empty one and playing it ends at once
 @interface AVPlayerItem : NSObject
@@ -1978,6 +2261,9 @@ NSString *const AVPlayerItemDidPlayToEndTimeNotification = @"AVPlayerItemDidPlay
 @implementation AVPlayerItem {
     AVAsset *_asset;
     NSInteger _status;
+    NSMutableArray *_outputs;
+    AVAudioMix *_audioMix;
+    NSString *_audioTimePitchAlgorithm;
 }
 + (instancetype)playerItemWithURL:(NSURL *)url { return [[[self alloc] initWithURL:url] autorelease]; }
 + (instancetype)playerItemWithAsset:(AVAsset *)asset { return [[[self alloc] initWithAsset:asset] autorelease]; }
@@ -2003,8 +2289,33 @@ NSString *const AVPlayerItemDidPlayToEndTimeNotification = @"AVPlayerItemDidPlay
 - (NSError *)error { return nil; }
 - (CMTime)duration { return kCMTimeZero; }
 - (CMTime)currentTime { return kCMTimeZero; }
+- (NSArray *)tracks { return @[]; }
+- (CGSize)presentationSize { return CGSizeZero; }
+- (NSArray *)outputs { return _outputs ? [[_outputs copy] autorelease] : @[]; }
+- (void)addOutput:(AVPlayerItemOutput *)output
+{
+    if (!_outputs)
+        _outputs = [[NSMutableArray alloc] init];
+    [_outputs addObject:output];
+}
+- (void)removeOutput:(AVPlayerItemOutput *)output { [_outputs removeObjectIdenticalTo:output]; }
+- (AVAudioMix *)audioMix { return _audioMix; }
+- (void)setAudioMix:(AVAudioMix *)mix
+{
+    [_audioMix autorelease];
+    _audioMix = [mix copy];
+}
+- (NSString *)audioTimePitchAlgorithm { return _audioTimePitchAlgorithm ? _audioTimePitchAlgorithm : AVAudioTimePitchAlgorithmTimeDomain; }
+- (void)setAudioTimePitchAlgorithm:(NSString *)algorithm
+{
+    [_audioTimePitchAlgorithm autorelease];
+    _audioTimePitchAlgorithm = [algorithm copy];
+}
 - (void)dealloc
 {
+    [_outputs release];
+    [_audioMix release];
+    [_audioTimePitchAlgorithm release];
     [_asset release];
     [super dealloc];
 }

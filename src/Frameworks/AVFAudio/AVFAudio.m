@@ -3,14 +3,7 @@
 
 @class NSString;
 
-NSString *const AVFormatIDKey = @"AVFormatIDKey";
-NSString *const AVSampleRateKey = @"AVSampleRateKey";
-NSString *const AVNumberOfChannelsKey = @"AVNumberOfChannelsKey";
-NSString *const AVLinearPCMBitDepthKey = @"AVLinearPCMBitDepthKey";
-NSString *const AVLinearPCMIsBigEndianKey = @"AVLinearPCMIsBigEndianKey";
-NSString *const AVLinearPCMIsFloatKey = @"AVLinearPCMIsFloatKey";
-NSString *const AVLinearPCMIsNonInterleaved = @"AVLinearPCMIsNonInterleaved";
-
+// the format keys are in AVFoundation, which this framework re-exports: programs look in either
 NSString *const AVEncoderAudioQualityKey = @"AVEncoderAudioQualityKey";
 NSString *const AVAudioSessionInterruptionNotification = @"AVAudioSessionInterruptionNotification";
 NSString *const AVAudioSessionInterruptionTypeKey = @"AVAudioSessionInterruptionTypeKey";
