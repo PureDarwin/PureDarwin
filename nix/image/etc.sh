@@ -40,6 +40,11 @@ if [ -z "$XDG_RUNTIME_DIR" ] && [ -n "$_pd_uid" ] && { [ "$_pd_uid" = 0 ] || [ -
 fi
 if [ "$_pd_uid" = 0 ]; then PS1='# '; else PS1='$ '; fi
 unset _pd_uid
+# the text install drive says how to install, once: root's .profile reads this file again
+if [ -z "$_pd_howto" ] && [ -f /.pd-install-media ] && [ -r /usr/share/pdinstall/howto ]; then
+  case $- in *i*) cat /usr/share/pdinstall/howto ;; esac
+  _pd_howto=shown
+fi
 EOF
 cat > $staging/etc/zshenv <<'EOF'
 export PATH=${PATH:-/bin:/sbin:/usr/bin:/usr/sbin}

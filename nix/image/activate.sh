@@ -6,6 +6,7 @@
 #                                 any daemon
 #        activate --boot          the same from launchd's first jobs, on a system whose rc.server did not run
 #        activate --image ROOT    on an image's staged root while the image is built, no launchd
+#        activate --install ROOT  as root, on a new root with this generation in its own store: a disk pdinstall fills
 # the image build and pd-update both run this, so a first boot and an update leave the same files behind.
 # what it manages:
 #   /run/current-system          points at this generation, the system entries below reach the store through it
@@ -52,13 +53,25 @@
 set -u
 
 system=@system@
+# where this generation's own files are read
+gen=$system
 sw=$system/sw
 root=
+# image is another root than the running one, build the one of an image, whose owners are set later under fakeroot,
+# fresh a new disk's, where nothing is anybody's yet and whole directories go in with one command
 image=
+build=
+fresh=
 boot=
 early=
 case ${1:-} in
-  --image) image=1; root=${2:?usage: activate --image ROOT} ;;
+  --image) image=1 build=1; root=${2:?usage: activate --image ROOT} ;;
+  --install)
+    image=1 fresh=1; root=${2:?usage: activate --install ROOT}
+    # the generation is only in ROOT's store, its links are absolute
+    gen=$root$system
+    sw=$root$(readlink "$gen/sw")
+    [ -d "$sw" ] || { echo "activate: $system is not in $root/nix/store" >&2; exit 1; } ;;
   --boot) boot=1 ;;
   --early) boot=1 early=1 ;;
 esac
@@ -71,7 +84,7 @@ usr/local/lib usr/local/libexec usr/local/share Applications Applications/Utilit
 # .pd-install-media marks the install drive, pdinstall removes it from the system it installs
 state="dev etc private tmp var Users boot nix run Volumes Library/Preferences Library/Logs .pd-install-media"
 # the programs the store cannot keep setuid, "path mode" per line, and the ones the running generation had
-setuid_list=$system/setuid
+setuid_list=$gen/setuid
 # the account databases, merged by name and skipped by the /etc copy
 accounts="passwd master.passwd group"
 
@@ -204,12 +217,12 @@ commit() {
 
 # table_mode PATH: the mode $system/modes has for PATH
 table_mode() {
-  [ -f "$system/modes" ] || return 0
+  [ -f "$gen/modes" ] || return 0
   while read -r mp mm mo; do
     case $mp in ''|'#'*) continue ;; esac
     # shellcheck disable=SC2254
     case $1 in $mp) echo "$mm"; return ;; esac
-  done < "$system/modes"
+  done < "$gen/modes"
 }
 
 # install_file SRC PATH [NAME]: PATH (or NAME beside it) becomes a copy of SRC. A file already there keeps its
@@ -308,7 +321,7 @@ real_dir() {
 # setuid_copy PATH MODE: a root-owned copy of the program in place of its link
 setuid_copy() {
   if [ -f "$root/$1" ] && [ ! -L "$root/$1" ] && cmp -s "$sw/$1" "$root/$1" &&
-    { [ -n "$image" ] || [ -n "$(find "$root/$1" -user 0 -group 0 -perm "$2")" ]; }; then
+    { [ -n "$build" ] || [ -n "$(find "$root/$1" -user 0 -group 0 -perm "$2")" ]; }; then
     return 0
   elif [ -e "$root/$1" ] && [ -z "$image" ] && ! managed "$1" && ! cmp -s "$sw/$1" "$root/$1"; then
     say "/$1 was put there by hand, left as it is"
@@ -317,7 +330,7 @@ setuid_copy() {
   # the program itself, even when the tree holds it as a link. The image's ownership step sets owner and mode
   # under fakeroot
   new_stage "${1##*/}" && cp -L "$sw/$1" "$new" &&
-    if [ -n "$image" ]; then chmod u+w "$new"; else chown 0:0 "$new" && chmod "$2" "$new"; fi ||
+    if [ -n "$build" ]; then chmod u+w "$new"; else chown 0:0 "$new" && chmod "$2" "$new"; fi ||
     { fail "could not copy /$1"; return 1; }
   queue "$new" "$root/${1%/*}"
 }
@@ -325,14 +338,14 @@ setuid_copy() {
 # app_copy PATH: a root-owned copy of the app in place of its link
 app_copy() {
   if [ -d "$root/$1" ] && [ ! -L "$root/$1" ] && diff -rq "$sw/$1" "$root/$1" > /dev/null 2>&1; then
-    [ -n "$image" ] || chown -R 0:0 "$root/$1" || fail "could not set the owner of /$1"
+    [ -n "$build" ] || chown -R 0:0 "$root/$1" || fail "could not set the owner of /$1"
     return 0
   elif [ -e "$root/$1" ] && [ -z "$image" ] && ! managed "$1"; then
     say "/$1 was put there by hand, left as it is"
     return 0
   fi
   new_stage "${1##*/}" && cp -R "$sw/$1" "$new" && chmod -R u+w,go-w "$new" &&
-    { [ -n "$image" ] || chown -R 0:0 "$new"; } || { fail "could not copy /$1"; return 1; }
+    { [ -n "$build" ] || chown -R 0:0 "$new"; } || { fail "could not copy /$1"; return 1; }
   queue "$new" "$root/${1%/*}"
 }
 
@@ -367,10 +380,17 @@ link_system() {
         setuid_copy "$p" "$mode"
       elif role_app "$sw/$p"; then
         app_copy "$p"
+      elif [ -n "$fresh" ]; then
+        printf '/run/current-system/sw/%s\0' "$p" >> "$work/links"
       else
         link_entry "$p"
       fi
     done < "$work/entries"
+    if [ -s "$work/links" ]; then
+      # shellcheck disable=SC2016
+      xargs -0 sh -c 'd=$1; shift; ln -sfn "$@" "$d"' _ "$root/$rel" < "$work/links" || fail "could not link what is in /$rel"
+      rm -f "$work/links"
+    fi
     # links whose names the generation dropped
     (cd "$root/${rel:-.}" && ls -A) > "$work/present"
     while IFS= read -r e; do
@@ -390,7 +410,7 @@ link_system() {
 # link_cache: /System/Library/dyld is the generation's shared cache. dyld maps it once a boot, and
 # its DyldCache leaves a mapped cache that is not the one on disk, so another cache takes effect at the next one
 link_cache() {
-  if [ -d "$system/dyld" ]; then
+  if [ -d "$system/dyld" ] || [ -L "$gen/dyld" ]; then
     [ -d "$root/System/Library" ] && [ ! -L "$root/System/Library" ] && link_entry System/Library/dyld /run/current-system/dyld
     if [ -n "$running" ] && [ "$(readlink -f "$running/dyld" 2>/dev/null)" != "$(readlink -f "$system/dyld")" ]; then
       say "the shared cache changed, programs started before the next boot load their libraries from disk"
@@ -402,10 +422,24 @@ link_cache() {
 
 # --- state: what the machine keeps, made from the generation's tree where it is missing
 
+# account_uid NAME: from /etc/passwd or the account's record, which people's accounts have alone
+account_uid() {
+  id=$(awk -F: -v n="$1" '$1 == n { print $3; exit }' "$root/etc/passwd" 2>/dev/null)
+  [ -n "$id" ] || id=$(awk '/<key>/ { k = /<key>uid</ } k && /<string>/ { gsub(/[^0-9]/, ""); print; exit }' \
+    "$root/$ds/nodes/Default/users/$1.plist" 2>/dev/null)
+  echo "$id"
+}
+
 # seed PATH: each directory, file and link under the tree's PATH that is missing here is made, unless the
 # running generation had it too, then it was removed here on purpose. A new account's home is made this way
 seed() {
   [ -e "$sw/$1" ] || [ -L "$sw/$1" ] || return 0
+  if [ -n "$fresh" ]; then
+    # var and tmp are links, and toybox chmod would give what they point at the link's own 777
+    { tar -C "$sw" -cf - "$1" | tar -C "$root" -xpf - && chown -hR 0:0 "$root/$1" &&
+      { [ -L "$root/$1" ] || chmod -R u+w "$root/$1"; }; } || fail "could not add /$1"
+    return
+  fi
   # find lists a directory before what it holds
   (cd "$sw" && find "$1" \( -type d -o -type f -o -type l \)) > "$work/seed" || fail "could not list /$1"
   while IFS= read -r p; do
@@ -430,8 +464,8 @@ seed() {
       Users/*)
         u=${p#Users/}
         u=${u%%/*}
-        uid=$(awk -F: -v n="$u" '$1 == n { print $3; exit }' "$root/etc/passwd" 2>/dev/null)
-        [ -n "$image" ] || [ -z "$uid" ] || chown -h "$uid:20" "$new" ;;
+        uid=$(account_uid "$u")
+        [ -n "$build" ] || [ -z "$uid" ] || chown -h "$uid:20" "$new" ;;
     esac
     # what a directory holds is looked at with it in place, only files have data to wait for
     if [ -d "$new" ] && [ ! -L "$new" ]; then place "$new" "$(dirname "$root/$p")"; else queue "$new" "$(dirname "$root/$p")"; fi
@@ -444,22 +478,32 @@ seed_state() {
     case $s in etc|nix|run|Volumes) continue ;; esac
     seed "$s"
   done
+  if [ -n "$fresh" ]; then
+    # a home belongs to its account
+    for h in "$root"/Users/*; do
+      uid=$(account_uid "${h##*/}")
+      [ -z "$uid" ] || chown -hR "$uid:20" "$h"
+    done
+  fi
   commit
 }
 
 # apply_modes: the modes in $system/modes, which the store dropped, on the paths that are here
 apply_modes() {
-  [ -f "$system/modes" ] || return 0
-  while read -r mp mm mo; do
-    case $mp in ''|'#'*) continue ;; esac
-    # a path may be a glob
-    for f in $root/$mp; do
-      [ -e "$f" ] && [ ! -L "$f" ] || continue
-      chmod "$mm" "$f"
-      # owners in an image are set under fakeroot by its ownership step
-      [ -z "${mo:-}" ] || [ -n "$image" ] || chown "$mo" "$f"
+  [ -f "$gen/modes" ] || return 0
+  # a path may be a glob. From inside the root, whose own name can have spaces
+  (
+    cd "${root:-/}" || exit 1
+    while read -r mp mm mo; do
+      case $mp in ''|'#'*) continue ;; esac
+      for f in ./$mp; do
+        [ -e "$f" ] && [ ! -L "$f" ] || continue
+        chmod "$mm" "$f"
+        # owners in an image are set under fakeroot by its ownership step
+        [ -z "${mo:-}" ] || [ -n "$build" ] || chown "$mo" "$f"
+      done
     done
-  done < "$system/modes"
+  ) < "$gen/modes"
 }
 
 # --- launchd: which system daemons change, worked out before anything moves
@@ -571,8 +615,8 @@ etc_files() {
 # here shipped follows the system, an installer's own stay
 receipt_dir=private/var/db/receipts
 receipts() {
-  for g in "$system" $olds; do
-    (cd "$g/sw/$receipt_dir" 2>/dev/null && find . -type f | sed 's|^\./||')
+  { echo "$sw"; for g in $olds; do echo "$g/sw"; done; } | while read -r t; do
+    (cd "$t/$receipt_dir" 2>/dev/null && find . -type f | sed 's|^\./||')
   done | sort -u > "$work/receipts"
   while read -r f; do
     cur=$root/$receipt_dir/$f

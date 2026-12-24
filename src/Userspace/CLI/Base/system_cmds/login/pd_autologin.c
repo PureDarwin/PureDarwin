@@ -13,6 +13,8 @@
 // its password could never be used, so it gets in as before. Without libpdaccounts the image has no
 // dslocal accounts and the same holds.
 //
+// An install drive has no accounts of its own yet and writing disks takes root, so its console is root's.
+//
 // Run by hand it prints what getty would act on, which is how to check an image's console policy.
 #include <dlfcn.h>
 #include <stdio.h>
@@ -27,6 +29,11 @@ main(void)
 	void *lib;
 	int r;
 
+	// only root can make a file in /, and pdinstall leaves this one off the system it installs
+	if (access("/.pd-install-media", F_OK) == 0) {
+		puts("root");
+		return 0;
+	}
 	lib = dlopen("/usr/lib/libpdaccounts.dylib", RTLD_NOW | RTLD_LOCAL);
 	if (lib == NULL) {
 		// no accounts library, no accounts: the image has nobody to ask a password of

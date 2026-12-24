@@ -15,8 +15,8 @@ int main(int argc, char **argv)
 	char target[PATH_MAX];
 	ssize_t n = readlink(SELECT_LINK, target, sizeof(target) - 1);
 
-	(void)argc;
-	argv[0] = "sh";
+	// login starts a login shell with a leading "-", and only that makes it read /etc/profile
+	argv[0] = argc > 0 && argv[0][0] == '-' ? "-sh" : "sh";
 	if (n > 0) {
 		target[n] = 0;
 		// a relative link is relative to the link's directory

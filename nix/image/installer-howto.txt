@@ -1,0 +1,18 @@
+
+PureDarwin install drive. This is a root shell, nothing is written to a disk until you say so.
+
+  network    wired is set up by itself, ifconfig shows it. Wireless: wifiutil
+  disks      pdinstall disks
+  systems    pdinstall systems
+
+Install:
+  pdinstall erase disk1 --system desktop    the whole disk, everything on it is deleted
+  pdinstall free disk1 --system desktop     the largest free gap, beside what is there
+Without --system it installs the text system on this drive, which needs no network.
+
+By hand:
+  gpt add, then mke2fs -t ext4 /dev/disk1s2 and mount -t ext4 /dev/disk1s2 /Volumes/New
+  pdinstall folder /Volumes/New --system minimal
+
+shutdown -r now restarts. cat /usr/share/pdinstall/howto shows this again.
+

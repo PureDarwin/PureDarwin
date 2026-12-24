@@ -36,6 +36,8 @@ static const char *pdinstallPath(void)
 // 8 GiB as pdinstall counts them, and what aligning the partition takes
 #define MIN_FREE ((8ULL << 30) + (2ULL << 20))
 #define ESP_BYTES (300ULL << 20)
+// what pdinstall wants for a system: its size, a quarter for the filesystem's own use and 64 MiB
+#define ROOM_FOR(bytes) ((bytes) + (bytes) / 4 + (64ULL << 20))
 
 static NSColor *rgba(int r, int g, int b, CGFloat a)
 {
@@ -119,10 +121,10 @@ static NSColor *accent(void)
     return rgb(0xcf, 0x5f, 0x3c);
 }
 
-typedef enum { StepIntro, StepLicence, StepNetwork, StepDestination, StepType, StepInstall, StepDone, StepCount } Step;
+typedef enum { StepIntro, StepLicence, StepNetwork, StepSystem, StepDestination, StepType, StepInstall, StepDone, StepCount } Step;
 
 // translated where drawn, a static initialiser cannot call NSLocalizedString
-static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"Network", @"Destination", @"Installation Type",
+static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"Network", @"System", @"Destination", @"Installation Type",
                                                 @"Installation", @"Summary" };
 
 // one slice of a disk bar: kind is esp, keep, pd or free
@@ -157,6 +159,8 @@ static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"N
 @property unsigned long long size;
 @property unsigned long long freeStart;
 @property unsigned long long freeBytes;
+// the room the chosen system needs
+@property unsigned long long need;
 @property BOOL boot;
 @property BOOL removable;
 @property (retain) NSMutableArray *parts;
@@ -185,7 +189,11 @@ static NSString *const stepNames[StepCount] = { @"Introduction", @"Licence", @"N
 }
 - (BOOL)canUseFree
 {
-    return _freeBytes >= MIN_FREE + ([self hasEsp] ? 0 : ESP_BYTES) && [_parts count] > 0;
+    return _freeBytes >= MAX(MIN_FREE, _need) + ([self hasEsp] ? 0 : ESP_BYTES) && [_parts count] > 0;
+}
+- (BOOL)canUseWhole
+{
+    return !_boot && _size >= _need + ESP_BYTES + (2ULL << 20);
 }
 // what is on the disk now, by position, with the largest free gap
 - (NSArray *)slices
@@ -240,6 +248,13 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     NSInteger _selected;
     BOOL _useFree;
 
+    // what pdinstall offers, @{ name, bytes, title } each, the system on the drive first
+    NSMutableArray *_systems;
+    NSInteger _system;
+    BOOL _asking;
+    NSString *_offline;
+    NSRect _systemRects[8];
+
     NSString *_cpu, *_memory, *_version, *_facts;
     NSImage *_logo, *_mark, *_footLogo;
     NSMutableArray *_nets;
@@ -270,6 +285,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     _nets = [[NSMutableArray alloc] init];
     _hits = [[NSMutableArray alloc] init];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:PDWiFiChangedNotification object:nil];
+    _systems = [[NSMutableArray alloc] init];
     _log = [[NSMutableArray alloc] init];
     _pending = [[NSMutableString alloc] init];
     _selected = -1;
@@ -390,6 +406,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
             cur = [[[Disk alloc] init] autorelease];
             cur.name = w[1];
             cur.size = strtoull([w[2] UTF8String], NULL, 10);
+            cur.need = ROOM_FOR([[self chosenSystem][@"bytes"] unsignedLongLongValue]);
             // the medium this runs from, or one that cannot be written such as a CD
             cur.boot = [w containsObject:@"boot"] || [w containsObject:@"readonly"];
             cur.removable = [w containsObject:@"removable"];
@@ -416,6 +433,74 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [self chooseMode];
 }
 
+- (NSDictionary *)chosenSystem
+{
+    return _system >= 0 && _system < (NSInteger)[_systems count] ? _systems[_system] : nil;
+}
+
+- (BOOL)fromDrive
+{
+    return [self chosenSystem] == nil || [[self chosenSystem][@"name"] isEqualToString:@"medium"];
+}
+
+// pdinstall systems: "system NAME BYTES TITLE", the medium first, and "offline REASON" when the stream can't be read.
+// It waits for the network, so it runs beside the main thread
+- (void)loadSystems
+{
+    if (_asking)
+        return;
+    _asking = YES;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSMutableArray *found = [NSMutableArray array];
+        NSString *offline = nil;
+        char cmd[64], line[1024];
+        snprintf(cmd, sizeof(cmd), "%s systems 2>/dev/null", pdinstallPath());
+        FILE *f = popen(cmd, "r");
+        while (f != NULL && fgets(line, sizeof(line), f) != NULL) {
+            NSString *l = [[NSString stringWithUTF8String:line] stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+            NSArray *w = [l componentsSeparatedByString:@" "];
+            if ([w count] >= 4 && [w[0] isEqualToString:@"system"])
+                [found addObject:@{ @"name": w[1], @"bytes": @(strtoull([w[2] UTF8String], NULL, 10)),
+                                    @"title": [[w subarrayWithRange:NSMakeRange(3, [w count] - 3)] componentsJoinedByString:@" "] }];
+            else if ([l hasPrefix:@"offline "])
+                offline = [l substringFromIndex:8];
+        }
+        if (f != NULL)
+            pclose(f);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self gotSystems:found offline:offline];
+        });
+        [pool release];
+    });
+}
+
+- (void)gotSystems:(NSArray *)found offline:(NSString *)offline
+{
+    NSString *was = [[[self chosenSystem][@"name"] retain] autorelease];
+    _asking = NO;
+    [_systems setArray:found];
+    [_offline release];
+    _offline = [offline copy];
+    // what was picked before, else the desktop, else what is on the drive
+    _system = [_systems count] ? 0 : -1;
+    for (NSString *want in @[ @"desktop", was ?: @"" ]) {
+        for (NSUInteger i = 0; i < [_systems count]; i++) {
+            if ([_systems[i][@"name"] isEqualToString:want])
+                _system = (NSInteger)i;
+        }
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)pickSystem:(NSInteger)i
+{
+    if (_asking || i < 0 || i >= (NSInteger)MIN([_systems count], 6))
+        return;
+    _system = i;
+    [self setNeedsDisplay:YES];
+}
+
 // free space when there is room for it, otherwise the whole disk
 - (void)chooseMode
 {
@@ -430,7 +515,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 - (BOOL)destinationOK
 {
     Disk *d = [self selectedDisk];
-    return d != nil && !d.boot && (!_useFree || [d canUseFree]);
+    return d != nil && !d.boot && (_useFree ? [d canUseFree] : [d canUseWhole]);
 }
 
 // the selected disk as it will be afterwards
@@ -790,8 +875,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     PDWiFiNetwork *cur = wifi.current;
     NSMutableArray *wired = [NSMutableArray array];
 
-    y = [self lead:NSLocalizedString(@"The install doesn't need a network, everything comes from the install drive. Connecting now carries the "
-                   @"network over, so the installed system joins it on first start.", @"") at:y];
+    y = [self lead:NSLocalizedString(@"With a network you can choose which system to install. Without one you get the system on this drive. "
+                   @"A network you join now is carried over to the installed system.", @"") at:y];
     for (NSArray *n in _nets) {
         if (!wifi.interface || ![n[0] isEqualToString:wifi.interface])
             [wired addObject:n];
@@ -873,6 +958,77 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [self hit:NSMakeRect(x + 8, NSMinY(r) + 4, [l sizeWithAttributes:la].width + 8, 28) action:^{ [wifi joinOther:accent()]; }];
 }
 
+// the name and description of a system, translated for the ones known here
+static void systemText(NSDictionary *s, NSString **name, NSString **about)
+{
+    NSString *n = s[@"name"];
+    *name = n;
+    *about = s[@"title"];
+    if ([n isEqualToString:@"medium"]) {
+        *name = NSLocalizedString(@"The system on this drive", @"");
+        *about = NSLocalizedString(@"Copied from here, needs no network", @"");
+    } else if ([n isEqualToString:@"desktop"]) {
+        *name = NSLocalizedString(@"Desktop", @"");
+        *about = NSLocalizedString(@"The full desktop with its apps and the browser", @"");
+    } else if ([n isEqualToString:@"nvidia"]) {
+        *name = NSLocalizedString(@"Desktop for NVIDIA", @"");
+        *about = NSLocalizedString(@"The desktop with NVIDIA's own graphics driver", @"");
+    } else if ([n isEqualToString:@"minimal"]) {
+        *name = NSLocalizedString(@"Minimal", @"");
+        *about = NSLocalizedString(@"A text console and the core system", @"");
+    }
+}
+
+- (void)drawSystem:(CGFloat)y
+{
+    CGFloat x = [self contentX], w = [self contentW];
+    NSUInteger count = MIN([_systems count], 6);
+
+    memset(_systemRects, 0, sizeof(_systemRects));
+    y = [self lead:NSLocalizedString(@"Choose what to install. The newest version is downloaded onto the disk, its signatures are checked.", @"") at:y];
+    if (_asking) {
+        [self card:NSMakeRect(x, y, w, 52)];
+        [self row:NSMakeRect(x, y, w, 52) title:NSLocalizedString(@"Looking for systems...", @"")
+              sub:NSLocalizedString(@"This can take a minute on a slow network", @"") divider:NO];
+        return;
+    }
+    if (_offline) {
+        NSRect box = NSMakeRect(x, y, w, 92);
+        BOOL net = [self connected];
+        [self card:box];
+        [(net ? NSLocalizedString(@"The list of systems could not be read", @"") : NSLocalizedString(@"No network", @""))
+            drawAtPoint:NSMakePoint(x + 12, y + 12) withAttributes:text(@"Inter-SemiBold", 13, P.fg)];
+        [self wrap:net ? NSLocalizedString(@"The server did not answer. You can install the system on this drive now and update it later.", @"")
+                       : NSLocalizedString(@"The other systems are downloaded. Go back to connect, or install the system on this drive now and update it later.", @"")
+                 x:x + 12 y:y + 34 width:w - 140 attrs:text(@"Inter-Regular", 12, P.lead) lineHeight:17];
+        [self mini:NSLocalizedString(@"Try Again", @"") right:NSMaxX(box) - 12 mid:NSMidY(box) action:^{ [self loadSystems]; }];
+        y += 92 + 16;
+    }
+    [self card:NSMakeRect(x, y, w, count * 52)];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSRect r = NSMakeRect(x, y + i * 52, w, 52), dot = NSMakeRect(x + 14, NSMidY(r) - 8, 16, 16);
+        BOOL on = (NSInteger)i == _system;
+        NSString *name, *about;
+        _systemRects[i] = r;
+        systemText(_systems[i], &name, &about);
+        [self row:NSMakeRect(x + 30, NSMinY(r), w - 30, 52) title:name sub:about divider:NO];
+        if (i > 0) {
+            [P.cardLine setFill];
+            NSRectFill(NSMakeRect(x, NSMinY(r), w, 1));
+        }
+        [(on ? accent() : rgba(127, 127, 127, 0.35)) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
+        [(on ? [NSColor whiteColor] : P.card) setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, on ? 5 : 1.5, on ? 5 : 1.5)] fill];
+        [self valueText:sizeString([_systems[i][@"bytes"] unsignedLongLongValue]) in:r];
+    }
+    y += count * 52 + 8;
+    if (count < 2)
+        return;
+    [NSLocalizedString(@"Sizes are what the system takes on the disk, the download is smaller.", @"")
+        drawAtPoint:NSMakePoint(x + 2, y) withAttributes:text(@"Inter-Regular", 11, P.muted)];
+}
+
 - (void)drawDestination:(CGFloat)y
 {
     CGFloat x = [self contentX], w = [self contentW];
@@ -915,7 +1071,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     NSRectFill(NSMakeRect(x, NSMinY(r), w, 1));
     [NSLocalizedString(@"Use", @"") drawAtPoint:NSMakePoint(x + 12, NSMinY(r) + 2) withAttributes:text(@"Inter-Regular", 13, P.fg)];
     [sub drawAtPoint:NSMakePoint(x + 12, NSMinY(r) + 19) withAttributes:text(@"Inter-Regular", 11, P.muted)];
-    [self segment:@[ NSLocalizedString(@"Free Space", @""), NSLocalizedString(@"Whole Disk", @"") ] on:_useFree ? 0 : 1 enabled:@[ @([d canUseFree]), @(!d.boot) ] in:r rects:_segRects];
+    [self segment:@[ NSLocalizedString(@"Free Space", @""), NSLocalizedString(@"Whole Disk", @"") ] on:_useFree ? 0 : 1 enabled:@[ @([d canUseFree]), @([d canUseWhole]) ] in:r rects:_segRects];
 }
 
 - (void)drawType:(CGFloat)y
@@ -934,11 +1090,15 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     y += 104 + 18;
 
     y = [self cardTitle:NSLocalizedString(@"What happens", @"") at:y];
+    NSString *name, *about;
+    systemText([self chosenSystem], &name, &about);
+    NSString *put = [self fromDrive] ? NSLocalizedString(@"The system on this drive is copied onto it", @"")
+                                     : [NSString stringWithFormat:NSLocalizedString(@"%@ is downloaded onto it", @""), name];
     NSArray *steps = _useFree
         ? @[ [NSString stringWithFormat:NSLocalizedString(@"A new partition is made in the %1$@ of free space on %2$@", @""), sizeString(d.freeBytes), d.name],
-             NSLocalizedString(@"The system on this drive is copied onto it", @""), NSLocalizedString(@"The loader goes next to the other systems' in the EFI partition", @"") ]
+             put, NSLocalizedString(@"The loader goes next to the other systems' in the EFI partition", @"") ]
         : @[ [NSString stringWithFormat:NSLocalizedString(@"%@ is erased and gets a new partition table", @""), d.name],
-             NSLocalizedString(@"The system on this drive is copied onto it", @""), NSLocalizedString(@"The loader is installed, so the firmware can start it", @"") ];
+             put, NSLocalizedString(@"The loader is installed, so the firmware can start it", @"") ];
     [self card:NSMakeRect(x, y, w, [steps count] * 36)];
     for (NSUInteger i = 0; i < [steps count]; i++)
         [self row:NSMakeRect(x, y + i * 36, w, 36) title:steps[i] sub:nil divider:i > 0];
@@ -1084,6 +1244,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 {
     if (_step == StepInstall)
         return NO;
+    if (_step == StepSystem)
+        return !_asking && [self chosenSystem] != nil;
     if (_step == StepDestination)
         return [self destinationOK];
     return YES;
@@ -1102,7 +1264,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     if (_step == StepDestination && d != nil && d.boot)
         return NSLocalizedString(@"Pick another disk.", @"");
     if (_step == StepDestination && d != nil && ![self destinationOK])
-        return NSLocalizedString(@"Not enough free space on this disk.", @"");
+        return NSLocalizedString(@"Not enough room on this disk.", @"");
     if (_step == StepType && !_useFree)
         return [NSString stringWithFormat:NSLocalizedString(@"Everything on %@ is deleted.", @""), d.name];
     return @"";
@@ -1158,7 +1320,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     [P.line setFill];
     NSRectFill(NSMakeRect(SIDE_W, HEAD_H - 1, WIN_W - SIDE_W, 1));
     NSRectFill(NSMakeRect(SIDE_W, WIN_H - BAR_H, WIN_W - SIDE_W, 1));
-    NSString *titles[StepCount] = { NSLocalizedString(@"Welcome to PureDarwin", @""), NSLocalizedString(@"Licence", @""), NSLocalizedString(@"Connect to a Network", @""), NSLocalizedString(@"Select a Destination", @""),
+    NSString *titles[StepCount] = { NSLocalizedString(@"Welcome to PureDarwin", @""), NSLocalizedString(@"Licence", @""), NSLocalizedString(@"Connect to a Network", @""), NSLocalizedString(@"Choose a System", @""), NSLocalizedString(@"Select a Destination", @""),
                                     NSLocalizedString(@"Installation Type", @""), NSLocalizedString(@"Installing", @""), NSLocalizedString(@"Summary", @"") };
     [titles[_step] drawAtPoint:NSMakePoint(SIDE_W + PAD, 17) withAttributes:text(@"Inter-Bold", 14, P.fg)];
     NSString *count = [NSString stringWithFormat:NSLocalizedString(@"Step %1$d of %2$d", @""), _step + 1, StepCount];
@@ -1170,6 +1332,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     case StepIntro: [self drawIntro:y]; break;
     case StepLicence: [self drawLicence:y]; break;
     case StepNetwork: [self drawNetwork:y]; break;
+    case StepSystem: [self drawSystem:y]; break;
     case StepDestination: [self drawDestination:y]; break;
     case StepType: [self drawType:y]; break;
     case StepInstall: [self drawInstall:y]; break;
@@ -1242,7 +1405,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     Disk *d = [self selectedDisk];
     int fds[2];
     posix_spawn_file_actions_t fa;
-    const char *argv[] = { pdinstallPath(), _useFree ? "free" : "erase", [d.name UTF8String], "-y", NULL };
+    const char *argv[] = { pdinstallPath(), _useFree ? "free" : "erase", [d.name UTF8String], "--system",
+                           [([self chosenSystem][@"name"] ?: @"medium") UTF8String], "-y", NULL };
 
     if (pipe(fds) != 0)
         return;
@@ -1282,6 +1446,10 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         _step = StepNetwork;
         break;
     case StepNetwork:
+        [self loadSystems];
+        _step = StepSystem;
+        break;
+    case StepSystem:
         [self loadDisks];
         _step = StepDestination;
         break;
@@ -1333,7 +1501,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
 - (void)pickMode:(BOOL)useFree
 {
     Disk *d = [self selectedDisk];
-    if (d == nil || d.boot || (useFree && ![d canUseFree]))
+    if (d == nil || !(useFree ? [d canUseFree] : [d canUseWhole]))
         return;
     _useFree = useFree;
     [self setNeedsDisplay:YES];
@@ -1370,6 +1538,12 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         [self setNeedsDisplay:YES];
         return;
     }
+    for (int i = 0; _step == StepSystem && i < 6; i++) {
+        if (NSPointInRect(p, _systemRects[i])) {
+            [self pickSystem:i];
+            return;
+        }
+    }
     if (_step != StepDestination)
         return;
     for (NSUInteger i = 0; i < MIN([_disks count], 6); i++) {
@@ -1386,7 +1560,7 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
     }
 }
 
-// return goes on, escape goes back, the arrows pick a disk and up or down the way it is used
+// return goes on, escape goes back, the arrows pick a system or a disk, and up or down the way the disk is used
 - (void)keyDown:(NSEvent *)event
 {
     NSString *k = [event charactersIgnoringModifiers];
@@ -1403,6 +1577,8 @@ static Slice *partSlice(NSString *type, unsigned long long start, unsigned long 
         [self advance];
     else if (c == 27)
         [self back];
+    else if (_step == StepSystem && (c == 0xF700 || c == 0xF701))
+        [self pickSystem:_system + (c == 0xF701 ? 1 : -1)];
     else if (_step == StepDestination && (c == 0xF702 || c == 0xF703))
         [self pickDisk:_selected + (c == 0xF703 ? 1 : -1)];
     else if (_step == StepDestination && (c == 0xF700 || c == 0xF701))

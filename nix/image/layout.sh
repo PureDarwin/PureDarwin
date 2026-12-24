@@ -64,3 +64,6 @@ ln -s private/var "$staging/var"
 # mke2fs -d (the ext4 step) silently drops genuinely-empty
 # directories when populating the image
 touch "$staging/var/run/dbus/.keep"
+
+# glib's gdb scripts lie under its own store path, which would keep glib and the python they name in the closure
+rm -rf "$staging/share/gdb/auto-load/nix"

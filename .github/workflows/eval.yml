@@ -97,7 +97,7 @@ jobs:
           set -euo pipefail
           targets="
             image image-minimal image-wayland image-wayland-minimal image-hfs image-apfs image-debug
-            image-installer image-nvidia
+            image-installer image-installer-cli image-nvidia
             image-arm64-virt image-arm64-virt-minimal image-arm64-virt-wayland
             image-arm64-bcm2837 image-arm64-t8103 ramdisk-arm64-t8010
           "

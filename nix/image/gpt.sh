@@ -10,13 +10,13 @@ HFS_GUID=48465300-0000-11AA-AA11-00306543ECAC
 img=puredarwin.img
 # espMB is a floor too: pd-update keeps up to four sets of boot files on a store image's ESP while it writes a fifth
 esp_mb=$PD_ESP_MB
-if [ -n "$PD_NIX_STORE" ] && [ -n "$PD_XNU_LOADER" ]; then
+if [ -n "$PD_SPARE_GENERATION" ] && [ -n "$PD_XNU_LOADER" ]; then
   esp_need=$(($(du -s -m -c -L "$PD_KC/kernel" "$PD_XNU_LOADER/img" | tail -1 | cut -f1) * 6))
   [ "$esp_mb" -ge "$esp_need" ] || esp_mb=$esp_need
 fi
 esp_sectors=$((esp_mb * 2048))
 # rootMB is a floor, the partition grows to the tree that gets staged (the system tree, or for a
-# store image the closure twice, room for the next generation beside it) plus a quarter and 64 MiB,
+# store image the closure, twice when the next generation needs room beside it) plus a quarter and 64 MiB,
 # and to an inode per 16 KiB (mke2fs's ratio) for every path in it
 root_mb=$PD_ROOT_MB
 root_src=("$PD_SYSTEM_TREE")
@@ -25,7 +25,7 @@ if [ -n "$PD_NIX_STORE" ]; then
 fi
 staged_mb=$(du -s -m -c "${root_src[@]}" | tail -1 | cut -f1)
 staged_paths=$(find "${root_src[@]}" | wc -l)
-if [ -n "$PD_NIX_STORE" ]; then
+if [ -n "$PD_SPARE_GENERATION" ]; then
   staged_mb=$((staged_mb * 2))
   staged_paths=$((staged_paths * 2))
 fi

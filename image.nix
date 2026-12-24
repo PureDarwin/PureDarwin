@@ -69,6 +69,11 @@
 , nixStore ? systemNix != null && !useRamdisk && !netbootOnly && !rootfsTarball && rootFsType == "ext4"
 # the release stream a store-layout system follows for pd-update, the streams are in /etc/pd-update.conf
 , updateChannel ? "unstable"
+# the flavour pd-update follows, the image's own when null. What an install drive puts on a disk updates to a system
+# the stream has
+, updateFlavour ? null
+# leave room for a second generation on the root and the ESP. An install drive never updates itself and goes without
+, spareGeneration ? nixStore
 # public keys for root's ssh login, to drive a guest without a password
 , rootAuthorizedKeys ? [ ]
 # bundle ids pdkext starts at boot, a non-empty list also ships the KC's aux.kc
@@ -102,6 +107,7 @@ assert rootFsType == "apfs" -> (apfsprogs != null && libapfsrw != null);
 # a ramdisk's store is only there to be installed from, pdinstall copies the live system to a disk
 assert nixStore && useRamdisk -> xnuLoader != null;
 assert nixStore -> updateTools != [ ];
+assert spareGeneration -> nixStore;
 # the login window logs in the first person, so there has to be one
 assert autoLogin -> defaultUser != null;
 
@@ -111,7 +117,13 @@ let
   pdUpdate = callPackage ./nix/pkgs/base/pd-update { };
   # and its auxiliary KC in the tree, where it moves with the kernel it was linked against
   auxKc = runCommand "puredarwin-aux-kc" { } "install -Dm644 ${kc}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc";
-  systemPackages = lib.unique (extraPackages ++ lib.optionals nixStore ([ pdUpdate ] ++ updateTools
+  # an image with pd-rebuild-kc says which kexts its kernel collection has, system below checks what the tool makes of them
+  rebuildsKc = kc ? kexts && lib.any (p: lib.getName p == "puredarwin-kc-tools-guest") extraPackages;
+  kcKexts = runCommand "puredarwin-kc-kexts" { meta.license = with lib.licenses; [ mpl20 bsd2 ]; } ''
+    mkdir -p $out/usr/share/kc
+    printf '%s\n' ${lib.escapeShellArgs kc.kexts} > $out/usr/share/kc/kexts
+  '';
+  systemPackages = lib.unique (extraPackages ++ lib.optional rebuildsKc kcKexts ++ lib.optionals nixStore ([ pdUpdate ] ++ updateTools
     ++ lib.optional (systemNix != null) systemNix ++ lib.optional (auxLoad != [ ]) auxKc));
   # the kernel collection alone, the auxiliary one beside it is in the tree
   bootKernel = runCommand "puredarwin-boot-kernel" { } "install -Dm444 ${kc}/kernel $out/kernel";
@@ -204,22 +216,30 @@ let
   '' + ''
     echo 0.1 > $out/puredarwin-version
     echo ${updateChannel} > $out/channel
-    echo ${flavour} > $out/flavour
+    echo ${if updateFlavour != null then updateFlavour else flavour} > $out/flavour
     substitute ${./nix/image/activate.sh} $out/activate --subst-var-by system $out
     cp ${./nix/image/setuid.txt} $out/setuid
     cp ${./nix/image/modes.txt} $out/modes
     chmod 555 $out/activate
   '' + lib.optionalString (xnuLoader != null) ''
-    # what install-boot puts on the ESP
+    # what install-boot puts on the ESP, copies because a loader's own store path has a 64 MiB test image beside it
     mkdir $out/loader
     echo ${efiBinary} > $out/loader/main
     ${lib.concatMapStrings (e: ''
-      ln -s ${e.loader}/img/EFI/BOOT/${e.efiBinary} $out/loader/${e.efiBinary}
+      install -m 444 ${e.loader}/img/EFI/BOOT/${e.efiBinary} $out/loader/${e.efiBinary}
     '') loaders}
+    ${lib.optionalString (legacyBoot != null) ''
+      # the BIOS stages pdinstall writes in front of the ESP of a disk it erased
+      mkdir $out/loader/bios
+      install -m 444 ${legacyBoot}/usr/standalone/i386/{stage1,stage2,payload}.bin $out/loader/bios/
+    ''}
     ln -s ${bootKernel}/kernel $out/kernel
     printf '%s' ${lib.escapeShellArg bootArgs} > $out/boot-args
     substitute ${./nix/image/install-boot.sh} $out/install-boot --subst-var-by system $out
     chmod 555 $out/install-boot
+  '' + lib.optionalString (xnuLoader != null && nixStore && rebuildsKc) ''
+    PD_ROOT=$out/sw PATH=${kc.kcTools}/bin:$PATH sh $out/sw/usr/sbin/pd-rebuild-kc $TMPDIR/kernel > kc.log 2>&1 || { tail -n 20 kc.log; exit 1; }
+    cmp $TMPDIR/kernel $out/kernel || { echo "pd-rebuild-kc does not make this image's kernel from its files"; exit 1; }
   '');
 
   systemClosure = closureInfo { rootPaths = [ system ]; };
@@ -262,6 +282,7 @@ stdenv.mkDerivation ({
   PD_AUX_LOAD = words auxLoad;
   PD_ROOT_AUTHORIZED_KEYS = lib.concatStringsSep "\n" rootAuthorizedKeys;
   PD_NIX_STORE = flag nixStore;
+  PD_SPARE_GENERATION = flag spareGeneration;
   PD_ROOTFS_TARBALL = flag rootfsTarball;
   PD_IMAGE_FILE_NAME = imageFileName;
   PD_GPT_BLOCK_SIZE = toString gptBlockSize;

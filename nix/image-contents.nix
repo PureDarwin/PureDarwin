@@ -312,8 +312,9 @@ let
     nettle = pd."nettle-shared";
     gnutls = pd.gnutls;
     glib-networking = pd."glib-networking";
-    # llvmpipe and lavapipe JIT through libLLVM at runtime.
+    # llvmpipe and lavapipe JIT through libLLVMDrivers at runtime, the compilers use libLLVM
     llvm = llvmCrossBuild;
+    llvm-drivers = pd.llvmDrivers;
     vulkan-loader = pd.vulkanLoader;
     vulkan-tools = pd."vulkan-tools";
     libxshmfence = pd.libxshmfence;
@@ -348,6 +349,11 @@ let
     libutil-dylib = pd.libutilDylib;
     liblzma-dylib = pd.liblzmaDylib;
     libxml2-dylib = pd.libxml2Dylib;
+    libxslt-dylib = pd.libxsltDylib;
+    libpcap-dylib = pd.libpcapDylib;
+    kerberos = pd.kerberos;
+    opencl = pd.opencl;
+    libexslt-dylib = pd.libexsltDylib;
     libpcre-dylib = pd.libpcreDylib;
     libcrypto-dylib = pd.libcryptoDylib;
     libssl-dylib = pd.libsslDylib;
@@ -755,13 +761,11 @@ let
       xnuLoaderIa32 = makeXnuLoaderBuildOn x86Pkgs xnu-loader.packages.${x86System}.ia32 x86Pkgs.pkgsi686Linux;
       kcBuild = pkgs.callPackage ./pkgs/toolchain/kc.nix {
         kernel = kernelBuild;
-        inherit kernelSource;
         kexts = kextsBuild;
         kcTools = kc-tools.packages.${system}.default;
       };
       kcDebugBuild = pkgs.callPackage ./pkgs/toolchain/kc.nix {
         kernel = kernelDebugBuild;
-        inherit kernelSource;
         kexts = kextsBuild;
         kcTools = kc-tools.packages.${system}.default;
       };
@@ -1298,12 +1302,12 @@ let
         imageFileName = "puredarwin-arm64-virt-minimal-release.img";
         bootArgs = "-v serial=3 ahci_debug=1 kext=0xffff io=0xffff";
       };
-      # Wayland-only image: no X server, no X client, no X library anywhere on
-      # the image. Anything that links libX11/libxcb either gets dropped here
-      # or is rebuilt from a *NoxBuild variant below.
+      # Wayland image: Xwayland is the only X on it, for X11 programs that people bring. No X client and no X
+      # client library, anything that links libX11/libxcb either gets dropped here or is rebuilt from a
+      # *NoxBuild variant below.
       waylandOnlyDroppedPackages = [
-        # X server and Xwayland
-        "xorg" "xvfb" "xwayland" "xkbcomp" "libxcvt"
+        # the X servers that need a screen of their own
+        "xorg" "xvfb"
         # X clients and X-only WM/session bits
         "xeyes" "xclock" "xcalc" "xmessage" "xterm" "dmenu"
         "i3" "i3status" "startup-notification"
@@ -1315,7 +1319,7 @@ let
         "libxcb-render-util" "libxcb-image" "libxcb-cursor" "xcb-util-xrm"
         "libXau" "libXdmcp" "libXext" "libXrender" "libXfixes" "libXcursor"
         "libXrandr" "libXft" "libICE" "libSM" "libXinerama" "libXres"
-        "libXcomposite" "libXdamage" "libXpresent" "libxshmfence"
+        "libXcomposite" "libXdamage" "libXpresent"
         "libx11-locale"
         "libX11-shared" "libxcb-shared" "libXau-shared" "libXdmcp-shared"
         "libXext-shared" "libXrender-shared" "libXfixes-shared" "libXi-shared"
@@ -1361,8 +1365,9 @@ let
           pd.localeData pd.foundation pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib
           pd.xvfbFonts pd.pdsurface pd.onyx2d pd.coregraphics pd.coretext
           pd.wayland pd.xkbcommonNox pd.xkeyboardConfig pd.xlibLocale pd.neuswc
-          pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.carbon pd.mpsNox
-          pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.pdVirglShim
+          # openal after the app frameworks, whose OpenAL has no device and no source calls
+          pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.openal pd.carbon pd.mpsNox
+          pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.llvmDrivers pd.pdVirglShim
           pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild pd.displaymode
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
@@ -1390,7 +1395,8 @@ let
         # the same desktop session as image-wayland-minimal, over the full userland
         # Ladybird is the browser
         # and the wifi firmware full has, without it no realtek, intel or qualcomm card joined a network here
-        extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet ++ waylandDesktopPackages
+        extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet
+          ++ map (p: if p == pd.neuswc then pd.neuswcXwayland else p) waylandDesktopPackages
           ++ gpuDefaultPackages ++ [ pdkextFiles pd.ladybird-app pd.sdl2 pd.ffmpeg ]
           ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild ]);
         kc = kcGpuBuild;
@@ -1531,7 +1537,7 @@ let
       '';
       # payloads the pdlinux desktop does not use: wine and its helpers, dxvk, and the in-guest development tools
       # (clang stays, mslc compiles Metal shaders through it)
-      pdlinuxDroppedPackages = [ "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "perl" "nano" "pd-selftest" "nsalert-test" ];
+      pdlinuxDroppedPackages = [ "xwayland" "xkbcomp" "libxcvt" "libxshmfence" "wine" "winetricks" "cabextract" "dxvk" "kc-tools-guest" "dsymutil" "migcomDarwin" "cctools" "python" "perl" "nano" "pd-selftest" "nsalert-test" ];
       # meta.license and the WHENCE licence files of a firmware package made from linux-firmware
       linuxFirmwareLicence = pkgs.callPackage ./licences/linux-firmware.nix { };
       # wifi firmware the drivers load from /Library/Firmware/<driver>, kept out
@@ -1804,7 +1810,7 @@ let
         extraPackages = lib.unique (strippedExtraPackages ++ [
           pd.openssh pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib pd.onyx2d pd.pdsurface
           pd.coregraphics pd.coretext pd.quartzcore pd.corevideo pd.applicationservices pd.openglFrameworkNox
-          pd.mesaNox pd.gluNox llvmCrossBuild pd.pdVirglShim pd.wayland pd.appFrameworks pd.javascriptcore pd."frameworks-ff-tests"
+          pd.mesaNox pd.gluNox llvmCrossBuild pd.llvmDrivers pd.pdVirglShim pd.wayland pd.appFrameworks pd.javascriptcore pd."frameworks-ff-tests"
           pd.fluidSoundfont
         ]);
         imageFileName = "puredarwin-frameworks-test.img";
@@ -1816,6 +1822,11 @@ let
         auxLoad = [ "org.puredarwin.example.AuxHello" ];
         imageFileName = "puredarwin-aux-test.img";
       };
+      # image-minimal with pd-rebuild-kc, whose build checks that the tool makes the image's own kernel
+      imageRebuildKcTestBuild = imageMinimalBuild.override (old: {
+        extraPackages = old.extraPackages ++ [ kcToolsGuestBuild ];
+        imageFileName = "puredarwin-rebuild-kc-test.img";
+      });
       # image-minimal under another name, kept for the pd-update tests that build it. Every image with a Nix has the
       # system tree in /nix/store now
       imageStoreMinimalBuild = imageMinimalBuild.override {
@@ -1902,25 +1913,47 @@ let
         # dtrace_kernel_symbol_mode=1 has the kernel give fbt its own symbols, no CoreSymbolication needed
         bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopprogress=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
       };
+      # the stripped base system carries no userland, so the commands pdinstall runs come from it here
+      installerCommands = pkgs.runCommand "puredarwin-installer-commands" { } ''
+        mkdir -p $out/sbin $out/usr/sbin
+        cp "$(find ${pd.userlandNox} -path '*/sbin/pdinstall' | head -n 1)" $out/sbin/pdinstall
+        cp "$(find ${pd.userlandNox} -path '*/sbin/gpt' | head -n 1)" $out/usr/sbin/gpt
+        mkdir -p $out/bin
+        for c in mount umount; do cp "$(find ${pd.userlandNox} -path "*/sbin/$c" | head -n 1)" $out/sbin/$c; done
+        # minimal and wayland images have tee, toybox is built without it
+        for c in sync mktemp tee; do cp "$(find ${pd.userlandNox} -path "*/bin/$c" | head -n 1)" $out/bin/$c; done
+        # pdinstall finds the disk it runs from with BSD stat flags, toybox's stat has none
+        cp "$(find ${pd.userlandNox} -path '*/bin/stat' | head -n 1)" $out/bin/stat
+      '';
+      # the console is root's and the session opens Install PureDarwin on a drive that has this file, pdinstall leaves
+      # it behind
+      installMediaMarker = pkgs.runCommand "puredarwin-install-media-marker" { } "mkdir -p $out; echo 1 > $out/.pd-install-media";
+      # the text install drive: image-minimal with the disk and network tools and a root shell that says how to install
+      imageInstallerCliBuild = imageMinimalBuild.override {
+        extraPackages = strippedExtraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.curl pd.nano updateCommandFiles
+          installerCommands installMediaMarker
+          (pkgs.runCommand "puredarwin-installer-cli-files" { passthru.licenceComponents = [ pd.openssh ]; } ''
+            install -Dm444 ${./image/installer-howto.txt} $out/usr/share/pdinstall/howto
+            # the ssh client alone, a drive whose root has no password runs no server
+            mkdir -p $out/bin
+            cp ${pd.openssh}/bin/{ssh,scp} $out/bin/
+          '')
+        ];
+        imageFileName = "puredarwin-installer-cli.img";
+        rootMB = 320;
+        spareGeneration = false;
+        updateFlavour = "minimal";
+      };
       # the install and rescue drive: the desktop with the disk tools, pdinstall and Install PureDarwin
       imageInstallerBuild = imageWaylandMinimalBuild.override (old: {
         extraPackages = old.extraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.installer
-          # the stripped base system carries no userland, so the commands pdinstall runs come from it here
-          (pkgs.runCommand "puredarwin-installer-commands" { } ''
-            mkdir -p $out/sbin $out/usr/sbin
-            cp "$(find ${pd.userlandNox} -path '*/sbin/pdinstall' | head -n 1)" $out/sbin/pdinstall
-            cp "$(find ${pd.userlandNox} -path '*/sbin/gpt' | head -n 1)" $out/usr/sbin/gpt
-            mkdir -p $out/bin
-            for c in mount umount; do cp "$(find ${pd.userlandNox} -path "*/sbin/$c" | head -n 1)" $out/sbin/$c; done
-            cp "$(find ${pd.userlandNox} -path '*/bin/sync' | head -n 1)" $out/bin/sync
-            # pdinstall finds the disk it runs from with BSD stat flags, toybox's stat has none
-            cp "$(find ${pd.userlandNox} -path '*/bin/stat' | head -n 1)" $out/bin/stat
-          '')
-          # the session opens Install PureDarwin on the drive that has this file, pdinstall leaves it behind
-          (pkgs.runCommand "puredarwin-install-media-marker" { } "mkdir -p $out; echo 1 > $out/.pd-install-media")
+          installerCommands installMediaMarker
         ];
         imageFileName = "puredarwin-installer.img";
-        rootMB = 1600;
+        # the root is sized to what is on it, the installed system gets its room from the disk it goes to
+        rootMB = 1024;
+        spareGeneration = false;
+        updateFlavour = "wayland";
         bootFilesInTree = true;
       });
       # the same system as the install drive, run from a ramdisk so it works from a CD
@@ -2044,7 +2077,9 @@ let
             ++ [
               (q "-device") (q "qemu-xhci,id=xhci")
               (q "-device") (q "usb-kbd,bus=xhci.0")
-              (q "-device") (q "usb-mouse,bus=xhci.0")
+              # a mouse, which QEMU locks to its window after a click so games can turn the view, Ctrl+Alt+G lets go.
+              # neuswc draws its pointer itself. PUREDARWIN_VM_MOUSE=virtio-tablet-pci never locks it
+              (q "-device") ''"''${PUREDARWIN_VM_MOUSE:-virtio-mouse-pci}"''
             ]
             ++ lib.optionals audio [
               (q "-device") (q "intel-hda,id=hda")
@@ -2466,9 +2501,10 @@ let
         stub=stub-root
         mkdir -p $stub/sbin $stub/dev $stub/mnt/root $stub/private/tmp
         # Take the stub's files from the rootfs itself so both always match
-        tar -xzf ${wslImage}/rootfs.tar.gz -C $stub \
+        # libSystem.B re-exports every library in /usr/lib/system, dyld needs them all
+        tar -xzf ${wslImage}/rootfs.tar.gz -C $stub --wildcards \
           ./usr/libexec/wslinit ./usr/lib/dyld ./usr/lib/libSystem.B.dylib \
-          ./usr/lib/system/libdyld.dylib ./usr/lib/libobjc.A.dylib \
+          './usr/lib/system/*.dylib' ./usr/lib/libobjc.A.dylib \
           ./usr/lib/libc++abi.dylib ./usr/lib/libc++.1.dylib
         mv $stub/usr/libexec/wslinit $stub/sbin/launchd
         chmod -R u+w $stub
@@ -2639,7 +2675,7 @@ EOF
 
           exec qemu-system-aarch64 \
             -machine virt,gic-version=3 \
-            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-max}" \
+            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-neoverse-n2}" \
             -m "''${PUREDARWIN_VM_MEMORY:-1024}" \
             -drive if=pflash,format=raw,unit=0,readonly=on,file="$aavmf_code" \
             -drive if=pflash,format=raw,unit=1,file="$aavmf_vars" \
@@ -2676,7 +2712,7 @@ EOF
 
           exec qemu-system-aarch64 \
             -machine virt,gic-version=3 \
-            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-max}" \
+            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-neoverse-n2}" \
             -smp "''${PUREDARWIN_VM_SMP:-4}" \
             -m "''${PUREDARWIN_VM_MEMORY:-4096}" \
             -bios "${pkgs.pkgsCross.aarch64-multiplatform.ubootQemuAarch64}/u-boot.bin" \
@@ -2907,6 +2943,7 @@ EOF
       });
       image-wayland-minimal = imageWaylandMinimalBuild;
       image-installer = imageInstallerBuild;
+      image-installer-cli = imageInstallerCliBuild;
       iso-installer = isoInstallerBuild;
       wlroots-nox = pd.wlrootsNox;
       sway-nox = pd.swayNox;
@@ -2919,6 +2956,7 @@ EOF
       msdos-cmds = pd.msdosCmds;
       pdbless = pd.pdbless;
       image-aux-test = imageAuxTestBuild;
+      image-rebuild-kc-test = imageRebuildKcTestBuild;
       image-store-minimal = imageStoreMinimalBuild;
       image-builder = imageBuilderBuild;
       # the 32-bit uefi loader, so other images can carry it next to BOOTX64.EFI
