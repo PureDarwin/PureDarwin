@@ -232,6 +232,8 @@ ext4_read_super(struct ext4mount *emp)
 	}
 
 	memcpy(sb, (char *)buf_dataptr(bp) + EXT4_SUPERBLOCK_OFFSET, sizeof(*sb));
+	// no other read uses this size: a copy left in the cache is stale after the journal replay
+	buf_markinvalid(bp);
 	buf_brelse(bp);
 
 	if (le16(sb->s_magic) != EXT4_SUPER_MAGIC) {
