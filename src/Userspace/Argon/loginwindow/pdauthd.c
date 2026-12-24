@@ -33,6 +33,7 @@
  */
 
 #include "pdaccounts.h"
+#include "PDBackdrop.h"
 #include "pdauthd.h"
 
 #include <errno.h>
@@ -543,6 +544,7 @@ session_display(uid_t requester)
 typedef struct {
 	char user[80], realname[200], picture[100];
 	int dark, accent;
+	int backdrop;	// the Dock's small copy of the desktop, -1 without one
 } agent_look;
 
 static CFDictionaryRef
@@ -581,6 +583,23 @@ own_prefs(const char *home, const char *domain, uid_t uid)
 	return plist;
 }
 
+// plain pixels of a fixed size, nothing in them to decode. Above the numbers the agent's descriptors get
+static int
+own_backdrop(const char *home, uid_t uid)
+{
+	char path[1200];
+	struct stat sb;
+	int fd, high = -1;
+
+	snprintf(path, sizeof(path), "%s/" PD_BACKDROP_FILE, home);
+	if ((fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return -1;
+	if (fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_uid == uid && sb.st_size == PD_BACKDROP_BYTES)
+		high = fcntl(fd, F_DUPFD_CLOEXEC, 10);
+	close(fd);
+	return high;
+}
+
 static void
 requester_look(uid_t uid, agent_look *look)
 {
@@ -588,6 +607,7 @@ requester_look(uid_t uid, agent_look *look)
 
 	memset(look, 0, sizeof(*look));
 	look->accent = 4;
+	look->backdrop = -1;
 	if (uid < PDA_FIRST_UID)
 		return;
 	CFMutableDictionaryRef rec = pda_copy_user_by_uid(uid);
@@ -623,7 +643,8 @@ requester_look(uid_t uid, agent_look *look)
 		look->accent = v >= -1 && v <= 6 ? v : 4;
 		CFRelease(global);
 	}
-	// only one of the system's own pictures, by its bare name: the agent cannot read the requester's files
+	look->backdrop = own_backdrop(home, uid);
+	// without that one of the system's own pictures, by its bare name: the agent cannot read the requester's files
 	CFDictionaryRef dock = own_prefs(home, "org.puredarwin.Dock", uid);
 	if (dock != NULL) {
 		CFTypeRef pic = CFDictionaryGetValue(dock, CFSTR("DesktopPicture"));
@@ -736,8 +757,12 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	envp[ne++] = lookbuf[3];
 	snprintf(lookbuf[4], sizeof(lookbuf[4]), "PDAUTH_DARK=%d", look.dark);
 	envp[ne++] = lookbuf[4];
+	if (look.backdrop >= 0)
+		envp[ne++] = "PDAUTH_BACKDROP=5";
 	envp[ne] = NULL;
 	if (cloexec_pipe(fds) != 0) {
+		if (look.backdrop >= 0)
+			close(look.backdrop);
 		if (display >= 0)
 			close(display);
 		return 0;
@@ -760,8 +785,9 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	pthread_rwlock_wrlock(&fdlock);
 	pid_t child = fork();
 	if (child == 0) {
-		// the answer pipe on 3, the display on 4, /dev/null on 0 and 1, pdauthd's stderr on 2, nothing else
-		if (dup2(fds[1], 3) < 0 || (display >= 0 && dup2(display, 4) < 0))
+		// the answer pipe on 3, the display on 4, the small desktop on 5, /dev/null on 0 and 1, pdauthd's stderr on 2, nothing else
+		if (dup2(fds[1], 3) < 0 || (display >= 0 && dup2(display, 4) < 0) ||
+		    (look.backdrop >= 0 && dup2(look.backdrop, 5) < 0))
 			_exit(127);
 		fcntl(3, F_SETFD, 0);
 		if (display >= 0)
@@ -772,7 +798,8 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 		// its stderr stays pdauthd's (the console under launchd), so a dialog that cannot start says why
 		if (root)
 			for (int fd = display >= 0 ? 5 : 4; fd < maxfd; fd++)
-				close(fd);
+				if (fd != 5 || look.backdrop < 0)
+					close(fd);
 		setsid();
 		if (root && (setgroups(1, &agent_gid) != 0 || setgid(agent_gid) != 0 || setuid(agent_uid) != 0 ||
 		    setuid(0) == 0 || getuid() != agent_uid))
@@ -787,6 +814,8 @@ agent_ask(const peer *p, const request *m, const char *client, char **rights, in
 	close(fds[1]);
 	if (display >= 0)
 		close(display);
+	if (look.backdrop >= 0)
+		close(look.backdrop);
 	if (child < 0) {
 		close(fds[0]);
 		return 0;

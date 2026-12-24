@@ -9,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #import "PDMenuServer.h"
 #import <AppKit/NSInterfaceTheme.h>
+#import "PDBackdrop.h"
 #import "PDDesktopPicture.h"
 #import "PDKeyCatcher.h"
 #include <sys/sysctl.h>
@@ -469,6 +470,44 @@ static BOOL magnify = YES;
     return image;
 }
 
+// the picture, its layout and colour as the preferences say, on the screen and in small for the password dialog
+- (void)showDesktop
+{
+    PDDesktopMode mode = PDDesktopModeNamed([self pref:@"DesktopPictureMode"]);
+    NSColor *color = PDDesktopColorNamed([self pref:@"DesktopColor"]);
+    NSImage *picture = [self chosenPicture];
+    NSRect screen = [[NSScreen mainScreen] frame], small = NSMakeRect(0, 0, PD_BACKDROP_WIDTH, PD_BACKDROP_HEIGHT);
+    NSMutableData *data = [NSMutableData dataWithLength:PD_BACKDROP_BYTES];
+    uint8_t *out = [data mutableBytes];
+
+    [_view setPicture:picture mode:mode color:color];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:PD_BACKDROP_WIDTH
+        pixelsHigh:PD_BACKDROP_HEIGHT bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:PD_BACKDROP_WIDTH * 4 bitsPerPixel:32] autorelease];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    [[NSGraphicsContext currentContext] setImageInterpolation:NSImageInterpolationHigh];
+    // a centred or tiled picture keeps its size against the screen
+    if ((mode == PDDesktopCenter || mode == PDDesktopTile) && NSWidth(screen) >= 100) {
+        NSAffineTransform *t = [NSAffineTransform transform];
+        [t scaleXBy:NSWidth(small) / NSWidth(screen) yBy:NSHeight(small) / NSHeight(screen)];
+        [t concat];
+        small.size = screen.size;
+    }
+    PDDesktopDraw(picture, mode, color, small, small, NO);
+    [[NSGraphicsContext currentContext] flushGraphics];
+    [NSGraphicsContext restoreGraphicsState];
+    for (int y = 0; y < PD_BACKDROP_HEIGHT; y++) {
+        const uint8_t *in = [rep bitmapData] + y * [rep bytesPerRow];
+        for (int x = 0; x < PD_BACKDROP_WIDTH; x++, in += 4, out += 3)
+            memcpy(out, in, 3);
+    }
+    NSString *file = [NSHomeDirectory() stringByAppendingPathComponent:@PD_BACKDROP_FILE];
+    [[NSFileManager defaultManager] createDirectoryAtPath:[file stringByDeletingLastPathComponent]
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    [data writeToFile:file atomically:YES];
+}
+
 // covers the screen, retried until the compositor has reported its size
 - (void)placeDesktop:(NSTimer *)timer
 {
@@ -733,7 +772,7 @@ static BOOL magnify = YES;
     if (![picture isEqualToString:_picture]) {
         [_picture release];
         _picture = [picture copy];
-        [_view setPicture:[self chosenPicture] mode:PDDesktopModeNamed(mode) color:PDDesktopColorNamed(color)];
+        [self showDesktop];
     }
     if (tile != TILE) {
         TILE = tile;
@@ -1159,8 +1198,7 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     [_desktop setLevel:NSDesktopWindowLevel];
     _view = [[DesktopView alloc] initWithFrame:frame];
     [_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-    [_view setPicture:[self chosenPicture] mode:PDDesktopModeNamed([self pref:@"DesktopPictureMode"])
-                color:PDDesktopColorNamed([self pref:@"DesktopColor"])];
+    [self showDesktop];
     [_desktop setContentView:_view];
     [self makeDock];
     [self placeDesktop:nil];
