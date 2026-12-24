@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 
-@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
+@class NSString, NSSet<ObjectType>, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -52,6 +52,12 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
     NSInteger _visibilityPriority;
     BOOL _autovalidates;
     BOOL _isEnabled;
+    BOOL _isBordered;
+    BOOL _isNavigational;
+    BOOL _isHidden;
+    BOOL _isVisible;
+    NSString *_title;
+    NSSet<NSString *> *_possibleLabels;
 }
 
 - (instancetype)initWithItemIdentifier:(NSString *)identifier;
@@ -93,6 +99,16 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (void)setToolTip:(NSString *)tip;
 
 - (void)validate;
+
+// set on the custom view too when it has such a property
+@property(copy) NSString *title;
+@property(getter=isBordered) BOOL bordered;
+@property(getter=isNavigational) BOOL navigational;
+// the labels the item may show, it is as wide as the longest
+@property(copy) NSSet<NSString *> *possibleLabels;
+@property(getter=isHidden) BOOL hidden;
+// in the toolbar and not in its overflow menu
+@property(readonly, getter=isVisible) BOOL visible;
 
 @end
 

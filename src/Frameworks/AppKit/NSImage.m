@@ -57,6 +57,8 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
 }
 @end
 
+NSImage *PDStandardImageNamed(NSString *name);
+
 @implementation NSImage
 
 // there are no system symbol images here, an unknown name gives nil as on macOS
@@ -154,8 +156,15 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
    if(image==nil && [name isEqualToString:NSImageNameApplicationIcon])
     image=[NSApp applicationIconImage];
 
+   if(image==nil && (image=PDStandardImageNamed(name))!=nil)
+    [[self allImages] setObject:image forKey:name];
+
   // Cocoa AppKit always returns the same shared cached image
    return image;
+}
+
++(BOOL)supportsSecureCoding {
+   return YES;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
@@ -320,7 +329,8 @@ NSString *const NSImageNameApplicationIcon=@"NSApplicationIcon";
 }
 
 -(NSSize)size {
-   if(_size.width==0.0 && _size.height==0.0){
+   // SWT creates its images with a size of -1, that counts as not set
+   if(_size.width<=0.0 && _size.height<=0.0){
     NSInteger i,count=[_representations count];
     NSSize  largestSize=NSMakeSize(0,0);
 

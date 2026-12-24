@@ -269,6 +269,11 @@ NSString * const NSAccessibilitySortButtonSubrole=@"NSAccessibilitySortButtonSub
 NSString * const NSAccessibilityRatingIndicatorSubrole=@"NSAccessibilityRatingIndicatorSubrole";
 NSString * const NSAccessibilityContentListSubrole=@"NSAccessibilityContentListSubrole";
 NSString * const NSAccessibilityDefinitionListSubrole=@"NSAccessibilityDefinitionListSubrole";
+NSString * const NSAccessibilityActivationPointAttribute=@"NSAccessibilityActivationPointAttribute";
+NSString * const NSAccessibilityContainsProtectedContentAttribute=@"NSAccessibilityContainsProtectedContentAttribute";
+NSString * const NSAccessibilityPageRole=@"NSAccessibilityPageRole";
+NSString * const NSAccessibilityCollectionListSubrole=@"NSAccessibilityCollectionListSubrole";
+NSString * const NSAccessibilitySectionListSubrole=@"NSAccessibilitySectionListSubrole";
 
 
 NSString * const NSAccessibilityCancelAction=@"NSAccessibilityCancelAction";

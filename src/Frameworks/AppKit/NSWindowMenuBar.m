@@ -26,6 +26,10 @@ void PDSetInWindowMenusActive(BOOL on) {
     pdInWindowMenusActive = on;
 }
 
+BOOL PDInWindowMenusActive(void) {
+    return pdInWindowMenusActive;
+}
+
 // the same rule as -_pdWantsMenuStrip, for what a class and style can tell
 static BOOL PDStyleCarriesMenuStrip(Class windowClass, NSWindowStyleMask styleMask) {
     if(!pdInWindowMenusActive || [windowClass isSubclassOfClass:[NSPanel class]])

@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/PDControlDrawing.h>
 #import <AppKit/NSControl.h>
+#import "NSLayoutPrivate.h"
 #import <AppKit/NSFont.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSEvent.h>
@@ -289,40 +290,54 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self setNeedsDisplay:YES];
 }
 
+static NSSize naturalSize(NSControl *control) {
+    NSSize size = [control intrinsicContentSize];
+
+    // the solver measures wrapped text at the width it gives it
+    if ([[control cell] wraps] && NSWidth([control frame]) > 0)
+        size.height = [[control cell] cellSizeForBounds:NSMakeRect(0, 0, NSWidth([control frame]), 1e6)].height;
+    return size;
+}
+
+// a value that leaves the natural size as it is needs no layout
+-(void)_pdChangeValue:(void (^)(void))change {
+    BOOL measure = PDLayoutInUse && !PDLayoutIsMarked(self);
+    NSSize was = measure ? naturalSize(self) : NSZeroSize;
+
+    change();
+    if (measure && !NSEqualSizes(was, naturalSize(self)))
+        [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay:YES];
+}
+
 -(void)setStringValue:(NSString *)value {
     [self abortEditing];
-    [[self selectedCell] setStringValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setStringValue:value]; }];
 }
 
 -(void)setIntValue:(int)value {
     [self abortEditing];
-    [[self selectedCell] setIntValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setIntValue:value]; }];
 }
 
 -(void)setFloatValue:(float)value {
     [self abortEditing];
-    [[self selectedCell] setFloatValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setFloatValue:value]; }];
 }
 
 -(void)setDoubleValue:(double)value {
     [self abortEditing];
-    [[self selectedCell] setDoubleValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setDoubleValue:value]; }];
 }
 
 -(void)setIntegerValue:(NSInteger)value {
     [self abortEditing];
-    [[self selectedCell] setIntegerValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setIntegerValue:value]; }];
 }
 
 -(void)setAttributedStringValue:(NSAttributedString *)value {
     [self abortEditing];
-    [[self selectedCell] setAttributedStringValue:value];
-    [self setNeedsDisplay:YES];
+    [self _pdChangeValue:^{ [[self selectedCell] setAttributedStringValue:value]; }];
 }
 
 -(void)takeObjectValueFrom:sender {
@@ -383,6 +398,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 -(void)updateCell:(NSCell *)cell {
     if (_cell == cell)
     {
+            [self invalidateIntrinsicContentSize];
             [self setNeedsDisplay:YES];
     }
 }
@@ -544,6 +560,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
    PD_TRACE(@"%@ drawRect rect=%@ bounds=%@ window=%d %@",[self class],NSStringFromRect(rect),NSStringFromRect([self bounds]),[self window]!=nil,PDTraceAppearance(self));
    [_cell setControlView:self];
    [_cell drawWithFrame:_bounds inView:self];
+   PDDrawKeyboardFocus(self);
 }
 
 -(void)mouseDown:(NSEvent *)event {

@@ -8,7 +8,7 @@
 #include <string.h>
 
 // the file: "NIBArchive", two format words, then count and offset of the objects, keys, values and class names
-enum { NIB_INT8, NIB_INT16, NIB_INT32, NIB_INT64, NIB_TRUE, NIB_FALSE, NIB_FLOAT, NIB_DOUBLE, NIB_DATA, NIB_NIL, NIB_OBJECT };
+enum { NIB_INT8, NIB_INT16, NIB_INT32, NIB_INT64, NIB_FALSE, NIB_TRUE, NIB_FLOAT, NIB_DOUBLE, NIB_DATA, NIB_NIL, NIB_OBJECT };
 
 typedef struct {
     uint32_t key;
@@ -224,7 +224,7 @@ static int64_t intOf(NibValue *v) {
         return 0;
     if (v->type == NIB_FLOAT || v->type == NIB_DOUBLE)
         return (int64_t)v->d;
-    return v->type <= NIB_FALSE ? v->i : 0;
+    return v->type <= NIB_TRUE ? v->i : 0;
 }
 
 static double doubleOf(NibValue *v) {
@@ -232,7 +232,7 @@ static double doubleOf(NibValue *v) {
         return 0;
     if (v->type == NIB_FLOAT || v->type == NIB_DOUBLE)
         return v->d;
-    return v->type <= NIB_FALSE ? (double)v->i : 0;
+    return v->type <= NIB_TRUE ? (double)v->i : 0;
 }
 
 - (BOOL)decodeBoolForKey:(NSString *)key {
@@ -416,7 +416,8 @@ static double doubleOf(NibValue *v) {
     object = [cls respondsToSelector:@selector(allocWithKeyedUnarchiver:)] ? [cls allocWithKeyedUnarchiver:self] : [cls alloc];
     // registered before -initWithCoder: so references back to it (cycles) resolve
     _decoded[n] = object;
-    object = [object initWithCoder:self];
+    // an app's own object, its delegate say, is stored under its class and most of those are not archivable
+    object = [object respondsToSelector:@selector(initWithCoder:)] ? [object initWithCoder:self] : [object init];
     _decoded[n] = object;
     if (object && [object respondsToSelector:@selector(awakeAfterUsingCoder:)]) {
         // the delegate has not seen this object yet: only the replacement is reported, below
@@ -452,7 +453,8 @@ static double doubleOf(NibValue *v) {
             continue;
         if ([_delegate respondsToSelector:@selector(unarchiver:willReplaceObject:withObject:)])
             [_delegate unarchiver:self willReplaceObject:object withObject:replacement];
-        _decoded[i] = [replacement retain];
+        // one still in its -initWithCoder: is handed over when that returns the replacement
+        _decoded[i] = _state[i] == 1 ? replacement : [replacement retain];
     }
 }
 

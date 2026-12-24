@@ -98,6 +98,17 @@ BOOL NSPlanarFromDepth(NSWindowDepth depth) {
     return NO; // not sure which ones should be planar
 }
 
+// windows here are RGB at 8, 16 or 32 bits a sample, so the best depth is the first that holds the samples
+NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bps, NSInteger bpp, BOOL planar, BOOL *exactMatch) {
+    NSWindowDepth depth = bps <= 8 ? NSWindowDepthTwentyfourBitRGB
+                        : bps <= 16 ? NSWindowDepthSixtyfourBitRGB : NSWindowDepthOnehundredtwentyeightBitRGB;
+
+    if(exactMatch != NULL)
+        *exactMatch = [colorSpace rangeOfString:@"RGB"].length > 0 && bps == NSBitsPerSampleFromDepth(depth) && !planar
+            && (bpp == 0 || bpp == NSBitsPerPixelFromDepth(depth));
+    return depth;
+}
+
 static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op){
    static CGBlendMode table[]={
     kCGBlendModeClear,
@@ -587,4 +598,13 @@ void NSSetFocusRingStyle(NSFocusRingPlacement placement) {
    if (context == NULL)
       return;
    CGContextSetShadowWithColor(context, CGSizeZero, placement == NSFocusRingOnly ? 4.0 : 3.0, [color CGColor]);
+}
+
+// what Carbon controls drew inside Cocoa, plain bezels here
+void _NSDrawCarbonThemeBezel(NSRect rect, BOOL enabled, BOOL flipped) {
+    NSDrawWhiteBezel(rect, rect);
+}
+
+void _NSDrawCarbonThemeListBox(NSRect rect, BOOL enabled, BOOL flipped, BOOL focused) {
+    NSDrawWhiteBezel(rect, rect);
 }

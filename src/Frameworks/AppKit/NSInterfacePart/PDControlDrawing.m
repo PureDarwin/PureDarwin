@@ -9,6 +9,7 @@
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSText.h>
 #import <AppKit/NSInterfaceTheme.h>
 #import <Foundation/NSDate.h>
 #import <math.h>
@@ -35,6 +36,7 @@ PDDrawContext PDCurrentDrawContext(NSView *controlView) {
    // a window that is not key draws its controls in grey, a cell outside any window draws as active
    // hasKeyAppearance is isKeyWindow unless a subclass says otherwise, an offscreen cell window may claim the active look
    c.active=(window==nil || [window hasKeyAppearance] || [window isMainWindow]);
+   c.contrast=PDDisplayOption(PDDisplayIncreaseContrast);
    return c;
 }
 
@@ -130,6 +132,20 @@ static void fillRoundedGradient(PDDrawContext c, CGRect r, CGFloat radius, const
    }
 }
 
+// with increased contrast a control has a solid outline inside its edge
+static void contrastEdge(PDDrawContext c, CGRect r, CGFloat radius, BOOL enabled) {
+   CGContextRef ctx=port();
+   CGFloat ink=c.dark ? 1 : 0;
+
+   if(!c.contrast)
+    return;
+   CGContextBeginPath(ctx);
+   addRoundedRect(ctx,NSInsetRect(r,0.5,0.5),MAX(0,radius-0.5));
+   CGContextSetRGBStrokeColor(ctx,ink,ink,ink,enabled ? 0.75 : 0.35);
+   CGContextSetLineWidth(ctx,1);
+   CGContextStrokePath(ctx);
+}
+
 // moves a rect by dy towards the visual bottom
 static CGRect down(PDDrawContext c, CGRect r, CGFloat dy) {
    r.origin.y+=c.flipped ? dy : -dy;
@@ -153,7 +169,7 @@ void PDDrawPushBezel(PDDrawContext c, NSRect bezel, BOOL defaulted, BOOL pressed
 
    if(themed(c,@"pushButton",(defaulted && enabled && c.active) ? stateOf(@"default",YES,pressed,YES) : stateOf(nil,enabled,pressed,c.active),bezel)){
     // the default button breathes when the theme has a pulse image for it
-    if(defaulted && enabled && c.active && !pressed && PDThemeHasPart(@"pushButton.default.pulse")){
+    if(defaulted && enabled && c.active && !pressed && !PDDisplayOption(PDDisplayReduceMotion) && PDThemeHasPart(@"pushButton.default.pulse")){
      double period=PDThemeMetric(@"defaultButtonPulsePeriod") ?: 2.0;
      double t=fmod([NSDate timeIntervalSinceReferenceDate],period)/period;
 
@@ -172,6 +188,7 @@ void PDDrawPushBezel(PDDrawContext c, NSRect bezel, BOOL defaulted, BOOL pressed
     else
      // a window that is not key keeps its dark buttons dimmer
      fillGrey(body,radius-1,1,enabled ? (pressed ? 0.36 : (c.active ? 0.25 : 0.12)) : 0.12);
+    contrastEdge(c,outer,radius,enabled);
     return;
    }
 
@@ -190,12 +207,14 @@ void PDDrawPushBezel(PDDrawContext c, NSRect bezel, BOOL defaulted, BOOL pressed
      }
     }
     fillRoundedGradient(c,body,radius-1,top,bottom);
+    contrastEdge(c,outer,radius,enabled);
     return;
    }
    fillGrey(down(c,shadow,1),radius,0,0.04);
    fillGrey(shadow,radius,0,enabled ? 0.25 : 0.12);
    fillGrey(outer,radius,0,enabled ? 0.08 : 0.05);
    fillGrey(body,radius-1,enabled ? (pressed ? 0.94 : 1.0) : 0.965,1);
+   contrastEdge(c,outer,radius,enabled);
 }
 
 void PDDrawSquareBezel(PDDrawContext c, NSRect bezel, BOOL pressed, BOOL enabled) {
@@ -223,6 +242,7 @@ static void drawToggleWell(PDDrawContext c, NSRect box, CGFloat radius, BOOL ena
     fillGrey(box,radius,1,enabled ? 0.16 : 0.08);
     fillGrey(NSInsetRect(box,1,1),radius-1,0,0.35);
     fillGrey(NSInsetRect(box,1,1),radius-1,1,enabled ? 0.12 : 0.05);
+    contrastEdge(c,box,radius,enabled);
     return;
    }
    fillGrey(down(c,box,0.5),radius,0,enabled ? 0.06 : 0.03);
@@ -235,6 +255,7 @@ static void drawToggleWell(PDDrawContext c, NSRect box, CGFloat radius, BOOL ena
    fillGrey(box,radius,0,enabled ? 0.09 : 0.02);
    CGContextRestoreGState(port());
    fillGrey(NSInsetRect(box,1,1),radius-1,enabled ? 1.0 : 0.965,1);
+   contrastEdge(c,box,radius,enabled);
 }
 
 // the on state, the accent gradient with a soft shadow under it
@@ -388,6 +409,7 @@ void PDDrawTextFieldBezel(PDDrawContext c, NSRect frame, NSColor *background, CG
     CGContextFillPath(port());
     CGContextRestoreGState(port());
    }
+   contrastEdge(c,frame,radius,YES);
 }
 
 void PDDrawSearchGlass(PDDrawContext c, NSRect rect, BOOL enabled) {
@@ -431,7 +453,9 @@ void PDDrawProgressBar(PDDrawContext c, NSRect frame, double fraction, BOOL inde
    NSRect track=PDRectFromTop(frame,c.flipped,floor((frame.size.height-h)/2),h);
    NSColor *accent=PDAccentColor(c);
 
-   if(themed(c,@"progressTrack",nil,track))
+   BOOL themedTrack=themed(c,@"progressTrack",nil,track);
+
+   if(themedTrack)
     ;
    else if(c.dark)
     fillGrey(track,h/2,1,0.10);
@@ -440,6 +464,8 @@ void PDDrawProgressBar(PDDrawContext c, NSRect frame, double fraction, BOOL inde
     fillGrey(down(c,NSInsetRect(track,0.5,0),0.5),h/2,0.88,1);
     fillGrey(NSMakeRect(track.origin.x+0.5,track.origin.y+(c.flipped ? 1 : 0),track.size.width-1,h-1),(h-1)/2,0.878,1);
    }
+   if(!themedTrack)
+    contrastEdge(c,track,h/2,YES);
    CGContextSaveGState(port());
    CGContextBeginPath(port());
    addRoundedRect(port(),track,h/2);
@@ -491,6 +517,8 @@ void PDDrawSliderTrack(PDDrawContext c, NSRect track, BOOL vertical, CGFloat fil
     fillGrey(track,thick/2,0,0.09);
     fillGrey(NSInsetRect(track,0.5,0.5),thick/2,0.878,1);
    }
+   if(!themedTrack)
+    contrastEdge(c,track,thick/2,enabled);
    if(vertical){
     if(c.flipped){
      fill.origin.y=fillTo;
@@ -525,12 +553,14 @@ void PDDrawSliderKnob(PDDrawContext c, NSRect knob, BOOL enabled, BOOL pressed) 
    if(c.dark){
     fillGrey(down(c,disc,0.5),d/2,0,0.3);
     fillGrey(disc,d/2,pressed ? 0.7 : 0.6,enabled ? 1 : 0.5);
+    contrastEdge(c,disc,d/2,enabled);
     return;
    }
    fillGrey(down(c,disc,1),d/2,0,0.05);
    fillGrey(down(c,disc,0.5),d/2,0,0.22);
    fillGrey(disc,d/2,0,0.06);
    fillGrey(NSInsetRect(disc,0.5,0.5),d/2-0.5,pressed ? 0.94 : (enabled ? 1 : 0.97),1);
+   contrastEdge(c,disc,d/2,enabled);
 }
 
 // a 15 by 23 capsule split by a soft band, the chevrons a little under 6 points wide
@@ -571,6 +601,7 @@ void PDDrawSegmentTrack(PDDrawContext c, NSRect track) {
     fillGrey(track,6,0,0.065);
     fillGrey(NSInsetRect(track,0.5,0.5),5.5,0.89,0.6);
    }
+   contrastEdge(c,track,6,YES);
 }
 
 void PDDrawSegmentSelection(PDDrawContext c, NSRect segment) {
@@ -578,11 +609,13 @@ void PDDrawSegmentSelection(PDDrawContext c, NSRect segment) {
     return;
    if(c.dark){
     fillGrey(segment,5,1,0.28);
+    contrastEdge(c,segment,5,YES);
     return;
    }
    fillGrey(down(c,segment,0.5),5,0,0.18);
    fillGrey(segment,5,0,0.05);
    fillGrey(NSInsetRect(segment,0.5,0.5),4.5,1,1);
+   contrastEdge(c,segment,5,YES);
 }
 
 void PDDrawSegmentDivider(PDDrawContext c, NSRect track, CGFloat x) {
@@ -606,6 +639,7 @@ void PDDrawBoxFill(PDDrawContext c, NSRect box) {
    CGContextSetRGBStrokeColor(ctx,c.dark ? 1 : 0,c.dark ? 1 : 0,c.dark ? 1 : 0,c.dark ? 0.1 : 0.075);
    CGContextSetLineWidth(ctx,1);
    CGContextStrokePath(ctx);
+   contrastEdge(c,box,5,YES);
 }
 
 // the accent ring around a focused control, three points wide and outside the frame
@@ -619,10 +653,22 @@ void PDDrawFocusRing(PDDrawContext c, NSRect frame, CGFloat radius) {
    CGContextSaveGState(ctx);
    CGContextBeginPath(ctx);
    addRoundedRect(ctx,NSInsetRect(frame,-1.5,-1.5),radius>0 ? radius+1.5 : 3);
-   CGContextSetRGBStrokeColor(ctx,[accent redComponent],[accent greenComponent],[accent blueComponent],0.5);
+   CGContextSetRGBStrokeColor(ctx,[accent redComponent],[accent greenComponent],[accent blueComponent],c.contrast ? 1 : 0.5);
    CGContextSetLineWidth(ctx,3);
    CGContextStrokePath(ctx);
    CGContextRestoreGState(ctx);
+}
+
+void PDDrawKeyboardFocus(NSView *view) {
+   NSWindow *window=[view window];
+   id responder=[window firstResponder];
+
+   if(!PDDisplayOption(PDKeyboardNavigation) || ![window isKeyWindow])
+    return;
+   // a field being edited has its editor as the first responder
+   if(responder!=view && !([responder isKindOfClass:[NSText class]] && [(NSText *)responder delegate]==(id)view))
+    return;
+   PDDrawFocusRing(PDCurrentDrawContext(view),NSInsetRect([view bounds],3,3),5);
 }
 
 // while a cell draws, its rect methods follow the context it draws into, otherwise its view

@@ -10,12 +10,14 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSWorkspace.h>
 #import <Foundation/NSDistributedNotificationCenter.h>
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <CoreFoundation/CFPreferences.h>
 #import <objc/runtime.h>
 #include <time.h>
+#import <AppKit/PDControlDrawing.h>
 
 NSAppearanceName const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSAppearanceName const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
@@ -28,6 +30,9 @@ NSAppearanceName const NSAppearanceNameAccessibilityHighContrastVibrantDark = @"
 
 // the notification macOS posts when the system switches between light and dark
 static NSString *const PDInterfaceThemeChanged = @"AppleInterfaceThemeChangedNotification";
+
+// Settings posts it after writing the accessibility display options
+static NSString *const PDAccessibilityDisplayChanged = @"org.puredarwin.accessibility.display";
 
 static NSAppearance *currentDrawing;
 static NSAppearance *systemAppearance;
@@ -66,6 +71,71 @@ static NSAppearanceName systemAppearanceName(void)
     return dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
 }
 
+// the options in com.apple.universalaccess, where macOS keeps them
+static unsigned readDisplayOptions(void)
+{
+    static const struct { CFStringRef key; unsigned option; } keys[] = {
+        { CFSTR("increaseContrast"), PDDisplayIncreaseContrast },
+        { CFSTR("differentiateWithoutColor"), PDDisplayDifferentiateWithoutColor },
+        { CFSTR("reduceTransparency"), PDDisplayReduceTransparency },
+        { CFSTR("reduceMotion"), PDDisplayReduceMotion },
+        { CFSTR("whiteOnBlack"), PDDisplayInvertColors },
+    };
+    CFStringRef domain = CFSTR("com.apple.universalaccess");
+    unsigned options = 0;
+
+    CFPreferencesAppSynchronize(domain);
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
+    for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        id value = [(id)CFPreferencesCopyAppValue(keys[i].key, domain) autorelease];
+
+        if ([value respondsToSelector:@selector(boolValue)] && [value boolValue])
+            options |= keys[i].option;
+    }
+    if ([[(id)CFPreferencesCopyAppValue(CFSTR("AppleKeyboardUIMode"), kCFPreferencesAnyApplication) autorelease] intValue] & 2)
+        options |= PDKeyboardNavigation;
+    // what shows through is the first thing in the way of contrast
+    if (options & PDDisplayIncreaseContrast)
+        options |= PDDisplayReduceTransparency;
+    return options;
+}
+
+__attribute__((visibility("hidden")))
+@interface PDDisplayOptionsWatch : NSObject
+@end
+
+static unsigned displayOptions;
+static void redisplayWindows(NSApplication *app);
+
+BOOL PDDisplayOption(unsigned option)
+{
+    static dispatch_once_t once;
+
+    dispatch_once(&once, ^{
+        displayOptions = readDisplayOptions();
+        [[NSDistributedNotificationCenter defaultCenter] addObserver:[PDDisplayOptionsWatch class] selector:@selector(changed:)
+                                                                name:PDAccessibilityDisplayChanged object:nil];
+    });
+    return (displayOptions & option) != 0;
+}
+
+@implementation PDDisplayOptionsWatch
+
++ (void)changed:(NSNotification *)note
+{
+    unsigned options = readDisplayOptions(), changed = options ^ displayOptions;
+
+    if (changed == 0)
+        return;
+    displayOptions = options;
+    if (changed != PDKeyboardNavigation)
+        [[[NSWorkspace sharedWorkspace] notificationCenter] postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                                                                          object:[NSWorkspace sharedWorkspace]];
+    redisplayWindows(NSApp);
+}
+
+@end
+
 @implementation NSAppearance
 
 + (NSAppearance *)appearanceNamed:(NSAppearanceName)name
@@ -99,6 +169,11 @@ static NSAppearanceName systemAppearanceName(void)
     NSString *name = [coder allowsKeyedCoding] ? [coder decodeObjectForKey:@"NSAppearanceName"] : nil;
 
     return [self initWithAppearanceNamed:name ?: NSAppearanceNameAqua bundle:nil];
+}
+
++ (BOOL)supportsSecureCoding
+{
+    return YES;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -184,6 +259,17 @@ void _NSAppearanceDrawView(NSView *view, void (^draw)(void))
     currentDrawing = saved;
 }
 
+static void redisplayWindows(NSApplication *app)
+{
+    for (NSWindow *window in [app windows]) {
+        NSView *frame = [[window contentView] superview] ?: [window contentView];
+
+        [frame setNeedsDisplay:YES];
+        for (NSView *view in [frame subviews])
+            [view setNeedsDisplay:YES];
+    }
+}
+
 @implementation NSApplication (NSAppearance)
 
 - (void)_systemAppearanceChanged:(NSNotification *)note
@@ -195,13 +281,7 @@ void _NSAppearanceDrawView(NSView *view, void (^draw)(void))
     [self willChangeValueForKey:@"effectiveAppearance"];
     systemAppearance = next;
     [self didChangeValueForKey:@"effectiveAppearance"];
-    for (NSWindow *window in [self windows]) {
-        NSView *frame = [[window contentView] superview] ?: [window contentView];
-
-        [frame setNeedsDisplay:YES];
-        for (NSView *view in [frame subviews])
-            [view setNeedsDisplay:YES];
-    }
+    redisplayWindows(self);
 }
 
 - (NSAppearance *)appearance
@@ -224,6 +304,8 @@ void _NSAppearanceDrawView(NSView *view, void (^draw)(void))
         return own;
     if (systemAppearance == nil) {
         systemAppearance = [NSAppearance appearanceNamed:systemAppearanceName()];
+        // an app that only listens for the change hears it too
+        (void)PDDisplayOption(0);
         [[NSDistributedNotificationCenter defaultCenter] addObserver:self selector:@selector(_systemAppearanceChanged:)
                                                                 name:PDInterfaceThemeChanged object:nil];
     }

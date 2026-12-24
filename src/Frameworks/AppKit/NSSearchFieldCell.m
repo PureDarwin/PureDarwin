@@ -88,7 +88,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setMaximumRecents:(NSInteger)value {
-   _maximumRecents=value;
+   // a negative number asks for the default
+   _maximumRecents=value<0?10:MIN(value,254);
 }
 
 -(void)setSendsWholeSearchString:(BOOL)flag {

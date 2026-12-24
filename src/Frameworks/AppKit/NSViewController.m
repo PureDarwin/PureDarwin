@@ -4,6 +4,7 @@
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSStoryboard.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 @interface NSStoryboard(private)
@@ -59,10 +60,28 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse) {
     _title=[[coder decodeObjectForKey:@"NSTitle"] copy];
     NSString *bundleIdentifier=[coder decodeObjectForKey:@"NSNibBundleIdentifier"];
     if(bundleIdentifier!=nil)
-     _nibBundle=[NSBundle bundleWithIdentifier:bundleIdentifier];
+     _nibBundle=[[NSBundle bundleWithIdentifier:bundleIdentifier] retain];
    }
 
    return self;
+}
+
+// a child can outlive its parent, and a view its controller
+-(void)dealloc {
+   for(NSViewController *child in _childViewControllers)
+    child->_parentViewController=nil;
+   if(_view!=nil && PDViewControllerForView(_view)==self)
+    objc_setAssociatedObject(_view,&PDControllerKey,nil,OBJC_ASSOCIATION_ASSIGN);
+   [_childViewControllers release];
+   [_presentations release];
+   [_editors release];
+   [_autounbinder release];
+   [_view release];
+   [_representedObject release];
+   [_title release];
+   [_nibBundle release];
+   [_nibName release];
+   [super dealloc];
 }
 
 -(NSString *)nibName {
@@ -91,6 +110,17 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse) {
 }
 
 -(void)viewWillAppear {
+}
+
+// around the layout of the controller's view
+-(void)viewWillLayout {
+}
+
+-(void)viewDidLayout {
+}
+
+-(void)updateViewConstraints {
+   [[self view] updateConstraints];
 }
 
 -(void)viewDidAppear {
@@ -128,6 +158,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse) {
     objc_setAssociatedObject(_view,&PDControllerKey,nil,OBJC_ASSOCIATION_ASSIGN);
    [_view release];
    [_autounbinder release];
+   _autounbinder=nil;
    _view=value;
    if(_view!=nil)
     objc_setAssociatedObject(_view,&PDControllerKey,self,OBJC_ASSOCIATION_ASSIGN);
@@ -165,17 +196,35 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse) {
    [bundle loadNibFile:path externalNameTable:nameTable withZone:NULL];
 }
 
+// bindings tell the controller which controls are being edited
+-(void)objectDidBeginEditing:editor {
+   if(_editors==nil)
+    _editors=[[NSMutableArray alloc] init];
+   [_editors addObject:editor];
+}
+
+-(void)objectDidEndEditing:editor {
+   [_editors removeObjectIdenticalTo:editor];
+}
+
 -(void)discardEditing {
-   NSUnimplementedMethod();
+   for(id editor in [[_editors copy] autorelease])
+    [editor discardEditing];
 }
 
 -(BOOL)commitEditing {
-   NSUnimplementedMethod();
-   return NO;
+   for(id editor in [[_editors copy] autorelease])
+    if(![editor commitEditing])
+     return NO;
+   return YES;
 }
 
 -(void)commitEditingWithDelegate:delegate didCommitSelector:(SEL)didCommitSelector contextInfo:(void *)contextInfo {
-   NSUnimplementedMethod();
+   BOOL committed=[self commitEditing];
+
+   // the selector is -editor:didCommit:contextInfo:
+   if(delegate!=nil && didCommitSelector!=NULL)
+    ((void (*)(id,SEL,id,BOOL,void *))objc_msgSend)(delegate,didCommitSelector,self,committed,contextInfo);
 }
 
 @end
@@ -206,7 +255,8 @@ static char NSWindowContentViewControllerKey;
    objc_setAssociatedObject(self,&NSWindowContentViewControllerKey,controller,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
    if(view==nil)
     return;
-   [self setContentSize:[view frame].size];
+   NSSize size=[controller preferredContentSize];
+   [self setContentSize:size.width>0 && size.height>0?size:[view frame].size];
    [self setContentView:view];
 }
 

@@ -31,6 +31,11 @@ typedef enum : NSInteger {
     NSColorRenderingIntentSaturation = kCGRenderingIntentSaturation,
 } NSColorRenderingIntent;
 
+APPKIT_EXPORT NSString *const NSGraphicsContextDestinationAttributeName;
+APPKIT_EXPORT NSString *const NSGraphicsContextRepresentationFormatAttributeName;
+APPKIT_EXPORT NSString *const NSGraphicsContextPSFormat;
+APPKIT_EXPORT NSString *const NSGraphicsContextPDFFormat;
+
 @interface NSGraphicsContext : NSObject {
     CGContextRef _graphicsPort;
     CIContext *_ciContext;
@@ -43,7 +48,12 @@ typedef enum : NSInteger {
     NSColorRenderingIntent _renderingIntent;
     NSCompositingOperation _compOperation;
     NSPoint _patternPhase;
+    NSDictionary *_attributes;
 }
+
+// the destination is a window or a bitmap image rep, nil for anything else
++ (nullable NSGraphicsContext *)graphicsContextWithAttributes:(NSDictionary<NSString *, id> *)attributes;
+@property(nullable, readonly, copy) NSDictionary<NSString *, id> *attributes;
 
 + (NSGraphicsContext *)graphicsContextWithWindow:(NSWindow *)window;
 + (NSGraphicsContext *)graphicsContextWithGraphicsPort:(CGContextRef)context flipped:(BOOL)flipped;

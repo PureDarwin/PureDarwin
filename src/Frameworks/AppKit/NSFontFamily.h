@@ -29,6 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSFontTypeface *)typefaceWithName:(NSString *)name;
 - (NSFontTypeface *)typefaceWithTraits:(NSFontTraitMask)traits;
+- (NSFontTypeface *)typefaceWithTraits:(NSFontTraitMask)traits weight:(CGFloat)weight;
 
 - (void)addTypeface:(NSFontTypeface *)typeface;
 - (void)addTypefaces:(NSArray *)typefaces;

@@ -483,6 +483,8 @@ partRect.size.width = __partSize.width;                              \
     NSPoint firstLocation,point=[event locationInWindow];
     NSInteger initialSelectedIndex = _selectedIndex;
     firstLocation = point;
+    // opened from the keyboard, the pointer has no say until it moves
+    _keyboardUIState = [event type] == NSKeyDown ? KEYBOARD_ACTIVE : KEYBOARD_INACTIVE;
 
     // Make sure we get mouse moved events, too, so we can respond apporpiately to
     // click-click actions as well as of click-and-drag
@@ -537,7 +539,7 @@ partRect.size.width = __partSize.width;                              \
                     break;
             }
         }
-        else
+        else if ([event type] == NSMouseMoved || [event type] == NSLeftMouseDragged || [event type] == NSLeftMouseUp)
             _keyboardUIState = KEYBOARD_INACTIVE;
 
         if ([event type] == NSAppKitDefined) {
@@ -570,7 +572,7 @@ partRect.size.width = __partSize.width;                              \
                 if(change)
                     [[self window] setFrameOrigin:origin];
             }
-        } else {
+        } else if (_keyboardUIState == KEYBOARD_INACTIVE) {
             [self updateSelectedIndex:-1];
         }
         // Convert the global point to view coordinates
@@ -683,6 +685,11 @@ partRect.size.width = __partSize.width;                              \
 
 - (void)insertText:(id)aString {
 
+        // Space takes the item, no title starts with one
+        if ([aString isEqual:@" "]) {
+                [self insertNewline:nil];
+                return;
+        }
         // We're intercepting insertText: so we can do menu navigation by letter
         unichar ch = [aString characterAtIndex: 0];
         NSString *letterString = [[NSString stringWithCharacters: &ch length: 1] uppercaseString];

@@ -50,6 +50,7 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
     BOOL _allowsUserCustomization;
     BOOL _isLoadingConfiguration;
     BOOL _loadDefaultItems;
+    NSSet *_centeredItemIdentifiers;
 }
 
 - (instancetype)initWithIdentifier:(NSString *)identifier;
@@ -66,6 +67,8 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
 - (BOOL)autosavesConfiguration;
 - (BOOL)allowsUserCustomization;
 - (NSString *)selectedItemIdentifier;
+@property (copy) NSSet *centeredItemIdentifiers;
+@property (nullable, copy) NSString *centeredItemIdentifier;
 
 - (void)setDelegate:(id)delegate;
 - (void)setVisible:(BOOL)flag;

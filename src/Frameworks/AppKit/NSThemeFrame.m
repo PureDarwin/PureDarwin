@@ -26,9 +26,11 @@
 @interface NSWindow (PDTitlebarAccessoryLayout)
 -(void)_layoutTitlebarAccessories;
 -(BOOL)_isTitlebarAccessoryView:(NSView *)view;
+-(CGFloat)_pdBottomAccessoryHeight;
 @end
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSColor.h>
@@ -44,6 +46,7 @@
 #import <AppKit/NSModernAppKit.h>
 #import <AppKit/NSInterfaceTheme.h>
 #import <objc/runtime.h>
+#import <AppKit/PDControlDrawing.h>
 
 // methods this file sends that no header it imports declares, with their implementations' types: a guessed
 // id return mismatches a void or floating point method, which wasm traps and other targets get away with
@@ -74,32 +77,169 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 @interface NSThemeFrame (PDControls)
 -(void)_pdApplyWindowEffects;
 -(void)_drawControlsInContext:(O2Context *)context;
+-(void)_pdDrawButtonKind:(NSUInteger)kind inRect:(NSRect)rect context:(O2Context *)context;
+-(NSRect)_pdLightsRect;
+-(NSRect)_pdLightsMoveRect;
+-(BOOL)_pdHidesLights;
+-(BOOL)_pdWantsControlsOverlay;
+-(void)_pdPlaceButtons;
+-(void)_pdButtonsNeedDisplay;
+-(void)_pdSyncControlsOverlay;
+-(NSRect)_titlebarContainerFrame;
+-(CGFloat)_titlebarHeight;
+-(NSPoint)_closeButtonOrigin;
+-(CGFloat)_minXTitlebarWidgetInset;
+-(void)_pdDrawFrameInContext:(O2Context *)_context onScreen:(BOOL)onScreen;
 -(void)_pdDrawSeparatorInContext:(O2Context *)context edge:(CGFloat)edge;
 @end
 
-// the traffic lights in their own view above a full-size content view, which would cover the frame's drawing
-@interface NSThemeFrameControls : NSView
+// a button is 14 by 16 as on macOS, with the light in the middle of it
+#define BUTTON_PAD_X 1
+#define BUTTON_PAD_Y 2
+
+// the views at the top of a window that apps reach through a window button's superviews, some resize the outer one
+@interface NSTitlebarContainerView : NSView
 @end
 
-@implementation NSThemeFrameControls
+@interface NSTitlebarView : NSView
+@end
+
+@implementation NSTitlebarContainerView
 
 -(BOOL)isOpaque {
    return NO;
 }
 
--(void)drawRect:(NSRect)rect {
-   O2Context *context = [[[self window] graphicsContext] graphicsPort];
-   NSRect frame = [self frame];
+// presses fall through to the frame unless something in here takes them
+-(NSView *)hitTest:(NSPoint)point {
+   NSView *hit = [super hitTest:point];
 
-   O2ContextSaveGState(context);
-   O2ContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
-   [(NSThemeFrame *)[self superview] _drawControlsInContext:context];
-   O2ContextRestoreGState(context);
+   return hit == self ? nil : hit;
 }
 
-// presses go to the frame, which knows the buttons and moves the window from the rest
+@end
+
+@implementation NSTitlebarView
+
+-(BOOL)isOpaque {
+   return NO;
+}
+
+@end
+
+// the title bar view with the standard buttons in it
+@interface NSThemeFrameControls : NSTitlebarView {
+@private
+   NSButton *_buttons[3];
+   // where the frame last put the buttons and the container, an app that moved one is left alone
+   NSRect _placed[3];
+   NSRect _placedBar;
+   BOOL _hosting;
+   BOOL _fullScreen;
+   NSUInteger _mask;
+}
+-(BOOL)hosting;
+-(void)setHosting:(BOOL)hosting;
+-(NSButton *)button:(NSUInteger)kind;
+-(void)setFullScreen:(BOOL)fullScreen;
+-(void)placeButtons:(const NSRect *)frames bar:(NSRect)bar styleMask:(NSUInteger)mask;
+@end
+
+// a standard window button, a real NSButton apps can hide, move and ask for, drawn as the theme's light
+__attribute__((visibility("hidden")))
+@interface NSThemeWindowButton : NSButton {
+@private
+   NSUInteger _pdKind;
+   NSUInteger _pdStyleMask;
+}
+-initWithKind:(NSUInteger)kind styleMask:(NSUInteger)styleMask;
+@end
+
+@implementation NSThemeFrameControls
+
+-(void)dealloc {
+   for(int i = 0; i < 3; i++)
+      [_buttons[i] release];
+   [super dealloc];
+}
+
+// a press on a button is the button's and one between them moves the window, the rest of the bar is the content's or the frame's
+-(NSView *)hitTest:(NSPoint)point {
+   NSThemeFrame *frame = (NSThemeFrame *)[[self superview] superview];
+   NSView *hit = [super hitTest:point];
+
+   if(hit != nil && hit != self && ![hit isKindOfClass:[NSThemeWindowButton class]])
+      return hit;
+   if(!_hosting || [frame _pdHidesLights])
+      return nil;
+   if(hit != self)
+      return hit;
+   return NSPointInRect([frame convertPoint:point fromView:[self superview]], [frame _pdLightsMoveRect]) ? self : nil;
+}
+
 -(void)mouseDown:(NSEvent *)event {
-   [[self superview] mouseDown:event];
+   [[[self superview] superview] mouseDown:event];
+}
+
+-(BOOL)hosting {
+   return _hosting;
+}
+
+-(void)setHosting:(BOOL)hosting {
+   if(hosting == _hosting)
+      return;
+   _hosting = hosting;
+   _mask = 0;
+   for(int i = 0; i < 3; i++) {
+      if(_buttons[i] == nil) {
+         _buttons[i] = [[NSThemeWindowButton alloc] initWithKind:i styleMask:0];
+         [_buttons[i] setEnabled:NO];
+      }
+      if(hosting)
+         [self addSubview:_buttons[i]];
+      else
+         [_buttons[i] removeFromSuperview];
+   }
+}
+
+-(NSButton *)button:(NSUInteger)kind {
+   return _hosting && kind < 3 ? _buttons[kind] : nil;
+}
+
+// only when it changes, an app may hide the container itself
+-(void)setFullScreen:(BOOL)fullScreen {
+   if(fullScreen == _fullScreen)
+      return;
+   _fullScreen = fullScreen;
+   [[self superview] setHidden:fullScreen];
+}
+
+-(void)placeButtons:(const NSRect *)frames bar:(NSRect)bar styleMask:(NSUInteger)mask {
+   NSUInteger needs[3] = { NSClosableWindowMask, NSMiniaturizableWindowMask, NSResizableWindowMask };
+   NSView *container = [self superview];
+   NSRect now = [container frame];
+
+   // a theme's own title strip has no toolbar of the app to fit the buttons into
+   BOOL strip = PDThemeMetric(@"windowTitleStripAlways") > 0;
+
+   // a container an app resized keeps its height and its distance from the top of the window
+   if(strip || NSIsEmptyRect(_placedBar) || NSEqualRects(now, _placedBar))
+      [container setFrame:bar];
+   else
+      [container setFrame:NSMakeRect(NSMinX(now), NSMaxY(bar) - (NSMaxY(_placedBar) - NSMinY(now)), NSWidth(bar), NSHeight(now))];
+   _placedBar = bar;
+
+   for(int i = 0; i < 3; i++) {
+      NSRect want = NSOffsetRect(frames[i], -NSMinX(bar), -NSMinY(bar));
+
+      if([_buttons[i] superview] == self && (strip || NSEqualRects([_buttons[i] frame], _placed[i])))
+         [_buttons[i] setFrame:want];
+      _placed[i] = want;
+      // an app may disable a button too, so only a changed style mask sets it
+      if((mask & needs[i]) != (_mask & needs[i]))
+         [_buttons[i] setEnabled:(mask & needs[i]) != 0];
+   }
+   _mask = mask;
 }
 
 @end
@@ -130,38 +270,6 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 
 @end
 
-// the title bar views apps reach for, empty since the frame draws the title bar itself
-@interface NSTitlebarContainerView : NSView
-@end
-
-@interface NSTitlebarView : NSView
-@end
-
-@implementation NSTitlebarContainerView
-
--(BOOL)isOpaque {
-   return NO;
-}
-
-// presses fall through to the frame unless an app put a control in here
--(NSView *)hitTest:(NSPoint)point {
-   NSView *hit = [super hitTest:point];
-
-   if(hit == self || [hit isKindOfClass:[NSTitlebarView class]])
-      return nil;
-   return hit;
-}
-
-@end
-
-@implementation NSTitlebarView
-
--(BOOL)isOpaque {
-   return NO;
-}
-
-@end
-
 @implementation NSThemeFrame
 
 // all measurements in pixels, the PD theme's values, the frame itself reads the current theme
@@ -177,6 +285,23 @@ const float NSWindowCornerRadius = 10;
 #define CONTROL_DIAMETER PDThemeMetric(@"windowControlDiameter")
 #define CONTROL_SPACING PDThemeMetric(@"windowControlSpacing")
 #define CONTROL_INSET [self _pdControlInset]
+
+// a theme's windowControlLayout 1 is the NeXT style bar: minimise at the left edge, close at the right, no zoom
+static BOOL _pdEdgeControls(void) {
+    return PDThemeMetric(@"windowControlLayout") == 1;
+}
+
+// the room drawRect: keeps clear for the lights, and 8 on the right
+CGFloat PDThemeFrameWidthForTitle(NSString *title) {
+    CGFloat lights = PDThemeMetric(@"windowControlInset") + 3 * CONTROL_DIAMETER + 2 * CONTROL_SPACING + 12;
+
+    // a button at each end, the title is centred between them
+    if(_pdEdgeControls())
+        lights = 2 * (PDThemeMetric(@"windowControlInset") + CONTROL_DIAMETER + 12);
+    NSFont *font = [NSFont titleBarFontOfSize:PDThemeMetric(@"windowTitleFontSize")];
+
+    return ceil(lights + 8 + [title sizeWithAttributes:[NSDictionary dictionaryWithObject:font forKey:NSFontAttributeName]].width);
+}
 
 // set by the window server on a host compositor that frames windows itself, which then takes a titled
 // window's top NSWindowTitleHeight rows out of the window, so the layout stays the one AppKit computes
@@ -292,15 +417,13 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     static BOOL inRect = NO;
 
     pointer = point;
-    if(NSPointInRect(pointer, controls)) {
+    if(NSPointInRect(pointer, [self _pdLightsRect])) {
         if(!inRect) {
-            [self setNeedsDisplay:YES]; // highlight controls if mouse has gone into them
-            [_controlsView setNeedsDisplay:YES];
+            [self _pdButtonsNeedDisplay]; // highlight controls if mouse has gone into them
             inRect = YES;
         }
     } else if(inRect) { // we left the control zone
-            [self setNeedsDisplay:YES];
-            [_controlsView setNeedsDisplay:YES];
+            [self _pdButtonsNeedDisplay];
             inRect = NO;
     }
 
@@ -367,10 +490,24 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     return PDThemeMetric([self _pdCompactBand] ? @"windowCompactTitleX" : @"windowUnifiedTitleX");
 }
 
+// a theme's windowTitleStripAlways keeps the title bar over a full-size content view too
+static BOOL _pdTitleStripAlways(void) {
+    return PDThemeMetric(@"windowTitleStripAlways") > 0;
+}
+
+// the lights, from the close button's origin, which apps override
 -(void)_layoutControls {
-    CGRect button = NSMakeRect(CONTROL_INSET,
-        _frame.size.height - [self _titleHeight] / 2 - CONTROL_DIAMETER / 2,
-        CONTROL_DIAMETER, CONTROL_DIAMETER);
+    NSPoint origin = [self _closeButtonOrigin];
+    CGRect button = NSMakeRect(origin.x + BUTTON_PAD_X, origin.y + BUTTON_PAD_Y, CONTROL_DIAMETER, CONTROL_DIAMETER);
+
+    if(_pdEdgeControls()) {
+        _miniButtonRect = button;
+        button.origin.x = _frame.size.width - CONTROL_INSET - CONTROL_DIAMETER;
+        _closeButtonRect = button;
+        _zoomButtonRect = NSZeroRect;
+        controls = NSZeroRect;
+        return;
+    }
 
     _closeButtonRect = button;
     button.origin.x += CONTROL_SPACING + CONTROL_DIAMETER;
@@ -391,6 +528,9 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     if(opacity > 0 || dim > 0) {
         CGFloat want = [window isKeyWindow] ? (opacity ?: 1) : (dim ?: (opacity ?: 1));
 
+        if(PDDisplayOption(PDDisplayReduceTransparency))
+            want = 1;
+
         if(fabs([window alphaValue] - want) > 0.01)
             [window setAlphaValue:want];
     }
@@ -400,54 +540,142 @@ static void drawWindowControl(O2Context *context, CGRect rect,
     }
 }
 
--(void)_drawControlsInContext:(O2Context *)_context {
-    NSUInteger mask = [[self window] styleMask];
-
-    // a clear title bar on a window with no actions, an alert, has no lights
-    if([[self window] titlebarAppearsTransparent] && !(mask & (NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask)))
-        return;
-    BOOL hover = NSPointInRect(pointer, controls);
-    BOOL active = [[self window] isKeyWindow];
-    BOOL dark = [[self effectiveAppearance] _isDark];
-    NSString *state = hover ? @"hover" : (active ? nil : @"inactive");
-    NSString *miniState = (mask & NSMiniaturizableWindowMask) ? state : @"disabled";
-    NSString *zoomState = (mask & NSResizableWindowMask) ? state : @"disabled";
-
-    NSRect rects[3] = { _closeButtonRect, _miniButtonRect, _zoomButtonRect };
+// one light: 0 close, 1 minimize, 2 zoom
+static void _pdDrawLight(O2Context *context, NSUInteger i, NSRect rect, NSUInteger mask, BOOL active, BOOL hover, BOOL dark) {
     NSString *parts[3] = { @"windowClose", @"windowMinimize", @"windowZoom" };
-    NSString *states[3] = { state, miniState, zoomState };
     O2Image *plain[3] = { wsClose, wsMini, wsZoom };
     O2Image *lit[3] = { wsCloseHover, wsMiniHover, wsZoomUp };
     CGFloat tint[3][3] = { { 0.99, 0.36, 0.34 }, { 1.00, 0.74, 0.20 }, { 0.16, 0.79, 0.25 } };
     int glyphs[3] = { kControlGlyphClose, kControlGlyphMini, kControlGlyphZoom };
     NSUInteger needs[3] = { 0, NSMiniaturizableWindowMask, NSResizableWindowMask };
+    NSString *state = hover ? @"hover" : (active ? nil : @"inactive");
+
+    if(i > 2)
+        return;
+    // a theme draws each light it has, the others stay PD's
+    if(PDThemeDrawPart(parts[i], (needs[i] && !(mask & needs[i])) ? @"disabled" : state, rect, NO, dark))
+        return;
+    // inactive windows draw flat grey lights until the pointer is over them, as on macOS
+    if(!active && !hover)
+        drawWindowControl(context, rect, 0.80, 0.80, 0.80, kControlGlyphNone);
+    else if(wsClose != nil)
+        [context drawImage:hover ? lit[i] : plain[i] inRect:rect];
+    else
+        drawWindowControl(context, rect, tint[i][0], tint[i][1], tint[i][2], hover ? glyphs[i] : kControlGlyphNone);
+    // a window without the action keeps that light flat grey even when key
+    if(needs[i] && !(mask & needs[i]))
+        drawWindowControl(context, rect, 0.82, 0.82, 0.82, kControlGlyphNone);
+}
+
+// a clear title bar on a window with no actions, an alert, has no lights
+-(BOOL)_pdHidesLights {
+    NSUInteger mask = [[self window] styleMask];
+
+    return [[self window] titlebarAppearsTransparent] && !(mask & (NSClosableWindowMask | NSMiniaturizableWindowMask | NSResizableWindowMask));
+}
+
+-(BOOL)_pdLightsHover {
+    return NSPointInRect(pointer, [_controlsView window] != nil ? [self _pdLightsRect] : controls);
+}
+
+// the lights at the frame's own places, for a frame drawn offscreen (pddecor) that has no buttons on screen
+-(void)_drawControlsInContext:(O2Context *)_context {
+    NSRect rects[3] = { _closeButtonRect, _miniButtonRect, _zoomButtonRect };
+
+    if([self _pdHidesLights])
+        return;
+    // an empty rect is a button the theme's layout leaves out
+    for(int i = 0; i < 3; i++)
+        if(!NSIsEmptyRect(rects[i]))
+            _pdDrawLight(_context, i, rects[i], [[self window] styleMask], [[self window] isKeyWindow], [self _pdLightsHover],
+                [[self effectiveAppearance] _isDark]);
+}
+
+-(void)_pdDrawButtonKind:(NSUInteger)kind inRect:(NSRect)rect context:(O2Context *)context {
+    if([self _pdHidesLights])
+        return;
+    // buttons at the bar's ends only change while pressed, the lights do as the pointer comes near
+    BOOL lit = _pdEdgeControls() ? [[[(NSThemeFrameControls *)_controlsView button:kind] cell] isHighlighted] : [self _pdLightsHover];
+
+    _pdDrawLight(context, kind, rect, [[self window] styleMask], [[self window] isKeyWindow], lit,
+        [[self effectiveAppearance] _isDark]);
+}
+
+// the shown buttons, wherever an app put them, they light up together while the pointer is over any one
+-(NSRect)_pdLightsRect {
+    NSRect r = NSZeroRect;
 
     for(int i = 0; i < 3; i++) {
-        // a theme draws each light it has, the others stay PD's
-        if(PDThemeDrawPart(parts[i], states[i], rects[i], NO, dark))
-            continue;
-        // inactive windows draw flat grey lights until the pointer is over them, as on macOS
-        if(!active && !hover)
-            drawWindowControl(_context, rects[i], 0.80, 0.80, 0.80, kControlGlyphNone);
-        else if(wsClose != nil)
-            [_context drawImage:hover ? lit[i] : plain[i] inRect:rects[i]];
-        else
-            drawWindowControl(_context, rects[i], tint[i][0], tint[i][1], tint[i][2], hover ? glyphs[i] : kControlGlyphNone);
-        // a window without the action keeps that light flat grey even when key
-        if(needs[i] && !(mask & needs[i]))
-            drawWindowControl(_context, rects[i], 0.82, 0.82, 0.82, kControlGlyphNone);
+        NSButton *b = [(NSThemeFrameControls *)_controlsView button:i];
+
+        if([b window] != nil && ![b isHiddenOrHasHiddenAncestor])
+            r = NSUnionRect(r, [self convertRect:[b bounds] fromView:b]);
     }
+    return NSIntersectionRect(r, [self bounds]);
+}
+
+// around the buttons, up to the window's corner, where a press moves the window
+-(NSRect)_pdLightsMoveRect {
+    NSRect r = [self _pdLightsRect];
+    CGFloat bottom = MIN(NSMinY(r), NSMinY([self _titlebarContainerFrame]));
+
+    // between buttons at the bar's ends the frame itself takes the press
+    if(NSIsEmptyRect(r) || _pdEdgeControls())
+        return NSZeroRect;
+    return NSMakeRect(0, bottom, NSMaxX(r) + MIN(NSMinX(r), CONTROL_INSET), NSMaxY([self bounds]) - bottom);
+}
+
+-(void)_pdButtonsNeedDisplay {
+    for(int i = 0; i < 3; i++)
+        [[(NSThemeFrameControls *)_controlsView button:i] setNeedsDisplay:YES];
+}
+
+// the buttons go over any titled window AppKit draws itself, the host compositor's title bars have their own
+-(BOOL)_pdWantsControlsOverlay {
+    NSWindow *window = [self window];
+
+    return window != nil && ([window styleMask] & NSTitledWindowMask) && !_pdServerDecorated(window)
+        && _borderType != NSWindowSheetBorderType && ![window isSheet];
+}
+
+-(void)_pdPlaceButtons {
+    NSRect lights[3];
+
+    [self _layoutControls];
+    lights[0] = NSInsetRect(_closeButtonRect, -BUTTON_PAD_X, -BUTTON_PAD_Y);
+    lights[1] = NSInsetRect(_miniButtonRect, -BUTTON_PAD_X, -BUTTON_PAD_Y);
+    // a button the layout leaves out stays empty, so it neither draws nor takes a press
+    lights[2] = NSIsEmptyRect(_zoomButtonRect) ? NSZeroRect : NSInsetRect(_zoomButtonRect, -BUTTON_PAD_X, -BUTTON_PAD_Y);
+    [(NSThemeFrameControls *)_controlsView placeButtons:lights bar:[self _titlebarContainerFrame] styleMask:[[self window] styleMask]];
+}
+
+-(NSButton *)_pdStandardButton:(NSUInteger)kind {
+    if([(NSThemeFrameControls *)_controlsView button:kind] == nil)
+        [self _pdSyncControlsOverlay];
+    return [(NSThemeFrameControls *)_controlsView button:kind];
+}
+
++(NSButton *)_pdStandaloneButton:(NSUInteger)kind styleMask:(NSUInteger)styleMask {
+    NSButton *b;
+
+    if(kind > 2)
+        return nil;
+    b = [[[NSThemeWindowButton alloc] initWithKind:kind styleMask:styleMask] autorelease];
+    [b setFrame:NSMakeRect(0, 0, CONTROL_DIAMETER + 2 * BUTTON_PAD_X, CONTROL_DIAMETER + 2 * BUTTON_PAD_Y)];
+    return b;
 }
 
 -(NSRect)_controlsOverlayFrame {
+    // with a button at each end this is the left one's room
+    int buttons = _pdEdgeControls() ? 1 : 3;
+
     return NSMakeRect(0, NSHeight([self bounds]) - [self _titleHeight],
-        2 * CONTROL_INSET + 3 * CONTROL_DIAMETER + 2 * CONTROL_SPACING, [self _titleHeight]);
+        2 * CONTROL_INSET + buttons * CONTROL_DIAMETER + (buttons - 1) * CONTROL_SPACING, [self _titleHeight]);
 }
 
 -(void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_titlebarContainerView release];
-    [_controlsView release];
     [_pdSeparatorView release];
     [super dealloc];
 }
@@ -455,42 +683,34 @@ static void drawWindowControl(O2Context *context, CGRect rect,
 -(NSRect)_titlebarContainerFrame {
     NSRect bounds = [self bounds];
 
-    return NSMakeRect(0, NSMaxY(bounds) - [self _titleHeight], NSWidth(bounds), [self _titleHeight]);
+    return NSMakeRect(0, NSMaxY(bounds) - [self _titlebarHeight], NSWidth(bounds), [self _titlebarHeight]);
 }
 
 -(NSView *)titlebarContainerView {
     if(_titlebarContainerView == nil) {
-        NSView *titlebarView;
-
         _titlebarContainerView = [[NSTitlebarContainerView alloc] initWithFrame:[self _titlebarContainerFrame]];
         [_titlebarContainerView setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
-        titlebarView = [[NSTitlebarView alloc] initWithFrame:[_titlebarContainerView bounds]];
-        [titlebarView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-        [_titlebarContainerView addSubview:titlebarView];
-        [titlebarView release];
-        [self addSubview:_titlebarContainerView];
+        // the container owns it
+        _controlsView = [[NSThemeFrameControls alloc] initWithFrame:[_titlebarContainerView bounds]];
+        [_controlsView setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+        [_titlebarContainerView addSubview:_controlsView];
+        [_controlsView release];
+        [super addSubview:_titlebarContainerView];
     }
     return _titlebarContainerView;
 }
 
 -(NSView *)titlebarView {
-    return [[[self titlebarContainerView] subviews] firstObject];
+    [self titlebarContainerView];
+    return _controlsView;
 }
 
-// the overlay exists only with a full-size content view and always stays the frontmost subview
+// the title bar views always stay the frontmost subviews
 -(void)addSubview:(NSView *)view {
     [super addSubview:view];
-    if(view == _controlsView || view == _pdSeparatorView || !([[self window] styleMask] & NSFullSizeContentViewWindowMask))
+    if(view == _titlebarContainerView || view == _pdSeparatorView || ![self _pdWantsControlsOverlay])
         return;
-    if(_controlsView == nil) {
-        _controlsView = [[NSThemeFrameControls alloc] initWithFrame:[self _controlsOverlayFrame]];
-        [_controlsView setAutoresizingMask:NSViewMinYMargin];
-    } else {
-        [_controlsView retain];
-        [_controlsView removeFromSuperview];
-        [_controlsView autorelease];
-    }
-    [super addSubview:_controlsView];
+    [self _pdSyncControlsOverlay];
     if(_pdSeparatorView != nil)
         [super addSubview:_pdSeparatorView];
 }
@@ -630,11 +850,15 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 }
 
 -(void)drawRect:(NSRect)rect {
-    [self _pdDrawFrameInContext:[[[self window] graphicsContext] graphicsPort]];
+    [self _pdDrawFrameInContext:[[[self window] graphicsContext] graphicsPort] onScreen:YES];
 }
 
 // the frame drawn into any context, so a frame for a window AppKit does not own can be rendered offscreen
 -(void)_pdDrawFrameInContext:(O2Context *)_context {
+    [self _pdDrawFrameInContext:_context onScreen:NO];
+}
+
+-(void)_pdDrawFrameInContext:(O2Context *)_context onScreen:(BOOL)onScreen {
     NSRect bounds = PDContentRectForFrameRectBorder([self bounds],[[self window] styleMask]);
 
     switch(_borderType){
@@ -695,9 +919,9 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 
     NSUInteger style = [window styleMask];
     BOOL fullSize = (style & NSFullSizeContentViewWindowMask) != 0;
-    BOOL clearBar = [window titlebarAppearsTransparent];
+    BOOL clearBar = [window titlebarAppearsTransparent] && !_pdTitleStripAlways();
 
-    [self _layoutControls];
+    [self _pdPlaceButtons];
     [self _pdApplyWindowEffects];
     // a transparent title bar keeps the window's background colour
     BOOL dark = [[self effectiveAppearance] _isDark];
@@ -723,17 +947,33 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         O2ContextRestoreGState(_context);
     }
 
+    // a theme's resize bar under the content, with a grab at each end that resizes the corner too
+    CGFloat edgeTop, edgeLeft, edgeBottom, edgeRight;
+    CGNativeBorderFrameWidthsForStyle(style, &edgeTop, &edgeLeft, &edgeBottom, &edgeRight);
+    if(edgeBottom > 0 && !fullSize) {
+        NSString *barState = [window isKeyWindow] ? nil : @"inactive";
+        CGFloat grab = PDThemeMetric(@"windowResizeGrabWidth");
+
+        PDThemeDrawPart(@"windowResizeBar", barState, NSMakeRect(0, 0, _frame.size.width, edgeBottom), NO, dark);
+        if(grab > 0 && 2 * grab < _frame.size.width) {
+            PDThemeDrawPart(@"windowResizeGrab", barState, NSMakeRect(0, 0, grab, edgeBottom), NO, dark);
+            PDThemeDrawPart(@"windowResizeGrab", barState, NSMakeRect(_frame.size.width - grab, 0, grab, edgeBottom), NO, dark);
+        }
+    }
+
     // separator between the title bar and the content
     [self _pdUpdateSeparator];
     if(!fullSize)
         [self _pdDrawSeparatorInContext:_context edge:_frame.size.height - [self _titleHeight]];
 
-    // over a full-size content view the overlay draws the lights instead
-    if(!fullSize)
+    // on screen the buttons draw the lights, a frame drawn offscreen has only itself
+    if(!fullSize && !(onScreen && [(NSThemeFrameControls *)_controlsView hosting]))
         [self _drawControlsInContext:_context];
 
     BOOL active = [window isKeyWindow];
-    NSString *t = [window titleVisibility] == NSWindowTitleHidden ? nil : [window title];
+    // a theme's strip names the window even where the app shows the title in its content, alerts stay bare
+    BOOL named = [window titleVisibility] != NSWindowTitleHidden || (_pdTitleStripAlways() && ![self _pdHidesLights]);
+    NSString *t = named ? [window title] : nil;
 
     if(t) {
         NSFont *titleFont = [NSFont titleBarFontOfSize:PDThemeMetric(@"windowTitleFontSize")];
@@ -744,7 +984,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         };
         // centred, and cut with an ellipsis where it would reach the lights, mirrored on the right.
         // a window too narrow for that centres the title in the space right of the lights
-        CGFloat left = NSMaxX(_zoomButtonRect) + 12;
+        CGFloat left = NSMaxX(_pdEdgeControls() ? _miniButtonRect : _zoomButtonRect) + 12;
         CGFloat room = _frame.size.width - 2 * left;
         CGFloat start = left;
         if (room < [t sizeWithAttributes:attrs].width) {
@@ -769,7 +1009,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         // the typesetter puts the baseline ceil(ascender) below the rect top, and Inter's
         // glyphs still land 2px under the lights' centre line as measured on PD
         CGFloat mid = _frame.size.height - [self _titleHeight] / 2;
-        CGFloat baseline = round(mid - [titleFont capHeight] / 2) + 2;
+        CGFloat baseline = round(mid - [titleFont capHeight] / 2) + (PDThemeFontName(@"title") != nil ? 0 : 2);
         CGFloat x = floor(_frame.size.width / 2 - size.width / 2);
         if (x < start)
             x = floor(start + (room - size.width) / 2);
@@ -784,24 +1024,20 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
     }
 }
 
-// a window that turns its content full size after it was made gets the lights overlay then, and loses it when it turns back
+// a window that gains a title bar AppKit draws gets the buttons then, and loses them with it
 -(void)_pdSyncControlsOverlay {
-    BOOL fullSize = ([[self window] styleMask] & NSFullSizeContentViewWindowMask) != 0;
+    BOOL wants = [self _pdWantsControlsOverlay];
 
-    if(!fullSize) {
-        [_controlsView removeFromSuperview];
+    if(!wants && _titlebarContainerView == nil)
         return;
-    }
-    if(_controlsView == nil) {
-        _controlsView = [[NSThemeFrameControls alloc] initWithFrame:[self _controlsOverlayFrame]];
-        [_controlsView setAutoresizingMask:NSViewMinYMargin];
-    }
-    [_controlsView setFrame:[self _controlsOverlayFrame]];
-    if([_controlsView superview] != self || [[self subviews] lastObject] != _controlsView) {
-        [_controlsView retain];
-        [_controlsView removeFromSuperview];
-        [super addSubview:_controlsView];
-        [_controlsView release];
+    [self titlebarContainerView];
+    [(NSThemeFrameControls *)_controlsView setHosting:wants];
+    [self _pdPlaceButtons];
+    if([[self subviews] lastObject] != _titlebarContainerView) {
+        [_titlebarContainerView retain];
+        [_titlebarContainerView removeFromSuperview];
+        [super addSubview:_titlebarContainerView];
+        [_titlebarContainerView release];
     }
 }
 
@@ -816,7 +1052,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 
    // the content is the subview holding the window's contentView, views apps add here keep their own masks
    for(NSView *view in _subviews){
-    if(view == _controlsView || view == _pdSeparatorView || view == _titlebarContainerView || view == menuStrip || [[self window] _isTitlebarAccessoryView:view])
+    if(view == _pdSeparatorView || view == _titlebarContainerView || view == menuStrip || [[self window] _isTitlebarAccessoryView:view])
      continue;
     if([view isKindOfClass:[NSToolbarView class]])
      toolbarView=(NSToolbarView *)view;
@@ -858,7 +1094,8 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
      lights=MAX(lights,[self _pdUnifiedTitleX]+ceil([[window title] sizeWithAttributes:@{ NSFontAttributeName : font }].width)+12);
     }
 
-    toolbarFrame=NSMakeRect(lights,top-chrome,NSWidth([self bounds])-lights,chrome);
+    // the close button of a bar with a button at each end keeps its room on the right
+    toolbarFrame=NSMakeRect(lights,top-chrome,NSWidth([self bounds])-lights-(_pdEdgeControls() ? NSWidth([self _controlsOverlayFrame]) : 0),chrome);
    }
    else if(toolbarView!=nil)
     toolbarFrame=NSMakeRect(0,fullSize ? top-chrome : NSMaxY(contentFrame)-(chrome-title),NSWidth([self bounds]),chrome-title);
@@ -867,6 +1104,8 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
    [toolbarView layoutViews];
 
    contentFrame.size.height-=[window _pdToolbarConsumedHeight];
+   if(!fullSize)
+    contentFrame.size.height-=[window _pdBottomAccessoryHeight];
    // the content view hears of the resize as any subview does, so a view that lays itself out in -resizeWithOldSuperviewSize:
    // follows the window, the old size handed to it is the one that grows it by exactly what its frame changes
    NSSize contentOld=[contentView frame].size;
@@ -877,17 +1116,17 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
    for(NSView *view in others)
     [view resizeWithOldSuperviewSize:oldSize];
    BOOL fullScreen = ([[self window] styleMask] & NSFullScreenWindowMask) != 0;
-   [_controlsView setHidden:fullScreen];
-   [_titlebarContainerView setHidden:fullScreen];
+   [(NSThemeFrameControls *)_controlsView setFullScreen:fullScreen];
    [_pdSeparatorView setHidden:fullScreen];
-   [_controlsView setFrame:[self _controlsOverlayFrame]];
-   [_titlebarContainerView setFrame:[self _titlebarContainerFrame]];
+   [self _pdPlaceButtons];
    [[self window] _layoutTitlebarAccessories];
 }
 
 -(void)mouseDown:(NSEvent *)event {
     CGFloat top, left, right, bottom;
     CGNativeBorderFrameWidthsForStyle([[self window] styleMask], &top, &left, &bottom, &right);
+    // a taller title bar, or one with the buttons moved down, is a title bar all the way
+    top = MAX(top, [self _titlebarHeight]);
     NSPoint pos = [event locationInWindow];
 
     // no title bar or buttons in full screen
@@ -898,16 +1137,7 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         return;
     }
 
-    if(([[self window] styleMask] & NSClosableWindowMask) &&
-       NSPointInRect(pos, _closeButtonRect))
-        [[self window] performClose:self];
-    else if(([[self window] styleMask] & NSMiniaturizableWindowMask) &&
-            NSPointInRect(pos, _miniButtonRect))
-        [[self window] performMiniaturize:self];
-    else if(([[self window] styleMask] & NSResizableWindowMask) &&
-            NSPointInRect(pos, _zoomButtonRect))
-        [[self window] performZoom:self];
-    else if(pos.y > (NSMaxY(_frame) - top) && [event clickCount] == 2)
+    if(pos.y > (NSMaxY(_frame) - top) && [event clickCount] == 2)
         [self _titlebarDoubleClicked];
     else if(pos.y > (NSMaxY(_frame) - top)) // in titlebar?
         [[self window] requestMove:event];
@@ -920,13 +1150,24 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
     return [self _titleHeight];
 }
 
+// the bottom left corner of the close button, centred in the title bar's height, in the window's coordinates
 -(NSPoint)_closeButtonOrigin {
-    return _closeButtonRect.origin;
+    return NSMakePoint([self _minXTitlebarWidgetInset],
+        _frame.size.height - [self _titlebarHeight] / 2 - CONTROL_DIAMETER / 2 - BUTTON_PAD_Y);
+}
+
+-(CGFloat)_minXTitlebarWidgetInset {
+    return CONTROL_INSET - BUTTON_PAD_X;
+}
+
+// the three buttons where the frame last laid them out, an empty rect for one the layout leaves out
+-(NSRect)_pdButtonRect:(int)which {
+    [self _layoutControls];
+    return which == 0 ? _closeButtonRect : which == 1 ? _miniButtonRect : _zoomButtonRect;
 }
 
 -(void)_tileTitlebarAndRedisplay:(BOOL)redisplay {
-    [self _layoutControls];
-    [_controlsView setFrame:[self _controlsOverlayFrame]];
+    [self _pdPlaceButtons];
     if(redisplay)
         [self setNeedsDisplay:YES];
 }
@@ -970,6 +1211,81 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
         [window performZoom:self];
     else if([self _shouldMiniaturizeOnDoubleClick] && ([window styleMask] & NSMiniaturizableWindowMask))
         [window performMiniaturize:self];
+}
+
+@end
+
+@implementation NSThemeWindowButton
+
+-initWithKind:(NSUInteger)kind styleMask:(NSUInteger)styleMask {
+   self = [super initWithFrame:NSZeroRect];
+   _pdKind = kind;
+   _pdStyleMask = styleMask;
+   [self setTitle:@""];
+   [self setBordered:NO];
+   [self setButtonType:NSMomentaryChangeButton];
+   [self setTarget:self];
+   [self setAction:@selector(_pdPressed:)];
+   return self;
+}
+
+-(BOOL)isOpaque {
+   return NO;
+}
+
+// a click on an inactive window's light acts at once, as on macOS
+-(BOOL)acceptsFirstMouse:(NSEvent *)event {
+   return YES;
+}
+
+-(BOOL)acceptsFirstResponder {
+   return NO;
+}
+
+-(BOOL)isFlipped {
+   return NO;
+}
+
+-(void)setFrameOrigin:(NSPoint)origin {
+   [super setFrameOrigin:origin];
+   [self setNeedsDisplay:YES];
+}
+
+-(NSThemeFrame *)_pdThemeFrame {
+   NSView *view = [self superview];
+
+   while(view != nil && ![view isKindOfClass:[NSThemeFrame class]])
+      view = [view superview];
+   if(view == nil && [[[self window] _backgroundView] isKindOfClass:[NSThemeFrame class]])
+      view = [[self window] _backgroundView];
+   return (NSThemeFrame *)view;
+}
+
+-(void)drawRect:(NSRect)rect {
+   O2Context *context = [[[self window] graphicsContext] graphicsPort];
+   NSThemeFrame *frame = [self _pdThemeFrame];
+   NSRect light = NSInsetRect([self bounds], BUTTON_PAD_X, BUTTON_PAD_Y);
+
+   if(context == NULL)
+      return;
+   if(frame != nil)
+      [frame _pdDrawButtonKind:_pdKind inRect:light context:context];
+   else
+      _pdDrawLight(context, _pdKind, light, _pdStyleMask, YES, NO, [[self effectiveAppearance] _isDark]);
+}
+
+-(void)_pdPressed:(id)sender {
+   NSWindow *window = [self window];
+   NSUInteger needs[3] = { NSClosableWindowMask, NSMiniaturizableWindowMask, NSResizableWindowMask };
+
+   if(window == nil || _pdKind > 2 || !([window styleMask] & needs[_pdKind]))
+      return;
+   if(_pdKind == 0)
+      [window performClose:self];
+   else if(_pdKind == 1)
+      [window performMiniaturize:self];
+   else
+      [window performZoom:self];
 }
 
 @end

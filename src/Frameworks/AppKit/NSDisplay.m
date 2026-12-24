@@ -53,6 +53,7 @@ static NSRect visibleFrameForFrame(NSRect frame) {
 // id return mismatches a void or floating point method, which wasm traps and other targets get away with
 @interface NSObject (PDDeclaredHere)
 -(int)_drainPipe; // AppKit/NSApplication.m
+-(int)_wakeUp; // AppKit/NSApplication.m
 -(void)_propertiesFromMode:(CGDisplayModeRef)mode colorSpace:(CGColorSpaceRef)cs displayID:(CGDirectDisplayID)displayID; // AppKit/NSScreen.m
 -(NSSelectInputSource *)inputSource; // AppKit/NSApplication.m
 @end
@@ -71,6 +72,10 @@ static void displayReconfigured(CGDirectDisplayID display, CGDisplayChangeSummar
         return;
     [(NSDisplay *)userInfo performSelectorOnMainThread:@selector(_screenParametersChanged) withObject:nil waitUntilDone:NO];
 }
+
+@interface NSDraggingManager (PDWaitingDrags)
+- (void)_pdStartWaitingDrags;
+@end
 
 @implementation NSDisplay
 
@@ -282,6 +287,10 @@ static NSRect frameForDisplay(CGDirectDisplayID display) {
     if(source!=nil)
      [[NSRunLoop currentRunLoop] removeInputSource:source forMode:mode];
 
+    // a drag session begun while the last event was handled takes the ones queued behind it
+    if(dequeue && pthread_main_np())
+     [[NSDraggingManager draggingManager] _pdStartWaitingDrags];
+
     pthread_mutex_lock(&_eventQueueLock);
     // events outside the mask stay queued for a later call, as on macOS
     NSUInteger index=0;
@@ -361,6 +370,8 @@ static NSUInteger lastModifierFlags;
    else
     [_eventQueue addObject:event];
    pthread_mutex_unlock(&_eventQueueLock);
+   // a timer, an observer or another thread may post while the loop waits, which only an input ends
+   [NSApp _wakeUp];
 }
 
 // merges with motion still waiting at the end of the queue: every event is followed by a display, so a view slower

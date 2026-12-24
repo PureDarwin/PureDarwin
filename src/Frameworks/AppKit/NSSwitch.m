@@ -10,6 +10,7 @@
 #import <AppKit/NSColor.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/PDControlDrawing.h>
 
 @implementation NSSwitch
 
@@ -56,6 +57,14 @@
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:11 yRadius:11] fill];
     [[NSColor whiteColor] setFill];
     [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+    PDDrawKeyboardFocus(self);
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if ([[event charactersIgnoringModifiers] isEqualToString:@" "])
+        [self mouseDown:event];
+    else
+        [self interpretKeyEvents:[NSArray arrayWithObject:event]];
 }
 
 @end

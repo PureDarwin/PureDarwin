@@ -9,6 +9,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <dispatch/dispatch.h>
 #include <unistd.h>
+#import <AppKit/NSModernAppKit.h>
+#import <AppKit/NSRunningApplication.h>
+
+extern NSString *const NSWorkspaceApplicationKey;
 #import <sys/param.h>
 #import <mach/mach.h>
 #import <servers/bootstrap.h>
@@ -26,6 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 static void launchTrace(const char *format,...);
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #import <AppKit/NSWindow-Private.h>
 #import "NSWindowMenuBar.h"
 #import <AppKit/NSPanel.h>
@@ -50,6 +55,9 @@ static void launchTrace(const char *format,...);
 #import <AppKit/NSSystemInfoPanel.h>
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSWorkspace.h>
+#import <CoreServices/AppleEvents.h>
+#import <CoreServices/OpenItems.h>
+#import <Foundation/NSAppleEventManager.h>
 #import <AppKit/NSDockTile.h>
 #import <CoreGraphics/CGWindow.h>
 #import <AppKit/NSRaise.h>
@@ -240,6 +248,15 @@ static void _NSApplicationWebPump(void) {
 @implementation NSApplication
 
 NSApplication *NSApp=nil;
+
+// what LaunchServices started this app with through a pipe. Read early, so that no child of the app inherits it
+static NSArray *launchItems(void) {
+   static NSArray *items;
+   static dispatch_once_t once;
+
+   dispatch_once(&once,^{ items=(NSArray *)_LSCopyLaunchItems(); });
+   return items;
+}
 
 +(NSApplication *)sharedApplication {
 
@@ -716,9 +733,8 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
     }
 }
 
-/* Each event notification is 2 chars. Don't read more! */
 -(int)_drainPipe {
-    char junk[2];
+    char junk[512]; // every wake-up so far, the events themselves wait in the queue
     fd_set fds;
     struct timeval tv = {0};
 
@@ -731,13 +747,17 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
 }
 
 -(int)_wakeUp {
-    return(write(_machEventPipe[1], "\n", 2));
+    // a full pipe wakes the loop as well, and must not block the thread that would drain it
+    if(write(_machEventPipe[1], "\n", 1) < 0 && errno != EAGAIN)
+        return -1;
+    return 0;
 }
 
 -init {
     if(NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp=[self retain];
+    launchItems();
 
     // TransformProcessType asked for a policy before this object existed, and does not make it itself
     {
@@ -752,6 +772,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
         NSLog(@"pipe: %s", strerror(errno));
         exit(-1);
     }
+    fcntl(_machEventPipe[1], F_SETFL, O_NONBLOCK);
     _inputSource = [[NSSelectInputSource socketInputSourceWithSocket:
             [[NSSocket_bsd socketWithDescriptor:_machEventPipe[0]] retain]] retain];
     [_inputSource setSelectEventMask:NSSelectReadEvent];
@@ -1042,6 +1063,18 @@ static int _numberMenuCopy(NSMenu *menu, int tag) {
     return tag;
 }
 
+// what the menu bar calls this app: the name given to CPSSetProcessName, then the bundle's, then the executable's
+static NSString *pdApplicationName(void)
+{
+    char **given = (char **)dlsym(RTLD_DEFAULT, "PDCGProcessName");
+    NSString *name = given != NULL && *given != NULL ? [NSString stringWithUTF8String:*given]
+                                                     : [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
+
+    if (![name isKindOfClass:[NSString class]] || [name length] == 0)
+        name = [[NSProcessInfo processInfo] processName];
+    return name;
+}
+
 -(void)setMainMenu:(NSMenu *)menu {
    NSInteger i,count=[_windows count];
 
@@ -1063,10 +1096,8 @@ static int _numberMenuCopy(NSMenu *menu, int tag) {
    }
    // macOS shows the app menu under the application's name whatever the nib calls it, some nibs store a placeholder
    if([_mainMenu numberOfItems]>0) {
-     NSString *appName=[[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
+     NSString *appName=pdApplicationName();
 
-     if(![appName isKindOfClass:[NSString class]] || [appName length]==0)
-       appName=[[NSProcessInfo processInfo] processName];
      [[_mainMenu itemAtIndex:0] setTitle:appName];
      [[[_mainMenu itemAtIndex:0] submenu] setTitle:appName];
    }
@@ -1257,12 +1288,10 @@ static NSWindow *serverFocusWindow;
     // as on macOS the first menu is shown under the application's name whatever its title, Qt titles it "Apple"
     NSArray *topItems = [menuData objectForKey:@"items"];
     if ([topItems count] > 0) {
-        NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
+        NSString *name = pdApplicationName();
         NSMutableArray *items = [[topItems mutableCopy] autorelease];
         NSMutableDictionary *first = [[[items objectAtIndex:0] mutableCopy] autorelease];
 
-        if ([name length] == 0)
-            name = [[NSProcessInfo processInfo] processName];
         [first setObject:name forKey:@"title"];
         [items replaceObjectAtIndex:0 withObject:first];
         menuData = [NSDictionary dictionaryWithObjectsAndKeys:[menuData objectForKey:@"title"], @"title", items, @"items", nil];
@@ -1301,6 +1330,13 @@ static NSWindow *serverFocusWindow;
         pdMenuNeedsPublish = NO;
         [self _pdSendPendingActivation];
     }
+}
+
+// CPSSetProcessName was called with the menu bar already up
+- (void)_pdProcessNameChanged {
+    if ([_mainMenu numberOfItems] > 0)
+        [[_mainMenu itemAtIndex:0] setTitle:pdApplicationName()];
+    pdMenuNeedsPublish = YES;
 }
 
 // an item title, state or enabled flag changed, the menu bar gets the menu again
@@ -1594,25 +1630,36 @@ static BOOL pdIsAppWindow(NSWindow *window)
  * This function is recursive.
  */
 
--(void)_menuEnumerateAndChange:(NSMenu *)menu {
-    NSArray *items = [menu itemArray];
-    [menu setDelegate:nil];
-    for(int i = 0; i < [items count]; ++i) {
-        NSMenuItem *item = [[items objectAtIndex:i] copy];
-        [item setTarget:nil];
-        [menu removeItemAtIndex:i];
-        [menu insertItem:item atIndex:i];
+// The menu bar gets plain menus with what it draws. Copying an app's own subclasses is not safe: their -dealloc may
+// rely on state that only the app's initializer sets up, as in GTK
+static NSMenu *_plainMenu(NSMenu *menu) {
+    NSMenu *plain = [[[NSMenu alloc] initWithTitle:[menu title]] autorelease];
+
+    [plain setAutoenablesItems:[menu autoenablesItems]];
+    [plain setValue:[menu valueForKey:@"name"] forKey:@"name"];
+    for(NSMenuItem *item in [menu itemArray]) {
+        if([item isSeparatorItem]) {
+            [plain addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+        NSMenuItem *copy = [[NSMenuItem alloc] initWithTitle:[item title] action:[item action] keyEquivalent:[item keyEquivalent]];
+
+        [copy setKeyEquivalentModifierMask:[item keyEquivalentModifierMask]];
+        [copy setImage:[item image]];
+        [copy setHidden:[item isHidden]];
         if([item hasSubmenu])
-            [self _menuEnumerateAndChange:[item submenu]];
+            [copy setSubmenu:_plainMenu([item submenu])];
+        [plain addItem:copy];
+        [copy release];
     }
+    return plain;
 }
 
 -(void)sendMenusToWindowServer {
     if(_mainMenu == nil)
         return;
 
-    NSMenu *menuCopy = [_mainMenu copy];
-    [self _menuEnumerateAndChange:menuCopy];
+    NSMenu *menuCopy = [_plainMenu(_mainMenu) retain];
     _numberMenuCopy(menuCopy, 1);
 
     NSDictionary *dict = [NSDictionary
@@ -1809,53 +1856,168 @@ static BOOL pdIsAppWindow(NSWindow *window)
     [self sendMenusToWindowServer];
 }
 
+// an address of another scheme than file, a path is none
+static NSURL *PDAddressFromItem(NSString *item) {
+   NSURL *url=[item hasPrefix:@"/"]?nil:[NSURL URLWithString:item];
+
+   return ([[url scheme] length]>1 && ![url isFileURL])?url:nil;
+}
+
+// can this app take the items while it runs, the way documented for a Mac: an event handler or a delegate method
+-(BOOL)_takesItems:(NSArray *)items {
+   NSAppleEventManager *events=[NSAppleEventManager sharedAppleEventManager];
+   BOOL urls=[_delegate respondsToSelector:@selector(application:openURLs:)];
+   BOOL files=urls || [events _handlesEventClass:kCoreEventClass andEventID:kAEOpenDocuments] ||
+    [_delegate respondsToSelector:@selector(application:openFiles:)] || [_delegate respondsToSelector:@selector(application:openFile:)];
+
+   // the document controller opens files for an app that names a document class, other types are only a list
+   for(NSDictionary *type in [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"])
+    files=files || [[type objectForKey:@"NSDocumentClass"] length]>0;
+
+   urls=urls || [events _handlesEventClass:kInternetEventClass andEventID:kAEGetURL];
+   for(NSString *item in items)
+    if(!(PDAddressFromItem(item)!=nil?urls:files))
+     return NO;
+   return [items count]>0;
+}
+
+// addresses go to the app's own handler for the event if it has set one, otherwise to application:openURLs:
+-(BOOL)_openAddresses:(NSArray *)urls {
+   NSAppleEventManager *events=[NSAppleEventManager sharedAppleEventManager];
+
+   if([urls count]==0)
+    return NO;
+   if([events _handlesEventClass:kInternetEventClass andEventID:kAEGetURL]){
+    for(NSURL *url in urls){
+     NSAppleEventDescriptor *event=[NSAppleEventDescriptor appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+      targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor] returnID:-1 transactionID:0];
+
+     [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:[url absoluteString]] forKeyword:keyDirectObject];
+     [events dispatchAppleEvent:event withReply:[NSAppleEventDescriptor nullDescriptor]];
+    }
+    return YES;
+   }
+   if([_delegate respondsToSelector:@selector(application:openURLs:)]){
+    [_delegate application:self openURLs:urls];
+    return YES;
+   }
+   return NO;
+}
+
+// files and addresses another program opens with this one while it runs
+-(void)_openItems:(NSArray *)items {
+   NSAppleEventManager *events=[NSAppleEventManager sharedAppleEventManager];
+   NSMutableArray *addresses=[NSMutableArray array],*files=[NSMutableArray array];
+
+   for(NSString *item in items){
+    NSURL *url=PDAddressFromItem(item);
+
+    if(url!=nil)
+     [addresses addObject:url];
+    else
+     [files addObject:item];
+   }
+   if(_isHidden)
+    [self unhide:nil];
+   [self activateIgnoringOtherApps:YES];
+   [self _raiseVisibleWindows];
+   [self _openAddresses:addresses];
+   if([files count]==0)
+    return;
+   if([events _handlesEventClass:kCoreEventClass andEventID:kAEOpenDocuments]){
+    NSAppleEventDescriptor *list=[NSAppleEventDescriptor listDescriptor];
+    NSAppleEventDescriptor *event=[NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEOpenDocuments
+     targetDescriptor:[NSAppleEventDescriptor currentProcessDescriptor] returnID:-1 transactionID:0];
+
+    for(NSString *file in files)
+     [list insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:[NSURL fileURLWithPath:file]] atIndex:0];
+    [event setParamDescriptor:list forKeyword:keyDirectObject];
+    [events dispatchAppleEvent:event withReply:[NSAppleEventDescriptor nullDescriptor]];
+   } else if([_delegate respondsToSelector:@selector(application:openURLs:)]){
+    NSMutableArray *urls=[NSMutableArray array];
+
+    for(NSString *file in files)
+     [urls addObject:[NSURL fileURLWithPath:file]];
+    [_delegate application:self openURLs:urls];
+   } else {
+    [[NSUserDefaults standardUserDefaults] setObject:files forKey:@"NSOpen"];
+    [self openFiles];
+   }
+}
+
+// addresses among the arguments, kept out of the defaults since those can reach the disk
+static NSArray *argumentAddresses;
+
 -(BOOL)openFiles
 {
+   static BOOL launched;
    BOOL opened = NO;
-   if(_delegate) {
-      id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
-      NSArray *openFiles = nil;
-      if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
-         openFiles = [NSArray arrayWithObject:nsOpen];
-      } else if ([nsOpen isKindOfClass:[NSArray class]]) {
-         openFiles = nsOpen;
+   NSArray *started = launched ? nil : launchItems(), *arguments = launched ? nil : argumentAddresses;
+   launched = YES;
+   if ([started count] > 0) {
+      // a delegate that takes none of it gets nothing, the log does not say what the address was
+      if ([self _takesItems:started]) {
+         [self _openItems:started];
+         opened = YES;
+      } else {
+         NSLog(@"This app has no handler for the address it was started with, it was not opened");
       }
-      if(getenv("PD_LAUNCH_TRACE"))
-         launchTrace("PD-LAUNCH open files %lu delegate %s openFile %d openFiles %d\n",(unsigned long)[openFiles count],object_getClassName(_delegate),
-          [_delegate respondsToSelector:@selector(application:openFile:)],[_delegate respondsToSelector:@selector(application:openFiles:)]);
-      if ([openFiles count] > 0) {
-         // a delegate that takes a list gets it for one file too, application:openFile: is for those that only take one
-         if ([openFiles count] == 1 && ![_delegate respondsToSelector: @selector(application:openFiles:)] &&
-             [_delegate respondsToSelector: @selector(application:openFile:)]) {
-
-            if([_delegate application: self openFile: [openFiles lastObject]]) {
-               opened = YES;
-            }
-         } else {
-            if ([_delegate respondsToSelector: @selector(application:openFiles:)]) {
-               [_delegate application: self openFiles: openFiles];
-               opened = YES;
-
-            } else if ([_delegate respondsToSelector: @selector(application:openFile:)]) {
-               for (NSString *aFile in openFiles) {
-                  opened |= [_delegate application: self openFile: aFile];
-               }
-            }
-         }
-         // files the delegate does not take go to the document controller, as on macOS
-         if (!opened && [[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"] count] > 0) {
-            NSDocumentController *controller = [NSDocumentController sharedDocumentController];
-            for (NSString *aFile in openFiles) {
-               NSError *error = nil;
-               id doc = [controller openDocumentWithContentsOfURL:[NSURL fileURLWithPath:aFile] display:YES error:&error];
-               if(getenv("PD_LAUNCH_TRACE"))
-                  launchTrace("PD-LAUNCH document controller opened %s: %s\n",[aFile fileSystemRepresentation],doc ? object_getClassName(doc) : [[error description] UTF8String] ?: "nil");
-               opened |= doc != nil;
-            }
-         }
-      }
-      [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
    }
+   // an app without a delegate still has its document controller
+   id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
+   NSArray *openFiles = nil;
+   if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
+      openFiles = [NSArray arrayWithObject:nsOpen];
+   } else if ([nsOpen isKindOfClass:[NSArray class]]) {
+      openFiles = nsOpen;
+   }
+   if ([arguments count] > 0)
+      openFiles = [arguments arrayByAddingObjectsFromArray:openFiles ?: [NSArray array]];
+   // the addresses the app was started with, one that no handler takes stays in the list as before
+   NSMutableArray *addresses = [NSMutableArray array], *others = [NSMutableArray array];
+   for (NSString *item in openFiles) {
+      NSURL *url = PDAddressFromItem(item);
+      [url != nil ? addresses : others addObject:url != nil ? (id)url : item];
+   }
+   if ([self _openAddresses:addresses]) {
+      opened = YES;
+      openFiles = others;
+   }
+   if(getenv("PD_LAUNCH_TRACE"))
+      launchTrace("PD-LAUNCH open files %lu delegate %s openFile %d openFiles %d\n",(unsigned long)[openFiles count],object_getClassName(_delegate),
+       [_delegate respondsToSelector:@selector(application:openFile:)],[_delegate respondsToSelector:@selector(application:openFiles:)]);
+   if ([openFiles count] > 0) {
+      // a delegate that takes a list gets it for one file too, application:openFile: is for those that only take one
+      if ([openFiles count] == 1 && ![_delegate respondsToSelector: @selector(application:openFiles:)] &&
+          [_delegate respondsToSelector: @selector(application:openFile:)]) {
+
+         if([_delegate application: self openFile: [openFiles lastObject]]) {
+            opened = YES;
+         }
+      } else {
+         if ([_delegate respondsToSelector: @selector(application:openFiles:)]) {
+            [_delegate application: self openFiles: openFiles];
+            opened = YES;
+
+         } else if ([_delegate respondsToSelector: @selector(application:openFile:)]) {
+            for (NSString *aFile in openFiles) {
+               opened |= [_delegate application: self openFile: aFile];
+            }
+         }
+      }
+      // files the delegate does not take go to the document controller, as on macOS
+      if (!opened && [[[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"] count] > 0) {
+         NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+         for (NSString *aFile in openFiles) {
+            NSError *error = nil;
+            id doc = [controller openDocumentWithContentsOfURL:[NSURL fileURLWithPath:aFile] display:YES error:&error];
+            if(getenv("PD_LAUNCH_TRACE"))
+               launchTrace("PD-LAUNCH document controller opened %s: %s\n",[aFile fileSystemRepresentation],doc ? object_getClassName(doc) : [[error description] UTF8String] ?: "nil");
+            opened |= doc != nil;
+         }
+      }
+   }
+   [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
    return opened;
 }
 
@@ -2288,9 +2450,23 @@ static void dumpViewTree(NSView *view,int depth){
    return [nextEvent autorelease];
 }
 
-// the NSApplicationOcclusionStateVisible state: a running app always has its windows on the one screen
+// NSApplicationOcclusionStateVisible while any window is visible
 -(NSUInteger)occlusionState {
-   return 1 << 1;
+   for(NSWindow *window in _windows)
+    if([window occlusionState]&NSWindowOcclusionStateVisible)
+     return 1 << 1;
+   return 0;
+}
+
+// a window became visible or stopped being so, which may change the state of the whole app
+-(void)_pdUpdateOcclusionState {
+   static NSUInteger last;
+   NSUInteger state=[self occlusionState];
+
+   if(state==last)
+    return;
+   last=state;
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidChangeOcclusionStateNotification object:self];
 }
 
 -(NSEvent *)currentEvent {
@@ -2488,6 +2664,17 @@ static id PDSupplementalTarget(id responder,SEL action,id sender) {
    [[NSNotificationCenter defaultCenter]
        postNotificationName:NSApplicationDidBecomeActiveNotification
                      object:self];
+}
+
+-(void)activate {
+   [self activateIgnoringOtherApps:NO];
+}
+
+// any app may activate itself here, so there is nothing to give up first
+-(void)yieldActivationToApplication:(NSRunningApplication *)application {
+}
+
+-(void)yieldActivationToApplicationWithBundleIdentifier:(NSString *)bundleIdentifier {
 }
 
 static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationPolicyRegular;
@@ -2777,6 +2964,8 @@ static NSArray *orderBeforeHiding;
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationWillHideNotification object:self];
         [_windows makeObjectsPerformSelector:@selector(_forcedHideForDeactivation)];//do no use orderOut here ist causes the application to quit if no window is visible
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidHideNotification object:self];
+        [[[NSWorkspace sharedWorkspace] notificationCenter] postNotificationName:NSWorkspaceDidHideApplicationNotification object:[NSWorkspace sharedWorkspace]
+            userInfo:@{ NSWorkspaceApplicationKey : [NSRunningApplication currentApplication] }];
     }
     _isHidden=YES;
 
@@ -2799,6 +2988,22 @@ static const char *kReopenNotification="org.puredarwin.appkit.reopen";
 // the state is the pid the Dock asks to quit, as if its Quit item was picked
 static const char *kQuitNotification="org.puredarwin.appkit.quit";
 
+// LaunchServices asks whether this app takes the items, then sends them. They are opened after the answer, so the sender
+// does not wait for the app
+static Boolean takesItems(CFArrayRef items) {
+   NSAutoreleasePool *pool=[NSAutoreleasePool new];
+   BOOL takes=[NSApp _takesItems:(NSArray *)items];
+
+   [pool release];
+   return takes;
+}
+
+static void openItems(CFArrayRef items) {
+   NSArray *list=(NSArray *)items; // as an object, so the block keeps it
+
+   dispatch_async(dispatch_get_main_queue(),^{ [NSApp _openItems:list]; });
+}
+
 -(void)_listenForOtherApplications {
    static BOOL listening;
    int token;
@@ -2806,6 +3011,7 @@ static const char *kQuitNotification="org.puredarwin.appkit.quit";
    if(listening)
     return;
    listening=YES;
+   _LSListenForItems(takesItems,openItems,(CFStringRef)NSModalPanelRunLoopMode);
    notify_register_dispatch(kHideOthersNotification,&token,dispatch_get_main_queue(),^(int t){
     uint64_t sender=0;
 
@@ -2863,6 +3069,8 @@ static const char *kQuitNotification="org.puredarwin.appkit.quit";
         orderBeforeHiding=nil;
         [_windows makeObjectsPerformSelector:@selector(_showForActivation)];//only shows previously hidden windows
         [[NSNotificationCenter defaultCenter]postNotificationName:NSApplicationDidUnhideNotification object:self];
+        [[[NSWorkspace sharedWorkspace] notificationCenter] postNotificationName:NSWorkspaceDidUnhideApplicationNotification object:[NSWorkspace sharedWorkspace]
+            userInfo:@{ NSWorkspaceApplicationKey : [NSRunningApplication currentApplication] }];
     }
     _isHidden=NO;
 }
@@ -3178,16 +3386,18 @@ int NSApplicationMain(int argc, const char *argv[]) {
     NSString *nibFile=[[bundle infoDictionary] objectForKey:@"NSMainNibFile"];
 
     if (argc > 1) {
-        NSMutableArray *arguments = [NSMutableArray arrayWithCapacity:argc-1];
+        NSMutableArray *arguments = [NSMutableArray arrayWithCapacity:argc-1], *addresses = [NSMutableArray array];
         for (int i = 1; i < argc; i++)
-            if (argv[i][0] != '-')
-                [arguments addObject:[NSString stringWithUTF8String:argv[i]]];
-            else if (argv[i][1] == '-' && argv[i][2] == '\0')
+            if (argv[i][0] != '-') {
+                NSString *item = [NSString stringWithUTF8String:argv[i]];
+                [PDAddressFromItem(item) != nil ? addresses : arguments addObject:item];
+            } else if (argv[i][1] == '-' && argv[i][2] == '\0')
                 break;
             else // (argv[i][0] == '-' && argv[i] != "--")
                 if (*(int64_t *)argv[i] != *(int64_t *)"-NSOpen")
                     i++;
 
+        argumentAddresses = [addresses copy];
         if (argc = [arguments count])
             [[NSUserDefaults standardUserDefaults] setObject:((argc == 1) ? [arguments lastObject] : arguments) forKey:@"NSOpen"];
     }

@@ -51,6 +51,7 @@ APPKIT_EXPORT const NSFontWeight NSFontWeightHeavy NS_SWIFT_NAME(NSFont.Weight.h
 APPKIT_EXPORT const NSFontWeight NSFontWeightBlack NS_SWIFT_NAME(NSFont.Weight.black);
 
 APPKIT_EXPORT NSString *const NSFontSetChangedNotification;
+APPKIT_EXPORT NSString *const NSAntialiasThresholdChangedNotification;
 APPKIT_EXPORT NSString *const NSFontWidthTrait;
 APPKIT_EXPORT NSString *const NSFontSlantTrait;
 

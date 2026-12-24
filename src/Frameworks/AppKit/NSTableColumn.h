@@ -32,6 +32,7 @@ enum {
     BOOL _isEditable;
     NSUInteger _resizingMask;
     NSSortDescriptor *_sortDescriptorPrototype;
+    BOOL _hidden;
 }
 
 - (instancetype)initWithIdentifier:(id)identifier;
@@ -71,6 +72,8 @@ enum {
 - (void)prepareCell:(id)cell inRow:(NSInteger)row;
 - (void)_boundValuesChanged;
 - (void)_sort;
+
+@property(getter=isHidden) BOOL hidden;
 
 @end
 

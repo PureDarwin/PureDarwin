@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontTypeface.h>
+#import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSDisplay.h>
 #import <CoreText/CoreText.h>
@@ -184,15 +185,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSFontTypeface *)typefaceWithTraits:(NSFontTraitMask)traits {
-   NSInteger i,count=[_typefaces count];
+   return [self typefaceWithTraits:traits weight:(traits&NSBoldFontMask) ? NSFontWeightBold : NSFontWeightRegular];
+}
 
-   for(i=0;i<count;i++){
-    NSFontTypeface *typeface=[_typefaces objectAtIndex:i];
-    if([typeface traits]==traits)
-     return typeface;
-   }
+// a family has many faces that are neither bold nor italic, thin to semibold, the nearest weight is the one meant
+-(NSFontTypeface *)typefaceWithTraits:(NSFontTraitMask)traits weight:(CGFloat)weight {
+   NSFontTypeface *best=nil;
 
-   return nil;
+   for(NSFontTypeface *typeface in _typefaces)
+    if([typeface traits]==traits && (best==nil || fabs([typeface weight]-weight)<fabs([best weight]-weight)))
+     best=typeface;
+   return best;
 }
 
 -(void)addTypeface:(NSFontTypeface *)typeface {

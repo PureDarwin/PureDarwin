@@ -249,7 +249,8 @@ static char hasDestructiveActionKey;
    if((modifiers&(NSCommandKeyMask|NSAlternateKeyMask))==([self keyEquivalentModifierMask]&(NSCommandKeyMask|NSAlternateKeyMask))){
     NSString *key=[self keyEquivalent];
 
-    if([key isEqualToString:characters]){
+    // a button without a key does not answer a key press without characters, Control-A for one
+    if([key length]>0 && [key isEqualToString:characters]){
      [self performClick:nil];
      return YES;
     }

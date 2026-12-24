@@ -15,8 +15,7 @@ APPKIT_EXPORT const NSLayoutPriority NSLayoutPriorityDefaultLow;
 
 
 
-// the views' side: constraints a view holds, laid out by a small solver (equalities between edges, sizes and
-// centres of a view and its subviews, required priority only). Views keep their archived frames otherwise
+// the views' side: constraints a view holds, solved together for the whole tree of views before it is shown
 @interface NSView (NSConstraintBasedLayout)
 - (NSArray *)constraints;
 - (void)addConstraint:(NSLayoutConstraint *)constraint;
@@ -26,9 +25,8 @@ APPKIT_EXPORT const NSLayoutPriority NSLayoutPriorityDefaultLow;
 - (BOOL)translatesAutoresizingMaskIntoConstraints;
 - (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)flag;
 - (void)layoutSubtreeIfNeeded;
-- (void)setNeedsLayout:(BOOL)flag;
+@property BOOL needsLayout;
 - (void)_pdLayoutConstraints;
-- (void)_pdLayoutSubtree;
 - (void)_pdScheduleLayout;
 - (void)layout;
 @end

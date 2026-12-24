@@ -39,6 +39,7 @@ typedef enum : NSUInteger {
     NSSize _contentViewMargins;
     BOOL _isTransparent;
     id _customData;
+    NSView *_contentView; // not retained, a subview
 }
 
 - (NSBoxType)boxType;

@@ -1,6 +1,8 @@
 // NSModernAppKit.h - newer API on existing AppKit classes that current applications use
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+#import <AppKit/NSTextView.h>
+#import <AppKit/NSTextField.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSApplication.h>
@@ -86,6 +88,57 @@ APPKIT_EXPORT NSString *const NSImageHintCTM;
 APPKIT_EXPORT NSString *const NSImageHintInterpolation;
 APPKIT_EXPORT NSString *const NSImageHintUserInterfaceLayoutDirection;
 
+APPKIT_EXPORT NSString *const NSTextContentTypeURL;
+APPKIT_EXPORT NSString *const NSTextContentTypeAddressCity;
+APPKIT_EXPORT NSString *const NSTextContentTypeAddressCityAndState;
+APPKIT_EXPORT NSString *const NSTextContentTypeAddressState;
+APPKIT_EXPORT NSString *const NSTextContentTypeBirthdate;
+APPKIT_EXPORT NSString *const NSTextContentTypeBirthdateDay;
+APPKIT_EXPORT NSString *const NSTextContentTypeBirthdateMonth;
+APPKIT_EXPORT NSString *const NSTextContentTypeBirthdateYear;
+APPKIT_EXPORT NSString *const NSTextContentTypeCountryName;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardExpiration;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardExpirationMonth;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardExpirationYear;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardFamilyName;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardGivenName;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardMiddleName;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardName;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardNumber;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardSecurityCode;
+APPKIT_EXPORT NSString *const NSTextContentTypeCreditCardType;
+APPKIT_EXPORT NSString *const NSTextContentTypeDateTime;
+APPKIT_EXPORT NSString *const NSTextContentTypeEmailAddress;
+APPKIT_EXPORT NSString *const NSTextContentTypeFamilyName;
+APPKIT_EXPORT NSString *const NSTextContentTypeFlightNumber;
+APPKIT_EXPORT NSString *const NSTextContentTypeFullStreetAddress;
+APPKIT_EXPORT NSString *const NSTextContentTypeGivenName;
+APPKIT_EXPORT NSString *const NSTextContentTypeJobTitle;
+APPKIT_EXPORT NSString *const NSTextContentTypeLocation;
+APPKIT_EXPORT NSString *const NSTextContentTypeMiddleName;
+APPKIT_EXPORT NSString *const NSTextContentTypeName;
+APPKIT_EXPORT NSString *const NSTextContentTypeNamePrefix;
+APPKIT_EXPORT NSString *const NSTextContentTypeNameSuffix;
+APPKIT_EXPORT NSString *const NSTextContentTypeNewPassword;
+APPKIT_EXPORT NSString *const NSTextContentTypeNickname;
+APPKIT_EXPORT NSString *const NSTextContentTypeOneTimeCode;
+APPKIT_EXPORT NSString *const NSTextContentTypeOrganizationName;
+APPKIT_EXPORT NSString *const NSTextContentTypePassword;
+APPKIT_EXPORT NSString *const NSTextContentTypePostalCode;
+APPKIT_EXPORT NSString *const NSTextContentTypeShipmentTrackingNumber;
+APPKIT_EXPORT NSString *const NSTextContentTypeStreetAddressLine1;
+APPKIT_EXPORT NSString *const NSTextContentTypeStreetAddressLine2;
+APPKIT_EXPORT NSString *const NSTextContentTypeSublocality;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneNumber;
+APPKIT_EXPORT NSString *const NSTextContentTypeUsername;
+APPKIT_EXPORT NSString *const NSContentObjectBinding;
+APPKIT_EXPORT NSString *const NSTextEncodingNameDocumentOption;
+APPKIT_EXPORT NSString *const NSPasteboardNameFont;
+APPKIT_EXPORT NSString *const NSPasteboardNameRuler;
+APPKIT_EXPORT NSString *const NSWorkspaceDidHideApplicationNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidUnhideApplicationNotification;
+APPKIT_EXPORT NSString *const NSApplicationDidChangeOcclusionStateNotification;
+
 @interface NSColor (ModernColorSpaces)
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
@@ -123,6 +176,7 @@ APPKIT_EXPORT NSString *const NSImageHintUserInterfaceLayoutDirection;
 
 @interface NSView (ModernView)
 @property(readonly) NSEdgeInsets safeAreaInsets;
+@property(readonly) NSRect safeAreaRect;
 @property(copy) NSString *accessibilityLabel;
 @property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 @end
@@ -170,6 +224,7 @@ APPKIT_EXPORT NSString *const NSImageHintUserInterfaceLayoutDirection;
 @end
 
 @interface NSTextField (ModernTextField)
+@property CGFloat preferredMaxLayoutWidth;
 + (instancetype)textFieldWithString:(NSString *)stringValue;
 + (instancetype)labelWithString:(NSString *)stringValue;
 + (instancetype)wrappingLabelWithString:(NSString *)stringValue;
@@ -355,6 +410,11 @@ typedef NS_OPTIONS(NSUInteger, NSWindowListOptions) {
 - (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (NSSize)intrinsicContentSize;
+@property(readonly) NSEdgeInsets alignmentRectInsets;
+- (NSRect)alignmentRectForFrame:(NSRect)frame;
+- (NSRect)frameForAlignmentRect:(NSRect)alignmentRect;
+@property(readonly) CGFloat baselineOffsetFromBottom;
+@property(readonly) CGFloat firstBaselineOffsetFromTop;
 - (void)invalidateIntrinsicContentSize;
 - (BOOL)needsUpdateConstraints;
 - (void)setNeedsUpdateConstraints:(BOOL)flag;
@@ -508,3 +568,13 @@ typedef NSString *NSAccessibilityActionName;
 @property (getter=isEnabled) BOOL enabled;
 @property NSControlSize controlSize;
 @end
+
+// what a text field or view is for, one of the NSTextContentType names
+@interface NSTextField (NSTextContent)
+@property(nullable, copy) NSString *contentType;
+@end
+
+@interface NSTextView (NSTextContent)
+@property(nullable, copy) NSString *contentType;
+@end
+

@@ -103,7 +103,7 @@ static NSSpellChecker *shared=nil;
 {
 	static NSMutableArray *userPreferredLanguages = nil;
 	if (userPreferredLanguages == nil) {
-		NSMutableArray* userPreferredLanguages = [[NSMutableArray alloc] init];
+		userPreferredLanguages = [[NSMutableArray alloc] init];
 		NSArray* availableLanguages = [self availableLanguages];
 		NSArray* allPreferredLanguages = [NSLocale preferredLanguages];
 
@@ -177,11 +177,10 @@ static NSSpellChecker *shared=nil;
 }
 
 -(void)updateSpellingPanelWithGrammarString:(NSString *)problemString detail:(NSDictionary *)detail {
-	NSUnimplementedMethod();
+	// nothing checks grammar here, the panel has no field for it
 }
 
 -(void)updatePanels {
-	NSUnimplementedMethod();
 }
 
 -(NSView *)accessoryView {
@@ -192,7 +191,6 @@ static NSSpellChecker *shared=nil;
 	view=[view retain];
 	[_accessoryView release];
 	_accessoryView=view;
-	NSUnimplementedMethod();
 }
 
 -(NSViewController *)substitutionsPanelAccessoryViewController {
@@ -208,8 +206,20 @@ static NSSpellChecker *shared=nil;
 #pragma mark Checking Strings for Spelling and Grammar
 
 -(NSInteger)countWordsInString:(NSString *)string language:(NSString *)language {
-	NSUnimplementedMethod();
-	return 0;
+	NSCharacterSet *letters=[NSCharacterSet alphanumericCharacterSet];
+	NSInteger count=0;
+	BOOL inside=NO;
+
+	for(NSUInteger i=0;i<[string length];i++){
+		unichar c=[string characterAtIndex:i];
+		// an apostrophe inside a word belongs to it
+		BOOL part=[letters characterIsMember:c] || (inside && (c=='\'' || c==0x2019));
+
+		if(part && !inside)
+			count++;
+		inside=part;
+	}
+	return count;
 }
 
 -(NSRange)checkSpellingOfString:(NSString *)string startingAt:(NSInteger)offset {
@@ -242,7 +252,8 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSRange)checkGrammarOfString:(NSString *)string startingAt:(NSInteger)start language:(NSString *)language wrap:(BOOL)wrap inSpellDocumentWithTag:(NSInteger)documentTag details:(NSArray **)outDetails {
-	NSUnimplementedMethod();
+	if(outDetails!=NULL)
+		*outDetails=[NSArray array];
 	return NSMakeRange(0,0);
 }
 
@@ -282,8 +293,33 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSInteger)requestCheckingOfString:(NSString *)stringToCheck range:(NSRange)range types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger sequenceNumber, NSArray *results, NSOrthography *orthography, NSInteger wordCount))completionHandler {
-	NSUnimplementedMethod();
-	return 0;
+	static NSInteger last=0;
+	NSInteger sequence=__sync_add_and_fetch(&last,1), words=0;
+	NSOrthography *orthography=[options objectForKey:NSTextCheckingOrthographyKey];
+
+	if(orthography==nil){
+		NSDictionary *languageMap=[NSDictionary dictionaryWithObject:[NSArray arrayWithObject:[self currentLanguage]] forKey:@"Latn"];
+
+		orthography=[NSOrthography orthographyWithDominantScript:@"Latn" languageMap:languageMap];
+		NSMutableDictionary *withLanguage=[NSMutableDictionary dictionaryWithDictionary:options];
+		[withLanguage setObject:orthography forKey:NSTextCheckingOrthographyKey];
+		options=withLanguage;
+	}
+	range=NSIntersectionRange(range,NSMakeRange(0,[stringToCheck length]));
+
+	NSArray *results=range.length==0 ? nil : [self checkString:stringToCheck range:range types:checkingTypes options:options inSpellDocumentWithTag:tag orthography:NULL wordCount:&words];
+
+	// without a dictionary there is no result, the caller gets an empty list. It is answered after this returns, as
+	// it has to know the sequence number first
+	if(results==nil)
+		results=[NSArray array];
+	if(completionHandler!=nil){
+		completionHandler=[[completionHandler copy] autorelease];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			completionHandler(sequence, results, orthography, words);
+		});
+	}
+	return sequence;
 }
 #endif
 
@@ -317,8 +353,8 @@ static NSSpellChecker *shared=nil;
 	return result;
 }
 
--(void)closeSpellDocumentWithTag:(NSInteger)tag { 
-	NSUnimplementedMethod();
+-(void)closeSpellDocumentWithTag:(NSInteger)tag {
+	[_tagToData removeObjectForKey:[NSNumber numberWithInteger:tag]];
 }
 
 -(void)ignoreWord:(NSString *)word inSpellDocumentWithTag:(NSInteger)tag {
@@ -334,7 +370,7 @@ static NSSpellChecker *shared=nil;
 }
 
 -(void)setWordFieldStringValue:(NSString *)string {
-	NSUnimplementedMethod();
+	[[self _spellingViewController] updateSpellingPanelWithMisspelledWord:string];
 }
 
 -(void)updateSpellingPanelWithMisspelledWord:(NSString *)word
@@ -354,8 +390,7 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSArray *)completionsForPartialWordRange:(NSRange)partialWordRange inString:(NSString *)string language:(NSString *)language inSpellDocumentWithTag:(NSInteger)tag {
-	NSUnimplementedMethod();
-	return 0;
+	return [NSArray array];
 }
 
 -(BOOL)hasLearnedWord:(NSString *)word {
@@ -363,7 +398,7 @@ static NSSpellChecker *shared=nil;
 }
 
 -(void)unlearnWord:(NSString *)word {
-	NSUnimplementedMethod();
+	[_learnedWords removeObject:word];
 }
 
 -(void)learnWord:(NSString *)word {
@@ -371,13 +406,11 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSArray *)userQuotesArrayForLanguage:(NSString *)language {
-	NSUnimplementedMethod();
-	return 0;
+	return [NSArray arrayWithObjects:@"\"", @"\"", @"'", @"'", nil];
 }
 
 -(NSDictionary *)userReplacementsDictionary {
-	NSUnimplementedMethod();
-	return 0;
+	return [NSDictionary dictionary];
 }
 
 #pragma mark -

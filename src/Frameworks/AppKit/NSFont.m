@@ -275,7 +275,8 @@ static NSLock *_cacheLock=nil;
     if (font != nil)
         return font;
     font = [self systemFontOfSize:size];
-    return [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSBoldFontMask];
+    // semibold on purpose, 8 on NSFontManager's scale: the look of PureDarwin's own apps
+    return [[NSFontManager sharedFontManager] fontWithFamily:[font familyName] traits:0 weight:8 size:[font pointSize]];
 }
 
 +(NSFont *)controlContentFontOfSize:(CGFloat)size {
@@ -335,7 +336,13 @@ static NSLock *_cacheLock=nil;
 }
 
 +(NSFont *)titleBarFontOfSize:(CGFloat)size {
-    NSFont *font = [self fontWithName:@"Inter-Bold" size:(size==0)?13.0:size];
+    NSString *themed = PDThemeFontName(@"title");
+    NSFont *font = themed != nil ? [self fontWithName:themed size:(size==0)?13.0:size] : nil;
+
+    // a theme's title face first
+    if(font!=nil)
+        return font;
+    font = [self fontWithName:@"Inter-Bold" size:(size==0)?13.0:size];
 
     // macOS draws titles bold, the window title type alone resolves to the regular face
     if(font!=nil)
@@ -386,6 +393,10 @@ static NSLock *_cacheLock=nil;
     [O2Font setPreferredFontNames:fontNames];
 }
 
+
++(BOOL)supportsSecureCoding {
+   return YES;
+}
 
 -(void)encodeWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
@@ -524,9 +535,7 @@ static NSLock *_cacheLock=nil;
                                         }
                                 }
                         } else {
-                                // just take the first one
-                                NSArray* members = [matchingFonts objectAtIndex: 0];
-                                return [NSFont fontWithName: [members objectAtIndex: 0] size: size];
+                                return [fontMgr fontWithFamily: fontFamily traits: 0 weight: 5 size: size];
                         }
 
                 }
@@ -611,14 +620,12 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
 - (NSDictionary*)_fontTraitsAsDictionary
 {
-        NSFontManager* fm = [NSFontManager sharedFontManager];
-
         NSMutableDictionary* traitsDictionary = [NSMutableDictionary dictionaryWithCapacity: 4];
         NSFontFamily   *family=[NSFontFamily fontFamilyWithTypefaceName:[self fontName]];
         NSFontTypeface *typeface=[family typefaceWithName:[self fontName]];
         NSFontTraitMask symbolicTraits=[typeface traits];
         [traitsDictionary setObject: [NSNumber numberWithInteger: symbolicTraits] forKey: NSFontSymbolicTrait];
-        [traitsDictionary setObject: [NSNumber numberWithInteger: [fm weightOfFont: self]] forKey: NSFontWeightTrait];
+        [traitsDictionary setObject: [NSNumber numberWithDouble: [typeface weight]] forKey: NSFontWeightTrait];
 //      [traitsDictionary setObject: [NSNumber numberWithInt: ??] forKey: NSFontWidthTrait]; // not sure what's put here
         [traitsDictionary setObject: [NSNumber numberWithFloat: [self italicAngle]] forKey: NSFontSlantTrait];
         return traitsDictionary;

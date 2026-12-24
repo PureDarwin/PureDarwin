@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <libproc.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 
@@ -53,9 +54,11 @@ static NSDate *launchDateForPid(pid_t pid)
 
 @synthesize processIdentifier = _pid;
 
-- (instancetype)_initWithPid:(pid_t)pid
+// the bundle is known when we started the process ourselves. It cannot be told from the process when the bundle's
+// executable is a script, the process is then the script's shell
+- (instancetype)_initWithPid:(pid_t)pid bundlePath:(NSString *)launchedPath
 {
-    NSString *executable = executablePathForPid(pid);
+    NSString *executable = launchedPath ? [[NSBundle bundleWithPath:launchedPath] executablePath] : executablePathForPid(pid);
     NSString *bundlePath;
     NSBundle *bundle;
 
@@ -67,7 +70,7 @@ static NSDate *launchDateForPid(pid_t pid)
         return nil;
     _pid = pid;
     _executableURL = [[NSURL fileURLWithPath:executable] retain];
-    bundlePath = bundlePathForExecutable(executable);
+    bundlePath = launchedPath ?: bundlePathForExecutable(executable);
     bundle = bundlePath ? [NSBundle bundleWithPath:bundlePath] : nil;
     if (bundle != nil) {
         _bundleURL = [[NSURL fileURLWithPath:bundlePath] retain];
@@ -95,7 +98,7 @@ static NSDate *launchDateForPid(pid_t pid)
     static NSRunningApplication *current;
 
     if (current == nil)
-        current = [[self alloc] _initWithPid:getpid()];
+        current = [[self alloc] _initWithPid:getpid() bundlePath:nil];
     return current;
 }
 
@@ -103,7 +106,12 @@ static NSDate *launchDateForPid(pid_t pid)
 {
     if (pid == getpid())
         return [self currentApplication];
-    return [[[self alloc] _initWithPid:pid] autorelease];
+    return [[[self alloc] _initWithPid:pid bundlePath:nil] autorelease];
+}
+
++ (NSRunningApplication *)_applicationWithProcessIdentifier:(pid_t)pid launchedFrom:(NSURL *)bundleURL
+{
+    return pid > 0 ? [[[self alloc] _initWithPid:pid bundlePath:[bundleURL path]] autorelease] : nil;
 }
 
 // every process whose bundle has this identifier, by walking the process list
@@ -150,8 +158,20 @@ static NSDate *launchDateForPid(pid_t pid)
     return _executableURL;
 }
 
+// a name the process gave itself comes before its bundle's. The kernel starts with the executable's
 - (NSString *)localizedName
 {
+#if !defined(__EMSCRIPTEN__)
+    char name[2 * MAXCOMLEN + 1] = "";
+    const char *file = [[[_executableURL path] lastPathComponent] UTF8String];
+
+    if (proc_name(_pid, name, sizeof(name)) > 0 && name[0] != 0 && file != NULL && strncmp(name, file, 2 * MAXCOMLEN - 1) != 0) {
+        NSString *given = [NSString stringWithUTF8String:name];
+
+        if (given != nil)
+            return given;
+    }
+#endif
     return _localizedName;
 }
 

@@ -73,9 +73,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFontCollection.h>
 #import <AppKit/NSCollectionViewFlowLayout.h>
 #import <AppKit/NSSearchToolbarItem.h>
+#import <AppKit/NSMenuToolbarItem.h>
 #import <AppKit/NSPanGestureRecognizer.h>
 #import <AppKit/NSPressGestureRecognizer.h>
 #import <AppKit/NSMagnificationGestureRecognizer.h>
+#import <AppKit/NSRotationGestureRecognizer.h>
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSSwitch.h>
 #import <AppKit/NSImageSymbolConfiguration.h>
@@ -195,6 +197,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAccessibilityElement.h>
 #import <AppKit/NSModernAppKit.h>
 #import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutGuide.h>
+#import <AppKit/NSFilePromise.h>
+#import <AppKit/NSTreeNode.h>
 #import <AppKit/NSStackView.h>
 #import <AppKit/NSGlassEffectView.h>
 #import <AppKit/NSMenuItemBadge.h>

@@ -96,6 +96,23 @@ static NSString *keyedObjectsInNibDirectory(NSString *path) {
    return [self initWithContentsOfFile:[url path]];
 }
 
+-initWithNibData:(NSData *)nibData bundle:(NSBundle *)bundle {
+   if((self=[super init])==nil)
+    return nil;
+   _data=[nibData retain];
+   _allObjects=[NSMutableArray new];
+   return self;
+}
+
+// a table keeps the nibs of its cell views inside its own
+-initWithCoder:(NSCoder *)coder {
+   return [self initWithNibData:[coder decodeObjectForKey:@"NSNibFileData"] bundle:nil];
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   [coder encodeObject:_data forKey:@"NSNibFileData"];
+}
+
 -initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle {
 
     NIBDEBUG(@"initWithNibNamed: %@ bundle: %@", name, bundle);
@@ -129,7 +146,9 @@ static NSString *keyedObjectsInNibDirectory(NSString *path) {
 -(void)unarchiver:(NSKeyedUnarchiver *)unarchiver willReplaceObject:object withObject:replacement {
    if(object!=nil && replacement!=nil){
     NSUInteger index=[_allObjects indexOfObjectIdenticalTo:object];
-    [_allObjects replaceObjectAtIndex:index withObject:replacement];
+    // an object that replaces itself while it is decoded is not in the list yet
+    if(index!=NSNotFound)
+     [_allObjects replaceObjectAtIndex:index withObject:replacement];
    }
 }
 
@@ -143,6 +162,8 @@ static NSString *keyedObjectsInNibDirectory(NSString *path) {
     
    NSAutoreleasePool *pool=[NSAutoreleasePool new];
    _nameTable=[nameTable retain];
+   // the objects of an earlier instance have been woken
+   [_allObjects removeAllObjects];
     // ibtool's binary nibs (NIBArchive: compiled xibs and storyboards) or keyed archives
     NSKeyedUnarchiver *unarchiver=[NSNibArchiveUnarchiver isNibArchiveData:_data] ?
         (NSKeyedUnarchiver *)[[[NSNibArchiveUnarchiver alloc] initForReadingWithData:_data] autorelease] :

@@ -175,6 +175,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [self _valueRectForBounds:rect];
 }
 
+// on an emphasized background, such as a selected row, the system's own text colours turn light
+-(NSColor *)_shownTextColor {
+   NSColor *color=_textColor?:[NSColor textColor];
+   NSString *name;
+
+   if([self backgroundStyle]!=NSBackgroundStyleEmphasized || [self drawsBackground])
+    return color;
+   if(![[color colorSpaceName] isEqualToString:NSNamedColorSpace])
+    return color;
+   name=[color colorNameComponent];
+   if([name isEqualToString:@"secondaryLabelColor"] || [name isEqualToString:@"tertiaryLabelColor"] || [name isEqualToString:@"disabledControlTextColor"])
+    return [[NSColor alternateSelectedControlTextColor] colorWithAlphaComponent:0.7];
+   if([name isEqualToString:@"textColor"] || [name isEqualToString:@"controlTextColor"] || [name isEqualToString:@"labelColor"] || [name isEqualToString:@"headerTextColor"])
+    return [NSColor alternateSelectedControlTextColor];
+   return color;
+}
+
 -(NSAttributedString *)attributedStringValue {
    if([_objectValue isKindOfClass:[NSAttributedString class]]){
     if(_textColor==nil)
@@ -182,7 +199,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     else {
      NSMutableAttributedString *result=[[_objectValue mutableCopy] autorelease];
 
-     [result addAttribute:NSForegroundColorAttributeName value:_textColor range:NSMakeRange(0,[result length])];
+     [result addAttribute:NSForegroundColorAttributeName value:[self _shownTextColor] range:NSMakeRange(0,[result length])];
 
      return result;
     }
@@ -196,7 +213,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      [attributes setObject:font forKey:NSFontAttributeName];
 
     if([self isEnabled])
-     [attributes setObject:_textColor?:[NSColor textColor]
+     [attributes setObject:[self _shownTextColor]
                     forKey:NSForegroundColorAttributeName];
     else {
      [attributes setObject:[NSColor disabledControlTextColor]
@@ -251,6 +268,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return size;
 }
 
+// a text that wraps gets as high as it needs at the width of the bounds
+-(NSSize)cellSizeForBounds:(NSRect)bounds {
+   NSSize size=[self cellSize];
+   NSAttributedString *shown;
+   CGFloat borders;
+
+   if(![self wraps] || size.width<=NSWidth(bounds) || NSWidth(bounds)<=8)
+    return [super cellSizeForBounds:bounds];
+   shown=[self attributedStringValue];
+   borders=size.height-ceil([shown size].height);
+   size.height=ceil(NSHeight([shown boundingRectWithSize:NSMakeSize(NSWidth(bounds)-(size.width-ceil([shown size].width)),1e6) options:NSStringDrawingUsesLineFragmentOrigin]))+borders;
+   size.width=NSWidth(bounds);
+   size.height=MIN(size.height,NSHeight(bounds));
+   return size;
+}
+
 -(void)editWithFrame:(NSRect)frame inView:(NSView *)view editor:(NSText *)editor delegate:(id)delegate event:(NSEvent *)event {
    frame=[self titleRectForBounds:frame];
    [super editWithFrame:frame inView:view editor:editor delegate:delegate event:event];
@@ -286,7 +319,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      [paraStyle setAlignment:_textAlignment];
      [attributes setObject:paraStyle forKey:NSParagraphStyleAttributeName];
      // translucent text overwrites the pixels under it here, so draw the solid grey macOS shows on the white field
-     [attributes setObject:[[NSAppearance currentDrawingAppearance] _isDark] ? [NSColor colorWithCalibratedWhite:0.45 alpha:1] : [NSColor colorWithCalibratedWhite:0.75 alpha:1] forKey:NSForegroundColorAttributeName];
+     [attributes setObject:PDDisplayOption(PDDisplayIncreaseContrast) ? [NSColor placeholderTextColor] : [[NSAppearance currentDrawingAppearance] _isDark] ? [NSColor colorWithCalibratedWhite:0.45 alpha:1] : [NSColor colorWithCalibratedWhite:0.75 alpha:1] forKey:NSForegroundColorAttributeName];
      drawValue=[[[NSAttributedString alloc] initWithString:_placeholder attributes:attributes] autorelease];
     }
    }
@@ -303,6 +336,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      titleRect=PDRectFromTop(titleRect,flipped,1,line);
     else if(line>titleRect.size.height-1)
      titleRect=PDRectFromTop(titleRect,flipped,0,titleRect.size.height); // a field sized to its text is only a line high, a box a point shorter would clip the line away
+    else if([self wraps] && [self cellSizeForBounds:NSMakeRect(0,0,frame.size.width,1e6)].height>frame.size.height-1)
+     titleRect=PDRectFromTop(titleRect,flipped,0,titleRect.size.height); // the same for text that fills its lines
     else
      titleRect=PDRectFromTop(titleRect,flipped,1,titleRect.size.height-1);
    }

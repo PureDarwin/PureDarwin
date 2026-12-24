@@ -62,7 +62,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(BOOL)isFlipped { return YES; }
 
 -(BOOL)isOpaque {
-   return [_cell drawsBackground] || [_cell isBezeled];
+   // the bezel's line is see-through and gets darker each time it is drawn over itself
+   return [_cell drawsBackground] && ![_cell isBezeled];
 }
 
 -(void)resetCursorRects {

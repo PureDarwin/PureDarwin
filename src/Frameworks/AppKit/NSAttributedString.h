@@ -80,6 +80,9 @@ enum {
     NSUnderlineStyleByWord = 0x8000,
 };
 
+// the name from before NSUnderlineStyleByWord
+APPKIT_EXPORT NSUInteger NSUnderlineByWordMask;
+
 @interface NSAttributedString (NSAttributedString_AppKit)
 
 #pragma mark -

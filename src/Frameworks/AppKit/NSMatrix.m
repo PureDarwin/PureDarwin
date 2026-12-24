@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/PDControlDrawing.h>
 
 @implementation NSMatrix
 
@@ -880,6 +881,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       [cell drawWithFrame:frame inView:self];
      }
     }
+   PDDrawKeyboardFocus(self);
 }
 
 -(void)_fieldEditCell:(NSCell *)cell row:(NSInteger)row column:(NSInteger)column {

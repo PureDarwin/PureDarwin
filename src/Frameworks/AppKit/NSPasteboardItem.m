@@ -3,6 +3,8 @@
 
 #import <AppKit/NSPasteboardItem.h>
 #import <Foundation/Foundation.h>
+#import <AppKit/NSFilePromise.h>
+#import "NSFilePromisePrivate.h"
 
 @implementation NSPasteboardItem
 
@@ -178,8 +180,8 @@ static NSDictionary *PDWritableValues(id object, NSPasteboard *pasteboard)
         for (NSString *type in values) {
             id existing = [merged objectForKey:type];
 
-            // every file of a multiple selection goes into the one filenames list
-            if (existing != nil && [type isEqualToString:NSFilenamesPboardType])
+            // every file of a multiple selection goes into the one filenames list, and every promise into the one of promises
+            if (existing != nil && ([type isEqualToString:NSFilenamesPboardType] || [type isEqualToString:PDFilePromisePboardType]))
                 [merged setObject:[existing arrayByAddingObjectsFromArray:[values objectForKey:type]] forKey:type];
             else if (existing == nil) {
                 [merged setObject:[values objectForKey:type] forKey:type];
@@ -236,6 +238,20 @@ static NSDictionary *PDWritableValues(id object, NSPasteboard *pasteboard)
                 [urls addObject:[NSURL fileURLWithPath:path]];
             return urls;
         }
+    }
+    // one receiver per promised file
+    if ([classArray containsObject:[NSFilePromiseReceiver class]]) {
+        NSArray *promises = [[self types] containsObject:PDFilePromisePboardType] ? [self propertyListForType:PDFilePromisePboardType] : nil;
+        NSMutableArray *receivers = [NSMutableArray array];
+
+        for (id promise in [promises isKindOfClass:[NSArray class]] ? promises : nil) {
+            NSFilePromiseReceiver *receiver = [[[NSFilePromiseReceiver alloc] initWithPasteboardPropertyList:@[ promise ]
+                                                                                                      ofType:PDFilePromisePboardType] autorelease];
+            if (receiver != nil)
+                [receivers addObject:receiver];
+        }
+        if ([receivers count])
+            return receivers;
     }
     for (Class cls in classArray) {
         id object = [self _objectOfClass:cls];

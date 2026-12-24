@@ -33,6 +33,8 @@ NSString * const NSColorPboardType=@"NSColorPboardType";
 NSString * const NSFileContentsPboardType=@"NSFileContentsPboardType";
 NSString * const NSFilenamesPboardType=@"NSFilenamesPboardType";
 NSString * const NSFontPboardType=@"NSFontPboardType";
+NSString * const NSInkTextPboardType=@"NSInkTextPboardType";
+NSString * const NSMultipleTextSelectionPboardType=@"NSMultipleTextSelectionPboardType";
 NSString * const NSPDFPboardType=@"NSPDFPboardType";
 NSString * const NSPICTPboardType=@"NSPICTPboardType";
 NSString * const NSPostScriptPboardType=@"NSPostScriptPboardType";
@@ -67,6 +69,7 @@ static NSString *PDCanonicalType(NSString *type) {
      NSPasteboardTypeFont,NSFontPboardType,
      NSPasteboardTypeRuler,NSRulerPboardType,
      NSPasteboardTypeColor,NSColorPboardType,
+     NSPasteboardTypeMultipleTextSelection,NSMultipleTextSelectionPboardType,
      nil];
 
    NSString *modern=(type!=nil)?[legacy objectForKey:type]:nil;
@@ -90,6 +93,7 @@ static NSString *PDLegacyType(NSString *type) {
      NSFontPboardType,NSPasteboardTypeFont,
      NSRulerPboardType,NSPasteboardTypeRuler,
      NSColorPboardType,NSPasteboardTypeColor,
+     NSMultipleTextSelectionPboardType,NSPasteboardTypeMultipleTextSelection,
      nil];
    return [aliases objectForKey:type];
 }

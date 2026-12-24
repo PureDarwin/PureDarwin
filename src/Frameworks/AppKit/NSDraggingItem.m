@@ -1,6 +1,8 @@
 // NSDraggingItem.m - the items, image components and session of a drag
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
+#import <AppKit/NSFilePromise.h>
+#import "NSFilePromisePrivate.h"
 #import <AppKit/NSDraggingItem.h>
 #import <AppKit/NSPasteboardItem.h>
 #import <AppKit/NSPasteboard.h>
@@ -148,14 +150,25 @@ NSString *const NSDraggingImageComponentLabelKey = @"label";
     NSInteger index = 0;
 
     for (NSDraggingItem *item in _items) {
-        BOOL wanted = classArray == nil;
+        NSDraggingItem *shown = classArray == nil ? item : nil;
         for (Class cls in classArray) {
-            if ([[item item] isKindOfClass:cls])
-                wanted = YES;
+            if ([[item item] isKindOfClass:cls]) {
+                shown = item;
+                break;
+            }
+            // a promise is dragged as a provider and dropped as a receiver
+            if (cls == [NSFilePromiseReceiver class] && [[item item] isKindOfClass:[NSFilePromiseProvider class]]) {
+                id promises = [[item item] pasteboardPropertyListForType:PDFilePromisePboardType];
+                id receiver = [[[NSFilePromiseReceiver alloc] initWithPasteboardPropertyList:promises ofType:PDFilePromisePboardType] autorelease];
+
+                shown = receiver ? [[[NSDraggingItem alloc] initWithPasteboardWriter:receiver] autorelease] : nil;
+                [shown setDraggingFrame:[item draggingFrame]];
+                break;
+            }
         }
-        if (!wanted)
+        if (shown == nil)
             continue;
-        block(item, index++, &stop);
+        block(shown, index++, &stop);
         if (stop)
             break;
     }
@@ -192,9 +205,13 @@ static NSImage *PDDragImage(NSArray *items, BOOL flipped, NSRect *unionOut)
     }];
 }
 
+// the sessions begun but not running yet, main thread only
+static NSMutableArray *waitingDrags;
+
 @implementation NSView (DraggingSession)
 
 // as on macOS the session starts once the current event has been handled, the call itself returns at once
+// the event loop starts it before it hands out another event, the timer when no event is on its way
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source
 {
     NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName:NSDragPboard];
@@ -216,11 +233,36 @@ static NSImage *PDDragImage(NSArray *items, BOOL flipped, NSRect *unionOut)
     origin = [self convertPoint:NSMakePoint(NSMinX(frame), [self isFlipped] ? NSMaxY(frame) : NSMinY(frame)) toView:nil];
     origin = [[self window] convertBaseToScreen:origin];
 
-    NSDictionary *drag = @{ @"session" : session, @"event" : event ?: [NSApp currentEvent], @"origin" : [NSValue valueWithPoint:origin],
+    NSDictionary *drag = @{ @"view" : self, @"session" : session, @"event" : event ?: [NSApp currentEvent], @"origin" : [NSValue valueWithPoint:origin],
                             @"image" : image ?: [NSNull null] };
-    [self performSelector:@selector(_pdRunDraggingSession:) withObject:drag afterDelay:0
-                  inModes:@[ NSDefaultRunLoopMode, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode ]];
+    if (waitingDrags == nil)
+        waitingDrags = [[NSMutableArray alloc] init];
+    [waitingDrags addObject:drag];
+    [[NSDraggingManager draggingManager] performSelector:@selector(_pdStartWaitingDrags) withObject:nil afterDelay:0
+                                                 inModes:@[ NSDefaultRunLoopMode, NSEventTrackingRunLoopMode, NSModalPanelRunLoopMode ]];
     return session;
+}
+
+@end
+
+@implementation NSDraggingManager (PDWaitingDrags)
+
+// a session begun during another one waits for its end, or its loop would take the mouse-up of the first
+- (void)_pdStartWaitingDrags
+{
+    static BOOL dragging;
+
+    while (!dragging && [waitingDrags count] > 0) {
+        NSDictionary *drag = [[[waitingDrags objectAtIndex:0] retain] autorelease];
+
+        [waitingDrags removeObjectAtIndex:0];
+        dragging = YES;
+        @try {
+            [self _pdRunDraggingSession:drag];
+        } @finally {
+            dragging = NO;
+        }
+    }
 }
 
 - (void)_pdRunDraggingSession:(NSDictionary *)drag
@@ -228,13 +270,13 @@ static NSImage *PDDragImage(NSArray *items, BOOL flipped, NSRect *unionOut)
     NSDraggingSession *session = [drag objectForKey:@"session"];
     id image = [drag objectForKey:@"image"];
 
-    [[NSDraggingManager draggingManager] _runDragWithImage:image == [NSNull null] ? nil : image
-                                               imageOrigin:[[drag objectForKey:@"origin"] pointValue]
-                                                     event:[drag objectForKey:@"event"]
-                                                pasteboard:[session draggingPasteboard]
-                                                    source:[session _source]
-                                                   session:session
-                                                 slideBack:[session animatesToStartingPositionsOnCancelOrFail]];
+    [self _runDragWithImage:image == [NSNull null] ? nil : image
+                imageOrigin:[[drag objectForKey:@"origin"] pointValue]
+                      event:[drag objectForKey:@"event"]
+                 pasteboard:[session draggingPasteboard]
+                     source:[session _source]
+                    session:session
+                  slideBack:[session animatesToStartingPositionsOnCancelOrFail]];
 }
 
 @end

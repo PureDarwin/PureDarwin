@@ -114,6 +114,9 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSTextCheckingTypes _enabledTextCheckingTypes;
 
     NSUndoTyping *_undoTyping;
+    NSDictionary *_linkTextAttributes;
+    NSMutableArray *_linkToolTips;
+    BOOL _displaysLinkToolTips;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
@@ -136,6 +139,8 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSColor *)insertionPointColor;
 - (NSDictionary *)typingAttributes;
 - (NSDictionary *)selectedTextAttributes;
+@property (nullable, copy) NSDictionary *linkTextAttributes;
+- (void)clickedOnLink:(id)link atIndex:(NSUInteger)charIndex;
 - (NSArray<NSValue *> *)selectedRanges;
 - (NSParagraphStyle *)defaultParagraphStyle;
 
@@ -222,6 +227,9 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 @property(copy) NSAttributedString *placeholderAttributedString;
 
 @property (nullable, copy) NSDictionary *markedTextAttributes;
+@property BOOL displaysLinkToolTips;
+@property NSWritingDirection baseWritingDirection;
+- (void)setBaseWritingDirection:(NSWritingDirection)writingDirection range:(NSRange)range;
 @end
 
 @interface NSObject (NSTextView_undoManager)
@@ -231,6 +239,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 @interface NSObject (NSTextView_delegate)
 
 - (BOOL)textView:(NSTextView *)textView doCommandBySelector:(SEL)selector;
+- (BOOL)textView:(NSTextView *)textView clickedOnLink:(id)link atIndex:(NSUInteger)charIndex;
 - (NSArray *)textView:(NSTextView *)textView completions:(NSArray *)words forPartialWordRange:(NSRange)range indexOfSelectedItem:(NSInteger *)index;
 
 - (void)textViewDidChangeSelection:(NSNotification *)note;

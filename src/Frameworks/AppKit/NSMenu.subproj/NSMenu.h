@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
     id<NSMenuDelegate> _delegate;
     int _DBusItemID;
     NSInteger _userInterfaceLayoutDirection;
+    void *_reserved; // SWT gives the live app menu a subclass with one more pointer, malloc rounds up to fit it
 }
 
 + (void)popUpContextMenu:(NSMenu *)menu withEvent:(NSEvent *)event forView:(NSView *)view;

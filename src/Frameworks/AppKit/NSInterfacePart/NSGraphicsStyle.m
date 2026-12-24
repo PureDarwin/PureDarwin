@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import "NSInterfaceGraphics.h"
+#import <AppKit/PDControlDrawing.h>
 
 
 // methods this file sends that no header it imports declares, with their implementations' types: a guessed
@@ -415,8 +416,10 @@ static void drawModernButton(NSRect rect,NSColor *fill,BOOL outlined) {
    [fill setFill];
    [shape fill];
    if(outlined){
-    [[NSColor colorWithCalibratedWhite:drawingDark() ? 1 : 0 alpha:drawingDark() ? 0.12 : 0.18] setStroke];
-    [shape setLineWidth:0.75];
+    BOOL contrast=PDDisplayOption(PDDisplayIncreaseContrast);
+
+    [[NSColor colorWithCalibratedWhite:drawingDark() ? 1 : 0 alpha:contrast ? 0.75 : (drawingDark() ? 0.12 : 0.18)] setStroke];
+    [shape setLineWidth:contrast ? 1 : 0.75];
     [shape stroke];
    }
 }

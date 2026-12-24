@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSFontMetric.h>
+#import <CoreText/CoreText.h>
 
 @implementation NSFontTypeface
 
@@ -48,6 +49,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSFontTraitMask)traits {
    return _traits;
+}
+
+-(CGFloat)weight {
+   if(!_weightKnown){
+    CTFontDescriptorRef descriptor=CTFontDescriptorCreateWithNameAndSize((CFStringRef)_name,0);
+    NSDictionary *traits=[(id)CTFontDescriptorCopyAttribute(descriptor,kCTFontTraitsAttribute) autorelease];
+
+    _weight=[[traits objectForKey:(id)kCTFontWeightTrait] doubleValue];
+    _weightKnown=YES;
+    if(descriptor!=NULL)
+     CFRelease(descriptor);
+   }
+   return _weight;
 }
 
 -(void)addMetric:(NSFontMetric *)metric {

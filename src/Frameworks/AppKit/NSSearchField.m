@@ -35,4 +35,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [[self _searchCell] setRecentsAutosaveName:name];
 }
 
+// the rest of the documented properties, all kept by the cell
+-(NSMenu *)searchMenuTemplate {
+   return [[self _searchCell] searchMenuTemplate];
+}
+
+-(void)setSearchMenuTemplate:(NSMenu *)menu {
+   [[self _searchCell] setSearchMenuTemplate:menu];
+}
+
+-(NSInteger)maximumRecents {
+   return [[self _searchCell] maximumRecents];
+}
+
+-(void)setMaximumRecents:(NSInteger)value {
+   [[self _searchCell] setMaximumRecents:value];
+}
+
+-(BOOL)sendsWholeSearchString {
+   return [[self _searchCell] sendsWholeSearchString];
+}
+
+-(void)setSendsWholeSearchString:(BOOL)flag {
+   [[self _searchCell] setSendsWholeSearchString:flag];
+}
+
+-(BOOL)sendsSearchStringImmediately {
+   return [[self _searchCell] sendsSearchStringImmediately];
+}
+
+-(void)setSendsSearchStringImmediately:(BOOL)flag {
+   [[self _searchCell] setSendsSearchStringImmediately:flag];
+}
+
 @end

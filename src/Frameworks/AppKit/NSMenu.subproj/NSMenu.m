@@ -80,6 +80,11 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
    [menuView setMenu:self];
    [menuView sizeToFit];
 
+   NSRect visible=[[NSScreen mainScreen] visibleFrame];
+
+   // the shadow margin may hang over the edges
+   [menuView _pdLimitHeight:NSHeight(visible)+32];
+
    NSPoint screenPoint=location;
 
    if(view!=nil){
@@ -106,12 +111,13 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
     frame.origin.y=screenPoint.y-itemMid;
    }
 
-   NSRect visible=[[NSScreen mainScreen] visibleFrame];
-
    if(NSMaxY(frame)-16>NSMaxY(visible))
     frame.origin.y=NSMaxY(visible)-frame.size.height+16;
    if(NSMinY(frame)+16<NSMinY(visible))
     frame.origin.y=NSMinY(visible)-16;
+   // one that scrolls fills the screen's height, its item still opens at the location
+   if(itemIndex!=NSNotFound)
+    [menuView _pdScrollItem:itemIndex toMiddle:NSMaxY(frame)-screenPoint.y];
    // past the right edge it opens to the left of the location instead, as macOS does
    if(NSMaxX(frame)-16>NSMaxX(visible))
     frame.origin.x=MAX(NSMinX(visible),screenPoint.x-(frame.size.width-32))-16;
@@ -139,6 +145,9 @@ static NSMutableArray *__NSMenuPopUpWindows = nil;
    NSMenuItem *chosen=nil;
 
    [menuView retain];
+   // the current value of a pop-up opened with a key is where its arrow keys start
+   if([start type]==NSKeyDown && itemIndex!=NSNotFound)
+    [menuView setHighlightedItemIndex:itemIndex];
    if(start!=nil)
     chosen=[menuView _trackFromEvent:start];
    [window orderOut:nil];
@@ -411,6 +420,8 @@ static BOOL menuBarVisible=YES;
 }
 
 -(void)removeItem:(NSMenuItem *)item {
+   // a caller that got the item from this menu may put it back without a retain of its own, as PPSSPP does
+   [[item retain] autorelease];
    [item performSelector:@selector(_setMenu:) withObject:nil];
    [_itemArray removeObjectIdenticalTo:item];
 }

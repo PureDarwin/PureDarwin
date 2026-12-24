@@ -22,6 +22,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSMutableDictionary *)sharedDictionary; // Foundation/Runtime.subproj/NSThread.m
 @end
 
+NSString *const NSGraphicsContextDestinationAttributeName=@"NSGraphicsContextDestinationAttributeName";
+NSString *const NSGraphicsContextRepresentationFormatAttributeName=@"NSGraphicsContextRepresentationFormatAttributeName";
+NSString *const NSGraphicsContextPSFormat=@"NSGraphicsContextPSFormat";
+NSString *const NSGraphicsContextPDFFormat=@"NSGraphicsContextPDFFormat";
+
 @implementation NSGraphicsContext
 
 + (void)initialize
@@ -96,7 +101,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_ciContext release];
    [_focusStack release];
    [_deviceDescription release];
+   [_attributes release];
    [super dealloc];
+}
+
++(NSGraphicsContext *)graphicsContextWithAttributes:(NSDictionary *)attributes {
+   id destination=[attributes objectForKey:NSGraphicsContextDestinationAttributeName];
+
+   if([destination isKindOfClass:[NSWindow class]])
+    return [self graphicsContextWithWindow:destination];
+   if([destination isKindOfClass:[NSBitmapImageRep class]]){
+    NSGraphicsContext *context=[self graphicsContextWithBitmapImageRep:destination];
+
+    if(context!=nil)
+     context->_attributes=[attributes copy];
+    return context;
+   }
+   return nil;
+}
+
+// contexts for the screen keep none
+-(NSDictionary *)attributes {
+   return _attributes;
 }
 
 +(NSGraphicsContext *)graphicsContextWithWindow:(NSWindow *)window {

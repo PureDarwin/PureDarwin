@@ -27,7 +27,7 @@
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSGraphics.h>
 
-@class NSWindow, NSImage, NSMenu, NSPasteboard, NSDisplay, NSDockTile, DKConnection, DKMenu;
+@class NSRunningApplication, NSWindow, NSImage, NSMenu, NSPasteboard, NSDisplay, NSDockTile, DKConnection, DKMenu;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -214,6 +214,9 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (void)updateWindows;
 
 - (void)activateIgnoringOtherApps:(BOOL)flag NS_SWIFT_NAME(activate(ignoringOtherApps:));
+- (void)activate;
+- (void)yieldActivationToApplication:(NSRunningApplication *)application NS_SWIFT_NAME(yieldActivation(to:));
+- (void)yieldActivationToApplicationWithBundleIdentifier:(NSString *)bundleIdentifier NS_SWIFT_NAME(yieldActivation(toApplicationWithBundleIdentifier:));
 // recorded only: the compositor decides what a Dock or menu bar shows.
 - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy;
 - (NSApplicationActivationPolicy)activationPolicy;
@@ -310,6 +313,7 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 - (void)applicationDidUpdate:(NSNotification *)aNotification;
 - (NSMenu *)applicationDockMenu:(NSApplication *)sender;
 - (BOOL)applicationOpenUntitledFile:(NSApplication *)theApplication;
+- (void)application:(NSApplication *)application openURLs:(NSArray *)urls;
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)theApplication hasVisibleWindows:(BOOL)flag;
 - (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)sender;
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
@@ -331,6 +335,24 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @end
 
+// finds an app's own help topics for a search in the Help menu
+@protocol NSUserInterfaceItemSearching <NSObject>
+@required
+- (void)searchForItemsWithSearchString:(NSString *)searchString resultLimit:(NSInteger)resultLimit
+                    matchedItemHandler:(void (^)(NSArray *items))handleMatchedItems;
+- (NSArray *)localizedTitlesForItem:(id)item;
+@optional
+- (void)performActionForItem:(id)item;
+- (void)showAllHelpTopicsForSearchString:(NSString *)searchString;
+@end
+
+// the handlers are kept, but the Help menu has no search field yet that would ask them
+@interface NSApplication (NSUserInterfaceItemSearching)
+- (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler;
+- (BOOL)searchString:(NSString *)searchString inUserInterfaceItemString:(NSString *)stringToSearch
+         searchRange:(NSRange)searchRange foundRange:(nullable NSRange *)foundRange;
+@end
 
 APPKIT_EXPORT int NSApplicationMain(int argc, const char *argv[]);
 APPKIT_EXPORT BOOL NSApplicationLoad(void);

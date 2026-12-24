@@ -9,6 +9,7 @@ NSString *const NSSharingServiceNameComposeEmail = @"com.apple.share.Mail.compos
 NSString *const NSSharingServiceNameComposeMessage = @"com.apple.messages.ShareExtension";
 NSString *const NSSharingServiceNameSendViaAirDrop = @"com.apple.share.AirDrop.send";
 NSString *const NSSharingServiceNameAddToSafariReadingList = @"com.apple.share.System.add-to-safari-reading-list";
+NSString *const NSSharingServiceNamePostOnTwitter = @"com.apple.share.Twitter.post";
 NSString *const NSSharingServiceNameCloudSharing = @"com.apple.share.CloudSharing";
 
 @implementation NSSharingService {

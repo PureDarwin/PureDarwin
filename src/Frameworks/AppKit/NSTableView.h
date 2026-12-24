@@ -34,8 +34,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSControl.h>
 #import <AppKit/NSDragging.h>
+#import <AppKit/NSPasteboard.h>
 
-@class NSTableHeaderView, NSTableColumn, NSPasteboard, NSTableView;
+@protocol NSPasteboardWriting;
+@class NSTableHeaderView, NSTableColumn, NSTableView, NSDraggingSession, NSTableRowView, NSNib, PDTableViews;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -44,6 +46,9 @@ APPKIT_EXPORT NSString *const NSTableViewSelectionIsChangingNotification;
 APPKIT_EXPORT NSString *const NSTableViewSelectionDidChangeNotification;
 APPKIT_EXPORT NSString *const NSTableViewColumnDidMoveNotification;
 APPKIT_EXPORT NSString *const NSTableViewColumnDidResizeNotification;
+
+// makeViewWithIdentifier:owner: is asked for this one when the delegate has no row view of its own
+APPKIT_EXPORT NSString *const NSTableViewRowViewKey;
 
 enum {
     NSTableViewGridNone,
@@ -62,6 +67,33 @@ typedef enum : NSUInteger {
     NSTableViewDropOn,
     NSTableViewDropAbove
 } NSTableViewDropOperation;
+
+typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
+    NSTableViewRowSizeStyleDefault = -1,
+    NSTableViewRowSizeStyleCustom = 0,
+    NSTableViewRowSizeStyleSmall = 1,
+    NSTableViewRowSizeStyleMedium = 2,
+    NSTableViewRowSizeStyleLarge = 3,
+};
+
+typedef NS_ENUM(NSInteger, NSTableViewDraggingDestinationFeedbackStyle) {
+    NSTableViewDraggingDestinationFeedbackStyleNone = -1,
+    NSTableViewDraggingDestinationFeedbackStyleRegular = 0,
+    NSTableViewDraggingDestinationFeedbackStyleSourceList = 1,
+    NSTableViewDraggingDestinationFeedbackStyleGap = 2,
+};
+
+typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
+    NSTableViewNoColumnAutoresizing,
+    NSTableViewUniformColumnAutoresizingStyle,
+    NSTableViewSequentialColumnAutoresizingStyle,
+    NSTableViewReverseSequentialColumnAutoresizingStyle,
+    NSTableViewLastColumnOnlyAutoresizingStyle,
+    NSTableViewFirstColumnOnlyAutoresizingStyle,
+};
+
+// changes are not animated here, so the effects have no constants yet
+typedef NSUInteger NSTableViewAnimationOptions;
 
 @protocol NSTableViewDataSource <NSObject>
 @optional
@@ -84,6 +116,10 @@ typedef enum : NSUInteger {
 - (BOOL)tableView:(NSTableView *)tableView
     writeRowsWithIndexes:(NSIndexSet *)rowIndexes
             toPasteboard:(NSPasteboard *)pasteboard;
+- (nullable id<NSPasteboardWriting>)tableView:(NSTableView *)tableView pasteboardWriterForRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint forRowIndexes:(NSIndexSet *)rowIndexes;
+- (void)tableView:(NSTableView *)tableView draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
+- (void)tableView:(NSTableView *)tableView sortDescriptorsDidChange:(NSArray<NSSortDescriptor *> *)oldDescriptors;
 @end
 
 @protocol NSTableViewDelegate <NSObject>
@@ -100,6 +136,13 @@ typedef enum : NSUInteger {
   willDisplayCell:(id)cell
    forTableColumn:(NSTableColumn *)tableColumn
               row:(NSInteger)row;
+- (nullable NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(nullable NSTableColumn *)tableColumn row:(NSInteger)row;
+- (nullable NSTableRowView *)tableView:(NSTableView *)tableView rowViewForRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didAddRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView didRemoveRowView:(NSTableRowView *)rowView forRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView isGroupRow:(NSInteger)row;
+- (NSIndexSet *)tableView:(NSTableView *)tableView selectionIndexesForProposedSelection:(NSIndexSet *)proposedSelectionIndexes;
+- (void)tableView:(NSTableView *)tableView didClickTableColumn:(NSTableColumn *)tableColumn;
 @end
 
 typedef NS_ENUM(NSInteger, NSTableViewStyle) {
@@ -154,6 +197,8 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 
     NSInteger _draggingRow;
     NSTableColumn *_highlightedTableColumn;
+    PDTableViews *_views;
+    BOOL _sizingRows;
 }
 
 - (SEL)doubleAction;
@@ -308,6 +353,43 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 - (void)tableViewSelectionDidChange:(NSNotification *)note;
 - (void)tableViewColumnDidMove:(NSNotification *)note;
 - (void)tableViewColumnDidResize:(NSNotification *)note;
+@end
+
+// tables whose cells are views, made by the delegate or from nibs, changes to rows are not animated
+@interface NSTableView (NSTableViewViews)
+- (nullable NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(nullable id)owner;
+- (void)registerNib:(nullable NSNib *)nib forIdentifier:(NSString *)identifier;
+@property(readonly, copy, nullable) NSDictionary<NSString *, NSNib *> *registeredNibsByIdentifier;
+- (nullable id)viewAtColumn:(NSInteger)column row:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
+- (nullable __kindof NSTableRowView *)rowViewAtRow:(NSInteger)row makeIfNecessary:(BOOL)makeIfNecessary;
+- (NSInteger)rowForView:(NSView *)view;
+- (NSInteger)columnForView:(NSView *)view;
+- (void)enumerateAvailableRowViewsUsingBlock:(void (^)(__kindof NSTableRowView *rowView, NSInteger row))handler;
+
+- (void)beginUpdates;
+- (void)endUpdates;
+- (void)insertRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)animationOptions;
+- (void)removeRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)animationOptions;
+- (void)moveRowAtIndex:(NSInteger)oldIndex toIndex:(NSInteger)newIndex;
+- (void)hideRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)rowAnimation;
+- (void)unhideRowsAtIndexes:(NSIndexSet *)indexes withAnimation:(NSTableViewAnimationOptions)rowAnimation;
+@property(readonly, copy) NSIndexSet *hiddenRowIndexes;
+
+@property BOOL usesAutomaticRowHeights;
+@property BOOL floatsGroupRows;
+@property NSTableViewRowSizeStyle rowSizeStyle;
+@property(readonly) NSTableViewRowSizeStyle effectiveRowSizeStyle;
+@property NSTableViewDraggingDestinationFeedbackStyle draggingDestinationFeedbackStyle;
+@property NSTableViewColumnAutoresizingStyle columnAutoresizingStyle;
+@end
+
+@interface NSTableView (NSTableViewDragging)
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
+- (BOOL)canDragRowsWithIndexes:(NSIndexSet *)rowIndexes atPoint:(NSPoint)mouseDownPoint;
+- (NSImage *)dragImageForRowsWithIndexes:(NSIndexSet *)dragRows tableColumns:(NSArray<NSTableColumn *> *)tableColumns event:(NSEvent *)dragEvent offset:(NSPointPointer)dragImageOffset;
+- (void)setDropRow:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
+- (void)setIndicatorImage:(nullable NSImage *)image inTableColumn:(NSTableColumn *)tableColumn;
+- (nullable NSImage *)indicatorImageInTableColumn:(NSTableColumn *)tableColumn;
 @end
 
 @interface NSTableView (NSTableViewStyle)

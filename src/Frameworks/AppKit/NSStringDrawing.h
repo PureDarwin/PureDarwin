@@ -19,12 +19,28 @@ enum {
 
 typedef NSInteger NSStringDrawingOptions;
 
+// says how far text may shrink to fit, and hears afterwards what was used
+@interface NSStringDrawingContext : NSObject {
+    CGFloat _minimumScaleFactor;
+    CGFloat _actualScaleFactor;
+    NSRect _totalBounds;
+}
+
+@property CGFloat minimumScaleFactor;
+@property (readonly) CGFloat actualScaleFactor;
+@property (readonly) NSRect totalBounds;
+
+@end
+
 @interface NSString (NSStringDrawing)
 - (void)drawAtPoint:(NSPoint)point withAttributes:(NSDictionary *)attributes;
 - (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary *)attributes;
 
 - (NSSize)sizeWithAttributes:(NSDictionary *)attributes;
 - (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attributes;
+- (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attributes context:(NSStringDrawingContext *)context;
+- (void)drawWithRect:(NSRect)rect options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attributes;
+- (void)drawWithRect:(NSRect)rect options:(NSStringDrawingOptions)options attributes:(NSDictionary *)attributes context:(NSStringDrawingContext *)context;
 
 @end
 
@@ -32,6 +48,8 @@ typedef NSInteger NSStringDrawingOptions;
 - (void)drawAtPoint:(NSPoint)point;
 - (void)drawInRect:(NSRect)rect;
 - (void)drawWithRect:(NSRect)rect options:(NSStringDrawingOptions)options;
+- (void)drawWithRect:(NSRect)rect options:(NSStringDrawingOptions)options context:(NSStringDrawingContext *)context;
+- (NSRect)boundingRectWithSize:(NSSize)size options:(NSStringDrawingOptions)options context:(NSStringDrawingContext *)context;
 
 - (NSSize)size;
 

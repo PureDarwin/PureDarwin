@@ -20,6 +20,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)_establishBindingsWithDestinationIfUnbound:(id)dest;
 @end
 
+@interface NSTableView (PDColumnWidth)
+-(void)_columnWidthChanged;
+@end
+
 @implementation NSTableColumn
 
 -(void)encodeWithCoder:(NSCoder *)coder {
@@ -38,6 +42,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _maxWidth=[keyed decodeFloatForKey:@"NSMaxWidth"];
     _isResizable=[keyed decodeBoolForKey:@"NSIsResizeable"];
     _isEditable=[keyed decodeBoolForKey:@"NSIsEditable"];
+    _hidden=[keyed decodeBoolForKey:@"NSHidden"];
+    if([keyed containsValueForKey:@"NSResizingMask"]){
+     _resizingMask=[keyed decodeIntForKey:@"NSResizingMask"];
+     _isResizable=(_resizingMask&2)!=0;
+    }
+    if([keyed containsValueForKey:@"NSSortDescriptorPrototype"])
+     _sortDescriptorPrototype=[[keyed decodeObjectForKey:@"NSSortDescriptorPrototype"] retain];
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class], sel_getName(_cmd),coder];
@@ -154,8 +165,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         width = _maxWidth;
     else if (width < _minWidth)
         width = _minWidth;
-    
+
+    if (_width == width)
+        return;
     _width = width;
+    [_tableView _columnWidthChanged];
+}
+
+-(BOOL)isHidden {
+    return _hidden;
+}
+
+-(void)setHidden:(BOOL)flag {
+    if (_hidden == flag)
+        return;
+    _hidden = flag;
+    [_tableView tile];
+}
+
+-(CGFloat)_slotWidth {
+    return _hidden ? 0 : _width + [_tableView intercellSpacing].width;
 }
 
 -(void)setMinWidth:(CGFloat)width {

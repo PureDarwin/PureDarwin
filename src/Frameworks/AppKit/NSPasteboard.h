@@ -44,6 +44,8 @@ APPKIT_EXPORT NSString *const NSColorPboardType;
 APPKIT_EXPORT NSString *const NSFileContentsPboardType;
 APPKIT_EXPORT NSString *const NSFilenamesPboardType;
 APPKIT_EXPORT NSString *const NSFontPboardType;
+APPKIT_EXPORT NSString *const NSInkTextPboardType;
+APPKIT_EXPORT NSString *const NSMultipleTextSelectionPboardType;
 APPKIT_EXPORT NSString *const NSPDFPboardType;
 APPKIT_EXPORT NSString *const NSPICTPboardType;
 APPKIT_EXPORT NSString *const NSPostScriptPboardType;

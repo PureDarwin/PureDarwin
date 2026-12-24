@@ -1,7 +1,8 @@
-// NSTitlebarAccessoryViewController.m - a view in a window's title bar area, and view controller containment
+// NSTitlebarAccessoryViewController.m - a view in a window's title bar area
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/NSTitlebarAccessoryViewController.h>
+#import "NSWindowMenuBar.h"
 #import <AppKit/NSView.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
@@ -11,7 +12,12 @@
 - (NSRect)_controlsOverlayFrame;
 @end
 
-static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
+static char PDAccessoriesKey;
+
+@interface NSWindow (PDTitlebarAccessories)
+- (void)_accessoryResized:(NSNotification *)notification;
+- (CGFloat)_pdChromeHeight;
+@end
 
 @implementation NSTitlebarAccessoryViewController
 
@@ -35,69 +41,7 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
 {
     _hidden = hidden;
     [[self view] setHidden:hidden];
-}
-
-@end
-
-@implementation NSViewController (Containment)
-
-- (NSViewController *)parentViewController
-{
-    return objc_getAssociatedObject(self, &PDParentKey);
-}
-
-- (NSMutableArray *)_children
-{
-    NSMutableArray *children = objc_getAssociatedObject(self, &PDChildrenKey);
-
-    if (children == nil) {
-        children = [NSMutableArray array];
-        objc_setAssociatedObject(self, &PDChildrenKey, children, OBJC_ASSOCIATION_RETAIN);
-    }
-    return children;
-}
-
-- (NSArray *)childViewControllers
-{
-    return [[[self _children] copy] autorelease];
-}
-
-- (void)setChildViewControllers:(NSArray *)children
-{
-    while ([[self _children] count])
-        [[[self _children] lastObject] removeFromParentViewController];
-    for (NSViewController *child in children)
-        [self addChildViewController:child];
-}
-
-- (void)insertChildViewController:(NSViewController *)child atIndex:(NSInteger)index
-{
-    [child removeFromParentViewController];
-    [[self _children] insertObject:child atIndex:(NSUInteger)index];
-    // the parent holds its children, a child only points back
-    objc_setAssociatedObject(child, &PDParentKey, self, OBJC_ASSOCIATION_ASSIGN);
-}
-
-- (void)addChildViewController:(NSViewController *)child
-{
-    [self insertChildViewController:child atIndex:(NSInteger)[[self _children] count]];
-}
-
-- (void)removeChildViewControllerAtIndex:(NSInteger)index
-{
-    NSViewController *child = [[self _children] objectAtIndex:(NSUInteger)index];
-
-    objc_setAssociatedObject(child, &PDParentKey, nil, OBJC_ASSOCIATION_ASSIGN);
-    [[self _children] removeObjectAtIndex:(NSUInteger)index];
-}
-
-- (void)removeFromParentViewController
-{
-    NSViewController *parent = [self parentViewController];
-    NSUInteger index = [[parent _children] indexOfObjectIdenticalTo:self];
-
-    if (parent != nil && index != NSNotFound)
-        [parent removeChildViewControllerAtIndex:(NSInteger)index];
+    [[[self view] window] _accessoryResized:nil];
 }
 
 @end
@@ -128,8 +72,27 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
         [self addTitlebarAccessoryViewController:controller];
 }
 
-// accessories sit in the title bar band, as tall as the title bar as on macOS 15: a bottom one spans the
-// window, a top one starts after the lights, side ones keep their width, the frame view lays them out on each resize
+// what the accessories below the title bar and toolbar take from the content
+- (CGFloat)_pdBottomAccessoryHeight
+{
+    CGFloat height = 0;
+
+    for (NSTitlebarAccessoryViewController *controller in objc_getAssociatedObject(self, &PDAccessoriesKey))
+        if ([controller layoutAttribute] == NSLayoutAttributeBottom && ![controller isHidden])
+            height += NSHeight([[controller view] frame]);
+    return height;
+}
+
+- (void)_accessoryResized:(NSNotification *)notification
+{
+    NSView *frameView = [[self contentView] superview];
+
+    [frameView resizeSubviewsWithOldSize:[frameView bounds].size];
+    [frameView setNeedsDisplay:YES];
+}
+
+// bottom accessories span the window below the title bar and toolbar with the height of their views. The others sit in
+// the title bar and are as tall, a top one starts after the lights, side ones keep their width
 - (void)_layoutTitlebarAccessories
 {
     NSView *frameView = [[self contentView] superview];
@@ -137,6 +100,7 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
     CGFloat lights = [frameView respondsToSelector:@selector(_controlsOverlayFrame)] ? NSMaxX([(id)frameView _controlsOverlayFrame]) : 72;
     CGFloat right = NSMaxX(bounds), left = NSMinX(bounds) + lights;
     CGFloat height = PDThemeMetric(@"windowTitleBarHeight");
+    CGFloat below = NSMaxY(bounds) - [self _pdChromeHeight] - ([self _pdMenuStrip] != nil ? [self _pdMenuStripExtra] : 0);
 
     for (NSTitlebarAccessoryViewController *controller in [self _accessories]) {
         NSView *view = [controller view];
@@ -152,10 +116,17 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
         } else if ([controller layoutAttribute] == NSLayoutAttributeTop) {
             frame = NSMakeRect(NSMinX(bounds) + lights, NSMaxY(bounds) - height, MAX(0, NSWidth(bounds) - lights), height);
         } else {
-            frame = NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - height, NSWidth(bounds), height);
+            CGFloat own = NSHeight([view frame]);
+
+            if ([controller isHidden])
+                continue;
+            below -= own;
+            frame = NSMakeRect(NSMinX(bounds), below, NSWidth(bounds), own);
         }
         [view setAutoresizingMask:NSViewNotSizable];
+        [view setPostsFrameChangedNotifications:NO];
         [view setFrame:frame];
+        [view setPostsFrameChangedNotifications:YES];
     }
 }
 
@@ -175,7 +146,8 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
     [[self _accessories] insertObject:controller atIndex:(NSUInteger)index];
     if (frameView != nil)
         [frameView addSubview:[controller view]];
-    [self _layoutTitlebarAccessories];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_accessoryResized:) name:NSViewFrameDidChangeNotification object:[controller view]];
+    [self _accessoryResized:nil];
 }
 
 - (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)controller
@@ -187,9 +159,10 @@ static char PDParentKey, PDChildrenKey, PDAccessoriesKey;
 {
     NSTitlebarAccessoryViewController *controller = [[self _accessories] objectAtIndex:(NSUInteger)index];
 
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSViewFrameDidChangeNotification object:[controller view]];
     [[controller view] removeFromSuperview];
     [[self _accessories] removeObjectAtIndex:(NSUInteger)index];
-    [self _layoutTitlebarAccessories];
+    [self _accessoryResized:nil];
 }
 
 @end

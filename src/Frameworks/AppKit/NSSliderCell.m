@@ -464,7 +464,7 @@ static CGFloat knobDiameter(NSControlSize size) {
 
             drawDottedRect=([matrix keyCell]==self)?YES:NO;
         }
-        else if([controlView isKindOfClass:[NSControl class]]){
+        else if([controlView isKindOfClass:[NSControl class]] && !PDDisplayOption(PDKeyboardNavigation)){
             NSControl *control=(NSControl *)controlView;
 
             drawDottedRect=([control selectedCell]==self)?YES:NO;

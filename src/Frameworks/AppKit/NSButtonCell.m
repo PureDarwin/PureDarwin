@@ -338,6 +338,9 @@ static const float kImageMargin = 2.;
 }
 
 -(BOOL)isOpaque {
+   // the focus ring goes around the bezel, what is behind has to be drawn again to take it off
+   if(PDDisplayOption(PDKeyboardNavigation))
+    return NO;
    if(_bezelStyle==NSDisclosureBezelStyle)
     return NO;
    if(_bezelStyle==NSTexturedSquareBezelStyle)
@@ -1253,7 +1256,7 @@ static NSRect titleLineRect(NSAttributedString *title,NSFont *font,CGFloat x,CGF
 
       drawDottedRect=([matrix keyCell]==self)?YES:NO;
      }
-     else if([controlView isKindOfClass:[NSControl class]]){
+     else if([controlView isKindOfClass:[NSControl class]] && !PDDisplayOption(PDKeyboardNavigation)){
       NSControl *control=(NSControl *)controlView;
 
       drawDottedRect=([control selectedCell]==self)?YES:NO;

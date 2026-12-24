@@ -12,6 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#import <AppKit/PDControlDrawing.h>
+
+@interface NSRunningApplication (PDLaunch)
++ (NSRunningApplication *)_applicationWithProcessIdentifier:(pid_t)pid launchedFrom:(NSURL *)bundleURL;
+@end
 
 extern char **environ;
 
@@ -85,14 +90,20 @@ static NSError *PDWorkspaceError(NSInteger code, NSString *what)
     return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{ NSLocalizedDescriptionKey: what }];
 }
 
-static OSStatus PDLaunchWithEnvironment(NSURL *url, NSArray *items, NSDictionary *overrides)
+static OSStatus PDLaunch(NSURL *url, NSArray *items, BOOL newInstance, NSArray *arguments, NSDictionary *overrides, pid_t *pid)
 {
-    if (overrides == nil)
-        return LSOpenApplicationAtURL((CFURLRef)url, (CFArrayRef)items, NULL);
-    if (![overrides isKindOfClass:[NSDictionary class]])
+    LSLaunchFlags flags = newInstance ? kLSLaunchNewInstance : 0;
+
+    if (arguments != nil && ![arguments isKindOfClass:[NSArray class]])
+        return kLSDataErr;
+    for (id argument in arguments) {
+        if (![argument isKindOfClass:[NSString class]])
+            return kLSDataErr;
+    }
+    if (overrides != nil && ![overrides isKindOfClass:[NSDictionary class]])
         return kLSDataErr;
     if ([overrides count] == 0)
-        return LSOpenApplicationAtURL((CFURLRef)url, (CFArrayRef)items, NULL);
+        return _LSLaunchApplication((CFURLRef)url, (CFArrayRef)items, flags, (CFArrayRef)arguments, NULL, pid);
 
     size_t inheritedCount = 0;
     while (environ != NULL && environ[inheritedCount] != NULL)
@@ -136,7 +147,7 @@ static OSStatus PDLaunchWithEnvironment(NSURL *url, NSArray *items, NSDictionary
             if (!replaced)
                 entries[total++] = environ[i];
         }
-        status = _LSOpenApplicationAtURLWithEnvironment((CFURLRef)url, (CFArrayRef)items, entries);
+        status = _LSLaunchApplication((CFURLRef)url, (CFArrayRef)items, flags, (CFArrayRef)arguments, entries, pid);
     }
     for (NSUInteger i = 0; i < count; i++)
         free(entries[i]);
@@ -191,36 +202,29 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
 }
 
 // the user's display preferences, kept as in macOS's universal access domain
-- (BOOL)_universalAccessFlag:(NSString *)key
-{
-    id value = [(id)CFPreferencesCopyAppValue((CFStringRef)key, CFSTR("com.apple.universalaccess")) autorelease];
-
-    return [value respondsToSelector:@selector(boolValue)] && [value boolValue];
-}
-
 - (BOOL)accessibilityDisplayShouldIncreaseContrast
 {
-    return [self _universalAccessFlag:@"increaseContrast"];
+    return PDDisplayOption(PDDisplayIncreaseContrast);
 }
 
 - (BOOL)accessibilityDisplayShouldDifferentiateWithoutColor
 {
-    return [self _universalAccessFlag:@"differentiateWithoutColor"];
+    return PDDisplayOption(PDDisplayDifferentiateWithoutColor);
 }
 
 - (BOOL)accessibilityDisplayShouldReduceTransparency
 {
-    return [self _universalAccessFlag:@"reduceTransparency"];
+    return PDDisplayOption(PDDisplayReduceTransparency);
 }
 
 - (BOOL)accessibilityDisplayShouldReduceMotion
 {
-    return [self _universalAccessFlag:@"reduceMotion"];
+    return PDDisplayOption(PDDisplayReduceMotion);
 }
 
 - (BOOL)accessibilityDisplayShouldInvertColors
 {
-    return [self _universalAccessFlag:@"whiteOnBlack"];
+    return PDDisplayOption(PDDisplayInvertColors);
 }
 
 - (BOOL)isVoiceOverEnabled
@@ -239,15 +243,17 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
     NSRunningApplication *app = nil;
     NSError *error = nil;
     OSStatus status;
+    pid_t pid = 0;
 
     if (applicationURL == nil) {
         error = PDWorkspaceError(PDFileReadNoSuchFileError, @"No application was given.");
     } else {
-        status = PDLaunchWithEnvironment(applicationURL, urls, [configuration environment]);
+        status = PDLaunch(applicationURL, urls, [configuration createsNewApplicationInstance], [configuration arguments],
+            [configuration environment], &pid);
         if (status != noErr)
             error = PDWorkspaceError(PDFileReadUnknownError, [NSString stringWithFormat:@"The application could not be opened (%d).", (int)status]);
         else
-            app = PDRunningApplicationForBundle(applicationURL);
+            app = [NSRunningApplication _applicationWithProcessIdentifier:pid launchedFrom:applicationURL];
     }
     if (completionHandler)
         completionHandler(app, error);
@@ -274,16 +280,34 @@ static NSRunningApplication *PDRunningApplicationForBundle(NSURL *bundleURL)
         completionHandler(app, status == noErr ? nil : PDWorkspaceError(PDFileReadUnknownError, @"The URL could not be opened."));
 }
 
-- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error
+- (NSRunningApplication *)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)applicationURL options:(NSUInteger)options
+    configuration:(NSDictionary *)configuration error:(NSError **)error
 {
-    OSStatus status = PDLaunchWithEnvironment(url, nil, [configuration objectForKey:NSWorkspaceLaunchConfigurationEnvironment]);
+    pid_t pid = 0;
+    OSStatus status = PDLaunch(applicationURL, urls, (options & NSWorkspaceLaunchNewInstance) != 0,
+        [configuration objectForKey:NSWorkspaceLaunchConfigurationArguments],
+        [configuration objectForKey:NSWorkspaceLaunchConfigurationEnvironment], &pid);
 
     if (status != noErr) {
         if (error)
             *error = PDWorkspaceError(PDFileReadUnknownError, @"The application could not be opened.");
         return nil;
     }
-    return PDRunningApplicationForBundle(url);
+    return [NSRunningApplication _applicationWithProcessIdentifier:pid launchedFrom:applicationURL];
+}
+
+- (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error
+{
+    return [self openURLs:nil withApplicationAtURL:url options:options configuration:configuration error:error];
+}
+
+// an application opens itself, anything else goes to its handler
+- (NSRunningApplication *)openURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error
+{
+    BOOL application = [url isFileURL] && [[url pathExtension] caseInsensitiveCompare:@"app"] == NSOrderedSame;
+    NSURL *handler = application || url == nil ? url : [self URLForApplicationToOpenURL:url];
+
+    return [self openURLs:application || url == nil ? nil : @[ url ] withApplicationAtURL:handler options:options configuration:configuration error:error];
 }
 
 - (BOOL)launchAppWithBundleIdentifier:(NSString *)bundleIdentifier options:(NSUInteger)options

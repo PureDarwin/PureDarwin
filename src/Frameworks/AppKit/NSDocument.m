@@ -203,8 +203,7 @@ static int untitled_document_number = 0;
 
 -(NSUndoManager *)undoManager {
     if (_undoManager == nil && _hasUndoManager == YES) {
-        [self setUndoManager:[NSUndoManager new]];
-        [_undoManager beginUndoGrouping];
+        [self setUndoManager:[[NSUndoManager new] autorelease]];
     }
 
     return _undoManager;
@@ -394,6 +393,12 @@ static int untitled_document_number = 0;
 
     case NSChangeCleared:
      _changeCount=0;
+     // typing that goes on after a save has to be an undo of its own, or nothing would say the document changed
+     for (NSWindowController *controller in _windowControllers) {
+      NSResponder *first=[controller isWindowLoaded] ? [[controller window] firstResponder] : nil;
+      if ([first isKindOfClass:[NSTextView class]])
+       [(NSTextView *)first breakUndoCoalescing];
+     }
      [self _updateFileModificationDate]; // Since file was just saved or reverted
      break;
 
@@ -1192,8 +1197,9 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)_undoManagerDidCloseGroup:(NSNotification *)note {
-// FIXME: the following would mark just opened and otherwise pristine documents as changed
-//  [self updateChangeCount:NSChangeDone];
+    // an undo or redo is counted when it is done, and an inner group with the one around it
+    if ([_undoManager groupingLevel] == 1 && ![_undoManager isUndoing] && ![_undoManager isRedoing])
+        [self updateChangeCount:NSChangeDone];
 }
 
 
@@ -1280,7 +1286,11 @@ forSaveOperation:(NSSaveOperationType)operation
 
 - (void)textDidChange:(NSNotification *)aNotification
 {
-   [self updateChangeCount:NSChangeDone];
+   id text = [aNotification object];
+
+   // with the document's own undo manager the change is counted when its group closes
+   if (_undoManager == nil || ![text respondsToSelector:@selector(allowsUndo)] || ![text allowsUndo] || [text undoManager] != _undoManager)
+    [self updateChangeCount:NSChangeDone];
 }
 
 // a document made by Duplicate and not yet saved anywhere

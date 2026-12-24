@@ -34,6 +34,7 @@ NS_ASSUME_NONNULL_BEGIN
     BOOL _enabled;
     BOOL _hidden;
     BOOL _alternate;
+    BOOL _separator;
     NSInteger _state;
     id _representedObject;
     NSImage *_image;

@@ -15,6 +15,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSString *_displayName;
     NSString *_traitName;
     NSFontTraitMask _traits;
+    CGFloat _weight;
+    BOOL _weightKnown;
     NSMutableArray *_metrics;
 }
 
@@ -25,6 +27,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)displayName;
 - (NSString *)traitName;
 - (NSFontTraitMask)traits;
+// on CoreText's scale, 0 for regular and 0.4 for bold
+- (CGFloat)weight;
 
 - (void)addMetric:(NSFontMetric *)metric;
 

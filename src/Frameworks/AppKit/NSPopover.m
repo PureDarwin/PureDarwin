@@ -24,7 +24,7 @@ static const CGFloat PDPopoverGap = 6;
 
 @implementation NSPopover
 
-@synthesize contentSize = _contentSize, behavior = _behavior, animates = _animates, delegate = _delegate, positioningRect = _positioningRect;
+@synthesize behavior = _behavior, animates = _animates, delegate = _delegate, positioningRect = _positioningRect;
 
 - (instancetype)init
 {
@@ -39,6 +39,9 @@ static const CGFloat PDPopoverGap = 6;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_panel orderOut:nil];
     [_panel release];
+    [_positioningView release];
+    if (_outside != nil)
+        [NSEvent removeMonitor:_outside];
     [_contentViewController release];
     [_appearance release];
     [super dealloc];
@@ -54,8 +57,36 @@ static const CGFloat PDPopoverGap = 6;
     [controller retain];
     [_contentViewController release];
     _contentViewController = controller;
-    if (NSEqualSizes(_contentSize, NSZeroSize))
-        _contentSize = [[controller view] frame].size;
+    // the content view's size, or the one the controller asks for
+    NSSize size = [controller preferredContentSize];
+    NSView *view = [controller view];
+    [self setContentSize:size.width > 0 && size.height > 0 ? size : [view frame].size];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"_PDPreferredContentSize" object:nil];
+    if (controller != nil)
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_preferredSizeChanged:)
+                                                     name:@"_PDPreferredContentSize" object:controller];
+}
+
+- (void)_preferredSizeChanged:(NSNotification *)note
+{
+    NSSize size = [_contentViewController preferredContentSize];
+
+    if (size.width > 0 && size.height > 0)
+        [self setContentSize:size];
+}
+
+- (NSSize)contentSize
+{
+    return _contentSize;
+}
+
+- (void)setContentSize:(NSSize)size
+{
+    if (NSEqualSizes(size, _contentSize))
+        return;
+    _contentSize = size;
+    if ([self isShown] && [_positioningView window] != nil)
+        [self _place];
 }
 
 - (NSAppearance *)appearance
@@ -96,21 +127,14 @@ static const CGFloat PDPopoverGap = 6;
 }
 
 // the panel goes on the preferred side of the anchor in screen space, flipped when it would leave the screen
-- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge
+- (NSRect)_panelFrameForSize:(NSSize)size
 {
-    NSView *content = [_contentViewController view];
-    NSRect anchor, frame, screen;
-    NSSize size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
+    NSWindow *window = [_positioningView window];
+    NSRect anchor = [window convertRectToScreen:[_positioningView convertRect:_positioningRect toView:nil]];
+    NSRect screen = [[window screen] visibleFrame], frame;
 
-    if (content == nil || [positioningView window] == nil)
-        return;
-    if (NSIsEmptyRect(positioningRect))
-        positioningRect = [positioningView bounds];
-    _positioningRect = positioningRect;
-    anchor = [[positioningView window] convertRectToScreen:[positioningView convertRect:positioningRect toView:nil]];
-    screen = [[[positioningView window] screen] visibleFrame];
     frame.size = size;
-    switch (preferredEdge) {
+    switch (_preferredEdge) {
     case NSMinXEdge:
         frame.origin = NSMakePoint(NSMinX(anchor) - size.width - PDPopoverGap, NSMidY(anchor) - size.height / 2);
         break;
@@ -129,6 +153,32 @@ static const CGFloat PDPopoverGap = 6;
         break;
     }
     frame.origin.x = MAX(NSMinX(screen), MIN(frame.origin.x, NSMaxX(screen) - size.width));
+    return frame;
+}
+
+- (void)_place
+{
+    NSView *content = [_contentViewController view];
+    NSSize size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
+
+    [_panel setFrame:[self _panelFrameForSize:size] display:YES];
+    [content setFrame:NSMakeRect(0, 0, size.width, size.height)];
+}
+
+- (void)showRelativeToRect:(NSRect)positioningRect ofView:(NSView *)positioningView preferredEdge:(NSRectEdge)preferredEdge
+{
+    NSView *content = [_contentViewController view];
+    NSSize size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
+    NSRect frame;
+
+    if (content == nil || [positioningView window] == nil)
+        return;
+    [positioningView retain];
+    [_positioningView release];
+    _positioningView = positioningView;
+    _positioningRect = NSIsEmptyRect(positioningRect) ? [positioningView bounds] : positioningRect;
+    _preferredEdge = preferredEdge;
+    frame = [self _panelFrameForSize:size];
 
     [self _post:NSPopoverWillShowNotification selector:@selector(popoverWillShow:)];
     if (_panel == nil) {
@@ -145,6 +195,18 @@ static const CGFloat PDPopoverGap = 6;
     if (_behavior != NSPopoverBehaviorApplicationDefined)
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_appResigned:)
                                                      name:NSApplicationDidResignActiveNotification object:NSApp];
+    // a click anywhere else in the app closes a transient popover, the click itself goes on
+    if (_behavior == NSPopoverBehaviorTransient && _outside == nil) {
+        __block NSPopover *popover = self;
+        _outside = [[NSEvent addLocalMonitorForEventsMatchingMask:NSLeftMouseDownMask | NSRightMouseDownMask
+                                                          handler:^NSEvent *(NSEvent *event) {
+            NSWindow *window = [event window];
+            // a menu opened from the popover belongs to it
+            if (window != nil && window != popover->_panel && [window level] < NSPopUpMenuWindowLevel)
+                [popover performClose:nil];
+            return event;
+        }] retain];
+    }
     [self _post:NSPopoverDidShowNotification selector:@selector(popoverDidShow:)];
 }
 
@@ -165,6 +227,11 @@ static const CGFloat PDPopoverGap = 6;
     if (![self isShown])
         return;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:NSApplicationDidResignActiveNotification object:NSApp];
+    if (_outside != nil) {
+        [NSEvent removeMonitor:_outside];
+        [_outside release];
+        _outside = nil;
+    }
     [self _post:NSPopoverWillCloseNotification selector:@selector(popoverWillClose:)];
     [_panel orderOut:nil];
     [self _post:NSPopoverDidCloseNotification selector:@selector(popoverDidClose:)];

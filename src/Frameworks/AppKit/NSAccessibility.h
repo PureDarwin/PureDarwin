@@ -269,6 +269,11 @@ APPKIT_EXPORT NSString *const NSAccessibilitySortButtonSubrole;
 APPKIT_EXPORT NSString *const NSAccessibilityRatingIndicatorSubrole;
 APPKIT_EXPORT NSString *const NSAccessibilityContentListSubrole;
 APPKIT_EXPORT NSString *const NSAccessibilityDefinitionListSubrole;
+APPKIT_EXPORT NSString *const NSAccessibilityActivationPointAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityContainsProtectedContentAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityPageRole;
+APPKIT_EXPORT NSString *const NSAccessibilityCollectionListSubrole;
+APPKIT_EXPORT NSString *const NSAccessibilitySectionListSubrole;
 
 APPKIT_EXPORT NSString *const NSAccessibilityCancelAction;
 APPKIT_EXPORT NSString *const NSAccessibilityConfirmAction;

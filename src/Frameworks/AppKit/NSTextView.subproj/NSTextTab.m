@@ -64,6 +64,11 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 	return self;
 }
 
++ (BOOL)supportsSecureCoding
+{
+    return YES;
+}
+
 - (void)encodeWithCoder:(NSCoder *)aCoder
 {
 	if ([aCoder isKindOfClass: [NSKeyedArchiver class]]) {

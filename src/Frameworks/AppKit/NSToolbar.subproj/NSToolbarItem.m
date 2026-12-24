@@ -10,6 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItemView.h>
+#import <AppKit/NSToolbarView.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSColor.h>
@@ -41,6 +44,10 @@ extern NSSize _NSToolbarIconSizeSmall;
 -(void)itemSizeDidChange;
 -(NSDictionary *)_labelAttributes;
 -(NSDictionary *)_labelAttributesForSizeMode:(NSToolbarSizeMode)sizeMode;
+@end
+
+@interface NSToolbarItem(layout)
+-(void)_layoutToolbar;
 @end
 
 @implementation NSToolbarItem
@@ -157,6 +164,8 @@ extern NSSize _NSToolbarIconSizeSmall;
    [_paletteLabel release];
    [_menuFormRepresentation release];
    [_view release];
+   [_title release];
+   [_possibleLabels release];
    [super dealloc];
 }
 
@@ -171,6 +180,9 @@ extern NSSize _NSToolbarIconSizeSmall;
    copy->_paletteLabel=[_paletteLabel copy];
    copy->_menuFormRepresentation=[_menuFormRepresentation copy];
    copy->_view=[_view copy];
+   copy->_title=[_title copy];
+   copy->_possibleLabels=[_possibleLabels copy];
+   copy->_isVisible=NO;
 
    return copy;
 }
@@ -276,6 +288,92 @@ extern NSSize _NSToolbarIconSizeSmall;
    }
    [_enclosingView setSubview:_view];
    [self _didChange];
+}
+
+-(NSString *)title {
+   return _title!=nil?_title:@"";
+}
+
+-(void)setTitle:(NSString *)title {
+   title=[title copy];
+   [_title release];
+   _title=title;
+   if([_view respondsToSelector:@selector(setTitle:)])
+    [(id)_view setTitle:[self title]];
+   [self _layoutToolbar];
+}
+
+-(BOOL)isBordered {
+   return _isBordered;
+}
+
+-(void)setBordered:(BOOL)value {
+   _isBordered=value;
+   if([_view respondsToSelector:@selector(setBordered:)])
+    [(id)_view setBordered:value];
+   [self _didChange];
+}
+
+-(BOOL)isNavigational {
+   return _isNavigational;
+}
+
+-(void)setNavigational:(BOOL)value {
+   _isNavigational=value;
+   [self _layoutToolbar];
+}
+
+-(NSSet *)possibleLabels {
+   return _possibleLabels!=nil?_possibleLabels:[NSSet set];
+}
+
+-(void)setPossibleLabels:(NSSet *)labels {
+   labels=[labels copy];
+   [_possibleLabels release];
+   _possibleLabels=labels;
+   [self _layoutToolbar];
+}
+
+-(BOOL)isHidden {
+   return _isHidden;
+}
+
+-(void)setHidden:(BOOL)value {
+   if(_isHidden==value)
+    return;
+   _isHidden=value;
+   [self _layoutToolbar];
+}
+
+-(BOOL)isVisible {
+   return _isVisible;
+}
+
+-(void)_setVisible:(BOOL)value {
+   if(_isVisible==value)
+    return;
+   [self willChangeValueForKey:@"visible"];
+   _isVisible=value;
+   [self didChangeValueForKey:@"visible"];
+}
+
+-(void)_layoutToolbar {
+   [(NSToolbarView *)[_toolbar _view] layoutViews];
+   [self _didChange];
+}
+
+-(CGFloat)_labelWidthWithAttributes:(NSDictionary *)attributes {
+   CGFloat width=[_label sizeWithAttributes:attributes].width;
+
+   for(NSString *label in _possibleLabels)
+    width=MAX(width,[label sizeWithAttributes:attributes].width);
+   return width;
+}
+
+-(NSDictionary *)_titleAttributes {
+   NSColor *color=[self isEnabled]?[NSColor controlTextColor]:[NSColor disabledControlTextColor];
+
+   return [NSDictionary dictionaryWithObjectsAndKeys:[NSFont systemFontOfSize:13],NSFontAttributeName,color,NSForegroundColorAttributeName,nil];
 }
 
 -(void)setMinSize:(NSSize)size {
@@ -408,6 +506,11 @@ extern NSSize _NSToolbarIconSizeSmall;
     }
 }
 
+// NSMenuToolbarItem shows its menu here
+-(BOOL)_trackMenuWithEvent:(NSEvent *)event inView:(NSView *)view {
+   return NO;
+}
+
 -(NSSize)_labelSize {
    switch ([_toolbar _pdEffectiveDisplayMode]) {
     case NSToolbarDisplayModeIconOnly:
@@ -446,7 +549,11 @@ extern NSSize _NSToolbarIconSizeSmall;
    if (maxSize.height > 0 && result.height > maxSize.height)
     result.height = maxSize.height;
 
+   if(_view==nil && [self image]==nil && [_title length]>0)
+    result.width=MAX(result.width,ceil([_title sizeWithAttributes:[self _titleAttributes]].width)+16);
+
    NSSize labelSize=[_label sizeWithAttributes:[_toolbar _labelAttributesForSizeMode:sizeMode]];
+   labelSize.width=[self _labelWidthWithAttributes:[_toolbar _labelAttributesForSizeMode:sizeMode]];
    labelSize.width+=8; // label margins
 
    switch (displayMode) {
@@ -547,6 +654,19 @@ extern NSSize _NSToolbarIconSizeSmall;
 
         imageRect.origin.y=bounds.origin.y+labelHeight;
         imageRect.origin.x=bounds.origin.x+floor((bounds.size.width-imageRect.size.width)/2);
+        if (_isBordered && [_itemIdentifier hasPrefix:@"NSToolbar"] == NO) {
+            NSRect bezel = NSInsetRect(NSMakeRect(bounds.origin.x, imageRect.origin.y, bounds.size.width, imageRect.size.height), 2, 1);
+
+            [[NSColor colorWithCalibratedWhite:0.0 alpha:highlighted ? 0.18 : 0.07] set];
+            [[NSBezierPath bezierPathWithRoundedRect:bezel xRadius:6 yRadius:6] fill];
+        }
+        if (image == nil && [_title length] > 0) {
+            NSDictionary *attributes = [self _titleAttributes];
+            NSSize size = [_title sizeWithAttributes:attributes];
+
+            [_title drawAtPoint:NSMakePoint(bounds.origin.x + floor((bounds.size.width - size.width) / 2), imageRect.origin.y + floor((imageRect.size.height - size.height) / 2)) withAttributes:attributes];
+            return;
+        }
         CGContextRef ctx = NULL;
         if ([self isEnabled] == NO) {
             ctx = [[NSGraphicsContext currentContext] graphicsPort];
@@ -558,7 +678,8 @@ extern NSSize _NSToolbarIconSizeSmall;
             [[NSColor colorWithCalibratedWhite:0.0 alpha:0.33] set];
             NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
         }
-        CGContextEndTransparencyLayer(ctx);
+        if (ctx != NULL)
+            CGContextEndTransparencyLayer(ctx);
     }
    }
 }

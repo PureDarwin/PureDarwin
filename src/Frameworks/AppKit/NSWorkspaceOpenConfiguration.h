@@ -23,7 +23,13 @@
 
 @end
 
+APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArguments;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationEnvironment;
+
+enum {
+    NSWorkspaceLaunchNewInstance = 0x00080000,
+};
+
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageScalingKey;
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageAllowClippingKey;
 APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageFillColorKey;
@@ -48,6 +54,9 @@ APPKIT_EXPORT NSString *const NSWorkspaceDesktopImageFillColorKey;
     completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler;
 - (void)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)applicationURL configuration:(NSWorkspaceOpenConfiguration *)configuration
     completionHandler:(void (^)(NSRunningApplication *app, NSError *error))completionHandler;
+- (NSRunningApplication *)openURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error;
+- (NSRunningApplication *)openURLs:(NSArray *)urls withApplicationAtURL:(NSURL *)applicationURL options:(NSUInteger)options
+    configuration:(NSDictionary *)configuration error:(NSError **)error;
 - (NSRunningApplication *)launchApplicationAtURL:(NSURL *)url options:(NSUInteger)options configuration:(NSDictionary *)configuration error:(NSError **)error;
 - (BOOL)launchAppWithBundleIdentifier:(NSString *)bundleIdentifier options:(NSUInteger)options
     additionalEventParamDescriptor:(id)descriptor launchIdentifier:(NSNumber **)identifier;

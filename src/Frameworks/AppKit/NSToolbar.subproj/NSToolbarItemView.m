@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSToolbarItem(private)
 -(void)drawInRect:(NSRect)bounds highlighted:(BOOL)highlighted;
 -(NSSize)_labelSize;
+-(BOOL)_trackMenuWithEvent:(NSEvent *)event inView:(NSView *)view;
 @end
 
 @interface NSToolbar (private)
@@ -128,6 +129,9 @@ const float kEdgeThickness = 2.f;
    BOOL sendAction=NO;
 
    if(![_toolbarItem isEnabled])
+    return;
+
+   if([_toolbarItem _trackMenuWithEvent:event inView:self])
     return;
 
    do {

@@ -43,6 +43,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSColor
 
++(BOOL)supportsSecureCoding {
+   return YES;
+}
+
 -(void)encodeWithCoder:(NSCoder *)coder {
 
    if([coder allowsKeyedCoding]){
@@ -721,6 +725,26 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemDarkColor
     {NULL, 0, 0, 0, 0}
 };
 
+// with increased contrast, only the colours that are faint otherwise
+static const struct { const char *name; CGFloat light, lightAlpha, dark, darkAlpha; } _pdContrastColors[] = {
+    {"labelColor",                  0.00, 1.00, 1.00, 1.00},
+    {"secondaryLabelColor",         0.00, 0.75, 1.00, 0.80},
+    {"tertiaryLabelColor",          0.00, 0.55, 1.00, 0.60},
+    {"quaternaryLabelColor",        0.00, 0.35, 1.00, 0.40},
+    {"placeholderTextColor",        0.00, 0.60, 1.00, 0.65},
+    {"separatorColor",              0.00, 0.50, 1.00, 0.55},
+    {"gridColor",                   0.45, 1.00, 0.65, 1.00},
+    {"controlTextColor",            0.00, 1.00, 1.00, 1.00},
+    {"disabledControlTextColor",    0.38, 1.00, 1.00, 0.55},
+    {"selectedControlTextColor",    0.00, 1.00, 1.00, 1.00},
+    {"headerTextColor",             0.00, 1.00, 1.00, 1.00},
+    {"windowFrameTextColor",        0.00, 1.00, 1.00, 1.00},
+    {"menuItemTextColor",           0.00, 1.00, 1.00, 1.00},
+    {"controlShadowColor",          0.35, 1.00, 0.60, 1.00},
+    {"knobColor",                   0.45, 1.00, 0.70, 1.00},
+    {NULL, 0, 0, 0, 0}
+};
+
 // a system colour as it looks in the light or the dark appearance
 +(NSColor *)_systemColorNamed:(NSString *)colorName dark:(BOOL)dark {
     const char *wanted = [colorName UTF8String];
@@ -732,6 +756,13 @@ static const struct { const char *name; CGFloat r, g, b, a; } _pdSystemDarkColor
 
     if(themed != nil)
         return themed;
+    if(PDDisplayOption(PDDisplayIncreaseContrast)) {
+        for(int i = 0; _pdContrastColors[i].name != NULL; i++) {
+            if(strcmp(_pdContrastColors[i].name, wanted) == 0)
+                return [NSColor colorWithCalibratedWhite:dark ? _pdContrastColors[i].dark : _pdContrastColors[i].light
+                                                   alpha:dark ? _pdContrastColors[i].darkAlpha : _pdContrastColors[i].lightAlpha];
+        }
+    }
     if(dark) {
         for(int i = 0; _pdSystemDarkColors[i].name != NULL; i++) {
             if(strcmp(_pdSystemDarkColors[i].name, wanted) == 0)

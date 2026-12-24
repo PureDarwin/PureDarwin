@@ -3,7 +3,7 @@
 
 #import <AppKit/NSSpeechSynthesizer.h>
 #import <Foundation/NSArray.h>
-#import <Foundation/NSString.h>
+#import <Foundation/Foundation.h>
 
 NSVoiceAttributeKey const NSVoiceName = @"VoiceName";
 NSVoiceAttributeKey const NSVoiceIdentifier = @"VoiceIdentifier";
@@ -37,7 +37,67 @@ NSString * const NSVoiceGenderFemale = @"VoiceGenderFemale";
     return self;
 }
 
+// the defaults for the properties with no accessor of their own
+- (NSDictionary *)_defaultProperties {
+    return @{ NSSpeechPitchBaseProperty : @46.0f, NSSpeechPitchModProperty : @2.0f, NSSpeechInputModeProperty : NSSpeechModeText,
+              NSSpeechNumberModeProperty : NSSpeechModeNormal, NSSpeechCharacterModeProperty : NSSpeechModeNormal };
+}
+
+static NSError *PDSpeechError(NSInteger code) {
+    return [NSError errorWithDomain:NSOSStatusErrorDomain code:code userInfo:nil];
+}
+
+- (id)objectForProperty:(NSString *)property error:(NSError **)outError {
+    id value = nil;
+
+    if ([property isEqualToString:NSSpeechRateProperty])
+        value = [NSNumber numberWithFloat:_rate];
+    else if ([property isEqualToString:NSSpeechVolumeProperty])
+        value = [NSNumber numberWithFloat:_volume];
+    else if ([property isEqualToString:NSSpeechStatusProperty])
+        value = @{ NSSpeechStatusOutputBusy : [NSNumber numberWithBool:[self isSpeaking]], NSSpeechStatusOutputPaused : @NO,
+                   NSSpeechStatusNumberOfCharactersLeft : @0, NSSpeechStatusPhonemeCode : @0 };
+    else
+        value = [_properties objectForKey:property] ?: [[self _defaultProperties] objectForKey:property];
+    // siUnknownInfoType of the Speech Synthesis Manager
+    if (value == nil && outError != NULL)
+        *outError = PDSpeechError(-231);
+    return value;
+}
+
+- (BOOL)setObject:(id)object forProperty:(NSString *)property error:(NSError **)outError {
+    BOOL number = [object isKindOfClass:[NSNumber class]];
+    BOOL mode = [object isEqual:NSSpeechModeNormal] || [object isEqual:NSSpeechModeLiteral];
+    BOOL input = [object isEqual:NSSpeechModeText] || [object isEqual:NSSpeechModePhoneme];
+    id usual = [[self _defaultProperties] objectForKey:property];
+
+    if ([property isEqualToString:NSSpeechResetProperty]) {
+        [_properties removeAllObjects];
+        _rate = 175.0f;
+        _volume = 1.0f;
+        return YES;
+    }
+    if ([property isEqualToString:NSSpeechRateProperty] && number) {
+        [self setRate:[object floatValue]];
+        return YES;
+    }
+    if ([property isEqualToString:NSSpeechVolumeProperty] && number) {
+        [self setVolume:[object floatValue]];
+        return YES;
+    }
+    if (usual != nil && ([usual isKindOfClass:[NSNumber class]] ? number : [property isEqualToString:NSSpeechInputModeProperty] ? input : mode)) {
+        if (_properties == nil)
+            _properties = [[NSMutableDictionary alloc] init];
+        [_properties setObject:object forKey:property];
+        return YES;
+    }
+    if (outError != NULL)
+        *outError = PDSpeechError(usual != nil ? -50 : -231);
+    return NO;
+}
+
 - (void)dealloc {
+    [_properties release];
     [_voice release];
     [super dealloc];
 }

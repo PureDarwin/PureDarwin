@@ -37,7 +37,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _scrollerStyleExplicit;
     NSScrollerKnobStyle _scrollerKnobStyle;
     BOOL _tiling,_tilePending;
-    NSCursor *_documentCursor;
 }
 
 + (NSSize)frameSizeForContentSize:(NSSize)contentSize hasHorizontalScroller:(BOOL)hasHorizontalScroller hasVerticalScroller:(BOOL)hasVerticalScroller borderType:(NSBorderType)borderType;

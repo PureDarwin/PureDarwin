@@ -7,6 +7,7 @@
 #import <AppKit/NSImage.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/PDControlDrawing.h>
 
 @implementation NSVisualEffectView
 
@@ -79,14 +80,15 @@
     BOOL dark = [self _isDark];
     BOOL inactive = _state == NSVisualEffectStateInactive ||
                     (_state == NSVisualEffectStateFollowsWindowActiveState && ![[self window] isKeyWindow]);
-    CGFloat alpha = inactive ? 0.96 : 0.9;
+    BOOL solid = PDDisplayOption(PDDisplayReduceTransparency);
+    CGFloat alpha = solid ? 1 : inactive ? 0.96 : 0.9;
 
     switch (_material) {
     case NSVisualEffectMaterialSelection:
         return [[NSColor keyboardFocusIndicatorColor] colorWithAlphaComponent:_emphasized ? 1.0 : 0.35];
     case NSVisualEffectMaterialUltraDark:
     case NSVisualEffectMaterialHUDWindow:
-        return [NSColor colorWithCalibratedWhite:0.12 alpha:0.92];
+        return [NSColor colorWithCalibratedWhite:0.12 alpha:solid ? 1 : 0.92];
     case NSVisualEffectMaterialSidebar:
     case NSVisualEffectMaterialUnderWindowBackground:
         return dark ? [NSColor colorWithCalibratedWhite:0.17 alpha:alpha] : [NSColor colorWithCalibratedWhite:0.93 alpha:alpha];

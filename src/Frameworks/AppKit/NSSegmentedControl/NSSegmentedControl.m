@@ -171,6 +171,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
+-(void)keyDown:(NSEvent *)event {
+   [self interpretKeyEvents:[NSArray arrayWithObject:event]];
+}
+
+// the arrow keys choose the segment beside the chosen one
+-(void)_chooseSegmentBeside:(NSInteger)step {
+   NSInteger i=[self selectedSegment]+step;
+
+   while(i>=0 && i<[self segmentCount] && ![self isEnabledForSegment:i])
+    i+=step;
+   if(![self isEnabled] || i<0 || i>=[self segmentCount])
+    return;
+   [self setSelectedSegment:i];
+   [self sendAction:[self action] to:[self target]];
+}
+
+-(void)moveLeft:(id)sender {
+   [self _chooseSegmentBeside:-1];
+}
+
+-(void)moveRight:(id)sender {
+   [self _chooseSegmentBeside:1];
+}
+
 -(void)drawRect:(NSRect)rect {
    PD_TRACE(@"%@ drawRect rect=%@ %@",[self class],NSStringFromRect(rect),PDTraceAppearance(self));
    [super drawRect:rect];

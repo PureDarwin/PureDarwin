@@ -38,7 +38,8 @@ static const CGFloat NSStackViewSpacingUseDefault = -3.4028234663852886e38;
     NSMutableArray *_arrangedSubviews;
     NSMutableDictionary *_gravities;
     NSMutableDictionary *_customSpacing;
-    NSMutableDictionary *_naturalSizes;
+    NSMutableDictionary *_visibility;
+    NSLayoutPriority _hugging[2], _clipping[2];
     NSUserInterfaceLayoutOrientation _orientation;
     NSLayoutAttribute _alignment;
     NSStackViewDistribution _distribution;
@@ -76,10 +77,13 @@ static const CGFloat NSStackViewSpacingUseDefault = -3.4028234663852886e38;
 - (void)setCustomSpacing:(CGFloat)spacing afterView:(NSView *)view;
 - (BOOL)detachesHiddenViews;
 - (void)setDetachesHiddenViews:(BOOL)flag;
-- (NSLayoutPriority)huggingPriorityForOrientation:(NSUserInterfaceLayoutOrientation)orientation;
-- (void)setHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSUserInterfaceLayoutOrientation)orientation;
-- (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSUserInterfaceLayoutOrientation)orientation;
-- (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSUserInterfaceLayoutOrientation)orientation;
+- (float)visibilityPriorityForView:(NSView *)view NS_SWIFT_NAME(visibilityPriority(for:));
+- (void)setVisibilityPriority:(float)priority forView:(NSView *)view NS_SWIFT_NAME(setVisibilityPriority(_:for:));
+@property(readonly, copy) NSArray *detachedViews;
+- (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 - (NSSize)fittingSize;
 
 @end

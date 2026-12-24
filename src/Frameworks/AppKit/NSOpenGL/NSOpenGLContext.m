@@ -5,6 +5,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#include <pthread.h>
 #import <AppKit/NSOpenGLContext.h>
 #import <AppKit/NSOpenGLPixelFormat.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -23,10 +24,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // OpenGL.framework: swaps a view's pbuffer pair and names the shown one with an IOSurface
 extern void *CGLPDPresentDrawable(CGLContextObj context);
+// what CGLFlushDrawable shows a frame with, programs also call that without going through flushBuffer
+extern void CGLPDSetPresenter(CGLContextObj context,void (*present)(void *info),void *info);
 
 @interface NSOpenGLContext(private)
 -(void)_clearCurrentContext;
+-(void)_presentFrame;
 @end
+
+static void _presentContext(void *info) {
+   [(NSOpenGLContext *)info _presentFrame];
+}
 
 static void _freeImageBytes(void *info,const void *data,size_t size) {
    free((void *)data);
@@ -93,6 +101,7 @@ static inline void _clearCurrentContext(){
 // FIXME: this doesn't actually work because if we are the current context we're retained by the thread shared object dict
    if(_currentContext()==self)
       _clearCurrentContext();
+   CGLPDSetPresenter(_glContext,NULL,self);
    [_pixelFormat release];
    _view=nil;
    
@@ -168,6 +177,7 @@ static inline void _clearCurrentContext(){
    GLint num[1]={[[_view window] windowNumber]};
    
    CGLSetParameter(_glContext,kCGLCPSurfaceWindowNumber,num);
+   CGLPDSetPresenter(_glContext,view!=nil ? _presentContext : NULL,self);
    
    [self update];
 
@@ -336,30 +346,105 @@ static void _setLayerContents(NSView *view,CALayer *layer,CFTypeRef contents) {
    });
 }
 
-// there is no GL surface in the window here: the frame is read back and drawn into the view like any other content
+// the view's own drawing must not replace the frame in the layer
+static void _keepFrameInLayer(CALayer *layer) {
+   if(layer!=nil && objc_getAssociatedObject(layer,@selector(flushBuffer))==nil)
+    objc_setAssociatedObject(layer,@selector(flushBuffer),[NSNumber numberWithBool:YES],OBJC_ASSOCIATION_RETAIN);
+}
+
+// a view without a layer gets one for its frames, reading them back costs a large window half its frame rate
+static void _presentInNewLayer(NSView *view,CFTypeRef surface) {
+   if(![NSThread isMainThread]){
+    [view retain];
+    CFRetain(surface);
+    dispatch_async(dispatch_get_main_queue(),^{
+     _presentInNewLayer(view,surface);
+     CFRelease(surface);
+     [view release];
+    });
+    return;
+   }
+   if([view window]==nil)
+    return;
+   if([view layer]==nil)
+    [view setWantsLayer:YES];
+   _keepFrameInLayer([view layer]);
+   _setLayerContents(view,[view layer],surface);
+}
+
+// NSView's own focus: NSOpenGLView's would take the GL context to this thread
+static void _drawImageInView(NSView *view,CGImageRef image) {
+   if([view window]==nil || ![view canDraw])
+    return;
+   ((void (*)(id,SEL))[NSView instanceMethodForSelector:@selector(lockFocus)])(view,@selector(lockFocus));
+
+   CGContextRef port=[[NSGraphicsContext currentContext] graphicsPort];
+   NSRect       bounds=[view bounds];
+
+   CGContextSaveGState(port);
+   if([view isFlipped]){
+    CGContextTranslateCTM(port,0,bounds.origin.y*2+bounds.size.height);
+    CGContextScaleCTM(port,1,-1);
+   }
+   CGContextDrawImage(port,CGRectMake(bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height),image);
+   CGContextRestoreGState(port);
+   ((void (*)(id,SEL))[NSView instanceMethodForSelector:@selector(unlockFocus)])(view,@selector(unlockFocus));
+   [[view window] flushWindow];
+}
+
+// the window's drawing belongs to the main thread: a render thread leaves its frame there, a newer one takes its place
+static void _drawImageOnMainThread(NSView *view,CGImageRef image) {
+   static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+   static char            key;
+   BOOL                   waiting;
+
+   pthread_mutex_lock(&lock);
+   waiting=objc_getAssociatedObject(view,&key)!=nil;
+   objc_setAssociatedObject(view,&key,(id)image,OBJC_ASSOCIATION_RETAIN);
+   pthread_mutex_unlock(&lock);
+   if(waiting)
+    return;
+   [view retain];
+   dispatch_async(dispatch_get_main_queue(),^{
+    pthread_mutex_lock(&lock);
+    CGImageRef newest=(CGImageRef)[objc_getAssociatedObject(view,&key) retain];
+    objc_setAssociatedObject(view,&key,nil,OBJC_ASSOCIATION_RETAIN);
+    pthread_mutex_unlock(&lock);
+    if(newest!=NULL)
+     _drawImageInView(view,newest);
+    CGImageRelease(newest);
+    [view release];
+   });
+}
+
 -(void)flushBuffer {
+   CGLContextObj previous=CGLGetCurrentContext();
+
+   if(previous!=_glContext)
+    CGLSetCurrentContext(_glContext);
+   CGLFlushDrawable(_glContext);
+   if(previous!=_glContext)
+    CGLSetCurrentContext(previous);
+}
+
+// there is no GL surface in the window here: the frame is read back and drawn into the view like any other content
+-(void)_presentFrame {
    CGLContextObj previous=CGLGetCurrentContext();
    CGImageRef    image;
    BOOL          focused;
    void         *surface=NULL;
 
-   if(_view==nil || [_view window]==nil){
-    CGLFlushDrawable(_glContext);
+   if(_view==nil || [_view window]==nil)
     return;
-   }
 
    // a layer-backed view shows its layer's contents, a frame drawn under lockFocus never reaches the screen
    CALayer *layer=[_view layer];
 
-   // the view's own drawing must not replace the frame in the layer
-   if(layer!=nil && objc_getAssociatedObject(layer,@selector(flushBuffer))==nil)
-    objc_setAssociatedObject(layer,@selector(flushBuffer),[NSNumber numberWithBool:YES],OBJC_ASSOCIATION_RETAIN);
+   _keepFrameInLayer(layer);
    if(previous!=_glContext)
     CGLSetCurrentContext(_glContext);
-   CGLFlushDrawable(_glContext);
    // the layer samples the pbuffer the frame was drawn in, so nothing is read back
-   if(layer!=nil)
-    surface=CGLPDPresentDrawable(_glContext);
+   surface=CGLPDPresentDrawable(_glContext);
    image=surface==NULL ? _createImageFromDrawable(_glContext) : NULL;
    if(previous!=_glContext)
     CGLSetCurrentContext(previous);
@@ -367,7 +452,10 @@ static void _setLayerContents(NSView *view,CALayer *layer,CFTypeRef contents) {
    if(surface!=NULL){
     if(getenv("PD_GL_TRACE"))
      NSLog(@"flushBuffer presents surface %p",surface);
-    _setLayerContents(_view,layer,surface);
+    if(layer!=nil)
+     _setLayerContents(_view,layer,surface);
+    else
+     _presentInNewLayer(_view,surface);
     return;
    }
    if(image==NULL)
@@ -375,6 +463,12 @@ static void _setLayerContents(NSView *view,CALayer *layer,CFTypeRef contents) {
 
    if(layer!=nil){
     _setLayerContents(_view,layer,image);
+    CGImageRelease(image);
+    return;
+   }
+
+   if(![NSThread isMainThread]){
+    _drawImageOnMainThread(_view,image);
     CGImageRelease(image);
     return;
    }

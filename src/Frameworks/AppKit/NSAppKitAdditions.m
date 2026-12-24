@@ -259,6 +259,11 @@ NSString *const NSGlyphInfoAttributeName = @"NSGlyphInfo";
 NSString *const NSWorkspaceDidWakeNotification = @"NSWorkspaceDidWakeNotification";
 NSString *const NSWorkspaceWillSleepNotification = @"NSWorkspaceWillSleepNotification";
 NSString *const NSWorkspaceDidRenameVolumeNotification = @"NSWorkspaceDidRenameVolumeNotification";
+NSString *const NSWorkspaceVolumeLocalizedNameKey = @"NSWorkspaceVolumeLocalizedNameKey";
+NSString *const NSWorkspaceVolumeURLKey = @"NSWorkspaceVolumeURLKey";
+NSString *const NSWorkspaceVolumeOldLocalizedNameKey = @"NSWorkspaceVolumeOldLocalizedNameKey";
+NSString *const NSWorkspaceVolumeOldURLKey = @"NSWorkspaceVolumeOldURLKey";
+NSUInteger NSUnderlineByWordMask = NSUnderlineStyleByWord;
 NSString *const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
 NSString *const NSWorkspaceLaunchConfigurationEnvironment = @"NSWorkspaceLaunchConfigurationEnvironment";
 NSString *const NSWorkspaceLaunchConfigurationAppleEvent = @"NSWorkspaceLaunchConfigurationAppleEvent";
@@ -431,6 +436,7 @@ NSString *const NSWindowDidEndSheetNotification = @"NSWindowDidEndSheetNotificat
 NSString *const NSWindowWillBeginSheetNotification = @"NSWindowWillBeginSheetNotification";
 NSString *const NSImageNameGoBackTemplate = @"NSGoBackTemplate";
 NSString *const NSImageNameGoForwardTemplate = @"NSGoForwardTemplate";
+NSString *const NSImageNameIChatTheaterTemplate = @"NSIChatTheaterTemplate";
 NSString *const NSImageNameLockLockedTemplate = @"NSLockLockedTemplate";
 NSString *const NSImageNameLockUnlockedTemplate = @"NSLockUnlockedTemplate";
 NSString *const NSImageNameMenuMixedStateTemplate = @"NSMenuMixedStateTemplate";
@@ -477,3 +483,238 @@ NSString *const NSAccessibilityOpenAction = @"AXOpen";
 NSString *const NSAccessibilitySectionObjectKey = @"AXSectionObject";
 NSString *const NSAccessibilitySectionUniqueIDKey = @"AXSectionUniqueID";
 NSString *const NSAccessibilityContentIdentifier = @"AXContentIdentifier";
+
+// the rest of the system image names, those for the Touch Bar have no picture as there is no such bar
+NSString *const NSImageNameBluetoothTemplate = @"NSBluetoothTemplate";
+NSString *const NSImageNameBonjour = @"NSBonjour";
+NSString *const NSImageNameBookmarksTemplate = @"NSBookmarksTemplate";
+NSString *const NSImageNameColorPanel = @"NSColorPanel";
+NSString *const NSImageNameColumnViewTemplate = @"NSColumnViewTemplate";
+NSString *const NSImageNameEnterFullScreenTemplate = @"NSEnterFullScreenTemplate";
+NSString *const NSImageNameEveryone = @"NSEveryone";
+NSString *const NSImageNameExitFullScreenTemplate = @"NSExitFullScreenTemplate";
+NSString *const NSImageNameFlowViewTemplate = @"NSFlowViewTemplate";
+NSString *const NSImageNameFolderBurnable = @"NSFolderBurnable";
+NSString *const NSImageNameFolderSmart = @"NSFolderSmart";
+NSString *const NSImageNameFontPanel = @"NSFontPanel";
+NSString *const NSImageNameHomeTemplate = @"NSHomeTemplate";
+NSString *const NSImageNameiChatTheaterTemplate = @"NSiChatTheaterTemplate";
+NSString *const NSImageNameIconViewTemplate = @"NSIconViewTemplate";
+NSString *const NSImageNameInvalidDataFreestandingTemplate = @"NSInvalidDataFreestandingTemplate";
+NSString *const NSImageNameLeftFacingTriangleTemplate = @"NSLeftFacingTriangleTemplate";
+NSString *const NSImageNameListViewTemplate = @"NSListViewTemplate";
+NSString *const NSImageNameMenuOnStateTemplate = @"NSMenuOnStateTemplate";
+NSString *const NSImageNameMobileMe = @"NSMobileMe";
+NSString *const NSImageNamePathTemplate = @"NSPathTemplate";
+NSString *const NSImageNameRefreshFreestandingTemplate = @"NSRefreshFreestandingTemplate";
+NSString *const NSImageNameRevealFreestandingTemplate = @"NSRevealFreestandingTemplate";
+NSString *const NSImageNameRightFacingTriangleTemplate = @"NSRightFacingTriangleTemplate";
+NSString *const NSImageNameSlideshowTemplate = @"NSSlideshowTemplate";
+NSString *const NSImageNameSmartBadgeTemplate = @"NSSmartBadgeTemplate";
+NSString *const NSImageNameStatusNone = @"NSStatusNone";
+NSString *const NSImageNameStatusPartiallyAvailable = @"NSStatusPartiallyAvailable";
+NSString *const NSImageNameTouchBarAddDetailTemplate = @"NSTouchBarAddDetailTemplate";
+NSString *const NSImageNameTouchBarAddTemplate = @"NSTouchBarAddTemplate";
+NSString *const NSImageNameTouchBarAlarmTemplate = @"NSTouchBarAlarmTemplate";
+NSString *const NSImageNameTouchBarAudioInputMuteTemplate = @"NSTouchBarAudioInputMuteTemplate";
+NSString *const NSImageNameTouchBarAudioInputTemplate = @"NSTouchBarAudioInputTemplate";
+NSString *const NSImageNameTouchBarAudioOutputMuteTemplate = @"NSTouchBarAudioOutputMuteTemplate";
+NSString *const NSImageNameTouchBarAudioOutputVolumeHighTemplate = @"NSTouchBarAudioOutputVolumeHighTemplate";
+NSString *const NSImageNameTouchBarAudioOutputVolumeLowTemplate = @"NSTouchBarAudioOutputVolumeLowTemplate";
+NSString *const NSImageNameTouchBarAudioOutputVolumeMediumTemplate = @"NSTouchBarAudioOutputVolumeMediumTemplate";
+NSString *const NSImageNameTouchBarAudioOutputVolumeOffTemplate = @"NSTouchBarAudioOutputVolumeOffTemplate";
+NSString *const NSImageNameTouchBarColorPickerFill = @"NSTouchBarColorPickerFill";
+NSString *const NSImageNameTouchBarColorPickerFont = @"NSTouchBarColorPickerFont";
+NSString *const NSImageNameTouchBarColorPickerStroke = @"NSTouchBarColorPickerStroke";
+NSString *const NSImageNameTouchBarCommunicationAudioTemplate = @"NSTouchBarCommunicationAudioTemplate";
+NSString *const NSImageNameTouchBarCommunicationVideoTemplate = @"NSTouchBarCommunicationVideoTemplate";
+NSString *const NSImageNameTouchBarComposeTemplate = @"NSTouchBarComposeTemplate";
+NSString *const NSImageNameTouchBarDownloadTemplate = @"NSTouchBarDownloadTemplate";
+NSString *const NSImageNameTouchBarEnterFullScreenTemplate = @"NSTouchBarEnterFullScreenTemplate";
+NSString *const NSImageNameTouchBarExitFullScreenTemplate = @"NSTouchBarExitFullScreenTemplate";
+NSString *const NSImageNameTouchBarFastForwardTemplate = @"NSTouchBarFastForwardTemplate";
+NSString *const NSImageNameTouchBarFolderCopyToTemplate = @"NSTouchBarFolderCopyToTemplate";
+NSString *const NSImageNameTouchBarFolderMoveToTemplate = @"NSTouchBarFolderMoveToTemplate";
+NSString *const NSImageNameTouchBarFolderTemplate = @"NSTouchBarFolderTemplate";
+NSString *const NSImageNameTouchBarGetInfoTemplate = @"NSTouchBarGetInfoTemplate";
+NSString *const NSImageNameTouchBarHistoryTemplate = @"NSTouchBarHistoryTemplate";
+NSString *const NSImageNameTouchBarIconViewTemplate = @"NSTouchBarIconViewTemplate";
+NSString *const NSImageNameTouchBarListViewTemplate = @"NSTouchBarListViewTemplate";
+NSString *const NSImageNameTouchBarMailTemplate = @"NSTouchBarMailTemplate";
+NSString *const NSImageNameTouchBarNewFolderTemplate = @"NSTouchBarNewFolderTemplate";
+NSString *const NSImageNameTouchBarNewMessageTemplate = @"NSTouchBarNewMessageTemplate";
+NSString *const NSImageNameTouchBarOpenInBrowserTemplate = @"NSTouchBarOpenInBrowserTemplate";
+NSString *const NSImageNameTouchBarPlayPauseTemplate = @"NSTouchBarPlayPauseTemplate";
+NSString *const NSImageNameTouchBarPlayTemplate = @"NSTouchBarPlayTemplate";
+NSString *const NSImageNameTouchBarPlayheadTemplate = @"NSTouchBarPlayheadTemplate";
+NSString *const NSImageNameTouchBarQuickLookTemplate = @"NSTouchBarQuickLookTemplate";
+NSString *const NSImageNameTouchBarRecordStartTemplate = @"NSTouchBarRecordStartTemplate";
+NSString *const NSImageNameTouchBarRemoveTemplate = @"NSTouchBarRemoveTemplate";
+NSString *const NSImageNameTouchBarRewindTemplate = @"NSTouchBarRewindTemplate";
+NSString *const NSImageNameTouchBarShareTemplate = @"NSTouchBarShareTemplate";
+NSString *const NSImageNameTouchBarSidebarTemplate = @"NSTouchBarSidebarTemplate";
+NSString *const NSImageNameTouchBarSkipAhead15SecondsTemplate = @"NSTouchBarSkipAhead15SecondsTemplate";
+NSString *const NSImageNameTouchBarSkipAhead30SecondsTemplate = @"NSTouchBarSkipAhead30SecondsTemplate";
+NSString *const NSImageNameTouchBarSkipAheadTemplate = @"NSTouchBarSkipAheadTemplate";
+NSString *const NSImageNameTouchBarSkipBack15SecondsTemplate = @"NSTouchBarSkipBack15SecondsTemplate";
+NSString *const NSImageNameTouchBarSkipBack30SecondsTemplate = @"NSTouchBarSkipBack30SecondsTemplate";
+NSString *const NSImageNameTouchBarSkipBackTemplate = @"NSTouchBarSkipBackTemplate";
+NSString *const NSImageNameTouchBarSkipToEndTemplate = @"NSTouchBarSkipToEndTemplate";
+NSString *const NSImageNameTouchBarSkipToStartTemplate = @"NSTouchBarSkipToStartTemplate";
+NSString *const NSImageNameTouchBarSlideshowTemplate = @"NSTouchBarSlideshowTemplate";
+NSString *const NSImageNameTouchBarTagIconTemplate = @"NSTouchBarTagIconTemplate";
+NSString *const NSImageNameTouchBarTextBoxTemplate = @"NSTouchBarTextBoxTemplate";
+NSString *const NSImageNameTouchBarTextCenterAlignTemplate = @"NSTouchBarTextCenterAlignTemplate";
+NSString *const NSImageNameTouchBarTextJustifiedAlignTemplate = @"NSTouchBarTextJustifiedAlignTemplate";
+NSString *const NSImageNameTouchBarTextLeftAlignTemplate = @"NSTouchBarTextLeftAlignTemplate";
+NSString *const NSImageNameTouchBarTextListTemplate = @"NSTouchBarTextListTemplate";
+NSString *const NSImageNameTouchBarTextRightAlignTemplate = @"NSTouchBarTextRightAlignTemplate";
+NSString *const NSImageNameTouchBarTextStrikethroughTemplate = @"NSTouchBarTextStrikethroughTemplate";
+NSString *const NSImageNameTouchBarUserAddTemplate = @"NSTouchBarUserAddTemplate";
+NSString *const NSImageNameTouchBarUserGroupTemplate = @"NSTouchBarUserGroupTemplate";
+NSString *const NSImageNameTouchBarUserTemplate = @"NSTouchBarUserTemplate";
+NSString *const NSImageNameTouchBarVolumeDownTemplate = @"NSTouchBarVolumeDownTemplate";
+NSString *const NSImageNameTouchBarVolumeUpTemplate = @"NSTouchBarVolumeUpTemplate";
+NSString *const NSImageNameUserAccounts = @"NSUserAccounts";
+NSString *const NSImageNameUserGroup = @"NSUserGroup";
+NSString *const NSImageNameUserGuest = @"NSUserGuest";
+
+// what a text field is for, nothing here fills fields in yet
+NSString *const NSTextContentTypeURL = @"NSTextContentTypeURL";
+NSString *const NSTextContentTypeAddressCity = @"NSTextContentTypeAddressCity";
+NSString *const NSTextContentTypeAddressCityAndState = @"NSTextContentTypeAddressCityAndState";
+NSString *const NSTextContentTypeAddressState = @"NSTextContentTypeAddressState";
+NSString *const NSTextContentTypeBirthdate = @"NSTextContentTypeBirthdate";
+NSString *const NSTextContentTypeBirthdateDay = @"NSTextContentTypeBirthdateDay";
+NSString *const NSTextContentTypeBirthdateMonth = @"NSTextContentTypeBirthdateMonth";
+NSString *const NSTextContentTypeBirthdateYear = @"NSTextContentTypeBirthdateYear";
+NSString *const NSTextContentTypeCountryName = @"NSTextContentTypeCountryName";
+NSString *const NSTextContentTypeCreditCardExpiration = @"NSTextContentTypeCreditCardExpiration";
+NSString *const NSTextContentTypeCreditCardExpirationMonth = @"NSTextContentTypeCreditCardExpirationMonth";
+NSString *const NSTextContentTypeCreditCardExpirationYear = @"NSTextContentTypeCreditCardExpirationYear";
+NSString *const NSTextContentTypeCreditCardFamilyName = @"NSTextContentTypeCreditCardFamilyName";
+NSString *const NSTextContentTypeCreditCardGivenName = @"NSTextContentTypeCreditCardGivenName";
+NSString *const NSTextContentTypeCreditCardMiddleName = @"NSTextContentTypeCreditCardMiddleName";
+NSString *const NSTextContentTypeCreditCardName = @"NSTextContentTypeCreditCardName";
+NSString *const NSTextContentTypeCreditCardNumber = @"NSTextContentTypeCreditCardNumber";
+NSString *const NSTextContentTypeCreditCardSecurityCode = @"NSTextContentTypeCreditCardSecurityCode";
+NSString *const NSTextContentTypeCreditCardType = @"NSTextContentTypeCreditCardType";
+NSString *const NSTextContentTypeDateTime = @"NSTextContentTypeDateTime";
+NSString *const NSTextContentTypeEmailAddress = @"NSTextContentTypeEmailAddress";
+NSString *const NSTextContentTypeFamilyName = @"NSTextContentTypeFamilyName";
+NSString *const NSTextContentTypeFlightNumber = @"NSTextContentTypeFlightNumber";
+NSString *const NSTextContentTypeFullStreetAddress = @"NSTextContentTypeFullStreetAddress";
+NSString *const NSTextContentTypeGivenName = @"NSTextContentTypeGivenName";
+NSString *const NSTextContentTypeJobTitle = @"NSTextContentTypeJobTitle";
+NSString *const NSTextContentTypeLocation = @"NSTextContentTypeLocation";
+NSString *const NSTextContentTypeMiddleName = @"NSTextContentTypeMiddleName";
+NSString *const NSTextContentTypeName = @"NSTextContentTypeName";
+NSString *const NSTextContentTypeNamePrefix = @"NSTextContentTypeNamePrefix";
+NSString *const NSTextContentTypeNameSuffix = @"NSTextContentTypeNameSuffix";
+NSString *const NSTextContentTypeNewPassword = @"NSTextContentTypeNewPassword";
+NSString *const NSTextContentTypeNickname = @"NSTextContentTypeNickname";
+NSString *const NSTextContentTypeOneTimeCode = @"NSTextContentTypeOneTimeCode";
+NSString *const NSTextContentTypeOrganizationName = @"NSTextContentTypeOrganizationName";
+NSString *const NSTextContentTypePassword = @"NSTextContentTypePassword";
+NSString *const NSTextContentTypePostalCode = @"NSTextContentTypePostalCode";
+NSString *const NSTextContentTypeShipmentTrackingNumber = @"NSTextContentTypeShipmentTrackingNumber";
+NSString *const NSTextContentTypeStreetAddressLine1 = @"NSTextContentTypeStreetAddressLine1";
+NSString *const NSTextContentTypeStreetAddressLine2 = @"NSTextContentTypeStreetAddressLine2";
+NSString *const NSTextContentTypeSublocality = @"NSTextContentTypeSublocality";
+NSString *const NSTextContentTypeTelephoneNumber = @"NSTextContentTypeTelephoneNumber";
+NSString *const NSTextContentTypeUsername = @"NSTextContentTypeUsername";
+
+// the four character selectors the Speech Synthesis Manager documents
+NSString *const NSSpeechPitchBaseProperty = @"pbas";
+NSString *const NSSpeechPitchModProperty = @"pmod";
+NSString *const NSSpeechInputModeProperty = @"inpt";
+NSString *const NSSpeechNumberModeProperty = @"nmbr";
+NSString *const NSSpeechRateProperty = @"rate";
+NSString *const NSSpeechVolumeProperty = @"volm";
+NSString *const NSSpeechResetProperty = @"rset";
+NSString *const NSSpeechCurrentVoiceProperty = @"cvox";
+NSString *const NSSpeechCommandDelimiterProperty = @"dlim";
+NSString *const NSSpeechOutputToFileURLProperty = @"opaf";
+NSString *const NSSpeechRecentSyncProperty = @"sync";
+NSString *const NSSpeechPhonemeSymbolsProperty = @"phsy";
+NSString *const NSSpeechErrorsProperty = @"erro";
+NSString *const NSSpeechSynthesizerInfoProperty = @"vers";
+NSString *const NSSpeechModeText = @"TEXT";
+NSString *const NSSpeechModePhoneme = @"PHON";
+NSString *const NSSpeechStatusOutputBusy = @"NSSpeechStatusOutputBusy";
+NSString *const NSSpeechStatusNumberOfCharactersLeft = @"NSSpeechStatusNumberOfCharactersLeft";
+NSString *const NSSpeechStatusPhonemeCode = @"NSSpeechStatusPhonemeCode";
+
+NSString *const NSContentObjectBinding = @"contentObject";
+NSString *const NSTextEncodingNameDocumentOption = @"TextEncodingName";
+NSString *const NSPasteboardNameFont = @"NSFontPboard";
+NSString *const NSPasteboardNameRuler = @"NSRulerPboard";
+NSString *const NSWorkspaceDidHideApplicationNotification = @"NSWorkspaceDidHideApplicationNotification";
+NSString *const NSWorkspaceDidUnhideApplicationNotification = @"NSWorkspaceDidUnhideApplicationNotification";
+NSString *const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
+
+@implementation NSApplication (NSUserInterfaceItemSearching)
+
+static NSMutableArray *searchHandlers;
+
+- (void)registerUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    if (searchHandlers == nil)
+        searchHandlers = [NSMutableArray new];
+    if (handler != nil && [searchHandlers indexOfObjectIdenticalTo:handler] == NSNotFound)
+        [searchHandlers addObject:handler];
+}
+
+- (void)unregisterUserInterfaceItemSearchHandler:(id<NSUserInterfaceItemSearching>)handler {
+    [searchHandlers removeObjectIdenticalTo:handler];
+}
+
+- (BOOL)searchString:(NSString *)searchString inUserInterfaceItemString:(NSString *)stringToSearch
+         searchRange:(NSRange)searchRange foundRange:(NSRange *)foundRange {
+    NSRange found = NSMakeRange(NSNotFound, 0);
+
+    if ([searchString length] > 0 && stringToSearch != nil)
+        found = [stringToSearch rangeOfString:searchString options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch range:searchRange];
+    if (foundRange != NULL)
+        *foundRange = found;
+    return found.location != NSNotFound;
+}
+
+@end
+
+// NSUserInterfaceItemIdentification, which views and windows have themselves
+#define IDENTIFIER(cls) \
+@implementation cls (PDIdentifier) \
+- (NSString *)identifier { return objc_getAssociatedObject(self, @selector(identifier)); } \
+- (void)setIdentifier:(NSString *)identifier \
+{ \
+    objc_setAssociatedObject(self, @selector(identifier), identifier, OBJC_ASSOCIATION_COPY); \
+} \
+@end
+
+IDENTIFIER(NSViewController)
+IDENTIFIER(NSCell)
+IDENTIFIER(NSMenu)
+
+// The compiler leaves out a protocol that no class here adopts, and an app that looks one up by its name finds nothing.
+// WezTerm stops when NSTextInputClient is missing
+__attribute__((used)) static void keepProtocols(void)
+{
+    Protocol *const protocols[] = {
+        @protocol(NSAccessibilityElement), @protocol(NSAnimatablePropertyContainer),
+        @protocol(NSAppearanceCustomization), @protocol(NSApplicationDelegate), @protocol(NSChangeSpelling),
+        @protocol(NSColorPickingCustom), @protocol(NSColorPickingDefault), @protocol(NSControlTextEditingDelegate),
+        @protocol(NSDraggingInfo), @protocol(NSDraggingSource), @protocol(NSFilePromiseProviderDelegate),
+        @protocol(NSGestureRecognizerDelegate), @protocol(NSGlyphStorage), @protocol(NSHapticFeedbackPerformer),
+        @protocol(NSIgnoreMisspelledWords), @protocol(NSLayoutManagerDelegate), @protocol(NSMenuDelegate),
+        @protocol(NSOpenSavePanelDelegate), @protocol(NSPasteboardItemDataProvider), @protocol(NSPasteboardReading),
+        @protocol(NSPasteboardWriting), @protocol(NSPathControlDelegate), @protocol(NSPopoverDelegate),
+        @protocol(NSServicesMenuRequestor), @protocol(NSSpeechSynthesizerDelegate), @protocol(NSTableViewDataSource),
+        @protocol(NSTableViewDelegate), @protocol(NSTextAttachmentCell), @protocol(NSTextFieldDelegate),
+        @protocol(NSTextInput), @protocol(NSTextInputClient), @protocol(NSTouchBarDelegate),
+        @protocol(NSUserActivityRestoring), @protocol(NSUserInterfaceItemSearching),
+        @protocol(NSUserNotificationCenterDelegate), @protocol(NSValidatedUserInterfaceItem),
+        @protocol(NSViewContentSelectionInfo), @protocol(NSWindowDelegate),
+    };
+
+    (void)protocols;
+}

@@ -15,10 +15,12 @@ NSRect PDContentRectForFrameRectBorder(NSRect frameRect, NSWindowStyleMask style
 CGFloat PDMenuStripExtraForStyle(Class windowClass, NSWindowStyleMask styleMask, CGFloat titleHeight);
 // set while the session has no menu bar service and windows carry the strip
 void PDSetInWindowMenusActive(BOOL on);
+BOOL PDInWindowMenusActive(void);
 
 @interface NSWindow (PDInWindowMenu)
 // the height the strip adds to the frame, 0 while the window has none
 - (CGFloat)_pdMenuStripExtra;
+- (CGFloat)_pdBottomAccessoryHeight;
 // the strip view, or nil
 - (NSView *)_pdMenuStrip;
 // whether this kind of window carries the strip: titled, ordinary and not a panel or sheet

@@ -1361,6 +1361,18 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
     CGContextShowGlyphsWithAdvances(context, cgGlyphs, advances, cgGlyphsLength);
 }
 
+// text with a link attribute looks as the text view's linkTextAttributes say, temporary attributes go on top
+- (NSDictionary *)_attributes:(NSDictionary *)attributes withLinkIn:(NSTextContainer *)container
+{
+    NSDictionary *link = [attributes objectForKey:NSLinkAttributeName] != nil ? [[container textView] linkTextAttributes] : nil;
+
+    if ([link count] == 0)
+        return attributes;
+    NSMutableDictionary *merged = [[attributes mutableCopy] autorelease];
+    [merged addEntriesFromDictionary:link];
+    return merged;
+}
+
 -(void)drawSelectionAtPoint:(NSPoint)origin {
 
 #if DEBUG_LM_DRAWING
@@ -1420,7 +1432,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
     while(location<limit){
      NSRange          effectiveRange;
-     NSDictionary    *attributes=[_textStorage attributesAtIndex: location effectiveRange: &effectiveRange];
+     NSDictionary    *attributes=[self _attributes:[_textStorage attributesAtIndex: location effectiveRange: &effectiveRange] withLinkIn:container];
      // Make sure the effectiveRange doesn't take us backwards!
      NSInteger reduction = location - effectiveRange.location;
      effectiveRange.location = location;
@@ -1544,7 +1556,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                 [path relativeLineToPoint:NSMakePoint(width, 0)];
     }
 
-        NSDictionary *attributes=[_textStorage attributesAtIndex:characterRange.location effectiveRange:NULL];
+        NSDictionary *attributes=[self _attributes:[_textStorage attributesAtIndex:characterRange.location effectiveRange:NULL] withLinkIn:container];
     // Don't forget the temporary attributes
     NSDictionary *tmpAttrs = [self temporaryAttributesAtCharacterIndex:characterRange.location effectiveRange:NULL];
     if ([tmpAttrs count] > 0) {
@@ -1620,7 +1632,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                 [path relativeLineToPoint:NSMakePoint(width, 0)];
     }
 
-        NSDictionary *attributes=[_textStorage attributesAtIndex:characterRange.location effectiveRange:NULL];
+        NSDictionary *attributes=[self _attributes:[_textStorage attributesAtIndex:characterRange.location effectiveRange:NULL] withLinkIn:container];
         NSColor* underlineColor = [attributes objectForKey: NSUnderlineColorAttributeName];
         if (underlineColor == nil) {
                 underlineColor = [NSColor blackColor];
@@ -1996,7 +2008,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                         // correctly.
                         NSRange characterRange = [self characterRangeForGlyphRange: intersect actualGlyphRange: NULL];
 
-                        NSDictionary *attributes = [_textStorage attributesAtIndex: characterRange.location effectiveRange: NULL];
+                        NSDictionary *attributes = [self _attributes:[_textStorage attributesAtIndex: characterRange.location effectiveRange: NULL] withLinkIn:container];
 
 #if DEBUG_LM_DRAWGLYPHSFORGLYPHRANGE
             NSLog(@"    characterRange: %@", NSStringFromRange(characterRange));
@@ -2140,6 +2152,20 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
 -(CGFloat)defaultLineHeightForFont:(NSFont *)font {
    return [font defaultLineHeightForFont];
+}
+
+// from the top of the line down to the baseline, where the typesetter puts it
+-(CGFloat)defaultBaselineOffsetForFont:(NSFont *)font {
+   return ceil([font defaultLineHeightForFont])-round(fabs([font descender]));
+}
+
+// layout is always done on demand here, so nothing runs while idle either way
+-(BOOL)backgroundLayoutEnabled {
+   return !_backgroundLayoutDisabled;
+}
+
+-(void)setBackgroundLayoutEnabled:(BOOL)value {
+   _backgroundLayoutDisabled=!value;
 }
 
 - (NSDictionary *)temporaryAttributesAtCharacterIndex:(NSUInteger)charIndex effectiveRange:(NSRangePointer)effectiveCharRange

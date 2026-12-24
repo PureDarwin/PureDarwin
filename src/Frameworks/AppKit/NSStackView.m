@@ -1,14 +1,35 @@
-// NSStackView.m - lines up its arranged subviews along one axis, without a constraint solver
+// NSStackView.m - lines up its arranged subviews along one axis, by constraints
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/NSStackView.h>
-#import <AppKit/NSControl.h>
-#import <AppKit/NSCell.h>
+#import "NSLayoutPrivate.h"
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSValue.h>
 
 // the 8 points macOS puts between stacked views when none is given
 static const CGFloat kDefaultSpacing = 8;
+
+// how nibs of current versions keep the arranged subviews, seen in the nibs of apps
+@interface NSStackViewContainer : NSView {
+@public
+    NSArray *_views;
+}
+@end
+
+@implementation NSStackViewContainer
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super initWithCoder:coder]) != nil)
+        _views = [[coder decodeObjectForKey:@"NSStackViewContainerNonDroppedViews"] copy];
+    return self;
+}
+
+- (void)dealloc {
+    [_views release];
+    [super dealloc];
+}
+
+@end
 
 @implementation NSStackView
 
@@ -25,11 +46,13 @@ static const CGFloat kDefaultSpacing = 8;
     _arrangedSubviews = [[NSMutableArray alloc] init];
     _gravities = [[NSMutableDictionary alloc] init];
     _customSpacing = [[NSMutableDictionary alloc] init];
-    _naturalSizes = [[NSMutableDictionary alloc] init];
     _orientation = NSUserInterfaceLayoutOrientationHorizontal;
     _alignment = NSLayoutAttributeCenterY;
     _spacing = kDefaultSpacing;
     _detachesHiddenViews = YES;
+    _hugging[0] = _hugging[1] = 250;
+    _clipping[0] = _clipping[1] = 1000;
+    [self _arrange];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -57,7 +80,22 @@ static const CGFloat kDefaultSpacing = 8;
         _edgeInsets.left = [coder decodeDoubleForKey:@"NSStackViewEdgeInsets.left"];
         _edgeInsets.bottom = [coder decodeDoubleForKey:@"NSStackViewEdgeInsets.bottom"];
         _edgeInsets.right = [coder decodeDoubleForKey:@"NSStackViewEdgeInsets.right"];
-        // macOS detaches hidden views of a decoded stack whatever NSStackViewDetachesHiddenViews says
+        if ([coder containsValueForKey:@"NSStackViewHorizontalHugging"])
+            _hugging[0] = [coder decodeFloatForKey:@"NSStackViewHorizontalHugging"];
+        if ([coder containsValueForKey:@"NSStackViewVerticalHugging"])
+            _hugging[1] = [coder decodeFloatForKey:@"NSStackViewVerticalHugging"];
+        if ([coder containsValueForKey:@"NSStackViewHorizontalClippingResistance"])
+            _clipping[0] = [coder decodeFloatForKey:@"NSStackViewHorizontalClippingResistance"];
+        if ([coder containsValueForKey:@"NSStackViewVerticalClippingResistance"])
+            _clipping[1] = [coder decodeFloatForKey:@"NSStackViewVerticalClippingResistance"];
+        if (views == nil) {
+            NSStackViewContainer *container = [coder decodeObjectForKey:@"NSStackViewBeginningContainer"];
+
+            if ([container isKindOfClass:[NSStackViewContainer class]])
+                views = container->_views;
+        }
+        if ([coder containsValueForKey:@"NSStackViewDetachesHiddenViews"])
+            _detachesHiddenViews = [coder decodeBoolForKey:@"NSStackViewDetachesHiddenViews"];
         if (views != nil)
             [_arrangedSubviews addObjectsFromArray:views];
     }
@@ -68,31 +106,8 @@ static const CGFloat kDefaultSpacing = 8;
     [_arrangedSubviews release];
     [_gravities release];
     [_customSpacing release];
-    [_naturalSizes release];
+    [_visibility release];
     [super dealloc];
-}
-
-static NSSize wantedSize(NSView *view);
-
-// a control's cell knows the size it wants, any other view the size it had when it joined, not what a fill stretched it to
-- (NSSize)_wantedSize:(NSView *)view {
-    NSValue *natural = [_naturalSizes objectForKey:[NSValue valueWithNonretainedObject:view]];
-
-    if (natural != nil && ![view isKindOfClass:[NSControl class]] && ![view isKindOfClass:[NSStackView class]])
-        return [natural sizeValue];
-    return wantedSize(view);
-}
-
-static NSSize wantedSize(NSView *view) {
-    if ([view isKindOfClass:[NSControl class]] && [(NSControl *)view cell] != nil) {
-        NSSize size = [[(NSControl *)view cell] cellSize];
-
-        if (size.width > 0 && size.height > 0)
-            return size;
-    }
-    if ([view isKindOfClass:[NSStackView class]])
-        return [(NSStackView *)view fittingSize];
-    return [view frame].size;
 }
 
 - (NSArray *)_visibleArranged {
@@ -100,7 +115,7 @@ static NSSize wantedSize(NSView *view) {
     NSView *view;
 
     for (view in _arrangedSubviews)
-        if (!_detachesHiddenViews || ![view isHidden])
+        if ((!_detachesHiddenViews || ![view isHidden]) && [self visibilityPriorityForView:view] > 0)
             [result addObject:view];
     return result;
 }
@@ -113,117 +128,10 @@ static NSSize wantedSize(NSView *view) {
     return _spacing;
 }
 
-- (NSSize)fittingSize {
-    BOOL vertical = (_orientation == NSUserInterfaceLayoutOrientationVertical);
-    NSArray *views = [self _visibleArranged];
-    CGFloat along = 0, across = 0;
-    NSUInteger i;
-
-    for (i = 0; i < [views count]; i++) {
-        NSSize size = [self _wantedSize:[views objectAtIndex:i]];
-
-        along += vertical ? size.height : size.width;
-        across = MAX(across, vertical ? size.width : size.height);
-        if (i + 1 < [views count])
-            along += [self _spacingAfter:[views objectAtIndex:i]];
-    }
-    if (vertical)
-        return NSMakeSize(across + _edgeInsets.left + _edgeInsets.right, along + _edgeInsets.top + _edgeInsets.bottom);
-    return NSMakeSize(along + _edgeInsets.left + _edgeInsets.right, across + _edgeInsets.top + _edgeInsets.bottom);
-}
-
-// the main axis gets each view's wanted length, fill and fill-equally spread the room left over, the cross axis follows the alignment
+// the layout engine reads the settings and places the arranged subviews
 - (void)_arrange {
-    BOOL vertical = (_orientation == NSUserInterfaceLayoutOrientationVertical);
-    NSArray *views = [self _visibleArranged];
-    NSRect bounds = [self bounds];
-    // unflipped as on macOS, so a column runs down from the top edge
-    CGFloat start = vertical ? NSMaxY(bounds) - _edgeInsets.top : NSMinX(bounds) + _edgeInsets.left;
-    CGFloat length = vertical ? bounds.size.height - _edgeInsets.top - _edgeInsets.bottom : bounds.size.width - _edgeInsets.left - _edgeInsets.right;
-    CGFloat crossStart = vertical ? NSMinX(bounds) + _edgeInsets.left : NSMinY(bounds) + _edgeInsets.bottom;
-    CGFloat cross = vertical ? bounds.size.width - _edgeInsets.left - _edgeInsets.right : bounds.size.height - _edgeInsets.top - _edgeInsets.bottom;
-    NSUInteger i, count = [views count];
-    CGFloat used = 0, spacing = 0, extra, gap = 0, at;
-    NSView *view;
-
-    if (_arranging || count == 0)
-        return;
-    _arranging = YES;
-    // a stack filling a window's content takes its natural size and the window follows, as Auto Layout sizes it
-    if ([self window] != nil && [self superview] == [[self window] contentView] && [[[self superview] subviews] count] == 1) {
-        NSSize fit = [self fittingSize];
-
-        if (!NSEqualSizes(fit, bounds.size) && fit.width > 0 && fit.height > 0) {
-            [[self window] setContentSize:fit];
-            [self setFrame:NSMakeRect(0, 0, fit.width, fit.height)];
-            bounds = [self bounds];
-            start = vertical ? NSMaxY(bounds) - _edgeInsets.top : NSMinX(bounds) + _edgeInsets.left;
-            length = vertical ? bounds.size.height - _edgeInsets.top - _edgeInsets.bottom : bounds.size.width - _edgeInsets.left - _edgeInsets.right;
-            crossStart = vertical ? NSMinX(bounds) + _edgeInsets.left : NSMinY(bounds) + _edgeInsets.bottom;
-            cross = vertical ? bounds.size.width - _edgeInsets.left - _edgeInsets.right : bounds.size.height - _edgeInsets.top - _edgeInsets.bottom;
-        }
-    }
-    for (i = 0; i < count; i++) {
-        NSSize size = [self _wantedSize:[views objectAtIndex:i]];
-
-        used += vertical ? size.height : size.width;
-        if (i + 1 < count)
-            spacing += [self _spacingAfter:[views objectAtIndex:i]];
-    }
-    used += spacing;
-    extra = MAX(0, length - used);
-    if (_distribution == NSStackViewDistributionEqualSpacing && count > 1)
-        gap = extra / (count - 1), extra = 0;
-    at = start;
-    for (i = 0; i < count; i++) {
-        NSSize size = [self _wantedSize:[views objectAtIndex:i]];
-        CGFloat main = vertical ? size.height : size.width;
-        CGFloat side = vertical ? size.width : size.height;
-        CGFloat offset;
-        NSRect frame;
-
-        view = [views objectAtIndex:i];
-        if (_distribution == NSStackViewDistributionFillEqually)
-            main = floor(MAX(0, length - spacing) / count);
-        else if (_distribution == NSStackViewDistributionFill && i + 1 == count)
-            main += extra;
-        // leading and top (and their unflipped twins) hug the start, trailing and bottom the end, width and height fill
-        switch (_alignment) {
-        case NSLayoutAttributeLeft: case NSLayoutAttributeLeading: case NSLayoutAttributeBottom:
-            offset = 0;
-            break;
-        case NSLayoutAttributeRight: case NSLayoutAttributeTrailing: case NSLayoutAttributeTop:
-            offset = cross - side;
-            break;
-        case NSLayoutAttributeWidth: case NSLayoutAttributeHeight:
-            offset = 0, side = cross;
-            break;
-        default:
-            offset = floor((cross - side) / 2);
-            break;
-        }
-        frame = vertical ? NSMakeRect(crossStart + offset, at - main, side, main) : NSMakeRect(at, crossStart + offset, main, side);
-        [view setFrame:frame];
-        if (vertical)
-            at -= main + (i + 1 < count ? [self _spacingAfter:view] + gap : 0);
-        else
-            at += main + (i + 1 < count ? [self _spacingAfter:view] + gap : 0);
-    }
-    _arranging = NO;
-    [self setNeedsDisplay:YES];
-}
-
-- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
-    [self _arrange];
-}
-
-- (void)layout {
-    [self _arrange];
-}
-
-- (void)viewWillDraw {
-    [self _arrange];
-    [super viewWillDraw];
+    PDLayoutInUse = YES;
+    PDLayoutMark(self, YES);
 }
 
 - (NSArray *)arrangedSubviews {
@@ -237,7 +145,8 @@ static NSSize wantedSize(NSView *view) {
     if (index < 0 || (NSUInteger)index > [_arrangedSubviews count])
         index = [_arrangedSubviews count];
     [_arrangedSubviews insertObject:view atIndex:index];
-    [_naturalSizes setObject:[NSValue valueWithSize:[view frame].size] forKey:[NSValue valueWithNonretainedObject:view]];
+    // the stack places the view, a frame it brings along must not hold it
+    [view setTranslatesAutoresizingMaskIntoConstraints:NO];
     if ([view superview] != self)
         [self addSubview:view];
     [self _arrange];
@@ -251,7 +160,7 @@ static NSSize wantedSize(NSView *view) {
 - (void)removeArrangedSubview:(NSView *)view {
     [_arrangedSubviews removeObject:view];
     [_gravities removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
-    [_naturalSizes removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
+    [_visibility removeObjectForKey:[NSValue valueWithNonretainedObject:view]];
     [self _arrange];
 }
 
@@ -336,10 +245,37 @@ static NSSize wantedSize(NSView *view) {
     [self _arrange];
 }
 
-// priorities only steer a constraint solver, which this layout does not run
-- (NSLayoutPriority)huggingPriorityForOrientation:(NSUserInterfaceLayoutOrientation)orientation { return 250; }
-- (void)setHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSUserInterfaceLayoutOrientation)orientation { }
-- (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSUserInterfaceLayoutOrientation)orientation { return 1000; }
-- (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSUserInterfaceLayoutOrientation)orientation { }
+// a view of priority 0 is detached: it is hidden and has no place in the line. The others always stay,
+// views are not detached because the room runs out
+- (float)visibilityPriorityForView:(NSView *)view {
+    NSNumber *priority = [_visibility objectForKey:[NSValue valueWithNonretainedObject:view]];
+
+    return priority != nil ? [priority floatValue] : 1000;
+}
+
+- (void)setVisibilityPriority:(float)priority forView:(NSView *)view {
+    BOOL was = [self visibilityPriorityForView:view] > 0;
+
+    if (![_arrangedSubviews containsObject:view])
+        return;
+    if (_visibility == nil)
+        _visibility = [[NSMutableDictionary alloc] init];
+    [_visibility setObject:[NSNumber numberWithFloat:priority] forKey:[NSValue valueWithNonretainedObject:view]];
+    if (was != (priority > 0))
+        [view setHidden:priority <= 0];
+    [self _arrange];
+}
+
+- (NSArray *)detachedViews {
+    NSMutableArray *result = [NSMutableArray arrayWithArray:_arrangedSubviews];
+
+    [result removeObjectsInArray:[self _visibleArranged]];
+    return result;
+}
+
+- (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation { return _hugging[orientation != 0]; }
+- (void)setHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation { _hugging[orientation != 0] = priority; [self _arrange]; }
+- (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation { return _clipping[orientation != 0]; }
+- (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation { _clipping[orientation != 0] = priority; [self _arrange]; }
 
 @end

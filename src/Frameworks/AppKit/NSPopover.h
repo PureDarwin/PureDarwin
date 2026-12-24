@@ -31,6 +31,9 @@ APPKIT_EXPORT NSString *const NSPopoverCloseReasonDetachToWindow;
     id _delegate;
     NSAppearance *_appearance;
     NSRect _positioningRect;
+    NSView *_positioningView;
+    NSRectEdge _preferredEdge;
+    id _outside;
 }
 
 @property(retain) NSViewController *contentViewController;

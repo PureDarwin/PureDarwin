@@ -35,6 +35,8 @@ const NSFontWeight NSFontWeightHeavy = 0.56;
 const NSFontWeight NSFontWeightBlack = 0.62;
 
 NSString * const NSFontSetChangedNotification = @"NSFontSetChangedNotification";
+// never posted, the threshold does not change here
+NSString *const NSAntialiasThresholdChangedNotification = @"NSAntialiasThresholdChangedNotification";
 NSString * const NSFontWidthTrait = @"NSFontWidthTrait";
 NSString * const NSFontSlantTrait = @"NSFontSlantTrait";
 

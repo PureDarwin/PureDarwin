@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <AppKit/NSLayoutAnchor.h>
+#import "NSLayoutPrivate.h"
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 
@@ -146,85 +147,85 @@
 
 static char PDAnchorsKey;
 
-@implementation NSView (NSLayoutAnchors)
-
-// each view keeps one anchor per attribute, as macOS hands out the same object every time
-- (id)_pdAnchor:(Class)cls attribute:(NSLayoutAttribute)attribute
+// each item keeps one anchor per attribute, as macOS hands out the same object every time
+id PDLayoutAnchorFor(id item, Class cls, NSLayoutAttribute attribute)
 {
-    NSMutableDictionary *anchors = objc_getAssociatedObject(self, &PDAnchorsKey);
+    NSMutableDictionary *anchors = objc_getAssociatedObject(item, &PDAnchorsKey);
     NSNumber *key = [NSNumber numberWithInteger:attribute];
     NSLayoutAnchor *anchor;
 
     if (anchors == nil) {
         anchors = [NSMutableDictionary dictionary];
-        objc_setAssociatedObject(self, &PDAnchorsKey, anchors, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(item, &PDAnchorsKey, anchors, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     anchor = [anchors objectForKey:key];
     if (anchor == nil) {
-        anchor = [[[cls alloc] _initWithItem:self attribute:attribute] autorelease];
+        anchor = [[[cls alloc] _initWithItem:item attribute:attribute] autorelease];
         [anchors setObject:anchor forKey:key];
     }
     return anchor;
 }
 
+@implementation NSView (NSLayoutAnchors)
+
 - (NSLayoutXAxisAnchor *)leadingAnchor
 {
-    return [self _pdAnchor:[NSLayoutXAxisAnchor class] attribute:NSLayoutAttributeLeading];
+    return PDLayoutAnchorFor(self, [NSLayoutXAxisAnchor class], NSLayoutAttributeLeading);
 }
 
 - (NSLayoutXAxisAnchor *)trailingAnchor
 {
-    return [self _pdAnchor:[NSLayoutXAxisAnchor class] attribute:NSLayoutAttributeTrailing];
+    return PDLayoutAnchorFor(self, [NSLayoutXAxisAnchor class], NSLayoutAttributeTrailing);
 }
 
 - (NSLayoutXAxisAnchor *)leftAnchor
 {
-    return [self _pdAnchor:[NSLayoutXAxisAnchor class] attribute:NSLayoutAttributeLeft];
+    return PDLayoutAnchorFor(self, [NSLayoutXAxisAnchor class], NSLayoutAttributeLeft);
 }
 
 - (NSLayoutXAxisAnchor *)rightAnchor
 {
-    return [self _pdAnchor:[NSLayoutXAxisAnchor class] attribute:NSLayoutAttributeRight];
+    return PDLayoutAnchorFor(self, [NSLayoutXAxisAnchor class], NSLayoutAttributeRight);
 }
 
 - (NSLayoutYAxisAnchor *)topAnchor
 {
-    return [self _pdAnchor:[NSLayoutYAxisAnchor class] attribute:NSLayoutAttributeTop];
+    return PDLayoutAnchorFor(self, [NSLayoutYAxisAnchor class], NSLayoutAttributeTop);
 }
 
 - (NSLayoutYAxisAnchor *)bottomAnchor
 {
-    return [self _pdAnchor:[NSLayoutYAxisAnchor class] attribute:NSLayoutAttributeBottom];
+    return PDLayoutAnchorFor(self, [NSLayoutYAxisAnchor class], NSLayoutAttributeBottom);
 }
 
 - (NSLayoutDimension *)widthAnchor
 {
-    return [self _pdAnchor:[NSLayoutDimension class] attribute:NSLayoutAttributeWidth];
+    return PDLayoutAnchorFor(self, [NSLayoutDimension class], NSLayoutAttributeWidth);
 }
 
 - (NSLayoutDimension *)heightAnchor
 {
-    return [self _pdAnchor:[NSLayoutDimension class] attribute:NSLayoutAttributeHeight];
+    return PDLayoutAnchorFor(self, [NSLayoutDimension class], NSLayoutAttributeHeight);
 }
 
 - (NSLayoutXAxisAnchor *)centerXAnchor
 {
-    return [self _pdAnchor:[NSLayoutXAxisAnchor class] attribute:NSLayoutAttributeCenterX];
+    return PDLayoutAnchorFor(self, [NSLayoutXAxisAnchor class], NSLayoutAttributeCenterX);
 }
 
 - (NSLayoutYAxisAnchor *)centerYAnchor
 {
-    return [self _pdAnchor:[NSLayoutYAxisAnchor class] attribute:NSLayoutAttributeCenterY];
+    return PDLayoutAnchorFor(self, [NSLayoutYAxisAnchor class], NSLayoutAttributeCenterY);
 }
 
 - (NSLayoutYAxisAnchor *)firstBaselineAnchor
 {
-    return [self _pdAnchor:[NSLayoutYAxisAnchor class] attribute:NSLayoutAttributeFirstBaseline];
+    return PDLayoutAnchorFor(self, [NSLayoutYAxisAnchor class], NSLayoutAttributeFirstBaseline);
 }
 
 - (NSLayoutYAxisAnchor *)lastBaselineAnchor
 {
-    return [self _pdAnchor:[NSLayoutYAxisAnchor class] attribute:NSLayoutAttributeLastBaseline];
+    return PDLayoutAnchorFor(self, [NSLayoutYAxisAnchor class], NSLayoutAttributeLastBaseline);
 }
 
 @end

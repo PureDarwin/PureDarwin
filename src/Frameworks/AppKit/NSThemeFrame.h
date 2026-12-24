@@ -50,3 +50,7 @@ typedef enum {
 - (void)_tileTitlebarAndRedisplay:(BOOL)redisplay;
 
 @end
+
+// how wide a titled window is where its whole title still shows
+CGFloat PDThemeFrameWidthForTitle(NSString *title);
+

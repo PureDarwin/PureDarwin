@@ -15,6 +15,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPasteboard.h>
 
 NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
+NSString *const NSImageFrameCount = @"NSImageFrameCount";
+NSString *const NSImageCurrentFrame = @"NSImageCurrentFrame";
+NSString *const NSImageCurrentFrameDuration = @"NSImageCurrentFrameDuration";
+NSString *const NSImageLoopCount = @"NSImageLoopCount";
+
+static BOOL isAnimatedGIF(CGImageSourceRef source) {
+   CFStringRef type=CGImageSourceGetType(source);
+
+   return CGImageSourceGetCount(source)>1 && type!=NULL && CFEqual(type,CFSTR("com.compuserve.gif"));
+}
+
+// the keys are ImageIO's, which is above this framework
+static id gifValue(CFDictionaryRef properties,NSString *key) {
+   NSDictionary *gif=[(NSDictionary *)properties objectForKey:@"{GIF}"];
+
+   return [[[gif objectForKey:key] retain] autorelease];
+}
 
 @implementation NSBitmapImageRep
 
@@ -110,6 +127,14 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 
    if(imageSource==nil)
     return nil;
+
+   // an animated GIF is one representation with frames
+   if(isAnimatedGIF(imageSource)){
+    NSBitmapImageRep *animated=[[[self alloc] initWithData:data] autorelease];
+
+    CGImageSourceRelease(imageSource);
+    return animated!=nil?[NSArray arrayWithObject:animated]:result;
+   }
 
    size_t i,count=CGImageSourceGetCount(imageSource);
 
@@ -256,15 +281,24 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
     yres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIHeight) copy] autorelease];
     CFRelease(properties);
    }
-   CGImageSourceRelease(imageSource);
 
-   if(cgImage==nil){
-    [self release];
+   if((self=[self initWithCGImage:cgImage])==nil){
+    CGImageRelease(cgImage);
+    CGImageSourceRelease(imageSource);
     return nil;
    }
+   if(isAnimatedGIF(imageSource)){
+    CFDictionaryRef first=CGImageSourceCopyPropertiesAtIndex(imageSource,0,nil);
+    NSNumber       *loops=gifValue(first,@"LoopCount");
 
-   if((self=[self initWithCGImage:cgImage])==nil)
-    return nil;
+    _frames=CFRetain(imageSource);
+    [self setProperty:NSImageFrameCount withValue:[NSNumber numberWithUnsignedLong:CGImageSourceGetCount(imageSource)]];
+    [self setProperty:NSImageLoopCount withValue:loops!=nil?loops:[NSNumber numberWithInt:0]];
+    [self _showFrame:0];
+    if(first!=NULL)
+     CFRelease(first);
+   }
+   CGImageSourceRelease(imageSource);
 
    CGImageRelease(cgImage);
 
@@ -390,7 +424,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 }
 
 
--(void)dealloc {
+-(void)_dropBitmap {
    if(_freeWhenDone){
     if(_bitmapPlanes!=NULL){
      NSInteger i,numberOfPlanes=[self numberOfPlanes];
@@ -404,8 +438,38 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
     if(_bitmapPlanes!=NULL){
     NSZoneFree(NULL,_bitmapPlanes);
     }
+   _bitmapPlanes=NULL;
+   _freeWhenDone=NO;
+}
+
+-(void)dealloc {
+   [self _dropBitmap];
    CGImageRelease(_cgImage);
+   [_properties release];
+   if(_frames!=NULL)
+    CFRelease(_frames);
    [super dealloc];
+}
+
+// every frame of a GIF has the size of the whole image
+-(void)_showFrame:(NSUInteger)index {
+   CGImageSourceRef source=(CGImageSourceRef)_frames;
+   CGImageRef       image=index<CGImageSourceGetCount(source)?CGImageSourceCreateImageAtIndex(source,index,nil):NULL;
+
+   if(image==NULL)
+    return;
+
+   CFDictionaryRef properties=CGImageSourceCopyPropertiesAtIndex(source,index,nil);
+   NSNumber       *delay=gifValue(properties,@"DelayTime");
+
+   [self _dropBitmap];
+   CGImageRelease(_cgImage);
+   _cgImage=image;
+   _bytesPerRow=CGImageGetBytesPerRow(image);
+   [_properties setObject:[NSNumber numberWithUnsignedLong:index] forKey:NSImageCurrentFrame];
+   [_properties setObject:delay!=nil?delay:[NSNumber numberWithFloat:0.1f] forKey:NSImageCurrentFrameDuration];
+   if(properties!=NULL)
+    CFRelease(properties);
 }
 
 
@@ -466,7 +530,9 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    if(x<0 || x>=[self pixelsWide] || y<0 || y>=[self pixelsHigh])
     [NSException raise:NSRangeException format:@"pixel (%ld, %ld) is outside a bitmap of %ld by %ld",(long)x,(long)y,(long)[self pixelsWide],(long)[self pixelsHigh]];
    [self createBitmapIfNeeded];
-   *bit=_isPlanar ? x*_bitsPerPixel : x*_bitsPerPixel+s*_bitsPerSample;
+   // the unused part of an RGBX pixel comes first when the format puts alpha first
+   NSInteger padding=(!_isPlanar && !_hasAlpha && (_bitmapFormat&NSAlphaFirstBitmapFormat)) ? _bitsPerPixel-_samplesPerPixel*_bitsPerSample : 0;
+   *bit=_isPlanar ? x*_bitsPerPixel : x*_bitsPerPixel+padding+s*_bitsPerSample;
    unsigned char *plane=_bitmapPlanes[_isPlanar ? s : 0];
    return plane==NULL ? NULL : plane+_bytesPerRow*y;
 }
@@ -617,7 +683,16 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 }
 
 -(void)setProperty:(NSString *)property withValue:value {
-   [_properties setObject:value forKey:property];
+   if(_frames!=NULL && [property isEqualToString:NSImageCurrentFrame]){
+    [self _showFrame:[value unsignedIntegerValue]];
+    return;
+   }
+   if(_properties==nil)
+    _properties=[[NSMutableDictionary alloc] init];
+   if(value!=nil)
+    [_properties setObject:value forKey:property];
+   else
+    [_properties removeObjectForKey:property];
 }
 
 -(void)colorizeByMappingGray:(CGFloat)gray toColor:(NSColor *)color blackMapping:(NSColor *)blackMapping whiteMapping:(NSColor *)whiteMapping {
@@ -715,7 +790,7 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
 
   CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,_bitmapPlanes[0],_bytesPerRow*_pixelsHigh,NULL);
 
-  CGImageRef image=CGImageCreate(_pixelsWide,_pixelsHigh,_bitsPerPixel/_samplesPerPixel,_bitsPerPixel,_bytesPerRow,[self CGColorSpace],
+  CGImageRef image=CGImageCreate(_pixelsWide,_pixelsHigh,_bitsPerSample,_bitsPerPixel,_bytesPerRow,[self CGColorSpace],
      [self CGBitmapInfo],provider,NULL,NO,kCGRenderingIntentDefault);
 
    CGDataProviderRelease(provider);

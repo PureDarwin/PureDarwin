@@ -101,6 +101,7 @@ static BOOL collectOverlays(NSClipView *self,NSRect *rects,int *count,int max) {
 -(void)dealloc {
    [[NSNotificationCenter defaultCenter] removeObserver:self];
    [_backgroundColor release];
+   [_documentCursor release];
    [_docView release];
    [super dealloc];
 }
@@ -144,7 +145,12 @@ static BOOL collectOverlays(NSClipView *self,NSRect *rects,int *count,int max) {
    value=[value retain];
    [_documentCursor release];
    _documentCursor=value;
-   NSUnimplementedMethod();
+   [[self window] invalidateCursorRectsForView:self];
+}
+
+-(void)resetCursorRects {
+   if(_documentCursor!=nil)
+    [self addCursorRect:[self bounds] cursor:_documentCursor];
 }
 
 -(void)setDocumentView:(NSView *)view {

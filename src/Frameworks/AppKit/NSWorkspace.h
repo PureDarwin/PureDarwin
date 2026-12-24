@@ -25,6 +25,11 @@ APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidMountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceWillUnmountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidUnmountNotification;
+// keys of the volume notifications
+APPKIT_EXPORT NSString *const NSWorkspaceVolumeLocalizedNameKey;
+APPKIT_EXPORT NSString *const NSWorkspaceVolumeURLKey;
+APPKIT_EXPORT NSString *const NSWorkspaceVolumeOldLocalizedNameKey;
+APPKIT_EXPORT NSString *const NSWorkspaceVolumeOldURLKey;
 APPKIT_EXPORT NSString *const NSWorkspaceDidLaunchApplicationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidActivateApplicationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;

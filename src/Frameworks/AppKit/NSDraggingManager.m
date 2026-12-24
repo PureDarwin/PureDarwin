@@ -800,6 +800,11 @@ static BOOL PDTypesIntersect(NSArray *registered, NSArray *offered)
                                      inMode:NSEventTrackingRunLoopMode
                                     dequeue:YES];
         periodic = next == nil;
+        // the button came up before the session began, no mouse-up is going to end it
+        if (periodic && [NSEvent pressedMouseButtons] == 0) {
+            cancelled = YES;
+            break;
+        }
         if (periodic)
             continue;
         if (getenv("PD_DRAG_TRACE") != NULL)
@@ -808,8 +813,12 @@ static BOOL PDTypesIntersect(NSArray *registered, NSArray *offered)
         modifiers = [next modifierFlags];
         switch ([next type]) {
         case NSLeftMouseUp:
-            point = [self _screenLocationOfEvent:next fallback:point];
             dropped = YES;
+            // released where no motion was seen, the destination there is asked before the drop
+            if (!NSEqualPoints(point, [self _screenLocationOfEvent:next fallback:point])) {
+                point = [self _screenLocationOfEvent:next fallback:point];
+                continue;
+            }
             break;
         case NSKeyDown:
             if ([[next charactersIgnoringModifiers] isEqualToString:@"\e"])

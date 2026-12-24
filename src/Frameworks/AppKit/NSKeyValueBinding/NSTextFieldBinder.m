@@ -109,9 +109,6 @@
 - (BOOL)commitEditing
 {
   BOOL returnValue = [[_source window] makeFirstResponder:nil];
-  NSUndoManager * undoManager = [[_source window] undoManager];
-  [undoManager endUndoGrouping];
-  [undoManager beginUndoGrouping];
   return returnValue;
 }
 
@@ -119,9 +116,6 @@
 {
   if (_originalValue)
     [_source setValue:_originalValue forKeyPath:_bindingPath];
-  NSUndoManager * undoManager = [[_source window] undoManager];
-  [undoManager endUndoGrouping];
-  [undoManager beginUndoGrouping];
 }
 
 @end

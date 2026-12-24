@@ -597,7 +597,7 @@ static CGFloat thicknessForStyle(NSScrollerStyle style){
 }
 
 -(NSCursor *)documentCursor {
-   return _documentCursor;
+   return [_clipView documentCursor];
 }
 
 -(void)setDocumentView:(NSView *)view {
@@ -759,11 +759,7 @@ static CGFloat thicknessForStyle(NSScrollerStyle style){
 }
 
 -(void)setDocumentCursor:(NSCursor *)cursor {
-   [_clipView discardCursorRects];
-   [_documentCursor release];
-   _documentCursor=[cursor retain];
-   if(_documentCursor!=nil)
-    [_clipView addCursorRect:[_clipView bounds] cursor:_documentCursor];
+   [_clipView setDocumentCursor:cursor];
 }
 
 -(void)setAutohidesScrollers:(BOOL)value {
@@ -836,9 +832,7 @@ static CGFloat thicknessForStyle(NSScrollerStyle style){
    }
    _tiling=NO;
    [self reflectScrolledClipView:_clipView];
-   [_clipView discardCursorRects];
-   if(_documentCursor!=nil)
-    [_clipView addCursorRect:[_clipView bounds] cursor:_documentCursor];
+   [[self window] invalidateCursorRectsForView:_clipView];
 }
 
 -(void)_tileOnce {

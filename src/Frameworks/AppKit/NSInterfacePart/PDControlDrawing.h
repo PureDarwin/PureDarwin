@@ -11,9 +11,23 @@ typedef struct {
    BOOL flipped;
    BOOL dark;
    BOOL active;
+   // controls get an outline that stands out
+   BOOL contrast;
 } PDDrawContext;
 
 PDDrawContext PDCurrentDrawContext(NSView *controlView);
+
+// the user's accessibility display options, read once and again when Settings says they changed
+enum {
+   PDDisplayIncreaseContrast = 1,
+   PDDisplayDifferentiateWithoutColor = 2,
+   PDDisplayReduceTransparency = 4,
+   PDDisplayReduceMotion = 8,
+   PDDisplayInvertColors = 16,
+   // Tab reaches every control, from the keyboard settings rather than the display ones
+   PDKeyboardNavigation = 32,
+};
+__attribute__((visibility("hidden"))) BOOL PDDisplayOption(unsigned option);
 BOOL PDContextIsFlipped(void);
 
 // a rect of the given height placed at offset dy from the visual top of frame
@@ -44,6 +58,8 @@ void PDDrawSegmentSelection(PDDrawContext c, NSRect segment);
 void PDDrawSegmentDivider(PDDrawContext c, NSRect track, CGFloat x);
 void PDDrawBoxFill(PDDrawContext c, NSRect box);
 void PDDrawFocusRing(PDDrawContext c, NSRect frame, CGFloat radius);
+// the ring inside the control that has the keyboard, only with keyboard navigation on
+__attribute__((visibility("hidden"))) void PDDrawKeyboardFocus(NSView *view);
 
 // rect methods ask PDLayoutFlipped, a draw brackets itself in PDBeginCellDrawing and PDEndCellDrawing
 BOOL PDLayoutFlipped(NSView *view);

@@ -26,6 +26,12 @@ APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
     int _macStyleChecked;
     NSUInteger _macSourceCount;
     NSMenuItem *_macSourceFirst;
+    // a menu taller than its place shows a part of its items: how far down it is, and how far it can go
+    CGFloat _scroll;
+    CGFloat _scrollRange;
+    // what was typed to find an item, and when the last key of it came
+    NSMutableString *_typed;
+    NSTimeInterval _typedAt;
 }
 
 - (void)setMenu:(NSMenu *)menu;
@@ -50,6 +56,10 @@ APPKIT_EXPORT NSString *const NSMenuDidEndTrackingNotification;
 - (NSFont *)font;
 
 - (void)sizeToFit;
+// after sizeToFit: a menu higher than this gets this height and scrolls
+- (void)_pdLimitHeight:(CGFloat)height;
+// scrolls so that the item's middle is this far below the view's top, as near as the ends allow
+- (void)_pdScrollItem:(NSInteger)index toMiddle:(CGFloat)y;
 - (NSRect)rectOfItemAtIndex:(NSInteger)index;
 - (NSInteger)indexOfItemAtPoint:(NSPoint)point;
 

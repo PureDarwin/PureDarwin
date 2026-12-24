@@ -12,6 +12,7 @@
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/PDAssetCatalog.h>
+#import <AppKit/PDControlDrawing.h>
 #import "NSWindowMenuBar.h"
 #import <objc/runtime.h>
 #import <math.h>
@@ -41,6 +42,8 @@ NSString *const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
 
 NSString *const NSImageHintCTM = @"ctm";
 NSString *const NSImageHintInterpolation = @"interpolation";
+
+#import "NSLayoutPrivate.h"
 
 static id PDGet(id object, const void *key)
 {
@@ -262,7 +265,7 @@ static char PDClipsToBoundsKey, PDViewIdentifierKey, PDWindowIdentifierKey;
 {
     NSRect frame = [self frame];
     CGFloat height = ([self styleMask] & NSFullSizeContentViewWindowMask)
-        ? NSHeight(frame) - [self _pdChromeHeight] - ([self _pdMenuStrip] != nil ? [self _pdMenuStripExtra] : 0)
+        ? NSHeight(frame) - [self _pdChromeHeight] - ([self _pdMenuStrip] != nil ? [self _pdMenuStripExtra] : 0) - [self _pdBottomAccessoryHeight]
         : NSMaxY([[self contentView] frame]);
 
     return NSMakeRect(0, 0, NSWidth(frame), MAX(0, height));
@@ -372,9 +375,16 @@ static char PDAccessibilityLabelKey, PDLayoutDirectionKey;
     PDSetInteger(self, &PDClipsToBoundsKey, clips);
 }
 
+// a content view that reaches under the title bar keeps clear of it
 - (NSEdgeInsets)safeAreaInsets
 {
-    return NSEdgeInsetsMake(0, 0, 0, 0);
+    NSWindow *window = [self window];
+    NSRect clear;
+
+    if (window == nil || [window contentView] != self || !([window styleMask] & NSFullSizeContentViewWindowMask))
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+    clear = [self convertRect:[window contentLayoutRect] fromView:nil];
+    return NSEdgeInsetsMake(MAX(0, [self isFlipped] ? NSMinY(clear) - NSMinY([self bounds]) : NSMaxY([self bounds]) - NSMaxY(clear)), 0, 0, 0);
 }
 
 - (NSRect)safeAreaRect
@@ -382,7 +392,7 @@ static char PDAccessibilityLabelKey, PDLayoutDirectionKey;
     NSRect b = [self bounds];
     NSEdgeInsets i = [self safeAreaInsets];
     b.origin.x += i.left;
-    b.origin.y += i.bottom;
+    b.origin.y += [self isFlipped] ? i.top : i.bottom;
     b.size.width = b.size.width > i.left + i.right ? b.size.width - i.left - i.right : 0;
     b.size.height = b.size.height > i.top + i.bottom ? b.size.height - i.top - i.bottom : 0;
     return b;
@@ -534,7 +544,7 @@ static NSApplicationPresentationOptions PDPresentationOptions;
 // bit 1 of AppleKeyboardUIMode is the keyboard navigation setting, as on macOS
 - (BOOL)isFullKeyboardAccessEnabled
 {
-    return ([[NSUserDefaults standardUserDefaults] integerForKey:@"AppleKeyboardUIMode"] & 2) != 0;
+    return PDDisplayOption(PDKeyboardNavigation);
 }
 
 - (NSUserInterfaceLayoutDirection)userInterfaceLayoutDirection
@@ -1190,12 +1200,18 @@ static char PDHuggingKey[2];
 {
     NSNumber *value = PDGet(self, &PDHuggingKey[orientation ? 1 : 0]);
 
-    return value ? [value floatValue] : 250;
+    if (value != nil)
+        return [value floatValue];
+    // a nib leaves these out for text fields and buttons whose source says 250 across and 750 down
+    if (orientation == NSLayoutConstraintOrientationVertical && ([self isKindOfClass:[NSTextField class]] || [self isKindOfClass:[NSButton class]]))
+        return 750;
+    return NSLayoutPriorityDefaultLow;
 }
 
 - (void)setContentHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation
 {
     PDSet(self, &PDHuggingKey[orientation ? 1 : 0], [NSNumber numberWithFloat:priority]);
+    PDLayoutMark(self, YES);
 }
 
 @end
@@ -1641,7 +1657,6 @@ static char PDAllowedFileTypesKey, PDAllowedContentTypesKey, PDNameFieldLabelKey
 
 static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 
-// there is no constraint solver: the priorities and the update flag are kept for the callers that set and read them
 @implementation NSWindow (AutoLayoutPass)
 
 // the constraints of the whole content view tree, updated where they are marked as needing it
@@ -1652,14 +1667,27 @@ static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 
 - (void)layoutIfNeeded
 {
-    [self updateConstraintsIfNeeded];
-    if ([[self contentView] respondsToSelector:@selector(layoutSubtreeIfNeeded)])
-        [[self contentView] layoutSubtreeIfNeeded];
+    [[self contentView] layoutSubtreeIfNeeded];
+    // the title bar's accessories are laid out on their own
+    for (NSView *view in [[[self contentView] superview] subviews])
+        if (view != [self contentView])
+            [view layoutSubtreeIfNeeded];
 }
 
 @end
 
+NSViewController *PDViewControllerForView(NSView *view);
+
 @implementation NSView (AutoLayoutState)
+
+- (void)_pdSendLayout
+{
+    NSViewController *controller = PDViewControllerForView(self);
+
+    [controller viewWillLayout];
+    [self layout];
+    [controller viewDidLayout];
+}
 
 - (NSLayoutPriority)contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation
 {
@@ -1671,6 +1699,7 @@ static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 - (void)setContentCompressionResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation
 {
     PDSet(self, &PDCompressionKey[orientation ? 1 : 0], [NSNumber numberWithFloat:priority]);
+    PDLayoutMark(self, YES);
 }
 
 // no natural size on either axis, as for a plain view
@@ -1681,7 +1710,19 @@ static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 
 - (void)invalidateIntrinsicContentSize
 {
-    [[self superview] setNeedsLayout:YES];
+    if (PDLayoutInUse)
+        PDLayoutMark(self, YES);
+}
+
+// the distances of text from the alignment rectangle, none for a plain view
+- (CGFloat)baselineOffsetFromBottom
+{
+    return 0;
+}
+
+- (CGFloat)firstBaselineOffsetFromTop
+{
+    return 0;
 }
 
 - (BOOL)needsUpdateConstraints
@@ -1693,7 +1734,7 @@ static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 {
     PDSetInteger(self, &PDNeedsUpdateConstraintsKey, flag);
     if (flag)
-        [self _pdScheduleLayout];
+        PDLayoutMark(self, YES);
 }
 
 - (void)updateConstraints
@@ -1703,16 +1744,26 @@ static char PDCompressionKey[2], PDNeedsUpdateConstraintsKey;
 
 - (void)updateConstraintsForSubtreeIfNeeded
 {
-    for (NSView *subview in [self subviews])
+    for (NSView *subview in [NSArray arrayWithArray:[self subviews]])
         [subview updateConstraintsForSubtreeIfNeeded];
-    if ([self needsUpdateConstraints])
-        [self updateConstraints];
+    if ([self needsUpdateConstraints]) {
+        NSViewController *controller = PDViewControllerForView(self);
+
+        if (controller != nil)
+            [controller updateViewConstraints];
+        else
+            [self updateConstraints];
+    }
 }
 
-// the intrinsic size where the view has one, else the extent of its subviews
+// the least size its constraints allow. Without any the intrinsic size, or else the extent of its subviews
 - (NSSize)fittingSize
 {
-    NSSize size = [self intrinsicContentSize];
+    NSSize size;
+
+    if (PDLayoutFit(self, -1, &size))
+        return size;
+    size = [self intrinsicContentSize];
 
     if (size.width >= 0 && size.height >= 0)
         return size;
@@ -1999,6 +2050,7 @@ static char PDMaxLinesKey, PDPrefMaxLayoutWidthKey, PDAllowsTighteningKey, PDLin
 - (void)setPreferredMaxLayoutWidth:(CGFloat)width
 {
     PDSet(self, &PDPrefMaxLayoutWidthKey, [NSNumber numberWithDouble:width]);
+    [self invalidateIntrinsicContentSize];
 }
 
 - (BOOL)allowsDefaultTighteningForTruncation
@@ -2253,3 +2305,33 @@ static char PDKeyEquivalentDisplayOverrideKey;
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 NSString *const NSAppearanceNameControlStrip = @"NSAppearanceNameControlStrip";
+
+static char PDTextContentTypeKey;
+
+@implementation NSTextField (NSTextContent)
+
+- (NSString *)contentType
+{
+    return objc_getAssociatedObject(self, &PDTextContentTypeKey);
+}
+
+- (void)setContentType:(NSString *)type
+{
+    objc_setAssociatedObject(self, &PDTextContentTypeKey, type, OBJC_ASSOCIATION_COPY);
+}
+
+@end
+
+@implementation NSTextView (NSTextContent)
+
+- (NSString *)contentType
+{
+    return objc_getAssociatedObject(self, &PDTextContentTypeKey);
+}
+
+- (void)setContentType:(NSString *)type
+{
+    objc_setAssociatedObject(self, &PDTextContentTypeKey, type, OBJC_ASSOCIATION_COPY);
+}
+
+@end

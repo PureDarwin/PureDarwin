@@ -49,6 +49,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     // There is a key NSTransparent, but as far as I can tell it is always NO
     _isTransparent=[keyed decodeBoolForKey:@"NSFullyTransparent"];
 
+    _contentView=[_subviews lastObject];
     [[_subviews lastObject] setAutoresizingMask: NSViewWidthSizable| NSViewHeightSizable];
     [[_subviews lastObject] setAutoresizesSubviews:YES];
 
@@ -97,6 +98,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   contentview = [[NSView alloc] initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];
   [contentview  setAutoresizingMask: NSViewWidthSizable| NSViewHeightSizable];
   [self addSubview: contentview];
+  _contentView=contentview;
   [contentview release];
   [self setAutoresizesSubviews:YES];
   return self;
@@ -125,7 +127,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -contentView {
-   return [[self subviews] lastObject];
+   return _contentView;
+}
+
+-(void)willRemoveSubview:(NSView *)view {
+   if(view==_contentView)
+    _contentView=nil;
+   [super willRemoveSubview:view];
 }
 
 -(NSSize)contentViewMargins {
@@ -160,17 +168,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setContentView:(NSView *)view {
-   if(![[self subviews] containsObject:view]){
-    [[self subviews] makeObjectsPerformSelector:@selector(removeFromSuperview)];
-    if (view != nil) {
-     NSRect contentRect = NSInsetRect([self bounds], _contentViewMargins.width, _contentViewMargins.height);
-     if (contentRect.size.width < 0) contentRect.size.width = 0;
-     if (contentRect.size.height < 0) contentRect.size.height = 0;
-     [view setFrame:contentRect];
-     [view setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
-     [self addSubview:view];
-    }
-   }
+   NSView *old=[self contentView];
+
+   if(view==old && view!=nil)
+    return;
+   [old removeFromSuperview];
+   if(view==nil)
+    return;
+   NSRect contentRect=NSInsetRect([self bounds],_contentViewMargins.width,_contentViewMargins.height);
+   if(contentRect.size.width<0) contentRect.size.width=0;
+   if(contentRect.size.height<0) contentRect.size.height=0;
+   [view setFrame:contentRect];
+   [view setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
+   // SWT hands over a view that it added as a subview before
+   if([view superview]!=self)
+    [self addSubview:view];
+   _contentView=view;
 }
 
 -(void)setContentViewMargins:(NSSize)value {
@@ -356,6 +369,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      break;
    }
 
+        if (_boxType == NSBoxSeparator)
+                drawTitle = NO;
         if (_boxType != NSBoxSeparator && _boxType != NSBoxCustom) {
                 // Separator are transparent except for drawing a line
                 [[NSColor controlColor] setFill];
@@ -364,8 +379,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
         if (_boxType == NSBoxCustom){
 
-                // a custom box fills and strokes its own rounded rect, with a 1 point grey line when it has no colours
-                CGFloat width=[self borderWidth]>0 ? [self borderWidth] : 1;
+                // a custom box fills its own rounded rect, only a line border strokes it and nothing draws a title
+                drawTitle=NO;
+                CGFloat width=[self borderWidth];
                 CGFloat radius=[self cornerRadius];
                 NSRect inner=NSInsetRect(_bounds,width/2,width/2);
                 NSBezierPath *path=radius>0 ? [NSBezierPath bezierPathWithRoundedRect:inner xRadius:radius yRadius:radius] : [NSBezierPath bezierPathWithRect:inner];
@@ -375,7 +391,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                         [path fill];
                 }
 
-                if (_borderType != NSNoBorder)
+                if (_borderType == NSLineBorder && width > 0)
                 {
                         [([self borderColor]?:[NSColor colorWithCalibratedWhite:0.46 alpha:1]) setStroke];
                         [path setLineWidth:width];
@@ -430,7 +446,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (CGFloat)borderWidth
 {
-        return [[_customData objectForKey:@"NSBorderWidth2"] doubleValue];
+        NSNumber *width=[_customData objectForKey:@"NSBorderWidth2"];
+
+        return width!=nil ? [width doubleValue] : 1;
 }
 
 - (CGFloat)cornerRadius;

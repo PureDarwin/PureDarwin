@@ -124,6 +124,8 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
     CALayerContext *_layerContext;
     NSArray *_remoteSurfaceLayers;
     id __remove;
+    // which layout it and the views below it wait for
+    @package unsigned _layoutState;
 }
 
 + (NSView *)focusView;
@@ -339,6 +341,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (BOOL)canDraw;
 - (BOOL)canDrawConcurrently;
 - (void)viewWillDraw;
+- (void)prepareForReuse;
 - (BOOL)wantsUpdateLayer;
 - (void)updateLayer;
 - (void)setCanDrawConcurrently:(BOOL)canDraw;

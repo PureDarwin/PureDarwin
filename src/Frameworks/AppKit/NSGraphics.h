@@ -125,6 +125,7 @@ extern NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth);
 extern NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth);
 extern NSInteger NSNumberOfColorComponents(NSColorSpaceName colorSpaceName);
 extern BOOL NSPlanarFromDepth(NSWindowDepth depth);
+APPKIT_EXPORT NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bps, NSInteger bpp, BOOL planar, BOOL *exactMatch);
 
 APPKIT_EXPORT void NSRectClipList(const NSRect *rects, NSInteger count);
 APPKIT_EXPORT void NSRectClip(NSRect rect);

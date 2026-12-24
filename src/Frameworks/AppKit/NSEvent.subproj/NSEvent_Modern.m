@@ -137,7 +137,16 @@
         if (type != NSAppKitDefined && type != NSSystemDefined && type != NSApplicationDefined && type != NSPeriodic)
             where = (window != nil) ? [window convertBaseToScreen:[self locationInWindow]] : [self locationInWindow];
         // CGEvent locations are top-left based, NSEvent's screen locations bottom-left
-        event = CGEventCreateMouseEvent(NULL, mouseType, CGPointMake(where.x, top - where.y), button);
+        if (type == NSScrollWheel) {
+            // browsers count wheel steps from the CGEvent, a part of a step still counts as one
+            CGFloat dx = [self deltaX], dy = [self deltaY];
+
+            event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 2,
+                (int32_t)(dy < 0 ? floor(dy) : ceil(dy)), (int32_t)(dx < 0 ? floor(dx) : ceil(dx)));
+            if (event != NULL)
+                CGEventSetLocation(event, CGPointMake(where.x, top - where.y));
+        } else
+            event = CGEventCreateMouseEvent(NULL, mouseType, CGPointMake(where.x, top - where.y), button);
     }
     if (event == NULL)
         return NULL;

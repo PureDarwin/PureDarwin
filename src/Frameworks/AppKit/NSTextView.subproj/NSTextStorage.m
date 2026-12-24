@@ -42,6 +42,17 @@ NSString * const NSTextStorageDidProcessEditingNotification=@"NSTextStorageDidPr
    return self;
 }
 
+// NSAttributedString makes its own kind of object from these, a storage stays what it is
+-initWithString:(NSString *)string attributes:(NSDictionary *)attributes {
+   _layoutManagers=[NSMutableArray new];
+   return self;
+}
+
+-initWithAttributedString:(NSAttributedString *)other {
+   _layoutManagers=[NSMutableArray new];
+   return self;
+}
+
 -(void)dealloc {
    [_layoutManagers release];
    [super dealloc];

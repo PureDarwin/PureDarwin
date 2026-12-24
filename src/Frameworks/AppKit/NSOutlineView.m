@@ -6,6 +6,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSTableViewPrivate.h"
+#import <AppKit/NSButton.h>
 #import <sys/param.h>
 #import <AppKit/NSOutlineView.h>
 #import <AppKit/NSInterfaceStyle.h>
@@ -49,6 +51,10 @@ NSString * const NSOutlineViewSelectionIsChangingNotification=@"NSOutlineViewSel
 
 -(void)drawHighlightedSelectionForColumn:(NSInteger)column row:(NSInteger)row inRect:(NSRect)rect;
 
+@end
+
+@interface NSTableView (PDOutlineInternal)
+-(void)_setSelectedRowIndexes:(NSIndexSet *)value;
 @end
 
 @implementation NSOutlineView
@@ -104,7 +110,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
-    _rowToItem=NSCreateMapTable(NSIntegerMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
+    _rowToItem=NSCreateMapTable(NSIntegerMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
     _itemToRow = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
     _itemToParent=NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
     _itemToLevel = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
@@ -124,7 +130,9 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 
     [self invalidateRowCache];
 
-    _outlineTableColumn=[[[self tableColumns] objectAtIndex:0] retain];
+    _outlineTableColumn=[[[self tableColumns] firstObject] retain];
+    if([keyed containsValueForKey:@"NSOutlineViewIndentationPerLevelKey"])
+     _indentationPerLevel=[keyed decodeFloatForKey:@"NSOutlineViewIndentationPerLevelKey"];
    }
     else {
         [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class],sel_getName(_cmd),coder];
@@ -134,7 +142,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 
 -(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
-    _rowToItem = NSCreateMapTable(NSIntegerMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
+    _rowToItem = NSCreateMapTable(NSIntegerMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
     _itemToRow = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
     _itemToParent=NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
     _itemToLevel = NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSIntegerMapValueCallBacks, 0);
@@ -177,11 +185,18 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 }
 
 -itemAtRow:(NSInteger)row {
+    if (row < 0 || row >= [self numberOfRows])
+        return nil;
     return (id)NSMapGet(_rowToItem, (void *)row);
 }
 
 -(NSInteger)rowForItem:(id)item {
-    return (int)NSMapGet(_itemToRow, item);
+    void *key, *value;
+
+    [self numberOfRows];
+    if (item == nil || !NSMapMember(_itemToRow, item, &key, &value))
+        return -1;
+    return (NSInteger)value;
 }
 
 -parentForItem:item {
@@ -249,45 +264,34 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
     _autosaveExpandedItems = flag;
 }
 
+// YES when rows changed, a nil item stands for the root and expands what is directly below it
 -(BOOL)_delayResizeButExpandItem:(id)item expandChildren:(BOOL)expandChildren {
-   BOOL noteNumberOfRowsChanged=NO;
-    BOOL expandThisItem = YES;
+    BOOL changed = NO;
 
-    if(![self isExpandable:item])
-     return YES;
+    if (item != nil) {
+        if (![self isExpandable:item])
+            return NO;
+        if (!isItemExpanded(self, item) &&
+            !([_delegate respondsToSelector:@selector(outlineView:shouldExpandItem:)] && [_delegate outlineView:self shouldExpandItem:item] == NO)) {
+            NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:item, @"NSObject", nil];
 
-    if ([_delegate respondsToSelector:@selector(outlineView:shouldExpandItem:)])
-        if ([_delegate outlineView:self shouldExpandItem:item] == NO)
-            expandThisItem = NO;
-
-    if (expandThisItem) {
-        NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:item,@"NSObject",nil];
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillExpandNotification
-                                                            object:self
-                                                          userInfo:userInfo];
-
-        NSMapInsert(_itemToExpansionState, item, (void *)YES);
-
-        [self invalidateRowCache];
-        noteNumberOfRowsChanged=YES;
-
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidExpandNotification
-                                                            object:self
-                                                          userInfo:userInfo];
-    }
-
-    if (expandChildren) {
-        NSInteger i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,YES);
-
-        for (i = 0; i < numberOfChildren; ++i) {
-            id child = [_dataSource outlineView:self child:i ofItem:item];
-
-            if([self _delayResizeButExpandItem:child expandChildren:YES])
-             noteNumberOfRowsChanged=YES;
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillExpandNotification object:self userInfo:userInfo];
+            NSMapInsert(_itemToExpansionState, item, (void *)YES);
+            [self _rebuildRows];
+            changed = YES;
+            [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidExpandNotification object:self userInfo:userInfo];
         }
     }
 
-    return YES;
+    if (expandChildren || item == nil) {
+        NSInteger i, numberOfChildren = [_dataSource outlineView:self numberOfChildrenOfItem:item];
+
+        for (i = 0; i < numberOfChildren; ++i)
+            if ([self _delayResizeButExpandItem:[_dataSource outlineView:self child:i ofItem:item] expandChildren:expandChildren])
+                changed = YES;
+    }
+
+    return changed;
 }
 
 -_objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item {
@@ -337,8 +341,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 
 - (void)expandItem:(id)item expandChildren:(BOOL)expandChildren {
    if([self _delayResizeButExpandItem:item expandChildren:expandChildren]){
-    [self noteNumberOfRowsChanged];
-    if(_autoresizesOutlineColumn){
+    if(_autoresizesOutlineColumn && ![self _usesViews]){
      [self _tightenUpColumn: _outlineTableColumn forItem:item];
      if([_outlineTableColumn width]<[_outlineTableColumn minWidth])
       [_outlineTableColumn setWidth:[_outlineTableColumn minWidth]];
@@ -354,42 +357,26 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 
 - (void)collapseItem:(id)item collapseChildren:(BOOL)collapseChildren
 {
-    BOOL collapseThisItem = YES;
+    // the children first, they are not part of the view any more once their parent is closed
+    if (collapseChildren || item == nil) {
+        NSInteger i, numberOfChildren = [_dataSource outlineView:self numberOfChildrenOfItem:item];
 
-    if ([_delegate respondsToSelector:@selector(outlineView:shouldCollapseItem:)])
-        if ([_delegate outlineView:self shouldCollapseItem:item] == NO)
-            collapseThisItem = NO;
+        for (i = 0; i < numberOfChildren; ++i)
+            [self collapseItem:[_dataSource outlineView:self child:i ofItem:item] collapseChildren:collapseChildren];
+    }
 
-    if (collapseThisItem) {
-        NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:
-            item, @"NSObject", nil];
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillCollapseNotification
-                                                            object:self
-                                                          userInfo:userInfo];
+    if (item != nil && isItemExpanded(self, item) &&
+        !([_delegate respondsToSelector:@selector(outlineView:shouldCollapseItem:)] && [_delegate outlineView:self shouldCollapseItem:item] == NO)) {
+        NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:item, @"NSObject", nil];
 
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemWillCollapseNotification object:self userInfo:userInfo];
         NSMapInsert(_itemToExpansionState, item, (void *)NO);
-
-        [self invalidateRowCache];
-        [self noteNumberOfRowsChanged];
-
-        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidCollapseNotification
-                                                            object:self
-                                                          userInfo:userInfo];
+        [self _rebuildRows];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSOutlineViewItemDidCollapseNotification object:self userInfo:userInfo];
     }
 
-    if (collapseChildren) {
-        NSInteger i,numberOfChildren=numberOfChildrenOfItemAndReload(self,item,YES);
-
-        for (i = 0; i < numberOfChildren; ++i) {
-            id child = [_dataSource outlineView:self child:i ofItem:item];
-
-            [self collapseItem:child collapseChildren:YES];
-        }
-    }
-
-    if (_autoresizesOutlineColumn){
-     [self _tightenUpColumn: _outlineTableColumn];
-    }
+    if (_autoresizesOutlineColumn && ![self _usesViews] && [self numberOfRows] > 0)
+        [self _tightenUpColumn:_outlineTableColumn];
     [self setNeedsDisplay:YES];
 }
 
@@ -412,11 +399,175 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
    [super reloadData];
 }
 
-- (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren {
+// Asks the data source for the rows again. The row views, the selection and the hidden rows stay with their items.
+-(void)_rebuildRows {
+    NSMapTable *oldItems = _rowToItem;
+    NSMutableIndexSet *selection = [NSMutableIndexSet indexSet];
+    NSUInteger lost = 0;
+
+    if (_views->updates > 0) {
+        _views->rebuild = YES;
+        return;
+    }
+    _views->rebuild = NO;
+    if (_numberOfCachedRows == 0) {
+        // nothing was loaded, so there is nothing to keep
+        [self _resetMapTables];
+        [self noteNumberOfRowsChanged];
+        [self _viewsChanged];
+        return;
+    }
+    // the old table keeps the items alive until every row has found its new place
+    _rowToItem = NSCreateMapTable(NSIntegerMapKeyCallBacks, _weakItems ? NSNonOwnedPointerMapValueCallBacks : NSObjectMapValueCallBacks, 0);
     [self _resetMapTables];
     [self invalidateRowCache];
+    [self numberOfRows];
+
+    for (NSUInteger row = [_selectedRowIndexes firstIndex]; row != NSNotFound; row = [_selectedRowIndexes indexGreaterThanIndex:row]) {
+        NSInteger now = [self rowForItem:(id)NSMapGet(oldItems, (void *)row)];
+
+        if (now >= 0)
+            [selection addIndex:now];
+        else
+            lost++;
+    }
+    for (NSTableRowView *view in [NSArray arrayWithArray:_views->rows]) {
+        NSInteger now = [self rowForItem:(id)NSMapGet(oldItems, (void *)view->_row)];
+
+        if (now >= 0)
+            view->_row = now;
+        else
+            [self _removeRowView:view row:-1];
+    }
+    NSFreeMapTable(oldItems);
+
+    if (lost == 0) {
+        [_selectedRowIndexes release];
+        _selectedRowIndexes = [selection copy];
+    } else
+        [self _setSelectedRowIndexes:selection];
     [self noteNumberOfRowsChanged];
-    [self setNeedsDisplay:YES];
+    for (NSTableRowView *view in _views->rows)
+        [self _finishRowView:view];
+    [self _updateRowStates];
+    [self _viewsChanged];
+}
+
+-(void)_finishUpdates {
+    if (_views->rebuild)
+        [self _rebuildRows];
+    else
+        [super _finishUpdates];
+}
+
+- (void)reloadItem:(id)item reloadChildren:(BOOL)reloadChildren {
+    if (item == nil && reloadChildren) {
+        [self reloadData];
+        return;
+    }
+    [self _rebuildRows];
+    for (NSTableRowView *view in [NSArray arrayWithArray:_views->rows]) {
+        id each = [self itemAtRow:view->_row];
+
+        while (reloadChildren && each != item && each != nil)
+            each = [self parentForItem:each];
+        if (each == item && item != nil)
+            [self _removeRowView:view row:view->_row];
+    }
+    [self _viewsChanged];
+}
+
+- (NSInteger)numberOfChildrenOfItem:(id)item {
+    return [_dataSource outlineView:self numberOfChildrenOfItem:item];
+}
+
+- (id)child:(NSInteger)index ofItem:(id)item {
+    return index >= 0 && index < [self numberOfChildrenOfItem:item] ? [_dataSource outlineView:self child:index ofItem:item] : nil;
+}
+
+- (NSInteger)childIndexForItem:(id)item {
+    id parent;
+    NSInteger count;
+
+    if ([self rowForItem:item] < 0)
+        return -1;
+    parent = [self parentForItem:item];
+    count = [self numberOfChildrenOfItem:parent];
+    for (NSInteger i = 0; i < count; i++)
+        if ([_dataSource outlineView:self child:i ofItem:parent] == item)
+            return i;
+    return -1;
+}
+
+// the number of children a shown parent had when the rows were built, with the changes since then, -1 for a closed one
+- (NSInteger)_knownChildrenOf:(id)parent {
+    [self numberOfRows];
+    if (parent != nil && ([self rowForItem:parent] < 0 || !isItemExpanded(self, parent)))
+        return -1;
+    return (NSInteger)NSMapGet(_itemToNumberOfChildren, parent);
+}
+
+- (void)_noteItemsChanged:(NSInteger)change in:(id)parent {
+    NSMapInsert(_itemToNumberOfChildren, parent, (void *)([self _knownChildrenOf:parent] + change));
+    [self _rebuildRows];
+}
+
+// The data source is asked for the items once the updates end, so it only has to be right by then
+- (void)insertItemsAtIndexes:(NSIndexSet *)indexes inParent:(id)parent withAnimation:(NSTableViewAnimationOptions)options {
+    BOOL loaded = _numberOfCachedRows > 0;
+    NSInteger known = [self _knownChildrenOf:parent];
+
+    if ([indexes count] == 0 || known < 0)
+        return;
+    if (!loaded) {
+        [self _rebuildRows];
+        return;
+    }
+    if ((NSInteger)[indexes lastIndex] >= known + (NSInteger)[indexes count])
+        [NSException raise:NSRangeException format:@"cannot insert items %@ into the %ld children of %@", indexes, (long)known, parent];
+    [self _noteItemsChanged:[indexes count] in:parent];
+}
+
+- (void)removeItemsAtIndexes:(NSIndexSet *)indexes inParent:(id)parent withAnimation:(NSTableViewAnimationOptions)options {
+    BOOL loaded = _numberOfCachedRows > 0;
+    NSInteger known = [self _knownChildrenOf:parent];
+
+    if ([indexes count] == 0 || known < 0)
+        return;
+    if (!loaded) {
+        [self _rebuildRows];
+        return;
+    }
+    if ((NSInteger)[indexes lastIndex] >= known)
+        [NSException raise:NSRangeException format:@"cannot remove items %@ from the %ld children of %@", indexes, (long)known, parent];
+    [self _noteItemsChanged:-(NSInteger)[indexes count] in:parent];
+}
+
+- (void)moveItemAtIndex:(NSInteger)from inParent:(id)oldParent toIndex:(NSInteger)to inParent:(id)newParent {
+    NSInteger known = [self _knownChildrenOf:oldParent], target = [self _knownChildrenOf:newParent];
+
+    if (known >= 0 && (from < 0 || from >= known))
+        [NSException raise:NSRangeException format:@"cannot move item %ld of the %ld children of %@", (long)from, (long)known, oldParent];
+    if (target >= 0 && (to < 0 || to >= target + (oldParent == newParent ? 0 : 1)))
+        [NSException raise:NSRangeException format:@"cannot move an item to %ld of the %ld children of %@", (long)to, (long)target, newParent];
+    if (oldParent != newParent) {
+        if (known >= 0)
+            NSMapInsert(_itemToNumberOfChildren, oldParent, (void *)(known - 1));
+        if (target >= 0)
+            NSMapInsert(_itemToNumberOfChildren, newParent, (void *)(target + 1));
+    }
+    [self _rebuildRows];
+}
+
+- (BOOL)stronglyReferencesItems {
+    return !_weakItems;
+}
+
+- (void)setStronglyReferencesItems:(BOOL)flag {
+    if (_weakItems == !flag)
+        return;
+    _weakItems = !flag;
+    [self _rebuildRows];
 }
 
 -(void)reloadItem:(id)item {
@@ -424,8 +575,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
 }
 
 -(void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
-    (void)item;
-    (void)index;
+    _dropItem = item;
+    _dropIndex = index;
 }
 
 -(BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse {
@@ -443,7 +594,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
         @selector(outlineView:child:ofItem:),
         @selector(outlineView:isItemExpandable:),
         @selector(outlineView:numberOfChildrenOfItem:),
-        @selector(outlineView:objectValueForTableColumn:byItem:),
         NULL};
     int i;
 
@@ -453,6 +603,12 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
                         format:@"NSOutlineView dataSource does not respond to %@", NSStringFromSelector(requiredSelectors[i])];
 
     _dataSource=dataSource;
+    [self _dropRowViews];
+    [self _resetMapTables];
+    [self invalidateRowCache];
+    // the program may not be ready to be asked yet, the rows are loaded with the next drawing
+    _views->reload=dataSource!=nil;
+    [self setNeedsDisplay:YES];
 }
 
 -(void)setDelegate:delegate {
@@ -477,6 +633,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self,id item,int index){
             [[NSNotificationCenter defaultCenter] removeObserver:_delegate name:notes[i].name object:self];
 
     _delegate=delegate;
+    [self _dropRowViews];
+    [self _viewsChanged];
 
     for (i = 0; notes[i].name != nil; ++i)
         if ([_delegate respondsToSelector:notes[i].selector])
@@ -544,6 +702,10 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,NSUInteger *rowCou
    NSRect    result=[super frameOfCellAtColumn:column row:row];
    NSInteger level=[self levelForRow:row];
     float indentPixels = level * _indentationPerLevel;
+   id        item=[self itemAtRow:row];
+
+   if([_delegate respondsToSelector:@selector(outlineView:shouldShowOutlineCellForItem:)] && [self isExpandable:item] && ![_delegate outlineView:self shouldShowOutlineCellForItem:item])
+    return NSZeroRect;
 
    result.size.width = indentPixels;
 
@@ -599,7 +761,7 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,NSUInteger *rowCou
 -(NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row {
    NSTableColumn *tableColumn=[_tableColumns objectAtIndex:column];
 
-   if(tableColumn ==_outlineTableColumn){
+   if(tableColumn ==_outlineTableColumn && ![self _usesViews]){
     id objectValue=[self _objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
 
     if(objectValue!=nil)
@@ -830,12 +992,13 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,NSUInteger *rowCou
 
 -(void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row
 {
-    [_dataSource outlineView:self setObjectValue:object forTableColumn:tableColumn byItem:[self itemAtRow:row]];
+    if([self dataSourceCanSetObjectValue])
+     [_dataSource outlineView:self setObjectValue:object forTableColumn:tableColumn byItem:[self itemAtRow:row]];
 }
 
 -(id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row
 {
-    return [_dataSource outlineView:self objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
+    return [self _objectValueForTableColumn:tableColumn byItem:[self itemAtRow:row]];
 }
 
 -(void)_willDisplayCell:(NSCell *)cell forTableColumn:(NSTableColumn *)column row:(NSInteger)row {
@@ -843,5 +1006,223 @@ static void loadItemIntoMapTables(NSOutlineView *self,id item,NSUInteger *rowCou
     [_delegate outlineView:self willDisplayCell:cell forTableColumn:column item:[self itemAtRow:row]];
 }
 
+
+//
+// what a table asks with a row
+//
+-(BOOL)_delegateMakesViews {
+    return [_delegate respondsToSelector:@selector(outlineView:viewForTableColumn:item:)];
+}
+
+-(NSView *)_askViewForColumn:(NSTableColumn *)column row:(NSInteger)row {
+    return [_delegate outlineView:self viewForTableColumn:column item:[self itemAtRow:row]];
+}
+
+-(NSTableRowView *)_askRowViewForRow:(NSInteger)row {
+    return [_delegate respondsToSelector:@selector(outlineView:rowViewForItem:)] ? [_delegate outlineView:self rowViewForItem:[self itemAtRow:row]] : nil;
+}
+
+-(BOOL)_askIsGroupRow:(NSInteger)row {
+    return [_delegate respondsToSelector:@selector(outlineView:isGroupItem:)] && [_delegate outlineView:self isGroupItem:[self itemAtRow:row]];
+}
+
+-(BOOL)_askHeight:(CGFloat *)height row:(NSInteger)row {
+    if (![_delegate respondsToSelector:@selector(outlineView:heightOfRowByItem:)])
+        return NO;
+    *height = [_delegate outlineView:self heightOfRowByItem:[self itemAtRow:row]];
+    return YES;
+}
+
+-(BOOL)_askSelection:(NSIndexSet **)indexes {
+    if (![_delegate respondsToSelector:@selector(outlineView:selectionIndexesForProposedSelection:)])
+        return NO;
+    *indexes = [_delegate outlineView:self selectionIndexesForProposedSelection:*indexes];
+    return YES;
+}
+
+-(id)_askObjectValueForColumn:(NSTableColumn *)column row:(NSInteger)row known:(BOOL *)known {
+    *known = [_dataSource respondsToSelector:@selector(outlineView:objectValueForTableColumn:byItem:)];
+    return *known ? [_dataSource outlineView:self objectValueForTableColumn:column byItem:[self itemAtRow:row]] : nil;
+}
+
+-(void)_tellAdded:(NSTableRowView *)view row:(NSInteger)row {
+    if ([_delegate respondsToSelector:@selector(outlineView:didAddRowView:forRow:)])
+        [_delegate outlineView:self didAddRowView:view forRow:row];
+}
+
+-(void)_tellRemoved:(NSTableRowView *)view row:(NSInteger)row {
+    if ([_delegate respondsToSelector:@selector(outlineView:didRemoveRowView:forRow:)])
+        [_delegate outlineView:self didRemoveRowView:view forRow:row];
+}
+
+-(void)_tellClickedColumn:(NSTableColumn *)column {
+    if ([_delegate respondsToSelector:@selector(outlineView:didClickTableColumn:)])
+        [_delegate outlineView:self didClickTableColumn:column];
+}
+
+// the cell of the outline column starts behind the disclosure button, which every level moves to the right
+-(NSRect)_viewFrameOfColumn:(NSInteger)column row:(NSInteger)row {
+    NSRect rect = [super _viewFrameOfColumn:column row:row];
+
+    if ([_tableColumns objectAtIndex:column] == _outlineTableColumn) {
+        CGFloat indent = ([self levelForRow:row] + 1) * _indentationPerLevel;
+
+        rect.origin.x += indent;
+        rect.size.width = MAX(0, rect.size.width - indent);
+    }
+    return rect;
+}
+
+-(void)_disclosureClicked:(NSButton *)sender {
+    id item = [self itemAtRow:[self rowForView:sender]];
+
+    if (item == nil)
+        return;
+    if (isItemExpanded(self, item))
+        [self collapseItem:item];
+    else
+        [self expandItem:item];
+}
+
+-(NSView *)makeViewWithIdentifier:(NSString *)identifier owner:(id)owner {
+    NSView *view = [super makeViewWithIdentifier:identifier owner:owner];
+    NSButton *button;
+
+    if (view != nil || !([identifier isEqual:NSOutlineViewDisclosureButtonKey] || [identifier isEqual:NSOutlineViewShowHideButtonKey]))
+        return view;
+    button = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 13, 13)] autorelease];
+    [button setButtonType:NSOnOffButton];
+    [button setBezelStyle:NSDisclosureBezelStyle];
+    [button setTitle:@""];
+    [button setRefusesFirstResponder:YES];
+    [button setIdentifier:identifier];
+    [button setTarget:self];
+    [button setAction:@selector(_disclosureClicked:)];
+    return button;
+}
+
+-(void)_finishRowView:(NSTableRowView *)view {
+    id item = [self itemAtRow:view->_row];
+    NSRect rect = [self isExpandable:item] && _outlineTableColumn != nil ? [self frameOfOutlineCellAtRow:view->_row] : NSZeroRect;
+
+    if (NSIsEmptyRect(rect)) {
+        [view->_disclosure removeFromSuperview];
+        [view->_disclosure release];
+        view->_disclosure = nil;
+        return;
+    }
+    if (view->_disclosure == nil) {
+        view->_disclosure = (NSButton *)[[self makeViewWithIdentifier:NSOutlineViewDisclosureButtonKey owner:self] retain];
+        [view addSubview:view->_disclosure];
+    }
+    rect.origin.y -= NSMinY([self rectOfRow:view->_row]);
+    NSSize size = NSMakeSize(MIN(13, NSWidth(rect)), MIN(13, NSHeight(rect)));
+    [view->_disclosure setFrame:NSMakeRect(floor(NSMidX(rect) - size.width / 2), floor(NSMidY(rect) - size.height / 2), size.width, size.height)];
+    [view->_disclosure setState:isItemExpanded(self, item) ? NSOnState : NSOffState];
+}
+
+-(NSArray *)_itemsOfRows:(NSIndexSet *)rows {
+    NSMutableArray *items = [NSMutableArray array];
+
+    for (NSUInteger row = [rows firstIndex]; row != NSNotFound; row = [rows indexGreaterThanIndex:row])
+        [items addObject:[self itemAtRow:row]];
+    return items;
+}
+
+-(BOOL)_asksWriters {
+    return [_dataSource respondsToSelector:@selector(outlineView:pasteboardWriterForItem:)];
+}
+
+-(id)_askWriterForRow:(NSInteger)row {
+    return [_dataSource outlineView:self pasteboardWriterForItem:[self itemAtRow:row]];
+}
+
+-(BOOL)_askWritesRows {
+    return [_dataSource respondsToSelector:@selector(outlineView:writeItems:toPasteboard:)];
+}
+
+-(BOOL)_askWriteRows:(NSIndexSet *)rows toPasteboard:(NSPasteboard *)pasteboard {
+    return [_dataSource outlineView:self writeItems:[self _itemsOfRows:rows] toPasteboard:pasteboard];
+}
+
+-(void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)point {
+    if ([_dataSource respondsToSelector:@selector(outlineView:draggingSession:willBeginAtPoint:forItems:)])
+        [_dataSource outlineView:self draggingSession:session willBeginAtPoint:point forItems:[self _itemsOfRows:_views->draggedRows]];
+}
+
+-(void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)operation {
+    if ([_dataSource respondsToSelector:@selector(outlineView:draggingSession:endedAtPoint:operation:)])
+        [_dataSource outlineView:self draggingSession:session endedAtPoint:point operation:operation];
+}
+
+// a table proposes a row, here that is an item or a place between the children of one
+-(NSDragOperation)_askValidateDrop:(id)info row:(NSInteger)row operation:(NSTableViewDropOperation)operation {
+    NSDragOperation result;
+
+    if (![_dataSource respondsToSelector:@selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
+        return NSDragOperationNone;
+    if (operation == NSTableViewDropOn && row >= 0) {
+        _dropItem = [self itemAtRow:row];
+        _dropIndex = NSOutlineViewDropOnItemIndex;
+    } else if (row >= 0 && row < [self numberOfRows]) {
+        _dropItem = [self parentForItem:[self itemAtRow:row]];
+        _dropIndex = [self childIndexForItem:[self itemAtRow:row]];
+    } else {
+        _dropItem = nil;
+        _dropIndex = [self numberOfChildrenOfItem:nil];
+    }
+    result = [_dataSource outlineView:self validateDrop:info proposedItem:_dropItem proposedChildIndex:_dropIndex];
+
+    // the data source may have named another target
+    if (_dropIndex == NSOutlineViewDropOnItemIndex)
+        [self setDropRow:_dropItem != nil ? [self rowForItem:_dropItem] : -1 dropOperation:NSTableViewDropOn];
+    else {
+        NSInteger count = [self numberOfChildrenOfItem:_dropItem], target;
+
+        if (_dropIndex < count)
+            target = [self rowForItem:[self child:_dropIndex ofItem:_dropItem]];
+        else {
+            // behind the last child and everything open below it
+            NSInteger level = _dropItem != nil ? [self levelForItem:_dropItem] : -1;
+
+            target = _dropItem != nil ? [self rowForItem:_dropItem] + 1 : [self numberOfRows];
+            while (_dropItem != nil && target < [self numberOfRows] && [self levelForRow:target] > level)
+                target++;
+        }
+        [self setDropRow:target >= 0 ? target : [self numberOfRows] dropOperation:NSTableViewDropAbove];
+    }
+    return result;
+}
+
+-(BOOL)_askAcceptDrop:(id)info row:(NSInteger)row operation:(NSTableViewDropOperation)operation {
+    if (![_dataSource respondsToSelector:@selector(outlineView:acceptDrop:item:childIndex:)])
+        return NO;
+    return [_dataSource outlineView:self acceptDrop:info item:_dropItem childIndex:_dropIndex];
+}
+
+-(void)moveRight:(id)sender {
+    id item = [self itemAtRow:[self selectedRow]];
+
+    if (item != nil && [self isExpandable:item])
+        [self expandItem:item];
+}
+
+// closes an open item, from anything else it goes to the parent
+-(void)moveLeft:(id)sender {
+    id item = [self itemAtRow:[self selectedRow]];
+    NSInteger parent;
+
+    if (item == nil)
+        return;
+    if (isItemExpanded(self, item)) {
+        [self collapseItem:item];
+        return;
+    }
+    parent = [self rowForItem:[self parentForItem:item]];
+    if (parent >= 0) {
+        [self selectRowIndexes:[NSIndexSet indexSetWithIndex:parent] byExtendingSelection:NO];
+        [self scrollRowToVisible:parent];
+    }
+}
 
 @end

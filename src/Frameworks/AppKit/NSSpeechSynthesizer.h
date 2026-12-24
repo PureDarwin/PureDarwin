@@ -4,7 +4,7 @@
 #import <Foundation/NSObject.h>
 #import <AppKit/AppKitExport.h>
 
-@class NSString, NSArray, NSDictionary, NSURL, NSError;
+@class NSString, NSArray, NSDictionary, NSMutableDictionary, NSURL, NSError;
 
 typedef NSString *NSSpeechSynthesizerVoiceName;
 typedef NSString *NSVoiceAttributeKey;
@@ -22,6 +22,31 @@ APPKIT_EXPORT NSString * const NSVoiceGenderNeuter;
 APPKIT_EXPORT NSString * const NSVoiceGenderMale;
 APPKIT_EXPORT NSString * const NSVoiceGenderFemale;
 
+APPKIT_EXPORT NSString *const NSSpeechPitchBaseProperty;
+APPKIT_EXPORT NSString *const NSSpeechPitchModProperty;
+APPKIT_EXPORT NSString *const NSSpeechInputModeProperty;
+APPKIT_EXPORT NSString *const NSSpeechNumberModeProperty;
+APPKIT_EXPORT NSString *const NSSpeechRateProperty;
+APPKIT_EXPORT NSString *const NSSpeechVolumeProperty;
+APPKIT_EXPORT NSString *const NSSpeechResetProperty;
+APPKIT_EXPORT NSString *const NSSpeechCurrentVoiceProperty;
+APPKIT_EXPORT NSString *const NSSpeechCommandDelimiterProperty;
+APPKIT_EXPORT NSString *const NSSpeechOutputToFileURLProperty;
+APPKIT_EXPORT NSString *const NSSpeechRecentSyncProperty;
+APPKIT_EXPORT NSString *const NSSpeechPhonemeSymbolsProperty;
+APPKIT_EXPORT NSString *const NSSpeechErrorsProperty;
+APPKIT_EXPORT NSString *const NSSpeechSynthesizerInfoProperty;
+APPKIT_EXPORT NSString *const NSSpeechModeText;
+APPKIT_EXPORT NSString *const NSSpeechModePhoneme;
+APPKIT_EXPORT NSString *const NSSpeechStatusOutputBusy;
+APPKIT_EXPORT NSString *const NSSpeechStatusNumberOfCharactersLeft;
+APPKIT_EXPORT NSString *const NSSpeechStatusPhonemeCode;
+APPKIT_EXPORT NSString *const NSSpeechCharacterModeProperty;
+APPKIT_EXPORT NSString *const NSSpeechStatusProperty;
+APPKIT_EXPORT NSString *const NSSpeechModeNormal;
+APPKIT_EXPORT NSString *const NSSpeechModeLiteral;
+APPKIT_EXPORT NSString *const NSSpeechStatusOutputPaused;
+
 @protocol NSSpeechSynthesizerDelegate;
 
 // PureDarwin installs no synthesis voices: none are available, the default synthesizer exists but
@@ -30,6 +55,7 @@ APPKIT_EXPORT NSString * const NSVoiceGenderFemale;
     NSString *_voice;
     id _delegate;
     float _rate, _volume;
+    NSMutableDictionary *_properties;
 }
 
 - (instancetype)initWithVoice:(NSSpeechSynthesizerVoiceName)voice;
@@ -46,6 +72,9 @@ APPKIT_EXPORT NSString * const NSVoiceGenderFemale;
 - (BOOL)setVoice:(NSSpeechSynthesizerVoiceName)voice;
 @property float rate;
 @property float volume;
+// for the properties above, one this synthesizer does not have gives an error
+- (id)objectForProperty:(NSString *)property error:(NSError **)outError;
+- (BOOL)setObject:(id)object forProperty:(NSString *)property error:(NSError **)outError;
 @property BOOL usesFeedbackWindow;
 
 + (BOOL)isAnyApplicationSpeaking;

@@ -47,6 +47,11 @@ typedef enum : NSUInteger {
 } NSBitmapFormat;
 
 APPKIT_EXPORT NSString *NSImageCompressionFactor;
+// the frames of an animated GIF, setting the current frame changes what the representation draws
+APPKIT_EXPORT NSString *const NSImageFrameCount;
+APPKIT_EXPORT NSString *const NSImageCurrentFrame;
+APPKIT_EXPORT NSString *const NSImageCurrentFrameDuration;
+APPKIT_EXPORT NSString *const NSImageLoopCount;
 
 @interface NSBitmapImageRep : NSImageRep {
     NSInteger _samplesPerPixel;
@@ -60,6 +65,7 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
     NSMutableDictionary *_properties;
 
     CGImageRef _cgImage;
+    CFTypeRef _frames; // the CGImageSource of an animated GIF
 }
 
 + (void)getTIFFCompressionTypes:(const NSTIFFCompression **)types count:(NSInteger *)count;

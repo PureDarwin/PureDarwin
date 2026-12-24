@@ -37,6 +37,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
+-initWithString:(NSString *)string attributes:(NSDictionary *)attributes {
+   if((self=[self initWithString:string])!=nil)
+    [self setAttributes:attributes range:NSMakeRange(0,[_string length])];
+   return self;
+}
+
+-initWithAttributedString:(NSAttributedString *)other {
+   if((self=[self initWithString:@""])!=nil && other!=nil)
+    [self setAttributedString:other];
+   return self;
+}
+
 -(void)dealloc {
    [_string release];
    NSFreeRangeEntries(_rangeToAttributes);
