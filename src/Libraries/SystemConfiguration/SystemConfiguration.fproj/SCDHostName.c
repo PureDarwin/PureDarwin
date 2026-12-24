@@ -32,6 +32,8 @@
  */
 
 
+#include <string.h>
+#include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFStringDefaultEncoding.h>	// for __CFStringGetUserDefaultEncoding
 #include "SCPreferencesInternal.h"
@@ -197,6 +199,22 @@ SCDynamicStoreCopyComputerName(SCDynamicStoreRef	store,
 
     done :
 
+
+	// PureDarwin: no setup step names the computer and callers such as Unity release the name unchecked, so use the host name
+	if (name == NULL) {
+		char	host[256]	= { 0 };
+
+		if ((gethostname(host, sizeof(host) - 1) == 0) && (host[0] != '\0')) {
+			host[strcspn(host, ".")] = '\0';
+			name = CFStringCreateWithCString(NULL, host, kCFStringEncodingUTF8);
+			if (name != NULL) {
+				if (nameEncoding != NULL) {
+					*nameEncoding = kCFStringEncodingUTF8;
+				}
+				_SCErrorSet(kSCStatusOK);
+			}
+		}
+	}
 
 	if (dict != NULL)	CFRelease(dict);
 	return name;

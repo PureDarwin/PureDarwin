@@ -12,6 +12,7 @@ endif()
 add_darwin_shared_library(SystemConfiguration
     MACOSX_VERSION_MIN 26.5
     INSTALL_NAME /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration)
+target_link_options(SystemConfiguration PRIVATE "SHELL:-compatibility_version 1" "SHELL:-current_version 1")
 
 mig(SystemConfiguration.fproj/config.defs
     INCLUDES_FROM_TARGET SystemConfiguration
