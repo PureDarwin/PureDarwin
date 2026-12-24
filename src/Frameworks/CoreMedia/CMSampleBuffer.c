@@ -11,6 +11,7 @@
 const CMSampleTimingInfo kCMTimingInfoInvalid = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };
 
 const CFStringRef kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms = CFSTR("SampleDescriptionExtensionAtoms");
+const CFStringRef kCMFormatDescriptionExtension_VerbatimSampleDescription = CFSTR("VerbatimSampleDescription");
 const CFStringRef kCMFormatDescriptionExtension_FullRangeVideo = CFSTR("FullRangeVideo");
 const CFStringRef kCMFormatDescriptionExtension_ColorPrimaries = CFSTR("CVImageBufferColorPrimaries");
 const CFStringRef kCMFormatDescriptionExtension_TransferFunction = CFSTR("CVImageBufferTransferFunction");
@@ -250,6 +251,26 @@ CGRect CMVideoFormatDescriptionGetCleanAperture(CMVideoFormatDescriptionRef desc
     return (CGRect){ { (dimensions.width - width) / 2 + horizontal,
                        (dimensions.height - height) / 2 + (originIsAtTopLeft ? vertical : -vertical) },
                      { width, height } };
+}
+
+// the pixel aspect ratio only ever changes the width
+CGSize CMVideoFormatDescriptionGetPresentationDimensions(CMVideoFormatDescriptionRef desc, Boolean usePixelAspectRatio,
+                                                         Boolean useCleanAperture)
+{
+    CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(desc);
+    CGSize size = { dimensions.width, dimensions.height };
+    CFDictionaryRef ratio = CMFormatDescriptionGetExtension(desc, CFSTR("CVPixelAspectRatio"));
+    double horizontal, vertical;
+
+    if (!ratio)
+        ratio = CMFormatDescriptionGetExtension(desc, CFSTR("CVImageBufferPixelAspectRatio"));
+    if (useCleanAperture)
+        size = CMVideoFormatDescriptionGetCleanAperture(desc, true).size;
+    if (usePixelAspectRatio && ratio && CFGetTypeID(ratio) == CFDictionaryGetTypeID() &&
+        apertureNumber(ratio, CFSTR("HorizontalSpacing"), &horizontal) &&
+        apertureNumber(ratio, CFSTR("VerticalSpacing"), &vertical) && horizontal > 0 && vertical > 0)
+        size.width *= horizontal / vertical;
+    return size;
 }
 
 // the avcC record: version, profile, compat, level, length size, then counted SPS and PPS arrays
@@ -913,6 +934,68 @@ const StreamDescription *CMAudioFormatDescriptionGetStreamBasicDescription(CMAud
 {
     CFDataRef d = CMFormatDescriptionGetExtension(desc, kAudioStreamDescriptionExtension);
     return d && CFGetTypeID(d) == CFDataGetTypeID() ? (const StreamDescription *)CFDataGetBytePtr(d) : NULL;
+}
+
+// CoreAudio's AudioBufferList, one buffer for each channel when the samples are not interleaved
+typedef struct { uint32_t mNumberChannels, mDataByteSize; void *mData; } SampleAudioBuffer;
+typedef struct { uint32_t mNumberBuffers; SampleAudioBuffer mBuffers[1]; } SampleAudioBufferList;
+
+OSStatus CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(CMSampleBufferRef s, size_t *sizeNeededOut, SampleAudioBufferList *listOut,
+                                                                 size_t listSize, CFAllocatorRef structureAllocator,
+                                                                 CFAllocatorRef blockAllocator, uint32_t flags, CMBlockBufferRef *blockBufferOut)
+{
+    enum { kNonInterleaved = 1 << 5, kAlign16 = 1 };
+    if (blockBufferOut)
+        *blockBufferOut = NULL;
+    if (!isA(s, SampleBufferID()))
+        return kCMSampleBufferError_RequiredParameterMissing;
+    const StreamDescription *stream = s->format ? CMAudioFormatDescriptionGetStreamBasicDescription(s->format) : NULL;
+    if (stream == NULL)
+        return kCMSampleBufferError_InvalidMediaTypeForOperation;
+    uint32_t channels = stream->fields[4], buffers = stream->fields[0] & kNonInterleaved ? channels : 1;
+    if (buffers == 0)
+        return kCMSampleBufferError_InvalidMediaTypeForOperation;
+    size_t needed = offsetof(SampleAudioBufferList, mBuffers) + buffers * sizeof(SampleAudioBuffer);
+    if (sizeNeededOut)
+        *sizeNeededOut = needed;
+    if (listOut == NULL)
+        return noErr;
+    if (listSize < needed)
+        return kCMSampleBufferError_ArrayTooSmall;
+    // the list points into the block buffer, only the caller's reference keeps it
+    if (blockBufferOut == NULL)
+        return kCMSampleBufferError_RequiredParameterMissing;
+    if (s->data == NULL)
+        return kCMSampleBufferError_RequiredParameterMissing;
+
+    CMBlockBufferRef block = (CMBlockBufferRef)CFRetain(s->data);
+    char *bytes = NULL;
+    size_t length = 0;
+    OSStatus err = CMBlockBufferGetDataPointer(block, 0, NULL, &length, &bytes);
+    if (err == noErr && (flags & kAlign16) && ((uintptr_t)bytes & 15) != 0) {
+        CFRelease(block);
+        block = NULL;
+        err = CMBlockBufferCreateContiguous(structureAllocator, s->data, blockAllocator, NULL, 0, length, 1, &block);
+        if (err == noErr)
+            err = CMBlockBufferGetDataPointer(block, 0, NULL, &length, &bytes);
+    }
+    if (err != noErr) {
+        if (block)
+            CFRelease(block);
+        return err;
+    }
+    size_t each = length / buffers;
+    listOut->mNumberBuffers = buffers;
+    for (uint32_t i = 0; i < buffers; i++)
+        listOut->mBuffers[i] = (SampleAudioBuffer){ buffers > 1 ? 1 : channels, (uint32_t)each, bytes + i * each };
+    *blockBufferOut = block;
+    return noErr;
+}
+
+// the format list of a description, NULL as none of its formats can be decoded
+const void *CMAudioFormatDescriptionGetRichestDecodableFormat(CMAudioFormatDescriptionRef desc)
+{
+    return NULL;
 }
 
 // SPS and PPS NAL units into an avcC record, the dimensions stay unparsed

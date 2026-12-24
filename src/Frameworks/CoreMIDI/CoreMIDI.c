@@ -12,6 +12,8 @@ const CFStringRef kMIDIPropertyModel = CFSTR("model");
 const CFStringRef kMIDIPropertyUniqueID = CFSTR("uniqueID");
 const CFStringRef kMIDIPropertyDisplayName = CFSTR("displayName");
 const CFStringRef kMIDIPropertyOffline = CFSTR("offline");
+const CFStringRef kMIDIPropertyPrivate = CFSTR("private");
+const CFStringRef kMIDIPropertyConnectionUniqueID = CFSTR("connectionUniqueID");
 
 #define MAX_OBJECTS 256
 
@@ -220,6 +222,13 @@ OSStatus MIDIObjectGetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID,
     return err;
 }
 
+OSStatus MIDIObjectGetDataProperty(MIDIObjectRef obj, CFStringRef propertyID, CFDataRef *outData)
+{
+    if (outData)
+        *outData = NULL;
+    return MIDIObjectGetIntegerProperty(obj, propertyID, NULL);
+}
+
 OSStatus MIDISend(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPacketList *pktlist)
 {
     pthread_mutex_lock(&sLock);
@@ -237,6 +246,55 @@ OSStatus MIDIReceived(MIDIEndpointRef src, const MIDIPacketList *pktlist)
 {
     (void)src;
     return pktlist ? kMIDIObjectNotFound : kMIDIMessageSendErr;
+}
+
+// virtual endpoints are kept by a server that is not there
+OSStatus MIDISourceCreate(MIDIClientRef client, CFStringRef name, MIDIEndpointRef *outSrc)
+{
+    (void)client;
+    (void)name;
+    if (outSrc)
+        *outSrc = 0;
+    return kMIDIServerStartErr;
+}
+
+OSStatus MIDIDestinationCreate(MIDIClientRef client, CFStringRef name, MIDIReadProc readProc, void *refCon, MIDIEndpointRef *outDest)
+{
+    (void)readProc;
+    (void)refCon;
+    return MIDISourceCreate(client, name, outDest);
+}
+
+ItemCount MIDIDeviceGetNumberOfEntities(MIDIDeviceRef device)
+{
+    (void)device;
+    return 0;
+}
+
+OSStatus MIDIEndpointGetEntity(MIDIEndpointRef endpoint, MIDIEntityRef *outEntity)
+{
+    (void)endpoint;
+    if (outEntity)
+        *outEntity = 0;
+    return kMIDIObjectNotFound;
+}
+
+OSStatus MIDIEntityGetDevice(MIDIEntityRef entity, MIDIDeviceRef *outDevice)
+{
+    (void)entity;
+    if (outDevice)
+        *outDevice = 0;
+    return kMIDIObjectNotFound;
+}
+
+OSStatus MIDIObjectFindByUniqueID(SInt32 uniqueID, MIDIObjectRef *outObject, SInt32 *outObjectType)
+{
+    (void)uniqueID;
+    if (outObject)
+        *outObject = 0;
+    if (outObjectType)
+        *outObjectType = -1;
+    return kMIDIObjectNotFound;
 }
 
 OSStatus MIDIEndpointDispose(MIDIEndpointRef endpt)

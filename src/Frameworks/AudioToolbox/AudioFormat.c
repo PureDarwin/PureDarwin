@@ -336,3 +336,33 @@ OSStatus AudioFileWritePackets(AudioFileID file, Boolean useCache, UInt32 numByt
 {
     return kAudioFileNotOpenError;
 }
+
+// no readers either, a file opened over callbacks is refused as one of an unknown type
+OSStatus AudioFileOpenWithCallbacks(void *clientData, void *readFunc, void *writeFunc, void *getSizeFunc, void *setSizeFunc,
+                                    UInt32 fileTypeHint, AudioFileID *fileOut)
+{
+    if (fileOut)
+        *fileOut = NULL;
+    return kAudioFileUnsupportedFileTypeError;
+}
+
+OSStatus AudioFileGetPropertyInfo(AudioFileID file, UInt32 propertyID, UInt32 *dataSize, UInt32 *isWritable)
+{
+    return kAudioFileNotOpenError;
+}
+
+OSStatus AudioFileGetProperty(AudioFileID file, UInt32 propertyID, UInt32 *dataSize, void *data)
+{
+    return kAudioFileNotOpenError;
+}
+
+OSStatus AudioFileReadPackets(AudioFileID file, Boolean useCache, UInt32 *numBytes, void *packetDescriptions, SInt64 startingPacket,
+                              UInt32 *numPackets, void *buffer)
+{
+    return kAudioFileNotOpenError;
+}
+
+OSStatus AudioFileGetGlobalInfo(UInt32 propertyID, UInt32 specifierSize, void *specifier, UInt32 *dataSize, void *data)
+{
+    return kAudioFileUnsupportedFileTypeError;
+}

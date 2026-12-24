@@ -517,6 +517,15 @@ OSStatus AudioConverterNew(const AudioStreamBasicDescription *source, const Audi
     return noErr;
 }
 
+// there is one codec for each format, so the list of preferred ones has nothing to choose from
+OSStatus AudioConverterNewSpecific(const AudioStreamBasicDescription *source, const AudioStreamBasicDescription *destination,
+                                   UInt32 classCount, const AudioClassDescription *classes, AudioConverterRef *outConverter)
+{
+    if (classCount > 0 && classes == NULL)
+        return kAudio_ParamError;
+    return AudioConverterNew(source, destination, outConverter);
+}
+
 OSStatus AudioConverterDispose(AudioConverterRef c)
 {
     if (c == NULL)
@@ -905,4 +914,53 @@ OSStatus AudioConverterConvertComplexBuffer(AudioConverterRef c, UInt32 numberPC
     OSStatus err = AudioConverterFillComplexBuffer(c, oneShotListInput, &s, &frames, out, NULL);
     AudioConverterReset(c);
     return err;
+}
+
+// the call from before packets: the input callback hands over plain bytes, the output is one interleaved buffer
+typedef OSStatus (*PDAudioConverterInputDataProc)(AudioConverterRef converter, UInt32 *ioDataSize, void **outData, void *userData);
+
+struct pdFillBuffer {
+    PDAudioConverterInputDataProc proc;
+    void *userData;
+    UInt32 bytesPerPacket, channels;
+};
+
+static OSStatus fillBufferInput(AudioConverterRef converter, UInt32 *ioPackets, AudioBufferList *data,
+                                AudioStreamPacketDescription **descriptions, void *userData)
+{
+    struct pdFillBuffer *f = userData;
+    UInt32 size = *ioPackets * f->bytesPerPacket;
+    void *bytes = NULL;
+    OSStatus status = f->proc(converter, &size, &bytes, f->userData);
+
+    *ioPackets = status == noErr && bytes ? size / f->bytesPerPacket : 0;
+    data->mBuffers[0].mData = bytes;
+    data->mBuffers[0].mDataByteSize = *ioPackets * f->bytesPerPacket;
+    data->mBuffers[0].mNumberChannels = f->channels;
+    return status;
+}
+
+OSStatus AudioConverterFillBuffer(AudioConverterRef converter, PDAudioConverterInputDataProc proc, void *userData,
+                                  UInt32 *ioOutputDataSize, void *outOutputData)
+{
+    AudioStreamBasicDescription in = { 0 }, out = { 0 };
+    UInt32 size = sizeof(in);
+    OSStatus status;
+
+    if (converter == NULL || proc == NULL || ioOutputDataSize == NULL || outOutputData == NULL)
+        return kAudio_ParamError;
+    if ((status = AudioConverterGetProperty(converter, kAudioConverterCurrentInputStreamDescription, &size, &in)) != noErr)
+        return status;
+    size = sizeof(out);
+    if ((status = AudioConverterGetProperty(converter, kAudioConverterCurrentOutputStreamDescription, &size, &out)) != noErr)
+        return status;
+    // packets of varying size need descriptions, which this call has no room for
+    if (in.mBytesPerPacket == 0 || out.mBytesPerPacket == 0)
+        return kAudioConverterErr_FormatNotSupported;
+    struct pdFillBuffer f = { proc, userData, in.mBytesPerPacket, in.mChannelsPerFrame };
+    UInt32 packets = *ioOutputDataSize / out.mBytesPerPacket;
+    AudioBufferList list = { 1, { { out.mChannelsPerFrame, packets * out.mBytesPerPacket, outOutputData } } };
+    status = AudioConverterFillComplexBuffer(converter, fillBufferInput, &f, &packets, &list, NULL);
+    *ioOutputDataSize = packets * out.mBytesPerPacket;
+    return status;
 }

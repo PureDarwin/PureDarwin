@@ -150,6 +150,11 @@ OSStatus VTSessionSetProperties(VTSessionRef session, CFDictionaryRef propertyDi
 OSStatus VTCreateCGImageFromCVPixelBuffer(CVPixelBufferRef pixelBuffer, CFDictionaryRef options, CGImageRef *imageOut);
 
 OSStatus VTCopyVideoEncoderList(CFDictionaryRef options, CFArrayRef *listOfVideoEncodersOut);
+void VTRegisterProfessionalVideoWorkflowVideoEncoders(void);
+OSStatus VTCopySupportedPropertyDictionaryForEncoder(int32_t width, int32_t height, CMVideoCodecType codecType,
+                                                     CFDictionaryRef encoderSpecification, CFStringRef *encoderIDOut,
+                                                     CFDictionaryRef *supportedPropertiesOut);
+OSStatus VTCompressionSessionPrepareToEncodeFrames(VTCompressionSessionRef session);
 OSStatus VTCompressionSessionCreate(CFAllocatorRef allocator, int32_t width, int32_t height,
                                     CMVideoCodecType codecType, CFDictionaryRef encoderSpecification,
                                     CFDictionaryRef sourceImageBufferAttributes, CFAllocatorRef compressedDataAllocator,

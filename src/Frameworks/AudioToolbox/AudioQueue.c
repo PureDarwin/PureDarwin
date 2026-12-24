@@ -13,6 +13,12 @@
 
 struct entry {
     AudioQueueBufferRef buffer;
+    // bytes of priming or padding left out at either end
+    UInt32 skip, trim;
+    // sample time on the queue's own time line, below zero for as soon as possible
+    Float64 start;
+    // volume that takes effect with the buffer, below zero for no change
+    Float32 volume;
     struct entry *next;
 };
 
@@ -42,6 +48,7 @@ struct OpaqueAudioQueue {
     pthread_t callbackThread;
     Boolean running, stopping, disposing;
     Float32 volume;
+    // frames of the queue's format that were played or filled with silence since the last start
     Float64 sampleTime;
     struct listener *listeners;
     AudioQueueBufferRef *buffers;
@@ -70,6 +77,21 @@ static void notifyRunning(AudioQueueRef q)
         copies[i].proc(copies[i].data, q, kAudioQueueProperty_IsRunning);
 }
 
+// skips the priming frames of a buffer that became the head and applies its parameters, with the lock held
+static void beginHead(AudioQueueRef q)
+{
+    q->headOffset = q->head->skip;
+    if (q->head->volume >= 0)
+        q->volume = q->head->volume;
+}
+
+static UInt32 endOfHead(AudioQueueRef q)
+{
+    UInt32 size = q->head->buffer->mAudioDataByteSize;
+
+    return size > q->head->trim ? size - q->head->trim : 0;
+}
+
 // moves the head buffer to the done list, with the lock held
 static void retireHead(AudioQueueRef q)
 {
@@ -79,6 +101,8 @@ static void retireHead(AudioQueueRef q)
     if (!q->head)
         q->tail = NULL;
     q->headOffset = 0;
+    if (q->head)
+        beginHead(q);
     e->next = NULL;
     if (q->doneTail)
         q->doneTail->next = e;
@@ -89,17 +113,18 @@ static void retireHead(AudioQueueRef q)
     pthread_cond_broadcast(&q->changed);
 }
 
-// the converter's input: what is left of the head buffer, none when the queue has run dry
+// the converter's input: what is left of the head buffer, silence up to its start time, none when the queue has run dry
 static OSStatus queueInput(AudioConverterRef converter, UInt32 *packets, AudioBufferList *ioData,
                            AudioStreamPacketDescription **descriptions, void *userData)
 {
+    static const uint8_t silence[4096];
     AudioQueueRef q = userData;
     UInt32 bpf = q->format.mBytesPerFrame;
 
     (void)converter;
     (void)descriptions;
     pthread_mutex_lock(&q->lock);
-    while (q->head && q->headOffset >= q->head->buffer->mAudioDataByteSize)
+    while (q->head && q->headOffset >= endOfHead(q))
         retireHead(q);
     if (!q->head) {
         pthread_mutex_unlock(&q->lock);
@@ -107,12 +132,20 @@ static OSStatus queueInput(AudioConverterRef converter, UInt32 *packets, AudioBu
         return kAudioQueueErr_BufferEmpty;
     }
     AudioQueueBufferRef b = q->head->buffer;
-    UInt32 frames = (b->mAudioDataByteSize - q->headOffset) / bpf;
+    UInt32 frames = (endOfHead(q) - q->headOffset) / bpf;
+    Float64 wait = q->headOffset == q->head->skip ? q->head->start - q->sampleTime : 0;
+    // unsigned 8 bit silence is not zero, a queue of that format starts its buffers at once
+    Boolean waiting = wait >= 1 && bpf <= sizeof(silence) && (q->format.mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsSignedInteger));
+    if (waiting)
+        frames = wait > sizeof(silence) / bpf ? sizeof(silence) / bpf : (UInt32)wait;
     if (frames > *packets)
         frames = *packets;
     ioData->mNumberBuffers = 1;
-    ioData->mBuffers[0] = (AudioBuffer){ q->format.mChannelsPerFrame, frames * bpf, (uint8_t *)b->mAudioData + q->headOffset };
-    q->headOffset += frames * bpf;
+    ioData->mBuffers[0] = (AudioBuffer){ q->format.mChannelsPerFrame, frames * bpf,
+                                         waiting ? (void *)silence : (uint8_t *)b->mAudioData + q->headOffset };
+    if (!waiting)
+        q->headOffset += frames * bpf;
+    q->sampleTime += frames;
     if (frames == 0)
         retireHead(q);
     pthread_mutex_unlock(&q->lock);
@@ -145,13 +178,13 @@ static OSStatus ioProc(AudioObjectID device, const AudioTimeStamp *now, const Au
             samples[i] *= q->volume;
     }
     memset(samples + n * ch, 0, (size_t)(frames - n) * ch * sizeof(float));
-    q->sampleTime += n;
 
     // a stop that is not immediate ends once everything queued has played
     pthread_mutex_lock(&q->lock);
     if (q->stopping && !q->head) {
         q->stopping = false;
         q->running = false;
+        q->sampleTime = 0;
         pthread_cond_broadcast(&q->changed);
     }
     pthread_mutex_unlock(&q->lock);
@@ -355,26 +388,68 @@ OSStatus AudioQueueFreeBuffer(AudioQueueRef q, AudioQueueBufferRef b)
     return kAudioQueueErr_InvalidBuffer;
 }
 
-OSStatus AudioQueueEnqueueBuffer(AudioQueueRef q, AudioQueueBufferRef b, UInt32 numPacketDescs, const AudioStreamPacketDescription *descs)
+OSStatus AudioQueueEnqueueBufferWithParameters(AudioQueueRef q, AudioQueueBufferRef b, UInt32 numPacketDescs,
+                                               const AudioStreamPacketDescription *descs, UInt32 trimStart, UInt32 trimEnd,
+                                               UInt32 numParams, const AudioQueueParameterEvent *params,
+                                               const AudioTimeStamp *startTime, AudioTimeStamp *outActualStartTime)
 {
+    // packet descriptions only matter for the variable bit rate formats a queue here does not take
     (void)numPacketDescs;
     (void)descs;
-    if (q == NULL || b == NULL)
+    if (q == NULL || b == NULL || (numParams != 0 && params == NULL))
         return kAudio_ParamError;
     if (b->mAudioDataByteSize > b->mAudioDataBytesCapacity)
         return kAudioQueueErr_InvalidBuffer;
+    Float32 volume = -1;
+    for (UInt32 i = 0; i < numParams; i++) {
+        if (params[i].mID != kAudioQueueParam_Volume)
+            return kAudioQueueErr_InvalidParameter;
+        volume = params[i].mValue < 0 ? 0 : params[i].mValue > 1 ? 1 : params[i].mValue;
+    }
     struct entry *e = calloc(1, sizeof(*e));
     if (e == NULL)
         return kAudio_MemFullError;
+    UInt32 bpf = q->format.mBytesPerFrame, frames = b->mAudioDataByteSize / bpf;
     e->buffer = b;
+    e->volume = volume;
+    e->skip = (trimStart > frames ? frames : trimStart) * bpf;
+    e->trim = (trimEnd > frames ? frames : trimEnd) * bpf;
+    e->start = startTime && (startTime->mFlags & kAudioTimeStampSampleTimeValid) ? startTime->mSampleTime : -1;
+
     pthread_mutex_lock(&q->lock);
+    // where the buffer starts is known by walking what plays before it
+    Float64 at = q->sampleTime;
+    for (struct entry *p = q->head; p; p = p->next) {
+        UInt32 from = p == q->head ? q->headOffset : p->skip, size = p->buffer->mAudioDataByteSize;
+        if (p->start > at && from == p->skip)
+            at = p->start;
+        if (p->start > e->start && e->start >= 0) {
+            pthread_mutex_unlock(&q->lock);
+            free(e);
+            return kAudio_ParamError;
+        }
+        if (size > p->trim + from)
+            at += (size - p->trim - from) / bpf;
+    }
+    if (outActualStartTime) {
+        memset(outActualStartTime, 0, sizeof(*outActualStartTime));
+        outActualStartTime->mSampleTime = e->start > at ? e->start : at;
+        outActualStartTime->mFlags = kAudioTimeStampSampleTimeValid;
+    }
     if (q->tail)
         q->tail->next = e;
     else
         q->head = e;
     q->tail = e;
+    if (q->head == e)
+        beginHead(q);
     pthread_mutex_unlock(&q->lock);
     return noErr;
+}
+
+OSStatus AudioQueueEnqueueBuffer(AudioQueueRef q, AudioQueueBufferRef b, UInt32 numPacketDescs, const AudioStreamPacketDescription *descs)
+{
+    return AudioQueueEnqueueBufferWithParameters(q, b, numPacketDescs, descs, 0, 0, 0, NULL, NULL, NULL);
 }
 
 OSStatus AudioQueueStart(AudioQueueRef q, const AudioTimeStamp *startTime)
@@ -429,6 +504,7 @@ OSStatus AudioQueueStop(AudioQueueRef q, Boolean immediate)
     pthread_mutex_lock(&q->lock);
     q->running = false;
     q->stopping = false;
+    q->sampleTime = 0;
     pthread_cond_broadcast(&q->changed);
     pthread_mutex_unlock(&q->lock);
     returnQueued(q);

@@ -56,6 +56,7 @@ extern const CFStringRef kMIDIPropertyModel;
 extern const CFStringRef kMIDIPropertyUniqueID;
 extern const CFStringRef kMIDIPropertyDisplayName;
 extern const CFStringRef kMIDIPropertyOffline;
+extern const CFStringRef kMIDIPropertyConnectionUniqueID;
 
 OSStatus MIDIClientCreate(CFStringRef name, MIDINotifyProc notifyProc, void *notifyRefCon, MIDIClientRef *outClient);
 OSStatus MIDIClientCreateWithBlock(CFStringRef name, MIDIClientRef *outClient, void *notifyBlock);
@@ -76,6 +77,15 @@ MIDIEndpointRef MIDIGetDestination(ItemCount destIndex0);
 
 OSStatus MIDIObjectGetStringProperty(MIDIObjectRef obj, CFStringRef propertyID, CFStringRef *str);
 OSStatus MIDIObjectGetIntegerProperty(MIDIObjectRef obj, CFStringRef propertyID, SInt32 *outValue);
+
+OSStatus MIDIObjectGetDataProperty(MIDIObjectRef obj, CFStringRef propertyID, CFDataRef *outData);
+OSStatus MIDIObjectFindByUniqueID(SInt32 uniqueID, MIDIObjectRef *outObject, SInt32 *outObjectType);
+
+OSStatus MIDISourceCreate(MIDIClientRef client, CFStringRef name, MIDIEndpointRef *outSrc);
+OSStatus MIDIDestinationCreate(MIDIClientRef client, CFStringRef name, MIDIReadProc readProc, void *refCon, MIDIEndpointRef *outDest);
+ItemCount MIDIDeviceGetNumberOfEntities(MIDIDeviceRef device);
+OSStatus MIDIEndpointGetEntity(MIDIEndpointRef endpoint, MIDIEntityRef *outEntity);
+OSStatus MIDIEntityGetDevice(MIDIEntityRef entity, MIDIDeviceRef *outDevice);
 
 OSStatus MIDISend(MIDIPortRef port, MIDIEndpointRef dest, const MIDIPacketList *pktlist);
 OSStatus MIDISendSysex(void *request);

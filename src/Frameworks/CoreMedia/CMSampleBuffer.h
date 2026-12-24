@@ -88,6 +88,7 @@ enum {
     kCMSampleBufferError_RequiredParameterMissing = -12731,
     kCMSampleBufferError_BufferHasNoSampleSizes = -12735,
     kCMSampleBufferError_BufferHasNoSampleTimingInfo = -12736,
+    kCMSampleBufferError_InvalidMediaTypeForOperation = -12741,
     kCMSampleBufferError_ArrayTooSmall = -12737,
     kCMSampleBufferError_InvalidEntryCount = -12738,
     kCMSampleBufferError_InvalidSampleData = -12742,
@@ -130,6 +131,8 @@ OSStatus CMVideoFormatDescriptionCreateForImageBuffer(CFAllocatorRef allocator, 
                                                       CMVideoFormatDescriptionRef *formatDescriptionOut);
 CMVideoDimensions CMVideoFormatDescriptionGetDimensions(CMVideoFormatDescriptionRef videoDesc);
 CGRect CMVideoFormatDescriptionGetCleanAperture(CMVideoFormatDescriptionRef videoDesc, Boolean originIsAtTopLeft);
+CGSize CMVideoFormatDescriptionGetPresentationDimensions(CMVideoFormatDescriptionRef videoDesc, Boolean usePixelAspectRatio,
+                                                         Boolean useCleanAperture);
 OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(CMFormatDescriptionRef videoDesc, size_t parameterSetIndex,
                                                             const uint8_t **parameterSetPointerOut, size_t *parameterSetSizeOut,
                                                             size_t *parameterSetCountOut, int *NALUnitHeaderLengthOut);

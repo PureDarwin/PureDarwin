@@ -282,8 +282,17 @@ enum {
     kAudioConverterErr_OutputSampleRateOutOfRange = '!osr',
 };
 
+typedef struct AudioClassDescription {
+    OSType mType;
+    OSType mSubType;
+    OSType mManufacturer;
+} AudioClassDescription;
+
 OSStatus AudioConverterNew(const AudioStreamBasicDescription *inSourceFormat, const AudioStreamBasicDescription *inDestinationFormat,
                            AudioConverterRef *outAudioConverter);
+OSStatus AudioConverterNewSpecific(const AudioStreamBasicDescription *inSourceFormat, const AudioStreamBasicDescription *inDestinationFormat,
+                                   UInt32 inNumberClassDescriptions, const AudioClassDescription *inClassDescriptions,
+                                   AudioConverterRef *outAudioConverter);
 OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter);
 OSStatus AudioConverterReset(AudioConverterRef inAudioConverter);
 OSStatus AudioConverterGetPropertyInfo(AudioConverterRef inAudioConverter, AudioConverterPropertyID inPropertyID, UInt32 *outSize,
@@ -312,6 +321,10 @@ typedef struct OpaqueAudioQueue *AudioQueueRef;
 typedef UInt32 AudioQueuePropertyID;
 typedef UInt32 AudioQueueParameterID;
 typedef Float32 AudioQueueParameterValue;
+typedef struct AudioQueueParameterEvent {
+    AudioQueueParameterID mID;
+    AudioQueueParameterValue mValue;
+} AudioQueueParameterEvent;
 typedef void (*AudioQueueOutputCallback)(void *inUserData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer);
 typedef void (*AudioQueueInputCallback)(void *inUserData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer,
                                         const AudioTimeStamp *inStartTime, UInt32 inNumberPacketDescriptions,
@@ -352,6 +365,11 @@ OSStatus AudioQueueAllocateBufferWithPacketDescriptions(AudioQueueRef inAQ, UInt
 OSStatus AudioQueueFreeBuffer(AudioQueueRef inAQ, AudioQueueBufferRef inBuffer);
 OSStatus AudioQueueEnqueueBuffer(AudioQueueRef inAQ, AudioQueueBufferRef inBuffer, UInt32 inNumPacketDescs,
                                  const AudioStreamPacketDescription *inPacketDescs);
+OSStatus AudioQueueEnqueueBufferWithParameters(AudioQueueRef inAQ, AudioQueueBufferRef inBuffer, UInt32 inNumPacketDescs,
+                                               const AudioStreamPacketDescription *inPacketDescs, UInt32 inTrimFramesAtStart,
+                                               UInt32 inTrimFramesAtEnd, UInt32 inNumParamValues,
+                                               const AudioQueueParameterEvent *inParamValues, const AudioTimeStamp *inStartTime,
+                                               AudioTimeStamp *outActualStartTime);
 OSStatus AudioQueueStart(AudioQueueRef inAQ, const AudioTimeStamp *inStartTime);
 OSStatus AudioQueuePrime(AudioQueueRef inAQ, UInt32 inNumberOfFramesToPrepare, UInt32 *outNumberOfFramesPrepared);
 OSStatus AudioQueueStop(AudioQueueRef inAQ, Boolean inImmediate);

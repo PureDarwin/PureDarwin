@@ -82,6 +82,17 @@ KEY(kVTCompressionPropertyKey_TransferFunction)
 KEY(kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder)
 KEY(kVTCompressionPropertyKey_YCbCrMatrix)
 KEY(kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder)
+KEY(kVTCompressionPropertyKey_Quality)
+KEY(kVTCompressionPropertyKey_MaxH264SliceBytes)
+KEY(kVTCompressionPropertyKey_MoreFramesAfterEnd)
+KEY(kVTCompressionPropertyKey_MoreFramesBeforeStart)
+KEY(kVTCompressionPropertyKey_PixelAspectRatio)
+KEY(kVTCompressionPropertyKey_AllowOpenGOP)
+KEY(kVTCompressionPropertyKey_H264EntropyMode)
+KEY(kVTDecompressionPropertyKey_RealTime)
+KEY(kVTProfileLevel_H264_Baseline_1_3)
+KEY(kVTH264EntropyMode_CAVLC)
+KEY(kVTH264EntropyMode_CABAC)
 KEY(kVTEncodeFrameOptionKey_ForceKeyFrame)
 KEY(kVTProfileLevel_H264_Baseline_AutoLevel)
 KEY(kVTProfileLevel_H264_Main_AutoLevel)
@@ -117,6 +128,7 @@ KEY(kVTProfileLevel_H264_High_5_2)
 KEY(kVTVideoEncoderList_EncoderName)
 KEY(kVTVideoEncoderList_EncoderID)
 KEY(kVTVideoEncoderList_CodecType)
+KEY(kVTVideoEncoderList_IsHardwareAccelerated)
 KEY(kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder)
 KEY(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder)
@@ -1110,6 +1122,31 @@ OSStatus VTCopyVideoEncoderList(CFDictionaryRef options, CFArrayRef *listOfVideo
         return kVTParameterErr;
     *listOfVideoEncodersOut = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
     return 0;
+}
+
+// there are no encoders, professional ones included
+void VTRegisterProfessionalVideoWorkflowVideoEncoders(void)
+{
+}
+
+OSStatus VTCopySupportedPropertyDictionaryForEncoder(int32_t width, int32_t height, CMVideoCodecType codecType,
+                                                     CFDictionaryRef encoderSpecification, CFStringRef *encoderIDOut,
+                                                     CFDictionaryRef *supportedPropertiesOut)
+{
+    (void)width;
+    (void)height;
+    (void)codecType;
+    (void)encoderSpecification;
+    if (encoderIDOut)
+        *encoderIDOut = NULL;
+    if (supportedPropertiesOut)
+        *supportedPropertiesOut = NULL;
+    return kVTCouldNotFindVideoEncoderErr;
+}
+
+OSStatus VTCompressionSessionPrepareToEncodeFrames(VTCompressionSessionRef session)
+{
+    return session ? kVTInvalidSessionErr : kVTParameterErr;
 }
 
 CFTypeRef VTCompressionSessionGetPixelBufferPool(VTCompressionSessionRef session)
