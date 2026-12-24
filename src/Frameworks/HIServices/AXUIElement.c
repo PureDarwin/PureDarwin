@@ -204,3 +204,10 @@ int32_t SetApplicationIsDaemon(Boolean isDaemon)
 {
     return 0;
 }
+
+AXError AXObserverCreate(pid_t application, void (*callback)(AXObserverRef, AXUIElementRef, CFStringRef, void *), AXObserverRef *observer)
+{
+    if (observer)
+        *observer = NULL;
+    return kAXErrorAPIDisabled;
+}

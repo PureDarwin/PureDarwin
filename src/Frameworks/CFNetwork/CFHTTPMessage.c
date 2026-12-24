@@ -386,6 +386,37 @@ Boolean CFHTTPMessageApplyCredentialDictionary(CFHTTPMessageRef request, CFHTTPA
     return true;
 }
 
+// Basic is the only scheme that needs no challenge from the server first
+Boolean CFHTTPMessageAddAuthentication(CFHTTPMessageRef request, CFHTTPMessageRef response, CFStringRef user, CFStringRef pass,
+                                       CFStringRef scheme, Boolean forProxy)
+{
+    if (request == NULL || user == NULL || pass == NULL ||
+        (scheme && CFStringCompare(scheme, kCFHTTPAuthenticationSchemeBasic, kCFCompareCaseInsensitive) != kCFCompareEqualTo))
+        return false;
+    CFStringRef pair = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@:%@"), user, pass);
+    CFDataRef bytes = CFStringCreateExternalRepresentation(NULL, pair, kCFStringEncodingUTF8, 0);
+    CFStringRef enc = base64(bytes);
+    CFStringRef value = CFStringCreateWithFormat(NULL, NULL, CFSTR("Basic %@"), enc);
+    CFHTTPMessageSetHeaderFieldValue(request, forProxy ? CFSTR("Proxy-Authorization") : CFSTR("Authorization"), value);
+    CFRelease(value);
+    CFRelease(enc);
+    CFRelease(bytes);
+    CFRelease(pair);
+    return true;
+}
+
+// there is no HTTP or FTP stream yet, NULL is the documented answer for one that could not be made
+CFReadStreamRef CFReadStreamCreateForHTTPRequest(CFAllocatorRef allocator, CFHTTPMessageRef request) { return NULL; }
+CFReadStreamRef CFReadStreamCreateWithFTPURL(CFAllocatorRef allocator, CFURLRef url) { return NULL; }
+const CFStringRef kCFStreamPropertyFTPUserName = CFSTR("kCFStreamPropertyFTPUserName");
+const CFStringRef kCFStreamPropertyFTPPassword = CFSTR("kCFStreamPropertyFTPPassword");
+const CFStringRef kCFStreamPropertyFTPUsePassiveMode = CFSTR("kCFStreamPropertyFTPUsePassiveMode");
+const CFStringRef kCFStreamPropertyFTPResourceSize = CFSTR("kCFStreamPropertyFTPResourceSize");
+const CFStringRef kCFStreamPropertyFTPFetchResourceInfo = CFSTR("kCFStreamPropertyFTPFetchResourceInfo");
+const CFStringRef kCFStreamPropertyFTPFileTransferOffset = CFSTR("kCFStreamPropertyFTPFileTransferOffset");
+const CFStringRef kCFStreamPropertyFTPAttemptPersistentConnection = CFSTR("kCFStreamPropertyFTPAttemptPersistentConnection");
+const CFStringRef kCFStreamPropertyFTPProxy = CFSTR("kCFStreamPropertyFTPProxy");
+
 // a host is its name and, once resolved, its addresses as sockaddr data
 typedef CFMutableDictionaryRef CFHostRef;
 typedef struct {

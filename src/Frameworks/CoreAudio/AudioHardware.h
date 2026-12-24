@@ -131,6 +131,11 @@ OSStatus AudioObjectSetPropertyData(AudioObjectID inObjectID, const AudioObjectP
 OSStatus AudioHardwareGetProperty(AudioHardwarePropertyID property, UInt32 *ioDataSize, void *outData);
 OSStatus AudioDeviceGetProperty(AudioDeviceID device, UInt32 channel, Boolean isInput, AudioDevicePropertyID property,
                                 UInt32 *ioDataSize, void *outData);
+OSStatus AudioHardwareGetPropertyInfo(AudioHardwarePropertyID property, UInt32 *outSize, Boolean *outWritable);
+OSStatus AudioDeviceGetPropertyInfo(AudioDeviceID device, UInt32 channel, Boolean isInput, AudioDevicePropertyID property,
+                                    UInt32 *outSize, Boolean *outWritable);
+OSStatus AudioDeviceSetProperty(AudioDeviceID device, const AudioTimeStamp *when, UInt32 channel, Boolean isInput,
+                                AudioDevicePropertyID property, UInt32 dataSize, const void *data);
 OSStatus AudioHardwareAddPropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener, void *clientData);
 OSStatus AudioHardwareRemovePropertyListener(AudioHardwarePropertyID property, AudioHardwarePropertyListenerProc listener);
 OSStatus AudioObjectAddPropertyListener(AudioObjectID inObjectID, const AudioObjectPropertyAddress *inAddress,

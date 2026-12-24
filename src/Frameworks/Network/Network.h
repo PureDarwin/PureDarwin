@@ -172,6 +172,7 @@ nw_path_status_t nw_path_get_status(nw_path_t path);
 bool nw_path_enumerate_interfaces(nw_path_t path, bool (^handler)(nw_interface_t interface));
 bool nw_path_uses_interface_type(nw_path_t path, int type);
 int nw_interface_get_type(nw_interface_t interface);
+const char *nw_interface_get_name(nw_interface_t interface);
 #ifdef __cplusplus
 }
 #endif

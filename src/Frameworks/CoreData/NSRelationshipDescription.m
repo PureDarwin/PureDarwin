@@ -42,12 +42,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
-- (int) maxCount {
+- (NSUInteger) maxCount {
     return _maxCount;
 }
 
 
-- (int) minCount {
+- (NSUInteger) minCount {
     return _minCount;
 }
 
@@ -67,7 +67,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
-- (void) setMaxCount: (int) value {
+- (void) setMaxCount: (NSUInteger) value {
     if([_entity _hasBeenInstantiated]) {
 	NSLog(@"Attempt to modify entity after instantiating it.");
 	return;
@@ -77,7 +77,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
-- (void) setMinCount: (int) value {
+- (void) setMinCount: (NSUInteger) value {
     if([_entity _hasBeenInstantiated]) {
 	NSLog(@"Attempt to modify entity after instantiating it.");
 	return;

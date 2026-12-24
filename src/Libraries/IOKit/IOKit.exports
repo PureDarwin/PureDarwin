@@ -502,6 +502,8 @@ _recordObjectInIDRefDictionary
 _IOPMCopyCPUPowerStatus
 _IOMainPort
 _SCDynamicStoreCopyValue
+_SCPreferencesCreate
+_SCPreferencesGetValue
 _IOHIDCheckAccess
 _IOPSGetProvidingPowerSourceType
 _IOPSGetTimeRemainingEstimate

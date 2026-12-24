@@ -14,6 +14,19 @@
 @interface MXDiskWriteExceptionDiagnostic : MXDiagnostic
 @end
 
+// what a system that collects reports would deliver, the lists are nil when a kind did not occur
+@interface MXDiagnosticPayload : NSObject
+@property (readonly, copy) NSArray *cpuExceptionDiagnostics;
+@property (readonly, copy) NSArray *diskWriteExceptionDiagnostics;
+@property (readonly, copy) NSArray *hangDiagnostics;
+@property (readonly, copy) NSArray *appLaunchDiagnostics;
+@property (readonly, copy) NSArray *crashDiagnostics;
+@property (readonly, strong) NSDate *timeStampBegin;
+@property (readonly, strong) NSDate *timeStampEnd;
+- (NSData *)JSONRepresentation;
+- (NSDictionary *)dictionaryRepresentation;
+@end
+
 @interface MXMetricManager : NSObject
 @property (class, readonly, strong) MXMetricManager *sharedManager;
 @property (readonly) NSArray *pastPayloads;

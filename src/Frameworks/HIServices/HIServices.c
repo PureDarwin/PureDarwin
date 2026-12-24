@@ -593,3 +593,45 @@ CFDictionaryRef ProcessInformationCopyDictionary(const ProcessSerialNumber *psn,
     }
     return d;
 }
+
+// ATS fonts are gone, a font file handed to it is registered with CoreText for this process
+extern CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const struct FSRef *fsRef);
+extern bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, uint32_t scope, CFErrorRef *error);
+
+OSStatus ATSFontActivateFromFileReference(const FSRef *file, UInt32 context, UInt32 format, void *reserved, OptionBits options,
+                                          UInt32 *container)
+{
+    CFURLRef url = file ? CFURLCreateFromFSRef(NULL, file) : NULL;
+    CFErrorRef error = NULL;
+
+    if (container)
+        *container = 0;
+    if (url == NULL)
+        return paramErr;
+    bool ok = CTFontManagerRegisterFontsForURL(url, 1, &error);
+    // 105: the file is registered already
+    if (!ok && error && CFErrorGetCode(error) == 105)
+        ok = true;
+    if (error)
+        CFRelease(error);
+    CFRelease(url);
+    if (ok && container)
+        *container = 1;
+    return ok ? noErr : -985; // kATSInvalidFontContainerAccess
+}
+
+// no voices are installed, so no channel ever opens
+typedef struct SpeechChannelRecord *SpeechChannel;
+enum { noSynthFound = -240 };
+
+OSErr NewSpeechChannel(void *voice, SpeechChannel *channel)
+{
+    if (channel)
+        *channel = NULL;
+    return noSynthFound;
+}
+
+OSErr DisposeSpeechChannel(SpeechChannel channel) { return noSynthFound; }
+OSErr SpeakCFString(SpeechChannel channel, CFStringRef string, CFDictionaryRef options) { return noSynthFound; }
+OSErr StopSpeechAt(SpeechChannel channel, SInt32 where) { return noSynthFound; }
+SInt16 SpeechBusy(void) { return 0; }

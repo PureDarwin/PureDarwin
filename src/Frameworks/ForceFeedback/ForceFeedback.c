@@ -19,6 +19,8 @@ HRESULT FFDeviceGetForceFeedbackProperty(FFDeviceObjectReference device, uint32_
 HRESULT FFDeviceSetForceFeedbackProperty(FFDeviceObjectReference device, uint32_t property, void *value) { return FFERR_UNSUPPORTED; }
 HRESULT FFDeviceSendForceFeedbackCommand(FFDeviceObjectReference device, uint32_t command) { return FFERR_UNSUPPORTED; }
 
+HRESULT FFDeviceEscape(FFDeviceObjectReference device, void *escape) { return FFERR_UNSUPPORTED; }
+
 HRESULT FFDeviceCreateEffect(FFDeviceObjectReference device, const void *uuid, void *effect, FFEffectObjectReference *effectReference)
 {
     if (effectReference)

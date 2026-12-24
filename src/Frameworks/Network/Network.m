@@ -469,6 +469,7 @@ enum { kNWInterfaceOther = 0, kNWInterfaceWiFi = 1, kNWInterfaceCellular = 2, kN
 @interface NWInterface : NSObject {
 @public
     int type;
+    char name[IFNAMSIZ];
 }
 @end
 @implementation NWInterface
@@ -500,6 +501,7 @@ enum { kNWInterfaceOther = 0, kNWInterfaceWiFi = 1, kNWInterfaceCellular = 2, kN
                 continue;
             [seen addObject:name];
             NWInterface *i = [[NWInterface alloc] init];
+            strlcpy(i->name, a->ifa_name, sizeof(i->name));
             // IANA ifType ieee80211 is absent from older Darwin headers.
             const unsigned char ieee80211 = 71;
             unsigned char linkType = 0;
@@ -1517,6 +1519,11 @@ bool nw_path_uses_interface_type(PDNetworkPath *path, int type)
 int nw_interface_get_type(NWInterface *interface)
 {
     return interface ? interface->type : kNWInterfaceOther;
+}
+
+const char *nw_interface_get_name(NWInterface *interface)
+{
+    return interface ? interface->name : "";
 }
 
 id nw_browse_descriptor_create_bonjour_service(const char *type, const char *domain)

@@ -12,7 +12,10 @@ typedef NS_ENUM(NSInteger, CNAuthorizationStatus) {
 };
 
 FOUNDATION_EXPORT NSString * const CNContactIdentifierKey;
+FOUNDATION_EXPORT NSString * const CNContactGivenNameKey;
+FOUNDATION_EXPORT NSString * const CNContactFamilyNameKey;
 FOUNDATION_EXPORT NSString * const CNContactNicknameKey;
+FOUNDATION_EXPORT NSString * const CNContactPhoneNumbersKey;
 FOUNDATION_EXPORT NSString * const CNContactEmailAddressesKey;
 FOUNDATION_EXPORT NSString * const CNContactImageDataKey;
 FOUNDATION_EXPORT NSString * const CNContactImageDataAvailableKey;

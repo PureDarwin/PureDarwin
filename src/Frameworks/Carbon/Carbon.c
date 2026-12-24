@@ -738,6 +738,25 @@ OSStatus HIThemeDrawFrame(const HIRect *inRect, const HIThemeFrameDrawInfo *inDr
     return noErr;
 }
 
+OSStatus HIThemeGetWindowShape(const HIRect *inContRect, const HIThemeWindowDrawInfo *inDrawInfo, UInt16 inWinRegion, HIShapeRef *outShape)
+{
+    if (outShape)
+        *outShape = NULL;
+    return -4; /* unimpErr */
+}
+
+OSStatus HIThemeDrawWindowFrame(const HIRect *inContRect, const HIThemeWindowDrawInfo *inDrawInfo, CGContextRef inContext,
+                                HIThemeOrientation inOrientation, HIRect *outTitleRect)
+{
+    return -4; /* unimpErr */
+}
+
+OSStatus HIThemeDrawTitleBarWidget(const HIRect *inContRect, const HIThemeWindowWidgetDrawInfo *inDrawInfo, CGContextRef inContext,
+                                   HIThemeOrientation inOrientation)
+{
+    return -4; /* unimpErr */
+}
+
 OSStatus HIThemeDrawGroupBox(const HIRect *inRect, const HIThemeGroupBoxDrawInfo *inDrawInfo, CGContextRef inContext,
                              HIThemeOrientation inOrientation)
 {
@@ -1245,6 +1264,12 @@ EventTime GetEventTime(EventRef inEvent)
     EventTime time = inEvent ? inEvent->time : 0;
     pthread_mutex_unlock(&gEventLock);
     return time;
+}
+
+// seconds since startup
+EventTime GetCurrentEventTime(void)
+{
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
 }
 
 void SetEventTime(EventRef inEvent, EventTime inTime)
@@ -1817,3 +1842,15 @@ OSErr AERemoveEventHandler(AEEventClass theAEEventClass, AEEventID theAEEventID,
     return noErr;
 }
 
+// a plain light panel, the info only says pull-down or pop-up, which look the same
+OSStatus HIThemeDrawMenuBackground(const HIRect *inMenuRect, const void *inMenuDrawInfo, CGContextRef inContext,
+                                   HIThemeOrientation inOrientation)
+{
+    if (inMenuRect == NULL || inMenuDrawInfo == NULL || inContext == NULL)
+        return paramErr;
+    CGContextSaveGState(inContext);
+    CGContextSetRGBFillColor(inContext, 0.96, 0.96, 0.96, 1);
+    CGContextFillRect(inContext, *inMenuRect);
+    CGContextRestoreGState(inContext);
+    return noErr;
+}

@@ -244,6 +244,27 @@ void vDSP_fft_zrip(FFTSetup setup, const DSPSplitComplex *c, vDSP_Stride ic, vDS
 	free(im);
 }
 
+// complex FFT of 2^log2n points in place, neither direction is scaled
+void vDSP_fft_zip(FFTSetup setup, const DSPSplitComplex *c, vDSP_Stride ic, vDSP_Length log2n, int direction)
+{
+	unsigned long n = 1UL << log2n;
+	double *re = malloc(n * sizeof(double)), *im = malloc(n * sizeof(double));
+
+	if (re != NULL && im != NULL) {
+		for (unsigned long k = 0; k < n; k++) {
+			re[k] = c->realp[k * ic];
+			im[k] = c->imagp[k * ic];
+		}
+		fft(re, im, n, direction >= 0 ? -1 : 1);
+		for (unsigned long k = 0; k < n; k++) {
+			c->realp[k * ic] = re[k];
+			c->imagp[k * ic] = im[k];
+		}
+	}
+	free(re);
+	free(im);
+}
+
 // vImage: channel permutes and the colour matrices in plain C, no format converters, so conversions report unsupported
 typedef unsigned long vImagePixelCount;
 typedef long vImage_Error;

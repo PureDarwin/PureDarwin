@@ -213,11 +213,51 @@ OSStatus PMGetDuplex(PMPrintSettings settings, UInt32 *duplexSetting)
     return kPMNoError;
 }
 
+OSStatus PMGetFirstPage(PMPrintSettings settings, UInt32 *first);
+OSStatus PMGetLastPage(PMPrintSettings settings, UInt32 *last);
+
+OSStatus PMGetPageRange(PMPrintSettings settings, UInt32 *minPage, UInt32 *maxPage)
+{
+    if (!isKind(settings, CFSTR("settings")) || minPage == NULL || maxPage == NULL)
+        return kPMInvalidParameter;
+    *minPage = (UInt32)getInt(settings, CFSTR("minimum"), 1);
+    *maxPage = (UInt32)getInt(settings, CFSTR("maximum"), kPMPrintAllPages);
+    return kPMNoError;
+}
+
+static Boolean pageInRange(PMPrintSettings settings, UInt32 page)
+{
+    UInt32 low = 1, high = kPMPrintAllPages;
+
+    PMGetPageRange(settings, &low, &high);
+    return page >= low && page <= high;
+}
+
+// a range set after the first and last page takes precedence and pulls both inside
+OSStatus PMSetPageRange(PMPrintSettings settings, UInt32 minPage, UInt32 maxPage)
+{
+    UInt32 first, last;
+
+    if (!isKind(settings, CFSTR("settings")) || minPage == 0 || maxPage < minPage)
+        return kPMInvalidParameter;
+    setInt(settings, CFSTR("minimum"), minPage);
+    setInt(settings, CFSTR("maximum"), maxPage);
+    PMGetFirstPage(settings, &first);
+    PMGetLastPage(settings, &last);
+    if (first < minPage || first > maxPage)
+        setInt(settings, CFSTR("first"), first < minPage ? minPage : maxPage);
+    if (last != kPMPrintAllPages && (last < minPage || last > maxPage))
+        setInt(settings, CFSTR("last"), last < minPage ? minPage : maxPage);
+    return kPMNoError;
+}
+
 OSStatus PMSetFirstPage(PMPrintSettings settings, UInt32 first, Boolean lock)
 {
     (void)lock;
     if (!isKind(settings, CFSTR("settings")) || first == 0)
         return kPMInvalidParameter;
+    if (!pageInRange(settings, first))
+        return kPMValueOutOfRange;
     setInt(settings, CFSTR("first"), first);
     return kPMNoError;
 }
@@ -227,6 +267,8 @@ OSStatus PMSetLastPage(PMPrintSettings settings, UInt32 last, Boolean lock)
     (void)lock;
     if (!isKind(settings, CFSTR("settings")) || last == 0)
         return kPMInvalidParameter;
+    if (!pageInRange(settings, last))
+        return kPMValueOutOfRange;
     setInt(settings, CFSTR("last"), last);
     return kPMNoError;
 }
@@ -654,6 +696,14 @@ OSStatus PMSetCollate(PMPrintSettings settings, Boolean collate)
     return kPMNoError;
 }
 
+OSStatus PMGetCollate(PMPrintSettings settings, Boolean *collate)
+{
+    if (!isKind(settings, CFSTR("settings")) || collate == NULL)
+        return kPMInvalidParameter;
+    *collate = getInt(settings, CFSTR("collate"), 0) != 0;
+    return kPMNoError;
+}
+
 OSStatus PMSetDuplex(PMPrintSettings settings, UInt32 duplexSetting)
 {
     if (!isKind(settings, CFSTR("settings")))
@@ -685,6 +735,49 @@ PMPrinter PMPrinterCreateFromPrinterID(CFStringRef printerID)
 CFStringRef PMPrinterGetID(PMPrinter printer)
 {
     return NULL;
+}
+
+CFStringRef PMPrinterGetName(PMPrinter printer)
+{
+    return NULL;
+}
+
+CFStringRef PMPrinterGetLocation(PMPrinter printer)
+{
+    return NULL;
+}
+
+Boolean PMPrinterIsDefault(PMPrinter printer)
+{
+    return false;
+}
+
+OSStatus PMPrinterIsRemote(PMPrinter printer, Boolean *isRemote)
+{
+    if (isRemote)
+        *isRemote = false;
+    return kPMInvalidPrinter;
+}
+
+OSStatus PMPrinterGetState(PMPrinter printer, UInt16 *state)
+{
+    if (state)
+        *state = 0;
+    return kPMInvalidPrinter;
+}
+
+OSStatus PMPrinterGetMakeAndModelName(PMPrinter printer, CFStringRef *makeAndModel)
+{
+    if (makeAndModel)
+        *makeAndModel = NULL;
+    return kPMInvalidPrinter;
+}
+
+OSStatus PMPrinterCopyDescriptionURL(PMPrinter printer, CFStringRef descriptionType, CFURLRef *url)
+{
+    if (url)
+        *url = NULL;
+    return kPMInvalidPrinter;
 }
 
 OSStatus PMPrinterGetPaperList(PMPrinter printer, CFArrayRef *paperList)

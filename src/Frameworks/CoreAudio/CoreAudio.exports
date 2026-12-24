@@ -15,7 +15,9 @@ _AudioDeviceDestroyIOProcID
 _AudioDeviceDuck
 _AudioDeviceGetCurrentTime
 _AudioDeviceGetProperty
+_AudioDeviceGetPropertyInfo
 _AudioDeviceRemoveIOProc
+_AudioDeviceSetProperty
 _AudioDeviceStart
 _AudioDeviceStop
 _AudioGetCurrentHostTime
@@ -26,6 +28,7 @@ _AudioHardwareCreateProcessTap
 _AudioHardwareDestroyAggregateDevice
 _AudioHardwareDestroyProcessTap
 _AudioHardwareGetProperty
+_AudioHardwareGetPropertyInfo
 _AudioHardwareRemovePropertyListener
 _AudioHardwareUnload
 _AudioObjectAddPropertyListener

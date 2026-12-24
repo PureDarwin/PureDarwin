@@ -220,6 +220,107 @@
 
 @end
 
+// what an app answers an intent with
+@interface INIntentResponse : NSObject <NSCopying> {
+    NSUserActivity *_userActivity;
+}
+@property (nullable, copy) NSUserActivity *userActivity;
+@end
+
+@implementation INIntentResponse
+
+- (void)dealloc
+{
+    [_userActivity release];
+    [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    INIntentResponse *copy = [[[self class] alloc] init];
+
+    [copy setUserActivity:_userActivity];
+    return copy;
+}
+
+- (NSUserActivity *)userActivity { return _userActivity; }
+
+- (void)setUserActivity:(NSUserActivity *)activity
+{
+    [activity retain];
+    [_userActivity release];
+    _userActivity = activity;
+}
+
+@end
+
+typedef enum { PDNeedsValue, PDNotRequired, PDUnsupported, PDSuccess, PDDisambiguation, PDConfirmation } PDResolution;
+
+// how an app resolved one parameter, the system that asked would read it
+@interface INIntentResolutionResult : NSObject {
+    PDResolution _resolution;
+    id _value;
+    NSInteger _reason;
+}
+@end
+
+@implementation INIntentResolutionResult
+
++ (instancetype)_resolution:(PDResolution)resolution value:(id)value reason:(NSInteger)reason
+{
+    INIntentResolutionResult *result = [[[self alloc] init] autorelease];
+
+    result->_resolution = resolution;
+    result->_value = [value copy];
+    result->_reason = reason;
+    return result;
+}
+
+- (void)dealloc
+{
+    [_value release];
+    [super dealloc];
+}
+
++ (instancetype)needsValue { return [self _resolution:PDNeedsValue value:nil reason:0]; }
++ (instancetype)notRequired { return [self _resolution:PDNotRequired value:nil reason:0]; }
++ (instancetype)unsupported { return [self _resolution:PDUnsupported value:nil reason:0]; }
++ (instancetype)unsupportedWithReason:(NSInteger)reason { return [self _resolution:PDUnsupported value:nil reason:reason]; }
++ (instancetype)confirmationRequiredWithItemToConfirm:(id)item forReason:(NSInteger)reason
+{
+    return [self _resolution:PDConfirmation value:item reason:reason];
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if ([other class] != [self class])
+        return NO;
+    INIntentResolutionResult *result = other;
+    return result->_resolution == _resolution && result->_reason == _reason && (result->_value == _value || [result->_value isEqual:_value]);
+}
+
+- (NSUInteger)hash { return (NSUInteger)_resolution + [_value hash]; }
+
+- (NSString *)description
+{
+    static NSString *const names[] = { @"needs value", @"not required", @"unsupported", @"success", @"disambiguation", @"confirmation required" };
+
+    return [NSString stringWithFormat:@"<%@: %@ %@>", [self class], names[_resolution], _value ?: @""];
+}
+
+@end
+
+@interface INStringResolutionResult : INIntentResolutionResult
+@end
+
+@implementation INStringResolutionResult
+
++ (instancetype)successWithResolvedString:(NSString *)string { return [self _resolution:PDSuccess value:string reason:0]; }
++ (instancetype)disambiguationWithStringsToDisambiguate:(NSArray *)strings { return [self _resolution:PDDisambiguation value:strings reason:0]; }
++ (instancetype)confirmationRequiredWithStringToConfirm:(NSString *)string { return [self _resolution:PDConfirmation value:string reason:0]; }
+
+@end
+
 @interface INSendMessageIntent : INIntent {
     NSArray *_recipients;
     NSInteger _outgoingMessageType;

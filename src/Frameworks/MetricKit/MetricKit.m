@@ -14,6 +14,11 @@
 @implementation MXDiskWriteExceptionDiagnostic
 @end
 
+@implementation MXDiagnosticPayload
+- (NSDictionary *)dictionaryRepresentation { return @{}; }
+- (NSData *)JSONRepresentation { return [NSJSONSerialization dataWithJSONObject:[self dictionaryRepresentation] options:0 error:NULL]; }
+@end
+
 @implementation MXMetricManager
 + (MXMetricManager *)sharedManager
 {

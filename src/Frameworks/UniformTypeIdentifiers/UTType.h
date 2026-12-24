@@ -61,7 +61,8 @@ NS_ASSUME_NONNULL_END
     X(MPEG4Audio, "public.mpeg-4-audio") X(MP3, "public.mp3") X(WAV, "com.microsoft.waveform-audio") \
     X(Archive, "public.archive") X(ZIP, "public.zip-archive") X(GZIP, "org.gnu.gnu-zip-archive") \
     X(Font, "public.font") X(Log, "public.log") X(USD, "com.pixar.universal-scene-description") \
-    X(ThreeDContent, "public.3d-content")
+    X(ThreeDContent, "public.3d-content") X(Resolvable, "com.apple.resolvable") X(WebP, "org.webmproject.webp") \
+    X(ICO, "com.microsoft.ico") X(Script, "public.script") X(ShellScript, "public.shell-script") X(PythonScript, "public.python-script")
 
 // the framework fills these in as it loads, so only users see them as constant
 #ifdef UT_BUILDING

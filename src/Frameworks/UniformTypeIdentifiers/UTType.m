@@ -72,6 +72,12 @@ static const UTDeclaration declarations[] = {
     { "public.vcard", "vCard", "public.text public.contact", "vcf vcard", "text/vcard" },
     { "com.pixar.universal-scene-description", "Universal Scene Description", "public.3d-content public.data", "usd usdc usda", "model/vnd.usd" },
     { "public.3d-content", "3D content", "public.content", "", NULL },
+    { "com.apple.resolvable", "resolvable reference", "", "", NULL },
+    { "org.webmproject.webp", "WebP image", "public.image", "webp", "image/webp" },
+    { "com.microsoft.ico", "Windows icon", "public.image", "ico", "image/vnd.microsoft.icon" },
+    { "public.script", "script", "public.source-code", "", NULL },
+    { "public.shell-script", "shell script", "public.script", "sh command", NULL },
+    { "public.python-script", "Python script", "public.shell-script", "py", NULL },
 };
 
 #define COUNT (sizeof(declarations) / sizeof(declarations[0]))

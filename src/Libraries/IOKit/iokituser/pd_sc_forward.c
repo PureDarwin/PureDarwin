@@ -1,4 +1,4 @@
-// pd_sc_forward.c - SCDynamicStore entry points that clients bind through IOKit
+// pd_sc_forward.c - SCDynamicStore and SCPreferences entry points that clients bind through IOKit
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
@@ -42,6 +42,22 @@ CFPropertyListRef SCDynamicStoreCopyValue(SCDynamicStoreRef store, CFStringRef k
     CFPropertyListRef (*fn)(SCDynamicStoreRef, CFStringRef) = scSymbol("SCDynamicStoreCopyValue");
 
     return fn ? fn(store, key) : NULL;
+}
+
+typedef const struct __SCPreferences *SCPreferencesRef;
+
+SCPreferencesRef SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef prefsID)
+{
+    SCPreferencesRef (*fn)(CFAllocatorRef, CFStringRef, CFStringRef) = scSymbol("SCPreferencesCreate");
+
+    return fn ? fn(allocator, name, prefsID) : NULL;
+}
+
+CFPropertyListRef SCPreferencesGetValue(SCPreferencesRef prefs, CFStringRef key)
+{
+    CFPropertyListRef (*fn)(SCPreferencesRef, CFStringRef) = scSymbol("SCPreferencesGetValue");
+
+    return fn ? fn(prefs, key) : NULL;
 }
 
 int SCError(void)

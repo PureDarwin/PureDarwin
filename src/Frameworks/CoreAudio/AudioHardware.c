@@ -1007,3 +1007,41 @@ OSStatus AudioDeviceGetProperty(AudioDeviceID device, UInt32 channel, Boolean is
 
     return AudioObjectGetPropertyData(device, &a, 0, NULL, ioDataSize, outData);
 }
+
+// either answer may be left out
+static OSStatus propertyInfo(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32 *outSize, Boolean *outWritable)
+{
+    OSStatus err = noErr;
+
+    if (!AudioObjectHasProperty(object, address))
+        return kAudioHardwareUnknownPropertyError;
+    if (outSize)
+        err = AudioObjectGetPropertyDataSize(object, address, 0, NULL, outSize);
+    if (err == noErr && outWritable)
+        err = AudioObjectIsPropertySettable(object, address, outWritable);
+    return err;
+}
+
+OSStatus AudioHardwareGetPropertyInfo(AudioHardwarePropertyID property, UInt32 *outSize, Boolean *outWritable)
+{
+    AudioObjectPropertyAddress a = { property, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+
+    return propertyInfo(kAudioObjectSystemObject, &a, outSize, outWritable);
+}
+
+OSStatus AudioDeviceGetPropertyInfo(AudioDeviceID device, UInt32 channel, Boolean isInput, AudioDevicePropertyID property,
+                                    UInt32 *outSize, Boolean *outWritable)
+{
+    AudioObjectPropertyAddress a = { property, isInput ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput, channel };
+
+    return propertyInfo(device, &a, outSize, outWritable);
+}
+
+// changes take effect at once, whatever time is asked for
+OSStatus AudioDeviceSetProperty(AudioDeviceID device, const AudioTimeStamp *when, UInt32 channel, Boolean isInput,
+                                AudioDevicePropertyID property, UInt32 dataSize, const void *data)
+{
+    AudioObjectPropertyAddress a = { property, isInput ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput, channel };
+
+    return AudioObjectSetPropertyData(device, &a, 0, NULL, dataSize, data);
+}

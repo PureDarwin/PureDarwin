@@ -312,3 +312,62 @@ CFUUIDRef GSSCredentialCopyUUID(gss_cred_id_t credential)
 {
     return NULL;
 }
+
+// 1.3.6.1.5.5.2 and 1.3.6.1.4.1.311.2.2.10. Mono's System.Net binds to them when its native library loads
+gss_OID_desc __gss_spnego_mechanism_oid_desc = { 6, "\x2b\x06\x01\x05\x05\x02" };
+gss_OID_desc __gss_ntlm_mechanism_oid_desc = { 10, "\x2b\x06\x01\x04\x01\x82\x37\x02\x02\x0a" };
+
+int gss_oid_equal(const gss_OID a, const gss_OID b)
+{
+    if (a == b)
+        return 1;
+    return a && b && a->length == b->length && memcmp(a->elements, b->elements, a->length) == 0;
+}
+
+OM_uint32 gss_acquire_cred_with_password(OM_uint32 *minor, const gss_name_t name, const gss_buffer_t password, OM_uint32 time,
+                                         const gss_OID_set mechs, gss_cred_usage_t usage, gss_cred_id_t *cred,
+                                         gss_OID_set *actualMechs, OM_uint32 *actualTime)
+{
+    return gss_acquire_cred(minor, name, time, mechs, usage, cred, actualMechs, actualTime);
+}
+
+OM_uint32 gss_accept_sec_context(OM_uint32 *minor, gss_ctx_id_t *ctx, gss_cred_id_t cred, const gss_buffer_t input,
+                                 gss_channel_bindings_t bindings, gss_name_t *source, gss_OID *mech, gss_buffer_t output,
+                                 OM_uint32 *retFlags, OM_uint32 *retTime, gss_cred_id_t *delegated)
+{
+    noMinor(minor);
+    if (source)
+        *source = GSS_C_NO_NAME;
+    if (mech)
+        *mech = GSS_C_NO_OID;
+    if (output)
+        *output = (gss_buffer_desc){ 0, NULL };
+    if (retFlags)
+        *retFlags = 0;
+    if (retTime)
+        *retTime = 0;
+    if (delegated)
+        *delegated = GSS_C_NO_CREDENTIAL;
+    return GSS_S_UNAVAILABLE;
+}
+
+OM_uint32 gss_inquire_context(OM_uint32 *minor, gss_ctx_id_t ctx, gss_name_t *source, gss_name_t *target, OM_uint32 *lifetime,
+                              gss_OID *mech, OM_uint32 *flags, int *local, int *open)
+{
+    noMinor(minor);
+    if (source)
+        *source = GSS_C_NO_NAME;
+    if (target)
+        *target = GSS_C_NO_NAME;
+    if (lifetime)
+        *lifetime = 0;
+    if (mech)
+        *mech = GSS_C_NO_OID;
+    if (flags)
+        *flags = 0;
+    if (local)
+        *local = 0;
+    if (open)
+        *open = 0;
+    return GSS_S_NO_CONTEXT;
+}

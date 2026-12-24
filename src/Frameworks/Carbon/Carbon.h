@@ -245,6 +245,7 @@ CARBON_EXPORT OSStatus GetEventParameter(EventRef inEvent, EventParamName inName
 CARBON_EXPORT OSType GetEventClass(EventRef inEvent);
 CARBON_EXPORT UInt32 GetEventKind(EventRef inEvent);
 CARBON_EXPORT EventTime GetEventTime(EventRef inEvent);
+CARBON_EXPORT EventTime GetCurrentEventTime(void);
 CARBON_EXPORT void SetEventTime(EventRef inEvent, EventTime inTime);
 CARBON_EXPORT OSStatus CreateEvent(CFAllocatorRef inAllocator, UInt32 inClass, UInt32 inKind,
                                    EventTime inTime, EventAttributes inAttributes, EventRef *outEvent);
@@ -549,6 +550,16 @@ typedef struct HIThemeMenuItemDrawInfo {
 } HIThemeMenuItemDrawInfo;
 #pragma pack(pop)
 
+// window frames are not drawn here, all three answer unimpErr
+typedef const struct __HIShape *HIShapeRef;
+typedef struct HIThemeWindowDrawInfo HIThemeWindowDrawInfo;
+typedef struct HIThemeWindowWidgetDrawInfo HIThemeWindowWidgetDrawInfo;
+CARBON_EXPORT OSStatus HIThemeGetWindowShape(const HIRect *inContRect, const HIThemeWindowDrawInfo *inDrawInfo,
+                                             UInt16 inWinRegion, HIShapeRef *outShape);
+CARBON_EXPORT OSStatus HIThemeDrawWindowFrame(const HIRect *inContRect, const HIThemeWindowDrawInfo *inDrawInfo, CGContextRef inContext,
+                                              HIThemeOrientation inOrientation, HIRect *outTitleRect);
+CARBON_EXPORT OSStatus HIThemeDrawTitleBarWidget(const HIRect *inContRect, const HIThemeWindowWidgetDrawInfo *inDrawInfo,
+                                                 CGContextRef inContext, HIThemeOrientation inOrientation);
 CARBON_EXPORT OSStatus HIThemeDrawFrame(const HIRect *inRect, const HIThemeFrameDrawInfo *inDrawInfo, CGContextRef inContext,
                                         HIThemeOrientation inOrientation);
 CARBON_EXPORT OSStatus HIThemeDrawGroupBox(const HIRect *inRect, const HIThemeGroupBoxDrawInfo *inDrawInfo, CGContextRef inContext,

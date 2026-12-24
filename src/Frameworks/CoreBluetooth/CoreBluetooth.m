@@ -13,6 +13,9 @@ NSString *const CBAdvertisementDataIsConnectable = @"kCBAdvDataIsConnectable";
 NSString *const CBCentralManagerScanOptionAllowDuplicatesKey = @"kCBScanOptionAllowDuplicates";
 NSString *const CBCentralManagerOptionShowPowerAlertKey = @"kCBInitOptionShowPowerAlert";
 
+NSString *const CBErrorDomain = @"CBErrorDomain";
+NSString *const CBATTErrorDomain = @"CBATTErrorDomain";
+
 enum { CBManagerStateUnsupported = 2 };
 
 @protocol CBManagerDelegateMethods

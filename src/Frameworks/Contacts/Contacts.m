@@ -4,7 +4,10 @@
 #import "Contacts.h"
 
 NSString *const CNContactIdentifierKey = @"identifier";
+NSString *const CNContactGivenNameKey = @"givenName";
+NSString *const CNContactFamilyNameKey = @"familyName";
 NSString *const CNContactNicknameKey = @"nickname";
+NSString *const CNContactPhoneNumbersKey = @"phoneNumbers";
 NSString *const CNContactEmailAddressesKey = @"emailAddresses";
 NSString *const CNContactImageDataKey = @"imageData";
 NSString *const CNContactImageDataAvailableKey = @"imageDataAvailable";

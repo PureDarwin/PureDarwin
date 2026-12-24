@@ -3415,6 +3415,7 @@ writePlist( const char * path, CFMutableDictionaryRef dict, UInt32 key __unused 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 #include <IOKit/IOSharedLock.h>
+#include <IOKit/graphics/IOGraphicsTypes.h>
 
 boolean_t ev_try_lock(OSSpinLock * l)
 {
@@ -3426,17 +3427,30 @@ void ev_unlock(OSSpinLock * l)
     OSSpinLockUnlock(l);
 }
 
-// a display's info is its registry properties, which carry the EDID when the driver published one
+// a display's info is its registry properties, which carry the EDID when the driver published one. Without a framebuffer it
+// is an unknown display, callers such as SDL release the result without looking
 CFDictionaryRef
 IODisplayCreateInfoDictionary(io_service_t framebuffer, IOOptionBits options)
 {
     CFMutableDictionaryRef props = NULL;
+    SInt32 vendor = kDisplayVendorIDUnknown, product = kDisplayProductIDGeneric;
+    CFNumberRef number;
 
     (void)options;
-    if (framebuffer == IO_OBJECT_NULL)
+    if (framebuffer != IO_OBJECT_NULL &&
+        IORegistryEntryCreateCFProperties(framebuffer, &props, kCFAllocatorDefault, 0) == kIOReturnSuccess && props != NULL)
+        return props;
+    props = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (props == NULL)
         return NULL;
-    if (IORegistryEntryCreateCFProperties(framebuffer, &props, kCFAllocatorDefault, 0) != kIOReturnSuccess)
-        return NULL;
+    if ((number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &vendor)) != NULL) {
+        CFDictionarySetValue(props, CFSTR(kDisplayVendorID), number);
+        CFRelease(number);
+    }
+    if ((number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &product)) != NULL) {
+        CFDictionarySetValue(props, CFSTR(kDisplayProductID), number);
+        CFRelease(number);
+    }
     return props;
 }
 

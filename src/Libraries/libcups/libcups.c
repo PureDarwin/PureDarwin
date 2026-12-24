@@ -453,6 +453,12 @@ ppd_file_t *ppdOpenFd(int fd)
     return NULL;
 }
 
+ppd_file_t *ppdOpenFile(const char *filename)
+{
+    (void)filename;
+    return NULL;
+}
+
 int ppdLastError(int *line)
 {
     if (line)
@@ -695,4 +701,62 @@ int ippDeleteAttribute(ipp_t *ipp, ipp_attribute_t *attr)
         return 1;
     }
     return 0;
+}
+
+int cupsAddOption(const char *name, const char *value, int num_options, cups_option_t **options)
+{
+    if (name == NULL || value == NULL || options == NULL)
+        return num_options;
+    for (int i = 0; i < num_options; i++) {
+        if (strcasecmp((*options)[i].name, name) == 0) {
+            free((*options)[i].value);
+            (*options)[i].value = copyString(value);
+            return num_options;
+        }
+    }
+    cups_option_t *list = realloc(*options, (size_t)(num_options + 1) * sizeof(cups_option_t));
+    if (list == NULL)
+        return num_options;
+    list[num_options].name = copyString(name);
+    list[num_options].value = copyString(value);
+    *options = list;
+    return num_options + 1;
+}
+
+// name=value pairs with spaces between them, a value may be quoted, a name alone is a switch turned on
+int cupsParseOptions(const char *arg, int num_options, cups_option_t **options)
+{
+    char *copy = arg && options ? strdup(arg) : NULL, *p = copy;
+
+    while (p && *p) {
+        char *name, *value = "true", *out;
+
+        while (*p == ' ' || *p == '\t' || *p == '\n')
+            p++;
+        if (*p == 0)
+            break;
+        name = p;
+        p += strcspn(p, "= \t\n");
+        if (*p == '=') {
+            *p++ = 0;
+            value = out = p;
+            for (char quote = 0; *p && (quote || !strchr(" \t\n", *p)); p++) {
+                if (quote ? *p == quote : *p == '\'' || *p == '"')
+                    quote = quote ? 0 : *p;
+                else {
+                    if (*p == '\\' && p[1])
+                        p++;
+                    *out++ = *p;
+                }
+            }
+            if (*p)
+                p++;
+            *out = 0;
+        } else if (*p) {
+            *p++ = 0;
+        }
+        num_options = cupsAddOption(name, value, num_options, options);
+    }
+    free(copy);
+    return num_options;
 }
