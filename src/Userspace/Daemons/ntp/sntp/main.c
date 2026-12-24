@@ -65,6 +65,7 @@ struct sent_pkt_tag {
 	time_t			stime;
 	int			done;
 	struct pkt		x_pkt;
+	double		clock_base;	/* clock_base() when it was sent */
 };
 
 typedef struct xmt_ctx_tag xmt_ctx;
@@ -129,6 +130,19 @@ int  gettimeofday_cached(struct event_base *b, struct timeval *tv);
 /*
  * The actual main function.
  */
+/* what the clock shows beyond the counter that nobody sets, it only changes when the clock is set */
+static double
+clock_base(void)
+{
+	struct timeval	tv;
+	struct timespec	ts;
+
+	gettimeofday(&tv, NULL);
+	clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
+	return (tv.tv_sec - ts.tv_sec) + tv.tv_usec * 1e-6 - ts.tv_nsec * 1e-9;
+}
+
+
 int
 sntp_main (
 	int argc,
@@ -685,6 +699,7 @@ xmt(
 		memcpy(&spkt->x_pkt, &x_pkt, min(sizeof(spkt->x_pkt),
 		       pkt_len));
 		spkt->stime = tv_xmt.tv_sec - JAN_1970;
+		spkt->clock_base = clock_base();
 
 		TRACE(2, ("xmt: %lx.%6.6u %s %s\n", (u_long)tv_xmt.tv_sec,
 			  (u_int)tv_xmt.tv_usec, dctx->name, stoa(dst)));
@@ -911,6 +926,17 @@ sock_cb(
 		spkt->done = TRUE;
 	}
 
+
+	/*
+	** PureDarwin: when the clock was set between the question and the
+	** answer, the difference measured is not the clock's any more.
+	*/
+	if (rpktl > 0 && (CTX_UCST & spkt->dctx->flags) &&
+	    fabs(clock_base() - spkt->clock_base) > 1.) {
+		msyslog(LOG_WARNING, "the clock was set while waiting for %s, answer ignored",
+			spkt->dctx->name);
+		rpktl = SERVER_UNUSEABLE;
+	}
 
 	/* If the packet is good, set the time and we're all done */
 	rc = handle_pkt(rpktl, &r_pkt, &spkt->addr, spkt->dctx->name);
