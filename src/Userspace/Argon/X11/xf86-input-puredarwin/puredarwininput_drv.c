@@ -43,6 +43,7 @@ typedef struct {
     enum PDInputType type;
     char            *device;
     uint8_t          lastButtons;
+    OsTimerPtr       wait;
 } PDInputPrivRec, *PDInputPrivPtr;
 
 /*
@@ -173,6 +174,21 @@ PDAcquireIOHIDSystem(InputInfoPtr pInfo)
      * is harmless either way. */
 }
 
+/* the node goes with the last device: look once a second until one is plugged in */
+static CARD32
+PDWaitForDevice(OsTimerPtr timer, CARD32 now, void *arg)
+{
+    InputInfoPtr pInfo = arg;
+    PDInputPrivPtr priv = pInfo->private;
+    (void)timer; (void)now;
+
+    pInfo->fd = open(priv->device, O_RDONLY | O_NONBLOCK);
+    if (pInfo->fd < 0)
+        return 1000;
+    xf86AddEnabledDevice(pInfo);
+    return 0;
+}
+
 static int
 PDDeviceControl(DeviceIntPtr dev, int what)
 {
@@ -203,7 +219,10 @@ PDDeviceControl(DeviceIntPtr dev, int what)
     case DEVICE_ON:
         if (pInfo->fd < 0) {
             pInfo->fd = open(priv->device, O_RDONLY | O_NONBLOCK);
-            if (pInfo->fd < 0) {
+            if (pInfo->fd < 0 && errno == ENOENT) {
+                xf86IDrvMsg(pInfo, X_INFO, "waiting for %s\n", priv->device);
+                priv->wait = TimerSet(priv->wait, 0, 1000, PDWaitForDevice, pInfo);
+            } else if (pInfo->fd < 0) {
                 xf86IDrvMsg(pInfo, X_ERROR, "cannot open %s: %s\n",
                             priv->device, strerror(errno));
                 return BadRequest;
@@ -211,12 +230,15 @@ PDDeviceControl(DeviceIntPtr dev, int what)
         }
         if (priv->type == PD_KEYBOARD)
             PDAcquireIOHIDSystem(pInfo);
-        xf86AddEnabledDevice(pInfo);
+        if (pInfo->fd >= 0)
+            xf86AddEnabledDevice(pInfo);
         dev->public.on = TRUE;
         break;
 
     case DEVICE_OFF:
     case DEVICE_CLOSE:
+        TimerFree(priv->wait);
+        priv->wait = NULL;
         if (pInfo->fd >= 0) {
             xf86RemoveEnabledDevice(pInfo);
             close(pInfo->fd);
