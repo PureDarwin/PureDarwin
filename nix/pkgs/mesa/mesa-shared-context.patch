@@ -1,0 +1,161 @@
+--- a/src/egl/drivers/dri2/egl_dri2.c
++++ b/src/egl/drivers/dri2/egl_dri2.c
+@@ -1411,6 +1411,41 @@
+    if (!dri2_dpy)
+       return _eglError(EGL_NOT_INITIALIZED, "eglMakeCurrent");
+ 
++   /* PureDarwin: a shared context other threads also have current keeps its surfaces when this one leaves, and is
++    * joined without binding them again. The context holds the surfaces, each thread a reference to the context */
++   _EGLThreadInfo *t = _eglGetCurrentThread();
++   old_ctx = t->CurrentContext;
++   bool leaves_others = false;
++   if (old_ctx && old_ctx != ctx && old_ctx->Shared) {
++      /* one step, of two threads leaving at once the second has to unbind for real */
++      int n = p_atomic_read(&old_ctx->Threads);
++      while (n > 1 && !leaves_others) {
++         int seen = p_atomic_cmpxchg(&old_ctx->Threads, n, n - 1);
++         leaves_others = seen == n;
++         n = seen;
++      }
++   }
++   if (leaves_others) {
++      old_disp = old_ctx->Resource.Display;
++      driUnbindContextThread();
++      t->CurrentContext = NULL;
++      dri2_destroy_context(old_disp, old_ctx);
++      dri2_display_release(old_disp);
++      old_disp = NULL;
++   }
++   if (ctx && ctx->Shared) {
++      if (t->CurrentContext != ctx && p_atomic_read(&ctx->Threads) > 0) {
++         if (t->CurrentContext && !dri2_make_current(disp, NULL, NULL, NULL))
++            return EGL_FALSE;
++         _eglGetContext(ctx);
++         t->CurrentContext = ctx;
++         p_atomic_inc(&ctx->Threads);
++         p_atomic_inc(&dri2_dpy->ref_count);
++      }
++      if (t->CurrentContext == ctx)
++         driBindContextThread(dri2_ctx->dri_context);
++   }
++
+    /* make new bindings, set the EGL error otherwise */
+    if (!_eglBindContext(ctx, dsurf, rsurf, &old_ctx, &old_dsurf, &old_rsurf))
+       return EGL_FALSE;
+--- a/src/egl/main/eglapi.c
++++ b/src/egl/main/eglapi.c
+@@ -922,6 +922,20 @@
+    RETURN_EGL_EVAL(disp, ret);
+ }
+ 
++/* PureDarwin: lets ctx be current on several threads at once, as CGL contexts may be */
++PUBLIC EGLBoolean EGLAPIENTRY eglPDShareContextThreads(EGLDisplay dpy, EGLContext ctx);
++PUBLIC EGLBoolean EGLAPIENTRY
++eglPDShareContextThreads(EGLDisplay dpy, EGLContext ctx)
++{
++   _EGLDisplay *disp = _eglLockDisplay(dpy);
++   _EGLContext *context = _eglLookupContext(ctx, disp);
++
++   _EGL_FUNC_START(disp, EGL_OBJECT_CONTEXT_KHR, context);
++   _EGL_CHECK_CONTEXT(disp, context, EGL_FALSE);
++   context->Shared = EGL_TRUE;
++   RETURN_EGL_SUCCESS(disp, EGL_TRUE);
++}
++
+ PUBLIC EGLBoolean EGLAPIENTRY
+ eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx)
+ {
+--- a/src/egl/main/eglcontext.c
++++ b/src/egl/main/eglcontext.c
+@@ -28,6 +28,7 @@
+  **************************************************************************/
+ 
+ #include "eglcontext.h"
++#include "util/u_atomic.h"
+ #include <assert.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -830,9 +831,15 @@
+    oldCtx = t->CurrentContext;
+    if (ctx != oldCtx) {
+       if (oldCtx)
++      {
+          oldCtx->Binding = NULL;
++         p_atomic_dec(&oldCtx->Threads);
++      }
+       if (ctx)
++      {
+          ctx->Binding = t;
++         p_atomic_inc(&ctx->Threads);
++      }
+ 
+       t->CurrentContext = ctx;
+    }
+@@ -873,7 +880,7 @@
+     * "at most one context may be bound to a particular surface at a given
+     * time"
+     */
+-   if (ctx->Binding && ctx->Binding != t)
++   if (ctx->Binding && ctx->Binding != t && !ctx->Shared)
+       return _eglError(EGL_BAD_ACCESS, "eglMakeCurrent");
+    if (draw && draw->CurrentContext && draw->CurrentContext != ctx) {
+       if (draw->CurrentContext->Binding != t)
+--- a/src/egl/main/eglcontext.h
++++ b/src/egl/main/eglcontext.h
+@@ -61,6 +61,10 @@
+    EGLBoolean NoError;
+    EGLint ReleaseBehavior;
+    EGLBoolean Protected; /* EGL_EXT_protected_content */
++
++   /* PureDarwin: CGL contexts may be current on several threads, the caller locks around their use */
++   EGLBoolean Shared;
++   int Threads; /* that have it current */
+ };
+ 
+ extern EGLBoolean
+--- a/src/egl/main/eglentrypoint.h
++++ b/src/egl/main/eglentrypoint.h
+@@ -61,6 +61,7 @@
+ EGL_ENTRYPOINT(eglInitialize)
+ EGL_ENTRYPOINT(eglLabelObjectKHR)
+ EGL_ENTRYPOINT(eglMakeCurrent)
++EGL_ENTRYPOINT(eglPDShareContextThreads)
+ EGL_ENTRYPOINT(eglQueryAPI)
+ EGL_ENTRYPOINT(eglQueryContext)
+ EGL_ENTRYPOINT(eglQueryDebugKHR)
+--- a/src/gallium/frontends/dri/dri_context.c
++++ b/src/gallium/frontends/dri/dri_context.c
+@@ -361,3 +361,21 @@
+ }
+ 
+ /* vim: set sw=3 ts=8 sts=3 expandtab: */
++
++/* PureDarwin: the thread's pointers only. The table is read each time, glthread and glBegin change it */
++void
++driBindContextThread(struct dri_context *ctx)
++{
++   struct gl_context *gl = ctx->st->ctx;
++
++   _mesa_glthread_finish(gl);
++   _mesa_glapi_set_context(gl);
++   _mesa_glapi_set_dispatch(gl->GLApi);
++}
++
++void
++driUnbindContextThread(void)
++{
++   _mesa_glapi_set_dispatch(NULL);
++   _mesa_glapi_set_context(NULL);
++}
+--- a/src/gallium/frontends/dri/dri_util.h
++++ b/src/gallium/frontends/dri/dri_util.h
+@@ -149,6 +149,9 @@
+ driDestroyContext(struct dri_context *ctx);
+ PUBLIC int driBindContext(struct dri_context *ctx, struct dri_drawable *draw, struct dri_drawable *read);
+ PUBLIC int driUnbindContext(struct dri_context *ctx);
++/* PureDarwin: this thread joins or leaves a context that stays bound to its drawables */
++PUBLIC void driBindContextThread(struct dri_context *ctx);
++PUBLIC void driUnbindContextThread(void);
+ 
+ 
+ PUBLIC int64_t

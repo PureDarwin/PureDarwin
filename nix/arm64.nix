@@ -371,11 +371,12 @@ let
   xvfbLibXxf86vmArm64Build = pdArm64.xvfbLibXxf86vm;
   waylandArm64Build = pdArm64.wayland;
   gluArm64Build = pdArm64.gluBuild;
+  llvmDriversArm64Build = pdArm64.llvmDrivers;
   mesaArm64Build = mkArm64Build ./pkgs/mesa/mesa.nix {
     nativeMesonTools = nativeMesonToolsDir;
     libcxxDylib = libcxxDylibArm64Build;
     libcxxabiDylib = libcxxabiDylibArm64Build;
-    llvm = llvmCrossArm64Build;
+    llvm = llvmDriversArm64Build.dev;
     libxshmfence = libxshmfenceSharedArm64Build;
     libXxf86vm = xvfbLibXxf86vmArm64Build;
     wayland = waylandArm64Build;
@@ -454,7 +455,7 @@ let
 </plist>
 EOF
   '';
-  # the sun50i ramdisk's gl stack: mesa's dylibs, libdrm, libLLVM and pdgltri
+  # the sun50i ramdisk's gl stack: mesa's dylibs, libdrm, libLLVMDrivers and pdgltri
   sun50iGlRootArm64Bundle = pkgs.runCommand "puredarwin-sun50i-gl-root-arm64" {
     # mesa, libdrm, wayland, pdgltri and pdglspin are mit (pdglspin's pdfb.c also bsd 2-clause), llvm is apache 2.0 with the llvm exception
     meta.license = with pkgs.lib.licenses; [ mit bsd2 asl20 llvm-exception ];
@@ -462,7 +463,7 @@ EOF
     mkdir -p $out/usr/lib $out/usr/sbin $out/lib
     cp -P ${mesaPanfrostArm64Build}/usr/lib/*.dylib $out/usr/lib/
     cp -P ${libdrmDriArm64Build}/lib/*.dylib $out/usr/lib/
-    cp -P ${llvmCrossArm64Build}/usr/lib/libLLVM.dylib ${llvmCrossArm64Build}/usr/lib/libLLVM-21.dylib $out/usr/lib/
+    cp ${llvmDriversArm64Build}/usr/lib/libLLVMDrivers.dylib $out/usr/lib/
     cp -r --no-preserve=mode ${mesaPanfrostArm64Build}/usr/share $out/usr/
     cp ${pdgltriPanfrostArm64Build}/usr/sbin/pdgltri ${pdglspinPanfrostArm64Build}/usr/sbin/pdglspin $out/usr/sbin/
     # libEGL asks for /lib/libwayland-client.0.dylib
@@ -500,8 +501,7 @@ EOF
     corefoundation = coreFoundationArm64Build;
     foundation = foundationArm64Build;
     openglFramework = openglFrameworkArm64NoxBuild;
-    mesa = mesaMsmArm64Build;
-    glu = gluMsmArm64Build;
+    mesaHeaders = pkgs.callPackage ./pkgs/mesa/mesa-headers.nix { mesa = mesaMsmArm64Build; };
     iosurface = iosurfaceArm64Build;
     coregraphics = coregraphicsArm64Build;
     src = ../src/Frameworks/CoreVideo;
@@ -516,8 +516,7 @@ EOF
     openglFramework = openglFrameworkArm64NoxBuild;
     corevideo = corevideoMsmArm64Build;
     applicationservices = applicationservicesBuild;
-    mesa = mesaMsmArm64Build;
-    glu = gluMsmArm64Build;
+    mesaHeaders = pkgs.callPackage ./pkgs/mesa/mesa-headers.nix { mesa = mesaMsmArm64Build; };
     src = ../src/Frameworks/QuartzCore;
   };
   windowserverArm64Build = pdArm64.windowserver;
@@ -537,9 +536,8 @@ EOF
     windowserver = windowserverArm64Build;
     freetype2 = freetype2Arm64Build;
     fontconfig = fontconfigArm64Build;
-    mesa = mesaMsmArm64Build;
-    glu = gluMsmArm64Build;
     src = ../src/Frameworks/AppKit;
+    mesaHeaders = pkgs.callPackage ./pkgs/mesa/mesa-headers.nix { mesa = mesaMsmArm64Build; };
   };
   coredataArm64Build = pdArm64.coredata;
   cocoaMsmArm64Build = mkArm64Build ./pkgs/apple/cocoa.nix {
@@ -808,7 +806,7 @@ EOF
     mkdir -p $out/usr/lib && cp ${msmsyncArm64Build}/usr/lib/pdcrash.dylib $out/usr/lib/
     # the vulkan drivers (turnip, lavapipe) are a690VkArm64Bundle's, kept off the ramdisk
     place $(ls ${mesaMsmArm64Build}/usr/lib/*.dylib | grep -v '/libvulkan_')
-    place $(find -L ${libdrmDriArm64Build} ${llvmCrossArm64Build} ${waylandArm64Build} \
+    place $(find -L ${libdrmDriArm64Build} ${llvmDriversArm64Build} ${waylandArm64Build} \
       ${xvfbZlibArm64Build} ${expatArm64Build} \
       \( -name 'libdrm*.dylib' -o -name 'libLLVM*.dylib' -o -name 'libwayland-client*.dylib' \
          -o -name 'libz*.dylib' -o -name 'libexpat*.dylib' \) -print)
@@ -934,12 +932,12 @@ EOF
     libdrmAmdgpu = libdrmNouveauArm64Build;
   };
   pdgltriNouveauArm64Build = mkArm64Build ./pkgs/gpu/pdgltri.nix { mesa = mesaNouveauArm64Build; };
-  # the tx1 sd root's gl stack: mesa's dylibs, libdrm, libLLVM for llvmpipe and pdgltri
+  # the tx1 sd root's gl stack: mesa's dylibs, libdrm, libLLVMDrivers for llvmpipe and pdgltri
   tx1GlRootArm64Bundle = pkgs.runCommand "puredarwin-tx1-gl-root-arm64" { } ''
     mkdir -p $out/usr/lib $out/usr/sbin
     cp -P ${mesaNouveauArm64Build}/usr/lib/*.dylib $out/usr/lib/
     cp -P ${libdrmNouveauArm64Build}/lib/*.dylib $out/usr/lib/
-    cp -P ${llvmCrossArm64Build}/usr/lib/libLLVM.dylib ${llvmCrossArm64Build}/usr/lib/libLLVM-21.dylib $out/usr/lib/
+    cp ${llvmDriversArm64Build}/usr/lib/libLLVMDrivers.dylib $out/usr/lib/
     cp -r --no-preserve=mode ${mesaNouveauArm64Build}/usr/share $out/usr/
     cp ${pdgltriNouveauArm64Build}/usr/sbin/pdgltri $out/usr/sbin/
     # libEGL asks for /lib/libwayland-client.0.dylib
@@ -2466,6 +2464,7 @@ EOF
     libsoup = libsoupArm64Build;
     vte = vteArm64Build;
     llvm = llvmCrossArm64Build;
+    llvm-drivers = llvmDriversArm64Build;
     libXxf86vm = xvfbLibXxf86vmArm64Build;
     wayland = waylandArm64Build;
     libgbm = libgbmArm64Build;
@@ -2734,6 +2733,7 @@ in
     vteArm64Build
     libwnckArm64Build
     llvmCrossArm64Build
+    llvmDriversArm64Build
     airjitdArm64Build
     compilerRtArm64Build
     wineArm64Build

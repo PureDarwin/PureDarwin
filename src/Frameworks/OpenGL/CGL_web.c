@@ -26,6 +26,8 @@ struct _CGLContextObject {
     int width, height;
     int swap_interval, window_number, virtual_screen;
     int emulation_ready; // the fixed function emulation has its state in this context
+    void (*present)(void *info); // shows a finished frame in an NSOpenGLContext's view
+    void *present_info;
 };
 
 static CGLContextObj current;
@@ -298,7 +300,19 @@ CGLPixelFormatObj CGLGetPixelFormat(CGLContextObj ctx)
 // the frame stays in the canvas (preserveDrawingBuffer) until AppKit reads it back
 CGLError CGLFlushDrawable(CGLContextObj ctx)
 {
-    return ctx != NULL ? kCGLNoError : kCGLBadContext;
+    if (ctx == NULL)
+        return kCGLBadContext;
+    if (ctx->present != NULL)
+        ctx->present(ctx->present_info);
+    return kCGLNoError;
+}
+
+void CGLPDSetPresenter(CGLContextObj ctx, void (*present)(void *info), void *info)
+{
+    if (ctx == NULL || (present == NULL && ctx->present_info != info))
+        return;
+    ctx->present = present;
+    ctx->present_info = present != NULL ? info : NULL;
 }
 
 CGLError CGLSetParameter(CGLContextObj ctx, CGLContextParameter parameter, const int *params)

@@ -20,6 +20,7 @@
     unzip = pkgs.unzip;
   };
   metalObjc = callPackage ../../pkgs/gpu/metal-objc-pd.nix {
+    llvm = self.llvmDrivers.dev;
     # compiles and links against AppKit only, the real framework comes from the image at run time
     appkit = self.appkit-sdk;
     vulkanHeaders = pkgs.vulkan-headers;
@@ -75,7 +76,11 @@
     meson = pkgs.meson;
     ninja = pkgs.ninja;
   };
+  llvmDrivers = callPackage ../../pkgs/mesa/llvm-drivers.nix {
+    inherit (pkgs) appleSdk ldid;
+  };
   mesaBuild = callPackage ../../pkgs/mesa/mesa.nix {
+    llvm = self.llvmDrivers.dev;
     nativeMesonTools = self.nativeMesonToolsDir;
     libX11 = self.libX11SharedBuild;
     libXext = self.libXextSharedBuild;
@@ -101,6 +106,7 @@
     xkbcommon = null;
   };
   metal-pd = callPackage ../../pkgs/gpu/metal-pd.nix {
+    llvm = self.llvmDrivers.dev;
     vulkanHeaders = pkgs.vulkan-headers;
     inherit (pkgs) spirv-headers glm stb xxd;
   };
@@ -156,6 +162,7 @@
   mesaDemosNox = self.mesaDemos.override {
                 withX11 = false;
                 mesa = self.mesaNox;
+                openglFramework = self.openglFrameworkNox;
                 wayland = self.wayland;
                 xkbcommon = self.xkbcommonNoxBuild;
                 waylandScanner = self.waylandScanner;
@@ -170,6 +177,7 @@
               virglDrm = true;
               mesaClcTools = pkgs.mesa.cross_tools;
             };
+  mesaHeaders = callPackage ../../pkgs/mesa/mesa-headers.nix { mesa = self.mesaNox; };
   mesaNox = self.mesaBuild.override {
                 withX11 = false;
                 libX11 = null; libXext = null; libxcb = null; libXau = null;

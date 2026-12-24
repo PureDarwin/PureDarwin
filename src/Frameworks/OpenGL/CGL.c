@@ -1,4 +1,5 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+#include "GLITable.h"
 #include <OpenGL/OpenGL.h>
 
 /* Two backends. GLX is the original one and needs an X server; the EGL one is
@@ -37,6 +38,8 @@
 	X(eglGetProcAddress) X(eglInitialize) X(eglMakeCurrent) X(eglQueryAPI) X(eglQuerySurface)
 #define PD_EGL_POINTER(f) static __typeof__(&f) pd_##f;
 PD_EGL_FUNCS(PD_EGL_POINTER)
+// our Mesa's own call, EGL allows a context on one thread at a time and CGL on several
+static EGLBoolean (*pd_eglShareContextThreads)(EGLDisplay, EGLContext);
 static pthread_once_t pd_egl_once = PTHREAD_ONCE_INIT;
 
 static void pd_egl_open(void)
@@ -49,6 +52,7 @@ static void pd_egl_open(void)
 	}
 #define PD_EGL_LOOKUP(f) pd_##f = (__typeof__(pd_##f))dlsym(egl, #f);
 	PD_EGL_FUNCS(PD_EGL_LOOKUP)
+	pd_eglShareContextThreads = (__typeof__(pd_eglShareContextThreads))dlsym(egl, "eglPDShareContextThreads");
 #undef PD_EGL_LOOKUP
 }
 
@@ -72,6 +76,12 @@ __attribute__((visibility("hidden"))) void *pd_cgl_egl_proc(const char *name)
 {
 	pthread_once(&pd_egl_once, pd_egl_open);
 	return pd_eglGetProcAddress != NULL ? (void *)pd_eglGetProcAddress(name) : NULL;
+}
+#else
+// the function table in GLITable.c looks its functions up through this one
+__attribute__((visibility("hidden"))) void *pd_cgl_egl_proc(const char *name)
+{
+	return (void *)glXGetProcAddress((const GLubyte *)name);
 }
 #endif
 
@@ -98,6 +108,9 @@ struct _CGLPixelFormatObject {
 };
 
 struct _CGLContextObject {
+	// programs read these two, the rest is private: the first argument of every table entry, and the table
+	void             *table_argument;
+	void             *table[PD_GLI_SLOTS];
 	unsigned int      retain_count;
 	pthread_mutex_t   lock;
 	int               lock_ready;
@@ -119,13 +132,15 @@ struct _CGLContextObject {
 #endif
 	int               width;
 	int               height;
-	// the thread the context is current on, a size asked for from any other thread waits for it
-	pthread_t         current_thread;
+	// how many threads have the context current, a size asked for while another one does waits for the next bind or flush
 	int               bound;
 	int               pending_width;
 	int               pending_height;
 	// the window an NSOpenGLContext draws for, 0 while offscreen only
 	int               window_number;
+	// shows a finished frame in the view an NSOpenGLContext draws for
+	void            (*present)(void *info);
+	void             *present_info;
 	CGLPixelFormatObj pixel_format;
 	int               virtual_screen;
 	// CGLEnable switches, one bit each for the values that fit
@@ -448,6 +463,8 @@ CGLDescribePixelFormat(CGLPixelFormatObj pix, int pix_num,
 static void pd_cgl_stop_presenting(CGLContextObj ctx);
 #endif
 
+static void pd_cgl_init_lock(struct _CGLContextObject *c);
+
 CGLError
 CGLCreateContext(CGLPixelFormatObj pix, CGLContextObj share, CGLContextObj *ctx)
 {
@@ -459,6 +476,8 @@ CGLCreateContext(CGLPixelFormatObj pix, CGLContextObj share, CGLContextObj *ctx)
 	if (c == NULL) {
 		return kCGLBadAlloc;
 	}
+	c->table_argument = c;
+	pd_gli_fill(c->table);
 
 #ifdef PD_CGL_USE_EGL
 	EGLDisplay dpy = pd_cgl_get_display();
@@ -622,6 +641,11 @@ CGLCreateContext(CGLPixelFormatObj pix, CGLContextObj share, CGLContextObj *ctx)
 	}
 #endif
 
+	pd_cgl_init_lock(c);
+#ifdef PD_CGL_USE_EGL
+	if (pd_eglShareContextThreads != NULL)
+		pd_eglShareContextThreads(dpy, c->glx);
+#endif
 	c->retain_count = 1;
 	c->pixel_format = CGLRetainPixelFormat(pix);
 	c->share_root = share != NULL ? share->share_root : c;
@@ -692,14 +716,14 @@ CGLGetContextRetainCount(CGLContextObj ctx)
 	return ctx != NULL ? ctx->retain_count : 0;
 }
 
-static CGLError pd_cgl_resize(CGLContextObj ctx, int width, int height);
+static CGLError pd_cgl_resize_now(CGLContextObj ctx, int width, int height);
 
 // the context this thread leaves is no longer drawn into here
 static void
 pd_cgl_unbind_current(void)
 {
 	if (pd_cgl_current != NULL)
-		pd_cgl_current->bound = 0;
+		__sync_fetch_and_sub(&pd_cgl_current->bound, 1);
 	pd_cgl_current = NULL;
 }
 
@@ -707,7 +731,7 @@ static void
 pd_cgl_apply_pending_size(CGLContextObj ctx)
 {
 	if (ctx->pending_width > 0)
-		pd_cgl_resize(ctx, ctx->pending_width, ctx->pending_height);
+		pd_cgl_resize_now(ctx, ctx->pending_width, ctx->pending_height);
 }
 
 CGLError
@@ -730,7 +754,10 @@ CGLSetCurrentContext(CGLContextObj ctx)
 	/* The API binding is per-thread, so it has to be re-asserted here and not
 	 * only where the context was created. */
 	eglBindAPI(EGL_OPENGL_API);
+	// joining a context another thread draws with waits until that one unlocks it
+	CGLLockContext(ctx);
 	if (!eglMakeCurrent(dpy, ctx->pbuffer, ctx->pbuffer, ctx->glx)) {
+		CGLUnlockContext(ctx);
 		return kCGLBadContext;
 	}
 #else
@@ -747,16 +774,20 @@ CGLSetCurrentContext(CGLContextObj ctx)
 		return kCGLNoError;
 	}
 
+	CGLLockContext(ctx);
 	if (!glXMakeContextCurrent(dpy, ctx->pbuffer, ctx->pbuffer, ctx->glx)) {
+		CGLUnlockContext(ctx);
 		return kCGLBadContext;
 	}
 #endif
 
-	pd_cgl_unbind_current();
-	pd_cgl_current = ctx;
-	ctx->current_thread = pthread_self();
-	ctx->bound = 1;
+	if (pd_cgl_current != ctx) {
+		pd_cgl_unbind_current();
+		pd_cgl_current = ctx;
+		__sync_fetch_and_add(&ctx->bound, 1);
+	}
 	pd_cgl_apply_pending_size(ctx);
+	CGLUnlockContext(ctx);
 	return kCGLNoError;
 }
 
@@ -809,13 +840,33 @@ CGLFlushDrawable(CGLContextObj ctx)
 	if (ctx == NULL) {
 		return kCGLBadContext;
 	}
-	/* Nothing to present to. Still flush so that rendering issued before this
-	 * call has actually landed in the backing buffer, which is what a caller
-	 * reading the buffer back afterwards expects. */
+	/* Flush first, so that rendering issued before this call has actually
+	 * landed in the backing buffer that is shown or read back. */
 	glFinish();
 	if (pd_cgl_current == ctx)
 		pd_cgl_apply_pending_size(ctx);
+	if (ctx->present != NULL) {
+		// the lock keeps the view's context alive while its frame is shown
+		CGLLockContext(ctx);
+		if (ctx->present != NULL)
+			ctx->present(ctx->present_info);
+		CGLUnlockContext(ctx);
+	}
 	return kCGLNoError;
+}
+
+// AppKit: what shows the context's frames, NULL takes it away again if info still is the one that set it
+void
+CGLPDSetPresenter(CGLContextObj ctx, void (*present)(void *info), void *info)
+{
+	if (ctx == NULL)
+		return;
+	CGLLockContext(ctx);
+	if (present != NULL || ctx->present_info == info) {
+		ctx->present = present;
+		ctx->present_info = present != NULL ? info : NULL;
+	}
+	CGLUnlockContext(ctx);
 }
 
 // detaching the drawable: the context renders into its own pbuffer, which stays for the next one
@@ -834,11 +885,17 @@ pd_cgl_resize(CGLContextObj ctx, int width, int height)
 	if (height < 1)
 		height = 1;
 	// another thread may be drawing into the surface, it swaps to the new size when it next binds or flushes
-	if (ctx->bound && !pthread_equal(ctx->current_thread, pthread_self())) {
+	if (ctx->bound > (pd_cgl_current == ctx)) {
 		ctx->pending_width = width;
 		ctx->pending_height = height;
 		return kCGLNoError;
 	}
+	return pd_cgl_resize_now(ctx, width, height);
+}
+
+static CGLError
+pd_cgl_resize_now(CGLContextObj ctx, int width, int height)
+{
 	ctx->pending_width = 0;
 	ctx->pending_height = 0;
 	if (width == ctx->width && height == ctx->height)
@@ -2129,12 +2186,14 @@ CGLDescribeRenderer(CGLRendererInfoObj rend, int rend_num, CGLRendererProperty p
 		*value = 1;
 		break;
 	// accelerated and a backing store as the pixel formats report, one aux buffer keeps winemac's aux loop finite
-	case kCGLRPAccelerated: case kCGLRPBackingStore: case kCGLRPMaxAuxBuffers:
+	// Source games take no renderer that cannot go full screen
+	case kCGLRPAccelerated: case kCGLRPBackingStore: case kCGLRPMaxAuxBuffers: case kCGLRPFullScreen:
 		*value = 1;
 		break;
-	case kCGLRPFullScreen: case kCGLRPRobust:
+	case kCGLRPRobust:
 	case kCGLRPMultiScreen: case kCGLRPAcceleratedCompute:
 	case kCGLRPMaxSampleBuffers: case kCGLRPMaxSamples:
+	case kCGLRPSampleModes: case kCGLRPSampleAlpha:
 		*value = 0;
 		break;
 	case kCGLRPVideoMemoryMegabytes: case kCGLRPTextureMemoryMegabytes:
@@ -2229,6 +2288,31 @@ pd_cgl_driver_proc(const char *name)
 #endif
 }
 
+// GLNames.S: the first call of a forwarded function, a name this driver lacks does nothing and returns 0
+struct pd_gl_name {
+	_Atomic(void *) proc;
+	const char *name;
+};
+
+static uintptr_t
+pd_gl_missing(void)
+{
+	return 0;
+}
+
+__attribute__((visibility("hidden"))) void *
+pd_gl_resolve(struct pd_gl_name *entry)
+{
+	void *proc = pd_cgl_driver_proc(entry->name);
+
+	if (proc == NULL) {
+		fprintf(stderr, "OpenGL: the driver has no %s\n", entry->name);
+		proc = (void *)pd_gl_missing;
+	}
+	entry->proc = proc;
+	return proc;
+}
+
 void
 glGetUnsignedBytevEXT(GLenum pname, GLubyte *data)
 {
@@ -2287,4 +2371,30 @@ GLboolean glIsRenderbufferEXT(GLuint renderbuffer) { return glIsRenderbuffer(ren
 void glRenderbufferStorageEXT(GLenum target, GLenum internalformat, GLsizei width, GLsizei height)
 {
 	glRenderbufferStorage(target, internalformat, width, height);
+}
+
+// GL_APPLE_vertex_array_object, the same objects under their older names (Geometry Dash links them)
+void glBindVertexArrayAPPLE(GLuint array) { glBindVertexArray(array); }
+void glDeleteVertexArraysAPPLE(GLsizei n, const GLuint *arrays) { glDeleteVertexArrays(n, arrays); }
+void glGenVertexArraysAPPLE(GLsizei n, GLuint *arrays) { glGenVertexArrays(n, arrays); }
+GLboolean glIsVertexArrayAPPLE(GLuint array) { return glIsVertexArray(array); }
+
+// where a context draws, for overlays (Steam's): the window server's only connection, the window, its one surface
+CGLError CGLGetSurface(CGLContextObj ctx, int *connection, int *window, int *surface)
+{
+	if (ctx == NULL)
+		return kCGLBadContext;
+	if (connection != NULL)
+		*connection = 1;
+	if (window != NULL)
+		*window = ctx->window_number;
+	if (surface != NULL)
+		*surface = ctx->window_number != 0;
+	return kCGLNoError;
+}
+
+void glSwapAPPLE(void)
+{
+	if (pd_cgl_current != NULL)
+		CGLFlushDrawable(pd_cgl_current);
 }

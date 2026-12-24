@@ -185,6 +185,8 @@ stdenv.mkDerivation rec {
   '' + ''
 
     patch -p1 < ${./mesa-virgl-darwin.patch}
+    # a CGL context may be current on several threads, EGL refuses the second one
+    patch -p1 < ${./mesa-shared-context.patch}
 
     # The XFIXES QueryVersion reply is dereferenced without a NULL check, unlike
     # the DRI3/Present queries right above it, so a server that advertises
