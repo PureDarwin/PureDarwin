@@ -72,7 +72,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _textLists=lists;
 }
 
--(void)setHeaderLevel:(int)level {
+-(void)setHeaderLevel:(NSInteger)level {
    _headerLevel=level;
 }
 
@@ -122,11 +122,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _tabStops=tabStops;
 }
 
--(void)setHyphenationFactor:(CGFloat)factor {
+-(void)setHyphenationFactor:(float)factor {
    _hyphenationFactor=factor;
 }
 
--(void)setTighteningFactorForTruncation:(CGFloat)factor {
+-(void)setTighteningFactorForTruncation:(float)factor {
    _tighteningFactorForTruncation=factor;
 }
 

@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return NO;
 }
 
--initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
+-initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
    [super initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer];
 	if ((styleMask & NSUtilityWindowMask) ||
 		(styleMask & NSDocModalWindowMask)) {
@@ -109,7 +109,7 @@ static int runLegacyAlert(NSAlertStyle style,NSString *title,NSString *message,N
    return legacyReturn(alert,[alert runModal]);
 }
 
-int NSRunAlertPanel(NSString *title, NSString *format, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
+NSInteger NSRunAlertPanel(NSString *title, NSString *format, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
    va_list   arguments;
    NSString *message;
 
@@ -119,7 +119,7 @@ int NSRunAlertPanel(NSString *title, NSString *format, NSString *defaultButton, 
    return runLegacyAlert(NSWarningAlertStyle,title,message,defaultButton,alternateButton,otherButton);
 }
 
-int NSRunInformationalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
+NSInteger NSRunInformationalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
    va_list   arguments;
    NSString *message;
 
@@ -129,7 +129,7 @@ int NSRunInformationalAlertPanel(NSString *title, NSString *msgFormat, NSString 
    return runLegacyAlert(NSInformationalAlertStyle,title,message,defaultButton,alternateButton,otherButton);
 }
 
-int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
+NSInteger NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
    va_list   arguments;
    NSString *message;
 
@@ -159,7 +159,7 @@ int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defa
 }
 
 -(void)alertDidEnd:(NSAlert *)alert returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo {
-   typedef void (*sheetEnd)(id,SEL,NSWindow *,int,void *);
+   typedef void (*sheetEnd)(id,SEL,NSWindow *,NSInteger,void *);
    NSWindow *sheet=[alert window];
    int       code=legacyReturn(alert,returnCode);
 

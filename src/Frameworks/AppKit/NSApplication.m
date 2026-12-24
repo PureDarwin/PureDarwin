@@ -73,7 +73,7 @@ extern void _dispatch_main_queue_callback_4CF(void *);
 @interface NSObject (PDDeclaredHere)
 +(void)_setKeyCode:(unsigned short)keyCode down:(BOOL)down; // AppKit/NSEvent.subproj/NSEvent.m
 +(NSGraphicsContext *)currentContext; // AppKit/NSGraphicsContext.m
-+(NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode; // AppKit/NSEvent.subproj/NSEvent.m
++(NSEvent *)keyEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags window:(NSWindow *)window characters:(NSString *)characters charactersIgnoringModifiers:(NSString *)charactersIgnoringModifiers isARepeat:(BOOL)isARepeat keyCode:(unsigned short)keyCode; // AppKit/NSEvent.subproj/NSEvent.m
 -(void)machServiceLoop:(id)object; // AppKit/NSApplication.m
 -(void)processStateUpdate:(struct wsRPCWindow *)data; // AppKit/NSWindow.m
 -(void)_showForActivation; // AppKit/NSWindow.m
@@ -838,7 +838,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
 }
 
 -(NSWindow *)windowWithWindowNumber:(NSInteger)number {
-   int i,count=[_windows count];
+   NSInteger i,count=[_windows count];
 
    for(i=0;i<count;i++){
     NSWindow *check=[_windows objectAtIndex:i];
@@ -890,7 +890,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
 }
 
 -(BOOL)isActiveExcludingWindow:(NSWindow *)exclude {
-   int count=[_windows count];
+   NSInteger count=[_windows count];
 
    while(--count>=0){
     NSWindow *check=[_windows objectAtIndex:count];
@@ -928,7 +928,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
 }
 
 -(void)miniaturizeAll:sender {
-   int count=[_windows count];
+   NSInteger count=[_windows count];
 
    while(--count>=0)
     [[_windows objectAtIndex:count] miniaturize:sender];
@@ -1043,7 +1043,7 @@ static int _numberMenuCopy(NSMenu *menu, int tag) {
 }
 
 -(void)setMainMenu:(NSMenu *)menu {
-   int i,count=[_windows count];
+   NSInteger i,count=[_windows count];
 
    [_mainMenu autorelease];
    _mainMenu=[menu retain];
@@ -1647,7 +1647,7 @@ static BOOL pdIsAppWindow(NSWindow *window)
     msg.code = CODE_MENU_FOR_APP;
     msg.pid = getpid();
     strncpy(msg.bundleID, [bundleID UTF8String], sizeof(msg.bundleID));
-    int len = MIN([d length], sizeof(msg.data));
+    NSInteger len = MIN([d length], sizeof(msg.data));
     memcpy(msg.data, [d bytes], len);
     msg.len = len;
 
@@ -1768,7 +1768,7 @@ static BOOL pdIsAppWindow(NSWindow *window)
     // Windows with no name aren't in the Windows menu
         [self removeWindowsItem:window];
     } else {
-        int itemIndex = [[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
+        NSInteger itemIndex = [[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
 
         if (itemIndex != -1) {
             NSMenuItem *item = [[self windowsMenu] itemAtIndex:itemIndex];
@@ -1786,7 +1786,7 @@ static BOOL pdIsAppWindow(NSWindow *window)
 }
 
 -(void)removeWindowsItem:(NSWindow *)window {
-    int itemIndex = [[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
+    NSInteger itemIndex = [[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
 
     if (itemIndex != -1) {
         [[self windowsMenu] removeItemAtIndex:itemIndex];
@@ -1800,7 +1800,7 @@ static BOOL pdIsAppWindow(NSWindow *window)
 
 -(void)updateWindowsItem:(NSWindow *)window {
    NSMenu *menu=[self windowsMenu];
-   int     itemIndex=[[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
+   NSInteger     itemIndex=[[self windowsMenu] indexOfItemWithTarget:window andAction:@selector(makeKeyAndOrderFront:)];
 
    if(itemIndex!=-1){
     NSMenuItem *item=[menu itemAtIndex:itemIndex];
@@ -2039,7 +2039,7 @@ static void dumpViewTree(NSView *view,int depth){
 }
 
 -(void)_checkForReleasedWindows {
-   int  count=[_windows count];
+   NSInteger  count=[_windows count];
 
    while(--count>=0){
     NSWindow *check=[_windows objectAtIndex:count];
@@ -2065,7 +2065,7 @@ static void dumpViewTree(NSView *view,int depth){
 }
 
 -(void)_checkForTerminate {
-   int  count=[_windows count];
+   NSInteger  count=[_windows count];
 
    // as on macOS an app outlives its last window unless its delegate asks otherwise
    if(![_delegate respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)])
@@ -2186,7 +2186,7 @@ static void dumpViewTree(NSView *view,int depth){
     [self _menuBarActivateWindow:[event window]];
 
    if([event type]==NSKeyDown){
-    unsigned modifierFlags=[event modifierFlags];
+    NSUInteger modifierFlags=[event modifierFlags];
 
     if(modifierFlags&(NSCommandKeyMask|NSAlternateKeyMask))
      if([self _performKeyEquivalent:event])
@@ -2616,7 +2616,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
    NSWindow *window=[values objectForKey:@"NSWindow"];
 
    NSModalSession session=[self beginModalSessionForWindow:window];
-   int result;
+   NSInteger result;
 
    /* waits for the next event with the window server's input in the mode too, a bare run of the
       mode would sleep until some timer fired, forever in a panel with no blinking caret. The bound
@@ -2687,7 +2687,7 @@ static NSApplicationActivationPolicy activationPolicy = NSApplicationActivationP
 }
 
 typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
--(void)endSheet:(NSWindow *)sheet returnCode:(int)returnCode {
+-(void)endSheet:(NSWindow *)sheet returnCode:(NSModalResponse)returnCode {
 
     if ([[NSUserDefaults standardUserDefaults] boolForKey: @"NSRunAllSheetsAsModalPanel"]) {
         NSSheetContext* context = [sheet _sheetContext];
@@ -2702,7 +2702,7 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
 
     } else {
 
-   int count=[_windows count];
+   NSInteger count=[_windows count];
 
    while(--count>=0){
     NSWindow       *check=[_windows objectAtIndex:count];
@@ -2742,14 +2742,14 @@ typedef void (*endfunction_t)(id, SEL, id, NSInteger, void *);
    [_windows makeObjectsPerformSelector:@selector(_flashWindow)];
 }
 
--(int)requestUserAttention:(NSRequestUserAttentionType)attentionType {
+-(NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType {
    [_attentionTimer invalidate];
    _attentionTimer=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(_attentionTimer:) userInfo:nil repeats:YES];
 
    return 0;
 }
 
--(void)cancelUserAttentionRequest:(int)requestNumber {
+-(void)cancelUserAttentionRequest:(NSInteger)requestNumber {
    // requests only bounce the Dock icon, which stops by itself
 }
 
@@ -2928,7 +2928,7 @@ static const char *kQuitNotification="org.puredarwin.appkit.quit";
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect=[[[NSScreen screens] objectAtIndex:0] frame], winRect;
     NSArray *windowsItems = [[self windowsMenu] itemArray];
-    int i, count=[windowsItems count];
+    NSInteger i, count=[windowsItems count];
 
     for (i = 0 ; i < count; ++i) {
         id target = [[windowsItems objectAtIndex:i] target];

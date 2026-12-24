@@ -137,7 +137,7 @@ enum {
 };
 typedef NSUInteger NSWindowSharingType;
 
-typedef int NSSelectionDirection;
+typedef NSUInteger NSSelectionDirection;
 enum {
     NSDirectSelection = 0,
     NSSelectingNext = 1,
@@ -180,7 +180,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 @end
 
 @interface NSWindow : NSResponder {
-    int _number;
+    NSInteger _number;
     //CGLContextObj _cglContext;
     //CAWindowOpenGLContext *_caContext;
     NSDisplay *_display;
@@ -235,8 +235,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
     NSSize _resizeInfo;
 
-    int _cursorRectsDisabled;
-    int _flushDisabled;
+    NSInteger _cursorRectsDisabled;
+    NSInteger _flushDisabled;
 
     BOOL _isOpaque;
     BOOL _isVisible;
@@ -475,7 +475,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (void)setFrameFromString:(NSString *)value;
 - (NSString *)stringWithSavedFrame;
 
-- (int)resizeFlags;
+- (NSEventModifierFlags)resizeFlags;
 - (CGFloat)userSpaceScaleFactor;
 - (CGFloat)backingScaleFactor;
 - (nullable NSResponder *)firstResponder;
@@ -488,7 +488,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 - (NSArray *)drawers;
 
 - (NSInteger)windowNumber;
-- (int)gState;
+- (NSInteger)gState;
 - (nullable NSScreen *)screen;
 - (nullable NSScreen *)deepestScreen;
 - (NSColorSpace *)colorSpace;
@@ -578,7 +578,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndLiveResizeNotification;
 
 - (void)close;
 - (void)center;
-- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo;
+- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo;
 - (void)orderFrontRegardless;
 - (NSInteger)orderedIndex;
 - (void)setOrderedIndex:(NSInteger)index;

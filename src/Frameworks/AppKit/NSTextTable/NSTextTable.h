@@ -8,24 +8,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSTextBlock.h>
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextTableAutomaticLayoutAlgorithm,
     NSTextTableFixedLayoutAlgorithm
 } NSTextTableLayoutAlgorithm;
 
 @interface NSTextTable : NSTextBlock {
-    unsigned _numberOfColumns;
+    NSUInteger _numberOfColumns;
     BOOL _collapsesBorders;
     BOOL _hidesEmptyCells;
     NSTextTableLayoutAlgorithm _layoutAlgorithm;
 }
 
-- (unsigned)numberOfColumns;
+- (NSInteger)numberOfColumns;
 - (BOOL)collapsesBorders;
 - (BOOL)hidesEmptyCells;
 - (NSTextTableLayoutAlgorithm)layoutAlgorithm;
 
-- (void)setNumberOfColumns:(unsigned)numberOfColumns;
+- (void)setNumberOfColumns:(NSInteger)numberOfColumns;
 - (void)setCollapsesBorders:(BOOL)yorn;
 - (void)setHidesEmptyCells:(BOOL)yorn;
 - (void)setLayoutAlgorithm:(NSTextTableLayoutAlgorithm)algorithm;

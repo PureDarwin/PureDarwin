@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSWindow, NSWindowController, NSSavePanel, NSMenuItem, NSFileWrapper, NSPrintOperation, NSPrintInfo, NSPageLayout, NSView;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSChangeDone,
     NSChangeUndone,
     NSChangeCleared,
@@ -20,7 +20,7 @@ typedef enum {
     NSChangeAutosaved,
 } NSDocumentChangeType;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSSaveOperation,
     NSSaveAsOperation,
     NSSaveToOperation,
@@ -35,8 +35,8 @@ typedef enum {
     NSString *_lastComponentOfFileName;
     NSURL *_autosavedContentsFileURL;
     NSPrintInfo *_printInfo;
-    int _changeCount;
-    unsigned _untitledNumber;
+    NSInteger _changeCount;
+    NSUInteger _untitledNumber;
     NSUndoManager *_undoManager;
     BOOL _hasUndoManager;
     NSMutableArray *_activeEditors; // registered via NSEditorRegistration

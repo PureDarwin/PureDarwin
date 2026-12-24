@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSActionCell.h>
 #import <AppKit/NSSliderCell.h>
 
-typedef enum {
+typedef enum : NSUInteger {
     NSRatingLevelIndicatorStyle,
     NSDiscreteCapacityLevelIndicatorStyle,
     NSContinuousCapacityLevelIndicatorStyle,
@@ -22,8 +22,8 @@ typedef enum {
     double _maxValue;
     double _warningValue;
     double _criticalValue;
-    int _numberOfTickMarks;
-    int _numberOfMajorTickMarks;
+    NSInteger _numberOfTickMarks;
+    NSInteger _numberOfMajorTickMarks;
     NSTickMarkPosition _tickMarkPosition;
 }
 
@@ -34,8 +34,8 @@ typedef enum {
 - (double)maxValue;
 - (double)warningValue;
 - (double)criticalValue;
-- (int)numberOfTickMarks;
-- (int)numberOfMajorTickMarks;
+- (NSInteger)numberOfTickMarks;
+- (NSInteger)numberOfMajorTickMarks;
 - (NSTickMarkPosition)tickMarkPosition;
 
 - (void)setLevelIndicatorStyle:(NSLevelIndicatorStyle)style;
@@ -43,12 +43,12 @@ typedef enum {
 - (void)setMaxValue:(double)value;
 - (void)setWarningValue:(double)value;
 - (void)setCriticalValue:(double)value;
-- (void)setNumberOfTickMarks:(int)count;
-- (void)setNumberOfMajorTickMarks:(int)count;
+- (void)setNumberOfTickMarks:(NSInteger)count;
+- (void)setNumberOfMajorTickMarks:(NSInteger)count;
 - (void)setTickMarkPosition:(NSTickMarkPosition)position;
 - (void)setImage:(NSImage *)image;
 
-- (double)tickMarkValueAtIndex:(int)index;
-- (NSRect)rectOfTickMarkAtIndex:(int)index;
+- (double)tickMarkValueAtIndex:(NSInteger)index;
+- (NSRect)rectOfTickMarkAtIndex:(NSInteger)index;
 
 @end

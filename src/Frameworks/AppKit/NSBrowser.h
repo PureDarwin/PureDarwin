@@ -27,11 +27,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     Class _matrixClass;
     Class _cellClass;
     id _cellPrototype;
-    int _numberOfVisibleColumns;
-    int _minColumnWidth;
-    int _firstVisibleColumn;
-    int _maxVisibleColumns;
-    int _selectedColumn;
+    NSInteger _numberOfVisibleColumns;
+    NSInteger _minColumnWidth;
+    NSInteger _firstVisibleColumn;
+    NSInteger _maxVisibleColumns;
+    NSInteger _selectedColumn;
     BOOL _reusesColumns;
     BOOL _hasHorizontalScroller;
     BOOL _separatesColumns;

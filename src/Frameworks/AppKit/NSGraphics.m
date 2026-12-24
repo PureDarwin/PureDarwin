@@ -72,7 +72,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
     NSColorSpaceName name = NSColorSpaceFromDepth(depth);
     if(name == nil)
         return 0;
-    int bps = NSBitsPerSampleFromDepth(depth);
+    NSInteger bps = NSBitsPerSampleFromDepth(depth);
     return bps * NSNumberOfColorComponents(name);
 }
 
@@ -122,7 +122,7 @@ static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op){
    return table[op];
 }
 
-void NSRectClipList(const NSRect *rects, int count) {
+void NSRectClipList(const NSRect *rects, NSInteger count) {
    CGContextRef graphicsPort=NSCurrentGraphicsPort();
 
    CGContextClipToRects(graphicsPort,rects,count);
@@ -135,7 +135,7 @@ void NSRectClip(NSRect rect) {
 }
 
 
-void NSRectFillListWithColors(const NSRect *rects,NSColor **colors,int count) {
+void NSRectFillListWithColors(const NSRect *rects,NSColor **colors,NSInteger count) {
    CGContextRef context=NSCurrentGraphicsPort();
    int i;
 
@@ -151,7 +151,7 @@ void NSRectFillListWithColors(const NSRect *rects,NSColor **colors,int count) {
    CGContextRestoreGState(context);
 }
 
-void NSRectFillListWithGrays(const NSRect *rects,const float *grays,int count) {
+void NSRectFillListWithGrays(const NSRect *rects,const CGFloat *grays,NSInteger count) {
    CGContextRef context=NSCurrentGraphicsPort();
    int        i;
 
@@ -167,7 +167,7 @@ void NSRectFillListWithGrays(const NSRect *rects,const float *grays,int count) {
    CGContextRestoreGState(context);
 }
 
-void NSRectFillList(const NSRect *rects, int count) {
+void NSRectFillList(const NSRect *rects, NSInteger count) {
    CGContextRef context=NSCurrentGraphicsPort();
    CGContextSaveGState(context);
    CGContextSetBlendMode(context,kCGBlendModeNormal);
@@ -195,7 +195,7 @@ void NSEraseRect(NSRect rect) {
    CGContextRestoreGState(context);
 }
 
-void NSRectFillListUsingOperation(const NSRect *rects,int count,NSCompositingOperation operation) {
+void NSRectFillListUsingOperation(const NSRect *rects,NSInteger count,NSCompositingOperation operation) {
    CGContextRef context=NSCurrentGraphicsPort();
    CGContextSaveGState(context);
    CGContextSetBlendMode(context,blendModeForCompositeOp(operation));
@@ -551,7 +551,7 @@ void NSDrawWindowBackground(NSRect rect) {
    NSRectFill(rect);
 }
 
-NSRect NSDrawTiledRects(NSRect bounds,NSRect clip,const NSRectEdge *sides,const float *grays,int count) {
+NSRect NSDrawTiledRects(NSRect bounds,NSRect clip,const NSRectEdge *sides,const CGFloat *grays,NSInteger count) {
    return bounds;
 }
 
@@ -560,7 +560,7 @@ void NSHighlightRect(NSRect rect) {
    CGContextFillRect(NSCurrentGraphicsPort(),rect);
 }
 
-void NSCopyBits(int gState,NSRect rect,NSPoint point) {
+void NSCopyBits(NSInteger gState,NSRect rect,NSPoint point) {
    CGContextCopyBits(NSCurrentGraphicsPort(),rect,point,gState);
 }
 

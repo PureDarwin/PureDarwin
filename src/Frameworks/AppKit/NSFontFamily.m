@@ -37,7 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 +(NSArray *)allFontFamilyNames {
    NSMutableArray *result=[NSMutableArray new];
    NSArray        *families=[self fontFamilies];
-   int             i,count=[families count];
+   NSInteger             i,count=[families count];
 
    for(i=0;i<count;i++)
     [result addObject:[[families objectAtIndex:i] name]];
@@ -57,7 +57,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSEnumerator *next=[allNames objectEnumerator];
    NSString     *name;
    NSArray      *families;
-   int           i,count;
+   NSInteger           i,count;
 
    while((name=[next nextObject])!=nil)
     [NSFontFamily addFontFamily:[[[NSFontFamily alloc] initWithName:name] autorelease]];
@@ -97,7 +97,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSFontFamily *)fontFamilyWithName:(NSString *)name {
    NSArray *families=[self fontFamilies];
-   int      i,count=[families count];
+   NSInteger      i,count=[families count];
 
    for(i=0;i<count;i++){
     NSFontFamily *check=[families objectAtIndex:i];
@@ -120,7 +120,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSFontFamily *)fontFamilyWithTypefaceName:(NSString *)name {
    NSArray *families=[self fontFamilies];
-   int      i,count=[families count];
+   NSInteger      i,count=[families count];
 
    for(i=0;i<count;i++){
     NSFontFamily   *check=[families objectAtIndex:i];
@@ -141,7 +141,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSFontTypeface *)_listedTypefaceWithName:(NSString *)name {
    NSArray *families=[self fontFamilies];
-   int      i,count=[families count];
+   NSInteger      i,count=[families count];
 
    for(i=0;i<count;i++){
     NSFontFamily   *check=[families objectAtIndex:i];
@@ -171,7 +171,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSFontTypeface *)typefaceWithName:(NSString *)name {
-   int i,count=[_typefaces count];
+   NSInteger i,count=[_typefaces count];
 
    for(i=0;i<count;i++){
     NSFontTypeface *typeface=[_typefaces objectAtIndex:i];
@@ -184,7 +184,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSFontTypeface *)typefaceWithTraits:(NSFontTraitMask)traits {
-   int i,count=[_typefaces count];
+   NSInteger i,count=[_typefaces count];
 
    for(i=0;i<count;i++){
     NSFontTypeface *typeface=[_typefaces objectAtIndex:i];

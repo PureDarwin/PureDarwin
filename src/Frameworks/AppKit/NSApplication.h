@@ -86,24 +86,24 @@ enum {
 };
 
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTerminateCancel,
     NSTerminateNow,
     NSTerminateLater,
 } NSApplicationTerminateReply;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSCriticalRequest,
     NSInformationalRequest,
 } NSRequestUserAttentionType;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSApplicationDelegateReplySuccess,
     NSApplicationDelegateReplyCancel,
     NSApplicationDelegateReplyFailure,
 } NSApplicationDelegateReply;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSPrintingCancelled,
     NSPrintingSuccess,
     NSPrintingReplyLater,
@@ -235,8 +235,8 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) {
 
 - (void)reportException:(NSException *)exception;
 
-- (int)requestUserAttention:(NSRequestUserAttentionType)attentionType;
-- (void)cancelUserAttentionRequest:(int)requestNumber;
+- (NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType;
+- (void)cancelUserAttentionRequest:(NSInteger)requestNumber;
 
 - (void)runPageLayout:(id)sender;
 - (void)orderFrontColorPanel:(id)sender;

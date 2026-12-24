@@ -48,7 +48,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)redo:sender;
 - (BOOL)validateMenuItem:(NSMenuItem *)item;
 - (void)dirtyRect:(NSRect)rect;
-- (int)_resizeEdgesAtPoint:(NSPoint)point;
+- (NSInteger)_resizeEdgesAtPoint:(NSPoint)point;
 
 // adds a changed area, in window coordinates, to what the next flush tells the window server
 -(void)_addDamage:(NSRect)rect;

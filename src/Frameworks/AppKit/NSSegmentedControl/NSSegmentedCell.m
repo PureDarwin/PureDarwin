@@ -112,7 +112,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSInteger)selectedSegment {
 
    if(_selectedSegment==NSNotFound) {
-      int i,count=[_segments count];
+      NSInteger i,count=[_segments count];
 
       for(i=0;i<count;i++)
          if([[_segments objectAtIndex:i] isSelected])
@@ -127,7 +127,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setSegmentCount:(NSInteger)count {
-   int currentCount = [_segments count];
+   NSInteger currentCount = [_segments count];
    if (count == currentCount) return;
    if (count > currentCount) {
       while ([_segments count] < count) {
@@ -186,7 +186,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)selectSegmentWithTag:(NSInteger)tag {
-   int i,count=[_segments count];
+   NSInteger i,count=[_segments count];
    for(i=0;i<count;i++)
     if([[_segments objectAtIndex:i] tag]==tag){
        [self setSelectedSegment:i];
@@ -292,7 +292,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // the drawn widths, the outer two include the track's inset so hit testing can walk them from the frame's edge
 -(void)_layoutSegmentsInWidth:(CGFloat)frameWidth {
-   int i,count=[_segments count];
+   NSInteger i,count=[_segments count];
    CGFloat natural=0,extra;
 
    if (!_segmentComputedWidths)
@@ -374,7 +374,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    PD_TRACE(@"NSSegmentedCell count=%d style=%d selected=%d frame=%@ flipped=%d %@ controlView=%@",(int)[self segmentCount],(int)[self segmentStyle],(int)[self selectedSegment],
             NSStringFromRect(cellFrame),PDContextIsFlipped(),PDTraceAppearance(controlView),controlView ? NSStringFromClass([controlView class]) : @"nil");
    PDDrawContext c=PDCurrentDrawContext(controlView);
-   int i=0, count=[self segmentCount];
+   NSInteger i=0, count=[self segmentCount];
    NSRect track=PDRectFromTop(NSInsetRect(cellFrame,2,0),c.flipped,floor((cellFrame.size.height-24)/2)+1,22);
    CGFloat x=NSMinX(cellFrame);
    NSInteger selected=NSNotFound;
@@ -423,7 +423,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)_segmentForPoint:(NSPoint)point {
-   int i=0, count=[self segmentCount];
+   NSInteger i=0, count=[self segmentCount];
    NSRect segmentFrame=_lastDrawRect;
    if (segmentFrame.size.height <= 0.0)
     segmentFrame.size.height = 100;
@@ -465,7 +465,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(![trackingItem isEnabled])
       return YES;
 
-   int currentSegmentIdx=[self _segmentForPoint:currentPoint];
+   NSInteger currentSegmentIdx=[self _segmentForPoint:currentPoint];
 
    // change segments state depending on if inside or outside
    if(currentSegmentIdx==_firstTrackingSegmentIndex)  // we're inside, so switch state relative to initial state

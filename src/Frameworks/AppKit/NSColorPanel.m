@@ -108,7 +108,7 @@ static NSUInteger    _pickerMask=0;
                                      [NSColorPickerColorList class],
 #endif
                                     nil];
-    unsigned i,count=[colorPickersClassArray count];
+    NSUInteger i,count=[colorPickersClassArray count];
 
     [colorWell setBordered:NO];
 
@@ -172,7 +172,7 @@ static NSUInteger    _pickerMask=0;
 
 - (NSColorPicker*)_selectedColorPicker
 {
-    int index = [colorPickersMatrix selectedTag];
+    NSInteger index = [colorPickersMatrix selectedTag];
     NSColorPicker *picker = [_colorPickers objectAtIndex: index];
     return picker;
 }

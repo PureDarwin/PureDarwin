@@ -95,7 +95,7 @@ static NSMutableDictionary* sSounds = nil;
 
 -(NSString *)pathForSoundResource:(NSString *)name {
    NSArray *types=[NSSound soundUnfilteredFileTypes];
-   int      i,count=[types count];
+   NSInteger      i,count=[types count];
 
    for(i=0;i<count;i++){
     NSString *type=[types objectAtIndex:i];

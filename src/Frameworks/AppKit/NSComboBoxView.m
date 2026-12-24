@@ -48,7 +48,7 @@ enum {
    _font=[font retain];
 }
 
--(void)setSelectedIndex:(int)index {
+-(void)setSelectedIndex:(NSInteger)index {
    _selectedIndex = index;
 }
 
@@ -66,7 +66,7 @@ enum {
 }
 
 -(NSSize)sizeForContents {
-   int           count=[_objects count];
+   NSInteger           count=[_objects count];
    NSSize        result=NSMakeSize([self bounds].size.width,0);
 
    result.height+=count*_cellSize.height;
@@ -74,8 +74,8 @@ enum {
    return result;
 }
 
--(unsigned)itemIndexForPoint:(NSPoint)point {
-   unsigned result;
+-(NSUInteger)itemIndexForPoint:(NSPoint)point {
+   NSUInteger result;
 
    result=floor(point.y/_cellSize.height);
 
@@ -85,7 +85,7 @@ enum {
    return result;
 }
 
--(NSRect)rectForItemAtIndex:(unsigned)index {
+-(NSRect)rectForItemAtIndex:(NSUInteger)index {
    NSRect result=NSMakeRect(0,0,_cellSize.width,_cellSize.height);
 
    result.origin.y+=index*_cellSize.height;
@@ -93,7 +93,7 @@ enum {
    return result;
 }
 
--(void)drawItemAtIndex:(unsigned)index {
+-(void)drawItemAtIndex:(NSUInteger)index {
    id            item=[_objects objectAtIndex:index];
    NSDictionary *attributes;
 
@@ -125,7 +125,7 @@ enum {
 }
 
 -(void)drawRect:(NSRect)rect {
-   int i,count=[_objects count];
+   NSInteger i,count=[_objects count];
 
    [[NSColor textBackgroundColor] setFill];
    NSRectFill([self bounds]);
@@ -140,7 +140,7 @@ enum {
 }
 
 #if 0
--(int)runTrackingWithEvent:(NSEvent *)event {
+-(NSInteger)runTrackingWithEvent:(NSEvent *)event {
    enum {
     STATE_FIRSTMOUSEDOWN,
     STATE_MOUSEDOWN,
@@ -205,7 +205,7 @@ enum {
 #endif
 
 // DWY: trying to do keyboard navigation with as little impact on the rest of the code as possible...
--(int)runTrackingWithEvent:(NSEvent *)event {
+-(NSInteger)runTrackingWithEvent:(NSEvent *)event {
    enum {
     STATE_FIRSTMOUSEDOWN,
     STATE_MOUSEDOWN,
@@ -213,7 +213,7 @@ enum {
     STATE_EXIT
    } state=STATE_FIRSTMOUSEDOWN;
    NSPoint firstLocation,point=[event locationInWindow];
-   unsigned initialSelectedIndex = _selectedIndex;
+   NSUInteger initialSelectedIndex = _selectedIndex;
 
 
 // point comes in on controls window
@@ -229,12 +229,12 @@ enum {
 	BOOL cancelled = NO;
     	
    do {
-    unsigned index=[self itemIndexForPoint:point];
+    NSUInteger index=[self itemIndexForPoint:point];
     NSRect   screenVisible;
 
     if(index!=NSNotFound && _keyboardUIState == KEYBOARD_INACTIVE){
      if(_selectedIndex!=index){
-      unsigned previous=_selectedIndex;
+      NSUInteger previous=_selectedIndex;
 
       _selectedIndex=index;
 
@@ -325,7 +325,7 @@ enum {
 }
 
 - (void)moveUp:(id)sender {
-    int previous = _selectedIndex;
+    NSInteger previous = _selectedIndex;
     
     _selectedIndex--;
     if ((int)_selectedIndex < 0)
@@ -338,7 +338,7 @@ enum {
 }
 
 - (void)moveDown:(id)sender {
-    int previous = _selectedIndex;
+    NSInteger previous = _selectedIndex;
     
     _selectedIndex++;
     if (_selectedIndex >= [_objects count])

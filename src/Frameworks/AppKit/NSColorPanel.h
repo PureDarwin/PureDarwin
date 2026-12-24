@@ -55,7 +55,7 @@ APPKIT_EXPORT NSString *const NSColorPanelColorDidChangeNotification;
 
     BOOL _showsAlpha;
     BOOL _continuous;
-    int _mode;
+    NSInteger _mode;
     NSMutableArray *_colorPickers;
     id _target;
     SEL _action;

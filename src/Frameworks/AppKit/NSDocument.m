@@ -381,7 +381,7 @@ static int untitled_document_number = 0;
 }
 
 -(void)updateChangeCount:(NSDocumentChangeType)changeType {
-   int count=[_windowControllers count];
+   NSInteger count=[_windowControllers count];
 
    switch(changeType){
     case NSChangeDone:
@@ -554,7 +554,7 @@ static int untitled_document_number = 0;
 
    if(operation==NSSaveToOperation){
     NSMutableArray *filtered=[NSMutableArray array];
-    int             i,count=[result count];
+    NSInteger             i,count=[result count];
 
     for(i=0;i<count;i++){
      NSString *check=[result objectAtIndex:i];
@@ -611,7 +611,7 @@ static int untitled_document_number = 0;
         return;
     }
 
-    int saveResult;
+    NSInteger saveResult;
     if (_fileURL) {
         // Suggest saving alongside the original file
         saveResult = [savePanel runModalForDirectory:[path stringByDeletingLastPathComponent]
@@ -682,7 +682,7 @@ static int untitled_document_number = 0;
       NSDate * dateModified = [attributes objectForKey:NSFileModificationDate];
       if (attributes != nil && ![dateModified isEqualToDate:_fileModificationDate])
         {
-          int result = NSRunAlertPanel([self displayName],
+          NSInteger result = NSRunAlertPanel([self displayName],
                                        NSLocalizedStringFromTableInBundle(@"Another user or process has changed this document's file on disk.\n\nIf you save now, those changes will be lost. Save anyway?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                        NSLocalizedStringFromTableInBundle(@"Don't Save", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                        NSLocalizedStringFromTableInBundle(@"Save", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
@@ -782,7 +782,7 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo delegate:delegate didRunSelector:(SEL)selector contextInfo:(void *)info {
-    int button = [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
+    NSInteger button = [[NSPageLayout pageLayout] runModalWithPrintInfo:printInfo];
     if ([delegate respondsToSelector:selector]) {
         // Tell delegate if the print info was updated.
         void (*delegateMethod)(id, SEL, id, BOOL, void *);
@@ -818,7 +818,7 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)close {
-   int count=[_windowControllers count];
+   NSInteger count=[_windowControllers count];
 
    while(--count>=0)
     [[_windowControllers objectAtIndex:count] close];
@@ -834,7 +834,7 @@ forSaveOperation:(NSSaveOperationType)operation
       NSString * fileName = [self fileName];
       if (fileName == nil)
         fileName = [self displayName];
-      int result = NSRunAlertPanel([[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"],
+      NSInteger result = NSRunAlertPanel([[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"],
                                    NSLocalizedStringFromTableInBundle(@"Save changes to %@?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                    NSLocalizedStringFromTableInBundle(@"Yes", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                    NSLocalizedStringFromTableInBundle(@"No", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
@@ -893,7 +893,7 @@ forSaveOperation:(NSSaveOperationType)operation
 
 
 -(void)revertDocumentToSaved:sender {
-   int result=NSRunAlertPanel(nil,
+   NSInteger result = NSRunAlertPanel(nil,
                               NSLocalizedStringFromTableInBundle(@"%@ has been edited. Are you sure you want to undo changes?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                               NSLocalizedStringFromTableInBundle(@"Revert", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                               NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
@@ -1177,7 +1177,7 @@ forSaveOperation:(NSSaveOperationType)operation
    return YES;
 }
 
--(void)_setUntitledNumber:(int)number {
+-(void)_setUntitledNumber:(NSInteger)number {
    _untitledNumber=number;
 }
 
@@ -1212,7 +1212,7 @@ forSaveOperation:(NSSaveOperationType)operation
     if(![self isDocumentEdited])
      return YES;
     else {
-     int result=NSRunAlertPanel(nil,
+     NSInteger result = NSRunAlertPanel(nil,
                                 NSLocalizedStringFromTableInBundle(@"Save changes to %@?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                 NSLocalizedStringFromTableInBundle(@"Yes", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"No", nil, [NSBundle bundleForClass: [NSDocument class]], @""), NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
                                 [self displayName]);
@@ -1239,7 +1239,7 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)didEndShouldCloseSheet:(NSWindow *)sheet
-        returnCode:(int)returnCode
+        returnCode:(NSInteger)returnCode
         contextInfo:(void *)contextInfo {
    NSWindow *window=(NSWindow *)contextInfo;
 

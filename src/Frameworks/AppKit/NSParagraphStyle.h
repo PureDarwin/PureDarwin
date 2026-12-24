@@ -23,7 +23,7 @@ typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
     float _paragraphSpacingBefore;
     NSArray *_textBlocks;
     NSArray *_textLists;
-    int _headerLevel;
+    NSInteger _headerLevel;
     float _firstLineHeadIndent;
     float _headIndent;
     float _tailIndent;
@@ -49,7 +49,7 @@ typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
 - (NSArray *)textBlocks;
 - (NSArray *)textLists;
 
-- (int)headerLevel;
+- (NSInteger)headerLevel;
 
 - (CGFloat)firstLineHeadIndent;
 - (CGFloat)headIndent;
@@ -66,8 +66,8 @@ typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
 - (CGFloat)defaultTabInterval;
 - (NSArray *)tabStops;
 
-- (CGFloat)hyphenationFactor;
-- (CGFloat)tighteningFactorForTruncation;
+- (float)hyphenationFactor;
+- (float)tighteningFactorForTruncation;
 
 @end
 

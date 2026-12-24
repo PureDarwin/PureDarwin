@@ -277,7 +277,7 @@ static CGFloat KTKern(FT_Face face, CGFloat size, CGGlyph first, CGGlyph second)
    return self;
 }
 
--(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
+-(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(NSUInteger)length {
    FT_Face face=[(id)_font face];
 
    int i;
@@ -293,7 +293,7 @@ static CGFloat KTKern(FT_Face face, CGFloat size, CGGlyph first, CGGlyph second)
    }
 }
 
--(void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count {
+-(void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(NSUInteger)count {
    FT_Face face=[(id)_font face];
 
    int i;

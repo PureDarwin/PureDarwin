@@ -299,7 +299,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 }
 
--(BOOL)setSelectionIndex:(unsigned)index
+-(BOOL)setSelectionIndex:(NSUInteger)index
 {
 	return [self setSelectionIndexes:[NSIndexSet indexSetWithIndex:index]];
 }
@@ -380,9 +380,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSMutableIndexSet*)_indexesOfArrangedObjects:(NSArray*)objects
 {
 	id set=[NSMutableIndexSet indexSet];
-	int i, count=[objects count];
+	NSInteger i, count=[objects count];
 	for(i=0; i<[objects count]; i++) {
-		unsigned idx=[[self arrangedObjects] indexOfObject:[objects objectAtIndex:i]];
+		NSUInteger idx=[[self arrangedObjects] indexOfObject:[objects objectAtIndex:i]];
 		if(idx!=NSNotFound) {
 			[set addIndex:idx];
 		}
@@ -516,7 +516,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 }
 
--(void)insertObject:object atArrangedObjectIndex:(unsigned)index
+-(void)insertObject:object atArrangedObjectIndex:(NSUInteger)index
 {
 	if(_flags.clearsFilterPredicateOnInsertion) {
 		[self setFilterPredicate:nil];
@@ -570,7 +570,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 }
 
--(void)removeObjectAtArrangedObjectIndex:(unsigned)index
+-(void)removeObjectAtArrangedObjectIndex:(NSUInteger)index
 {
 	[self removeSelectionIndexes: [NSIndexSet indexSetWithIndex: index]];
 	

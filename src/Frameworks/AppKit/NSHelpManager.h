@@ -29,7 +29,7 @@ APPKIT_EXPORT NSString *const NSContextHelpModeDidDeactivateNotification;
 - (void)setContextHelp:(NSAttributedString *)text forObject:object;
 - (void)removeContextHelpForObject:object;
 
-- (void)showContextHelpForObject:object locationHint:(NSPoint)hintPoint;
+- (BOOL)showContextHelpForObject:object locationHint:(NSPoint)hintPoint;
 
 - (void)findString:(NSString *)string inBook:(NSString *)bookName;
 - (void)openHelpAnchor:(NSString *)anchor inBook:(NSString *)bookName;

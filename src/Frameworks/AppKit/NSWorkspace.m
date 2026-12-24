@@ -447,7 +447,7 @@ static NSImage *pdFolderIcon(NSString *path) {
    /* no drag animation */
 }
 
--(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag {
+-(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag {
    NSFileManager *manager=[NSFileManager defaultManager];
    BOOL ok=YES;
 
@@ -800,7 +800,7 @@ static BOOL argonMountForPath(const char *path, char *source, size_t sourceSize,
    /* single-application session */
 }
 
--(int)extendPowerOffBy:(int)milliseconds {
+-(NSInteger)extendPowerOffBy:(NSInteger)milliseconds {
    return 0;
 }
 

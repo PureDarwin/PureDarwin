@@ -15,8 +15,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSSegmentStyle _style;
     NSSegmentSwitchTracking _trackingMode;
     NSRect _lastDrawRect;
-    int _selectedSegment;
-    int _firstTrackingSegmentIndex;
+    NSInteger _selectedSegment;
+    NSInteger _firstTrackingSegmentIndex;
     BOOL _firstTrackingSegmentInitialState;
 }
 

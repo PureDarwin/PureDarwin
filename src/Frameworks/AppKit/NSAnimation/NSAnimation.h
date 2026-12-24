@@ -11,14 +11,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSMutableArray, NSArray, NSTimer;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSAnimationEaseInOut,
     NSAnimationEaseIn,
     NSAnimationEaseOut,
     NSAnimationLinear,
 } NSAnimationCurve;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSAnimationBlocking,
     NSAnimationNonblocking,
     NSAnimationNonblockingThreaded

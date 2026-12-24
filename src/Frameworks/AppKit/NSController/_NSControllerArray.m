@@ -75,7 +75,7 @@
 -(void)removeObserver:(id)observer forKeyPath:(NSString*)keyPath {
    // find the proxy again
    _NSObservationProxy *proxy=[[_NSObservationProxy alloc] initWithKeyPath:keyPath observer:observer object:self];
-   int idx=[_observationProxies indexOfObject:proxy];
+   NSInteger idx=[_observationProxies indexOfObject:proxy];
    [proxy release];
    proxy=[[[_observationProxies objectAtIndex:idx] retain] autorelease];
    [_observationProxies removeObjectAtIndex:idx];

@@ -28,7 +28,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     static NSKeyboardBindingManager *firstKeyBindingManager = nil;
     if (firstKeyBindingManager == nil) {
         NSArray *paths = [self keyBindingPaths];
-        int i, count = [paths count];
+        NSInteger i, count = [paths count];
 
         for (i = 0; i < count; ++i) {
             NSString *path = [paths objectAtIndex:i];
@@ -54,8 +54,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // unless the keybinding dictionary becomes *huge*, I can't see this being too much of a performance hit,
 // especially since this is only done once.
 // ...of course you could feed this implementation stuff like "controlQQQQ", but why would you do that?
-+ (unsigned)modifierMaskWithKeyComponents:(NSArray *)components {
-    int i, count = [components count];
++ (NSUInteger)modifierMaskWithKeyComponents:(NSArray *)components {
+    NSInteger i, count = [components count];
     unsigned mask = 0;
 
     for (i = 0; i < count; ++i) {
@@ -82,7 +82,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSArray *)keyBindingsFromDictionary:(NSDictionary *)dict {
     NSArray *allKeys = [dict allKeys];
     NSMutableArray *keyBindings = [NSMutableArray array];
-    int i, count = [allKeys count];
+    NSInteger i, count = [allKeys count];
 
     for (i = 0; i < count; ++i) {
         NSKeyboardBinding *keyBinding;
@@ -90,7 +90,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         id value = [dict objectForKey:key];
         NSMutableArray *keyComponents = [[[key componentsSeparatedByString:@","] mutableCopy] autorelease];
         unsigned short hexCode;
-        unsigned modifierMask = 0,hexInt=0;
+        NSUInteger modifierMask = 0;
+        unsigned hexInt = 0;
         NSScanner *scanner = [NSScanner scannerWithString:[keyComponents lastObject]];
 
         [scanner scanHexInt:&hexInt];
@@ -143,8 +144,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _nextKeyBindingManager;
 }
 
-- (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierFlags:(unsigned)flags {
-    int i, count = [_keyBindings count];
+- (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierFlags:(NSUInteger)flags {
+    NSInteger i, count = [_keyBindings count];
 
     // only the four modifiers take part, as on macOS where arrows also carry function and keypad bits
     flags&=NSShiftKeyMask|NSControlKeyMask|NSAlternateKeyMask|NSCommandKeyMask;

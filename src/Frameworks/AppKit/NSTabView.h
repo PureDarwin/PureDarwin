@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NS_ASSUME_NONNULL_BEGIN
 
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTopTabsBezelBorder,
     NSLeftTabsBezelBorder,
     NSBottomTabsBezelBorder,
@@ -51,20 +51,20 @@ typedef enum {
 - (void)setDrawsBackground:(BOOL)flag;
 - (void)setAllowsTruncatedLabels:(BOOL)flag;
 
-- (int)numberOfTabViewItems;
+- (NSInteger)numberOfTabViewItems;
 - (NSArray<NSTabViewItem *> *)tabViewItems;
-- (NSTabViewItem *)tabViewItemAtIndex:(int)index;
+- (NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index;
 - (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)point;
-- (int)indexOfTabViewItem:(NSTabViewItem *)item;
-- (int)indexOfTabViewItemWithIdentifier:(id)identifier;
+- (NSInteger)indexOfTabViewItem:(NSTabViewItem *)item;
+- (NSInteger)indexOfTabViewItemWithIdentifier:(id)identifier;
 
 - (void)addTabViewItem:(NSTabViewItem *)item;
 - (void)removeTabViewItem:(NSTabViewItem *)item;
-- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(int)index;
+- (void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index;
 
 - (NSTabViewItem *)selectedTabViewItem;
 - (void)selectTabViewItem:(NSTabViewItem *)item;
-- (void)selectTabViewItemAtIndex:(int)index;
+- (void)selectTabViewItemAtIndex:(NSInteger)index;
 - (void)selectTabViewItemWithIdentifier:(id)identifier;
 - (void)selectFirstTabViewItem:(id)sender;
 - (void)selectLastTabViewItem:(id)sender;

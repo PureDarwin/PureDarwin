@@ -53,8 +53,9 @@ static BOOL _isContextHelpModeActive=NO;
    NSMapRemove(_objectToText,object);
 }
 
--(void)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
-   NSUnimplementedMethod();
+-(BOOL)showContextHelpForObject:object locationHint:(NSPoint)hintPoint {
+   // no help is ever attached to an object here
+   return NO;
 }
 
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {

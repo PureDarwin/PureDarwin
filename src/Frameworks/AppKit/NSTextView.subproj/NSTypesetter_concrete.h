@@ -15,10 +15,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSTypesetter_concrete : NSTypesetter {
     IMP _layoutNextFragment;
 
-    unsigned _nextGlyphLocation;
-    unsigned _numberOfGlyphs;
+    NSUInteger _nextGlyphLocation;
+    NSUInteger _numberOfGlyphs;
     NSRange _glyphCacheRange;
-    unsigned _glyphCacheCapacity;
+    NSUInteger _glyphCacheCapacity;
     NSGlyph *_glyphCache;
     unichar *_characterCache;
 

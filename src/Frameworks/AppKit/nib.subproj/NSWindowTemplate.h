@@ -16,11 +16,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSSize _minSize;
     NSRect _screenRect;
     id _viewClass;
-    unsigned _wtFlags;
-    int _windowBacking;
+    NSUInteger _wtFlags;
+    NSInteger _windowBacking;
     NSString *_windowClass;
     NSRect _windowRect;
-    int _windowStyleMask;
+    NSInteger _windowStyleMask;
     NSString *_windowTitle;
     NSView *_windowView;
     NSString *_windowAutosave;

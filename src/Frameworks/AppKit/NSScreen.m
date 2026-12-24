@@ -121,7 +121,7 @@ NSString * const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceD
     NSScreen *result = [screens objectAtIndex:0];
     for(size_t i = 1; i < [screens count]; i++) {
         NSScreen *s = [screens objectAtIndex:i];
-        int bpp = NSBitsPerPixelFromDepth([s depth]);
+        NSInteger bpp = NSBitsPerPixelFromDepth([s depth]);
         if(bpp > NSBitsPerPixelFromDepth([result depth]))
             result = s;
     }

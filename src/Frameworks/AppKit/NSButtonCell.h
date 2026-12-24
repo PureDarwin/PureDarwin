@@ -22,7 +22,7 @@ enum {
     NSChangeBackgroundCellMask = 0x08,
 };
 
-typedef enum {
+typedef enum : NSUInteger {
     NSMomentaryLightButton = 0,
     NSPushOnPushOffButton = 1,
     NSToggleButton = 2,
@@ -45,7 +45,7 @@ typedef enum {
     NSMomentaryLight = 7
 } NSButtonType;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSRoundedBezelStyle = 1,
     NSRegularSquareBezelStyle = 2,
     NSThickSquareBezelStyle = 3,
@@ -94,14 +94,14 @@ typedef enum {
     NSImage *_normalImage;
     NSString *_alternateTitle;
     NSImage *_alternateImage;
-    int _imagePosition;
+    NSInteger _imagePosition;
     unsigned _highlightsBy : 4;
     unsigned _showsStateBy : 4;
     NSBezelStyle _bezelStyle;
     BOOL _isTransparent;
     BOOL _imageDimsWhenDisabled;
     NSString *_keyEquivalent;
-    unsigned _keyEquivalentModifierMask;
+    NSUInteger _keyEquivalentModifierMask;
     BOOL _showsBorderOnlyWhileMouseInside;
     NSSound *_sound;
     NSGradientType _gradientType;
@@ -119,10 +119,10 @@ typedef enum {
 - (NSImage *)alternateImage;
 - (NSAttributedString *)attributedTitle;
 - (NSAttributedString *)attributedAlternateTitle;
-- (int)highlightsBy;
-- (int)showsStateBy;
+- (NSUInteger)highlightsBy;
+- (NSUInteger)showsStateBy;
 - (BOOL)imageDimsWhenDisabled;
-- (unsigned)keyEquivalentModifierMask;
+- (NSEventModifierFlags)keyEquivalentModifierMask;
 - (NSBezelStyle)bezelStyle;
 - (BOOL)showsBorderOnlyWhileMouseInside;
 - (NSSound *)sound;
@@ -141,10 +141,10 @@ typedef enum {
 - (void)setAlternateImage:(NSImage *)image;
 - (void)setAttributedTitle:(NSAttributedString *)title;
 - (void)setAttributedAlternateTitle:(NSAttributedString *)title;
-- (void)setHighlightsBy:(int)type;
-- (void)setShowsStateBy:(int)type;
+- (void)setHighlightsBy:(NSUInteger)type;
+- (void)setShowsStateBy:(NSUInteger)type;
 - (void)setImageDimsWhenDisabled:(BOOL)flag;
-- (void)setKeyEquivalentModifierMask:(unsigned)mask;
+- (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)mask;
 - (void)setBezelStyle:(NSBezelStyle)bezelStyle;
 - (void)setButtonType:(NSButtonType)buttonType;
 - (void)setShowsBorderOnlyWhileMouseInside:(BOOL)show;
@@ -154,7 +154,7 @@ typedef enum {
 - (void)setImageScaling:(NSImageScaling)value;
 - (void)setKeyEquivalentFont:(NSFont *)value;
 - (void)setKeyEquivalentFont:(NSString *)value size:(CGFloat)size;
-- (void)setPeriodicDelay:(CGFloat)delay interval:(CGFloat)interval;
+- (void)setPeriodicDelay:(float)delay interval:(float)interval;
 
 - (void)performClick:(id)sender;
 

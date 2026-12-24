@@ -21,7 +21,7 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
     NSScrollerKnobStyleLight = 2,
 };
 
-typedef enum {
+typedef enum : NSUInteger {
     NSScrollerNoPart = 0,
     NSScrollerIncrementLine,
     NSScrollerDecrementLine,

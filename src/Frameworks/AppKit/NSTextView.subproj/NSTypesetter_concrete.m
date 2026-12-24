@@ -62,8 +62,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
-static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,unsigned location) {
-   unsigned length=MIN(self->_glyphCacheCapacity,NSMaxRange(self->_attributesGlyphRange)-location);
+static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,NSUInteger location) {
+   NSUInteger length=MIN(self->_glyphCacheCapacity,NSMaxRange(self->_attributesGlyphRange)-location);
 
    self->_glyphCacheRange=NSMakeRange(location,length);
 
@@ -163,7 +163,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                 }
         }
 
-        unsigned glyphIndex = 0;
+        NSUInteger glyphIndex = 0;
     NSRange  fragmentRange=NSMakeRange(_nextGlyphLocation,0);
         float    fragmentWidth=0;
 
@@ -524,7 +524,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
         NSLog(@"done with a line");
 #endif
                 // We're done with a line - fix the fragment rects for its
-                int   i,count=[_glyphRangesInLine count];
+                NSInteger   i,count=[_glyphRangesInLine count];
                 float alignmentDelta=0;
 
         // First, we need to reorder the fragments according to the bidi algo
@@ -758,7 +758,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 #endif
 
    NSFont  *nextFont;
-   unsigned characterIndex=_nextGlyphLocation; // FIX
+   NSUInteger characterIndex=_nextGlyphLocation; // FIX
    NSGlyph  spaceGlyph;
    unichar  space=' ';
    _attributes=[_attributedString attributesAtIndex:characterIndex effectiveRange:&_attributesRange];
@@ -789,7 +789,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
         // We'll create a new fragment everytime the bidi level switches direction
         _currentBidiLevel = levels[characterIndex - range.location];
 
-        int max = MIN(NSMaxRange(range), NSMaxRange(_attributesRange));
+        NSInteger max = MIN(NSMaxRange(range), NSMaxRange(_attributesRange));
 
         for (int i = characterIndex + 1; i < max; ++i) {
             if ((levels[i - range.location]&1) != (_currentBidiLevel&1)) {
@@ -951,12 +951,12 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
    _layoutManager=nil;
 }
 
--(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(unsigned int)characterIndex
+-(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex
 {
     NSUnimplementedMethod();
 }
 
--(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(NSUInteger)glyphIndex;
+-(void)setIntAttribute:(NSInteger)intAttribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)glyphIndex;
 {
     NSUnimplementedMethod();
 }
@@ -974,7 +974,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 #define DEBUG_GETGLYPHSINRANGE 0
 #endif
 
-    unsigned result  = 0;
+    NSUInteger result  = 0;
     if (glyphs) {
         result = [_layoutManager getGlyphs:glyphs range:glyphRange];
     }
@@ -1042,7 +1042,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
         bzero(_bidiLevels, _bidiLevelsCapacity);
     }
     if (_bidiLevelsCapacity < NSMaxRange(glyphRange)) {
-        int newBidiLevelsCapacity = MAX(_bidiLevelsCapacity*2, NSMaxRange(glyphRange));
+        NSInteger newBidiLevelsCapacity = MAX(_bidiLevelsCapacity*2, NSMaxRange(glyphRange));
         _bidiLevels = (uint8_t *)NSZoneRealloc([self zone], _bidiLevels, newBidiLevelsCapacity * sizeof(uint8_t));
         // Anything new is left-to-right by default
         bzero(_bidiLevels + _bidiLevelsCapacity, newBidiLevelsCapacity - _bidiLevelsCapacity);

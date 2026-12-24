@@ -70,7 +70,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSArray *)URLsFromRunningOpenPanel;
 
 - (NSArray *)recentDocumentURLs;
-- (unsigned)maximumRecentDocumentCount;
+- (NSUInteger)maximumRecentDocumentCount;
 - (void)noteNewRecentDocumentURL:(NSURL *)url;
 - (void)noteNewRecentDocument:(NSDocument *)document;
 - (void)clearRecentDocuments:sender;

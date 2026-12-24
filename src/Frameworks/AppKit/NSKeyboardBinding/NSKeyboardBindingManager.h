@@ -29,6 +29,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setNextKeyBindingManager:(NSKeyboardBindingManager *)manager;
 - (NSKeyboardBindingManager *)nextKeyBindingManager;
 
-- (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierFlags:(unsigned)flags;
+- (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierFlags:(NSUInteger)flags;
 
 @end

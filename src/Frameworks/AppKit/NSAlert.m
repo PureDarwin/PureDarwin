@@ -80,7 +80,7 @@ extern NSImage *PDCautionBadge(void);
 
    [result setMessageText:[error localizedDescription]];
    [result setInformativeText:[error localizedRecoverySuggestion]];
-   int i,count=[titles count];
+   NSInteger i,count=[titles count];
    for(i=0;i<count;i++)
     [result addButtonWithTitle:[titles objectAtIndex:i]];
 
@@ -282,7 +282,7 @@ extern NSImage *PDCautionBadge(void);
    NSSize accessorySize=(_accessoryView!=nil)?[_accessoryView frame].size:NSZeroSize;
    NSSize suppressionSize=NSZeroSize;
    BOOL   hasMessage=[_messageText length]>0,hasInformative=[_informativeText length]>0;
-   int    i,count=[_buttons count];
+   NSInteger    i,count=[_buttons count];
    NSMutableArray *order=[NSMutableArray array];
    NSButton *cancel=nil;
    float  y,height,messageWidth=TEXT_WIDTH;
@@ -469,8 +469,8 @@ extern NSImage *PDCautionBadge(void);
    [self beginSheetModalForWindow:window modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
 }
 
--(void)sheetDidEnd:(NSWindow *)sheet returnCode:(int)returnCode contextInfo:(void *)contextInfo {
-   typedef void (*alertDidEnd)(id,SEL,NSAlert *,int,void *);
+-(void)sheetDidEnd:(NSWindow *)sheet returnCode:(NSInteger)returnCode contextInfo:(void *)contextInfo {
+   typedef void (*alertDidEnd)(id,SEL,NSAlert *,NSInteger,void *);
 
    if (_sheetCompletionHandler!=nil) {
     void (^handler)(NSInteger)=_sheetCompletionHandler;

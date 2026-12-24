@@ -29,14 +29,14 @@ const float NSTableViewDefaultRowHeight=16.0f;
 @interface NSTableView(NSTableView_notifications)
 
 -(BOOL)delegateShouldSelectTableColumn:(NSTableColumn *)tableColumn ;
--(BOOL)delegateShouldSelectRow:(int)row;
--(BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+-(BOOL)delegateShouldSelectRow:(NSInteger)row;
+-(BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 -(BOOL)delegateSelectionShouldChange;
 -(void)noteSelectionIsChanging;
 -(void)noteSelectionDidChange;
 -(void)noteColumnDidResizeWithOldWidth:(CGFloat)oldWidth;
 -(BOOL)dataSourceCanSetObjectValue;
--(void)dataSourceSetObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+-(void)dataSourceSetObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 
 @end
 
@@ -108,6 +108,8 @@ const float NSTableViewDefaultRowHeight=16.0f;
     _selectedColumns = [[NSMutableArray alloc] init];
     _editedColumn = -1;
     _editedRow = -1;
+    _clickedColumn = -1;
+    _clickedRow = -1;
     _numberOfRows = -1;
     _draggingRow = -1;
 
@@ -135,6 +137,8 @@ const float NSTableViewDefaultRowHeight=16.0f;
     _selectedColumns = [[NSMutableArray alloc] init];
     _editedColumn = -1;
     _editedRow = -1;
+    _clickedColumn = -1;
+    _clickedRow = -1;
     _numberOfRows = -1;
     _draggingRow = -1;
 
@@ -323,7 +327,7 @@ const float NSTableViewDefaultRowHeight=16.0f;
    return _alternatingRowBackground;
 }
 
--(unsigned int)gridStyleMask {
+-(NSUInteger)gridStyleMask {
    return _gridStyleMask;
 }
 
@@ -353,7 +357,7 @@ const float NSTableViewDefaultRowHeight=16.0f;
    return _numberOfRows;
 }
 
--(NSUInteger)numberOfColumns {
+-(NSInteger)numberOfColumns {
     return [_tableColumns count];
 }
 
@@ -387,7 +391,7 @@ const float NSTableViewDefaultRowHeight=16.0f;
     return nil;
 }
 
-static float rowHeightAtIndex(NSTableView *self,int index){
+static float rowHeightAtIndex(NSTableView *self,NSInteger index){
    if(index<self->_rowHeightsCount)
     return self->_rowHeights[index];
 
@@ -423,7 +427,7 @@ static float rowHeightAtIndex(NSTableView *self,int index){
 
     if (column < 0 || column >= [_tableColumns count]) {
         [NSException raise:NSInternalInconsistencyException
-                    format:@"rectOfColumn: invalid index %d (valid {%d, %d})", column, 0, [_tableColumns count]];
+                    format:@"rectOfColumn: invalid index %ld (valid {%d, %lu})", column, 0, [_tableColumns count]];
     }
 
     rect.origin.x = 0.;
@@ -504,7 +508,7 @@ static float rowHeightAtIndex(NSTableView *self,int index){
     return range; // returns 0,0 if not found, not NSNotFound
 }
 
--(int)rowAtPoint:(NSPoint)point {
+-(NSInteger)rowAtPoint:(NSPoint)point {
     NSInteger row = -1;
     NSRange range;
 
@@ -515,7 +519,7 @@ static float rowHeightAtIndex(NSTableView *self,int index){
     return row;
 }
 
--(int)columnAtPoint:(NSPoint)point {
+-(NSInteger)columnAtPoint:(NSPoint)point {
     NSInteger column = -1;
     NSRange range;
 
@@ -526,7 +530,7 @@ static float rowHeightAtIndex(NSTableView *self,int index){
     return column;
 }
 
--(NSRect)frameOfCellAtColumn:(int)column row:(int)row {
+-(NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row {
    NSRect frame;
    NSInteger i;
 
@@ -704,7 +708,7 @@ static float rowHeightAtIndex(NSTableView *self,int index){
    _alternatingRowBackground = flag;
 }
 
--(void)setGridStyleMask:(unsigned int)gridStyle {
+-(void)setGridStyleMask:(NSUInteger)gridStyle {
    _gridStyleMask = gridStyle;
    [self setNeedsDisplay:YES];
 }
@@ -756,15 +760,15 @@ static float rowHeightAtIndex(NSTableView *self,int index){
     [self setNeedsDisplay:YES];
 }
 
--(int)editedRow {
+-(NSInteger)editedRow {
     return _editedRow;
 }
 
--(int)editedColumn {
+-(NSInteger)editedColumn {
     return _editedColumn;
 }
 
--(id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row {
+-(id)dataSourceObjectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row {
 
     if (_dataSource!=nil &&
         [_dataSource
@@ -802,7 +806,7 @@ _dataSource);
    return frame;
 }
 
--(void)editColumn:(int)column row:(int)row withEvent:(NSEvent *)event select:(BOOL)select {
+-(void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select {
    if (_editingCell)
       [self textDidEndEditing:nil];
 
@@ -862,11 +866,11 @@ _dataSource);
       [editingCell release];
 }
 
--(int)clickedRow {
+-(NSInteger)clickedRow {
     return _clickedRow;
 }
 
--(int)clickedColumn {
+-(NSInteger)clickedColumn {
     return _clickedColumn;
 }
 
@@ -990,7 +994,7 @@ _dataSource);
     [self _setSelectedRowIndexes:newIndexes];
 }
 
--(int)selectedRow {
+-(NSInteger)selectedRow {
    NSInteger row = [_selectedRowIndexes firstIndex];
 
    if (row == NSNotFound)
@@ -999,26 +1003,26 @@ _dataSource);
    return row;
 }
 
--(int)selectedColumn {
+-(NSInteger)selectedColumn {
     if([_selectedColumns count]==0)
      return -1;
 
     return [_tableColumns indexOfObject:[_selectedColumns objectAtIndex:0]];
 }
 
--(int)numberOfSelectedRows {
+-(NSInteger)numberOfSelectedRows {
     return [_selectedRowIndexes count];
 }
 
--(int)numberOfSelectedColumns {
+-(NSInteger)numberOfSelectedColumns {
     return [_selectedColumns count];
 }
 
--(BOOL)isRowSelected:(int)row {
+-(BOOL)isRowSelected:(NSInteger)row {
     return [_selectedRowIndexes containsIndex:row];
 }
 
--(BOOL)isColumnSelected:(int)col {
+-(BOOL)isColumnSelected:(NSInteger)col {
     return [_selectedColumns containsObject:[_tableColumns objectAtIndex:col]];
 }
 
@@ -1028,10 +1032,10 @@ _dataSource);
 
 -(NSIndexSet *)selectedColumnIndexes {
    NSMutableIndexSet *result=[NSMutableIndexSet indexSet];
-   int i,count=[_selectedColumns count];
+   NSInteger i,count=[_selectedColumns count];
 
    for(i=0;i<count;i++){
-    unsigned index=[_tableColumns indexOfObjectIdenticalTo:[_selectedColumns objectAtIndex:i]];
+    NSUInteger index=[_tableColumns indexOfObjectIdenticalTo:[_selectedColumns objectAtIndex:i]];
     [result addIndex:index];
    }
 
@@ -1052,7 +1056,7 @@ _dataSource);
 }
 
 // Deprecated in Mac OS X 10.3.
--(void)selectRow:(int)row byExtendingSelection:(BOOL)extend  {
+-(void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend  {
 
    if (extend) {
     NSUInteger startRow=[self selectedRow], endRow=row;
@@ -1065,7 +1069,7 @@ _dataSource);
     [self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
 }
 
--(void)selectColumn:(int)column byExtendingSelection:(BOOL)extend {
+-(void)selectColumn:(NSInteger)column byExtendingSelection:(BOOL)extend {
     NSTableColumn *tableColumn = [_tableColumns objectAtIndex:column];
 
     // selecting a column deselects all rows
@@ -1084,7 +1088,7 @@ _dataSource);
     [_headerView setNeedsDisplay:YES];
 }
 
--(void)deselectRow:(int)row {
+-(void)deselectRow:(NSInteger)row {
     NSIndexSet* selectedRowIndexes=[self selectedRowIndexes];
 
     if ([selectedRowIndexes containsIndex:row]) {
@@ -1095,7 +1099,7 @@ _dataSource);
     }
 }
 
--(void)deselectColumn:(int)column  {
+-(void)deselectColumn:(NSInteger)column  {
     if ([_selectedColumns containsObject:[_tableColumns objectAtIndex:column]]) {
         [_selectedColumns removeObject:[_tableColumns objectAtIndex:column]];
         [self setNeedsDisplayInRect:[self rectOfColumn:column]];
@@ -1113,11 +1117,11 @@ _dataSource);
 }
 
 
--(void)scrollRowToVisible:(int)index {
+-(void)scrollRowToVisible:(NSInteger)index {
     [self scrollRectToVisible:[self rectOfRow:index]];
 }
 
--(void)scrollColumnToVisible:(int)index {
+-(void)scrollColumnToVisible:(NSInteger)index {
     [self scrollRectToVisible:[self rectOfColumn:index]];
 }
 
@@ -1129,7 +1133,7 @@ _dataSource);
    if([indexSet firstIndex]!=NSNotFound &&
       ([indexSet firstIndex]<0 || [indexSet lastIndex]>=numberOfRows))
     [NSException raise:NSInternalInconsistencyException
-                format:@"Index set %@ out of range (valid are 0 to %d).", indexSet, numberOfRows];
+                format:@"Index set %@ out of range (valid are 0 to %ld).", indexSet, numberOfRows];
 
    _rowHeights=realloc(_rowHeights,sizeof(float)*numberOfRows);
 
@@ -1228,7 +1232,7 @@ _dataSource);
 
     if ([clipView isKindOfClass:[NSClipView class]]) {
         NSSize size = [clipView bounds].size;
-        int i, count = [_tableColumns count];
+        NSInteger i, count = [_tableColumns count];
         float lastWidth = size.width - (count * _intercellSpacing.width);
         NSTableColumn *lastColumn = [_tableColumns lastObject];
 
@@ -1244,7 +1248,7 @@ _dataSource);
     }
 }
 
--(void)drawHighlightedSelectionForColumn:(int)column row:(int)row inRect:(NSRect)rect
+-(void)drawHighlightedSelectionForColumn:(NSInteger)column row:(NSInteger)row inRect:(NSRect)rect
 {
     BOOL active=[[self window] isKeyWindow] && [[self window] firstResponder]==self;
 
@@ -1294,10 +1298,10 @@ _dataSource);
    return dataCell;
 }
 
-- (void)drawRow:(int)row clipRect:(NSRect)clipRect {
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)clipRect {
     // draw only visible columns.
     NSRange visibleColumns = [self columnsInRect:clipRect];
-    int drawThisColumn = visibleColumns.location;
+    NSInteger drawThisColumn = visibleColumns.location;
     NSInteger numberOfRows=[self numberOfRows];
 
     if (row < 0 || row >= numberOfRows)
@@ -1327,7 +1331,7 @@ _dataSource);
 
 - (void)drawBackgroundInClipRect:(NSRect)clipRect {
    NSArray *rowColors   = [NSColor controlAlternatingRowBackgroundColors];
-   int      colorCount  = [rowColors count];
+   NSInteger      colorCount  = [rowColors count];
 
    if (colorCount == 0 || !_alternatingRowBackground) {
       [_backgroundColor setFill];
@@ -1418,7 +1422,7 @@ _dataSource);
 
 // can't use rectOfRow because empty tableviews will explode!
 -(CGFloat)_displayWidthOfColumns {
-    int i, count = [_tableColumns count];
+    NSInteger i, count = [_tableColumns count];
     float result = 0;
 
     for (i = 0; i < count; ++i)
@@ -1437,7 +1441,7 @@ _dataSource);
 
     if (_autoresizesAllColumnsToFit) {
         float delta = [[self enclosingScrollView] contentSize].width - [self _displayWidthOfColumns];
-        int i, count = [_tableColumns count];
+        NSInteger i, count = [_tableColumns count];
 
         for (i = 0; i < count; ++i) {
             NSTableColumn *column = [_tableColumns objectAtIndex:i];
@@ -1463,7 +1467,7 @@ _dataSource);
     return YES;
 }
 
--(BOOL)delegateShouldSelectRow:(int)row
+-(BOOL)delegateShouldSelectRow:(NSInteger)row
 {
     if ([_delegate respondsToSelector:@selector(tableView:shouldSelectRow:)])
         return [_delegate tableView:self shouldSelectRow:row];
@@ -1472,7 +1476,7 @@ _dataSource);
 }
 
 
--(void)dataSourceSetObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(int)row
+-(void)dataSourceSetObjectValue:object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row
 {
    if([_dataSource respondsToSelector:@selector(tableView:setObjectValue:forTableColumn:row:)])
     [_dataSource tableView:self setObjectValue:object forTableColumn:tableColumn row:row];
@@ -1516,7 +1520,7 @@ _dataSource);
     textMovement= NSIllegalTextMovement ;
 
     if (textMovement == NSReturnTextMovement) {
-        int nextRow = _editedRow+1;
+        NSInteger nextRow = _editedRow+1;
 
         if (nextRow >= numberOfRows)
             nextRow = 0;
@@ -1525,8 +1529,8 @@ _dataSource);
         [self editColumn:_editedColumn row:nextRow withEvent:[[self window] currentEvent] select:YES];
     }
     else if (textMovement == NSTabTextMovement) {
-        int nextColumn = _editedColumn;
-        int nextRow = _editedRow;
+        NSInteger nextColumn = _editedColumn;
+        NSInteger nextRow = _editedRow;
 
         do {
          nextColumn++;
@@ -1545,8 +1549,8 @@ _dataSource);
         [self editColumn:nextColumn row:nextRow withEvent:[[self window] currentEvent] select:YES];
     }
     else if (textMovement == NSBacktabTextMovement) {
-        int prevColumn = _editedColumn-1;
-        int prevRow = _editedRow;
+        NSInteger prevColumn = _editedColumn-1;
+        NSInteger prevRow = _editedRow;
 
         if (prevColumn < 0) {
             prevColumn = [_tableColumns count] - 1;
@@ -1564,7 +1568,7 @@ _dataSource);
     }
 }
 
-- (BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row
+- (BOOL)delegateShouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row
 {
     if ([_delegate respondsToSelector:@selector(tableView:shouldEditTableColumn:row:)])
         return [_delegate tableView:self shouldEditTableColumn:tableColumn row:row];
@@ -1693,9 +1697,9 @@ _dataSource);
        [clickedCell setNextState];
          NSNumber *value = nil;
          if ([clickedCell isKindOfClass: [NSPopUpButtonCell class]]) {
-             value = [NSNumber numberWithInt: [(NSPopUpButtonCell *)clickedCell indexOfSelectedItem]];
+             value = [NSNumber numberWithInteger: [(NSPopUpButtonCell *)clickedCell indexOfSelectedItem]];
          } else {
-             value = [NSNumber numberWithInt:[clickedCell state]];
+             value = [NSNumber numberWithInteger:[clickedCell state]];
          }
          [self dataSourceSetObjectValue: value forTableColumn:clickedColumnObject row:_clickedRow];
       [self sendAction:[clickedCell action] to:[clickedCell target]];
@@ -1748,8 +1752,8 @@ _dataSource);
                                         else
                                                 break;
                                         currentPoint = [self convertPoint:[event locationInWindow] fromView:nil];
-                                        if(abs(location.x - currentPoint.x) > 5 ||
-                                           (_verticalMotionCanBeginDrag && abs(location.y - currentPoint.y) > 5))
+                                        if(fabs(location.x - currentPoint.x) > 5 ||
+                                           (_verticalMotionCanBeginDrag && fabs(location.y - currentPoint.y) > 5))
                                         {
                                                 dragging = YES;
                                                 break;
@@ -1781,13 +1785,13 @@ _dataSource);
                         if(dragging == NO)
                         {
                                 // normal selection, allow for dragging
-                                int firstClickedRow = _clickedRow;
+                                NSInteger firstClickedRow = _clickedRow;
 
                                 [self selectRowIndexes:[NSIndexSet indexSetWithIndex:_clickedRow] byExtendingSelection:NO];
                                 if ([self allowsMultipleSelection] == YES) {
                                         do {
                                                 NSPoint point;
-                                                int row;
+                                                NSInteger row;
 
                                                 event = [_window nextEventMatchingMask:NSLeftMouseUpMask| NSLeftMouseDraggedMask];
                                                 point=[self convertPoint:[event locationInWindow] fromView:nil];
@@ -1868,7 +1872,7 @@ _dataSource);
 }
 
 -(void)sizeToFit {
-    int i, count=[_tableColumns count];
+    NSInteger i, count=[_tableColumns count];
 
     for (i = 0; i < count; ++i) {
         NSTableColumn *column = [_tableColumns objectAtIndex:i];
@@ -1880,12 +1884,12 @@ _dataSource);
     [self tile];
 }
 
-- (unsigned)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
+- (NSUInteger)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
         return NSDragOperationCopy;
 
 }
 
-- (int)_getDraggedRow:(id <NSDraggingInfo>)info {
+- (NSInteger)_getDraggedRow:(id <NSDraggingInfo>)info {
     NSPoint dragPoint = [self convertPoint:[info draggingLocation] fromView:nil];
     NSInteger draggedRow = [self rowAtPoint:dragPoint];
     if (-1 == draggedRow) {
@@ -1896,9 +1900,9 @@ _dataSource);
     return draggedRow;
 }
 
-- (unsigned)_validateDraggedRow:(id <NSDraggingInfo>)info {
+- (NSUInteger)_validateDraggedRow:(id <NSDraggingInfo>)info {
         BOOL result;
-        int proposedRow = [self _getDraggedRow:info];
+        NSInteger proposedRow = [self _getDraggedRow:info];
 
         if([_dataSource respondsToSelector:@selector( tableView:validateDrop:proposedRow:proposedDropOperation:)]){
         if((result = [_dataSource tableView:self validateDrop:info proposedRow:proposedRow proposedDropOperation:NSTableViewDropAbove]))
@@ -1913,7 +1917,7 @@ _dataSource);
 
 }
 
-- (unsigned)draggingEntered:(id <NSDraggingInfo>)sender {
+- (NSUInteger)draggingEntered:(id <NSDraggingInfo>)sender {
         int i;
         for(i = 0; i < [[self _draggedTypes] count]; i++)
         {
@@ -1924,7 +1928,7 @@ _dataSource);
 
 }
 
-- (unsigned)draggingUpdated:(id <NSDraggingInfo>)sender {
+- (NSUInteger)draggingUpdated:(id <NSDraggingInfo>)sender {
         int i;
         for(i = 0; i < [[self _draggedTypes] count]; i++)
         {
@@ -1964,7 +1968,7 @@ _dataSource);
         rowToSelect = 0;
     else if (up)
     {
-        int first = [_selectedRowIndexes firstIndex];
+        NSInteger first = [_selectedRowIndexes firstIndex];
         if (first > 0)
             rowToSelect = first-1;
         else if (!extend)
@@ -1972,7 +1976,7 @@ _dataSource);
     }
     else
     {
-        int last = [_selectedRowIndexes lastIndex];
+        NSInteger last = [_selectedRowIndexes lastIndex];
         if (last < [self numberOfRows]-1)
             rowToSelect = last+1;
         else if (!extend)

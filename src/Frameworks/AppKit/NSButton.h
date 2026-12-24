@@ -49,7 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setAttributedTitle:(NSAttributedString *)value;
 - (void)setAttributedAlternateTitle:(NSAttributedString *)value;
 - (void)setShowsBorderOnlyWhileMouseInside:(BOOL)value;
-- (void)setPeriodicDelay:(CGFloat)delay interval:(CGFloat)interval;
+- (void)setPeriodicDelay:(float)delay interval:(float)interval;
 
 - (void)setButtonType:(NSButtonType)value;
 - (void)setTitleWithMnemonic:(NSString *)value;

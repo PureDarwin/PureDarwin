@@ -44,11 +44,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _criticalValue;
 }
 
--(int)numberOfTickMarks {
+-(NSInteger)numberOfTickMarks {
    return _numberOfTickMarks;
 }
 
--(int)numberOfMajorTickMarks {
+-(NSInteger)numberOfMajorTickMarks {
    return _numberOfMajorTickMarks;
 }
 
@@ -76,11 +76,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _criticalValue=value;
 }
 
--(void)setNumberOfTickMarks:(int)count {
+-(void)setNumberOfTickMarks:(NSInteger)count {
    _numberOfTickMarks=count;
 }
 
--(void)setNumberOfMajorTickMarks:(int)count {
+-(void)setNumberOfMajorTickMarks:(NSInteger)count {
    _numberOfMajorTickMarks=count;
 }
 
@@ -91,12 +91,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setImage:(NSImage *)image {
 }
 
--(double)tickMarkValueAtIndex:(int)index {
+-(double)tickMarkValueAtIndex:(NSInteger)index {
    NSUnimplementedMethod();
    return 0;
 }
 
--(NSRect)rectOfTickMarkAtIndex:(int)index {
+-(NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
    NSUnimplementedMethod();
    return NSZeroRect;
 }

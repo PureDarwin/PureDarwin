@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphics.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTIFFFileType,
     NSBMPFileType,
     NSGIFFileType,
@@ -29,7 +29,7 @@ enum {
     NSBitmapImageFileTypeJPEG2000 = NSJPEG2000FileType,
 };
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTIFFCompressionNone = 1,
     NSTIFFCompressionCCITTFAX3 = 3,
     NSTIFFCompressionCCITTFAX4 = 4,
@@ -40,7 +40,7 @@ typedef enum {
     NSTIFFCompressionOldJPEG = 32865,
 } NSTIFFCompression;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSAlphaFirstBitmapFormat = 0x01,
     NSAlphaNonpremultipliedBitmapFormat = 0x02,
     NSFloatingPointSamplesBitmapFormat = 0x04,
@@ -49,10 +49,10 @@ typedef enum {
 APPKIT_EXPORT NSString *NSImageCompressionFactor;
 
 @interface NSBitmapImageRep : NSImageRep {
-    int _samplesPerPixel;
-    int _bitsPerPixel;
-    int _bytesPerRow;
-    int _bytesPerPlane;
+    NSInteger _samplesPerPixel;
+    NSInteger _bitsPerPixel;
+    NSInteger _bytesPerRow;
+    NSInteger _bytesPerPlane;
     NSBitmapFormat _bitmapFormat;
     BOOL _freeWhenDone;
     BOOL _isPlanar;
@@ -62,19 +62,19 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
     CGImageRef _cgImage;
 }
 
-+ (void)getTIFFCompressionTypes:(const NSTIFFCompression **)types count:(int *)count;
++ (void)getTIFFCompressionTypes:(const NSTIFFCompression **)types count:(NSInteger *)count;
 + (NSString *)localizedNameForTIFFCompressionType:(NSTIFFCompression)type;
 + (NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray *)array;
-+ (NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray *)array usingCompression:(NSTIFFCompression)compression factor:(CGFloat)factor;
++ (NSData *)TIFFRepresentationOfImageRepsInArray:(NSArray *)array usingCompression:(NSTIFFCompression)compression factor:(float)factor;
 
 + (NSData *)representationOfImageRepsInArray:(NSArray *)array usingType:(NSBitmapImageFileType)type properties:(NSDictionary *)properties;
 
 + (NSArray *)imageRepsWithData:(NSData *)data;
 + imageRepWithData:(NSData *)data;
 
-- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(int)width pixelsHigh:(int)height bitsPerSample:(int)bitsPerSample samplesPerPixel:(int)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSBitmapFormat)bitmapFormat bytesPerRow:(int)bytesPerRow bitsPerPixel:(int)bitsPerPixel;
+- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSBitmapFormat)bitmapFormat bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
 
-- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(int)width pixelsHigh:(int)height bitsPerSample:(int)bitsPerSample samplesPerPixel:(int)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(int)bytesPerRow bitsPerPixel:(int)bitsPerPixel;
+- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
 
 - initForIncrementalLoad;
 
@@ -84,14 +84,14 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
 - initWithContentsOfFile:(NSString *)path;
 - initWithCGImage:(CGImageRef)cgImage;
 
-- (int)incrementalLoadFromData:(NSData *)data complete:(BOOL)complete;
+- (NSInteger)incrementalLoadFromData:(NSData *)data complete:(BOOL)complete;
 
-- (int)bitsPerPixel;
-- (int)samplesPerPixel;
-- (int)bytesPerRow;
+- (NSInteger)bitsPerPixel;
+- (NSInteger)samplesPerPixel;
+- (NSInteger)bytesPerRow;
 - (BOOL)isPlanar;
-- (int)numberOfPlanes;
-- (int)bytesPerPlane;
+- (NSInteger)numberOfPlanes;
+- (NSInteger)bytesPerPlane;
 
 - (NSBitmapFormat)bitmapFormat;
 - (unsigned char *)bitmapData;
@@ -109,15 +109,15 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
 
 - (void)colorizeByMappingGray:(CGFloat)gray toColor:(NSColor *)color blackMapping:(NSColor *)blackMapping whiteMapping:(NSColor *)whiteMapping;
 
-- (void)getCompression:(NSTIFFCompression *)compression factor:(CGFloat *)factor;
-- (void)setCompression:(NSTIFFCompression)compression factor:(CGFloat)factor;
+- (void)getCompression:(NSTIFFCompression *)compression factor:(float *)factor;
+- (void)setCompression:(NSTIFFCompression)compression factor:(float)factor;
 
 - (BOOL)canBeCompressedUsing:(NSTIFFCompression)compression;
 
 - (NSData *)representationUsingType:(NSBitmapImageFileType)type properties:(NSDictionary *)properties;
 
 - (NSData *)TIFFRepresentation;
-- (NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(CGFloat)factor;
+- (NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(float)factor;
 
 - (CGImageRef)CGImage;
 

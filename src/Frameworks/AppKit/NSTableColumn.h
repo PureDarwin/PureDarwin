@@ -62,13 +62,13 @@ enum {
 - (void)setEditable:(BOOL)flag;
 - (void)setResizingMask:(NSUInteger)value;
 
-- (NSCell *)dataCellForRow:(int)row;
+- (NSCell *)dataCellForRow:(NSInteger)row;
 
 - (NSSortDescriptor *)sortDescriptorPrototype;
 - (void)setSortDescriptorPrototype:(NSSortDescriptor *)value;
 
 // internal
-- (void)prepareCell:(id)cell inRow:(int)row;
+- (void)prepareCell:(id)cell inRow:(NSInteger)row;
 - (void)_boundValuesChanged;
 - (void)_sort;
 

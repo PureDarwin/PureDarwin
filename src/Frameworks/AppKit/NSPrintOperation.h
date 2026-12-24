@@ -16,11 +16,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSView *_accessoryView;
     NSPrintPanel *_printPanel;
     BOOL _showsPrintPanel;
-    int _currentPage;
+    NSInteger _currentPage;
     NSGraphicsContext *_context;
     NSRect _insideRect;
     NSMutableData *_mutableData;
-    int _type;
+    NSInteger _type;
     BOOL _showsPrintProgressPanel;
 }
 
@@ -46,7 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)showsProgressPanel;
 - (void)setShowsProgressPanel:(BOOL)flag;
 
-- (int)currentPage;
+- (NSInteger)currentPage;
 
 - (NSGraphicsContext *)createContext;
 - (void)destroyContext;

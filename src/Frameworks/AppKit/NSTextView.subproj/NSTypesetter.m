@@ -44,7 +44,7 @@
    return _behavior;
 }
 
--(CGFloat)hyphenationFactor {
+-(float)hyphenationFactor {
    return _hyphenationFactor;
 }
 
@@ -64,7 +64,7 @@
    _behavior=behavior;
 }
 
--(void)setHyphenationFactor:(CGFloat)factor {
+-(void)setHyphenationFactor:(float)factor {
    _hyphenationFactor=factor;
 }
 
@@ -114,14 +114,14 @@
 }
 
 -(void)setNotShownAttribute:(BOOL)flag forGlyphRange:(NSRange)range {
-   int i,max=NSMaxRange(range);
+   NSInteger i,max=NSMaxRange(range);
    
    for(i=range.location;i<max;i++)
     [_layoutManager setNotShownAttribute:flag forGlyphAtIndex:i];
 }
 
 -(void)setDrawsOutsideLineFragment:(BOOL)flag forGlyphRange:(NSRange)range {
-   int i,max=NSMaxRange(range);
+   NSInteger i,max=NSMaxRange(range);
    
    for(i=range.location;i<max;i++)
     [_layoutManager setDrawsOutsideLineFragment:flag forGlyphAtIndex:i];
@@ -154,11 +154,11 @@
    return NO;
 }
 
--(CGFloat)hyphenationFactorForGlyphAtIndex:(NSUInteger)glyphIndex {
+-(float)hyphenationFactorForGlyphAtIndex:(NSUInteger)glyphIndex {
    return 0.0;
 }
 
--(unichar)hyphenCharacterForGlyphAtIndex:(NSUInteger)glyphIndex {
+-(UTF32Char)hyphenCharacterForGlyphAtIndex:(NSUInteger)glyphIndex {
    return '-';
 }
 
@@ -274,7 +274,7 @@
 
 -(NSTextTab *)textTabForGlyphLocation:(CGFloat)location writingDirection:(NSWritingDirection)direction maxLocation:(CGFloat)maxLocation {
    NSArray *stops=[_currentParagraphStyle tabStops];
-   int      i,count=[stops count];
+   NSInteger      i,count=[stops count];
 
    for(i=0;i<count;i++){
     NSTextTab *tab=[stops objectAtIndex:i];
@@ -335,12 +335,12 @@
     return 0;
 }
 
--(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(unsigned int)characterIndex
+-(void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex
 {
     NSInvalidAbstractInvocation();
 }
 
--(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(NSUInteger)glyphIndex;
+-(void)setIntAttribute:(NSInteger)intAttribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)glyphIndex;
 {
     NSInvalidAbstractInvocation();    
 }

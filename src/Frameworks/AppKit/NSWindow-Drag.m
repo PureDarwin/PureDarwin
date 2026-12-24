@@ -25,7 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    else {
     NSMutableArray *result=[NSMutableArray array];
     NSArray        *subviews=[self subviews];
-    int             count=[subviews count];
+    NSInteger             count=[subviews count];
 
     while(--count>=0){ // front to back
      NSView  *check=[subviews objectAtIndex:count];
@@ -46,7 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSArray *types=[[session draggingPasteboard] types];
    NSPoint  point=[session draggingLocation];
    NSArray *hitArray=[[self _backgroundView] _dragHitTest:point];
-   int      i,count=[hitArray count];
+   NSInteger      i,count=[hitArray count];
    id       hit=nil;
 
    for(i=0;i<count;i++){

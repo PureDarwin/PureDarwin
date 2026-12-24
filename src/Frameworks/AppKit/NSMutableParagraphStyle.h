@@ -23,7 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setTextBlocks:(NSArray *)blocks;
 - (void)setTextLists:(NSArray *)lists;
 
-- (void)setHeaderLevel:(int)level;
+- (void)setHeaderLevel:(NSInteger)level;
 
 - (void)setFirstLineHeadIndent:(CGFloat)indent;
 - (void)setHeadIndent:(CGFloat)indent;
@@ -40,8 +40,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setDefaultTabInterval:(CGFloat)interval;
 - (void)setTabStops:(NSArray *)tabStops;
 
-- (void)setHyphenationFactor:(CGFloat)factor;
-- (void)setTighteningFactorForTruncation:(CGFloat)factor;
+- (void)setHyphenationFactor:(float)factor;
+- (void)setTighteningFactorForTruncation:(float)factor;
 @end
 
 

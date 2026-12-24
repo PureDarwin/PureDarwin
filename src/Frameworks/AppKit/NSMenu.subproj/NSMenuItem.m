@@ -32,7 +32,7 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
    [coder encodeObject:_keyEquivalent forKey:@"NSKeyEquiv"];
    [coder encodeInt:_keyEquivalentModifierMask forKey:@"NSKeyEquivModMask"];
    [coder encodeObject:_submenu forKey:@"NSSubmenu"];
-   [coder encodeInt:_tag forKey:@"NSTag"];
+   [coder encodeInteger:_tag forKey:@"NSTag"];
    [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSAction"];
    [coder encodeObject: _target forKey: @"NSTarget"];
    [coder encodeObject:_image forKey: @"NSImage"];
@@ -56,7 +56,7 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
 
     [self setKeyEquivalentModifierMask:[keyed decodeIntForKey:@"NSKeyEquivModMask"]];
     [self setSubmenu:[keyed decodeObjectForKey:@"NSSubmenu"]];
-    _tag=[keyed decodeIntForKey:@"NSTag"];
+    _tag=[keyed decodeIntegerForKey:@"NSTag"];
     _hidden = [keyed decodeBoolForKey:@"NSIsHidden"];
     _image = [[coder decodeObjectForKey:@"NSImage"] retain];
    if([keyed decodeBoolForKey:@"NSIsSeparator"]){
@@ -157,7 +157,7 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
    return _mnemonic;
 }
 
--(unsigned)mnemonicLocation {
+-(NSUInteger)mnemonicLocation {
    return _mnemonicLocation;
 }
 
@@ -174,11 +174,11 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
     return _indentationLevel;
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
--(int)state {
+-(NSControlStateValue)state {
     return _state;
 }
 
@@ -190,7 +190,7 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
    return _keyEquivalent;
 }
 
--(unsigned)keyEquivalentModifierMask {
+-(NSEventModifierFlags)keyEquivalentModifierMask {
    return _keyEquivalentModifierMask;
 }
 
@@ -262,7 +262,7 @@ OBJC_EXPORT id objc_storeWeakOrNil(id *location, id obj);
    _mnemonic=mnemonic;
 }
 
--(void)setMnemonicLocation:(unsigned)location {
+-(void)setMnemonicLocation:(NSUInteger)location {
    _mnemonicLocation=location;
 }
 
@@ -293,11 +293,11 @@ static char identifierKey;
    objc_setAssociatedObject(self,&identifierKey,identifier,OBJC_ASSOCIATION_COPY);
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 
--(void)setState:(int)state {
+-(void)setState:(NSControlStateValue)state {
     if(_state==state)
         return;
     _state = state;
@@ -310,7 +310,7 @@ static char identifierKey;
    _keyEquivalent=keyEquivalent;
 }
 
--(void)setKeyEquivalentModifierMask:(unsigned)mask {
+-(void)setKeyEquivalentModifierMask:(NSEventModifierFlags)mask {
    _keyEquivalentModifierMask=mask;
 }
 
@@ -468,7 +468,7 @@ static char identifierKey;
    NSMenu *supermenu = [_menu supermenu];
    if (supermenu == nil)
       return nil;
-   int idx = [supermenu indexOfItemWithSubmenu:_menu];
+   NSInteger idx = [supermenu indexOfItemWithSubmenu:_menu];
    return idx >= 0 ? [supermenu itemAtIndex:idx] : nil;
 }
 

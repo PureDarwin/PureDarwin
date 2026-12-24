@@ -20,7 +20,7 @@
 }
 
 -(NSModalResponse)runModal {
-   int result;
+   NSInteger result;
    
    [self updateFromPrintInfo];
    result=[[NSDisplay currentDisplay] runModalPrintPanelWithPrintInfoDictionary:_attributes];

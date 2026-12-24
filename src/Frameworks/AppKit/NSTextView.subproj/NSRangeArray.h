@@ -9,15 +9,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/Foundation.h>
 
 @interface NSRangeArray : NSObject {
-    unsigned _count, _capacity;
+    NSUInteger _count, _capacity;
     NSRange *_ranges;
 }
 
 - init;
 
-- (unsigned)count;
-- (NSRange)rangeAtIndex:(unsigned)index;
-- (void)removeRangeAtIndex:(unsigned)index;
+- (NSUInteger)count;
+- (NSRange)rangeAtIndex:(NSUInteger)index;
+- (void)removeRangeAtIndex:(NSUInteger)index;
 - (void)addRange:(NSRange)range;
 - (void)removeAllRanges;
 

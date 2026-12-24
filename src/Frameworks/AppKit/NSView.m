@@ -127,7 +127,7 @@ static BOOL NSViewLayersEnabled=NO;
     _isHidden=(vFlags&0x80000000)?YES:NO;
     _tag= 0; // IB assigns a default tag id of 0 - which is different from the default in the docs.
     if([keyed containsValueForKey:@"NSTag"])
-     _tag=[keyed decodeIntForKey:@"NSTag"];
+     _tag=[keyed decodeIntegerForKey:@"NSTag"];
 
     // Subviews come in from the nib in back to front order
     [_subviews addObjectsFromArray:[keyed decodeObjectForKey:@"NSSubviews"]];
@@ -505,7 +505,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return _autoresizesSubviews;
 }
 
--(unsigned)autoresizingMask {
+-(NSAutoresizingMaskOptions)autoresizingMask {
    return _autoresizingMask;
 }
 
@@ -513,7 +513,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return _focusRingType;
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
@@ -538,7 +538,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    [self setNeedsDisplay:YES];
 }
 
--(int)gState {
+-(NSInteger)gState {
    return 0;
 }
 
@@ -684,7 +684,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 
     if(result) {
      NSArray *itemArray=[result itemArray];
-     int i,count=[itemArray count];
+     NSInteger i,count=[itemArray count];
      for(i=0;i<count;i++) {
       NSMenuItem *item = [itemArray objectAtIndex:i];
       [item setTarget:self];
@@ -724,8 +724,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
    return toolTip;
 }
 
--viewWithTag:(int)tag {
-   int i,count=[_subviews count];
+-viewWithTag:(NSInteger)tag {
+   NSInteger i,count=[_subviews count];
 
    if(_tag==tag)
     return self;
@@ -754,7 +754,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
         // Subviews are ordered back to front so we need to go
         // front to back in order to hit test correctly.
         NSArray *subviews = [self subviews];
-        int      count = [subviews count];
+        NSInteger      count = [subviews count];
 
         while (--count >= 0) {
             NSView *check = [subviews objectAtIndex: count];
@@ -1188,7 +1188,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
    _autoresizesSubviews=flag;
 }
 
--(void)setAutoresizingMask:(unsigned int)mask {
+-(void)setAutoresizingMask:(NSAutoresizingMaskOptions)mask {
    _autoresizingMask=mask;
 }
 
@@ -1197,7 +1197,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
    [self setNeedsDisplay:YES];
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 
@@ -1505,7 +1505,7 @@ static char trackingRectTagKey;
 }
 
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {
-   int i,count=[_subviews count];
+   NSInteger i,count=[_subviews count];
 
    for(i=0;i<count;i++)
     [[_subviews objectAtIndex:i] resizeWithOldSuperviewSize:oldSize];
@@ -2211,7 +2211,7 @@ static CALayer *nextSiblingLayerInAncestor(NSView *view, NSView *ancestor) {
 }
 
 static void removeRectFromInvalidInVisibleRect(NSView *self,NSRect rect,NSRect visibleRect) {
-   int count=self->_invalidRectCount;
+   NSInteger count=self->_invalidRectCount;
 
    while(--count>=0){
     self->_invalidRects[count]=NSIntersectionRect(self->_invalidRects[count],visibleRect);
@@ -2945,7 +2945,7 @@ static void displayIntoContext(NSView *self,NSRect rect,NSGraphicsContext *conte
    return NSZeroPoint;
 }
 
--(NSRect)rectForPage:(int)page {
+-(NSRect)rectForPage:(NSInteger)page {
    return NSZeroRect;
 }
 
@@ -3033,7 +3033,7 @@ static void displayIntoContext(NSView *self,NSRect rect,NSGraphicsContext *conte
 }
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
-   int i,count=[_subviews count];
+   NSInteger i,count=[_subviews count];
 
    for(i=0;i<count;i++){
     NSView *check=[_subviews objectAtIndex:i];

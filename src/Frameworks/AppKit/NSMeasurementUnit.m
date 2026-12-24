@@ -58,7 +58,7 @@ static NSMutableArray *_measurementUnits = nil;
 
 + (NSMeasurementUnit *)measurementUnitNamed:(NSString *)name
 {
-    int i, count =  [_measurementUnits count];
+    NSInteger i, count =  [_measurementUnits count];
     
     for (i = 0; i < count; ++i)
         if ([[[_measurementUnits objectAtIndex:i] name] isEqualToString:name])

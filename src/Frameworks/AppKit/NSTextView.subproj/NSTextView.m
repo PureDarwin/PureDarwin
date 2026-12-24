@@ -51,7 +51,7 @@ NSString * const NSTextViewDidChangeSelectionNotification=@"NSTextViewDidChangeS
 NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 @interface NSLayoutManager(NSLayoutManager_visualKeyboardMovement)
-- (NSRange)_softLineRangeForCharacterAtIndex:(unsigned)location;
+- (NSRange)_softLineRangeForCharacterAtIndex:(NSUInteger)location;
 @end
 
 @interface NSTextView(NSTextView_textCompletion)
@@ -511,7 +511,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 - (NSRange)rangeForUserCompletion {
     NSRange range = [self selectedRange];
-    unsigned index = [_textStorage nextWordFromIndex:range.location forward:NO];
+    NSUInteger index = [_textStorage nextWordFromIndex:range.location forward:NO];
 
     if (range.length != 0)
         return NSMakeRange(NSNotFound, 0);
@@ -522,14 +522,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     return range;
 }
 
-- (NSArray *)completionsForPartialWordRange:(NSRange)range indexOfSelectedItem:(int *)index {
+- (NSArray *)completionsForPartialWordRange:(NSRange)range indexOfSelectedItem:(NSInteger *)index {
     NSArray *result;
     // replace this with a real completion list source...
     NSArray *source = [NSArray arrayWithObjects:
                        @"selector", @"Class", @"Classic", @"object", @"objects d'art", @"objection", @"objectivism", @"objective-c", @"NSString", nil];
     NSMutableArray *completions = [NSMutableArray new];
     NSString *string = [[_textStorage string] substringWithRange:range];
-    int i, count = [source count];
+    NSInteger i, count = [source count];
 
     *index = NSNotFound;
 
@@ -550,7 +550,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     return result;
 }
 
-- (void)insertCompletion:(NSString *)string forPartialWordRange:(NSRange)range movement:(int)movement isFinal:(BOOL)isFinal {
+- (void)insertCompletion:(NSString *)string forPartialWordRange:(NSRange)range movement:(NSInteger)movement isFinal:(BOOL)isFinal {
     [self _replaceCharactersInRange:range withString:string];
 
     // is this proper behavior? i dunno
@@ -586,7 +586,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(BOOL)writeSelectionToPasteboard:(NSPasteboard *)pasteboard types:(NSArray *)types {
-    int i,count=[types count];
+    NSInteger i,count=[types count];
 
     [pasteboard declareTypes:types owner:nil];
     for(i=0;i<count;i++)
@@ -845,7 +845,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [_insertionPointTimer release];
     _insertionPointTimer=nil;
 
-    NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSNumber numberWithInt:movement] forKey:@"NSTextMovement"];
+    NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSNumber numberWithInteger:movement] forKey:@"NSTextMovement"];
 
     NSNotification *note=[NSNotification notificationWithName:NSTextDidEndEditingNotification object:self userInfo:userInfo];
 
@@ -941,7 +941,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         range.length=0;
     }
     else {
-        unsigned length=[[self string] length];
+        NSUInteger length=[[self string] length];
 
         range.location++;
         if(range.location>length)
@@ -953,7 +953,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 - (void)moveForwardAndModifySelection:sender {
     NSString *string = [_textStorage string];
-    unsigned length = [string length];
+    NSUInteger length = [string length];
     NSRange range = [self selectedRange];
     BOOL downstream = (range.location >= _selectionOrigin);
 
@@ -986,14 +986,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     BOOL downstream = (range.location >= _selectionOrigin);
 
     if (downstream) {
-        unsigned location = [_textStorage nextWordFromIndex:NSMaxRange(range) forward:YES];
-        unsigned delta = location - NSMaxRange(range);
+        NSUInteger location = [_textStorage nextWordFromIndex:NSMaxRange(range) forward:YES];
+        NSUInteger delta = location - NSMaxRange(range);
 
         range.length += delta;
     }
     else {
-        unsigned location = [_textStorage nextWordFromIndex:range.location forward:YES];
-        unsigned delta = location - range.location;
+        NSUInteger location = [_textStorage nextWordFromIndex:range.location forward:YES];
+        NSUInteger delta = location - range.location;
 
         range.location += delta;
         range.length -= delta;
@@ -1008,7 +1008,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)moveDown:sender {
     NSString *string=[_textStorage string];
-    unsigned  length=[string length];
+    NSUInteger  length=[string length];
     NSRange   range=[self selectedRange];
 
     if (_rangeForUserCompletion.location != NSNotFound) {
@@ -1026,13 +1026,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     range.length=0;
     if(range.location<length){
         NSRange  line=[[self layoutManager] _softLineRangeForCharacterAtIndex:range.location];
-        unsigned max=NSMaxRange(line);
+        NSUInteger max=NSMaxRange(line);
 
         if(max>=length)
             range.location=length;
         else {
             NSRange  nextLine=[[self layoutManager] _softLineRangeForCharacterAtIndex:max+1];
-            unsigned offset=range.location-line.location;
+            NSUInteger offset=range.location-line.location;
 
             range.location=nextLine.location+offset;
             if(range.location>=NSMaxRange(nextLine))
@@ -1044,22 +1044,22 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 - (void)moveDownAndModifySelection:sender {
-    unsigned  length=[[_textStorage string] length];
+    NSUInteger  length=[[_textStorage string] length];
     NSRange   range=[self selectedRange];
-    unsigned  delta;
+    NSUInteger  delta;
     BOOL downstream = (range.location >= _selectionOrigin);
 
     delta = (downstream ? NSMaxRange(range) : range.location);
 
     if(delta<length){
         NSRange  line=[[self layoutManager] _softLineRangeForCharacterAtIndex:delta];
-        unsigned max=NSMaxRange(line);
+        NSUInteger max=NSMaxRange(line);
 
         if(max>=length)
             delta=length;
         else {
             NSRange  nextLine=[[self layoutManager] _softLineRangeForCharacterAtIndex:max+1];
-            unsigned offset=delta-line.location;
+            NSUInteger offset=delta-line.location;
 
             delta=nextLine.location+offset;
             if(delta>=NSMaxRange(nextLine))
@@ -1086,7 +1086,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)moveUp:sender {
-    unsigned  length=[[_textStorage string] length];
+    NSUInteger  length=[[_textStorage string] length];
     NSRange   range=[self selectedRange];
 
     if (_rangeForUserCompletion.location != NSNotFound) {
@@ -1107,7 +1107,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
         if(line.location>0){
             NSRange  prevLine=[[self layoutManager] _softLineRangeForCharacterAtIndex:line.location-1];
-            unsigned offset=range.location-line.location;
+            NSUInteger offset=range.location-line.location;
 
             range.location=prevLine.location+offset;
             if(range.location>=NSMaxRange(prevLine)){
@@ -1123,9 +1123,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 - (void)moveUpAndModifySelection:sender {
-    unsigned  length=[[_textStorage string] length];
+    NSUInteger  length=[[_textStorage string] length];
     NSRange   range=[self selectedRange];
-    int       delta;
+    NSInteger       delta;
     BOOL upstream = (NSMaxRange(range) <= _selectionOrigin);
 
     delta = (upstream ? range.location : NSMaxRange(range));
@@ -1135,7 +1135,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
         if(line.location>0){
             NSRange  prevLine=[[self layoutManager] _softLineRangeForCharacterAtIndex:line.location-1];
-            unsigned offset=delta-line.location;
+            NSUInteger offset=delta-line.location;
 
 
             delta=prevLine.location+offset;
@@ -1147,7 +1147,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
 
     delta -= (upstream ? range.location : NSMaxRange(range));
-    delta = abs(delta);
+    delta = labs(delta);
 
     if (upstream && range.location > 0) {
         range.location -= delta;
@@ -1217,7 +1217,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if(range.length>0)
         range.length=0;
     else {
-        unsigned length=[[self string] length];
+        NSUInteger length=[[self string] length];
 
         range.location--;
         if(range.location>length)
@@ -1262,15 +1262,15 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     BOOL upstream = (NSMaxRange(range) <= _selectionOrigin);
 
     if (upstream) {
-        unsigned location = [_textStorage nextWordFromIndex:range.location forward:NO];
-        unsigned delta = range.location - location;
+        NSUInteger location = [_textStorage nextWordFromIndex:range.location forward:NO];
+        NSUInteger delta = range.location - location;
 
         range.location -= delta;
         range.length += delta;
     }
     else {
-        unsigned location = [_textStorage nextWordFromIndex:NSMaxRange(range) forward:NO];
-        unsigned delta = NSMaxRange(range) - location;
+        NSUInteger location = [_textStorage nextWordFromIndex:NSMaxRange(range) forward:NO];
+        NSUInteger delta = NSMaxRange(range) - location;
 
         if (delta < range.length)
             range.length -= delta;
@@ -1304,7 +1304,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 - (void)moveToEndOfDocumentAndModifySelection:sender {
     NSRange range = [self selectedRange];
-    unsigned length = [[_textStorage string] length];
+    NSUInteger length = [[_textStorage string] length];
 
     if (range.length == 0)
         _selectionAffinity = NSSelectionAffinityDownstream;
@@ -1408,7 +1408,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)deleteToBeginningOfLine:sender {
     NSRange   range=[self selectedRange];
     NSRange   lineRange=[[self layoutManager] _softLineRangeForCharacterAtIndex:NSMaxRange(range)];
-    unsigned delta = range.location - lineRange.location;
+    NSUInteger delta = range.location - lineRange.location;
 
     if (range.length == 0) {
         range.location -= delta;
@@ -1427,7 +1427,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)deleteToEndOfLine:sender {
     NSRange   range=[self selectedRange];
     NSRange   lineRange=[[self layoutManager] _softLineRangeForCharacterAtIndex:NSMaxRange(range)];
-    unsigned delta = NSMaxRange(lineRange) - NSMaxRange(range);
+    NSUInteger delta = NSMaxRange(lineRange) - NSMaxRange(range);
 
     if (range.length == 0)      // "implemented to delete the selection, if there is one, *OR*
         range.length += delta;      // all text to the end of a line...
@@ -1444,7 +1444,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)deleteToBeginningOfParagraph:sender {
     NSRange   range=[self selectedRange];
     NSRange   lineRange=[[_textStorage string] lineRangeForRange:range];
-    unsigned  delta = range.location - lineRange.location;
+    NSUInteger  delta = range.location - lineRange.location;
 
     // i'm not killing the newline here, not sure how this should work.
     if (range.length == 0) {
@@ -1464,7 +1464,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)deleteToEndOfParagraph:sender {
     NSRange   range=[self selectedRange];
     NSRange   lineRange=[[_textStorage string] lineRangeForRange:range];
-    unsigned  max=NSMaxRange(lineRange);
+    NSUInteger  max=NSMaxRange(lineRange);
 
     if(max!=lineRange.location && max!=[[_textStorage string] length])
         max--;
@@ -1498,10 +1498,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 - (void)deleteWordBackward:sender {
     NSRange range = [self selectedRange];
-    unsigned nextWord = [_textStorage nextWordFromIndex:range.location forward:NO];
+    NSUInteger nextWord = [_textStorage nextWordFromIndex:range.location forward:NO];
 
     if (range.length == 0) {
-        unsigned delta = range.location - nextWord;
+        NSUInteger delta = range.location - nextWord;
 
         range.location -= delta;
         range.length += delta;
@@ -1517,10 +1517,10 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 - (void)deleteWordForward:sender {
     NSRange range = [self selectedRange];
-    unsigned nextWord = [_textStorage nextWordFromIndex:range.location forward:YES];
+    NSUInteger nextWord = [_textStorage nextWordFromIndex:range.location forward:YES];
 
     if (range.length == 0 && nextWord <= [[_textStorage string] length]) {
-        unsigned delta = nextWord - range.location;
+        NSUInteger delta = nextWord - range.location;
 
         range.length += delta;
     }
@@ -1547,7 +1547,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)moveToBeginningOfLineAndModifySelection:sender {
     NSRange selectedRange = [self selectedRange];
     NSRange lineRange;
-    unsigned index;
+    NSUInteger index;
     BOOL upstream = NO;
 
     if (NSMaxRange(selectedRange) <= _selectionOrigin) {
@@ -1560,13 +1560,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     lineRange = [[self layoutManager] _softLineRangeForCharacterAtIndex:index];
 
     if (upstream) {
-        unsigned delta = selectedRange.location - lineRange.location;
+        NSUInteger delta = selectedRange.location - lineRange.location;
 
         selectedRange.location -= delta;
         selectedRange.length += delta;
     }
     else {
-        int delta = NSMaxRange(selectedRange) - NSMaxRange(lineRange);
+        NSInteger delta = NSMaxRange(selectedRange) - NSMaxRange(lineRange);
 
         if (delta > 0 && delta < selectedRange.length)
             selectedRange.length -= delta;
@@ -1587,7 +1587,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)moveToEndOfLineAndModifySelection:sender {
     NSRange selectedRange = [self selectedRange];
     NSRange lineRange;
-    unsigned index;
+    NSUInteger index;
     BOOL downstream = NO;
 
     if (selectedRange.location >= _selectionOrigin) {
@@ -1600,12 +1600,12 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     lineRange = [[self layoutManager] _softLineRangeForCharacterAtIndex:index];
 
     if (downstream) {
-        unsigned delta = NSMaxRange(lineRange) - NSMaxRange(selectedRange);
+        NSUInteger delta = NSMaxRange(lineRange) - NSMaxRange(selectedRange);
 
         selectedRange.length += delta;
     }
     else {
-        int delta = NSMaxRange(lineRange) - selectedRange.location;
+        NSInteger delta = NSMaxRange(lineRange) - selectedRange.location;
 
         if (delta > 0 && delta < selectedRange.length) {
             selectedRange.location += delta;
@@ -1635,7 +1635,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     if (upstream) {
         NSRange lineRange;
-        unsigned delta = 0;
+        NSUInteger delta = 0;
 
         lineRange = [[_textStorage string] lineRangeForRange:NSMakeRange(range.location, 0)];
 
@@ -1650,7 +1650,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
     else {
         NSRange lineRange = [[_textStorage string] lineRangeForRange:NSMakeRange(NSMaxRange(range)-1, 0)];
-        unsigned delta = NSMaxRange(range) - lineRange.location;
+        NSUInteger delta = NSMaxRange(range) - lineRange.location;
 
         if (delta < range.length)
             range.length -= delta;
@@ -1666,7 +1666,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     NSString *string=[_textStorage string];
     NSRange   range=[self selectedRange];
     NSRange   lineRange=[string lineRangeForRange:range];
-    unsigned  max=NSMaxRange(lineRange);
+    NSUInteger  max=NSMaxRange(lineRange);
 
     if(max!=lineRange.location && max!=[string length])
         max--;
@@ -1680,13 +1680,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     if (downstream) {
         NSRange lineRange = [[_textStorage string] lineRangeForRange:NSMakeRange(NSMaxRange(range), 0)];
-        unsigned delta = NSMaxRange(lineRange) - NSMaxRange(range);
+        NSUInteger delta = NSMaxRange(lineRange) - NSMaxRange(range);
 
         range.length += delta;
     }
     else {
         NSRange lineRange = [[_textStorage string] lineRangeForRange:NSMakeRange(range.location, 0)];
-        unsigned delta = NSMaxRange(lineRange) - range.location;
+        NSUInteger delta = NSMaxRange(lineRange) - range.location;
 
         if (delta < range.length) {
             range.location += delta;
@@ -1713,7 +1713,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self scrollPoint:rect.origin];
 }
 
--(unsigned)glyphIndexForPoint:(NSPoint)point fractionOfDistanceThroughGlyph:(CGFloat *)fraction {
+-(NSUInteger)glyphIndexForPoint:(NSPoint)point fractionOfDistanceThroughGlyph:(CGFloat *)fraction {
     point.x-=_textContainerInset.width;
     point.y-=_textContainerInset.height;
 
@@ -1723,7 +1723,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)pageUp:sender {
     NSRect rect;
     NSRange range;
-    float fraction;
+    CGFloat fraction;
 
     [self scrollPageUp:sender];
 
@@ -1738,8 +1738,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)pageUpAndModifySelection:sender {
     NSRect rect;
     NSRange range = [self selectedRange];
-    unsigned location;
-    float fraction;
+    NSUInteger location;
+    CGFloat fraction;
     BOOL upstream;
 
     [self scrollPageUp:sender];
@@ -1749,13 +1749,13 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     upstream = (NSMaxRange(range) <= _selectionOrigin);
     if (upstream) {
-        unsigned delta = range.location - location;
+        NSUInteger delta = range.location - location;
 
         range.location -= delta;
         range.length += delta;
     }
     else {
-        int delta = NSMaxRange(range) - location;
+        NSInteger delta = NSMaxRange(range) - location;
 
         if (delta > 0 && delta < range.length) {
             range.length -= delta;
@@ -1835,7 +1835,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     NSString *string = [_textStorage string];
     NSRect rect;
     NSRange range;
-    float fraction;
+    CGFloat fraction;
 
     [self scrollPageDown:sender];
 
@@ -1852,8 +1852,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)pageDownAndModifySelection:sender {
     NSRect rect;
     NSRange range = [self selectedRange];
-    unsigned location;
-    float fraction;
+    NSUInteger location;
+    CGFloat fraction;
     BOOL downstream;
 
     [self scrollPageDown:sender];
@@ -1864,12 +1864,12 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     downstream = (range.location >= _selectionOrigin);
     if (downstream) {
-        unsigned delta = location - NSMaxRange(range);
+        NSUInteger delta = location - NSMaxRange(range);
 
         range.length += delta;
     }
     else {
-        int delta = location - range.location;
+        NSInteger delta = location - range.location;
 
         if (delta > 0 && delta < range.length) {
             range.location += delta;
@@ -1914,7 +1914,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 - (void)transposeWords:sender {
     NSString *string = [_textStorage string];
     NSRange range = [self selectedRange];
-    unsigned nextWord, previousWord;
+    NSUInteger nextWord, previousWord;
     NSString *a, *b, *space;
 
     if (range.length > 0 || range.location == [string length])
@@ -2155,12 +2155,12 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         return;
     }
     // Update the typing attributes according to the start point of the selection if the current string isn't empty
-    int length = [[self textStorage] length];
+    NSInteger length = [[self textStorage] length];
     if (length > 0) {
-        int rangeLength = 0;
+        NSInteger rangeLength = 0;
         NSArray *ranges = [self selectedRanges];
         if  ([ranges count] && length) {
-            int min = length + 1;
+            NSInteger min = length + 1;
             for (int i = 0; i < [ranges count]; ++i) {
                 NSRange range = [[ranges objectAtIndex:i] rangeValue];
                 if (range.location < min) {
@@ -2864,7 +2864,7 @@ static char placeholderKey;
 -(void)mouseDown:(NSEvent *)event {
     NSEvent *lastDrag=event;
     NSPoint  point=[self convertPoint:[event locationInWindow] fromView:nil];
-    float    fraction=0;
+    CGFloat    fraction=0;
     NSRange  firstRange,lastRange,selection;
     NSSelectionAffinity affinity=NSSelectionAffinityUpstream;
     NSSelectionGranularity granularity = [event clickCount]-1;
@@ -2953,8 +2953,8 @@ static char placeholderKey;
 
 -(NSDragOperation)draggingUpdated:(id <NSDraggingInfo>)sender {
     NSPoint   point=[self convertPoint:[sender draggingLocation] fromView:nil];
-    float     fraction=0;
-    unsigned  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    CGFloat     fraction=0;
+    NSUInteger  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
 
     if(location==NSNotFound)
         return NO;
@@ -2975,7 +2975,7 @@ static char placeholderKey;
     return NSDragOperationNone;
 }
 
--(unsigned)draggingEntered:(id <NSDraggingInfo>)sender {
+-(NSUInteger)draggingEntered:(id <NSDraggingInfo>)sender {
     return [self draggingUpdated:sender];
 }
 
@@ -2986,8 +2986,8 @@ static char placeholderKey;
 -(BOOL)performDragOperation:(id <NSDraggingInfo>)sender {
     NSPoint   point=[self convertPoint:[sender draggingLocation] fromView:nil];
     NSString *string=[[sender draggingPasteboard] stringForType:NSStringPboardType];
-    float     fraction=0;
-    unsigned  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    CGFloat     fraction=0;
+    NSUInteger  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
 
     if(location==NSNotFound)
         return NO;
@@ -3187,7 +3187,7 @@ static char placeholderKey;
     NSRange glyphRange;
 
     NSPoint point=[self convertPoint:[event locationInWindow] fromView:nil];
-    float fraction;
+    CGFloat fraction;
 
     NSMenu *menu=[[[NSMenu alloc] initWithTitle:@""] autorelease];
 
@@ -3334,7 +3334,7 @@ static char placeholderKey;
         NSRange range = [self rangeForUserParagraphAttributeChange];
 
         // Change the tab stop value for all of the selection
-        unsigned  location = range.location;
+        NSUInteger  location = range.location;
         [_textStorage beginEditing];
         while (location < NSMaxRange(range)) {
             NSRange effectiveRange;
@@ -3418,7 +3418,7 @@ static char placeholderKey;
 
         // Change the tab stop value for all of the selection
         NSRange range = [self rangeForUserParagraphAttributeChange];
-        unsigned  location = range.location;
+        NSUInteger  location = range.location;
         [_textStorage beginEditing];
         while (location < NSMaxRange(range)) {
             NSRange effectiveRange;
@@ -3479,7 +3479,7 @@ static char placeholderKey;
 
         // Change the tab stop value for all of the selection
         NSRange range = [self rangeForUserParagraphAttributeChange];
-        unsigned  location = range.location;
+        NSUInteger  location = range.location;
 
         [_textStorage beginEditing];
         while (location < NSMaxRange(range)) {

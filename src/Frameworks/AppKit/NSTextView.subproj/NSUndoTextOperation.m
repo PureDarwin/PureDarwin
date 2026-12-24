@@ -43,7 +43,7 @@
         _textStorage = [_textStorage retain];
 
         _attributesArray = [[NSMutableArray alloc] init];
-        int location = range.location;
+        NSInteger location = range.location;
         do {
             NSRange effectiveRange;
             NSDictionary *attrs = [textStorage attributesAtIndex:location effectiveRange:&effectiveRange];
@@ -177,7 +177,7 @@
                 _replacementRange.length -= affectedRange.length;
             } else {
                 // Then, when empty, extend the affected range (we're attacking the original text - we must save it from being forgotten)
-                int delta = affectedRange.length - _replacementRange.length;
+                NSInteger delta = affectedRange.length - _replacementRange.length;
                 _replacementRange.length = 0;
                 _replacementRange.location -= delta;
                 

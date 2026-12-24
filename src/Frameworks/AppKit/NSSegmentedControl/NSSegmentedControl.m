@@ -214,7 +214,7 @@ static char PDSelectedBezelColorKey, PDSpringLoadedKey;
 
 -(void)_setSelectedLabel:(id)label
 {
-   int idx=[[_cell valueForKeyPath:@"segments.label"] indexOfObject:label];
+   NSInteger idx=[[_cell valueForKeyPath:@"segments.label"] indexOfObject:label];
    [_cell setSelectedSegment:idx];
 	[self setNeedsDisplay:YES];
 }

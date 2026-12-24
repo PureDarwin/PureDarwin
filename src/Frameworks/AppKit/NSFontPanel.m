@@ -44,7 +44,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 -(NSArray *)availableTraitsInFamily:(NSString *)familyName {
    NSMutableArray *result=[NSMutableArray array];
    NSArray        *members=[[NSFontManager sharedFontManager] availableMembersOfFontFamily:familyName];
-   int             i,count=[members count];
+   NSInteger             i,count=[members count];
 
 // (fullName,traitName,size,traits) 
    for(i=0;i<count;i++)
@@ -60,7 +60,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(void)buildFamilyMatrix {
    NSArray *names=[self availableFontFamilies];
-   int      i,count=[names count];
+   NSInteger      i,count=[names count];
 
    [_familyMatrix renewRows:count columns:1];
    for(i=0;i<count;i++){
@@ -122,7 +122,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(NSString *)selectedFamilyName {
    NSArray *names=[self availableFontFamilies];
-   int      row=[_familyMatrix selectedRow];
+   NSInteger      row=[_familyMatrix selectedRow];
 
    if(row<0)
     row=0;
@@ -132,7 +132,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(NSString *)selectedFontName {
    NSArray *members=[[NSFontManager sharedFontManager] availableMembersOfFontFamily:[self selectedFamilyName]];
-   int      row=[_typefaceMatrix selectedRow];
+   NSInteger      row=[_typefaceMatrix selectedRow];
 
    if(row<0)
     row=0;
@@ -156,7 +156,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(void)buildTypefaceMatrix {
    NSArray  *traits=[self availableTraitsInFamily:[self selectedFamilyName]];
-   int       i,count=[traits count];
+   NSInteger       i,count=[traits count];
    int       selectRow=0;
    NSString *oldTrait=[[[[_typefaceMatrix selectedCell] stringValue] retain] autorelease];
 
@@ -177,7 +177,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(void)buildSizeMatrix {
    NSArray *sizes=[self availablePointSizes];
-   int      i,count=[sizes count];
+   NSInteger      i,count=[sizes count];
 
    [_sizeMatrix renewRows:count columns:1];
    for(i=0;i<count;i++){
@@ -203,11 +203,11 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
    {
     NSArray  *families=[self availableFontFamilies];
     NSString *familyName=[family name];
-    unsigned  familyIndex=[families indexOfObject:familyName];
+    NSUInteger  familyIndex=[families indexOfObject:familyName];
     NSArray  *traits=[self availableTraitsInFamily:familyName];
-    unsigned  traitIndex=[traits indexOfObject:[typeface traitName]];
+    NSUInteger  traitIndex=[traits indexOfObject:[typeface traitName]];
     NSArray  *sizes=[self availablePointSizes];
-    unsigned  sizeIndex=[sizes indexOfObject:[NSString stringWithFormat:@"%g",[font pointSize]]];
+    NSUInteger  sizeIndex=[sizes indexOfObject:[NSString stringWithFormat:@"%g",[font pointSize]]];
 
     [self buildFamilyMatrix];
     [_familyMatrix selectCellAtRow:familyIndex column:0];
@@ -251,7 +251,7 @@ extern Boolean _CTFontFamilyIsStandIn(CFStringRef family);
 
 -(void)clickSizeMatrix:sender {
    NSArray *sizes=[self availablePointSizes];
-   int      row=[_sizeMatrix selectedRow];
+   NSInteger      row=[_sizeMatrix selectedRow];
 
    if(row>=0){
     [_sizeTextField setStringValue:[NSString stringWithFormat:@"%g",[[sizes objectAtIndex:row] floatValue]]];

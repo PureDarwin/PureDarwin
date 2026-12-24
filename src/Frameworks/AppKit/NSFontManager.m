@@ -85,7 +85,7 @@ static Class _fontPanelFactory;
    return nil;
 }
 
--(BOOL)addCollection:(NSString *)name options:(int)options {
+-(BOOL)addCollection:(NSString *)name options:(NSInteger)options {
    NSUnimplementedMethod();
    return 0;
 }
@@ -107,13 +107,13 @@ static Class _fontPanelFactory;
 -(NSArray *)availableFonts {
    NSMutableArray *result=[NSMutableArray array];
    NSArray        *families=[NSFontFamily allFontFamilyNames];
-   int             i,count=[families count];
+   NSInteger             i,count=[families count];
 
    for(i=0;i<count;i++){
     NSString     *familyName=[families objectAtIndex:i];
     NSFontFamily *family=[NSFontFamily fontFamilyWithName:familyName];
     NSArray      *typefaces=[family typefaces];
-    int           t,tcount=[typefaces count];
+    NSInteger           t,tcount=[typefaces count];
 
     for(t=0;t<tcount;t++){
      NSFontTypeface *typeface=[typefaces objectAtIndex:t];
@@ -133,13 +133,13 @@ static Class _fontPanelFactory;
     return families;
    else {
     NSMutableArray *result=[NSMutableArray array];
-    int             i,count=[families count];
+    NSInteger             i,count=[families count];
 
     for(i=0;i<count;i++){
      NSString     *familyName=[families objectAtIndex:i];
      NSFontFamily *family=[NSFontFamily fontFamilyWithName:familyName];
      NSArray      *typefaces=[family typefaces];
-     int           t,tcount=[typefaces count];
+     NSInteger           t,tcount=[typefaces count];
 
      for(t=0;t<tcount;t++){
       NSFontTypeface *typeface=[typefaces objectAtIndex:t];
@@ -177,7 +177,7 @@ static NSString *aliasFamily(NSString *familyName) {
    NSMutableArray *result=[NSMutableArray array];
    NSFontFamily   *family=[NSFontFamily fontFamilyWithName:familyName];
    NSArray        *typefaces=[family typefaces];
-   int             i,count=[typefaces count];
+   NSInteger             i,count=[typefaces count];
 
    if(count==0 && familyName!=nil){
     NSString *alias=aliasFamily(familyName);
@@ -223,12 +223,12 @@ static NSString *aliasFamily(NSString *familyName) {
 	return (traits & fontTraits) == traits;
 }
 
--(NSFont *)fontWithFamily:(NSString *)familyName traits:(NSFontTraitMask)traits weight:(int)weight size:(CGFloat)size {
+-(NSFont *)fontWithFamily:(NSString *)familyName traits:(NSFontTraitMask)traits weight:(NSInteger)weight size:(CGFloat)size {
 	// Note : weight is ignored 
 	
 	NSFontFamily *family=[NSFontFamily fontFamilyWithName:familyName];
 	NSArray      *typefaces=[family typefaces];
-	int           i,count=[typefaces count];
+	NSInteger           i,count=[typefaces count];
 	NSString     *fontName=nil; 
 	
 	for(i=0;i<count;i++){
@@ -254,13 +254,13 @@ static NSString *aliasFamily(NSString *familyName) {
 	if (fontName != nil) {
 		font = [NSFont fontWithName:fontName size:size];
 	} else {
-		NSLog(@"unable to match any font in faces '%@' of family '%@' with traits mask: %d", typefaces, familyName, traits);
+		NSLog(@"unable to match any font in faces '%@' of family '%@' with traits mask: %lu", typefaces, familyName, traits);
 	}
 	
 	return font;
 }
 
--(int)weightOfFont:(NSFont *)font {
+-(NSInteger)weightOfFont:(NSFont *)font {
 	return 5; // default to the normal weight
 }
 
@@ -317,7 +317,7 @@ static NSString *aliasFamily(NSString *familyName) {
 
 -(void)_configureMenu:(NSMenu *)menu forFont:(NSFont *)font {
    NSArray *items=[menu itemArray];
-   int      i,count=[items count];
+   NSInteger      i,count=[items count];
 
    for(i=0;i<count;i++){
     NSMenuItem *item=[items objectAtIndex:i];
@@ -325,7 +325,7 @@ static NSString *aliasFamily(NSString *familyName) {
     if([item hasSubmenu])
      [self _configureMenu:[item submenu] forFont:font];
     else if(sel_isEqual([item action],@selector(addFontTrait:)) && [item target]==self){
-     unsigned        tag=[item tag];
+     NSUInteger        tag=[item tag];
      NSFontTraitMask traits=[self traitsOfFont:font];
 
      if(tag&(NSItalicFontMask|NSUnitalicFontMask)){

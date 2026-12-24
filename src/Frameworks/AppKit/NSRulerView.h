@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSString, NSMutableArray, NSScrollView, NSRulerMarker, NSMeasurementUnit;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSHorizontalRuler,
     NSVerticalRuler
 } NSRulerOrientation;

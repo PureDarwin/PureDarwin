@@ -56,7 +56,7 @@
 		NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 		NSMutableDictionary  *nameTable=[NSMutableDictionary
 										 dictionaryWithDictionary:[[keyed delegate] externalNameTable]];
-		int                   i,count;
+		NSInteger                   i,count;
 		id                    owner;
 		
 		if((owner=[nameTable objectForKey:NSNibOwner])!=nil)
@@ -118,7 +118,7 @@
 		
 		
 		// Replace any custom object with the real thing - and update anything tracking them
-		int objCount = MIN([_objectsValues count], [_objectsKeys count]);
+		NSInteger objCount = MIN([_objectsValues count], [_objectsKeys count]);
 		for(int i = objCount - 1; i >= 0; i--) {
 			id  aValue = [_objectsValues objectAtIndex:i];
 			if (aValue == owner) {
@@ -171,7 +171,7 @@
 }
 
 -(NSMenu *)mainMenu {
-	int objCount = MIN([_objectsValues count], [_objectsKeys count]);
+	NSInteger objCount = MIN([_objectsValues count], [_objectsKeys count]);
 	for(int i = objCount - 1; i >= 0; i--){
 		id  aValue = [_objectsValues objectAtIndex:i];
 		if (aValue == _fileOwner) {
@@ -185,7 +185,7 @@
 }
 
 -(void)replaceObject:oldObject withObject:newObject {
-	int i,count=[_connections count];
+	NSInteger i,count=[_connections count];
 	for(i=0;i<count;i++)
 		[[_connections objectAtIndex:i] replaceObject:oldObject withObject:newObject];
 	
@@ -193,7 +193,7 @@
 }
 
 -(void)establishConnections {
-	int i,count=[_connections count];
+	NSInteger i,count=[_connections count];
 	
 	for(i=0;i<count;i++){
 		NS_DURING
@@ -215,7 +215,7 @@
 		// a private mutable copy: every array answers to NSMutableArray, as on macOS
 		[_objectsValues autorelease];
 		_objectsValues = [_objectsValues mutableCopy];
-		for(int i = [_objectsValues count] - 1; i >= 0; i--){
+		for(NSInteger i = [_objectsValues count] - 1; i >= 0; i--){
 			id  aValue = [_objectsValues objectAtIndex:i];
 			if (aValue == formerOwner) {
 				[(NSMutableArray *)_objectsValues replaceObjectAtIndex:i withObject:_fileOwner];

@@ -25,8 +25,8 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 @interface NSTextStorage : NSMutableAttributedString <NSCoding> {
     id _delegate;
     NSMutableArray *_layoutManagers;
-    int _changeInLength;
-    unsigned _editedMask;
+    NSInteger _changeInLength;
+    NSUInteger _editedMask;
     NSRange _editedRange;
     int _beginEditing;
 }

@@ -33,13 +33,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSData                      *data=[coder decodeObjectForKey:@"NSPixelAttributes"];
-    unsigned                     i,length=[data length];
+    NSUInteger                     i,length=[data length];
     const unsigned char         *bytes=[data bytes];
     NSOpenGLPixelFormatAttribute attributes[length/4];
     unsigned                     a=0;
     
     if(length%4>0){
-     NSLog(@"NSPixelAttributes is not a multiple of 4, length=%d",length);
+     NSLog(@"NSPixelAttributes is not a multiple of 4, length=%lu",length);
      return nil;
     }
     

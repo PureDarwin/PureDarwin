@@ -141,7 +141,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (CGFloat)reservedThicknessForMarkers
 {
     if (_thicknessForMarkers == 0.0) {
-        int i, count = [_markers count];
+        NSInteger i, count = [_markers count];
         
         for (i = 0; i < count; ++i)
             if ([[_markers objectAtIndex:i] thicknessRequiredInRuler] > _thicknessForMarkers)
@@ -285,7 +285,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)mouseDown:(NSEvent *)event
 {
     NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-    int i, count = [_markers count];
+    NSInteger i, count = [_markers count];
     float location;
     
     for (i = 0; i < count; ++i) {
@@ -491,7 +491,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)drawRulerlineLocationsInRect:(NSRect)rect
 {
-    int i, count = [_rulerlineLocations count];
+    NSInteger i, count = [_rulerlineLocations count];
     
     rect = [self bounds];
     

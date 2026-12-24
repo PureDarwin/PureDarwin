@@ -116,7 +116,7 @@ static char buttonCellKey;
    return _completes;
 }
 
--(int)numberOfVisibleItems {
+-(NSInteger)numberOfVisibleItems {
    return _numberOfVisibleItems;
 }
 
@@ -148,11 +148,11 @@ static char buttonCellKey;
    _completes=flag;
 }
 
--(void)setNumberOfVisibleItems:(int)value {
+-(void)setNumberOfVisibleItems:(NSInteger)value {
    _numberOfVisibleItems=value;
 }
 
--(int)numberOfItems {
+-(NSInteger)numberOfItems {
    return [_objectValues count];
 }
 
@@ -160,11 +160,11 @@ static char buttonCellKey;
    return _objectValues;
 }
 
--itemObjectValueAtIndex:(int)index {
+-itemObjectValueAtIndex:(NSInteger)index {
    return [_objectValues objectAtIndex:index];
 }
 
--(int)indexOfItemWithObjectValue:(id)object {
+-(NSInteger)indexOfItemWithObjectValue:(id)object {
    return [_objectValues indexOfObjectIdenticalTo:object];
 }
 
@@ -183,7 +183,7 @@ static char buttonCellKey;
    _buttonEnabled=([_objectValues count]>0)?YES:NO;
 }
 
--(void)removeItemAtIndex:(int)index {
+-(void)removeItemAtIndex:(NSInteger)index {
    [_objectValues removeObjectAtIndex:index];
    _buttonEnabled=([_objectValues count]>0)?YES:NO;
 }
@@ -193,13 +193,13 @@ static char buttonCellKey;
    _buttonEnabled=([_objectValues count]>0)?YES:NO;
 }
 
--(void)insertItemWithObjectValue:(id)object atIndex:(int)index {
+-(void)insertItemWithObjectValue:(id)object atIndex:(NSInteger)index {
    [_objectValues insertObject:object atIndex:index];
    _buttonEnabled=([_objectValues count]>0)?YES:NO;
 }
 
--(int)indexOfSelectedItem {
-   int index = [_objectValues indexOfObject:[self objectValue]];
+-(NSInteger)indexOfSelectedItem {
+   NSInteger index = [_objectValues indexOfObject:[self objectValue]];
    return (index != NSNotFound)?index:-1;
 }
 
@@ -213,7 +213,7 @@ static char buttonCellKey;
    }
 }
 
--(void)selectItemAtIndex:(int)index {
+-(void)selectItemAtIndex:(NSInteger)index {
     if (index < 0 || index >= [_objectValues count])
         return;
 
@@ -223,22 +223,22 @@ static char buttonCellKey;
 -(void)selectItemWithObjectValue:value {
    if (!_usesDataSource)
    {
-      int index = [_objectValues indexOfObject:value];
+      NSInteger index = [_objectValues indexOfObject:value];
       [self selectItemAtIndex:(index != NSNotFound)?index:-1];
    }
    else
       NSLog(@"*** -[%@ %s] should not be called when usesDataSource is set to YES",[self class], sel_getName(_cmd));
 }
 
--(void)deselectItemAtIndex:(int)index {
+-(void)deselectItemAtIndex:(NSInteger)index {
    NSUnimplementedMethod();
 }
 
--(void)scrollItemAtIndexToTop:(int)index {
+-(void)scrollItemAtIndexToTop:(NSInteger)index {
    NSUnimplementedMethod();
 }
 
--(void)scrollItemAtIndexToVisible:(int)index {
+-(void)scrollItemAtIndexToVisible:(NSInteger)index {
    NSUnimplementedMethod();
 }
 
@@ -251,7 +251,7 @@ static char buttonCellKey;
 }
 
 - (NSString *)completedString:(NSString *)string {
-    int i, count = [_objectValues count];
+    NSInteger i, count = [_objectValues count];
     
     if (_usesDataSource == YES)		// not supported yet, well...
         if ([_dataSource respondsToSelector:@selector(comboBoxCell:completedString:)] == YES)
@@ -291,7 +291,7 @@ static char buttonCellKey;
    NSPoint           origin=[controlView bounds].origin;
    NSSize            size=[self cellSize];
    NSPoint           check=[controlView convertPoint:[event locationInWindow] fromView:nil];
-   unsigned          selectedIndex = [_objectValues indexOfObject:[self objectValue]];
+   NSUInteger          selectedIndex = [_objectValues indexOfObject:[self objectValue]];
 
    if([_objectValues count]==0)
     return NO;

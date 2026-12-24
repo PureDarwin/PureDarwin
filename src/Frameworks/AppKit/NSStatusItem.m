@@ -428,8 +428,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #endif
 }
 
-- (NSInteger)sendActionOn:(NSInteger)mask{
-    int previousMask = _actionMask;
+- (NSInteger)sendActionOn:(NSEventMask)mask{
+    NSInteger previousMask = _actionMask;
     _actionMask = mask;
     return previousMask;
 }

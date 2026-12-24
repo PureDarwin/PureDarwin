@@ -20,7 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // not perfect; needs real ellipsis character, will fail to produce a small enough string if
 // char. 1 + @"..." > rect.size.width
 NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary *attributes, NSRect rect) {
-   unsigned length=[string length];
+   NSUInteger length=[string length];
 
    while ([string length] > 1 && [string sizeWithAttributes:attributes].width > rect.size.width) {
        string = [string substringWithRange:NSMakeRange(0, [string length]-1)];

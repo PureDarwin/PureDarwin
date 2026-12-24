@@ -179,7 +179,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _resizingMask=value;
 }
 
--(NSCell *)dataCellForRow:(int)row {
+-(NSCell *)dataCellForRow:(NSInteger)row {
     return [self dataCell];
 }
 
@@ -189,10 +189,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 }
 
--(void)prepareCell:(id)cell inRow:(int)row
+-(void)prepareCell:(id)cell inRow:(NSInteger)row
 {
 	id binders=[self _allUsedBinders];
-	int count=[binders count];
+	NSInteger count=[binders count];
 	int i;
 	for(i=0; i<count; i++)
 	{

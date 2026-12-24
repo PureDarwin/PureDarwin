@@ -38,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          newView->_autoresizesSubviews=YES;
 
          if([coder containsValueForKey:@"NSTag"])
-             newView->_tag=[coder decodeIntForKey:@"NSTag"];
+             newView->_tag=[coder decodeIntegerForKey:@"NSTag"];
         NSArray* subviews = [coder decodeObjectForKey:@"NSSubviews"];
 
         // For some unknown reason custom view subviews are presented in reverse order

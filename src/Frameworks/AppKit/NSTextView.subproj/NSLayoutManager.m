@@ -63,7 +63,7 @@ static inline NSGlyphFragment *fragmentForGlyphRange(NSLayoutManager *self,NSRan
         return result;
 }
 
-static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsigned index,NSRange *effectiveRange){
+static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,NSUInteger index,NSRange *effectiveRange){
         NSGlyphFragment *result=NSRangeEntryAtIndex(self->_glyphFragments,index,effectiveRange);
 
         if(result==NULL){
@@ -160,7 +160,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 
 -(BOOL)layoutManagerOwnsFirstResponderInWindow:(NSWindow *)window {
    NSResponder *first=[window firstResponder];
-   int          i,count=[_textContainers count];
+   NSInteger          i,count=[_textContainers count];
 
    for(i=0;i<count;i++)
     if([[_textContainers objectAtIndex:i] textView]==first)
@@ -313,7 +313,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #endif
 
     uint8_t bidiLevels[glyphRange.length];
-    unsigned result = [self getGlyphsInRange:glyphRange glyphs:NULL characterIndexes:NULL glyphInscriptions:NULL elasticBits:NULL bidiLevels:bidiLevels];
+    NSUInteger result = [self getGlyphsInRange:glyphRange glyphs:NULL characterIndexes:NULL glyphInscriptions:NULL elasticBits:NULL bidiLevels:bidiLevels];
     BOOL needsOrdering = baseLevel&1;
 
     for (int i = 0; i < glyphRange.length && !needsOrdering; i++) {
@@ -336,7 +336,13 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
         [[_textStorage string] getCharacters:buffer range:characterRange];
 
         // Process them : that will reorder "order", and do mirroring if needed
-        NSBidiHelperProcessLine(baseLevel, order, buffer, bidiLevels, true, characterRange.length);
+        uint32_t order32[characterRange.length + 1];
+        for (NSUInteger i = 0; i < characterRange.length; i++)
+            order32[i] = i;
+        NSBidiHelperProcessLine(baseLevel, order32, buffer, bidiLevels, true, characterRange.length);
+        if (order)
+            for (NSUInteger i = 0; i < MIN(characterRange.length, glyphRange.length); i++)
+                order[i] = order32[i];
 
         NSFont *font=[self _fontForGlyphRange:glyphRange];
         result = [font getGlyphs:glyphs forCharacters:buffer length:characterRange.length];
@@ -374,7 +380,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
           bidiLevels);
 #endif
 
-    unsigned result  = 0;
+    NSUInteger result  = 0;
     if (glyphs) {
         result = [self getGlyphs:glyphs range:range];
     }
@@ -775,7 +781,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #define DEBUG_invalidateDisplayForCharacterRange 0
 #endif
 
-   int i,count=[_textContainers count];
+   NSInteger i,count=[_textContainers count];
 
 //   charRange=[self validateGlyphsAndLayoutForGlyphRange:charRange];
 
@@ -802,7 +808,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #define DEBUG_fixupSelectionInRange_changeInLength 0
 #endif
 
-   int i,count=[_textContainers count];
+   NSInteger i,count=[_textContainers count];
 
         for(i=0;i<count;i++){
                 NSTextContainer *container=[_textContainers objectAtIndex:i];
@@ -891,8 +897,8 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #define DEBUG_glyphIndexForPoint_inTextContainer_fractionOfDistanceThroughGlyph 0
 #endif
 
-    unsigned          endOfFragment=0;
-    unsigned          result=NSMaxRange([self glyphRangeForTextContainer:container]);
+    NSUInteger          endOfFragment=0;
+    NSUInteger          result=NSMaxRange([self glyphRangeForTextContainer:container]);
    NSRange           range;
    NSGlyphFragment  *fragment;
    NSRangeEnumerator state;
@@ -933,7 +939,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
       NSGlyph  glyphs[range.length];
       NSUInteger  order[range.length];
       NSFont  *font=[self _fontForGlyphRange:range];
-      unsigned i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
+      NSUInteger i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
       BOOL ltor = fragment->leftToRight;
 
       glyphRect.size.width=0;
@@ -997,7 +1003,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
     NSLog(@"glyphIndexForPoint: %@ inTextContainer: %@", NSStringFromPoint(point), container);
 #endif
 
-   float fraction;
+   CGFloat fraction;
 
    return [self glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:&fraction];
 }
@@ -1009,7 +1015,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 #define DEBUG_fractionOfDistanceThroughGlyphForPoint_inTextContainer 0
 #endif
 
-   float fraction;
+   CGFloat fraction;
 
    [self glyphIndexForPoint:point inTextContainer:container fractionOfDistanceThroughGlyph:&fraction];
 
@@ -1197,7 +1203,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
                                 NSGlyph glyphs[range.length],previousGlyph=NSNullGlyph;
                 NSUInteger order[range.length];
-                                int     i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
+                                NSInteger     i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
                                 NSFont *font=[self _fontForGlyphRange:range];
                                 float   advance;
                                 BOOL    ignore;
@@ -1333,7 +1339,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
         CGContextRef context=NSCurrentGraphicsPort();
         CGGlyph     *cgGlyphs=(CGGlyph *)glyphs;
-        int          cgGlyphsLength=length/2;
+        NSInteger          cgGlyphsLength=length/2;
 
     [color set];
     [font set];
@@ -1407,8 +1413,8 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                    return;
            }
         NSRange          characterRange=[self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
-    unsigned         location=characterRange.location;
-    unsigned         limit=NSMaxRange(characterRange);
+    NSUInteger         location=characterRange.location;
+    NSUInteger         limit=NSMaxRange(characterRange);
     BOOL             isFlipped=[[NSGraphicsContext currentContext] isFlipped];
     float            usedHeight=[self usedRectForTextContainer:container].size.height;
 
@@ -1416,13 +1422,13 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
      NSRange          effectiveRange;
      NSDictionary    *attributes=[_textStorage attributesAtIndex: location effectiveRange: &effectiveRange];
      // Make sure the effectiveRange doesn't take us backwards!
-     int reduction = location - effectiveRange.location;
+     NSInteger reduction = location - effectiveRange.location;
      effectiveRange.location = location;
      effectiveRange.length -= reduction;
 
     BOOL continueSearch = YES;
     // We've got to look carefully because we need to chop the effectiveRange so that the temporary attributes get added at the right places
-    for (int tempOffset = effectiveRange.location; continueSearch && tempOffset < NSMaxRange(effectiveRange); tempOffset++) {
+    for (NSInteger tempOffset = effectiveRange.location; continueSearch && tempOffset < NSMaxRange(effectiveRange); tempOffset++) {
         NSRange          tempEffectiveRange = NSMakeRange(0, 0);
         NSDictionary    *tempAttrs = [self temporaryAttributesAtCharacterIndex: tempOffset effectiveRange: &tempEffectiveRange];
         if (NSEqualRanges(effectiveRange, tempEffectiveRange)) {
@@ -1682,7 +1688,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 }
 
 - (void)_drawGlyphs: (NSGlyph*)glyphs
-                                        length: (unsigned)length
+                                        length: (NSUInteger)length
                                          range: (NSRange)range
                                    atPoint: (NSPoint)point
                            inContainer: (NSTextContainer*)container
@@ -1706,7 +1712,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
         // First draw the packed glyphs
         char          packedGlyphs[length*2]; // Specs says length*4+1 but needed buffer size is at max length*2 on Cocotron
-        int packedGlyphsLength = NSConvertGlyphsToPackedGlyphs(glyphs, length, NSNativeShortGlyphPacking, packedGlyphs);
+        NSInteger packedGlyphsLength = NSConvertGlyphsToPackedGlyphs(glyphs, length, NSNativeShortGlyphPacking, packedGlyphs);
   [self showPackedGlyphs:packedGlyphs length:packedGlyphsLength glyphRange:range atPoint:point font:font color:color printingAdjustment:NSZeroSize];
 
         NSRange glyphRange = range;
@@ -1817,7 +1823,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
                 // Load the glyphs for this run
                 NSGlyph       glyphs[range.length];
-                unsigned      glyphsLength;
+                NSUInteger      glyphsLength;
 
                 glyphsLength = [self getOrderedGlyphs:glyphs range:range baseLevel:0 order:NULL];
 
@@ -1832,20 +1838,20 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
             if (ltor == NO) {
                 // Mirror the selection since the glyphs order is Right-to-Left
-                unsigned int distanceToEnd = NSMaxRange(characterRange) - NSMaxRange(intersectRange);
+                NSUInteger distanceToEnd = NSMaxRange(characterRange) - NSMaxRange(intersectRange);
                 intersectRange.location = characterRange.location + distanceToEnd;
             }
 
                         NSGlyph  previousGlyph=NSNullGlyph;
                         float    partWidth = 0;
                         unsigned i = 0;
-                        unsigned location = range.location;
+                        NSUInteger location = range.location;
 
                         // We're going to identify runs of glyphs (unselected and selected)
                         for (i = 0; location <= NSMaxRange(range); i++, location++){
 
-                                unsigned offset = 0;
-                                unsigned length = 0;
+                                NSUInteger offset = 0;
+                                NSUInteger length = 0;
                                 BOOL     showGlyphs = NO;
 
                                 NSGlyph  glyph = (location < NSMaxRange(range)) ? glyphs[i] : NSNullGlyph;
@@ -2028,7 +2034,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
                                 // Ok - so we've got to proceed with caution - there are temp attributes
                                 unsigned length = 0;
-                                unsigned offset = characterRange.location;
+                                NSUInteger offset = characterRange.location;
 
                                 // Iterate over the characters in the range
                                 for (NSUInteger charIndex = characterRange.location; charIndex < NSMaxRange(characterRange); charIndex++, length++) {
@@ -2089,7 +2095,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 // dwy
 - (NSRange)_softLineRangeForCharacterAtIndex:(NSUInteger)location {
     NSRange result=NSMakeRange(location,0);
-    int i, j;
+    NSInteger i, j;
     float origin;
     NSGlyphFragment *fragment;
 
@@ -2141,7 +2147,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
         NSDictionary *result;
 
         if (charIndex >= [_textStorage length]) {
-                NSRaiseException(NSRangeException,self,_cmd,@"index %d beyond length %d",charIndex, [_textStorage length]);
+                NSRaiseException(NSRangeException,self,_cmd,@"index %lu beyond length %lu",charIndex, [_textStorage length]);
         }
 
         if ((result = NSRangeEntryAtIndex(_rangeToTemporaryAttributes, charIndex, effectiveCharRange)) == nil) {
@@ -2209,7 +2215,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
         NSUInteger location = charRange.location;
 
         if (location >= [_textStorage length]) {
-                NSRaiseException(NSRangeException,self,_cmd,@"index %d beyond length %d", location, [_textStorage length]);
+                NSRaiseException(NSRangeException,self,_cmd,@"index %lu beyond length %lu", location, [_textStorage length]);
         }
 
         NSUInteger limit = MIN(NSMaxRange(charRange), [_textStorage length]);

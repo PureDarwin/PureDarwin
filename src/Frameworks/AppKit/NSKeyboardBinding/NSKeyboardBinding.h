@@ -12,16 +12,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSKeyboardBinding : NSObject {
     NSString *_string;
-    int _modifierMask;
+    NSInteger _modifierMask;
     NSArray *_selectorNames;
 }
 
-+ (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierMask:(int)mask selectorNames:(NSArray *)selNames;
++ (NSKeyboardBinding *)keyBindingWithString:(NSString *)string modifierMask:(NSInteger)mask selectorNames:(NSArray *)selNames;
 
-- (id)initWithString:(NSString *)string modifierMask:(unsigned)mask selectorNames:(NSArray *)selNames;
+- (id)initWithString:(NSString *)string modifierMask:(NSUInteger)mask selectorNames:(NSArray *)selNames;
 
 - (NSString *)string;
-- (unsigned)modifierMask;
+- (NSUInteger)modifierMask;
 
 - (NSArray *)selectorNames;
 

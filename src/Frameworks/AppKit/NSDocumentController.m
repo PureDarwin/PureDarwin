@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 
 @interface NSDocument(private)
--(void)_setUntitledNumber:(int)number;
+-(void)_setUntitledNumber:(NSInteger)number;
 @end
 
 @interface NSDocumentController(forward)
@@ -92,7 +92,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 
 -(NSArray *)documentClassNames {
    NSMutableSet *result=[NSMutableSet set];
-   int           i,count=[_fileTypes count];
+   NSInteger           i,count=[_fileTypes count];
    
    for(i=0;i<count;i++)
     [result addObject:[(NSDictionary *)[_fileTypes objectAtIndex:i] objectForKey:@"NSDocumentClass"]];
@@ -105,7 +105,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(NSDictionary *)_infoForType:(NSString *)type {
-   int i,count=[_fileTypes count];
+   NSInteger i,count=[_fileTypes count];
    
    for(i=0;i<count;i++){
     NSDictionary *check=[_fileTypes objectAtIndex:i];
@@ -148,7 +148,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 
 -(NSArray *)_allFileExtensions {
    NSMutableSet *set=[NSMutableSet set];
-   int           i,count=[_fileTypes count];
+   NSInteger           i,count=[_fileTypes count];
 
    for(i=0;i<count;i++){
     NSArray *add=[(NSDictionary *)[_fileTypes objectAtIndex:i] objectForKey:@"CFBundleTypeExtensions"];
@@ -163,7 +163,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 -(NSString *)_typeFromContentTypesForExtension:(NSString *)extension {
    Class utType=NSClassFromString(@"UTType");
    id    fileType=[utType performSelector:@selector(typeWithFilenameExtension:) withObject:extension];
-   int   i,count=[_fileTypes count];
+   NSInteger   i,count=[_fileTypes count];
 
    if(fileType==nil)
     return nil;
@@ -180,13 +180,13 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(NSString *)typeFromFileExtension:(NSString *)extension {
-   int i,count=[_fileTypes count];
+   NSInteger i,count=[_fileTypes count];
 
    extension=[extension lowercaseString];
    for(i=0;i<count;i++){
     NSDictionary *check=[_fileTypes objectAtIndex:i];
     NSArray      *names=[check objectForKey:@"CFBundleTypeExtensions"];
-    int           count=[names count];
+    NSInteger           count=[names count];
     
     while(--count>=0)
      if([[[names objectAtIndex:count] lowercaseString] isEqual:extension])
@@ -213,7 +213,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -documentForURL:(NSURL *)url {
-   int i,count=[_documents count];
+   NSInteger i,count=[_documents count];
    
    for(i=0;i<count;i++){
     NSDocument *document=[_documents objectAtIndex:i];
@@ -251,7 +251,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(BOOL)hasEditedDocuments {
-   int count=[_documents count];
+   NSInteger count=[_documents count];
    
    while(--count)
     if([[_documents objectAtIndex:count] isDocumentEdited])
@@ -497,7 +497,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(NSModalResponse)runModalOpenPanel:(NSOpenPanel *)openPanel forTypes:(NSArray *)extensions {
-  int result = [openPanel runModalForDirectory:[self currentDirectory] file:nil types:extensions];
+  NSInteger result = [openPanel runModalForDirectory:[self currentDirectory] file:nil types:extensions];
   if (result)
     [[NSUserDefaults standardUserDefaults] setObject:[openPanel directory] 
                                               forKey:@"NSNavLastRootDirectory"];
@@ -527,7 +527,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 -(NSMutableArray *)_recentDocumentPaths {
    NSFileManager  *fileManager = [NSFileManager defaultManager];
    NSMutableArray *paths=[NSMutableArray arrayWithArray:[[NSUserDefaults standardUserDefaults] arrayForKey:@"NSRecentDocumentPaths"]];
-   int             i,count=[paths count];
+   NSInteger             i,count=[paths count];
 
    for (i=count-1;i>=0;i--)
     if (![fileManager fileExistsAtPath:[paths objectAtIndex:i]])
@@ -542,7 +542,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 -(void)_openRecentDocument:sender {
    NSArray    *paths=[self _recentDocumentPaths];
    NSMenuItem *item=sender;
-   int         tag=[item tag];
+   NSInteger         tag=[item tag];
 
    if(tag>=0 && tag<[paths count]){
     NSError *error=nil;
@@ -562,7 +562,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(void)_removeAllRecentDocumentsFromMenu:(NSMenu *)menu {
-   int count=[[menu itemArray] count];
+   NSInteger count=[[menu itemArray] count];
 
    while(--count>=0){
     NSMenuItem *check=[[menu itemArray] objectAtIndex:count];
@@ -576,7 +576,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 -(void)_updateRecentDocumentsMenu {
    NSMenu         *menu=[[NSApp mainMenu] _menuWithName:@"_NSRecentDocumentsMenu"];
    NSArray        *array=[self _recentDocumentPaths];
-   int             i,j,count=[array count];
+   NSInteger             i,j,count=[array count];
    NSMutableArray *lastPathArray=[[NSMutableArray alloc] init];
  
    [self _removeAllRecentDocumentsFromMenu:menu];
@@ -619,7 +619,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 
 -(NSArray *)recentDocumentURLs {
    NSArray        *paths=[self _recentDocumentPaths];
-   int             i,count=[paths count];
+   NSInteger             i,count=[paths count];
    NSMutableArray *result=[NSMutableArray arrayWithCapacity:count];
    
    for(i=0;i<count;i++)
@@ -643,7 +643,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
    return result;
 }
 
--(unsigned)maximumRecentDocumentCount {
+-(NSUInteger)maximumRecentDocumentCount {
    NSString *value=[[NSUserDefaults standardUserDefaults] stringForKey:@"NSRecentDocumentMaximum"];
    
    return (value==nil)?10:[value intValue];
@@ -684,7 +684,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 
 -(void)openDocument:sender {
    NSArray *files=[self fileNamesFromRunningOpenPanel];
-   int      i,count=[files count];
+   NSInteger      i,count=[files count];
 
    for(i=0;i<count;i++){
     NSError *error=nil;
@@ -695,7 +695,7 @@ static NSString *typeNameForInfo(NSDictionary *info) {
 }
 
 -(void)saveAllDocuments:sender {
-   int i,count=[_documents count];
+   NSInteger i,count=[_documents count];
    
    while(--count>=0){
     NSDocument *document=[_documents objectAtIndex:count];

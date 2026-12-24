@@ -266,7 +266,7 @@ static BOOL menuBarVisible=YES;
    return _title;
 }
 
--(int)numberOfItems {
+-(NSInteger)numberOfItems {
    return [_itemArray count];
 }
 
@@ -286,12 +286,12 @@ static BOOL menuBarVisible=YES;
    return _autoenablesItems;
 }
 
--(NSMenuItem *)itemAtIndex:(int)index {
+-(NSMenuItem *)itemAtIndex:(NSInteger)index {
    return [_itemArray objectAtIndex:index];
 }
 
--(NSMenuItem *)itemWithTag:(int)tag {
-    int i,count=[_itemArray count];
+-(NSMenuItem *)itemWithTag:(NSInteger)tag {
+    NSInteger i,count=[_itemArray count];
 
     for(i=0;i<count;i++){
         NSMenuItem *item=[_itemArray objectAtIndex:i];
@@ -304,7 +304,7 @@ static BOOL menuBarVisible=YES;
 }
 
 -(NSMenuItem *)itemWithTitle:(NSString *)title {
-   int i,count=[_itemArray count];
+   NSInteger i,count=[_itemArray count];
 
    for(i=0;i<count;i++){
     NSMenuItem *item=[_itemArray objectAtIndex:i];
@@ -316,12 +316,12 @@ static BOOL menuBarVisible=YES;
    return nil;
 }
 
--(int)indexOfItem:(NSMenuItem *)item {
+-(NSInteger)indexOfItem:(NSMenuItem *)item {
     return [_itemArray indexOfObjectIdenticalTo:item];
 }
 
--(int)indexOfItemWithTag:(int)tag {
-    int i,count=[_itemArray count];
+-(NSInteger)indexOfItemWithTag:(NSInteger)tag {
+    NSInteger i,count=[_itemArray count];
 
     for (i=0; i<count; ++i)
         if ([[_itemArray objectAtIndex:i] tag] == tag)
@@ -330,8 +330,8 @@ static BOOL menuBarVisible=YES;
     return -1;
 }
 
--(int)indexOfItemWithTitle:(NSString *)title {
-    int i,count=[_itemArray count];
+-(NSInteger)indexOfItemWithTitle:(NSString *)title {
+    NSInteger i,count=[_itemArray count];
 
     for (i=0;i<count;i++)
         if ([[[_itemArray objectAtIndex:i] title] isEqualToString:title])
@@ -340,8 +340,8 @@ static BOOL menuBarVisible=YES;
     return -1;
 }
 
--(int)indexOfItemWithRepresentedObject:object {
-   int i,count=[_itemArray count];
+-(NSInteger)indexOfItemWithRepresentedObject:object {
+   NSInteger i,count=[_itemArray count];
    
    for(i=0;i<count;i++)
     if([[(NSMenuItem *)[_itemArray objectAtIndex:i] representedObject] isEqual:object])
@@ -351,8 +351,8 @@ static BOOL menuBarVisible=YES;
 }
 
 // needed this for NSApplication windowsMenu stuff, so i did 'em all..
--(int)indexOfItemWithTarget:(id)target andAction:(SEL)action {
-    int i,count=[_itemArray count];
+-(NSInteger)indexOfItemWithTarget:(id)target andAction:(SEL)action {
+    NSInteger i,count=[_itemArray count];
 
     for (i=0; i<count; ++i) {
         NSMenuItem *item = [_itemArray objectAtIndex:i];
@@ -368,8 +368,8 @@ static BOOL menuBarVisible=YES;
     return -1;
 }
 
--(int)indexOfItemWithSubmenu:(NSMenu *)submenu {
-    int i, count=[_itemArray count];
+-(NSInteger)indexOfItemWithSubmenu:(NSMenu *)submenu {
+    NSInteger i, count=[_itemArray count];
 
     for (i = 0; i < count; ++i) 
         if ([[_itemArray objectAtIndex:i] submenu] == submenu)
@@ -415,16 +415,16 @@ static BOOL menuBarVisible=YES;
    [_itemArray removeObjectIdenticalTo:item];
 }
 
--(void)removeItemAtIndex:(int)index {
+-(void)removeItemAtIndex:(NSInteger)index {
    [self removeItem:[_itemArray objectAtIndex:index]];
 }
 
--(void)insertItem:(NSMenuItem *)item atIndex:(int)index {
+-(void)insertItem:(NSMenuItem *)item atIndex:(NSInteger)index {
    [item performSelector:@selector(_setMenu:) withObject:self];
    [_itemArray insertObject:item atIndex:index];
 }
 
--(NSMenuItem *)insertItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent atIndex:(int)index {
+-(NSMenuItem *)insertItemWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent atIndex:(NSInteger)index {
    NSMenuItem *item=[[[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:keyEquivalent] autorelease];
 
    [self insertItem:item atIndex:index];
@@ -484,7 +484,7 @@ static NSMutableArray *pdMenusUpdating;
         [pdMenusUpdating removeObjectIdenticalTo:self];
     }
 
-    int i,count=[_itemArray count];
+    NSInteger i,count=[_itemArray count];
     
     for(i=0;i<count;i++){
         NSMenuItem *item=[_itemArray objectAtIndex:i];
@@ -530,7 +530,7 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
 }
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
-    int       i,count=[_itemArray count];
+    NSInteger       i,count=[_itemArray count];
     NSString *characters=PDNormalizedKey([event charactersIgnoringModifiers]);
     NSUInteger modifiers=[event modifierFlags]&(NSCommandKeyMask|NSAlternateKeyMask|NSShiftKeyMask|NSControlKeyMask);
     
@@ -600,7 +600,7 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
    if([_name isEqual:name])
     return self;
    else {
-    int i,count=[_itemArray count];
+    NSInteger i,count=[_itemArray count];
     
     for(i=0;i<count;i++){
      NSMenu *check=[[[_itemArray objectAtIndex:i] submenu] _menuWithName:name];

@@ -43,7 +43,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @end
 
 @interface NSColorPicker : NSObject <NSColorPickingDefault> {
-    int _mask;
+    NSInteger _mask;
     NSColorPanel *_colorPanel;
     NSView *_subview;
 }

@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSOpenGLPixelBuffer
 
--initWithTextureTarget:(unsigned long)textureTarget textureInternalFormat:(unsigned long)textureFormat textureMaxMipMapLevel:(long)mipMapLevel pixelsWide:(int)pixelsWide pixelsHigh:(int)pixelsHigh {
+-initWithTextureTarget:(GLenum)textureTarget textureInternalFormat:(GLenum)textureFormat textureMaxMipMapLevel:(GLint)mipMapLevel pixelsWide:(int)pixelsWide pixelsHigh:(int)pixelsHigh {
    NSUnimplementedMethod();
    return self;
 }
@@ -21,12 +21,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return 0;
 }
 
--(unsigned long)textureInternalFormat {
+-(GLenum)textureInternalFormat {
    NSUnimplementedMethod();
    return 0;
 }
 
--(long)textureMaxMipMapLevel {
+-(GLint)textureMaxMipMapLevel {
    NSUnimplementedMethod();
    return 0;
 }

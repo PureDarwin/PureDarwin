@@ -42,7 +42,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSArray *)filenames {
    NSArray        *urls=[self URLs];
    NSMutableArray *result=[NSMutableArray arrayWithCapacity:[urls count]];
-   int             i,count=[urls count];
+   NSInteger             i,count=[urls count];
 
    for(i=0;i<count;i++)
     [result addObject:[[urls objectAtIndex:i] path]];

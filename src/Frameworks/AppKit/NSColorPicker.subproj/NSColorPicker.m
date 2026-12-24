@@ -37,7 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _subview = [subview retain];
 }
 
--(void)setMode:(int)mode
+-(void)setMode:(NSColorPanelMode)mode
 {
     NSInvalidAbstractInvocation();
 }
@@ -64,11 +64,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSInvalidAbstractInvocation();
 }
 
-- (int)currentMode {
+- (NSColorPanelMode)currentMode {
     return [_colorPanel mode];
 }
 
-- (BOOL)supportsMode:(int)mode {
+- (BOOL)supportsMode:(NSColorPanelMode)mode {
     return NO;
 }
 

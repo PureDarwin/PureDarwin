@@ -44,11 +44,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _tableView;
 }
 
--(int)resizedColumn {
+-(NSInteger)resizedColumn {
     return _resizedColumn;
 }
 
--(int)draggedColumn {
+-(NSInteger)draggedColumn {
     NSUnimplementedMethod();
     return -1;
 }
@@ -62,14 +62,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _tableView = tableView;
 }
 
--(NSRect)headerRectOfColumn:(int)column {
+-(NSRect)headerRectOfColumn:(NSInteger)column {
     NSArray *tableColumns = [_tableView tableColumns];
     NSRect headerRect = _bounds;
     NSSize spacing = [_tableView intercellSpacing];
 
     if (column < 0 || column >= [[_tableView tableColumns] count]) {
         [NSException raise:NSInternalInconsistencyException
-                    format:@"headerRectOfColumn: invalid index %d (valid {%d, %d})",
+                    format:@"headerRectOfColumn: invalid index %ld (valid {%d, %lu})",
             column, 0, [tableColumns count]];
     }
 
@@ -80,8 +80,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return headerRect;
 }
 
--(int)columnAtPoint:(NSPoint)point {
-    int i, count = [[_tableView tableColumns] count];
+-(NSInteger)columnAtPoint:(NSPoint)point {
+    NSInteger i, count = [[_tableView tableColumns] count];
 
     for (i = 0; i < count; ++i) {
         if (NSMouseInRect(point, [self headerRectOfColumn:i],[self isFlipped]))
@@ -94,7 +94,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)drawRect:(NSRect)rect {
    PD_TRACE(@"%@ drawRect rect=%@ %@",[self class],NSStringFromRect(rect),PDTraceAppearance(self));
     NSArray *tableColumns = [_tableView tableColumns];
-    int i, count = [tableColumns count];
+    NSInteger i, count = [tableColumns count];
     NSRect columnRect = _bounds;
     NSSize spacing = [_tableView intercellSpacing];
 
@@ -128,7 +128,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     }
 }
 
--(NSRect)_resizeRectBeforeColumn:(int)column {
+-(NSRect)_resizeRectBeforeColumn:(NSInteger)column {
     NSRect rect=[self headerRectOfColumn:column];
 
     rect.origin.x -= 2;
@@ -139,7 +139,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)mouseDown:(NSEvent *)theEvent {
     NSPoint location = [self convertPoint:[theEvent locationInWindow] fromView:nil];
-    int clickedColumn = [self columnAtPoint:location];
+    NSInteger clickedColumn = [self columnAtPoint:location];
 
     if (clickedColumn < 0) // right of the last column
         return;
@@ -149,7 +149,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           mouseDownInHeaderOfTableColumn:[[_tableView tableColumns] objectAtIndex:clickedColumn]];
 
     if ([_tableView allowsColumnResizing]) {
-        int i, count=[[_tableView tableColumns] count];
+        NSInteger i, count=[[_tableView tableColumns] count];
 
         // if there is any editing going on, we have to end it. Apple ends editing, sends the
         // setObjectValue, but does NOT select any following cells. sending nil to textDidEndEditing
@@ -217,7 +217,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             }
         }
         else if ([theEvent modifierFlags] & NSShiftKeyMask) {
-            int startColumn = [_tableView selectedColumn];
+            NSInteger startColumn = [_tableView selectedColumn];
             int endColumn = clickedColumn;
 
             if (startColumn == -1)

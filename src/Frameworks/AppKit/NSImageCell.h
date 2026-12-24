@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSCell.h>
 
-typedef enum {
+typedef enum : NSUInteger {
     NSImageAlignCenter,
     NSImageAlignTop,
     NSImageAlignTopLeft,
@@ -20,7 +20,7 @@ typedef enum {
     NSImageAlignRight
 } NSImageAlignment;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSImageFrameNone,
     NSImageFramePhoto,
     NSImageFrameGrayBezel,

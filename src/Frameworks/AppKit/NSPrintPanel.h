@@ -16,7 +16,7 @@ enum {
     NSPrintPanelShowsPreview = 1 << 17
 };
 
-typedef NSInteger NSPrintPanelOptions;
+typedef NSUInteger NSPrintPanelOptions;
 
 @interface NSPrintPanel : NSObject {
     NSMutableDictionary *_attributes;

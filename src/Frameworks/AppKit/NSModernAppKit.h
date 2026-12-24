@@ -203,7 +203,7 @@ typedef NS_ENUM(NSInteger, NSLayoutConstraintOrientation) {
 
 @interface NSEvent (ModernPressure)
 @property(readonly) NSInteger eventNumber;
-@property(readonly) CGFloat pressure;
+@property(readonly) float pressure;
 @end
 
 @interface NSColor (SystemColors)
@@ -393,11 +393,11 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 @end
 
 @interface NSCell (ActionMask)
-- (NSInteger)sendActionOn:(NSInteger)mask;
+- (NSInteger)sendActionOn:(NSEventMask)mask;
 @end
 
 @interface NSButton (ActionMask)
-- (NSInteger)sendActionOn:(NSInteger)mask;
+- (NSInteger)sendActionOn:(NSEventMask)mask;
 @end
 
 @interface NSPopUpButtonCell (MenuItemAndFlags)

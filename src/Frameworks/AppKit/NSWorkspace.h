@@ -76,7 +76,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 - (BOOL)selectFile:(nullable NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath;
 - (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)fileURLs NS_SWIFT_NAME(activateFileViewerSelecting(_:));
 - (void)slideImage:(NSImage *)image from:(NSPoint)from to:(NSPoint)to;
-- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(int *)tag;
+- (BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag;
 
 - (BOOL)getFileSystemInfoForPath:(NSString *)path isRemovable:(BOOL *)isRemovable isWritable:(BOOL *)isWritable isUnmountable:(BOOL *)isUnmountable description:(NSString **)description type:(NSString **)type;
 
@@ -107,7 +107,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 - (NSDictionary *)activeApplication;
 - (void)hideOtherApplications;
 
-- (int)extendPowerOffBy:(int)milliseconds;
+- (NSInteger)extendPowerOffBy:(NSInteger)milliseconds;
 
 
 @end

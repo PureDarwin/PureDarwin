@@ -304,7 +304,7 @@ static void CGPathConverter( void* info, const CGPathElement* element )
     return _lineJoinStyle;
 }
 
--(void)getLineDash:(CGFloat *)dashes count:(int *)count phase:(CGFloat *)phase {
+-(void)getLineDash:(CGFloat *)dashes count:(NSInteger *)count phase:(CGFloat *)phase {
    if(dashes!=NULL){
     int i;
 
@@ -321,13 +321,13 @@ static void CGPathConverter( void* info, const CGPathElement* element )
    return _cachesPath;
 }
 
--(int)elementCount {
+-(NSInteger)elementCount {
    return _numberOfElements;
 }
 
--(NSBezierPathElement)elementAtIndex:(int)index {
+-(NSBezierPathElement)elementAtIndex:(NSInteger)index {
    if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%ld)",index,_numberOfElements];
 
    return _elements[index];
 }
@@ -345,11 +345,11 @@ static int numberOfPointsForOperator(int op){
    return 0;
 }
 
--(NSBezierPathElement)elementAtIndex:(int)index associatedPoints:(NSPoint *)associated {
+-(NSBezierPathElement)elementAtIndex:(NSInteger)index associatedPoints:(NSPoint *)associated {
    int i,pi=0,pcount;
 
    if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%ld)",index,_numberOfElements];
 
    for(i=0;i<index;i++)
     pi+=numberOfPointsForOperator(_elements[i]);
@@ -391,7 +391,7 @@ static int numberOfPointsForOperator(int op){
    _lineJoinStyleIsDefault=NO;
 }
 
--(void)setLineDash:(const CGFloat *)dashes count:(int)count phase:(CGFloat)phase {
+-(void)setLineDash:(const CGFloat *)dashes count:(NSInteger)count phase:(CGFloat)phase {
    if(_dashes!=NULL)
     NSZoneFree(NULL,_dashes);
 
@@ -453,7 +453,7 @@ static int numberOfPointsForOperator(int op){
 }
 
 // Count the crossings on the Y axis from the point to a bezier curve
--(int)countYCrossingFromPoint:(NSPoint)point toCurveFrom:(CGPoint)fromPoint to:(CGPoint)toPoint tan1:(CGPoint)tan1 tan2:(CGPoint)tan2
+-(NSInteger)countYCrossingFromPoint:(NSPoint)point toCurveFrom:(CGPoint)fromPoint to:(CGPoint)toPoint tan1:(CGPoint)tan1 tan2:(CGPoint)tan2
 {
         int count = 0;
 
@@ -509,7 +509,7 @@ static int numberOfPointsForOperator(int op){
 
         int  cn = 0;    // the crossing number counter
 
-        int count = [self elementCount];
+        NSInteger count = [self elementCount];
         int i = 0;
         NSPoint startPoint = NSZeroPoint, currentPoint = NSZeroPoint, toPoint = NSZeroPoint;
         NSPoint *points = _points;
@@ -559,7 +559,7 @@ static int numberOfPointsForOperator(int op){
                 // Empty path
                 return NSZeroPoint;
         }
-        int j = _numberOfElements - 1;
+        NSInteger j = _numberOfElements - 1;
         if (_elements[j] == NSClosePathBezierPathElement) {
                 // last element is a closePath - Find the start of the closed path
                 j--;
@@ -651,7 +651,7 @@ static inline void expandPointCapacity(NSBezierPath *self,unsigned delta){
    [self curveToPoint:point controlPoint1:cp1 controlPoint2:cp2];
 }
 
--(void)appendBezierPathWithPoints:(NSPoint *)points count:(unsigned)count {
+-(void)appendBezierPathWithPoints:(NSPoint *)points count:(NSInteger)count {
         if(count==0)
                 return;
 
@@ -826,7 +826,7 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
         CGFontRelease(cgFont);
 }
 
--(void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(unsigned)count inFont:(NSFont *)font {
+-(void)appendBezierPathWithGlyphs:(NSGlyph *)glyphs count:(NSInteger)count inFont:(NSFont *)font {
         int i;
    for (i = 0; i < count; ++i) {
                 [self appendBezierPathWithGlyph:glyphs[i] inFont:font];
@@ -844,9 +844,9 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
 }
 
 -(void)appendBezierPath:(NSBezierPath *)other {
-   unsigned             opsCount=other->_numberOfElements;
+   NSUInteger             opsCount=other->_numberOfElements;
    const unsigned char *ops=other->_elements;
-   unsigned             pointCount=other->_numberOfPoints;
+   NSUInteger             pointCount=other->_numberOfPoints;
    const CGPoint       *points=other->_points;
    unsigned             i;
 
@@ -882,11 +882,11 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
    _numberOfPoints=0;
 }
 
--(void)setAssociatedPoints:(NSPoint *)points atIndex:(int)index {
+-(void)setAssociatedPoints:(NSPoint *)points atIndex:(NSInteger)index {
    int i,pi=0,pcount;
 
    if(index>=_numberOfElements)
-    [NSException raise:NSInvalidArgumentException format:@"index (%d) >= numberOfElements (%d)",index,_numberOfElements];
+    [NSException raise:NSInvalidArgumentException format:@"index (%ld) >= numberOfElements (%ld)",index,_numberOfElements];
 
    for(i=0;i<index;i++)
     pi+=numberOfPointsForOperator(_elements[i]);
@@ -980,7 +980,7 @@ static NSUInteger flattenBezierCurve(float desiredFlatness, CGPoint start, CGPoi
         BOOL closed = NO; // state of current subpath
         BOOL firstMoveDone = NO;
         // Note: using elementAtIndex:associatedPoints: is very inefficient
-        for (int i = [self elementCount] - 1; i >= 0; i--)
+        for (NSInteger i = [self elementCount] - 1; i >= 0; i--)
     {
                 // Find the next point : it's the end of previous element in the original path
                 CGPoint nextPoint = [self currentPoint];

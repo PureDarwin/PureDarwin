@@ -12,19 +12,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSColor, NSMutableArray, NSTextContainer, NSView, NSLayoutManager;
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextBlockTopAlignment,
     NSTextBlockMiddleAlignment,
     NSTextBlockBottomAlignment,
     NSTextBlockBaselineAlignment
 } NSTextBlockVerticalAlignment;
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextBlockAbsoluteValueType,
     NSTextBlockPercentageValueType,
 } NSTextBlockValueType;
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextBlockWidth,
     NSTextBlockMinimumWidth,
     NSTextBlockMaximumWidth,
@@ -33,7 +33,7 @@ typedef enum {
     NSTextBlockMaximumHeight,
 } NSTextBlockDimension;
 
-typedef enum {
+typedef enum : NSInteger {
     NSTextBlockPadding,
     NSTextBlockBorder,
     NSTextBlockMargin,

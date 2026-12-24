@@ -285,7 +285,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // NSView dragging destination settings.
 // - as drop target: if decoded object is an item, then insert; if NSArray, then replace all
-- (unsigned)draggingEntered:(id <NSDraggingInfo>)sender {
+- (NSUInteger)draggingEntered:(id <NSDraggingInfo>)sender {
     if ([_toolbar customizationPaletteIsRunning]) {
         id droppedObject = [NSUnarchiver unarchiveObjectWithData:[[NSPasteboard pasteboardWithName:NSDragPboard] dataForType:NSToolbarItemIdentifierPboardType]];
 
@@ -306,7 +306,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 // It'd be nice to do the OSX-style visual toolbar item insertion stuff
-- (unsigned)draggingUpdated:(id <NSDraggingInfo>)sender {
+- (NSUInteger)draggingUpdated:(id <NSDraggingInfo>)sender {
     return NSDragOperationCopy;
 }
 
@@ -328,7 +328,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             else {
                 NSPoint location = [self convertPoint:[sender draggingLocation] fromView:nil];
                 NSArray *subviews = [self subviews];
-                int i, count = [subviews count];
+                NSInteger i, count = [subviews count];
 
                 // Figure out what this drop "means". I figure:
                 // [ Item 0 ] [ Item 1 ] [ Item 2 ]
@@ -352,7 +352,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return NO;
 }
 
-- (unsigned)draggingSourceOperationMaskForLocal:(BOOL)isLocal
+- (NSUInteger)draggingSourceOperationMaskForLocal:(BOOL)isLocal
 {
     return NSDragOperationCopy;
 }
@@ -362,7 +362,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if ([_toolbar customizationPaletteIsRunning]) {
         NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName:NSDragPboard];
         NSView *subview = [self hitTest:[event locationInWindow]];
-        int index = [[self subviews] indexOfObject:subview];
+        NSInteger index = [[self subviews] indexOfObject:subview];
         NSToolbarItem *item = [[[_toolbar items] objectAtIndex:index] retain];
         NSRect frame = NSMakeRect(0, 0, [subview frame].size.width + 4, [subview frame].size.height + 4);
         NSImage *image = [[[NSImage alloc] initWithSize:frame.size] autorelease];

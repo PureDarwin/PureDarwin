@@ -386,7 +386,7 @@ static double doubleOf(NibValue *v) {
     return nil;
 }
 
-- objectAtIndex:(uint32_t)n {
+- objectAtIndex:(NSUInteger)n {
     NSString *name;
     Class cls;
     id object, replacement;

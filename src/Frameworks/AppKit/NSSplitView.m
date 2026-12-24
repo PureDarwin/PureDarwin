@@ -123,7 +123,7 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
     // Set all the subview heights to the bounds height of the split view
     float height = NSHeight([self bounds]);
 
-    int     i,count=[_subviews count];
+    NSInteger     i,count=[_subviews count];
 
     float totalWidthBefore=0.;
     
@@ -162,7 +162,7 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
     // Set all the subview widths to the bounds width of the split view
     float width = NSWidth([self bounds]);
 
-    int     i,count=[_subviews count];
+    NSInteger     i,count=[_subviews count];
 
     // We've got to figure out how much the delta is between the old and new heights and multiply
     // all the heights to the new delta to get them to fit (or something like that...) Apple says
@@ -272,7 +272,7 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {
    NSSize  size=[self bounds].size;
    NSPoint origin=[self bounds].origin;
-   int     i,count=[_subviews count];
+   NSInteger     i,count=[_subviews count];
 
    if(size.width<1) size.width=1;
    if(size.height<1) size.height=1;
@@ -288,7 +288,7 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
    }
 }
 
--(NSRect)dividerRectAtIndex:(unsigned)index {
+-(NSRect)dividerRectAtIndex:(NSUInteger)index {
    NSRect rect=[[_subviews objectAtIndex:index] frame];
 
    if([self isVertical]){
@@ -304,7 +304,7 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
 }
 
 -(void)drawRect:(NSRect)rect {
-   int i,count=[_subviews count];
+   NSInteger i,count=[_subviews count];
 
    for(i=0;i<count-1;i++){
     if ([self dividerThickness] > 0)
@@ -312,8 +312,8 @@ NSString * const NSSplitViewWillResizeSubviewsNotification = @"NSSplitViewWillRe
    }
 }
 
--(unsigned)dividerIndexAtPoint:(NSPoint)point {
-   int i,count=[[self subviews] count];
+-(NSUInteger)dividerIndexAtPoint:(NSPoint)point {
+   NSInteger i,count=[[self subviews] count];
 
    for(i=0;i<count-1;i++){
     NSRect rect=[self dividerRectAtIndex:i];
@@ -336,7 +336,7 @@ static float constrainTo(float value,float min,float max){
 -(void)mouseDown:(NSEvent *)event {
 
     NSPoint  firstPoint=[self convertPoint:[event locationInWindow] fromView:nil];
-    unsigned divider=[self dividerIndexAtPoint:firstPoint];
+    NSUInteger divider=[self dividerIndexAtPoint:firstPoint];
 
     if (divider == NSNotFound) {
         return;
@@ -377,7 +377,7 @@ static float constrainTo(float value,float min,float max){
    if ([self dividerThickness] <= 0)
 	   return;
 
-	int       i,count=[_subviews count];
+	NSInteger       i,count=[_subviews count];
    NSCursor *cursor;
 
    if([self isVertical])
@@ -427,7 +427,7 @@ static float constrainTo(float value,float min,float max){
 /** adjusts the subviews on either side of the divider while
  * honoring the constraints imposed by the delegate (if any)
  */
-- (void)setPosition:(CGFloat)position ofDividerAtIndex:(int)index
+- (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)index
 {
     NSAssert(index >= 0 && index < [[self subviews] count] - 1, @"divider index out of range");
     
@@ -437,8 +437,8 @@ static float constrainTo(float value,float min,float max){
     BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
     BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
     
-    float    minPosition = 0;
-    float    maxPosition = 0;
+    CGFloat    minPosition = 0;
+    CGFloat    maxPosition = 0;
     
     NSRect frame0 = NSZeroRect;
     NSRect frame1 = NSZeroRect;

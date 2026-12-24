@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NS_ASSUME_NONNULL_BEGIN
 
 
-typedef enum {
+typedef enum : NSUInteger {
     NSImageCacheDefault,
     NSImageCacheAlways,
     NSImageCacheBySize,
@@ -113,7 +113,7 @@ APPKIT_EXPORT NSString *const NSImageNameApplicationIcon;
 - (void)cancelIncrementalLoad;
 
 - (nullable NSData *)TIFFRepresentation;
-- (NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(CGFloat)factor;
+- (NSData *)TIFFRepresentationUsingCompression:(NSTIFFCompression)compression factor:(float)factor;
 
 - (void)lockFocus;
 - (void)lockFocusOnRepresentation:(NSImageRep *)representation;

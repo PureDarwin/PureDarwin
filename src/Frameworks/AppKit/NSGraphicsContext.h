@@ -16,14 +16,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NS_ASSUME_NONNULL_BEGIN
 
 
-typedef enum {
+typedef enum : NSUInteger {
     NSImageInterpolationDefault = kCGInterpolationDefault,
     NSImageInterpolationNone = kCGInterpolationNone,
     NSImageInterpolationLow = kCGInterpolationLow,
     NSImageInterpolationHigh = kCGInterpolationHigh,
 } NSImageInterpolation;
 
-typedef enum {
+typedef enum : NSInteger {
     NSColorRenderingIntentDefault = kCGRenderingIntentDefault,
     NSColorRenderingIntentAbsoluteColorimetric = kCGRenderingIntentAbsoluteColorimetric,
     NSColorRenderingIntentRelativeColorimetric = kCGRenderingIntentRelativeColorimetric,

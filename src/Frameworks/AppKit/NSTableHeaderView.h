@@ -15,19 +15,19 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NSTableHeaderView : NSView {
     NSTableView *_tableView;
-    int _resizedColumn;
+    NSInteger _resizedColumn;
 }
 
 - (NSTableView *)tableView;
 
-- (int)resizedColumn;
-- (int)draggedColumn;
+- (NSInteger)resizedColumn;
+- (NSInteger)draggedColumn;
 - (CGFloat)draggedDistance;
 
 - (void)setTableView:(NSTableView *)tableView;
 
-- (NSRect)headerRectOfColumn:(int)column;
-- (int)columnAtPoint:(NSPoint)point;
+- (NSRect)headerRectOfColumn:(NSInteger)column;
+- (NSInteger)columnAtPoint:(NSPoint)point;
 
 @end
 

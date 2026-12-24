@@ -153,8 +153,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // deprecated, do nothing
 }
 
--(NSInteger)isVertical {
-   return _isVertical;
+-(BOOL)isVertical {
+   // below zero until the slider has been drawn or measured
+   return _isVertical>0 || (_isVertical<0 && _controlView!=nil && NSHeight([_controlView bounds])>NSWidth([_controlView bounds]));
 }
 
 -(NSInteger)indexOfTickMarkAtPoint:(NSPoint)point {
@@ -287,7 +288,7 @@ static CGFloat knobDiameter(NSControlSize size) {
    CGFloat thick=knobDiameter([self controlSize]);
 
    // a slider that was not told which way it lies goes the way its view is shaped
-   BOOL vertical=_isVertical>0 || (_isVertical<0 && _controlView!=nil && NSHeight([_controlView bounds])>NSWidth([_controlView bounds]));
+   BOOL vertical=[self isVertical];
 
    return vertical ? NSMakeSize(thick,100) : NSMakeSize(100,thick);
 }

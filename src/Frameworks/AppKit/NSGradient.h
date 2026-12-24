@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSColor, NSMutableArray, NSArray, NSColorSpace, NSBezierPath;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSGradientDrawsBeforeStartingLocation = (1 << 0),
     NSGradientDrawsAfterEndingLocation = (1 << 1),
 } NSGradientDrawingOptions;

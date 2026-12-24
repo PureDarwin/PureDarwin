@@ -94,8 +94,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)fixFontAttributeInRange:(NSRange)range {
     NSString *string =[self string];
-    unsigned  location=range.location;
-    unsigned  limit=NSMaxRange(range);
+    NSUInteger  location=range.location;
+    NSUInteger  limit=NSMaxRange(range);
     
     // Check that all of the chars in the range are supported by the font attribute
     // Else, change the font attribute to one supporting these chars
@@ -156,8 +156,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)applyFontTraits:(NSFontTraitMask)traits range:(NSRange)range {
-   unsigned  location=range.location;
-   unsigned  limit=NSMaxRange(range);
+   NSUInteger  location=range.location;
+   NSUInteger  limit=NSMaxRange(range);
 
    [self beginEditing];
 

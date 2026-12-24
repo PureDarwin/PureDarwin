@@ -373,7 +373,7 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 }
 
 -(void)_setSelectedTag:(NSInteger)tag {
-   int index = [_cell indexOfItemWithTag:tag];
+   NSInteger index = [_cell indexOfItemWithTag:tag];
    
    if (index >= 0)
     [_cell selectItemAtIndex:index];

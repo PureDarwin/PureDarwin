@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NS_ASSUME_NONNULL_BEGIN
 
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTickMarkBelow = 0,
     NSTickMarkAbove = 1,
     NSTickMarkLeft = NSTickMarkAbove,
@@ -22,7 +22,7 @@ typedef enum {
     NSTickMarkPositionTrailing = NSTickMarkRight,
 } NSTickMarkPosition;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSLinearSlider = 0,
     NSCircularSlider = 1,
 } NSSliderType;
@@ -35,7 +35,7 @@ typedef enum {
     NSInteger _isVertical;
     NSRect _lastRect;
 
-    int _numberOfTickMarks;
+    NSInteger _numberOfTickMarks;
     NSTickMarkPosition _tickMarkPosition;
     BOOL _allowsTickMarkValuesOnly;
 }
@@ -62,7 +62,7 @@ typedef enum {
 - (void)setAllowsTickMarkValuesOnly:(BOOL)valuesOnly;
 - (void)setKnobThickness:(CGFloat)thickness;
 
-- (NSInteger)isVertical;
+- (BOOL)isVertical;
 
 - (NSInteger)indexOfTickMarkAtPoint:(NSPoint)point;
 

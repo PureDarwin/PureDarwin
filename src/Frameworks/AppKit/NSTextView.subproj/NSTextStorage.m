@@ -109,7 +109,7 @@ NSString * const NSTextStorageDidProcessEditingNotification=@"NSTextStorageDidPr
 }
 
 -(void)processEditing {
-   int i,count;
+   NSInteger i,count;
 	if ([_delegate respondsToSelector: @selector(textStorageWillProcessEditing:)]) {
 		NSNotification* note = [NSNotification notificationWithName: NSTextStorageWillProcessEditingNotification object: self userInfo: nil];
 		[_delegate textStorageWillProcessEditing: note];

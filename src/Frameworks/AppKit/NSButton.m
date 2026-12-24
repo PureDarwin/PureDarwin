@@ -228,7 +228,7 @@ static char hasDestructiveActionKey;
    NSUnimplementedMethod();
 }
 
--(void)setPeriodicDelay:(CGFloat)delay interval:(CGFloat)interval {
+-(void)setPeriodicDelay:(float)delay interval:(float)interval {
    NSUnimplementedMethod();
 }
 
@@ -241,7 +241,7 @@ static char hasDestructiveActionKey;
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
    NSString *characters=[event charactersIgnoringModifiers];
-   unsigned  modifiers=[event modifierFlags];
+   NSUInteger  modifiers=[event modifierFlags];
 
    if(![self isEnabled])
     return NO;

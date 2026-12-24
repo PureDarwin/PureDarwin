@@ -617,8 +617,8 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
         NSFontFamily   *family=[NSFontFamily fontFamilyWithTypefaceName:[self fontName]];
         NSFontTypeface *typeface=[family typefaceWithName:[self fontName]];
         NSFontTraitMask symbolicTraits=[typeface traits];
-        [traitsDictionary setObject: [NSNumber numberWithInt: symbolicTraits] forKey: NSFontSymbolicTrait];
-        [traitsDictionary setObject: [NSNumber numberWithInt: [fm weightOfFont: self]] forKey: NSFontWeightTrait];
+        [traitsDictionary setObject: [NSNumber numberWithInteger: symbolicTraits] forKey: NSFontSymbolicTrait];
+        [traitsDictionary setObject: [NSNumber numberWithInteger: [fm weightOfFont: self]] forKey: NSFontWeightTrait];
 //      [traitsDictionary setObject: [NSNumber numberWithInt: ??] forKey: NSFontWidthTrait]; // not sure what's put here
         [traitsDictionary setObject: [NSNumber numberWithFloat: [self italicAngle]] forKey: NSFontSlantTrait];
         return traitsDictionary;
@@ -674,7 +674,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    return NSNativeShortGlyphPacking;
 }
 
--(unsigned)numberOfGlyphs {
+-(NSUInteger)numberOfGlyphs {
    return CTFontGetGlyphCount(_ctFont);
 }
 
@@ -697,7 +697,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
 -(NSSize)maximumAdvancement {
    CGSize  max=CGSizeZero;
-   int     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
+   NSInteger     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
    CGGlyph glyphs[glyphCount];
    CGSize  advances[glyphCount];
 
@@ -742,7 +742,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
 -(BOOL)isFixedPitch {
    CGSize  current;
-   int     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
+   NSInteger     glyph,glyphCount=CTFontGetGlyphCount(_ctFont);
    CGGlyph glyphs[glyphCount];
    CGSize  advances[glyphCount];
 
@@ -797,7 +797,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    return [_ctFont positionOfGlyph:current precededByGlyph:previous isNominal:isNominalp];
 }
 
--(void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count {
+-(void)getAdvancements:(NSSize *)advancements forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count {
    CGGlyph cgGlyphs[count];
    int     i;
 
@@ -807,11 +807,11 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
    CTFontGetAdvancesForGlyphs(_ctFont,0,cgGlyphs,advancements,count);
 }
 
--(void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(unsigned)length {
+-(void)getAdvancements:(NSSize *)advancements forPackedGlyphs:(const void *)packed length:(NSUInteger)length {
    CTFontGetAdvancesForGlyphs(_ctFont,0,packed,advancements,length);
 }
 
--(void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(unsigned)count {
+-(void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count {
    CGGlyph cgGlyphs[count];
    CGRect  cgRects[count];
 
@@ -822,7 +822,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
     rects[i]=NSMakeRect(cgRects[i].origin.x,cgRects[i].origin.y,cgRects[i].size.width,cgRects[i].size.height);
 }
 
--(unsigned)getGlyphs:(NSGlyph *)glyphs forCharacters:(unichar *)characters length:(unsigned)length {
+-(NSUInteger)getGlyphs:(NSGlyph *)glyphs forCharacters:(unichar *)characters length:(NSUInteger)length {
    CGGlyph  cgGlyphs[length];
    int      i;
    CTFontGetGlyphsForCharacters(_ctFont,characters,cgGlyphs,length);

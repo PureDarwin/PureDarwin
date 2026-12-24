@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSPasteboard, NSWindow, NSImage;
 
-typedef unsigned NSDragOperation;
+typedef NSUInteger NSDragOperation;
 
 typedef NSInteger NSSpringLoadingHighlight;
 enum {
@@ -39,7 +39,7 @@ enum {
 - (NSWindow *)draggingDestinationWindow;
 - (id)draggingSource;
 - (void)slideDraggedImageTo:(NSPoint)point;
-- (int)draggingSequenceNumber;
+- (NSInteger)draggingSequenceNumber;
 - (NSArray *)namesOfPromisedFilesDroppedAtDestination:(NSURL *)destination;
 @end
 

@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 #import <AppKit/NSUserInterfaceValidation.h>
+#import <AppKit/NSCell.h>
+#import <AppKit/NSEvent.h>
 
 @class NSView;
 
@@ -23,16 +25,16 @@ NS_ASSUME_NONNULL_BEGIN
     id _target;
     SEL _action;
     NSString *_keyEquivalent;
-    unsigned _keyEquivalentModifierMask;
+    NSUInteger _keyEquivalentModifierMask;
     NSString *_mnemonic;
-    unsigned _mnemonicLocation;
+    NSUInteger _mnemonicLocation;
     NSMenu *_submenu;
-    int _tag;
+    NSInteger _tag;
     NSInteger _indentationLevel;
     BOOL _enabled;
     BOOL _hidden;
     BOOL _alternate;
-    int _state;
+    NSInteger _state;
     id _representedObject;
     NSImage *_image;
     NSImage *_onStateImage;
@@ -51,16 +53,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)title;
 - (nullable NSAttributedString *)attributedTitle;
 - (NSString *)mnemonic;
-- (unsigned)mnemonicLocation;
+- (NSUInteger)mnemonicLocation;
 - target;
 - (nullable SEL)action;
 - (NSInteger)indentationLevel;
-- (int)tag;
-- (int)state;
+- (NSInteger)tag;
+- (NSControlStateValue)state;
 - (NSString *)keyEquivalent;
 // the shortcut a user set for this item in system settings, none exists here
 - (NSString *)userKeyEquivalent;
-- (unsigned)keyEquivalentModifierMask;
+- (NSEventModifierFlags)keyEquivalentModifierMask;
 - (nullable NSImage *)image;
 - (NSImage *)onStateImage;
 - (nullable NSImage *)offStateImage;
@@ -83,16 +85,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setTitle:(NSString *)title;
 - (void)setAttributedTitle:(NSAttributedString *)title;
 - (void)setTitleWithMnemonic:(NSString *)mnemonic;
-- (void)setMnemonicLocation:(unsigned)location;
+- (void)setMnemonicLocation:(NSUInteger)location;
 - (void)setTarget:(id)target;
 - (void)setAction:(SEL)action;
 - (void)setIndentationLevel:(NSInteger)indentationLevel;
-- (void)setTag:(int)tag;
+- (void)setTag:(NSInteger)tag;
 - (NSString *)identifier;
 - (void)setIdentifier:(NSString *)identifier;
-- (void)setState:(int)state;
+- (void)setState:(NSControlStateValue)state;
 - (void)setKeyEquivalent:(NSString *)keyEquivalent;
-- (void)setKeyEquivalentModifierMask:(unsigned)mask;
+- (void)setKeyEquivalentModifierMask:(NSEventModifierFlags)mask;
 - (void)setImage:(NSImage *)image;
 - (void)setOnStateImage:(NSImage *)image;
 - (void)setOffStateImage:(NSImage *)image;

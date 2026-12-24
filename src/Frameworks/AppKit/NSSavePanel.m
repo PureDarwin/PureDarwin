@@ -237,7 +237,7 @@ static char NSSavePanelCanCreateDirectoriesKey, NSSavePanelAllowsOtherFileTypesK
    objc_setAssociatedObject(self,&NSSavePanelAllowsOtherFileTypesKey,[NSNumber numberWithBool:value],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-typedef void (*NSSavePanelDidEndFunction)(id,SEL,id,int,void *);
+typedef void (*NSSavePanelDidEndFunction)(id,SEL,id,NSInteger,void *);
 
 // the sheet attaches to the document window and calls the old-style selector when it ends
 -(void)beginSheetForDirectory:(NSString *)path

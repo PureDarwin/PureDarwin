@@ -32,7 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setAllowsTickMarkValuesOnly:(BOOL)valuesOnly;
 - (void)setKnobThickness:(CGFloat)thickness;
 
-- (NSInteger)isVertical;
+- (BOOL)isVertical;
 
 - (NSInteger)indexOfTickMarkAtPoint:(NSPoint)point;
 

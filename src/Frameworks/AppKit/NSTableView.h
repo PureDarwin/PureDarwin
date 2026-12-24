@@ -58,7 +58,7 @@ enum {
 };
 typedef NSInteger NSTableViewSelectionHighlightStyle;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSTableViewDropOn,
     NSTableViewDropAbove
 } NSTableViewDropOperation;
@@ -76,11 +76,11 @@ typedef enum {
 - (BOOL)tableView:(NSTableView *)tableView
        acceptDrop:(id)info
               row:(NSInteger)row
-    dropOperation:(NSInteger)operation;
-- (NSInteger)tableView:(NSTableView *)tableView
+    dropOperation:(NSTableViewDropOperation)operation;
+- (NSDragOperation)tableView:(NSTableView *)tableView
           validateDrop:(id)info
            proposedRow:(NSInteger)row
- proposedDropOperation:(NSInteger)operation;
+ proposedDropOperation:(NSTableViewDropOperation)operation;
 - (BOOL)tableView:(NSTableView *)tableView
     writeRowsWithIndexes:(NSIndexSet *)rowIndexes
             toPasteboard:(NSPasteboard *)pasteboard;
@@ -139,20 +139,20 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
     BOOL _alternatingRowBackground;
     NSString *_autosaveName;
     BOOL _autosaveTableColumns;
-    unsigned int _gridStyleMask;
+    NSUInteger _gridStyleMask;
     NSTableViewSelectionHighlightStyle _selectionHighlightStyle;
 
     // temp ivars
     NSMutableArray *_selectedColumns;
     NSIndexSet *_selectedRowIndexes;
-    int _clickedColumn, _clickedRow;
-    int _editedColumn, _editedRow;
+    NSInteger _clickedColumn, _clickedRow;
+    NSInteger _editedColumn, _editedRow;
     NSInteger _numberOfRows;
     id _editingCell;
     NSRect _editingFrame, _editingBorder;
     NSArray *_sortDescriptors;
 
-    int _draggingRow;
+    NSInteger _draggingRow;
     NSTableColumn *_highlightedTableColumn;
 }
 
@@ -181,11 +181,11 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 - (BOOL)autosaveTableColumns;
 
 - (BOOL)usesAlternatingRowBackgroundColors;
-- (unsigned int)gridStyleMask;
+- (NSUInteger)gridStyleMask;
 - (NSTableViewSelectionHighlightStyle)selectionHighlightStyle;
 
 - (NSInteger)numberOfRows;
-- (NSUInteger)numberOfColumns;
+- (NSInteger)numberOfColumns;
 - (NSArray<NSTableColumn *> *)tableColumns;
 - (NSInteger)columnWithIdentifier:(id)identifier;
 - (nullable NSTableColumn *)tableColumnWithIdentifier:(id)identifier;
@@ -194,9 +194,9 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 - (NSRect)rectOfColumn:(NSInteger)column;
 - (NSRange)rowsInRect:(NSRect)rect;
 - (NSRange)columnsInRect:(NSRect)rect;
-- (int)rowAtPoint:(NSPoint)point;
-- (int)columnAtPoint:(NSPoint)point;
-- (NSRect)frameOfCellAtColumn:(int)column row:(int)row;
+- (NSInteger)rowAtPoint:(NSPoint)point;
+- (NSInteger)columnAtPoint:(NSPoint)point;
+- (NSRect)frameOfCellAtColumn:(NSInteger)column row:(NSInteger)row;
 
 - (void)setDoubleAction:(SEL)action;
 
@@ -223,39 +223,39 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 - (void)setAutosaveTableColumns:(BOOL)flag;
 
 - (void)setUsesAlternatingRowBackgroundColors:(BOOL)flag;
-- (void)setGridStyleMask:(unsigned int)gridStyle;
+- (void)setGridStyleMask:(NSUInteger)gridStyle;
 - (void)setSelectionHighlightStyle:(NSTableViewSelectionHighlightStyle)value;
 
 - (void)addTableColumn:(NSTableColumn *)column;
 - (void)removeTableColumn:(NSTableColumn *)column;
 - (void)moveColumn:(NSInteger)columnIndex toColumn:(NSInteger)newIndex;
 
-- (int)editedRow;
-- (int)editedColumn;
-- (void)editColumn:(int)column row:(int)row withEvent:(NSEvent *)event select:(BOOL)select;
+- (NSInteger)editedRow;
+- (NSInteger)editedColumn;
+- (void)editColumn:(NSInteger)column row:(NSInteger)row withEvent:(NSEvent *)event select:(BOOL)select;
 
-- (int)clickedRow;
-- (int)clickedColumn;
-- (int)selectedRow;
-- (int)selectedColumn;
-- (int)numberOfSelectedRows;
-- (int)numberOfSelectedColumns;
-- (BOOL)isColumnSelected:(int)row;
-- (BOOL)isRowSelected:(int)row;
+- (NSInteger)clickedRow;
+- (NSInteger)clickedColumn;
+- (NSInteger)selectedRow;
+- (NSInteger)selectedColumn;
+- (NSInteger)numberOfSelectedRows;
+- (NSInteger)numberOfSelectedColumns;
+- (BOOL)isColumnSelected:(NSInteger)row;
+- (BOOL)isRowSelected:(NSInteger)row;
 - (NSEnumerator *)selectedRowEnumerator;
 - (NSEnumerator *)selectedColumnEnumerator;
 - (NSIndexSet *)selectedColumnIndexes;
 
-- (void)selectRow:(int)row byExtendingSelection:(BOOL)extend;
-- (void)selectColumn:(int)column byExtendingSelection:(BOOL)extend;
-- (void)deselectRow:(int)row;
-- (void)deselectColumn:(int)column;
+- (void)selectRow:(NSInteger)row byExtendingSelection:(BOOL)extend;
+- (void)selectColumn:(NSInteger)column byExtendingSelection:(BOOL)extend;
+- (void)deselectRow:(NSInteger)row;
+- (void)deselectColumn:(NSInteger)column;
 
 - (void)selectAll:(id)sender;
 - (void)deselectAll:(id)sender;
 
-- (void)scrollRowToVisible:(int)index;
-- (void)scrollColumnToVisible:(int)index;
+- (void)scrollRowToVisible:(NSInteger)index;
+- (void)scrollColumnToVisible:(NSInteger)index;
 
 - (void)noteNumberOfRowsChanged;
 - (void)noteHeightOfRowsWithIndexesChanged:(NSIndexSet *)indexSet;
@@ -268,7 +268,7 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 
 - (void)highlightSelectionInClipRect:(NSRect)rect;
 
-- (void)drawRow:(int)row clipRect:(NSRect)rect;
+- (void)drawRow:(NSInteger)row clipRect:(NSRect)rect;
 - (void)drawBackgroundInClipRect:(NSRect)rect;
 - (void)drawGridInClipRect:(NSRect)rect;
 - (NSCell *)preparedCellAtColumn:(NSInteger)columnNumber row:(NSInteger)row;
@@ -285,22 +285,22 @@ typedef NS_ENUM(NSInteger, NSTableViewStyle) {
 @end
 
 @interface NSObject (NSTableView_dataSource)
-- (int)numberOfRowsInTableView:(NSTableView *)tableView;
-- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(int)row;
-- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView;
+- (id)tableView:(NSTableView *)tableView objectValueForTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
+- (void)tableView:(NSTableView *)tableView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 - (BOOL)tableView:(NSTableView *)tableView writeRowsWithIndexes:(NSIndexSet *)indexes toPasteboard:(NSPasteboard *)pasteboard;
-- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(int)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
-- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(int)row dropOperation:(NSTableViewDropOperation)dropOperation;
+- (NSDragOperation)tableView:(NSTableView *)tableView validateDrop:(id<NSDraggingInfo>)draggingInfo proposedRow:(NSInteger)proposedRow proposedDropOperation:(NSTableViewDropOperation)dropOperation;
+- (BOOL)tableView:(NSTableView *)tableView acceptDrop:(id<NSDraggingInfo>)draggingInfo row:(NSInteger)row dropOperation:(NSTableViewDropOperation)dropOperation;
 @end
 
 @interface NSObject (NSTableView_delegate)
-- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldEditTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 - (BOOL)selectionShouldChangeInTableView:(NSTableView *)tableView;
-- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(int)row;
-- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(int)row;
+- (CGFloat)tableView:(NSTableView *)tableView heightOfRow:(NSInteger)row;
+- (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(NSInteger)row;
 - (BOOL)tableView:(NSTableView *)tableView shouldSelectTableColumn:(NSTableColumn *)tableColumn;
 - (void)tableView:(NSTableView *)tableView mouseDownInHeaderOfTableColumn:(NSTableColumn *)tableColumn;
-- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(int)row;
+- (void)tableView:(NSTableView *)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 @end
 
 @interface NSObject (NSTableView_notifications)

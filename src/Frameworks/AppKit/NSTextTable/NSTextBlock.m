@@ -78,7 +78,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setBorderColor:(NSColor *)color {
-   int i,count=[_borderColors count];
+   NSInteger i,count=[_borderColors count];
    
    for(i=0;i<count;i++)
     [_borderColors replaceObjectAtIndex:i withObject:color?(id)color:(id)[NSNull null]];

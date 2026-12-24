@@ -177,7 +177,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         NSArray *textContainers = [currentLayoutManager textContainers];
 
         // Move ourself from the old layout manager to the new one
-        int count = [textContainers count];
+        NSInteger count = [textContainers count];
         for (int i = 0; i < count; ++i) {
             NSTextContainer *container = [textContainers objectAtIndex:i];
             if (container == self) {

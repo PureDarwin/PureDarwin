@@ -54,7 +54,7 @@ enum {
     NSOtherTextMovement = 0
 };
 
-typedef enum {
+typedef enum : NSInteger {
     NSWritingDirectionNatural = -1,
     NSWritingDirectionLeftToRight,
     NSWritingDirectionRightToLeft,

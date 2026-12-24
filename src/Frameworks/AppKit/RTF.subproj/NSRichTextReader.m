@@ -216,12 +216,12 @@ static NSInteger codePageFromCharset(NSInteger charset)
     }
 }
 
--(int)currentDestination
+-(NSInteger)currentDestination
 {
     return [[[self currentState] objectForKey:kStateDestinationKey] intValue];
 }
 
--(void)setCurrentDestination:(int)destination
+-(void)setCurrentDestination:(NSInteger)destination
 {
     [[self currentState] setObject:[NSNumber numberWithInt:destination] forKey:kStateDestinationKey];
 }
@@ -316,7 +316,7 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     _currentFontInfo=[[NSMutableDictionary alloc] init];
 }
 
-- (NSColor *)colorAtIndex:(int)index
+- (NSColor *)colorAtIndex:(NSInteger)index
 {
     id key=[NSNumber numberWithUnsignedInteger:index];
     
@@ -328,7 +328,7 @@ static inline void flushPreviousString(NSRichTextReader *self) {
     return c;
 }
 
--(void)processControlWithArgValue:(int)argument {
+-(void)processControlWithArgValue:(NSInteger)argument {
     NSRange save=_range;
     flushPreviousString(self);
     _range=_letterRange;

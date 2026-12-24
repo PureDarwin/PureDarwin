@@ -1056,7 +1056,7 @@ static BOOL PDSubstitutionDefault(NSString *key, BOOL fallback)
 }
 
 // a mouse without pressure sensing reports full pressure while a button is down, as on macOS
-- (CGFloat)pressure
+- (float)pressure
 {
     switch ([self type]) {
     case NSLeftMouseDown:
@@ -1274,7 +1274,7 @@ static char PDHuggingKey[2];
     [_statusItem setAction:action];
 }
 
-- (NSInteger)sendActionOn:(NSInteger)mask
+- (NSInteger)sendActionOn:(NSEventMask)mask
 {
     return [_statusItem sendActionOn:mask];
 }
@@ -1920,7 +1920,7 @@ static char PDCellMenuKey, PDMenuShowsStateColumnKey;
 @implementation NSCell (ActionMask)
 
 // the events that send the action, kept and returned as the previous mask
-- (NSInteger)sendActionOn:(NSInteger)mask
+- (NSInteger)sendActionOn:(NSEventMask)mask
 {
     NSInteger previous = PDGetInteger(self, &PDActionMaskKey, NSLeftMouseUpMask);
 
@@ -2048,7 +2048,7 @@ static char PDMaxLinesKey, PDPrefMaxLayoutWidthKey, PDAllowsTighteningKey, PDLin
 
 @implementation NSButton (ActionMask)
 
-- (NSInteger)sendActionOn:(NSInteger)mask
+- (NSInteger)sendActionOn:(NSEventMask)mask
 {
     return [[self cell] sendActionOn:mask];
 }

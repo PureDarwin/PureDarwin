@@ -27,7 +27,7 @@
 
 @class NSColor;
 
-typedef enum {
+typedef enum : NSUInteger {
     NSCompositeClear,
     NSCompositeCopy,
     NSCompositeSourceOver,
@@ -59,7 +59,7 @@ typedef enum {
     NSCompositingOperationPlusLighter = NSCompositePlusLighter
 } NSCompositingOperation;
 
-typedef enum {
+typedef enum : NSInteger {
     NSWindowBelow = -1,
     NSWindowOut = 0,
     NSWindowAbove = 1
@@ -126,17 +126,17 @@ extern NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth);
 extern NSInteger NSNumberOfColorComponents(NSColorSpaceName colorSpaceName);
 extern BOOL NSPlanarFromDepth(NSWindowDepth depth);
 
-APPKIT_EXPORT void NSRectClipList(const NSRect *rects, int count);
+APPKIT_EXPORT void NSRectClipList(const NSRect *rects, NSInteger count);
 APPKIT_EXPORT void NSRectClip(NSRect rect);
 
-APPKIT_EXPORT void NSRectFillListWithColors(const NSRect *rects, NSColor **colors, int count);
-APPKIT_EXPORT void NSRectFillListWithGrays(const NSRect *rects, const float *grays, int count);
-APPKIT_EXPORT void NSRectFillList(const NSRect *rects, int count);
+APPKIT_EXPORT void NSRectFillListWithColors(const NSRect *rects, NSColor **colors, NSInteger count);
+APPKIT_EXPORT void NSRectFillListWithGrays(const NSRect *rects, const CGFloat *grays, NSInteger count);
+APPKIT_EXPORT void NSRectFillList(const NSRect *rects, NSInteger count);
 APPKIT_EXPORT void NSRectFill(NSRect rect);
 
 APPKIT_EXPORT void NSEraseRect(NSRect rect);
 
-APPKIT_EXPORT void NSRectFillListUsingOperation(const NSRect *rects, int count, NSCompositingOperation operation);
+APPKIT_EXPORT void NSRectFillListUsingOperation(const NSRect *rects, NSInteger count, NSCompositingOperation operation);
 APPKIT_EXPORT void NSRectFillUsingOperation(NSRect rect, NSCompositingOperation operation);
 
 APPKIT_EXPORT void NSFrameRectWithWidth(NSRect rect, CGFloat width);
@@ -153,10 +153,10 @@ APPKIT_EXPORT void NSDrawGroove(NSRect rect, NSRect clipRect);
 
 APPKIT_EXPORT void NSDrawWindowBackground(NSRect rect);
 
-APPKIT_EXPORT NSRect NSDrawTiledRects(NSRect bounds, NSRect clip, const NSRectEdge *sides, const float *grays, int count);
+APPKIT_EXPORT NSRect NSDrawTiledRects(NSRect bounds, NSRect clip, const NSRectEdge *sides, const CGFloat *grays, NSInteger count);
 
 APPKIT_EXPORT void NSHighlightRect(NSRect rect);
-APPKIT_EXPORT void NSCopyBits(int gState, NSRect rect, NSPoint point);
+APPKIT_EXPORT void NSCopyBits(NSInteger gState, NSRect rect, NSPoint point);
 
 APPKIT_EXPORT void NSBeep();
 

@@ -35,7 +35,7 @@ static NSPrintOperation *_currentOperation=nil;
    _currentOperation=operation;
 }
 
--initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo insideRect:(NSRect)rect toData:(NSMutableData *)data type:(int)type {
+-initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo insideRect:(NSRect)rect toData:(NSMutableData *)data type:(NSInteger)type {
    _view=[view retain];
    _printInfo=[printInfo copy];
    if(type==NSPrintOperationPDFInRect || type==NSPrintOperationEPSInRect || type==NSPrintOperationFile)
@@ -122,7 +122,7 @@ static NSPrintOperation *_currentOperation=nil;
    _showsPrintPanel=flag;
 }
 
--(int)currentPage {
+-(NSInteger)currentPage {
    return _currentPage;
 }
 
@@ -146,9 +146,9 @@ static NSPrintOperation *_currentOperation=nil;
     float heightAdjustLimit=[_view heightAdjustLimit];
     float widthAdjustLimit=[_view widthAdjustLimit];
     float left=NSMinX(bounds);
-    float right=left+imageableRect.size.width;
+    CGFloat right=left+imageableRect.size.width;
     float rightLimit=left+imageableRect.size.width*widthAdjustLimit;
-    float bottom=isFlipped?top+imageableRect.size.height:top-imageableRect.size.height;
+    CGFloat bottom=isFlipped?top+imageableRect.size.height:top-imageableRect.size.height;
     float bottomLimit=isFlipped?top+imageableRect.size.height*heightAdjustLimit:top-imageableRect.size.height*heightAdjustLimit;
     
     if(orientation==NSLandscapeOrientation){
@@ -226,7 +226,7 @@ static NSPrintOperation *_currentOperation=nil;
    if(_type==NSPrintOperationPrinter){
     if(_showsPrintPanel){
      NSPrintPanel *printPanel=[self printPanel];
-     int           panelResult;
+     NSInteger           panelResult;
 
 		// We can't assume that there are valid titles on every window
 		NSString* title = [[_view window] title];
@@ -299,10 +299,10 @@ static NSPrintOperation *_currentOperation=nil;
 
     if(knowsPageRange){
         if ([dict objectForKey:NSPrintFirstPage] == nil) {
-            [dict setObject:[NSNumber numberWithInt:pageRange.location] forKey:NSPrintFirstPage];
+            [dict setObject:[NSNumber numberWithInteger:pageRange.location] forKey:NSPrintFirstPage];
         }
         if ([dict objectForKey:NSPrintLastPage] == nil) {
-            [dict setObject:[NSNumber numberWithInt:NSMaxRange(pageRange)-1] forKey:NSPrintLastPage];
+            [dict setObject:[NSNumber numberWithInteger:NSMaxRange(pageRange)-1] forKey:NSPrintLastPage];
         }
     } else {
         if ([dict objectForKey:NSPrintFirstPage] == nil) {

@@ -44,7 +44,7 @@ static NSMutableArray *_registeredClasses=nil;
 
 +(NSArray *)imageFileTypes {
    NSMutableSet *result=[NSMutableSet set];
-   int           i,count=[_registeredClasses count];
+   NSInteger           i,count=[_registeredClasses count];
    
    for(i=0;i<count;i++){
     Class cls=[_registeredClasses objectAtIndex:i];
@@ -95,7 +95,7 @@ static NSArray *typesForExtensions(NSArray *extensions) {
 
 +(NSArray *)imagePasteboardTypes {
    NSMutableSet *result=[NSMutableSet set];
-   int           i,count=[_registeredClasses count];
+   NSInteger           i,count=[_registeredClasses count];
    
    for(i=0;i<count;i++){
     Class cls=[_registeredClasses objectAtIndex:i];
@@ -121,7 +121,7 @@ static NSArray *typesForExtensions(NSArray *extensions) {
 }
 
 +(Class)imageRepClassForData:(NSData *)data {
-   int count=[_registeredClasses count];
+   NSInteger count=[_registeredClasses count];
    
    while(--count>=0){
     Class check=[_registeredClasses objectAtIndex:count];
@@ -134,7 +134,7 @@ static NSArray *typesForExtensions(NSArray *extensions) {
 }
 
 +(Class)imageRepClassForFileType:(NSString *)type {
-   int count=[_registeredClasses count];
+   NSInteger count=[_registeredClasses count];
 
    /* A nil type matches nothing; comparing against it faults inside CF. */
    if([type length]==0)
@@ -153,7 +153,7 @@ static NSArray *typesForExtensions(NSArray *extensions) {
 }
 
 +(Class)imageRepClassForPasteboardType:(NSString *)type {
-   int count=[_registeredClasses count];
+   NSInteger count=[_registeredClasses count];
    
    while(--count>=0){
     Class    checkClass=[_registeredClasses objectAtIndex:count];
@@ -288,11 +288,11 @@ static NSArray *typesForExtensions(NSArray *extensions) {
    return _size;
 }
 
--(int)pixelsWide {
+-(NSInteger)pixelsWide {
    return _pixelsWide;
 }
 
--(int)pixelsHigh {
+-(NSInteger)pixelsHigh {
    return _pixelsHigh;
 }
 
@@ -316,11 +316,11 @@ static NSArray *typesForExtensions(NSArray *extensions) {
    _size=value;
 }
 
--(void)setPixelsWide:(int)value {
+-(void)setPixelsWide:(NSInteger)value {
    _pixelsWide=value;
 }
 
--(void)setPixelsHigh:(int)value {
+-(void)setPixelsHigh:(NSInteger)value {
    _pixelsHigh=value;
 }
 
@@ -338,7 +338,7 @@ static NSArray *typesForExtensions(NSArray *extensions) {
    _colorSpaceName=value;
 }
 
--(void)setBitsPerSample:(int)value {
+-(void)setBitsPerSample:(NSInteger)value {
    _bitsPerSample=value;
 }
 

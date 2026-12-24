@@ -106,7 +106,7 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
    return [[_attributes objectForKey:NSPrintPaperSize] sizeValue];
 }
 
--(NSPrintingOrientation)orientation {
+-(NSInteger)orientation {
    return [[_attributes objectForKey:NSPrintOrientation] intValue];
 }
 
@@ -186,16 +186,16 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
    [_attributes setObject:[NSValue valueWithSize:value] forKey:NSPrintPaperSize];
 }
 
--(void)setOrientation:(NSPrintingOrientation)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintOrientation];
+-(void)setOrientation:(NSInteger)value {
+   [_attributes setObject:[NSNumber numberWithInteger:value] forKey:NSPrintOrientation];
 }
 
 -(void)setHorizontalPagination:(NSPrintingPaginationMode)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintHorizontalPagination];
+   [_attributes setObject:[NSNumber numberWithInteger:value] forKey:NSPrintHorizontalPagination];
 }
 
 -(void)setVerticalPagination:(NSPrintingPaginationMode)value {
-   [_attributes setObject:[NSNumber numberWithInt:value] forKey:NSPrintVerticalPagination];
+   [_attributes setObject:[NSNumber numberWithInteger:value] forKey:NSPrintVerticalPagination];
 }
 
 -(void)setTopMargin:(CGFloat)value {

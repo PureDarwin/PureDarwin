@@ -66,9 +66,9 @@ APPKIT_EXPORT NSString *const NSRulerPboard;
     NSMutableDictionary *_items;   /* type -> NSData */
     NSMutableArray *_types;        /* declared order */
     id _owner;                     /* provides data lazily, not retained */
-    int _changeCount;
+    NSInteger _changeCount;
     // the general pasteboard mirrors the compositor's selection when another client owns it
-    unsigned _systemGeneration;
+    NSUInteger _systemGeneration;
     BOOL _systemBacked;
     NSMutableDictionary *_systemMimeTypes; // type -> MIME type to read it as
     // a drag from another client fills this board, its bytes come from the drag offer
@@ -79,7 +79,7 @@ APPKIT_EXPORT NSString *const NSRulerPboard;
 + (NSPasteboard *)pasteboardWithName:(NSString *)name;
 
 - (NSString *)name;
-- (int)changeCount;
+- (NSInteger)changeCount;
 
 - (nullable NSArray<NSPasteboardType> *)types;
 - (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)types NS_SWIFT_NAME(availableType(from:));
@@ -89,8 +89,8 @@ APPKIT_EXPORT NSString *const NSRulerPboard;
 - (nullable id)propertyListForType:(NSPasteboardType)type NS_SWIFT_NAME(propertyList(forType:));
 
 - (NSInteger)clearContents;
-- (int)declareTypes:(NSArray *)types owner:(id)owner;
-- (int)addTypes:(NSArray *)types owner:(id)owner;
+- (NSInteger)declareTypes:(NSArray *)types owner:(id)owner;
+- (NSInteger)addTypes:(NSArray *)types owner:(id)owner;
 
 - (BOOL)setData:(nullable NSData *)data forType:(NSPasteboardType)type;
 - (BOOL)setString:(NSString *)string forType:(NSPasteboardType)type;

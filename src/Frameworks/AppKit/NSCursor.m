@@ -358,7 +358,7 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 // the shapes over a window's resize edges and corners, by kWSResize* edge mask
-+(NSCursor *)_windowResizeCursorForEdges:(int)edges {
++(NSCursor *)_windowResizeCursorForEdges:(NSInteger)edges {
    static NSMutableDictionary *shared=nil;
    NSString *name;
 

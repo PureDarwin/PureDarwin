@@ -43,7 +43,7 @@ SOFTWARE. */
 + (NSDisplay *)currentDisplay;
 
 - (NSArray<NSScreen *> *)screens;
-- (uint32_t)depth;
+- (NSWindowDepth)depth;
 
 - (NSPasteboard *)pasteboardWithName:(NSString *)name;
 
@@ -70,7 +70,7 @@ SOFTWARE. */
 
 - (BOOL)containsAndRemovePeriodicEvents;
 
-- (unsigned)modifierForDefault:(NSString *)key:(unsigned)standard;
+- (NSUInteger)modifierForDefault:(NSString *)key:(NSUInteger)standard;
 
 - (void)beep;
 
@@ -84,8 +84,8 @@ SOFTWARE. */
 
 - (CGContextRef)graphicsPortForPrintOperationWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo pageRange:(NSRange)pageRange;
 
-- (int)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file;
-- (int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types;
+- (NSInteger)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file;
+- (NSInteger)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types;
 
 - (NSPoint)mouseLocation;
 - (NSUInteger)currentModifierFlags;

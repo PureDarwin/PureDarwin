@@ -43,7 +43,7 @@ typedef enum {
     NSRect _extraLineFragmentUsedRect;
     NSTextContainer *_extraLineFragmentTextContainer;
 
-    unsigned _rectCacheCapacity, _rectCacheCount;
+    NSUInteger _rectCacheCapacity, _rectCacheCount;
     NSRect *_rectCache;
 }
 

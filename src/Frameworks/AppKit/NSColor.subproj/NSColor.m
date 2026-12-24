@@ -129,7 +129,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        NSString   *string=[[[NSString alloc] initWithBytes:rgb length:length encoding:NSUTF8StringEncoding] autorelease];
        NSArray    *components=[string componentsSeparatedByString:@" "];
        CGFloat       values[4]={0,0,0,1};
-       int         i,count=[components count];
+       NSInteger         i,count=[components count];
        
        for(i=0;i<count && i<4;i++)
         values[i]=[[components objectAtIndex:i] floatValue];
@@ -144,7 +144,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        NSString   *string=[[[NSString alloc] initWithBytes:rgb length:length encoding:NSUTF8StringEncoding] autorelease];
        NSArray    *components=[string componentsSeparatedByString:@" "];
        CGFloat       values[4]={0,0,0,1};
-       int         i,count=[components count];
+       NSInteger         i,count=[components count];
        
        for(i=0;i<count && i<4;i++)
         values[i]=[[components objectAtIndex:i] floatValue];
@@ -159,7 +159,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        NSString   *string=[[[NSString alloc] initWithBytes:white length:length encoding:NSUTF8StringEncoding] autorelease];
        NSArray    *components=[string componentsSeparatedByString:@" "];
        CGFloat       values[2]={0,1};
-       int         i,count=[components count];
+       NSInteger         i,count=[components count];
               
        for(i=0;i<count && i<2;i++)
         values[i]=[[components objectAtIndex:i] floatValue];
@@ -174,7 +174,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        NSString   *string=[[[NSString alloc] initWithBytes:white length:length encoding:NSUTF8StringEncoding] autorelease];
        NSArray    *components=[string componentsSeparatedByString:@" "];
        CGFloat       values[2]={0,1};
-       int         i,count=[components count];
+       NSInteger         i,count=[components count];
        
        for(i=0;i<count && i<2;i++)
         values[i]=[[components objectAtIndex:i] floatValue];
@@ -191,7 +191,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        NSString   *string=[[[NSString alloc] initWithBytes:cmyk length:length-1 encoding:NSUTF8StringEncoding] autorelease];
        NSArray    *components=[string componentsSeparatedByString:@" "];
        CGFloat       values[5]={0,0,0,0,1};
-       int         i,count=[components count];
+       NSInteger         i,count=[components count];
        
        for(i=0;i<count && i<5;i++)
         values[i]=[[components objectAtIndex:i] floatValue];

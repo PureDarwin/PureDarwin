@@ -14,7 +14,7 @@ APPKIT_EXPORT NSString *const NSPrintJobSavingURL;
 
 @class NSDictionary, NSMutableDictionary, NSPrinter;
 
-typedef int NSPrintingPaginationMode;
+typedef NSUInteger NSPrintingPaginationMode;
 
 typedef enum {
     NSPortraitOrientation,
@@ -69,7 +69,7 @@ APPKIT_EXPORT NSString *const NSPrintHeaderAndFooter;
 
 - (NSString *)paperName;
 - (NSSize)paperSize;
-- (NSPrintingOrientation)orientation;
+- (NSInteger)orientation;
 
 - (NSPrintingPaginationMode)horizontalPagination;
 - (NSPrintingPaginationMode)verticalPagination;
@@ -90,7 +90,7 @@ APPKIT_EXPORT NSString *const NSPrintHeaderAndFooter;
 
 - (void)setPaperName:(NSString *)value;
 - (void)setPaperSize:(NSSize)value;
-- (void)setOrientation:(NSPrintingOrientation)value;
+- (void)setOrientation:(NSInteger)value;
 
 - (void)setHorizontalPagination:(NSPrintingPaginationMode)value;
 - (void)setVerticalPagination:(NSPrintingPaginationMode)value;

@@ -126,7 +126,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
    return sFlags.isHoriz?NO:YES;
 }
 
--(CGFloat)floatValue {
+-(float)floatValue {
    return _floatValue;
 }
 

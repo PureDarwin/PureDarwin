@@ -85,7 +85,7 @@ static const float kMenuInitialClickThreshold = .3f;
         float    totalHeight = WINDOW_BORDER_THICKNESS; // border. Magic constants that may not be right for Win7 vs XP
         NSSize   gutterSize = [[self graphicsStyle] menuItemGutterSize];
         NSSize   rightArrowSize = [[self graphicsStyle] menuItemBranchArrowSize];
-        unsigned i,count=[items count];
+        NSUInteger i,count=[items count];
         NSRect   rects[count];
 
     BOOL useCustomFont = _font != nil;
@@ -262,7 +262,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect){
         NSRect   bounds = [self bounds];
         NSRect   itemArea=boundsToTitleAreaRect(bounds);
         NSArray *items=[self visibleItemArray];
-        unsigned i,count=[items count];
+        NSUInteger i,count=[items count];
         NSPoint  origin=itemArea.origin;
 
     BOOL useCustomFont = _font != nil;
@@ -422,7 +422,7 @@ partRect.size.width = __partSize.width;                              \
 -(NSInteger)itemIndexForPoint:(NSPoint)point {
         NSInteger result;
         NSArray * items=[self visibleItemArray];
-        int i, count = [items count];
+        NSInteger i, count = [items count];
 
         point.y-=2;
 
@@ -452,7 +452,7 @@ partRect.size.width = __partSize.width;                              \
     // do nothing
 }
 
-- (void)updateSelectedIndex:(int)index
+- (void)updateSelectedIndex:(NSInteger)index
 {
     if(_selectedIndex!=index){
         NSInteger previous=_selectedIndex;

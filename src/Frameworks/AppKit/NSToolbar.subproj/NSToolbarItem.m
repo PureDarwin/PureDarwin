@@ -587,7 +587,7 @@ extern NSSize _NSToolbarIconSizeSmall;
     _maxSize=[coder decodeSizeForKey:@"NSToolbarItemMaxSize"];
     _minSize=[coder decodeSizeForKey:@"NSToolbarItemMinSize"];
     [self setEnabled:[coder decodeBoolForKey:@"NSToolbarItemEnabled"]];
-    [self setTag:[coder decodeIntForKey:@"NSToolbarItemTag"]];
+    [self setTag:[coder decodeIntegerForKey:@"NSToolbarItemTag"]];
 
     [self setAutovalidates:[coder decodeBoolForKey:@"NSToolbarItemAutovalidates"]];
     [self setToolTip:[coder decodeObjectForKey:@"NSToolbarItemToolTip"]];

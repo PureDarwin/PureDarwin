@@ -124,7 +124,7 @@ static void fillStripBackground(NSRect strip) {
         case NSBottomTabsBezelBorder:
         case NSRightTabsBezelBorder: {
             NSSize finalSize;
-            int i, count=[_items count];
+            NSInteger i, count=[_items count];
 
             if (count == 0)
                 break;
@@ -228,7 +228,7 @@ static void fillStripBackground(NSRect strip) {
     [self setNeedsDisplay:YES];
 }
 
--(int)numberOfTabViewItems {
+-(NSInteger)numberOfTabViewItems {
     return [_items count];
 }
 
@@ -236,17 +236,17 @@ static void fillStripBackground(NSRect strip) {
     return _items;
 }
 
--(NSTabViewItem *)tabViewItemAtIndex:(int)index {
+-(NSTabViewItem *)tabViewItemAtIndex:(NSInteger)index {
     return [_items objectAtIndex:index];
 }
 
 // the tabs are a segmented strip centred on the pane top, each segment its label plus twenty points
--(CGFloat)_segmentWidthAtIndex:(unsigned)index {
+-(CGFloat)_segmentWidthAtIndex:(NSUInteger)index {
    return ceil([[_items objectAtIndex:index] sizeOfLabel:NO].width)+20;
 }
 
--(NSRect)rectForItemBorderAtIndex:(unsigned)index {
-   int     i,count=[_items count];
+-(NSRect)rectForItemBorderAtIndex:(NSUInteger)index {
+   NSInteger     i,count=[_items count];
    CGFloat total=0,x;
    NSRect  bounds=[self bounds];
 
@@ -258,7 +258,7 @@ static void fillStripBackground(NSRect strip) {
    return PDRectFromTop(NSMakeRect(x,bounds.origin.y,[self _segmentWidthAtIndex:index],bounds.size.height),[self isFlipped],6,22);
 }
 
--(NSRect)rectForItemLabelAtIndex:(unsigned)index {
+-(NSRect)rectForItemLabelAtIndex:(NSUInteger)index {
    NSRect border=[self rectForItemBorderAtIndex:index];
    NSSize size=[[_items objectAtIndex:index] sizeOfLabel:NO];
 
@@ -266,7 +266,7 @@ static void fillStripBackground(NSRect strip) {
 }
 
 -(NSTabViewItem *)tabViewItemAtPoint:(NSPoint)point {
-   int i,count=[_items count];
+   NSInteger i,count=[_items count];
 
    for(i=0;i<count;i++){
     NSTabViewItem *item=[_items objectAtIndex:i];
@@ -279,12 +279,12 @@ static void fillStripBackground(NSRect strip) {
    return nil;
 }
 
--(int)indexOfTabViewItem:(NSTabViewItem *)item {
+-(NSInteger)indexOfTabViewItem:(NSTabViewItem *)item {
     return [_items indexOfObject:item];
 }
 
--(int)indexOfTabViewItemWithIdentifier:identifier {
-    int i, count=[_items count];
+-(NSInteger)indexOfTabViewItemWithIdentifier:identifier {
+    NSInteger i, count=[_items count];
 
     for (i = 0; i < count; ++i)
         if ([[(NSTabViewItem *)[_items objectAtIndex:i] identifier] isEqual:identifier])
@@ -306,9 +306,9 @@ static void fillStripBackground(NSRect strip) {
 }
 
 -(void)removeTabViewItem:(NSTabViewItem *)item {
-    int selectedIndex = [self indexOfTabViewItem:_selectedItem];
+    NSInteger selectedIndex = [self indexOfTabViewItem:_selectedItem];
     if (item == _selectedItem) {
-        int newIndex = selectedIndex - 1;
+        NSInteger newIndex = selectedIndex - 1;
 
         if (newIndex < 0) {
             newIndex = selectedIndex + 1;
@@ -334,7 +334,7 @@ static void fillStripBackground(NSRect strip) {
     [self setNeedsDisplay:YES];
 }
 
--(void)insertTabViewItem:(NSTabViewItem *)item atIndex:(int)index {
+-(void)insertTabViewItem:(NSTabViewItem *)item atIndex:(NSInteger)index {
     [_items insertObject:item atIndex:index];
     if (_selectedItem==nil)
         [self selectTabViewItem:item];
@@ -404,7 +404,7 @@ static void fillStripBackground(NSRect strip) {
     }
 }
 
--(void)selectTabViewItemAtIndex:(int)index {
+-(void)selectTabViewItemAtIndex:(NSInteger)index {
     [self selectTabViewItem:[_items objectAtIndex:index]];
 }
 
@@ -432,7 +432,7 @@ static void fillStripBackground(NSRect strip) {
    PDDrawContext c=PDCurrentDrawContext(self);
    NSRect bounds=[self bounds];
    NSRect pane=PDRectFromTop(NSInsetRect(bounds,7,0),c.flipped,17,MAX(0,bounds.size.height-17-11));
-   int    i,count=[_items count];
+   NSInteger    i,count=[_items count];
    NSRect strip;
 
    if(_type!=NSTopTabsBezelBorder || count==0)
@@ -468,7 +468,7 @@ static void fillStripBackground(NSRect strip) {
         case NSLeftTabsBezelBorder:
         case NSBottomTabsBezelBorder:
         case NSRightTabsBezelBorder: {
-            int    i,count=[_items count];
+            NSInteger    i,count=[_items count];
 
             for(i=0;i<count;i++){
                 NSTabViewItem *item=[_items objectAtIndex:i];
@@ -549,10 +549,10 @@ static void fillStripBackground(NSRect strip) {
 
 @implementation NSTabView (Bindings)
 
--(int)_selectedIndex {
+-(NSInteger)_selectedIndex {
     return [self indexOfTabViewItem:_selectedItem];
 }
--(void)_setSelectedIndex:(int)selectedIndex {
+-(void)_setSelectedIndex:(NSInteger)selectedIndex {
     [self selectTabViewItemAtIndex:selectedIndex];
 }
 

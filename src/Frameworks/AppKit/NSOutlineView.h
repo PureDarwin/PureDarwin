@@ -35,7 +35,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
     NSMapTable *_itemToExpansionState;
     NSMapTable *_itemToNumberOfChildren;
 
-    unsigned _numberOfCachedRows;
+    NSUInteger _numberOfCachedRows;
     NSButtonCell *_markerCell;
     NSSize _markerSize;
     id _clickedItem;
@@ -50,13 +50,13 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 
 - (nullable NSTableColumn *)outlineTableColumn;
 
-- itemAtRow:(int)row;
-- (int)rowForItem:(id)item;
+- itemAtRow:(NSInteger)row;
+- (NSInteger)rowForItem:(id)item;
 - parentForItem:(id)item;
 
 - (BOOL)isExpandable:(id)item;
-- (int)levelForItem:(id)item;
-- (int)levelForRow:(int)row;
+- (NSInteger)levelForItem:(id)item;
+- (NSInteger)levelForRow:(NSInteger)row;
 - (BOOL)isItemExpanded:(id)item;
 - (CGFloat)indentationPerLevel;
 
@@ -86,9 +86,9 @@ APPKIT_EXPORT NSString *const NSOutlineViewSelectionIsChangingNotification;
 @end
 
 @interface NSObject (NSOutlineView_dataSource)
-- (int)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item;
+- (NSInteger)outlineView:(NSOutlineView *)outlineView numberOfChildrenOfItem:(id)item;
 - (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item;
-- outlineView:(NSOutlineView *)outlineView child:(int)index ofItem:(id)item;
+- outlineView:(NSOutlineView *)outlineView child:(NSInteger)index ofItem:(id)item;
 - outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 - (void)outlineView:(NSOutlineView *)outlineView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 @end

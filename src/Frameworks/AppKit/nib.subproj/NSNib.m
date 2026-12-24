@@ -148,7 +148,7 @@ static NSString *keyedObjectsInNibDirectory(NSString *path) {
         (NSKeyedUnarchiver *)[[[NSNibArchiveUnarchiver alloc] initForReadingWithData:_data] autorelease] :
         [[[NSKeyedUnarchiver alloc] initForReadingWithData:_data] autorelease];
     NSIBObjectData    *objectData;
-    int                i,count;
+    NSInteger                i,count;
     NSMenu            *menu;
     NSArray           *topLevelObjects;
     

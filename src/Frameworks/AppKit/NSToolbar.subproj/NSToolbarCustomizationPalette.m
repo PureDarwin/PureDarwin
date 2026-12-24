@@ -48,7 +48,7 @@ static NSToolbarCustomizationPalette *_nextPanel;
 -(void)setToolbar:(NSToolbar *)toolbar {
    _toolbar=[toolbar retain];
 
-   int index=[_displayModePopUp indexOfItemWithTag:[toolbar displayMode]];
+   NSInteger index=[_displayModePopUp indexOfItemWithTag:[toolbar displayMode]];
 
    [_displayModePopUp selectItemAtIndex:(index == -1)?0:index];
    [_smallSizeModeButton setState:([_toolbar sizeMode]==NSToolbarSizeModeSmall)?NSOnState:NSOffState];

@@ -91,7 +91,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
--(NSInteger)isVertical {
+-(BOOL)isVertical {
+   // a slider that was never drawn has a cell that does not know its view, and so not its shape
+   [[self selectedCell] setControlView:self];
    return [[self selectedCell] isVertical];
 }
 

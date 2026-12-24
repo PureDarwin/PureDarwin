@@ -85,7 +85,7 @@
 @end
 
 @interface NSCursor (NSWindowResize)
-+(NSCursor *)_windowResizeCursorForEdges:(int)edges;
++(NSCursor *)_windowResizeCursorForEdges:(NSInteger)edges;
 @end
 
 // set while the pointer is over the resize band, so leaving it hands the cursor back
@@ -316,7 +316,7 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
    NSUnimplementedMethod();
 }
 
-+(NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(unsigned)styleMask {
++(NSButton *)standardWindowButton:(NSWindowButton)button forStyleMask:(NSWindowStyleMask)styleMask {
    NSUnimplementedMethod();
    return nil;
 }
@@ -330,7 +330,7 @@ static BOOL _allowsAutomaticWindowTabbing=YES;
 }
 
 // This is Apple private API
-+(Class)frameViewClassForStyleMask:(unsigned int)styleMask {
++(Class)frameViewClassForStyleMask:(NSUInteger)styleMask {
    return [NSThemeFrame class];
 }
 
@@ -359,7 +359,7 @@ static NSScreen *PDScreenForFrame(NSRect frame) {
    return result!=nil ? result : [NSScreen mainScreen];
 }
 
--initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
+-initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
     NSRect backgroundFrame;
     NSRect contentViewFrame;
 
@@ -729,7 +729,7 @@ static NSScreen *PDScreenForFrame(NSRect frame) {
    return _frame;
 }
 
--(unsigned)styleMask {
+-(NSWindowStyleMask)styleMask {
    return _styleMask;
 }
 
@@ -993,7 +993,7 @@ static char dockTileKey;
 
     NSRect   frame=_frame;
     NSArray *screens=[NSScreen screens];
-    int      i,count=[screens count];
+    NSInteger      i,count=[screens count];
     BOOL     changed=NO;
 
     BOOL     tooFarLeft=YES,tooFarRight=YES,tooFarUp=YES,tooFarDown=YES;
@@ -1820,7 +1820,7 @@ static char titlebarBandKey;
    return NSStringFromRect([self frame]);
 }
 
--(int)resizeFlags {
+-(NSEventModifierFlags)resizeFlags {
    NSUnimplementedMethod();
    return 0;
 }
@@ -1868,14 +1868,14 @@ static char titlebarBandKey;
     return _number;
 }
 
--(int)gState {
+-(NSInteger)gState {
    NSUnimplementedMethod();
    return 0;
 }
 
 -(NSScreen *)screen {
    NSArray  *screens=[NSScreen screens];
-   int       i,count=[screens count];
+   NSInteger       i,count=[screens count];
    NSRect    mostRect=NSZeroRect;
    NSScreen *mostScreen=nil;
 
@@ -2725,7 +2725,7 @@ static int displayingCount;
 // recursion through the view hierarchy.
 -(void)_resetCursorRectsInView:(NSView *)view {
    NSArray *subviews=[view subviews];
-   int      i,count=[subviews count];
+   NSInteger      i,count=[subviews count];
 
    for(i=0;i<count;i++)
     [self _resetCursorRectsInView:[subviews objectAtIndex:i]];
@@ -2838,12 +2838,12 @@ static int displayingCount;
 
 void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 
--(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(int)relativeTo {
+-(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo {
    BOOL wasVisible=_isVisible;
    BOOL trace=getenv("PD_WS_TRACE")!=NULL;
 
    if(trace)
-    fprintf(stderr,"AppKit: window %d order %ld relative to %d, visible %d\n",
+    fprintf(stderr,"AppKit: window %ld order %ld relative to %ld, visible %d\n",
             _number,(long)place,relativeTo,wasVisible);
 
 // The move notifications are sent under unknown conditions around orderFront: in the Apple AppKit, we do them all the time here until it's figured out. I suspect it is a side effect of off-screen windows being at off-screen coordinates (as opposed to just being hidden)
@@ -2914,7 +2914,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 
    [self postNotificationName:NSWindowDidMoveNotification];
    if(trace)
-    fprintf(stderr,"AppKit: window %d finished order %ld\n",_number,(long)place);
+    fprintf(stderr,"AppKit: window %ld finished order %ld\n",_number,(long)place);
 }
 
 -(void)orderFrontRegardless {
@@ -3023,7 +3023,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
         NSView *view=[_backgroundView hitTest:[event locationInWindow]];
 
         if(getenv("PD_INPUT_TRACE") != NULL)
-            NSLog(@"Input trace: window=%d point=(%.1f,%.1f) frame=%@ hit=%@ content=%@",
+            NSLog(@"Input trace: window=%ld point=(%.1f,%.1f) frame=%@ hit=%@ content=%@",
                   _number, [event locationInWindow].x, [event locationInWindow].y,
                   NSStringFromRect(_frame), view != nil ? NSStringFromClass([view class]) : @"nil",
                   _contentView != nil ? NSStringFromClass([_contentView class]) : @"nil");
@@ -3066,7 +3066,7 @@ void PDViewControllersAppear(NSView *view, BOOL appear, BOOL recurse);
 
     case NSMouseMoved:{
       [NSCursor _pdPointerMoved];
-      int edges=[self _resizeEdgesAtPoint:[event locationInWindow]];
+      NSInteger edges=[self _resizeEdgesAtPoint:[event locationInWindow]];
 
       // over the resize band the edge shape shows, leaving it, cursor rects decide again
       if(edges != 0) {
@@ -3564,7 +3564,7 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 
 -(void)hideWindow {
     if(getenv("PD_WS_TRACE"))
-        fprintf(stderr,"AppKit: window %d hideWindow, visible %d\n",_number,_isVisible);
+        fprintf(stderr,"AppKit: window %ld hideWindow, visible %d\n",_number,_isVisible);
     _isVisible = NO;
     [self _updateWSState];
 }
@@ -4164,7 +4164,7 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 }
 
 // the band along the frame that resizes the window, as kWSResize* edges, wider along the corners
--(int)_resizeEdgesAtPoint:(NSPoint)point {
+-(NSInteger)_resizeEdgesAtPoint:(NSPoint)point {
     // a thin band inside the frame, so the scroll bars along an edge stay reachable on a trackpad
     const CGFloat edge = 4.0, corner = 14.0;
     CGFloat width = NSWidth(_frame), height = NSHeight(_frame);
@@ -4208,7 +4208,7 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
 }
 
 -(void)requestResize:(NSEvent *)event {
-    int edges = [self _resizeEdgesAtPoint:[event locationInWindow]];
+    NSInteger edges = [self _resizeEdgesAtPoint:[event locationInWindow]];
 
     if(edges == 0)
         return;
@@ -4322,7 +4322,7 @@ static char restorableKey, fullScreenFrameKey, restorationClassKey;
     else if(_isVisible == NO)
         data.state = HIDDEN;
     if(getenv("PD_WS_TRACE"))
-        fprintf(stderr,"AppKit: window %d state %d, visible %d\n",_number,data.state,_isVisible);
+        fprintf(stderr,"AppKit: window %ld state %d, visible %d\n",_number,data.state,_isVisible);
     NSMutableArray *ordered = [NSApp _orderedWindowNumbers];
     NSNumber *number = @(_number);
     if (!_isVisible || _isMiniaturized)

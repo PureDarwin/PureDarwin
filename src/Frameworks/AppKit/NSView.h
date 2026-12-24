@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NSInteger NSTrackingRectTag;
 typedef NSTrackingArea *NSToolTipTag;
 
-enum {
+typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {
     NSViewNotSizable = 0x00,
     NSViewMinXMargin = 0x01,
     NSViewWidthSizable = 0x02,
@@ -36,7 +36,7 @@ enum {
     NSViewMaxYMargin = 0x20
 };
 
-typedef enum {
+typedef enum : NSUInteger {
     NSNoBorder,
     NSLineBorder,
     NSBezelBorder,
@@ -92,8 +92,8 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
     BOOL _postsNotificationOnBoundsChange;
     BOOL _autoresizesSubviews;
     BOOL _inLiveResize;
-    unsigned _autoresizingMask;
-    int _tag;
+    NSAutoresizingMaskOptions _autoresizingMask;
+    NSInteger _tag;
     NSArray *_draggedTypes;
     NSMutableArray *_trackingAreas;
     BOOL _needsDisplay;
@@ -159,15 +159,15 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
 - (NSArray<NSView *> *)subviews;
 - (BOOL)autoresizesSubviews;
-- (unsigned)autoresizingMask;
+- (NSAutoresizingMaskOptions)autoresizingMask;
 - (NSFocusRingType)focusRingType;
 
-- (int)tag;
+- (NSInteger)tag;
 - (BOOL)isFlipped;
 - (BOOL)isOpaque;
 - (CGFloat)alphaValue;
 - (void)setAlphaValue:(CGFloat)alpha;
-- (int)gState;
+- (NSInteger)gState;
 - (NSRect)visibleRect;
 - (BOOL)wantsDefaultClipping;
 
@@ -193,7 +193,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (nullable NSMenuItem *)enclosingMenuItem;
 - (nullable NSString *)toolTip;
 
-- viewWithTag:(int)tag;
+- viewWithTag:(NSInteger)tag;
 - (nullable NSView *)hitTest:(NSPoint)point;
 
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)viewOrNil;
@@ -233,7 +233,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 - (void)didAddSubview:(NSView *)subview;
 - (void)willRemoveSubview:(NSView *)subview;
 - (void)setAutoresizesSubviews:(BOOL)flag;
-- (void)setAutoresizingMask:(unsigned int)mask;
+- (void)setAutoresizingMask:(NSAutoresizingMaskOptions)mask;
 - (void)setFocusRingType:(NSFocusRingType)value;
 
 - (void)setNextKeyView:(NSView *)next;
@@ -389,7 +389,7 @@ APPKIT_EXPORT NSString *const NSViewFocusDidChangeNotification;
 
 - (BOOL)knowsPageRange:(NSRange *)range;
 - (NSPoint)locationOfPrintRect:(NSRect)rect;
-- (NSRect)rectForPage:(int)page;
+- (NSRect)rectForPage:(NSInteger)page;
 
 - (NSData *)dataWithEPSInsideRect:(NSRect)rect;
 - (NSData *)dataWithPDFInsideRect:(NSRect)rect;

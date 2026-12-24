@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSTextViewSharedData : NSObject {
     NSColor *_backgroundColor;
     NSParagraphStyle *_defaultParagraphStyle;
-    unsigned _flags;
+    NSUInteger _flags;
     NSColor *_insertionColor;
     NSDictionary *_linkAttributes;
     NSDictionary *_markedAttributes;

@@ -175,7 +175,7 @@ static NSRect frameForDisplay(CGDirectDisplayID display) {
     return [NSArray arrayWithArray:_screens];
 }
 
--(uint32_t)depth { return _depth; }
+-(NSWindowDepth)depth { return _depth; }
 
 -(NSPasteboard *)pasteboardWithName:(NSString *)name {
    /* Pasteboards are process-local here; NSPasteboard owns the registry. */
@@ -316,7 +316,7 @@ static NSRect frameForDisplay(CGDirectDisplayID display) {
 -(void)discardEventsMatchingMask:(NSEventMask)mask beforeEvent:(NSEvent *)event {
    pthread_mutex_lock(&_eventQueueLock);
 
-   int count=[_eventQueue count];
+   NSInteger count=[_eventQueue count];
 
    while(--count>=0){
     NSEvent *check=[_eventQueue objectAtIndex:count];
@@ -388,7 +388,7 @@ static NSUInteger lastModifierFlags;
 
    pthread_mutex_lock(&_eventQueueLock);
 
-   int  count=[_eventQueue count];
+   NSInteger  count=[_eventQueue count];
 
    while(--count>=0){
     if([(NSEvent *)[_eventQueue objectAtIndex:count] type]==NSPeriodic){
@@ -402,7 +402,7 @@ static NSUInteger lastModifierFlags;
    return result;
 }
 
--(unsigned)modifierForDefault:(NSString *)key:(unsigned)standard {
+-(NSUInteger)modifierForDefault:(NSString *)key:(NSUInteger)standard {
    NSDictionary *modmap=[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"NSModifierFlagMapping"];
    NSString     *remap=[modmap objectForKey:key];
 
@@ -543,11 +543,11 @@ static NSUInteger lastModifierFlags;
 }
 
 // the panels are AppKit windows on every display, these stay for callers of the older display API
--(int)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
+-(NSInteger)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
    return [savePanel runModalForDirectory:directory file:file];
 }
 
--(int)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
+-(NSInteger)openPanel:(NSOpenPanel *)openPanel runModalForDirectory:(NSString *)directory file:(NSString *)file types:(NSArray *)types {
    return [openPanel runModalForDirectory:directory file:file types:types];
 }
 

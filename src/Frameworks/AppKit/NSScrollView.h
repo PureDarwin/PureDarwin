@@ -24,7 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     float _verticalPageScroll;
     float _horizontalLineScroll;
     float _horizontalPageScroll;
-    int _borderType;
+    NSInteger _borderType;
     BOOL _drawsBackground;
     BOOL _hasVerticalScroller;
     BOOL _hasHorizontalScroller;

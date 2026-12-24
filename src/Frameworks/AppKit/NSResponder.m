@@ -100,7 +100,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)interpretKeyEvents:(NSArray *)events {
-   int i,icount=[events count];
+   NSInteger i,icount=[events count];
 
    for(i=0;i<icount;i++){
     NSEvent      *event=[events objectAtIndex:i];
@@ -109,7 +109,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSKeyboardBinding *keyBinding=[[NSKeyboardBindingManager defaultKeyBindingManager] keyBindingWithString:string modifierFlags:[event modifierFlags]];
     NSArray      *selectorNames=[keyBinding selectorNames];
     if(selectorNames!=nil){
-     int j = 0, jcount = [selectorNames count];
+     NSInteger j = 0, jcount = [selectorNames count];
 
      for (j = 0; j < jcount; ++j) {
       //  NSLog(@"doing %@ for %@", [selectorNames objectAtIndex:j], keyBinding);
@@ -122,7 +122,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      // an unbound command key or function key types nothing, as on macOS
      if([string length]>0 && !([event modifierFlags]&NSCommandKeyMask)){
 
-      unsigned j,kept=0,length=[string length];
+      NSUInteger j,kept=0,length=[string length];
       unichar  buffer[length];
 
       [string getCharacters:buffer];

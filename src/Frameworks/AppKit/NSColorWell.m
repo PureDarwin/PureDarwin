@@ -610,15 +610,15 @@ static void drawHueWheel(NSRect box) {
         [NSColorPanel dragColor:_color withEvent:event fromView:self];
 }
 
--(unsigned)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
+-(NSUInteger)draggingSourceOperationMaskForLocal:(BOOL)isLocal {
    return NSDragOperationCopy;
 }
 
--(unsigned)draggingEntered:(id <NSDraggingInfo>)sender {
+-(NSUInteger)draggingEntered:(id <NSDraggingInfo>)sender {
    return NSDragOperationCopy;
 }
 
--(unsigned)draggingUpdated:(id <NSDraggingInfo>)sender {
+-(NSUInteger)draggingUpdated:(id <NSDraggingInfo>)sender {
    return NSDragOperationCopy;
 }
 

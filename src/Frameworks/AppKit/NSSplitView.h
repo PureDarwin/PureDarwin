@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 APPKIT_EXPORT NSString *const NSSplitViewDidResizeSubviewsNotification;
 APPKIT_EXPORT NSString *const NSSplitViewWillResizeSubviewsNotification;
 
-typedef enum {
+typedef enum : NSInteger {
     NSSplitViewDividerStyleThick = 1,
     NSSplitViewDividerStyleThin,
     NSSplitViewDividerStylePaneSplitter,
@@ -43,11 +43,11 @@ typedef enum {
 - (NSSplitViewDividerStyle)dividerStyle;
 
 /* Get the minimum or maximum possible position of a divider */
-- (CGFloat)minPossiblePositionOfDividerAtIndex:(int)index;
-- (CGFloat)maxPossiblePositionOfDividerAtIndex:(int)index;
+- (CGFloat)minPossiblePositionOfDividerAtIndex:(NSInteger)index;
+- (CGFloat)maxPossiblePositionOfDividerAtIndex:(NSInteger)index;
 
 /** Set the position of a divider */
-- (void)setPosition:(CGFloat)position ofDividerAtIndex:(int)index;
+- (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)index;
 
 @end
 
@@ -55,18 +55,18 @@ typedef enum {
 // with two individual methods for each.
 @interface NSObject (NSSplitView_delegate)
 - (BOOL)splitView:(NSSplitView *)splitView canCollapseSubview:(NSView *)subview;
-- (BOOL)splitView:(NSSplitView *)splitView shouldCollapseSubview:(NSView *)subview forDoubleClickOnDividerAtIndex:(int)index;
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(int)index;
-- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(int)index;
+- (BOOL)splitView:(NSSplitView *)splitView shouldCollapseSubview:(NSView *)subview forDoubleClickOnDividerAtIndex:(NSInteger)index;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat)proposedMinimumPosition ofSubviewAt:(NSInteger)index;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainMaxCoordinate:(CGFloat)proposedMaximumPosition ofSubviewAt:(NSInteger)index;
 
-- (void)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat *)min maxCoordinate:(CGFloat *)max ofSubviewAt:(int)index;
-- (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)pos ofSubviewAt:(int)index;
+- (void)splitView:(NSSplitView *)splitView constrainMinCoordinate:(CGFloat *)min maxCoordinate:(CGFloat *)max ofSubviewAt:(NSInteger)index;
+- (CGFloat)splitView:(NSSplitView *)splitView constrainSplitPosition:(CGFloat)pos ofSubviewAt:(NSInteger)index;
 - (void)splitView:(NSSplitView *)splitView resizeSubviewsWithOldSize:(NSSize)size;
 
 - (BOOL)splitView:(NSSplitView *)splitView shouldAdjustSizeOfSubview:(NSView *)view;
-- (BOOL)splitView:(NSSplitView *)splitView shouldHideDividerAtIndex:(int)index;
+- (BOOL)splitView:(NSSplitView *)splitView shouldHideDividerAtIndex:(NSInteger)index;
 
-- (NSRect)splitView:(NSSplitView *)splitView effectiveRect:(NSRect)proposedEffectiveRect forDrawnRect:(NSRect)drawnRect ofDividerAtIndex:(int)index;
+- (NSRect)splitView:(NSSplitView *)splitView effectiveRect:(NSRect)proposedEffectiveRect forDrawnRect:(NSRect)drawnRect ofDividerAtIndex:(NSInteger)index;
 - (NSRect)splitView:(NSSplitView *)splitView additionalEffectiveRectOfDividerAtIndex:(NSInteger)index;
 
 - (void)splitViewDidResizeSubviews:(NSNotification *)note;

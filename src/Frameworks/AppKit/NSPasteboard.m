@@ -381,7 +381,7 @@ static void PDSendSelection(const char *mimeType,int fd) {
    return _name;
 }
 
--(int)changeCount {
+-(NSInteger)changeCount {
    [self _pdSyncFromSystem];
    return _changeCount;
 }
@@ -475,7 +475,7 @@ static void PDSendSelection(const char *mimeType,int fd) {
    return [self declareTypes:[NSArray array] owner:nil];
 }
 
--(int)declareTypes:(NSArray *)types owner:(id)owner {
+-(NSInteger)declareTypes:(NSArray *)types owner:(id)owner {
    if(_owner!=nil && _owner!=owner &&
       [_owner respondsToSelector:@selector(pasteboardChangedOwner:)])
     [_owner pasteboardChangedOwner:self];
@@ -489,7 +489,7 @@ static void PDSendSelection(const char *mimeType,int fd) {
    return [self addTypes:types owner:owner];
 }
 
--(int)addTypes:(NSArray *)types owner:(id)owner {
+-(NSInteger)addTypes:(NSArray *)types owner:(id)owner {
    _owner=owner;
 
    for(NSString *type in types){
