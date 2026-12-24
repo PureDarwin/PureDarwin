@@ -26,6 +26,12 @@
 #define M_LOG10E_F   0.434294481903251827651f
 #define M_LN2_F      0.693147180559945309417f
 #define M_LN10_F     2.30258509299404568402f
+#ifndef FLT_MAX
+#define FLT_MAX      0x1.fffffep127f
+#define FLT_MIN      0x1.0p-126f
+#define FLT_EPSILON  0x1.0p-23f
+#define HALF_MAX     65504.0h
+#endif
 #define M_PI_F       3.14159265358979323846f
 #define M_PI_2_F     1.57079632679489661923f
 #define M_PI_4_F     0.785398163397448309616f
@@ -339,6 +345,40 @@ PD_INTS(int, "s", "i32")
 PD_INTS(uint, "u", "i32")
 PD_INTS(short, "s", "i16")
 PD_INTS(ushort, "u", "i16")
+// the bit functions of <metal_integer>, AIR names some of them differently
+#define PD_B1(n, a, T, t)                                                                                           \
+  PD_ATTR T n(T) __asm__("air." a "." t);                                                                           \
+  PD_ATTR T##2 n(T##2) __asm__("air." a ".v2" t);                                                                   \
+  PD_ATTR T##3 n(T##3) __asm__("air." a ".v3" t);                                                                   \
+  PD_ATTR T##4 n(T##4) __asm__("air." a ".v4" t);
+#define PD_B2(n, a, T, t)                                                                                           \
+  PD_ATTR T n(T, T) __asm__("air." a "." t);                                                                        \
+  PD_ATTR T##2 n(T##2, T##2) __asm__("air." a ".v2" t);                                                             \
+  PD_ATTR T##3 n(T##3, T##3) __asm__("air." a ".v3" t);                                                             \
+  PD_ATTR T##4 n(T##4, T##4) __asm__("air." a ".v4" t);
+#define PD_BITS(T, s, t)                                                                                            \
+  PD_B1(clz, "clz", T, t)                                                                                           \
+  PD_B1(ctz, "ctz", T, t)                                                                                           \
+  PD_B1(popcount, "popcount", T, t)                                                                                 \
+  PD_B1(reverse_bits, "reverse_bits", T, t)                                                                         \
+  PD_B2(rotate, "rotate", T, t)                                                                                     \
+  PD_B2(mulhi, "mul_hi." s, T, t)                                                                                   \
+  PD_B2(absdiff, "abs_diff." s, T, t)                                                                               \
+  PD_B2(addsat, "add_sat." s, T, t)                                                                                 \
+  PD_B2(subsat, "sub_sat." s, T, t)                                                                                 \
+  PD_ATTR T extract_bits(T, uint, uint) __asm__("air.extract_bits." s "." t);                                       \
+  PD_ATTR T##2 extract_bits(T##2, uint, uint) __asm__("air.extract_bits." s ".v2" t);                               \
+  PD_ATTR T##3 extract_bits(T##3, uint, uint) __asm__("air.extract_bits." s ".v3" t);                               \
+  PD_ATTR T##4 extract_bits(T##4, uint, uint) __asm__("air.extract_bits." s ".v4" t);                               \
+  PD_ATTR T insert_bits(T, T, uint, uint) __asm__("air.insert_bits." t);                                            \
+  PD_ATTR T##2 insert_bits(T##2, T##2, uint, uint) __asm__("air.insert_bits.v2" t);                                 \
+  PD_ATTR T##3 insert_bits(T##3, T##3, uint, uint) __asm__("air.insert_bits.v3" t);                                 \
+  PD_ATTR T##4 insert_bits(T##4, T##4, uint, uint) __asm__("air.insert_bits.v4" t);
+PD_BITS(int, "s", "i32")
+PD_BITS(uint, "u", "i32")
+PD_BITS(short, "s", "i16")
+PD_BITS(ushort, "u", "i16")
+
 // ldexp(x, k) = x * 2^k, with k an integer (or integer vector) as MSL has it
 #define PD_LDEXP(T, I, V)                                                                                           \
   inline V ldexp(V x, I k) {                                                                                        \
@@ -442,6 +482,34 @@ template <int N> inline bool all(vec<int, N> c) {
       return false;
   }
   return true;
+}
+// the class of a number from its bits, as fast math lets the compiler assume there is no NaN or infinity
+#define PD_CLASS(name, expr32, expr16)                                                                        \
+  inline bool name(float x) {                                                                                       \
+    int e = as_type<int>(x) & 0x7fffffff, s = as_type<int>(x);                                                      \
+    return expr32;                                                                                                  \
+  }                                                                                                                 \
+  inline bool name(half x) {                                                                                        \
+    int e = as_type<short>(x) & 0x7fff, s = as_type<short>(x);                                                      \
+    return expr16;                                                                                                  \
+  }                                                                                                                 \
+  template <class T, int N> inline vec<int, N> name(vec<T, N> x) {                                                  \
+    vec<int, N> r;                                                                                                  \
+    for (int i = 0; i < N; i++)                                                                                     \
+      r[i] = -(int)name((T)x[i]);                                                                                   \
+    return r;                                                                                                       \
+  }
+PD_CLASS(isnan, e > 0x7f800000, e > 0x7c00)
+PD_CLASS(isinf, e == 0x7f800000, e == 0x7c00)
+PD_CLASS(isfinite, e < 0x7f800000, e < 0x7c00)
+PD_CLASS(isnormal, e >= 0x00800000 && e < 0x7f800000, e >= 0x0400 && e < 0x7c00)
+PD_CLASS(signbit, s < 0, s < 0)
+#undef PD_CLASS
+template <class T> inline auto isunordered(T a, T b) {
+  return isnan(a) | isnan(b);
+}
+template <class T> inline auto isordered(T a, T b) {
+  return !isunordered(a, b);
 }
 inline bool any(bool c) {
   return c;
@@ -807,6 +875,22 @@ template <class T> struct __pd_tex2d;
     }                                                                                                               \
   };
 
+enum class component { x = 0, y = 1, z = 2, w = 3 };
+template <class T> struct __pd_tex2dga;
+#define PD_TEX2DGA(T, t)                                                                                            \
+  __attribute__((pure, nothrow)) vec<T, 4> __pd_gather_2d_##T(__global _texture_2d_t *, __constant _sampler_t *,      \
+                                                              float2, bool, int2, int, int)                         \
+      __asm__("pd.sret.air.gather_texture_2d." t);                                                              \
+  template <> struct __pd_tex2dga<T> {                                                                              \
+    static vec<T, 4> gather(__global _texture_2d_t *h, __constant _sampler_t *s, float2 c, int2 off, int comp) {   \
+      return __pd_gather_2d_##T(h, s, c, true, off, comp, 0);                                                       \
+    }                                                                                                               \
+  };
+PD_TEX2DGA(float, "v4f32")
+PD_TEX2DGA(half, "v4f16")
+PD_TEX2DGA(int, "s.v4i32")
+PD_TEX2DGA(uint, "u.v4i32")
+
 // explicit gradients, Apple's shape: coordinate, dPdx, dPdy, min lod, true, offset, 0
 template <class T> struct __pd_tex2dg;
 #define PD_TEX2DG(T, t)                                                                                             \
@@ -844,6 +928,10 @@ template <class T, access A = access::sample> struct texture2d {
   }
   vec<T, 4> sample(sampler s, float2 c, bias b, int2 off = (int2)0) const {
     return __pd_tex2d<T>::sample(__h, __pd_smp(s), c, off, false, b.value);
+  }
+  // the component is a constant in MSL
+  vec<T, 4> gather(sampler s, float2 c, int2 off = (int2)0, component comp = component::x) const {
+    return __pd_tex2dga<T>::gather(__h, __pd_smp(s), c, off, (int)comp);
   }
   vec<T, 4> sample(sampler s, float2 c, gradient2d g, int2 off = (int2)0) const {
     return __pd_tex2dg<T>::sample(__h, __pd_smp(s), c, g.dx, g.dy, off);
@@ -1333,6 +1421,11 @@ __attribute__((pure, convergent, nothrow)) float __pd_sample_compare_d2d(__globa
 __attribute__((pure, convergent, nothrow)) float __pd_sample_d2d(__global _depth_2d_t *, __constant _sampler_t *, float2,
                                                              bool, int2, bool, float, float, int) __asm__(
     "pd.sret.air.sample_depth_2d.f32");
+__attribute__((pure, nothrow)) float4 __pd_gather_d2d(__global _depth_2d_t *, __constant _sampler_t *, int, float2, bool,
+                                                      int2, int) __asm__("pd.sret.air.gather_depth_2d.v4f32");
+__attribute__((pure, nothrow)) float4 __pd_gather_compare_d2d(__global _depth_2d_t *, __constant _sampler_t *, int, float2,
+                                                              float, bool, int2, int) __asm__(
+    "pd.sret.air.gather_compare_depth_2d.v4f32");
 __attribute__((pure, nothrow)) float __pd_read_d2d(__global _depth_2d_t *, uint2, uint, int) __asm__(
     "pd.sret.air.read_depth_2d.f32");
 __attribute__((pure, nothrow)) uint __pd_width_d2d(__global _depth_2d_t *, uint) __asm__("air.get_width_depth_2d");
@@ -1349,6 +1442,15 @@ template <class T, access A = access::sample> struct depth2d {
   }
   float sample(sampler s, float2 c, int2 off = (int2)0) const {
     return __pd_sample_d2d(__h, __pd_smp(s), c, true, off, false, 0.0f, 0.0f, 0);
+  }
+  float sample(sampler s, float2 c, level l, int2 off = (int2)0) const {
+    return __pd_sample_d2d(__h, __pd_smp(s), c, true, off, true, l.lod, 0.0f, 0);
+  }
+  float4 gather(sampler s, float2 c, int2 off = (int2)0) const {
+    return __pd_gather_d2d(__h, __pd_smp(s), 1, c, true, off, 0);
+  }
+  float4 gather_compare(sampler s, float2 c, float ref, int2 off = (int2)0) const {
+    return __pd_gather_compare_d2d(__h, __pd_smp(s), 1, c, ref, true, off, 0);
   }
   float read(uint2 c, uint lod = 0) const {
     return __pd_read_d2d(__h, c, lod, (int)A);
@@ -1376,6 +1478,30 @@ using namespace metal;
 
 // whether the pipeline gave this function constant a value: AIR asks with the constant's address
 __attribute__((const, nothrow)) bool __pd_fc_defined(const __global void *) __asm__("air.is_function_constant_defined");
+namespace metal {
+// rasterization rate maps: no device here has them (supportsRasterizationRateMapWithLayerCount: is NO), so the physical
+// and the screen coordinates are the same
+struct rasterization_rate_map_data {
+  uint __unused;
+};
+struct rasterization_rate_map_decoder {
+  uint __unused;
+  explicit rasterization_rate_map_decoder(constant rasterization_rate_map_data &) : __unused(0) {}
+  float2 map_screen_to_physical_coordinates(float2 c, uint layer = 0) const {
+    return c;
+  }
+  uint2 map_screen_to_physical_coordinates(uint2 c, uint layer = 0) const {
+    return c;
+  }
+  float2 map_physical_to_screen_coordinates(float2 c, uint layer = 0) const {
+    return c;
+  }
+  uint2 map_physical_to_screen_coordinates(uint2 c, uint layer = 0) const {
+    return c;
+  }
+};
+}
+
 #define is_function_constant_defined(x) __pd_fc_defined(&(x))
 
 // MSL's vector constructors T(a, b, ...): a function-like macro leaves the type name alone elsewhere

@@ -46,16 +46,20 @@ trap 'rm -rf "$tmp"' EXIT
 # [[threadgroup(n)]] would expand the threadgroup address space macro,
 # constexpr sampler takes the literal sampler type, which converts to sampler where one is used,
 # boolN x = e; goes through boolN(e) as a short or char compare gives a mask of its own lane width
+# vec<bool, N> is that mask type too
 # static_cast<float2>(v) and an indented float2 v(a, b); go through the float2(...) constructor macros
 # unsuffixed float literals get an f: clang still makes them double inside a template instantiation
 sed -E -e 's/\[\[[[:space:]]*threadgroup[[:space:]]*\(/[[threadgroup_buffer(/g' \
   -e 's/(\[\[[[:space:]]*user\([^)]*\))[[:space:]]+(flat|center_perspective|center_no_perspective|centroid_perspective|centroid_no_perspective|sample_perspective|sample_no_perspective)([[:space:]]*\]\])/\1, \2\3/g' \
   -e 's/constexpr([[:space:]]+)(metal::)?sampler([[:space:]])/constexpr\1::metal::__pd_csampler\3/g' \
   -e 's/(^|[^[:alnum:]_])(bool[234])([[:space:]]+[[:alpha:]_][[:alnum:]_]*[[:space:]]*=[[:space:]]*)([^{;][^;]*);/\1\2\3\2(\4);/' \
+  -e 's/(^|[^[:alnum:]_])vec<[[:space:]]*bool[[:space:]]*,/\1vec<int,/g' \
   -e 's/static_cast<[[:space:]]*((u?(char|short|int|long)|float|half|bool)[234])[[:space:]]*>[[:space:]]*\(/\1(/g' \
   -e 's/^([[:space:]]+)((u?(char|short|int|long)|float|half|bool)[234])[[:space:]]+([[:alpha:]_][[:alnum:]_]*)\(([^;]*)\);[[:space:]]*$/\1\2 \5 = \2(\6);/' \
   -e ':f' -e 's/(^|[^[:alnum:]_.])([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?([^[:alnum:]_.]|$)/\1\2\3f\4/' -e 'tf' \
   "$in" > "$tmp/in.metal"
+# the Steam overlay's shader names metal's types without an include
+grep -q '#[[:space:]]*include[[:space:]]*<metal_' "$tmp/in.metal" || set -- -include "$inc/metal_stdlib" "$@"
 front() {
   "$CLANG" -x clcpp -cl-std=clc++2021 -cl-no-stdinc -target spirv64 -Xclang -cl-ext=-cl_khr_fp64,-__opencl_c_fp64 \
     -cl-fast-relaxed-math -cl-single-precision-constant -ffp-contract=off -fplugin="$PLUGIN" -I"$inc" "$@" -O0 \

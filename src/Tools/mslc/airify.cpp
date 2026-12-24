@@ -64,6 +64,9 @@ struct Entry {
 };
 
 static Type *lty(LLVMContext &c, const std::string &s) {
+  if (size_t p = s.find('['); p != std::string::npos)
+    return ArrayType::get(lty(c, s.substr(0, p)), (uint64_t)atoi(s.c_str() + p + 1));
+
   size_t x = s.find('x');
   std::string e = x == std::string::npos ? s : s.substr(0, x);
   unsigned n = x == std::string::npos ? 0 : (unsigned)atoi(s.c_str() + x + 1);
@@ -262,8 +265,11 @@ static MDNode *output_md(LLVMContext &c, const std::string &stage, const std::ve
     md.s("air.render_target_array_index");
   else if (has(a, "viewport_array_index"))
     md.s("air.viewport_array_index");
-  else if (has(a, "clip_distance"))
+  else if (has(a, "clip_distance")) {
     md.s("air.clip_distance");
+    if (size_t p = lt.find('['); p != std::string::npos)
+      md.s("air.clip_distance_array_size").i((unsigned)atoi(lt.c_str() + p + 1));
+  }
   else if (has(a, "color", &x)) {
     auto args = split(attr_arg(x), ',');
     std::string ix;

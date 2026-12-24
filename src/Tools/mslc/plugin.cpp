@@ -214,6 +214,9 @@ struct Desc {
     t = t.getCanonicalType();
     unsigned n = 0;
 
+    // float gl_ClipDistance [[clip_distance]] [2]
+    if (auto *at = ctx.getAsConstantArrayType(t))
+      return lty(at->getElementType()) + "[" + std::to_string(at->getSize().getZExtValue()) + "]";
     if (auto *v = t->getAs<ExtVectorType>()) {
       n = v->getNumElements();
       t = v->getElementType().getCanonicalType();
@@ -245,6 +248,8 @@ struct Desc {
   // float2, uint, float3x3 and packed_float3, records keep their names
   std::string tname(QualType t) {
     t = ctx.removeAddrSpaceQualType(t.getUnqualifiedType());
+    if (auto *at = ctx.getAsConstantArrayType(t))
+      return tname(at->getElementType());
     // scalars by their MSL names whatever typedef spelled them (uint32_t is uint), as Apple's type names
     if (t->isBuiltinType()) {
       static const char *const msl[][2] = { { "unsigned int", "uint" }, { "unsigned short", "ushort" },
@@ -346,6 +351,9 @@ struct Desc {
   void fields(const RecordDecl *rd, char tag) {
     const ASTRecordLayout &l = ctx.getASTRecordLayout(rd);
 
+    // members without an [[id(n)]] take the one after the member before them
+    unsigned next = 0;
+
     for (const FieldDecl *f : rd->fields()) {
       uint64_t off = l.getFieldOffset(f->getFieldIndex()) / 8;
       QualType ft = f->getType();
@@ -359,10 +367,16 @@ struct Desc {
         std::string id, ind;
         if (auto *at = ctx.getAsConstantArrayType(ft))
           count = at->getSize().getZExtValue(), et = at->getElementType();
+        else if (auto *cs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(ft->getAsRecordDecl());
+                 cs && cs->getName() == "array" && cs->getTemplateArgs().size() == 2)
+          count = cs->getTemplateArgs()[1].getAsIntegral().getZExtValue(), et = cs->getTemplateArgs()[0].getAsType();
         std::string etn = tname(et);
         const RecordDecl *inner = nullptr;
-        if (tag == 'S' && has_attr(f, "id", &id))
-          ind = indirect(f, et, attr_int(id), &etn, &inner);
+        if (has_attr(f, "id", &id))
+          next = attr_int(id);
+        if (tag == 'S')
+          ind = indirect(f, et, next, &etn, &inner);
+        next += count ? (unsigned)count : 1;
         out += std::string(1, tag) + "|" + std::to_string(off) + "|" +
                std::to_string(ctx.getTypeSizeInChars(et).getQuantity()) + "|" + std::to_string(count) + "|" + etn +
                "|" + f->getNameAsString() + "|" + ind + "\n";
@@ -381,7 +395,7 @@ struct Desc {
   std::string indirect(const FieldDecl *f, QualType t, unsigned id, std::string *etn, const RecordDecl **inner) {
     std::string ids = std::to_string(id);
 
-    if (t->isPointerType()) {
+    if (t->isPointerType() || t->isReferenceType()) {
       QualType pt = t->getPointeeType();
       unsigned as = pt.getAddressSpace() == LangAS::opencl_local ? 3 : has_attr(f, "constant") ? 2 : 1;
       QualType vt = ctx.removeAddrSpaceQualType(pt.getUnqualifiedType());
@@ -394,7 +408,8 @@ struct Desc {
              (sized ? std::to_string(ctx.getTypeSizeInChars(vt).getQuantity()) : "") + ";" +
              (sized ? std::to_string(ctx.getTypeAlignInChars(vt).getQuantity()) : "") + ";" + *etn;
     }
-    if (auto *cs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsRecordDecl())) {
+    if (auto *cs = dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsRecordDecl());
+        cs && (cs->getName().starts_with("texture") || cs->getName().starts_with("depth"))) {
       static const char *const acc[] = { "sample", "read", "write", "read_write" };
       unsigned a = 0;
       *etn = texture_name(cs, &a);
@@ -480,6 +495,135 @@ struct Desc {
   }
 };
 
+// clang's vector comparisons give a mask, -1 where true, and boolN is that mask type. MSL converts true to 1: a mask
+// that becomes a number, whole or one component of it, goes through & 1
+class Masks {
+  ASTContext &ctx;
+
+  static bool names_bool(QualType t) {
+    while (const auto *td = t->getAs<TypedefType>()) {
+      llvm::StringRef n = td->getDecl()->getName();
+      if (n == "bool2" || n == "bool3" || n == "bool4")
+        return true;
+      QualType next = td->desugar();
+      if (next == t)
+        break;
+      t = next;
+    }
+    return false;
+  }
+
+  // a function of the headers whose vector result is a mask
+  static bool gives_mask(const CallExpr *c) {
+    static const std::set<std::string> names = { "isnan", "isinf", "isfinite", "isnormal", "isordered", "isunordered", "signbit" };
+    const FunctionDecl *fd = c->getDirectCallee();
+
+    if (!fd || !fd->getIdentifier())
+      return false;
+    if (names_bool(fd->getReturnType()) || names.count(fd->getName().str()))
+      return true;
+    return fd->getName() == "select" && c->getNumArgs() == 3 && mask(c->getArg(0)) && mask(c->getArg(1));
+  }
+
+  static bool mask(const Expr *e) {
+    e = e->IgnoreParenImpCasts();
+    if (e->getType()->isBooleanType())
+      return false;
+    if (names_bool(e->getType()))
+      return true;
+    if (auto *x = dyn_cast<ExtVectorElementExpr>(e))
+      return mask(x->getBase());
+    if (auto *x = dyn_cast<ArraySubscriptExpr>(e))
+      return x->getBase()->IgnoreParenImpCasts()->getType()->isExtVectorType() && mask(x->getBase());
+    if (auto *b = dyn_cast<BinaryOperator>(e)) {
+      if (b->isComparisonOp() || b->isLogicalOp())
+        return b->getType()->isExtVectorType();
+      if (b->getOpcode() == BO_And || b->getOpcode() == BO_Or || b->getOpcode() == BO_Xor)
+        return mask(b->getLHS()) && mask(b->getRHS());
+      return b->getOpcode() == BO_Assign && mask(b->getLHS());
+    }
+    if (auto *u = dyn_cast<UnaryOperator>(e))
+      return u->getOpcode() == UO_LNot ? u->getType()->isExtVectorType() : u->getOpcode() == UO_Not && mask(u->getSubExpr());
+    if (auto *q = dyn_cast<ConditionalOperator>(e))
+      return mask(q->getTrueExpr()) && mask(q->getFalseExpr());
+    if (auto *c = dyn_cast<CallExpr>(e))
+      return gives_mask(c);
+    return false;
+  }
+
+  // e & 1, or -(e & 1) to store a truth value as a mask component
+  Expr *one(Expr *e) {
+    QualType t = e->getType().getUnqualifiedType(), et = t;
+    SourceLocation l = e->getExprLoc();
+    if (const auto *v = t->getAs<ExtVectorType>())
+      et = v->getElementType();
+    Expr *k = IntegerLiteral::Create(ctx, llvm::APInt(ctx.getIntWidth(et), 1), et, l);
+    if (et != t)
+      k = ImplicitCastExpr::Create(ctx, t, CK_VectorSplat, k, nullptr, VK_PRValue, FPOptionsOverride());
+    return new (ctx) ParenExpr(l, l, BinaryOperator::Create(ctx, e, k, BO_And, t, VK_PRValue, OK_Ordinary, l, FPOptionsOverride()));
+  }
+
+  static bool integer(const Expr *e) {
+    QualType t = e->getType();
+    if (const auto *v = t->getAs<ExtVectorType>())
+      t = v->getElementType();
+    return t->isIntegerType() && !t->isBooleanType();
+  }
+
+public:
+  explicit Masks(ASTContext &c) : ctx(c) {}
+
+  void walk(Stmt *s) {
+    if (!s)
+      return;
+    // b.x = truth: the component keeps the mask's form, -1
+    if (auto *b = dyn_cast<BinaryOperator>(s); b && b->getOpcode() == BO_Assign && !b->getLHS()->getType()->isExtVectorType() &&
+        integer(b->getLHS()) && mask(b->getLHS())) {
+      Expr *r = b->getRHS();
+      walk(r);
+      if (integer(r))
+        b->setRHS(UnaryOperator::Create(ctx, load(r), UO_Minus, r->getType(), VK_PRValue, OK_Ordinary, r->getExprLoc(), false, FPOptionsOverride()));
+      return;
+    }
+    if (auto *c = dyn_cast<CallExpr>(s)) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (fd && fd->getIdentifier() && fd->getName() == "__pd_make") {
+        for (unsigned i = 0; i < c->getNumArgs(); i++) {
+          Expr *e = c->getArg(i);
+          if (e->getType()->isExtVectorType() && e->isPRValue() && integer(e) && mask(e))
+            walk(e), c->setArg(i, one(e));
+          else
+            c->setArg(i, load(e)), walk(e);
+        }
+        return;
+      }
+    }
+    for (Stmt *&c : s->children()) {
+      if (!c)
+        continue;
+      walk(c);
+      if (auto *e = dyn_cast<Expr>(c))
+        c = load(e);
+    }
+  }
+
+  // one component read out of a mask, as a number
+  Expr *load(Expr *e) {
+    auto *i = dyn_cast<ImplicitCastExpr>(e);
+    const Expr *in = e;
+
+    if (e->getType()->isExtVectorType() || !e->isPRValue() || !integer(e))
+      return e;
+    if (i && i->getCastKind() != CK_LValueToRValue)
+      return e;
+    in = i ? i->getSubExpr() : e;
+    in = in->IgnoreParens();
+    if ((isa<ExtVectorElementExpr>(in) || isa<ArraySubscriptExpr>(in)) && mask(in))
+      return one(e);
+    return e;
+  }
+};
+
 class MslConsumer : public ASTConsumer {
 public:
   bool HandleTopLevelDecl(DeclGroupRef dg) override {
@@ -503,6 +647,14 @@ public:
       }
       if (!fd || !fd->doesThisDeclarationHaveABody())
         continue;
+      // the headers are written for masks
+      bool ours = false;
+      for (const DeclContext *dc = fd->getDeclContext(); dc; dc = dc->getParent()) {
+        if (auto *ns = dyn_cast<NamespaceDecl>(dc))
+          ours |= ns->getName() == "metal";
+      }
+      if (!ours && !fd->isDependentContext())
+        Masks(fd->getASTContext()).walk(fd->getBody());
 
       // the kernel attribute only got threadgroup locals past Sema: codegen must see a plain function
       if (tg_kernels.count(fd))
