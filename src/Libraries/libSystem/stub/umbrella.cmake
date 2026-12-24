@@ -43,6 +43,7 @@ _pd_ls_glue(libSystem_glue_compiler_rt
 # getsectiondata and friends, NXGetArchInfo*, the mach-o/utils.h helpers
 _pd_ls_glue(libSystem_glue_macho
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/getsecbyname.c
+    ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/get_end.c
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/arch.c
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/utils.c
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/swap.c)

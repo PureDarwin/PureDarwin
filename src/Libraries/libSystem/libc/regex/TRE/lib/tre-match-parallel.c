@@ -209,7 +209,8 @@ tre_tnfa_run_parallel(const tre_tnfa_t *tnfa, const void *string, int len,
     reach_pos[i].pos = -1;
 
   /* If only one character can start a match, find it first. */
-  if (tnfa->first_char >= 0 && str_byte)
+  /* The search below knows bytes only. */
+  if (tnfa->first_char >= 0 && str_byte && type != STR_WIDE)
     {
       const char *orig_str = str_byte;
       int first = tnfa->first_char;

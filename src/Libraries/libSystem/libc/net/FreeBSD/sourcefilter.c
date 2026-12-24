@@ -259,6 +259,8 @@ getipv4sourcefilter(int s, struct in_addr interface, struct in_addr group,
 		}
 	}
 
+	/* The room in slist, getsourcefilter() asks for no more than this. */
+	*numsrc = onumsrc;
 	err = getsourcefilter(s, ifindex, (struct sockaddr *)&tmpgroup,
 	    sizeof(struct sockaddr_in), fmode, numsrc,
 	    (struct sockaddr_storage *)tmpslist);
@@ -271,8 +273,8 @@ getipv4sourcefilter(int s, struct in_addr interface, struct in_addr group,
 				continue;
 			*pina++ = psu->sin.sin_addr;
 		}
-		free(tmpslist);
 	}
+	free(tmpslist);
 
 	return (err);
 }

@@ -34,6 +34,8 @@ target_sources(libSystem_B_stub PRIVATE
     # mach-o getsection helpers (getsectiondata/getsegmentdata/... ) that
     # libobjc references; libmacho isn't otherwise compiled into PD libSystem.
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/getsecbyname.c
+    # end(3)
+    ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/get_end.c
     # NXGetArchInfo* - also libmacho, and also part of libSystem on Darwin.
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/arch.c
     # mach-o/utils.h (macOS 13) arch-name helpers, over that same table.

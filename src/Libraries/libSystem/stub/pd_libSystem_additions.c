@@ -286,3 +286,9 @@ int rootless_allows_task_for_pid(int pid)
 	(void)pid;
 	return 1;
 }
+
+// the BSD name of isfinite
+int finite(double x)
+{
+	return __builtin_isfinite(x);
+}

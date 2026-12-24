@@ -168,7 +168,7 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/div.c         # _div (ICU)
     stdlib/FreeBSD/random.c      # real random(3) family (replaces xorshift stubs)
     stdlib/FreeBSD/reallocf.c    # _reallocf (ld64 self-host)
-    gen/FreeBSD/mkpath_np.c      # _mkpath_np/mkpath_np (ld64 self-host; real Apple Libc source, was only excluded in cctools' copy assuming real macOS already has it)
+    util/mkpath_np.c             # mkpath_np, mkpathat_np
     gen/FreeBSD/getmntinfo.c     # real getmntinfo over getfsstat (df)
     gen/strtofflags.c            # _strtofflags/_fflagstostr (Claude Code)
     stdio/FreeBSD/tmpfile.c      # _tmpfile (i3/pango)
@@ -381,6 +381,7 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/bsearch.c     # _bsearch
     gen/thread_stack_pcs.c       # _thread_stack_pcs (libmalloc's pguard/debug backtrace capture)
     gen/FreeBSD/usleep.c         # _usleep
+    gen/FreeBSD/ualarm.c         # _ualarm
     gen/FreeBSD/gethostname.c    # _gethostname
     gen/FreeBSD/getprogname.c    # _getprogname (malloc_printf.c's diagnostic prefix)
     gen/FreeBSD/setprogname.c    # _setprogname (gpt)
@@ -417,6 +418,9 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/ldiv.c         # _ldiv
     stdlib/FreeBSD/lldiv.c        # _lldiv (libarchive)
     compat-43/FreeBSD/gethostid.c # _gethostid
+    compat-43/FreeBSD/sethostid.c # _sethostid
+    gen/FreeBSD/siginterrupt.c    # _siginterrupt
+    gen/pd_domainname.c           # _getdomainname/_setdomainname
     gen/getttyent.c               # _getttyent/_getttynam/_setttyent/_endttyent
     # POSIX.1e ACLs over the kernel's kauth filesec syscalls (GNU coreutils
     # ls/cp/mv link these unconditionally).
@@ -430,6 +434,33 @@ target_sources(libc_static PRIVATE
     sys/statx_np.c                # _statx_np/_fstatx_np/_lstatx_np
     sys/chmodx_np.c               # _chmodx_np/_fchmodx_np
     sys/openx_np.c                # _openx_np/_mkdirx_np/_mkfifox_np
+    compat-43/FreeBSD/getwd.c
+    compat-43/FreeBSD/sethostid.c
+    compat-43/sigcompat.c        # sigvec, sigblock, sigsetmask, sigpause, sighold, sigrelse, sigignore, sigset
+    gen/FreeBSD/siginterrupt.c
+    gen/FreeBSD/ttyslot.c
+    gen/FreeBSD/ulimit.c
+    gen/NetBSD/rb.c              # rbtree(3)
+    gen/disklabel.c              # getdiskbyname
+    net/FreeBSD/addr2ascii.c
+    net/FreeBSD/ascii2addr.c
+    net/FreeBSD/inet_makeaddr.c
+    net/FreeBSD/inet_net_ntop.c
+    net/FreeBSD/inet_net_pton.c
+    net/FreeBSD/inet_neta.c
+    net/FreeBSD/sourcefilter.c   # getsourcefilter, getipv4sourcefilter and their setters
+    stdlib/FreeBSD/heapsort_b.c
+    stdlib/FreeBSD/merge_b.c     # mergesort_b
+    stdlib/FreeBSD/psort.c
+    stdlib/FreeBSD/psort_b.c
+    stdlib/FreeBSD/psort_r.c
+    stdlib/FreeBSD/radixsort.c   # radixsort, sradixsort
+    sys/umaskx_np.c
+    util/fparseln.c
+    util/login.c
+    util/logout.c
+    util/logwtmp.c
+    util/opendev.c
     uuid/uuidsrc/gen_uuid.c      # uuid_generate/uuid_generate_random/uuid_generate_time (real Libinfo/launchd need the full uuid_* family)
     uuid/uuidsrc/clear.c         # uuid_clear
     uuid/uuidsrc/compare.c       # uuid_compare
@@ -447,6 +478,9 @@ target_sources(libc_static PRIVATE
     # sub-project this comment used to point at).
 )
 set_target_properties(libc_static PROPERTIES EXCLUDE_FROM_ALL TRUE)
+# one source, three functions
+set_source_files_properties(stdlib/FreeBSD/psort_b.c PROPERTIES COMPILE_DEFINITIONS I_AM_PSORT_B)
+set_source_files_properties(stdlib/FreeBSD/psort_r.c PROPERTIES COMPILE_DEFINITIONS I_AM_PSORT_R)
 
 set_source_files_properties(
     uuid/uuidsrc/gen_uuid.c
@@ -567,6 +601,7 @@ set_source_files_properties(stdlib/FreeBSD/exit.c stdlib/FreeBSD/atexit.c
     stdlib/FreeBSD/tdelete.c stdlib/FreeBSD/twalk.c
     locale/FreeBSD/mbsinit.c locale/FreeBSD/wcstombs.c
     util/pty.c util/login_tty.c
+    gen/FreeBSD/siginterrupt.c net/FreeBSD/sourcefilter.c
     PROPERTIES COMPILE_FLAGS "-include${CMAKE_CURRENT_SOURCE_DIR}/fbsdcompat/_fbsd_compat_.h -D__DBINTERFACE_PRIVATE=1")
 # wcscoll needs the collate internals (__collate_lookup_which etc.), gated
 # behind __LIBC__ in collate.h - same as fnmatch.c above. strxfrm/wcsxfrm need
@@ -590,7 +625,7 @@ set_source_files_properties(
     stdtime/FreeBSD/localtime.c stdtime/FreeBSD/strftime.c stdtime/FreeBSD/asctime.c
     stdio/FreeBSD/setbuf.c stdio/FreeBSD/setbuffer.c stdio/FreeBSD/setvbuf.c
     gen/FreeBSD/basename.c gen/FreeBSD/gethostname.c gen/FreeBSD/daemon.c
-    gen/FreeBSD/readpassphrase.c
+    gen/FreeBSD/readpassphrase.c gen/FreeBSD/siginterrupt.c
     PROPERTIES COMPILE_FLAGS "-include${CMAKE_CURRENT_SOURCE_DIR}/fbsdcompat/_fbsd_compat_.h")
 # fnmatch.c needs the collate internals (__collate_*) gated behind __LIBC__ in
 # collate.h; no underscore-alias shim required.
@@ -621,7 +656,7 @@ set_source_files_properties(
     regex/TRE/lib/tre-mem.c
     regex/TRE/lib/tre-parse.c
     regex/TRE/lib/tre-stack.c
-    PROPERTIES COMPILE_FLAGS "-DHAVE_CONFIG_H -I${CMAKE_CURRENT_SOURCE_DIR}/regex/TRE -I${CMAKE_CURRENT_SOURCE_DIR}/regex/TRE/lib -I${CMAKE_CURRENT_SOURCE_DIR}/regex/FreeBSD")
+    PROPERTIES COMPILE_FLAGS "-D__LIBC__=1 -DHAVE_CONFIG_H -I${CMAKE_CURRENT_SOURCE_DIR}/regex/TRE -I${CMAKE_CURRENT_SOURCE_DIR}/regex/TRE/lib -I${CMAKE_CURRENT_SOURCE_DIR}/regex/FreeBSD")
 
 add_darwin_static_library(libc_internal_static)
 if(PUREDARWIN_ARCH STREQUAL "arm64" OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
@@ -743,6 +778,8 @@ target_sources(libc_internal_static PRIVATE
     stdio/FreeBSD/scanf.c         # _scanf (libLLVM imports it)
     stdio/FreeBSD/funopen.c       # _funopen (cookie-backed stdio)
     stdio/FreeBSD/fmemopen.c      # _fmemopen (memory-backed FILE*)
+    stdio/FreeBSD/tempnam.c       # _tempnam
+    stdlib/FreeBSD/strhash.c      # _hash_create, _hash_search
     stdlib/FreeBSD/atof.c         # _atof (freetype/libXfont2 config parsing)
     stdio/FreeBSD/fputs.c         # _fputs (err.c's _e_visprintf)
     stdio/FreeBSD/ferror.c        # _ferror
@@ -818,6 +855,15 @@ target_sources(libc_internal_static PRIVATE
     gdtoa/FreeBSD/machdep_ldisQ.c
     gdtoa/FreeBSD/machdep_ldisx.c
     emulated/tcgetsid.c
+    gen/FreeBSD/getcap.c          # cgetent and the rest of getcap(3)
+    gen/FreeBSD/stringlist.c      # sl_init, sl_add, sl_find, sl_free
+    gen/sync_volume_np.c          # sync_volume_np, fsync_volume_np
+    stdio/xprintf_all_in_one.c    # xprintf(3), with xprintf_comp.c and xprintf_exec.c
+    stdio/xprintf_comp.c
+    stdio/xprintf_exec.c
+    stdio/FreeBSD/getw.c
+    stdio/FreeBSD/putw.c
+    stdtime/FreeBSD/time32.c      # the conversions in <timeconv.h>
     gen/FreeBSD/_rand48.c
     gen/FreeBSD/ctermid.c
     gen/FreeBSD/drand48.c

@@ -83,6 +83,8 @@ let
     "tools/mig"
     # libobjc needs the mach-o getsection helpers compiled into libSystem.
     "tools/cctools/libmacho/getsecbyname.c"
+    # end(3)
+    "tools/cctools/libmacho/get_end.c"
     # NXGetArchInfo* is part of libSystem on Darwin, same libmacho source.
     "tools/cctools/libmacho/arch.c"
     # mach-o/utils.h (macOS 13) arch-name helpers, over that same table.

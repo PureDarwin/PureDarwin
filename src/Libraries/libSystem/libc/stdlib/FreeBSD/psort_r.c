@@ -43,8 +43,7 @@ __FBSDID("$FreeBSD: src/lib/libc/stdlib/qsort.c,v 1.15 2008/01/14 09:21:34 das E
 #include <sys/mman.h>
 #include <errno.h>
 #include <os/lock.h>
-#define __APPLE_API_PRIVATE
-#include <machine/cpu_capabilities.h>
+#include <unistd.h>
 
 #ifdef I_AM_PSORT_R
 typedef int		 cmp_t(void *, const void *, const void *);
@@ -370,7 +369,7 @@ psort_b(void *a, size_t n, size_t es, cmp_t ^cmp)
 psort(void *a, size_t n, size_t es, cmp_t *cmp)
 #endif
 {
-	if (n >= PARALLEL_MIN_SIZE && _NumCPUs() > 1) {
+	if (n >= PARALLEL_MIN_SIZE && sysconf(_SC_NPROCESSORS_ONLN) > 1) {
 		struct shared shared;
 		union args *args;
 
