@@ -483,6 +483,8 @@ keep_made(struct compiler *c, char *s)
 
 static struct value eval(struct compiler *c, const struct node *n);
 
+static bool is_filter_head(const char *name);
+
 // the string and number expressions of the profile language: concatenation, comparison, tests, defined?, string->number and quoting for a regex
 static bool
 eval_string_form(struct compiler *c, const struct node *n, struct value *out)
@@ -683,7 +685,7 @@ eval_string_form(struct compiler *c, const struct node *n, struct value *out)
 		}
 		return true;
 	}
-	// (defined? 'name): an operation, variable or function this compiler knows
+	// (defined? 'name): an operation, filter, variable or function this compiler knows
 	if (strcmp(head, "defined?") == 0 && n->count == 2 && n->items[1]->type == NODE_SYMBOL) {
 		const char *name = n->items[1]->text;
 		uint32_t bits;
@@ -692,7 +694,7 @@ eval_string_form(struct compiler *c, const struct node *n, struct value *out)
 			name++;
 		}
 		out->kind = VALUE_BOOL;
-		out->boolean = lookup_operation(name, &bits) || lookup_function(c, name) != NULL;
+		out->boolean = lookup_operation(name, &bits) || is_filter_head(name) || lookup_function(c, name) != NULL;
 		for (size_t i = 0; i < c->binding_count && !out->boolean; i++) {
 			out->boolean = strcmp(c->bindings[i].name, name) == 0;
 		}
@@ -927,6 +929,18 @@ emit_rule_full(struct compiler *c, int line, uint32_t ops, uint8_t action,
 	c->rules[c->rule_count++] = rule;
 }
 
+/* one port of an address filter, see SB_FILTER_PORT */
+static void
+emit_port_rule(struct compiler *c, int line, uint32_t ops, uint8_t action, uint8_t address, uint32_t port)
+{
+	size_t count = c->rule_count;
+
+	emit_rule_full(c, line, ops, action, SB_FILTER_PORT, NULL, port, 0);
+	if (c->rule_count > count) {
+		c->rules[count].str_length = address;
+	}
+}
+
 /* The kernel matches this subset: no groups, alternation or counted repetition. */
 static bool
 regex_supported(const char *re)
@@ -969,6 +983,30 @@ regex_supported(const char *re)
 static void emit_path_rule(struct compiler *c, int line, uint32_t ops, uint8_t action,
     uint8_t filter, const char *path);
 
+/* "HOST:PORT", HOST localhost or *, PORT a number or *. *port stays 0 for any port */
+static bool
+parse_endpoint(const char *endpoint, uint8_t *filter, uint32_t *port)
+{
+	const char *p;
+
+	if (strncmp(endpoint, "localhost:", 10) == 0) {
+		*filter = SB_FILTER_IP_LOCALHOST;
+		p = endpoint + 10;
+	} else if (strncmp(endpoint, "*:", 2) == 0) {
+		p = endpoint + 2;
+	} else {
+		return false;
+	}
+	if (strcmp(p, "*") == 0) {
+		return true;
+	}
+	if (*p == '\0' || strlen(p) > 5 || strspn(p, "0123456789") != strlen(p)) {
+		return false;
+	}
+	*port = (uint32_t)strtoul(p, NULL, 10);
+	return *port != 0 && *port <= UINT16_MAX;
+}
+
 static void
 compile_address(struct compiler *c, const struct node *f, uint32_t ops, uint8_t action)
 {
@@ -985,6 +1023,7 @@ compile_address(struct compiler *c, const struct node *f, uint32_t ops, uint8_t 
 
 	if (strcmp(kind, "ip") == 0 || strcmp(kind, "tcp") == 0 || strcmp(kind, "udp") == 0) {
 		uint8_t filter = SB_FILTER_IP;
+		uint32_t port = 0;
 
 		if (f->count > 3) {
 			fail(c, f->line, "%s %s expects at most one endpoint", f->items[0]->text, kind);
@@ -1000,10 +1039,9 @@ compile_address(struct compiler *c, const struct node *f, uint32_t ops, uint8_t 
 				fail(c, f->items[2]->line, "expected a network endpoint string");
 				return;
 			}
-			if (strcmp(v.string, "localhost:*") == 0) {
-				filter = SB_FILTER_IP_LOCALHOST;
-			} else if (strcmp(v.string, "*:*") != 0) {
-				fail(c, f->items[2]->line, "network endpoint requires host or port matching");
+			if (!parse_endpoint(v.string, &filter, &port)) {
+				fail(c, f->items[2]->line, "network endpoint \"%s\" is not localhost or * with a port or *",
+				    v.string);
 				return;
 			}
 		}
@@ -1014,6 +1052,21 @@ compile_address(struct compiler *c, const struct node *f, uint32_t ops, uint8_t 
 		} else if (strcmp(kind, "udp") == 0) {
 			filter = localhost ? SB_FILTER_UDP_LOCALHOST : SB_FILTER_UDP;
 			c->has_transport = true;
+		}
+		if (port != 0) {
+			// the kernel sees the peer's port at a connect or send and the own one at a bind. An allow
+			// drops the other operation, a deny that would lose it is refused
+			bool remote = strcmp(f->items[0]->text, "remote") == 0 || strcmp(f->items[0]->text, "to") == 0;
+			uint32_t checked = ops & (remote ? SB_OP_NETWORK_OUTBOUND : SB_OP_NETWORK_INBOUND);
+
+			if (checked != ops && action == SB_ACTION_DENY) {
+				fail(c, f->line, "cannot enforce a deny of the %s port for %s", remote ? "remote" : "local",
+				    remote ? "network-inbound" : "network-outbound");
+				return;
+			}
+			c->has_transport = true;
+			emit_port_rule(c, f->line, checked, action, filter, port);
+			return;
 		}
 		emit_rule(c, f->line, ops, action, filter, NULL);
 		return;

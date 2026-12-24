@@ -55,6 +55,33 @@ expect "unix-bind: $EPERM" $SB $T unix-bind /private/tmp/codex-daemon-501/s
 expect "unix-connect: $EPERM" $SB $T unix /tmp/codex-daemon-501/s
 expect "unix-connect: $EPERM" $SB /bin/sh -c "cd /private/tmp && $T unix codex-daemon-501/s"
 
+echo "== network ports, nothing listens so an allowed connect is refused by the peer"
+PORTP='(version 1)(allow default)(deny network*)'
+REFUSED="Connection refused"
+A="$PORTP(allow network-outbound (remote ip \"localhost:4999\"))"
+expect "tcp-connect: $REFUSED" sandbox-exec -p "$A" $T tcp 127.0.0.1 4999
+expect "tcp6-connect: $REFUSED" sandbox-exec -p "$A" $T tcp6 ::1 4999
+expect "tcp-connect: $EPERM" sandbox-exec -p "$A" $T tcp 127.0.0.1 4998
+expect "tcp-connect: $EPERM" sandbox-exec -p "$A" $T tcp 10.0.2.2 4999
+expect "udp-sendto: ok" sandbox-exec -p "$A" $T udp 127.0.0.1 4999
+expect "tcp-bind: $EPERM" sandbox-exec -p "$A" $T tcp-bind 127.0.0.1 4999
+A="$PORTP(allow network-outbound (remote tcp \"localhost:4999\"))"
+expect "tcp-connect: $REFUSED" sandbox-exec -p "$A" $T tcp 127.0.0.1 4999
+expect "udp-sendto: $EPERM" sandbox-exec -p "$A" $T udp 127.0.0.1 4999
+A="$PORTP(allow network-bind (local ip \"localhost:4999\"))"
+expect "tcp-bind: ok" sandbox-exec -p "$A" $T tcp-bind 127.0.0.1 4999
+expect "tcp-bind: $EPERM" sandbox-exec -p "$A" $T tcp-bind 127.0.0.1 4998
+expect "tcp-bind: $EPERM" sandbox-exec -p "$A" $T tcp-bind 0.0.0.0 4999
+A='(version 1)(allow default)(deny network-outbound (remote ip "*:4999"))'
+expect "tcp-connect: $EPERM" sandbox-exec -p "$A" $T tcp 127.0.0.1 4999
+expect "tcp-connect: $REFUSED" sandbox-exec -p "$A" $T tcp 127.0.0.1 4998
+A="$PORTP(allow network* (remote ip \"localhost:4999\"))"
+expect "tcp-connect: $REFUSED" sandbox-exec -p "$A" $T tcp 127.0.0.1 4999
+expect "tcp-bind: $EPERM" sandbox-exec -p "$A" $T tcp-bind 127.0.0.1 4999
+expect "cannot enforce a deny of the remote port" sandbox-exec -p '(version 1)(allow default)(deny network* (remote ip "*:4999"))' $T tcp 127.0.0.1 4999
+expect "is not localhost or *" sandbox-exec -p "$PORTP(allow network-outbound (remote ip \"localhost:70000\"))" $T tcp 127.0.0.1 4999
+expect "is not localhost or *" sandbox-exec -p "$PORTP(allow network-outbound (remote ip \"10.0.2.2:80\"))" $T tcp 10.0.2.2 80
+
 echo "== process escapes"
 expect "ptrace-attachexc: $EPERM" $SB $T ptrace $ME
 expect "ptrace-attach: $EPERM" $SB $T ptrace-attach $ME

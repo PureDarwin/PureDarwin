@@ -112,6 +112,13 @@
 #define SB_FILTER_MAX_STRICT     SB_FILTER_SOCKET_DOMAIN
 
 /*
+ * From version 4: one port of an address filter. The port sits in str_offset, the filter it
+ * narrows (SB_FILTER_IP to SB_FILTER_UDP_LOCALHOST without the path ones) in str_length.
+ * Outbound checks see the remote port, inbound ones the local port.
+ */
+#define SB_FILTER_PORT           22
+
+/*
  * sb_rule.flags, version 6. A rule with SB_RULE_AND is a conjunct of the rule
  * after it: a chain of AND rules ending in a rule without it matches when every
  * rule in it matches, and the last rule gives the chain its ops and action.

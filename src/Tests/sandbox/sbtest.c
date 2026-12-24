@@ -129,6 +129,21 @@ main(int argc, char **argv)
 		inet_pton(AF_INET, argv[2], &sin.sin_addr);
 		return report("tcp-connect", connect(s, (struct sockaddr *)&sin, sizeof(sin)));
 	}
+	if (strcmp(op, "tcp-bind") == 0) {
+		int s = socket(AF_INET, SOCK_STREAM, 0);
+		struct sockaddr_in sin = { .sin_len = sizeof(sin), .sin_family = AF_INET, .sin_port = htons(atoi(argv[3])) };
+
+		inet_pton(AF_INET, argv[2], &sin.sin_addr);
+		return report("tcp-bind", bind(s, (struct sockaddr *)&sin, sizeof(sin)));
+	}
+	if (strcmp(op, "tcp6") == 0) {
+		int s = socket(AF_INET6, SOCK_STREAM, 0);
+		struct sockaddr_in6 sin6 = { .sin6_len = sizeof(sin6), .sin6_family = AF_INET6,
+			                     .sin6_port = htons(atoi(argv[3])) };
+
+		inet_pton(AF_INET6, argv[2], &sin6.sin6_addr);
+		return report("tcp6-connect", connect(s, (struct sockaddr *)&sin6, sizeof(sin6)));
+	}
 	if (strcmp(op, "unix") == 0) {
 		int s = socket(AF_UNIX, SOCK_STREAM, 0);
 		struct sockaddr_un sun = { .sun_family = AF_UNIX };

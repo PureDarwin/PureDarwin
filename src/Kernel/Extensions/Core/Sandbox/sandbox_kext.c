@@ -68,6 +68,7 @@ struct sb_subject {
 	size_t length;
 	bool loopback;
 	int protocol;
+	uint32_t port;      /* host order, 0 when there is none */
 	int vtype;          /* enum vtype, -1 when there is no vnode yet */
 	uint64_t command;   /* fcntl or ioctl command */
 };
@@ -125,6 +126,13 @@ sb_cred_enforced(kauth_cred_t cred)
 	struct sb_kprofile *kp = sb_cred_profile(cred);
 
 	return kp != NULL && kp != &sb_apple_profile;
+}
+
+static bool
+sb_filter_is_address(uint32_t filter)
+{
+	return filter == SB_FILTER_IP || filter == SB_FILTER_IP_LOCALHOST ||
+	       (filter >= SB_FILTER_TCP && filter <= SB_FILTER_UDP_LOCALHOST);
 }
 
 /*
@@ -260,6 +268,15 @@ sb_profile_load(user_addr_t addr, uint64_t size, struct sb_kprofile **out)
 		}
 		if (r->filter == SB_FILTER_VNODE_TYPE || r->filter == SB_FILTER_FCNTL_COMMAND ||
 		    r->filter == SB_FILTER_IOCTL_COMMAND || r->filter == SB_FILTER_SOCKET_DOMAIN) {
+			continue;
+		}
+
+		if (r->filter == SB_FILTER_PORT) {
+			if (r->action > SB_ACTION_DENY || kp->version < SB_PROFILE_VERSION_TRANSPORT || r->ops == 0 ||
+			    (r->ops & ~SB_OP_NETWORK_ALL) != 0 || r->str_offset == 0 || r->str_offset > UINT16_MAX ||
+			    !sb_filter_is_address(r->str_length)) {
+				goto fail;
+			}
 			continue;
 		}
 
@@ -563,6 +580,12 @@ sb_filter_value(const struct sb_kprofile *kp, const struct sb_rule *r, const str
 	case SB_FILTER_IOCTL_COMMAND:
 	case SB_FILTER_SOCKET_DOMAIN:
 		return sj->command == (uint64_t)r->str_offset;
+	case SB_FILTER_PORT: {
+		struct sb_rule address = { .filter = (uint8_t)r->str_length };
+
+		return sj->port == r->str_offset &&
+		       sb_rule_matches(kp, &address, sj->ctx, sj->path, sj->length, sj->loopback, sj->protocol, fold);
+	}
 	case SB_FILTER_REGEX:
 		// a regex that runs out of steps is undecided, which never allows more
 		if (sj->ctx == SB_CTX_INET) {
@@ -665,6 +688,15 @@ sb_decide(kauth_cred_t cred, uint32_t op, enum sb_context ctx, const char *path,
 {
 	struct sb_subject sj = { .ctx = ctx, .path = path, .length = length, .loopback = loopback,
 		                 .protocol = protocol, .vtype = -1 };
+
+	return sb_decide_subject(cred, op, &sj);
+}
+
+static int
+sb_decide_inet(kauth_cred_t cred, uint32_t op, bool loopback, int protocol, in_port_t port)
+{
+	struct sb_subject sj = { .ctx = SB_CTX_INET, .path = "", .loopback = loopback, .protocol = protocol,
+		                 .port = ntohs(port), .vtype = -1 };
 
 	return sb_decide_subject(cred, op, &sj);
 }
@@ -894,14 +926,14 @@ sb_check_sockaddr(kauth_cred_t cred, socket_t so, struct sockaddr *sa, uint32_t 
 		struct sockaddr_in *sin = (struct sockaddr_in *)sa;
 		bool loopback = (ntohl(sin->sin_addr.s_addr) >> 24) == IN_LOOPBACKNET;
 
-		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback, sb_sock_proto(so));
+		return sb_decide_inet(cred, op, loopback, sb_sock_proto(so), sin->sin_port);
 	}
 	case AF_INET6: {
 		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)sa;
 		bool loopback = IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr) ||
 		    (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr) && sin6->sin6_addr.s6_addr[12] == IN_LOOPBACKNET);
 
-		return sb_decide(cred, op, SB_CTX_INET, "", 0, loopback, sb_sock_proto(so));
+		return sb_decide_inet(cred, op, loopback, sb_sock_proto(so), sin6->sin6_port);
 	}
 	default:
 		// vsock, AF_SYSTEM and the rest leave the machine or reach the kernel: they count as
