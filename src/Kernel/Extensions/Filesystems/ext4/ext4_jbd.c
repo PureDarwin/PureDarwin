@@ -933,13 +933,14 @@ ext4_jnl_unmount(struct ext4mount *emp)
 
 /*
  * Commit policy: batch transactions instead of committing on every vnop.
- * A txn is committed once it holds >= 64 blocks or has been open ~1s
- * (mirroring ext4's own 5s commit interval, but tighter). fsync/VFS_SYNC/
- * unmount force a commit regardless. The crash window is the last <1s of
- * metadata ops; the fs itself stays consistent either way.
+ * A txn is committed once it holds >= 512 blocks or has been open 5s, ext4's
+ * usual commit interval. Each commit flushes the device several times, and a
+ * cheap USB stick takes up to a second for that. fsync/VFS_SYNC/unmount force
+ * a commit regardless. The crash window is the last 5s of metadata ops, the fs
+ * itself stays consistent either way.
  */
-#define E4J_COMMIT_BLOCKS   64
-#define E4J_COMMIT_AGE_US   1000000ull
+#define E4J_COMMIT_BLOCKS   512
+#define E4J_COMMIT_AGE_US   5000000ull
 
 static uint64_t
 e4j_now_us(void)
