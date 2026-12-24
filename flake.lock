@@ -127,11 +127,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1797786637,
-        "narHash": "sha256-jeSJWOkZtMRMkQfDicNUe9L4aCDt0mA03K1VzZWdhOY=",
+        "lastModified": 1798121292,
+        "narHash": "sha256-zXmdzlzKHC5yq5iuAdLB+lr3cEQIw1P9F0oidA4QkLs=",
         "owner": "PureDarwin",
         "repo": "xnu-loader",
-        "rev": "19a56ca33705887a1eadf74b2a63bbb2d5c83d4e",
+        "rev": "ac9780ffd716f10b299ec4565c2377037f92232b",
         "type": "github"
       },
       "original": {
