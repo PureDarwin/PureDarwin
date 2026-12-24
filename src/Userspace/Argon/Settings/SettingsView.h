@@ -17,6 +17,8 @@
     CGFloat _contentHeight;
     NSMutableArray *_hits;
     id _drag;
+    // the control that has the keyboard, counted in _hits, -1 for none
+    NSInteger _focus;
     NSString *_message;
     NSArray *_daemons;
     NSArray *_kexts;

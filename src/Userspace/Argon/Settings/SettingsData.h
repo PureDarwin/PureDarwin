@@ -23,6 +23,17 @@ void PDPushWindowStyle(void);
 NSArray *PDWindowShadowNames(void);
 NSUInteger PDWindowShadowChoice(void);
 void PDSetWindowShadowChoice(NSUInteger choice);
+// the switches of com.apple.universalaccess, the keys macOS uses, running apps and the compositor follow at once
+BOOL PDAccessibilityEnabled(NSString *key);
+void PDSetAccessibility(NSString *key, BOOL on);
+// a number of the same domain, 0 when it was never chosen, and nil goes back to the usual one
+double PDAccessibilityNumber(NSString *key);
+void PDSetAccessibilityNumber(NSString *key, NSNumber *value);
+// Tab reaches every control, and the menu bar and the Dock have a key
+BOOL PDKeyboardNavigation(void);
+void PDSetKeyboardNavigation(BOOL on);
+// KeyRepeat or InitialKeyRepeat, in steps of 15 ms, nil for the usual one
+void PDSetKeyRepeat(NSString *key, NSNumber *steps);
 
 NSString *PDSystemVersion(void);
 NSString *PDBuildVersion(void);

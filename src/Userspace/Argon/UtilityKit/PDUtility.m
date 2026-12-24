@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import "PDUtility.h"
+#import <AppKit/NSInterfaceTheme.h>
 
 // AppKit's centring of the lights in a band the app draws
 @interface NSWindow (PDTitlebarBand)
@@ -457,6 +458,12 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
                   field:(NSString *)field mono:(NSString *)mono buttons:(NSArray *)buttons styles:(NSArray *)styles
                    done:(void (^)(NSInteger index, NSString *field))done
 {
+    // a question that is still open comes first
+    for (PDSheet *open in [host subviews]) {
+        if ([open isKindOfClass:[PDSheet class]])
+            return open;
+    }
+
     PDSheet *s = [[[PDSheet alloc] initWithFrame:[host bounds]] autorelease];
 
     s->_icon = [icon copy];
@@ -474,15 +481,59 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
         [s->_field setFont:PDFont(@"Inter-Regular", 12.5)];
         [s->_field setTarget:s];
         [s->_field setAction:@selector(fieldDone:)];
+        [s->_field setDelegate:(id)s];
         [s addSubview:s->_field];
     }
     [host addSubview:s];
     [s placeField];
-    if (s->_field != nil) {
-        [[host window] makeFirstResponder:s->_field];
-        [[s->_field currentEditor] selectAll:nil];
-    }
+    s->_focus = s->_field != nil ? -1 : (NSInteger)[buttons count] - 1;
+    [s focusField];
     return s;
+}
+
+// the field's editor or the sheet itself, which then has the keys for its buttons
+- (void)focusField
+{
+    if (_field == nil || _focus >= 0) {
+        [[self window] makeFirstResponder:self];
+    } else {
+        [[self window] makeFirstResponder:_field];
+        [[_field currentEditor] selectAll:nil];
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)moveFocusBy:(NSInteger)step
+{
+    NSInteger first = _field != nil ? -1 : 0, count = (NSInteger)[_buttons count] - first;
+
+    // Tab stays in the field unless the buttons can show that they have the keyboard
+    if (![NSApp isFullKeyboardAccessEnabled])
+        return;
+    _focus = (_focus - first + step + count) % count + first;
+    [self focusField];
+}
+
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)selector
+{
+    if (selector == @selector(cancelOperation:))
+        // after the editor is done with the key that asks for it
+        [self performSelector:@selector(cancel) withObject:nil afterDelay:0];
+    else if (selector == @selector(insertTab:) || selector == @selector(insertBacktab:))
+        [self moveFocusBy:selector == @selector(insertTab:) ? 1 : -1];
+    else
+        return NO;
+    return YES;
+}
+
+// Escape is the Cancel button wherever it stands, or the only button there is. It never picks another one,
+// the first button can be the one that throws the work away
+- (void)cancel
+{
+    NSUInteger i = [_buttons count] == 1 ? 0 : [_buttons indexOfObject:NSLocalizedString(@"Cancel", @"")];
+
+    if (i != NSNotFound && [self window] != nil)
+        [self finish:i];
 }
 
 - (void)dealloc
@@ -536,6 +587,9 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     NSDictionary *msg = PDText(PDFont(@"Inter-Regular", 12), PDColor(0x6e6e6e, 0xa0a0a0));
     NSImage *icon = PDResourceImage(_icon);
     CGFloat x, y = NSMinY(p) + 20;
+    // a theme with push buttons of its own gets them here too, and its sheet corners
+    BOOL themed = PDThemeHasPart(@"pushButton");
+    BOOL dark = [[self effectiveAppearance] _isDark];
 
     [PDAlpha([NSColor blackColor], .08) setFill];
     NSRectFillUsingOperation(NSMakeRect(0, PD_TOOLBAR_H, NSWidth([self bounds]), NSHeight([self bounds])), NSCompositeSourceOver);
@@ -545,7 +599,7 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     [shadow setShadowOffset:NSMakeSize(0, -8)];
     [shadow setShadowColor:PDAlpha([NSColor blackColor], .3)];
     [shadow set];
-    PDFillRounded(p, 12, PDColor(0xf6f3f1, 0x2c2a2c));
+    PDFillRounded(p, themed ? PDThemeMetric(@"sheetCornerRadius") : 12, PDColor(0xf6f3f1, 0x2c2a2c));
     [NSGraphicsContext restoreGraphicsState];
 
     [icon drawInRect:NSMakeRect(NSMinX(p) + 20, y, 48, 48) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1 respectFlipped:YES hints:nil];
@@ -568,12 +622,25 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
         NSColor *fill = [style isEqualToString:@"go"] ? [NSColor controlAccentColor] : [style isEqualToString:@"danger"] ? PDFixed(0xc9433a) : PDColor(0xffffff, 0x3a3537);
         NSColor *ink = [style length] > 0 ? [NSColor whiteColor] : PDColor(0x1b1b1b, 0xeeeeee);
 
-        PDFillRounded(r, 6, fill);
-        if ([style length] == 0) {
+        if (themed) {
+            BOOL go = [style isEqualToString:@"go"];
+
+            PDThemeDrawPart(@"pushButton", go ? @"default" : nil, r, [self isFlipped], dark);
+            ink = go ? [NSColor whiteColor] : [style length] > 0 ? PDColor(0x8e1020, 0xff8a94) : PDColor(0x000000, 0xeeeeee);
+        } else
+            PDFillRounded(r, 6, fill);
+        if (!themed && [style length] == 0) {
             [PDAlpha(PDColor(0x000000, 0xffffff), .15) setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, .5, .5) xRadius:6 yRadius:6] stroke];
         }
         [_buttons[i] drawAtPoint:NSMakePoint(NSMinX(r) + 14, floor(NSMidY(r) - sz.height / 2)) withAttributes:PDText(PDFont(@"Inter-Regular", 12.5), ink)];
+        if (i == _focus && [NSApp isFullKeyboardAccessEnabled] && [[self window] firstResponder] == self) {
+            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r, -2.5, -2.5) xRadius:8 yRadius:8];
+
+            [[NSColor keyboardFocusIndicatorColor] setStroke];
+            [ring setLineWidth:3];
+            [ring stroke];
+        }
         [_rects insertObject:[NSValue valueWithRect:r] atIndex:0];
         x = NSMinX(r) - 8;
     }
@@ -613,9 +680,13 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p)
     NSString *c = [event charactersIgnoringModifiers];
 
     if ([c isEqualToString:@"\e"])
-        [self finish:0];
+        [self cancel];
     else if ([c isEqualToString:@"\r"])
         [self finish:[_buttons count] - 1];
+    else if ([c isEqualToString:@" "] && _focus >= 0 && [NSApp isFullKeyboardAccessEnabled])
+        [self finish:_focus];
+    else if ([c isEqualToString:@"\t"] || [c isEqualToString:@"\x19"])
+        [self moveFocusBy:[c isEqualToString:@"\t"] && !([event modifierFlags] & NSShiftKeyMask) ? 1 : -1];
     else
         [super keyDown:event];
 }
@@ -673,6 +744,11 @@ NSMenu *PDStandardMenus(NSString *appName, NSMenu **windowMenu)
         *windowMenu = window;
     }
     return main;
+}
+
+CGFloat PDLightsWidth(NSView *view)
+{
+    return ([[view window] styleMask] & NSFullSizeContentViewWindowMask) ? 84 : 16;
 }
 
 NSWindow *PDMakeWindow(NSSize size, NSSize minSize, CGFloat offset, id delegate)

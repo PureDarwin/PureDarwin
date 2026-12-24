@@ -29,6 +29,8 @@ stdenv.mkDerivation {
     mkdir -p objs png
     # the desktop picture settings and drawing the Dock uses, so all three agree
     cp ${../../../src/Userspace/Argon/Dock/PDDesktopPicture.h} PDDesktopPicture.h
+    # what the compositor is told, the menu bar sends the same at login
+    cp ${../../../src/Userspace/Argon/MenuBar/PDAccessibilityState.h} PDAccessibilityState.h
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}

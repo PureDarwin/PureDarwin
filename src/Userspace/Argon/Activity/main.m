@@ -25,6 +25,7 @@
 @public
     pid_t pid;
     NSString *name;
+    NSString *ownName;
     NSString *user;
     NSString *path;
     uint64_t cpuTime;
@@ -41,6 +42,7 @@
 - (void)dealloc
 {
     [name release];
+    [ownName release];
     [user release];
     [path release];
     [super dealloc];
@@ -409,7 +411,17 @@ static uint64_t nowNanos(void)
                 p->name = [app retain];
             }
             _procs[@(pids[i])] = p;
+            p->ownName = [p->name retain];
             p->cpuTime = ti.ptinfo.pti_total_user + ti.ptinfo.pti_total_system;
+        }
+        // a name the process gave itself, CPSSetProcessName does, comes before the bundle's
+        const char *file = p->path != nil ? [[p->path lastPathComponent] UTF8String] : NULL, *given = ti.pbsd.pbi_name;
+        NSString *name = file != NULL && *given != 0 && strncmp(given, file, sizeof(ti.pbsd.pbi_name) - 1) != 0 ? [NSString stringWithUTF8String:given] : nil;
+        if (name == nil)
+            name = p->ownName;
+        if (![name isEqualToString:p->name]) {
+            [p->name release];
+            p->name = [name retain];
         }
         t = ti.ptinfo.pti_total_user + ti.ptinfo.pti_total_system;
         p->cpu = dt > 0 && t >= p->cpuTime ? 100.0 * (t - p->cpuTime) / dt : 0;

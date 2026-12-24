@@ -5,8 +5,9 @@
 
 #define PD_TOOLBAR_H 44
 #define PD_STATUS_H 24
-// the toolbar's content starts right of the traffic lights
-#define PD_LIGHTS_W 84
+// the toolbar's content starts right of the traffic lights, or at the edge when a theme's own title bar has them
+#define PD_LIGHTS_W PDLightsWidth(self)
+CGFloat PDLightsWidth(NSView *view);
 
 BOOL PDDark(void);
 NSColor *PDFixed(unsigned rgb);
@@ -76,6 +77,8 @@ BOOL PDClickButtons(NSArray *buttons, NSPoint p);
     NSArray *_styles;
     NSTextField *_field;
     NSMutableArray *_rects;
+    // the button that has the keyboard, -1 for the field
+    NSInteger _focus;
     void (^_done)(NSInteger index, NSString *field);
 }
 + (PDSheet *)showInView:(NSView *)host icon:(NSString *)icon title:(NSString *)title message:(NSString *)message

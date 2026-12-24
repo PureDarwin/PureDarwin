@@ -890,8 +890,11 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
 - (NSRect)backButtonRect
 {
-    // with the sidebar hidden the toolbar starts after the lights, which end at 20 + 3 * 12 + 2 * 8
-    return NSMakeRect(_sidebarHidden ? 76 + 14 : [self mainX] + 12, (TB_H - 24) / 2, 26, 24);
+    // with the sidebar hidden the toolbar starts after the lights, which end at 20 + 3 * 12 + 2 * 8, or at the edge
+    // when a theme's own title bar has them
+    CGFloat lights = ([[self window] styleMask] & NSFullSizeContentViewWindowMask) ? 76 : 0;
+
+    return NSMakeRect(_sidebarHidden ? lights + 14 : [self mainX] + 12, (TB_H - 24) / 2, 26, 24);
 }
 
 - (NSRect)forwardButtonRect
