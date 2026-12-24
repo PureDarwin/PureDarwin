@@ -385,7 +385,13 @@
 #else
 #define MAX_CPUS            8
 #endif
+#ifdef ARM64_BOARD_CONFIG_SC8280XP
+// the Cortex-A78Cs (E) and the Cortex-X1Cs (P), typed by the loader's cluster-type tags
+#define MAX_CPU_CLUSTERS    2
+#define __ARM_AMP__         1
+#else
 #define MAX_CPU_CLUSTERS    1
+#endif
 #define CORE_NCTRS          8
 #endif
 

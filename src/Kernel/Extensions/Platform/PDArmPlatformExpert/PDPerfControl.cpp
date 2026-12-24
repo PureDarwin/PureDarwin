@@ -1,8 +1,9 @@
-// PDPerfControl.cpp - edge scheduler policy for the A733 clusters
+// PDPerfControl.cpp - edge scheduler policy for an E and a P cluster
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MIT
 
-// edge scheduler policy for an E and a P cluster (the A733's A55s and A76s). without Apple's performance
-// controller every thread group prefers the boot cluster and the edges stay closed, so the P cores sit idle
+// edge scheduler policy for an E and a P cluster (the A733's A55s and A76s, the sc8280xp's A78Cs and X1Cs).
+// without Apple's performance controller every thread group prefers the boot cluster and the edges stay closed,
+// so the P cores sit idle
 
 #include <IOKit/IOLib.h>
 #include <kern/kern_types.h>
@@ -10,9 +11,10 @@
 #include "PDPerfControl.h"
 
 static uint32_t sPCluster, sECluster;
+static bool sDefaultOnP;
 
-// interactive and user-initiated work (realtime and above-UI with it) prefers the P cluster, default,
-// utility and background work the E cluster. the edges still spill either way under load
+// interactive and user-initiated work (realtime and above-UI with it) prefers the P cluster, utility and
+// background work the E cluster, default work either one by board. the edges still spill either way under load
 static void
 pd_perfcontrol_tg_init(thread_group_data_t data)
 {
@@ -25,6 +27,8 @@ pd_perfcontrol_tg_init(thread_group_data_t data)
 	overrides[PERFCONTROL_CLASS_UI] = sPCluster;
 	overrides[PERFCONTROL_CLASS_ABOVEUI] = sPCluster;
 	overrides[PERFCONTROL_CLASS_USER_INITIATED] = sPCluster;
+	if (sDefaultOnP)
+		overrides[PERFCONTROL_CLASS_NONUI] = sPCluster;
 	sched_perfcontrol_thread_group_preferred_clusters_set(data->thread_group_data, sECluster, overrides, 0);
 }
 
@@ -34,7 +38,7 @@ pd_perfcontrol_tg_deinit(thread_group_data_t)
 }
 
 void
-pd_perfcontrol_start(void)
+pd_perfcontrol_start(bool default_on_p)
 {
 	const ml_topology_info_t *topo = ml_get_topology_info();
 	bool haveP = false, haveE = false;
@@ -76,6 +80,8 @@ pd_perfcontrol_start(void)
 	}
 	sched_perfcontrol_edge_matrix_set(edges, changed, 0, 2);
 
+	sDefaultOnP = default_on_p;
+
 	static struct sched_perfcontrol_callbacks callbacks;
 
 	callbacks.version = SCHED_PERFCONTROL_CALLBACKS_VERSION_3;
@@ -83,6 +89,6 @@ pd_perfcontrol_start(void)
 	callbacks.thread_group_deinit = pd_perfcontrol_tg_deinit;
 	// registering replays thread_group_init for every group that already exists
 	sched_perfcontrol_register_callbacks(&callbacks, 0);
-	IOLog("PDPerfControl: E cluster %u, P cluster %u: interactive and initiated work prefers P, the rest E\n",
-	    sECluster, sPCluster);
+	IOLog("PDPerfControl: E cluster %u, P cluster %u: interactive%s and initiated work prefers P, the rest E\n",
+	    sECluster, sPCluster, default_on_p ? ", default" : "");
 }

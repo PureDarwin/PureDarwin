@@ -4,7 +4,6 @@
 #define SC8280XP
 
 #define NO_MONITOR 1
-#define NO_ECORE 1
 
 #define ARM_ARCH_TIMER
 
