@@ -30,11 +30,16 @@ struct PDHIDMouseEvent {
 // an absolute record holds 0..0xffff screen fractions, absY above and absX in the dx/dy bytes
 #define kPDHIDMouseAbsolute 0x01
 
-
+// each driver publishes once as it starts and unpublishes once as it stops, the node goes with the last one
 void PDHIDPublishKeyboardDevice(void);
+void PDHIDUnpublishKeyboardDevice(void);
 void PDHIDPublishMouseDevice(void);
+void PDHIDUnpublishMouseDevice(void);
+// the PS/2 pair also have ps2_kbd and ps2_mouse
 void PDHIDPublishPS2KeyboardDevice(void);
+void PDHIDUnpublishPS2KeyboardDevice(void);
 void PDHIDPublishPS2MouseDevice(void);
+void PDHIDUnpublishPS2MouseDevice(void);
 void PDHIDPushKeyboardEvent(UInt8 usage, bool down);
 
 /* True while a userspace client holds /dev/usb_hid_kbd open. A compositor or

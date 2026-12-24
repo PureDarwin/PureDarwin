@@ -201,6 +201,7 @@ private:
         int                   keyboardShim;
 #endif
         UInt32                debugMask;
+        UInt32                pdNodes;
     };
 
 #if TARGET_OS_OSX

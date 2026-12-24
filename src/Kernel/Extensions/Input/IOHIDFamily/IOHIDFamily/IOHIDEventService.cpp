@@ -103,6 +103,29 @@ static void pdHIDPushPosition(UInt32 buttons, SInt32 x, SInt32 y, const IOGBound
 
     PDHIDPushAbsoluteMouseEvent(pdHIDMouseIndex(), (UInt8)(buttons & 7), sx, sy, 0);
 }
+
+enum { kPDKeyboardNode = 1, kPDMouseNode = 2 };
+
+// the raw queue nodes a service with these elements feeds, both when it does not say what it has
+static UInt32 pdHIDNodes(OSArray *elements)
+{
+    UInt32 nodes = 0;
+
+    for (unsigned int i = 0; elements && i < elements->getCount(); i++) {
+        IOHIDElement *element = OSDynamicCast(IOHIDElement, elements->getObject(i));
+
+        if (!element)
+            continue;
+        UInt32 page = element->getUsagePage(), usage = element->getUsage();
+
+        if (page == kHIDPage_KeyboardOrKeypad)
+            nodes |= kPDKeyboardNode;
+        else if (page == kHIDPage_Digitizer || (page == kHIDPage_GenericDesktop &&
+                 (usage == kHIDUsage_GD_Mouse || usage == kHIDUsage_GD_X || usage == kHIDUsage_GD_Y || usage == kHIDUsage_GD_Wheel)))
+            nodes |= kPDMouseNode;
+    }
+    return elements && elements->getCount() ? nodes : kPDKeyboardNode | kPDMouseNode;
+}
 #include "IOHIDEventServiceFastPathUserClient.h"
 
 extern "C" int  kern_stack_snapshot_with_reason(char *reason);
@@ -370,6 +393,12 @@ bool IOHIDEventService::start ( IOService * provider )
         }
     }
 
+    _reserved->pdNodes = pdHIDNodes(getReportElements());
+    if (_reserved->pdNodes & kPDKeyboardNode)
+        PDHIDPublishKeyboardDevice();
+    if (_reserved->pdNodes & kPDMouseNode)
+        PDHIDPublishMouseDevice();
+
     _readyForInputReports = true;
     
     obj = getProperty(kIOHIDRegisterServiceKey);
@@ -409,6 +438,12 @@ static void stopAndReleaseShim ( IOService * service, IOService * provider )
 void IOHIDEventService::stop( IOService * provider )
 {
     handleStop ( provider );
+
+    if (_reserved->pdNodes & kPDKeyboardNode)
+        PDHIDUnpublishKeyboardDevice();
+    if (_reserved->pdNodes & kPDMouseNode)
+        PDHIDUnpublishMouseDevice();
+    _reserved->pdNodes = 0;
 
     if (_multiAxis.timer) {
         _multiAxis.timer->cancelTimeout();

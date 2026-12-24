@@ -245,6 +245,15 @@ PDAppleSPITopcase::stop(IOService *provider)
             fWorkLoop->removeEventSource(fGate);
         }
     }
+    // after the timer is gone, which publishes them
+    if (fKeyboardNode) {
+        PDHIDUnpublishKeyboardDevice();
+        fKeyboardNode = false;
+    }
+    if (fMouseNode) {
+        PDHIDUnpublishMouseDevice();
+        fMouseNode = false;
+    }
     IOService::stop(provider);
 }
 
@@ -448,6 +457,7 @@ PDAppleSPITopcase::publishDevices(void)
     }
     if (interfaceFor(kDeviceKeyboard)->hid != NULL) {
         PDHIDPublishKeyboardDevice();
+        fKeyboardNode = true;
         fLEDHandler = PDHIDRegisterLEDHandler(&PDAppleSPITopcase::ledsChanged, this);
         setBacklight(kDefaultBacklight);
         sTopcase = this;
@@ -456,6 +466,7 @@ PDAppleSPITopcase::publishDevices(void)
     }
     if (interfaceFor(kDeviceTrackpad)->hid != NULL) {
         PDHIDPublishMouseDevice();
+        fMouseNode = true;
     }
 }
 

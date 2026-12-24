@@ -42,6 +42,8 @@ void
 PDSerialHID::handleStop(IOService *provider)
 {
 	pd_serial_line_register(NULL, NULL);
+	PDHIDUnpublishMouseDevice();
+	PDHIDUnpublishKeyboardDevice();
 	super::handleStop(provider);
 }
 

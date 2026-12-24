@@ -13,6 +13,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
 
 #include "IOVirtIOTransport.h"
@@ -42,6 +43,8 @@ private:
     void handleEvent(const VirtIOInputEvent *event);
     void flushFrame();
     void pollEvents();
+    bool setupInterrupt();
+    void interruptOccurred(IOInterruptEventSource *sender, int count);
     static void pollTimerAction(OSObject *owner, IOTimerEventSource *sender);
 
     IOPCIDevice        *fPCIDevice;
@@ -50,6 +53,9 @@ private:
     IOBufferMemoryDescriptor *fEventBuf;
     IOWorkLoop         *fWorkLoop;
     IOTimerEventSource *fPollTimer;
+    IOInterruptEventSource *fInterruptSource;
+    // poll interval, short only when there is no interrupt
+    uint32_t            fPollMs;
     bool                fRunning;
 
     UInt8   fMouseIndex;

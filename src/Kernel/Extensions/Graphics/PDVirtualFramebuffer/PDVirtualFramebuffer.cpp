@@ -42,6 +42,7 @@ class PDVirtualFramebuffer : public IOFramebuffer
 
 public:
 	bool start(IOService *provider) override;
+	void stop(IOService *provider) override;
 	void free(void) override;
 	IOReturn registerForInterruptType(IOSelect interruptType, IOFBInterruptProc proc,
 		OSObject *target, void *ref, void **interruptRef) override;
@@ -125,6 +126,14 @@ PDVirtualFramebuffer::start(IOService *provider)
 	    (unsigned)fModeCount, hz);
 	registerService();
 	return true;
+}
+
+void
+PDVirtualFramebuffer::stop(IOService *provider)
+{
+	PDHIDUnpublishMouseDevice();
+	PDHIDUnpublishKeyboardDevice();
+	IOFramebuffer::stop(provider);
 }
 
 void

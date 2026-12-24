@@ -56,6 +56,7 @@
     "IOVirtIOGPU.kext"
     "IOVirtIONet.kext"
     "IOVirtIOBlock.kext"
+    "IOVirtIOInput.kext"
     "PDHyperV.kext"
     "PDE1000.kext"
     "PDFreeBSDKPI.kext"

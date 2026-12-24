@@ -75,6 +75,8 @@ private:
     bool fLEDHandler;
     bool fMultitouch;
     bool fSysctl;
+    bool fKeyboardNode;
+    bool fMouseNode;
     UInt32 fBacklight;
     UInt32 fEmptyInterrupts;
     UInt32 fProblems;

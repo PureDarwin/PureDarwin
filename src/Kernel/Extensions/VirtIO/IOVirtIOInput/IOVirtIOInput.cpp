@@ -67,10 +67,6 @@ bool IOVirtIOInput::start(IOService *provider)
         return false;
     }
 
-    // events are polled, and an unacknowledged intx would hold a shared level line high
-    fPCIDevice->configWrite16(kIOPCIConfigCommand,
-        fPCIDevice->configRead16(kIOPCIConfigCommand) | kIOPCICommandInterruptDisable);
-
     if (!fTransport.attach(fPCIDevice)) {
         IOLog("IOVirtIOInput: failed to find/map virtio-pci capabilities\n");
         return false;
@@ -106,9 +102,6 @@ bool IOVirtIOInput::start(IOService *provider)
     fTransport.setDriverOk();
     fTransport.notify(&fEventQ);
 
-    PDHIDPublishMouseDevice();
-    PDHIDPublishKeyboardDevice();
-
     fWorkLoop = getWorkLoop();
     if (!fWorkLoop)
         return false;
@@ -118,16 +111,35 @@ bool IOVirtIOInput::start(IOService *provider)
         IOLog("IOVirtIOInput: failed to create poll timer\n");
         return false;
     }
+    // QEMU drops a whole event frame when the queue has no free buffers, so drain it on every
+    // interrupt. The timer only catches a missed one
+    fPollMs = 50;
+    if (!setupInterrupt()) {
+        IOLog("IOVirtIOInput: no interrupt, polling for events\n");
+        // an unacknowledged intx would hold a shared level line high
+        fPCIDevice->configWrite16(kIOPCIConfigCommand,
+            fPCIDevice->configRead16(kIOPCIConfigCommand) | kIOPCICommandInterruptDisable);
+        fPollMs = 5;
+    }
     fRunning = true;
-    fPollTimer->setTimeoutMS(5);
+    fPollTimer->setTimeoutMS(fPollMs);
 
+    PDHIDPublishMouseDevice();
+    PDHIDPublishKeyboardDevice();
     registerService();
     return true;
 }
 
 void IOVirtIOInput::stop(IOService *provider)
 {
+    PDHIDUnpublishKeyboardDevice();
+    PDHIDUnpublishMouseDevice();
     fRunning = false;
+    if (fInterruptSource) {
+        fInterruptSource->disable();
+        if (fWorkLoop)
+            fWorkLoop->removeEventSource(fInterruptSource);
+    }
     if (fPollTimer) {
         fPollTimer->cancelTimeout();
         if (fWorkLoop)
@@ -142,6 +154,7 @@ void IOVirtIOInput::stop(IOService *provider)
 void IOVirtIOInput::free()
 {
     if (fPollTimer) { fPollTimer->release(); fPollTimer = NULL; }
+    OSSafeReleaseNULL(fInterruptSource);
     if (fWorkLoop) { fWorkLoop->release(); fWorkLoop = NULL; }
     if (fEventBuf) { fEventBuf->release(); fEventBuf = NULL; }
     if (fPCIDevice) { fPCIDevice->release(); fPCIDevice = NULL; }
@@ -193,7 +206,33 @@ void IOVirtIOInput::pollTimerAction(OSObject *owner, IOTimerEventSource *sender)
         return;
     self->pollEvents();
     if (self->fRunning)
-        sender->setTimeoutMS(5);
+        sender->setTimeoutMS(self->fPollMs);
+}
+
+// the pci nub's first interrupt is the legacy intx line, the only one without msi
+bool IOVirtIOInput::setupInterrupt()
+{
+    int type = 0;
+
+    if (fPCIDevice->getInterruptType(0, &type) != kIOReturnSuccess)
+        return false;
+    fInterruptSource = IOInterruptEventSource::interruptEventSource(this,
+        OSMemberFunctionCast(IOInterruptEventAction, this, &IOVirtIOInput::interruptOccurred),
+        fPCIDevice, 0);
+    if (!fInterruptSource || fWorkLoop->addEventSource(fInterruptSource) != kIOReturnSuccess) {
+        OSSafeReleaseNULL(fInterruptSource);
+        return false;
+    }
+    fInterruptSource->enable();
+    return true;
+}
+
+// runs on the work loop, like the timer, so the two never drain the queue at once
+void IOVirtIOInput::interruptOccurred(IOInterruptEventSource *, int)
+{
+    // reading the isr acknowledges it and drops the line
+    if (fTransport.readIsr() & 1)
+        pollEvents();
 }
 
 void IOVirtIOInput::pollEvents()

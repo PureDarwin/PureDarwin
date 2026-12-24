@@ -12,10 +12,16 @@
 #include <miscfs/devfs/devfs.h>
 #include <sys/conf.h>
 #include <sys/errno.h>
+#include <sys/fcntl.h>
+#include <sys/select.h>
 #include <sys/uio.h>
 
 extern "C" int devfs_is_ready(void);
 extern "C" void cons_cinput(char ch);
+extern "C" int cdevsw_setkqueueok(int, const struct cdevsw *, int);
+#ifndef CDEVSW_SELECT_KQUEUE
+#define CDEVSW_SELECT_KQUEUE 0x01
+#endif
 
 #define DEADKEY kPDHIDNoADBCode
 
@@ -48,17 +54,12 @@ PDHIDUsageToADB(UInt8 usage)
     return gUSBToADB[usage];
 }
 
-static void *gKbdNode;
-static void *gPS2KbdNode;
-static bool gWantPS2KbdNode;
-static int gKbdMajor = -1;
-static thread_call_t gKbdRetryCall;
-static IONotifier *gKbdBSDNotifier;
 static IOLock *gKbdLock;
 static UInt32 gKbdSequence;
 static UInt32 gKbdReadIndex;
 static UInt32 gKbdWriteIndex;
 static PDHIDKbdEvent gKbdEvents[64];
+static struct selinfo gKbdSel;
 
 // console side, guarded by gKbdLock and drained by gConsoleCall
 static thread_call_t gConsoleCall;
@@ -79,23 +80,31 @@ static PDHIDLEDEntry gLEDHandlers[8];
 
 static UInt8 gNextMouseIndex;
 
-static void *gMouseNode;
-static void *gPS2MouseNode;
-static bool gWantPS2MouseNode;
-static int gMouseMajor = -1;
-static thread_call_t gMouseRetryCall;
-static IONotifier *gMouseBSDNotifier;
 static IOLock *gMouseLock;
 static UInt32 gMouseSequence;
 static UInt32 gMouseReadIndex;
 static UInt32 gMouseWriteIndex;
 static PDHIDMouseEvent gMouseEvents[64];
+static struct selinfo gMouseSel;
 
-static void pd_hid_kbd_publish_retry(thread_call_param_t, thread_call_param_t);
+static IOLock *gNodeLock;
+static thread_call_t gNodeCall;
+
 static void pd_hid_console_work(thread_call_param_t, thread_call_param_t);
-static void pd_hid_mouse_publish_retry(thread_call_param_t, thread_call_param_t);
-static bool pd_hid_kbd_iobsd_published(void *, void *, IOService *, IONotifier *);
-static bool pd_hid_mouse_iobsd_published(void *, void *, IOService *, IONotifier *);
+static void pd_hid_nodes_work(thread_call_param_t, thread_call_param_t);
+
+// made as the kext loads, before any driver can call in from its own thread
+static struct PDHIDInit {
+    PDHIDInit()
+    {
+        gNodeLock = IOLockAlloc();
+        gKbdLock = IOLockAlloc();
+        gLEDLock = IOLockAlloc();
+        gMouseLock = IOLockAlloc();
+        gConsoleCall = thread_call_allocate(pd_hid_console_work, NULL);
+        gNodeCall = thread_call_allocate(pd_hid_nodes_work, NULL);
+    }
+} gInit;
 
 static int pd_hid_open(dev_t, int, int, struct proc *) { return 0; }
 static int pd_hid_close(dev_t, int, int, struct proc *) { return 0; }
@@ -131,7 +140,6 @@ pd_hid_kbd_read(dev_t, struct uio *uio, int)
     PDHIDKbdEvent event;
     int error = 0;
 
-    if (!gKbdLock) return ENXIO;
     if (uio_resid(uio) < (user_ssize_t)sizeof(event)) return EINVAL;
 
     IOLockLock(gKbdLock);
@@ -153,7 +161,6 @@ pd_hid_mouse_read(dev_t, struct uio *uio, int)
     PDHIDMouseEvent event;
     int error = 0;
 
-    if (!gMouseLock) return ENXIO;
     if (uio_resid(uio) < (user_ssize_t)sizeof(event)) return EINVAL;
 
     IOLockLock(gMouseLock);
@@ -169,184 +176,187 @@ pd_hid_mouse_read(dev_t, struct uio *uio, int)
     return uiomove((const char *)&event, (int)sizeof(event), uio);
 }
 
+// lets the compositor wake on an event instead of polling the queue on a timer. With
+// CDEVSW_SELECT_KQUEUE the return is the byte count ready
+static int
+pd_hid_select(IOLock *lock, UInt32 *readIndex, UInt32 *writeIndex, size_t eventSize,
+              struct selinfo *sel, int which, void *wql, struct proc *p)
+{
+    int ready = 0;
+
+    if (which != FREAD || !lock) return 0;
+    IOLockLock(lock);
+    if (*readIndex != *writeIndex)
+        ready = (int)((*writeIndex - *readIndex) * eventSize);
+    else
+        selrecord(p, sel, wql);
+    IOLockUnlock(lock);
+    return ready;
+}
+
+static int
+pd_hid_kbd_select(dev_t, int which, void *wql, struct proc *p)
+{
+    return pd_hid_select(gKbdLock, &gKbdReadIndex, &gKbdWriteIndex, sizeof(PDHIDKbdEvent),
+                         &gKbdSel, which, wql, p);
+}
+
+static int
+pd_hid_mouse_select(dev_t, int which, void *wql, struct proc *p)
+{
+    return pd_hid_select(gMouseLock, &gMouseReadIndex, &gMouseWriteIndex, sizeof(PDHIDMouseEvent),
+                         &gMouseSel, which, wql, p);
+}
+
 static struct cdevsw pd_hid_kbd_cdevsw = {
     pd_hid_kbd_open, pd_hid_kbd_close, pd_hid_kbd_read, eno_rdwrt,
-    eno_ioctl, eno_stop, eno_reset, 0, eno_select, eno_mmap,
+    eno_ioctl, eno_stop, eno_reset, 0, pd_hid_kbd_select, eno_mmap,
     eno_strat, eno_getc, eno_putc, 0
 };
 
 static struct cdevsw pd_hid_mouse_cdevsw = {
     pd_hid_open, pd_hid_close, pd_hid_mouse_read, eno_rdwrt,
-    eno_ioctl, eno_stop, eno_reset, 0, eno_select, eno_mmap,
+    eno_ioctl, eno_stop, eno_reset, 0, pd_hid_mouse_select, eno_mmap,
     eno_strat, eno_getc, eno_putc, 0
 };
 
+// a node is made for the first driver that wants it and removed with the last one, all under gNodeLock,
+// so drivers that start together share it. ps2_kbd and ps2_mouse are second names for the same queues
+struct PDHIDNode {
+    const char *name;
+    struct cdevsw *sw;
+    int *major;
+    IOLock **lock;
+    struct selinfo *sel;
+    void *node;
+    unsigned users;
+};
+
+enum { kKbdNode, kMouseNode, kPS2KbdNode, kPS2MouseNode, kNodeCount };
+
+static int gKbdMajor = -1;
+static int gMouseMajor = -1;
+static PDHIDNode gNodes[kNodeCount] = {
+    { "usb_hid_kbd", &pd_hid_kbd_cdevsw, &gKbdMajor, &gKbdLock, &gKbdSel, NULL, 0 },
+    { "usb_hid_mouse", &pd_hid_mouse_cdevsw, &gMouseMajor, &gMouseLock, &gMouseSel, NULL, 0 },
+    { "ps2_kbd", &pd_hid_kbd_cdevsw, &gKbdMajor, &gKbdLock, &gKbdSel, NULL, 0 },
+    { "ps2_mouse", &pd_hid_mouse_cdevsw, &gMouseMajor, &gMouseLock, &gMouseSel, NULL, 0 },
+};
+
+// gNodeLock held
 static void
-schedule_retry(thread_call_t *call, thread_call_func_t func)
+pd_hid_nodes_update(void)
 {
-    AbsoluteTime deadline;
-    if (!*call) {
-        *call = thread_call_allocate(func, NULL);
-        if (!*call) return;
+    // input drivers start before the root is mounted, look again until devfs is up
+    if (!devfs_is_ready()) {
+        AbsoluteTime deadline;
+        clock_interval_to_deadline(100, kMillisecondScale, &deadline);
+        thread_call_enter_delayed(gNodeCall, deadline);
+        return;
     }
-    clock_interval_to_deadline(1, kSecondScale, &deadline);
-    thread_call_enter_delayed(*call, deadline);
+    for (unsigned i = 0; i < kNodeCount; i++) {
+        PDHIDNode &n = gNodes[i];
+
+        if (n.users && !n.node) {
+            // a failure is not retried here, the next driver to start tries again
+            if (*n.major < 0) {
+                *n.major = cdevsw_add(-1, n.sw);
+                if (*n.major >= 0) cdevsw_setkqueueok(*n.major, n.sw, CDEVSW_SELECT_KQUEUE);
+            }
+            if (*n.major >= 0) n.node = devfs_make_node(makedev(*n.major, 0), DEVFS_CHAR, 0, 0, 0666, "%s", n.name);
+            IOLog("PDHIDEventQueue: %s /dev/%s\n", n.node ? "published" : "could not make", n.name);
+        } else if (!n.users && n.node) {
+            // a reader that has it open keeps its descriptor, and the next node leads to the same queue. The queue, its
+            // lock and its selinfo are never freed. Who waits in select or kqueue wakes up and looks again
+            devfs_remove(n.node);
+            n.node = NULL;
+            IOLockLock(*n.lock);
+            selwakeup(n.sel);
+            IOLockUnlock(*n.lock);
+            IOLog("PDHIDEventQueue: removed /dev/%s\n", n.name);
+        }
+    }
 }
 
-// drivers on different threads can get here first, so each object is swapped in once
-static bool
-pd_hid_kbd_setup(void)
+static void
+pd_hid_nodes_work(thread_call_param_t, thread_call_param_t)
 {
-    if (!gKbdLock) {
-        IOLock *lock = IOLockAlloc();
-        if (lock && !OSCompareAndSwapPtr(NULL, lock, (void * volatile *)&gKbdLock)) IOLockFree(lock);
-    }
-    if (!gLEDLock) {
-        IOLock *lock = IOLockAlloc();
-        if (lock && !OSCompareAndSwapPtr(NULL, lock, (void * volatile *)&gLEDLock)) IOLockFree(lock);
-    }
-    if (!gConsoleCall) {
-        thread_call_t call = thread_call_allocate(pd_hid_console_work, NULL);
-        if (call && !OSCompareAndSwapPtr(NULL, call, (void * volatile *)&gConsoleCall)) thread_call_free(call);
-    }
-    return gKbdLock && gLEDLock && gConsoleCall;
+    IOLockLock(gNodeLock);
+    pd_hid_nodes_update();
+    IOLockUnlock(gNodeLock);
+}
+
+static void
+pd_hid_node_use(unsigned node, bool use)
+{
+    IOLockLock(gNodeLock);
+    if (use)
+        gNodes[node].users++;
+    else if (gNodes[node].users)
+        gNodes[node].users--;
+    pd_hid_nodes_update();
+    IOLockUnlock(gNodeLock);
 }
 
 void
 PDHIDPublishKeyboardDevice(void)
 {
-    if (gKbdNode && (!gWantPS2KbdNode || gPS2KbdNode)) return;
-    if (!pd_hid_kbd_setup()) return;
-    if (gKbdMajor < 0) {
-        gKbdMajor = cdevsw_add(-1, &pd_hid_kbd_cdevsw);
-        if (gKbdMajor < 0) return;
-    }
-    if (!devfs_is_ready()) {
-        if (!gKbdBSDNotifier) {
-            OSDictionary *matching = IOService::resourceMatching("IOBSD");
-            if (matching) {
-                gKbdBSDNotifier = IOService::addMatchingNotification(gIOPublishNotification,
-                                                                     matching,
-                                                                     pd_hid_kbd_iobsd_published,
-                                                                     NULL, NULL);
-                matching->release();
-            }
-        }
-        schedule_retry(&gKbdRetryCall, pd_hid_kbd_publish_retry);
-        return;
-    }
-    if (!gKbdNode) {
-        gKbdNode = devfs_make_node(makedev(gKbdMajor, 0), DEVFS_CHAR,
-                                   0, 0, 0666, "usb_hid_kbd");
-        if (!gKbdNode)
-            schedule_retry(&gKbdRetryCall, pd_hid_kbd_publish_retry);
-        else
-            IOLog("PDHIDEventQueue: published /dev/usb_hid_kbd\n");
-    }
+    pd_hid_node_use(kKbdNode, true);
+}
 
-    if (gWantPS2KbdNode && !gPS2KbdNode) {
-        gPS2KbdNode = devfs_make_node(makedev(gKbdMajor, 0), DEVFS_CHAR,
-                                     0, 0, 0666, "ps2_kbd");
-        if (!gPS2KbdNode)
-            schedule_retry(&gKbdRetryCall, pd_hid_kbd_publish_retry);
-        else
-            IOLog("PDHIDEventQueue: published /dev/ps2_kbd\n");
-    }
+void
+PDHIDUnpublishKeyboardDevice(void)
+{
+    pd_hid_node_use(kKbdNode, false);
 }
 
 void
 PDHIDPublishPS2KeyboardDevice(void)
 {
-    gWantPS2KbdNode = true;
-    PDHIDPublishKeyboardDevice();
+    pd_hid_node_use(kKbdNode, true);
+    pd_hid_node_use(kPS2KbdNode, true);
 }
 
-UInt8
-PDHIDAllocateMouseIndex(void)
+void
+PDHIDUnpublishPS2KeyboardDevice(void)
 {
-    return gNextMouseIndex++;
+    pd_hid_node_use(kPS2KbdNode, false);
+    pd_hid_node_use(kKbdNode, false);
 }
 
 void
 PDHIDPublishMouseDevice(void)
 {
-    if (gMouseNode && (!gWantPS2MouseNode || gPS2MouseNode)) return;
-    if (!gMouseLock) {
-        gMouseLock = IOLockAlloc();
-        if (!gMouseLock) return;
-    }
-    if (gMouseMajor < 0) {
-        gMouseMajor = cdevsw_add(-1, &pd_hid_mouse_cdevsw);
-        if (gMouseMajor < 0) return;
-    }
-    if (!devfs_is_ready()) {
-        if (!gMouseBSDNotifier) {
-            OSDictionary *matching = IOService::resourceMatching("IOBSD");
-            if (matching) {
-                gMouseBSDNotifier = IOService::addMatchingNotification(gIOPublishNotification,
-                                                                       matching,
-                                                                       pd_hid_mouse_iobsd_published,
-                                                                       NULL, NULL);
-                matching->release();
-            }
-        }
-        schedule_retry(&gMouseRetryCall, pd_hid_mouse_publish_retry);
-        return;
-    }
-    if (!gMouseNode) {
-        gMouseNode = devfs_make_node(makedev(gMouseMajor, 0), DEVFS_CHAR,
-                                     0, 0, 0666, "usb_hid_mouse");
-        if (!gMouseNode)
-            schedule_retry(&gMouseRetryCall, pd_hid_mouse_publish_retry);
-        else
-            IOLog("PDHIDEventQueue: published /dev/usb_hid_mouse\n");
-    }
+    pd_hid_node_use(kMouseNode, true);
+}
 
-    if (gWantPS2MouseNode && !gPS2MouseNode) {
-        gPS2MouseNode = devfs_make_node(makedev(gMouseMajor, 0), DEVFS_CHAR,
-                                       0, 0, 0666, "ps2_mouse");
-        if (!gPS2MouseNode)
-            schedule_retry(&gMouseRetryCall, pd_hid_mouse_publish_retry);
-        else
-            IOLog("PDHIDEventQueue: published /dev/ps2_mouse\n");
-    }
+void
+PDHIDUnpublishMouseDevice(void)
+{
+    pd_hid_node_use(kMouseNode, false);
 }
 
 void
 PDHIDPublishPS2MouseDevice(void)
 {
-    gWantPS2MouseNode = true;
-    PDHIDPublishMouseDevice();
+    pd_hid_node_use(kMouseNode, true);
+    pd_hid_node_use(kPS2MouseNode, true);
 }
 
-static void pd_hid_kbd_publish_retry(thread_call_param_t, thread_call_param_t)
+void
+PDHIDUnpublishPS2MouseDevice(void)
 {
-    PDHIDPublishKeyboardDevice();
+    pd_hid_node_use(kPS2MouseNode, false);
+    pd_hid_node_use(kMouseNode, false);
 }
 
-static void pd_hid_mouse_publish_retry(thread_call_param_t, thread_call_param_t)
+UInt8
+PDHIDAllocateMouseIndex(void)
 {
-    PDHIDPublishMouseDevice();
-}
-
-static bool pd_hid_kbd_iobsd_published(void *, void *, IOService *, IONotifier *notifier)
-{
-    PDHIDPublishKeyboardDevice();
-    if (gKbdNode && notifier) {
-        notifier->remove();
-        if (gKbdBSDNotifier == notifier) gKbdBSDNotifier = NULL;
-    }
-    return true;
-}
-
-static bool pd_hid_mouse_iobsd_published(void *, void *, IOService *, IONotifier *notifier)
-{
-    PDHIDPublishMouseDevice();
-    if (gMouseNode && notifier) {
-        notifier->remove();
-        if (gMouseBSDNotifier == notifier) gMouseBSDNotifier = NULL;
-    }
-    return true;
+    IOLockLock(gNodeLock);
+    UInt8 index = gNextMouseIndex++;
+    IOLockUnlock(gNodeLock);
+    return index;
 }
 
 // US layout for keyboard page usages 0x04-0x38 (HID Usage Tables 1.12, section 10)
@@ -492,7 +502,7 @@ PDHIDRegisterLEDHandler(PDHIDLEDHandler handler, void *target)
 {
     bool ok = false;
 
-    if (!handler || !pd_hid_kbd_setup()) return false;
+    if (!handler) return false;
 
     IOLockLock(gLEDLock);
     for (unsigned i = 0; i < sizeof(gLEDHandlers) / sizeof(gLEDHandlers[0]); i++) {
@@ -517,8 +527,6 @@ PDHIDRegisterLEDHandler(PDHIDLEDHandler handler, void *target)
 void
 PDHIDUnregisterLEDHandler(PDHIDLEDHandler handler, void *target)
 {
-    if (!gLEDLock) return;
-
     IOLockLock(gLEDLock);
     for (unsigned i = 0; i < sizeof(gLEDHandlers) / sizeof(gLEDHandlers[0]); i++) {
         if (gLEDHandlers[i].handler != handler || gLEDHandlers[i].target != target) continue;
@@ -541,9 +549,6 @@ PDHIDPushKeyboardEvent(UInt8 usage, bool down)
     UInt32 slot;
     bool kick;
 
-    if (!gKbdLock) PDHIDPublishKeyboardDevice();
-    if (!pd_hid_kbd_setup()) return;
-
     event.sequence = ++gKbdSequence;
     event.usage = usage;
     event.down = down ? 1 : 0;
@@ -556,6 +561,7 @@ PDHIDPushKeyboardEvent(UInt8 usage, bool down)
     if (gKbdWriteIndex - gKbdReadIndex > (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0])))
         gKbdReadIndex = gKbdWriteIndex - (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0]));
     kick = pd_hid_console_key(usage, down);
+    selwakeup(&gKbdSel);
     IOLockUnlock(gKbdLock);
 
     if (kick) thread_call_enter(gConsoleCall);
@@ -566,11 +572,6 @@ pd_hid_mouse_enqueue(PDHIDMouseEvent &event)
 {
     UInt32 slot;
 
-    if (!gMouseLock) {
-        PDHIDPublishMouseDevice();
-        if (!gMouseLock) return;
-    }
-
     IOLockLock(gMouseLock);
     event.sequence = ++gMouseSequence;
     slot = gMouseWriteIndex % (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0]));
@@ -578,6 +579,7 @@ pd_hid_mouse_enqueue(PDHIDMouseEvent &event)
     gMouseWriteIndex++;
     if (gMouseWriteIndex - gMouseReadIndex > (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0])))
         gMouseReadIndex = gMouseWriteIndex - (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0]));
+    selwakeup(&gMouseSel);
     IOLockUnlock(gMouseLock);
 }
 

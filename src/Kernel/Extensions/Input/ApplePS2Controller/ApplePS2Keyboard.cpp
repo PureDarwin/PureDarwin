@@ -144,7 +144,7 @@ bool ApplePS2Keyboard::start(IOService * provider)
 
     setKeyboardEnable(true);
 
-    /* Shared with the USB HID keyboard: whichever starts first makes the node. */
+    /* Shared with the USB HID keyboard. */
     PDHIDPublishPS2KeyboardDevice();
     _ledHandler = PDHIDRegisterLEDHandler(&ApplePS2Keyboard::lockLEDsChanged, this);
 
@@ -154,6 +154,7 @@ bool ApplePS2Keyboard::start(IOService * provider)
 
 void ApplePS2Keyboard::stop(IOService * provider)
 {
+    PDHIDUnpublishPS2KeyboardDevice();
     if (_ledHandler) {
         PDHIDUnregisterLEDHandler(&ApplePS2Keyboard::lockLEDsChanged, this);
         _ledHandler = false;

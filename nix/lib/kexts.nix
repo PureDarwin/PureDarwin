@@ -94,6 +94,8 @@ in
     arches = all; kc = x86; }
   { name = "IOVirtIOBlock.kext"; dir = "IOVirtIOBlock"; headers = [ "IOPCIFamily" "IOStorageFamily" "IOVirtIOFamily" ];
     arches = all; kc = x86; }
+  { name = "IOVirtIOInput.kext"; dir = "IOVirtIOInput"; headers = [ "IOHIDFamily" "IOPCIFamily" "IOVirtIOFamily" ];
+    arches = x86; kc = x86; }
   { name = "PDHyperV.kext"; dir = "PDHyperV"; headers = [ "IONetworkingFamily" "IOStorageFamily" ]; arches = x86; kc = x86; }
   { name = "PDE1000.kext"; dir = "PDE1000"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDFreeBSDKPI.kext"; dir = "PDFreeBSDKPI"; headers = [ "IONetworkingFamily" "IOPCIFamily" ]; extra = fbsdkpi;
