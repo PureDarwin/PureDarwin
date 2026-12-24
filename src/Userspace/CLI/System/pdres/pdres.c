@@ -73,10 +73,19 @@ static CGDisplayModeRef findID(CFArrayRef modes, int32_t id)
 static int set(CGDirectDisplayID display, CGDisplayModeRef mode)
 {
     char want[48], now[48] = "unknown";
+    CGDisplayConfigRef config;
     CGError error;
 
     describe(mode, want, sizeof(want));
-    error = CGDisplaySetDisplayMode(display, mode, NULL);
+    error = CGBeginDisplayConfiguration(&config);
+    if (error == kCGErrorSuccess) {
+        error = CGConfigureDisplayWithDisplayMode(config, display, mode, NULL);
+        // without this the old mode comes back when pdres exits
+        if (error == kCGErrorSuccess)
+            error = CGCompleteDisplayConfiguration(config, kCGConfigureForSession);
+        else
+            CGCancelDisplayConfiguration(config);
+    }
     if (error != kCGErrorSuccess) {
         fprintf(stderr, "pdres: the compositor refused %s (error %d)\n", want, (int)error);
         return 1;
