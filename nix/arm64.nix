@@ -643,6 +643,7 @@ EOF
     metalPdNox metalObjcPdNox mpsNox glfw spirvCross wine
     framework-compat swiftRuntime swiftSupplemental swiftFoundation swiftFoundationOverlay
     coreaudiod crashreporterd
+    xwayland libxcvt libxshmfence xkbcomp xlibLocale
   ] ++ argonDesktopRootExtrasArm64;
   argonDesktopRootExtrasArm64 = with pdArm64; [
     # hdiutil, diskimagesd, DiskImageMounter and the rest of disk image, package and archive handling
