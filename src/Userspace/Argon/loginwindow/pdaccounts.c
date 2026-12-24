@@ -832,7 +832,7 @@ pda_remove_from_all_groups(const char *user)
 static int
 make_home(const char *home, uid_t uid, gid_t gid)
 {
-	static const char *dirs[] = { "", "/Desktop", "/Documents", "/Downloads", "/Library", "/Library/Preferences", "/Pictures", NULL };
+	static const char *dirs[] = { "", "/Desktop", "/Documents", "/Downloads", "/Library", "/Library/Application Support", "/Library/Caches", "/Library/Preferences", "/Pictures", NULL };
 	char path[1100];
 
 	mkdir("/Users", 0755);

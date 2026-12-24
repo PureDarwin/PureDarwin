@@ -218,6 +218,6 @@ if (exists $ENV{PD_USER_PASSWORD}) {
 write_file("$node/users/$name.plist", xml_plist(\%record), 0600);
 (my $gecos = $real) =~ s/:/ /g;
 write_file("$node/users.passwd", "$name:*:$uid:20:$gecos:$home:/bin/zsh\n");
-make_path("$root$home$_") for ('', '/Desktop', '/Documents', '/Downloads', '/Library', '/Library/Preferences', '/Pictures');
+make_path("$root$home$_") for ('', '/Desktop', '/Documents', '/Downloads', '/Library', '/Library/Application Support', '/Library/Caches', '/Library/Preferences', '/Pictures');
 write_file("$node/groups/admin.plist",
            xml_plist({ name => ['admin'], gid => ['80'], passwd => ['*'], users => ['root', $name] }), 0644);

@@ -45,9 +45,40 @@
 #define POWER_RESTART_NOTIFY "org.puredarwin.loginwindow.restart"
 #define POWER_SHUTDOWN_NOTIFY "org.puredarwin.loginwindow.shutdown"
 uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
+uint32_t notify_register_check(const char *name, int *out_token);
 uint32_t notify_get_state(int token, uint64_t *state64);
+uint32_t notify_set_state(int token, uint64_t state64);
+uint32_t notify_post(const char *name);
 
 extern char **environ;
+
+// the person's choice as the compositor has it, this process cannot read their preferences
+static int accessibilityToken(void)
+{
+    static int token = -1;
+
+    if (token == -1 && notify_register_check("org.puredarwin.WindowServer.accessibility", &token) != 0)
+        token = -1;
+    return token;
+}
+
+static BOOL motionReduced(void)
+{
+    uint64_t state = 0;
+
+    return accessibilityToken() != -1 && notify_get_state(accessibilityToken(), &state) == 0 && (state & 0x2) != 0;
+}
+
+// the next person types a password without the last one's sticky and slow keys, the menu bar brings their own back
+static void typeAsUsual(void)
+{
+    uint64_t state = 0;
+
+    if (accessibilityToken() == -1 || notify_get_state(accessibilityToken(), &state) != 0 || (state & 0x30) == 0)
+        return;
+    notify_set_state(accessibilityToken(), state & ~0x30ull);
+    notify_post("org.puredarwin.WindowServer.accessibility");
+}
 
 // one account as the screen needs it
 @interface Person : NSObject {
@@ -271,6 +302,9 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
 
 - (void)shake
 {
+    // the hint under the field says it too
+    if (motionReduced())
+        return;
     [_shakeStart release];
     _shakeStart = [[NSDate date] retain];
     [self startAnimating];
@@ -883,6 +917,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 
     chmod([[socket stringByDeletingLastPathComponent] fileSystemRepresentation], uid == 0 ? 0700 : 0711);
     chown([socket fileSystemRepresentation], uid, gid);
+    // the compositor ends the X server of whoever had it before
+    notify_post("org.puredarwin.session.display");
 }
 
 - (void)rememberPerson:(Person *)p
@@ -1008,6 +1044,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 {
     SCDynamicStoreSetConsoleUser(NULL, NULL, 0, 0);
     [self lendDisplayTo:0 gid:0];
+    typeAsUsual();
     [_view reset];
     [_view loadLook];
     [self showBackdrops:YES];
@@ -1025,9 +1062,10 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     NSString *runtime = [NSString stringWithFormat:@"/var/run/user/%u", (unsigned)p->uid];
     NSString *display = [self socketPath];
     const char *user = [p->account UTF8String], *home = [p->home fileSystemRepresentation];
-    char envHome[1100], envUser[300], envLogname[300], envShell[1100], envRuntime[200], envDisplay[1100];
+    char envHome[1100], envUser[300], envLogname[300], envShell[1100], envRuntime[200], envDisplay[1100], envX11[32];
     char uid[16];
-    char *envp[10], *argv[] = { (char *)GUI_SESSION, (char *)"-u", uid, (char *)USER_SESSION, NULL };
+    const char *x11 = getenv("DISPLAY");
+    char *envp[11], *argv[] = { (char *)GUI_SESSION, (char *)"-u", uid, (char *)USER_SESSION, NULL };
     pid_t pid;
 
     mkdir("/var/run/user", 0755);
@@ -1060,7 +1098,11 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     envp[7] = (char *)"LANG=en_US.UTF-8";
     snprintf(_mark, sizeof(_mark), SESSION_KEY "%08x%08x", arc4random(), arc4random());
     envp[8] = _mark;
-    envp[9] = NULL;
+    envp[9] = envp[10] = NULL;
+    if (x11 != NULL) {
+        snprintf(envX11, sizeof(envX11), "DISPLAY=%s", x11);
+        envp[9] = envX11;
+    }
     snprintf(uid, sizeof(uid), "%u", (unsigned)p->uid);
 
     pid = fork();
