@@ -63,6 +63,26 @@ while [ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do
     sleep 1
 done
 
+# neuswc opens the first free X display, with its own pid in the display's lock file. DISPLAY tells X11
+# programs started from the desktop about it, the server itself starts with the first of them.
+# After a crash the old Wayland socket ends the wait above early, so this one waits too
+attempt=0
+while [ -x /usr/bin/Xwayland ] && [ -z "$DISPLAY" ] && [ "$attempt" -lt 10 ]; do
+    [ "$attempt" -gt 0 ] && sleep 1
+    attempt=$((attempt + 1))
+    n=0
+    while [ "$n" -le 32 ]; do
+        owner=
+        [ -r "/tmp/.X$n-lock" ] && read -r owner < "/tmp/.X$n-lock"
+        if [ "$owner" = "$compositor" ]; then
+            DISPLAY=:$n
+            export DISPLAY
+            break
+        fi
+        n=$((n + 1))
+    done
+done
+
 # the install drive and ISO carry this file. Nobody has an account there yet and writing disks takes root, so they
 # open the installer in this root session without a login. Only root can make a file in /, and pdinstall leaves it off
 # the system it installs, which asks for its accounts as always

@@ -7,6 +7,7 @@
 #include "output.h"
 #include "screen.h"
 #include "util.h"
+#include "window_position.h"
 
 #include "wlr-output-management-unstable-v1-server-protocol.h"
 #include <stdlib.h>
@@ -313,6 +314,83 @@ wanted_mode(struct om_config_head *head)
 	return NULL;
 }
 
+// a game's display mode lasts as long as the game: the mode from before it, and the client to watch
+static struct {
+	struct wl_client *client;
+	struct wl_listener client_destroy;
+	struct screen *screen;
+	struct mode before;
+} temporary;
+
+static void
+temporary_end(void)
+{
+	if (!temporary.client)
+		return;
+	wl_list_remove(&temporary.client_destroy.link);
+	temporary.client = NULL;
+}
+
+// the client is half gone when this is told, so the switch waits for the event loop
+static void
+restore_mode(void *data)
+{
+	struct output *output;
+	struct mode *mode;
+	struct screen *screen;
+
+	(void)data;
+	// another client may have switched since, its own exit restores then
+	if (temporary.client)
+		return;
+	wl_list_for_each(screen, &swc.screens, link)
+	{
+		if (screen != temporary.screen || !(output = screen_output(screen)))
+			continue;
+		wl_array_for_each(mode, &output->modes)
+		{
+			if (mode_equal(mode, &temporary.before)) {
+				screen_set_mode(screen, mode);
+				return;
+			}
+		}
+	}
+}
+
+static void
+handle_client_destroy(struct wl_listener *listener, void *data)
+{
+	(void)listener;
+	(void)data;
+	temporary_end();
+	wl_event_loop_add_idle(swc.event_loop, restore_mode, NULL);
+}
+
+// before is the mode the screen had until this client's switch to now
+static void
+mode_switched(struct wl_client *client, struct screen *screen, const struct mode *before, const struct mode *now)
+{
+	if (temporary.client && temporary.screen == screen)
+		before = &temporary.before;
+	if (!window_position_modes_are_temporary(client) || mode_equal(before, now)) {
+		temporary_end();
+		return;
+	}
+	temporary.before = *before;
+	temporary.screen = screen;
+	temporary_end();
+	temporary.client = client;
+	temporary.client_destroy.notify = handle_client_destroy;
+	wl_client_add_destroy_listener(client, &temporary.client_destroy);
+}
+
+void
+output_management_keep_mode(struct wl_client *client)
+{
+	if (temporary.client == client)
+		temporary_end();
+}
+
 static void
 config_finish(struct wl_resource *resource, bool apply)
 {
@@ -338,9 +416,14 @@ config_finish(struct wl_resource *resource, bool apply)
 		wl_list_for_each(head, &config->heads, link)
 		{
 			struct mode *mode = wanted_mode(head);
+			struct screen *screen = head->output->screen;
+			struct mode before = screen->planes.primary.mode;
 
-			if (mode && !mode_equal(mode, &head->output->screen->planes.primary.mode) &&
-			    !screen_set_mode(head->output->screen, mode))
+			if (!mode || mode_equal(mode, &before))
+				continue;
+			if (screen_set_mode(screen, mode))
+				mode_switched(wl_resource_get_client(resource), screen, &before, mode);
+			else
 				ok = false;
 		}
 	}

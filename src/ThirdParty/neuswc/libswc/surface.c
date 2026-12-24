@@ -402,6 +402,9 @@ surface_destroy(struct wl_resource *resource)
 {
 	struct surface *surface = wl_resource_get_user_data(resource);
 
+	// a client such as Xwayland keeps a buffer, and its descriptor here, until it hears of the release
+	if (surface->state.buffer)
+		wl_buffer_send_release(surface->state.buffer_resource);
 	state_finalize(&surface->state);
 	state_finalize(&surface->pending.state);
 

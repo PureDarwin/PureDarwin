@@ -145,8 +145,7 @@ swc_overlay_clear(void);
 /**
  * Set the compositor zoom level.
  *
- * 1.0 = normal, >1.0 = zoomed in, <1.0 = zoomed out
- * Uses software (pixman) scaling.
+ * 1.0 = normal, up to 10. The screen with the pointer is magnified and follows it.
  */
 void
 swc_set_zoom(float level);
@@ -274,6 +273,11 @@ struct swc_window_handler {
 	 */
 	void (*unmapped)(void *data);
 	void (*mapped)(void *data);
+
+	/**
+	 * Called when the window is minimised, or opened again with minimized false.
+	 */
+	void (*minimized)(void *data, bool minimized);
 };
 
 struct swc_window {
@@ -286,6 +290,8 @@ struct swc_window {
 	uint32_t min_height;
 	uint32_t max_width;
 	uint32_t max_height;
+	// a splash or a notification, shown without taking the keyboard from the window that has it
+	bool no_focus;
 };
 
 /**

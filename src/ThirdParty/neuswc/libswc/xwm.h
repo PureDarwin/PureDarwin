@@ -25,10 +25,23 @@
 #define SWC_XWM_H
 
 #include <stdbool.h>
+#include <stdint.h>
+
+struct surface;
 
 bool
 xwm_initialize(int fd);
 void
 xwm_finalize(void);
+
+// the surface with this serial from xwayland-shell-v1 has had its first commit
+void
+xwm_surface_ready(struct surface *surface, uint64_t serial);
+// the order of windows changed, X's own follows
+void
+xwm_stacking_changed(void);
+// a press on something that is not X closes an X menu that is open
+void
+xwm_press_outside(uint32_t time);
 
 #endif

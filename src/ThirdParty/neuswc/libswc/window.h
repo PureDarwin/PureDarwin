@@ -28,6 +28,7 @@
 #include "swc.h"
 
 #include <stdint.h>
+#include <sys/types.h>
 #include <wayland-server.h>
 
 struct window_pointer_interaction {
@@ -93,12 +94,32 @@ struct window {
 	// a client that asked for server side decorations gets a title strip from the decorator
 	struct {
 		bool wanted;
+		// known to the decorator, which puts the window's program in the Dock, with a strip or without
+		bool listed;
 		uint32_t id;
+		// when the decorator last heard of its state, and whether that has changed since
+		uint32_t told;
+		bool changed;
 		struct wl_list link;
 		uint32_t height, button_y, button_size, close_x, mini_x, zoom_x;
 		bool zoomed;
 		struct swc_rectangle unzoomed;
 	} frame;
+
+	// hidden by its button, the Dock opens it again
+	bool minimized;
+	// a dialog its parent waits for
+	bool modal;
+	// the program when that is not the Wayland client, as with X11 windows
+	pid_t pid;
+	// a terminal changes size by whole characters, counted from the base size
+	struct {
+		uint32_t width, height, base_width, base_height;
+	} step;
+	// not premultiplied ARGB
+	struct {
+		uint32_t *data, width, height;
+	} icon;
 };
 
 struct window_impl {
@@ -108,6 +129,7 @@ struct window_impl {
 	void (*unfocus)(struct window *window);
 	void (*close)(struct window *window);
 	void (*set_mode)(struct window *window, enum window_mode mode);
+	void (*minimized)(struct window *window, bool minimized);
 };
 
 extern struct wl_listener window_enter_listener;
@@ -128,6 +150,13 @@ void
 window_set_app_id(struct window *window, const char *app_id);
 void
 window_set_parent(struct window *window, struct window *parent);
+void
+window_set_minimized(struct window *window, bool minimized);
+// opens it if it is minimised, and brings it to the front
+void
+window_activate(struct window *window);
+void
+window_set_icon(struct window *window, const uint32_t *argb, uint32_t width, uint32_t height);
 void
 window_begin_move(struct window *window, struct button *button);
 void

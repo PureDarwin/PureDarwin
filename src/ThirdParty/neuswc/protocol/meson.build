@@ -21,6 +21,7 @@ foreach proto : [
   wl.find_protocol('xdg-output', state: 'unstable', version: 1),
   wl.find_protocol('pointer-constraints', state: 'unstable', version: 1),
   wl.find_protocol('relative-pointer', state: 'unstable', version: 1),
+  wl.find_protocol('xwayland-shell', state: 'staging', version: 1),
 ]
   protocols = wl.scan_xml(proto,
     public: true,

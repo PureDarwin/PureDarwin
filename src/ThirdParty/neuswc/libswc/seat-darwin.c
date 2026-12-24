@@ -21,6 +21,7 @@
  * SOFTWARE.
  */
 
+#include "accessibility.h"
 #include "compositor.h"
 #include "data_device.h"
 #include "event.h"
@@ -67,6 +68,8 @@ struct seat {
 #ifdef __PUREDARWIN__
 	int keyboard_fd;
 	int mouse_fd;
+	struct wl_event_source *keyboard_source;
+	struct wl_event_source *mouse_source;
 	uint8_t mouse_buttons;
 #endif
 
@@ -181,6 +184,7 @@ handle_swc_event(struct wl_listener *listener, void *data)
 
 	if (ev->type == SWC_EVENT_DEACTIVATED) {
 		seat->ignore = true;
+		accessibility_reset_keys();
 		keyboard_reset(seat->base.keyboard);
 	} else if (ev->type == SWC_EVENT_ACTIVATED) {
 		seat->ignore = false;
@@ -326,6 +330,8 @@ apply_layout(struct seat *seat)
 		return;
 	names.layout = layouts[layout].layout;
 	names.variant = layouts[layout].variant;
+	// the new keymap starts with every modifier up
+	accessibility_reset_keys();
 	if (keyboard_set_keymap(seat->base.keyboard, &names)) {
 		seat->layout = layout;
 		DEBUG("Keyboard layout now %s(%s)\n", names.layout, names.variant);
@@ -384,9 +390,9 @@ handle_hid_value(void *context, IOReturn result, void *sender,
 	publish_last_input();
 
 	if (page == HID_PAGE_KEYBOARD && usage < 256 && hid_to_evdev[usage]) {
-		keyboard_handle_key(seat->base.keyboard, time, hid_to_evdev[usage],
-		                    integer ? WL_KEYBOARD_KEY_STATE_PRESSED
-		                            : WL_KEYBOARD_KEY_STATE_RELEASED);
+		accessibility_handle_key(time, hid_to_evdev[usage],
+		                         integer ? WL_KEYBOARD_KEY_STATE_PRESSED
+		                                 : WL_KEYBOARD_KEY_STATE_RELEASED);
 		return;
 	}
 	if (page == HID_PAGE_BUTTON && usage > 0 && usage <= 16) {
@@ -400,6 +406,8 @@ handle_hid_value(void *context, IOReturn result, void *sender,
 		                      integer ? WL_POINTER_BUTTON_STATE_PRESSED
 		                              : WL_POINTER_BUTTON_STATE_RELEASED);
 		pointer_handle_frame(seat->base.pointer);
+		if (!integer)
+			accessibility_button_released(time);
 		return;
 	}
 	if (page != HID_PAGE_GENERIC_DESKTOP) {
@@ -506,29 +514,23 @@ dispatch_run_loop(void *data)
 	return result;
 }
 
-static int
-dispatch_run_loop_body(struct seat *seat)
-{
 #ifdef __PUREDARWIN__
+static void
+drain_hid(struct seat *seat)
+{
 	struct pd_hid_keyboard_event keyboard_event;
 	struct pd_hid_mouse_event mouse_event;
 
-	if (seat->keyboard_fd < 0) {
-		seat->keyboard_fd = open("/dev/usb_hid_kbd", O_RDONLY | O_NONBLOCK);
-	}
-	if (seat->mouse_fd < 0) {
-		seat->mouse_fd = open("/dev/usb_hid_mouse", O_RDONLY | O_NONBLOCK);
-	}
 	while (seat->keyboard_fd >= 0 &&
 	       read(seat->keyboard_fd, &keyboard_event, sizeof(keyboard_event)) ==
 	           sizeof(keyboard_event)) {
 		uint16_t key = hid_to_evdev[keyboard_event.usage];
 
 		if (key) {
-			keyboard_handle_key(seat->base.keyboard, get_time(), key,
-			                    keyboard_event.down
-			                        ? WL_KEYBOARD_KEY_STATE_PRESSED
-			                        : WL_KEYBOARD_KEY_STATE_RELEASED);
+			accessibility_handle_key(get_time(), key,
+			                         keyboard_event.down
+			                             ? WL_KEYBOARD_KEY_STATE_PRESSED
+			                             : WL_KEYBOARD_KEY_STATE_RELEASED);
 		}
 	}
 	while (seat->mouse_fd >= 0 &&
@@ -569,7 +571,49 @@ dispatch_run_loop_body(struct seat *seat)
 			                    -mouse_event.wheel * 120);
 		}
 		pointer_handle_frame(seat->base.pointer);
+		if (changed & ~mouse_event.buttons)
+			accessibility_button_released(time);
 	}
+}
+
+static int
+handle_hid_readable(int fd, uint32_t mask, void *data)
+{
+	(void)fd;
+	(void)mask;
+	drain_hid(data);
+	return 0;
+}
+
+// the nodes wake the event loop when an event arrives, so the cursor follows the host pointer
+// without a poll's delay. The timer only remains to open a node that isn't there yet
+static bool
+watch_hid(struct seat *seat, int fd, struct wl_event_source **source)
+{
+	if (fd >= 0 && !*source)
+		*source = wl_event_loop_add_fd(swc.event_loop, fd, WL_EVENT_READABLE,
+		                               handle_hid_readable, seat);
+	return *source != NULL;
+}
+#endif
+
+static int
+dispatch_run_loop_body(struct seat *seat)
+{
+#ifdef __PUREDARWIN__
+	bool watched;
+
+	if (seat->keyboard_fd < 0) {
+		seat->keyboard_fd = open("/dev/usb_hid_kbd", O_RDONLY | O_NONBLOCK);
+	}
+	if (seat->mouse_fd < 0) {
+		seat->mouse_fd = open("/dev/usb_hid_mouse", O_RDONLY | O_NONBLOCK);
+	}
+	watched = watch_hid(seat, seat->keyboard_fd, &seat->keyboard_source);
+	watched = watch_hid(seat, seat->mouse_fd, &seat->mouse_source) && watched;
+	drain_hid(seat);
+	if (watched)
+		return 0;
 #else
 	/* A zero interval returns before PureDarwin's run loop services the HID
 	 * Mach port. Keep the wait bounded so Wayland remains the outer loop. */
@@ -590,6 +634,8 @@ initialize_hid(struct seat *seat)
 #ifdef __PUREDARWIN__
 	seat->keyboard_fd = -1;
 	seat->mouse_fd = -1;
+	seat->keyboard_source = NULL;
+	seat->mouse_source = NULL;
 	return true;
 #else
 	seat->manager = IOHIDManagerCreate(kCFAllocatorDefault,
@@ -674,14 +720,19 @@ seat_create(struct wl_display *display, const char *seat_name)
 	if (!seat->run_loop_source) {
 		goto error6;
 	}
-	/* A zero timeout disarms timers on Darwin. Run the initial poll directly;
-	 * it schedules subsequent polls after the HID nodes have been checked. */
-	dispatch_run_loop(seat);
+	/* The first poll waits for the event loop too: a key held down while the
+	 * desktop starts is read at once, and its handlers need swc.seat. A zero
+	 * timeout disarms timers on Darwin. */
+	wl_event_source_timer_update(seat->run_loop_source, 1);
 	watch_layout(seat);
 	return &seat->base;
 
 error6:
 #ifdef __PUREDARWIN__
+	if (seat->keyboard_source)
+		wl_event_source_remove(seat->keyboard_source);
+	if (seat->mouse_source)
+		wl_event_source_remove(seat->mouse_source);
 	if (seat->keyboard_fd >= 0) {
 		close(seat->keyboard_fd);
 	}
@@ -720,6 +771,10 @@ seat_destroy(struct swc_seat *seat_base)
 	if (seat->layout_token >= 0)
 		notify_cancel(seat->layout_token);
 #ifdef __PUREDARWIN__
+	if (seat->keyboard_source)
+		wl_event_source_remove(seat->keyboard_source);
+	if (seat->mouse_source)
+		wl_event_source_remove(seat->mouse_source);
 	if (seat->keyboard_fd >= 0) {
 		close(seat->keyboard_fd);
 	}

@@ -5,7 +5,7 @@
     SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
   </copyright>
 
-  <interface name="pd_window_position_manager_v1" version="2">
+  <interface name="pd_window_position_manager_v1" version="4">
     <description summary="where the compositor placed a client's windows">
       Wayland keeps window positions with the compositor. AppKit reports frames in screen
       coordinates, so a window learns where it is from this.
@@ -16,6 +16,12 @@
     <request name="get_window_position">
       <arg name="id" type="new_id" interface="pd_window_position_v1"/>
       <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="keep_display_mode" since="4">
+      <description summary="the client's display mode stays when it exits">
+        A display mode that a client bound at version 4 switches to lasts until the client goes away,
+        then the display returns to the mode it had. This makes the client's last switch permanent.
+      </description>
     </request>
     <event name="usable_area" since="2">
       <description summary="the part of the screen windows may cover">
@@ -29,7 +35,7 @@
     </event>
   </interface>
 
-  <interface name="pd_window_position_v1" version="2">
+  <interface name="pd_window_position_v1" version="4">
     <description summary="one window's position">
       Sent once when created and again every time the compositor moves the window.
     </description>
@@ -49,6 +55,8 @@
       <description summary="the window level AppKit gave the window">
         A CGWindowLevel value. A modal panel (8) or floating panel (3) stays above the other
         windows of its client, and a click on one of those windows goes to the modal panel.
+        Since version 3 a window at the shielding level (2147483630) or above covers the menu bar
+        and the dock, and goes back under them when its level drops.
       </description>
       <arg name="level" type="int"/>
     </request>

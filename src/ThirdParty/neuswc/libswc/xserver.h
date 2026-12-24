@@ -30,9 +30,14 @@ struct swc_xserver {
 	struct wl_client *client;
 };
 
+extern struct swc_xserver swc_xserver;
+
 bool
 xserver_initialize(void);
 void
 xserver_finalize(void);
+// the connection to the X server broke, it is stopped and starts again with the next X client
+void
+xserver_wm_lost(void);
 
 #endif

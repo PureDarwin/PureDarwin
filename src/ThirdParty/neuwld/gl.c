@@ -229,7 +229,12 @@ struct gl_renderer {
 	GLuint blur_program, blur_tex[2], blur_fbo[2];
 	GLint blur_dir;
 	int blur_w, blur_h;
-	struct gl_target targets[4];
+	// the magnifier's program, made when it is first used
+	GLuint scale_program;
+	GLint scale_size, scale_factor;
+	bool scale_failed;
+	// two for each display, and two more for the one that is zoomed
+	struct gl_target targets[4 + 2 * WLD_GL_MAX_OUTPUTS];
 	struct gl_target *target;
 	// the scanout copy changed size, so the next present is whole and its resource id is new
 	bool present_new;
@@ -273,6 +278,14 @@ static const char blur_source[] =
     " c+=(texture(image,uv+dir*1.3846153846)+texture(image,uv-dir*1.3846153846))*0.3162162162;\n"
     " c+=(texture(image,uv+dir*3.2307692308)+texture(image,uv-dir*3.2307692308))*0.0702702703;\n"
     " pixel=c; }\n";
+
+// uv in pixels of the image: one sample, moved onto the pixel's centre except where the target pixel straddles two
+static const char scale_source[] =
+    "#version 150\n"
+    "in vec2 uv; out vec4 pixel; uniform sampler2D image; uniform vec2 size; uniform float factor;\n"
+    "void main(){ vec2 t=uv-0.5; vec2 i=floor(t);\n"
+    " vec2 f=clamp((t-i-0.5)*factor+0.5,0.0,1.0);\n"
+    " pixel=texture(image,clamp(i+f+0.5,vec2(0.5),size-0.5)/size); }\n";
 
 // ARGON_GFX_TRACE: each renderer call, to find one that stalls
 static int gl_trace(void)
@@ -864,7 +877,7 @@ static void blend_region(struct wld_renderer *base,struct buffer *buffer,
 
 // draws a textured quad with the bound program into an fbo of the given size, top-left pixel coordinates
 static void quad(struct gl_renderer *r, GLuint fbo, int fw, int fh, int x, int y, int w, int h,
-                 float u0, float v0, float u1, float v1, GLuint texture)
+                 float u0, float v0, float u1, float v1, GLuint texture, bool blend)
 {
 	float x0 = 2.f*x/fw - 1.f, x1 = 2.f*(x+w)/fw - 1.f;
 	float y0 = 1.f - 2.f*y/fh, y1 = 1.f - 2.f*(y+h)/fh;
@@ -876,7 +889,8 @@ static void quad(struct gl_renderer *r, GLuint fbo, int fw, int fh, int x, int y
 	glBindVertexArray(r->vao);
 	glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
-	glDisable(GL_BLEND);
+	if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
+	else glDisable(GL_BLEND);
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -934,14 +948,14 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 	glUseProgram(r->blur_program);
 	glUniform2f(r->blur_dir, 0, 0);
 	quad(r, r->blur_fbo[0], r->blur_w, r->blur_h, 0, 0, sw, sh,
-	     (float)x0/tw, 1.f - (float)y0/th, (float)x1/tw, 1.f - (float)y1/th, r->target->texture);
+	     (float)x0/tw, 1.f - (float)y0/th, (float)x1/tw, 1.f - (float)y1/th, r->target->texture, false);
 	for (int pass = 0; pass < 2; pass++) {
 		glUniform2f(r->blur_dir, spread / r->blur_w, 0);
 		quad(r, r->blur_fbo[1], r->blur_w, r->blur_h, 0, 0, sw, sh,
-		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[0]);
+		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[0], false);
 		glUniform2f(r->blur_dir, 0, spread / r->blur_h);
 		quad(r, r->blur_fbo[0], r->blur_w, r->blur_h, 0, 0, sw, sh,
-		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[1]);
+		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[1], false);
 	}
 
 	glUniform2f(r->blur_dir, 0, 0);
@@ -950,10 +964,94 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 	for (int i = 0; i < count; i++) {
 		glScissor(boxes[i].x1, th - boxes[i].y2, boxes[i].x2 - boxes[i].x1, boxes[i].y2 - boxes[i].y1);
 		quad(r, r->target->fbo, tw, th, x0, y0, w, h,
-		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[0]);
+		     0, 1, (float)sw/r->blur_w, 1.f - (float)sh/r->blur_h, r->blur_tex[0], false);
 	}
 	glDisable(GL_SCISSOR_TEST);
 	glUseProgram(r->program);
+}
+
+static bool scale_program(struct gl_renderer *r)
+{
+	GLuint vs, fs;
+	GLint linked = 0;
+
+	if (r->scale_program || r->scale_failed)
+		return !r->scale_failed;
+	r->scale_failed = true;
+	vs = compile(GL_VERTEX_SHADER, vertex_source);
+	fs = compile(GL_FRAGMENT_SHADER, scale_source);
+	if (vs && fs) {
+		r->scale_program = glCreateProgram();
+		glAttachShader(r->scale_program, vs);
+		glAttachShader(r->scale_program, fs);
+		glBindAttribLocation(r->scale_program, 0, "position");
+		glBindAttribLocation(r->scale_program, 1, "texcoord");
+		glLinkProgram(r->scale_program);
+		glGetProgramiv(r->scale_program, GL_LINK_STATUS, &linked);
+	}
+	if (vs) glDeleteShader(vs);
+	if (fs) glDeleteShader(fs);
+	if (!linked) {
+		fprintf(stderr, "neuwld: no magnifier shader, the screen cannot zoom\n");
+		return false;
+	}
+	r->scale_size = glGetUniformLocation(r->scale_program, "size");
+	r->scale_factor = glGetUniformLocation(r->scale_program, "factor");
+	glUseProgram(r->scale_program);
+	glUniform1i(glGetUniformLocation(r->scale_program, "image"), 0);
+	r->scale_failed = false;
+	return true;
+}
+
+static bool draw_scaled(struct wld_renderer *base, struct buffer *src, float scale, int32_t offset_x, int32_t offset_y,
+                        pixman_region32_t *region, bool blend)
+{
+	struct gl_renderer *r = gl_renderer(base);
+	uint32_t w = src->base.width, h = src->base.height;
+	GLuint texture = 0;
+	bool composite = false;
+	pixman_box32_t *boxes;
+	int tw, th, count;
+
+	if (!r->target || r->failed || !scale_program(r))
+		return false;
+	// a composite is already a texture, with its rows bottom up
+	for (unsigned i = 0; i < ARRAY_LENGTH(r->targets); i++)
+		if (r->targets[i].buffer == &src->base) {
+			texture = r->targets[i].texture;
+			composite = true;
+		}
+	if (!texture) {
+		if (!upload(r, &src->base, NULL, 0))
+			return false;
+		texture = r->active_upload;
+	}
+	tw = (int)r->target->buffer->width, th = (int)r->target->buffer->height;
+	glUseProgram(r->scale_program);
+	glUniform2f(r->scale_size, w, h);
+	glUniform1f(r->scale_factor, scale);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glEnable(GL_SCISSOR_TEST);
+	boxes = pixman_region32_rectangles(region, &count);
+	for (int i = 0; i < count; i++) {
+		int x1 = boxes[i].x1 < 0 ? 0 : boxes[i].x1, y1 = boxes[i].y1 < 0 ? 0 : boxes[i].y1;
+		int x2 = boxes[i].x2 > tw ? tw : boxes[i].x2, y2 = boxes[i].y2 > th ? th : boxes[i].y2;
+		float u0 = (x1 + offset_x) / scale, u1 = (x2 + offset_x) / scale;
+		float v0 = (y1 + offset_y) / scale, v1 = (y2 + offset_y) / scale;
+
+		if (x2 <= x1 || y2 <= y1)
+			continue;
+		glScissor(x1, th - y2, x2 - x1, y2 - y1);
+		quad(r, r->target->fbo, tw, th, x1, y1, x2 - x1, y2 - y1,
+		     u0, composite ? h - v0 : v0, u1, composite ? h - v1 : v1, texture, blend);
+	}
+	glDisable(GL_SCISSOR_TEST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glUseProgram(r->program);
+	return true;
 }
 
 static void draw_text(struct wld_renderer *base,struct font *font,uint32_t color,
@@ -1099,6 +1197,7 @@ static void destroy(struct wld_renderer *base)
 			if(r->blur_tex[i]) glDeleteTextures(1,&r->blur_tex[i]);
 		}
 		if(r->blur_program) glDeleteProgram(r->blur_program);
+		if(r->scale_program) glDeleteProgram(r->scale_program);
 		glDeleteBuffers(1,&r->vbo);
 		glDeleteVertexArrays(1,&r->vao); glDeleteProgram(r->program);
 		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
@@ -1113,7 +1212,7 @@ static const struct wld_renderer_impl gl_impl={
 	.capabilities=capabilities, .set_target=set_target,
 	.fill_rectangle=fill_rectangle, .fill_region=fill_region,
 	.copy_rectangle=copy_rectangle, .copy_region=copy_region,
-	.blend_region=blend_region, .blur_region=blur_region, .draw_circle=wld_draw_circle,
+	.blend_region=blend_region, .blur_region=blur_region, .draw_scaled=draw_scaled, .draw_circle=wld_draw_circle,
 	.draw_line=wld_draw_line, .draw_text=draw_text,
 	.flush=flush, .destroy=destroy,
 	.blend_region_mask=blend_region_mask, .fill_region_mask=fill_region_mask,

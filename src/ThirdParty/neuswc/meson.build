@@ -90,17 +90,12 @@ elif video_backend == 'fb'
   endif
 endif
 
-if video_backend != 'drm' and get_option('xwayland').enabled()
-  error('Xwayland requires the DRM video backend')
-endif
-xwayland = video_backend == 'drm' \
-  ? dependency('xwayland', required: get_option('xwayland')) \
-  : disabler()
+xwayland = dependency('xwayland', required: get_option('xwayland'))
 xwayland_deps = [
   'xcb',
   'xcb-composite',
-  'xcb-ewmh',
-  'xcb-icccm',
+  'xcb-render',
+  'xcb-xfixes',
 ]
 if xwayland.found()
   add_project_arguments('-DENABLE_XWAYLAND', language: 'c')

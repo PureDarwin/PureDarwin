@@ -278,7 +278,7 @@ start_drag(struct wl_client *client, struct wl_resource *resource,
 
 	(void)origin_resource;
 	// only the client holding the button that started it may drag, and only once at a time
-	if (!button || current_drag || pointer->focus.client != client) {
+	if (!button || button->taken || current_drag || pointer->focus.client != client) {
 		if (source_resource)
 			wl_data_source_send_cancelled(source_resource);
 		return;
@@ -318,25 +318,25 @@ start_drag(struct wl_client *client, struct wl_resource *resource,
 	drag->handler.button = drag_button;
 	wl_list_insert(&pointer->handlers, &drag->handler.link);
 	button->handler = &drag->handler;
+	button->taken = true;
 	pointer_set_focus(pointer, NULL);
 	current_drag = drag;
 	drag_motion(&drag->handler, get_time(), pointer->x, pointer->y);
 }
 
-static void
-set_selection(struct wl_client *client, struct wl_resource *resource,
-              struct wl_resource *data_source, uint32_t serial)
+void
+data_device_set_selection(struct data_device *data_device, struct wl_resource *data_source)
 {
-	struct data_device *data_device = wl_resource_get_user_data(resource);
+	struct wl_resource *old = data_device->selection;
 
 	/* Check if this data source is already the current selection. */
 	if (data_source == data_device->selection) {
 		return;
 	}
 
-	if (data_device->selection) {
-		wl_data_source_send_cancelled(data_device->selection);
+	if (old) {
 		wl_list_remove(&data_device->selection_destroy_listener.link);
+		data_source_cancel(old);
 	}
 
 	data_device->selection = data_source;
@@ -348,6 +348,13 @@ set_selection(struct wl_client *client, struct wl_resource *resource,
 
 	send_event(&data_device->event_signal, DATA_DEVICE_EVENT_SELECTION_CHANGED,
 	           NULL);
+}
+
+static void
+set_selection(struct wl_client *client, struct wl_resource *resource,
+              struct wl_resource *data_source, uint32_t serial)
+{
+	data_device_set_selection(wl_resource_get_user_data(resource), data_source);
 }
 
 static const struct wl_data_device_interface data_device_impl = {

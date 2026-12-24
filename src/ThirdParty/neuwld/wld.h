@@ -262,6 +262,12 @@ void wld_blend_region(struct wld_renderer *renderer,
 void wld_blur_region(struct wld_renderer *renderer,
                      pixman_region32_t *region, uint32_t radius);
 
+/* draws buffer magnified: target pixel x, y shows buffer pixel (x + offset_x) / scale, (y + offset_y) / scale.
+ * Pixels stay sharp, only a target pixel that straddles two of them mixes both. The buffer may be one this
+ * renderer drew into. False when the renderer cannot do it, nothing is drawn then */
+bool wld_draw_scaled(struct wld_renderer *renderer, struct wld_buffer *buffer, float scale,
+                     int32_t offset_x, int32_t offset_y, pixman_region32_t *region, bool blend);
+
 /* blends buffer through the rounded rectangle x, y, w, h of the target, so what is outside it stays what was below */
 void wld_blend_region_rounded(struct wld_renderer *renderer,
                               struct wld_buffer *buffer,

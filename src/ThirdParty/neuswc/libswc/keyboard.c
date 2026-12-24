@@ -28,6 +28,7 @@
 #include "keyboard.h"
 #include "compositor.h"
 #include "internal.h"
+#include "pd_decoration.h"
 #include "pointer.h"
 #include "seat.h"
 #include "surface.h"
@@ -42,6 +43,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
+
+#define EVDEV_KEY_ESC 1
 
 /* Keyboard repeat rate (characters per second) and delay (ms) 
  * defaults, used if compositor didnt set them.
@@ -450,6 +453,25 @@ keyboard_bind(struct keyboard *keyboard,
 }
 
 void
+keyboard_set_repeat(struct keyboard *keyboard, int32_t rate, int32_t delay)
+{
+	struct wl_list *lists[] = { &keyboard->focus.active, &keyboard->focus.inactive };
+	struct wl_resource *resource;
+
+	if (rate == swc_repeat_rate && delay == swc_repeat_delay)
+		return;
+	swc_repeat_rate = rate;
+	swc_repeat_delay = delay;
+	for (unsigned i = 0; i < ARRAY_LENGTH(lists); i++) {
+		wl_resource_for_each(resource, lists[i])
+		{
+			if (wl_resource_get_version(resource) >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION)
+				wl_keyboard_send_repeat_info(resource, rate, delay);
+		}
+	}
+}
+
+void
 keyboard_handle_key(struct keyboard *keyboard,
                     uint32_t time,
                     uint32_t value,
@@ -495,6 +517,10 @@ keyboard_handle_key(struct keyboard *keyboard,
 	key->press.value = value;
 	key->press.serial = serial;
 	key->handler = NULL;
+
+	// Escape closes the menu bar's menu. AppKit programs tell the menu bar themselves, pddecor does it for the others
+	if (value == EVDEV_KEY_ESC && keyboard->focus.view && keyboard->focus.view->window)
+		pd_decoration_window_pressed(keyboard->focus.view->window);
 
 	/* Go through handlers to see if any will accept this key event. */
 	wl_list_for_each(handler, &keyboard->handlers, link)

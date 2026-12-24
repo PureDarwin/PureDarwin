@@ -503,6 +503,15 @@ framebuffer_cursor_image(const uint32_t *pixels, uint32_t width, uint32_t height
 
 // the cursor image's top left on the first display, which may be partly off it
 bool
+framebuffer_is_virtio_gpu(void)
+{
+	io_name_t name = "";
+
+	return darwin_fb.service && IOObjectGetClass(darwin_fb.service, name) == KERN_SUCCESS &&
+	       strcmp(name, "IOVirtIOGPU") == 0;
+}
+
+bool
 framebuffer_cursor_move(int32_t x, int32_t y)
 {
 	uint64_t in[2] = { (uint64_t)(int64_t)x, (uint64_t)(int64_t)y };

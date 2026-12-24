@@ -1,6 +1,7 @@
 install_headers('swc.h')
 
 libswc_src = files(
+  'accessibility.c',
   'bindings.c',
   'compositor.c',
   'data.c',
@@ -48,7 +49,7 @@ libswc_src = files(
   input_backend == 'darwin' ? 'seat-darwin.c' : [],
   input_backend == 'wscons' ? 'seat-ws.c' : [],
 
-  xwayland.found() ? ['xserver.c', 'xwm.c'] : [],  
+  xwayland.found() ? ['xserver.c', 'xwayland_shell.c', 'xwm.c', 'xwm_selection.c'] : [],
 
   video_backend == 'drm' ? ['dmabuf.c', 'drm.c', 'plane.c'] : [],
   framebuffer_backend == 'darwin' ? ['fb.c', 'fb_darwin.c', 'dmabuf_gl.c'] : [],

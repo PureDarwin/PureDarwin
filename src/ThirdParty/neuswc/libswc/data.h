@@ -27,10 +27,33 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wl_array;
 struct wl_client;
+
+// a source the compositor itself speaks for, such as an X11 program
+struct data_source_handler {
+	// takes fd over
+	void (*send)(void *data, const char *mime_type, int fd);
+	void (*destroyed)(void *data);
+};
 
 struct wl_resource *
 data_source_new(struct wl_client *client, uint32_t version, uint32_t id);
+// lives as long as client, which never hears of it
+struct wl_resource *
+data_source_new_internal(struct wl_client *client, const struct data_source_handler *handler, void *data);
+bool
+data_source_is_internal(struct wl_resource *source);
+bool
+data_source_add_type(struct wl_resource *source, const char *mime_type);
+struct wl_array *
+data_source_types(struct wl_resource *source);
+// takes fd over
+void
+data_source_send(struct wl_resource *source, const char *mime_type, int fd);
+// something else is on the clipboard now
+void
+data_source_cancel(struct wl_resource *source);
 struct wl_resource *
 data_offer_new(struct wl_client *client, struct wl_resource *source,
                uint32_t version);

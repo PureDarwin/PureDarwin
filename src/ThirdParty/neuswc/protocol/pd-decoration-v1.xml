@@ -16,7 +16,7 @@
     on the window buttons at the positions the decorator gave.
   </description>
 
-  <interface name="pd_decorator_v1" version="1">
+  <interface name="pd_decorator_v1" version="2">
     <description summary="the decorator's view of the decorated windows">
       Only one client may bind this global at a time, later binds are inert.
     </description>
@@ -74,6 +74,71 @@
       <arg name="close_x" type="uint"/>
       <arg name="mini_x" type="uint"/>
       <arg name="zoom_x" type="uint"/>
+    </request>
+
+    <!-- version 2: windows as the programs they belong to, for the menu bar and the Dock -->
+
+    <event name="app" since="2">
+      <description summary="the program a window belongs to">
+        Sent with the rest of a window's state, before done. The app id is
+        the xdg-shell one, or the class of an X11 window. The pid is 0 when
+        it is not known.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="app_id" type="string"/>
+      <arg name="pid" type="int"/>
+    </event>
+
+    <event name="framed" since="2">
+      <description summary="whether the window wants a strip, 1 or 0">
+        A window without a frame is reported from version 2 on, set_frame
+        does nothing for it.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="framed" type="uint"/>
+    </event>
+
+    <event name="hidden" since="2">
+      <description summary="whether the window is minimised, 1 or 0"/>
+      <arg name="id" type="uint"/>
+      <arg name="hidden" type="uint"/>
+    </event>
+
+    <event name="icon" since="2">
+      <description summary="the window's own icon">
+        A file of width by height pixels, each a 32 bit ARGB number in host
+        order, the alpha not multiplied in. Not every window has one.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="fd" type="fd"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+    </event>
+
+    <event name="pressed" since="2">
+      <description summary="the window or its strip was pressed">
+        Sent for every press, also when the window was the active one before,
+        and when Escape is pressed while it has the keyboard.
+      </description>
+      <arg name="id" type="uint"/>
+    </event>
+
+    <request name="activate" since="2">
+      <description summary="open the window if it is minimised, and bring it to the front"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="close" since="2">
+      <description summary="ask the window to close, as its close button does"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="minimize" since="2">
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="zoom" since="2">
+      <arg name="id" type="uint"/>
     </request>
   </interface>
 </protocol>

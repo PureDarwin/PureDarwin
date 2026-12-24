@@ -7,10 +7,15 @@
 #include "swc.h"
 #include "internal.h"
 #include "screen.h"
+#include "output_management.h"
+#include "seat.h"
+#include "keyboard.h"
 
 #include "pd-window-position-v1-server-protocol.h"
 #include <stdlib.h>
 #include <wayland-server.h>
+
+#define SHIELDING_LEVEL 2147483630
 
 // one per window a client asked about, it follows the surface's view and reports each move
 struct window_position {
@@ -85,6 +90,21 @@ set_position(struct wl_client *client, struct wl_resource *resource, int32_t x, 
 	}
 }
 
+// a window at the shielding level covers the bars. One that drops from there goes behind the window with the focus
+static bool
+layer_window(struct compositor_view *view, bool covers)
+{
+	struct compositor_view *focus = swc.seat->keyboard->focus.view;
+	uint32_t layer = covers ? STACK_LAYER_OVERLAY : STACK_LAYER_NORMAL;
+
+	if (view->stack_layer == layer)
+		return false;
+	compositor_view_set_stack_layer(view, layer, true);
+	if (!covers && focus && focus != view && focus->window)
+		raise_window(focus);
+	return true;
+}
+
 // a modal or floating panel is raised over its app at once and kept there by raise_window
 static void
 set_level(struct wl_client *client, struct wl_resource *resource, int32_t level)
@@ -95,6 +115,8 @@ set_level(struct wl_client *client, struct wl_resource *resource, int32_t level)
 	if (!view)
 		return;
 	view->pd_level = level;
+	if (view->window && wl_resource_get_version(resource) >= 3 && layer_window(view, level >= SHIELDING_LEVEL))
+		return;
 	if (view->window && view->visible)
 		raise_window(view);
 }
@@ -156,9 +178,16 @@ get_window_position(struct wl_client *client, struct wl_resource *resource, uint
 	}
 }
 
+static void
+keep_display_mode(struct wl_client *client, struct wl_resource *resource)
+{
+	output_management_keep_mode(client);
+}
+
 static const struct pd_window_position_manager_v1_interface manager_impl = {
 	.destroy = destroy_resource,
 	.get_window_position = get_window_position,
+	.keep_display_mode = keep_display_mode,
 };
 
 // managers bound at version 2 or later, told about the usable area
@@ -213,5 +242,13 @@ window_position_usable_area_changed(void)
 struct wl_global *
 window_position_create(struct wl_display *display)
 {
-	return wl_global_create(display, &pd_window_position_manager_v1_interface, 2, NULL, bind_manager);
+	return wl_global_create(display, &pd_window_position_manager_v1_interface, 4, NULL, bind_manager);
+}
+
+bool
+window_position_modes_are_temporary(struct wl_client *client)
+{
+	struct wl_resource *resource = wl_resource_find_for_client(&managers, client);
+
+	return resource && wl_resource_get_version(resource) >= 4;
 }

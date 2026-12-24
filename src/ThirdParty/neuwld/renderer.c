@@ -301,6 +301,120 @@ wld_blur_region(struct wld_renderer *renderer, pixman_region32_t *region, uint32
 }
 
 
+// mixes two pixels, w of 256 parts from b
+static inline uint32_t
+mix_pixels(uint32_t a, uint32_t b, uint32_t w)
+{
+	uint32_t rb = ((a & 0xff00ff) * (256 - w) + (b & 0xff00ff) * w) >> 8 & 0xff00ff;
+	uint32_t ag = ((a >> 8 & 0xff00ff) * (256 - w) + (b >> 8 & 0xff00ff) * w) & 0xff00ff00;
+
+	return rb | ag;
+}
+
+// the buffer pixel a target pixel shows and how much of the next one, 0 away from an edge between two
+static inline int
+scaled_source(int32_t d, float scale, uint32_t size, uint32_t *weight)
+{
+	float t = (d + 0.5f) / scale - 0.5f, i = floorf(t);
+	float f = (t - i - 0.5f) * scale + 0.5f;
+
+	if (i < 0 || i >= (int)size - 1) {
+		*weight = 0;
+		return i < 0 ? 0 : (int)size - 1;
+	}
+	*weight = f <= 0 ? 0 : f >= 1 ? 256 : (uint32_t)(f * 256);
+	if (*weight == 256) {
+		*weight = 0;
+		return (int)i + 1;
+	}
+	return (int)i;
+}
+
+static inline uint32_t
+over_pixel(uint32_t d, uint32_t s)
+{
+	uint32_t inv = 256 - ((s >> 24) + (s >> 31));
+	uint32_t rb = ((d & 0xff00ff) * inv >> 8) & 0xff00ff, ag = ((d >> 8 & 0xff00ff) * inv) & 0xff00ff00;
+
+	return s + (rb | ag);
+}
+
+EXPORT
+bool
+wld_draw_scaled(struct wld_renderer *renderer, struct wld_buffer *buffer, float scale,
+                int32_t offset_x, int32_t offset_y, pixman_region32_t *region, bool blend)
+{
+	struct wld_buffer *t = renderer->target;
+	pixman_region32_t inside;
+	pixman_box32_t *b;
+	uint32_t *line;
+	int *index, n;
+
+	if (!t || !buffer || buffer->width == 0 || buffer->height == 0 || !(scale > 0))
+		return false;
+	if (renderer->impl->draw_scaled)
+		return renderer->impl->draw_scaled(renderer, (struct buffer *)buffer, scale, offset_x, offset_y, region, blend);
+
+	renderer->impl->flush(renderer);
+	if (!wld_map(buffer))
+		return false;
+	if (!wld_map(t)) {
+		wld_unmap(buffer);
+		return false;
+	}
+	// one scaled line and, per target column, the buffer column and its weight
+	line = malloc((size_t)t->width * 4);
+	index = malloc((size_t)t->width * 2 * sizeof(*index));
+	pixman_region32_init(&inside);
+	pixman_region32_intersect_rect(&inside, region, 0, 0, t->width, t->height);
+	b = pixman_region32_rectangles(&inside, &n);
+	for (int i = 0; line && index && i < n; i++) {
+		int w = b[i].x2 - b[i].x1, last = -1;
+		int *weight = index + t->width;
+		uint32_t wx, wy;
+
+		for (int x = 0; x < w; x++) {
+			index[x] = scaled_source(b[i].x1 + x + offset_x, scale, buffer->width, &wx);
+			weight[x] = (int)wx;
+		}
+		for (int y = b[i].y1; y < b[i].y2; y++) {
+			int sy = scaled_source(y + offset_y, scale, buffer->height, &wy);
+			const uint32_t *src = (const uint32_t *)((uint8_t *)buffer->map + (size_t)sy * buffer->pitch);
+			uint32_t *dst = (uint32_t *)((uint8_t *)t->map + (size_t)y * t->pitch) + b[i].x1;
+
+			// a magnified pixel is several lines tall, they are all the same
+			if (wy || sy != last) {
+				const uint32_t *below = wy ? (const uint32_t *)((const uint8_t *)src + buffer->pitch) : src;
+
+				for (int x = 0; x < w; x++) {
+					int sx = index[x];
+					uint32_t p = weight[x] ? mix_pixels(src[sx], src[sx + 1], weight[x]) : src[sx];
+
+					if (wy)
+						p = mix_pixels(p, weight[x] ? mix_pixels(below[sx], below[sx + 1], weight[x]) : below[sx], wy);
+					line[x] = p;
+				}
+				last = wy ? -1 : sy;
+			}
+			if (!blend) {
+				memcpy(dst, line, (size_t)w * 4);
+				continue;
+			}
+			for (int x = 0; x < w; x++)
+				if (line[x])
+					dst[x] = over_pixel(dst[x], line[x]);
+		}
+	}
+	bool ok = line && index;
+
+	pixman_region32_fini(&inside);
+	free(line);
+	free(index);
+	wld_unmap(t);
+	wld_unmap(buffer);
+	return ok;
+}
+
 /* https://en.wikipedia.org/wiki/Midpoint_circle_algorithm */
 static void
 circle_points(struct wld_renderer *renderer, uint32_t color,

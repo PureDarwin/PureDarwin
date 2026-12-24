@@ -410,6 +410,14 @@ static void blur_region(struct wld_renderer *base, pixman_region32_t *region, ui
 		out[i] = (struct pdnvgl_rect){ boxes[i].x1, boxes[i].y1, boxes[i].x2, boxes[i].y2 };
 }
 
+// the composite lives in the daemon, which has no command that draws from it
+static bool draw_scaled(struct wld_renderer *base, struct buffer *src, float scale, int32_t offset_x, int32_t offset_y,
+                        pixman_region32_t *region, bool blend)
+{
+	(void)base; (void)src; (void)scale; (void)offset_x; (void)offset_y; (void)region; (void)blend;
+	return false;
+}
+
 static void draw_text(struct wld_renderer *base, struct font *font, uint32_t color,
                       int32_t x, int32_t y, const char *text, uint32_t length, struct wld_extents *extents)
 {
@@ -444,6 +452,7 @@ static const struct wld_renderer_impl nvgl_impl = {
 	.copy_region = copy_region,
 	.blend_region = blend_region,
 	.blur_region = blur_region,
+	.draw_scaled = draw_scaled,
 	.draw_circle = wld_draw_circle,
 	.draw_line = wld_draw_line,
 	.draw_text = draw_text,

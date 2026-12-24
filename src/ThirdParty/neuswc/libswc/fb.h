@@ -32,11 +32,17 @@ bool fb_set_mode(uint32_t mode_id);
 void fb_display_mode_changed(uint32_t mode_id);
 #if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 bool fb_hardware_cursor_active(void);
+#ifdef ENABLE_DARWIN_FB
+// whether the mouse in use reports relative motion, true when the cursor has to be drawn another way now
+bool fb_set_cursor_relative(bool relative);
+#endif
 bool fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
                             int32_t hotspot_y);
 void fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
                              int32_t hotspot_y);
 #endif
+// no present draws the cursor while hidden, pointer_refresh_cursor then tells the hardware one
+void fb_hide_cursor(bool hide);
 // what changed on screen in the frame about to be presented, NULL for everything
 void fb_set_damage(const struct pixman_region32 *damage);
 // marks where a frame's work starts, for ARGON_GFX_STATS
@@ -74,6 +80,7 @@ int framebuffer_extra_count(void);
 // the presenter's hardware cursor on the first display (fb_darwin.c)
 bool framebuffer_cursor_image(const uint32_t *pixels, uint32_t width, uint32_t height);
 bool framebuffer_cursor_move(int32_t x, int32_t y);
+bool framebuffer_is_virtio_gpu(void);
 bool framebuffer_extra_size(int i, uint32_t *width, uint32_t *height);
 bool framebuffer_extra_present(int i, const uint32_t *pixels, size_t pitch, uint32_t width, uint32_t height);
 // display i's own flip pair, for a GL compositor that draws straight into it

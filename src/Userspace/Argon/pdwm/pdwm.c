@@ -60,7 +60,8 @@ screen_usable_geometry_changed(void *data)
 
 	wl_list_for_each(window, &screen->windows, link) {
 		swc_window_get_geometry(window->swc, &geom);
-		if (geom.y < usable.y)
+		// one that fills the screen is meant to be over the bars
+		if (geom.y < usable.y && geom.height < screen->swc->geometry.height)
 			swc_window_set_position(window->swc, geom.x, usable.y);
 	}
 }
@@ -78,7 +79,7 @@ next_focus(struct window *window)
 	if (!window->screen)
 		return NULL;
 	wl_list_for_each(other, &window->screen->windows, link) {
-		if (other != window && !other->hidden)
+		if (other != window && !other->hidden && !other->swc->no_focus)
 			return other;
 	}
 	return NULL;
@@ -93,7 +94,8 @@ focus_front(struct window *window)
 		wl_list_insert(&window->screen->windows, &window->link);
 	}
 	swc_window_raise(window->swc);
-	focus(window);
+	if (!window->swc->no_focus)
+		focus(window);
 }
 
 static void
@@ -130,6 +132,16 @@ window_mapped(void *data)
 		focus_front(window);
 }
 
+// the minimise button, and the Dock that opens the window again
+static void
+window_minimized(void *data, bool minimized)
+{
+	if (minimized)
+		window_unmapped(data);
+	else
+		window_mapped(data);
+}
+
 static void
 window_entered(void *data)
 {
@@ -153,6 +165,7 @@ static const struct swc_window_handler window_handler = {
     .resize = &window_keep_floating,
     .unmapped = &window_unmapped,
     .mapped = &window_mapped,
+    .minimized = &window_minimized,
 };
 
 static void
@@ -203,7 +216,8 @@ new_window(struct swc_window *swc)
 	}
 
 	swc_window_show(swc);
-	focus(window);
+	if (!swc->no_focus)
+		focus(window);
 }
 
 static const struct swc_manager manager = {&new_screen, &new_window};
@@ -313,15 +327,17 @@ main(int argc, char *argv[])
 		return EXIT_FAILURE;
 	}
 
-	socket = wl_display_add_socket_auto(display);
-	if (!socket) {
-		return EXIT_FAILURE;
-	}
-	setenv("WAYLAND_DISPLAY", socket, 1);
-
 	if (!swc_initialize(display, NULL, &manager)) {
 		return EXIT_FAILURE;
 	}
+
+	// last, argon-session takes the socket as the sign that all is there, the X display too
+	socket = wl_display_add_socket_auto(display);
+	if (!socket) {
+		swc_finalize();
+		return EXIT_FAILURE;
+	}
+	setenv("WAYLAND_DISPLAY", socket, 1);
 
 	/* Deliberately no swc_add_binding calls: every key belongs to the
 	 * focused application. */

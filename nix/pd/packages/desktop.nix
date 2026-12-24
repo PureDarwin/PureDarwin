@@ -159,6 +159,8 @@
   };
   neuswc = callPackage ../../pkgs/wayland/neuswc.nix {
     libdrm = null;
+    # callPackage would find it, only neuswcXwayland has it
+    xwayland = null;
     pdwmSource = ../../../src/Userspace/Argon/pdwm/pdwm.c;
     freetype = self.freetype2;
     mesaNox = self.mesa;
@@ -167,6 +169,10 @@
     appleSdk = pkgs.appleSdk;
     meson = pkgs.meson;
     ninja = pkgs.ninja;
+  };
+  # neuswc that runs X11 programs, for the images that ship Xwayland
+  neuswcXwayland = self.neuswc.override {
+    inherit (self) xwayland libxcb libXau libXdmcp;
   };
   pango = callPackage ../../pkgs/gtk/pango.nix {
     nativeMesonTools = self.nativeMesonToolsDir;

@@ -28,10 +28,14 @@
  */
 
 #include "compositor.h"
+#include "accessibility.h"
 #ifndef ENABLE_DRM
 #include "fb.h"
 #endif
 #include "pd_decoration.h"
+#ifdef ENABLE_XWAYLAND
+#include "xwm.h"
+#endif
 
 // how far the background blur reaches, as the demo blur(30px)
 #define BLUR_RADIUS 30
@@ -59,6 +63,7 @@
 #include "window.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #if __has_include(<notify.h>)
 #include <notify.h>
@@ -116,7 +121,17 @@ span_u32(int32_t a, int32_t b)
 
 struct target {
 	struct wld_surface *surface;
+	// the surface next_buffer and current_buffer came from, the screen's own or its zoomed one
+	struct wld_surface *next_surface, *current_surface;
 	struct wld_buffer *next_buffer, *current_buffer;
+	// what the display shows while zoomed, magnified from surface
+	struct wld_surface *zoom_surface;
+	// what changed in surface that zoom_surface does not show yet, in screen coordinates
+	pixman_region32_t zoom_damage;
+	// the factor and offset it was last drawn with, factor 1 when the screen itself was shown last
+	float zoom;
+	int32_t zoom_x, zoom_y;
+	struct swc_rectangle zoom_cursor;
 	struct view *view;
 	struct view_handler view_handler;
 	uint32_t mask;
@@ -151,14 +166,15 @@ static struct {
 	uint32_t scheduled_updates;
 
 	bool updating;
+	// the pointer's focus is looked up again on the next idle
+	bool focus_scheduled;
 	// compositor_damage_all() came during an update, whose end clears the damage and the schedule
 	bool damage_all_after_update;
 	struct wl_global *global;
 	bool initialized;
 
-	/* zoom level (1.0 = normal, >1 = zoomed in, <1 = zoomed out) */
+	// how much the screen with the pointer is magnified, 1 is off
 	float zoom;
-	struct wld_buffer *zoom_buffer;
 } compositor;
 
 static struct {
@@ -179,6 +195,9 @@ handle_screen_destroy(struct wl_listener *listener, void *data)
 	struct target *target =
 	    wl_container_of(listener, target, screen_destroy_listener);
 
+	if (target->zoom_surface)
+		wld_destroy_surface(target->zoom_surface);
+	pixman_region32_fini(&target->zoom_damage);
 	wld_destroy_surface(target->surface);
 	free(target);
 }
@@ -210,10 +229,17 @@ handle_screen_frame(struct view_handler *handler, uint32_t time)
 	}
 
 	if (target->current_buffer) {
-		wld_surface_release(target->surface, target->current_buffer);
+		wld_surface_release(target->current_surface, target->current_buffer);
 	}
 
 	target->current_buffer = target->next_buffer;
+	target->current_surface = target->next_surface;
+
+	// zoomed out and nothing on screen comes from it any more
+	if (target->zoom_surface && target->zoom == 1 && target->current_surface != target->zoom_surface) {
+		wld_destroy_surface(target->zoom_surface);
+		target->zoom_surface = NULL;
+	}
 
 	/* If we had scheduled updates that couldn't run because we were waiting on
 	 * a page flip, run them now. If the compositor is currently updating, then
@@ -229,33 +255,38 @@ static const struct view_handler_impl screen_view_handler = {
 };
 
 static int
-target_swap_buffers(struct target *target)
+target_swap_buffers(struct target *target, struct wld_surface *surface)
 {
-	target->next_buffer = wld_surface_take(target->surface);
+	target->next_buffer = wld_surface_take(surface);
+	target->next_surface = surface;
 	return view_attach(target->view, target->next_buffer);
+}
+
+static struct wld_surface *
+screen_surface(struct screen *screen)
+{
+	return wld_create_surface(swc.backend->context, screen->base.geometry.width,
+	                          screen->base.geometry.height, WLD_FORMAT_XRGB8888,
+#ifdef ENABLE_DRM
+	                          WLD_DRM_FLAG_SCANOUT
+#else
+	                          WLD_FLAG_MAP
+#endif
+	);
 }
 
 static struct target *
 target_new(struct screen *screen)
 {
 	struct target *target;
-	struct swc_rectangle *geom = &screen->base.geometry;
 
-	if (!(target = malloc(sizeof(*target)))) {
+	if (!(target = calloc(1, sizeof(*target)))) {
 		goto error0;
 	}
 
-	target->surface =
-	    wld_create_surface(swc.backend->context, geom->width, geom->height,
-	                       WLD_FORMAT_XRGB8888,
-#ifdef ENABLE_DRM
-	                       WLD_DRM_FLAG_SCANOUT
-#else
-	                       WLD_FLAG_MAP
-#endif
-	    );
-
-	if (!target->surface) {
+	target->zoom = 1;
+	pixman_region32_init(&target->zoom_damage);
+	if (!(target->surface = screen_surface(screen))) {
 		goto error1;
 	}
 
@@ -289,17 +320,15 @@ compositor_screen_resized(struct screen *screen)
 
 	if (!target)
 		return;
-	surface = wld_create_surface(swc.backend->context, geom->width, geom->height, WLD_FORMAT_XRGB8888,
-#ifdef ENABLE_DRM
-	                             WLD_DRM_FLAG_SCANOUT
-#else
-	                             WLD_FLAG_MAP
-#endif
-	);
+	surface = screen_surface(screen);
 	if (!surface)
 		return;
 	if (target->current_buffer)
-		wld_surface_release(target->surface, target->current_buffer);
+		wld_surface_release(target->current_surface, target->current_buffer);
+	if (target->zoom_surface)
+		wld_destroy_surface(target->zoom_surface);
+	target->zoom_surface = NULL;
+	target->zoom = 1;
 	wld_destroy_surface(target->surface);
 	target->surface = surface;
 	target->current_buffer = NULL;
@@ -514,7 +543,7 @@ repaint_view(struct target *target, struct compositor_view *view,
 	pixman_region32_intersect(&buffer_damage, &view_damage, &buffer_region);
 
 	// what is already composited under a translucent surface's blur region is blurred before it is blended on
-	if (pixman_region32_not_empty(&view->surface->state.blur)) {
+	if (pixman_region32_not_empty(&view->surface->state.blur) && !accessibility_has(ACCESSIBILITY_REDUCE_TRANSPARENCY)) {
 		pixman_region32_t blur;
 
 		pixman_region32_init(&blur);
@@ -889,7 +918,9 @@ window_style_byte(int shift, uint32_t fallback)
 void
 compositor_apply_window_style(struct compositor_view *view)
 {
-	view->corner_radius = (window_style & WINDOW_STYLE_SQUARE) ? 0 : WINDOW_CORNER_RADIUS;
+	bool square = window_style & WINDOW_STYLE_SQUARE || (view->window && view->window->mode == WINDOW_MODE_FULLSCREEN);
+
+	view->corner_radius = square ? 0 : WINDOW_CORNER_RADIUS;
 	view->shadow = (window_style & WINDOW_STYLE_FLAT) ? 0 :
 	    window_style_byte(8, WINDOW_SHADOW_BLUR) + window_style_byte(16, WINDOW_SHADOW_OFFSET);
 }
@@ -943,20 +974,6 @@ schedule_updates(uint32_t screens)
 		screens = 0;
 		wl_list_for_each(screen, &swc.screens, link) screens |=
 		    screen_mask(screen);
-	}
-
-	/* when zoomed, force full screen damage since actual area differs from
-	 * world coords */
-	if (compositor.zoom != 1.0f) {
-		struct screen *screen;
-		wl_list_for_each(screen, &swc.screens, link)
-		{
-			pixman_region32_union_rect(
-			    &compositor.damage, &compositor.damage, screen->base.geometry.x,
-			    screen->base.geometry.y, screen->base.geometry.width,
-			    screen->base.geometry.height);
-			screens |= screen_mask(screen);
-		}
 	}
 
 	compositor.scheduled_updates |= screens;
@@ -1054,250 +1071,31 @@ swc_overlay_clear(void)
 EXPORT void
 swc_set_zoom(float level)
 {
-	if (level < 0.1f) {
-		level = 0.1f;
-	}
-	if (level > 10.0f) {
-		level = 10.0f;
-	}
+	struct pointer *pointer = swc.seat ? swc.seat->pointer : NULL;
+	bool was;
 
-	if (compositor.zoom != level) {
-		compositor.zoom = level;
-		if (level == 1.0f) {
-			if (compositor.zoom_buffer) {
-				wld_buffer_unreference(compositor.zoom_buffer);
-				compositor.zoom_buffer = NULL;
-			}
-		}
-		/* damage entire screen to force full repaint */
-		schedule_updates(-1);
+	level = level < 1 ? 1 : level > 10 ? 10 : level;
+	if (compositor.zoom == level)
+		return;
+	was = compositor.zoom != 1;
+	compositor.zoom = level;
+#ifndef ENABLE_DRM
+	if (was != (level != 1)) {
+		fb_hide_cursor(level != 1);
+		if (pointer)
+			pointer_refresh_cursor(pointer);
 	}
+#else
+	(void)was;
+	(void)pointer;
+#endif
+	schedule_updates(-1);
 }
 
 EXPORT float
 swc_get_zoom(void)
 {
 	return compositor.zoom;
-}
-
-static pixman_format_code_t
-wld_to_pixman_format(enum wld_format format)
-{
-	switch (format) {
-	case WLD_FORMAT_XRGB8888:
-		return PIXMAN_x8r8g8b8;
-	case WLD_FORMAT_ARGB8888:
-		return PIXMAN_a8r8g8b8;
-	default:
-		return PIXMAN_x8r8g8b8;
-	}
-}
-
-static struct wld_buffer *
-zoom_buffer_for_screen(struct screen *screen)
-{
-	uint32_t width = screen->base.geometry.width;
-	uint32_t height = screen->base.geometry.height;
-
-	if (compositor.zoom_buffer &&
-	    (compositor.zoom_buffer->width != width ||
-	     compositor.zoom_buffer->height != height ||
-	     compositor.zoom_buffer->format != WLD_FORMAT_ARGB8888)) {
-		wld_buffer_unreference(compositor.zoom_buffer);
-		compositor.zoom_buffer = NULL;
-	}
-
-	if (!compositor.zoom_buffer) {
-		compositor.zoom_buffer =
-		    wld_create_buffer(swc.shm->context, width, height,
-		                      WLD_FORMAT_ARGB8888, WLD_FLAG_MAP);
-		if (!compositor.zoom_buffer) {
-			return NULL;
-		}
-	}
-
-	wld_buffer_reference(compositor.zoom_buffer);
-	return compositor.zoom_buffer;
-}
-
-/* render zoomed view to shm      wallpaper unscaled, windows scaled */
-static struct wld_buffer *
-render_zoomed_to_shm(struct screen *screen, float zoom)
-{
-	uint32_t width = screen->base.geometry.width;
-	uint32_t height = screen->base.geometry.height;
-	int32_t screen_x = screen->base.geometry.x;
-	int32_t screen_y = screen->base.geometry.y;
-	int32_t cx = screen_x + width / 2;
-	int32_t cy = screen_y + height / 2;
-	struct compositor_view *view;
-	struct wld_buffer *buffer = zoom_buffer_for_screen(screen);
-	if (!buffer) {
-		return NULL;
-	}
-
-	if (!wld_set_target_buffer(swc.shm->renderer, buffer)) {
-		wld_buffer_unreference(buffer);
-		return NULL;
-	}
-
-	pixman_region32_t full;
-	pixman_region32_init_rect(&full, 0, 0, width, height);
-	wld_fill_region(swc.shm->renderer, DEFAULT_BG, &full);
-	pixman_region32_fini(&full);
-	wld_flush(swc.shm->renderer);
-
-	if (!wld_map(buffer)) {
-		wld_buffer_unreference(buffer);
-		return NULL;
-	}
-
-	pixman_image_t *dst_img = pixman_image_create_bits(
-	    wld_to_pixman_format(buffer->format), buffer->width, buffer->height,
-	    buffer->map, buffer->pitch);
-
-	if (!dst_img) {
-		wld_unmap(buffer);
-		wld_buffer_unreference(buffer);
-		return NULL;
-	}
-
-	/* render each view with scaling */
-	wl_list_for_each_reverse(view, &compositor.views, link)
-	{
-		struct wld_buffer *src = view->buffer;
-		const struct swc_rectangle *geom = &view->base.geometry;
-
-		if (!src) {
-			continue;
-		}
-
-		if (!(wld_capabilities(swc.shm->renderer, src) & WLD_CAPABILITY_READ)) {
-			src = view->base.buffer;
-		}
-		if (!src) {
-			continue;
-		}
-
-		/* maths     zoom position and size */
-		float zoomed_x, zoomed_y, zoomed_w, zoomed_h;
-		float border_out, border_in, total_border;
-
-		if (view->always_top) {
-			zoomed_x = geom->x - screen_x;
-			zoomed_y = geom->y - screen_y;
-			zoomed_w = geom->width;
-			zoomed_h = geom->height;
-
-			border_out = view->border.outwidth;
-			border_in = view->border.inwidth;
-		} else {
-			zoomed_x = (geom->x - cx) * zoom + width / 2.0f;
-			zoomed_y = (geom->y - cy) * zoom + height / 2.0f;
-			zoomed_w = geom->width * zoom;
-			zoomed_h = geom->height * zoom;
-
-			border_out = view->border.outwidth * zoom;
-			border_in = view->border.inwidth * zoom;
-		}
-
-		total_border = border_out + border_in;
-
-		if (zoomed_x + zoomed_w + total_border < 0 ||
-		    zoomed_x - total_border >= (int32_t)width ||
-		    zoomed_y + zoomed_h + total_border < 0 ||
-		    zoomed_y - total_border >= (int32_t)height) {
-			continue;
-		}
-
-		if (view->border.outwidth > 0 && border_out >= 1) {
-			int32_t bx = (int32_t)(zoomed_x - total_border);
-			int32_t by = (int32_t)(zoomed_y - total_border);
-			int32_t bw = (int32_t)(zoomed_w + 2 * total_border);
-			int32_t bh = (int32_t)(zoomed_h + 2 * total_border);
-			int32_t bo = (int32_t)border_out;
-
-			pixman_color_t color = {
-			    .red = ((view->border.outcolor >> 16) & 0xff) * 257,
-			    .green = ((view->border.outcolor >> 8) & 0xff) * 257,
-			    .blue = (view->border.outcolor & 0xff) * 257,
-			    .alpha = 0xffff};
-			pixman_image_t *fill = pixman_image_create_solid_fill(&color);
-			if (fill) {
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by, bw, bo);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by + bh - bo, bw, bo);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by + bo, bo, bh - 2 * bo);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx + bw - bo, by + bo, bo,
-				                         bh - 2 * bo);
-				pixman_image_unref(fill);
-			}
-		}
-
-		if (view->border.inwidth > 0 && border_in >= 1) {
-			int32_t bx = (int32_t)(zoomed_x - border_in);
-			int32_t by = (int32_t)(zoomed_y - border_in);
-			int32_t bw = (int32_t)(zoomed_w + 2 * border_in);
-			int32_t bh = (int32_t)(zoomed_h + 2 * border_in);
-			int32_t bi = (int32_t)border_in;
-
-			pixman_color_t color = {
-			    .red = ((view->border.incolor >> 16) & 0xff) * 257,
-			    .green = ((view->border.incolor >> 8) & 0xff) * 257,
-			    .blue = (view->border.incolor & 0xff) * 257,
-			    .alpha = 0xffff};
-			pixman_image_t *fill = pixman_image_create_solid_fill(&color);
-			if (fill) {
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by, bw, bi);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by + bh - bi, bw, bi);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx, by + bi, bi, bh - 2 * bi);
-				pixman_image_composite32(PIXMAN_OP_OVER, fill, NULL, dst_img, 0,
-				                         0, 0, 0, bx + bw - bi, by + bi, bi,
-				                         bh - 2 * bi);
-				pixman_image_unref(fill);
-			}
-		}
-
-		if (!wld_map(src)) {
-			continue;
-		}
-
-		pixman_image_t *src_img = pixman_image_create_bits(
-		    wld_to_pixman_format(src->format), src->width, src->height,
-		    src->map, src->pitch);
-
-		if (src_img) {
-			if (!view->always_top) {
-				pixman_transform_t transform;
-				pixman_transform_init_identity(&transform);
-				pixman_fixed_t scale = pixman_double_to_fixed(1.0 / zoom);
-				pixman_transform_scale(&transform, NULL, scale, scale);
-				pixman_image_set_transform(src_img, &transform);
-				pixman_image_set_filter(src_img, PIXMAN_FILTER_BILINEAR, NULL,
-				                        0);
-			}
-
-			pixman_image_composite32(PIXMAN_OP_OVER, src_img, NULL, dst_img, 0,
-			                         0, 0, 0, (int32_t)zoomed_x,
-			                         (int32_t)zoomed_y, (int32_t)(zoomed_w + 1),
-			                         (int32_t)(zoomed_h + 1));
-
-			pixman_image_unref(src_img);
-		}
-
-		wld_unmap(src);
-	}
-
-	pixman_image_unref(dst_img);
-	wld_unmap(buffer);
-
-	return buffer;
 }
 
 static bool
@@ -1404,6 +1202,26 @@ static const struct view_impl view_impl = {
     .move = move,
 };
 
+struct wl_list *
+compositor_views(void)
+{
+	return &compositor.views;
+}
+
+static void
+update_pointer_focus(void *data);
+
+static void
+stacking_changed(void)
+{
+	// a window that opens, closes or moves in the order under a pointer that rests changes what it is over
+	if (!compositor.focus_scheduled)
+		compositor.focus_scheduled = wl_event_loop_add_idle(swc.event_loop, update_pointer_focus, NULL) != NULL;
+#ifdef ENABLE_XWAYLAND
+	xwm_stacking_changed();
+#endif
+}
+
 static void
 restack_view_for_layer(struct compositor_view *view, bool raise)
 {
@@ -1450,6 +1268,7 @@ restack_view_for_layer(struct compositor_view *view, bool raise)
 	wl_list_remove(&view->link);
 	wl_list_insert(insert_after, &view->link);
 	subsurface_restack(view->surface);
+	stacking_changed();
 }
 
 static struct compositor_view *
@@ -1532,6 +1351,8 @@ modal_for_view(struct compositor_view *view)
 	if (!client || view->pd_level == 8)
 		return NULL;
 	wl_list_for_each(other, &compositor.views, link) {
+		if (other != view && other->window && other->visible && other->window->modal && other->parent == view)
+			return other;
 		if (other != view && other->window && other->visible && other->pd_level == 8 && view_client(other) == client)
 			return other;
 	}
@@ -1591,6 +1412,13 @@ raise_window(struct compositor_view *view)
 
 	view = window_view(view);
 	if (!view || !view->visible) {
+		return;
+	}
+	stacking_changed();
+	// a full screen window is above the bars and stays there
+	if (view->stack_layer > STACK_LAYER_NORMAL) {
+		compositor_view_set_stack_layer(view, view->stack_layer, true);
+		raise_children(view);
 		return;
 	}
 
@@ -1779,6 +1607,7 @@ swc_window_stack(struct swc_window *window, int32_t direction)
 	}
 
 	damage_views(view, other);
+	stacking_changed();
 }
 
 // the view stays with its role, but without the surface it has nothing to show
@@ -1943,6 +1772,7 @@ compositor_view_show(struct compositor_view *view)
 	}
 
 	view->visible = true;
+	stacking_changed();
 	view_update_screens(&view->base);
 
 	if (view->window) {
@@ -1978,6 +1808,7 @@ compositor_view_hide(struct compositor_view *view)
 
 	view_set_screens(&view->base, 0);
 	view->visible = false;
+	stacking_changed();
 
 	wl_list_for_each(other, &compositor.views, link)
 	{
@@ -2164,6 +1995,141 @@ calculate_damage(void)
 	pixman_region32_fini(&surface_opaque);
 }
 
+// the pointer is over the same spot of the screen zoomed or not, so moving it to an edge shows what is there
+static void
+zoom_offset(struct screen *screen, int32_t *x, int32_t *y)
+{
+	const struct swc_rectangle *geom = &screen->base.geometry;
+	struct pointer *pointer = swc.seat->pointer;
+
+	*x = (int32_t)lround((wl_fixed_to_double(pointer->x) - geom->x) * (compositor.zoom - 1));
+	*y = (int32_t)lround((wl_fixed_to_double(pointer->y) - geom->y) * (compositor.zoom - 1));
+}
+
+static bool
+pointer_on_screen(struct screen *screen)
+{
+	return swc.seat && swc.seat->pointer &&
+	       rectangle_contains_point(&screen->base.geometry, wl_fixed_to_int(swc.seat->pointer->x),
+	                                wl_fixed_to_int(swc.seat->pointer->y));
+}
+
+// a region of the screen as the zoomed picture shows it, with the pixels mixed at its edges
+static void
+zoom_region(pixman_region32_t *out, pixman_region32_t *in, float zoom, int32_t x, int32_t y,
+            const struct swc_rectangle *geom)
+{
+	int count;
+	pixman_box32_t *boxes = pixman_region32_rectangles(in, &count);
+
+	for (int i = 0; i < count; i++) {
+		int32_t x1 = (int32_t)floorf(boxes[i].x1 * zoom) - x - 1, x2 = (int32_t)ceilf(boxes[i].x2 * zoom) - x + 1;
+		int32_t y1 = (int32_t)floorf(boxes[i].y1 * zoom) - y - 1, y2 = (int32_t)ceilf(boxes[i].y2 * zoom) - y + 1;
+
+		pixman_region32_union_rect(out, out, x1, y1, x2 - x1, y2 - y1);
+	}
+	pixman_region32_intersect_rect(out, out, 0, 0, geom->width, geom->height);
+}
+
+#ifndef ENABLE_DRM
+// the cursor magnified with the rest, clipped to what is being drawn
+static void
+zoom_draw_cursor(struct target *target, struct screen *screen, pixman_region32_t *paint)
+{
+	const struct swc_rectangle *c = &target->zoom_cursor;
+	pixman_region32_t region;
+
+	if (c->width == 0)
+		return;
+	pixman_region32_init(&region);
+	pixman_region32_intersect_rect(&region, paint, c->x, c->y, c->width, c->height);
+	if (pixman_region32_not_empty(&region))
+		wld_draw_scaled(swc.backend->renderer, swc.seat->pointer->cursor.buffer, target->zoom, -c->x, -c->y,
+		                &region, true);
+	pixman_region32_fini(&region);
+}
+
+static void
+zoom_place_cursor(struct target *target, struct screen *screen)
+{
+	struct pointer *pointer = swc.seat->pointer;
+	struct view *view = &pointer->cursor.view;
+
+	target->zoom_cursor = (struct swc_rectangle){ 0 };
+	if (!view->buffer)
+		return;
+	target->zoom_cursor.x = (int32_t)lroundf((view->geometry.x - screen->base.geometry.x) * target->zoom) - target->zoom_x;
+	target->zoom_cursor.y = (int32_t)lroundf((view->geometry.y - screen->base.geometry.y) * target->zoom) - target->zoom_y;
+	target->zoom_cursor.width = (uint32_t)ceilf(pointer->cursor.buffer->width * target->zoom);
+	target->zoom_cursor.height = (uint32_t)ceilf(pointer->cursor.buffer->height * target->zoom);
+}
+#endif
+
+// draws the magnified picture of a screen that was just composited and turns damage into what changed on the
+// display. False when the display shows the screen as it is
+static bool
+target_zoom(struct target *target, struct screen *screen, pixman_region32_t *damage)
+{
+	const struct swc_rectangle *geom = &screen->base.geometry;
+	struct wld_buffer *world;
+	pixman_region32_t *paint;
+	int32_t x, y;
+	bool drawn;
+
+	if (compositor.zoom == 1 || !pointer_on_screen(screen))
+		goto unzoomed;
+	if (!target->zoom_surface && !(target->zoom_surface = screen_surface(screen)))
+		goto failed;
+
+	zoom_offset(screen, &x, &y);
+	pixman_region32_clear(damage);
+	if (target->zoom != compositor.zoom || target->zoom_x != x || target->zoom_y != y)
+		pixman_region32_union_rect(damage, damage, 0, 0, geom->width, geom->height);
+	else
+		zoom_region(damage, &target->zoom_damage, target->zoom, x, y, geom);
+#ifndef ENABLE_DRM
+	pixman_region32_union_rect(damage, damage, target->zoom_cursor.x, target->zoom_cursor.y,
+	                           target->zoom_cursor.width, target->zoom_cursor.height);
+#endif
+	target->zoom = compositor.zoom;
+	target->zoom_x = x, target->zoom_y = y;
+#ifndef ENABLE_DRM
+	zoom_place_cursor(target, screen);
+	pixman_region32_union_rect(damage, damage, target->zoom_cursor.x, target->zoom_cursor.y,
+	                           target->zoom_cursor.width, target->zoom_cursor.height);
+#endif
+	pixman_region32_intersect_rect(damage, damage, 0, 0, geom->width, geom->height);
+	pixman_region32_clear(&target->zoom_damage);
+
+	// the composite is only read from, so it is free again once the magnified one is drawn
+	world = wld_surface_take(target->surface);
+	paint = wld_surface_damage(target->zoom_surface, damage);
+	drawn = world && paint && wld_set_target_surface(swc.backend->renderer, target->zoom_surface) &&
+	        wld_draw_scaled(swc.backend->renderer, world, target->zoom, x, y, paint, false);
+#ifndef ENABLE_DRM
+	if (drawn)
+		zoom_draw_cursor(target, screen, paint);
+#endif
+	wld_flush(swc.backend->renderer);
+	if (world)
+		wld_surface_release(target->surface, world);
+	if (drawn)
+		return true;
+failed:
+	fprintf(stderr, "neuswc: the renderer cannot zoom the screen\n");
+	swc_set_zoom(1);
+	compositor_damage_all();
+
+unzoomed:
+	// the first frame after a zoom is a whole one
+	if (target->zoom != 1)
+		pixman_region32_union_rect(damage, damage, 0, 0, geom->width, geom->height);
+	target->zoom = 1;
+	target->zoom_cursor = (struct swc_rectangle){ 0 };
+	pixman_region32_clear(&target->zoom_damage);
+	return false;
+}
+
 static void
 update_screen(struct screen *screen)
 {
@@ -2186,6 +2152,8 @@ update_screen(struct screen *screen)
 	pixman_region32_intersect_rect(&damage, &compositor.damage, geom->x,
 	                               geom->y, geom->width, geom->height);
 	pixman_region32_translate(&damage, -geom->x, -geom->y);
+	if (compositor.zoom != 1 || target->zoom != 1)
+		pixman_region32_union(&target->zoom_damage, &target->zoom_damage, &damage);
 	total_damage = wld_surface_damage(target->surface, &damage);
 
 	/* Don't repaint the screen if it is waiting for a page flip. */
@@ -2194,58 +2162,37 @@ update_screen(struct screen *screen)
 		return;
 	}
 
-	/* check if zoom */
-	if (compositor.zoom != 1.0f) {
-		pixman_region32_fini(&damage);
+	pixman_region32_t base_damage;
+	pixman_region32_copy(&damage, total_damage);
+	pixman_region32_translate(&damage, geom->x, geom->y);
+	pixman_region32_init(&base_damage);
+	pixman_region32_subtract(&base_damage, &damage, &compositor.opaque);
+	static int trace = -1;
+	if (trace < 0)
+		trace = getenv("ARGON_GFX_TRACE") != NULL;
+	if (trace)
+		fprintf(stderr, "ARGON-GL repaint\n");
+	renderer_repaint(target, &damage, &base_damage, &compositor.views,
+	                 screen);
+	if (trace)
+		fprintf(stderr, "ARGON-GL repainted\n");
+	pixman_region32_fini(&damage);
+	pixman_region32_fini(&base_damage);
 
-		struct wld_buffer *zoomed =
-		    render_zoomed_to_shm(screen, compositor.zoom);
-		if (!zoomed) {
-			return;
-		}
+	pixman_region32_t frame;
+	struct wld_surface *shown = target->surface;
 
-		pixman_region32_t full;
-		pixman_region32_init_rect(&full, 0, 0, geom->width, geom->height);
-		wld_set_target_surface(swc.backend->renderer, target->surface);
-		wld_copy_region(swc.backend->renderer, zoomed, 0, 0, &full);
-		wld_flush(swc.backend->renderer);
-		pixman_region32_fini(&full);
-
-		wld_buffer_unreference(zoomed);
-	} else {
-		pixman_region32_t base_damage;
-		pixman_region32_copy(&damage, total_damage);
-		pixman_region32_translate(&damage, geom->x, geom->y);
-		pixman_region32_init(&base_damage);
-		pixman_region32_subtract(&base_damage, &damage, &compositor.opaque);
-		static int trace = -1;
-		if (trace < 0)
-			trace = getenv("ARGON_GFX_TRACE") != NULL;
-		if (trace)
-			fprintf(stderr, "ARGON-GL repaint\n");
-		renderer_repaint(target, &damage, &base_damage, &compositor.views,
-		                 screen);
-		if (trace)
-			fprintf(stderr, "ARGON-GL repainted\n");
-		pixman_region32_fini(&damage);
-		pixman_region32_fini(&base_damage);
-	}
-
+	// the scanout copy only needs what changed this frame
+	pixman_region32_init(&frame);
+	pixman_region32_intersect_rect(&frame, &compositor.damage, geom->x, geom->y, geom->width, geom->height);
+	pixman_region32_translate(&frame, -geom->x, -geom->y);
+	if ((compositor.zoom != 1 || target->zoom != 1) && target_zoom(target, screen, &frame))
+		shown = target->zoom_surface;
 #ifndef ENABLE_DRM
-	// the scanout copy only needs what changed this frame, the zoomed path redraws everything
-	if (compositor.zoom != 1.0f) {
-		fb_set_damage(NULL);
-	} else {
-		pixman_region32_t frame;
-
-		pixman_region32_init(&frame);
-		pixman_region32_intersect_rect(&frame, &compositor.damage, geom->x, geom->y, geom->width, geom->height);
-		pixman_region32_translate(&frame, -geom->x, -geom->y);
-		fb_set_damage(&frame);
-		pixman_region32_fini(&frame);
-	}
+	fb_set_damage(&frame);
 #endif
-	switch (target_swap_buffers(target)) {
+	pixman_region32_fini(&frame);
+	switch (target_swap_buffers(target, shown)) {
 	case -EACCES:
 		/* If we get an EACCES, it is because this session is being deactivated,
 		 * but we haven't yet received the deactivate signal from swc-launch. */
@@ -2306,10 +2253,59 @@ strip_at(int32_t x, int32_t y)
 	return NULL;
 }
 
+// how far outside a framed window its resize edges reach, and how far a corner runs along them
+#define EDGE_WIDTH 6
+#define CORNER_LENGTH 16
+
+// the window with a title strip whose outside edge is under the point, and which edges those are.
+// its client has no part in the frame, so resizing by the edges is done here
+static struct compositor_view *
+edge_at(int32_t x, int32_t y, uint32_t *edges)
+{
+	struct compositor_view *view;
+
+	wl_list_for_each(view, &compositor.views, link) {
+		const struct swc_rectangle *g = &view->base.geometry;
+		struct window *window = view->window;
+		int32_t strip = window ? (int32_t)window->frame.height : 0;
+		int32_t left = g->x, top = g->y - strip, right = g->x + (int32_t)g->width, bottom = g->y + (int32_t)g->height;
+
+		if (!view->visible)
+			continue;
+		if (x >= left && x < right && y >= top && y < bottom)
+			return NULL;
+		if (!strip || window->mode != WINDOW_MODE_STACKED || x < left - EDGE_WIDTH || x >= right + EDGE_WIDTH ||
+		    y < top - EDGE_WIDTH || y >= bottom + EDGE_WIDTH)
+			continue;
+
+		bool wide = !window->base.max_width || window->base.max_width > window->base.min_width;
+		bool high = !window->base.max_height || window->base.max_height > window->base.min_height;
+
+		*edges = 0;
+		if (wide)
+			*edges |= x < left + CORNER_LENGTH ? SWC_WINDOW_EDGE_LEFT : x >= right - CORNER_LENGTH ? SWC_WINDOW_EDGE_RIGHT : 0;
+		if (high)
+			*edges |= y < top + CORNER_LENGTH ? SWC_WINDOW_EDGE_TOP : y >= bottom - CORNER_LENGTH ? SWC_WINDOW_EDGE_BOTTOM : 0;
+		return *edges ? view : NULL;
+	}
+	return NULL;
+}
+
+static void
+update_pointer_focus(void *data)
+{
+	(void)data;
+	compositor.focus_scheduled = false;
+	if (swc.seat && swc.seat->pointer)
+		handle_motion(&pointer_handler, 0, swc.seat->pointer->x, swc.seat->pointer->y);
+}
+
 bool
 handle_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
               wl_fixed_t fy)
 {
+	static uint32_t shown_edges;
+	uint32_t edges = 0;
 	int32_t x = wl_fixed_to_int(fx), y = wl_fixed_to_int(fy);
 
 	/* If buttons are pressed, don't change pointer focus. */
@@ -2317,10 +2313,16 @@ handle_motion(struct pointer_handler *handler, uint32_t time, wl_fixed_t fx,
 		return false;
 	}
 
-	// over a title strip no client has the pointer, the cursor stays the default one
-	struct compositor_view *view = strip_at(x, y) ? NULL : view_at(x, y);
+	// over a title strip or a resize edge no client has the pointer, the cursor is ours
+	struct compositor_view *edge = edge_at(x, y, &edges);
+	struct compositor_view *view = edge || strip_at(x, y) ? NULL : view_at(x, y);
 
+	if (edges != shown_edges && !edges)
+		pointer_set_edge_cursor(swc.seat->pointer, 0);
 	pointer_set_focus(swc.seat->pointer, view);
+	if (edges != shown_edges && edges)
+		pointer_set_edge_cursor(swc.seat->pointer, edges);
+	shown_edges = edges;
 
 	return false;
 }
@@ -2339,7 +2341,23 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 
 	int32_t x = wl_fixed_to_int(swc.seat->pointer->x);
 	int32_t y = wl_fixed_to_int(swc.seat->pointer->y);
-	struct compositor_view *strip = strip_at(x, y);
+	uint32_t edges = 0;
+	struct compositor_view *edge = edge_at(x, y, &edges);
+	struct compositor_view *strip = edge ? NULL : strip_at(x, y);
+
+#ifdef ENABLE_XWAYLAND
+	if (swc.seat->pointer->buttons.size == sizeof(*button))
+		xwm_press_outside(time);
+#endif
+
+	if (edge && button->press.value == 0x110) {
+		pointer_set_focus(swc.seat->pointer, NULL);
+		window_clicked(edge->window);
+		raise_window(edge);
+		button->handler = &pointer_handler;
+		window_begin_resize(edge->window, edges, button);
+		return false;
+	}
 
 	// a press on a title strip focuses and raises its window, then is a button or a move.
 	// the compositor owns the button first so a move hands its release back here and ends,
@@ -2350,6 +2368,8 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 		raise_window(strip);
 		button->handler = &pointer_handler;
 		pd_decoration_button(strip->window, button, x, y);
+		for (struct compositor_view *dialog = modal_for_view(strip); dialog; dialog = modal_for_view(dialog))
+			window_clicked(dialog->window);
 		return false;
 	}
 
@@ -2377,7 +2397,8 @@ handle_button(struct pointer_handler *handler, uint32_t time,
 	struct compositor_view *clicked = window_view(view);
 	struct compositor_view *modal = clicked ? modal_for_view(clicked) : NULL;
 
-	if (modal) {
+	// a dialog can have a dialog of its own
+	for (; modal; modal = modal_for_view(modal)) {
 		window_clicked(modal->window);
 		raise_window(modal);
 	}
@@ -2492,7 +2513,6 @@ compositor_initialize(void)
 	compositor.updating = false;
 	compositor.damage_all_after_update = false;
 	compositor.zoom = 1.0f;
-	compositor.zoom_buffer = NULL;
 	if (!decor_initialize()) {
 		return false;
 	}
@@ -2530,10 +2550,6 @@ compositor_finalize(void)
 {
 	compositor.initialized = false;
 
-	if (compositor.zoom_buffer) {
-		wld_buffer_unreference(compositor.zoom_buffer);
-		compositor.zoom_buffer = NULL;
-	}
 	decor_finalize();
 	pixman_region32_fini(&compositor.damage);
 	pixman_region32_fini(&compositor.opaque);
@@ -2553,10 +2569,6 @@ compositor_get_buffer(struct screen *screen)
 struct wld_buffer *
 compositor_render_to_shm(struct screen *screen)
 {
-	if (compositor.zoom != 1.0f) {
-		return render_zoomed_to_shm(screen, compositor.zoom);
-	}
-
 	uint32_t width = screen->base.geometry.width;
 	uint32_t height = screen->base.geometry.height;
 	struct wld_buffer *buffer;

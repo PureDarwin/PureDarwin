@@ -38,6 +38,32 @@ static struct {
 	uint32_t last_width, last_height;
 } fb_damage;
 
+// a zoomed screen has the cursor in its picture, magnified like the rest
+static bool fb_cursor_hidden;
+
+void
+fb_hide_cursor(bool hide)
+{
+	fb_cursor_hidden = hide;
+}
+
+#ifdef ENABLE_DARWIN_FB
+// QEMU moves the host's pointer to each position reported for a hardware cursor. With a relative mouse
+// that is motion again, so the cursor jumps. Without an image it locks the pointer to its window instead
+static bool fb_cursor_relative;
+
+bool
+fb_set_cursor_relative(bool relative)
+{
+	relative = relative && framebuffer_is_virtio_gpu();
+	if (relative == fb_cursor_relative)
+		return false;
+	fb_cursor_relative = relative;
+	return true;
+}
+
+#endif
+
 #ifdef PD_VIRTIO_CURSOR
 static pd_virgl_conn *fb_cursor_connection;
 static bool fb_cursor_image_active;
@@ -61,7 +87,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 
 	if (!fb_cursor_connection)
 		return false;
-	if (!buffer) {
+	if (!buffer || fb_cursor_hidden) {
 		result = pd_virgl_set_cursor(fb_cursor_connection, NULL, 0, 0, 0, 0);
 		if (result != 0)
 			goto failure;
@@ -72,7 +98,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 	}
 
 	cursor = buffer;
-	if (hotspot_x < 0 || hotspot_y < 0 || hotspot_x >= 64 || hotspot_y >= 64 ||
+	if (fb_cursor_relative || hotspot_x < 0 || hotspot_y < 0 || hotspot_x >= 64 || hotspot_y >= 64 ||
 	    cursor->width == 0 || cursor->height == 0 ||
 	    cursor->width > 64 || cursor->height > 64 ||
 	    cursor->pitch < cursor->width * 4 ||
@@ -92,8 +118,9 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		return false;
 	}
 	memset(fb_cursor_image, 0, sizeof(fb_cursor_image));
+	// rows as wide as the image, which is how the device reads them
 	for (unsigned y = 0; y < cursor->height; y++) {
-		memcpy(fb_cursor_image + (size_t)y * 64 * 4,
+		memcpy(fb_cursor_image + (size_t)y * cursor->width * 4,
 		       (uint8_t *)cursor->map + (size_t)y * cursor->pitch,
 		       (size_t)cursor->width * 4);
 	}
@@ -197,7 +224,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		fb_cursor_give_up();
 		return false;
 	}
-	if (!buffer) {
+	if (!buffer || fb_cursor_hidden) {
 		if (fb_cursor_has_image && !framebuffer_cursor_image(NULL, 0, 0)) {
 			fb_cursor_give_up();
 			return false;
@@ -206,7 +233,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		return true;
 	}
 	// too large for the presenter: this image is drawn in software, a later one may fit
-	if (buffer->width == 0 || buffer->height == 0 || buffer->width > FB_CURSOR_MAX ||
+	if (fb_cursor_relative || buffer->width == 0 || buffer->height == 0 || buffer->width > FB_CURSOR_MAX ||
 	    buffer->height > FB_CURSOR_MAX || buffer->pitch < buffer->width * 4 ||
 	    !wld_map(buffer)) {
 		if (fb_cursor_has_image)
@@ -754,6 +781,9 @@ fb_set_mode(uint32_t mode_id)
 		gpu.flip = false;
 		gpu_try_flip_pair();
 	}
+	// the composite is a new GPU resource at the new size, the next present points the display at it
+	else if (gpu.direct)
+		gpu.direct = gpu.direct_tried = false;
 #endif
 	pixels = calloc(swc_fb.height, (size_t)swc_fb.width * sizeof(*pixels));
 	if (!pixels)
@@ -1239,7 +1269,7 @@ fb_present_extra(int i, struct wld_buffer *buffer, int32_t origin_x, int32_t ori
 
 	if (!buffer || !extra[i].pixels)
 		return false;
-	if (pointer && pointer->cursor.view.buffer) {
+	if (pointer && pointer->cursor.view.buffer && !fb_cursor_hidden) {
 		cursor = pointer->cursor.buffer;
 		cursor_x = pointer->cursor.view.geometry.x - origin_x;
 		cursor_y = pointer->cursor.view.geometry.y - origin_y;
@@ -1317,7 +1347,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 	#ifdef __PUREDARWIN__
 	if (gpu.active) {
 		if (!buffer) return false;
-		if (pointer && pointer->cursor.view.buffer) {
+		if (pointer && pointer->cursor.view.buffer && !fb_cursor_hidden) {
 			cursor = pointer->cursor.buffer;
 			cursor_x = pointer->cursor.view.geometry.x - origin_x;
 			cursor_y = pointer->cursor.view.geometry.y - origin_y;
@@ -1333,7 +1363,7 @@ fb_present(struct wld_buffer *buffer, int32_t origin_x, int32_t origin_y)
 	if (!buffer || !wld_map(buffer)) {
 		return false;
 	}
-	if (pointer && pointer->cursor.view.buffer) {
+	if (pointer && pointer->cursor.view.buffer && !fb_cursor_hidden) {
 		cursor = pointer->cursor.buffer;
 		cursor_x = pointer->cursor.view.geometry.x - origin_x;
 		cursor_y = pointer->cursor.view.geometry.y - origin_y;

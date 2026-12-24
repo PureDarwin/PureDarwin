@@ -86,8 +86,8 @@ rectangle_contains_point(const struct swc_rectangle *rectangle,
                          int32_t x,
                          int32_t y)
 {
-	return x > rectangle->x && x < rectangle->x + rectangle->width &&
-	       y > rectangle->y && y < rectangle->y + rectangle->height;
+	return x >= rectangle->x && x < rectangle->x + (int32_t)rectangle->width &&
+	       y >= rectangle->y && y < rectangle->y + (int32_t)rectangle->height;
 }
 
 static inline bool

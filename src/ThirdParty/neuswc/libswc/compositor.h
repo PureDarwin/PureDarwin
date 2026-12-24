@@ -191,6 +191,10 @@ compositor_get_buffer(struct screen *screen);
 struct wld_buffer *
 compositor_render_to_shm(struct screen *screen);
 
+// every view, the topmost first
+struct wl_list *
+compositor_views(void);
+
 void
 raise_window(struct compositor_view *view);
 void

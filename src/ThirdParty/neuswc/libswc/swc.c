@@ -22,6 +22,7 @@
  */
 
 #include "swc.h"
+#include "accessibility.h"
 #include "bindings.h"
 #include "compositor.h"
 #include "data_device_manager.h"
@@ -59,6 +60,7 @@
 #include "xdg_shell.h"
 #ifdef ENABLE_XWAYLAND
 #include "xserver.h"
+#include "xwayland_shell.h"
 #endif
 
 #include <fcntl.h>
@@ -98,6 +100,7 @@ setup_compositor(void)
 	wl_list_insert(&swc.seat->pointer->handlers, &screens_pointer_handler.link);
 	// pointer entry no longer focuses a window, a click does (see window_clicked)
 
+	accessibility_initialize();
 	screens_update_pointer_region();
 }
 
@@ -314,10 +317,11 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 	}
 
 #ifdef ENABLE_XWAYLAND
-	if (!xserver_initialize()) {
-		ERROR("Could not initialize xwayland\n");
-		goto error16;
-	}
+	// the desktop works without X11 programs
+	if (!xserver_initialize())
+		WARNING("X11 programs will not run\n");
+	else if (!xwayland_shell_create(display))
+		WARNING("Could not create the Xwayland shell global\n");
 #endif
 
 	swc.select_manager = select_manager_create(display);
@@ -344,9 +348,6 @@ swc_initialize(struct wl_display *display, struct wl_event_loop *event_loop,
 
 error17:
 	wl_global_destroy(swc.select_manager);
-#ifdef ENABLE_XWAYLAND
-error16:
-#endif
 	wl_global_destroy(swc.snap_manager);
 error15:
 	wl_global_destroy(swc.panel_manager);

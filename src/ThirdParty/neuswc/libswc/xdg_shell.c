@@ -505,7 +505,7 @@ set_minimized(struct wl_client *client, struct wl_resource *resource)
 {
 	struct xdg_toplevel *toplevel = wl_resource_get_user_data(resource);
 
-	swc_window_hide(&toplevel->window.base);
+	window_set_minimized(&toplevel->window, true);
 }
 
 static const struct xdg_toplevel_interface toplevel_impl;

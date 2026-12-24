@@ -95,6 +95,12 @@ clamp_window_size(const struct window *window, uint32_t *width,
 	    clamp_dimension(*width, window->base.min_width, window->base.max_width);
 	*height = clamp_dimension(*height, window->base.min_height,
 	                          window->base.max_height);
+	if (window->mode != WINDOW_MODE_STACKED)
+		return;
+	if (window->step.width > 1 && *width > window->step.base_width)
+		*width -= (*width - window->step.base_width) % window->step.width;
+	if (window->step.height > 1 && *height > window->step.base_height)
+		*height -= (*height - window->step.base_height) % window->step.height;
 }
 
 static void
@@ -127,13 +133,60 @@ window_clicked(struct window *window)
 {
 	if (window && window->handler->entered)
 		window->handler->entered(window->handler_data);
+	if (window)
+		pd_decoration_window_pressed(window);
 }
 
-static void
+void
+window_set_minimized(struct window *window, bool minimized)
+{
+	if (window->minimized == minimized)
+		return;
+	window->minimized = minimized;
+	if (minimized)
+		compositor_view_hide(window->view);
+	else
+		compositor_view_show(window->view);
+	if (window->impl->minimized)
+		window->impl->minimized(window, minimized);
+	if (window->handler->minimized)
+		window->handler->minimized(window->handler_data, minimized);
+	pd_decoration_window_changed(window);
+}
+
+void
+window_activate(struct window *window)
+{
+	window_set_minimized(window, false);
+	window_clicked(window);
+	raise_window(window->view);
+}
+
+void
+window_set_icon(struct window *window, const uint32_t *argb, uint32_t width, uint32_t height)
+{
+	size_t size = (size_t)width * height * sizeof(*argb);
+	uint32_t *data = malloc(size);
+
+	if (!data)
+		return;
+	memcpy(data, argb, size);
+	free(window->icon.data);
+	window->icon.data = data;
+	window->icon.width = width;
+	window->icon.height = height;
+	pd_decoration_window_icon(window);
+}
+
+static bool
 begin_interaction(struct window_pointer_interaction *interaction,
                   struct button *button)
 {
 	if (button) {
+		// a second one would keep the handler of the first, which can go away before the release
+		if (button->taken || !button->handler)
+			return false;
+		button->taken = true;
 		/* Store the serial of the button press so we are able to cancel the
 		 * interaction if the window changes from stacked mode. */
 		interaction->serial = button->press.serial;
@@ -145,6 +198,7 @@ begin_interaction(struct window_pointer_interaction *interaction,
 
 	interaction->active = true;
 	wl_list_insert(&swc.seat->pointer->handlers, &interaction->handler.link);
+	return true;
 }
 
 static void
@@ -304,6 +358,8 @@ swc_window_set_fullscreen(struct swc_window *base, struct swc_screen *screen)
 		window->impl->set_mode(window, WINDOW_MODE_FULLSCREEN);
 	}
 	window->mode = WINDOW_MODE_FULLSCREEN;
+	compositor_apply_window_style(window->view);
+	pd_decoration_window_fullscreen(window);
 	swc_window_set_geometry(base, &screen->geometry);
 }
 
@@ -320,6 +376,8 @@ swc_window_unset_fullscreen(struct swc_window *base)
 		window->impl->set_mode(window, window->prev.mode);
 	}
 	window->mode = window->prev.mode;
+	compositor_apply_window_style(window->view);
+	pd_decoration_window_fullscreen(window);
 	swc_window_set_geometry(base, &window->prev.geom);
 }
 
@@ -616,6 +674,13 @@ window_initialize(struct window *window, const struct window_impl *impl,
 	window->base.max_height = 0;
 	window->managed = false;
 	window->frame.wanted = false;
+	window->frame.listed = false;
+	window->base.no_focus = false;
+	window->minimized = false;
+	window->modal = false;
+	window->pid = 0;
+	memset(&window->step, 0, sizeof(window->step));
+	memset(&window->icon, 0, sizeof(window->icon));
 	window->frame.height = 0;
 	window->frame.zoomed = false;
 	window->mode = WINDOW_MODE_STACKED;
@@ -655,6 +720,7 @@ window_finalize(struct window *window)
 	compositor_view_destroy(window->view);
 	free(window->base.title);
 	free(window->base.app_id);
+	free(window->icon.data);
 }
 
 void
@@ -703,6 +769,7 @@ window_set_app_id(struct window *window, const char *app_id)
 	if (window->handler->app_id_changed) {
 		window->handler->app_id_changed(window->handler_data);
 	}
+	pd_decoration_window_changed(window);
 }
 
 void
@@ -739,7 +806,8 @@ window_begin_move(struct window *window, struct button *button)
 	int32_t px = wl_fixed_to_int(swc.seat->pointer->x),
 	        py = wl_fixed_to_int(swc.seat->pointer->y);
 
-	begin_interaction(&window->move.interaction, button);
+	if (!begin_interaction(&window->move.interaction, button))
+		return;
 	window->move.last_time = 0;
 	window->resize.settling = false;
 	window->move.offset.x = geometry->x - px;
@@ -763,7 +831,8 @@ window_begin_resize(struct window *window, uint32_t edges,
 	int32_t px = wl_fixed_to_int(swc.seat->pointer->x),
 	        py = wl_fixed_to_int(swc.seat->pointer->y);
 
-	begin_interaction(&window->resize.interaction, button);
+	if (!begin_interaction(&window->resize.interaction, button))
+		return;
 	window->resize.last_time = 0;
 	window->resize.settling = false;
 
