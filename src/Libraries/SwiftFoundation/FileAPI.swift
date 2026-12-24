@@ -25,6 +25,20 @@ extension String {
 		self = s
 	}
 
+	// up to the NUL, which for the wide encodings is a whole zero code unit, nil when the bytes are not in the encoding
+	public init?(cString: UnsafePointer<CChar>, encoding enc: String.Encoding) {
+		let raw = UnsafeRawPointer(cString)
+		var length = 0
+		switch enc {
+		case .utf16, .unicode, .utf16BigEndian, .utf16LittleEndian:
+			while raw.loadUnaligned(fromByteOffset: length, as: UInt16.self) != 0 { length += 2 }
+		case .utf32, .utf32BigEndian, .utf32LittleEndian:
+			while raw.loadUnaligned(fromByteOffset: length, as: UInt32.self) != 0 { length += 4 }
+		default: length = strlen(cString)
+		}
+		self.init(bytes: UnsafeRawBufferPointer(start: raw, count: length), encoding: enc)
+	}
+
 	public init(utf16CodeUnits: UnsafePointer<unichar>, count: Int) {
 		self = String(decoding: UnsafeBufferPointer(start: utf16CodeUnits, count: count), as: UTF16.self)
 	}
