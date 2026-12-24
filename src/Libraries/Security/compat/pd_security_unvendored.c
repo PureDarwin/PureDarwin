@@ -570,6 +570,13 @@ SecTrustSettingsCopyCertificates(SecTrustSettingsDomain domain,
     return errSecSuccess;
 }
 
+// the roots the system trusts, Unity hands them to its own TLS code
+OSStatus
+SecTrustCopyAnchorCertificates(CFArrayRef *anchors)
+{
+	return SecTrustSettingsCopyCertificates(kSecTrustSettingsDomainSystem, anchors);
+}
+
 OSStatus
 SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat,
               SecItemImportExportFlags flags, const void *keyParams,

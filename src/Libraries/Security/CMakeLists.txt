@@ -64,6 +64,7 @@ _sec_farm_dir(os
 add_darwin_shared_library(Security
     MACOSX_VERSION_MIN 26.5
     INSTALL_NAME /System/Library/Frameworks/Security.framework/Versions/A/Security)
+target_link_options(Security PRIVATE "SHELL:-compatibility_version 1" "SHELL:-current_version 1")
 
 # Apple ships these but PureDarwin does not build them:
 #   SecCertificatePath.c, so_01_serverencryption.c, and iOSforOSX-SecAttr.c

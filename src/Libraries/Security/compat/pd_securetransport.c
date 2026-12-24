@@ -285,6 +285,12 @@ OSStatus SSLSetPeerDomainName(SSLContextRef context, const char *peerName, size_
     return noErr;
 }
 
+// the peer's name for resuming a session. Every handshake here is a full one, so there is nothing to look up with it
+OSStatus SSLSetPeerID(SSLContextRef context, const void *peerID, size_t peerIDLen)
+{
+    return context == NULL || context->state != kSSLIdle || (peerID == NULL && peerIDLen > 0) ? errSecParam : noErr;
+}
+
 OSStatus SSLSetSessionOption(SSLContextRef context, SSLSessionOption option, Boolean value)
 {
     if (context == NULL)

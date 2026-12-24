@@ -22,8 +22,10 @@ const CFStringRef kSecPaddingKey = CFSTR("Padding");
 const CFStringRef kSecPaddingPKCS1Key = CFSTR("PKCS1");
 const CFStringRef kSecACLAuthorizationDecrypt = CFSTR("ACLAuthorizationDecrypt");
 const CFStringRef kSecAttrAccess = CFSTR("acss");
-const CFStringRef kSecOIDX509V1ValidityNotBefore = CFSTR("2.16.840.1.113741.2.1.1.1.5");
-const CFStringRef kSecOIDX509V1ValidityNotAfter = CFSTR("2.16.840.1.113741.2.1.1.1.6");
+const CFStringRef kSecOIDX509V1ValidityNotBefore = CFSTR("2.16.840.1.113741.2.1.1.1.6");
+const CFStringRef kSecOIDX509V1ValidityNotAfter = CFSTR("2.16.840.1.113741.2.1.1.1.7");
+const CFStringRef kSecOIDX509V1IssuerName = CFSTR("2.16.840.1.113741.2.1.1.1.5");
+const CFStringRef kSecOIDX509V1SubjectName = CFSTR("2.16.840.1.113741.2.1.1.1.8");
 
 extern CFAbsoluteTime SecCertificateNotValidBefore(SecCertificateRef certificate);
 extern CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate);
@@ -335,6 +337,10 @@ CFTypeRef SecTransformExecute(SecTransformRef transform, CFErrorRef *error)
 
     if (error)
         *error = NULL;
+    if (t == NULL) {
+        setParamError(error);
+        return NULL;
+    }
     if (kind != NULL && CFEqual(kind, CFSTR("group"))) {
         CFArrayRef members = CFDictionaryGetValue(t, kMembersAttr);
         CFArrayRef links = CFDictionaryGetValue(t, kLinksAttr);
@@ -703,4 +709,58 @@ SecTransformRef SecDecryptTransformCreate(SecKeyRef keyRef, CFErrorRef *error)
     if (error)
         *error = unimplemented();
     return NULL;
+}
+
+SecKeyRef SecTrustCopyPublicKey(SecTrustRef trust)
+{
+    return trust ? SecTrustCopyKey(trust) : NULL;
+}
+
+CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef allocator, SecCertificateRef certificate, CFErrorRef *error)
+{
+    if (error)
+        *error = NULL;
+    return certificate ? SecCertificateCopySubjectSummary(certificate) : NULL;
+}
+
+// the CSSM forms: a certificate from DER bytes works, handles into a CSSM module do not exist
+typedef struct { size_t length; uint8_t *data; } PDCSSMData;
+
+OSStatus SecCertificateCreateFromData(const PDCSSMData *data, uint32_t type, uint32_t encoding, SecCertificateRef *certificate)
+{
+    if (certificate == NULL || data == NULL || data->data == NULL)
+        return errSecParam;
+    CFDataRef der = CFDataCreate(NULL, data->data, (CFIndex)data->length);
+    *certificate = der ? SecCertificateCreateWithData(NULL, der) : NULL;
+    if (der)
+        CFRelease(der);
+    return *certificate ? errSecSuccess : errSecUnknownFormat;
+}
+
+OSStatus SecCertificateGetCLHandle(SecCertificateRef certificate, intptr_t *handle)
+{
+    if (handle)
+        *handle = 0;
+    return errSecUnimplemented;
+}
+
+OSStatus SecCertificateGetSubject(SecCertificateRef certificate, const void **subject)
+{
+    if (subject)
+        *subject = NULL;
+    return errSecUnimplemented;
+}
+
+OSStatus SecKeyGetCSPHandle(SecKeyRef key, intptr_t *handle)
+{
+    if (handle)
+        *handle = 0;
+    return errSecUnimplemented;
+}
+
+OSStatus SecIdentityCopyPreference(CFStringRef name, uint32_t keyUsage, CFArrayRef validIssuers, SecIdentityRef *identity)
+{
+    if (identity)
+        *identity = NULL;
+    return errSecItemNotFound;
 }
