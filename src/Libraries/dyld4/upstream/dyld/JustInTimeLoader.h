@@ -166,6 +166,7 @@ protected:
     ConstAuthPseudoDylib pd                             = nullptr;
     uint32_t             exportsTrieRuntimeOffset       = 0;
     uint32_t             exportsTrieSize                = 0;
+    uint64_t             vmExtent                       = 0;  // from mappedAddress to the end of the last segment
     SectionLocations     sectionLocations;
     AuthLoader           dependents[1];
     // DependentsKind[]: If allDepsAreNormal is false, then we have an array here too, with 1 entry per dependent

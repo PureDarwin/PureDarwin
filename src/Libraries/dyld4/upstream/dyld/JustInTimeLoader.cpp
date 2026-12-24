@@ -101,6 +101,10 @@ bool JustInTimeLoader::contains(RuntimeState& state, const void* addr, const voi
         }
     }
 
+    // Every lookup asks each image in turn, so skip the ones too far below without parsing load commands
+    if ( (uint64_t)addr - (uint64_t)this->mappedAddress >= this->vmExtent )
+        return false;
+
     __block bool         result     = false;
     const Header*        hdr         = (const Header*)this->mappedAddress;
     uint64_t             vmTextAddr = hdr->preferredLoadAddress();
@@ -1042,6 +1046,12 @@ JustInTimeLoader* JustInTimeLoader::make(RuntimeState& state, const MachOFile* m
     p->allDepsAreNormal     = allDepsAreNormal;
     p->padding              = 0;
     p->sliceOffset          = sliceOffset;
+
+    __block uint64_t        vmEnd        = 0;
+    hdr->forEachSegment(^(const Header::SegmentInfo& info, bool& stop) {
+        vmEnd = std::max(vmEnd, info.vmaddr + info.vmsize);
+    });
+    p->vmExtent             = vmEnd - hdr->preferredLoadAddress();
 
     if ( options.hasUUID ) {
         memcpy(p->uuid, uuid, sizeof(uuid_t));
