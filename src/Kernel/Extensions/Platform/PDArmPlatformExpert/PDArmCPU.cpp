@@ -540,6 +540,7 @@ PDArmCPU::signalCPU(IOCPU *target)
 bool
 PDArmCPU::startForCPU(unsigned int cpu, uint32_t phys_id, bool boot)
 {
+	const ml_topology_info_t *topo = ml_get_topology_info();
 	ml_processor_info_t info;
 	processor_t proc = NULL;
 	ipi_handler_t ipi = NULL;
@@ -569,8 +570,8 @@ PDArmCPU::startForCPU(unsigned int cpu, uint32_t phys_id, bool boot)
 	info.cpu_id = (cpu_id_t)this;
 	info.phys_id = phys_id;
 	info.log_id = cpu;
-	info.cluster_id = 0;
-	info.cluster_type = CLUSTER_TYPE_SMP;
+	info.cluster_id = topo != NULL ? topo->cpus[cpu].cluster_id : 0;
+	info.cluster_type = topo != NULL ? topo->cpus[cpu].cluster_type : CLUSTER_TYPE_SMP;
 	info.start_paddr = 0;
 
 	if (ml_processor_register(&info, &proc, &ipi, &pmi) != KERN_SUCCESS) {

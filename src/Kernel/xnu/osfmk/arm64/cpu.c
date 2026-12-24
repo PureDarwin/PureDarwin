@@ -1165,7 +1165,8 @@ cpu_init(void)
 		// the loader tags core types from the device tree: each core checks its own MIDR part number
 		{
 			uint32_t part = (uint32_t)(__builtin_arm_rsr64("MIDR_EL1") >> 4) & 0xfff;
-			int big = part == 0xd0b, little = part == 0xd05;	// Cortex-A76, Cortex-A55
+			int big = part == 0xd0b || part == 0xd4c;	// Cortex-A76, Cortex-X1C
+			int little = part == 0xd05 || part == 0xd4b;	// Cortex-A55, Cortex-A78C
 			int type = cdp->cpu_cluster_type;
 
 			// secondaries get here with interrupts off, where console printf panics

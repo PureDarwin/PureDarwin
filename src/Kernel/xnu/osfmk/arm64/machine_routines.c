@@ -1267,7 +1267,8 @@ ml_parse_cpu_topology(void)
 
 		// a kernel built without AMP keeps one cluster, whatever types the loader tagged
 #if __AMP__
-		int cluster_type = (int)ml_readprop(child, "cluster-type", 0);
+		// untagged cores count as P: the scheduler of an AMP kernel panics on an SMP cluster
+		int cluster_type = (int)ml_readprop(child, "cluster-type", 'P');
 #else
 		int cluster_type = 0;
 #endif

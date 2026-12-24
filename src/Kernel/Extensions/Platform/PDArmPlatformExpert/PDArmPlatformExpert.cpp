@@ -90,6 +90,8 @@ PDArmPlatformExpert::probe(IOService *provider, SInt32 *score)
 	return result;
 }
 
+static bool pd_e_cores_are_fast(void);
+
 bool
 PDArmPlatformExpert::start(IOService *provider)
 {
@@ -127,7 +129,7 @@ PDArmPlatformExpert::start(IOService *provider)
 	startQemuRTC();
 
 #if defined(__arm64__)
-	pd_perfcontrol_start();
+	pd_perfcontrol_start(pd_e_cores_are_fast());
 	PDSun60iDVFS_start();
 	PDQcomEPSS_start();
 	PE_halt_restart = pdArmHaltRestart;
@@ -447,6 +449,18 @@ pd_board_soc_name(IORegistryEntry *root)
 		if (pd_compat_has(c, socs[i].compatible)) return socs[i].name;
 	}
 	return NULL;
+}
+
+// the sc8280xp's A78Cs are close to its X1Cs, so its default work goes to the X1Cs first
+static bool
+pd_e_cores_are_fast(void)
+{
+	IORegistryEntry *root = IORegistryEntry::fromPath("/", gIODTPlane);
+	OSData *c = root != NULL ? OSDynamicCast(OSData, root->getProperty("pd,board-compatible")) : NULL;
+	bool fast = c != NULL && pd_compat_has(c, "qcom,sc8280xp");
+
+	OSSafeReleaseNULL(root);
+	return fast;
 }
 
 static size_t
