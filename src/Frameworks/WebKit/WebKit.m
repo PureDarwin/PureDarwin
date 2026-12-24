@@ -1,7 +1,14 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // WebKit's classes as views that load nothing, so apps that show web content in one window still start.
-// Navigation delegates are never called, the way a page that is still loading behaves
+// A page that is asked for fails to load and the navigation delegate hears so, which lets an app offer another way
 #import <WebKit/WebKit.h>
+
+// Foundation's cookie class has no header of its own yet
+@interface NSHTTPCookie : NSObject
+- (NSString *)name;
+- (NSString *)domain;
+- (NSString *)path;
+@end
 
 @implementation WKUserScript {
     NSString *_source;
@@ -88,19 +95,41 @@
 }
 @end
 
-@implementation WKWebViewConfiguration
-@synthesize userContentController = _userContentController;
+@implementation WKWebViewConfiguration {
+    NSMutableDictionary *_schemeHandlers;
+}
+@synthesize userContentController = _userContentController, processPool = _processPool, preferences = _preferences,
+    websiteDataStore = _websiteDataStore, defaultWebpagePreferences = _defaultWebpagePreferences,
+    applicationNameForUserAgent = _applicationNameForUserAgent, suppressesIncrementalRendering = _suppressesIncrementalRendering,
+    allowsAirPlayForMediaPlayback = _allowsAirPlayForMediaPlayback, upgradeKnownHostsToHTTPS = _upgradeKnownHostsToHTTPS,
+    limitsNavigationsToAppBoundDomains = _limitsNavigationsToAppBoundDomains,
+    mediaTypesRequiringUserActionForPlayback = _mediaTypesRequiringUserActionForPlayback,
+    userInterfaceDirectionPolicy = _userInterfaceDirectionPolicy;
 
 - (instancetype)init
 {
-    if ((self = [super init]))
+    if ((self = [super init])) {
         _userContentController = [WKUserContentController new];
+        _processPool = [WKProcessPool new];
+        _preferences = [WKPreferences new];
+        _websiteDataStore = [[WKWebsiteDataStore defaultDataStore] retain];
+        _defaultWebpagePreferences = [WKWebpagePreferences new];
+        _schemeHandlers = [NSMutableDictionary new];
+        _allowsAirPlayForMediaPlayback = YES;
+        _upgradeKnownHostsToHTTPS = YES;
+    }
     return self;
 }
 
 - (void)dealloc
 {
     [_userContentController release];
+    [_processPool release];
+    [_preferences release];
+    [_websiteDataStore release];
+    [_defaultWebpagePreferences release];
+    [_applicationNameForUserAgent release];
+    [_schemeHandlers release];
     [super dealloc];
 }
 
@@ -108,8 +137,34 @@
 {
     WKWebViewConfiguration *copy = [[WKWebViewConfiguration allocWithZone:zone] init];
 
+    // a copy shares the objects, only the page preferences are its own
     copy.userContentController = _userContentController;
+    copy.processPool = _processPool;
+    copy.preferences = _preferences;
+    copy.websiteDataStore = _websiteDataStore;
+    copy.defaultWebpagePreferences = _defaultWebpagePreferences;
+    copy.applicationNameForUserAgent = _applicationNameForUserAgent;
+    copy->_suppressesIncrementalRendering = _suppressesIncrementalRendering;
+    copy->_allowsAirPlayForMediaPlayback = _allowsAirPlayForMediaPlayback;
+    copy->_upgradeKnownHostsToHTTPS = _upgradeKnownHostsToHTTPS;
+    copy->_limitsNavigationsToAppBoundDomains = _limitsNavigationsToAppBoundDomains;
+    copy->_mediaTypesRequiringUserActionForPlayback = _mediaTypesRequiringUserActionForPlayback;
+    copy->_userInterfaceDirectionPolicy = _userInterfaceDirectionPolicy;
+    [copy->_schemeHandlers setDictionary:_schemeHandlers];
     return copy;
+}
+
+- (void)setURLSchemeHandler:(id)handler forURLScheme:(NSString *)scheme
+{
+    if (handler)
+        [_schemeHandlers setObject:handler forKey:[scheme lowercaseString]];
+    else
+        [_schemeHandlers removeObjectForKey:[scheme lowercaseString]];
+}
+
+- (id)urlSchemeHandlerForURLScheme:(NSString *)scheme
+{
+    return [_schemeHandlers objectForKey:[scheme lowercaseString]];
 }
 
 // keys apps set on the configuration and its preferences, accepted and ignored
@@ -128,14 +183,23 @@
 
 @implementation WKWebView {
     WKWebViewConfiguration *_configuration;
+    NSURL *_URL;
+    WKNavigation *_navigation;
 }
 @synthesize navigationDelegate = _navigationDelegate;
 @synthesize UIDelegate = _UIDelegate;
+@synthesize customUserAgent = _customUserAgent, allowsBackForwardNavigationGestures = _allowsBackForwardNavigationGestures,
+    allowsLinkPreview = _allowsLinkPreview, allowsMagnification = _allowsMagnification, magnification = _magnification,
+    pageZoom = _pageZoom, inspectable = _inspectable;
 
 - (instancetype)initWithFrame:(NSRect)frame configuration:(WKWebViewConfiguration *)configuration
 {
-    if ((self = [super initWithFrame:frame]))
+    if ((self = [super initWithFrame:frame])) {
         _configuration = configuration ? [configuration copy] : [WKWebViewConfiguration new];
+        _allowsLinkPreview = YES;
+        _magnification = 1;
+        _pageZoom = 1;
+    }
     return self;
 }
 
@@ -147,6 +211,9 @@
 - (void)dealloc
 {
     [_configuration release];
+    [_URL release];
+    [_navigation release];
+    [_customUserAgent release];
     [super dealloc];
 }
 
@@ -157,22 +224,71 @@
 
 - (BOOL)isLoading
 {
-    return NO;
+    return _navigation != nil;
 }
+
+// the address last asked for, as it is while a page is on its way
+- (void)setRequestedURL:(NSURL *)url
+{
+    NSURL *old = _URL;
+
+    [self willChangeValueForKey:@"URL"];
+    _URL = [url copy];
+    [self didChangeValueForKey:@"URL"];
+    [old release];
+}
+
+// nothing here can show a page. The delegate is told on a later turn of the run loop, as for any load that fails, unless
+// the load was stopped or another one has begun
+- (WKNavigation *)failToLoad:(NSURL *)url
+{
+    WKNavigation *navigation = [[WKNavigation new] autorelease];
+
+    [self setRequestedURL:url];
+    [_navigation release];
+    _navigation = [navigation retain];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (_navigation != navigation)
+            return;
+        [_navigation release];
+        _navigation = nil;
+        if (![_navigationDelegate respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)])
+            return;
+        NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:@"Web pages cannot be shown here yet." forKey:NSLocalizedDescriptionKey];
+        if (url != nil) {
+            [info setObject:url forKey:@"NSErrorFailingURLKey"];
+            [info setObject:[url absoluteString] forKey:@"NSErrorFailingURLStringKey"];
+        }
+        [_navigationDelegate webView:self didFailProvisionalNavigation:navigation
+                           withError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorResourceUnavailable userInfo:info]];
+    });
+    return navigation;
+}
+
+- (NSURL *)URL { return _URL; }
+- (NSString *)title { return @""; }
+- (double)estimatedProgress { return 0; }
+- (BOOL)hasOnlySecureContent { return NO; }
+- (BOOL)canGoBack { return NO; }
+- (BOOL)canGoForward { return NO; }
+- (WKNavigation *)goBack { return nil; }
+- (WKNavigation *)goForward { return nil; }
+- (WKNavigation *)reload { return nil; }
+- (WKNavigation *)reloadFromOrigin { return nil; }
 
 - (WKNavigation *)loadHTMLString:(NSString *)string baseURL:(NSURL *)baseURL
 {
-    return nil;
+    return [self failToLoad:baseURL ? baseURL : [NSURL URLWithString:@"about:blank"]];
 }
 
 - (WKNavigation *)loadRequest:(NSURLRequest *)request
 {
-    return nil;
+    return [self failToLoad:[request URL]];
 }
 
 - (WKNavigation *)loadFileURL:(NSURL *)URL allowingReadAccessToURL:(NSURL *)readAccessURL
 {
-    return nil;
+    return [self failToLoad:URL];
 }
 
 - (void)evaluateJavaScript:(NSString *)javaScriptString completionHandler:(void (^)(id, NSError *))completionHandler
@@ -183,6 +299,8 @@
 
 - (void)stopLoading
 {
+    [_navigation release];
+    _navigation = nil;
 }
 
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
@@ -196,6 +314,18 @@
 @end
 
 @implementation WebPreferences
+@synthesize identifier = _identifier, standardFontFamily = _standardFontFamily, fixedFontFamily = _fixedFontFamily;
+@synthesize serifFontFamily = _serifFontFamily, sansSerifFontFamily = _sansSerifFontFamily, cursiveFontFamily = _cursiveFontFamily;
+@synthesize fantasyFontFamily = _fantasyFontFamily, defaultTextEncodingName = _defaultTextEncodingName;
+@synthesize userStyleSheetLocation = _userStyleSheetLocation, defaultFontSize = _defaultFontSize;
+@synthesize defaultFixedFontSize = _defaultFixedFontSize, minimumFontSize = _minimumFontSize;
+@synthesize minimumLogicalFontSize = _minimumLogicalFontSize, cacheModel = _cacheModel, userStyleSheetEnabled = _userStyleSheetEnabled;
+@synthesize allowsAnimatedImages = _allowsAnimatedImages, allowsAnimatedImageLooping = _allowsAnimatedImageLooping;
+@synthesize loadsImagesAutomatically = _loadsImagesAutomatically, autosaves = _autosaves, shouldPrintBackgrounds = _shouldPrintBackgrounds;
+@synthesize privateBrowsingEnabled = _privateBrowsingEnabled, tabsToLinks = _tabsToLinks, usesPageCache = _usesPageCache;
+@synthesize suppressesIncrementalRendering = _suppressesIncrementalRendering, javaEnabled = _javaEnabled;
+@synthesize allowsAirPlayForMediaPlayback = _allowsAirPlayForMediaPlayback, javaScriptEnabled = _javaScriptEnabled;
+@synthesize javaScriptCanOpenWindowsAutomatically = _javaScriptCanOpenWindowsAutomatically, plugInsEnabled = _plugInsEnabled;
 
 + (WebPreferences *)standardPreferences
 {
@@ -204,6 +334,47 @@
     if (!standard)
         standard = [WebPreferences new];
     return standard;
+}
+
+- (instancetype)init
+{
+    return [self initWithIdentifier:nil];
+}
+
+- (instancetype)initWithIdentifier:(NSString *)identifier
+{
+    if ((self = [super init]) != nil) {
+        _identifier = [identifier copy];
+        _defaultFontSize = 16;
+        _defaultFixedFontSize = 13;
+        _javaScriptEnabled = _javaScriptCanOpenWindowsAutomatically = _loadsImagesAutomatically = YES;
+        _allowsAnimatedImages = _allowsAnimatedImageLooping = _usesPageCache = _allowsAirPlayForMediaPlayback = YES;
+    }
+    return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    return [self initWithIdentifier:[coder decodeObjectForKey:@"Identifier"]];
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    [coder encodeObject:_identifier forKey:@"Identifier"];
+}
+
+- (void)dealloc
+{
+    [_identifier release];
+    [_standardFontFamily release];
+    [_fixedFontFamily release];
+    [_serifFontFamily release];
+    [_sansSerifFontFamily release];
+    [_cursiveFontFamily release];
+    [_fantasyFontFamily release];
+    [_defaultTextEncodingName release];
+    [_userStyleSheetLocation release];
+    [super dealloc];
 }
 
 - (void)setValue:(id)value forUndefinedKey:(NSString *)key
@@ -312,9 +483,92 @@ NSString *const WKWebsiteDataTypeLocalStorage = @"WKWebsiteDataTypeLocalStorage"
 NSString *const WKWebsiteDataTypeDiskCache = @"WKWebsiteDataTypeDiskCache";
 NSString *const WKWebsiteDataTypeMemoryCache = @"WKWebsiteDataTypeMemoryCache";
 
+@implementation WKHTTPCookieStore {
+    NSMutableArray *_cookies;
+    NSHashTable *_observers;
+}
+
+- (instancetype)init
+{
+    if ((self = [super init])) {
+        _cookies = [NSMutableArray new];
+        _observers = [[NSHashTable weakObjectsHashTable] retain];
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    [_cookies release];
+    [_observers release];
+    [super dealloc];
+}
+
+// a cookie is known by name, domain and path. Handlers and observers run on the main queue, after the call
+- (void)replace:(NSHTTPCookie *)cookie with:(NSHTTPCookie *)replacement then:(void (^)(void))completionHandler
+{
+    @synchronized (self) {
+        for (NSHTTPCookie *c in [[_cookies copy] autorelease])
+            if ([[c name] isEqual:[cookie name]] && [[c domain] isEqual:[cookie domain]] && [[c path] isEqual:[cookie path]])
+                [_cookies removeObject:c];
+        if (replacement)
+            [_cookies addObject:replacement];
+    }
+    void (^h)(void) = [completionHandler copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (h)
+            h();
+        [h release];
+        for (id observer in [_observers allObjects])
+            if ([observer respondsToSelector:@selector(cookiesDidChangeInCookieStore:)])
+                [observer cookiesDidChangeInCookieStore:self];
+    });
+}
+
+- (void)getAllCookies:(void (^)(NSArray *))completionHandler
+{
+    void (^h)(NSArray *) = [completionHandler copy];
+    NSArray *all;
+
+    @synchronized (self) {
+        all = [_cookies copy];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ h(all); [h release]; [all release]; });
+}
+
+- (void)setCookie:(NSHTTPCookie *)cookie completionHandler:(void (^)(void))completionHandler
+{
+    [self replace:cookie with:cookie then:completionHandler];
+}
+
+- (void)deleteCookie:(NSHTTPCookie *)cookie completionHandler:(void (^)(void))completionHandler
+{
+    [self replace:cookie with:nil then:completionHandler];
+}
+
+- (void)addObserver:(id<WKHTTPCookieStoreObserver>)observer { [_observers addObject:observer]; }
+- (void)removeObserver:(id<WKHTTPCookieStoreObserver>)observer { [_observers removeObject:observer]; }
+@end
+
 @implementation WKWebsiteDataStore {
     BOOL _persistent;
+    WKHTTPCookieStore *_httpCookieStore;
 }
+
+- (instancetype)init
+{
+    if ((self = [super init]))
+        _httpCookieStore = [WKHTTPCookieStore new];
+    return self;
+}
+
+- (void)dealloc
+{
+    [_httpCookieStore release];
+    [super dealloc];
+}
+
+- (WKHTTPCookieStore *)httpCookieStore { return _httpCookieStore; }
 
 + (WKWebsiteDataStore *)defaultDataStore
 {
@@ -378,28 +632,30 @@ NSString *const WKWebsiteDataTypeSessionStorage = @"WKWebsiteDataTypeSessionStor
 NSString *const WKWebsiteDataTypeWebSQLDatabases = @"WKWebsiteDataTypeWebSQLDatabases";
 
 // preferences and settings objects that hold their values
-@interface WKPreferences : NSObject
-@property BOOL javaScriptEnabled;
-@property BOOL javaScriptCanOpenWindowsAutomatically;
-@property CGFloat minimumFontSize;
-@property BOOL tabFocusesLinks;
-@property BOOL fraudulentWebsiteWarningEnabled;
-@end
 @implementation WKPreferences
 @synthesize javaScriptEnabled = _javaScriptEnabled, javaScriptCanOpenWindowsAutomatically = _jsWindows,
-    minimumFontSize = _minimumFontSize, tabFocusesLinks = _tabFocusesLinks, fraudulentWebsiteWarningEnabled = _fraud;
+    minimumFontSize = _minimumFontSize, tabFocusesLinks = _tabFocusesLinks, fraudulentWebsiteWarningEnabled = _fraud,
+    javaEnabled = _javaEnabled, plugInsEnabled = _plugInsEnabled;
 - (instancetype)init
 {
-    if ((self = [super init]))
+    if ((self = [super init])) {
         _javaScriptEnabled = YES;
+        _fraud = YES;
+    }
     return self;
+}
+
+// keys that have no public setter, developerExtrasEnabled for one, accepted and ignored
+- (void)setValue:(id)value forUndefinedKey:(NSString *)key
+{
+}
+
+- (id)valueForUndefinedKey:(NSString *)key
+{
+    return nil;
 }
 @end
 
-@interface WKWebpagePreferences : NSObject
-@property BOOL allowsContentJavaScript;
-@property NSInteger preferredContentMode;
-@end
 @implementation WKWebpagePreferences
 @synthesize allowsContentJavaScript = _allowsContentJavaScript, preferredContentMode = _preferredContentMode;
 - (instancetype)init
@@ -408,10 +664,17 @@ NSString *const WKWebsiteDataTypeWebSQLDatabases = @"WKWebsiteDataTypeWebSQLData
         _allowsContentJavaScript = YES;
     return self;
 }
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    WKWebpagePreferences *copy = [[WKWebpagePreferences allocWithZone:zone] init];
+
+    copy->_allowsContentJavaScript = _allowsContentJavaScript;
+    copy->_preferredContentMode = _preferredContentMode;
+    return copy;
+}
 @end
 
-@interface WKProcessPool : NSObject
-@end
 @implementation WKProcessPool
 @end
 
