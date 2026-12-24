@@ -541,8 +541,14 @@ CFIndex CFStringGetMaximumSizeForEncoding(CFIndex length, CFStringEncoding encod
         case kCFStringEncodingISOLatin1:
         case kCFStringEncodingNextStepLatin:
         case kCFStringEncodingASCII:
-        default:
             return length / sizeof(uint8_t);
+
+        default:
+            // PureDarwin: ISO 8859 and the Windows code pages have one byte for a character, the East Asian encodings
+            // up to four, and ISO 2022 a switch of three before and after, a size too small made encoding fail
+            if ((encoding & 0xF00) == 0x200 || (encoding & 0xF00) == 0x500)
+                return length / sizeof(uint8_t);
+            return (length > (LONG_MAX / 8)) ? kCFNotFound : (length * 8);
     }
 }
 

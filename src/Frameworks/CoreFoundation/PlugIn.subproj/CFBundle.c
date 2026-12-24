@@ -1751,17 +1751,20 @@ CF_EXPORT CFURLRef CFBundleCopyBuiltInPlugInsURL(CFBundleRef bundle) {
         result = CFURLCreateWithString(alloc, _CFBundleBuiltInPlugInsURLFromBase0, bundle->_url);
     }
     if (!result || !_CFURLExists(result)) {
-        if (1 == bundle->_version) {
-            alternateResult = CFURLCreateWithString(alloc, _CFBundleAlternateBuiltInPlugInsURLFromBase1, bundle->_url);
-        } else if (2 == bundle->_version) {
-            alternateResult = CFURLCreateWithString(alloc, _CFBundleAlternateBuiltInPlugInsURLFromBase2, bundle->_url);
-        } else {
-            alternateResult = CFURLCreateWithString(alloc, _CFBundleAlternateBuiltInPlugInsURLFromBase0, bundle->_url);
-        }
-        if (alternateResult && _CFURLExists(alternateResult)) {
-            if (result) CFRelease(result);
-            result = alternateResult;
-        } else {
+        // some apps ship "Plugins", which only a file system that ignores case finds as "PlugIns"
+        CFStringRef const alternates[2][3] = {
+            { _CFBundleAlternateBuiltInPlugInsURLFromBase0, _CFBundleAlternateBuiltInPlugInsURLFromBase1, _CFBundleAlternateBuiltInPlugInsURLFromBase2 },
+            { CFSTR("Plugins/"), CFSTR("Support%20Files/Plugins/"), CFSTR("Contents/Plugins/") },
+        };
+        int layout = (1 == bundle->_version || 2 == bundle->_version) ? bundle->_version : 0;
+
+        for (int i = 0; i < 2; i++) {
+            alternateResult = CFURLCreateWithString(alloc, alternates[i][layout], bundle->_url);
+            if (alternateResult && _CFURLExists(alternateResult)) {
+                if (result) CFRelease(result);
+                result = alternateResult;
+                break;
+            }
             if (alternateResult) CFRelease(alternateResult);
         }
     }
