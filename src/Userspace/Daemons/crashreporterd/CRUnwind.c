@@ -787,11 +787,39 @@ step(struct cr_task *ct, struct cr_regs *r, int first)
 	return step_fp(ct, r);
 }
 
+// after a call to an address with no memory, NULL for one, the caller's registers are all still there
+static int
+step_bad_call(struct cr_task *ct, struct cr_regs *r)
+{
+	uint8_t b;
+
+	if (cr_read(ct->task, r->pc, &b, 1) == 0)
+		return -1;
+
+	if (ct->arm64) {
+		r->pc = r->r[A64_LR];
+		return 0;
+	}
+
+	if (rd64(ct, r->r[X86_RSP], &r->pc))
+		return -1;
+
+	r->r[X86_RSP] += 8;
+	return 0;
+}
+
 int
 cr_unwind(struct cr_task *ct, const struct cr_regs *start, struct cr_frame *out, int max)
 {
 	struct cr_regs r = *start;
 	int n = 0;
+
+	if (max > 1 && step_bad_call(ct, &r) == 0) {
+		out[n].pc = start->pc;
+		out[n].image = -1;
+		out[n].symbol = NULL;
+		n++;
+	}
 
 	// below the first page is the end marker, not code
 	while (n < max && r.pc >= 4096) {

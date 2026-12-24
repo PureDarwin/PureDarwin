@@ -17,6 +17,13 @@ null_deref(void)
 	*p = 42;
 }
 
+// noinline and not a tail call, so null_call stays on the stack
+__attribute__((noinline)) static int
+null_call(int (*volatile *fn)(void))
+{
+	return (*fn)() + 1;
+}
+
 __attribute__((noinline)) static void
 do_abort(void)
 {
@@ -75,9 +82,12 @@ int
 main(int argc, char **argv)
 {
 	const char *m = argc > 1 ? argv[1] : "";
+	int (*volatile nothing)(void) = NULL;
 
 	if (!strcmp(m, "null")) {
 		null_deref();
+	} else if (!strcmp(m, "call")) {
+		return null_call(&nothing);
 	} else if (!strcmp(m, "abort")) {
 		do_abort();
 	} else if (!strcmp(m, "stack")) {
@@ -89,7 +99,7 @@ main(int argc, char **argv)
 	} else if (!strcmp(m, "nofp")) {
 		return nofp_entry(3, NULL);
 	} else {
-		fprintf(stderr, "usage: crashtest null|abort|stack|thread|objc|nofp\n");
+		fprintf(stderr, "usage: crashtest null|call|abort|stack|thread|objc|nofp\n");
 		return 1;
 	}
 
