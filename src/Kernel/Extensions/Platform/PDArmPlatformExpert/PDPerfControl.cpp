@@ -59,6 +59,10 @@ pd_perfcontrol_start(bool default_on_p)
 	if (!haveP || !haveE)
 		return;
 
+	// AppleARMSMP calls this on Apple's kernels. without it neither cluster knows the other, so nothing spills or
+	// is stolen. every cpu is booted by now, and it sets default edges, so it comes before ours
+	ml_cpu_init_completed();
+
 	// work moves and is stolen both ways: up to P whenever P is lighter, down to E only past a margin.
 	// the matrix is by pset id: xnu makes one pset per cluster in topology order, so pset ids are cluster ids
 	sched_clutch_edge edges[2 * 2];
