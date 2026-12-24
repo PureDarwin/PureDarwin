@@ -23,6 +23,7 @@ stdenv.mkDerivation {
     cc=${darwinCrossToolchain}/bin/${targetTriple}-clang
     common="-isysroot $SDK -mmacosx-version-min=26.5 -D_DARWIN_C_SOURCE -fno-stack-protector -O2"
 
+    cp ${../../../src/Frameworks/AppKit/PDMenuServer.h} PDMenuServer.h
     wayland-scanner client-header ${protocol} pd-decoration-v1-client-protocol.h
     wayland-scanner private-code ${protocol} pd-decoration-v1-protocol.c
     mkdir -p objs

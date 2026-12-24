@@ -1,0 +1,13 @@
+Where the artwork of the PureDarwin Xmas theme comes from
+
+Desktop Pictures/PureDarwin Xmas.jpg
+  The wallpaper of PureDarwin Xmas, released 2008-12-26, 1024x768 and unchanged.
+  It was Xmas.jpeg in /opt/local/share/WindowMaker/Backgrounds of that image.
+Images/*.png
+  Drawn by make-images.py in the theme's source folder, no other art went in.
+
+To change the wallpaper put the new picture in the place of
+"Desktop Pictures/PureDarwin Xmas.jpg" and run install.sh again. A PNG works too:
+take the JPEG away and name the new file "PureDarwin Xmas.png". A picture is
+scaled to fill the screen, 1920x1080 or more looks best. The theme has no logo of
+its own.

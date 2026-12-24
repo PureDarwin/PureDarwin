@@ -85,6 +85,8 @@
     appleSdk = pkgs.appleSdk;
   };
   minibrowser-app = callPackage ../../pkgs/apps/minibrowser-app.nix { };
+  # the PureDarwin Xmas theme, an archive installed by hand into /Library/Themes, in no image
+  xmasTheme = pkgs.callPackage ../../pkgs/apps/xmas-theme.nix { };
   pddecor = callPackage ../../pkgs/apps/pddecor.nix {
     waylandScanner = pkgs.wayland-scanner;
     src = ../../../src/Userspace/Argon/pddecor;
