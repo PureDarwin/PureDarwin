@@ -265,7 +265,7 @@ let
         r -w 16 -h 16 $u/MenuBar/Resources/$name.svg -o $d/$name.png
         r -w 32 -h 32 $u/MenuBar/Resources/$name.svg -o $d/$name@2x.png
       done
-      r -w 192 -h 192 --keep-aspect-ratio $u/MenuBar/Resources/beak.svg -o $d/beak-large.png
+      r -w 192 -h 192 --keep-aspect-ratio $u/MenuBar/Resources/logo.svg -o $d/logo-large.png
       r -w 44 -h 44 $u/MenuBar/Resources/search.svg -o $d/search-large.png
       d=$(res System/Library/CoreServices/Finder)
       for svg in $u/Finder/Resources/*.svg; do

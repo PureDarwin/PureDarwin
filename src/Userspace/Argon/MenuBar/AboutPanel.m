@@ -369,7 +369,7 @@ static NSString *startupDisk(void)
 
 - (void)drawRect:(NSRect)dirty
 {
-    NSImage *logo = [[[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"beak-large" ofType:@"png"]] autorelease];
+    NSImage *logo = [[[NSImage alloc] initWithContentsOfFile:[[NSBundle mainBundle] pathForResource:@"logo-large" ofType:@"png"]] autorelease];
     NSDictionary *key = @{ NSFontAttributeName: font(@"Inter-SemiBold", 11), NSForegroundColorAttributeName: grey(0x1b) };
     NSDictionary *value = @{ NSFontAttributeName: font(@"Inter-Regular", 11), NSForegroundColorAttributeName: grey(0x4a) };
     NSDictionary *fine = @{ NSFontAttributeName: font(@"Inter-Regular", 10), NSForegroundColorAttributeName: grey(0x8a) };

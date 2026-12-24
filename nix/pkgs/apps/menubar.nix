@@ -61,7 +61,7 @@ stdenv.mkDerivation {
       ${librsvg}/bin/rsvg-convert -w 32 -h 32 Resources/$name.svg -o png/$name@2x.png
     done
     # the About window's logo
-    ${librsvg}/bin/rsvg-convert -w 192 -h 192 --keep-aspect-ratio Resources/beak.svg -o png/beak-large.png
+    ${librsvg}/bin/rsvg-convert -w 192 -h 192 --keep-aspect-ratio Resources/logo.svg -o png/logo-large.png
     ${librsvg}/bin/rsvg-convert -w 44 -h 44 Resources/search.svg -o png/search-large.png
     runHook postBuild
   '';
