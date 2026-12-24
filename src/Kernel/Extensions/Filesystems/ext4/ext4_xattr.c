@@ -511,7 +511,7 @@ block_write(struct ext4mount *emp, uint64_t pblk, uint8_t *img)
 	int error;
 
 	block_csum_set(emp, pblk, img);
-	error = ext4_blkread(emp, pblk, &bp);
+	error = ext4_blkget(emp, pblk, &bp);
 	if (error)
 		return error;
 	memcpy((void *)buf_dataptr(bp), img, emp->em_blocksize);

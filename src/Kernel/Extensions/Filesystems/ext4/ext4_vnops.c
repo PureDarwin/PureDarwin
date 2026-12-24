@@ -59,8 +59,6 @@ int (**ext4_vnodeop_p)(void *);
 static void ext4_free_when_unused(vnode_t vp);
 static int ext4_ensure_block(struct ext4node *ep, uint32_t lblk,
     uint64_t *pblk_out);
-static int ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk,
-    uint64_t *pblk_out, bool *allocated);
 
 /*
  * Getting a vnode for an inode is two steps, because no thread may wait for a
@@ -506,7 +504,8 @@ ext4_mapped_io(vnode_t vp, struct uio *uio, off_t old_eof, off_t new_eof, int io
 		if (write) {
 			error = uiomove(buf, n, uio);
 			if (error == 0)
-				error = cluster_write(vp, k, old_eof, new_eof, trunc_page_64(off), 0, ioflag);
+				error = cluster_write_ext(vp, k, old_eof, new_eof, trunc_page_64(off), 0, ioflag,
+				    ext4_data_written, VTOE(vp));
 			if (error) {
 				// count what reached the file, not what was copied in
 				uio_setoffset(uio, uio_offset(k));
@@ -515,7 +514,7 @@ ext4_mapped_io(vnode_t vp, struct uio *uio, off_t old_eof, off_t new_eof, int io
 				old_eof = off + n;
 			}
 		} else {
-			error = cluster_read(vp, k, old_eof, ioflag);
+			error = cluster_read_ext(vp, k, old_eof, ioflag, ext4_data_written, VTOE(vp));
 			n -= (int)uio_resid(k);
 			if (error == 0 && n > 0)
 				error = uiomove(buf, n, uio);
@@ -561,7 +560,8 @@ ext4_vnop_read_impl(struct vnop_read_args *ap)
 	// file data lives in the UBC, the one cache mmap and read(2) share
 	if (__atomic_load_n(&ep->e_mapped, __ATOMIC_ACQUIRE) && uio_isuserspace(uio))
 		return ext4_mapped_io(vp, uio, (off_t)ext4_size_snapshot(ep), 0, ap->a_ioflag, 0);
-	return cluster_read(vp, uio, (off_t)ext4_size_snapshot(ep), ap->a_ioflag);
+	// a direct read first pushes the file's delayed writes, with the callback given here
+	return cluster_read_ext(vp, uio, (off_t)ext4_size_snapshot(ep), ap->a_ioflag, ext4_data_written, ep);
 }
 
 static uint16_t
@@ -758,7 +758,7 @@ ext4_dir_add(struct ext4node *dep, const char *name, size_t namelen,
 		error = ext4_ensure_block(dep, (uint32_t)(dep->e_size / bs), &pblk);
 		if (error)
 			return error;
-		error = ext4_blkread(emp, pblk, &bp);
+		error = ext4_blkget(emp, pblk, &bp);
 		if (error)
 			return error;
 		memset((void *)buf_dataptr(bp), 0, bs);
@@ -1171,6 +1171,7 @@ ext4_finish_free_inode(struct ext4node *ep)
 {
 	int error;
 
+	ext4_data_forget(ep, 0);
 	error = ext4_xattr_release_block(ep->e_mount, &ep->e_raw);
 	if (!error)
 		error = ext4_inode_free_extents(ep->e_mount, &ep->e_raw);
@@ -1272,9 +1273,10 @@ ext4_drop_inode(struct ext4node *ep)
 	return 0;
 }
 
+// data: a block of file contents, fresh ones are unwritten extents or the caller zeroes them
 static int
-ext4_ensure_block_alloc_z(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
-    bool *allocated, int zero)
+ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
+    bool *allocated, int data)
 {
 	struct ext4mount *emp = ep->e_mount;
 	uint64_t pblk = 0;
@@ -1326,12 +1328,16 @@ ext4_ensure_block_alloc_z(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out
 			goal = nb + 1;
 		else if (ep->e_last_pblk != 0)
 			goal = ep->e_last_pblk + 1;
-		error = zero ? ext4_alloc_block(emp, goal, &pblk) : ext4_alloc_block_nozero(emp, goal, &pblk);
+		error = data ? ext4_alloc_data_block(emp, goal, &pblk) : ext4_alloc_block(emp, goal, &pblk);
 	}
 	if (error)
 		return error;
 	ep->e_last_pblk = pblk;
-	error = ext4_inode_append_extent(emp, ep->e_ino, &ep->e_raw, lblk, pblk);
+	if (data && emp->em_unwritten) {
+		ext4_drop_bufs(emp, pblk, 1);
+		ep->e_unwritten = 1;
+	}
+	error = ext4_inode_add_block(emp, ep->e_ino, &ep->e_raw, lblk, pblk, data && emp->em_unwritten);
 	if (error) {
 		// never mapped, so it needs no zeroes
 		(void)ext4_free_block(emp, pblk);
@@ -1346,22 +1352,16 @@ ext4_ensure_block_alloc_z(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out
 }
 
 static int
-ext4_ensure_block_alloc(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out,
-    bool *allocated)
-{
-	return ext4_ensure_block_alloc_z(ep, lblk, pblk_out, allocated, 1);
-}
-
-static int
 ext4_ensure_block(struct ext4node *ep, uint32_t lblk, uint64_t *pblk_out)
 {
-	return ext4_ensure_block_alloc(ep, lblk, pblk_out, NULL);
+	return ext4_ensure_block_alloc(ep, lblk, pblk_out, NULL, 0);
 }
 
 // map every hole block of [lblk, lblk+count); the caller holds em_fs_lock.
-// *done is how many blocks from lblk on are backed when it returns, also on an error
+// *done is how many blocks from lblk on are backed when it returns, also on an error, and *fresh
+// is set if some of them hold no data yet
 static int
-ext4_alloc_range(struct ext4node *ep, uint32_t lblk, uint32_t count, bool *grew, uint32_t *done)
+ext4_alloc_range(struct ext4node *ep, uint32_t lblk, uint32_t count, bool *grew, uint32_t *done, bool *fresh)
 {
 	struct ext4mount *emp = ep->e_mount;
 	uint32_t first = lblk;
@@ -1379,26 +1379,36 @@ ext4_alloc_range(struct ext4node *ep, uint32_t lblk, uint32_t count, bool *grew,
 			return error;
 		if (run == 0 || run > count)
 			run = count;
-		if (unwritten) {
-			E4LOG("write into unwritten extent ino=%llu lblk=%u unsupported",
-			    (unsigned long long)ep->e_ino, lblk);
-			return EIO;
-		}
-		if (pblk == 0) {
-			// fresh blocks are zeroed in contiguous runs, one write per run instead of one per
-			// block, before em_fs_lock drops and so before any commit can make them reachable
+		if (pblk == 0 || (unwritten && !ext4_data_pending(ep, lblk, &run)))
+			*fresh = true;
+		if (unwritten && emp->em_unwritten) {
+			ep->e_unwritten = 1;
+		} else if (unwritten) {
+			uint32_t at = lblk, n = run;
+			int changed = 0;
+
+			error = ext4_zero_blocks(emp, pblk, run);
+			if (error == 0)
+				error = ext4_inode_convert(emp, ep->e_ino, &ep->e_raw, &at, &n, &changed);
+			if (changed)
+				*grew = true;
+			if (error)
+				return error;
+		} else if (pblk == 0) {
+			// without unwritten extents fresh blocks are zeroed in contiguous runs, before
+			// em_fs_lock drops and so before anything can make them reachable
 			uint64_t zstart = 0, np = 0;
 			uint32_t zn = 0;
 
 			for (i = 0; i < run; i++) {
 				bool alloc = false;
 
-				error = ext4_ensure_block_alloc_z(ep, lblk + i, &np, &alloc, 0);
+				error = ext4_ensure_block_alloc(ep, lblk + i, &np, &alloc, 1);
 				if (error)
 					break;
 				*grew = true;
 				*done = lblk + i + 1 - first;
-				if (!alloc)
+				if (!alloc || emp->em_unwritten)
 					continue;
 				if (zn != 0 && np == zstart + zn) {
 					zn++;
@@ -1438,7 +1448,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	user_ssize_t resid, unwritten_resid = 0;
 	int ioflag = ap->a_ioflag, lflag;
 	uint32_t lblk, last_lblk;
-	bool grew_size = false;
+	bool grew_size = false, fresh = false;
 	int error = 0, tries = 0;
 
 	if (vnode_isdir(vp))
@@ -1483,7 +1493,12 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		if (n > 64)
 			n = 64;
 		ext4_fs_lock(emp);
-		error = ext4_alloc_range(ep, lblk, n, &grew, &done);
+		error = ext4_alloc_range(ep, lblk, n, &grew, &done, &fresh);
+		// preallocated blocks need no space for the data, but maybe for the tree to say it is there
+		if (error == 0 && fresh && ext4_space_low(emp)) {
+			error = ENOSPC;
+			done = 0;
+		}
 		if (grew) {
 			grew_size = true;
 			// i_size covers the new blocks in the same txn that maps them, else a commit between
@@ -1542,13 +1557,18 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		ubc_setsize(vp, (off_t)new_eof);
 	}
 	lflag = ioflag & ~(IO_TAILZEROFILL | IO_HEADZEROFILL | IO_NOZEROVALID | IO_NOZERODIRTY);
+	// ext4_data_written needs writes of whole blocks that start on a page, the cached path only does those
+	if ((fresh || bs < 4096) && (((offset | resid) & (off_t)PAGE_MASK) != 0 || uio_iovcnt(uio) > 1))
+		lflag |= IO_NODIRECT;
+	if (bs < 4096)
+		lflag &= ~IO_NOCACHE_SWRITE;
 	head_off = trunc_page_64(offset);
 	// blocks past the old EOF read back as zero, holes and fresh blocks alike
 	if (__atomic_load_n(&ep->e_mapped, __ATOMIC_ACQUIRE) && uio_isuserspace(uio))
 		error = ext4_mapped_io(vp, uio, (off_t)orig_size, (off_t)new_eof, lflag | IO_NOZERODIRTY, 1);
 	else
-		error = cluster_write(vp, uio, (off_t)orig_size, (off_t)new_eof, head_off, 0,
-		    lflag | IO_NOZERODIRTY);
+		error = cluster_write_ext(vp, uio, (off_t)orig_size, (off_t)new_eof, head_off, 0,
+		    lflag | IO_NOZERODIRTY, ext4_data_written, ep);
 	if (unwritten_resid)
 		uio_setresid(uio, uio_resid(uio) + unwritten_resid);
 
@@ -1561,6 +1581,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		if (grew_size) {
 			do {
 				ext4_fs_lock(emp);
+				ext4_data_forget(ep, (orig_size + bs - 1) / bs);
 				if (!ep->e_freed)
 					terr = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw,
 					    (orig_size + bs - 1) / bs);
@@ -1624,32 +1645,19 @@ ext4_zero_block_part(struct ext4mount *emp, uint64_t pblk, uint32_t boff, uint32
 	return buf_bwrite(bp);
 }
 
+// zero [start, end), which lies in one block. A hole or a block without data reads as zeroes already
 static int
-ext4_zero_range(struct ext4node *ep, uint64_t start, uint64_t end)
+ext4_zero_in_block(struct ext4node *ep, uint64_t start, uint64_t end)
 {
 	struct ext4mount *emp = ep->e_mount;
-	uint32_t bs = emp->em_blocksize;
-	uint64_t off;
-	int error;
+	uint32_t bs = emp->em_blocksize, lblk = (uint32_t)(start / bs), run = 0;
+	uint64_t pblk = 0;
+	int unwritten = 0, error;
 
-	for (off = start; off < end; ) {
-		uint32_t lblk = (uint32_t)(off / bs);
-		uint32_t boff = (uint32_t)(off % bs);
-		size_t chunk = bs - boff;
-		uint64_t pblk = 0;
-
-		if (chunk > end - off)
-			chunk = (size_t)(end - off);
-
-		error = ext4_ensure_block(ep, lblk, &pblk);
-		if (error)
-			return error;
-		error = ext4_zero_block_part(emp, pblk, boff, (uint32_t)chunk);
-		if (error)
-			return error;
-		off += chunk;
-	}
-	return 0;
+	error = ext4_bmap_run(emp, ep->e_ino, &ep->e_raw, lblk, 1, &pblk, &run, &unwritten);
+	if (error || pblk == 0 || (unwritten && !ext4_data_pending(ep, lblk, &run)))
+		return error;
+	return ext4_zero_block_part(emp, pblk, (uint32_t)(start % bs), (uint32_t)(end - start));
 }
 
 static int
@@ -1668,18 +1676,11 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 	if (new_size < old_size) {
 		// also when no block goes: a later write past the end would bring the cut off bytes back
 		if ((new_size % bs) != 0) {
-			uint64_t pblk = 0;
-			uint32_t tail = (uint32_t)(new_size % bs);
-
-			error = ext4_bmap(emp, ep->e_ino, &ep->e_raw, (uint32_t)(new_blocks - 1), &pblk);
+			error = ext4_zero_in_block(ep, new_size, new_blocks * bs);
 			if (error)
 				return error;
-			if (pblk != 0) {
-				error = ext4_zero_block_part(emp, pblk, tail, bs - tail);
-				if (error)
-					return error;
-			}
 		}
+		ext4_data_forget(ep, new_blocks);
 		if (new_blocks < old_blocks) {
 			error = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw, new_blocks);
 			if (error)
@@ -1696,7 +1697,7 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 			if (tail_end > new_size)
 				tail_end = new_size;
 			if (tail_end > old_size) {
-				error = ext4_zero_range(ep, old_size, tail_end);
+				error = ext4_zero_in_block(ep, old_size, tail_end);
 				if (error)
 					return error;
 			}
@@ -1893,7 +1894,7 @@ ext4_seed_dir_block(struct ext4mount *emp, uint64_t pblk, ino_t self, ino_t pare
 	char *data;
 	int error;
 
-	error = ext4_blkread(emp, pblk, &bp);
+	error = ext4_blkget(emp, pblk, &bp);
 	if (error)
 		return error;
 	data = (char *)buf_dataptr(bp);
@@ -2328,7 +2329,7 @@ ext4_vnop_symlink_impl(struct vnop_symlink_args *ap, struct ext4_vget *g)
 		buf_t bp = NULL;
 
 		raw.i_flags = le32(EXT4_EXTENTS_FL);
-		error = ext4_alloc_block_nozero(emp, 0, &pblk);
+		error = ext4_alloc_block(emp, 0, &pblk);
 		if (error)
 			goto fail_inode;
 		error = ext4_inode_append_extent(emp, ino, &raw, 0, pblk);
@@ -2561,12 +2562,12 @@ ext4_vnop_pageout_impl(struct vnop_pageout_args *ap)
 			    UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
 		return 0;
 	}
-	return cluster_pageout(ap->a_vp, ap->a_pl, ap->a_pl_offset, ap->a_f_offset,
-	    (size_t)ap->a_size, (off_t)ext4_pageout_limit(ep), ap->a_flags);
+	return cluster_pageout_ext(ap->a_vp, ap->a_pl, ap->a_pl_offset, ap->a_f_offset,
+	    (size_t)ap->a_size, (off_t)ext4_pageout_limit(ep), ap->a_flags, ext4_data_written, ep);
 }
 
-// cluster_io finds its blocks here: runs of physically contiguous blocks, -1 for holes
-// and unwritten extents (read as zeroes), and blocks are allocated for writes into holes
+// cluster_io finds its blocks here: runs of physically contiguous blocks, -1 for holes and for
+// unwritten extents without data on the disk (read as zeroes). Writes into holes allocate blocks
 static int
 ext4_vnop_blockmap_impl(struct vnop_blockmap_args *ap)
 {
@@ -2609,12 +2610,12 @@ ext4_vnop_blockmap_impl(struct vnop_blockmap_args *ap)
 	if (error)
 		return error;
 	if ((pblk == 0 || unwritten) && (ap->a_flags & VNODE_WRITE)) {
-		bool grew = false;
+		bool grew = false, fresh = false;
 		uint32_t done = 0;
 
 		if (ep->e_freed)
 			return ENOENT;
-		error = ext4_alloc_range(ep, lblk, want_blocks, &grew, &done);
+		error = ext4_alloc_range(ep, lblk, want_blocks, &grew, &done, &fresh);
 		if (grew)
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 		if (error)
@@ -2623,7 +2624,9 @@ ext4_vnop_blockmap_impl(struct vnop_blockmap_args *ap)
 		if (error)
 			return error;
 	}
-	if (pblk == 0 || unwritten) {
+	if (unwritten && !(ap->a_flags & VNODE_WRITE) && !ext4_data_pending(ep, lblk, &run))
+		pblk = 0;
+	if (pblk == 0) {
 		*ap->a_bpn = (daddr64_t)-1;
 		if (ap->a_run)
 			*ap->a_run = (size_t)run * bs - boff;
@@ -2639,7 +2642,8 @@ ext4_vnop_blockmap_impl(struct vnop_blockmap_args *ap)
 		int nunw = 0;
 
 		if (ext4_bmap_run(emp, ep->e_ino, &ep->e_raw, lblk + total, want_blocks - total,
-		    &npblk, &nrun, &nunw) != 0 || npblk != first + total || nunw || nrun == 0)
+		    &npblk, &nrun, &nunw) != 0 || npblk != first + total || nrun == 0 ||
+		    ((nunw || unwritten) && !(ap->a_flags & VNODE_WRITE)))
 			break;
 		total += nrun;
 	}
@@ -2687,6 +2691,8 @@ ext4_vnop_reclaim(struct vnop_reclaim_args *ap)
 	struct ext4node *ep = VTOE(vp);
 
 	if (ep) {
+		// while the inode is still in the hash: the next vnode of it reads it from the disk
+		ext4_data_reclaim(ep);
 		IOLock *hlock = (IOLock *)ep->e_mount->em_hash_lock;
 		IOLockLock(hlock);
 		if (!ep->e_unhashed) {
@@ -2726,6 +2732,9 @@ ext4_vnop_close(struct vnop_close_args *ap)
 	ep->e_replaced = 0;
 	if (ubc_pages_resident(vp))
 		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	// the cut is on the disk without this data, so don't wait for the next commit's turn
+	if (ep->e_unwritten && ep->e_replaced_tid != ext4_jnl_open_tid(ep->e_mount))
+		ext4_data_commit_soon(ep->e_mount);
 	return 0;
 }
 
@@ -2760,6 +2769,7 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
+	int error;
 
 	if (ep == NULL || ep->e_freed)
 		return 0;
@@ -2768,8 +2778,8 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 		    UBC_PUSHDIRTY | UBC_SYNC);
 	if (vnode_isrecycled(vp))
 		return 0;
-	(void)ext4_jnl_commit(ep->e_mount);
-	return 0;
+	error = ext4_jnl_commit(ep->e_mount);
+	return error ? error : ep->e_data_error;
 }
 
 /*
@@ -2787,6 +2797,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
 	struct ext4mount *emp;
+	int error;
 
 	if (ep == NULL)
 		return ENOTTY;
@@ -2798,7 +2809,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 		if (vnode_isreg(vp) && ubc_pages_resident(vp))
 			(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
 			    UBC_PUSHDIRTY | UBC_SYNC);
-		(void)ext4_jnl_commit(emp);
+		error = ext4_jnl_commit(emp);
 		/*
 		 * What separates this from plain fsync: the caller is asking for
 		 * the data to be on the media, and buf_bwrite only gets it as far
@@ -2808,7 +2819,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 		if (emp->em_devvp != NULL)
 			(void)VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE,
 			    NULL, FWRITE, ap->a_context);
-		return 0;
+		return error ? error : ep->e_data_error;
 
 	case F_CHKCLEAN:
 		/* "are this file's dirty pages written back" - after the above,
@@ -2989,8 +3000,10 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
 
 		IORWLockWrite((IORWLock *)ep->e_tlock);
-		if (new_size == 0 && ext4_size_snapshot(ep) != 0)
+		if (new_size == 0 && ext4_size_snapshot(ep) != 0) {
 			ep->e_replaced = 1;
+			ep->e_replaced_tid = ext4_jnl_open_tid(emp);
+		}
 		if (new_size < (off_t)ext4_size_snapshot(ep)) {
 			// push the page that will hold the new EOF so its disk tail can be zeroed
 			if ((new_size & (off_t)PAGE_MASK) != 0 && ubc_pages_resident(ap->a_vp))
@@ -3093,6 +3106,9 @@ ext4_rename_common(struct vnop_rename_args *ap, int excl)
 		(void)ubc_msync(ap->a_fvp, 0, ubc_getsize(ap->a_fvp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
 	do {
 		ext4_fs_lock(emp);
+		// that data becomes part of the file no later than the name changes
+		if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp))
+			(void)ext4_data_convert(VTOE(ap->a_fvp));
 		error = ext4_vnop_rename_impl(ap, excl);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	if (error == 0 && ap->a_tvp != NULL)

@@ -230,11 +230,17 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	 * before any other metadata is trusted (a needs-recovery fs has stale
 	 * metadata on disk until the journal is applied). Non-fatal if the fs
 	 * simply has no journal. */
+	error = ext4_data_mount(emp);
+	if (error)
+		goto fail;
 	error = ext4_jnl_mount(emp);
 	if (error) {
 		E4LOG("journal mount/replay failed: %d", error);
 		goto fail;
 	}
+	// the conversion has to be atomic with the inode, and cluster I/O works in pages: without a
+	// journal or with blocks larger than a page new blocks are zeroed on the disk instead
+	emp->em_unwritten = emp->em_jnl != NULL && emp->em_blocksize <= 4096;
 
 	vfs_setfsprivate(mp, emp);
 	/* The generic root mount object is born MNT_RDONLY|MNT_ROOTFS before
@@ -289,6 +295,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	return 0;
 
 fail:
+	ext4_data_unmount(emp);
 	if (emp->em_fs_lock)
 		IORecursiveLockFree((IORecursiveLock *)emp->em_fs_lock);
 	if (emp->em_alloc_lock)
@@ -344,6 +351,7 @@ ext4_unmount(struct mount *mp, int mntflags, vfs_context_t ctx)
 		    emp->em_stats.jnl_replays);
 
 		ext4_jnl_unmount(emp);
+		ext4_data_unmount(emp);
 		if (emp->em_group_meta)
 			_FREE(emp->em_group_meta, M_TEMP);
 		vfs_setfsprivate(mp, NULL);

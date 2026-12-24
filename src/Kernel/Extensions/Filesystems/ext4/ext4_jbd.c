@@ -632,7 +632,7 @@ e4j_thread(void *arg, wait_result_t wr)
 		j->j_kick = 0;
 		IOLockUnlock(j->j_kick_lock);
 		// only if the lock is free: a holder rotates a due txn itself when it unlocks
-		if (j->j_tx_count != 0 && j->j_ctx_count == 0 && ext4_fs_lock_meta(emp, 1)) {
+		if ((j->j_tx_count != 0 || ext4_data_due(emp)) && j->j_ctx_count == 0 && ext4_fs_lock_meta(emp, 1)) {
 			(void)ext4_jnl_rotate_if_due(emp);
 			ext4_fs_unlock_nocommit(emp);
 		}
@@ -942,8 +942,8 @@ ext4_jnl_unmount(struct ext4mount *emp)
 #define E4J_COMMIT_BLOCKS   512
 #define E4J_COMMIT_AGE_US   5000000ull
 
-static uint64_t
-e4j_now_us(void)
+uint64_t
+ext4_now_us(void)
 {
 	struct timeval tv;
 
@@ -957,11 +957,15 @@ ext4_jnl_should_commit(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 
-	if (j == NULL || j->j_tx_count == 0 || j->j_ctx_count != 0)
+	if (j == NULL || j->j_ctx_count != 0)
+		return 0;
+	if (ext4_data_due(emp))
+		return 1;
+	if (j->j_tx_count == 0)
 		return 0;
 	if (j->j_tx_count >= E4J_COMMIT_BLOCKS)
 		return 1;
-	return e4j_now_us() - j->j_tx_first_us >= E4J_COMMIT_AGE_US;
+	return ext4_now_us() - j->j_tx_first_us >= E4J_COMMIT_AGE_US;
 }
 
 // caller holds em_fs_lock: the open txn becomes the committing one; 1 if it did
@@ -1223,6 +1227,38 @@ ext4_jnl_kick(struct ext4mount *emp)
 	IOLockUnlock(j->j_kick_lock);
 }
 
+// any context, I/O completion too: never writes anything itself
+void
+ext4_jnl_wake(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	if (j == NULL || !j->j_has_thread)
+		return;
+	IOLockLock(j->j_kick_lock);
+	j->j_kick = 1;
+	IOLockWakeup(j->j_kick_lock, &j->j_kick, false);
+	IOLockUnlock(j->j_kick_lock);
+}
+
+// counts finished commits
+uint64_t
+ext4_jnl_done_tid(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	return j == NULL ? 0 : __atomic_load_n(&j->j_done_tid, __ATOMIC_ACQUIRE);
+}
+
+// the number the open transaction will commit under
+uint64_t
+ext4_jnl_open_tid(struct ext4mount *emp)
+{
+	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
+
+	return j == NULL ? 0 : __atomic_load_n(&j->j_last_tid, __ATOMIC_ACQUIRE) + 1;
+}
+
 // caller holds em_fs_lock at depth 1: rotate if due, then ext4_jnl_kick after unlocking
 int
 ext4_jnl_rotate_if_due(struct ext4mount *emp)
@@ -1231,6 +1267,7 @@ ext4_jnl_rotate_if_due(struct ext4mount *emp)
 
 	if (!ext4_jnl_should_commit(emp))
 		return 0;
+	(void)ext4_data_convert_all(emp);
 	return e4j_rotate(emp, j);
 }
 
@@ -1241,11 +1278,12 @@ ext4_jnl_commit(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 	uint64_t target, done;
-	int error = 0, e, idle;
+	int error = 0, e, idle, more;
 
 	if (j == NULL)
 		return 0;
 	if (emp->em_lock_owner == IOThreadSelf()) {
+		// data on the disk stays noted: the caller may be half way through changing its extents
 		IOLockLock(j->j_cmtx);
 		error = e4j_commit_ctx(emp, j);
 		if (e4j_rotate(emp, j)) {
@@ -1259,7 +1297,9 @@ ext4_jnl_commit(struct ext4mount *emp)
 		return error;
 	}
 
+again:
 	(void)ext4_fs_lock_meta(emp, 0);
+	more = ext4_data_convert_all(emp) == EAGAIN;
 	IOLockLock(j->j_ctx_lock);
 	if (j->j_tx_count != 0)
 		target = j->j_last_tid + 1;
@@ -1293,6 +1333,9 @@ ext4_jnl_commit(struct ext4mount *emp)
 		if (idle)
 			break;
 	}
+	// one transaction did not hold all of it, the next one starts empty
+	if (more && error == 0)
+		goto again;
 	return error;
 }
 
@@ -1369,7 +1412,7 @@ ext4_jnl_log_block(struct ext4mount *emp, uint64_t pblk, const void *data)
 			return gerr;
 	}
 	if (j->j_tx_count == 0)
-		j->j_tx_first_us = e4j_now_us();
+		j->j_tx_first_us = ext4_now_us();
 	copy = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
 	if (copy == NULL)
 		return ENOMEM;

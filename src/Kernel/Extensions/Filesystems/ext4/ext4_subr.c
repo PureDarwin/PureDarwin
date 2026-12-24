@@ -112,9 +112,12 @@ ext4_blkread(struct ext4mount *emp, uint64_t pblk, buf_t *bpp)
 	buf_t bp = NULL;
 	int error;
 	daddr64_t devblk;
+	uint64_t tid;
 
 	devblk = (daddr64_t)(pblk * ((uint64_t)emp->em_blocksize / emp->em_dev_bsize));
 
+again:
+	tid = ext4_jnl_done_tid(emp);
 	error = buf_meta_bread(emp->em_devvp, devblk,
 	    (int)emp->em_blocksize, NOCRED, &bp);
 	if (error) {
@@ -127,7 +130,12 @@ ext4_blkread(struct ext4mount *emp, uint64_t pblk, buf_t *bpp)
 	 * whatever the buf cache (or disk) just returned - the in-place write
 	 * is deferred until commit. Overlay it so reads inside a transaction
 	 * always see their own writes even if the clean buffer got recycled. */
-	(void)ext4_jnl_read_overlay(emp, pblk, (void *)buf_dataptr(bp));
+	if (!ext4_jnl_read_overlay(emp, pblk, (void *)buf_dataptr(bp)) && tid != ext4_jnl_done_tid(emp)) {
+		// a txn was written back meanwhile: the read may have been too early for it, the overlay too late
+		buf_markinvalid(bp);
+		buf_brelse(bp);
+		goto again;
+	}
 	*bpp = bp;
 	return 0;
 }
@@ -829,7 +837,7 @@ ext4_block_is_metadata(struct ext4mount *emp, uint64_t pblk)
 
 static int
 ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
-    uint64_t *pblk_out, int zero)
+    uint64_t *pblk_out)
 {
 	uint32_t start_grp = 0;
 	uint32_t pass;
@@ -898,7 +906,6 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 			}
 			i = next;
 			uint64_t pblk = group_first + i;
-			buf_t zbp = NULL;
 
 			if (ext4_jnl_block_busy(emp, pblk)) {
 				pinned = 1;
@@ -926,29 +933,6 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 			error = ext4_write_super(emp);
 			if (error)
 				return error;
-			if (!zero) {
-				emp->em_stats.alloc_blocks++;
-				*pblk_out = pblk;
-				return 0;
-			}
-			// no read first, the old contents are dead. The buffer is dropped after the write,
-			// file data reaches the device behind the buffer cache
-			error = ext4_blkget(emp, pblk, &zbp);
-			if (error)
-				return error;
-			memset((void *)buf_dataptr(zbp), 0, emp->em_blocksize);
-			buf_markinvalid(zbp);
-			/* MUST be write-through, not journaled: freshly allocated
-			 * blocks are often filled with file DATA right after via
-			 * plain (unjournaled) writes. If this zero-fill sat in
-			 * the open transaction, commit's checkpoint would replay
-			 * the stale zeroed copy over the just-written data -
-			 * observed as /tmp/server-0.xkm reading back as zeros.
-			 * A block that becomes metadata gets its real contents
-			 * journaled by its own later ext4_meta_bwrite. */
-			error = buf_bwrite(zbp);
-			if (error)
-				return error;
 			emp->em_stats.alloc_blocks++;
 			*pblk_out = pblk;
 			return 0;
@@ -958,6 +942,13 @@ ext4_alloc_block_locked(struct ext4mount *emp, uint64_t goal,
 	if (pinned)
 		emp->em_space_pinned = 1;
 	return ENOSPC;
+}
+
+// free blocks that only ext4_data_convert may use: data on the disk must still get into its file
+static uint64_t
+ext4_reserve(struct ext4mount *emp)
+{
+	return emp->em_unwritten && !emp->em_converting ? EXT4_META_RESERVE : 0;
 }
 
 int
@@ -973,43 +964,54 @@ ext4_alloc_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out)
 	if (lock == NULL)
 		return EIO;
 
+	if (ext4_reserve(emp) != 0) {
+		uint64_t soon = 0, keep = ext4_jnl_pinned_count(emp, &soon) + ext4_reserve(emp);
+
+		if (ext4_free_blocks_count(emp) <= keep) {
+			if (soon != 0)
+				emp->em_space_pinned = 1;
+			return ENOSPC;
+		}
+	}
 	IOLockLock(lock);
-	error = ext4_alloc_block_locked(emp, goal, pblk_out, 1);
+	error = ext4_alloc_block_locked(emp, goal, pblk_out);
 	IOLockUnlock(lock);
 
 	return error;
 }
 
+// 1 if only the blocks kept for conversions are left
 int
-ext4_alloc_block_nozero(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out)
+ext4_space_low(struct ext4mount *emp)
 {
-	IOLock *lock = (IOLock *)emp->em_alloc_lock;
-	int error;
+	uint64_t soon = 0;
 
-	if (lock == NULL)
-		return EIO;
-	IOLockLock(lock);
-	error = ext4_alloc_block_locked(emp, goal, pblk_out, 0);
-	IOLockUnlock(lock);
-	return error;
+	return emp->em_unwritten &&
+	    ext4_free_blocks_count(emp) <= ext4_jnl_pinned_count(emp, &soon) + EXT4_META_RESERVE;
 }
 
-#define E4_ZERO_MAX 64
-
-/*
- * Zero count fresh data blocks from pblk with one device write per E4_ZERO_MAX blocks,
- * write-through like the per-block zero-fill in ext4_alloc_block. A cached copy of a
- * block from an earlier life is dropped first so no stale buf outlives the zeroes.
- */
+// a block of file data. The last few blocks are kept for the tree blocks that extents of data
+// already accepted can still need, see ext4_inode_convert
 int
-ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count)
+ext4_alloc_data_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out)
+{
+	uint64_t nfree = ext4_free_blocks_count(emp), soon = 0, pinned = ext4_jnl_pinned_count(emp, &soon);
+
+	if (emp->em_unwritten && nfree <= pinned + EXT4_TREE_RESERVE) {
+		if (soon != 0)
+			emp->em_space_pinned = 1;
+		return ENOSPC;
+	}
+	return ext4_alloc_block(emp, goal, pblk_out);
+}
+
+// drop cached copies of fresh data blocks from an earlier life as metadata: file data reaches
+// the device behind the buffer cache
+void
+ext4_drop_bufs(struct ext4mount *emp, uint64_t pblk, uint32_t count)
 {
 	uint32_t bs = emp->em_blocksize, scale = bs / emp->em_dev_bsize, i;
-	char *zero;
-	int error = 0;
 
-	if (count == 0)
-		return 0;
 	for (i = 0; i < count; i++) {
 		buf_t bp = buf_getblk(emp->em_devvp, (daddr64_t)((pblk + i) * scale), (int)bs, 0, 0,
 		    BLK_META | BLK_ONLYVALID);
@@ -1019,6 +1021,21 @@ ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count)
 			buf_brelse(bp);
 		}
 	}
+}
+
+#define E4_ZERO_MAX 64
+
+// zero count data blocks from pblk on the device, one write per E4_ZERO_MAX blocks
+int
+ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count)
+{
+	uint32_t bs = emp->em_blocksize, scale = bs / emp->em_dev_bsize;
+	char *zero;
+	int error = 0;
+
+	if (count == 0)
+		return 0;
+	ext4_drop_bufs(emp, pblk, count);
 	zero = (char *)_MALLOC((size_t)bs * (count < E4_ZERO_MAX ? count : E4_ZERO_MAX), M_TEMP, M_WAITOK | M_ZERO);
 	if (zero == NULL)
 		return ENOMEM;
@@ -1152,12 +1169,54 @@ ext4_ext_write_block(struct ext4mount *emp, ino_t ino,
     const struct ext4_inode *inode, uint64_t blk, const char *data)
 {
 	buf_t bp = NULL;
-	int error = ext4_blkread(emp, blk, &bp);
+	int error = ext4_blkget(emp, blk, &bp);
 	if (error)
 		return error;
 	memcpy((char *)buf_dataptr(bp), data, emp->em_blocksize);
 	ext4_extent_block_csum_set(emp, ino, inode, (void *)buf_dataptr(bp));
 	return ext4_meta_bwrite(emp, bp);
+}
+
+// ee_len over 32768 marks an unwritten extent: blocks that belong to the file and read as zeroes
+static uint32_t
+ext4_ext_len(const struct ext4_extent *ex)
+{
+	uint32_t len = le16(ex->ee_len);
+
+	return len > EXT4_EXT_WRITTEN_MAX ? len - EXT4_EXT_WRITTEN_MAX : len;
+}
+
+static int
+ext4_ext_unwritten(const struct ext4_extent *ex)
+{
+	return le16(ex->ee_len) > EXT4_EXT_WRITTEN_MAX;
+}
+
+static uint64_t
+ext4_ext_start(const struct ext4_extent *ex)
+{
+	return le32(ex->ee_start_lo) | ((uint64_t)le16(ex->ee_start_hi) << 32);
+}
+
+static void
+ext4_ext_set(struct ext4_extent *ex, uint32_t lblk, uint32_t len, uint64_t pblk, int unwritten)
+{
+	ex->ee_block = le32(lblk);
+	ex->ee_len = le16((uint16_t)(unwritten ? len + EXT4_EXT_WRITTEN_MAX : len));
+	ex->ee_start_hi = le16((uint16_t)(pblk >> 32));
+	ex->ee_start_lo = le32((uint32_t)pblk);
+}
+
+// 1 if b goes on where a ends, in the file and on the disk, and both fit into one extent
+static int
+ext4_ext_joins(const struct ext4_extent *a, const struct ext4_extent *b)
+{
+	uint32_t alen = ext4_ext_len(a), sum = alen + ext4_ext_len(b);
+	int unw = ext4_ext_unwritten(a);
+
+	return unw == ext4_ext_unwritten(b) && sum <= (uint32_t)(unw ? EXT4_EXT_WRITTEN_MAX - 1 : EXT4_EXT_WRITTEN_MAX) &&
+	    (uint64_t)le32(a->ee_block) + alen == le32(b->ee_block) &&
+	    ext4_ext_start(a) + alen == ext4_ext_start(b);
 }
 
 /* Allocate a fresh right-sibling leaf holding the single extent lblk->pblk. */
@@ -1313,22 +1372,22 @@ out:
 	return error;
 }
 
-// insert lblk -> pblk into a sorted extent node, splitting it when full
+// insert the extent ne, whose blocks are not mapped yet, into a sorted extent node, splitting it when full
 // on a split, the new right sibling at *split_blk starts at *split_lblk for the caller to index
 static int
 ext4_ext_insert(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode,
-    char *node, uint16_t node_max, uint32_t lblk, uint64_t pblk,
+    char *node, uint16_t node_max, const struct ext4_extent *ne,
     int *did_split, uint64_t *split_blk, uint32_t *split_lblk)
 {
 	struct ext4_extent_header *eh = (struct ext4_extent_header *)node;
 	uint16_t entries = le16(eh->eh_entries);
 	uint16_t depth = le16(eh->eh_depth);
+	uint32_t lblk = le32(ne->ee_block);
 
 	*did_split = 0;
 
 	if (depth == 0) {
 		struct ext4_extent *ex = (struct ext4_extent *)(eh + 1);
-		struct ext4_extent ne;
 		uint16_t i;
 
 		for (i = 0; i < entries; i++) {
@@ -1336,56 +1395,37 @@ ext4_ext_insert(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode,
 				break;
 		}
 
-		/* Grow the extent this block continues, if any. */
+		/* Grow the extent this one continues, if any. */
 		if (i > 0) {
 			struct ext4_extent *prev = &ex[i - 1];
-			uint32_t pfirst = le32(prev->ee_block);
-			uint16_t plen = le16(prev->ee_len);
-			uint64_t pstart = le32(prev->ee_start_lo) |
-			    ((uint64_t)le16(prev->ee_start_hi) << 32);
 
-			if (lblk < pfirst + plen)
+			if (lblk < le32(prev->ee_block) + ext4_ext_len(prev))
 				return 0;   /* already mapped by prev */
-			if (plen < 32768 && lblk == pfirst + plen &&
-			    pblk == pstart + plen) {
-				prev->ee_len = le16((uint16_t)(plen + 1));
+			if (ext4_ext_joins(prev, ne)) {
+				ext4_ext_set(prev, le32(prev->ee_block), ext4_ext_len(prev) + ext4_ext_len(ne),
+				    ext4_ext_start(prev), ext4_ext_unwritten(prev));
 				return 0;
 			}
 		}
 
 		/* Or prepend to the one it runs into. */
-		if (i < entries) {
-			struct ext4_extent *next = &ex[i];
-			uint32_t nfirst = le32(next->ee_block);
-			uint16_t nlen = le16(next->ee_len);
-			uint64_t nstart = le32(next->ee_start_lo) |
-			    ((uint64_t)le16(next->ee_start_hi) << 32);
-
-			if (nlen < 32768 && lblk + 1 == nfirst &&
-			    pblk + 1 == nstart) {
-				next->ee_block = le32(lblk);
-				next->ee_start_hi = le16((uint16_t)(pblk >> 32));
-				next->ee_start_lo = le32((uint32_t)pblk);
-				next->ee_len = le16((uint16_t)(nlen + 1));
-				return 0;
-			}
+		if (i < entries && ext4_ext_joins(ne, &ex[i])) {
+			ext4_ext_set(&ex[i], lblk, ext4_ext_len(ne) + ext4_ext_len(&ex[i]),
+			    ext4_ext_start(ne), ext4_ext_unwritten(ne));
+			return 0;
 		}
 
-		ne.ee_block = le32(lblk);
-		ne.ee_len = le16(1);
-		ne.ee_start_hi = le16((uint16_t)(pblk >> 32));
-		ne.ee_start_lo = le32((uint32_t)pblk);
 		if (entries < node_max) {
 			if (i < entries)
 				memmove(&ex[i + 1], &ex[i],
 				    (size_t)(entries - i) * sizeof(*ex));
-			ex[i] = ne;
+			ex[i] = *ne;
 			eh->eh_entries = le16((uint16_t)(entries + 1));
 			return 0;
 		}
 		*did_split = 1;
 		return ext4_ext_split_insert(emp, ino, inode, node, 0, i,
-		    (const uint8_t *)&ne, split_blk, split_lblk);
+		    (const uint8_t *)ne, split_blk, split_lblk);
 	} else {
 		struct ext4_extent_idx *ix = (struct ext4_extent_idx *)(eh + 1);
 		struct ext4_extent_idx nix;
@@ -1417,7 +1457,7 @@ ext4_ext_insert(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode,
 			return error;
 		}
 		error = ext4_ext_insert(emp, ino, inode, child,
-		    ext4_ext_block_max(emp), lblk, pblk, &cs, &cs_blk, &cs_lblk);
+		    ext4_ext_block_max(emp), ne, &cs, &cs_blk, &cs_lblk);
 		if (error) {
 			_FREE(child, M_TEMP);
 			return error;
@@ -1541,11 +1581,11 @@ ext4_inode_init_extent_header(struct ext4_inode *inode)
 	eh->eh_generation = 0;
 }
 
-// how many tree blocks mapping lblk to pblk takes: every full node from the leaf up is split,
-// and a full root is also moved down a level
+// how many tree blocks it takes to insert ne, or with ne NULL to cut the extent at lblk in up to
+// three: every full node from the leaf up is split, and a full root is also moved down a level
 static int
 ext4_ext_blocks_needed(struct ext4mount *emp, const struct ext4_inode *inode, uint32_t lblk,
-    uint64_t pblk, uint32_t *need)
+    const struct ext4_extent *ne, uint32_t *need)
 {
 	const struct ext4_extent_header *eh = (const struct ext4_extent_header *)inode->i_block;
 	uint16_t max = ext4_ext_root_max(), entries, depth, i;
@@ -1559,7 +1599,7 @@ ext4_ext_blocks_needed(struct ext4mount *emp, const struct ext4_inode *inode, ui
 	for (;;) {
 		entries = le16(eh->eh_entries);
 		depth = le16(eh->eh_depth);
-		full = entries >= max ? full + 1 : 0;
+		full = entries + (depth == 0 && ne == NULL ? 2 : 1) > max ? full + 1 : 0;
 		levels++;
 		if (depth == 0)
 			break;
@@ -1585,18 +1625,14 @@ ext4_ext_blocks_needed(struct ext4mount *emp, const struct ext4_inode *inode, ui
 		max = ext4_ext_block_max(emp);
 	}
 	// a block that continues an extent takes no new entry, as in ext4_ext_insert
-	const struct ext4_extent *ex = (const struct ext4_extent *)(eh + 1);
+	if (ne != NULL) {
+		const struct ext4_extent *ex = (const struct ext4_extent *)(eh + 1);
 
-	for (i = 0; i < entries && le32(ex[i].ee_block) <= lblk; i++)
-		;
-	if (i > 0 && le16(ex[i - 1].ee_len) < 32768 &&
-	    lblk == le32(ex[i - 1].ee_block) + le16(ex[i - 1].ee_len) &&
-	    pblk == (le32(ex[i - 1].ee_start_lo) | ((uint64_t)le16(ex[i - 1].ee_start_hi) << 32)) +
-	    le16(ex[i - 1].ee_len))
-		full = 0;
-	if (i < entries && le16(ex[i].ee_len) < 32768 && lblk + 1 == le32(ex[i].ee_block) &&
-	    pblk + 1 == (le32(ex[i].ee_start_lo) | ((uint64_t)le16(ex[i].ee_start_hi) << 32)))
-		full = 0;
+		for (i = 0; i < entries && le32(ex[i].ee_block) <= lblk; i++)
+			;
+		if ((i > 0 && ext4_ext_joins(&ex[i - 1], ne)) || (i < entries && ext4_ext_joins(ne, &ex[i])))
+			full = 0;
+	}
 	*need = full == levels ? full + 1 : full;
 out:
 	_FREE(node, M_TEMP);
@@ -1605,17 +1641,19 @@ out:
 
 // a split that runs out of space half way loses the entries it moved, so look for the room first
 static int
-ext4_ext_room_check(struct ext4mount *emp, const struct ext4_inode *inode, uint32_t lblk, uint64_t pblk)
+ext4_ext_room_check(struct ext4mount *emp, const struct ext4_inode *inode, uint32_t lblk,
+    const struct ext4_extent *ne)
 {
 	const struct ext4_extent_header *eh = (const struct ext4_extent_header *)inode->i_block;
 	uint64_t nfree = ext4_free_blocks_count(emp), soon = 0, pinned = ext4_jnl_pinned_count(emp, &soon);
 	uint32_t need = 0;
 	int error;
 
+	pinned += ext4_reserve(emp);
 	nfree = nfree > pinned ? nfree - pinned : 0;
 	if (nfree >= (uint64_t)le16(eh->eh_depth) + 2)
 		return 0;
-	error = ext4_ext_blocks_needed(emp, inode, lblk, pblk, &need);
+	error = ext4_ext_blocks_needed(emp, inode, lblk, ne, &need);
 	if (error || need <= nfree)
 		return error;
 	if (soon != 0)
@@ -1623,40 +1661,180 @@ ext4_ext_room_check(struct ext4mount *emp, const struct ext4_inode *inode, uint3
 	return ENOSPC;
 }
 
-int
-ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
-    struct ext4_inode *inode, uint32_t lblk, uint64_t pblk)
+static int
+ext4_ext_insert_root(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, const struct ext4_extent *ne)
 {
-	struct ext4_extent_header *eh =
-	    (struct ext4_extent_header *)inode->i_block;
 	int did_split = 0;
 	uint64_t split_blk = 0;
 	uint32_t split_lblk = 0;
 	int error;
 
-	if ((le32(inode->i_flags) & EXT4_EXTENTS_FL) == 0 ||
-	    le16(eh->eh_magic) != EXT4_EXT_MAGIC) {
-		memset(inode->i_block, 0, sizeof(inode->i_block));
-		inode->i_flags = le32(le32(inode->i_flags) | EXT4_EXTENTS_FL);
-		eh->eh_magic = le16(EXT4_EXT_MAGIC);
-		eh->eh_entries = 0;
-		eh->eh_max = le16(ext4_ext_root_max());
-		eh->eh_depth = 0;
-		eh->eh_generation = 0;
-	}
-
-	error = ext4_ext_room_check(emp, inode, lblk, pblk);
-	if (error)
-		return error;
 	error = ext4_ext_insert(emp, ino, inode, (char *)inode->i_block,
-	    ext4_ext_root_max(), lblk, pblk, &did_split, &split_blk, &split_lblk);
-	if (error)
+	    ext4_ext_root_max(), ne, &did_split, &split_blk, &split_lblk);
+	if (error || !did_split)
 		return error;
-	if (!did_split)
-		return 0;
-
 	// the inline root itself split: push it down a level
 	return ext4_ext_grow_root(emp, ino, inode, split_blk, split_lblk);
+}
+
+// map one more block. An unwritten one reads as zeroes until ext4_inode_convert
+int
+ext4_inode_add_block(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, uint32_t lblk,
+    uint64_t pblk, int unwritten)
+{
+	struct ext4_extent ne;
+	int error;
+
+	ext4_inode_init_extent_header(inode);
+	ext4_ext_set(&ne, lblk, 1, pblk, unwritten);
+	error = ext4_ext_room_check(emp, inode, lblk, &ne);
+	if (error)
+		return error;
+	return ext4_ext_insert_root(emp, ino, inode, &ne);
+}
+
+int
+ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
+    struct ext4_inode *inode, uint32_t lblk, uint64_t pblk)
+{
+	return ext4_inode_add_block(emp, ino, inode, lblk, pblk, 0);
+}
+
+static void
+ext4_ext_delete(struct ext4_extent_header *eh, uint16_t i)
+{
+	struct ext4_extent *ex = (struct ext4_extent *)(eh + 1);
+	uint16_t entries = le16(eh->eh_entries);
+
+	memmove(&ex[i], &ex[i + 1], (size_t)(entries - i - 1) * sizeof(*ex));
+	memset(&ex[entries - 1], 0, sizeof(*ex));
+	eh->eh_entries = le16((uint16_t)(entries - 1));
+}
+
+/*
+ * Make [lblk, lblk + n), which lies in one unwritten extent, written. What does not fit in the
+ * place of that extent or next to its neighbours comes back in ins[] for the caller to insert.
+ */
+static int
+ext4_ext_flip(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, char *node,
+    uint32_t lblk, uint32_t n, struct ext4_extent *ins, int *nins)
+{
+	struct ext4_extent_header *eh = (struct ext4_extent_header *)node;
+	uint16_t entries = le16(eh->eh_entries), depth = le16(eh->eh_depth), i;
+
+	if (le16(eh->eh_magic) != EXT4_EXT_MAGIC || entries == 0)
+		return EIO;
+	if (depth != 0) {
+		struct ext4_extent_idx *ix = (struct ext4_extent_idx *)(eh + 1);
+		uint64_t blk;
+		char *child;
+		int error;
+
+		for (i = (uint16_t)(entries - 1); i > 0 && le32(ix[i].ei_block) > lblk; i--)
+			;
+		blk = le32(ix[i].ei_leaf_lo) | ((uint64_t)le16(ix[i].ei_leaf_hi) << 32);
+		child = (char *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK);
+		if (child == NULL)
+			return ENOMEM;
+		error = ext4_ext_read_block(emp, blk, child);
+		if (error == 0 && le16(((struct ext4_extent_header *)child)->eh_depth) + 1 != depth)
+			error = EIO;
+		if (error == 0)
+			error = ext4_ext_flip(emp, ino, inode, child, lblk, n, ins, nins);
+		if (error == 0)
+			error = ext4_ext_write_block(emp, ino, inode, blk, child);
+		_FREE(child, M_TEMP);
+		return error;
+	}
+
+	struct ext4_extent *ex = (struct ext4_extent *)(eh + 1), mid;
+	uint32_t first, len, off;
+	uint64_t start;
+
+	for (i = 0; i < entries && le32(ex[i].ee_block) + ext4_ext_len(&ex[i]) <= lblk; i++)
+		;
+	if (i == entries || le32(ex[i].ee_block) > lblk || !ext4_ext_unwritten(&ex[i]))
+		return EIO;
+	first = le32(ex[i].ee_block);
+	len = ext4_ext_len(&ex[i]);
+	start = ext4_ext_start(&ex[i]);
+	off = lblk - first;
+	if (off + n > len)
+		return EIO;
+	ext4_ext_set(&mid, lblk, n, start + off, 0);
+
+	if (off == 0 && n == len) {
+		ex[i] = mid;
+		if (i + 1 < entries && ext4_ext_joins(&ex[i], &ex[i + 1])) {
+			ext4_ext_set(&ex[i], first, len + ext4_ext_len(&ex[i + 1]), start, 0);
+			ext4_ext_delete(eh, (uint16_t)(i + 1));
+		}
+		if (i > 0 && ext4_ext_joins(&ex[i - 1], &ex[i])) {
+			ext4_ext_set(&ex[i - 1], le32(ex[i - 1].ee_block), ext4_ext_len(&ex[i - 1]) + ext4_ext_len(&ex[i]),
+			    ext4_ext_start(&ex[i - 1]), 0);
+			ext4_ext_delete(eh, i);
+		}
+		return 0;
+	}
+	if (off == 0) {
+		ext4_ext_set(&ex[i], first + n, len - n, start + n, 1);
+		// a file written from start to end: the written extent grows, the unwritten one shrinks
+		if (i > 0 && ext4_ext_joins(&ex[i - 1], &mid)) {
+			ext4_ext_set(&ex[i - 1], le32(ex[i - 1].ee_block), ext4_ext_len(&ex[i - 1]) + n,
+			    ext4_ext_start(&ex[i - 1]), 0);
+			return 0;
+		}
+		ins[(*nins)++] = mid;
+		return 0;
+	}
+	ext4_ext_set(&ex[i], first, off, start, 1);
+	if (off + n == len && i + 1 < entries && ext4_ext_joins(&mid, &ex[i + 1])) {
+		ext4_ext_set(&ex[i + 1], lblk, n + ext4_ext_len(&ex[i + 1]), start + off, 0);
+		return 0;
+	}
+	ins[(*nins)++] = mid;
+	if (off + n < len)
+		ext4_ext_set(&ins[(*nins)++], lblk + n, len - off - n, start + off + n, 1);
+	return 0;
+}
+
+// the data of [lblk, lblk + count) is on the disk: its unwritten blocks become written ones. The
+// caller holds em_fs_lock and writes the inode if *changed. On an error *lblkp and *countp are what is left
+int
+ext4_inode_convert(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, uint32_t *lblkp,
+    uint32_t *countp, int *changed)
+{
+	if ((le32(inode->i_flags) & EXT4_EXTENTS_FL) == 0)
+		return 0;
+	while (*countp > 0) {
+		uint32_t lblk = *lblkp, count = *countp;
+		struct ext4_extent ins[2];
+		uint64_t pblk = 0;
+		uint32_t run = 0;
+		int unwritten = 0, nins = 0, i, error;
+
+		// a full transaction would be committed half way through an extent
+		if (ext4_jnl_room_low(emp))
+			return EAGAIN;
+		error = ext4_bmap_run(emp, ino, inode, lblk, count, &pblk, &run, &unwritten);
+		if (error)
+			return error;
+		if (pblk != 0 && unwritten) {
+			// before anything changes: a cut that runs out of space would lose blocks of the file
+			error = ext4_ext_room_check(emp, inode, lblk, NULL);
+			if (error)
+				return error;
+			*changed = 1;
+			error = ext4_ext_flip(emp, ino, inode, (char *)inode->i_block, lblk, run, ins, &nins);
+			for (i = 0; error == 0 && i < nins; i++)
+				error = ext4_ext_insert_root(emp, ino, inode, &ins[i]);
+			if (error)
+				return error;
+		}
+		*lblkp += run;
+		*countp -= run;
+	}
+	return 0;
 }
 
 // free one block and take it off the inode's 512-byte block count, when there is an inode to count against

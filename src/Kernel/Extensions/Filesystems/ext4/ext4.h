@@ -209,6 +209,7 @@ struct ext4_extent_header {
 } __attribute__((packed));
 
 #define EXT4_EXT_MAGIC  0xF30A
+#define EXT4_EXT_WRITTEN_MAX 32768      // longest written extent, a longer ee_len marks an unwritten one
 
 struct ext4_extent_idx {
 	uint32_t ei_block;      /* first logical block covered */
@@ -346,6 +347,15 @@ struct ext4mount {
 	 * failed that would find space once the blocks freed lately are committed */
 	int              em_hold_freed;
 	int              em_space_pinned;
+	/* file data on the disk that no transaction knows yet (ext4_data.c), em_data_lock is a leaf
+	 * that I/O completion takes */
+	void            *em_data_lock;
+	TAILQ_HEAD(, ext4node) em_data_nodes;
+	struct ext4_range *em_data_spare;
+	uint32_t         em_data_nspare;
+	uint64_t         em_data_first_us;
+	int              em_unwritten;  // new file blocks are mapped as unwritten extents
+	int              em_converting; // under em_fs_lock: may use the last free blocks
 };
 
 /* in-core inode (attached to vnode fsnode) */
@@ -368,6 +378,14 @@ struct ext4node {
 	int               e_freed;
 	// truncated to zero from a non-zero size, its data goes to disk at the next close for writing
 	int               e_replaced;
+	uint64_t          e_replaced_tid; // the transaction that cut it to zero
+	// written ranges waiting for ext4_data_convert, sorted, under em_data_lock
+	struct ext4_range *e_data, *e_data_last;
+	uint32_t          e_data_n;
+	int               e_data_listed;
+	TAILQ_ENTRY(ext4node) e_data_link;
+	int               e_data_error; // why the last conversion failed, for fsync
+	int               e_unwritten;  // the file may have unwritten extents
 	int               e_mapped;     // some process has the file mapped, see ext4_mapped_io
 	uint32_t          e_xflags;     // BSD flags ext4 has no inode bit for, kept in trusted.bsdflags
 	uint32_t          e_dir_seq;    // directories: counts removed and replaced names, see ext4_vnop_lookup
@@ -399,14 +417,20 @@ int  ext4_repair_itable_unused(struct ext4mount *emp);
 int  ext4_free_inode(struct ext4mount *emp, ino_t ino, enum vtype type);
 // orphan list (ext4_vnops.c): frees what a crash left on it, run after journal replay
 int  ext4_orphan_cleanup(struct ext4mount *emp);
+// the block keeps its old contents, the caller logs or writes all of it
 int  ext4_alloc_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out);
-/* Same, but the caller zeroes the block with ext4_zero_blocks before dropping em_fs_lock. */
-int  ext4_alloc_block_nozero(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out);
+int  ext4_space_low(struct ext4mount *emp);
+int  ext4_alloc_data_block(struct ext4mount *emp, uint64_t goal, uint64_t *pblk_out);
+void ext4_drop_bufs(struct ext4mount *emp, uint64_t pblk, uint32_t count);
 int  ext4_zero_blocks(struct ext4mount *emp, uint64_t pblk, uint32_t count);
 int  ext4_free_block(struct ext4mount *emp, uint64_t pblk);
 void ext4_inode_init_extent_header(struct ext4_inode *inode);
 int  ext4_inode_append_extent(struct ext4mount *emp, ino_t ino,
                struct ext4_inode *inode, uint32_t lblk, uint64_t pblk);
+int  ext4_inode_add_block(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, uint32_t lblk,
+               uint64_t pblk, int unwritten);
+int  ext4_inode_convert(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode, uint32_t *lblk,
+               uint32_t *count, int *changed);
 int  ext4_inode_free_extents(struct ext4mount *emp, struct ext4_inode *inode);
 int  ext4_inode_truncate_extents(struct ext4mount *emp, ino_t ino, struct ext4_inode *inode,
                uint64_t keep_blocks);
@@ -505,6 +529,10 @@ void ext4_jnl_make_room(struct ext4mount *emp);
 /* 1 if the open txn is near the log's capacity (racy hint, read before taking em_fs_lock). */
 int  ext4_jnl_room_low(struct ext4mount *emp);
 void ext4_jnl_kick(struct ext4mount *emp);
+void ext4_jnl_wake(struct ext4mount *emp);      // commit thread, look again. Any context
+uint64_t ext4_now_us(void);
+uint64_t ext4_jnl_done_tid(struct ext4mount *emp);
+uint64_t ext4_jnl_open_tid(struct ext4mount *emp);
 /* 1 if pblk is still being committed and must not be reallocated yet. */
 int  ext4_jnl_block_busy(struct ext4mount *emp, uint64_t pblk);
 /* A freed block stays pinned until the txn that freed it is committed: before that a
@@ -522,6 +550,21 @@ void ext4_jnl_forget(struct ext4mount *emp, uint64_t pblk);
 /* Journaled metadata write: logs the block, then writes it in place.
  * Falls back to plain buf_bwrite when the fs has no journal. */
 int  ext4_meta_bwrite(struct ext4mount *emp, buf_t bp);
+
+/* ext4_data.c */
+// free blocks only a conversion may take, and how many a data block has to leave free
+#define EXT4_META_RESERVE 16
+#define EXT4_TREE_RESERVE 64
+int  ext4_data_mount(struct ext4mount *emp);
+void ext4_data_unmount(struct ext4mount *emp);
+int  ext4_data_written(buf_t bp, void *arg);
+int  ext4_data_convert(struct ext4node *ep);
+int  ext4_data_convert_all(struct ext4mount *emp);
+int  ext4_data_due(struct ext4mount *emp);
+void ext4_data_commit_soon(struct ext4mount *emp);
+int  ext4_data_pending(struct ext4node *ep, uint32_t lblk, uint32_t *run);
+void ext4_data_forget(struct ext4node *ep, uint64_t keep);
+void ext4_data_reclaim(struct ext4node *ep);
 
 /* ext4_vnops.c */
 extern int (**ext4_vnodeop_p)(void *);
