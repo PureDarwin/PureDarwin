@@ -243,7 +243,8 @@ def frameworks_page(inv, idx, results_by_file):
             "tools/compat/inventory.py reads only the SDK's .tbd export lists, never its headers, and compares them with "
             "the exports of the built system tree. Apps lists the tested apps whose newest result lacks the library or "
             "some of its symbols.</p>",
-            "<ul><li>implemented: real code behind most exports<li>shimmed: present, but most functions are tiny stubs"
+            "<ul><li>implemented: real code for at least a quarter of the exports"
+            "<li>partial: real code, for less than a quarter of the exports<li>shimmed: present, but most functions are tiny stubs"
             "<li>forwarded: most of what it exports comes from a re-exported library<li>missing: not built</ul>"]
     if not inv:
         body.append("<p>No inventory in this database yet. Run inventory.py with --json DB/inventory.json.</p>")
@@ -252,7 +253,7 @@ def frameworks_page(inv, idx, results_by_file):
     for r in inv:
         k = ("frameworks" if r["name"].endswith(".framework") else "libraries", r["status"])
         counts[k] = counts.get(k, 0) + 1
-    sts = ["implemented", "shimmed", "forwarded", "missing"]
+    sts = ["implemented", "partial", "shimmed", "forwarded", "missing"]
     body.append("<table style='width:auto'><tr><th>" + "".join(f"<th>{s}" for s in sts) + "</tr>")
     for kind in ("frameworks", "libraries"):
         body.append(f"<tr><td>{kind}" + "".join(f"<td class=num>{counts.get((kind, s), 0)}" for s in sts) + "</tr>")
@@ -261,7 +262,7 @@ def frameworks_page(inv, idx, results_by_file):
                 + "".join(f"<option>{s}</option>" for s in sts) + "</select></label></div>")
     body.append("<table><thead><tr><th>Name<th>Status<th>Coverage<th>Exported / SDK<th>Apps</tr></thead><tbody>")
     order = {s: i for i, s in enumerate(sts)}
-    good = {"implemented": "good", "shimmed": "fair", "forwarded": "fair", "missing": "bad"}
+    good = {"implemented": "good", "partial": "fair", "shimmed": "fair", "forwarded": "fair", "missing": "bad"}
     for r in sorted(inv, key=lambda r: (not r["name"].endswith(".framework"), order.get(r["status"], 9), r["name"].lower())):
         apps = need.get(key(r["name"]), {})
         al = ", ".join(f"<a href='apps/{compatdb.slug(n)}.html'>{e(n)}</a>" + (" (absent)" if v == "absent" else "")
