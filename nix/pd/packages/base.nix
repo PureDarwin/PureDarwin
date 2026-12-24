@@ -447,6 +447,10 @@
     appleSdk = pkgs.appleSdk;
     gnumake = pkgs.gnumake;
   };
+  bc = callPackage ../../pkgs/base/bc.nix {
+    bc = pkgs.gavin-bc;
+    appleSdk = pkgs.appleSdk;
+  };
   unzip = callPackage ../../pkgs/base/unzip.nix {
     unzip = pkgs.unzip;
     appleSdk = pkgs.appleSdk;
