@@ -403,6 +403,11 @@ pd_cdev_mmap_entry(vnode_t vp, pd_cdev_mmap_fn *fn, off_t offset, vm_size_t size
 	return 0;
 }
 
+#if defined(__x86_64__)
+/* 64 GB: above the images and what they load, far below the malloc zones and the shared region */
+#define MMAP_ANON_START ((vm_map_offset_t)64 << 30)
+#endif /* __x86_64__ */
+
 int
 mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 {
@@ -657,6 +662,16 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 			vm_map_kernel_flags_set_vmflags(&vmk_flags, vm_flags);
 		}
 
+#if defined(__x86_64__)
+		/*
+		 * Start the search for memory that can go anywhere above the images, as the heap range does where
+		 * there are map ranges. A JIT needs free space within 2 GB of its library's code, and one large
+		 * reservation can take all of it. Without space up there the retry below looks everywhere.
+		 */
+		if (user_addr == 0 && !(flags & (MAP_FIXED | MAP_JIT)) && vm_map_is_64bit(user_map)) {
+			user_addr = MMAP_ANON_START;
+		}
+#endif /* __x86_64__ */
 #if CONFIG_MAP_RANGES
 		/*
 		 * if the client specified a tag, let the system policy apply.
