@@ -85,6 +85,8 @@ private:
     uint32_t     fScanoutWidth, fScanoutHeight; // geometry SET_SCANOUT was last given
     bool         fNativePresent;
     bool         fPresentPending;
+    bool         fFlushSettling;  // a present was just shown, one more flush follows it
+    uint64_t     fLastFlush;      // when the last present was shown
 
     // the modes on offer, ids are index + 1, and the one the scanout is in
     struct DisplayMode { uint32_t width, height; };
@@ -152,7 +154,9 @@ private:
     // pages stay attached for the life of the driver, only its contents and
     // position change.
     static const uint32_t kCursorEdge = 64;
-    static const size_t   kCursorCmdBytes = 256;
+    // one slot per descriptor, so a command still on the queue is never overwritten by the next
+    static const size_t   kCursorSlotBytes = 64;
+    static const size_t   kCursorCmdBytes = 16 * kCursorSlotBytes;
     IOBufferMemoryDescriptor *fCursorMem;
     void        *fCursorVirt;       // command scratch
     uint64_t     fCursorCmdPhys;
@@ -196,6 +200,7 @@ private:
     void     checkDisplayEvents();
 
     void     scheduleFlush();
+    void     armFlush();
     static void flushCallback(thread_call_param_t self, thread_call_param_t);
 
 public:

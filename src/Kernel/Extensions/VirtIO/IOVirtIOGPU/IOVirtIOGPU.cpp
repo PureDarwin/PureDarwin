@@ -31,7 +31,8 @@ OSDefineMetaClassAndStructors(IOVirtIOGPU, IOFramebuffer);
 #define kDepth         0
 #define kDefaultWidth  1024
 #define kDefaultHeight 768
-#define kFlushIntervalMs 16   // fallback cadence, native presents wake it immediately
+#define kFlushIntervalMs 16   // fallback cadence, for pictures nobody announces
+#define kPresentIntervalMs 7  // a present shows at once, but not more often than this
 
 static bool gVGPUDebug;
 static bool gVGPUDebugChecked;
@@ -1008,21 +1009,48 @@ IOVirtIOGPU::gpuSetupCursorResource()
 }
 
 // Cursor-queue commands carry no response: the device consumes the buffer and
-// returns it with zero written length, so there is nothing to read back.
+// returns it with zero written length, so there is nothing to read back. Nothing
+// waits for the device either. QEMU handles the cursor queue in its main loop, and a
+// compositor moving the cursor for every mouse report stalled on each one, so reports
+// piled up and the cursor jumped. Each command gets its own slot of the scratch
+// buffer, and a submit only waits while the queue is full.
 bool
 IOVirtIOGPU::sendCursorCommand(const void *cmd, size_t cmdLen)
 {
-    if (!fCursorQOK || !fCursorVirt || cmdLen > kCursorCmdBytes)
+    if (!fCursorQOK || !fCursorVirt || cmdLen > kCursorSlotBytes)
         return false;
 
     IOLockLock(fCursorLock);
-    memcpy(fCursorVirt, cmd, cmdLen);
-    VirtIOChainEntry chain[1] = { { fCursorCmdPhys, (uint32_t)cmdLen, false } };
+    volatile VRingUsedHdr *uh = (volatile VRingUsedHdr *)fCursorQ.used;
+    VRingAvailHdr *ah = (VRingAvailHdr *)fCursorQ.avail;
+    uint16_t slots = (uint16_t)(kCursorCmdBytes / kCursorSlotBytes);
+    uint16_t room = fCursorQ.queueSize < slots ? fCursorQ.queueSize : slots;
+    uint64_t waitedUs = 0;
+
+    // everything the device has handed back is done with, no per-request state to collect
+    OSSynchronizeIO();
+    fCursorQ.lastUsedIdx = uh->idx;
+    fCursorQ.stalled = false;
+    while ((uint16_t)(ah->idx - fCursorQ.lastUsedIdx) >= (uint16_t)(room - 1)) {
+        if (waitedUs >= 100000) {
+            IOLockUnlock(fCursorLock);
+            return false;
+        }
+        delay_for_interval(100, kMicrosecondScale);
+        waitedUs += 100;
+        OSSynchronizeIO();
+        fCursorQ.lastUsedIdx = uh->idx;
+    }
+
+    uint16_t slot = (uint16_t)(fCursorQ.nextFreeDesc % room);
+    uint8_t *virt = (uint8_t *)fCursorVirt + (size_t)slot * kCursorSlotBytes;
+    memcpy(virt, cmd, cmdLen);
+    fCursorQ.nextFreeDesc = slot; // the descriptor index matches the slot
+    VirtIOChainEntry chain[1] = { { fCursorCmdPhys + (uint64_t)slot * kCursorSlotBytes, (uint32_t)cmdLen, false } };
     fTransport.addDescChain(&fCursorQ, chain, 1);
     fTransport.notify(&fCursorQ);
-    bool ok = fTransport.pollForCompletion(&fCursorQ, 100);
     IOLockUnlock(fCursorLock);
-    return ok;
+    return true;
 }
 
 bool
@@ -1231,6 +1259,7 @@ IOVirtIOGPU::gpuPresent(uint32_t x, uint32_t y, uint32_t width, uint32_t height)
         if (x + width > fPresentX2) fPresentX2 = x + width;
         if (y + height > fPresentY2) fPresentY2 = y + height;
     }
+    armFlush();
     IOLockUnlock(fCtrlLock);
 
     // Outside the lock: setConsoleInfo reaches into the console machinery and
@@ -2117,6 +2146,25 @@ IOVirtIOGPU::flushCallback(thread_call_param_t self, thread_call_param_t)
     ((IOVirtIOGPU *)self)->scheduleFlush();
 }
 
+// caller holds fCtrlLock, so the worker cannot put its own later deadline over a present's
+void
+IOVirtIOGPU::armFlush()
+{
+    AbsoluteTime deadline;
+
+    if (!fFlushCall)
+        return;
+    if (fPresentPending && !fModeChanging) {
+        uint64_t interval;
+
+        clock_interval_to_absolutetime_interval(kPresentIntervalMs, kMillisecondScale, &interval);
+        deadline = fLastFlush + interval;
+    } else
+        clock_interval_to_deadline(kFlushIntervalMs, kMillisecondScale, &deadline);
+    // a deadline that has passed runs it now
+    thread_call_enter_delayed(fFlushCall, deadline);
+}
+
 void
 IOVirtIOGPU::scheduleFlush()
 {
@@ -2130,20 +2178,23 @@ IOVirtIOGPU::scheduleFlush()
 
     bool nativePresent = fNativePresent;
     bool changing = fModeChanging;
+    bool settling = fFlushSettling;
+    if (pending)
+        fLastFlush = mach_absolute_time();
+    fFlushSettling = pending;
+    if (changing)
+        armFlush();
     IOLockUnlock(fCtrlLock);
 
-    if (changing) {
-        AbsoluteTime later;
-        clock_interval_to_deadline(kFlushIntervalMs, kMillisecondScale, &later);
-        thread_call_enter_delayed(fFlushCall, later);
+    if (changing)
         return;
-    }
 
     // Only the driver's own framebuffer needs its pixels pushed to the host;
     // a client resource the scanout has been pointed at already lives there.
     // a presenter flushes every flip itself
     if (fScanoutResourceId != fResourceId) {
-        if (fScanoutResourceId != presentedResource(0))
+        // a client that announces its pictures needs no flush while nothing changes
+        if (fScanoutResourceId != presentedResource(0) && (pending || settling || !nativePresent))
             gpuResourceFlush(fScanoutResourceId, 0, 0, fWidth, fHeight);
     } else if (fFbBase && pending) {
         gpuTransferToHost2D(fResourceId, x1, y1, x2 - x1, y2 - y1);
@@ -2153,9 +2204,9 @@ IOVirtIOGPU::scheduleFlush()
         gpuResourceFlush(fResourceId, 0, 0, fWidth, fHeight);
     }
 
-    AbsoluteTime deadline;
-    clock_interval_to_deadline(kFlushIntervalMs, kMillisecondScale, &deadline);
-    thread_call_enter_delayed(fFlushCall, deadline);
+    IOLockLock(fCtrlLock);
+    armFlush();
+    IOLockUnlock(fCtrlLock);
 }
 
 bool
@@ -2452,13 +2503,14 @@ IOVirtIOGPU::stop(IOService *provider)
         IOFree(fHostRanges, sizeof(HostRange) * kMaxHostRanges);
         fHostRanges = NULL;
     }
+    // resets the device: nobody waits for cursor commands, the host could still be reading one
+    fTransport.detach();
     if (fCursorMem) { fCursorMem->release(); fCursorMem = NULL; }
     fCursorVirt = NULL;
     fCursorImageBase = NULL;
     if (fCursorQOK)
         fTransport.freeQueue(&fCursorQ);
     fTransport.freeQueue(&fControlQ);
-    fTransport.detach();
     if (fPCIDevice) {
         fPCIDevice->close(this);
         fPCIDevice->release();
