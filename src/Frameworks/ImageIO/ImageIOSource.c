@@ -10,12 +10,27 @@
 #include <math.h>
 
 extern const CFStringRef kCGImageSourceThumbnailMaxPixelSize;
+extern const CFStringRef kCGImagePropertyGIFDictionary, kCGImagePropertyGIFLoopCount;
 
 CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef isrc, CFDictionaryRef options)
 {
     if (isrc == NULL)
         return NULL;
-    return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    // the one container property known here is a GIF's loop count, which its images carry too
+    CFDictionaryRef image = CGImageSourceCopyPropertiesAtIndex(isrc, 0, NULL);
+    CFDictionaryRef gif = image ? CFDictionaryGetValue(image, kCGImagePropertyGIFDictionary) : NULL;
+    const void *loops = gif ? CFDictionaryGetValue(gif, kCGImagePropertyGIFLoopCount) : NULL;
+    const void *keys[] = { kCGImagePropertyGIFLoopCount };
+    CFDictionaryRef inner = CFDictionaryCreate(NULL, keys, &loops, loops ? 1 : 0, &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    const void *outerKeys[] = { kCGImagePropertyGIFDictionary }, *outerValues[] = { inner };
+    CFDictionaryRef all = CFDictionaryCreate(NULL, outerKeys, outerValues, gif ? 1 : 0, &kCFTypeDictionaryKeyCallBacks,
+                                             &kCFTypeDictionaryValueCallBacks);
+
+    CFRelease(inner);
+    if (image)
+        CFRelease(image);
+    return all;
 }
 
 int32_t CGImageSourceGetStatusAtIndex(CGImageSourceRef isrc, size_t index)
@@ -23,6 +38,11 @@ int32_t CGImageSourceGetStatusAtIndex(CGImageSourceRef isrc, size_t index)
     if (isrc == NULL)
         return -1; // kCGImageStatusInvalidData
     return index < CGImageSourceGetCount(isrc) ? 0 : -1; // kCGImageStatusComplete
+}
+
+int32_t CGImageSourceGetStatus(CGImageSourceRef isrc)
+{
+    return isrc != NULL && CGImageSourceGetCount(isrc) > 0 ? 0 : -1;
 }
 
 void CGImageSourceRemoveCacheAtIndex(CGImageSourceRef isrc, size_t index) { }

@@ -86,6 +86,10 @@ const CFStringRef kCGFontVariationAxisMinValue=(CFStringRef)@"kCGFontVariationAx
 const CFStringRef kCGFontVariationAxisMaxValue=(CFStringRef)@"kCGFontVariationAxisMaxValue";
 const CFStringRef kCGFontVariationAxisDefaultValue=(CFStringRef)@"kCGFontVariationAxisDefaultValue";
 
+CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference) {
+   return NULL;
+}
+
 CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef provider) {
    if(provider==NULL)
     return NULL;

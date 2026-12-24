@@ -40,6 +40,7 @@ struct CGDirectDisplayModeInfo {
 struct CGDirectDisplayModeProvider {
     int (*copyModes)(struct CGDirectDisplayModeInfo *modes, int max);
     bool (*setMode)(int32_t modeID);
+    void (*keepMode)(void); // the last mode set outlives the app
 };
 
 COREGRAPHICS_EXPORT void CGDirectDisplaySetModeProvider(const struct CGDirectDisplayModeProvider *provider);

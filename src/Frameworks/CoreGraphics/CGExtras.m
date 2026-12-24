@@ -3,9 +3,15 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <CoreGraphics/CoreGraphics.h>
+#include <CoreFoundation/CFLogUtilities.h>
+#include <objc/runtime.h>
 #include <mach/mach.h>
+#include <dlfcn.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
+#include <sys/sysctl.h>
 
 enum { kCGErrorFailureCode = 1000, kCGErrorNotImplementedCode = 1004 };
 
@@ -115,6 +121,18 @@ CFTypeRef CGRegionCreateWithRect(CGRect rect)
 int CGSMainConnectionID(void)
 {
     return 1;
+}
+
+// one connection serves every thread
+int CGSDefaultConnectionForThread(void)
+{
+    return CGSMainConnectionID();
+}
+
+// the compositor cannot blur what is behind a window. The arguments are those of WezTerm's declaration
+int CGSSetWindowBackgroundBlurRadius(int connection, NSInteger window, int64_t radius)
+{
+    return kCGErrorNotImplementedCode;
 }
 
 int CGSGetEventPort(int connection, mach_port_t *port)
@@ -358,4 +376,135 @@ CFArrayRef CGSCopySpacesForWindows(int connection, int mask, CFArrayRef windowID
     CFArrayRef arr = CFArrayCreate(kCFAllocatorDefault, (const void **)&num, 1, &kCFTypeArrayCallBacks);
     CFRelease(num);
     return arr;
+}
+
+// that space is always the active one, and every window is on it already
+uint64_t CGSGetActiveSpace(int connection)
+{
+    (void)connection;
+    return 1;
+}
+
+static int allOnlySpace(CFArrayRef spaces)
+{
+    for (CFIndex i = 0; spaces && i < CFArrayGetCount(spaces); i++) {
+        CFTypeRef number = CFArrayGetValueAtIndex(spaces, i);
+        int64_t space = 0;
+
+        if (CFGetTypeID(number) != CFNumberGetTypeID() || !CFNumberGetValue(number, kCFNumberSInt64Type, &space) || space != 1)
+            return 0;
+    }
+    return 1;
+}
+
+void CGSAddWindowsToSpaces(int connection, CFArrayRef windows, CFArrayRef spaces)
+{
+    (void)connection;
+    (void)windows;
+    if (!allOnlySpace(spaces))
+        CFLog(kCFLogLevelWarning, CFSTR("CGSAddWindowsToSpaces: there is one space, windows stay on it"));
+}
+
+// a window cannot leave the only space
+void CGSRemoveWindowsFromSpaces(int connection, CFArrayRef windows, CFArrayRef spaces)
+{
+    (void)connection;
+    (void)windows;
+    (void)spaces;
+}
+
+// the name CPSSetProcessName gave, NULL for none: AppKit shows it in the menu bar
+char *PDCGProcessName;
+
+// private, known from Eclipse SWT's public sources: OS.java declares int CPSSetProcessName(int[] psn, long name), and
+// Display.java passes the current process and the app's name in UTF-8 before NSApplication exists
+int CPSSetProcessName(const uint32_t *psn, const char *name)
+{
+    enum { parameterError = -50, noMemory = -108, noProcess = -600, currentProcess = 2 };
+
+    if (name == NULL || *name == 0 || [NSString stringWithUTF8String:name] == nil)
+        return parameterError;
+    if (psn == NULL || psn[0] != 0 || psn[1] != currentProcess)
+        return noProcess;
+    char *copy = strdup(name);
+    if (copy == NULL)
+        return noMemory;
+    free(PDCGProcessName);
+    PDCGProcessName = copy;
+
+    // the kernel keeps the name for other processes, the Dock and Activity read it there. It takes 31 bytes
+    char shown[2 * MAXCOMLEN];
+    size_t n = strlen(name);
+    if (n >= sizeof(shown))
+        for (n = sizeof(shown) - 1; n > 0 && (name[n] & 0xC0) == 0x80; n--) {}
+    memcpy(shown, name, n);
+    shown[n] = 0;
+    sysctlbyname("kern.procname", NULL, NULL, shown, n + 1);
+
+    // only when there is one, sharedApplication would make it before the app makes its own subclass
+    id *app = (id *)dlsym(RTLD_DEFAULT, "NSApp");
+    if (app != NULL && [*app respondsToSelector:@selector(_pdProcessNameChanged)])
+        [*app performSelector:@selector(_pdProcessNameChanged)];
+    return 0;
+}
+
+// the bounds of one of this process's own windows, asked of AppKit, which CoreGraphics does not link. The window
+// server tells nothing about others
+@interface NSObject (PDWindowBounds)
++ (id)sharedApplication;
+- (id)windowWithWindowNumber:(NSInteger)number;
+- (id)contentView;
+- (CGRect)frame;
+@end
+
+static id ownWindow(int window)
+{
+    Class application = objc_lookUpClass("NSApplication");
+
+    return application && window > 0 ? [[application sharedApplication] windowWithWindowNumber:window] : nil;
+}
+
+int CGSGetWindowBounds(int connection, int window, CGRect *bounds)
+{
+    id found = ownWindow(window);
+
+    if (!bounds || !found)
+        return kCGErrorIllegalArgument;
+    // from the top left of the main display, AppKit counts from its bottom left
+    *bounds = [found frame];
+    bounds->origin.y = CGDisplayBounds(CGMainDisplayID()).size.height - CGRectGetMaxY(*bounds);
+    return kCGErrorSuccess;
+}
+
+// a window has the one surface, its content view
+int CGSGetSurfaceBounds(int connection, int window, int surface, CGRect *bounds)
+{
+    id found = ownWindow(window);
+
+    if (!bounds || !found)
+        return kCGErrorIllegalArgument;
+    bounds->origin = CGPointZero;
+    bounds->size = [[found contentView] frame].size;
+    return kCGErrorSuccess;
+}
+
+int CGSForceShowCursor(int connection)
+{
+    return CGDisplayShowCursor(CGMainDisplayID());
+}
+
+// QuickDraw's cursor calls
+void HideCursor(void)
+{
+    CGDisplayHideCursor(CGMainDisplayID());
+}
+
+void ShowCursor(void)
+{
+    CGDisplayShowCursor(CGMainDisplayID());
+}
+
+// the arrow is what the pointer starts as
+void InitCursor(void)
+{
 }

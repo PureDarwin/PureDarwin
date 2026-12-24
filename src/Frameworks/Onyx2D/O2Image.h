@@ -125,6 +125,7 @@ typedef O2Float *(*O2ImageFunction_read_a32f)(O2Image *self, int x, int y, O2Flo
     unsigned _directLength;
   @public
     O2ImageFunction_read_argb8u _read_argb8u;
+    O2ImageFunction_read_argb8u _read_straight; // under the premultiplying reader
     O2ImageFunction_read_argb32f _read_argb32f;
     O2ImageFunction_read_a8u _read_a8u;
     O2ImageFunction_read_a32f _read_a32f;

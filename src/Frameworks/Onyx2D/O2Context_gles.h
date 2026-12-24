@@ -10,6 +10,8 @@ enum {
     kO2TileCPUStale = 2,   // the GPU drew here, the surface does not have it
 };
 
+#define O2_WINDOW_SPARES 3
+
 @interface O2Context_gles : O2Context_builtin {
 @public
     O2GLESDevice *_device;
@@ -26,12 +28,13 @@ enum {
     int _cpuBox[4];
     struct O2GLESDMABuf _dmabuf;
     unsigned long long _dmabufID;
-    // two more textures a window takes turns in, so the one the window server still reads is not drawn into
+    // more textures a window takes turns in, so the one the window server still reads is not drawn into. An app that
+    // draws faster than the screen has one shown, one waiting and one on its way back
     struct {
         unsigned texture, framebuffer;
         struct O2GLESDMABuf dmabuf;
         unsigned long long id;
-    } _spare[2];
+    } _spare[O2_WINDOW_SPARES];
     // presents the window server turned down, see O2WindowContextDMABufRefused
     int _dmabufRefusals;
 }
@@ -51,7 +54,7 @@ ONYX2D_EXPORT void O2GLESContextTestFill(O2ContextRef context, int x, int y, int
 ONYX2D_EXPORT int O2WindowContextPrepareDMABuf(O2ContextRef context, struct O2GLESDMABuf *out, unsigned long long *bufferID);
 
 // the buffer just given to the window server is not drawn in again until it is released: the next frame goes to a spare texture that is idle,
-// with the picture copied over. idle(windowID, bufferID) tells whether a buffer is released, with none free the same texture stays in use
+// with the picture copied over. idle(windowID, bufferID) tells whether a buffer is released. With none free this waits a moment for one
 ONYX2D_EXPORT void O2WindowContextDMABufPresented(O2ContextRef context, int windowID, int (*idle)(int windowID, unsigned long long bufferID));
 
 // a texture of the shared ES device drawn into a window context like an image of that size (its first row the top) over what is there,

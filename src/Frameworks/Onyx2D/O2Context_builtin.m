@@ -695,7 +695,12 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
    if(pattern!=NULL){
     O2GState        *gState=O2ContextCurrentGState(self);
     O2Size           size=[pattern bounds].size;
-    O2Surface       *surface=[self createSurfaceWithWidth:size.width height:size.height];
+    O2Surface       *surface=(size.width>=1 && size.height>=1) ? [self createSurfaceWithWidth:size.width height:size.height] : nil;
+
+    // a cell with no pixels paints nothing
+    if(surface==nil)
+     return [[O2Paint_color alloc] initWithGray:0 alpha:0 surfaceToPaintTransform:surfaceToPaintMatrix];
+
     O2BitmapContext *context=[[[self class] alloc] initWithSurface:surface flipped:NO];
 
     O2ContextClearRect(context,O2RectMake(0,0,size.width,size.height));

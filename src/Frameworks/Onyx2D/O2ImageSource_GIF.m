@@ -45,6 +45,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)dealloc {
    if(_gif!=NULL)
     DGifCloseFile(_gif);
+   free(_canvas);
 
    [super dealloc];
 }
@@ -58,100 +59,150 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _gif->ImageCount;
 }
 
--(CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options {
-   return nil;
+// GIF89a's graphic control block: how long the frame stays, what happens to it after, and its transparent color
+static void graphicControl(SavedImage *frame,int *delay,int *disposal,int *transparent) {
+   int i;
+
+   *delay=0,*disposal=0,*transparent=-1;
+   for(i=0;i<frame->ExtensionBlockCount;i++){
+    ExtensionBlock      *block=frame->ExtensionBlocks+i;
+    const unsigned char *bytes=(const unsigned char *)block->Bytes;
+
+    if(block->Function!=0xF9 || block->ByteCount<4)
+     continue;
+    *delay=bytes[1]|bytes[2]<<8;
+    *disposal=(bytes[0]>>2)&7;
+    if(bytes[0]&1)
+     *transparent=bytes[3];
+   }
 }
 
--(O2Image *)createImageAtIndex:(unsigned)index options:(NSDictionary *)options {
+// the repeat count of the Netscape application block, -1 without one
+static int loopCount(SavedImage *frame) {
+   int i;
+
+   for(i=0;i+1<frame->ExtensionBlockCount;i++){
+    ExtensionBlock      *block=frame->ExtensionBlocks+i;
+    const unsigned char *bytes=(const unsigned char *)block[1].Bytes;
+
+    if(block->Function==0xFF && block->ByteCount==11 && memcmp(block->Bytes,"NETSCAPE2.0",11)==0 && block[1].ByteCount>=3 && bytes[0]==1)
+     return bytes[1]|bytes[2]<<8;
+   }
+   return -1;
+}
+
+// the keys are ImageIO's, which is above this framework
+-(CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options {
+   int                  delay,disposal,transparent,loops;
+   NSMutableDictionary *gif;
 
    if(index>=_gif->ImageCount)
     return nil;
-    
-   SavedImage     *gifImage=_gif->SavedImages+index;
-   ColorMapObject *colorMap=_gif->SColorMap;
-   if(colorMap==NULL)
-    colorMap=gifImage->ImageDesc.ColorMap;
-   int             bgColorIndex=(_gif->SColorMap==NULL)?-1:_gif->SBackGroundColor;
-   int             colorCount=colorMap->ColorCount;
-   GifColorType   *colorLUT=colorMap->Colors;
-   unsigned char  *gifRaster=gifImage->RasterBits;
-   O2ColorSpaceRef colorSpace=O2ColorSpaceCreateDeviceRGB();
-   size_t         width=gifImage->ImageDesc.Width;
-   size_t         height=gifImage->ImageDesc.Height;
-   size_t         bytesPerRow=width*sizeof(O2rgba8u_BE);
-   size_t         bitsPerComponent=8;
-   size_t         bitsPerPixel=32;
-   O2rgba8u_BE    *pixels=NSZoneMalloc(NULL,bytesPerRow*height);
-   O2rgba8u_BE    *scanline=pixels;
-   BOOL           interlace=gifImage->ImageDesc.Interlace;
-   int            interlacePass=1;
-   int            interlaceDelta=8;
-   NSData        *bitmap=[[NSData alloc] initWithBytesNoCopy:pixels length:bytesPerRow*height];
-  
-   size_t r,c;
-   
-   for(r=0;r<height;r++){
+   graphicControl(_gif->SavedImages+index,&delay,&disposal,&transparent);
+   gif=[NSMutableDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithDouble:MAX(delay,10)/100.0],@"DelayTime",
+     [NSNumber numberWithDouble:delay/100.0],@"UnclampedDelayTime",nil];
+   if((loops=loopCount(_gif->SavedImages))>=0)
+    [gif setObject:[NSNumber numberWithInt:loops] forKey:@"LoopCount"];
+   return (CFDictionaryRef)[[NSDictionary alloc] initWithObjectsAndKeys:gif,@"{GIF}",[NSNumber numberWithInt:_gif->SWidth],kO2ImagePropertyPixelWidth,
+     [NSNumber numberWithInt:_gif->SHeight],kO2ImagePropertyPixelHeight,nil];
+}
 
-    for(c=0;c<width;c++){
-     unsigned char colorIndex=*gifRaster;
-     
-     if(colorIndex==bgColorIndex){
-      scanline->a=0;
-      scanline->r=0;
-      scanline->g=0;
-      scanline->b=0;
-     }
-     else if(colorIndex<colorCount){
-      GifColorType *gifColor=colorLUT+colorIndex;
+-(void)_drawFrame:(SavedImage *)frame transparent:(int)transparent {
+   static const int start[4]={ 0,4,2,1 },step[4]={ 8,8,4,2 };
+   GifImageDesc   *d=&frame->ImageDesc;
+   ColorMapObject *map=d->ColorMap!=NULL?d->ColorMap:_gif->SColorMap;
+   int             r,c,pass=0,y=0;
 
-      scanline->a=255;
-      scanline->r=gifColor->Red;
-      scanline->g=gifColor->Green;
-      scanline->b=gifColor->Blue;
-     }
-     else {
-      scanline->a=0;
-      scanline->r=0;
-      scanline->g=0;
-      scanline->b=0;
-     }
-     scanline++;
-     gifRaster++;
-    }
-    
-    if(interlace){
-     scanline+=(interlaceDelta-1)*width;
-     if(scanline>=pixels+width*height){
-      interlacePass++;
-      
-      switch(interlacePass){
-       case 2:
-        scanline=pixels+width*4;
-        interlaceDelta=8;
-        break;
-       case 3:
-        scanline=pixels+width*2;
-        interlaceDelta=4;
-        break;
-       case 4:
-        scanline=pixels+width*1;
-        interlaceDelta=2;
-        break;
+   if(map==NULL || frame->RasterBits==NULL)
+    return;
+   for(r=0;r<d->Height;r++){
+    const unsigned char *raster=frame->RasterBits+(size_t)r*d->Width;
+
+    if(!d->Interlace)
+     y=r;
+    if(d->Top+y<_gif->SHeight)
+     for(c=0;c<d->Width && d->Left+c<_gif->SWidth;c++)
+      if(raster[c]!=transparent && raster[c]<map->ColorCount){
+       GifColorType *color=map->Colors+raster[c];
+       O2rgba8u_BE  *pixel=_canvas+(size_t)(d->Top+y)*_gif->SWidth+d->Left+c;
+
+       pixel->r=color->Red,pixel->g=color->Green,pixel->b=color->Blue,pixel->a=255;
       }
-     }
+    if(d->Interlace)
+     for(y+=step[pass];y>=d->Height && pass<3;)
+      y=start[++pass];
+   }
+}
+
+// a copy of the canvas after a frame, to be freed. The caller holds the lock
+-(O2rgba8u_BE *)_canvasAfterFrame:(unsigned)index length:(size_t)length {
+   O2rgba8u_BE *result=NULL;
+
+   if(_canvas==NULL || index<_next){
+    free(_canvas);
+    _next=0;
+    if((_canvas=calloc(1,length))==NULL)
+     return NULL;
+   }
+   for(;_next<=index;_next++){
+    SavedImage *frame=_gif->SavedImages+_next;
+    int         delay,disposal,transparent,y;
+
+    graphicControl(frame,&delay,&disposal,&transparent);
+    // 3 puts back what was there before the frame, 2 clears its rectangle, anything else leaves it
+    if(_next==index || disposal==3){
+     if((result=malloc(length))==NULL)
+      return NULL;
+     memcpy(result,_canvas,length);
+    }
+    [self _drawFrame:frame transparent:transparent];
+    if(disposal==3){
+     O2rgba8u_BE *drawn=_canvas;
+
+     _canvas=result;
+     result=drawn;
+    }
+    else if(_next==index)
+     memcpy(result,_canvas,length);
+    if(disposal==2)
+     for(y=frame->ImageDesc.Top;y<frame->ImageDesc.Top+frame->ImageDesc.Height && y<_gif->SHeight;y++)
+      if(frame->ImageDesc.Left<_gif->SWidth)
+       memset(_canvas+(size_t)y*_gif->SWidth+frame->ImageDesc.Left,0,
+         MIN(frame->ImageDesc.Width,_gif->SWidth-frame->ImageDesc.Left)*sizeof(O2rgba8u_BE));
+    if(_next!=index){
+     free(result);
+     result=NULL;
     }
    }
-  
-    O2DataProvider *provider=O2DataProviderCreateWithCFData((CFDataRef)bitmap);
-   O2BitmapInfo    info=kO2BitmapByteOrder32Big|kO2ImageAlphaPremultipliedLast;
+   return result;
+}
 
-   O2Image        *result=[[O2Image alloc] initWithWidth:width height:height bitsPerComponent:bitsPerComponent bitsPerPixel:bitsPerPixel bytesPerRow:bytesPerRow colorSpace:colorSpace bitmapInfo:info decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
+// a frame draws over what the ones before it left, so an image is the whole canvas after its frame
+-(O2Image *)createImageAtIndex:(unsigned)index options:(NSDictionary *)options {
+   size_t       length=(size_t)_gif->SWidth*_gif->SHeight*sizeof(O2rgba8u_BE);
+   O2rgba8u_BE *result;
+
+   if(index>=_gif->ImageCount || length==0)
+    return nil;
+   // an image source may be used from several threads
+   @synchronized(self) {
+    result=[self _canvasAfterFrame:index length:length];
+   }
+   if(result==NULL)
+    return nil;
+
+   NSData         *bitmap=[[NSData alloc] initWithBytesNoCopy:result length:length];
+   O2DataProvider *provider=O2DataProviderCreateWithCFData((CFDataRef)bitmap);
+   O2ColorSpaceRef colorSpace=O2ColorSpaceCreateDeviceRGB();
+   O2Image        *image=[[O2Image alloc] initWithWidth:_gif->SWidth height:_gif->SHeight bitsPerComponent:8 bitsPerPixel:32
+     bytesPerRow:_gif->SWidth*sizeof(O2rgba8u_BE) colorSpace:colorSpace bitmapInfo:kO2BitmapByteOrder32Big|kO2ImageAlphaPremultipliedLast
+     decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
 
    [colorSpace release];
    [provider release];
    [bitmap release];
-   
-   return result;
+
+   return image;
 }
 
 @end

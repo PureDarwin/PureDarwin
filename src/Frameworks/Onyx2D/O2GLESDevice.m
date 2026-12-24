@@ -28,6 +28,8 @@ typedef intptr_t EGLAttrib;
 #define EGL_OPENGL_ES_API 0x30A0
 #define EGL_EXTENSIONS 0x3055
 #define EGL_WIDTH 0x3057
+#define EGL_DRAW 0x3059
+#define EGL_READ 0x305A
 #define EGL_HEIGHT 0x3056
 #define EGL_CONTEXT_MAJOR_VERSION 0x3098
 #define EGL_CONTEXT_MINOR_VERSION 0x30FB
@@ -52,6 +54,8 @@ struct O2GLESDevice {
     char renderNode[64];
     EGLBoolean (*eglMakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
     EGLContext (*eglGetCurrentContext)(void);
+    EGLDisplay (*eglGetCurrentDisplay)(void);
+    EGLSurface (*eglGetCurrentSurface)(EGLint);
     const unsigned char *(*glGetString)(unsigned);
     struct O2GLESFunctions gl;
     int hasBGRA;
@@ -72,6 +76,35 @@ static struct O2GLESDevice device;
 static char failure[256];
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static int usable;
+
+// the context the calling thread had current before the device's, an app's OpenGL context stays current while its windows draw
+static _Thread_local struct {
+    EGLDisplay display;
+    EGLSurface draw, read;
+    EGLContext context;
+} caller;
+// how often this thread holds the device lock. QuartzCore draws without it and puts the caller's context back itself
+static _Thread_local int threadDepth;
+
+static void saveCaller(O2GLESDevice *self)
+{
+    caller.context = self->eglGetCurrentContext();
+    if (caller.context == NULL)
+        return;
+    caller.display = self->eglGetCurrentDisplay();
+    caller.draw = self->eglGetCurrentSurface(EGL_DRAW);
+    caller.read = self->eglGetCurrentSurface(EGL_READ);
+}
+
+static void restoreCaller(O2GLESDevice *self)
+{
+    if (caller.context == NULL)
+        return;
+    // one made current since then stays
+    if (self->eglGetCurrentContext() == self->context)
+        self->eglMakeCurrent(caller.display, caller.draw, caller.read, caller.context);
+    caller.context = NULL;
+}
 
 O2BackendMode O2GraphicsBackendMode(void)
 {
@@ -238,6 +271,16 @@ static EGLContext createDeviceContext(const char *extensions)
     return context;
 }
 
+// a thread leaves the context current after its op, so another one that draws next needs it current on both. The op lock
+// keeps them apart. Our Mesa's own call, without it the second thread only gets the context when it waited for the lock
+static void shareContextThreads(EGLContext context)
+{
+    EGLBoolean (*share)(EGLDisplay, EGLContext) = dlsym(device.egl, "eglPDShareContextThreads");
+
+    if (share != NULL)
+        share(device.display, context);
+}
+
 static int openDevice(void)
 {
     EGLDisplay (*getPlatformDisplay)(EGLenum, void *, const EGLint *);
@@ -271,8 +314,11 @@ static int openDevice(void)
     device.eglGetProcAddress = getProcAddress;
     device.eglMakeCurrent = dlsym(device.egl, "eglMakeCurrent");
     device.eglGetCurrentContext = dlsym(device.egl, "eglGetCurrentContext");
+    device.eglGetCurrentDisplay = dlsym(device.egl, "eglGetCurrentDisplay");
+    device.eglGetCurrentSurface = dlsym(device.egl, "eglGetCurrentSurface");
     if (initialize == NULL || bindAPI == NULL || chooseConfig == NULL || createContext == NULL || createPbuffer == NULL ||
-        queryString == NULL || getProcAddress == NULL || device.eglMakeCurrent == NULL || device.eglGetCurrentContext == NULL || (getPlatformDisplay == NULL && getDisplay == NULL))
+        queryString == NULL || getProcAddress == NULL || device.eglMakeCurrent == NULL || device.eglGetCurrentContext == NULL ||
+        device.eglGetCurrentDisplay == NULL || device.eglGetCurrentSurface == NULL || (getPlatformDisplay == NULL && getDisplay == NULL))
         return refuse("libEGL lacks entry points%s", NULL);
 
     // with several GPUs a window's dma-buf is only shown if it comes from the compositor's GPU: on a Ryzen iGPU plus RX 7800 XT
@@ -317,6 +363,7 @@ static int openDevice(void)
     device.context = createDeviceContext(extensions);
     if (device.context == NULL)
         return refuse("no ES 3.0 context%s", NULL);
+    shareContextThreads(device.context);
 
     surfaceless = extensions != NULL && strstr(extensions, "EGL_KHR_surfaceless_context") != NULL;
     if (!surfaceless) {
@@ -324,6 +371,7 @@ static int openDevice(void)
         if (device.pbuffer == NULL)
             return refuse("no surface for the context%s", NULL);
     }
+    saveCaller(&device);
     if (!device.eglMakeCurrent(device.display, device.pbuffer, device.pbuffer, device.context))
         return refuse("the context cannot be made current%s", NULL);
 
@@ -384,6 +432,8 @@ static void initialize(void)
         return;
     }
     usable = openDevice();
+    if (device.context != NULL)
+        restoreCaller(&device);
     if (!usable)
         device.eglMakeCurrent = NULL;
 }
@@ -412,6 +462,10 @@ int O2GLESDeviceMakeCurrent(O2GLESDevice *self)
     // other code in the process (CGL contexts) makes its own context current on this thread, so ask EGL rather than remember
     if (self->eglGetCurrentContext() == self->context)
         return 1;
+    if (threadDepth > 0)
+        saveCaller(self);
+    else
+        caller.context = NULL;
     if (!self->eglMakeCurrent(self->display, self->pbuffer, self->pbuffer, self->context)) {
         if (getenv("PD_O2_TRACE") != NULL)
             fprintf(stderr, "Onyx2D: the GL context is busy on another thread\n");
@@ -534,12 +588,17 @@ void O2GLESDeviceLock(O2GLESDevice *self)
     pthread_mutex_lock(&opLock);
     __atomic_sub_fetch(&opWaiters, 1, __ATOMIC_SEQ_CST);
     opDepth++;
+    threadDepth++;
 }
 
 void O2GLESDeviceUnlock(O2GLESDevice *self)
 {
-    if (--opDepth == 0 && self != NULL && __atomic_load_n(&opWaiters, __ATOMIC_SEQ_CST) > 0 && self->eglGetCurrentContext() == self->context)
-        self->eglMakeCurrent(self->display, NULL, NULL, NULL);
+    threadDepth--;
+    if (--opDepth == 0 && self != NULL) {
+        restoreCaller(self);
+        if (__atomic_load_n(&opWaiters, __ATOMIC_SEQ_CST) > 0 && self->eglGetCurrentContext() == self->context)
+            self->eglMakeCurrent(self->display, NULL, NULL, NULL);
+    }
     pthread_mutex_unlock(&opLock);
 }
 
@@ -589,7 +648,7 @@ int O2GLESDeviceCheckReset(O2GLESDevice *self)
     queryString = dlsym(self->egl, "eglQueryString");
     context = createDeviceContext(queryString != NULL ? queryString(self->display, EGL_EXTENSIONS) : NULL);
     if (context != NULL && self->eglMakeCurrent(self->display, self->pbuffer, self->pbuffer, context))
-        self->context = context;
+        shareContextThreads(self->context = context);
     else {
         if (context != NULL && self->eglDestroyContext != NULL)
             self->eglDestroyContext(self->display, context);

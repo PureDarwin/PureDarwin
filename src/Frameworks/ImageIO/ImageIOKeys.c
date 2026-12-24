@@ -20,3 +20,6 @@ const CFStringRef kCGImagePropertyGIFDelayTime = CFSTR("DelayTime");
 const CFStringRef kCGImagePropertyGIFUnclampedDelayTime = CFSTR("UnclampedDelayTime");
 const CFStringRef kCGImagePropertyGIFLoopCount = CFSTR("LoopCount");
 const CFStringRef kCGImagePropertyGIFHasGlobalColorMap = CFSTR("HasGlobalColorMap");
+
+// CGImageDestination writes the colors it is given and does not read it
+const CFStringRef kCGImageDestinationOptimizeColorForSharing = CFSTR("kCGImageDestinationOptimizeColorForSharing");

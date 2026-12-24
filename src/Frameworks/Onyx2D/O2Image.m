@@ -150,7 +150,7 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
           }
           break;
 
-         // read like the premultiplied layout, the same approximation AlphaLast uses
+         // the initialiser puts readStraight over the reader when the colours are not premultiplied
          case kO2ImageAlphaFirst:
          case kO2ImageAlphaPremultipliedFirst:
           switch(bitmapInfo&kO2BitmapByteOrderMask){
@@ -311,6 +311,21 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,size_t bitsPerCompon
       
 }
 
+// the rest of Onyx works on premultiplied colours
+ONYX2D_STATIC O2argb8u *readStraight(O2Image *self,int x,int y,O2argb8u *span,int length){
+   O2argb8u *direct=self->_read_straight(self,x,y,span,length);
+
+   if(direct==NULL)
+    direct=span;
+   for(int i=0;i<length;i++){
+    uint8_t a=direct[i].a;
+
+    span[i]=O2argb8uMultiplyByMask8u(direct[i],a);
+    span[i].a=a;
+   }
+   return NULL;
+}
+
 -initWithWidth:(size_t)width
         height:(size_t)height
 bitsPerComponent:(size_t)bitsPerComponent
@@ -348,6 +363,14 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
     return nil;
    }
        
+   O2ImageAlphaInfo alphaInfo=bitmapInfo&kO2BitmapAlphaInfoMask;
+
+   // a surface holds what was drawn into it, that is premultiplied whatever its format says
+   if((alphaInfo==kO2ImageAlphaLast || alphaInfo==kO2ImageAlphaFirst) && _read_argb8u!=NULL && ![self isKindOfClass:[O2Surface class]]){
+    _read_straight=_read_argb8u;
+    _read_argb8u=readStraight;
+   }
+
    return self;
 }
 
@@ -1065,7 +1088,7 @@ O2argb8u *O2ImageRead_XRGB8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
    for(i=0;i<length;i++){
     O2argb8u  result;
     
-    result.a = *scanline++;
+    result.a = 255; scanline++;
     result.r = *scanline++;
 	result.g = *scanline++;
     result.b = *scanline++;

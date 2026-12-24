@@ -8,6 +8,7 @@
 
 #import <CoreGraphics/CGDirectDisplay.h>
 #import <CoreGraphics/CGDirectDisplay_puredarwin.h>
+#import <CoreGraphics/CGEvent.h>
 #import <CoreGraphics/CGColorSpace.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -869,7 +870,7 @@ id<MTLDevice> CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID display) {
 }
 
 // a display configuration is only a token: a mode change is made when it is asked for, the rest of a
-// configuration (mirroring, origins) has nothing to apply to, so completing one changes nothing
+// configuration (mirroring, origins) has nothing to apply to, so completing one only decides whether it outlives the app
 struct _CGDisplayConfig { int unused; };
 
 CGError CGBeginDisplayConfiguration(CGDisplayConfigRef *config) {
@@ -887,6 +888,8 @@ CGError CGCancelDisplayConfiguration(CGDisplayConfigRef config) {
 CGError CGCompleteDisplayConfiguration(CGDisplayConfigRef config, CGConfigureOption option) {
     if (config == NULL)
         return kCGErrorIllegalArgument;
+    if (option != kCGConfigureForAppOnly && modeProvider != NULL)
+        modeProvider->keepMode();
     free(config);
     return kCGErrorSuccess;
 }
@@ -915,4 +918,91 @@ CFUUIDRef CGDisplayCreateUUIDFromDisplayID(CGDirectDisplayID display) {
         (uint8_t)(display >> 8), (uint8_t)display
     };
     return CFUUIDCreateFromUUIDBytes(kCFAllocatorDefault, bytes);
+}
+
+// what the pointer moved since the last call
+void CGGetLastMouseDelta(int32_t *deltaX, int32_t *deltaY) {
+    static CGPoint last;
+    static bool known;
+    CGEventRef event = CGEventCreate(NULL);
+    CGPoint now = event != NULL ? CGEventGetLocation(event) : last;
+
+    if (event != NULL)
+        CFRelease(event);
+    if (deltaX != NULL)
+        *deltaX = known ? (int32_t)(now.x - last.x) : 0;
+    if (deltaY != NULL)
+        *deltaY = known ? (int32_t)(now.y - last.y) : 0;
+    last = now;
+    known = true;
+}
+
+// the older calls describe a mode as a dictionary. The caller does not own them, so the last answers are kept here
+static CFDictionaryRef modeDictionary(CGDisplayModeRef mode) {
+    int32_t width = (int32_t)mode->width, height = (int32_t)mode->height, bpp = 32, samples = 3, bits = 8, row = width * 4;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const struct { CFStringRef key; const int32_t *value; } numbers[] = {
+        { CFSTR("Width"), &width }, { CFSTR("Height"), &height }, { CFSTR("Mode"), &mode->modeID },
+        { CFSTR("BitsPerPixel"), &bpp }, { CFSTR("SamplesPerPixel"), &samples }, { CFSTR("BitsPerSample"), &bits },
+        { CFSTR("kCGDisplayBytesPerRow"), &row },
+    };
+
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+        CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt32Type, numbers[i].value);
+
+        CFDictionarySetValue(d, numbers[i].key, n);
+        CFRelease(n);
+    }
+    CFNumberRef refresh = CFNumberCreate(NULL, kCFNumberDoubleType, &mode->refresh);
+    CFDictionarySetValue(d, CFSTR("RefreshRate"), refresh);
+    CFRelease(refresh);
+    CFDictionarySetValue(d, CFSTR("UsableForDesktopGUI"), CGDisplayModeIsUsableForDesktopGUI(mode) ? kCFBooleanTrue : kCFBooleanFalse);
+    return d;
+}
+
+CFArrayRef CGDisplayAvailableModes(CGDirectDisplayID display) {
+    static CFArrayRef kept;
+    static dispatch_once_t once;
+
+    if (display != PUREDARWIN_MAIN_DISPLAY_ID)
+        return NULL;
+    dispatch_once(&once, ^{
+        CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+        CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+
+        for (CFIndex i = 0; modes != NULL && i < CFArrayGetCount(modes); i++) {
+            CFDictionaryRef d = modeDictionary((CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i));
+
+            CFArrayAppendValue(list, d);
+            CFRelease(d);
+        }
+        if (modes != NULL)
+            CFRelease(modes);
+        kept = list;
+    });
+    return kept;
+}
+
+CFDictionaryRef CGDisplayCurrentMode(CGDirectDisplayID display) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static CFMutableArrayRef kept;
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+
+    if (mode == NULL)
+        return NULL;
+    CFDictionaryRef d = modeDictionary(mode), result = NULL;
+    CGDisplayModeRelease(mode);
+    pthread_mutex_lock(&lock);
+    if (kept == NULL)
+        kept = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    // one entry per mode ever seen, so an answer given out before stays valid
+    CFIndex at = CFArrayGetFirstIndexOfValue(kept, CFRangeMake(0, CFArrayGetCount(kept)), d);
+    if (at == kCFNotFound) {
+        at = CFArrayGetCount(kept);
+        CFArrayAppendValue(kept, d);
+    }
+    result = CFArrayGetValueAtIndex(kept, at);
+    pthread_mutex_unlock(&lock);
+    CFRelease(d);
+    return result;
 }

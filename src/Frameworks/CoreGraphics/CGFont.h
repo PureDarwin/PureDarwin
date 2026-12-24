@@ -47,6 +47,8 @@ COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisMaxValue;
 COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisDefaultValue;
 
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef provider);
+// takes a pointer to an ATSFontRef, NULL as PureDarwin has no ATS fonts
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference);
 COREGRAPHICS_EXPORT CFStringRef CGFontCopyPostScriptName(CGFontRef self);
 COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef self);
 COREGRAPHICS_EXPORT CFArrayRef CGFontCopyVariationAxes(CGFontRef self);

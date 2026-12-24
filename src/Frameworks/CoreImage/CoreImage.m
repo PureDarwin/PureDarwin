@@ -1,25 +1,8 @@
-// CoreImage.m - CoreImage.framework: the image classes are QuartzCore's, feature detectors find nothing
+// CoreImage.m - CoreImage.framework: the image and detector classes are QuartzCore's
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
-
-NSString *const CIDetectorAccuracy = @"CIDetectorAccuracy";
-NSString *const CIDetectorAccuracyLow = @"CIDetectorAccuracyLow";
-NSString *const CIDetectorAccuracyHigh = @"CIDetectorAccuracyHigh";
-NSString *const CIDetectorTypeFace = @"CIDetectorTypeFace";
-NSString *const CIDetectorTypeText = @"CIDetectorTypeText";
-NSString *const CIDetectorTypeQRCode = @"CIDetectorTypeQRCode";
-NSString *const CIDetectorTypeRectangle = @"CIDetectorTypeRectangle";
-
-@interface CIDetector : NSObject
-@end
-
-@implementation CIDetector
-+ (instancetype)detectorOfType:(NSString *)type context:(id)context options:(NSDictionary *)options { return nil; }
-- (NSArray *)featuresInImage:(id)image { return @[]; }
-- (NSArray *)featuresInImage:(id)image options:(NSDictionary *)options { return @[]; }
-@end
 
 // filter attribute, context, sampler and option names
 NSString *const kCIAttributeClass = @"CIAttributeClass";
@@ -46,6 +29,16 @@ NSString *const kCICategoryStillImage = @"CICategoryStillImage";
 NSString *const kCIInputImageKey = @"inputImage";
 NSString *const kCIContextWorkingColorSpace = @"working_color_space";
 NSString *const kCIContextAllowLowPower = @"allow_low_power";
+// accepted by CIContext, which draws one way only and looks at none of them
+NSString *const kCIContextOutputColorSpace = @"kCIContextOutputColorSpace";
+NSString *const kCIContextWorkingFormat = @"kCIContextWorkingFormat";
+NSString *const kCIContextOutputPremultiplied = @"kCIContextOutputPremultiplied";
+NSString *const kCIContextHighQualityDownsample = @"kCIContextHighQualityDownsample";
+NSString *const kCIContextCacheIntermediates = @"kCIContextCacheIntermediates";
+NSString *const kCIContextUseSoftwareRenderer = @"kCIContextUseSoftwareRenderer";
+NSString *const kCIContextPriorityRequestLow = @"kCIContextPriorityRequestLow";
+NSString *const kCIContextMemoryTarget = @"kCIContextMemoryTarget";
+NSString *const kCIContextName = @"kCIContextName";
 NSString *const kCIImageColorSpace = @"CIImageColorSpace";
 NSString *const kCIApplyOptionDefinition = @"definition";
 NSString *const kCISamplerFilterMode = @"CISamplerFilterMode";
@@ -55,6 +48,8 @@ NSString *const kCISamplerWrapMode = @"CISamplerWrapMode";
 NSString *const kCISamplerWrapBlack = @"CISamplerWrapBlack";
 NSString *const kCISamplerWrapClamp = @"CISamplerWrapClamp";
 const int kCIFormatARGB8 = 264;
+// a number of our own, only this framework reads it
+const int kCIFormatRGBA8 = 265;
 
 static NSError *noKernels(void)
 {

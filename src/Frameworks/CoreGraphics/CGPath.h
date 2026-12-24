@@ -38,6 +38,10 @@ COREGRAPHICS_EXPORT CGPoint CGPathGetCurrentPoint(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathIsEmpty(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathIsRect(CGPathRef self, CGRect *rect);
 COREGRAPHICS_EXPORT void CGPathApply(CGPathRef self, void *info, CGPathApplierFunction function);
+#ifdef __BLOCKS__
+typedef void (^CGPathApplyBlock)(const CGPathElement *element);
+COREGRAPHICS_EXPORT void CGPathApplyWithBlock(CGPathRef self, CGPathApplyBlock block);
+#endif
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutableCopy(CGPathRef self);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopy(CGPathRef self);
 COREGRAPHICS_EXPORT bool CGPathContainsPoint(CGPathRef self, const CGAffineTransform *xform, CGPoint point, bool evenOdd);

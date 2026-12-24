@@ -3,6 +3,8 @@
 
 #include <mach/mach_time.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 
 extern CGDirectDisplayID CGMainDisplayID(void);
 
@@ -15,20 +17,33 @@ enum {
     pdTimeStampValid = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4),
 };
 
+// One start of a link and its thread, which owns a reference. The link itself is not retained by the thread, so its last
+// release ends the callbacks: SDL frees what its callback uses right after that, without a stop
+typedef struct {
+    // held while the callback runs, so a stop can wait for it
+    pthread_mutex_t lock;
+    pthread_t thread;
+    _Atomic int references;
+    _Atomic BOOL stopped;
+    CVDisplayLink *link;
+} PDLinkRun;
+
 @interface CVDisplayLink : NSObject {
 @public
     CVDisplayLinkOutputCallback _callback;
     void *_userInfo;
-    pthread_t _thread;
-    volatile BOOL _running;
-    // a stop then a start makes a new thread, the old one sees the generation change and leaves
-    volatile unsigned _generation;
+    _Atomic(PDLinkRun *) _run;
     CGDirectDisplayID _display;
-    // held while the callback runs, so a stop can wait for it
-    pthread_mutex_t _callbackLock;
 }
 
 @end
+
+static void releaseRun(PDLinkRun *run) {
+    if (atomic_fetch_sub(&run->references, 1) != 1)
+        return;
+    pthread_mutex_destroy(&run->lock);
+    free(run);
+}
 
 static uint64_t displayLinkPeriod(void) {
     mach_timebase_info_data_t timebase;
@@ -47,69 +62,73 @@ static void fillTimeStamp(CVTimeStamp *t, uint64_t hostTime, uint64_t period) {
 }
 
 static void *displayLinkThread(void *arg) {
-    CVDisplayLink *link = arg;
+    PDLinkRun *run = arg;
     uint64_t period = displayLinkPeriod();
     uint64_t frameTime = mach_absolute_time() / period * period;
-    unsigned generation = link->_generation;
 
-    while (link->_running && link->_generation == generation) {
+    while (!run->stopped) {
         CVTimeStamp now, out;
         CVOptionFlags flagsOut = 0;
 
         frameTime += period;
         mach_wait_until(frameTime);
-        if (!link->_running || link->_generation != generation)
-            break;
         fillTimeStamp(&now, mach_absolute_time(), period);
         fillTimeStamp(&out, frameTime + period, period);
 
-        pthread_mutex_lock(&link->_callbackLock);
-        if (link->_running && link->_generation == generation && link->_callback != NULL) {
+        pthread_mutex_lock(&run->lock);
+        // the link is alive here, its -dealloc stops the run first and that waits for the lock
+        if (!run->stopped && run->link->_callback != NULL) {
             NSAutoreleasePool *pool = [NSAutoreleasePool new];
-            link->_callback(link, &now, &out, 0, &flagsOut, link->_userInfo);
+            run->link->_callback(run->link, &now, &out, 0, &flagsOut, run->link->_userInfo);
             [pool release];
         }
-        pthread_mutex_unlock(&link->_callbackLock);
+        pthread_mutex_unlock(&run->lock);
     }
-    [link release];
+    releaseRun(run);
     return NULL;
 }
 
 @implementation CVDisplayLink
 
--init {
-    if ((self = [super init]) != nil)
-        pthread_mutex_init(&_callbackLock, NULL);
-    return self;
-}
-
 -(void)dealloc {
-    _running = NO;
-    pthread_mutex_destroy(&_callbackLock);
+    [self stop];
     [super dealloc];
 }
 
 -(CVReturn)start {
-    _generation++;
-    _running = YES;
-    // the thread holds the link until it notices the stop
-    [self retain];
-    if (pthread_create(&_thread, NULL, displayLinkThread, self) != 0) {
-        _running = NO;
-        [self release];
+    PDLinkRun *run = calloc(1, sizeof(PDLinkRun));
+
+    if (run == NULL)
+        return kCVReturnAllocationFailed;
+    pthread_mutex_init(&run->lock, NULL);
+    run->references = 2;
+    run->link = self;
+    // the thread's first look at the run waits until it is all filled in
+    pthread_mutex_lock(&run->lock);
+    if (pthread_create(&run->thread, NULL, displayLinkThread, run) != 0) {
+        pthread_mutex_unlock(&run->lock);
+        run->references = 1;
+        releaseRun(run);
         return kCVReturnAllocationFailed;
     }
-    pthread_detach(_thread);
+    pthread_detach(run->thread);
+    atomic_store(&_run, run);
+    pthread_mutex_unlock(&run->lock);
     return kCVReturnSuccess;
 }
 
 // as on macOS a stop returns once a callback in progress has finished, so the caller may free what it uses
 -(void)stop {
-    _running = NO;
-    if (!pthread_equal(pthread_self(), _thread)) {
-        pthread_mutex_lock(&_callbackLock);
-        pthread_mutex_unlock(&_callbackLock);
+    PDLinkRun *run = atomic_exchange(&_run, NULL);
+
+    if (run == NULL)
+        return;
+    run->stopped = YES;
+    if (!pthread_equal(pthread_self(), run->thread)) {
+        pthread_mutex_lock(&run->lock);
+        pthread_mutex_unlock(&run->lock);
     }
+    releaseRun(run);
 }
 
 CVReturn CVDisplayLinkCreateWithActiveCGDisplays(CVDisplayLinkRef *result) {
@@ -200,7 +219,7 @@ CVReturn CVDisplayLinkStop(CVDisplayLinkRef self) {
 }
 
 Boolean CVDisplayLinkIsRunning(CVDisplayLinkRef self) {
-    return self != nil && self->_running;
+    return self != nil && atomic_load(&self->_run) != NULL;
 }
 
 CVDisplayLinkRef CVDisplayLinkRetain(CVDisplayLinkRef self) {

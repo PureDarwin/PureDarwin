@@ -18,12 +18,19 @@ const CFStringRef kCGWindowOwnerPID = CFSTR("kCGWindowOwnerPID");
 const CFStringRef kCGWindowMemoryUsage = CFSTR("kCGWindowMemoryUsage");
 const CFStringRef kCGWindowOwnerName = CFSTR("kCGWindowOwnerName");
 const CFStringRef kCGWindowName = CFSTR("kCGWindowName");
+const CFStringRef kCGWindowWorkspace = CFSTR("kCGWindowWorkspace");
 const CFStringRef kCGWindowIsOnscreen = CFSTR("kCGWindowIsOnscreen");
 const CFStringRef kCGWindowBackingLocationVideoMemory = CFSTR("kCGWindowBackingLocationVideoMemory");
 
 CFArrayRef CGWindowListCopyWindowInfo(CGWindowListOption option, CGWindowID relativeToWindow)
 {
     return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+}
+
+// a list of window numbers, not of objects, empty because an app cannot see the compositor's windows
+CFArrayRef CGWindowListCreate(CGWindowListOption option, CGWindowID relativeToWindow)
+{
+    return CFArrayCreate(kCFAllocatorDefault, NULL, 0, NULL);
 }
 
 CFArrayRef CGWindowListCreateDescriptionFromArray(CFArrayRef windowArray)

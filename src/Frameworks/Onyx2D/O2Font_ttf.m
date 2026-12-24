@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2Font_freetype.h>
 
 #include <fontconfig/fontconfig.h>
+#include "O2NoFont.inc"
 
 
 @implementation O2Font_ttf
@@ -90,6 +91,18 @@ __attribute__((weak)) O2FontRef O2FontCreateWithFontName_platform(NSString *name
    if(match!=nil)
     FcPatternDestroy(match);
    FcPatternDestroy(pattern);
+
+   // callers expect some font for any name, so without a single font file they get one that draws nothing
+   if(result==nil){
+    static BOOL logged;
+    O2DataProviderRef provider=O2DataProviderCreateWithData(NULL,noFont,sizeof(noFont),NULL);
+
+    if(!logged)
+     NSLog(@"no font could be opened, text is not drawn");
+    logged=YES;
+    result=[[O2Font_freetype alloc] initWithDataProvider:provider];
+    O2DataProviderRelease(provider);
+   }
 
    return result;
 #else

@@ -142,7 +142,7 @@ static void dropIfStale(O2Context_gles *self)
     if (self->_dmabuf.fd >= 0)
         close(self->_dmabuf.fd);
     self->_dmabuf.fd = -1;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < O2_WINDOW_SPARES; i++) {
         if (self->_spare[i].dmabuf.fd >= 0)
             close(self->_spare[i].dmabuf.fd);
         self->_spare[i].dmabuf.fd = -1;
@@ -164,7 +164,8 @@ static void dropIfStale(O2Context_gles *self)
 -initWithSurface:(O2Surface *)surface flipped:(BOOL)flipped {
    // descriptor 0 is stdin, so "none" is -1
    _dmabuf.fd=-1;
-   _spare[0].dmabuf.fd=_spare[1].dmabuf.fd=-1;
+   for(int i=0;i<O2_WINDOW_SPARES;i++)
+    _spare[i].dmabuf.fd=-1;
    O2_GL_OP;
    [super initWithSurface:surface flipped:flipped];
    createMirror(self);
@@ -191,7 +192,7 @@ static void dropIfStale(O2Context_gles *self)
    }
    if(_dmabuf.fd>=0)
     close(_dmabuf.fd);
-   for(int i=0;i<2;i++){
+   for(int i=0;i<O2_WINDOW_SPARES;i++){
     if(_spare[i].dmabuf.fd>=0)
      close(_spare[i].dmabuf.fd);
     if(_spare[i].texture!=0 && _device!=NULL && O2GLESDeviceMakeCurrent(_device)){
@@ -2398,20 +2399,21 @@ static void freeBoxes(long (**boxes)[4])
    return YES;
 }
 
--(void)dmaBufferPresented:(int)windowID idle:(int (*)(int,unsigned long long))idle {
+// NO when every other buffer is still with the window server
+-(BOOL)dmaBufferPresented:(int)windowID idle:(int (*)(int,unsigned long long))idle {
    O2_GL_OP;
    dropIfStale(self);
    const struct O2GLESFunctions *gl;
    int width=surfaceWidth(self),height=surfaceHeight(self),target=-1;
 
    if(_device==NULL || _dmabuf.fd<0 || !O2GLESDeviceMakeCurrent(_device))
-    return;
+    return YES;
    gl=O2GLESDeviceFunctions(_device);
-   for(int i=0;i<2 && target<0;i++)
+   for(int i=0;i<O2_WINDOW_SPARES && target<0;i++)
     if(_spare[i].texture==0 || _spare[i].dmabuf.fd<0 || idle(windowID,_spare[i].id))
      target=i;
    if(target<0)
-    return;
+    return NO;
    if(_spare[target].texture==0){
     gl->GetError();
     gl->GenTextures(1,&_spare[target].texture);
@@ -2426,7 +2428,7 @@ static void freeBoxes(long (**boxes)[4])
      gl->DeleteFramebuffers(1,&_spare[target].framebuffer);
      gl->DeleteTextures(1,&_spare[target].texture);
      _spare[target].texture=_spare[target].framebuffer=0;
-     return;
+     return YES;
     }
    }
    // the new buffer starts as the picture just presented
@@ -2448,6 +2450,7 @@ static void freeBoxes(long (**boxes)[4])
     _spare[target].dmabuf=dmabuf;
     _spare[target].id=id;
    }
+   return YES;
 }
 
 // the exported texture is read back into the surface and dropped with its spares, a new mirror that was never exported takes its place
@@ -2473,7 +2476,7 @@ static void freeBoxes(long (**boxes)[4])
    close(_dmabuf.fd);
    _dmabuf.fd=-1;
    _dmabufID=0;
-   for(int i=0;i<2;i++){
+   for(int i=0;i<O2_WINDOW_SPARES;i++){
     if(_spare[i].texture!=0){
      gl->DeleteFramebuffers(1,&_spare[i].framebuffer);
      gl->DeleteTextures(1,&_spare[i].texture);
@@ -2558,9 +2561,18 @@ int O2WindowContextPrepareDMABuf(O2ContextRef context, struct O2GLESDMABuf *out,
 
 void O2WindowContextDMABufPresented(O2ContextRef context, int windowID, int (*idle)(int windowID, unsigned long long bufferID))
 {
-    O2_GL_OP;
-    if ([(id)context isKindOfClass:[O2Context_gles class]])
-        [(O2Context_gles *)context dmaBufferPresented:windowID idle:idle];
+    if (![(id)context isKindOfClass:[O2Context_gles class]])
+        return;
+    // the next picture is drawn in several steps, in the buffer on the screen each step could be seen. The wait is
+    // short, the window server may keep them all while the window is covered, and other threads can draw meanwhile
+    for (int tries = 0; tries < 40; tries++) {
+        {
+            O2_GL_OP;
+            if ([(O2Context_gles *)context dmaBufferPresented:windowID idle:idle])
+                return;
+        }
+        usleep(1000);
+    }
 }
 
 int O2ContextDrawGLESTexture(O2ContextRef context, unsigned texture, int width, int height, O2Rect rect)

@@ -13,6 +13,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface O2ImageSource_GIF : O2ImageSource {
     GifFileType *_gif;
+    O2rgba8u_BE *_canvas; // what the frames before _next left behind
+    unsigned _next;
 }
 
 - (unsigned)count;

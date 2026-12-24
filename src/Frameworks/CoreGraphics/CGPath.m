@@ -48,6 +48,14 @@ void CGPathApply(CGPathRef self,void *info,CGPathApplierFunction function) {
    return O2PathApply(self,info,O2PathApplierFunctionFromCG(function));
 }
 
+static void applyBlock(void *info,const CGPathElement *element) {
+   ((CGPathApplyBlock)info)(element);
+}
+
+void CGPathApplyWithBlock(CGPathRef self,CGPathApplyBlock block) {
+   CGPathApply(self,(void *)block,applyBlock);
+}
+
 CGMutablePathRef CGPathCreateMutableCopy(CGPathRef self) {
    return O2PathCreateMutableCopy(self);
 }

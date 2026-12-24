@@ -43,8 +43,10 @@ COREGRAPHICS_EXPORT const CFStringRef kCGWindowMemoryUsage;
 COREGRAPHICS_EXPORT const CFStringRef kCGWindowOwnerName;
 COREGRAPHICS_EXPORT const CFStringRef kCGWindowName;
 COREGRAPHICS_EXPORT const CFStringRef kCGWindowIsOnscreen;
+COREGRAPHICS_EXPORT const CFStringRef kCGWindowWorkspace;
 COREGRAPHICS_EXPORT const CFStringRef kCGWindowBackingLocationVideoMemory;
 
+COREGRAPHICS_EXPORT CFArrayRef CGWindowListCreate(CGWindowListOption option, CGWindowID relativeToWindow);
 COREGRAPHICS_EXPORT CFArrayRef CGWindowListCopyWindowInfo(CGWindowListOption option, CGWindowID relativeToWindow);
 COREGRAPHICS_EXPORT CFArrayRef CGWindowListCreateDescriptionFromArray(CFArrayRef windowArray);
 COREGRAPHICS_EXPORT CGImageRef CGWindowListCreateImage(CGRect screenBounds, CGWindowListOption listOption, CGWindowID windowID, CGWindowImageOption imageOption);

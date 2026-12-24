@@ -372,6 +372,15 @@ CFMachPortRef CGEventTapCreate(CGEventTapLocation tap, CGEventTapPlacement place
     return NULL;
 }
 
+// there are no event taps, so nothing may listen, and asking for the right does not grant it
+bool CGPreflightListenEventAccess(void) {
+    return false;
+}
+
+bool CGRequestListenEventAccess(void) {
+    return false;
+}
+
 CFMachPortRef CGEventTapCreateForPid(pid_t pid, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo) {
     return NULL;
 }

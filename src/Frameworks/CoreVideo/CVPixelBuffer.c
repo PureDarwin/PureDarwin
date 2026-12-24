@@ -599,6 +599,7 @@ CGSize CVImageBufferGetDisplaySize(CVImageBufferRef buffer)
     return CVImageBufferGetEncodedSize(buffer);
 }
 
+KEY(kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey, "IOSurfaceCoreAnimationCompatibility")
 KEY(kCVImageBufferCleanApertureKey, "CVCleanAperture")
 KEY(kCVImageBufferCleanApertureWidthKey, "Width")
 KEY(kCVImageBufferCleanApertureHeightKey, "Height")
@@ -747,6 +748,8 @@ CFDictionaryRef CVPixelBufferPoolGetAttributes(CVPixelBufferPoolRef pool)
 // no Metal device shares memory with pixel buffers here, so a texture cache cannot be made
 #define kCVReturnUnsupported (-6684)
 
+const CFStringRef kCVMetalTextureCacheMaximumTextureAgeKey = CFSTR("CVMetalTextureCacheMaximumTextureAge");
+
 CVReturn CVMetalTextureCacheCreate(CFAllocatorRef allocator, CFDictionaryRef cacheAttributes, void *metalDevice,
                                    CFDictionaryRef textureAttributes, void **cacheOut)
 {
@@ -765,6 +768,48 @@ CVReturn CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef allocator, voi
 void *CVMetalTextureGetTexture(void *texture)
 {
     return NULL;
+}
+
+void CVMetalTextureCacheFlush(void *cache, uint64_t options)
+{
+}
+
+// nor does an OpenGL context
+CVReturn CVOpenGLTextureCacheCreate(CFAllocatorRef allocator, CFDictionaryRef cacheAttributes, void *context, void *pixelFormat,
+                                    CFDictionaryRef textureAttributes, void **cacheOut)
+{
+    if (cacheOut) *cacheOut = NULL;
+    return kCVReturnUnsupported;
+}
+
+CVReturn CVOpenGLTextureCacheCreateTextureFromImage(CFAllocatorRef allocator, void *cache, CVImageBufferRef image,
+                                                    CFDictionaryRef attributes, void **textureOut)
+{
+    if (textureOut) *textureOut = NULL;
+    return kCVReturnUnsupported;
+}
+
+void CVOpenGLTextureCacheFlush(void *cache, uint64_t options)
+{
+}
+
+void *CVOpenGLTextureCacheRetain(void *cache)
+{
+    return cache;
+}
+
+void CVOpenGLTextureCacheRelease(void *cache)
+{
+}
+
+uint32_t CVOpenGLTextureGetName(void *texture)
+{
+    return 0;
+}
+
+uint32_t CVOpenGLTextureGetTarget(void *texture)
+{
+    return 0;
 }
 
 extern CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data);
