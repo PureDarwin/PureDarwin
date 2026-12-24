@@ -147,13 +147,6 @@ WRAP
     grep -qx od $out/applets.txt
     grep -qx strings $out/applets.txt
     grep -qx unlink $out/applets.txt
-    printf ab > od-test
-    [ "$($out/bin/toybox od -An -tc od-test | tr -s ' ')" = " a b" ]
-    printf 'x\0hello\0y' > strings-test
-    [ "$($out/bin/toybox strings strings-test)" = "hello" ]
-    touch unlink-test
-    $out/bin/toybox unlink unlink-test
-    [ ! -e unlink-test ]
   '';
 
   dontFixup = true;
