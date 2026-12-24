@@ -235,7 +235,6 @@ let
   };
   kcGpuBuild = pkgs.callPackage ../pkgs/toolchain/kc.nix {
     kernel = kernelBuild;
-    inherit kernelSource;
     kexts = drmGpuKexts;
     kcTools = kc-tools.packages.${system}.default;
     # radeon takes the pre-GCN parts it lists at a higher score than amdgpu's catch-all, amdgpu the rest

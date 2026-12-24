@@ -1,6 +1,7 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 { stdenv
 , lib
+, runCommand
 , cmake
 , ninja
 , darwinCrossToolchain
@@ -12,7 +13,7 @@
 }:
 
 let
-  kextList = import ../../lib/kc-kexts.nix;
+  systemKext = import ../../lib/system-kext.nix { inherit runCommand; };
 in
 stdenv.mkDerivation {
   pname = "puredarwin-kc-tools-guest";
@@ -53,81 +54,9 @@ stdenv.mkDerivation {
     DESTDIR="$out" ninja -C build install
 
     mkdir -p "$out/usr/sbin"
-    cat > "$out/usr/sbin/pd-rebuild-kc" <<'PDKCEOF'
-#!/bin/sh
-# Rebuild the boot kernel collection from what is installed on this system.
-#
-#   pd-rebuild-kc [output]     write the KC to <output> (default /var/tmp/kernel)
-#   pd-rebuild-kc -i           build it and install it onto the ESP
-#
-# The kext list below is generated from nix/lib/kc-kexts.nix, the same list the
-# image's KC is built from, so the two cannot drift.
-#
-#  -kext     real, linked kexts (code goes into the KC)
-#  -codeless Info.plist-only KPI kexts, present so the OSBundleLibraries
-#            dependencies of the real kexts resolve
-set -e
-
-KEXTS=/System/Library/Extensions
-ESP_DEV=''${PD_ESP_DEV:-/dev/disk0s1}
-ESP_MNT=''${PD_ESP_MNT:-/var/tmp/esp}
-
-install=no
-outfile=/var/tmp/kernel
-mounted_here=no
-case "$1" in
-    -i|--install) install=yes ;;
-    "") ;;
-    *) outfile=$1 ;;
-esac
-
-KERNEL_BIN=$(ls /System/Library/Kernels/kernel* 2>/dev/null | head -n1)
-if [ -z "$KERNEL_BIN" ]; then
-    echo "pd-rebuild-kc: no kernel in /System/Library/Kernels" >&2
-    exit 1
-fi
-
-set -- -kernel "$KERNEL_BIN"
-PDKCEOF
-
-    # The kext arguments, from the shared list.
-${lib.concatMapStringsSep "\n" (k: ''
-    echo 'set -- "$@" -kext "$KEXTS/${k}"' >> "$out/usr/sbin/pd-rebuild-kc"'') kextList}
-
-    cat >> "$out/usr/sbin/pd-rebuild-kc" <<'PDKCEOF'
-
-for p in "$KEXTS"/System.kext/PlugIns/*.kext; do
-    [ -e "$p" ] || continue
-    set -- "$@" -codeless "$p"
-done
-
-echo "pd-rebuild-kc: building from $KERNEL_BIN"
-/usr/bin/kc-builder "$@" -o "$outfile"
-echo "pd-rebuild-kc: wrote $outfile"
-
-if [ "$install" = yes ]; then
-    # The KC the firmware loads lives on the ESP, not the root filesystem.
-    if ! mount | grep -q " $ESP_MNT "; then
-        /bin/mkdir -p "$ESP_MNT"
-        echo "pd-rebuild-kc: mounting $ESP_DEV at $ESP_MNT"
-        mount -t msdos "$ESP_DEV" "$ESP_MNT"
-        mounted_here=yes
-    fi
-    # Keep the previous KC: if the new one does not boot, the bootloader path
-    # is the only way back and there is no second chance to save a copy.
-    if [ -f "$ESP_MNT/EFI/BOOT/kernel" ] && [ ! -f "$ESP_MNT/EFI/BOOT/kernel.prev" ]; then
-        cp "$ESP_MNT/EFI/BOOT/kernel" "$ESP_MNT/EFI/BOOT/kernel.prev"
-        echo "pd-rebuild-kc: saved previous KC as kernel.prev"
-    fi
-    cp "$outfile" "$ESP_MNT/EFI/BOOT/kernel"
-    sync
-    echo "pd-rebuild-kc: installed to $ESP_MNT/EFI/BOOT/kernel"
-    if [ "$mounted_here" = yes ]; then
-        umount "$ESP_MNT"
-    fi
-fi
-PDKCEOF
-    chmod +x "$out/usr/sbin/pd-rebuild-kc"
+    install -m 555 ${./pd-rebuild-kc.sh} "$out/usr/sbin/pd-rebuild-kc"
+    # the bundles that name the kernel's interfaces, which no kext package has
+    cp -R ${systemKext}/System "$out/"
 
     runHook postInstall
   '';
