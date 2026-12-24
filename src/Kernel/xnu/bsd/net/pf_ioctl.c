@@ -471,6 +471,7 @@ pfinit(void)
 	    "pfstatekeypl", NULL);
 	pool_init(&pf_app_state_pl, sizeof(struct pf_app_state), 0, 0, 0,
 	    "pfappstatepl", NULL);
+	pool_setreserve(&pf_app_state_pl, PF_POOL_RESERVE);
 	pool_init(&pf_pooladdr_pl, sizeof(struct pf_pooladdr), 0, 0, 0,
 	    "pfpooladdrpl", NULL);
 	pfr_initialize();

@@ -208,6 +208,12 @@ pf_normalize_init(void)
 	pool_sethardlimit(&pf_cache_pl, PFFRAG_FRCACHE_HIWAT, NULL, 0);
 	pool_sethardlimit(&pf_cent_pl, PFFRAG_FRCENT_HIWAT, NULL, 0);
 
+	pool_setreserve(&pf_frent_pl, PF_POOL_RESERVE);
+	pool_setreserve(&pf_frag_pl, PF_POOL_RESERVE);
+	pool_setreserve(&pf_cache_pl, PF_POOL_RESERVE);
+	pool_setreserve(&pf_cent_pl, PF_POOL_RESERVE);
+	pool_setreserve(&pf_state_scrub_pl, PF_POOL_RESERVE);
+
 	TAILQ_INIT(&pf_fragqueue);
 	TAILQ_INIT(&pf_cachequeue);
 }

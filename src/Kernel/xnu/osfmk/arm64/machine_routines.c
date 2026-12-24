@@ -701,6 +701,15 @@ ml_init_lock_timeout(void)
 		os_atomic_store(&LockTimeOut, lto_abstime, relaxed);
 	} else {
 		lto_abstime = os_atomic_load(&LockTimeOut, relaxed);
+#if defined(ARM64_BOARD_CONFIG_VIRT)
+		/* a host may not run a virtual CPU for a while, so allow 2^vti times longer, as on x86 */
+		uint32_t vti = 6;
+
+		PE_parse_boot_argn("vti", &vti, sizeof(vti));
+		lto_abstime <<= vti;
+		os_atomic_store(&LockTimeOut, lto_abstime, relaxed);
+		os_atomic_store(&lock_panic_timeout, os_atomic_load(&lock_panic_timeout, relaxed) << vti, relaxed);
+#endif /* defined(ARM64_BOARD_CONFIG_VIRT) */
 		absolutetime_to_nanoseconds(lto_abstime, &lto_timeout_ns);
 	}
 

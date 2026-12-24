@@ -94,6 +94,11 @@ Ext4FileSystemDriver::mediaNotificationHandler(void * target, void * /*ref*/,
 
         if (readExt4UUID(media, uuid) != kIOReturnSuccess) break;
 
+        /* the kernel lists it when no volume has the boot uuid */
+        uuid_string_t text;
+        uuid_unparse_upper(uuid, text);
+        media->setProperty("Filesystem UUID", text);
+
         if (uuid_compare(uuid, fs->_uuid) == 0) {
             E4D_LOG("s_uuid matched on volume %s", media->getName());
             matched = true;

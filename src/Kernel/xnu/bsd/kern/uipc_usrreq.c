@@ -135,8 +135,9 @@ static  LCK_MTX_DECLARE_ATTR(uipc_lock, &unp_mtx_grp, &unp_mtx_attr);
 static  u_int                   disconnect_in_progress;
 
 static struct unp_head unp_shead, unp_dhead;
-static int      unp_defer;
 static thread_call_t unp_gc_tcall;
+static thread_call_t unp_drop_tcall;
+static struct fileglob *unp_deferred;   /* references to drop, under uipc_lock */
 static LIST_HEAD(, fileglob) unp_msghead = LIST_HEAD_INITIALIZER(unp_msghead);
 
 SYSCTL_DECL(_net_local);
@@ -212,7 +213,7 @@ static void     unp_shutdown(struct unpcb *);
 static void     unp_drop(struct unpcb *, int);
 static void     unp_gc(thread_call_param_t arg0, thread_call_param_t arg1);
 static void     unp_scan(struct mbuf *, void (*)(struct fileglob *, void *arg), void *arg);
-static void     unp_mark(struct fileglob *, __unused void *);
+static void     unp_drop_deferred(thread_call_param_t arg0, thread_call_param_t arg1);
 static void     unp_discard(struct fileglob *, void *);
 static int      unp_internalize(struct mbuf *, proc_t);
 static int      unp_listen(struct unpcb *, proc_t);
@@ -224,6 +225,9 @@ static void
 unp_gc_setup(void)
 {
 	unp_gc_tcall = thread_call_allocate_with_options(unp_gc,
+	    NULL, THREAD_CALL_PRIORITY_KERNEL,
+	    THREAD_CALL_OPTIONS_ONCE);
+	unp_drop_tcall = thread_call_allocate_with_options(unp_drop_deferred,
 	    NULL, THREAD_CALL_PRIORITY_KERNEL,
 	    THREAD_CALL_OPTIONS_ONCE);
 }
@@ -2273,6 +2277,7 @@ fg_insertuipc_mark(struct fileglob * fg)
 
 	os_ref_retain_raw(&fg->fg_count, &f_refgrp);
 	fg->fg_msgcount++;
+	fg->fg_msggen++;
 	if (fg->fg_msgcount == 1) {
 		fg->fg_lflags |= FG_INSMSGQ;
 		insert = TRUE;
@@ -2337,6 +2342,7 @@ fg_removeuipc_mark(struct fileglob * fg)
 		msleep(&fg->fg_lflags, &fg->fg_lock, 0, "fg_removeuipc", NULL);
 	}
 	fg->fg_msgcount--;
+	fg->fg_msggen++;
 	if (fg->fg_msgcount == 0) {
 		fg->fg_lflags |= FG_RMMSGQ;
 		remove = TRUE;
@@ -2552,207 +2558,294 @@ unp_internalize(struct mbuf *control, proc_t p)
 	return 0;
 }
 
+/*
+ * The unix domain socket behind a file, or NULL if it is anything else. The
+ * caller holds a reference on the file, which keeps the socket open.
+ */
+static struct socket *
+unp_gc_socket(struct fileglob *fg)
+{
+	struct socket *so;
+
+	if (FILEGLOB_DTYPE(fg) != DTYPE_SOCKET ||
+	    (so = (struct socket *)fg_get_data(fg)) == NULL ||
+	    so->so_proto->pr_domain != localdomain ||
+	    (so->so_proto->pr_flags & PR_RIGHTS) == 0) {
+		return NULL;
+	}
+	return so;
+}
+
+/*
+ * A unix domain socket in flight, as unp_gc() sees it.
+ */
+struct unp_gc_node {
+	struct fileglob *fg;            /* unp_gc() holds a reference */
+	uint32_t        msggen;         /* fg_msggen when the round began */
+	uint32_t        msgcount;       /* fg_msgcount when the round began */
+	uint32_t        found;          /* references seen in receive queues */
+	uint32_t        edge;           /* first of the sockets in its queue */
+	uint32_t        nedges;
+	uint32_t        next;           /* next live node to follow, plus one */
+	bool            live;           /* a process can still get at it */
+};
+
+struct unp_gc_round {
+	struct unp_gc_node *__indexable nodes;
+	uint32_t        *__indexable edges;     /* node numbers, grouped by queue */
+	uint32_t        nnodes;
+	uint32_t        nedges;
+	uint32_t        maxedges;
+	uint32_t        cur;            /* node whose queue is being read */
+	uint32_t        work;           /* live nodes to follow, plus one */
+};
+
+static void
+unp_gc_live(struct unp_gc_round *r, uint32_t i)
+{
+	if (!r->nodes[i].live) {
+		r->nodes[i].live = true;
+		r->nodes[i].next = r->work;
+		r->work = i + 1;
+	}
+}
+
+/*
+ * unp_scan() callback, notes one file found in the queue of node r->cur.
+ * Only unp_gc() writes fg_gcindex, so it needs no lock here.
+ */
+static void
+unp_gc_count(struct fileglob *fg, void *arg)
+{
+	struct unp_gc_round *r = arg;
+	uint32_t i = fg->fg_gcindex;
+
+	if (i-- == 0) {
+		return;
+	}
+	r->nodes[i].found++;
+	if (r->nedges == r->maxedges) {
+		/* sent again since the round began, so not garbage */
+		unp_gc_live(r, i);
+		return;
+	}
+	r->edges[r->nedges++] = i;
+	r->nodes[r->cur].nedges++;
+}
+
+/*
+ * Reads the receive queue of a locked socket. This never waits for the socket
+ * buffer: whoever holds it is using the socket, so the socket is live.
+ */
+static void
+unp_gc_scan(struct socket *so, void *arg)
+{
+	struct unp_gc_round *r = arg;
+
+	if (so->so_retaincnt != 0 ||
+	    sblock(&so->so_rcv, SBL_NOINTR | SBL_IGNDEFUNCT) != 0) {
+		unp_gc_live(r, r->cur);
+		return;
+	}
+	unp_scan(so->so_rcv.sb_mb, unp_gc_count, r);
+	sbunlock(&so->so_rcv, TRUE);    /* keep socket locked */
+}
+
+static void
+unp_gc_flush(struct socket *so, __unused void *arg)
+{
+	sorflush(so);
+}
+
+/*
+ * Calls op on a socket and on the connections waiting in its accept queue,
+ * each of them locked. Those have no file yet, their messages can only be
+ * read by accepting them, so they count as part of the listener. The accept
+ * list is held the way soclose_locked() does it, with the listener unlocked.
+ */
+static void
+unp_gc_foreach(struct socket *so, void (*op)(struct socket *, void *), void *arg)
+{
+	struct socket *sp;
+
+	socket_lock(so, 1);
+	if (so->so_options & SO_ACCEPTCONN) {
+		so_acquire_accept_list(so, NULL);
+		socket_unlock(so, 0);
+		TAILQ_FOREACH(sp, &so->so_comp, so_list) {
+			socket_lock(sp, 1);
+			(*op)(sp, arg);
+			socket_unlock(sp, 1);
+		}
+		socket_lock(so, 0);
+		so_release_accept_list(so);
+	}
+	(*op)(so, arg);
+	socket_unlock(so, 1);
+}
+
+/*
+ * Frees unix domain sockets that are only referenced by messages no process
+ * can receive any more. A socket is garbage if every reference to it comes
+ * from a message in the queue of a socket that is garbage too.
+ *
+ * As in FreeBSD, the references found in the queues of the sockets in flight
+ * are counted. A socket with more references than that is held by a process
+ * or waits in the queue of a socket that is, so it is live, and so is all
+ * that can be reached through its queue. The rest is garbage.
+ *
+ * Messages move while the queues are read. fg_msggen tells: it changes each
+ * time a reference is put into a message or taken out of one. A socket that
+ * had no reference but those from messages when the round began, and whose
+ * fg_msggen is the same after all queues were read, was not received and not
+ * sent in between. So no process had a descriptor for it, its queue was not
+ * read by anyone, and what was found there is still there. A socket that did
+ * change is taken as live, a later round looks at it again.
+ *
+ * Runs as a thread call that is never active twice.
+ */
 static void
 unp_gc(thread_call_param_t arg0, thread_call_param_t arg1)
 {
 #pragma unused(arg0, arg1)
+	struct unp_gc_round r = {};
+	struct unp_gc_node *n;
 	struct fileglob *fg;
-	struct socket *so;
-	static struct fileglob **__indexable extra_ref;
-	struct fileglob **fpp;
-	int nunref, i;
+	uint32_t size = 0, i;
+	uint64_t refs = 0;
+	bool again = false;
 
-restart:
 	lck_mtx_lock(&uipc_lock);
-	unp_defer = 0;
-	/*
-	 * before going through all this, set all FDs to
-	 * be NOT defered and NOT externally accessible
-	 */
 	LIST_FOREACH(fg, &unp_msghead, f_msglist) {
-		os_atomic_andnot(&fg->fg_flag, FMARK | FDEFER, relaxed);
+		size += unp_gc_socket(fg) != NULL;
 	}
-	do {
-		LIST_FOREACH(fg, &unp_msghead, f_msglist) {
-			lck_mtx_lock(&fg->fg_lock);
-			/*
-			 * If the file is not open, skip it
-			 */
-			if (os_ref_get_count_raw(&fg->fg_count) == 0) {
-				lck_mtx_unlock(&fg->fg_lock);
-				continue;
-			}
-			/*
-			 * If we already marked it as 'defer'  in a
-			 * previous pass, then try process it this time
-			 * and un-mark it
-			 */
-			if (fg->fg_flag & FDEFER) {
-				os_atomic_andnot(&fg->fg_flag, FDEFER, relaxed);
-				unp_defer--;
-			} else {
-				/*
-				 * if it's not defered, then check if it's
-				 * already marked.. if so skip it
-				 */
-				if (fg->fg_flag & FMARK) {
-					lck_mtx_unlock(&fg->fg_lock);
-					continue;
-				}
-				/*
-				 * If all references are from messages
-				 * in transit, then skip it. it's not
-				 * externally accessible.
-				 */
-				if (os_ref_get_count_raw(&fg->fg_count) ==
-				    fg->fg_msgcount) {
-					lck_mtx_unlock(&fg->fg_lock);
-					continue;
-				}
-				/*
-				 * If it got this far then it must be
-				 * externally accessible.
-				 */
-				os_atomic_or(&fg->fg_flag, FMARK, relaxed);
-			}
-			/*
-			 * either it was defered, or it is externally
-			 * accessible and not already marked so.
-			 * Now check if it is possibly one of OUR sockets.
-			 */
-			if (FILEGLOB_DTYPE(fg) != DTYPE_SOCKET ||
-			    (so = (struct socket *)fg_get_data(fg)) == 0) {
-				lck_mtx_unlock(&fg->fg_lock);
-				continue;
-			}
-			if (so->so_proto->pr_domain != localdomain ||
-			    (so->so_proto->pr_flags & PR_RIGHTS) == 0) {
-				lck_mtx_unlock(&fg->fg_lock);
-				continue;
-			}
-			/*
-			 * So, Ok, it's one of our sockets and it IS externally
-			 * accessible (or was defered). Now we look
-			 * to see if we hold any file descriptors in its
-			 * message buffers. Follow those links and mark them
-			 * as accessible too.
-			 *
-			 * In case a file is passed onto itself we need to
-			 * release the file lock.
-			 */
-			lck_mtx_unlock(&fg->fg_lock);
-			/*
-			 * It's safe to lock the socket after dropping fg_lock
-			 * because the socket isn't going away at this point.
-			 *
-			 * If we couldn't lock the socket or the socket buffer,
-			 * then it's because someone holding one of these
-			 * locks is stuck in unp_{internalize,externalize}().
-			 * Yield to that process and restart the garbage
-			 * collection.
-			 */
-			if (!socket_try_lock(so)) {
-				lck_mtx_unlock(&uipc_lock);
-				goto restart;
-			}
-			so->so_usecount++;
-			/*
-			 * Lock the receive socket buffer so that we can
-			 * iterate over its mbuf list.
-			 */
-			if (sblock(&so->so_rcv, SBL_NOINTR | SBL_IGNDEFUNCT)) {
-				socket_unlock(so, 1);
-				lck_mtx_unlock(&uipc_lock);
-				goto restart;
-			}
-			VERIFY(so->so_rcv.sb_flags & SB_LOCK);
-			socket_unlock(so, 0);
-			unp_scan(so->so_rcv.sb_mb, unp_mark, 0);
-			socket_lock(so, 0);
-			sbunlock(&so->so_rcv, TRUE);
-			/*
-			 * Unlock and release the reference acquired above.
-			 */
-			socket_unlock(so, 1);
-		}
-	} while (unp_defer);
-	/*
-	 * We grab an extra reference to each of the file table entries
-	 * that are not otherwise accessible and then free the rights
-	 * that are stored in messages on them.
-	 *
-	 * Here, we first take an extra reference to each inaccessible
-	 * descriptor.  Then, we call sorflush ourself, since we know
-	 * it is a Unix domain socket anyhow.  After we destroy all the
-	 * rights carried in messages, we do a last closef to get rid
-	 * of our extra reference.  This is the last close, and the
-	 * unp_detach etc will shut down the socket.
-	 *
-	 * 91/09/19, bsy@cs.cmu.edu
-	 */
-	size_t extra_ref_size = nfiles;
-	if (extra_ref_size == 0) {
-		lck_mtx_unlock(&uipc_lock);
+	lck_mtx_unlock(&uipc_lock);
+	if (size == 0) {
 		return;
 	}
-	extra_ref = kalloc_type(struct fileglob *, extra_ref_size, Z_WAITOK);
-	if (extra_ref == NULL) {
-		lck_mtx_unlock(&uipc_lock);
+	r.nodes = kalloc_type(struct unp_gc_node, size, Z_WAITOK | Z_ZERO);
+	if (r.nodes == NULL) {
 		return;
 	}
-	nunref = 0;
-	fpp = extra_ref;
+
+	/*
+	 * Take the sockets that have no references but those from messages. A
+	 * file on the list has at least one reference, since it is taken off
+	 * the list before the last message lets go of it.
+	 */
+	lck_mtx_lock(&uipc_lock);
 	LIST_FOREACH(fg, &unp_msghead, f_msglist) {
-		lck_mtx_lock(&fg->fg_lock);
-		/*
-		 * If it's not open, skip it
-		 */
-		if (os_ref_get_count_raw(&fg->fg_count) == 0) {
-			lck_mtx_unlock(&fg->fg_lock);
+		if (unp_gc_socket(fg) == NULL) {
 			continue;
 		}
-		/*
-		 * If all refs are from msgs, and it's not marked accessible
-		 * then it must be referenced from some unreachable cycle
-		 * of (shut-down) FDs, so include it in our
-		 * list of FDs to remove
-		 */
-		if (fg->fg_flag & FMARK) {
-			lck_mtx_unlock(&fg->fg_lock);
-			continue;
+		if (r.nnodes == size) {
+			again = true;
+			break;
 		}
-		if (os_ref_get_count_raw(&fg->fg_count) == fg->fg_msgcount) {
+		lck_mtx_lock_spin(&fg->fg_lock);
+		if (fg->fg_msgcount != 0 &&
+		    os_ref_get_count_raw(&fg->fg_count) == fg->fg_msgcount) {
 			os_ref_retain_raw(&fg->fg_count, &f_refgrp);
-			*fpp++ = fg;
-			nunref++;
+			n = &r.nodes[r.nnodes++];
+			n->fg = fg;
+			n->msggen = fg->fg_msggen;
+			n->msgcount = fg->fg_msgcount;
+			fg->fg_gcindex = r.nnodes;
+			refs += n->msgcount;
 		}
 		lck_mtx_unlock(&fg->fg_lock);
 	}
 	lck_mtx_unlock(&uipc_lock);
 
+	if (r.nnodes == 0 || refs > UINT32_MAX) {
+		goto out;
+	}
+	r.maxedges = (uint32_t)refs;
+	r.edges = kalloc_data(r.maxedges * sizeof(uint32_t), Z_WAITOK);
+	if (r.edges == NULL) {
+		goto out;
+	}
+
 	/*
-	 * for each FD on our hit list, do the following two things
+	 * Read the queues. Only one socket is locked at a time and uipc_lock is
+	 * not held, our references keep the sockets open.
 	 */
-	for (i = nunref, fpp = extra_ref; --i >= 0; ++fpp) {
-		struct fileglob *tfg;
+	for (i = 0; i < r.nnodes; i++) {
+		r.cur = i;
+		r.nodes[i].edge = r.nedges;
+		unp_gc_foreach(unp_gc_socket(r.nodes[i].fg), unp_gc_scan, &r);
+	}
 
-		tfg = *fpp;
+	/* find the sockets that are in use, one reference is ours */
+	for (i = 0; i < r.nnodes; i++) {
+		n = &r.nodes[i];
+		fg = n->fg;
+		lck_mtx_lock_spin(&fg->fg_lock);
+		if (n->found != n->msgcount || fg->fg_msggen != n->msggen ||
+		    os_ref_get_count_raw(&fg->fg_count) != n->msgcount + 1) {
+			unp_gc_live(&r, i);
+		}
+		lck_mtx_unlock(&fg->fg_lock);
+	}
 
-		if (FILEGLOB_DTYPE(tfg) == DTYPE_SOCKET) {
-			so = (struct socket *)fg_get_data(tfg);
-
-			if (so) {
-				socket_lock(so, 0);
-				sorflush(so);
-				socket_unlock(so, 0);
-			}
+	/* and all that can be received through them */
+	while (r.work != 0) {
+		n = &r.nodes[r.work - 1];
+		r.work = n->next;
+		for (i = 0; i < n->nedges; i++) {
+			unp_gc_live(&r, r.edges[n->edge + i]);
 		}
 	}
-	for (i = nunref, fpp = extra_ref; --i >= 0; ++fpp) {
-		fg_drop(UNP_FG_NOPROC, *fpp);
+
+	/* emptying the queues breaks the cycles */
+	for (i = 0; i < r.nnodes; i++) {
+		if (!r.nodes[i].live) {
+			unp_gc_foreach(unp_gc_socket(r.nodes[i].fg), unp_gc_flush, NULL);
+		}
 	}
 
-	kfree_type(struct fileglob *, extra_ref_size, extra_ref);
+	kfree_data(r.edges, r.maxedges * sizeof(uint32_t));
+out:
+	for (i = 0; i < r.nnodes; i++) {
+		r.nodes[i].fg->fg_gcindex = 0;
+		fg_drop(UNP_FG_NOPROC, r.nodes[i].fg);
+	}
+	kfree_type(struct unp_gc_node, size, r.nodes);
+	if (again) {
+		thread_call_enter(unp_gc_tcall);
+	}
+}
+
+/*
+ * Drops the references unp_discard() put off. Closing a socket discards the
+ * messages in its queue, which can put more sockets on the list.
+ */
+static void
+unp_drop_deferred(thread_call_param_t arg0, thread_call_param_t arg1)
+{
+#pragma unused(arg0, arg1)
+	struct fileglob *fg;
+	uint32_t drops;
+	bool dropped = false;
+
+	lck_mtx_lock(&uipc_lock);
+	while ((fg = unp_deferred) != NULL) {
+		dropped = true;
+		unp_deferred = fg->fg_dropnext;
+		fg->fg_dropnext = NULL;
+		drops = fg->fg_drops;
+		fg->fg_drops = 0;
+		lck_mtx_unlock(&uipc_lock);
+		while (drops-- > 0) {
+			fg_drop(UNP_FG_NOPROC, fg);
+		}
+		lck_mtx_lock(&uipc_lock);
+	}
+	lck_mtx_unlock(&uipc_lock);
+	/* the references made dead cycles look alive until now */
+	if (dropped) {
+		thread_call_enter(unp_gc_tcall);
+	}
 }
 
 void
@@ -2808,21 +2901,6 @@ unp_scan(struct mbuf *m0, void (*op)(struct fileglob *, void *arg), void *arg)
 }
 
 static void
-unp_mark(struct fileglob *fg, __unused void *arg)
-{
-	uint32_t oflags, nflags;
-
-	os_atomic_rmw_loop(&fg->fg_flag, oflags, nflags, relaxed, {
-		if (oflags & FMARK) {
-		        os_atomic_rmw_loop_give_up(return );
-		}
-		nflags = oflags | FMARK | FDEFER;
-	});
-
-	unp_defer++;
-}
-
-static void
 unp_discard(struct fileglob *fg, void *p)
 {
 	if (p == NULL) {
@@ -2835,6 +2913,21 @@ unp_discard(struct fileglob *fg, void *p)
 	}
 	(void) OSAddAtomic(-1, &unp_rights);
 
+	/*
+	 * This can run with a socket locked, and closing a unix domain socket
+	 * discards the messages in its own queue. Such sockets are closed from
+	 * a thread call, so that a chain of them does not nest here.
+	 */
+	if (unp_gc_socket(fg) != NULL) {
+		lck_mtx_lock(&uipc_lock);
+		if (fg->fg_drops++ == 0) {
+			fg->fg_dropnext = unp_deferred;
+			unp_deferred = fg;
+		}
+		lck_mtx_unlock(&uipc_lock);
+		thread_call_enter(unp_drop_tcall);
+		return;
+	}
 	(void) fg_drop(p, fg);
 }
 

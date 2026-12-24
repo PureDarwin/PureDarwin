@@ -101,6 +101,9 @@ let
     if isDarwinHost
     then "${openssl.out}/lib/libssl.dylib"
     else "${openssl.out}/lib/libssl.so";
+  # kernel and kext symbols name every object file by its path, so there the source is a copy in the build directory
+  copyCorecrypto = corecryptoSrc != null && (installKernel || installKexts);
+  corecryptoDir = if copyCorecrypto then "$PWD/external/corecrypto" else "${corecryptoSrc}";
 in
 stdenv.mkDerivation ({
   inherit pname version;
@@ -154,6 +157,11 @@ stdenv.mkDerivation ({
     # ld64 writes each .o mtime into the N_OSO entries unless this is set,
     # and -oso_prefix in the cmake flags drops the source root from their paths
     export ZERO_AR_DATE=1
+  '' + lib.optionalString copyCorecrypto ''
+    rm -rf external/corecrypto
+    mkdir -p external
+    cp -r ${corecryptoSrc} external/corecrypto
+    chmod -R u+w external/corecrypto
   '' + ''
 
     if [ -e src/Kernel/xnu/Makefile ]; then
@@ -225,7 +233,7 @@ EOF
       ${lib.optionalString (xorgDriverIncludes != null) "-DPUREDARWIN_XORG_INCLUDE_DIRS=${lib.escapeShellArg (lib.concatStringsSep ";" xorgDriverIncludes)}"} \
       ${lib.optionalString (prebuiltLibSystem != null) "-DPUREDARWIN_PREBUILT_LIBSYSTEM_ROOT=${prebuiltLibSystem}"} \
       ${lib.optionalString libSystemHeadersOnly "-DPUREDARWIN_LIBSYSTEM_HEADERS_ONLY=ON"} \
-      ${lib.optionalString (corecryptoSrc != null) "-DPD_CORECRYPTO_DIR=${corecryptoSrc}"} \
+      ${lib.optionalString (corecryptoSrc != null) "-DPD_CORECRYPTO_DIR=${corecryptoDir}"} \
       ${lib.optionalString (installKernel || installKexts) ''"-DCMAKE_MODULE_LINKER_FLAGS=-Wl,-oso_prefix,$PWD/"''} \
       ${lib.concatStringsSep " \\\n      " extraCmakeFlags}
     runHook postConfigure

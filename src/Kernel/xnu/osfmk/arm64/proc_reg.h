@@ -257,9 +257,9 @@
 #define MMU_I_CLINE 6
 #define MMU_CLINE   6
 
-#elif defined (SUN50I)
+#elif defined (SUN50I) || defined (BCM2837)
 
-/* Allwinner H616/H618: Cortex-A53, 64-byte L1 I- and D-cache lines. */
+/* Allwinner H616/H618 and Broadcom BCM2837: Cortex-A53, 64-byte L1 I- and D-cache lines. */
 #define MMU_I_CLINE 6
 #define MMU_CLINE   6
 

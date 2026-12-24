@@ -98,6 +98,7 @@
 #endif
 
 #include <pexpert/device_tree.h>
+#include <pexpert/pexpert.h>
 
 #include <machine/commpage.h>
 #include <machine/machine_routines.h>
@@ -1663,6 +1664,12 @@ machine_timeout_init_with_suffix(const struct machine_timeout_spec *spec, char c
 			/* Ensure unit scaling did not disable the timeout. */
 			timeout = 1;
 		}
+#if defined(__arm64__)
+	} else if (spec->unit_scale == MACHINE_TIMEOUT_UNIT_TIMEBASE && timeout > 0 &&
+	    gPEClockFrequencyInfo.timebase_frequency_hz != 0) {
+		/* the defaults count ticks of a 24 MHz timer, others run at 19.2 MHz up to 1 GHz */
+		timeout = MAX(timeout * gPEClockFrequencyInfo.timebase_frequency_hz / 24000000, 1);
+#endif /* defined(__arm64__) */
 	}
 
 	if (os_mul_overflow(timeout, scale, &timeout)) {

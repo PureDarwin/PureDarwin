@@ -293,6 +293,16 @@
 #define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
 #endif  /* ARM64_BOARD_CONFIG_VIRT */
 
+#ifdef ARM64_BOARD_CONFIG_BCM2837
+#include <pexpert/arm64/BCM2837.h>
+
+#define MAX_L2_CLINE                   6  /* Cortex-A53: 64-byte lines */
+#define MAX_CPUS                       4  /* quad Cortex-A53 */
+#define MAX_CPU_CLUSTERS               1
+
+#define CORE_NCTRS                     8 /* Placeholder; KPC is not enabled for this target */
+#endif  /* ARM64_BOARD_CONFIG_BCM2837 */
+
 #ifdef ARM64_BOARD_CONFIG_SUN50I
 #include <pexpert/arm64/SUN50I.h>
 

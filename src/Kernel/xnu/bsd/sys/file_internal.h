@@ -191,6 +191,10 @@ struct fileglob {
 #if CONFIG_MACF && CONFIG_VNGUARD
 	struct vng_owner    *fg_vgo;        /* Used by the vnode guard MAC hook */
 #endif
+	struct fileglob     *fg_dropnext;   /* next file with references to drop, see uipc_usrreq.c */
+	uint32_t             fg_drops;      /* references to drop */
+	uint32_t             fg_msggen;     /* changes with fg_msgcount, under fg_lock */
+	uint32_t             fg_gcindex;    /* number in a round of unp_gc(), plus one */
 };
 
 /* Disambiguate OFD ids from flock ids (fileglobs) */

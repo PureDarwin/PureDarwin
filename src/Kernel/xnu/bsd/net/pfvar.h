@@ -132,6 +132,7 @@ __private_extern__ void pool_destroy(struct pool *);
 __private_extern__ void pool_sethiwat(struct pool *, int);
 __private_extern__ void pool_sethardlimit(struct pool *, int,
     const char *, int);
+__private_extern__ void pool_setreserve(struct pool *, uint16_t);
 __private_extern__ void *pool_get(struct pool *, int);
 __private_extern__ void pool_put(struct pool *, void *);
 __private_extern__ u_int64_t pf_time_second(void);
@@ -1805,6 +1806,7 @@ struct pf_tagname {
 #define PFFRAG_FRAG_HIWAT       1000    /* Number of fragmented packets */
 #define PFFRAG_FRCENT_HIWAT     50000   /* Number of fragment cache entries */
 #define PFFRAG_FRCACHE_HIWAT    10000   /* Number of fragment descriptors */
+#define PF_POOL_RESERVE         64      /* Free entries kept per pool, a 64 KB datagram has 45 fragments */
 
 #define PFR_KTABLE_HIWAT        1000    /* Number of tables */
 #define PFR_KENTRY_HIWAT        200000  /* Number of table entries */

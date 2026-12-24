@@ -10968,6 +10968,17 @@ pool_sethardlimit(struct pool *pp, int n, const char *warnmess, int ratecap)
 	pp->pool_limit = n;
 }
 
+// a PR_NOWAIT pool_get() on an empty zone fails and only schedules a refill,
+// so fill the zone once and have it refilled before it runs empty
+void
+pool_setreserve(struct pool *pp, uint16_t n)
+{
+	void *buf = zalloc_flags_buf(pp->pool_zone, Z_WAITOK | Z_NOFAIL);
+
+	zone_raise_reserve(pp->pool_zone, n);
+	zfree(pp->pool_zone, buf);
+}
+
 void *
 pool_get(struct pool *pp, int flags)
 {
