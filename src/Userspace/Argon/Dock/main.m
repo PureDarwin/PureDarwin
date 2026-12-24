@@ -10,6 +10,7 @@
 #import "PDMenuServer.h"
 #import <AppKit/NSInterfaceTheme.h>
 #import "PDDesktopPicture.h"
+#import "PDKeyCatcher.h"
 #include <sys/sysctl.h>
 #include <libproc.h>
 #include <dlfcn.h>
@@ -27,6 +28,7 @@ uint32_t notify_register_check(const char *name, int *out_token);
 uint32_t notify_set_state(int token, uint64_t state64);
 uint32_t notify_cancel(int token);
 uint32_t notify_check(int token, int *check);
+uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
 #endif
 
 @interface NSWindow (PDBlur)
@@ -65,7 +67,8 @@ uint32_t notify_check(int token, int *check);
 // the tile size and magnify switch come from Settings and can change while running
 static CGFloat TILE = 48;
 static BOOL magnify = YES;
-#define GAP 6
+// a theme may space the icons wider, a tiled dock sets its tiles apart this way
+#define GAP (PDThemeMetric(@"dockItemGap") ?: 6)
 #define PAD_X 8
 #define PAD_TOP 6
 #define PAD_BOTTOM 7
@@ -75,9 +78,19 @@ static BOOL magnify = YES;
 #define MARGIN 16
 #define SCREEN_GAP 6
 
+// pddecor's list of running programs that are not AppKit's, X11 ones among them
+#define ForeignAppsChanged @"org.puredarwin.foreignApps.changed"
+#define ForeignAppsRequest @"org.puredarwin.foreignApps.request"
+#define ForeignAppsActivate @"org.puredarwin.foreignApps.activate"
+#define ForeignAppsQuit @"org.puredarwin.foreignApps.quit"
+
 @interface DockItem : NSObject {
 @public
+    // pddecor's name for the program, set on its tile, or on an app's tile while it is such a program
+    NSString *foreignKey;
     NSString *label;
+    // what the running process calls itself, nil when it uses its executable's name
+    NSString *givenName;
     NSString *path;
     NSString *executable;
     NSImage *icon;
@@ -104,10 +117,13 @@ static BOOL magnify = YES;
     NSArray *_items;
     DockItem *_hover;
     id<DockBarDelegate> _delegate;
+    PDKeyCatcher *_catcher;
 }
 - (instancetype)initWithItems:(NSArray *)items delegate:(id<DockBarDelegate>)delegate;
 - (NSRect)barRect;
 - (void)setHover:(DockItem *)item;
+// Control-F3: the arrow keys go along the tiles, or the keyboard goes back to the app
+- (void)toggleKeys;
 @end
 
 @implementation DockBarView
@@ -143,6 +159,8 @@ static BOOL magnify = YES;
 - (void)dealloc
 {
     [_items release];
+    [_catcher end];
+    [_catcher release];
     [super dealloc];
 }
 
@@ -165,8 +183,8 @@ static BOOL magnify = YES;
     [[NSColor clearColor] setFill];
     NSRectFill([self bounds]);
 
-    // a soft shadow below the bar, the demo's 0 8px 30px at 18%
-    for (i = 0; i < 8; i++) {
+    // a soft shadow below the bar, the demo's 0 8px 30px at 18%, none for a theme's flat dock
+    for (i = 0; i < (PDThemeMetric(@"dockFlat") > 0 ? 0 : 8); i++) {
         NSRect r = NSOffsetRect(NSInsetRect(bar, -i - 1, -i - 1), 0, -4);
 
         [[NSColor colorWithCalibratedWhite:0 alpha:0.018] setFill];
@@ -178,25 +196,43 @@ static BOOL magnify = YES;
 
     // a theme may give the bar its own art
     if (!PDThemeDrawPart(@"dockBackground", nil, bar, [self isFlipped], dark)) {
-        [[NSColor colorWithCalibratedWhite:1 alpha:dark ? 0.15 : 0.4] setFill];
+        BOOL solid = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency];
+        BOOL contrast = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast];
+
+        if (solid)
+            [[NSColor colorWithCalibratedWhite:contrast ? (dark ? 0.75 : 0.25) : (dark ? 0.3 : 0.75) alpha:1] setFill];
+        else
+            [[NSColor colorWithCalibratedWhite:1 alpha:dark ? 0.15 : 0.4] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:BAR_R yRadius:BAR_R] fill];
-        [(dark ? [NSColor colorWithCalibratedRed:40 / 255.0 green:40 / 255.0 blue:42 / 255.0 alpha:0.35]
-               : [NSColor colorWithCalibratedWhite:1 alpha:0.28]) setFill];
+        if (solid)
+            [(dark ? [NSColor colorWithCalibratedRed:40 / 255.0 green:40 / 255.0 blue:42 / 255.0 alpha:1]
+                   : [NSColor colorWithCalibratedWhite:0.93 alpha:1]) setFill];
+        else
+            [(dark ? [NSColor colorWithCalibratedRed:40 / 255.0 green:40 / 255.0 blue:42 / 255.0 alpha:0.35]
+                   : [NSColor colorWithCalibratedWhite:1 alpha:0.28]) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bar, 1, 1) xRadius:BAR_R - 1 yRadius:BAR_R - 1] fill];
     }
+
+    BOOL grows = magnify && !(PDThemeMetric(@"dockFlat") > 0) && ![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
 
     for (DockItem *item in _items) {
         NSRect r = item->frame;
 
         if (item->separator) {
-            [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:0.15] setFill];
+            // a flat dock of tiles is parted by the gap alone
+            if (PDThemeMetric(@"dockFlat") > 0)
+                continue;
+            [[NSColor colorWithCalibratedWhite:dark ? 1 : 0 alpha:[[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast] ? 0.6 : 0.15] setFill];
             // 70% of the bar, centred, about the height of the icons
             [[NSBezierPath bezierPathWithRect:NSMakeRect(NSMidX(r) - 0.5, NSMinY(bar) + NSHeight(bar) * 0.15, 1,
                 NSHeight(bar) * 0.7)] fill];
             continue;
         }
+        // a theme may put each icon on a tile of its own, as wide as the icon and its gap and as tall as the bar
+        PDThemeDrawPart(@"dockTile", nil, NSMakeRect(NSMinX(r) - GAP / 2, NSMinY(bar), NSWidth(r) + GAP, NSHeight(bar)),
+                        [self isFlipped], dark);
         // the hovered tile lifts 6px and grows 12% like the demo's magnify
-        if (item == _hover && magnify) {
+        if (item == _hover && grows) {
             r = NSInsetRect(r, -TILE * 0.06, -TILE * 0.06);
             r.origin.y += 6;
         }
@@ -257,6 +293,9 @@ static BOOL magnify = YES;
         height = MAX(0, NSHeight([measure frame]) - 32);
     }
     [self setHover:nil];
+    // timers run while the menu is open and may replace the bar, this one has to last until the event is done
+    [[self retain] autorelease];
+    [[[self window] retain] autorelease];
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(item->frame), NSMaxY([self barRect]) + 4 + height) inView:self];
 }
 
@@ -270,6 +309,62 @@ static BOOL magnify = YES;
         [self popUpMenuForItem:item];
     else
         [_delegate dockBar:self clickedItem:item];
+}
+
+- (void)toggleKeys
+{
+    if ([_catcher isUp]) {
+        [self endKeys];
+        return;
+    }
+    if (_catcher == nil)
+        _catcher = [[PDKeyCatcher alloc] initWithTarget:(id<PDKeyCatching>)self];
+    [_catcher begin];
+    [self setHover:[_items firstObject]];
+}
+
+- (void)endKeys
+{
+    [_catcher end];
+    [self setHover:nil];
+}
+
+- (void)keysLost
+{
+    [self endKeys];
+}
+
+- (void)catchKey:(NSEvent *)event
+{
+    NSString *chars = [event charactersIgnoringModifiers];
+    unichar c = [chars length] > 0 ? [chars characterAtIndex:0] : 0;
+    // the pointer may have left the bar since
+    DockItem *item = _hover ?: [_items firstObject];
+    NSInteger i = [_items indexOfObjectIdenticalTo:item], count = [_items count];
+
+    switch (c) {
+    case NSLeftArrowFunctionKey:
+    case NSRightArrowFunctionKey:
+        do
+            i = (i + (c == NSRightArrowFunctionKey ? 1 : count - 1)) % count;
+        while (((DockItem *)[_items objectAtIndex:i])->separator);
+        [self setHover:[_items objectAtIndex:i]];
+        break;
+    case NSUpArrowFunctionKey:
+    case NSDownArrowFunctionKey:
+        [self popUpMenuForItem:item];
+        [self endKeys];
+        break;
+    case '\r':
+    case 3:
+    case ' ':
+        [self endKeys];
+        [_delegate dockBar:self clickedItem:item];
+        break;
+    case 27:
+        [self endKeys];
+        break;
+    }
 }
 
 - (void)rightMouseDown:(NSEvent *)event
@@ -326,7 +421,8 @@ static BOOL magnify = YES;
     if (!PDThemeDrawPart(@"dockLabel", nil, b, [self isFlipped], [[NSAppearance currentDrawingAppearance] _isDark])) {
         [[NSColor colorWithCalibratedWhite:0 alpha:0.06] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSOffsetRect(NSInsetRect(b, -1, -1), 0, -1) xRadius:6 yRadius:6] fill];
-        [[NSColor colorWithCalibratedWhite:[[NSAppearance currentDrawingAppearance] _isDark] ? 0.17 : 0.94 alpha:0.92] setFill];
+        [[NSColor colorWithCalibratedWhite:[[NSAppearance currentDrawingAppearance] _isDark] ? 0.17 : 0.94
+            alpha:[[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceTransparency] ? 1 : 0.92] setFill];
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:5 yRadius:5] fill];
     }
     [_text drawAtPoint:NSMakePoint(floor(NSMidX(b) - size.width / 2), floor(NSMidY(b) - size.height / 2))
@@ -345,6 +441,7 @@ static BOOL magnify = YES;
     NSArray *_items;
     NSString *_picture;
     NSArray *_extra;
+    NSArray *_foreign;
     int _prefsToken;
 }
 - (void)reopenProcess:(pid_t)pid;
@@ -420,6 +517,10 @@ static BOOL magnify = YES;
                     [items addObject:[self itemForApp:app]];
             for (NSString *app in _extra)
                 [items addObject:[self itemForApp:app]];
+            // the ones from an .app have a tile already
+            for (NSDictionary *app in _foreign)
+                if ([[app objectForKey:@"bundle"] length] == 0)
+                    [items addObject:[self itemForForeignApp:app]];
             item->separator = YES;
         } else {
             NSString *png = [entry[1] length] > 0 ? [[NSBundle mainBundle] pathForResource:entry[1] ofType:@"png"] : nil;
@@ -470,6 +571,53 @@ static BOOL magnify = YES;
     if (item->icon == nil)
         item->icon = [[[NSWorkspace sharedWorkspace] iconForFile:app] retain];
     return item;
+}
+
+// there only while the program has a window
+- (DockItem *)itemForForeignApp:(NSDictionary *)app
+{
+    DockItem *item = [[[DockItem alloc] init] autorelease];
+
+    item->label = [[app objectForKey:@"name"] retain];
+    item->foreignKey = [[app objectForKey:@"key"] retain];
+    item->running = YES;
+    if ([[app objectForKey:@"icon"] length] > 0)
+        item->icon = [[NSImage alloc] initWithContentsOfFile:[app objectForKey:@"icon"]];
+    // the icon of an application that has none
+    if (item->icon == nil)
+        item->icon = [[[NSWorkspace sharedWorkspace] iconForFileType:@"app"] retain];
+    return item;
+}
+
+- (void)foreignAppsChanged:(NSNotification *)note
+{
+    NSMutableArray *apps = [NSMutableArray array];
+    id list = [[note userInfo] objectForKey:@"apps"];
+
+    if (![list isKindOfClass:[NSArray class]])
+        return;
+    for (NSDictionary *app in list) {
+        BOOL good = [app isKindOfClass:[NSDictionary class]];
+
+        for (NSString *key in @[ @"key", @"name", @"icon", @"bundle" ])
+            good = good && [[app objectForKey:key] isKindOfClass:[NSString class]];
+        if (good && [[app objectForKey:@"pid"] isKindOfClass:[NSNumber class]])
+            [apps addObject:app];
+    }
+    if ([apps isEqualToArray:_foreign ?: @[]])
+        return;
+    [_foreign release];
+    _foreign = [apps retain];
+    [_tip orderOut:nil];
+    [self makeBar];
+    [self updateRunning:nil];
+    [self placeDock];
+}
+
+- (void)tellForeign:(DockItem *)item to:(NSString *)what
+{
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:what object:nil
+                                                                 userInfo:@{ @"key": item->foreignKey } deliverImmediately:YES];
 }
 
 // an app started before an update runs from the old system in the store, it is still the one its tile stands for
@@ -566,7 +714,9 @@ static BOOL magnify = YES;
     [_dock setBackgroundColor:[NSColor clearColor]];
     [_dock setAcceptsMouseMovedEvents:YES];
     [_dock setContentView:_bar];
-    [_dock _setBackgroundBlurInset:MARGIN radius:BAR_R];
+    // between a flat dock's tiles the desktop shows as it is
+    if (!(PDThemeMetric(@"dockFlat") > 0))
+        [_dock _setBackgroundBlurInset:MARGIN radius:BAR_R];
     [_bar addTrackingRect:[_bar bounds] owner:_bar userData:NULL assumeInside:NO];
 }
 
@@ -613,8 +763,28 @@ static BOOL magnify = YES;
     [self updateRunning:nil];
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(updateRunning:) userInfo:nil repeats:YES];
 
+    int token;
+
+    // the compositor posts it for Control-F3 once keyboard navigation is on
+    notify_register_dispatch("org.puredarwin.Dock.keyboard", &token, dispatch_get_main_queue(), ^(int t) { [_bar toggleKeys]; });
+
     // Settings and Image Viewer post this after writing the Dock's prefs, the timer checks it without touching the file
     notify_register_check("org.puredarwin.Dock.prefs", &_prefsToken);
+}
+
+// a name set with CPSSetProcessName differs from the executable's, which the kernel starts with
+- (void)updateGivenName:(DockItem *)item
+{
+    char name[2 * MAXCOMLEN + 1] = "";
+    const char *file = [item->executable UTF8String];
+    NSString *given = nil;
+
+    if (item->pid > 0 && file != NULL && proc_name(item->pid, name, sizeof(name)) > 0 && name[0] != 0 && strncmp(name, file, 2 * MAXCOMLEN - 1) != 0)
+        given = [NSString stringWithUTF8String:name];
+    if (given == item->givenName || [given isEqualToString:item->givenName])
+        return;
+    [item->givenName release];
+    item->givenName = [given retain];
 }
 
 // a tile shows its dot while a process with the bundle's executable name is alive
@@ -644,11 +814,22 @@ static BOOL magnify = YES;
     }
     for (DockItem *item in _items) {
         // p_comm keeps only the first MAXCOMLEN characters
+        if (item->foreignKey != nil && item->path == nil)
+            continue;
+        [item->foreignKey release];
+        item->foreignKey = nil;
+        for (NSDictionary *app in _foreign) {
+            if (item->path != nil && [[self currentPathOfApp:[app objectForKey:@"bundle"]] isEqualToString:item->path]) {
+                item->foreignKey = [[app objectForKey:@"key"] retain];
+                break;
+            }
+        }
         NSString *comm = [item->executable length] > MAXCOMLEN ? [item->executable substringToIndex:MAXCOMLEN] : item->executable;
         NSNumber *pid = comm != nil ? [names objectForKey:comm] : nil;
         BOOL running = pid != nil;
 
         item->pid = [pid intValue];
+        [self updateGivenName:item];
         if (running != item->running) {
             item->running = running;
             changed = YES;
@@ -672,6 +853,10 @@ static BOOL magnify = YES;
 {
     if (item->trash) {
         [self openTrash:nil];
+        return;
+    }
+    if (item->foreignKey != nil) {
+        [self tellForeign:item to:ForeignAppsActivate];
         return;
     }
     if ([item->path length] == 0 || item->executable == nil) {
@@ -768,6 +953,10 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
         menuItem(menu, NSLocalizedString(@"Open", @""), @selector(openTrash:), self, item);
         [menu addItem:[NSMenuItem separatorItem]];
         [menuItem(menu, NSLocalizedString(@"Empty Trash", @""), @selector(emptyTrash:), self, item) setEnabled:[[self trashItems] count] > 0];
+        return menu;
+    }
+    if (!installed && item->foreignKey != nil) {
+        menuItem(menu, NSLocalizedString(@"Quit", @""), @selector(quitItem:), self, item);
         return menu;
     }
     if (!installed)
@@ -868,6 +1057,10 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     DockItem *item = [sender representedObject];
     int token;
 
+    if (item->foreignKey != nil) {
+        [self tellForeign:item to:ForeignAppsQuit];
+        return;
+    }
     if (item->pid <= 0 || notify_register_check("org.puredarwin.appkit.quit", &token) != NOTIFY_STATUS_OK)
         return;
     notify_set_state(token, (uint64_t)item->pid);
@@ -937,12 +1130,14 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
         [_tip orderOut:nil];
         return;
     }
-    size = [item->label sizeWithAttributes:[DockTipView attributes]];
+    NSString *label = item->givenName != nil ? item->givenName : item->label;
+
+    size = [label sizeWithAttributes:[DockTipView attributes]];
     tile = [_dock convertBaseToScreen:NSMakePoint(NSMidX(item->frame), NSMinY(item->frame))];
     // the demo's tip sits 62px above the tile's bottom, 9px side and 3px vertical padding
     frame.size = NSMakeSize(ceil(size.width) + 18 + 8, ceil(size.height) + 6 + 8);
     frame.origin = NSMakePoint(floor(tile.x - frame.size.width / 2), tile.y + 62 - 4);
-    [_tipView setText:item->label];
+    [_tipView setText:label];
     [_tip setFrame:frame display:YES];
     [_tipView setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     [_tip orderFront:nil];
@@ -969,6 +1164,10 @@ static NSMenuItem *menuItem(NSMenu *menu, NSString *title, SEL action, id target
     [_desktop setContentView:_view];
     [self makeDock];
     [self placeDesktop:nil];
+
+    NSDistributedNotificationCenter *center = [NSDistributedNotificationCenter defaultCenter];
+    [center addObserver:self selector:@selector(foreignAppsChanged:) name:ForeignAppsChanged object:nil];
+    [center postNotificationName:ForeignAppsRequest object:nil userInfo:nil deliverImmediately:YES];
 }
 
 @end

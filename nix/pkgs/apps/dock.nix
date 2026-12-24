@@ -25,6 +25,8 @@ stdenv.mkDerivation {
 
     # the menu server protocol the Dock activates running apps through, as menubar.nix does
     cp ${../../../src/Frameworks/AppKit/PDMenuServer.h} PDMenuServer.h
+    # how the menu bar takes the keyboard
+    cp ${../../../src/Userspace/Argon/MenuBar/PDKeyCatcher.h} PDKeyCatcher.h
     mkdir -p objs png
     source ${../../lib/pcc.sh}
     for f in main.m; do
