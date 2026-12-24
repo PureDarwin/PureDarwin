@@ -98,6 +98,7 @@ pd_window_position_manager_v1_add_listener(struct pd_window_position_manager_v1 
 
 #define PD_WINDOW_POSITION_MANAGER_V1_DESTROY 0
 #define PD_WINDOW_POSITION_MANAGER_V1_GET_WINDOW_POSITION 1
+#define PD_WINDOW_POSITION_MANAGER_V1_KEEP_DISPLAY_MODE 2
 
 /**
  * @ingroup iface_pd_window_position_manager_v1
@@ -112,6 +113,10 @@ pd_window_position_manager_v1_add_listener(struct pd_window_position_manager_v1 
  * @ingroup iface_pd_window_position_manager_v1
  */
 #define PD_WINDOW_POSITION_MANAGER_V1_GET_WINDOW_POSITION_SINCE_VERSION 1
+/**
+ * @ingroup iface_pd_window_position_manager_v1
+ */
+#define PD_WINDOW_POSITION_MANAGER_V1_KEEP_DISPLAY_MODE_SINCE_VERSION 4
 
 /** @ingroup iface_pd_window_position_manager_v1 */
 static inline void
@@ -155,6 +160,19 @@ pd_window_position_manager_v1_get_window_position(struct pd_window_position_mana
 			 PD_WINDOW_POSITION_MANAGER_V1_GET_WINDOW_POSITION, &pd_window_position_v1_interface, wl_proxy_get_version((struct wl_proxy *) pd_window_position_manager_v1), 0, NULL, surface);
 
 	return (struct pd_window_position_v1 *) id;
+}
+
+/**
+ * @ingroup iface_pd_window_position_manager_v1
+ *
+ * A display mode that a client bound at version 4 switches to lasts until the client goes away,
+ * then the display returns to the mode it had. This makes the client's last switch permanent.
+ */
+static inline void
+pd_window_position_manager_v1_keep_display_mode(struct pd_window_position_manager_v1 *pd_window_position_manager_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) pd_window_position_manager_v1,
+			 PD_WINDOW_POSITION_MANAGER_V1_KEEP_DISPLAY_MODE, NULL, wl_proxy_get_version((struct wl_proxy *) pd_window_position_manager_v1), 0);
 }
 
 /**
@@ -259,6 +277,8 @@ pd_window_position_v1_set_position(struct pd_window_position_v1 *pd_window_posit
  *
  * A CGWindowLevel value. A modal panel (8) or floating panel (3) stays above the other
  * windows of its client, and a click on one of those windows goes to the modal panel.
+ * Since version 3 a window at the shielding level (2147483630) or above covers the menu bar
+ * and the dock, and goes back under them when its level drops.
  */
 static inline void
 pd_window_position_v1_set_level(struct pd_window_position_v1 *pd_window_position_v1, int32_t level)

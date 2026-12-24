@@ -4,15 +4,22 @@
 # compatibility-version: 1.0.0
 _OBJC_CLASS_$_INImage
 _OBJC_CLASS_$_INIntent
+_OBJC_CLASS_$_INIntentResolutionResult
+_OBJC_CLASS_$_INIntentResponse
 _OBJC_CLASS_$_INInteraction
 _OBJC_CLASS_$_INPerson
 _OBJC_CLASS_$_INPersonHandle
 _OBJC_CLASS_$_INSendMessageIntent
 _OBJC_CLASS_$_INSpeakableString
+_OBJC_CLASS_$_INStringResolutionResult
 _OBJC_IVAR_$_INImage._imageData
 _OBJC_IVAR_$_INImage._url
 _OBJC_IVAR_$_INIntent._identifier
 _OBJC_IVAR_$_INIntent._images
+_OBJC_IVAR_$_INIntentResolutionResult._reason
+_OBJC_IVAR_$_INIntentResolutionResult._resolution
+_OBJC_IVAR_$_INIntentResolutionResult._value
+_OBJC_IVAR_$_INIntentResponse._userActivity
 _OBJC_IVAR_$_INInteraction._direction
 _OBJC_IVAR_$_INInteraction._groupIdentifier
 _OBJC_IVAR_$_INInteraction._identifier
@@ -41,8 +48,11 @@ _OBJC_IVAR_$_INSpeakableString._pronunciationHint
 _OBJC_IVAR_$_INSpeakableString._spokenPhrase
 _OBJC_METACLASS_$_INImage
 _OBJC_METACLASS_$_INIntent
+_OBJC_METACLASS_$_INIntentResolutionResult
+_OBJC_METACLASS_$_INIntentResponse
 _OBJC_METACLASS_$_INInteraction
 _OBJC_METACLASS_$_INPerson
 _OBJC_METACLASS_$_INPersonHandle
 _OBJC_METACLASS_$_INSendMessageIntent
 _OBJC_METACLASS_$_INSpeakableString
+_OBJC_METACLASS_$_INStringResolutionResult

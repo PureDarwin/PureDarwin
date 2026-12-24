@@ -2,6 +2,7 @@
 # install-name: /usr/lib/libcups.2.dylib
 # current-version: 3.0.0
 # compatibility-version: 3.0.0
+_cupsAddOption
 _cupsCancelJob2
 _cupsCheckDestSupported
 _cupsConnectDest
@@ -30,6 +31,7 @@ _cupsLastErrorString
 _cupsLocalizeDestMedia
 _cupsLocalizeDestValue
 _cupsMarkOptions
+_cupsParseOptions
 _cupsRemoveDest
 _cupsSendRequest
 _cupsServer
@@ -80,4 +82,5 @@ _ppdFindOption
 _ppdLastError
 _ppdMarkDefaults
 _ppdOpenFd
+_ppdOpenFile
 _pwgMediaForSize

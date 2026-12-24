@@ -19,8 +19,7 @@
 , windowserver
 , freetype2
 , fontconfig
-, mesa
-, glu
+, mesaHeaders
   # a static zlib for the target, for deflated asset catalog renditions
 , zlib
 , src
@@ -91,7 +90,7 @@ stdenv.mkDerivation {
       -I${freetype2}/include/freetype2
       -I${fontconfig}/include
       -I${fontconfig}/include/fontconfig
-      -I${mesa}/usr/include
+      -I${mesaHeaders}/usr/include
       -I${lzfseSrc}/src
       -I${zlib}/include
       -F${openglFramework}/System/Library/Frameworks
@@ -101,7 +100,10 @@ stdenv.mkDerivation {
     failed=""
     # a source that does not compile fails the build unless it is in allowedSkips, each job leaves its log and an ok mark beside its object
     compile_one() {
-      if $cc $cflags -c "$1" -o "$2" 2> "$2.log"; then
+      local opt=
+      # the solver takes more than twice as long unoptimised
+      [ "$1" = NSLayoutSolver.m ] && opt=-O2
+      if $cc $cflags $opt -c "$1" -o "$2" 2> "$2.log"; then
         touch "$2.ok"
       fi
     }
@@ -171,10 +173,11 @@ stdenv.mkDerivation {
       -F${coreservices}/System/Library/Frameworks \
       -F${carbon}/System/Library/Frameworks/Carbon.framework/Frameworks \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
-      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib \
-      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
+      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesaHeaders}/usr/lib/libGL.1.tbd \
+      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${mesaHeaders}/usr/lib/libGLU.1.tbd \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
+      -compatibility_version 45 -current_version 45 \
       $objects objs/lzfse-*.o \
       -Wl,-unexported_symbol,'_lzfse_*' -Wl,-unexported_symbol,'_lzvn_*' \
       -L${zlib}/lib -Wl,-hidden-lz \

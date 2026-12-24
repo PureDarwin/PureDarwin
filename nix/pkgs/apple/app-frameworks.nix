@@ -7,6 +7,7 @@
 , libSystem
 , libsandbox
 , libobjc
+, libcxxabiDylib
 , corefoundation
 , foundation
 , security
@@ -19,7 +20,7 @@
 , windowserver
 , appkit
 , openglFramework
-, mesa
+, mesaHeaders
 , corevideo
 , audiotoolbox
 , libz
@@ -47,7 +48,8 @@ let
     "GameController" "ForceFeedback" "OpenAL" "CoreHaptics" "Accelerate" "AVFAudio" "CoreBluetooth" "CoreImage" "CoreMediaIO" "CoreML"
     "CoreWLAN" "CryptoTokenKit" "MediaAccessibility" "ImageCaptureCore" "Network" "OpenDirectory" "SafariServices" "SecurityInterface" "QuickLookUI"
     "StoreKit" "PCSC" "JavaRuntimeSupport" "ExceptionHandling" "OSAKit" "LocalAuthenticationEmbeddedUI" "CoreSpotlight" "Intents" "Photos" "QTKit" "GLKit" "CloudKit"
-    "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" "AVKit" "PDFKit" "SpriteKit" "WidgetKit" ];
+    "Contacts" "AGL" "EventKit" "NetworkExtension" "FinderSync" "MetricKit" "Speech" "CallKit" "ScriptingBridge" "AVKit" "PDFKit" "SpriteKit" "WidgetKit"
+    "SecurityFoundation" "MediaToolbox" ];
   # the frameworks that import or link AppKit, built in a second derivation over the rest, so that a change to AppKit
   # rebuilds only these and what links them, and packages that need none of them can take core alone
   appkitFrameworks = [ "GameKit" "MediaPlayer" "WebKit" "AVKit" "PDFKit" "SpriteKit" "SecurityInterface" "LocalAuthenticationEmbeddedUI" ];
@@ -68,7 +70,7 @@ let
     ${lib.concatMapStringsSep "\n" (f: ''
       mkdir -p include/${f}
       cp ${srcs.${f}}/*.h include/${f}/ 2>/dev/null || true
-      rm -f include/${f}/MDLPrivate.h include/${f}/USDCrate.h include/${f}/pdvideod_proto.h include/${f}/vt_h264_parse.h include/${f}/vt_hwdec.h
+      rm -f include/${f}/MDLPrivate.h include/${f}/AVMetadataPrivate.h include/${f}/USDCrate.h include/${f}/pdvideod_proto.h include/${f}/vt_h264_parse.h include/${f}/vt_hwdec.h
     '') frameworks}
 
     CFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -O2 -Wall -Wno-deprecated-declarations \
@@ -77,7 +79,7 @@ let
       -I${foundation}/usr/include -I${onyx2d}/usr/include -I${coretext}/usr/include \
       -I${quartzcore}/usr/include -I${applicationservices}/usr/include \
       -I${coregraphics}/usr/include -I${coreservices}/usr/include -I${windowserver}/usr/include \
-      -I${mesa}/usr/include -I${corevideo}/usr/include -I${audiotoolbox}/usr/include \
+      -I${mesaHeaders}/usr/include -I${corevideo}/usr/include -I${audiotoolbox}/usr/include \
       ${lib.optionalString withAppKit "-F${appkit}/System/Library/Frameworks "}-F${openglFramework}/System/Library/Frameworks"
     LDFLAGS="-isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -dynamiclib \
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib -L${foundation}/usr/lib \
@@ -89,7 +91,14 @@ let
     $CC $CFLAGS -c empty.c -o empty.o
     # the Swift objects name their runtime dylibs by autolink, found here
     SWIFTLIBS="-L${swiftRuntime}/usr/lib/swift -L${swiftSupplemental}/usr/lib/swift -L${swiftFoundation}/usr/lib/swift -L${swiftFoundationOverlay}/usr/lib/swift -F${swiftFoundationOverlay}/System/Library/Frameworks"
-    fw() { echo "-install_name /System/Library/Frameworks/$1.framework/Versions/A/$1"; }
+    fw() {
+      echo "-install_name /System/Library/Frameworks/$1.framework/Versions/A/$1"
+      # apps record these two as newer than 1
+      case $1 in
+        CoreImage) echo "-compatibility_version 1.0.1 -current_version 1.0.1" ;;
+        SafariServices) echo "-compatibility_version 535 -current_version 535" ;;
+      esac
+    }
 
     ${lib.optionalString (!withAppKit) ''
     $CC $CFLAGS -c ${srcs.CoreMedia}/CMTime.c -o CMTime.o
@@ -140,9 +149,10 @@ let
     $CC $LDFLAGS $(fw CoreMediaIO) CoreMediaIO.o UVCCore.o -lCoreFoundation -lSystem -o CoreMediaIO
     ln -s CoreMediaIO libCoreMediaIO.dylib
     $CC $CFLAGS -x objective-c -c ${srcs.AVFoundation}/AVFoundation.m -o AVFoundation.o
+    $CC $CFLAGS -x objective-c -c ${srcs.AVFoundation}/AVMetadata.m -o AVMetadata.o
     $CC $CFLAGS -c ${srcs.AVFoundation}/AVCaptureConvert.c -o AVCaptureConvert.o
     # linked to VideoToolbox as on macOS, modules look its symbols up by name once AVFoundation is loaded
-    $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o AVCaptureConvert.o VideoToolbox -lCoreMediaIO -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \
+    $CC $LDFLAGS $(fw AVFoundation) AVFoundation.o AVMetadata.o AVCaptureConvert.o VideoToolbox -lCoreMediaIO -lQuartzCore -lCoreMedia -lCoreVideo -lCoreGraphics -lCoreAudio -lFoundation \
       -lCoreFoundation -lobjc -lSystem -o AVFoundation
     # GSS: no security mechanisms, ColorSync: display UUIDs, WebKit: views that load nothing
     $CC $CFLAGS -c ${srcs.GSS}/GSS.c -o GSS.o
@@ -152,16 +162,22 @@ let
     # game controllers that never connect, no force feedback devices, haptics that never play
     $CC $CFLAGS -c ${srcs.ForceFeedback}/ForceFeedback.c -o ForceFeedback.o
     $CC $LDFLAGS $(fw ForceFeedback) ForceFeedback.o -lSystem -o ForceFeedback
+    # Carbon OpenGL that never finds a pixel format
+    $CC $CFLAGS -c ${srcs.AGL}/AGL.c -o AGL.o
+    $CC $LDFLAGS $(fw AGL) AGL.o -lSystem -o AGL
     # OpenAL with no devices to open
     $CC $CFLAGS -c ${srcs.OpenAL}/OpenAL.c -o OpenAL.o
     $CC $LDFLAGS $(fw OpenAL) OpenAL.o -lSystem -o OpenAL
+    # calendars the system does not keep, no access is granted
+    $CC $CFLAGS -x objective-c -c ${srcs.EventKit}/EventKit.m -o EventKit.o
+    $CC $LDFLAGS $(fw EventKit) EventKit.o -lCoreGraphics -lFoundation -lCoreFoundation -lobjc -lSystem -o EventKit
     $CC $CFLAGS -c ${srcs.CoreMIDI}/CoreMIDI.c -o CoreMIDI.o
     $CC $LDFLAGS $(fw CoreMIDI) CoreMIDI.o -lCoreFoundation -lSystem -o CoreMIDI
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -x objective-c -c ${srcs.${f}}/${f}.m -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lFoundation -lCoreFoundation -lobjc -lSystem -o ${f}
     '') [ "AuthenticationServices" "LocalAuthentication" "CoreLocation" "Vision" "IOBluetooth" "GameController" "CoreHaptics" "CloudKit"
-      "Contacts" "MetricKit" "Speech" "CallKit" "ScriptingBridge" ]}
+      "Contacts" "NetworkExtension" "FinderSync" "MetricKit" "Speech" "CallKit" "ScriptingBridge" ]}
     ${lib.concatMapStringsSep "\n" (f: ''
       $CC $CFLAGS -c ${srcs.${f}}/${f}.c -o ${f}.o
       $CC $LDFLAGS $(fw ${f}) ${f}.o -lCoreFoundation -lSystem -o ${f}
@@ -200,6 +216,13 @@ let
     $CC $LDFLAGS $(fw Network) Network.o -F${security}/System/Library/Frameworks \
       ${swiftAppObjects}/lib/Network.o $SWIFTLIBS -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem -o Network
 
+    # what every Unity player links: authorization objects over Security, taps on audio that never plays
+    $CC $CFLAGS -x objective-c -F${security}/System/Library/Frameworks -c ${srcs.SecurityFoundation}/SecurityFoundation.m -o SecurityFoundation.o
+    $CC $LDFLAGS $(fw SecurityFoundation) SecurityFoundation.o -F${security}/System/Library/Frameworks \
+      -framework Security -lFoundation -lCoreFoundation -lobjc -lSystem -o SecurityFoundation
+    $CC $CFLAGS -c ${srcs.MediaToolbox}/MediaToolbox.c -o MediaToolbox.o
+    $CC $LDFLAGS $(fw MediaToolbox) MediaToolbox.o -lCoreMedia -lCoreFoundation -lSystem -o MediaToolbox
+
     # frameworks Chromium-based apps link: vDSP in C, and services with no backend here (speech, Bluetooth LE, Wi-Fi,
     # smart cards, directory nodes, the store, ML models), CoreImage over QuartzCore's CIImage
     $CC $CFLAGS -O3 -c ${srcs.Accelerate}/Accelerate.c -o Accelerate.o
@@ -227,7 +250,7 @@ let
     $CC $CFLAGS -x objective-c -c ${srcs.QuickLookThumbnailing}/QuickLookThumbnailing.m -o QuickLookThumbnailing.o
     $CC $LDFLAGS $(fw QuickLookThumbnailing) QuickLookThumbnailing.o -lFoundation -lCoreFoundation -lobjc -lSystem -o QuickLookThumbnailing
     $CC $CFLAGS -c ${srcs.SkyLight}/SkyLight.c -o SkyLight.o
-    $CC $LDFLAGS -install_name /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight SkyLight.o -lSystem -o SkyLight
+    $CC $LDFLAGS -compatibility_version 64 -current_version 64 -install_name /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight SkyLight.o -lSystem -o SkyLight
     $CC $CFLAGS -c ${srcs.CoreAnalytics}/CoreAnalytics.c -o CoreAnalytics.o
     $CC $LDFLAGS -install_name /System/Library/PrivateFrameworks/CoreAnalytics.framework/Versions/A/CoreAnalytics CoreAnalytics.o -lSystem -o CoreAnalytics
     $CC $CFLAGS -x objective-c -c ${srcs.RecapPerformanceTesting}/RecapPerformanceTesting.m -o RecapPerformanceTesting.o
@@ -246,6 +269,12 @@ let
     $CC $CFLAGS -c ${srcs.libcups}/libcups.c -o libcups.o
     $CC $LDFLAGS -install_name /usr/lib/libcups.2.dylib -compatibility_version 3 -current_version 3 libcups.o -lSystem -o libcups.2.dylib
     $CC $LDFLAGS -install_name /usr/lib/libbsm.0.dylib empty.o -Wl,-reexport-lSystem -o libbsm.0.dylib
+    # the C++ library from before libc++, over the same runtime, and libgcc's unwinder, which is libSystem's
+    $CC $CFLAGS -x c++ -nostdinc++ -fno-exceptions -fno-rtti -c ${srcs.libstdcxx}/libstdcxx.cpp -o libstdcxx.o
+    $CC $LDFLAGS -install_name /usr/lib/libstdc++.6.dylib -compatibility_version 7 -current_version 104.1 \
+      libstdcxx.o -L${libcxxabiDylib}/usr/lib -Wl,-reexport-lc++abi -lSystem -o libstdc++.6.dylib
+    $CC $LDFLAGS -install_name /usr/lib/libgcc_s.1.dylib -compatibility_version 1 -current_version 1 \
+      empty.o -Wl,-reexport-lSystem -o libgcc_s.1.dylib
     ''}
     # the frameworks that import or link AppKit
     ${lib.optionalString withAppKit ''
@@ -331,6 +360,7 @@ EOF
     for l in libpmenergy libpmsample libbz2.1.0; do install -Dm755 $l.dylib $out/usr/lib/$l.dylib; done
     ln -s libbz2.1.0.dylib $out/usr/lib/libbz2.dylib
     install -Dm755 libbsm.0.dylib $out/usr/lib/libbsm.0.dylib
+    install -Dm755 libstdc++.6.dylib libgcc_s.1.dylib -t $out/usr/lib
     ln -s libbsm.0.dylib $out/usr/lib/libbsm.dylib
     ''}
     runHook postInstall

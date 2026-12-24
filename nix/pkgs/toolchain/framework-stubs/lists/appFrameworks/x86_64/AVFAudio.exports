@@ -7,10 +7,3 @@ _AVAudioSessionInterruptionNotification
 _AVAudioSessionInterruptionOptionKey
 _AVAudioSessionInterruptionTypeKey
 _AVEncoderAudioQualityKey
-_AVFormatIDKey
-_AVLinearPCMBitDepthKey
-_AVLinearPCMIsBigEndianKey
-_AVLinearPCMIsFloatKey
-_AVLinearPCMIsNonInterleaved
-_AVNumberOfChannelsKey
-_AVSampleRateKey

@@ -2091,6 +2091,8 @@ _kSecMatchValidOnDate
 _kSecModeCBCKey
 _kSecModeECBKey
 _kSecNetworkExtensionAccessGroupSuffix
+_kSecOIDX509V1IssuerName
+_kSecOIDX509V1SubjectName
 _kSecOIDX509V1ValidityNotAfter
 _kSecOIDX509V1ValidityNotBefore
 _kSecPaddingKey
@@ -2874,6 +2876,7 @@ _SecCertificateCopyKey
 _SecCertificateCopyKeychainItem
 _SecCertificateCopyLegacyProperties
 _SecCertificateCopyLocalizedProperties
+_SecCertificateCopyLongDescription
 _SecCertificateCopyNormalizedIssuerContent
 _SecCertificateCopyNormalizedIssuerSequence
 _SecCertificateCopyNormalizedSubjectSequence
@@ -2904,6 +2907,7 @@ _SecCertificateCopyTrustedCTLogs
 _SecCertificateCopyValues
 _SecCertificateCreate
 _SecCertificateCreateFromAttributeDictionary
+_SecCertificateCreateFromData
 _SecCertificateCreateOidDataFromString
 _SecCertificateCreateWithBytes
 _SecCertificateCreateWithData
@@ -2915,6 +2919,7 @@ _SecCertificateGetBasicConstraints
 _SecCertificateGetBytePtr
 _SecCertificateGetCAIssuers
 _SecCertificateGetCertificatePolicies
+_SecCertificateGetCLHandle
 _SecCertificateGetCRLDistributionPoints
 _SecCertificateGetData
 _SecCertificateGetDeveloperIDDate
@@ -2934,6 +2939,7 @@ _SecCertificateGetPublicKeyAlgorithm
 _SecCertificateGetPublicKeyData
 _SecCertificateGetSHA1Digest
 _SecCertificateGetSignatureHashAlgorithm
+_SecCertificateGetSubject
 _SecCertificateGetSubjectAltName
 _SecCertificateGetSubjectKeyID
 _SecCertificateGetTypeID
@@ -3093,6 +3099,7 @@ _SecGetAppleTrustAnchors
 _SecGetCurrentServerLoggingInfo
 _SecGetDebugDescriptionFormatOptions
 _SecIdentityCopyCertificate
+_SecIdentityCopyPreference
 _SecIdentityCopyPreferred
 _SecIdentityCopyPrivateKey
 _sec_identity_copy_ref
@@ -3219,6 +3226,7 @@ _SecKeyGetAlgorithmAdaptor
 _SecKeyGetAlgorithmId
 _SecKeyGetBlockSize
 _SecKeyGetCredentials
+_SecKeyGetCSPHandle
 _SecKeyGetCSSMKey
 _SecKeyGetMatchingPrivateKeyStatus
 _SecKeyGetSize
@@ -3468,6 +3476,7 @@ _SecTransformExecute
 _SecTransformGetAttribute
 _SecTransformSetAttribute
 _SecTrustAddToInputCertificates
+_SecTrustCopyAnchorCertificates
 _SecTrustCopyCertificateChain
 _SecTrustCopyCustomAnchorCertificates
 _SecTrustCopyDetailedPropertiesAtIndex
@@ -3479,6 +3488,7 @@ _SecTrustCopyInputCertificates
 _SecTrustCopyKey
 _SecTrustCopyPolicies
 _SecTrustCopyProperties_ios
+_SecTrustCopyPublicKey
 _SecTrustCopyPublicKey_ios
 _sec_trust_copy_ref
 _SecTrustCopyResult
@@ -3907,6 +3917,7 @@ _SSLSetDiffieHellmanParams
 _SSLSetEnabledCiphers
 _SSLSetIOFuncs
 _SSLSetPeerDomainName
+_SSLSetPeerID
 _SSLSetProtocolVersionMax
 _SSLSetProtocolVersionMin
 _SSLSetSessionOption

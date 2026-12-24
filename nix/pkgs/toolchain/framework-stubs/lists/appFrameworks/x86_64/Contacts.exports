@@ -3,10 +3,13 @@
 # current-version: 1.0.0
 # compatibility-version: 1.0.0
 _CNContactEmailAddressesKey
+_CNContactFamilyNameKey
+_CNContactGivenNameKey
 _CNContactIdentifierKey
 _CNContactImageDataAvailableKey
 _CNContactImageDataKey
 _CNContactNicknameKey
+_CNContactPhoneNumbersKey
 _CNErrorDomain
 _OBJC_CLASS_$_CNContact
 _OBJC_CLASS_$_CNContactFetchRequest

@@ -9,6 +9,7 @@ _vDSP_create_fftsetup
 _vDSP_ctoz
 _vDSP_deq22D
 _vDSP_destroy_fftsetup
+_vDSP_fft_zip
 _vDSP_fft_zrip
 _vDSP_maxmgv
 _vDSP_maxv

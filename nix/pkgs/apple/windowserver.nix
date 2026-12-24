@@ -133,6 +133,7 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libWindowServer.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-rpath,/lib \
       rpc_select.o rpc_x11.o rpc_wayland.o xdg-shell-protocol.o wlr-layer-shell-protocol.o \
       linux-dmabuf-protocol.o alpha-modifier-v1-protocol.o \

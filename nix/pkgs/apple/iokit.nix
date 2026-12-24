@@ -39,6 +39,7 @@ stdenv.mkDerivation {
       -L${libobjc}/usr/lib -L${foundation}/usr/lib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libIOKitCF.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-force_load,${iokitCFStatic}/usr/lib/system/libIOKitCF.a \
       ${lib.optionalString (!isArmv6) "-Wl,-fixup_chains"} \
       -lobjc -lFoundation -lCoreFoundation -lSystem \

@@ -14,8 +14,7 @@
 , openglFramework
 , corevideo
 , applicationservices
-, mesa
-, glu
+, mesaHeaders
 , src
 , appleSdk
 }:
@@ -57,7 +56,7 @@ stdenv.mkDerivation {
       -I${coretext}/usr/include
       -I${corevideo}/usr/include
       -I${applicationservices}/usr/include
-      -I${mesa}/usr/include
+      -I${mesaHeaders}/usr/include
       -F${openglFramework}/System/Library/Frameworks
     "
 
@@ -84,12 +83,13 @@ stdenv.mkDerivation {
       -L${corevideo}/usr/lib \
       -L${openglFramework}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
-      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib \
-      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
+      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesaHeaders}/usr/lib/libGL.1.tbd \
+      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${mesaHeaders}/usr/lib/libGLU.1.tbd \
       -Wl,-dylib_file,/usr/lib/libOnyx2D.dylib:${onyx2d}/usr/lib/libOnyx2D.dylib \
       -Wl,-dylib_file,/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo:${corevideo}/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
+      -compatibility_version 1.2 -current_version 1.2 \
       $objects \
       -lOpenGL -lCoreVideo -lCoreText -lCoreGraphics -lOnyx2D -lFoundation -lCoreFoundation \
       -lobjc -lSystem \

@@ -13,6 +13,7 @@ header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/CoreS
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/FSEvents.h	src:Libraries/CoreServices/include/CoreServices/FSEvents.h
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/FileManager.h	src:Libraries/CoreServices/include/CoreServices/FileManager.h
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/LaunchServices.h	src:Libraries/CoreServices/include/CoreServices/LaunchServices.h
+header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/OpenItems.h	src:Libraries/CoreServices/include/CoreServices/OpenItems.h
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/SharedFileList.h	src:Libraries/CoreServices/include/CoreServices/SharedFileList.h
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/UTType.h	src:Libraries/CoreServices/include/CoreServices/UTType.h
 header	System/Library/Frameworks/CoreServices.framework/Versions/A/Headers/UnicodeUtilities.h	src:Libraries/CoreServices/include/CoreServices/UnicodeUtilities.h
@@ -24,6 +25,7 @@ header	usr/include/CoreServices/CoreServices.h	src:Libraries/CoreServices/includ
 header	usr/include/CoreServices/FSEvents.h	src:Libraries/CoreServices/include/CoreServices/FSEvents.h
 header	usr/include/CoreServices/FileManager.h	src:Libraries/CoreServices/include/CoreServices/FileManager.h
 header	usr/include/CoreServices/LaunchServices.h	src:Libraries/CoreServices/include/CoreServices/LaunchServices.h
+header	usr/include/CoreServices/OpenItems.h	src:Libraries/CoreServices/include/CoreServices/OpenItems.h
 header	usr/include/CoreServices/SharedFileList.h	src:Libraries/CoreServices/include/CoreServices/SharedFileList.h
 header	usr/include/CoreServices/UTType.h	src:Libraries/CoreServices/include/CoreServices/UTType.h
 header	usr/include/CoreServices/UnicodeUtilities.h	src:Libraries/CoreServices/include/CoreServices/UnicodeUtilities.h

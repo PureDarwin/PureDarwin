@@ -22,7 +22,7 @@ stdenv.mkDerivation {
       -I. -I${cryptoHeaders} -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \
       -c pdaccounts.c -o pdaccounts.o
     $cc -isysroot $SDK -mmacosx-version-min=26.5 -fuse-ld=${nativeLd}/bin/ld -nostdlib -dynamiclib \
-      -install_name /usr/lib/libpdaccounts.dylib \
+      -install_name /usr/lib/libpdaccounts.dylib -compatibility_version 1 -current_version 1 \
       -L${libSystem}/usr/lib -L${libobjc}/usr/lib -L${corefoundation}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \

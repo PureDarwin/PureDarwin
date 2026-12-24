@@ -9,8 +9,7 @@
 , corefoundation
 , foundation
 , openglFramework
-, mesa
-, glu
+, mesaHeaders
 , iosurface
 , coregraphics
 , src
@@ -67,10 +66,11 @@ stdenv.mkDerivation {
       -L${foundation}/usr/lib \
       -L${openglFramework}/usr/lib \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
-      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesa}/usr/lib/libGL.1.dylib \
-      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${glu}/usr/lib/libGLU.1.dylib \
+      -Wl,-dylib_file,/usr/lib/libGL.1.dylib:${mesaHeaders}/usr/lib/libGL.1.tbd \
+      -Wl,-dylib_file,/usr/lib/libGLU.1.dylib:${mesaHeaders}/usr/lib/libGLU.1.tbd \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
+      -compatibility_version 1.2 -current_version 1.2 \
       -F${iosurface}/System/Library/Frameworks \
       -F${coregraphics}/System/Library/Frameworks \
       CVDisplayLink.o CVPixelBuffer.o \

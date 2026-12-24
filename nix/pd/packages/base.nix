@@ -547,6 +547,49 @@
     inherit (pkgs) libxml2 meson ninja python3 git;
     appleSdk = pkgs.appleSdk;
   };
+  libxslt = callPackage ../../pkgs/base/libxslt.nix {
+    inherit (pkgs) libxslt;
+    appleSdk = pkgs.appleSdk;
+  };
+  # the versions libtool gives these two on Darwin
+  libxsltDylib = callPackage ../../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libxslt-dylib";
+    version = pkgs.libxslt.version;
+    static = self.libxslt;
+    archive = "libxslt.a";
+    installName = "/usr/lib/libxslt.1.dylib";
+    compatVersion = "3.0.0";
+    currentVersion = "3.45.0";
+    links = [ "libxslt.dylib" ];
+    needs = [ { dir = "${self.libxml2Dylib}/usr/lib"; name = "xml2"; } ];
+    appleSdk = pkgs.appleSdk;
+  };
+  libexsltDylib = callPackage ../../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libexslt-dylib";
+    version = pkgs.libxslt.version;
+    static = self.libxslt;
+    archive = "libexslt.a";
+    installName = "/usr/lib/libexslt.0.dylib";
+    compatVersion = "9.0.0";
+    currentVersion = "9.25.0";
+    links = [ "libexslt.dylib" ];
+    needs = [ { dir = "${self.libxml2Dylib}/usr/lib"; name = "xml2"; } { dir = "${self.libxsltDylib}/usr/lib"; name = "xslt"; } ];
+    appleSdk = pkgs.appleSdk;
+  };
+  libpcap = callPackage ../../pkgs/base/libpcap.nix {
+    inherit (pkgs) libpcap flex bison;
+    appleSdk = pkgs.appleSdk;
+  };
+  libpcapDylib = callPackage ../../pkgs/base/dylib-from-static.nix {
+    pname = "puredarwin-libpcap-dylib";
+    version = pkgs.libpcap.version;
+    static = self.libpcap;
+    archive = "libpcap.a";
+    installName = "/usr/lib/libpcap.A.dylib";
+    links = [ "libpcap.dylib" ];
+    exported = [ "_pcap_*" "_bpf_*" ];
+    appleSdk = pkgs.appleSdk;
+  };
   libzDylib = callPackage ../../pkgs/base/libz-dylib.nix {
     inherit (pkgs) zlib;
     appleSdk = pkgs.appleSdk;
@@ -676,6 +719,7 @@
       inherit packages;
       inherit (self) darwinCrossToolchain;
       stubs = self.frameworkStubs;
+      others = with self; [ libSystem appkit framework-compat libcxxDylib libcxxabiDylib icu kerberos opencl libxsltDylib libexsltDylib ];
     } // lib.optionalAttrs (self ? targetTriple) { inherit (self) targetTriple; }) // { inherit packages; };
   linkStubSmoke = callPackage ../../pkgs/toolchain/link-stub-smoke.nix {
     appleSdk = pkgs.appleSdk;

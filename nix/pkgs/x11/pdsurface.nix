@@ -32,6 +32,7 @@ stdenv.mkDerivation {
       -dynamiclib -fuse-ld=${nativeLd}/bin/ld -nostdlib \
       -L${libSystem}/usr/lib -L${corefoundation}/usr/lib -F${iokit}/System/Library/Frameworks \
       -Wl,-install_name,/usr/lib/libPDSurface.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 -Wl,-fixup_chains \
       -framework IOKit -lCoreFoundation -lSystem \

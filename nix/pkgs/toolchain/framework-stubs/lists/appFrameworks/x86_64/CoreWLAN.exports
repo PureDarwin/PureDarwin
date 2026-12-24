@@ -2,6 +2,11 @@
 # install-name: /System/Library/Frameworks/CoreWLAN.framework/Versions/A/CoreWLAN
 # current-version: 1.0.0
 # compatibility-version: 1.0.0
+_OBJC_CLASS_$_CWInterface
 _OBJC_CLASS_$_CWWiFiClient
+_OBJC_IVAR_$_CWInterface._name
 _OBJC_IVAR_$_CWWiFiClient._delegate
+_OBJC_METACLASS_$_CWInterface
 _OBJC_METACLASS_$_CWWiFiClient
+_kCWSSIDDidChangeNotification
+_kCWScanKeyMerge

@@ -171,6 +171,7 @@ stdenv.mkDerivation {
       ${lib.optionalString (compilerRt != null) "${compilerRt}/lib/libcompiler_rt.a"} \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libobjc.A.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-init,__objc_init \
       -Wl,-sectalign,__DATA,__objc_data,0x1000 \
       -Wl,-order_file,$O/libobjc.order \
@@ -192,6 +193,7 @@ stdenv.mkDerivation {
         -L${libSystem}/usr/lib \
         -Wl,-platform_version,macos,26.5,26.5 \
         -Wl,-install_name,/usr/lib/libobjc-trampolines.dylib \
+        -compatibility_version 1 -current_version 1 \
         -Wl,-fixup_chains \
         -lSystem \
         -o libobjc-trampolines.dylib $tobjs

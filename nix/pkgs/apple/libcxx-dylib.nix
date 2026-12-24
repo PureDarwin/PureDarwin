@@ -82,6 +82,7 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,/usr/lib/libc++.1.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-fixup_chains \
       -Wl,-reexport-lc++abi -lSystem \
       -o libc++.1.dylib $objs

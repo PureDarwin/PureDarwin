@@ -29,9 +29,12 @@ header	usr/include/Foundation/NSCompoundPredicate.h	src:Frameworks/Foundation/Pr
 header	usr/include/Foundation/NSConnection.h	src:Frameworks/Foundation/Runtime.subproj/NSConnection.h
 header	usr/include/Foundation/NSCountedSet.h	src:Frameworks/Foundation/Collections.subproj/NSCountedSet.h
 header	usr/include/Foundation/NSData.h	src:Frameworks/Foundation/Collections.subproj/NSData.h
+header	usr/include/Foundation/NSDataDetector.h	src:Frameworks/Foundation/String.subproj/NSDataDetector.h
 header	usr/include/Foundation/NSDate.h	src:Frameworks/Foundation/Date.subproj/NSDate.h
+header	usr/include/Foundation/NSDateComponentsFormatter.h	src:Frameworks/Foundation/Formatters.subproj/NSDateComponentsFormatter.h
 header	usr/include/Foundation/NSDateFormatter.h	src:Frameworks/Foundation/Formatters.subproj/NSDateFormatter.h
 header	usr/include/Foundation/NSDateInterval.h	src:Frameworks/Foundation/Date.subproj/NSDateInterval.h
+header	usr/include/Foundation/NSDateIntervalFormatter.h	src:Frameworks/Foundation/Formatters.subproj/NSDateIntervalFormatter.h
 header	usr/include/Foundation/NSDebug.h	src:Frameworks/Foundation/Runtime.subproj/NSDebug.h
 header	usr/include/Foundation/NSDecimalNumber.h	src:Frameworks/Foundation/Numeric.subproj/NSDecimalNumber.h
 header	usr/include/Foundation/NSDictionary.h	src:Frameworks/Foundation/Collections.subproj/NSDictionary.h
@@ -59,10 +62,13 @@ header	usr/include/Foundation/NSKeyValueObserving.h	src:Frameworks/Foundation/KV
 header	usr/include/Foundation/NSKeyedArchiver.h	src:Frameworks/Foundation/Coding.subproj/NSKeyedArchiver.h
 header	usr/include/Foundation/NSKeyedUnarchiver.h	src:Frameworks/Foundation/Coding.subproj/NSKeyedUnarchiver.h
 header	usr/include/Foundation/NSLayoutConstraint.h	src:Frameworks/Foundation/Runtime.subproj/NSLayoutConstraint.h
+header	usr/include/Foundation/NSListFormatter.h	src:Frameworks/Foundation/Formatters.subproj/NSListFormatter.h
 header	usr/include/Foundation/NSLocale.h	src:Frameworks/Foundation/Locale.subproj/NSLocale.h
 header	usr/include/Foundation/NSLock.h	src:Frameworks/Foundation/Locking.subproj/NSLock.h
 header	usr/include/Foundation/NSMapTable.h	src:Frameworks/Foundation/Collections.subproj/NSMapTable.h
 header	usr/include/Foundation/NSMeasurement.h	src:Frameworks/Foundation/Numeric.subproj/NSMeasurement.h
+header	usr/include/Foundation/NSMeasurementFormatter.h	src:Frameworks/Foundation/Formatters.subproj/NSMeasurementFormatter.h
+header	usr/include/Foundation/NSMetadata.h	src:Frameworks/Foundation/FileManager.subproj/NSMetadata.h
 header	usr/include/Foundation/NSMutableArray.h	src:Frameworks/Foundation/Collections.subproj/NSMutableArray.h
 header	usr/include/Foundation/NSMutableDictionary.h	src:Frameworks/Foundation/Collections.subproj/NSMutableDictionary.h
 header	usr/include/Foundation/NSMutableSet.h	src:Frameworks/Foundation/Collections.subproj/NSMutableSet.h
@@ -116,6 +122,7 @@ header	usr/include/Foundation/NSURL.h	src:Frameworks/Foundation/URL.subproj/NSUR
 header	usr/include/Foundation/NSURLAuthenticationChallenge.h	src:Frameworks/Foundation/URL.subproj/NSURLAuthenticationChallenge.h
 header	usr/include/Foundation/NSURLCache.h	src:Frameworks/Foundation/URL.subproj/NSURLCache.h
 header	usr/include/Foundation/NSURLComponents.h	src:Frameworks/Foundation/URL.subproj/NSURLComponents.h
+header	usr/include/Foundation/NSURLConnection.h	src:Frameworks/Foundation/URL.subproj/NSURLConnection.h
 header	usr/include/Foundation/NSURLFileTypeMappings.h	src:Frameworks/Foundation/URL.subproj/NSURLFileTypeMappings.h
 header	usr/include/Foundation/NSURLProtocol.h	src:Frameworks/Foundation/URL.subproj/NSURLProtocol.h
 header	usr/include/Foundation/NSURLQueryItem.h	src:Frameworks/Foundation/URL.subproj/NSURLQueryItem.h

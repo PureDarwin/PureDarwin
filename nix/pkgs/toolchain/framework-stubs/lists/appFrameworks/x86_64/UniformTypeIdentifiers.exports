@@ -33,6 +33,7 @@ _UTTypeGZIP
 _UTTypeHEIC
 _UTTypeHTML
 _UTTypeICNS
+_UTTypeICO
 _UTTypeImage
 _UTTypeInternetLocation
 _UTTypeInternetShortcut
@@ -50,10 +51,14 @@ _UTTypePNG
 _UTTypePackage
 _UTTypePlainText
 _UTTypePropertyList
+_UTTypePythonScript
 _UTTypeQuickTimeMovie
 _UTTypeRTF
 _UTTypeRTFD
+_UTTypeResolvable
 _UTTypeSVG
+_UTTypeScript
+_UTTypeShellScript
 _UTTypeSourceCode
 _UTTypeSwiftSource
 _UTTypeSymbolicLink
@@ -71,6 +76,7 @@ _UTTypeVideo
 _UTTypeVolume
 _UTTypeWAV
 _UTTypeWebArchive
+_UTTypeWebP
 _UTTypeXML
 _UTTypeXMLPropertyList
 _UTTypeXPCService

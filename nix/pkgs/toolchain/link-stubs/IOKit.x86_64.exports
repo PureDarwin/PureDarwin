@@ -520,3 +520,5 @@ _SCDynamicStoreCreate
 _SCDynamicStoreCreateRunLoopSource
 _SCDynamicStoreSetNotificationKeys
 _SCError
+_SCPreferencesCreate
+_SCPreferencesGetValue

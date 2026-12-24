@@ -5,6 +5,7 @@
 #define _METAL_MTLRENDERCOMMANDENCODER_H_
 
 #import <Metal/MTLDefines.h>
+#import <Metal/MTLPDTypes.h>
 #import <Foundation/Foundation.h>
 #import <Metal/MTLCommandEncoder.h>
 #import <Metal/MTLRenderPipeline.h>
@@ -285,6 +286,7 @@ MTL_EXPORT
                            atIndex: (NSUInteger)index;
 
 - (void)dispatchThreadsPerTile: (MTLSize)threadsPerTile;
+- (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset;
 
 - (void)setStencilReferenceValue: (uint32_t)referenceValue;
 

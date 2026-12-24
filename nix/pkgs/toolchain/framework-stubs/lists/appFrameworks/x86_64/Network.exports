@@ -77,6 +77,7 @@ _OBJC_CLASS_$_PDNetworkProtocolMetadata
 _OBJC_CLASS_$_PDNetworkProtocolOptions
 _OBJC_IVAR_$_NWBrowser.queue
 _OBJC_IVAR_$_NWBrowser.state
+_OBJC_IVAR_$_NWInterface.name
 _OBJC_IVAR_$_NWInterface.type
 _OBJC_IVAR_$_NWPathMonitor.cancel
 _OBJC_IVAR_$_NWPathMonitor.cancelled
@@ -158,6 +159,7 @@ _nw_endpoint_get_hostname
 _nw_endpoint_get_port
 _nw_endpoint_get_type
 _nw_error_get_error_code
+_nw_interface_get_name
 _nw_interface_get_type
 _nw_listener_cancel
 _nw_listener_create

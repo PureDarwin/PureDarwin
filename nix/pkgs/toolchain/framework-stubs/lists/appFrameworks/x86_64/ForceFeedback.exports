@@ -4,6 +4,7 @@
 # compatibility-version: 1.0.0
 _FFCreateDevice
 _FFDeviceCreateEffect
+_FFDeviceEscape
 _FFDeviceGetForceFeedbackCapabilities
 _FFDeviceGetForceFeedbackProperty
 _FFDeviceReleaseEffect

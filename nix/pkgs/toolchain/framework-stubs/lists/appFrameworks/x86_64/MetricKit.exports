@@ -5,12 +5,14 @@
 _OBJC_CLASS_$_MXCPUExceptionDiagnostic
 _OBJC_CLASS_$_MXCrashDiagnostic
 _OBJC_CLASS_$_MXDiagnostic
+_OBJC_CLASS_$_MXDiagnosticPayload
 _OBJC_CLASS_$_MXDiskWriteExceptionDiagnostic
 _OBJC_CLASS_$_MXHangDiagnostic
 _OBJC_CLASS_$_MXMetricManager
 _OBJC_METACLASS_$_MXCPUExceptionDiagnostic
 _OBJC_METACLASS_$_MXCrashDiagnostic
 _OBJC_METACLASS_$_MXDiagnostic
+_OBJC_METACLASS_$_MXDiagnosticPayload
 _OBJC_METACLASS_$_MXDiskWriteExceptionDiagnostic
 _OBJC_METACLASS_$_MXHangDiagnostic
 _OBJC_METACLASS_$_MXMetricManager

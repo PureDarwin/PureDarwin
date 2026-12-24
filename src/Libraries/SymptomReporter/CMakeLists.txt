@@ -5,6 +5,7 @@ endif()
 add_darwin_shared_library(SymptomReporter
     MACOSX_VERSION_MIN 26.5
     INSTALL_NAME /System/Library/PrivateFrameworks/SymptomReporter.framework/Versions/A/SymptomReporter)
+target_link_options(SymptomReporter PRIVATE "SHELL:-compatibility_version 1" "SHELL:-current_version 1")
 
 target_sources(SymptomReporter PRIVATE
     symptom_reporter.c

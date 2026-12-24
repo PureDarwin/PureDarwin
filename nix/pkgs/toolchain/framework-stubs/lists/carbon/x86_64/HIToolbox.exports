@@ -25,6 +25,7 @@ _GetApplicationEventTarget
 _GetCurrentEvent
 _GetCurrentEventKeyModifiers
 _GetCurrentEventQueue
+_GetCurrentEventTime
 _GetCurrentKeyModifiers
 _GetEventClass
 _GetEventDispatcherTarget
@@ -43,15 +44,19 @@ _HIThemeDrawButton
 _HIThemeDrawFrame
 _HIThemeDrawGroupBox
 _HIThemeDrawGrowBox
+_HIThemeDrawMenuBackground
 _HIThemeDrawSeparator
 _HIThemeDrawTab
 _HIThemeDrawTabPane
+_HIThemeDrawTitleBarWidget
 _HIThemeDrawTrack
+_HIThemeDrawWindowFrame
 _HIThemeEndFocus
 _HIThemeGetButtonBackgroundBounds
 _HIThemeGetButtonContentBounds
 _HIThemeGetGrowBoxBounds
 _HIThemeGetUIFontType
+_HIThemeGetWindowShape
 _HIThemeSetFill
 _HIThemeSetStroke
 _InstallEventHandler

@@ -5,7 +5,11 @@
 _MIDIClientCreate
 _MIDIClientCreateWithBlock
 _MIDIClientDispose
+_MIDIDestinationCreate
+_MIDIDeviceGetNumberOfEntities
 _MIDIEndpointDispose
+_MIDIEndpointGetEntity
+_MIDIEntityGetDevice
 _MIDIEventListAdd
 _MIDIEventListInit
 _MIDIFlushOutput
@@ -18,6 +22,8 @@ _MIDIGetSource
 _MIDIInputPortCreate
 _MIDIInputPortCreateWithBlock
 _MIDIInputPortCreateWithProtocol
+_MIDIObjectFindByUniqueID
+_MIDIObjectGetDataProperty
 _MIDIObjectGetIntegerProperty
 _MIDIObjectGetStringProperty
 _MIDIOutputPortCreate
@@ -31,10 +37,13 @@ _MIDIRestart
 _MIDISend
 _MIDISendEventList
 _MIDISendSysex
+_MIDISourceCreate
+_kMIDIPropertyConnectionUniqueID
 _kMIDIPropertyDisplayName
 _kMIDIPropertyDriverVersion
 _kMIDIPropertyManufacturer
 _kMIDIPropertyModel
 _kMIDIPropertyName
 _kMIDIPropertyOffline
+_kMIDIPropertyPrivate
 _kMIDIPropertyUniqueID

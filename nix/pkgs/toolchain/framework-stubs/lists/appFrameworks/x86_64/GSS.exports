@@ -12,8 +12,12 @@ ___gss_c_nt_hostbased_service_oid_desc
 ___gss_c_nt_user_name_oid_desc
 ___gss_krb5_copy_ccache_x_oid_desc
 ___gss_krb5_mechanism_oid_desc
+___gss_ntlm_mechanism_oid_desc
+___gss_spnego_mechanism_oid_desc
 _gss_aapl_initial_cred
+_gss_accept_sec_context
 _gss_acquire_cred
+_gss_acquire_cred_with_password
 _gss_add_oid_set_member
 _gss_compare_name
 _gss_create_empty_oid_set
@@ -25,9 +29,11 @@ _gss_export_name
 _gss_import_name
 _gss_indicate_mechs
 _gss_init_sec_context
+_gss_inquire_context
 _gss_inquire_cred
 _gss_inquire_cred_by_oid
 _gss_iter_creds
+_gss_oid_equal
 _gss_release_buffer
 _gss_release_buffer_set
 _gss_release_cred

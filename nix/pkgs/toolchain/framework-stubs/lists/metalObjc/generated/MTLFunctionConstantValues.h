@@ -13,6 +13,9 @@ METAL_DECLARATIONS_BEGIN
 typedef NS_ENUM(NSUInteger, MTLDataType) {
 	MTLDataTypeNone = 0,
 	MTLDataTypeStruct = 1,
+	MTLDataTypeTexture = 58,
+	MTLDataTypeSampler = 59,
+	MTLDataTypePointer = 60,
 	MTLDataTypeArray = 2,
 	MTLDataTypeFloat = 3,
 	MTLDataTypeFloat2 = 4,

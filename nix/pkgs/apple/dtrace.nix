@@ -75,7 +75,7 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5"
 
-    $CXX $LDF -dynamiclib -install_name /usr/lib/libdtrace.dylib \
+    $CXX $LDF -dynamiclib -install_name /usr/lib/libdtrace.dylib -compatibility_version 1 -current_version 1 \
       -Wl,-exported_symbols_list,lib/libdtrace/exports \
       -o libdtrace.dylib $(ls obj/*.o | grep -v /dtrace.o) -lc++ -lz -lCoreFoundation -lSystem
     $CC $LDF -o dtrace obj/dtrace.o -L. -ldtrace -framework IOKit -lCoreFoundation -lSystem

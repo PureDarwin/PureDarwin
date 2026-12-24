@@ -2,6 +2,7 @@
 # install-name: /System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth
 # current-version: 1.0.0
 # compatibility-version: 1.0.0
+_CBATTErrorDomain
 _CBAdvertisementDataIsConnectable
 _CBAdvertisementDataLocalNameKey
 _CBAdvertisementDataManufacturerDataKey
@@ -11,6 +12,7 @@ _CBAdvertisementDataServiceUUIDsKey
 _CBAdvertisementDataTxPowerLevelKey
 _CBCentralManagerOptionShowPowerAlertKey
 _CBCentralManagerScanOptionAllowDuplicatesKey
+_CBErrorDomain
 _OBJC_CLASS_$_CBCentralManager
 _OBJC_CLASS_$_CBManager
 _OBJC_CLASS_$_CBPeripheralManager

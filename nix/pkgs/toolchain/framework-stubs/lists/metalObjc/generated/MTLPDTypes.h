@@ -103,6 +103,18 @@ typedef void (^MTLSharedEventNotificationBlock)(id<MTLSharedEvent> event, uint64
 @property (nullable, copy, atomic) NSString *label;
 @end
 
+// one argument of an argument buffer, for a layout made without a shader function. access is an MTLArgumentAccess and
+// textureType an MTLTextureType, a constant takes dataType's size
+@interface MTLArgumentDescriptor : NSObject <NSCopying>
++ (MTLArgumentDescriptor *)argumentDescriptor;
+@property (nonatomic) NSUInteger dataType;
+@property (nonatomic) NSUInteger index;
+@property (nonatomic) NSUInteger arrayLength;
+@property (nonatomic) NSUInteger access;
+@property (nonatomic) NSUInteger textureType;
+@property (nonatomic) NSUInteger constantBlockAlignment;
+@end
+
 @protocol MTLArgumentEncoder <NSObject>
 @property (readonly) id<MTLDevice> device;
 @property (nullable, copy, atomic) NSString *label;
@@ -114,6 +126,10 @@ typedef void (^MTLSharedEventNotificationBlock)(id<MTLSharedEvent> event, uint64
 - (void)setTexture:(nullable id<MTLTexture>)texture atIndex:(NSUInteger)index;
 - (void)setSamplerState:(nullable id<MTLSamplerState>)sampler atIndex:(NSUInteger)index;
 - (void *)constantDataAtIndex:(NSUInteger)index;
+- (void)setBuffers:(const id<MTLBuffer> _Nullable [_Nonnull])buffers offsets:(const NSUInteger [_Nonnull])offsets withRange:(NSRange)range;
+- (void)setTextures:(const id<MTLTexture> _Nullable [_Nonnull])textures withRange:(NSRange)range;
+- (void)setSamplerStates:(const id<MTLSamplerState> _Nullable [_Nonnull])samplers withRange:(NSRange)range;
+- (nullable id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index;
 @end
 
 typedef NS_ENUM(NSInteger, MTLCaptureDestination) {

@@ -42,6 +42,7 @@
                     AddressBook = ../../../src/Frameworks/AddressBook;
                     HIServices = ../../../src/Frameworks/HIServices;
                     libcups = ../../../src/Libraries/libcups;
+                    libstdcxx = ../../../src/Libraries/libstdcxx-compat;
                     Accelerate = ../../../src/Frameworks/Accelerate;
                     AVFAudio = ../../../src/Frameworks/AVFAudio;
                     CoreBluetooth = ../../../src/Frameworks/CoreBluetooth;
@@ -57,6 +58,10 @@
                     CloudKit = ../../../src/Frameworks/CloudKit;
                     Contacts = ../../../src/Frameworks/Contacts;
                     MetricKit = ../../../src/Frameworks/MetricKit;
+                    AGL = ../../../src/Frameworks/AGL;
+                    EventKit = ../../../src/Frameworks/EventKit;
+                    NetworkExtension = ../../../src/Frameworks/NetworkExtension;
+                    FinderSync = ../../../src/Frameworks/FinderSync;
                     Speech = ../../../src/Frameworks/Speech;
                     CallKit = ../../../src/Frameworks/CallKit;
                     ScriptingBridge = ../../../src/Frameworks/ScriptingBridge;
@@ -77,6 +82,8 @@
                     OpenDirectory = ../../../src/Frameworks/OpenDirectory;
                     SafariServices = ../../../src/Frameworks/SafariServices;
                     SecurityInterface = ../../../src/Frameworks/SecurityInterface;
+                    SecurityFoundation = ../../../src/Frameworks/SecurityFoundation;
+                    MediaToolbox = ../../../src/Frameworks/MediaToolbox;
                     QuickLookUI = ../../../src/Frameworks/QuickLookUI;
                     StoreKit = ../../../src/Frameworks/StoreKit;
                     WidgetKit = ../../../src/Frameworks/WidgetKit;
@@ -435,6 +442,8 @@
   };
   openglFrameworkBuild = callPackage ../../pkgs/apple/opengl-framework.nix {
     mesa = self.mesaBuild;
+    # those are of the Mesa without X11, the GLX backend needs GL/glx.h and the full libGL
+    mesaHeaders = null;
     glu = self.gluBuild;
     libX11 = self.libX11SharedBuild;
     inherit (pkgs) xorgproto;
@@ -448,6 +457,7 @@
   openglFrameworkNox = self.openglFrameworkBuild.override {
                 withX11 = false;
                 mesa = self.mesaNox;
+                inherit (self) mesaHeaders;
                 glu = self.gluNox;
                 libX11 = null; xorgproto = null; libXext = null;
                 libxcb = null; libXau = null; libXdmcp = null;
@@ -532,6 +542,10 @@
   };
   kerberos = callPackage ../../pkgs/apple/kerberos.nix {
     src = ../../../src/Frameworks/Kerberos;
+    appleSdk = pkgs.appleSdk;
+  };
+  opencl = callPackage ../../pkgs/apple/opencl.nix {
+    inherit (pkgs) khronos-ocl-icd-loader opencl-headers;
     appleSdk = pkgs.appleSdk;
   };
   symptomReporter = (self.mkPureDarwin {

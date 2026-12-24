@@ -12,6 +12,7 @@ endif()
 add_darwin_shared_library(DiskArbitration
     MACOSX_VERSION_MIN 26.5
     INSTALL_NAME /System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration)
+target_link_options(DiskArbitration PRIVATE "SHELL:-compatibility_version 1" "SHELL:-current_version 1")
 
 # Only the client side: diskarbitrationd is the other end and is not built here.
 mig(diskarbitrationd/DAServer.defs

@@ -88,6 +88,7 @@ stdenv.mkDerivation {
       -Wl,-dylib_file,/usr/lib/libOnyx2D.dylib:${onyx2d}/usr/lib/libOnyx2D.dylib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-install_name,${installName} \
+      -compatibility_version 64 -current_version 64 \
       $objs \
       -lOnyx2D -lFoundation -lCoreFoundation -lobjc \
       -lfreetype -lpng -ljpeg -lz \

@@ -160,6 +160,7 @@ PCEOF
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       ${lib.optionalString (!isArmv6) "-Wl,-platform_version,macos,26.5,26.5"} \
       -Wl,-install_name,/usr/lib/libicucore.A.dylib \
+      -compatibility_version 1 -current_version 1 \
       -Wl,-reexport_library,"$out/usr/lib/libicuuc.76.1.dylib" \
       -Wl,-reexport_library,"$out/usr/lib/libicudata.76.1.dylib" \
       -Wl,-reexport_library,"$out/usr/lib/libicui18n.76.1.dylib" \

@@ -6,9 +6,11 @@
 # reexport-library: /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
 # reexport-library: /System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
 # reexport-library: /System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
+_ATSFontActivateFromFileReference
 _AXIsProcessTrusted
 _AXIsProcessTrustedWithOptions
 _AXObserverAddNotification
+_AXObserverCreate
 _AXObserverCreateWithInfoCallback
 _AXObserverGetRunLoopSource
 _AXTextMarkerCreate
@@ -35,6 +37,7 @@ _AXValueCreate
 _AXValueGetType
 _AXValueGetTypeID
 _AXValueGetValue
+_DisposeSpeechChannel
 _GetCurrentProcess
 _GetFrontProcess
 _GetNextProcess
@@ -65,6 +68,7 @@ _HIShapeSetEmpty
 _HIShapeSetWithShape
 _HIShapeUnion
 _HIShapeUnionWithRect
+_NewSpeechChannel
 _PDHIPendingActivationPolicy
 _PMCopyPageFormat
 _PMCopyPrintSettings
@@ -74,12 +78,14 @@ _PMCreatePrintSettings
 _PMCreateSession
 _PMGetAdjustedPageRect
 _PMGetAdjustedPaperRect
+_PMGetCollate
 _PMGetCopies
 _PMGetDuplex
 _PMGetFirstPage
 _PMGetLastPage
 _PMGetOrientation
 _PMGetPageFormatPaper
+_PMGetPageRange
 _PMGetScale
 _PMGetUnadjustedPageRect
 _PMGetUnadjustedPaperRect
@@ -98,13 +104,20 @@ _PMPrintSettingsGetJobName
 _PMPrintSettingsGetValue
 _PMPrintSettingsSetJobName
 _PMPrintSettingsSetValue
+_PMPrinterCopyDescriptionURL
 _PMPrinterCreateFromPrinterID
 _PMPrinterGetID
 _PMPrinterGetIndexedPrinterResolution
+_PMPrinterGetLocation
+_PMPrinterGetMakeAndModelName
 _PMPrinterGetMimeTypes
+_PMPrinterGetName
 _PMPrinterGetOutputResolution
 _PMPrinterGetPaperList
 _PMPrinterGetPrinterResolutionCount
+_PMPrinterGetState
+_PMPrinterIsDefault
+_PMPrinterIsRemote
 _PMPrinterPrintWithFile
 _PMPrinterSetOutputResolution
 _PMRelease
@@ -135,6 +148,7 @@ _PMSetFirstPage
 _PMSetLastPage
 _PMSetOrientation
 _PMSetPageFormatExtendedData
+_PMSetPageRange
 _PMSetScale
 _PMWorkflowSubmitPDFWithSettings
 _PasteboardClear
@@ -156,6 +170,9 @@ _ProcessInformationCopyDictionary
 _SameProcess
 _SetApplicationIsDaemon
 _SetFrontProcess
+_SpeakCFString
+_SpeechBusy
+_StopSpeechAt
 _TransformProcessType
 _UAZoomChangeFocus
 _UAZoomEnabled
