@@ -241,6 +241,7 @@ tsc_init(void)
 {
 	boolean_t       N_by_2_bus_ratio = FALSE;
 	boolean_t       sync_amd_tsc = FALSE;
+	uint64_t        exact_freq = 0; /* measured or read from the CPU, not a bus multiple */
 
 	if (cpuid_vmm_present()) {
 		uint32_t hv[4];
@@ -429,6 +430,7 @@ tsc_init(void)
 		if (tscGranularity == 0) {
 			tscGranularity = 1;
 		}
+		exact_freq = tscFreq;
 
 		sync_amd_tsc = !cpuid_vmm_present() && !invariant;
 		break;
@@ -452,6 +454,7 @@ tsc_init(void)
 			if (tscGranularity == 0) {
 				tscGranularity = 1;
 			}
+			exact_freq = tsc_freq;
 		} else if (cpuid_vmm_family() == CPUID_VMM_FAMILY_QEMU_TCG) {
 			/*
 			 * QEMU TCG does not emulate MSR_PLATFORM_INFO or
@@ -527,7 +530,10 @@ tsc_init(void)
 		 * 0.5 more than this - i.e.  that the true bus ratio
 		 * is (2*tscGranularity + 1)/2.
 		 */
-		if (N_by_2_bus_ratio) {
+		if (exact_freq != 0) {
+			// a whole bus ratio cuts 4495 MHz to 4400 and the clock then runs 2% fast
+			tscFCvtt2n = ((1 * Giga) << 32) / exact_freq;
+		} else if (N_by_2_bus_ratio) {
 			tscFCvtt2n = busFCvtt2n * 2 / (1 + 2 * tscGranularity);
 		} else {
 			tscFCvtt2n = busFCvtt2n / tscGranularity;
