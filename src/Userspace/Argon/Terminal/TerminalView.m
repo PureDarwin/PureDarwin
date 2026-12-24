@@ -1926,6 +1926,12 @@ static BOOL isWordCharacter(uint32_t c)
 {
     if ([item action] == @selector(copy:))
         return _hasSelection;
+
+    if ([item action] == @selector(paste:)) {
+        NSString *text = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+        return [text length] > 0;
+    }
+
     return YES;
 }
 
