@@ -89,7 +89,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top,
 -(CGFloat)_titlebarHeight;
 -(NSPoint)_closeButtonOrigin;
 -(CGFloat)_minXTitlebarWidgetInset;
--(void)_pdDrawFrameInContext:(O2Context *)_context onScreen:(BOOL)onScreen;
+-(void)_pdDrawFrameInContext:(O2Context *)_context rect:(NSRect)rect onScreen:(BOOL)onScreen;
 -(void)_pdDrawSeparatorInContext:(O2Context *)context edge:(CGFloat)edge;
 @end
 
@@ -850,15 +850,15 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 }
 
 -(void)drawRect:(NSRect)rect {
-    [self _pdDrawFrameInContext:[[[self window] graphicsContext] graphicsPort] onScreen:YES];
+    [self _pdDrawFrameInContext:[[[self window] graphicsContext] graphicsPort] rect:rect onScreen:YES];
 }
 
 // the frame drawn into any context, so a frame for a window AppKit does not own can be rendered offscreen
 -(void)_pdDrawFrameInContext:(O2Context *)_context {
-    [self _pdDrawFrameInContext:_context onScreen:NO];
+    [self _pdDrawFrameInContext:_context rect:[self bounds] onScreen:NO];
 }
 
--(void)_pdDrawFrameInContext:(O2Context *)_context onScreen:(BOOL)onScreen {
+-(void)_pdDrawFrameInContext:(O2Context *)_context rect:(NSRect)rect onScreen:(BOOL)onScreen {
     NSRect bounds = PDContentRectForFrameRectBorder([self bounds],[[self window] styleMask]);
 
     switch(_borderType){
@@ -921,6 +921,13 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
     BOOL fullSize = (style & NSFullSizeContentViewWindowMask) != 0;
     BOOL clearBar = [window titlebarAppearsTransparent] && !_pdTitleStripAlways();
 
+    // a game's layer has what is behind it drawn again for every frame, that never reaches the title bar
+    BOOL withTitle = fullSize || NSMaxY(rect) > _frame.size.height - [self _titleHeight];
+
+    if(!withTitle) {
+        O2ContextSaveGState(_context);
+        O2ContextClipToRect(_context, rect);
+    }
     [self _pdPlaceButtons];
     [self _pdApplyWindowEffects];
     // a transparent title bar keeps the window's background colour
@@ -935,10 +942,26 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
 
     // let's round these corners, with cubic quarter circles: the arc call wraps its angles and squared the top ones
     float radius = _pdWindowCornersSquare() ? 0 : CORNER_RADIUS;
-    _pdOutlinePath(_context, NSRectToCGRect(_frame), radius, radius);
-    O2ContextFillPath(_context);
+    BOOL outline = YES;
+
+    if(!withTitle) {
+        // a path is drawn by the CPU, so only the rows of the bottom corners take it
+        CGFloat round = ceil(radius), low = MAX(NSMinY(rect), round);
+
+        if(NSMaxY(rect) > low)
+            O2ContextFillRect(_context, CGRectMake(NSMinX(rect), low, NSWidth(rect), NSMaxY(rect) - low));
+        outline = NSMinY(rect) < round;
+        O2ContextSaveGState(_context);
+        O2ContextClipToRect(_context, CGRectMake(NSMinX(rect), NSMinY(rect), NSWidth(rect), MAX(round - NSMinY(rect), 0)));
+    }
+    if(outline) {
+        _pdOutlinePath(_context, NSRectToCGRect(_frame), radius, radius);
+        O2ContextFillPath(_context);
+    }
+    if(!withTitle)
+        O2ContextRestoreGState(_context);
     // a theme's title bar art, inside the rounded corners
-    if(!clearBar) {
+    if(!clearBar && withTitle) {
         O2ContextSaveGState(_context);
         _pdOutlinePath(_context, NSRectToCGRect(_frame), radius, radius);
         O2ContextClip(_context);
@@ -959,6 +982,11 @@ static BOOL _pdScrolledUnder(NSView *view, NSView *frame, CGFloat barTop) {
             PDThemeDrawPart(@"windowResizeGrab", barState, NSMakeRect(0, 0, grab, edgeBottom), NO, dark);
             PDThemeDrawPart(@"windowResizeGrab", barState, NSMakeRect(_frame.size.width - grab, 0, grab, edgeBottom), NO, dark);
         }
+    }
+
+    if(!withTitle) {
+        O2ContextRestoreGState(_context);
+        return;
     }
 
     // separator between the title bar and the content
