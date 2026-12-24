@@ -46,6 +46,7 @@ typedef NS_OPTIONS(NSUInteger, NSNetServiceOptions) {
 - (void)netServiceDidResolveAddress:(NSNetService *)sender;
 - (void)netService:(NSNetService *)sender didNotResolve:(NSDictionary *)errorDict;
 - (void)netServiceDidStop:(NSNetService *)sender;
+- (void)netService:(NSNetService *)sender didUpdateTXTRecordData:(NSData *)data;
 @end
 
 @protocol NSNetServiceBrowserDelegate <NSObject>
@@ -95,6 +96,9 @@ typedef NS_OPTIONS(NSUInteger, NSNetServiceOptions) {
 - (void)resolve;
 - (void)resolveWithTimeout:(NSTimeInterval)timeout;
 - (void)stop;
+
+- (void)startMonitoring;
+- (void)stopMonitoring;
 
 - (NSData *)TXTRecordData;
 - (BOOL)setTXTRecordData:(NSData *)recordData;

@@ -4,7 +4,7 @@
 sleep 3
 cd /tmp
 echo "FWTEST BEGIN"
-for t in cs as iokit hid media objc misc ffsyms tokenizer music ae shape gradient bitmap glyph vscode hitheme fnd fnddoc types url open_items invocation capi jrs fscat jsc; do
+for t in cs as iokit hid media objc misc ffsyms tokenizer music ae shape gradient bitmap glyph vscode hitheme fnd fnddoc types url open_items invocation capi jrs fscat jsc bonjour; do
   /usr/local/libexec/fwtests/${t}_test
   echo "FWTEST $t exit=$?"
 done

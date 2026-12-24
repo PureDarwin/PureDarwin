@@ -102,6 +102,8 @@ stdenv.mkDerivation {
     $CC $LDFLAGS fnd_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnd_test
     $CC $CFLAGS -x objective-c -c $src/fnddoc_test.m -o fnddoc_test.o
     $CC $LDFLAGS fnddoc_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o fnddoc_test
+    $CC $CFLAGS -x objective-c -c $src/bonjour_test.m -o bonjour_test.o
+    $CC $LDFLAGS bonjour_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o bonjour_test
     $CC $CFLAGS -x objective-c -c $src/types_test.m -o types_test.o
     $CC $LDFLAGS types_test.o -lFoundation -lCoreFoundation -lobjc -lSystem -o types_test
     $CC $CFLAGS -x objective-c -c $src/url_test.m -o url_test.o
