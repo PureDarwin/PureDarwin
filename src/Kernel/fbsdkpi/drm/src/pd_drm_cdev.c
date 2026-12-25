@@ -268,6 +268,22 @@ __register_chrdev_p(unsigned int major, unsigned int baseminor,
 	return -pd_dri_register(&pd_dri_ops);
 }
 
+// the IOPCIDevice at a pci location, from the pci layer
+void *pd_pci_iokit_device(uint8_t bus, uint8_t device, uint8_t function);
+
+// a render minor also gets an IOAccelerator under the device's nub, for system reports
+static void
+pd_drm_publish_gpu(int index, struct drm_device *dev, void *nub)
+{
+	struct pd_dri_gpu gpu;
+
+	if (index < 128 || nub == NULL)
+		return;
+	gpu.nub = nub;
+	gpu.driver = dev->driver != NULL ? dev->driver->name : NULL;
+	pd_dri_publish_gpu(&pd_dri_ops, index, &gpu);
+}
+
 // called for each drm minor drm_dev_alias names, card0 or renderD128
 int pd_drm_dev_node(const char *minor_fmt, int index, struct drm_device *dev);
 
@@ -277,6 +293,7 @@ pd_drm_dev_node(const char *minor_fmt, int index, struct drm_device *dev)
 	struct pd_dri_pci info, *pci = NULL;
 	struct pci_dev *pdev;
 	char name[32];
+	int error;
 
 	snprintf(name, sizeof(name), minor_fmt, index);
 	// a device tree device: its node name and compatible, never read as a pci device
@@ -289,7 +306,10 @@ pd_drm_dev_node(const char *minor_fmt, int index, struct drm_device *dev)
 			if (of_property_read_string(dev->dev->of_node, "compatible", &compat) == 0)
 				strlcpy(plat.compatible, compat, sizeof(plat.compatible));
 		}
-		return pd_dri_make_platform_node(&pd_dri_ops, index, name, &plat);
+		error = pd_dri_make_platform_node(&pd_dri_ops, index, name, &plat);
+		if (error == 0)
+			pd_drm_publish_gpu(index, dev, to_platform_device(dev->dev)->pd_nub);
+		return error;
 	}
 	// otherwise a pci device, and dev_is_pci asks the freebsd device class, which the
 	// haiku layer does not set
@@ -306,5 +326,8 @@ pd_drm_dev_node(const char *minor_fmt, int index, struct drm_device *dev)
 		info.revision = pdev->revision;
 		pci = &info;
 	}
-	return pd_dri_make_node(&pd_dri_ops, index, name, pci);
+	error = pd_dri_make_node(&pd_dri_ops, index, name, pci);
+	if (error == 0 && pci != NULL)
+		pd_drm_publish_gpu(index, dev, pd_pci_iokit_device(info.bus, info.dev, info.func));
+	return error;
 }

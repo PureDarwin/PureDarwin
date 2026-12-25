@@ -84,7 +84,7 @@ in
   { name = "IOGOPFramebuffer.kext"; dir = "IOGOPFramebuffer"; headers = [ "IOGraphicsFamily" "IOHIDFamily" "IOPCIFamily" ];
     arches = x86arm; kc = x86; }
   # /dev/dri for the drm kexts in the aux KC
-  { name = "PDDRMDri.kext"; dir = "PDDRMDri"; extra = [ "src/Kernel/fbsdkpi/pd_dri_cdev.h" "src/Kernel/fbsdkpi/pd_fbsd_os.h" ];
+  { name = "PDDRMDri.kext"; dir = "PDDRMDri"; headers = [ "IOGraphicsFamily" ]; extra = [ "src/Kernel/fbsdkpi/pd_dri_cdev.h" "src/Kernel/fbsdkpi/pd_fbsd_os.h" ];
     arches = x86; kc = x86; }
   { name = "IONetworkingFamily.kext"; dir = "IONetworkingFamily"; arches = all; kc = x86; }
   { name = "IOVirtIOFamily.kext"; dir = "IOVirtIOFamily"; headers = [ "IOPCIFamily" ]; arches = all; kc = x86; }

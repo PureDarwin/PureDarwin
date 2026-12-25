@@ -17,6 +17,7 @@
 #include <kern/thread_call.h>
 #include <libkern/OSMalloc.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/graphics/IOAccelerator.h>
 
 #include "pd_dri_cdev.h"
 
@@ -410,6 +411,162 @@ dri_schedule_publish(void)
 		call = thread_call_allocate(dri_publish_pending, NULL);
 	clock_interval_to_deadline(100, 1000 * 1000, &deadline);
 	thread_call_enter_delayed(call, deadline);
+}
+
+// a drm gpu in the registry for system reports, with no user client of its own
+class PDDRMAccelerator : public IOAccelerator
+{
+	OSDeclareDefaultStructors(PDDRMAccelerator);
+};
+
+OSDefineMetaClassAndStructors(PDDRMAccelerator, IOAccelerator);
+
+#define PD_DRI_GPUS	8
+
+// the slot keeps a reference to its nub, so a freed nub's address cannot match a new one
+static struct {
+	IOService *nub;
+	PDDRMAccelerator *accel;
+	bool published;
+} sGpu[PD_DRI_GPUS];
+
+// the slot of a nub's accelerator, made on first use, -1 when the table is full
+static int
+gpu_slot(IOService *nub)
+{
+	int slot = -1;
+
+	if (nub == NULL || sLock == NULL)
+		return -1;
+	lck_mtx_lock(sLock);
+	for (int i = 0; i < PD_DRI_GPUS; i++) {
+		if (sGpu[i].nub == nub) {
+			lck_mtx_unlock(sLock);
+			return i;
+		}
+		if (sGpu[i].nub == NULL && slot < 0)
+			slot = i;
+	}
+	if (slot >= 0) {
+		PDDRMAccelerator *accel = OSTypeAlloc(PDDRMAccelerator);
+
+		if (accel != NULL && !accel->init()) {
+			accel->release();
+			accel = NULL;
+		}
+		if (accel != NULL) {
+			nub->retain();
+			sGpu[slot].nub = nub;
+			sGpu[slot].accel = accel;
+			sGpu[slot].published = false;
+		} else {
+			slot = -1;
+		}
+	}
+	lck_mtx_unlock(sLock);
+	return slot;
+}
+
+static void
+gpu_drop(int slot)
+{
+	lck_mtx_lock(sLock);
+	sGpu[slot].accel->release();
+	sGpu[slot].nub->release();
+	sGpu[slot].accel = NULL;
+	sGpu[slot].nub = NULL;
+	sGpu[slot].published = false;
+	lck_mtx_unlock(sLock);
+}
+
+// from the pci vendor id or the first compatible's prefix, else from the drm driver's name
+static const char *
+gpu_vendor(const struct pd_dri_info *info, const char *driver)
+{
+	static const struct {
+		const char *key;
+		const char *name;
+	} compat[] = {
+		{ "qcom,", "Qualcomm" },
+		{ "arm,", "ARM" },
+		{ "nvidia,", "NVIDIA" },
+		{ "brcm,", "Broadcom" },
+	}, drivers[] = {
+		{ "msm", "Qualcomm" },
+		{ "panfrost", "ARM" },
+		{ "lima", "ARM" },
+		{ "nouveau", "NVIDIA" },
+	};
+
+	if (strncmp(info->busid, "pci:", 4) == 0) {
+		switch (info->vendor) {
+		case 0x1002: return "AMD";
+		case 0x8086: return "Intel";
+		case 0x10de: return "NVIDIA";
+		case 0x1af4: return "Red Hat";
+		case 0x5143: return "Qualcomm";
+		}
+	}
+	for (size_t i = 0; i < sizeof(compat) / sizeof(compat[0]); i++) {
+		if (strncmp(info->compatible, compat[i].key, strlen(compat[i].key)) == 0)
+			return compat[i].name;
+	}
+	for (size_t i = 0; driver != NULL && i < sizeof(drivers) / sizeof(drivers[0]); i++) {
+		if (strcmp(driver, drivers[i].key) == 0)
+			return drivers[i].name;
+	}
+	return "";
+}
+
+extern "C" void
+pd_dri_set_gpu_model(void *nub, const char *model)
+{
+	int slot = gpu_slot((IOService *)nub);
+
+	if (slot >= 0 && model != NULL)
+		sGpu[slot].accel->setProperty("model", model);
+}
+
+extern "C" int
+pd_dri_publish_gpu(const struct pd_dri_ops *ops, int drm_minor, const struct pd_dri_gpu *gpu)
+{
+	IOService *nub = (IOService *)gpu->nub;
+	int k = provider_index(ops), global = drm_minor + k, slot;
+	const char *driver = gpu->driver != NULL ? gpu->driver : "";
+	PDDRMAccelerator *accel;
+	bool taken;
+	char node[32];
+
+	if (k < 0 || drm_minor < 128 || global >= 256)
+		return ENXIO;
+	slot = gpu_slot(nub);
+	if (slot < 0)
+		return ENOMEM;
+	lck_mtx_lock(sLock);
+	taken = sGpu[slot].published;
+	sGpu[slot].published = true;
+	lck_mtx_unlock(sLock);
+	if (taken)
+		return EEXIST;
+	accel = sGpu[slot].accel;
+	snprintf(node, sizeof(node), "/dev/dri/renderD%d", global);
+	if (accel->getProperty("model") == NULL)
+		accel->setProperty("model", "");
+	accel->setProperty("vendor-name", gpu_vendor(&sInfo[global], driver));
+	accel->setProperty("drm-driver", driver);
+	accel->setProperty("drm-render-node", node);
+	if (!accel->attach(nub)) {
+		gpu_drop(slot);
+		return ENXIO;
+	}
+	if (!accel->start(nub)) {
+		accel->detach(nub);
+		gpu_drop(slot);
+		return ENXIO;
+	}
+	accel->registerService();
+	IOLog("pd_dri: %s accelerator at %s\n", driver, node);
+	return 0;
 }
 
 // a library kext: the drm kexts call in, there is nothing to start
