@@ -134,6 +134,9 @@ struct wld_renderer_impl {
 	                          int32_t mask_x, int32_t mask_y);
 	void (*fill_region_mask)(struct wld_renderer *renderer, uint32_t color, pixman_region32_t *region,
 	                         pixman_image_t *mask, unsigned generation, int32_t mask_x, int32_t mask_y);
+	/* optional: for a renderer that keeps a copy of the buffers it draws from. region is NULL when all
+	 * of the pixels changed. */
+	void (*damage_buffer)(struct wld_renderer *renderer, struct buffer *buffer, pixman_region32_t *region);
 	void (*destroy)(struct wld_renderer *renderer);
 };
 

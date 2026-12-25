@@ -183,6 +183,8 @@ void wld_buffer_add_exporter(struct wld_buffer *buffer,
 
 void wld_buffer_add_destructor(struct wld_buffer *buffer,
                                struct wld_destructor *destructor);
+void wld_buffer_remove_destructor(struct wld_buffer *buffer,
+                                  struct wld_destructor *destructor);
 
 /**
  * Increase the reference count of a buffer.
@@ -257,6 +259,11 @@ void wld_blend_region(struct wld_renderer *renderer,
                       struct wld_buffer *buffer,
                       int32_t dst_x, int32_t dst_y,
                       pixman_region32_t *region);
+
+/* tells the renderer that the pixels of buffer inside region changed, all of them for NULL. A renderer
+ * can keep a copy of a buffer it draws from and update only these pixels, so call this after each change */
+void wld_damage_buffer(struct wld_renderer *renderer, struct wld_buffer *buffer,
+                       pixman_region32_t *region);
 
 /* blurs what is already in the target inside region, radius is roughly the gaussian's sigma times two */
 void wld_blur_region(struct wld_renderer *renderer,

@@ -361,6 +361,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 #ifndef ENABLE_DRM
 	size_cursor(pointer, buffer ? buffer->width : 0, buffer ? buffer->height : 0);
 #endif
+	wld_damage_buffer(swc.backend->renderer, pointer->cursor.buffer, NULL);
 
 #if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (buffer)

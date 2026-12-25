@@ -80,6 +80,8 @@ struct compositor_view {
 	// a killed client's wl_surface goes before the role that owns this view, so it clears surface
 	struct wl_listener surface_destroy_listener;
 	struct wld_buffer *buffer;
+	// the last buffers drawn for this view, newest first, each with a reference
+	struct wld_buffer *recent_buffers[4];
 	bool buffer_opaque_valid;
 	bool buffer_opaque;
 	struct window *window;
