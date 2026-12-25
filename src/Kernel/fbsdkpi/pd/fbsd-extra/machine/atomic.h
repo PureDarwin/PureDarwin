@@ -3,9 +3,20 @@
 #pragma once
 // FreeBSD atomic(9) on compiler builtins, set and clear are bit operations
 
+// these order device memory too, a C11 fence emits nothing on x86 and leaves write-combined data behind
+#if defined(__x86_64__)
+#define mb() __asm__ __volatile__("mfence" ::: "memory")
+#define wmb() __asm__ __volatile__("sfence" ::: "memory")
+#define rmb() __asm__ __volatile__("lfence" ::: "memory")
+#elif defined(__aarch64__)
+#define mb() __asm__ __volatile__("dmb sy" ::: "memory")
+#define wmb() __asm__ __volatile__("dmb st" ::: "memory")
+#define rmb() __asm__ __volatile__("dmb ld" ::: "memory")
+#else
 #define mb() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #define wmb() __atomic_thread_fence(__ATOMIC_RELEASE)
 #define rmb() __atomic_thread_fence(__ATOMIC_ACQUIRE)
+#endif
 #define atomic_thread_fence_acq() __atomic_thread_fence(__ATOMIC_ACQUIRE)
 #define atomic_thread_fence_rel() __atomic_thread_fence(__ATOMIC_RELEASE)
 #define atomic_thread_fence_acq_rel() __atomic_thread_fence(__ATOMIC_ACQ_REL)
