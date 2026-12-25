@@ -26,8 +26,8 @@
 #define MEMPTRS_BV_RPTR 0x8
 #define MEMPTRS_BV_FENCE 0xc
 #define MEMPTRS_TTBR    0x810
-#define SHADOW_BYTES    0x3000          // the rptr shadow at +0, the me_init area at +0x1000
-#define ME_INIT_AREA    0x1000
+#define SHADOW_BYTES    0x1000          // spec 7.2
+#define REGLIST_BYTES   0x2000
 #define CP_IDLE_US      1000000
 #define FENCE_US        2000            // up to 220 us while gx powers up (spec 5.9)
 
@@ -368,6 +368,88 @@ static const struct a7xx_reg sProtectMore[] = {
 
 static const u32 sBicubic[5] = { 0, 0x3fe05ff4, 0x3fa0ebee, 0x3f5193ed, 0x3f0243f0 };
 
+// spec 7.6 values that the power-up register list also holds (spec 7.3.1)
+#define PERFCTR_CNTL_V          0x00000001
+#define TPL1_NC_MODE_V          0x00000010
+#define SP_NC_MODE_V            0x00000420
+#define PROTECT_CNTL_V          0x0000000b
+#define UCHE_TRAP_BASE_V        0x0001fffffffff000ull   // also UCHE_WRITE_THRU_BASE
+#define UCHE_GMEM_MIN_V         0x01000000ull
+#define UCHE_GMEM_MAX_V         0x012fffffull           // reads back with bits 11:0 clear
+#define UCHE_CACHE_WAYS_V       0x00800000
+#define RB_NC_MODE_V            0x00000c10
+#define RB_CMP_DBG_ECO_V        0x00004800
+#define UCHE_GBIF_GX_V          0x010240e0
+#define UCHE_CLIENT_PF_V        0x00000081
+#define APERTURE_PIPE_BR        0x1000                  // CP_APERTURE_CNTL_HOST PIPE 1
+#define APERTURE_PIPE_BV        0x2000
+
+static void
+reglist_pair(volatile u32 *w, u32 *n, u32 word, u32 v)
+{
+    w[(*n)++] = word;
+    w[(*n)++] = v;
+}
+
+static void
+reglist_pair64(volatile u32 *w, u32 *n, u32 word, u64 v)
+{
+    reglist_pair(w, n, word, (u32)v);
+    reglist_pair(w, n, word + 1, (u32)(v >> 32));
+}
+
+// spec 7.3.1: the registers the cp writes again when gx powers up, with their read-back values.
+// the buffer is Device memory, so every word is an aligned 32-bit store
+static void
+reglist_fill(struct a7xx_state *st)
+{
+    volatile u32 *w = bo_words(st->reglist);
+    u32 n = 4, a, b, j = 0;
+
+    for (int i = 0; i < REGLIST_BYTES / 4; i++)
+        w[i] = 0;
+    w[2] = 1;
+    for (int i = 0; i < nitems(sBicubic); i++)
+        reglist_pair(w, &n, A7XX_TPL1_BICUBIC_WEIGHTS_TABLE + i, sBicubic[i]);
+    reglist_pair(w, &n, A7XX_RBBM_PERFCTR_CNTL, PERFCTR_CNTL_V);
+    reglist_pair(w, &n, A7XX_TPL1_NC_MODE_CNTL, TPL1_NC_MODE_V);
+    reglist_pair(w, &n, A7XX_SP_NC_MODE_CNTL, SP_NC_MODE_V);
+    reglist_pair(w, &n, A7XX_CP_DBG_ECO_CNTL, 0);
+    reglist_pair(w, &n, A7XX_CP_PROTECT_CNTL, PROTECT_CNTL_V);
+    for (int i = 0; i < nitems(sProtect); i++)
+        reglist_pair(w, &n, A7XX_CP_PROTECT + i, sProtect[i]);
+    // 0x870 to 0x87f, the words that are not written read 0
+    for (u32 word = 0x870; word <= 0x87f; word++) {
+        u32 v = 0;
+
+        if (j < nitems(sProtectMore) && sProtectMore[j].word == word)
+            v = sProtectMore[j++].v;
+        reglist_pair(w, &n, word, v);
+    }
+    a = (n - 4) / 2;
+    reglist_pair64(w, &n, A7XX_UCHE_TRAP_BASE, UCHE_TRAP_BASE_V);
+    reglist_pair64(w, &n, A7XX_UCHE_WRITE_THRU_BASE, UCHE_TRAP_BASE_V);
+    reglist_pair64(w, &n, A7XX_UCHE_GMEM_RANGE_MIN, UCHE_GMEM_MIN_V & ~0xfffull);
+    reglist_pair64(w, &n, A7XX_UCHE_GMEM_RANGE_MAX, UCHE_GMEM_MAX_V & ~0xfffull);
+    reglist_pair(w, &n, A7XX_UCHE_CACHE_WAYS, UCHE_CACHE_WAYS_V);
+    reglist_pair(w, &n, A7XX_UCHE_MODE_CNTL, 0);
+    reglist_pair(w, &n, A7XX_RB_NC_MODE_CNTL, RB_NC_MODE_V);
+    reglist_pair(w, &n, A7XX_RB_CMP_DBG_ECO_CNTL, RB_CMP_DBG_ECO_V);
+    reglist_pair(w, &n, A7XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE, 1);
+    reglist_pair(w, &n, A7XX_UCHE_GBIF_GX_CONFIG, UCHE_GBIF_GX_V);
+    reglist_pair(w, &n, A7XX_UCHE_CLIENT_PF, UCHE_CLIENT_PF_V);
+    reglist_pair(w, &n, A7XX_TPL1_DBG_ECO_CNTL1, 0);
+    b = (n - 4) / 2 - a;
+    // GRAS_NC_MODE_CNTL once per pipe, as hw_init writes it
+    w[n++] = APERTURE_PIPE_BR;
+    w[n++] = A7XX_GRAS_NC_MODE_CNTL;
+    w[n++] = 0;
+    w[n++] = APERTURE_PIPE_BV;
+    w[n++] = A7XX_GRAS_NC_MODE_CNTL;
+    w[n++] = 0;
+    w[3] = 2 << 16 | b << 8 | a;
+}
+
 // spec 7.6 in order, under the oob, then the cp registers of spec 7.8
 static int
 a7xx_hw_init(struct pd_msm_dev *mdev)
@@ -397,37 +479,37 @@ a7xx_hw_init(struct pd_msm_dev *mdev)
     gpu_write(mdev, A7XX_RBBM_CLOCK_HYST_GMU_GX, 0x00000555);
     gpu_write(mdev, A7XX_RBBM_CLOCK_CNTL, 0x8aa8aa82);
     gpu_write(mdev, A7XX_RBBM_GBIF_CLIENT_QOS_CNTL, 0x02120212);
-    gpu_write(mdev, A7XX_UCHE_GBIF_GX_CONFIG, 0x010240e0);
+    gpu_write(mdev, A7XX_UCHE_GBIF_GX_CONFIG, UCHE_GBIF_GX_V);
     gpu_write(mdev, A7XX_RBBM_PERFCTR_GPU_BUSY_MASKED, 0xffffffff);
-    gpu_write64(mdev, A7XX_UCHE_TRAP_BASE, 0x0001fffffffff000ull);
-    gpu_write64(mdev, A7XX_UCHE_WRITE_THRU_BASE, 0x0001fffffffff000ull);
-    gpu_write64(mdev, A7XX_UCHE_GMEM_RANGE_MIN, 0x01000000);
-    gpu_write64(mdev, A7XX_UCHE_GMEM_RANGE_MAX, 0x012fffff);
-    gpu_write(mdev, A7XX_UCHE_CACHE_WAYS, 0x00800000);
+    gpu_write64(mdev, A7XX_UCHE_TRAP_BASE, UCHE_TRAP_BASE_V);
+    gpu_write64(mdev, A7XX_UCHE_WRITE_THRU_BASE, UCHE_TRAP_BASE_V);
+    gpu_write64(mdev, A7XX_UCHE_GMEM_RANGE_MIN, UCHE_GMEM_MIN_V);
+    gpu_write64(mdev, A7XX_UCHE_GMEM_RANGE_MAX, UCHE_GMEM_MAX_V);
+    gpu_write(mdev, A7XX_UCHE_CACHE_WAYS, UCHE_CACHE_WAYS_V);
     gpu_write(mdev, A7XX_CP_AHB_CNTL, 1);
-    gpu_write(mdev, A7XX_RBBM_PERFCTR_CNTL, 1);
+    gpu_write(mdev, A7XX_RBBM_PERFCTR_CNTL, PERFCTR_CNTL_V);
     gmu_write(st, A7XX_GMU_CX_GMU_POWER_COUNTER_SELECT_1, 4);
     gpu_write(mdev, A7XX_CP_PERFCTR_CP_SEL, 0);
-    gpu_write(mdev, A7XX_RB_NC_MODE_CNTL, 0x00000c10);
-    gpu_write(mdev, A7XX_TPL1_NC_MODE_CNTL, 0x00000010);
-    gpu_write(mdev, A7XX_SP_NC_MODE_CNTL, 0x00000420);
+    gpu_write(mdev, A7XX_RB_NC_MODE_CNTL, RB_NC_MODE_V);
+    gpu_write(mdev, A7XX_TPL1_NC_MODE_CNTL, TPL1_NC_MODE_V);
+    gpu_write(mdev, A7XX_SP_NC_MODE_CNTL, SP_NC_MODE_V);
     // GRAS_NC_MODE_CNTL once per pipe, through the aperture
-    gpu_write(mdev, A7XX_CP_APERTURE_CNTL_HOST, 0x1000);
+    gpu_write(mdev, A7XX_CP_APERTURE_CNTL_HOST, APERTURE_PIPE_BR);
     gpu_write(mdev, A7XX_GRAS_NC_MODE_CNTL, 0);
-    gpu_write(mdev, A7XX_CP_APERTURE_CNTL_HOST, 0x2000);
+    gpu_write(mdev, A7XX_CP_APERTURE_CNTL_HOST, APERTURE_PIPE_BV);
     gpu_write(mdev, A7XX_GRAS_NC_MODE_CNTL, 0);
     gpu_write(mdev, A7XX_CP_APERTURE_CNTL_HOST, 0);
     gpu_write(mdev, A7XX_UCHE_MODE_CNTL, 0);
     gpu_write(mdev, A7XX_RBBM_NC_MODE_CNTL, 1);
     gpu_write(mdev, A7XX_RBBM_INTERFACE_HANG_INT_CNTL, 0x40cfffff);
-    gpu_write(mdev, A7XX_UCHE_CLIENT_PF, 0x00000081);
+    gpu_write(mdev, A7XX_UCHE_CLIENT_PF, UCHE_CLIENT_PF_V);
     for (int i = 0; i < nitems(sBicubic); i++)
         gpu_write(mdev, A7XX_TPL1_BICUBIC_WEIGHTS_TABLE + i, sBicubic[i]);
     gmu_write(st, A7XX_GPU_GMU_AO_GPU_CX_BUSY_MASK, 0xff000000);
     sel0 = gmu_read(st, A7XX_GMU_CX_GMU_POWER_COUNTER_SELECT_0);
     gmu_write(st, A7XX_GMU_CX_GMU_POWER_COUNTER_SELECT_0, 0x20);
     gmu_write(st, A7XX_GMU_CX_GMU_POWER_COUNTER_ENABLE, 1);
-    gpu_write(mdev, A7XX_CP_PROTECT_CNTL, 0x0000000b);
+    gpu_write(mdev, A7XX_CP_PROTECT_CNTL, PROTECT_CNTL_V);
     for (int i = 0; i < nitems(sProtect); i++)
         gpu_write(mdev, A7XX_CP_PROTECT + i, sProtect[i]);
     for (int i = 0; i < nitems(sProtectMore); i++)
@@ -437,7 +519,7 @@ a7xx_hw_init(struct pd_msm_dev *mdev)
     gpu_write(mdev, A7XX_CP_BV_APRIV_CNTL, 0xf);
     gpu_write(mdev, A7XX_CP_LPAC_APRIV_CNTL, 0xf);
     eco = gpu_read(mdev, A7XX_RB_CMP_DBG_ECO_CNTL);
-    gpu_write(mdev, A7XX_RB_CMP_DBG_ECO_CNTL, 0x4800);
+    gpu_write(mdev, A7XX_RB_CMP_DBG_ECO_CNTL, RB_CMP_DBG_ECO_V);
     gpu_write(mdev, A7XX_RBBM_INT_0_MASK, 0x33d283c2);
     printf("pd msm: a7xx: gpu registers set: clock_cntl was 0x%08x, power select 0 0x%08x, "
         "rb_cmp_dbg_eco 0x%08x, rbbm_status 0x%08x\n", clock, sel0, eco,
@@ -470,7 +552,7 @@ a7xx_cp_start(struct pd_msm_dev *mdev)
 {
     struct a7xx_state *st = mdev->gpu.gen;
     struct pd_msm_gpu *g = &mdev->gpu;
-    u64 me = st->shadow->iova + ME_INIT_AREA;
+    u64 me = st->reglist->iova;
     const u32 me_init[7] = { 0x0000014b, 0x00000003, 0x20000000, 0x00000002, (u32)me,
         (u32)(me >> 32), 0x80000000 };
     int error;
@@ -720,15 +802,18 @@ cp_buffers(struct pd_msm_dev *mdev, const struct firmware *sqe)
     if ((error = kernel_bo(mdev, &g->memptrs, PAGE_SIZE, 0)) != 0 ||
         (error = kernel_bo(mdev, &g->ring, RING_BYTES, PD_MSM_BO_GPU_RO)) != 0 ||
         (error = kernel_bo(mdev, &st->sqe, sqe->size - 4, PD_MSM_BO_GPU_RO)) != 0 ||
-        (error = kernel_bo(mdev, &st->shadow, SHADOW_BYTES, 0)) != 0) {
+        (error = kernel_bo(mdev, &st->shadow, SHADOW_BYTES, 0)) != 0 ||
+        (error = kernel_bo(mdev, &st->reglist, REGLIST_BYTES, 0)) != 0) {
         printf("pd msm: a7xx: cp buffers: %d\n", error);
         return (error);
     }
     dev_mem_fill(bo_words(st->sqe), sqe->data + 4, sqe->size - 4, sqe->size - 4);
+    reglist_fill(st);
     wmb();
-    printf("pd msm: a7xx: memptrs 0x%llx, ring 0x%llx, sqe 0x%llx +0x%zx, rptr shadow 0x%llx\n",
-        (unsigned long long)g->memptrs->iova, (unsigned long long)g->ring->iova,
-        (unsigned long long)st->sqe->iova, sqe->size - 4, (unsigned long long)st->shadow->iova);
+    printf("pd msm: a7xx: memptrs 0x%llx, ring 0x%llx, sqe 0x%llx +0x%zx, rptr shadow 0x%llx, "
+        "reglist 0x%llx\n", (unsigned long long)g->memptrs->iova,
+        (unsigned long long)g->ring->iova, (unsigned long long)st->sqe->iova, sqe->size - 4,
+        (unsigned long long)st->shadow->iova, (unsigned long long)st->reglist->iova);
     return (0);
 }
 

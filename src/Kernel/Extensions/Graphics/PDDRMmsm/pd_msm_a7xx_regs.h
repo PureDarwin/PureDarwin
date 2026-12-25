@@ -84,6 +84,7 @@
 #define A7XX_CP_INTERRUPT_STATUS                0x00823
 #define A7XX_CP_PROTECT_STATUS                  0x00824
 #define A7XX_CP_SQE_INSTR_BASE                  0x00830     // 64-bit
+#define A7XX_CP_DBG_ECO_CNTL                    0x00843
 #define A7XX_CP_APRIV_CNTL                      0x00844
 #define A7XX_CP_PROTECT_CNTL                    0x0084f
 #define A7XX_CP_PROTECT                         0x00850     // 32 words, more at 0x870 (spec 7.6)
@@ -115,7 +116,9 @@
 #define A7XX_GRAS_NC_MODE_CNTL                  0x08602
 #define A7XX_RB_NC_MODE_CNTL                    0x08e08
 #define A7XX_RB_CMP_DBG_ECO_CNTL                0x08e28
+#define A7XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE 0x08e50
 #define A7XX_SP_NC_MODE_CNTL                    0x0ae02
+#define A7XX_TPL1_DBG_ECO_CNTL1                 0x0b602
 #define A7XX_TPL1_NC_MODE_CNTL                  0x0b604
 #define A7XX_TPL1_BICUBIC_WEIGHTS_TABLE         0x0b608     // 5 words
 #define A7XX_RBBM_SECVID_TSB_TRUSTED_BASE       0x0f800     // 64-bit
