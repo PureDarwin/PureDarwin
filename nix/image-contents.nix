@@ -956,7 +956,7 @@ let
         imageFileName = "puredarwin-arm64-yoga-slim7x-desktop.img";
         boardDtb = yogaDtb;
         espFirmware = map (f: "${adspFirmwareBuild}/Library/Firmware/qcom/x1e80100/LENOVO/83ED/${f}") [ "qcadsp8380.mbn" "adsp_dtbs.elf" "adspr.jsn" "adsps.jsn" "adspua.jsn" "battmgr.jsn" "cdspr.jsn" ];
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 pdmsm=1 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
       imageExtraPackages = lib.attrValues imageExtraPackageSet;
@@ -1273,7 +1273,7 @@ let
         boardDtb = x13sDtb;
         # csr-active-config=0x20 (xnu-loader's lp-sip0) opens dtrace up to fbt/sdt, dtrace_kernel_symbol_mode=1
         # has the kernel give fbt its own symbols
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
@@ -2861,7 +2861,7 @@ EOF
         kc = yogaKc;
         espMB = 384;
         rootMB = 512;
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsm=1 pdmsmfb=1 gopconsole=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsmfb=1 gopconsole=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
         imageFileName = "puredarwin-arm64-yoga-slim7x.img";
       };
       image-arm64-yoga-slim7x-desktop = imageArm64YogaDesktopBuild;

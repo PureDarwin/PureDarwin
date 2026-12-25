@@ -166,7 +166,7 @@ let
   # root is md0 for the RAM root, pdroot (disk0s15) on an OpenStick-partitioned stick, userdata (disk0s28) on a
   # stock one, where the eMMC write fence opens at userdata's first block
   bootArgsFor = rd: "-v debug=0x2000a keepsyms=1 serial=3 wfi=0 -nogzalloc_mode no_interrupt_masked_debug=1 "
-    + "rd=${rd} use_contiguous_hint=0 pdmsm=1 pdvfb=6400480 pdwcnss=1"
+    + "rd=${rd} use_contiguous_hint=0 pdvfb=6400480 pdwcnss=1"
     + lib.optionalString (rd == "disk0s28") " pdemmcwritefrom=3014656";
 
   # an Android boot.img v0 for lk2nd: xnu-loader carrying the collection and boot-args, gzipped with the DTB

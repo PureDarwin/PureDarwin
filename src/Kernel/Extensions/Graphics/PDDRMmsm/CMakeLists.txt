@@ -65,8 +65,8 @@ add_fbsdkpi_driver(PDDRMmsm
         "${CMAKE_CURRENT_SOURCE_DIR}/pd_msm_x1e80100_display.cpp"
 )
 
-# the adreno attaches only when asked to with the pdmsm=1 boot-arg
-target_compile_definitions(PDDRMmsm.kext PRIVATE PDDRM_OPT_IN_BOOTARG="pdmsm"
+# the adreno attaches unless the pdmsm=0 boot-arg turns it off
+target_compile_definitions(PDDRMmsm.kext PRIVATE PDDRM_OPT_OUT_BOOTARG="pdmsm"
     PDDRMFramebuffer=PDDRMFramebufferMsm PDDRMPresenter=PDDRMPresenterMsm PDDRMModeClient=PDDRMModeClientMsm)
 target_include_directories(PDDRMmsm.kext PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily"
