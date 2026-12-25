@@ -83,6 +83,7 @@ uint32_t notify_cancel(int token);
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef ENABLE_DRM
 #include <wld/drm.h>
 #endif
@@ -748,6 +749,42 @@ renderer_repaint(struct target *target, pixman_region32_t *damage,
 	wld_flush(swc.backend->renderer);
 }
 
+static void
+recent_buffers_clear(struct compositor_view *view)
+{
+	for (size_t i = 0; i < ARRAY_LENGTH(view->recent_buffers); ++i) {
+		if (view->recent_buffers[i]) {
+			wld_buffer_unreference(view->recent_buffers[i]);
+			view->recent_buffers[i] = NULL;
+		}
+	}
+}
+
+/* Moves buffer to the front of the recent buffers, returns false when it was
+ * not one of them. */
+static bool
+recent_buffers_add(struct compositor_view *view, struct wld_buffer *buffer)
+{
+	const size_t count = ARRAY_LENGTH(view->recent_buffers);
+	size_t i = 0;
+
+	while (i < count && view->recent_buffers[i] != buffer) {
+		++i;
+	}
+	const bool found = i < count;
+	if (!found) {
+		i = count - 1;
+		if (view->recent_buffers[i]) {
+			wld_buffer_unreference(view->recent_buffers[i]);
+		}
+		wld_buffer_reference(buffer);
+	}
+	memmove(&view->recent_buffers[1], &view->recent_buffers[0],
+	        i * sizeof(view->recent_buffers[0]));
+	view->recent_buffers[0] = buffer;
+	return found;
+}
+
 static int
 renderer_attach(struct compositor_view *view, struct wld_buffer *client_buffer)
 {
@@ -803,6 +840,14 @@ renderer_attach(struct compositor_view *view, struct wld_buffer *client_buffer)
 		wld_buffer_unreference(view->buffer);
 	}
 
+	/* Each commit damages all recent buffers, so the renderer's copy of a
+	 * recent buffer has all changes. Damage all of a buffer that is not recent. */
+	if (!buffer) {
+		recent_buffers_clear(view);
+	} else if (!recent_buffers_add(view, buffer)) {
+		wld_damage_buffer(swc.backend->renderer, buffer, NULL);
+	}
+
 	view->buffer = buffer;
 	view->buffer_opaque_valid = false;
 
@@ -812,14 +857,16 @@ renderer_attach(struct compositor_view *view, struct wld_buffer *client_buffer)
 static void
 renderer_flush_view(struct compositor_view *view)
 {
-	if (view->buffer == view->base.buffer) {
-		return;
-	}
+	pixman_region32_t *damage = &view->surface->state.damage;
 
-	wld_set_target_buffer(swc.shm->renderer, view->buffer);
-	wld_copy_region(swc.shm->renderer, view->base.buffer, 0, 0,
-	                &view->surface->state.damage);
-	wld_flush(swc.shm->renderer);
+	if (view->buffer != view->base.buffer) {
+		wld_set_target_buffer(swc.shm->renderer, view->buffer);
+		wld_copy_region(swc.shm->renderer, view->base.buffer, 0, 0, damage);
+		wld_flush(swc.shm->renderer);
+	}
+	for (size_t i = 0; i < ARRAY_LENGTH(view->recent_buffers); ++i) {
+		wld_damage_buffer(swc.backend->renderer, view->recent_buffers[i], damage);
+	}
 }
 
 /* }}} */
@@ -1639,6 +1686,7 @@ compositor_create_view(struct surface *surface)
 	view_initialize(&view->base, &view_impl);
 	view->surface = surface;
 	view->buffer = NULL;
+	memset(view->recent_buffers, 0, sizeof(view->recent_buffers));
 	view->buffer_opaque_valid = false;
 	view->buffer_opaque = false;
 	view->window = NULL;
@@ -1698,6 +1746,7 @@ compositor_view_destroy(struct compositor_view *view)
 		wl_list_remove(&view->surface_destroy_listener.link);
 		surface_set_view(view->surface, NULL);
 	}
+	recent_buffers_clear(view);
 	view_finalize(&view->base);
 	decor_view_finalize(view);
 	pixman_region32_fini(&view->clip);
