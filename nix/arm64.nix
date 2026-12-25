@@ -734,7 +734,12 @@ EOF
     ncurses = ncursesArm64Build;
   };
   # what the stick needs on top of pdroot to run neuswc: copied in with adb, not an image
-  argonMsmArm64Bundle = pkgs.runCommand "puredarwin-argon-msm-arm64" { } ''
+  argonMsmArm64Bundle = pkgs.runCommand "puredarwin-argon-msm-arm64" {
+    # each part under its own licence
+    passthru.licenceComponents = [ neuswcMsmArm64Build waylandArm64Build fontconfigArm64Build freetype2Arm64Build mesaMsmArm64Build
+      xkeyboardConfigArm64Build xvfbFontsArm64Build localeDataBuild footArm64Build fcftArm64Build pdEpollShimArm64Build
+      libutf8procArm64Build pkgs.ncurses ];
+  } ''
     mkdir -p $out/bin $out/usr/bin $out/usr/lib/pd-msm-mesa $out/etc
     cp ${neuswcMsmArm64Build}/bin/neuswc $out/bin/
     cp ${neuswcMsmArm64Build}/bin/swcsnap $out/usr/bin/
@@ -776,7 +781,11 @@ EOF
     corefoundation = coreFoundationArm64Build;
   };
   # the a690's gles stack for the x13s ramdisk: freedreno, pdgltri, msmsync + dylibs
-  a690GlArm64Bundle = pkgs.runCommand "puredarwin-a690-gl-arm64" { } ''
+  a690GlArm64Bundle = pkgs.runCommand "puredarwin-a690-gl-arm64" {
+    # each part under its own licence
+    passthru.licenceComponents = [ pdgltriMsmArm64Build msmsyncArm64Build pdirisArm64Build mesaMsmArm64Build libdrmDriArm64Build
+      llvmDriversArm64Build waylandArm64Build xvfbZlibArm64Build expatArm64Build ];
+  } ''
     otool=${nativeMesonToolsDir}/bin/otool
     int=${nativeMesonToolsDir}/bin/install_name_tool
     # an absolute install name is where the file goes. @rpath ones (libdrm, wayland) live at /lib on
@@ -867,7 +876,10 @@ EOF
     inherit (pkgs) cmake ninja pkg-config python3;
   };
   # the cts and the V5 runner for the x13s disk image: /usr/local/deqp-vk, 455 MB
-  a690CtsArm64Bundle = pkgs.runCommand "puredarwin-a690-cts-arm64" { } ''
+  a690CtsArm64Bundle = pkgs.runCommand "puredarwin-a690-cts-arm64" {
+    # each part under its own licence
+    passthru.licenceComponents = [ vulkanCtsArm64Build ];
+  } ''
     mkdir -p $out/usr/local
     cp -a ${vulkanCtsArm64Build}/usr/local/deqp-vk $out/usr/local/
     chmod -R u+w $out
@@ -879,7 +891,11 @@ EOF
     vulkanLoader = vulkanLoaderArm64Build;
     inherit (pkgs) glslang;
   };
-  a690VkArm64Bundle = pkgs.runCommand "puredarwin-a690-vk-arm64" { } ''
+  a690VkArm64Bundle = pkgs.runCommand "puredarwin-a690-vk-arm64" {
+    # each part under its own licence
+    passthru.licenceComponents = [ mesaMsmArm64Build vulkanLoaderArm64Build vulkanToolsNoxArm64Build pdvktriMsmArm64Build
+      vulkanToolsWaylandArm64Build ];
+  } ''
     otool=${nativeMesonToolsDir}/bin/otool
     mkdir -p $out/usr/lib $out/usr/bin $out/usr/share/vulkan/icd.d $out/usr/lib/vulkan/icd.d
     cp ${mesaMsmArm64Build}/usr/lib/libvulkan_freedreno.dylib ${mesaMsmArm64Build}/usr/lib/libvulkan_lvp.dylib $out/usr/lib/
@@ -1181,6 +1197,7 @@ EOF
   pythonArm64Build = pdArm64.python;
   libcrocoArm64Build = mkSharedArm64XorgLib {
     pname = "puredarwin-libcroco";
+    license = pkgs.lib.licenses.lgpl2Plus;
     version = "0.6.13";
     src = pkgs.fetchurl {
       url = "https://download.gnome.org/sources/libcroco/0.6/libcroco-0.6.13.tar.xz";
