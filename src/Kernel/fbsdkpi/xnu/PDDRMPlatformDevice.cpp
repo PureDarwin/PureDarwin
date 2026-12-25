@@ -21,7 +21,7 @@ class PDFBSD_CLASS : public IOService
 	OSDeclareDefaultStructors(PDFBSD_CLASS);
 
 public:
-#ifdef PDDRM_OPT_IN_BOOTARG
+#if defined(PDDRM_OPT_IN_BOOTARG) || defined(PDDRM_OPT_OUT_BOOTARG)
 	IOService *probe(IOService *provider, SInt32 *score) override;
 #endif
 	bool start(IOService *provider) override;
@@ -36,15 +36,23 @@ private:
 OSDefineMetaClassAndStructors(PDFBSD_CLASS, IOService);
 
 
+#if defined(PDDRM_OPT_IN_BOOTARG) || defined(PDDRM_OPT_OUT_BOOTARG)
+// an opt-in driver attaches only when its boot-arg is 1, an opt-out driver unless it is 0
 #ifdef PDDRM_OPT_IN_BOOTARG
+#define PDDRM_GATE_BOOTARG PDDRM_OPT_IN_BOOTARG
+#define PDDRM_GATE_DEFAULT 0
+#else
+#define PDDRM_GATE_BOOTARG PDDRM_OPT_OUT_BOOTARG
+#define PDDRM_GATE_DEFAULT 1
+#endif
 IOService *
 PDFBSD_CLASS::probe(IOService *provider, SInt32 *score)
 {
-	int on = 0;
+	int on = PDDRM_GATE_DEFAULT;
 
-	PE_parse_boot_argn(PDDRM_OPT_IN_BOOTARG, &on, sizeof(on));
+	PE_parse_boot_argn(PDDRM_GATE_BOOTARG, &on, sizeof(on));
 	if (on == 0) {
-		IOLog(PDDRM_NAME ": not attaching, boot with %s=1 to use it\n", PDDRM_OPT_IN_BOOTARG);
+		IOLog(PDDRM_NAME ": not attaching, boot-arg %s is 0\n", PDDRM_GATE_BOOTARG);
 		return NULL;
 	}
 	return IOService::probe(provider, score);
