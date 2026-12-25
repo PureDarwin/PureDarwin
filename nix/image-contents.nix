@@ -929,6 +929,8 @@ let
           "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem" "IOGOPFramebuffer"
           # room for the wi-fi kexts: this board has no sata, allwinner sd or usb gadget port, and no hfs disk
           "RavynAHCIPort" "PDSun50iSD" "PDGadgetFamily" "PDUSBNCM" "hfs" "HFSEncodings"
+          # and no serial console for serial hid input
+          "PDSerialHID"
         ];
       };
       # The X1E80100 display presenter scans out the composite that the GPU renders.
