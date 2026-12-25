@@ -944,7 +944,8 @@ let
           ++ argonDesktopSc8280xpArm64Packages
           # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
-          ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild ];
+          ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
+          ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild x1eGpuFirmwareBuild ];
         kc = yogaKc;
         xnuLoader = yogaLoader;
         apfsprogs = pkgs.apfsprogs;
@@ -955,7 +956,7 @@ let
         imageFileName = "puredarwin-arm64-yoga-slim7x-desktop.img";
         boardDtb = yogaDtb;
         espFirmware = map (f: "${adspFirmwareBuild}/Library/Firmware/qcom/x1e80100/LENOVO/83ED/${f}") [ "qcadsp8380.mbn" "adsp_dtbs.elf" "adspr.jsn" "adsps.jsn" "adspua.jsn" "battmgr.jsn" "cdspr.jsn" ];
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} gopconsole=1 pdmsm=1 vm_compression_limit=65536 use_contiguous_hint=0";
       };
       kcArm64Sdm670Build = boardKc "sdm670" kernelArm64Sdm670Build { };
       imageExtraPackages = lib.attrValues imageExtraPackageSet;
@@ -1677,6 +1678,21 @@ let
         fw=$out/Library/Firmware/qcom
         mkdir -p $fw/sc8280xp/LENOVO/21BX
         for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn sc8280xp/LENOVO/21BX/qcvss8280.mbn; do
+          src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
+          else cp -L "$src" $fw/$f
+          fi
+        done
+        for l in LICENSE.qcom NOTICE.qcom; do
+          cp ${pkgs.linux-firmware.src}/LICENSES/$l $fw/ 2>/dev/null || cp ${pkgs.linux-firmware.src}/$l $fw/
+        done
+      '';
+      # adreno x1-85 of the yoga slim 7x: gen70500 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
+      x1eGpuFirmwareBuild = pkgs.runCommand "puredarwin-x1e-gpu-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" ]) ''
+        fw=$out/Library/Firmware/qcom
+        mkdir -p $fw/x1e80100/LENOVO/83ED
+        for f in gen70500_sqe.fw gen70500_gmu.bin x1e80100/LENOVO/83ED/qcdxkmsuc8380.mbn; do
           src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
           if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
           elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
