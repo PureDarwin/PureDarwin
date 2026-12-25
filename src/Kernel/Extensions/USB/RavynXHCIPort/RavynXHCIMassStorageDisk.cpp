@@ -41,6 +41,7 @@ OSDefineMetaClassAndStructors(RavynXHCIMassStorageDisk, IOBlockStorageDevice);
 #define SCSI_TEST_UNIT_READY  0x00
 #define SCSI_REQUEST_SENSE    0x03
 #define SCSI_INQUIRY          0x12
+#define SCSI_START_STOP_UNIT  0x1B
 #define SCSI_READ_CAPACITY10  0x25
 #define SCSI_MODE_SENSE6      0x1A
 #define SCSI_MODE_SENSE10     0x5A
@@ -261,19 +262,41 @@ RavynXHCIMassStorageDisk::scsiRequestSense(UInt8 *senseKey, UInt8 *asc, UInt8 *a
     return ok;
 }
 
+// a disk behind a USB bridge can need seconds after the port reset, an empty card reader is given up early
 bool
 RavynXHCIMassStorageDisk::waitUnitReady()
 {
-    for (int i = 0; i < 5; i++) {
-        if (scsiTestUnitReady())
+    const int kFastTries = 5;
+    uint64_t deadline;
+    int empty = 0;
+
+    clock_interval_to_deadline(15, kSecondScale, &deadline);
+    for (int i = 0; i == 0 || mach_absolute_time() < deadline; i++) {
+        if (scsiTestUnitReady()) {
+            if (i >= kFastTries)
+                XHCI_Log("usbdisk%u: ready after %d tries", fMscIndex, i + 1);
             return true;
+        }
         UInt8 key = 0, asc = 0, ascq = 0;
-        if (scsiRequestSense(&key, &asc, &ascq))
+        if (scsiRequestSense(&key, &asc, &ascq)) {
             XHCI_Log("usbdisk%u: not ready, sense key=%x asc=%02x ascq=%02x",
                      fMscIndex, key, asc, ascq);
-        IOSleep(100);
+            if (asc == 0x3a && ++empty >= kFastTries)
+                return false;
+        }
+        // some bridges only start their disk when told to
+        if (i == kFastTries)
+            scsiStartUnit();
+        IOSleep(i < kFastTries ? 100 : 500);
     }
     return false;
+}
+
+bool
+RavynXHCIMassStorageDisk::scsiStartUnit()
+{
+    UInt8 cdb[6] = { SCSI_START_STOP_UNIT, 0, 0, 0, 0x01, 0 };
+    return fParent->botTransfer(fSlotId, cdb, sizeof(cdb), 0, false, NULL, 0) == kIOReturnSuccess;
 }
 
 bool

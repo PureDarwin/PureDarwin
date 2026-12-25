@@ -110,6 +110,7 @@ private:
     bool scsiTestUnitReady();
     bool scsiRequestSense(UInt8 *senseKey, UInt8 *asc, UInt8 *ascq);
     bool waitUnitReady();
+    bool scsiStartUnit();
     bool scsiReadCapacity10();
     UInt64 maxTransferBlocks() const;
     bool scsiReadWrite10(UInt64 block, UInt32 nblks, IOMemoryDescriptor *buffer,
