@@ -426,6 +426,11 @@ ARM64_LINK_ADDR    =0xfffffe0007004000
 ARM64_KC_BASE      =0xfffffe0006000000
 endif
 
+# the msm kexts outgrow 16MB, so this board has 32MB below the kernel. Must match kcBase in nix/boards.nix
+ifneq ($(filter SC8280XP,$(CURRENT_MACHINE_CONFIG)),)
+ARM64_KC_BASE      =0xfffffe0005000000
+endif
+
 
 CFLAGS_ARM64	= -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED -DVM_KERNEL_LINK_ADDRESS=$(ARM64_KC_BASE) \
 			$(LARGE_MEMORY_DEFINE) -momit-leaf-frame-pointer -fno-strict-aliasing -D__API__=v4 -mkernel
