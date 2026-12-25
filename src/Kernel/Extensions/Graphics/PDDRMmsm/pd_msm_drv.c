@@ -63,6 +63,29 @@ static const struct pd_msm_info a690_info = {
     .funcs = &pd_msm_a6xx_funcs,
 };
 
+// the adreno x1-85 on x1e80100 (yoga slim 7x), the values linux reports [x1e80100-a7xx spec 9]
+static const struct pd_msm_info x1e80100_info = {
+    .name = "adreno x1-85",
+    .model = "Qualcomm Adreno X1-85",
+    .gpu_id = 0,
+    .chip_id = 0x0000000743050c01ull,
+    .gmem_size = 0x300000,
+    .gmem_base = 0,
+    .max_freq = 1250000000,
+    .core_clk = NULL,               // the gmu sets the gpu clock through hfi votes
+    .va_start = 0x100000000ull,
+    .va_end = 0x0001000000000000ull,
+    .kva_start = 0x0001000000000000ull,
+    .kva_end = 0x0001fffffffff000ull,
+    // the smmu banks are set up for a 36-bit output address (TCR2 PASIZE)
+    .dma_max = 0x0000000fffffffffull,
+    .uche_trap_base = 0x0001fffffffff000ull,
+    .highest_bank_bit = 17,
+    .ubwc_swizzle = 6,
+    .macrotile_mode = 1,
+    .funcs = &pd_msm_a7xx_funcs,
+};
+
 // MSM_INFO_SET_METADATA's largest blob: turnip's image metadata is a few dozen bytes
 #define PD_MSM_METADATA_MAX	(64 * 1024)
 
@@ -632,6 +655,7 @@ pd_msm_probe(struct platform_device *pdev)
 static const struct of_device_id pd_msm_match[] = {
 	{ .compatible = "qcom,adreno-306.0", .data = &a306_info },
     { .compatible = "qcom,adreno-690.0", .data = &a690_info },
+    { .compatible = "qcom,adreno-43050c01", .data = &x1e80100_info },
 	{ }
 };
 
@@ -662,6 +686,7 @@ pd_msm_init(void)
 {
 	pd_msm_gcc8916_register();
     pd_msm_gpucc8280_register();
+    pd_msm_gpucc_x1e_register();
 	return (platform_driver_register(&pd_msm_platform_driver));
 }
 module_init(pd_msm_init);

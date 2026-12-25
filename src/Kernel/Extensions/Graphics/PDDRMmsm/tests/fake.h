@@ -43,6 +43,7 @@ struct device_node {
     struct resource reg;
     bool has_reg;
     int power_fail;
+    const char *firmware_name;
 };
 
 struct device_node *fake_node(const char *name, const char *compatible);
