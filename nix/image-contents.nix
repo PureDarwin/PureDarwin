@@ -1399,7 +1399,7 @@ let
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet
           ++ map (p: if p == pd.neuswc then pd.neuswcXwayland else p) waylandDesktopPackages
           ++ gpuDefaultPackages ++ [ pdkextFiles pd.ladybird-app pd.sdl2 pd.ffmpeg ]
-          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild ]);
+          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild brcmFirmwareBuild qwxFirmwareBuild ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
@@ -1628,6 +1628,18 @@ let
         [ "$(stat -c %s $fw/runfw)" = 8192 ] || { echo "runfw is not 8 KB" >&2; exit 1; }
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.ralink-firmware.txt $fw/LICENCE.runfw.txt
       '';
+      # BCM43602 firmware for PDBroadcomFullMAC from linux-firmware. The board's NVRAM file, brcmfmac43602-pcie.txt
+      # beside it, is not in linux-firmware
+      brcmFirmwareBuild = pkgs.runCommand "puredarwin-brcm-firmware" (linuxFirmwareLicence [ "LICENCE.broadcom_bcm43xx" ]) ''
+        fw=$out/Library/Firmware/brcm
+        mkdir -p $fw
+        src=${pkgs.linux-firmware}/lib/firmware/brcm/brcmfmac43602-pcie.bin
+        if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/brcmfmac43602-pcie.bin
+        elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/brcmfmac43602-pcie.bin
+        else cp -L "$src" $fw/brcmfmac43602-pcie.bin
+        fi
+        cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.broadcom_bcm43xx $fw/LICENCE.broadcom_bcm43xx
+      '';
       # WCN6855 firmware for PDQwx from linux-firmware, under the names qwx(4) asks for
       qwxFirmwareBuild = pkgs.runCommand "puredarwin-qwx-firmware" (linuxFirmwareLicence [ "LICENSE.QualcommAtheros_ath10k" "ath11k/WCN6855/hw2.0/Notice.txt" ]) ''
         fw=$out/Library/Firmware/qwx
@@ -1711,6 +1723,7 @@ let
           rtwnFirmwareBuild
           iwnFirmwareBuild
           runFirmwareBuild
+          brcmFirmwareBuild
           qwxFirmwareBuild
           adrenoFirmwareBuild
           pd.localeData
