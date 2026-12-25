@@ -689,6 +689,7 @@ IOLogMissingRoot( OSDictionary * rootMatching )
 	OSIterator *   iter;
 	OSObject *     next;
 	unsigned int   count = 0;
+	bool           ventoy = false;
 
 	// the loader's root-matching names the partition, a boot-uuid resource is for the filesystem drivers
 	prop = IOService::getResourceService()->copyProperty( "boot-uuid" );
@@ -716,6 +717,10 @@ IOLogMissingRoot( OSDictionary * rootMatching )
 		OSObject * size    = media->copyProperty( "Size" );
 		OSObject * uuid    = media->copyProperty( "UUID" );
 		OSObject * fsUUID  = media->copyProperty( "Filesystem UUID" );
+		OSObject * hint    = media->copyProperty( "Content Hint" );
+		OSObject * partID  = media->copyProperty( "Partition ID" );
+		OSString * hintStr = OSDynamicCast( OSString, hint );
+		OSNumber * partNum = OSDynamicCast( OSNumber, partID );
 		OSString * bsdStr  = OSDynamicCast( OSString, bsd );
 		OSString * uuidStr = OSDynamicCast( OSString, uuid );
 		OSString * fsStr   = OSDynamicCast( OSString, fsUUID );
@@ -726,6 +731,13 @@ IOLogMissingRoot( OSDictionary * rootMatching )
 		    uuidStr ? uuidStr->getCStringNoCopy() : "none",
 		    fsStr ? ", filesystem " : "", fsStr ? fsStr->getCStringNoCopy() : "" );
 		count++;
+		// Ventoy keeps its own files in a 32 MB second partition, type 0xEF on MBR and named VTOYEFI on GPT
+		if (partNum && partNum->unsigned32BitValue() == 2 && sizeNum && sizeNum->unsigned64BitValue() == (32ULL << 20) &&
+		    ((hintStr && hintStr->isEqualTo( "0xEF" )) || !strcmp( media->getName(), "VTOYEFI" ))) {
+			ventoy = true;
+		}
+		OSSafeReleaseNULL(hint);
+		OSSafeReleaseNULL(partID);
 		OSSafeReleaseNULL(bsd);
 		OSSafeReleaseNULL(size);
 		OSSafeReleaseNULL(uuid);
@@ -734,6 +746,10 @@ IOLogMissingRoot( OSDictionary * rootMatching )
 	OSSafeReleaseNULL(iter);
 	if (count == 0) {
 		IOLog( "  none, no driver found a disk\n" );
+	}
+	// the firmware sees the image Ventoy started, our disk drivers only see the stick it is a file on
+	if (ventoy) {
+		IOLog( "This looks like a Ventoy stick. PureDarwin can't start from Ventoy, write the image directly to the stick.\n" );
 	}
 }
 
