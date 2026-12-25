@@ -138,11 +138,11 @@ main(int argc, char **argv)
 	VkApplicationInfo ai = { VK_STRUCTURE_TYPE_APPLICATION_INFO, 0, "pdvktri", 1, 0, 0, VK_API_VERSION_1_0 };
 	VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, 0, 0, &ai };
 	VkPhysicalDeviceProperties props;
-	VkPhysicalDevice pd;
+	VkPhysicalDevice pd, all[8];
 	VkInstance inst;
 	VkDevice dev;
 	VkQueue q;
-	uint32_t n = 1;
+	uint32_t n = 8;
 	float prio = 1;
 	int linear = argc > 1 && strcmp(argv[1], "linear") == 0;
 	const char *ppm = argc > 2 ? argv[2] : (linear ? "/var/tmp/pdvktri-linear.ppm" : "/var/tmp/pdvktri.ppm");
@@ -153,7 +153,20 @@ main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IONBF, 0);
 	printf("pdvktri: %s readback\n", linear ? "linear image" : "copy to buffer");
 	CK(vkCreateInstance(&ici, 0, &inst));
-	CK(vkEnumeratePhysicalDevices(inst, &n, &pd));
+	// a gpu goes before llvmpipe, which the loader can list first
+	VkResult er = vkEnumeratePhysicalDevices(inst, &n, all);
+	if (er != VK_SUCCESS && er != VK_INCOMPLETE) {
+		printf("pdvktri: vkEnumeratePhysicalDevices failed: %d\nFAIL\n", er);
+		return 1;
+	}
+	pd = n > 0 ? all[0] : VK_NULL_HANDLE;
+	for (uint32_t i = 0; i < n; i++) {
+		vkGetPhysicalDeviceProperties(all[i], &props);
+		if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+			pd = all[i];
+			break;
+		}
+	}
 	if (n == 0) {
 		printf("pdvktri: no physical device\nFAIL\n");
 		return 1;
@@ -302,6 +315,12 @@ main(int argc, char **argv)
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
 		    &mb, 0, 0, 0, 0);
 	} else {
+		// the render pass has no external dependency, so the copy must wait for the color writes
+		VkMemoryBarrier rb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		    VK_ACCESS_TRANSFER_READ_BIT };
+
+		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+		    1, &rb, 0, 0, 0, 0);
 		vkCmdCopyImageToBuffer(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &bic);
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, 0,
 		    0, 0);
