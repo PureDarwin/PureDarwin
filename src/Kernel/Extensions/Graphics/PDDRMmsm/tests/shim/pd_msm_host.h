@@ -36,6 +36,7 @@ typedef int64_t s64;
 static inline void *ERR_PTR(long e) { return ((void *)e); }
 static inline long PTR_ERR(const void *p) { return ((long)p); }
 static inline bool IS_ERR(const void *p) { return ((unsigned long)p >= (unsigned long)-MAX_ERRNO); }
+static inline bool IS_ERR_OR_NULL(const void *p) { return (p == NULL || IS_ERR(p)); }
 
 // every message the driver prints goes through here, shown with PD_MSM_TEST_VERBOSE=1
 int fake_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -90,13 +91,19 @@ bool of_device_is_compatible(struct device_node *np, const char *compat);
 // clocks and power domains
 struct clk {
     const char *name;
-    int enables;        // prepare_enable calls
+    int enables;        // prepare_enable calls, less disable_unprepare ones
     unsigned long rate;
     int fail;           // the error enable or set_rate returns
+    void *hw;           // when set, the three calls below run the real clock ops
+    int (*hw_on)(void *);
+    void (*hw_off)(void *);
+    int (*hw_rate)(void *, unsigned long);
 };
 struct clk_bulk_data { const char *id; struct clk *clk; };
 struct clk *of_clk_get(struct device_node *np, int index);
 int clk_prepare_enable(struct clk *c);
+void clk_disable_unprepare(struct clk *c);
+void clk_put(struct clk *c);
 int clk_set_rate(struct clk *c, unsigned long rate);
 unsigned long clk_get_rate(struct clk *c);
 int pd_power_domains_on(struct device_node *np);

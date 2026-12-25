@@ -39,7 +39,8 @@ _fbsdkpi_objects(PDDRMmsm_drm SOURCES ${core}
 
 # the driver itself, clean room from the adreno-cleanroom spec
 set(msmsrc pd_msm_drv.c pd_msm_bo.c pd_msm_gpu.c pd_msm_smmu.c pd_msm_a3xx.c pd_msm_gcc8916.c
-    pd_msm_smmu500.c pd_msm_gpucc8280.c pd_msm_a6xx.c pd_msm_a6xx_gmu.c pd_msm_fb.c pd_msm_display_dt.c
+    pd_msm_smmu500.c pd_msm_gpucc8280.c pd_msm_a6xx.c pd_msm_a6xx_gmu.c pd_msm_gpucc_x1e.c
+    pd_msm_a7xx.c pd_msm_a7xx_gmu.c pd_msm_fb.c pd_msm_display_dt.c
     sc8280xp_dpu.c sc8280xp_dpu_dt.c pd_msm_sync.c pd_msm_vm.c)
 list(TRANSFORM msmsrc PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 _fbsdkpi_objects(PDDRMmsm_msm SOURCES ${msmsrc}
