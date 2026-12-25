@@ -851,8 +851,15 @@ PDDRMPresenter::flip(OSObject *target, void *reference, IOExternalMethodArgument
 
 	if (pd_drm_console_back)
 		return kIOReturnNotReady;
-	if (pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns) != 0)
+	int error = pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns);
+	if (error != 0) {
+		static uint64_t sRefused;
+
+		if (++sRefused <= 5 || sRefused % 1000 == 0)
+			IOLog("PDDRMFramebuffer: flip to buffer %llu refused with %d, number %llu\n",
+				args->scalarInput[0], error, sRefused);
 		return kIOReturnError;
+	}
 	// a panic draws into the buffer this flip put on screen
 	((PDDRMPresenter *)target)->fFramebuffer->panicConsoleShow((int)args->scalarInput[0]);
 	// a sign of life: the first flips, then one line per thousand
