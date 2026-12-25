@@ -461,3 +461,9 @@ void *CGLPDPresentDrawable(CGLContextObj context)
     (void)context;
     return NULL;
 }
+
+// there are no dma-bufs here, so no surface is such a frame
+int CGLPDGetSurfaceDMABuf(void *surface, int *fd, int *stride, int *offset, unsigned *fourcc, unsigned long long *modifier)
+{
+    return 0;
+}

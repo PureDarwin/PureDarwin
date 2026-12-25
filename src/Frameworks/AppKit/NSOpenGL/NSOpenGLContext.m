@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
 #import <QuartzCore/CALayer.h>
+#import <QuartzCore/CATransform3D.h>
 #import <AppKit/NSWindow-Private.h>
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
@@ -24,6 +25,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // OpenGL.framework: swaps a view's pbuffer pair and names the shown one with an IOSurface
 extern void *CGLPDPresentDrawable(CGLContextObj context);
+// whether a surface is such a frame
+extern int CGLPDGetSurfaceDMABuf(void *surface,int *fd,int *stride,int *offset,unsigned *fourcc,unsigned long long *modifier);
 // what CGLFlushDrawable shows a frame with, programs also call that without going through flushBuffer
 extern void CGLPDSetPresenter(CGLContextObj context,void (*present)(void *info),void *info);
 
@@ -344,6 +347,18 @@ static void _setLayerContents(NSView *view,CALayer *layer,CFTypeRef contents) {
     [layer release];
     [view release];
    });
+}
+
+// whether nothing behind the layer shows through: a presented frame is stored without alpha and fills its layer
+BOOL _NSOpenGLFrameCoversLayer(CALayer *layer) {
+   int                fd,stride,offset;
+   unsigned           fourcc;
+   unsigned long long modifier;
+
+   if([layer contents]==nil || !CGLPDGetSurfaceDMABuf((void *)[layer contents],&fd,&stride,&offset,&fourcc,&modifier))
+    return NO;
+   return ![layer isHidden] && [layer opacity]>=1 && [layer cornerRadius]==0 && [layer mask]==nil
+     && [[layer contentsGravity] isEqualToString:kCAGravityResize] && CATransform3DIsIdentity([layer transform]);
 }
 
 // the view's own drawing must not replace the frame in the layer

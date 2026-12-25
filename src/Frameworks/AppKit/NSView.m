@@ -1871,13 +1871,20 @@ static void clearRectsBeingRedrawn(NSView *self);
    }
 }
 
+// NSOpenGLContext.m
+extern BOOL _NSOpenGLFrameCoversLayer(CALayer *layer);
+
 // only the layer tree changed, so recomposite it with what the views drew. What is behind comes first, a layer can be
 // clear where it was not before, also one that says it is opaque (Qt's are)
 -(void)layerContextNeedsDisplay:(CALayerContext *)context {
    if(![self canDraw])
     return;
    NSWindow *window=[self window];
-   NSView *root=[self opaqueAncestor];
+   NSRect inWindow=[self convertRect:[self bounds] toView:nil];
+   // a game's frame hides all of what is behind it, drawing that first costs a small GPU one more full pass per frame.
+   // On half a pixel the edges would mix with it
+   BOOL covers=NSEqualRects(inWindow,NSIntegralRect(inWindow)) && _NSOpenGLFrameCoversLayer(_layer);
+   NSView *root=covers ? self : [self opaqueAncestor];
 
    if(root==nil)
     root=self;
