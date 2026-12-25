@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 #define kInterval 2
+#define kLog "/var/log/dmesg-boot."
+#define kPrev "/var/log/dmesg-prev."
 
 static int log_save_disabled(void)
 {
@@ -63,6 +65,8 @@ int main(void)
     char *buf, *last;
     size_t lastlen = 0;
     unsigned n = 0;
+    char head[64];
+    size_t headlen = 0;
 
     if (log_save_disabled())
         return 0;
@@ -75,13 +79,25 @@ int main(void)
     if (buf == NULL || last == NULL)
         return 1;
 
+    // the boot before this one may be the one that crashed
+    rename(kLog "0.txt", kPrev "0.txt");
+    rename(kLog "1.txt", kPrev "1.txt");
+    rename(kLog "start.txt", kPrev "start.txt");
+
     for (;;) {
         int got = proc_kmsgbuf(buf, (uint32_t)size);
         size_t len = got > 0 ? squeeze(buf, (size_t)got) : 0;
 
         if (len != 0 && (len != lastlen || memcmp(buf, last, len) != 0)) {
             // two copies taken in turn, a power-off in the middle of a write still leaves the other one whole
-            save(n++ % 2 ? "/var/log/dmesg-boot.1.txt" : "/var/log/dmesg-boot.0.txt", buf, len);
+            save(n++ % 2 ? kLog "1.txt" : kLog "0.txt", buf, len);
+            // the start of the log, kept from the moment newer lines push it out of the ring
+            if (headlen == 0 && len >= sizeof(head)) {
+                memcpy(head, buf, sizeof(head));
+                headlen = sizeof(head);
+            }
+            if (headlen != 0 && len >= headlen && memcmp(buf, head, headlen) == 0)
+                save(kLog "start.txt", buf, len);
             memcpy(last, buf, len);
             lastlen = len;
         }
