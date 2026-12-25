@@ -200,7 +200,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	if (error)
 		goto fail;
 	if (emp->em_feature_incompat & ~EXT4_INCOMPAT_SUPPORTED) {
-		E4LOG("unsupported incompat features 0x%x, not mounting",
+		E4MSG("unsupported incompat features 0x%x, not mounting",
 		    emp->em_feature_incompat & ~EXT4_INCOMPAT_SUPPORTED);
 		error = ENOTSUP;
 		goto fail;
@@ -238,7 +238,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	ext4_flush_probe(emp);
 	error = ext4_jnl_mount(emp);
 	if (error) {
-		E4LOG("journal mount/replay failed: %d", error);
+		E4MSG("journal mount/replay failed: %d", error);
 		goto fail;
 	}
 	// the conversion has to be atomic with the inode, and cluster I/O works in pages: without a
@@ -298,6 +298,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	return 0;
 
 fail:
+	E4MSG("can't mount dev 0x%x: %d", emp->em_dev, error);
 	ext4_data_unmount(emp);
 	if (emp->em_fs_lock)
 		IORecursiveLockFree((IORecursiveLock *)emp->em_fs_lock);

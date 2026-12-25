@@ -235,7 +235,7 @@ ext4_read_super(struct ext4mount *emp)
 	error = buf_meta_bread(emp->em_devvp, (daddr64_t)0, 2048, NOCRED, &bp);
 	if (error) {
 		if (bp) buf_brelse(bp);
-		E4LOG("superblock read failed: %d", error);
+		E4MSG("superblock read failed: %d", error);
 		return error;
 	}
 
@@ -245,7 +245,7 @@ ext4_read_super(struct ext4mount *emp)
 	buf_brelse(bp);
 
 	if (le16(sb->s_magic) != EXT4_SUPER_MAGIC) {
-		E4LOG("bad magic 0x%x", le16(sb->s_magic));
+		E4MSG("bad magic 0x%x", le16(sb->s_magic));
 		return EINVAL;
 	}
 
@@ -275,7 +275,7 @@ ext4_read_super(struct ext4mount *emp)
 	emp->em_inodes_count = le32(sb->s_inodes_count);
 
 	if (emp->em_blocks_per_group == 0) {
-		E4LOG("zero blocks_per_group");
+		E4MSG("zero blocks_per_group");
 		return EINVAL;
 	}
 	emp->em_groups_count = (uint32_t)

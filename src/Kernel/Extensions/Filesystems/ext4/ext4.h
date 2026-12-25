@@ -600,5 +600,7 @@ extern struct vfsops ext4_vfsops;
 /* logging */
 extern void kprintf(const char *fmt, ...);
 #define E4LOG(fmt, ...) kprintf("ext4: " fmt "\n", ##__VA_ARGS__)
+// on the screen too, for what keeps a disk from mounting: few machines have a serial port
+#define E4MSG(fmt, ...) printf("ext4: " fmt "\n", ##__VA_ARGS__)
 
 #endif /* _EXT4_H_ */

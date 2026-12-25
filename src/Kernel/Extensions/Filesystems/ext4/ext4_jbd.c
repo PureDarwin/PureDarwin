@@ -783,14 +783,14 @@ ext4_jnl_mount(struct ext4mount *emp)
 
 	error = ext4_read_inode(emp, jnl_ino, &j->j_inode);
 	if (error) {
-		E4LOG("journal inode %u unreadable: %d", jnl_ino, error);
+		E4MSG("journal inode %u unreadable: %d", jnl_ino, error);
 		goto fail;
 	}
 	jsize = le32(j->j_inode.i_size_lo) |
 	    ((uint64_t)le32(j->j_inode.i_size_high) << 32);
 	j->j_maxlen = (uint32_t)(jsize / emp->em_blocksize);
 	if (j->j_maxlen < 8) {
-		E4LOG("journal too small (%u blocks)", j->j_maxlen);
+		E4MSG("journal too small (%u blocks)", j->j_maxlen);
 		error = EINVAL;
 		goto fail;
 	}
@@ -806,7 +806,7 @@ ext4_jnl_mount(struct ext4mount *emp)
 		uint64_t pblk = 0;
 		error = ext4_bmap(emp, jnl_ino, &j->j_inode, i, &pblk);
 		if (error || pblk == 0) {
-			E4LOG("journal lblk %u unmapped (err %d)", i, error);
+			E4MSG("journal lblk %u unmapped (err %d)", i, error);
 			error = error ? error : EIO;
 			goto fail;
 		}
@@ -827,13 +827,13 @@ ext4_jnl_mount(struct ext4mount *emp)
 	if (be32(jsb->s_header.h_magic) != JBD2_MAGIC ||
 	    (be32(jsb->s_header.h_blocktype) != JBD2_SUPERBLOCK_V1 &&
 	     be32(jsb->s_header.h_blocktype) != JBD2_SUPERBLOCK_V2)) {
-		E4LOG("bad journal superblock (magic 0x%x type %u)",
+		E4MSG("bad journal superblock (magic 0x%x type %u)",
 		    be32(jsb->s_header.h_magic), be32(jsb->s_header.h_blocktype));
 		error = EINVAL;
 		goto fail;
 	}
 	if (be32(jsb->s_blocksize) != emp->em_blocksize) {
-		E4LOG("journal blocksize %u != fs blocksize %u",
+		E4MSG("journal blocksize %u != fs blocksize %u",
 		    be32(jsb->s_blocksize), emp->em_blocksize);
 		error = EINVAL;
 		goto fail;
@@ -851,7 +851,7 @@ ext4_jnl_mount(struct ext4mount *emp)
 	j->j_csum_seed = ext4_crc32c(~0u, jsb->s_uuid, sizeof(jsb->s_uuid));
 
 	if (j->j_features & JBD2_FEATURE_INCOMPAT_FAST_COMMIT) {
-		E4LOG("journal has fast-commit blocks; not supported");
+		E4MSG("journal has fast-commit blocks; not supported");
 		error = EINVAL;
 		goto fail;
 	}
@@ -862,13 +862,13 @@ ext4_jnl_mount(struct ext4mount *emp)
 
 	j->j_errno = be32(jsb->s_errno);
 	if (be32(jsb->s_start) != 0) {
-		E4LOG("journal dirty (start=%u seq=%u): replaying",
+		E4MSG("journal dirty (start=%u seq=%u): replaying",
 		    be32(jsb->s_start), j->j_sequence);
 		emp->em_jnl = j;   /* replay uses e4j_* helpers */
 		error = e4j_replay(emp, j, be32(jsb->s_start), j->j_sequence);
 		emp->em_jnl = NULL;
 		if (error) {
-			E4LOG("journal replay failed: %d", error);
+			E4MSG("journal replay failed: %d", error);
 			goto fail;
 		}
 		// the superblock read before replay is stale: counts and the orphan list head come from the replayed one
