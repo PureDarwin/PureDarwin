@@ -11,7 +11,7 @@ This spec describes behaviour and values. It contains no driver code. It contain
 
 Every value cites its source with one of these tags:
 
-- [OBS <run> <capture> <time>] is a black-box capture on methuss, described in section 11. <run> is stock, run1, run2, run3, run4, run5, run6, run7 or run8. <time> is the trace timestamp in seconds (trace_clock mono) of that boot. Register names come from the Mesa XML, applied by address. The Linux symbol names in the raw traces were removed on methuss before anything was copied or read.
+- [OBS <run> <capture> <time>] is a black-box capture on methuss, described in section 11. <run> is stock, run1, run2, run3, run4, run5, run6, run7, run8, run9 or run10. <time> is the trace timestamp in seconds (trace_clock mono) of that boot. Register names come from the Mesa XML, applied by address. The Linux symbol names in the raw traces were removed on methuss before anything was copied or read.
 - [DEV] is Mesa's src/freedreno/common/freedreno_devices.py (MIT).
 - [XML a6xx.xml], [XML a6xx_gmu.xml] and [XML pm4] are the freedreno register database in Mesa's src/freedreno/registers/adreno/ (MIT), Mesa commit f725b21c8d5c. Names are those of the A7XX variant. [XML pm4] is adreno_pm4.xml.
 - [CRASHDEC] is Mesa's src/freedreno/decode/crashdec*.c (MIT). crashdec-hfi.c holds the HFI table, queue and message layouts that Mesa knows.
@@ -834,7 +834,8 @@ TTBR1 window, offsets from 0x0001000000000000:
     0x1086000  0x1000    read-only    ring 3 SMMU info record (starts 0x241350d5, then 0xdecafbad at +0x10)
     0x1087000  0x1000    read-only    the kernel amble buffer (7.3)
     0x1088000  0x13000   read-only    SQE (7.1)
-    0x109b000  0x3000    read-write   CP_RB_RPTR_ADDR shadow, one word per ring (ring 2 at +0x8)
+    0x109b000  0x1000    read-write   CP_RB_RPTR_ADDR shadow, one word per ring (ring 2 at +0x8)
+    0x109c000  0x2000    read-write   the power-up register list, the CP_ME_INIT bit 6 target (7.3.1)
     0x109e000            crash dump script (10.2), mapped later
 
 Ring size 32 KB: CP_RB_CNTL = 0x20c [OBS run1 cold], and the devcoredump reports size 32768 for each ring [OBS run2 devcore.txt]. Fences start at 0xffffff00 and count up [OBS run2 devcore.txt, ramwords.txt memptrs].
@@ -851,12 +852,14 @@ Ring 0 after a start, 36 words, written in three steps (CP_RB_WPTR = 0xa, 0xc, 0
                             -- CP_RB_WPTR = 0xc
     CP_SET_PROTECTED_MODE   0
     CP_SET_PSEUDO_REG       (SMMU_INFO, 0, 0), (NON_SECURE_SAVE_ADDR, 0x0001000000023000),
-                            then words 7 to 10 removed by the firmware filter, then 0, 0
+                            (NON_PRIV_SAVE_ADDR, 0), (COUNTER, 0) [OBS run9 ring0.txt]
     CP_SET_AMBLE            0x0001000001087000, 0x0030000b  (KMD_AMBLE_TYPE, 11 words)
     CP_CONTEXT_SWITCH_YIELD 0, 0, 1, 0
                             -- CP_RB_WPTR = 0x24
 
-The ME_INIT mask is 0x14b (bits 0, 1, 3, 6, 8) and is followed by one word per set bit, with bit 6 taking a 64-bit address (0x000100000109c000 here, 0x000100000001d000 in run3). In both runs the address is inside the read-write buffer that holds the CP_RB_RPTR_ADDR shadow, 0x1000 bytes after its start, and at most 0x2000 bytes remain in that buffer after it [OBS run1 cold kernelmap.txt, OBS run3 kernelmap.txt, CALC]. Size the target as 0x2000 bytes, read-write. The meaning of each word is not in the allowed sources (12, item 8). The removed pseudo register words are most likely the SECURE_SAVE_ADDR entry and the NON_PRIV_SAVE_ADDR id, by the pseudo_reg enum [XML pm4], with values unknown (12, item 8).
+The ME_INIT mask is 0x14b (bits 0, 1, 3, 6, 8) and is followed by one word per set bit, with bit 6 taking a 64-bit address (0x000100000109c000 here, 0x000100000001d000 in run3). In both runs the address is 0x1000 bytes after the CP_RB_RPTR_ADDR shadow, in the same page table run [OBS run1 cold kernelmap.txt, OBS run3 kernelmap.txt]. The debugfs gem list shows two buffers there: "shadow" (4096 bytes at 0x000100000109b000) and "pwrup_reglist" (8192 bytes at 0x000100000109c000) [OBS run9 gem.txt]. The bit 6 target is a power-up register list, 0x2000 bytes, read-write. Its layout is in 7.3.1. The other ME_INIT words are not in the allowed sources (12, item 8).
+
+The four pseudo register words that the old filter removed in run2 are (NON_PRIV_SAVE_ADDR, 0) and the COUNTER id, by the pseudo_reg enum [XML pm4, OBS run9 ring0.txt, ring2.txt]. The words are 3, 0, 0, 4. That run of four also occurs in a firmware file, so the old filter removed it. The allow-list filter kept it by shape (all four values are below 0x100), and the words were checked by hand. Ring 2 has the same CP_SET_PSEUDO_REG with NON_SECURE_SAVE_ADDR 0x0001000000855000 (the ring 2 preemption record) at each submission [OBS run9 ring2.txt].
 
 The amble buffer holds [OBS run2 ramwords.txt amble]:
 
@@ -868,6 +871,73 @@ After CP_RB_WPTR = 0x24 the host reads GMU_AHB_FENCE_STATUS, GPU_GMU_AO_GPU_CX_B
 Rings 1 to 3 are not started with packets. The host reaches them by preemption (7.5).
 
 With preemption off, the ring start is only CP_THREAD_CONTROL, CP_ME_INIT and CP_SET_SECURE_MODE (7.8). CP_SET_PROTECTED_MODE 0, CP_SET_PSEUDO_REG, CP_SET_AMBLE and CP_CONTEXT_SWITCH_YIELD belong to the preemption setup, and Linux left all four out in that mode [OBS run3 ringread.txt]. A first driver does not need the removed pseudo register words.
+
+7.3.1 The power-up register list (CP_ME_INIT bit 6) [OBS run9 reglist-*.txt, gem.txt, devcore.txt, XML a6xx.xml, XML adreno_common.xml]
+
+The CP_ME_INIT bit 6 address points to this list. run9 read the 0x2000 bytes six times through the TTBR1 walk: after boot with the GPU suspended, after a suspend and a resume by a submission, with the GPU held on, after GX collapsed and came back, at the end, and after a hang recovery. All six reads were the same. No word was in a firmware run (0 hits, 0 kept by shape). Only words 0 to 157 (0x278 bytes) are used. The rest is 0.
+
+Layout, in 32-bit words:
+
+    word 0       0
+    word 1       0
+    word 2       1
+    word 3       0x0002103a: bits 7:0 = 58 (pairs in part A), bits 15:8 = 16 (pairs in part B),
+                 bits 23:16 = 2 (triplets in part C) [CALC, the counts match the data]
+    words 4..119    part A: 58 pairs (register word offset, value)
+    words 120..151  part B: 16 pairs (register word offset, value)
+    words 152..157  part C: 2 triplets (aperture, register word offset, value)
+
+Part A:
+
+    0xb608..0xb60c  TPL1_BICUBIC_WEIGHTS_TABLE[0..4]  0, 0x3fe05ff4, 0x3fa0ebee, 0x3f5193ed, 0x3f0243f0
+    0x0500          RBBM_PERFCTR_CNTL                 0x00000001
+    0xb604          TPL1_NC_MODE_CNTL                 0x00000010
+    0xae02          SP_NC_MODE_CNTL                   0x00000420
+    0x0843          CP_DBG_ECO_CNTL                   0x00000000
+    0x084f          CP_PROTECT_CNTL                   0x0000000b
+    0x0850..0x087f  CP_PROTECT[0..31] and words 0x870 to 0x87f, 48 pairs, the values of 7.6
+                    (0x87d and 0x87e are in the list with value 0)
+
+Part B:
+
+    0x0e09, 0x0e0a  UCHE_TRAP_BASE, _HI               0xfffff000, 0x0001ffff
+    0x0e07, 0x0e08  UCHE_WRITE_THRU_BASE, _HI         0xfffff000, 0x0001ffff
+    0x0e0b, 0x0e0c  UCHE_GMEM_RANGE_MIN, _HI          0x01000000, 0
+    0x0e0d, 0x0e0e  UCHE_GMEM_RANGE_MAX, _HI          0x012ff000, 0
+    0x0e17          UCHE_CACHE_WAYS                   0x00800000
+    0x0e01          UCHE_MODE_CNTL                    0x00000000
+    0x8e08          RB_NC_MODE_CNTL                   0x00000c10
+    0x8e28          RB_CMP_DBG_ECO_CNTL               0x00004800
+    0x8e50          RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE_ENABLE  0x00000001
+    0x0e3a          UCHE_GBIF_GX_CONFIG               0x010240e0
+    0x0e19          UCHE_CLIENT_PF                    0x00000081
+    0xb602          TPL1_DBG_ECO_CNTL1                0x00000000
+
+Part C:
+
+    0x00001000  0x8602 GRAS_NC_MODE_CNTL  0
+    0x00002000  0x8602 GRAS_NC_MODE_CNTL  0
+
+The first triplet word has the CP_APERTURE_CNTL_HOST layout: PIPE (bits 13:12) is 1 (PIPE_BR) and then 2 (PIPE_BV) [XML a6xx.xml a7xx_aperture_cntl, XML adreno_common.xml adreno_pipe]. These are the two GRAS writes of 7.6, made once per pipe.
+
+The values are those of 7.6. UCHE_GMEM_RANGE_MAX holds 0x012ff000, the read-back value, and not the written 0x012fffff. So the values were read back from the registers after the init list [OBS run1 cold, CALC]. CP_DBG_ECO_CNTL and TPL1_DBG_ECO_CNTL1 are in the list with 0 but are not in the 7.6 write list. The HWCG table, RBBM_CLOCK_CNTL, UCHE_CMDQ_CONFIG, CP_APRIV_CNTL, RBBM_NC_MODE_CNTL, RBBM_INTERFACE_HANG_INT_CNTL and RBBM_INT_0_MASK are not in the list.
+
+Use while GX collapses [OBS run9 gx.txt, b194059 devcore.txt]. With the GPU held on (power/control = on, runtime status active), the GX GDSC (gpucc+0x905c) read 0x00222801 (off) at each of three samples over 3 s. So the GMU had collapsed GX with no host resume. A submission then woke GX (0xf8222800 after it), and its devcoredump showed the registers of the list at their init values: RB_NC_MODE_CNTL 0xc10, SP_NC_MODE_CNTL 0x420, TPL1_NC_MODE_CNTL 0x10, UCHE_TRAP_BASE 0x0001fffffffff000, UCHE_GMEM_RANGE_MAX 0x012ff000, UCHE_CACHE_WAYS 0x00800000, UCHE_GBIF_GX_CONFIG 0x010240e0, CP_PROTECT[0] 0x13fc0000, CP_PROTECT_CNTL 0xb. Registers outside the list also held their init values: RBBM_CLOCK_CNTL 0x8aa8aa82, RBBM_CLOCK_CNTL_SP0 0x02222222, RBBM_CLOCK_CNTL_TP0 0x22222220, UCHE_CMDQ_CONFIG 0x6690e, CP_APRIV_CNTL 0x6f. What restores those after a GX collapse was not observed. The stock kernel has no rwmmio events, so run9 has no trace of host writes at the GX power up. The list did not change at any read, so the host does not rewrite it at a resume. At a runtime resume the host writes all of 7.6 again (7.6, OBS run2).
+
+GX GDSC values for comparison: 0x0022f801 in a boot where msm never ran [OBS run8 pre.txt], 0x00222801 off and 0xf8222800 on after the GMU has run [OBS run9]. 4.3 shows no host write to gpucc+0x905c.
+
+No ring packet other than CP_ME_INIT names this buffer. Ring 0 (256 words) holds the address once, in CP_ME_INIT. Ring 2 (1024 words) does not hold it [OBS run9 ring0.txt, ring2.txt].
+
+The list a driver must give CP_ME_INIT bit 6, little-endian 32-bit words in a 0x2000-byte zeroed buffer mapped read-write in TTBR1:
+
+    word 0  0
+    word 1  0
+    word 2  1
+    word 3  (C << 16) | (B << 8) | A
+    then A pairs (offset, value), then B pairs (offset, value), then C triplets
+    (CP_APERTURE_CNTL_HOST value, offset, value). Offsets are register word offsets.
+
+Make the values the register values after the 7.6 init list, read back. For this GPU, A = 58, B = 16, C = 2, with the registers and order above. Which registers must be in part A and which in part B is not in the allowed sources. Linux puts the TPL1, SP, CP_DBG_ECO and CP_PROTECT registers in A, and the UCHE, RB and TPL1_DBG_ECO registers in B. Copy the order and the split.
 
 7.4 One submission [OBS run2 ramwords.txt ring2, rd, devcore.txt, msmsub.txt]
 
@@ -1124,6 +1194,21 @@ It has no CP_WAIT_TIMESTAMP, CP_RESET_CONTEXT_STATE, LRZ flush or CP_SMMU_TABLE_
 
 Untested in this mode: the ring wrap, and a submission without CP_SMMU_TABLE_UPDATE from a kernel-only context.
 
+7.8.1 pdvktri on Linux: lost 16x4 blocks [OBS run10 results.txt, results-b.txt, blocks.txt]
+
+run10 built pdvktri (src/Tools/pdvktri/pdvktri.c) for Linux and ran it on turnip from nixpkgs Mesa 26.3.1, with the stock msm. PureDarwin uses Mesa 26.1.6. The correct image has 1352 covered pixels, the same as the "linux" value in pdvktri. In the results its md5 starts with 1d3b1a23a603. Each output was compared with it in 16x4 blocks (blocks.py).
+
+    case                                          runs  correct  lost blocks
+    default, GPU runtime suspended before each      100        2           98
+    TU_DEBUG=sysmem, GPU suspended before each       50        0           50
+    default, two other pdvktri loops in parallel     50       42            8
+    with a barrier (below), suspended before each   100      100            0
+    (50 default and 50 TU_DEBUG=sysmem)
+
+In every failure the wrong pixels are only clear colour, and each affected 16x4 block is lost as a whole. The image is 4 blocks wide and 16 blocks high. A failure lost 1 to 32 blocks, median 11, and the blocks are in the triangle's rows. pdvktri's own check passed one sysmem run (sysmem-36) that lost one block with one triangle pixel in it. So pdvktri's check alone can miss a small loss. Linux shows the same 16x4 block loss as PureDarwin, at a higher rate when the GPU comes out of runtime suspend before each run. The GPU frequency at the failures was 687 MHz or 1250 MHz. In the parallel load case it was 300 MHz [OBS run10 results.txt, trans_stat.txt].
+
+Cause in the test [CALC, Vulkan specification]. pdvktri records the render pass, then vkCmdCopyImageToBuffer, with no barrier between them and no subpass dependency to VK_SUBPASS_EXTERNAL. The implicit external dependency at the end of a render pass has dstStageMask BOTTOM_OF_PIPE and dstAccessMask 0. So the copy is not ordered after the color attachment writes. The scratch copy pdvktri-barrier.c adds one vkCmdPipelineBarrier before the copy: COLOR_ATTACHMENT_OUTPUT to TRANSFER, COLOR_ATTACHMENT_WRITE to TRANSFER_READ. With it, all 100 runs were correct, in both modes. The linear mode already has a barrier from COLOR_ATTACHMENT_WRITE, and it passes on PureDarwin. The PureDarwin results with TU_DEBUG=flushall and syncdraw (0 failures) fit this. So a PureDarwin failure of the copy mode is not a kernel driver fault. Fix the test, then run it again on PureDarwin.
+
 8. Firmware and secure calls [WHENCE, DT, OBSD, OBS]
 
 8.1 Files [WHENCE, OBS stock]
@@ -1240,6 +1325,8 @@ Test equipment: methuss, Lenovo Yoga Slim 7x 83ED, NixOS, Linux 7.3.8 built with
 - run7 (24 December, boot at 11:31, mmio kernel, one-shot entry with trace_event=rpmh:rpmh_send_msg,rpmh:rpmh_tx_done and trace_buf_size=16M added, removed afterwards): every rpmh event from 0.10 s to 45 s, no overruns, the live DT of the apps RSC, cmd-db, the first 0x800 bytes of the cmd-db region and the drv-2 TCS words. msm was not loaded. Raw captures are in obs7/.
 - run6 (24 December, boot at 11:13, mmio kernel, one-shot entry, removed afterwards): gpucc 0x5000 to 0x9ffc before the first msm load of the boot, then a traced `modprobe msm`, and the same words suspended and held on. Raw captures are in obs6/.
 - run8 (24 December, boot at 11:58, mmio kernel, one-shot entry with clk_ignore_unused and pd_ignore_unused added, removed afterwards): the SMMU power/control set to on, x1e-regdump of gcc, gpucc and the apps RSC, then a /dev/mem write tool that did the PureDarwin GMU power up (4.10). It could write only the registers of 4.3, 4.4 and 5.2 steps 1 and 2, the RSCC and PDC words of 5.2, and the TCM windows. It read the GMU firmware file at run time. Progress went over ssh, line by line, into run8.txt. Raw captures are in obs8/.
+- run9 (24 December, boot at 19:33, stock kernel and stock boot entry, graphical target with msm loaded at boot, no boot entry change): the SMMU power/control set to on, CB0_TTBR1 (smmu+0x20028) read through the kernel ioremap of the SMMU with bpftrace, then the CP_ME_INIT bit 6 buffer, ring 0 and ring 2 read from RAM through the TTBR1 walk and the allow-list filter. The buffer was read at six points (7.3.1). The GX GDSC was sampled through the gpucc ioremap with the GPU held on, then one `msmsub hang`, and its devcoredump went through strip-ucode (4 blocks removed). Before the first read the GPU had already started and suspended many times for the desktop. A read at the first GPU start needs a boot with msm not loaded, so a boot entry change, and was not done. Caution: the SMMU power/control was still on during the hang recovery. The recovery reported that CX did not collapse, and the hang IB ran on and faulted (about 28000 faults per second) until a second recovery, started by a normal msmsub about 225 s later, cleared it. Set the SMMU power/control back to auto before a forced hang. Raw captures are in ~/.local/share/puredarwin-yoga/gpu-captures/run9.
+- run10 (24 December, boot at 20:11, stock kernel and stock boot entry, no boot entry change): pdvktri built in /root/pd-yoga-gpu-tools/run10 with nixpkgs glslang, gcc, vulkan-headers and vulkan-loader 1.4.363, run on freedreno_icd (Mesa 26.3.1). There were 200 runs of the unchanged test and 100 of the barrier copy (7.8.1). No rd capture was made, because the loss reproduced on Linux. Raw captures, all ppm files included, are in ~/.local/share/puredarwin-yoga/gpu-captures/run10.
 
 Raw captures are kept outside the tree in ~/.local/share/puredarwin-yoga/gpu-captures/run1, run2, run3 and run4. The dmesg copies were stripped of Linux function names.
 
@@ -1257,7 +1344,7 @@ tools/x1e-capture/x1e-regdump.c dumps any other window word by word through /dev
 5.  Names and fields of HFI messages 7 (ACD) and 11. Capture: a boot with ACD off in the DT, to see which words change.
 6.  Why Linux polled GPU_GMU_CX_GMU_RPMH_POWER_STATE for about 650 ms at 108.1 in run1 and then used the forced shutdown. Capture: a trace of the same window with the poll address kept and a larger buffer on cpu0.
 7.  The SMMU writes to smmu+0x6008/0x600c (0x8_c8b46000) when a process table is installed, the CB0_ACTLR bit 5 change, and the sCR0 and TCR2 read-back differences. Capture: read IDR and implementation registers before and after, and check if a hypervisor owns stage 2.
-8.  CP_ME_INIT word meanings, and the four CP_SET_PSEUDO_REG words removed by the old filter in preemption mode. The allow-list filter (section 11) was used in run3, where the ring has no CP_SET_PSEUDO_REG, so those four words are still unknown. A one-ring driver does not need them (7.3, 7.8). Capture: a ring 0 read through the allow-list filter in a boot with preemption on.
+8.  CP_ME_INIT word meanings other than bit 6. Bit 6 is closed by run9: its target is the power-up register list of 7.3.1 (header, counts, pairs and triplets). Still open: the meaning of header words 0 to 2 (0, 0, 1), why part A and part B are separate lists, and the meaning of the other ME_INIT words. The four CP_SET_PSEUDO_REG words are closed by run9: (NON_PRIV_SAVE_ADDR, 0) and the COUNTER id (7.3). Also open: what restores registers that are not in the list (the HWCG table, UCHE_CMDQ_CONFIG, CP_APRIV_CNTL) after a GX collapse (7.3.1). Capture: an mmio-kernel boot with rwmmio events and the GPU held on across a GX collapse, to see if the host or the GMU writes them.
 9.  Preemption record layout: where the ring write pointer and read pointer go for rings 1 to 3. Capture: read the ring 2 record at 0x0001000000855000 before and after one submission and compare.
 10. The name of secure call 0x42000c1b. Capture: none from Linux. Check the allowed sources for service 0xc.
 11. The x1e-capture register list holds what Linux wrote in run1. Registers that Linux only reads, such as GMU_CM3_FW_BUSY and the AO status registers, are not all in the list.

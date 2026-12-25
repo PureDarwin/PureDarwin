@@ -88,6 +88,9 @@ static struct {
     struct pd_msm_bo *bos[4];
     int nbos;
     int mem_writes;
+    // the power-up register list as the cp sees it at the first CP_RB_WPTR, the CP_ME_INIT kick
+    u32 reglist_at_kick[160];
+    bool reglist_seen;
 } F;
 
 // the secure monitor: every call recorded, answers from fake_smc_handler or plain success
@@ -326,6 +329,11 @@ gpu_write_hook(struct fake_win *w, u32 off, u32 v)
     F.last_gpu_write = off;
     // the cp: a write the fence lets through moves the read pointer shadow up to it
     if (off == GW(A7XX_CP_RB_WPTR)) {
+        if (st() != NULL && st()->reglist != NULL && !F.reglist_seen) {
+            for (int i = 0; i < (int)nitems(F.reglist_at_kick); i++)
+                F.reglist_at_kick[i] = bo_words(st()->reglist)[i];
+            F.reglist_seen = true;
+        }
         if (st() != NULL && !st()->ahb_fence_lock.held)
             F.fence_unlocked++;
         // a write with gx off before the gmu owns the power is a driver fault
@@ -971,7 +979,8 @@ TEST(stage_1_stops_after_gx_up)
     CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_SECVID_TSB_CNTL)), -1);
     CHECK_EQ(find_any(WIN_GPU, GW(A7XX_CP_SQE_CNTL)), -1);
     CHECK_EQ(fake_nsmc, 0);
-    CHECK(F.mdev.gpu.ring == NULL && st()->sqe == NULL && st()->shadow == NULL);
+    CHECK(F.mdev.gpu.ring == NULL && st()->sqe == NULL && st()->shadow == NULL &&
+        st()->reglist == NULL);
 
     // stage 1 needs only the gmu file
     soc_bare();
@@ -1445,7 +1454,7 @@ TEST(ring_start_packets_in_order)
     a7xx_init(&F.mdev);
     CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
 
-    u64 me = st()->shadow->iova + 0x1000;
+    u64 me = st()->reglist->iova;
     const u32 want[12] = { 0x70970001, 0x08000000, 0x70c80007, 0x0000014b, 0x00000003,
         0x20000000, 0x00000002, (u32)me, (u32)(me >> 32), 0x80000000, 0x70e60001, 0 };
     volatile u32 *ring = (volatile u32 *)F.mdev.gpu.ring->cpu;
@@ -1684,6 +1693,89 @@ TEST(missing_sqe_powers_off)
     CHECK_EQ(clocks_on(), 0);
 }
 
+// spec 7.3.1, word for word
+static const u32 sReglist[158] = {
+    0, 0, 1, 0x0002103a,
+    // part A
+    0xb608, 0, 0xb609, 0x3fe05ff4, 0xb60a, 0x3fa0ebee, 0xb60b, 0x3f5193ed, 0xb60c, 0x3f0243f0,
+    0x0500, 0x00000001, 0xb604, 0x00000010, 0xae02, 0x00000420, 0x0843, 0, 0x084f, 0x0000000b,
+    0x850, 0x13fc0000, 0x851, 0x0160050b, 0x852, 0x8000050e, 0x853, 0x80000510,
+    0x854, 0x80000534, 0x855, 0x027405fb, 0x856, 0x87a40699, 0x857, 0x802008a0,
+    0x858, 0x809008ab, 0x859, 0x800408de, 0x85a, 0x052c08e7, 0x85b, 0x81340900,
+    0x85c, 0x82c8098d, 0x85d, 0x86f80a41, 0x85e, 0x80040df0, 0x85f, 0x80000e01,
+    0x860, 0x80200e07, 0x861, 0x830c3c00, 0x862, 0x7ffc3cc4, 0x863, 0x873c8630,
+    0x864, 0x80008e00, 0x865, 0x80008e08, 0x866, 0x807c8e50, 0x867, 0x8a008e80,
+    0x868, 0x876c9624, 0x869, 0x80009e40, 0x86a, 0x80349e64, 0x86b, 0x861c9e78,
+    0x86c, 0x873ca630, 0x86d, 0x8000ae02, 0x86e, 0x803cae50, 0x86f, 0x800cae66,
+    0x870, 0x800cae6f, 0x871, 0x800cb604, 0x872, 0xbffcec00, 0x873, 0x7ffcfc00,
+    0x874, 0x814d8400, 0x875, 0x00118454, 0x876, 0xfffd8459, 0x877, 0xfffda459,
+    0x878, 0xfffdc459, 0x879, 0x910df400, 0x87a, 0x01edf844, 0x87b, 0x8001f860,
+    0x87c, 0x80a9f878, 0x87d, 0, 0x87e, 0, 0x87f, 0x8001f8c0,
+    // part B
+    0x0e09, 0xfffff000, 0x0e0a, 0x0001ffff, 0x0e07, 0xfffff000, 0x0e08, 0x0001ffff,
+    0x0e0b, 0x01000000, 0x0e0c, 0, 0x0e0d, 0x012ff000, 0x0e0e, 0,
+    0x0e17, 0x00800000, 0x0e01, 0, 0x8e08, 0x00000c10, 0x8e28, 0x00004800,
+    0x8e50, 0x00000001, 0x0e3a, 0x010240e0, 0x0e19, 0x00000081, 0xb602, 0,
+    // part C
+    0x1000, 0x8602, 0, 0x2000, 0x8602, 0,
+};
+
+TEST(reglist_matches_spec)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    volatile u32 *w = bo_words(st()->reglist);
+
+    CHECK_EQ(w[0], 0);
+    CHECK_EQ(w[1], 0);
+    CHECK_EQ(w[2], 1);
+    CHECK_EQ(w[3], 0x0002103a);
+    // the first and last pair of part A, part B, then the two GRAS_NC_MODE_CNTL triplets
+    CHECK(w[4] == 0xb608 && w[5] == 0);
+    CHECK(w[118] == 0x87f && w[119] == 0x8001f8c0);
+    CHECK(w[120] == 0x0e09 && w[121] == 0xfffff000);
+    CHECK(w[132] == 0x0e0d && w[133] == 0x012ff000);
+    CHECK(w[150] == 0xb602 && w[151] == 0);
+    CHECK(w[152] == 0x1000 && w[153] == 0x8602 && w[154] == 0);
+    CHECK(w[155] == 0x2000 && w[156] == 0x8602 && w[157] == 0);
+    for (int i = 0; i < (int)nitems(sReglist); i++)
+        CHECK_EQ(w[i], sReglist[i]);
+    for (int i = nitems(sReglist); i < 0x2000 / 4; i++)
+        CHECK_EQ(w[i], 0);
+    // the 7.6 write and the list value of UCHE_GMEM_RANGE_MAX differ by the bits that read 0
+    CHECK(find_v(WIN_GPU, GW(A7XX_UCHE_GMEM_RANGE_MAX), 0x012fffff) >= 0);
+}
+
+// spec 7.3: CP_ME_INIT bit 6 names the list, and the list is in place when the cp reads it
+TEST(reglist_is_filled_before_me_init)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    u64 list = st()->reglist->iova;
+    volatile u32 *ring = bo_words(F.mdev.gpu.ring);
+
+    CHECK_EQ(ring[2], 0x70c80007);
+    CHECK_EQ(ring[3] & (1u << 6), 1u << 6);
+    CHECK_EQ(ring[7], (u32)list);
+    CHECK_EQ(ring[8], (u32)(list >> 32));
+    CHECK(list != st()->shadow->iova);
+    CHECK(F.reglist_seen);
+    for (int i = 0; i < (int)nitems(sReglist); i++)
+        CHECK_EQ(F.reglist_at_kick[i], sReglist[i]);
+
+    // a second start writes the list again
+    for (int i = 0; i < 0x2000 / 4; i++)
+        bo_words(st()->reglist)[i] = 0xdeadbeef;
+    F.reglist_seen = false;
+    st()->tried = false;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK(F.reglist_seen);
+    CHECK_EQ(F.reglist_at_kick[3], 0x0002103a);
+    CHECK_EQ(bo_words(st()->reglist)[158], 0);
+}
+
 // spec 7.1, 7.2 and 7.8: the gpu reads the sqe and the ring only, and writes memptrs and the shadow
 TEST(sqe_and_ring_are_gpu_read_only)
 {
@@ -1694,6 +1786,9 @@ TEST(sqe_and_ring_are_gpu_read_only)
     CHECK(F.mdev.gpu.ring->flags & PD_MSM_BO_GPU_RO);
     CHECK_EQ(F.mdev.gpu.memptrs->flags & PD_MSM_BO_GPU_RO, 0);
     CHECK_EQ(st()->shadow->flags & PD_MSM_BO_GPU_RO, 0);
+    CHECK_EQ(st()->reglist->flags & PD_MSM_BO_GPU_RO, 0);
+    // the buffers are whole pages, so at least the spec 7.2 sizes
+    CHECK(st()->shadow->base.size >= 0x1000 && st()->reglist->base.size >= 0x2000);
 }
 
 // an address that cannot be had: the bo goes back, nothing is kept, and the gpu powers off
@@ -1706,7 +1801,7 @@ TEST(cp_buffer_iova_failure_puts_bo)
     CHECK_EQ(a7xx_start(&F.mdev), -ENOSPC);
     CHECK_EQ(fake_bos, bos);
     CHECK(F.mdev.gpu.memptrs == NULL && F.mdev.gpu.ring == NULL);
-    CHECK(st()->sqe == NULL && st()->shadow == NULL);
+    CHECK(st()->sqe == NULL && st()->shadow == NULL && st()->reglist == NULL);
     CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_SECVID_TSB_CNTL)), -1);
     CHECK_EQ(clocks_on(), 0);
 }
@@ -2214,6 +2309,8 @@ TEST_MAIN("a7xx",
     T(hw_init_follows_spec_list),
     T(sqe_copy_skips_first_word),
     T(ring_start_packets_in_order),
+    T(reglist_matches_spec),
+    T(reglist_is_filled_before_me_init),
     T(zap_places_segments),
     T(zap_only_on_cold_start),
     T(stage_2_stops_after_secure_mode),
