@@ -1,7 +1,13 @@
-// test_a7xx.c - the x1e80100 gpucc, gmu boot, hfi, cp start, zap and power off against a fake gmu,
-// cp and gpucc
+// test_a7xx.c - the x1e80100 gpucc, gmu boot, hfi, cp start, zap, submits, fences, the interrupt
+// and power off against a fake gmu, cp and gpucc
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause OR MIT
 #include "test.h"
+
+// pd_fbsd_os.h's wait channel as test_a6xx.c stubs it: pdos_wakeup counts the waiter wakeups
+static long sWakeups;
+static int pdos_wait_lock(void) { return (0); }
+static void pdos_wait_unlock(int state) { }
+static void pdos_wakeup(const void *event, int all) { sWakeups++; }
 
 #include "../pd_msm_gpucc_x1e.c"
 #include "../pd_msm_a7xx.c"
@@ -12,6 +18,13 @@ int pd_power_provider_add(const char *compatible, const struct pd_power_ops *ops
 
 static int sStage;
 int pd_msm_stage(void) { return (sStage); }
+
+// pd_msm_sync.c: the interrupt retires the submits' dma_fences after the waiters wake
+static long sRetires;
+void pd_msm_fence_retire(struct pd_msm_dev *mdev) { sRetires++; }
+
+// pd_msm_gpu.c's empty space
+struct pd_msm_vm pd_msm_vm_empty;
 
 extern long fake_bos;
 extern int fake_iova_error;
@@ -24,10 +37,15 @@ pd_msm_smmu500_gmu_map(void *priv, u32 gmu_va, u64 phys, size_t size)
     return (0);
 }
 
-static void dump_fault(void *priv) { }
-static const struct pd_msm_iommu sIommu = { .compatible = "fake", .dump_fault = dump_fault };
+static int sFaultDumps;
+static void dump_fault(void *priv) { sFaultDumps++; }
+// a file's table is its pt pointer, the empty one (NULL) answers 0x3_0000_0000
+static u64 pt_ttbr(void *priv, void *pt) { return (pt != NULL ? (u64)(uintptr_t)pt : 0x300000000ull); }
+static const struct pd_msm_iommu sIommu = { .compatible = "fake", .dump_fault = dump_fault,
+    .pt_ttbr = pt_ttbr };
 
-enum { WIN_GPU, WIN_GMU, WIN_RSCC, WIN_PDC, WIN_CXMEM, WIN_GPUCC, WIN_GCC };
+// the reads are in the log only with F.log_reads set
+enum { WIN_GPU, WIN_GMU, WIN_RSCC, WIN_PDC, WIN_CXMEM, WIN_GPUCC, WIN_GCC, WIN_GPU_R, WIN_GMU_R };
 
 struct wr { int win; u32 off, v; };
 
@@ -58,6 +76,18 @@ static struct {
     int smc_at[64];         // the log length at each secure call
     struct wr log[8192];
     int nlog;
+    bool log_reads;
+    // the gmu owns the gx power once the oob went back: only then may the fence drop CP_RB_WPTR
+    bool gmu_owns_gx;
+    // the gmu grants a request only once the host has released it
+    bool late_grant;
+    // fenced writes, and status reads after them, made without ahb_fence_lock (spec 5.9)
+    int fence_unlocked;
+    u32 last_gpu_write;
+    // kernel bos the fake cp reaches by gpu address: an ib's CP_MEM_WRITE lands in them
+    struct pd_msm_bo *bos[4];
+    int nbos;
+    int mem_writes;
 } F;
 
 // the secure monitor: every call recorded, answers from fake_smc_handler or plain success
@@ -212,22 +242,101 @@ gmu_write_hook(struct fake_win *w, u32 off, u32 v)
         gx_set(true);
         set_bits(w, MW(A7XX_GMU_GMU2HOST_INTR_INFO), OOB_GPU_GRANTED);
     }
+    if ((v & OOB_GPU_RELEASE) != 0)
+        F.gmu_owns_gx = true;
+    if ((v & OOB_GPU_RELEASE) != 0 && F.late_grant)
+        set_bits(w, MW(A7XX_GMU_GMU2HOST_INTR_INFO), OOB_GPU_GRANTED);
     if ((v & OOB_GPU_RELEASE) != 0 && F.gx_collapses)
         gx_set(false);
+}
+
+// a word the fake cp writes at a gpu address: the memptrs or a test's bo
+static void
+cp_mem_write(u64 iova, u32 v)
+{
+    struct pd_msm_bo *m = F.mdev.gpu.memptrs;
+
+    F.mem_writes++;
+    if (m != NULL && iova >= m->iova && iova < m->iova + m->base.size) {
+        bo_words(m)[(iova - m->iova) / 4] = v;
+        return;
+    }
+    for (int i = 0; i < F.nbos; i++)
+        if (iova >= F.bos[i]->iova && iova < F.bos[i]->iova + F.bos[i]->base.size)
+            bo_words(F.bos[i])[(iova - F.bos[i]->iova) / 4] = v;
+}
+
+static struct pd_msm_bo *
+cp_bo(u64 iova)
+{
+    for (int i = 0; i < F.nbos; i++)
+        if (iova >= F.bos[i]->iova && iova < F.bos[i]->iova + F.bos[i]->base.size)
+            return (F.bos[i]);
+    return (NULL);
+}
+
+// the ib packets the fake cp knows: CP_MEM_WRITE
+static void
+cp_run_ib(u64 iova, u32 dwords)
+{
+    struct pd_msm_bo *bo = cp_bo(iova);
+    volatile u32 *w;
+
+    if (bo == NULL)
+        return;
+    w = bo_words(bo) + (iova - bo->iova) / 4;
+    for (u32 i = 0; i < dwords;) {
+        u32 h = w[i], n = h & 0x3fff;
+
+        if ((h >> 28) == 7 && ((h >> 16) & 0x7f) == CP_MEM_WRITE)
+            for (u32 k = 2; k < n; k++)
+                cp_mem_write(((u64)w[i + 2] << 32 | w[i + 1]) + (k - 2) * 4, w[i + 1 + k]);
+        i += 1 + n;
+    }
+}
+
+// the ring packets from rptr up to wptr the fake cp acts on: CP_EVENT_WRITE7 with a write, which
+// raises CP_CACHE_FLUSH_TS when it has the irq bit, and CP_INDIRECT_BUFFER
+static void
+cp_run(u32 rptr, u32 wptr)
+{
+    volatile u32 *r = bo_words(F.mdev.gpu.ring);
+
+    while (rptr != wptr) {
+        u32 h = r[rptr], n = (h >> 28) == 7 ? h & 0x3fff : (h >> 28) == 4 ? h & 0x7f : 0;
+        u32 op = (h >> 16) & 0x7f, p[8] = { 0 };
+
+        for (u32 k = 0; k < n && k < 8; k++)
+            p[k] = r[(rptr + 1 + k) % RING_DWORDS];
+        if ((h >> 28) == 7 && op == CP_EVENT_WRITE7 && n == 4 && (p[0] & EV_WRITE_ENABLED) != 0) {
+            cp_mem_write((u64)p[2] << 32 | p[1], p[3]);
+            if ((p[0] & EV_IRQ) != 0)
+                set_bits(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS), INT0_CACHE_FLUSH_TS);
+        }
+        if ((h >> 28) == 7 && op == CP_INDIRECT_BUFFER && n == 3)
+            cp_run_ib((u64)p[1] << 32 | p[0], p[2]);
+        rptr = (rptr + 1 + n) % RING_DWORDS;
+    }
 }
 
 static void
 gpu_write_hook(struct fake_win *w, u32 off, u32 v)
 {
     note(WIN_GPU, off, v);
-    if (off < GW(A7XX_GBIF_SCACHE_CNTL0) && !F.gx_on)
-        F.gx_off_access++;
-    if (off == GW(A7XX_GBIF_HALT))
-        fake_reg_set(w, GW(A7XX_GBIF_HALT_ACK), v != 0 ? 7 : 0);
-    if (off == GW(A7XX_RBBM_GBIF_HALT))
-        fake_reg_set(w, GW(A7XX_RBBM_GBIF_HALT_ACK), v);
+    F.last_gpu_write = off;
     // the cp: a write the fence lets through moves the read pointer shadow up to it
     if (off == GW(A7XX_CP_RB_WPTR)) {
+        if (st() != NULL && !st()->ahb_fence_lock.held)
+            F.fence_unlocked++;
+        // a write with gx off before the gmu owns the power is a driver fault
+        if (!F.gx_on && !F.gmu_owns_gx)
+            F.gx_off_access++;
+        // spec 5.9: with gx collapsed the fence drops the write and the gmu powers gx up
+        if (!F.gx_on) {
+            gx_set(true);
+            F.fence_status = (F.fence_status + 0x100) | 1;
+            return;
+        }
         if (F.fence_drops > 0) {
             F.fence_drops--;
             F.fence_status += 0x100;
@@ -235,16 +344,35 @@ gpu_write_hook(struct fake_win *w, u32 off, u32 v)
             return;
         }
         F.fence_status = 0x10;
-        if (!F.cp_dead)
-            *(volatile u32 *)st()->shadow->cpu = v;
+        if (!F.cp_dead) {
+            volatile u32 *shadow = bo_words(st()->shadow);
+
+            cp_run(*shadow, v);
+            *shadow = v;
+        }
+        return;
     }
+    if (off < GW(A7XX_GBIF_SCACHE_CNTL0) && !F.gx_on)
+        F.gx_off_access++;
+    if (off == GW(A7XX_GBIF_HALT))
+        fake_reg_set(w, GW(A7XX_GBIF_HALT_ACK), v != 0 ? 7 : 0);
+    if (off == GW(A7XX_RBBM_GBIF_HALT))
+        fake_reg_set(w, GW(A7XX_RBBM_GBIF_HALT_ACK), v);
+    if (off == GW(A7XX_RBBM_INT_CLEAR_CMD))
+        fake_reg_set(w, GW(A7XX_RBBM_INT_0_STATUS), fake_reg(w, GW(A7XX_RBBM_INT_0_STATUS)) & ~v);
 }
 
 static bool
 gmu_read_hook(struct fake_win *w, u32 off, u32 *v)
 {
+    if (F.log_reads)
+        note(WIN_GMU_R, off, 0);
     if (off != MW(A7XX_GMU_AHB_FENCE_STATUS))
         return (false);
+    if ((F.last_gpu_write == GW(A7XX_CP_RB_WPTR) || F.last_gpu_write == GW(A7XX_RBBM_INT_CLEAR_CMD)) &&
+        st() != NULL && !st()->ahb_fence_lock.held)
+        F.fence_unlocked++;
+    F.last_gpu_write = 0;
     *v = F.fence_status;
     return (true);
 }
@@ -252,6 +380,8 @@ gmu_read_hook(struct fake_win *w, u32 off, u32 *v)
 static bool
 gpu_read_hook(struct fake_win *w, u32 off, u32 *v)
 {
+    if (F.log_reads)
+        note(WIN_GPU_R, off, 0);
     if (off < GW(A7XX_GBIF_SCACHE_CNTL0) && !F.gx_on)
         F.gx_off_access++;
     if (off == GW(A7XX_RBBM_STATUS))
@@ -338,11 +468,16 @@ build_gmu_image(void)
 static void
 soc_bare(void)
 {
-    // a test can build the soc more than once: drop the windows, nodes and firmware of the last one
+    // a test can build the soc more than once: drop the windows, nodes, firmware and interrupt of
+    // the last one
+    if (fake_irq_line >= 0)
+        pd_platform_free_irq_checked(fake_irq_line, &F.mdev);
     fake_reset();
     memset(&F, 0, sizeof(F));
     sGmuMaps = 0;
-    sStage = 0;
+    sWakeups = sRetires = sFaultDumps = 0;
+    // stage 2 is the power off after the cp start, stage 0 keeps the gpu running
+    sStage = 2;
     fake_iova_error = 0;
     sGcc = sGpucc = NULL;
     memset(sGccCount, 0, sizeof(sGccCount));
@@ -467,7 +602,7 @@ hfi_index(u32 id)
     return (-1);
 }
 
-// spec 5.2 and 5.6 in order, gx up, the cp, then 5.8 and 4.5: the open fails, as no submits yet
+// spec 5.2 and 5.6 in order, gx up, the cp, then 5.8 and 4.5 at stage 2: the open fails
 TEST(start_boots_gmu_in_spec_order)
 {
     soc();
@@ -1601,6 +1736,476 @@ TEST(zap_headers_at_odd_offset)
     CHECK(st()->zap_done);
 }
 
+// the running gpu: submits, fences and the interrupt
+
+static void
+running(void)
+{
+    soc();
+    sStage = 0;
+    CHECK_EQ(a7xx_init(&F.mdev), 0);
+    CHECK_EQ(a7xx_start(&F.mdev), 0);
+}
+
+static volatile u32 *
+ring_at(u32 i)
+{
+    return (bo_words(F.mdev.gpu.ring) + i);
+}
+
+// spec 5.5 and 5.9: after the cp start the gpu stays on, the oob goes back, and the interrupt is
+// on before that
+TEST(start_without_stage_keeps_gpu_running)
+{
+    running();
+    int c = find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc);
+    int release = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    int clear = find_any(WIN_GPU, GW(A7XX_RBBM_INT_CLEAR_CMD));
+    CHECK(c >= 0 && clear > c && release > clear);
+    CHECK_EQ(count_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE), 1);
+    CHECK_EQ(fake_irq_line, 300);
+    CHECK(st()->irq_on && F.mdev.gpu.irq_fences);
+    // no power off: no slumber, no rscc handover, the clocks stay on
+    CHECK_EQ(hfi_index(HFI_PREPARE_SLUMBER), -1);
+    CHECK_EQ(find_v(WIN_GMU, MW(A7XX_GMU_RSCC_CONTROL_REQ), 1), -1);
+    CHECK(clocks_on() > 0);
+    CHECK(st()->hfi_up);
+    CHECK_EQ(F.gx_off_access, 0);
+    CHECK_EQ(a7xx_completed(&F.mdev), 0);
+    CHECK_EQ(a7xx_start(&F.mdev), 0);
+}
+
+TEST(stage_2_takes_no_interrupt)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(fake_irq_line, -1);
+    CHECK(!F.mdev.gpu.irq_fences);
+}
+
+static irqreturn_t
+irq_holder(int irq, void *arg)
+{
+    return (IRQ_NONE);
+}
+
+TEST(interrupt_request_failure_powers_off)
+{
+    soc();
+    sStage = 0;
+    a7xx_init(&F.mdev);
+    CHECK_EQ(request_irq(5, irq_holder, 0, "other", &F.mdev), 0);
+    CHECK_EQ(a7xx_start(&F.mdev), -EBUSY);
+    CHECK_EQ(clocks_on(), 0);
+    CHECK(!st()->irq_on && !F.mdev.gpu.irq_fences);
+    CHECK_EQ(fake_irq_line, 5);
+}
+
+// spec 7.8's one-ring submit in the kernel's space: no page table switch, no counter samples
+TEST(submit_matches_spec_without_switch)
+{
+    running();
+    u64 m = F.mdev.gpu.memptrs->iova, ib = 0x000000010040a000ull;
+    u32 dw = 0x499, w0 = F.mdev.gpu.wptr;
+    CHECK_EQ(w0, 12);
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 7), 0);
+    const u32 want[] = {
+        0x70970001, 0x80000001,
+        0x70970001, 0x00000003,
+        0x70e50001, 0x00000101,
+        0x70bf8003, 0x0040a000, 0x00000001, 0x00000499,
+        0x48088501, 7,
+        0x70970001, 0x00000001,
+        0x70460001, 0x00000018,
+        0x70460001, 0x00000019,
+        0x70970001, 0x00000002,
+        0x70460004, 0x08000031, (u32)(m + 0xc), (u32)((m + 0xc) >> 32), 7,
+        0x70970001, 0x00000001,
+        0x70940004, 0, (u32)(m + 0xc), (u32)((m + 0xc) >> 32), 7,
+        0x70460004, 0x88000031, (u32)(m + 4), (u32)((m + 4) >> 32), 7,
+        0x70970001, 0x00000003,
+        0x70e50001, 0x00000100,
+    };
+    CHECK_EQ(nitems(want), SUBMIT_DWORDS + 4);
+    for (u32 i = 0; i < nitems(want); i++)
+        CHECK_EQ(*ring_at(w0 + i), want[i]);
+    CHECK_EQ(F.mdev.gpu.wptr, w0 + nitems(want));
+    CHECK_EQ(find_last(WIN_GPU, GW(A7XX_CP_RB_WPTR), w0 + nitems(want)) >= 0, 1);
+    CHECK(F.mdev.gpu.last_vm == NULL);
+}
+
+// the 39 words after the first CP_THREAD_CONTROL of a submit from a new context (spec 7.8)
+static void
+check_switch(u32 at, u32 seqno, u64 ttbr, u32 id)
+{
+    u64 m = F.mdev.gpu.memptrs->iova;
+    const u32 want[SWITCH_DWORDS] = {
+        0x70940004, 0, (u32)(m + 4), (u32)((m + 4) >> 32), seqno - 1,
+        0x70970001, 0x80000003,
+        0x701f0001, 0x0000000f,
+        0x70970001, 0x80000003,
+        0x70460001, 0x00000026,
+        0x70970001, 0x80000001,
+        0x40050e01, 1,
+        0x70d30004, (u32)ttbr, (u32)(ttbr >> 32), 0, 0,
+        0x703d8005, (u32)(m + 0x810), (u32)((m + 0x810) >> 32), (u32)ttbr, (u32)(ttbr >> 32), id,
+        0x70970001, 0x80000001,
+        0x70460001, 0x00000031,
+        0x70bc8006, 3, 0x50f, 0, 1, 1, 0,
+    };
+    CHECK_EQ(*ring_at(at), 0x70970001);
+    CHECK_EQ(*ring_at(at + 1), 0x80000001);
+    for (u32 i = 0; i < SWITCH_DWORDS; i++)
+        CHECK_EQ(*ring_at(at + 2 + i), want[i]);
+    CHECK_EQ(*ring_at(at + 2 + SWITCH_DWORDS + 1), 0x00000003);
+}
+
+TEST(submit_switches_tables_when_the_space_changes)
+{
+    // spec 7.8's run3 table and its copy: 0x5f96b000, 0x9, 0x5
+    struct pd_msm_vm a = { .pt = (void *)(uintptr_t)0x95f96b000ull, .id = 5 };
+    struct pd_msm_vm b = { .pt = (void *)(uintptr_t)0x1b0000000ull, .id = 6 };
+    struct pd_msm_gpu *g = &F.mdev.gpu;
+    u64 ib = 0x100000000ull;
+    u32 dw = 4, w;
+
+    running();
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &a, &ib, &dw, 1, 1), 0);
+    check_switch(w, 1, 0x95f96b000ull, 5);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS + 4 + SWITCH_DWORDS);
+    CHECK(g->last_vm == &a);
+    // the same context, then the kernel's space: no switch
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &a, &ib, &dw, 1, 2), 0);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS + 4);
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 3), 0);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS + 4);
+    CHECK(g->last_vm == &a);
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &b, &ib, &dw, 1, 4), 0);
+    check_switch(w, 4, 0x1b0000000ull, 6);
+    // a closing file's table goes: the empty one, id 0, and no ib
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &pd_msm_vm_empty, NULL, NULL, 0, 5), 0);
+    check_switch(w, 5, 0x300000000ull, 0);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS + SWITCH_DWORDS);
+    CHECK(g->last_vm == NULL);
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &pd_msm_vm_empty, NULL, NULL, 0, 6), 0);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS);
+    CHECK_EQ(a7xx_completed(&F.mdev), 6);
+}
+
+// the cp writes the bv fence, then the ring fence, which raises CP_CACHE_FLUSH_TS
+TEST(submit_signals_the_fence_word)
+{
+    running();
+    u64 ib = 0x100000000ull;
+    u32 dw = 4;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 1), 0);
+    CHECK_EQ(bo_words(F.mdev.gpu.memptrs)[MEMPTRS_BV_FENCE / 4], 1);
+    CHECK_EQ(a7xx_completed(&F.mdev), 1);
+    CHECK_EQ(fake_reg(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS)), INT0_CACHE_FLUSH_TS);
+}
+
+TEST(completed_reads_the_fence_word)
+{
+    running();
+    bo_words(F.mdev.gpu.memptrs)[0] = 0x11111111;
+    bo_words(F.mdev.gpu.memptrs)[MEMPTRS_FENCE / 4] = 0xffffff04;
+    CHECK_EQ(a7xx_completed(&F.mdev), 0xffffff04);
+}
+
+// spec 5.9: gx is collapsed after the start, so the fence drops the first CP_RB_WPTR write
+TEST(submit_wptr_retries_while_gx_powers_up)
+{
+    running();
+    CHECK(!F.gx_on);
+    u64 ib = 0x100000000ull;
+    u32 dw = 4;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 1), 0);
+    CHECK_EQ(count_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), F.mdev.gpu.wptr), 2);
+    CHECK_EQ(F.gx_off_access, 0);
+    CHECK_EQ(F.fence_unlocked, 0);
+    CHECK_EQ(a7xx_completed(&F.mdev), 1);
+}
+
+TEST(submit_fence_that_never_accepts_takes_words_back)
+{
+    running();
+    u64 ib = 0x100000000ull;
+    u32 dw = 4, w = F.mdev.gpu.wptr;
+    F.gx_on = true;
+    F.fence_drops = 1000000;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 1), -ETIMEDOUT);
+    CHECK_EQ(F.mdev.gpu.wptr, w);
+    CHECK_EQ(a7xx_completed(&F.mdev), 0);
+}
+
+TEST(full_ring_is_refused)
+{
+    running();
+    F.cp_dead = true;
+    u64 ib = 0x100000000ull;
+    u32 dw = 4, w = 0;
+    int err = 0, n;
+    for (n = 0; n < RING_DWORDS && err == 0; n++) {
+        w = F.mdev.gpu.wptr;
+        err = a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, n + 1);
+    }
+    CHECK_EQ(err, -EAGAIN);
+    CHECK(n > 1);
+    CHECK_EQ(F.mdev.gpu.wptr, w);
+    CHECK(ring_space(&F.mdev) < SUBMIT_DWORDS + 4);
+}
+
+// spec 7.7 and 7.8: keepalive on, R GMU_AO_AHB_FENCE_CTRL, R RBBM_INT_0_STATUS, its bits written to
+// RBBM_INT_CLEAR_CMD, keepalive off. the fence bit wakes the waiters and retires the fences
+TEST(interrupt_follows_spec_order_and_wakes_waiters)
+{
+    running();
+    u64 ib = 0x100000000ull;
+    u32 dw = 4;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 1), 0);
+    F.nlog = 0;
+    F.log_reads = true;
+    CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
+    F.log_reads = false;
+    int on = find_v(WIN_GMU, MW(A7XX_GMU_GMU_PWR_COL_KEEPALIVE), 1);
+    int ctrl = find_any(WIN_GMU_R, MW(A7XX_GMU_AO_AHB_FENCE_CTRL));
+    int int0 = find_any(WIN_GPU_R, GW(A7XX_RBBM_INT_0_STATUS));
+    int clear = find_v(WIN_GPU, GW(A7XX_RBBM_INT_CLEAR_CMD), INT0_CACHE_FLUSH_TS);
+    int off = find_v(WIN_GMU, MW(A7XX_GMU_GMU_PWR_COL_KEEPALIVE), 0);
+    CHECK(on == 0 && on < ctrl && ctrl < int0 && int0 < clear && clear < off);
+    CHECK_EQ(off, F.nlog - 1);
+    CHECK_EQ(fake_reg(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS)), 0);
+    CHECK_EQ(sWakeups, 1);
+    CHECK_EQ(sRetires, 1);
+    CHECK_EQ(F.gx_off_access, 0);
+    CHECK_EQ(F.fence_unlocked, 0);
+
+    // nothing pending: not this gpu's interrupt
+    CHECK_EQ(fake_irq_fire(), IRQ_NONE);
+    CHECK_EQ(sWakeups, 1);
+    // an error bit is cleared, but wakes nobody
+    fake_reg_set(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS), 1u << 23);
+    CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
+    CHECK_EQ(fake_reg(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS)), 0);
+    CHECK_EQ(sWakeups, 1);
+    CHECK_EQ(sRetires, 1);
+}
+
+TEST(fence_ack_clears_the_interrupt_bits)
+{
+    running();
+    F.gx_on = true;
+    fake_reg_set(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS), INT0_CACHE_FLUSH_TS);
+    F.nlog = 0;
+    a7xx_fence_ack(&F.mdev);
+    int on = find_v(WIN_GMU, MW(A7XX_GMU_GMU_PWR_COL_KEEPALIVE), 1);
+    int clear = find_v(WIN_GPU, GW(A7XX_RBBM_INT_CLEAR_CMD), INT0_CACHE_FLUSH_TS);
+    int off = find_v(WIN_GMU, MW(A7XX_GMU_GMU_PWR_COL_KEEPALIVE), 0);
+    CHECK(on >= 0 && on < clear && clear < off);
+    CHECK_EQ(fake_reg(F.gpuw, GW(A7XX_RBBM_INT_0_STATUS)), 0);
+    CHECK_EQ(sWakeups, 0);
+}
+
+// the shared self-test's ibs, as pd_msm_gpu.c submits them in the kernel's space
+TEST(selftest_ibs_write_their_markers)
+{
+    running();
+    struct pd_msm_bo *ib = pd_msm_bo_new(&F.mdev.drm, PAGE_SIZE, PD_MSM_BO_KERNEL);
+    struct pd_msm_bo *dst = pd_msm_bo_new(&F.mdev.drm, PAGE_SIZE, PD_MSM_BO_KERNEL);
+    volatile u32 *w = bo_words(ib), *d = bo_words(dst);
+    u32 n, seqno = 0;
+
+    CHECK_EQ(pd_msm_bo_iova(&F.mdev, ib), 0);
+    CHECK_EQ(pd_msm_bo_iova(&F.mdev, dst), 0);
+    F.bos[F.nbos++] = ib;
+    F.bos[F.nbos++] = dst;
+
+    n = a7xx_selftest_ib(ib->cpu, dst->iova, 0xc0ffee01);
+    CHECK_EQ(n, 4);
+    CHECK_EQ(w[0], 0x703d8003);
+    CHECK_EQ(w[1], (u32)dst->iova);
+    CHECK_EQ(w[2], (u32)(dst->iova >> 32));
+    CHECK_EQ(w[3], 0xc0ffee01);
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib->iova, &n, 1, ++seqno), 0);
+    CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
+    CHECK_EQ(sWakeups, 1);
+    CHECK_EQ(a7xx_completed(&F.mdev), seqno);
+    CHECK_EQ(d[0], 0xc0ffee01);
+
+    n = a7xx_fill_ib(ib->cpu, dst->iova + 8, 0x00ff8000, 3);
+    CHECK_EQ(n, 6);
+    CHECK_EQ(w[0], 0x703d8005);
+    CHECK_EQ(w[1], (u32)(dst->iova + 8));
+    CHECK_EQ(w[3], 0x00ff8000);
+    CHECK_EQ(w[5], 0x00ff8000);
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib->iova, &n, 1, ++seqno), 0);
+    CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
+    CHECK_EQ(sWakeups, 2);
+    CHECK_EQ(a7xx_completed(&F.mdev), seqno);
+    CHECK(d[2] == 0x00ff8000 && d[3] == 0x00ff8000 && d[4] == 0x00ff8000);
+    CHECK_EQ(d[1], 0);
+    CHECK_EQ(d[5], 0);
+}
+
+// gx can be collapsed at a dump: the oob holds it on for the gx reads, then the smmu fault
+TEST(dump_holds_oob_for_gx_reads)
+{
+    running();
+    CHECK(!F.gx_on);
+    F.nlog = 0;
+    a7xx_dump(&F.mdev);
+    int req = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_REQUEST);
+    int rel = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    CHECK(req >= 0 && rel > req);
+    CHECK_EQ(F.gx_off_access, 0);
+    CHECK(F.rbbm_status_reads > 0);
+    CHECK_EQ(sFaultDumps, 1);
+
+    // no grant: only the gmu words and the smmu
+    F.oob_grants = false;
+    gx_set(false);
+    int reads = F.rbbm_status_reads;
+    a7xx_dump(&F.mdev);
+    CHECK_EQ(F.gx_off_access, 0);
+    CHECK_EQ(F.rbbm_status_reads, reads);
+    CHECK_EQ(sFaultDumps, 2);
+}
+
+// shutdown: under the oob the interrupt is masked, the line freed, the status cleared
+TEST(irq_stop_frees_the_line_under_oob)
+{
+    running();
+    F.nlog = 0;
+    CHECK_EQ(a7xx_irq_stop(&F.mdev), 0);
+    int req = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_REQUEST);
+    int mask = find_v(WIN_GPU, GW(A7XX_RBBM_INT_0_MASK), 0);
+    int clear = find_any(WIN_GPU, GW(A7XX_RBBM_INT_CLEAR_CMD));
+    int rel = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    CHECK(req >= 0 && req < mask && mask < clear && clear < rel);
+    CHECK_EQ(fake_irq_line, -1);
+    CHECK(!st()->irq_on && !st()->oob_held);
+    CHECK_EQ(F.gx_off_access, 0);
+    // the gpu stays on, as on the a6xx
+    CHECK(clocks_on() > 0);
+    int n = F.nlog;
+    CHECK_EQ(a7xx_irq_stop(&F.mdev), 0);
+    CHECK_EQ(F.nlog, n);
+}
+
+TEST(irq_stop_without_oob_keeps_the_line)
+{
+    running();
+    F.oob_grants = false;
+    F.nlog = 0;
+    CHECK_EQ(a7xx_irq_stop(&F.mdev), -ETIMEDOUT);
+    CHECK_EQ(fake_irq_line, 300);
+    CHECK(st()->irq_on);
+    CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_INT_0_MASK)), -1);
+    CHECK_EQ(F.gx_off_access, 0);
+}
+
+// spec 5.9: the fenced write and its status read are one step under ahb_fence_lock, from the cp start,
+// the submit and the interrupt
+TEST(fenced_writes_hold_the_ahb_fence_lock)
+{
+    running();
+    CHECK_EQ(F.fence_unlocked, 0);
+    u64 ib = 0x100000000ull;
+    u32 dw = 4;
+    F.fence_drops = 2;
+    F.gx_on = true;
+    CHECK_EQ(a7xx_submit(&F.mdev, NULL, &ib, &dw, 1, 1), 0);
+    CHECK_EQ(fake_irq_fire(), IRQ_HANDLED);
+    a7xx_fence_ack(&F.mdev);
+    CHECK_EQ(F.fence_unlocked, 0);
+    CHECK(!st()->ahb_fence_lock.held);
+}
+
+// a submit the fence never takes gives back its table switch too: the next submit from the same
+// space switches again
+TEST(submit_rollback_restores_the_loaded_table)
+{
+    struct pd_msm_vm a = { .pt = (void *)(uintptr_t)0x95f96b000ull, .id = 5 };
+    struct pd_msm_gpu *g = &F.mdev.gpu;
+    u64 ib = 0x100000000ull;
+    u32 dw = 4, w;
+
+    running();
+    F.gx_on = true;
+    F.fence_drops = 1000000;
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &a, &ib, &dw, 1, 1), -ETIMEDOUT);
+    CHECK_EQ(g->wptr, w);
+    CHECK(g->last_vm == NULL);
+    F.fence_drops = 0;
+    CHECK_EQ(a7xx_submit(&F.mdev, &a, &ib, &dw, 1, 1), 0);
+    check_switch(w, 1, 0x95f96b000ull, 5);
+    CHECK(g->last_vm == &a);
+    CHECK_EQ(a7xx_completed(&F.mdev), 1);
+
+    // a loaded, then a dropped submit from b: a stays the loaded table
+    struct pd_msm_vm b = { .pt = (void *)(uintptr_t)0x1b0000000ull, .id = 6 };
+    F.fence_drops = 1000000;
+    w = g->wptr;
+    CHECK_EQ(a7xx_submit(&F.mdev, &b, &ib, &dw, 1, 2), -ETIMEDOUT);
+    CHECK_EQ(g->wptr, w);
+    CHECK(g->last_vm == &a);
+    F.fence_drops = 0;
+    CHECK_EQ(a7xx_submit(&F.mdev, &a, &ib, &dw, 1, 2), 0);
+    CHECK_EQ(g->wptr - w, SUBMIT_DWORDS + 4);
+    CHECK(g->last_vm == &a);
+}
+
+// a CP_RB_WPTR write with gx off while the driver still owns the power (the cp start) is a fault
+TEST(wptr_before_the_grant_is_caught)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    st()->tried = true;
+    cp_buffers(&F.mdev, &(struct firmware){ .data = sSqe, .size = build_sqe() });
+    F.mdev.gpu.wptr = 2;
+    ring_kick(&F.mdev);
+    CHECK(F.gx_off_access > 0);
+}
+
+// spec 5.5: a request with no grant is taken back with the release write
+TEST(oob_request_without_grant_is_released)
+{
+    running();
+    F.oob_grants = false;
+    F.nlog = 0;
+    a7xx_dump(&F.mdev);
+    int req = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_REQUEST);
+    int rel = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    CHECK(req >= 0 && rel > req);
+    F.nlog = 0;
+    CHECK_EQ(a7xx_irq_stop(&F.mdev), -ETIMEDOUT);
+    req = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_REQUEST);
+    rel = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    CHECK(req >= 0 && rel > req);
+    CHECK(!st()->oob_held);
+
+    // a grant that comes after the timeout is acked with the release, so the next request does
+    // not take it as its own
+    F.late_grant = true;
+    F.nlog = 0;
+    a7xx_dump(&F.mdev);
+    rel = find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE);
+    int ack = find_v(WIN_GMU, MW(A7XX_GMU_GMU2HOST_INTR_CLR), OOB_GPU_GRANTED);
+    CHECK(rel >= 0 && ack > rel);
+    CHECK_EQ(fake_reg(F.gmuw, MW(A7XX_GMU_GMU2HOST_INTR_INFO)) & OOB_GPU_GRANTED, 0);
+    F.late_grant = false;
+    CHECK_EQ(a7xx_gmu_oob_set(&F.mdev, A7XX_OOB_GPU), -ETIMEDOUT);
+    CHECK_EQ(F.gx_off_access, 0);
+}
+
 TEST_MAIN("a7xx",
     T(missing_sqe_powers_off),
     T(sqe_and_ring_are_gpu_read_only),
@@ -1652,4 +2257,24 @@ TEST_MAIN("a7xx",
     T(gmu_image_pads_short_block),
     T(gmu_image_rejects_unaligned_block),
     T(gpll0_bit20_follows_gmu_clocks_and_precedes_gmu_access),
-    T(gpucc_gmu_rate_failure_undoes))
+    T(gpucc_gmu_rate_failure_undoes),
+    T(start_without_stage_keeps_gpu_running),
+    T(stage_2_takes_no_interrupt),
+    T(interrupt_request_failure_powers_off),
+    T(submit_matches_spec_without_switch),
+    T(submit_switches_tables_when_the_space_changes),
+    T(submit_signals_the_fence_word),
+    T(completed_reads_the_fence_word),
+    T(submit_wptr_retries_while_gx_powers_up),
+    T(submit_fence_that_never_accepts_takes_words_back),
+    T(full_ring_is_refused),
+    T(interrupt_follows_spec_order_and_wakes_waiters),
+    T(fence_ack_clears_the_interrupt_bits),
+    T(selftest_ibs_write_their_markers),
+    T(dump_holds_oob_for_gx_reads),
+    T(irq_stop_frees_the_line_under_oob),
+    T(irq_stop_without_oob_keeps_the_line),
+    T(fenced_writes_hold_the_ahb_fence_lock),
+    T(submit_rollback_restores_the_loaded_table),
+    T(wptr_before_the_grant_is_caught),
+    T(oob_request_without_grant_is_released))

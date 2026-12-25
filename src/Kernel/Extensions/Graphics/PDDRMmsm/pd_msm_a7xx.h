@@ -52,6 +52,12 @@ struct a7xx_state {
     u64                     zap_phys;       // the zap-shader memory-region (gpu-microcode@8d9fe000)
     u32                     zap_size;
     bool                    zap_done;       // the first start only (spec 8.2)
+    // the running gpu: the fence interrupt (spec 7.7), and the oob that dump and irq_stop hold
+    int                     irq;
+    bool                    irq_on;
+    bool                    oob_held;
+    struct mutex            oob_lock;
+    struct mutex            ahb_fence_lock; // a fenced gx write and its status read (spec 5.9)
 };
 
 static inline u32
@@ -87,5 +93,7 @@ int a7xx_gmu_start(struct pd_msm_dev *mdev);
 void a7xx_gmu_stop(struct pd_msm_dev *mdev);
 int a7xx_gmu_oob_set(struct pd_msm_dev *mdev, int which);
 void a7xx_gmu_oob_clear(struct pd_msm_dev *mdev, int which);
+// after a request with no grant: the release, then the ack of a late grant (spec 5.5)
+void a7xx_gmu_oob_cancel(struct pd_msm_dev *mdev, int which);
 
 #endif
