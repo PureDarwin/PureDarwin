@@ -234,6 +234,7 @@ void pd_msm_sync_release(struct pd_msm_submit_sync *s);
 // the generations
 extern const struct pd_msm_gpu_funcs pd_msm_a3xx_funcs;
 extern const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs;
+extern const struct pd_msm_gpu_funcs pd_msm_a7xx_funcs;
 
 // the iommus: pd_msm_smmu.c drives msm8916's qcom msm-iommu-v1
 extern const struct pd_msm_iommu pd_msm_iommu_v1;
@@ -247,6 +248,10 @@ void pd_msm_gcc8916_register(void);
 // pd_msm_gpucc8280.c: sc8280xp's gcc gpu clocks, gpucc and the cx gdsc
 void pd_msm_gpucc8280_register(void);
 void __iomem *pd_msm_gpucc8280_window(int which);
+// pd_msm_gpucc_x1e.c: x1e80100's gcc gpu clocks, gpucc and the cx gdsc
+void pd_msm_gpucc_x1e_register(void);
+void __iomem *pd_msm_gpucc_x1e_window(int which);
+void pd_msm_gpucc_x1e_gmu_vote(bool on);
 
 // pd_msm_gpu.c: flight staging from the pdmsmstage boot-arg, 0 runs everything
 int pd_msm_stage(void);
