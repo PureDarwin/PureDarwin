@@ -332,7 +332,7 @@ let
     fw=$out/Library/Firmware/iwlwifi
     mkdir -p $fw
     src=${pkgs.linux-firmware}/lib/firmware
-    for fam in 8265 9000-pu-b0-jf-b0 9260-th-b0-jf-b0 cc-a0 Qu-b0-hr-b0 Qu-b0-jf-b0 \
+    for fam in 3160 3168 7260 7265 7265D 8000C 8265 9000-pu-b0-jf-b0 9260-th-b0-jf-b0 cc-a0 Qu-b0-hr-b0 Qu-b0-jf-b0 \
         Qu-c0-hr-b0 Qu-c0-jf-b0 QuZ-a0-hr-b0 QuZ-a0-jf-b0 ty-a0-gf-a0 so-a0-gf-a0 \
         so-a0-gf4-a0 bz-b0-fm-c0 gl-c0-fm-c0; do
       for f in $(ls $src | grep -E "^iwlwifi-$fam-c?[0-9]+\.ucode(\.zst|\.xz)?$" | sort -V | tail -3) \
