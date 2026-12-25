@@ -22,6 +22,7 @@ private:
     bool          consoleRestored;
 
     void restoreConsole();
+    void stopDrawing();
 
     static bool drmPublished(void *target, void *ref, IOService *fb, IONotifier *notifier);
     static void drmTimedOut(thread_call_param_t self, thread_call_param_t);
@@ -54,6 +55,9 @@ public:
     virtual uint32_t getDepth();
 
     virtual IOReturn enableController() override;
+    // "PDGOPStopDrawing": a gpu driver is about to remap the BAR the firmware framebuffer is in
+    virtual IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2, void *p3,
+                                          void *p4) override;
     // shutdown and restart give the screen back to the text console
     virtual IOReturn setAttribute(IOSelect attribute, uintptr_t value) override;
     // refuses clients once a gpu driver's framebuffer runs the same gpu

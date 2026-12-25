@@ -262,10 +262,29 @@ PDFBSD_CLASS::attachLater(void *self, wait_result_t)
 	thread_terminate(current_thread());
 }
 
+// nvidia's firmware puts the boot screen in BAR 2, 16 MB in, and nouveau gives that BAR its own page tables. A write
+// from the console then faults, and from Turing on the BAR takes no writes at all after a fault
+static void
+pd_nvidia_quiet_console(IOPCIDevice *gpu)
+{
+	OSIterator *clients = gpu->getClientIterator();
+	OSObject *client;
+
+	while (clients != NULL && (client = clients->getNextObject()) != NULL) {
+		IOService *fb = OSDynamicCast(IOService, client);
+
+		if (fb != NULL && strcmp(fb->getMetaClass()->getClassName(), "IOGOPFramebuffer") == 0)
+			fb->callPlatformFunction("PDGOPStopDrawing", true, NULL, NULL, NULL, NULL);
+	}
+	OSSafeReleaseNULL(clients);
+}
+
 bool
 PDFBSD_CLASS::attachLinux(void)
 {
 	pdos_xnu_init();
+	if (fPCI->configRead16(kIOPCIConfigVendorID) == 0x10de)
+		pd_nvidia_quiet_console(fPCI);
 
 	PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": attaching the linux driver\n");
 	// one attach at a time across every driver on the shared layer

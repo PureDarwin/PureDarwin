@@ -413,6 +413,29 @@ IOGOPFramebuffer::waitForDrm(IOService *provider)
     }
 }
 
+// neither the console nor /dev/fb0 writes to the firmware framebuffer from here on
+void
+IOGOPFramebuffer::stopDrawing()
+{
+    fb0_unpublish();
+    vc_progress_set(FALSE, 0);
+    getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
+}
+
+IOReturn
+IOGOPFramebuffer::callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2, void *p3, void *p4)
+{
+    if (name == NULL || !name->isEqualTo("PDGOPStopDrawing"))
+        return super::callPlatformFunction(name, wait, p1, p2, p3, p4);
+    if (!drmHandedOver) {
+        IOLog("IOGOPFramebuffer: the gpu driver starts, the screen stays as it is until a display is lit\n");
+        stopDrawing();
+        // shutdown must not bring the console back to memory the driver has remapped
+        drmHandedOver = true;
+    }
+    return kIOReturnSuccess;
+}
+
 // each drm kext's PDDRMFramebuffer<driver> registers only after its first modeset, so this is the handover point
 bool
 IOGOPFramebuffer::drmPublished(void *target, void *, IOService *fb, IONotifier *)
@@ -429,10 +452,8 @@ IOGOPFramebuffer::drmPublished(void *target, void *, IOService *fb, IONotifier *
     if (self->drmTimeout != NULL && thread_call_cancel(self->drmTimeout))
         self->release();
     IOLog("IOGOPFramebuffer: %s lit a display, handing the gpu over\n", self->drmName);
-    fb0_unpublish();
     // the console still draws into the firmware framebuffer, which is vram the drm driver now owns
-    vc_progress_set(FALSE, 0);
-    self->getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
+    self->stopDrawing();
     return true;
 }
 
