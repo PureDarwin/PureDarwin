@@ -1,4 +1,5 @@
-// test_a7xx.c - the x1e80100 gpucc, gmu boot, hfi and power off against a fake gmu and gpucc
+// test_a7xx.c - the x1e80100 gpucc, gmu boot, hfi, cp start, zap and power off against a fake gmu,
+// cp and gpucc
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause OR MIT
 #include "test.h"
 
@@ -11,6 +12,9 @@ int pd_power_provider_add(const char *compatible, const struct pd_power_ops *ops
 
 static int sStage;
 int pd_msm_stage(void) { return (sStage); }
+
+extern long fake_bos;
+extern int fake_iova_error;
 
 static int sGmuMaps;
 int
@@ -26,6 +30,9 @@ static const struct pd_msm_iommu sIommu = { .compatible = "fake", .dump_fault = 
 enum { WIN_GPU, WIN_GMU, WIN_RSCC, WIN_PDC, WIN_CXMEM, WIN_GPUCC, WIN_GCC };
 
 struct wr { int win; u32 off, v; };
+
+#define ZAP_PHYS        0x8d9fe000ull       // spec 2: gpu-microcode@8d9fe000
+#define ZAP_SIZE        0x2000
 
 // the fake soc around one x1-85
 static struct {
@@ -43,10 +50,51 @@ static struct {
     int rbbm_status_reads;
     u32 cbcr_stuck;         // a gpucc branch that does not report on
     bool gmu_rcg_stuck;     // gmu_clk_src does not take the 220 MHz update
-    struct device_node *zap;
+    struct device_node *zap, *zapmem;
+    u8 zapbuf[ZAP_SIZE];
+    bool cp_dead;           // the cp never moves its read pointer
+    int fence_drops;        // CP_RB_WPTR writes the ahb fence drops
+    u32 fence_status;
+    int smc_at[64];         // the log length at each secure call
     struct wr log[8192];
     int nlog;
 } F;
+
+// the secure monitor: every call recorded, answers from fake_smc_handler or plain success
+void
+pd_msm_test_smc(const u64 in[7], u64 out[4], u64 *out6)
+{
+    if (fake_nsmc < (int)nitems(fake_smcs)) {
+        F.smc_at[fake_nsmc] = F.nlog;
+        memcpy(fake_smcs[fake_nsmc++].in, in, sizeof(fake_smcs[0].in));
+    }
+    memset(out, 0, 4 * sizeof(u64));
+    if (out6 != NULL)
+        *out6 = 0;
+    if (fake_smc_handler != NULL)
+        fake_smc_handler(in, out, out6);
+    else if (in[0] == 0x42000601)
+        out[1] = 1;     // the sip service query: available
+}
+
+static int
+smc_index(u64 fn, int from)
+{
+    for (int i = from; i < fake_nsmc; i++)
+        if (fake_smcs[i].in[0] == fn)
+            return (i);
+    return (-1);
+}
+
+static int
+smc_count(u64 fn)
+{
+    int n = 0;
+
+    for (int i = 0; i < fake_nsmc; i++)
+        n += fake_smcs[i].in[0] == fn;
+    return (n);
+}
 
 #define MW(word)        (((word) - A7XX_GMU_WINDOW_WORD) * 4)
 #define GW(word)        ((word) * 4)
@@ -178,6 +226,27 @@ gpu_write_hook(struct fake_win *w, u32 off, u32 v)
         fake_reg_set(w, GW(A7XX_GBIF_HALT_ACK), v != 0 ? 7 : 0);
     if (off == GW(A7XX_RBBM_GBIF_HALT))
         fake_reg_set(w, GW(A7XX_RBBM_GBIF_HALT_ACK), v);
+    // the cp: a write the fence lets through moves the read pointer shadow up to it
+    if (off == GW(A7XX_CP_RB_WPTR)) {
+        if (F.fence_drops > 0) {
+            F.fence_drops--;
+            F.fence_status += 0x100;
+            F.fence_status |= 2;
+            return;
+        }
+        F.fence_status = 0x10;
+        if (!F.cp_dead)
+            *(volatile u32 *)st()->shadow->cpu = v;
+    }
+}
+
+static bool
+gmu_read_hook(struct fake_win *w, u32 off, u32 *v)
+{
+    if (off != MW(A7XX_GMU_AHB_FENCE_STATUS))
+        return (false);
+    *v = F.fence_status;
+    return (true);
 }
 
 static bool
@@ -269,9 +338,12 @@ build_gmu_image(void)
 static void
 soc_bare(void)
 {
+    // a test can build the soc more than once: drop the windows, nodes and firmware of the last one
+    fake_reset();
     memset(&F, 0, sizeof(F));
     sGmuMaps = 0;
     sStage = 0;
+    fake_iova_error = 0;
     sGcc = sGpucc = NULL;
     memset(sGccCount, 0, sizeof(sGccCount));
     memset(sGpuccCount, 0, sizeof(sGpuccCount));
@@ -282,6 +354,12 @@ soc_bare(void)
     fake_phandle(F.gpu, "qcom,gmu", F.gmu, 0);
     F.zap = fake_node("zap-shader", NULL);
     F.zap->firmware_name = ZAP_83ED;
+    F.zapmem = fake_node("gpu-microcode@8d9fe000", NULL);
+    F.zapmem->has_reg = true;
+    F.zapmem->reg.start = ZAP_PHYS;
+    F.zapmem->reg.end = ZAP_PHYS + ZAP_SIZE - 1;
+    fake_phys_region(ZAP_PHYS, F.zapbuf, ZAP_SIZE);
+    fake_phandle(F.zap, "memory-region", F.zapmem, 0);
     fake_node_child(F.gpu, F.zap);
     F.gpuw = fake_node_win(F.gpu, 0x40000);
     F.gpuw->on_write = gpu_write_hook;
@@ -290,6 +368,7 @@ soc_bare(void)
     F.cxw->on_write = cxmem_hook;
     F.gmuw = fake_node_win(F.gmu, 0x35000);
     F.gmuw->on_write = gmu_write_hook;
+    F.gmuw->on_read = gmu_read_hook;
     F.rsccw = fake_node_win(F.gmu, 0x10000);
     F.rsccw->on_write = rscc_hook;
     F.pdcw = fake_node_win(F.gmu, 0x10000);
@@ -315,11 +394,58 @@ soc_bare(void)
     gx_set(false);
 }
 
+// fake bytes: the first word is a header the gpu never sees (spec 7.1), the tail is not a whole word
+static u8 sSqe[4 + 22];
+
+static size_t
+build_sqe(void)
+{
+    for (int i = 0; i < (int)sizeof(sSqe); i++)
+        sSqe[i] = i < 4 ? 0xee : (u8)i;
+    return (sizeof(sSqe));
+}
+
+// fake zap image with spec 8.2's three headers: null (elf headers), load at paddr 0x1000, hash
+static u8 sZap[0x200];
+#define ZAP_LOAD_FILESZ 0x30
+#define ZAP_LOAD_MEMSZ  0x40
+
+static size_t
+build_zap(void)
+{
+    struct zap_ehdr *eh = (void *)sZap;
+    struct zap_phdr *ph = (void *)(sZap + sizeof(*eh));
+    u32 hdrs = sizeof(*eh) + 3 * sizeof(*ph);
+
+    memset(sZap, 0, sizeof(sZap));
+    memcpy(eh->ident, "\177ELF", 4);
+    eh->ident[4] = 1;
+    eh->phoff = sizeof(*eh);
+    eh->phentsize = sizeof(*ph);
+    eh->phnum = 3;
+    ph[0].filesz = hdrs;
+    ph[0].flags = 0x07000000;
+    ph[1].type = ELF_PT_LOAD;
+    ph[1].offset = 0x100;
+    ph[1].paddr = 0x1000;
+    ph[1].filesz = ZAP_LOAD_FILESZ;
+    ph[1].memsz = ZAP_LOAD_MEMSZ;
+    ph[1].flags = 0x08000007;
+    ph[2].offset = 0x180;
+    ph[2].filesz = 0x20;
+    ph[2].flags = MDT_TYPE_HASH;
+    memset(sZap + 0x100, 0x5a, ZAP_LOAD_FILESZ);
+    memset(sZap + 0x180, 0x77, 0x20);
+    return (0x1a0);
+}
+
 static void
 soc(void)
 {
     soc_bare();
     fake_firmware(GMU_FIRMWARE, sGmuImage, build_gmu_image());
+    fake_firmware(SQE_FIRMWARE, sSqe, build_sqe());
+    fake_firmware(ZAP_83ED, sZap, build_zap());
 }
 
 static int
@@ -341,7 +467,7 @@ hfi_index(u32 id)
     return (-1);
 }
 
-// spec 5.2 and 5.6 in order, gx up, then 5.8 and 4.5: the open fails, as no cp starts yet
+// spec 5.2 and 5.6 in order, gx up, the cp, then 5.8 and 4.5: the open fails, as no submits yet
 TEST(start_boots_gmu_in_spec_order)
 {
     soc();
@@ -379,9 +505,13 @@ TEST(start_boots_gmu_in_spec_order)
     CHECK(release < halt && halt < lastreset && lastreset < rsccreq);
     CHECK_EQ(fake_reg(F.gmuw, MW(A7XX_GMU_CM3_CFG)), 0x4052);
     CHECK_EQ(fake_reg(F.gpuw, GW(A7XX_GBIF_SCACHE_CNTL1)), 0x1294a529);
+    // the cp starts while the oob is held
+    int sqe = find_v(WIN_GPU, GW(A7XX_CP_SQE_CNTL), 1);
+    int secure = find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc);
+    CHECK(oob < sqe && sqe < secure && secure < release);
 
     // gx was read only while the oob held it on
-    CHECK_EQ(F.rbbm_status_reads, 1);
+    CHECK(F.rbbm_status_reads >= 1);
     CHECK_EQ(F.gx_off_access, 0);
     // every gmu clock is off again, and the gx gdsc was left to the gmu
     CHECK_EQ(clocks_on(), 0);
@@ -562,6 +692,8 @@ TEST(image_failure_after_setup_powers_off)
     u32 h[4] = { 0, 0x1000, 0, 0 };
     memcpy(img, h, sizeof(h));
     fake_firmware(GMU_FIRMWARE, img, sizeof(img));
+    fake_firmware(SQE_FIRMWARE, sSqe, build_sqe());
+    fake_firmware(ZAP_83ED, sZap, build_zap());
     a7xx_init(&F.mdev);
     CHECK_EQ(a7xx_start(&F.mdev), -EINVAL);
     CHECK(find_v(WIN_CXMEM, A7XX_CX_MEM_0E4, 1) >= 0);
@@ -699,6 +831,20 @@ TEST(stage_1_stops_after_gx_up)
     CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
     CHECK_EQ(F.rbbm_status_reads, 1);
     CHECK_EQ(count_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE), 1);
+    CHECK_EQ(clocks_on(), 0);
+    // no gpu init, no cp and no secure call
+    CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_SECVID_TSB_CNTL)), -1);
+    CHECK_EQ(find_any(WIN_GPU, GW(A7XX_CP_SQE_CNTL)), -1);
+    CHECK_EQ(fake_nsmc, 0);
+    CHECK(F.mdev.gpu.ring == NULL && st()->sqe == NULL && st()->shadow == NULL);
+
+    // stage 1 needs only the gmu file
+    soc_bare();
+    fake_firmware(GMU_FIRMWARE, sGmuImage, build_gmu_image());
+    sStage = 1;
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(F.rbbm_status_reads, 1);
     CHECK_EQ(clocks_on(), 0);
 }
 
@@ -1035,7 +1181,444 @@ TEST(gpucc_gmu_rate_failure_undoes)
     CHECK_EQ(fake_reg(F.gpuccw, GMU_RCG_CFG), 0);
 }
 
+// spec 7.6 as written there, by word: the gpu init from GBIF_HALT = 0, then the cp registers of 7.8
+static const struct wr sHwInit[] = {
+    { WIN_GPU, 0x3c45, 0 }, { WIN_GPU, 0x0016, 0 },
+    { WIN_GPU, 0xf803, 0 }, { WIN_GPU, 0xf800, 0 }, { WIN_GPU, 0xf801, 0 }, { WIN_GPU, 0xf802, 0 },
+    { WIN_GMU, 0x23b09, 0x20202 }, { WIN_GMU, 0x23b0a, 0x10111 }, { WIN_GMU, 0x23b0b, 0x5555 },
+    { WIN_GPU, 0x0b0, 0x02222222 }, { WIN_GPU, 0x0b4, 0x22022222 }, { WIN_GPU, 0x0bc, 0x003cf3cf },
+    { WIN_GPU, 0x0b8, 0x00000080 }, { WIN_GPU, 0x0c0, 0x22222220 }, { WIN_GPU, 0x0c4, 0x22222222 },
+    { WIN_GPU, 0x0c8, 0x22222222 }, { WIN_GPU, 0x0cc, 0x00222222 }, { WIN_GPU, 0x0e0, 0x77777777 },
+    { WIN_GPU, 0x0e4, 0x77777777 }, { WIN_GPU, 0x0e8, 0x77777777 }, { WIN_GPU, 0x0ec, 0x00077777 },
+    { WIN_GPU, 0x0d0, 0x11111111 }, { WIN_GPU, 0x0d4, 0x11111111 }, { WIN_GPU, 0x0d8, 0x11111111 },
+    { WIN_GPU, 0x0dc, 0x00011111 }, { WIN_GPU, 0x10b, 0x22222222 }, { WIN_GPU, 0x10c, 0x00222222 },
+    { WIN_GPU, 0x110, 0x00000444 }, { WIN_GPU, 0x10f, 0x00000222 }, { WIN_GPU, 0x0f0, 0x22222222 },
+    { WIN_GPU, 0x0f4, 0x01002222 }, { WIN_GPU, 0x0f8, 0x00002220 }, { WIN_GPU, 0x100, 0x44000f00 },
+    { WIN_GPU, 0x104, 0x25222022 }, { WIN_GPU, 0x105, 0x00555555 }, { WIN_GPU, 0x106, 0x00000011 },
+    { WIN_GPU, 0x107, 0x00440044 }, { WIN_GPU, 0x108, 0x04222222 }, { WIN_GPU, 0x286, 0x00000222 },
+    { WIN_GPU, 0x285, 0x00222222 }, { WIN_GPU, 0x114, 0x02222223 }, { WIN_GPU, 0x111, 0x00222222 },
+    { WIN_GPU, 0x288, 0x00222222 }, { WIN_GPU, 0x287, 0x00002222 }, { WIN_GPU, 0x10a, 0 },
+    { WIN_GPU, 0x116, 0x04104004 }, { WIN_GPU, 0x113, 0 }, { WIN_GPU, 0x109, 0 },
+    { WIN_GPU, 0x115, 0x00000200 }, { WIN_GPU, 0x112, 0 }, { WIN_GPU, 0x11b, 0x00002222 },
+    { WIN_GPU, 0x11c, 0 }, { WIN_GPU, 0x11d, 0 }, { WIN_GPU, 0x284, 0x55555552 },
+    { WIN_GPU, 0x12f, 0 }, { WIN_GPU, 0x260, 0x00000222 },
+    { WIN_GPU, 0x0ae, 0x8aa8aa82 }, { WIN_GPU, 0x533, 0x182 }, { WIN_GPU, 0x044, 0 },
+    { WIN_GPU, 0x042, 0 }, { WIN_GPU, 0x118, 0x222 }, { WIN_GPU, 0x119, 0x111 },
+    { WIN_GPU, 0x11a, 0x555 }, { WIN_GPU, 0x0ae, 0x8aa8aa82 }, { WIN_GPU, 0x011, 0x02120212 },
+    { WIN_GPU, 0xe3a, 0x010240e0 }, { WIN_GPU, 0x50b, 0xffffffff },
+    { WIN_GPU, 0xe09, 0xfffff000 }, { WIN_GPU, 0xe0a, 0x0001ffff },
+    { WIN_GPU, 0xe07, 0xfffff000 }, { WIN_GPU, 0xe08, 0x0001ffff },
+    { WIN_GPU, 0xe0b, 0x01000000 }, { WIN_GPU, 0xe0c, 0 }, { WIN_GPU, 0xe0d, 0x012fffff },
+    { WIN_GPU, 0xe0e, 0 }, { WIN_GPU, 0xe17, 0x00800000 }, { WIN_GPU, 0x98d, 1 },
+    { WIN_GPU, 0x500, 1 }, { WIN_GMU, 0x1f842, 4 }, { WIN_GPU, 0x8d0, 0 },
+    { WIN_GPU, 0x8e08, 0xc10 }, { WIN_GPU, 0xb604, 0x10 }, { WIN_GPU, 0xae02, 0x420 },
+    { WIN_GPU, 0xa00, 0x1000 }, { WIN_GPU, 0x8602, 0 }, { WIN_GPU, 0xa00, 0x2000 },
+    { WIN_GPU, 0x8602, 0 }, { WIN_GPU, 0xa00, 0 }, { WIN_GPU, 0xe01, 0 }, { WIN_GPU, 0x534, 1 },
+    { WIN_GPU, 0x01f, 0x40cfffff }, { WIN_GPU, 0xe19, 0x81 },
+    { WIN_GPU, 0xb608, 0 }, { WIN_GPU, 0xb609, 0x3fe05ff4 }, { WIN_GPU, 0xb60a, 0x3fa0ebee },
+    { WIN_GPU, 0xb60b, 0x3f5193ed }, { WIN_GPU, 0xb60c, 0x3f0243f0 },
+    { WIN_GMU, 0x23b0e, 0xff000000 }, { WIN_GMU, 0x1f841, 0x20 }, { WIN_GMU, 0x1f840, 1 },
+    { WIN_GPU, 0x84f, 0xb },
+    { WIN_GPU, 0x850, 0x13fc0000 }, { WIN_GPU, 0x851, 0x0160050b }, { WIN_GPU, 0x852, 0x8000050e },
+    { WIN_GPU, 0x853, 0x80000510 }, { WIN_GPU, 0x854, 0x80000534 }, { WIN_GPU, 0x855, 0x027405fb },
+    { WIN_GPU, 0x856, 0x87a40699 }, { WIN_GPU, 0x857, 0x802008a0 }, { WIN_GPU, 0x858, 0x809008ab },
+    { WIN_GPU, 0x859, 0x800408de }, { WIN_GPU, 0x85a, 0x052c08e7 }, { WIN_GPU, 0x85b, 0x81340900 },
+    { WIN_GPU, 0x85c, 0x82c8098d }, { WIN_GPU, 0x85d, 0x86f80a41 }, { WIN_GPU, 0x85e, 0x80040df0 },
+    { WIN_GPU, 0x85f, 0x80000e01 }, { WIN_GPU, 0x860, 0x80200e07 }, { WIN_GPU, 0x861, 0x830c3c00 },
+    { WIN_GPU, 0x862, 0x7ffc3cc4 }, { WIN_GPU, 0x863, 0x873c8630 }, { WIN_GPU, 0x864, 0x80008e00 },
+    { WIN_GPU, 0x865, 0x80008e08 }, { WIN_GPU, 0x866, 0x807c8e50 }, { WIN_GPU, 0x867, 0x8a008e80 },
+    { WIN_GPU, 0x868, 0x876c9624 }, { WIN_GPU, 0x869, 0x80009e40 }, { WIN_GPU, 0x86a, 0x80349e64 },
+    { WIN_GPU, 0x86b, 0x861c9e78 }, { WIN_GPU, 0x86c, 0x873ca630 }, { WIN_GPU, 0x86d, 0x8000ae02 },
+    { WIN_GPU, 0x86e, 0x803cae50 }, { WIN_GPU, 0x86f, 0x800cae66 },
+    { WIN_GPU, 0x870, 0x800cae6f }, { WIN_GPU, 0x871, 0x800cb604 }, { WIN_GPU, 0x872, 0xbffcec00 },
+    { WIN_GPU, 0x873, 0x7ffcfc00 }, { WIN_GPU, 0x874, 0x814d8400 }, { WIN_GPU, 0x875, 0x00118454 },
+    { WIN_GPU, 0x876, 0xfffd8459 }, { WIN_GPU, 0x877, 0xfffda459 }, { WIN_GPU, 0x878, 0xfffdc459 },
+    { WIN_GPU, 0x879, 0x910df400 }, { WIN_GPU, 0x87a, 0x01edf844 }, { WIN_GPU, 0x87b, 0x8001f860 },
+    { WIN_GPU, 0x87c, 0x80a9f878 }, { WIN_GPU, 0x87f, 0x8001f8c0 },
+    { WIN_GPU, 0xe3c, 0x6690e }, { WIN_GPU, 0x844, 0x6f }, { WIN_GPU, 0xad0, 0xf },
+    { WIN_GPU, 0xb31, 0xf }, { WIN_GPU, 0x8e28, 0x4800 }, { WIN_GPU, 0x038, 0x33d283c2 },
+};
+
+static u32
+log_word(int i)
+{
+    return (F.log[i].win == WIN_GMU ? F.log[i].off / 4 + A7XX_GMU_WINDOW_WORD : F.log[i].off / 4);
+}
+
+TEST(hw_init_follows_spec_list)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+
+    int at = find_v(WIN_GPU, GW(A7XX_GBIF_HALT), 0);
+    CHECK(at > find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_REQUEST));
+    for (int i = 0; i < (int)nitems(sHwInit) && at >= 0; i++, at++) {
+        if (at >= F.nlog || F.log[at].win != sHwInit[i].win || log_word(at) != sHwInit[i].off ||
+            F.log[at].v != sHwInit[i].v) {
+            fprintf(stdout, "  hw init entry %d: want word 0x%05x = 0x%08x, got 0x%05x = 0x%08x\n",
+                i, sHwInit[i].off, sHwInit[i].v, at < F.nlog ? log_word(at) : 0,
+                at < F.nlog ? F.log[at].v : 0);
+            CHECK(false);
+            break;
+        }
+    }
+    // spec 8.3 after RBBM_INT_0_MASK, then the cp registers of 7.8
+    int sip = smc_index(0x42000601, 0), c1b = smc_index(0x42000c1b, 0);
+    CHECK(sip >= 0 && F.smc_at[sip] == at);
+    CHECK_EQ(fake_smcs[sip].in[2], 0x02000c1b);
+    CHECK(c1b == sip + 1 && F.smc_at[c1b] == at);
+    CHECK_EQ(fake_smcs[c1b].in[2], 0xffff0000);
+    CHECK_EQ(fake_smcs[c1b].in[5], 0xffffffff);
+    u64 sqe = st()->sqe->iova, ring = F.mdev.gpu.ring->iova, shadow = st()->shadow->iova;
+    u64 bv = F.mdev.gpu.memptrs->iova + 8;
+    const struct wr cp[] = {
+        { WIN_GPU, 0x830, (u32)sqe }, { WIN_GPU, 0x831, (u32)(sqe >> 32) },
+        { WIN_GPU, 0x800, (u32)ring }, { WIN_GPU, 0x801, (u32)(ring >> 32) },
+        { WIN_GPU, 0x802, 0x20c },
+        { WIN_GPU, 0x804, (u32)shadow }, { WIN_GPU, 0x805, (u32)(shadow >> 32) },
+        { WIN_GPU, 0xa98, (u32)bv }, { WIN_GPU, 0xa99, (u32)(bv >> 32) },
+        { WIN_GPU, 0x808, 1 },
+    };
+    for (int i = 0; i < (int)nitems(cp) && at >= 0; i++, at++) {
+        CHECK(at < F.nlog && F.log[at].win == cp[i].win);
+        CHECK_EQ(log_word(at), cp[i].off);
+        CHECK_EQ(F.log[at].v, cp[i].v);
+    }
+    // no preemption (spec 7.8): no CP_CONTEXT_SWITCH_SMMU_INFO or gmem save restore write
+    CHECK_EQ(find_any(WIN_GPU, GW(0x8a1)), -1);
+    CHECK_EQ(F.gx_off_access, 0);
+}
+
+// spec 7.1: the gpu copy is the file from byte 4, whole words, the tail zero padded
+TEST(sqe_copy_skips_first_word)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    a7xx_start(&F.mdev);
+    volatile u32 *w = (volatile u32 *)st()->sqe->cpu;
+    CHECK_EQ(w[0], 0x07060504);
+    CHECK_EQ(w[4], 0x17161514);
+    CHECK_EQ(w[5], 0x00001918);
+    CHECK_EQ(w[6], 0);
+}
+
+// spec 7.8's twelve words, CP_RB_WPTR = 0xa then 0xc, the zap calls between the two (spec 8.2)
+TEST(ring_start_packets_in_order)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+
+    u64 me = st()->shadow->iova + 0x1000;
+    const u32 want[12] = { 0x70970001, 0x08000000, 0x70c80007, 0x0000014b, 0x00000003,
+        0x20000000, 0x00000002, (u32)me, (u32)(me >> 32), 0x80000000, 0x70e60001, 0 };
+    volatile u32 *ring = (volatile u32 *)F.mdev.gpu.ring->cpu;
+    for (int i = 0; i < 12; i++)
+        CHECK_EQ(ring[i], want[i]);
+    CHECK_EQ(ring[12], 0);
+    CHECK_EQ(F.mdev.gpu.wptr, 12);
+
+    int a = find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xa), c = find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc);
+    CHECK(a > find_v(WIN_GPU, GW(A7XX_CP_SQE_CNTL), 1) && c > a);
+    CHECK_EQ(count_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xa) + count_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc),
+        2);
+    int init = smc_index(SCM_PAS_INIT_IMAGE, 0), mem = smc_index(SCM_PAS_MEM_SETUP, 0);
+    int auth = smc_index(SCM_PAS_AUTH_AND_RESET, 0);
+    CHECK(init >= 0 && init < mem && mem < auth);
+    CHECK(F.smc_at[init] > a && F.smc_at[auth] <= c);
+    CHECK_EQ(fake_smcs[init].in[2], 0xd);
+    CHECK_EQ(fake_smcs[mem].in[2], 0xd);
+    CHECK_EQ(fake_smcs[mem].in[3], ZAP_PHYS);
+    CHECK_EQ(fake_smcs[mem].in[4], 0x1000);
+    CHECK_EQ(fake_smcs[auth].in[2], 0xd);
+    // the oob goes back after the cp is idle
+    CHECK(find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE) > c);
+}
+
+// spec 8.2: the metadata is ph0 then the hash segment, the load segment lands at the carve-out
+// start, zero up to memsz, and nothing past it is written
+static u8 sMd[0x100];
+
+static void
+metadata_smc(const u64 in[7], u64 out[4], u64 *out6)
+{
+    // the host address stands in for the physical one
+    if (in[0] == SCM_PAS_INIT_IMAGE)
+        memcpy(sMd, (const void *)(uintptr_t)in[3], sizeof(sMd));
+    if (in[0] == 0x42000601)
+        out[1] = 1;
+}
+
+TEST(zap_places_segments)
+{
+    u32 hdrs = sizeof(struct zap_ehdr) + 3 * sizeof(struct zap_phdr);
+
+    soc();
+    memset(F.zapbuf, 0xcc, sizeof(F.zapbuf));
+    memset(sMd, 0, sizeof(sMd));
+    a7xx_init(&F.mdev);
+    fake_smc_handler = metadata_smc;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(memcmp(sMd, sZap, hdrs), 0);
+    for (u32 i = hdrs; i < hdrs + 0x20; i++)
+        CHECK_EQ(sMd[i], 0x77);
+    CHECK_EQ(sMd[hdrs + 0x20], 0);
+    for (int i = 0; i < ZAP_LOAD_FILESZ; i++)
+        CHECK_EQ(F.zapbuf[i], 0x5a);
+    for (int i = ZAP_LOAD_FILESZ; i < ZAP_LOAD_MEMSZ; i++)
+        CHECK_EQ(F.zapbuf[i], 0);
+    CHECK_EQ(F.zapbuf[ZAP_LOAD_MEMSZ], 0xcc);
+    CHECK(st()->zap_done);
+}
+
+// spec 8.2: later starts do not load the zap again, but leave secure mode and make the 8.3 calls
+TEST(zap_only_on_cold_start)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(smc_count(SCM_PAS_INIT_IMAGE), 1);
+    CHECK_EQ(smc_count(SCM_PAS_AUTH_AND_RESET), 1);
+
+    st()->tried = false;
+    F.nlog = 0;
+    fake_nsmc = 0;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(smc_count(SCM_PAS_INIT_IMAGE), 0);
+    CHECK_EQ(smc_count(SCM_PAS_MEM_SETUP), 0);
+    CHECK_EQ(smc_count(SCM_PAS_AUTH_AND_RESET), 0);
+    CHECK_EQ(smc_count(0x42000601), 1);
+    CHECK_EQ(smc_count(0x42000c1b), 1);
+    CHECK(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc) > find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xa));
+    CHECK_EQ(((volatile u32 *)F.mdev.gpu.ring->cpu)[10], 0x70e60001);
+    CHECK_EQ(clocks_on(), 0);
+}
+
+TEST(stage_2_stops_after_secure_mode)
+{
+    soc();
+    sStage = 2;
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    int c = find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc);
+    CHECK(c >= 0);
+    CHECK_EQ(smc_count(SCM_PAS_AUTH_AND_RESET), 1);
+    CHECK(find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE) > c);
+    CHECK(hfi_index(33) >= 0);
+    CHECK_EQ(clocks_on(), 0);
+    CHECK_EQ(F.gx_off_access, 0);
+}
+
+// spec 7.3: a cp that never reads the ring times out, then the stop path powers off
+TEST(cp_timeout_powers_off)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    F.cp_dead = true;
+    CHECK_EQ(a7xx_start(&F.mdev), -ETIMEDOUT);
+    CHECK(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xa) >= 0);
+    CHECK_EQ(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc), -1);
+    CHECK_EQ(smc_count(SCM_PAS_INIT_IMAGE), 0);
+    CHECK_EQ(count_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE), 1);
+    CHECK(find_last(WIN_GMU, MW(A7XX_GMU_CM3_SYSRESET), 1) >
+        find_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE));
+    CHECK_EQ(clocks_on(), 0);
+    CHECK(!st()->zap_done);
+}
+
+// spec 5.9: a CP_RB_WPTR write the fence drops is written again until it is accepted
+TEST(wptr_write_retries_through_fence)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    F.fence_drops = 3;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(count_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xa), 4);
+    CHECK_EQ(count_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc), 1);
+    CHECK_EQ(smc_count(SCM_PAS_AUTH_AND_RESET), 1);
+}
+
+TEST(wptr_fence_that_never_accepts_powers_off)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    F.fence_drops = 1000000;
+    CHECK_EQ(a7xx_start(&F.mdev), -ETIMEDOUT);
+    CHECK_EQ(smc_count(SCM_PAS_INIT_IMAGE), 0);
+    CHECK_EQ(clocks_on(), 0);
+}
+
+static long sDmaAtAuth;
+
+static void
+failing_auth(const u64 in[7], u64 out[4], u64 *out6)
+{
+    out[0] = in[0] == SCM_PAS_AUTH_AND_RESET ? (u64)-22 : 0;
+    if (in[0] == SCM_PAS_AUTH_AND_RESET)
+        sDmaAtAuth = fake_live.dma;
+    if (in[0] == 0x42000601)
+        out[1] = 1;
+}
+
+TEST(zap_failure_powers_off)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    fake_smc_handler = failing_auth;
+    CHECK_EQ(a7xx_start(&F.mdev), -EIO);
+    CHECK_EQ(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc), -1);
+    CHECK(!st()->zap_done);
+    CHECK_EQ(clocks_on(), 0);
+    CHECK_EQ(count_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE), 1);
+    // the metadata buffer went back
+    CHECK_EQ(fake_live.dma, sDmaAtAuth - 1);
+}
+
+static int sInterrupts;
+static void
+interrupting_smc(const u64 in[7], u64 out[4], u64 *out6)
+{
+    if (in[0] == 1)
+        CHECK_EQ(in[6], 0xabc0 + sInterrupts);
+    if ((in[0] == SCM_PAS_INIT_IMAGE || in[0] == 1) && sInterrupts < 5) {
+        sInterrupts++;
+        out[0] = 1;
+        *out6 = 0xabc0 + sInterrupts;
+        return;
+    }
+    if (in[0] == 0x42000601)
+        out[1] = 1;
+}
+
+// spec 8.2: INIT_IMAGE was resumed five times
+TEST(zap_resumes_interrupted_calls)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    sInterrupts = 0;
+    fake_smc_handler = interrupting_smc;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(sInterrupts, 5);
+    CHECK_EQ(smc_count(1), 5);
+    CHECK(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc) >= 0);
+}
+
+static void
+sip_unavailable(const u64 in[7], u64 out[4], u64 *out6)
+{
+}
+
+// spec 8.3: a call that is not available is skipped and the start goes on
+TEST(sip_call_unavailable_is_skipped)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    fake_smc_handler = sip_unavailable;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(smc_count(0x42000601), 1);
+    CHECK_EQ(smc_count(0x42000c1b), 0);
+    CHECK(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc) >= 0);
+}
+
+// no carve-out in the dt: the zap fails before any secure call, and the gpu powers off
+TEST(zap_without_carveout_fails)
+{
+    soc();
+    F.zap->nphandles = 0;
+    a7xx_init(&F.mdev);
+    CHECK_EQ(st()->zap_phys, 0);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(smc_count(SCM_PAS_INIT_IMAGE), 0);
+    CHECK_EQ(find_v(WIN_GPU, GW(A7XX_CP_RB_WPTR), 0xc), -1);
+    CHECK_EQ(clocks_on(), 0);
+}
+
+// the sqe file is asked for after gx is up: a missing one powers off before any gpu init
+TEST(missing_sqe_powers_off)
+{
+    soc_bare();
+    fake_firmware(GMU_FIRMWARE, sGmuImage, build_gmu_image());
+    fake_firmware(ZAP_83ED, sZap, build_zap());
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENOENT);
+    CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_SECVID_TSB_CNTL)), -1);
+    CHECK_EQ(fake_nsmc, 0);
+    CHECK(F.mdev.gpu.ring == NULL && st()->sqe == NULL);
+    CHECK_EQ(count_v(WIN_GMU, MW(A7XX_GMU_HOST2GMU_INTR_SET), OOB_GPU_RELEASE), 1);
+    CHECK_EQ(clocks_on(), 0);
+}
+
+// spec 7.1, 7.2 and 7.8: the gpu reads the sqe and the ring only, and writes memptrs and the shadow
+TEST(sqe_and_ring_are_gpu_read_only)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK(st()->sqe->flags & PD_MSM_BO_GPU_RO);
+    CHECK(F.mdev.gpu.ring->flags & PD_MSM_BO_GPU_RO);
+    CHECK_EQ(F.mdev.gpu.memptrs->flags & PD_MSM_BO_GPU_RO, 0);
+    CHECK_EQ(st()->shadow->flags & PD_MSM_BO_GPU_RO, 0);
+}
+
+// an address that cannot be had: the bo goes back, nothing is kept, and the gpu powers off
+TEST(cp_buffer_iova_failure_puts_bo)
+{
+    soc();
+    a7xx_init(&F.mdev);
+    long bos = fake_bos;
+    fake_iova_error = -ENOSPC;
+    CHECK_EQ(a7xx_start(&F.mdev), -ENOSPC);
+    CHECK_EQ(fake_bos, bos);
+    CHECK(F.mdev.gpu.memptrs == NULL && F.mdev.gpu.ring == NULL);
+    CHECK(st()->sqe == NULL && st()->shadow == NULL);
+    CHECK_EQ(find_any(WIN_GPU, GW(A7XX_RBBM_SECVID_TSB_CNTL)), -1);
+    CHECK_EQ(clocks_on(), 0);
+}
+
+// the headers are read with memcpy: program headers at an odd file offset still load
+TEST(zap_headers_at_odd_offset)
+{
+    struct zap_ehdr eh;
+    u32 hdrs = sizeof(struct zap_ehdr) + 3 * sizeof(struct zap_phdr);
+
+    soc();
+    build_zap();
+    memcpy(&eh, sZap, sizeof(eh));
+    memmove(sZap + eh.phoff + 1, sZap + eh.phoff, 3 * sizeof(struct zap_phdr));
+    eh.phoff += 1;
+    memcpy(sZap, &eh, sizeof(eh));
+    struct zap_phdr ph0;
+    memcpy(&ph0, sZap + eh.phoff, sizeof(ph0));
+    ph0.filesz = hdrs + 1;
+    memcpy(sZap + eh.phoff, &ph0, sizeof(ph0));
+    memset(F.zapbuf, 0xcc, sizeof(F.zapbuf));
+    a7xx_init(&F.mdev);
+    CHECK_EQ(a7xx_start(&F.mdev), -ENODEV);
+    CHECK_EQ(smc_count(SCM_PAS_AUTH_AND_RESET), 1);
+    CHECK_EQ(F.zapbuf[0], 0x5a);
+    CHECK_EQ(F.zapbuf[ZAP_LOAD_FILESZ], 0);
+    CHECK(st()->zap_done);
+}
+
 TEST_MAIN("a7xx",
+    T(missing_sqe_powers_off),
+    T(sqe_and_ring_are_gpu_read_only),
+    T(cp_buffer_iova_failure_puts_bo),
+    T(zap_headers_at_odd_offset),
+    T(hw_init_follows_spec_list),
+    T(sqe_copy_skips_first_word),
+    T(ring_start_packets_in_order),
+    T(zap_places_segments),
+    T(zap_only_on_cold_start),
+    T(stage_2_stops_after_secure_mode),
+    T(cp_timeout_powers_off),
+    T(wptr_write_retries_through_fence),
+    T(wptr_fence_that_never_accepts_powers_off),
+    T(zap_failure_powers_off),
+    T(zap_resumes_interrupted_calls),
+    T(sip_call_unavailable_is_skipped),
+    T(zap_without_carveout_fails),
     T(start_boots_gmu_in_spec_order),
     T(tcm_copy_follows_interrupt_and_cx_mem_setup),
     T(image_failure_after_setup_powers_off),

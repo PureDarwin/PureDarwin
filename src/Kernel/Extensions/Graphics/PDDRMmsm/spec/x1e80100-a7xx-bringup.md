@@ -813,6 +813,8 @@ Both tables are 4 KB granule, 4-level, 48-bit tables. Leaf attributes seen: 0xe0
 
 gen70500_sqe.fw (77332 bytes, sha256 05ae89e6...e527) is copied into a read-only GPU buffer at GPU address 0x0001000001088000 (0x13000 bytes, attrs 0xec0). The GPU copy equals the file from byte 4 to the end. The first word of the file is not copied. CP_SQE_INSTR_BASE = 0x0001000001088000 [OBS run1 cold 102.5222, run2 612.862866]. There is no separate BV or LPAC instruction base write. The SQE boots BV and LPAC itself.
 
+The CP fetches the SQE as privileged instructions. With the SQE in a read-write page (AP 0b01, EL0 access), the first fetch at the SQE address made a permission fault on CB0 (FSR 0x408, FSYNR0 0x000f0063 with IND set), and CP_INTERRUPT_STATUS read 0x80 (CP_ILLEGAL_INSTR_ERROR). The read pointer stayed at 0 [PD hw]. A page that EL0 can write is never executable at a privileged level [ARM-SMMU]. So map the SQE read-only (AP 0b11) with XN and PXN clear, as the 0xec0 attrs do.
+
 7.2 Kernel GPU address space [OBS run1 cold kernelmap.txt, OBS run2 devcore.txt, ramwords.txt]
 
 TTBR1 window, offsets from 0x0001000000000000:
