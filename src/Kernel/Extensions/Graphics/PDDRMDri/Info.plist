@@ -24,6 +24,8 @@
 	<string>1.0.0</string>
 	<key>OSBundleLibraries</key>
 	<dict>
+		<key>com.apple.iokit.IOGraphicsFamily</key>
+		<string>576.1</string>
 		<key>com.apple.kpi.bsd</key>
 		<string>12.0</string>
 		<key>com.apple.kpi.iokit</key>
