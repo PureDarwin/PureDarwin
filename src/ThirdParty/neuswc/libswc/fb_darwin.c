@@ -1372,8 +1372,9 @@ framebuffer_flip_busy(void)
 	return darwin_fb.flip_busy;
 }
 
-// puts a buffer the GPU finished on screen at the next vblank
-bool
+// puts a buffer the GPU finished on screen at the next vblank: 1 when it flipped, 0 when the display
+// cannot show it now (kIOReturnNotReady, the panel is off) and -1 when the presenter refused it
+int
 framebuffer_flip(int index)
 {
 	uint64_t in = (uint64_t)index, out[2];
@@ -1381,12 +1382,17 @@ framebuffer_flip(int index)
 
 	if (!darwin_fb.presenter) {
 		darwin_fb.flip_busy = false;
-		return false;
+		return -1;
 	}
-	kern_return_t kr = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterFlip, &in, 1, out, &count);
-	darwin_fb.flip_busy = (kr == kIOReturnBusy);
-	if (kr != KERN_SUCCESS)
-		return false;
+	kern_return_t result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterFlip, &in, 1, out, &count);
+	darwin_fb.flip_busy = (result == kIOReturnBusy);
+	if (result == kIOReturnNotReady) {
+		// the GPU drew into it, so the CPU path's copy of it is old
+		darwin_fb.previous_buffer_valid[index] = false;
+		return 0;
+	}
+	if (result != KERN_SUCCESS)
+		return -1;
 	darwin_fb.front = index;
 	// the CPU path's copies of the buffers no longer match them
 	darwin_fb.previous_buffer_valid[0] = darwin_fb.previous_buffer_valid[1] = false;

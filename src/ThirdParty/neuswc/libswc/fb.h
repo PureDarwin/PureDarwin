@@ -77,7 +77,8 @@ int framebuffer_acquire_back(int index);
 void framebuffer_cancel_back(int index);
 bool framebuffer_flip_busy(void);
 #endif
-bool framebuffer_flip(int index);
+// 1 flipped, 0 not now (try again later), -1 refused
+int framebuffer_flip(int index);
 bool framebuffer_reattach(struct swc_fb *fb);
 // the displays past the first, each its own framebuffer, frames copied in on the cpu
 int framebuffer_extra_count(void);
