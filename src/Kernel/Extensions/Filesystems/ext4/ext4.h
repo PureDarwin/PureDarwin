@@ -42,6 +42,7 @@
 #define le64(x) OSSwapLittleToHostInt64(x)
 
 #define EXT4_SUPERBLOCK_OFFSET  1024
+#define EXT4_ERROR_FS           0x0002   // s_state: errors were seen, e2fsck clears it
 #define EXT4_SUPER_MAGIC        0xEF53
 #define EXT4_ROOT_INO           2
 #define EXT4_N_BLOCKS           15
@@ -328,6 +329,8 @@ struct ext4mount {
 	LIST_HEAD(ext4_node_bucket, ext4node) em_node_hash[EXT4_NODE_HASH_SIZE];
 	/* journaling state (ext4_jbd.c); NULL when the fs has no journal */
 	void            *em_jnl;
+	int              em_aborted;   // the journal could not be written, nothing is written any more
+	int              em_noflush;   // the device has no cache flush
 	/* per-group metadata locations (block bitmap, inode bitmap, inode
 	 * table start), cached on first use: ext4_block_is_metadata() used to
 	 * re-read every group descriptor from disk for EVERY allocated block */
@@ -519,6 +522,13 @@ int  ext4_jnl_log_block(struct ext4mount *emp, uint64_t pblk, const void *data);
 /* Make every logged metadata change durable (WAL: journal before in-place).
  * Waits without em_fs_lock unless the caller already holds it. */
 int  ext4_jnl_commit(struct ext4mount *emp);
+int  ext4_flush_device(struct ext4mount *emp);  // the write cache of the device, 0 if it has none
+void ext4_flush_probe(struct ext4mount *emp);   // at mount: does it have one
+static inline int
+ext4_aborted(struct ext4mount *emp)
+{
+	return __atomic_load_n(&emp->em_aborted, __ATOMIC_ACQUIRE);
+}
 /* 1 if the open transaction is due for commit (size/age policy). */
 int  ext4_jnl_should_commit(struct ext4mount *emp);
 /* Under em_fs_lock: hand a due txn to the committer, 1 if it did. The caller
@@ -547,7 +557,7 @@ uint32_t ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *
 int  ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out);
 void ext4_jnl_forget(struct ext4mount *emp, uint64_t pblk);
 
-/* Journaled metadata write: logs the block, then writes it in place.
+/* Journaled metadata write: logs the block, the commit writes it in place.
  * Falls back to plain buf_bwrite when the fs has no journal. */
 int  ext4_meta_bwrite(struct ext4mount *emp, buf_t bp);
 

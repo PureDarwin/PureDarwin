@@ -167,12 +167,12 @@ ext4_meta_bwrite(struct ext4mount *emp, buf_t bp)
 	int error;
 
 	if (emp->em_jnl != NULL) {
+		// never written past the journal: a crash could not take that back
 		error = ext4_jnl_log_block(emp, pblk, (void *)buf_dataptr(bp));
-		if (error == 0) {
-			buf_brelse(bp);
-			return 0;
-		}
-		/* txn overflow / no-journal race: fall through to direct write */
+		if (error)
+			buf_markinvalid(bp);
+		buf_brelse(bp);
+		return error;
 	}
 	return buf_bwrite(bp);
 }

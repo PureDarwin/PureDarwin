@@ -1455,6 +1455,8 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		return EISDIR;
 	if (!vnode_isreg(vp))
 		return EINVAL;
+	if (ext4_aborted(emp))
+		return EROFS;
 
 	// writers inside the file share the lock. One that moves the end has it alone: two of them
 	// would append at the same offset, or take back a size the other one has just grown
@@ -1493,7 +1495,7 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		if (n > 64)
 			n = 64;
 		ext4_fs_lock(emp);
-		error = ext4_alloc_range(ep, lblk, n, &grew, &done, &fresh);
+		error = ext4_aborted(emp) ? EROFS : ext4_alloc_range(ep, lblk, n, &grew, &done, &fresh);
 		// preallocated blocks need no space for the data, but maybe for the tree to say it is there
 		if (error == 0 && fresh && ext4_space_low(emp)) {
 			error = ENOSPC;
@@ -1636,7 +1638,7 @@ static int
 ext4_zero_block_part(struct ext4mount *emp, uint64_t pblk, uint32_t boff, uint32_t len)
 {
 	buf_t bp = NULL;
-	int error = ext4_blkread(emp, pblk, &bp);
+	int error = ext4_aborted(emp) ? EROFS : ext4_blkread(emp, pblk, &bp);
 
 	if (error)
 		return error;
@@ -2562,6 +2564,15 @@ ext4_vnop_pageout_impl(struct vnop_pageout_args *ap)
 			    UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
 		return 0;
 	}
+	if (ext4_aborted(ep->e_mount)) {
+		// an msync leaves the pages to be read, but memory that is wanted back or a vnode that
+		// goes away would wait for them for ever
+		if (ap->a_pl != NULL && !(ap->a_flags & UPL_NOCOMMIT))
+			ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)ap->a_size,
+			    UPL_ABORT_FREE_ON_EMPTY |
+			    ((ap->a_flags & UPL_MSYNC) && !vnode_isrecycled(ap->a_vp) ? 0 : UPL_ABORT_DUMP_PAGES));
+		return EROFS;
+	}
 	return cluster_pageout_ext(ap->a_vp, ap->a_pl, ap->a_pl_offset, ap->a_f_offset,
 	    (size_t)ap->a_size, (off_t)ext4_pageout_limit(ep), ap->a_flags, ext4_data_written, ep);
 }
@@ -2596,6 +2607,8 @@ ext4_vnop_blockmap_impl(struct vnop_blockmap_args *ap)
 
 		if (ep->e_freed)
 			return ENOENT;
+		if (ext4_aborted(emp))
+			return EROFS;
 		if ((uint64_t)ap->a_foffset >= limit)
 			return EINVAL;
 		/* cluster_io rounds the request to PAGE_SIZE. Allocate only
@@ -2659,6 +2672,12 @@ ext4_vnop_strategy(struct vnop_strategy_args *ap)
 {
 	struct ext4node *ep = VTOE(buf_vnode(ap->a_bp));
 
+	// a write that was on its way when the journal stopped
+	if (!(buf_flags(ap->a_bp) & B_READ) && ext4_aborted(ep->e_mount)) {
+		buf_seterror(ap->a_bp, EIO);
+		buf_biodone(ap->a_bp);
+		return EIO;
+	}
 	return buf_strategy(ep->e_mount->em_devvp, ap);
 }
 
@@ -2719,6 +2738,15 @@ ext4_vnop_open(__unused struct vnop_open_args *ap)
 	return 0;
 }
 
+// the dirty pages of a file to the disk, and whether they got there. ubc_msync calls an empty range an error
+static int
+ext4_push_pages(vnode_t vp)
+{
+	off_t size = ubc_getsize(vp);
+
+	return size > 0 && ubc_pages_resident(vp) ? ubc_msync(vp, 0, size, NULL, UBC_PUSHDIRTY | UBC_SYNC) : 0;
+}
+
 // a file rewritten after truncation goes to disk at close: the journal has its new size within
 // a second but the data waits for the periodic sync, and a crash between leaves zeroes
 static int
@@ -2726,16 +2754,16 @@ ext4_vnop_close(struct vnop_close_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
+	int error;
 
 	if (ep == NULL || !ep->e_replaced || !(ap->a_fflag & FWRITE) || !vnode_isreg(vp))
 		return 0;
 	ep->e_replaced = 0;
-	if (ubc_pages_resident(vp))
-		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	error = ext4_push_pages(vp);
 	// the cut is on the disk without this data, so don't wait for the next commit's turn
 	if (ep->e_unwritten && ep->e_replaced_tid != ext4_jnl_open_tid(ep->e_mount))
 		ext4_data_commit_soon(ep->e_mount);
-	return 0;
+	return error;
 }
 
 /*
@@ -2750,11 +2778,12 @@ ext4_free_deleted(vnode_t vp)
 	struct ext4node *ep = VTOE(vp);
 	struct ext4mount *emp = ep->e_mount;
 
-	if (!ep->e_pending_free || vnode_isinuse(vp, 0))
+	// the next mount finds it on the orphan list
+	if (!ep->e_pending_free || vnode_isinuse(vp, 0) || ext4_aborted(emp))
 		return;
 	ext4_discard_pages(vp);
 	ext4_fs_lock(emp);
-	if (ep->e_pending_free && !vnode_isinuse(vp, 0)) {
+	if (ep->e_pending_free && !vnode_isinuse(vp, 0) && !ext4_aborted(emp)) {
 		ep->e_pending_free = 0;
 		(void)ext4_orphan_del(emp, ep->e_ino, le32(ep->e_raw.i_dtime));
 		(void)ext4_finish_free_inode(ep);
@@ -2769,17 +2798,16 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
-	int error;
+	int error, derror = 0;
 
 	if (ep == NULL || ep->e_freed)
 		return 0;
-	if (vnode_isreg(vp) && ubc_pages_resident(vp))
-		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
-		    UBC_PUSHDIRTY | UBC_SYNC);
+	if (vnode_isreg(vp))
+		derror = ext4_push_pages(vp);
 	if (vnode_isrecycled(vp))
-		return 0;
+		return derror;
 	error = ext4_jnl_commit(ep->e_mount);
-	return error ? error : ep->e_data_error;
+	return error ? error : derror ? derror : ep->e_data_error;
 }
 
 /*
@@ -2797,7 +2825,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 	vnode_t vp = ap->a_vp;
 	struct ext4node *ep = VTOE(vp);
 	struct ext4mount *emp;
-	int error;
+	int error, derror = 0;
 
 	if (ep == NULL)
 		return ENOTTY;
@@ -2806,9 +2834,8 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 	switch (ap->a_command) {
 	case F_FULLFSYNC:
 	case F_BARRIERFSYNC:
-		if (vnode_isreg(vp) && ubc_pages_resident(vp))
-			(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
-			    UBC_PUSHDIRTY | UBC_SYNC);
+		if (vnode_isreg(vp))
+			derror = ext4_push_pages(vp);
 		error = ext4_jnl_commit(emp);
 		/*
 		 * What separates this from plain fsync: the caller is asking for
@@ -2816,10 +2843,9 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 		 * as the device's own write-back cache. Flush that too, the way
 		 * unmount already does.
 		 */
-		if (emp->em_devvp != NULL)
-			(void)VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE,
-			    NULL, FWRITE, ap->a_context);
-		return error ? error : ep->e_data_error;
+		if (error == 0)
+			error = ext4_flush_device(emp);
+		return error ? error : derror ? derror : ep->e_data_error;
 
 	case F_CHKCLEAN:
 		/* "are this file's dirty pages written back" - after the above,
@@ -2930,7 +2956,7 @@ ext4_vnop_mknod(struct vnop_mknod_args *ap)
 
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_mknod_impl(ap, &g);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_mknod_impl(ap, &g);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
@@ -2944,7 +2970,7 @@ ext4_vnop_create(struct vnop_create_args *ap)
 
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_create_impl(ap, &g);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_create_impl(ap, &g);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
@@ -2958,7 +2984,7 @@ ext4_vnop_mkdir(struct vnop_mkdir_args *ap)
 
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_mkdir_impl(ap, &g);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_mkdir_impl(ap, &g);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
@@ -2972,7 +2998,7 @@ ext4_vnop_symlink(struct vnop_symlink_args *ap)
 
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_symlink_impl(ap, &g);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_symlink_impl(ap, &g);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error ? error : ext4_vget_new(emp, &g, ap->a_dvp, ap->a_vpp, ap->a_cnp);
 }
@@ -2996,6 +3022,9 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 	bool resize = vnode_isreg(ap->a_vp) && VATTR_IS_ACTIVE(ap->a_vap, va_data_size);
 	int error, tries = 0;
 
+	// an access time from exec or mmap is not worth an error, the file can still be read
+	if (ext4_aborted(emp))
+		return ap->a_vap->va_active == VNODE_ATTR_BIT(va_access_time) ? 0 : EROFS;
 	if (resize) {
 		off_t new_size = (off_t)ap->a_vap->va_data_size;
 
@@ -3014,10 +3043,14 @@ ext4_vnop_setattr(struct vnop_setattr_args *ap)
 	}
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_setattr_impl(ap);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_setattr_impl(ap);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
-	if (resize)
+	if (resize) {
+		// the pages go by the size the file still has
+		if (error)
+			(void)ubc_setsize(ap->a_vp, (off_t)ext4_size_snapshot(ep));
 		IORWLockUnlock((IORWLock *)ep->e_tlock);
+	}
 	return error;
 }
 
@@ -3069,7 +3102,7 @@ ext4_vnop_remove(struct vnop_remove_args *ap)
 		return EISDIR;
 	for (round = 0; round < EXT4_VGET_ROUNDS; round++) {
 		ext4_fs_lock(emp);
-		error = ext4_remove_locked(dep, ap->a_cnp, vp, &g);
+		error = ext4_aborted(emp) ? EROFS : ext4_remove_locked(dep, ap->a_cnp, vp, &g);
 		ext4_fs_unlock(emp);
 		if (error != EAGAIN)
 			break;
@@ -3099,13 +3132,19 @@ static int
 ext4_rename_common(struct vnop_rename_args *ap, int excl)
 {
 	struct ext4mount *emp = VTOE(ap->a_fdvp)->e_mount;
-	int error, tries = 0;
+	int error = 0, tries = 0;
 
 	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
-	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp) && ubc_pages_resident(ap->a_fvp))
-		(void)ubc_msync(ap->a_fvp, 0, ubc_getsize(ap->a_fvp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp))
+		error = ext4_push_pages(ap->a_fvp);
+	if (error)
+		return error;
 	do {
 		ext4_fs_lock(emp);
+		if (ext4_aborted(emp)) {
+			error = EROFS;
+			continue;
+		}
 		// that data becomes part of the file no later than the name changes
 		if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp))
 			(void)ext4_data_convert(VTOE(ap->a_fvp));
@@ -3148,7 +3187,7 @@ ext4_vnop_link(struct vnop_link_args *ap)
 
 	do {
 		ext4_fs_lock(emp);
-		error = ext4_vnop_link_impl(ap);
+		error = ext4_aborted(emp) ? EROFS : ext4_vnop_link_impl(ap);
 	} while (ext4_fs_unlock_retry(emp, error, &tries));
 	return error;
 }
@@ -3232,7 +3271,7 @@ ext4_vnop_rmdir(struct vnop_rmdir_args *ap)
 	int error;
 
 	ext4_fs_lock(emp);
-	error = ext4_vnop_rmdir_impl(ap);
+	error = ext4_aborted(emp) ? EROFS : ext4_vnop_rmdir_impl(ap);
 	ext4_fs_unlock(emp);
 	return error;
 }
@@ -3315,12 +3354,12 @@ ext4_vnop_setxattr(struct vnop_setxattr_args *ap)
 	error = uiomove(buf, (int)len, ap->a_uio);
 	if (error == 0) {
 		ext4_fs_lock(emp);
-		error = ep->e_freed ? ENOENT :
+		error = ext4_aborted(emp) ? EROFS : ep->e_freed ? ENOENT :
 		    ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len, options);
 		while (ext4_fs_unlock_retry(emp, error, &tries)) {
 			ext4_fs_lock(emp);
 			// the failed try saw the old value and may have dropped it
-			error = ep->e_freed ? ENOENT :
+			error = ext4_aborted(emp) ? EROFS : ep->e_freed ? ENOENT :
 			    ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, buf, len,
 			    options & ~XATTR_REPLACE);
 		}
@@ -3344,7 +3383,8 @@ ext4_vnop_removexattr(struct vnop_removexattr_args *ap)
 	if (vfs_isrdonly(vnode_mount(ap->a_vp)))
 		return EROFS;
 	ext4_fs_lock(emp);
-	error = ep->e_freed ? ENOENT : ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, NULL, 0, 0);
+	error = ext4_aborted(emp) ? EROFS : ep->e_freed ? ENOENT :
+	    ext4_xattr_set(ep, EXT4_XATTR_INDEX_USER, ap->a_name, NULL, 0, 0);
 	ext4_fs_unlock(emp);
 	return error == ENOATTR ? ENOTSUP : error;
 }

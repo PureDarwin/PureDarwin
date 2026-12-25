@@ -157,6 +157,8 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 		struct ext4mount *cur = (struct ext4mount *)vfs_fsprivate(mp);
 		uint32_t writable = 1;
 
+		if (vfs_iswriteupgrade(mp) && cur != NULL && ext4_aborted(cur))
+			return EROFS;
 		if (vfs_iswriteupgrade(mp) && cur != NULL && cur->em_devvp != NULL) {
 			(void)VNOP_IOCTL(cur->em_devvp, DKIOCISWRITABLE, (caddr_t)&writable, 0, ctx);
 			if (!writable)
@@ -233,6 +235,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	error = ext4_data_mount(emp);
 	if (error)
 		goto fail;
+	ext4_flush_probe(emp);
 	error = ext4_jnl_mount(emp);
 	if (error) {
 		E4LOG("journal mount/replay failed: %d", error);
@@ -333,7 +336,7 @@ ext4_unmount(struct mount *mp, int mntflags, vfs_context_t ctx)
 	 * a VM power-off/reboot right after unmount can lose those blocks -
 	 * seen as freshly-allocated extents reading back as all-zero
 	 * ("bad extent magic 0x0") on the next boot. */
-	if (emp && emp->em_devvp)
+	if (emp && emp->em_devvp && !ext4_aborted(emp))
 		(void)VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE, NULL, FWRITE, ctx);
 
 	if (emp) {
@@ -439,6 +442,8 @@ ext4_sync(struct mount *mp, int waitfor, vfs_context_t ctx)
 {
 	struct ext4mount *emp = VFSTOEXT4(mp);
 
+	if (emp && ext4_aborted(emp))
+		return 0;
 	// file data first, so the journal commit below covers the metadata it caused
 	(void)vnode_iterate(mp, 0, ext4_sync_callback, &waitfor);
 	if (emp) {

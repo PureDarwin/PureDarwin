@@ -130,6 +130,7 @@ struct e4jnl {
 	uint32_t  j_sb_start;        /* jsb (start,seq) last written to disk */
 	uint32_t  j_sb_seq;
 	int       j_sb_unflushed;    /* that jsb write may still sit in the device cache */
+	uint32_t  j_errno;           /* s_errno another system left, until the superblock has it */
 	uint32_t  j_tx_limit;        /* most blocks one txn can hold in the log */
 	/* open transaction (em_fs_lock) */
 	struct e4j_txblk *j_tx;
@@ -144,7 +145,6 @@ struct e4jnl {
 	/* freed blocks, changed under em_fs_lock and j_ctx_lock but for j_cpins, which the committer empties */
 	struct e4j_pins j_pins;      /* by the open txn */
 	struct e4j_pins j_cpins;     /* by the committing one */
-	struct e4j_pins j_lpins;     /* by a txn whose commit failed: in use on disk for good, until the next mount */
 	int       j_ctx_partial;     /* j_ctx ends inside a vnop that freed blocks, they stay pinned with its rest */
 	IOLock   *j_ctx_lock;
 	IOLock   *j_cmtx;            /* serialises commits */
@@ -157,14 +157,30 @@ struct e4jnl {
 static int e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j,
     uint32_t start, uint32_t sequence);
 
-static void
-e4j_flush_device(struct ext4mount *emp)
+int
+ext4_flush_device(struct ext4mount *emp)
 {
 	// vfs_context_create is public KPI, vfs_context_current is not exported on macOS
 	vfs_context_t ctx = vfs_context_create(NULL);
+	int error;
 
-	(void)VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE, NULL, FWRITE, ctx);
+	error = VNOP_IOCTL(emp->em_devvp, DKIOCSYNCHRONIZECACHE, NULL, FWRITE, ctx);
 	vfs_context_rele(ctx);
+	return emp->em_noflush ? 0 : error;
+}
+
+// the first flush of a mount tells whether the device knows how to: without a cache many do not
+void
+ext4_flush_probe(struct ext4mount *emp)
+{
+	int error;
+
+	emp->em_noflush = 0;
+	error = ext4_flush_device(emp);
+	if (error) {
+		emp->em_noflush = 1;
+		E4LOG("the device can't flush its write cache (%d), going on without", error);
+	}
 }
 
 /* Journal and checkpoint I/O on private bufs, outside the devvp buffer cache.
@@ -429,6 +445,7 @@ e4j_replay(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 	uint32_t seq, blkno, end_seq;
 	int pass, error = 0;
 	uint32_t replayed = 0;
+	int io = 0;
 
 	blk = (char *)_MALLOC(bs, M_TEMP, M_WAITOK);
 	data = (char *)_MALLOC(bs, M_TEMP, M_WAITOK);
@@ -454,8 +471,8 @@ e4j_replay(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 
 			if (pass != 0 && seq >= end_seq)
 				break;
-			error = e4j_read(emp, j, blkno, blk);
-			if (error)
+			io = e4j_read(emp, j, blkno, blk);
+			if (io)
 				goto scan_done;
 			h = (struct jbd2_header *)blk;
 			if (be32(h->h_magic) != JBD2_MAGIC)
@@ -493,15 +510,15 @@ e4j_replay(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 							}
 						}
 						if (!revoked) {
-							error = e4j_read(emp, j, dblk, data);
-							if (error)
+							io = e4j_read(emp, j, dblk, data);
+							if (io)
 								goto scan_done;
 							if (flags & JBD2_FLAG_ESCAPE) {
 								uint32_t m = to_be32(JBD2_MAGIC);
 								memcpy(data, &m, 4);
 							}
-							error = e4j_write_fs_block(emp, tgt, data);
-							if (error)
+							io = e4j_write_fs_block(emp, tgt, data);
+							if (io)
 								goto scan_done;
 							replayed++;
 						}
@@ -547,7 +564,12 @@ e4j_replay(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 			}
 		}
 scan_done:
-		error = 0;   /* scan termination is normal */
+		// a scan ends at the first block that is not of the log, but the log must not be
+		// marked clean after an I/O error, the next mount may get further
+		if (io) {
+			error = io;
+			goto out;
+		}
 	}
 
 	if (end_seq > first_seq) {
@@ -556,10 +578,12 @@ scan_done:
 		emp->em_stats.jnl_replays = replayed;
 	}
 
-	/* Mark journal clean past everything we replayed. */
-	error = e4j_write_jsb(emp, j, 0, end_seq + 1);
+	/* Mark journal clean past everything we replayed, once that is stable. */
+	error = ext4_flush_device(emp);
 	if (error == 0)
-		e4j_flush_device(emp);
+		error = e4j_write_jsb(emp, j, 0, end_seq + 1);
+	if (error == 0)
+		error = ext4_flush_device(emp);
 	j->j_sequence = end_seq + 1;
 
 out:
@@ -584,7 +608,7 @@ e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 
 	sb->s_start = to_be32(start);
 	sb->s_sequence = to_be32(sequence);
-	sb->s_errno = 0;
+	sb->s_errno = to_be32(j->j_errno);
 	if (j->j_features &
 	    (JBD2_FEATURE_INCOMPAT_CSUM_V2 | JBD2_FEATURE_INCOMPAT_CSUM_V3)) {
 		sb->s_checksum = 0;
@@ -603,6 +627,21 @@ e4j_write_jsb(struct ext4mount *emp, struct e4jnl *j, uint32_t start,
 	}
 	j->j_sb_unflushed = 1;
 	return error;
+}
+
+/*
+ * The journal can't be written any more: from here on nothing is, the disk stays at the last good
+ * commit and the next mount replays that. What memory holds of the open and the failed transaction
+ * stays there, so reads go on seeing the files as they were.
+ * The error flags of the superblocks stay clear: the log has all it takes to repair the disk, and with
+ * a flag set e2fsck no longer trusts the orphan list and wants a manual run for files that were open.
+ */
+static void
+e4j_abort(struct ext4mount *emp, int error, const char *what)
+{
+	__atomic_store_n(&emp->em_aborted, 1, __ATOMIC_RELEASE);
+	E4LOG("dev 0x%x: %s failed (%d), the file system takes no more writes until it is mounted again",
+	    emp->em_dev, what, error);
 }
 
 static int e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j);
@@ -703,7 +742,6 @@ e4j_free(struct ext4mount *emp, struct e4jnl *j)
 {
 	e4j_pins_free(emp, &j->j_pins);
 	e4j_pins_free(emp, &j->j_cpins);
-	e4j_pins_free(emp, &j->j_lpins);
 	if (j->j_map)
 		_FREE(j->j_map, M_TEMP);
 	if (j->j_sb)
@@ -822,6 +860,7 @@ ext4_jnl_mount(struct ext4mount *emp)
 	    jnl_ino, j->j_maxlen, j->j_first, j->j_sequence, j->j_features,
 	    j->j_csum3);
 
+	j->j_errno = be32(jsb->s_errno);
 	if (be32(jsb->s_start) != 0) {
 		E4LOG("journal dirty (start=%u seq=%u): replaying",
 		    be32(jsb->s_start), j->j_sequence);
@@ -858,7 +897,7 @@ ext4_jnl_mount(struct ext4mount *emp)
 	j->j_cmtx = IOLockAlloc();
 	j->j_kick_lock = IOLockAlloc();
 	if (!j->j_tx || !j->j_ctx || !j->j_ctx_lock || !j->j_cmtx || !j->j_kick_lock ||
-	    e4j_pins_init(emp, &j->j_pins) || e4j_pins_init(emp, &j->j_cpins) || e4j_pins_init(emp, &j->j_lpins)) {
+	    e4j_pins_init(emp, &j->j_pins) || e4j_pins_init(emp, &j->j_cpins)) {
 		error = ENOMEM;
 		goto fail;
 	}
@@ -870,7 +909,13 @@ ext4_jnl_mount(struct ext4mount *emp)
 	 * clean unmount. */
 	emp->em_sb.s_feature_incompat =
 	    le32(le32(emp->em_sb.s_feature_incompat) | EXT4_FEATURE_INCOMPAT_RECOVER);
-	(void)ext4_write_super(emp);
+	if (j->j_errno != 0) {
+		E4LOG("the journal was marked with an error, e2fsck should have a look");
+		emp->em_sb.s_state = le16(le16(emp->em_sb.s_state) | EXT4_ERROR_FS);
+	}
+	// the next journal superblock drops the error, now that the superblock has it
+	if (ext4_write_super(emp) == 0)
+		j->j_errno = 0;
 
 	emp->em_jnl = j;
 	return 0;
@@ -915,13 +960,20 @@ ext4_jnl_unmount(struct ext4mount *emp)
 		IOLockUnlock(j->j_kick_lock);
 	}
 	(void)ext4_jnl_commit(emp);
-	(void)e4j_write_jsb(emp, j, 0, j->j_sequence);
-	/* clean unmount: drop the RECOVER flag (write-through, journal off) */
+	if (!ext4_aborted(emp)) {
+		int error = e4j_write_jsb(emp, j, 0, j->j_sequence);
+
+		if (error)
+			e4j_abort(emp, error, "closing the journal");
+	}
 	emp->em_jnl = NULL;
-	emp->em_sb.s_feature_incompat =
-	    le32(le32(emp->em_sb.s_feature_incompat) & ~EXT4_FEATURE_INCOMPAT_RECOVER);
-	(void)ext4_write_super(emp);
-	e4j_flush_device(emp);
+	/* clean unmount: drop the RECOVER flag (write-through, journal off). Else the next mount replays */
+	if (!ext4_aborted(emp)) {
+		emp->em_sb.s_feature_incompat =
+		    le32(le32(emp->em_sb.s_feature_incompat) & ~EXT4_FEATURE_INCOMPAT_RECOVER);
+		(void)ext4_write_super(emp);
+		(void)ext4_flush_device(emp);
+	}
 	for (i = 0; i < j->j_tx_count; i++)
 		if (j->j_tx[i].data)
 			_FREE(j->j_tx[i].data, M_TEMP);
@@ -957,7 +1009,7 @@ ext4_jnl_should_commit(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 
-	if (j == NULL || j->j_ctx_count != 0)
+	if (j == NULL || j->j_ctx_count != 0 || ext4_aborted(emp))
 		return 0;
 	if (ext4_data_due(emp))
 		return 1;
@@ -1007,9 +1059,12 @@ e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 	uint32_t count = j->j_ctx_count;
 	uint32_t bs = emp->em_blocksize;
 	uint32_t seq, jblk, i, done;
+	const char *what = "the journal write";
 	char *blk;
 	int error = 0;
 
+	if (ext4_aborted(emp))
+		return EIO;
 	if (count == 0)
 		return 0;
 	seq = j->j_sequence;
@@ -1023,7 +1078,9 @@ e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 	// the jsb must be stable before the log is overwritten: a cached jsb naming the older txn
 	// would replay that txn over a half-written new one
 	if (j->j_sb_unflushed) {
-		e4j_flush_device(emp);
+		error = ext4_flush_device(emp);
+		if (error)
+			goto out;
 		j->j_sb_unflushed = 0;
 	}
 
@@ -1136,9 +1193,10 @@ e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 		}
 	}
 	error = e4j_io_wait(emp, &io);
+	if (error == 0)
+		error = ext4_flush_device(emp);
 	if (error)
 		goto out;
-	e4j_flush_device(emp);
 
 	/* commit block, only once everything it vouches for is stable */
 	{
@@ -1162,49 +1220,52 @@ e4j_commit_ctx(struct ext4mount *emp, struct e4jnl *j)
 		error = e4j_write(emp, j, &io, jblk, blk, blk);
 		if (error == 0)
 			error = e4j_io_wait(emp, &io);
+		if (error == 0)
+			error = ext4_flush_device(emp);
 		if (error)
 			goto out;
 	}
-	e4j_flush_device(emp);
 
-	/* checkpoint: apply in place */
+	/* checkpoint: apply in place. If that fails the next mount does it from the log */
+	what = "writing the journal back";
 	for (i = 0; i < count; i++)
 		e4j_io_start(emp, &io, tx[i].pblk, tx[i].data, NULL);
 	error = e4j_io_wait(emp, &io);
-	if (error) {
-		E4LOG("checkpoint failed: %d (journal has the data; replay "
-		    "will repair)", error);
+	if (error == 0)
+		error = ext4_flush_device(emp);
+	if (error)
 		goto out;
-	}
-	e4j_flush_device(emp);
 
 	/* advance sequence; s_start stays j_first (replay decides by
 	 * sequence match, and re-applying a checkpointed txn is idempotent) */
 	j->j_sequence = seq + 1;
-	(void)e4j_write_jsb(emp, j, j->j_first, j->j_sequence);
+	error = e4j_write_jsb(emp, j, j->j_first, j->j_sequence);
+	if (error)
+		goto out;
 
 	emp->em_stats.jnl_commits++;
 
 out:
 	(void)e4j_io_wait(emp, &io);
+	if (error) {
+		e4j_abort(emp, error, what);
+		return EIO;
+	}
 	IOLockLock(j->j_ctx_lock);
 	for (i = 0; i < count; i++) {
 		_FREE(tx[i].data, M_TEMP);
 		tx[i].data = NULL;
 	}
-	j->j_ctx_count = 0;
-	j->j_done_tid = j->j_ctx_tid;
+	// in this order: who sees no committing txn any more without the lock also sees that one just ended
+	__atomic_store_n(&j->j_done_tid, j->j_ctx_tid, __ATOMIC_RELEASE);
+	__atomic_store_n(&j->j_ctx_count, 0, __ATOMIC_RELEASE);
 	// only now are the blocks it freed out of use on the disk too
-	if (error)
-		e4j_pins_move(emp, &j->j_lpins, &j->j_cpins);
-	else if (j->j_ctx_partial)
+	if (j->j_ctx_partial)
 		e4j_pins_move(emp, &j->j_pins, &j->j_cpins);
 	else
 		e4j_pins_clear(emp, &j->j_cpins);
 	IOLockUnlock(j->j_ctx_lock);
-	if (error)
-		E4LOG("journal commit failed: %d", error);
-	return error;
+	return 0;
 }
 
 // a txn was rotated: the commit thread writes it, the caller (without em_fs_lock) goes on
@@ -1278,20 +1339,20 @@ ext4_jnl_commit(struct ext4mount *emp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 	uint64_t target, done;
-	int error = 0, e, idle, more;
+	int error = 0, idle, more;
 
 	if (j == NULL)
 		return 0;
+	if (ext4_aborted(emp))
+		return EIO;
 	if (emp->em_lock_owner == IOThreadSelf()) {
 		// data on the disk stays noted: the caller may be half way through changing its extents
 		IOLockLock(j->j_cmtx);
 		error = e4j_commit_ctx(emp, j);
-		if (e4j_rotate(emp, j)) {
+		if (error == 0 && e4j_rotate(emp, j)) {
 			// the caller may be half way through freeing a file the log still has whole
 			j->j_ctx_partial = emp->em_hold_freed;
-			e = e4j_commit_ctx(emp, j);
-			if (error == 0)
-				error = e;
+			error = e4j_commit_ctx(emp, j);
 		}
 		IOLockUnlock(j->j_cmtx);
 		return error;
@@ -1299,6 +1360,10 @@ ext4_jnl_commit(struct ext4mount *emp)
 
 again:
 	(void)ext4_fs_lock_meta(emp, 0);
+	if (ext4_aborted(emp)) {
+		ext4_fs_unlock_nocommit(emp);
+		return EIO;
+	}
 	more = ext4_data_convert_all(emp) == EAGAIN;
 	IOLockLock(j->j_ctx_lock);
 	if (j->j_tx_count != 0)
@@ -1313,14 +1378,12 @@ again:
 
 	for (;;) {
 		IOLockLock(j->j_cmtx);
-		e = e4j_commit_ctx(emp, j);
-		if (e != 0 && error == 0)
-			error = e;
+		error = e4j_commit_ctx(emp, j);
 		IOLockLock(j->j_ctx_lock);
 		done = j->j_done_tid;
 		IOLockUnlock(j->j_ctx_lock);
 		IOLockUnlock(j->j_cmtx);
-		if (done >= target)
+		if (error || done >= target)
 			break;
 		(void)ext4_fs_lock_meta(emp, 0);
 		// forget can empty the txn the target was given to: then nothing is left to wait for
@@ -1349,7 +1412,8 @@ ext4_jnl_room_low(struct ext4mount *emp)
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
 	uint32_t room;
 
-	if (j == NULL)
+	// a stopped journal only grows in memory, by what the calls under way when it stopped still log
+	if (j == NULL || ext4_aborted(emp))
 		return 0;
 	room = j->j_tx_limit > 2 * E4J_VNOP_RESERVE ? j->j_tx_limit - E4J_VNOP_RESERVE : j->j_tx_limit / 2;
 	return j->j_tx_count >= room;
@@ -1401,11 +1465,8 @@ ext4_jnl_log_block(struct ext4mount *emp, uint64_t pblk, const void *data)
 	}
 	// last resort for one vnop bigger than the headroom: commit mid-vnop rather than write through,
 	// which would let the commit replay stale metadata over this block
-	if (j->j_tx_count >= j->j_tx_limit) {
-		int cerr = ext4_jnl_commit(emp);
-		if (cerr)
-			return cerr;
-	}
+	if (j->j_tx_count >= j->j_tx_limit)
+		(void)ext4_jnl_commit(emp);   // fails only for good, see ext4_jnl_room_low
 	if (j->j_tx_count == j->j_tx_cap) {
 		int gerr = e4j_tx_grow(j);
 		if (gerr)
@@ -1468,15 +1529,11 @@ int
 ext4_jnl_pin_prepare(struct ext4mount *emp, uint32_t grp)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
-	int error;
 
 	if (j == NULL)
 		return 0;
-	if (j->j_tx_count >= j->j_tx_limit) {
-		error = ext4_jnl_commit(emp);
-		if (error)
-			return error;
-	}
+	if (j->j_tx_count >= j->j_tx_limit)
+		(void)ext4_jnl_commit(emp);
 	if (j->j_pins.map[grp] == NULL) {
 		uint8_t *m = (uint8_t *)_MALLOC(emp->em_blocksize, M_TEMP, M_WAITOK | M_ZERO);
 
@@ -1515,8 +1572,7 @@ ext4_jnl_pinned_count(struct ext4mount *emp, uint64_t *soon)
 	if (j == NULL)
 		return 0;
 	IOLockLock(j->j_ctx_lock);
-	*soon = j->j_pins.n + j->j_cpins.n;
-	n = *soon + j->j_lpins.n;
+	n = *soon = j->j_pins.n + j->j_cpins.n;
 	IOLockUnlock(j->j_ctx_lock);
 	return n;
 }
@@ -1528,18 +1584,16 @@ ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map, uint
     uint32_t limit, int *pinned)
 {
 	struct e4jnl *j = (struct e4jnl *)emp->em_jnl;
-	const uint8_t *p[3] = { NULL, NULL, NULL };
+	const uint8_t *p[2] = { NULL, NULL };
 	uint32_t i;
 
 	if (j != NULL) {
 		IOLockLock(j->j_ctx_lock);
 		p[0] = j->j_pins.map[grp];
 		p[1] = j->j_cpins.map[grp];
-		p[2] = j->j_lpins.map[grp];
 	}
 	for (i = from; i < limit; i++) {
 		uint8_t used = map[i >> 3], bit = (uint8_t)(1u << (i & 7));
-		int soon;
 
 		if ((i & 7) == 0 && used == 0xff) {
 			i += 7;
@@ -1547,10 +1601,9 @@ ext4_jnl_find_free(struct ext4mount *emp, uint32_t grp, const uint8_t *map, uint
 		}
 		if (used & bit)
 			continue;
-		soon = (p[0] != NULL && (p[0][i >> 3] & bit)) || (p[1] != NULL && (p[1][i >> 3] & bit));
-		if (!soon && !(p[2] != NULL && (p[2][i >> 3] & bit)))
+		if (!(p[0] != NULL && (p[0][i >> 3] & bit)) && !(p[1] != NULL && (p[1][i >> 3] & bit)))
 			break;
-		*pinned |= soon;
+		*pinned = 1;
 	}
 	if (j != NULL)
 		IOLockUnlock(j->j_ctx_lock);
@@ -1573,7 +1626,7 @@ ext4_jnl_read_overlay(struct ext4mount *emp, uint64_t pblk, void *out)
 			return 1;
 		}
 	}
-	if (j->j_ctx_count == 0)
+	if (__atomic_load_n(&j->j_ctx_count, __ATOMIC_ACQUIRE) == 0)
 		return 0;
 	IOLockLock(j->j_ctx_lock);
 	for (i = 0; i < j->j_ctx_count; i++) {
