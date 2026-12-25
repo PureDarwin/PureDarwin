@@ -125,30 +125,44 @@ CFTypeID SSLContextGetTypeID(void)
 // the certificates the peer sent, leaf first, as SecCertificates
 static CFArrayRef copyPeerChain(X509_STORE_CTX *store)
 {
-    CFMutableArrayRef chain = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    STACK_OF(X509) *sent = X509_STORE_CTX_get0_untrusted(store);
     X509 *leaf = X509_STORE_CTX_get0_cert(store);
+    STACK_OF(X509) *sent = X509_STORE_CTX_get0_untrusted(store);
     int count = sent ? sk_X509_num(sent) : 0;
+    CFMutableArrayRef chain;
+
+    if (leaf == NULL)
+        return NULL;
+    chain = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (chain == NULL)
+        return NULL;
 
     for (int i = -1; i < count; i++) {
         X509 *x509 = i < 0 ? leaf : sk_X509_value(sent, i);
         unsigned char *der = NULL;
         int length;
+        SecCertificateRef certificate = NULL;
 
         if (x509 == NULL || (i >= 0 && X509_cmp(x509, leaf) == 0))
             continue;
         length = i2d_X509(x509, &der);
-        if (length > 0) {
+        if (length > 0 && der != NULL) {
             CFDataRef data = CFDataCreate(kCFAllocatorDefault, der, length);
-            SecCertificateRef certificate = SecCertificateCreateWithData(kCFAllocatorDefault, data);
 
-            if (certificate) {
-                CFArrayAppendValue(chain, certificate);
-                CFRelease(certificate);
+            if (data != NULL) {
+                certificate = SecCertificateCreateWithData(kCFAllocatorDefault, data);
+                CFRelease(data);
             }
-            CFRelease(data);
         }
         OPENSSL_free(der);
+        if (certificate == NULL) {
+            if (i < 0) {
+                CFRelease(chain);
+                return NULL;
+            }
+            continue;
+        }
+        CFArrayAppendValue(chain, certificate);
+        CFRelease(certificate);
     }
     return chain;
 }
@@ -178,8 +192,13 @@ static int verifyPeer(X509_STORE_CTX *store, void *argument)
     SecTrustRef trust;
     bool trusted;
 
-    if (context->peerCertificates == NULL)
+    if (context->peerCertificates == NULL) {
         context->peerCertificates = copyPeerChain(store);
+        if (context->peerCertificates == NULL) {
+            context->trustFailed = true;
+            return 0;
+        }
+    }
     // the caller judges the peer between the two handshake calls
     if (breakHere) {
         if (!context->peerAuthReported) {
