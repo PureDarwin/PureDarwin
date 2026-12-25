@@ -120,10 +120,94 @@ SNDEOF
     sed -i 's#src/common/impl/kmod_apple\.c#src/common/impl/kmod_nosupport.c#' CMakeLists.txt
 
     # gpu_apple.c wants IOGraphicsLib.h and physicaldisk_apple.c the NVMe SMART
-    # library; neither is in IOKitUser yet. The gpu_apple.m stub below stays -
-    # gpu_nosupport.c only defines ffDetectGPUImpl, not ffGpuDetectDriverVersion.
+    # library, neither is in IOKitUser yet. gpu_puredarwin.c reads the IOAccelerator
+    # of each drm gpu. gpu_apple.c was the only caller of gpu_apple.m, so it goes too.
+    cat > src/detection/gpu/gpu_puredarwin.c <<'GPUEOF'
+#include "gpu.h"
+#include "common/apple/cf_helpers.h"
+
+#include <IOKit/IOKitLib.h>
+
+// true when the accelerator sits on a pci device. An empty name then takes that device's model
+static bool readPciParent(io_registry_entry_t entry, FFstrbuf* name)
+{
+    FF_IOOBJECT_AUTO_RELEASE io_registry_entry_t parent = IO_OBJECT_NULL;
+
+    if (IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) != KERN_SUCCESS ||
+        !IOObjectConformsTo(parent, "IOPCIDevice"))
+        return false;
+    if (name->length == 0)
+    {
+        FF_CFTYPE_AUTO_RELEASE CFTypeRef model = IORegistryEntryCreateCFProperty(parent, CFSTR("model"), kCFAllocatorDefault, kNilOptions);
+        if (model && CFGetTypeID(model) == CFDataGetTypeID())
+            ffCfDataGetDataAsString(model, name);
+        else if (model)
+            ffCfStrGetString(model, name);
+    }
+    return true;
+}
+
+const char* ffDetectGPUImpl(const FFGPUOptions* options, FFlist* gpus)
+{
+    FF_UNUSED(options);
+    FF_IOOBJECT_AUTO_RELEASE io_iterator_t iterator = IO_OBJECT_NULL;
+
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, IOServiceMatching("IOAccelerator"), &iterator) != KERN_SUCCESS)
+        return "IOServiceGetMatchingServices() failed";
+
+    io_registry_entry_t entry;
+    while ((entry = IOIteratorNext(iterator)) != IO_OBJECT_NULL)
+    {
+        CFMutableDictionaryRef properties = NULL;
+        FF_STRBUF_AUTO_DESTROY driver = ffStrbufCreate();
+
+        // an accelerator without drm-driver is not a drm gpu, for example the paravirtual one
+        if (IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, kNilOptions) != KERN_SUCCESS ||
+            ffCfDictGetString(properties, CFSTR("drm-driver"), &driver) != NULL)
+        {
+            if (properties)
+                CFRelease(properties);
+            IOObjectRelease(entry);
+            continue;
+        }
+
+        FFGPUResult* gpu = FF_LIST_ADD(FFGPUResult, *gpus);
+        gpu->index = FF_GPU_INDEX_UNSET;
+        ffStrbufInit(&gpu->vendor);
+        ffCfDictGetString(properties, CFSTR("vendor-name"), &gpu->vendor);
+        ffStrbufInit(&gpu->name);
+        ffCfDictGetString(properties, CFSTR("model"), &gpu->name);
+        gpu->type = readPciParent(entry, &gpu->name) ? FF_GPU_TYPE_UNKNOWN : FF_GPU_TYPE_INTEGRATED;
+        ffStrbufInitMove(&gpu->driver, &driver);
+        ffStrbufInit(&gpu->platformApi);
+        FF_STRBUF_AUTO_DESTROY node = ffStrbufCreate();
+        if (ffCfDictGetString(properties, CFSTR("drm-render-node"), &node) == NULL)
+            ffStrbufSetF(&gpu->platformApi, "DRM (%s)", node.chars);
+        ffStrbufInit(&gpu->memoryType);
+        gpu->temperature = FF_GPU_TEMP_UNSET;
+        gpu->coreCount = FF_GPU_CORE_COUNT_UNSET;
+        gpu->coreUsage = FF_GPU_CORE_USAGE_UNSET;
+        gpu->frequency = FF_GPU_FREQUENCY_UNSET;
+        gpu->dedicated.total = gpu->dedicated.used = FF_GPU_VMEM_SIZE_UNSET;
+        gpu->shared.total = gpu->shared.used = FF_GPU_VMEM_SIZE_UNSET;
+        gpu->deviceId = 0;
+        IORegistryEntryGetRegistryEntryID(entry, &gpu->deviceId);
+
+        CFRelease(properties);
+        IOObjectRelease(entry);
+    }
+    return NULL;
+}
+
+const char* ffGpuDetectDriverVersion(FFlist* gpus)
+{
+    FF_UNUSED(gpus);
+    return "Driver version detection not supported";
+}
+GPUEOF
     sed -i \
-      -e 's#src/detection/gpu/gpu_apple\.c#src/detection/gpu/gpu_nosupport.c#' \
+      -e 's#src/detection/gpu/gpu_apple\.c#src/detection/gpu/gpu_puredarwin.c#' \
+      -e '\#src/detection/gpu/gpu_apple\.m#d' \
       -e 's#src/detection/physicaldisk/physicaldisk_apple\.c#src/detection/physicaldisk/physicaldisk_nosupport.c#' \
       CMakeLists.txt
 
@@ -267,22 +351,6 @@ GLEOF
       -e 's|^#include "FFPlatform_private.h"$|#include "FFPlatform_private.h"\n#ifdef __APPLE__\n#include <mach/mach.h>\n#endif|' \
       -e 's|^    sysctl((int\[\]) { CTL_HW, HW_PAGESIZE }, 2, \&info->pageSize, \&length, NULL, 0);$|&\n#ifdef __APPLE__\n    { vm_size_t hps = 0; if (host_page_size(mach_host_self(), \&hps) == KERN_SUCCESS \&\& hps) info->pageSize = (uint32_t) hps; }\n#endif|' \
       src/common/impl/FFPlatform_unix.c
-
-    cat > src/detection/gpu/gpu_apple.m <<'GPUEOF'
-#include "gpu.h"
-
-const char* ffGpuDetectDriverVersion(FFlist* gpus)
-{
-    (void) gpus;
-    return "Driver version detection not supported";
-}
-
-const char* ffGpuDetectMetal(FFlist* gpus)
-{
-    (void) gpus;
-    return "Metal API is not supported here";
-}
-GPUEOF
 
     awk '
       /-framework AVFoundation/ { start=NR-2 }
