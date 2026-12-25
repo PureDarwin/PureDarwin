@@ -53,6 +53,11 @@ void *pd_msm_display_memory(const struct pd_msm_chunk *chunks, unsigned count,
     size_t bytes, struct pd_msm_bo *owner);
 void pd_msm_display_put(struct pd_msm_bo *owner);
 
+// A display outside this driver lends its flip pair to the GPU: a dma-buf fd over
+// contiguous memory, and a wait for the GPU work that writes a slot.
+int pd_msm_scanout_export(unsigned slot, uint64_t phys, size_t bytes, int *fd);
+int pd_msm_scanout_wait(unsigned slot);
+
 #ifdef __cplusplus
 }
 #endif
