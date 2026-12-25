@@ -279,7 +279,7 @@ commitScanout(volatile uint32_t *dpu, uint32_t address)
     dpu[kFlush / 4] = kSplitFlush;
     (void)dpu[kFlush / 4];
     for (unsigned tick = 0; tick < 150; ++tick) {
-        if (!(dpu[kFlush / 4] & kSplitFlush) && dpu[kFrame / 4] - before >= 2)
+        if (!(dpu[kFlush / 4] & kSplitFlush) && dpu[kFrame / 4] - before >= 1)
             return true;
         IOSleep(1);
     }

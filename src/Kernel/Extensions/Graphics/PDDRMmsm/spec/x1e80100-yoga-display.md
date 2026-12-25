@@ -152,9 +152,14 @@ the inherited geometry, and estimates the active refresh from the
 advancing INTF5 frame counter. Connector metadata is available
 independently of EDID.
 `neuswc` can use its existing presenter protocol with those buffers.
-The presenter enables translation on the first flip, returns after
-the flush clears and at least two frame-counter increments have
-elapsed, and flips back to the identity-mapped console on close.
+The presenter enables translation on the first flip and flips back to
+the identity-mapped console on close. A flip writes the source address
+and the CTL flush request, then reads the flush register again. The
+retire point is a later read that shows all request bits clear. On the
+X13s, the display does not fetch the old buffer after that read
+(sc8280xp-display.md section 17.5). This board has no SMMU trace of
+the retire point yet. The flip also
+waits for one frame-counter increment. This is only a lower bound.
 On the first flag-free boot, the kernel published 2944x1840 at 60 Hz
 and reported native scanout active. The compositor log named
 `PDDRMFramebufferMsm` and its presenter. The Yoga kernel collection
