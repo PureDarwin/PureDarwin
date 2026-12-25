@@ -155,6 +155,15 @@ PDArmGICController::initGIC(volatile uint8_t *gicd, bool v2)
 	// an l4t style tree names the gic through the root's interrupt-parent instead
 	if (fDTName == NULL && (fDTName = rootInterruptParentName()) != NULL)
 		getPlatform()->registerInterruptController((OSSymbol *)fDTName, this);
+	// the x1e80100 loader gives /arm-io/gic its own phandle, but the soc nodes point at the gic
+	// node of the kernel's device tree. a nub that waits for that name never resolves
+	const OSSymbol *rootName = rootInterruptParentName();
+	if (rootName != NULL && rootName != fDTName) {
+		getPlatform()->registerInterruptController((OSSymbol *)rootName, this);
+		IOLog("PDArmGIC: also registered as %s\n", rootName->getCStringNoCopy());
+	} else {
+		OSSafeReleaseNULL(rootName);
+	}
 
 	// registering with the cpu controller blocks until every cpu takes interrupts, which only
 	// happens after the platform expert's start returns
