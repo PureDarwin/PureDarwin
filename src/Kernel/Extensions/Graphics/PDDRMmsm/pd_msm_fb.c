@@ -19,6 +19,7 @@ struct pd_drm_fb_ops *pd_drm_fb;
 
 int pd_msm_bootfb(uint64_t *phys, uint32_t *width, uint32_t *height, uint32_t *pitch,
                   uint32_t *depth);
+void pdos_dma_sync_phys(uint64_t phys, size_t len);
 
 static struct {
     struct pd_msm_dev       *mdev;
@@ -265,6 +266,74 @@ fb_export_fd(int display, int index, int *fd)
     return 0;
 }
 
+// The flip pair of a display outside this driver (pd_msm_x1e80100_display.cpp).
+// The display owns the memory and keeps it for its whole lifetime.
+static struct {
+    struct pd_msm_dev *mdev;
+    struct mutex lock;
+    struct pd_msm_bo *bo[2];
+    struct dma_buf *dmabuf[2];
+} ext;
+
+int
+pd_msm_scanout_export(unsigned slot, uint64_t phys, size_t bytes, int *fd)
+{
+    struct pd_msm_dev *mdev = smp_load_acquire(&ext.mdev);
+    struct dma_buf *db;
+    int ret;
+
+    if (slot > 1)
+        return -EINVAL;
+    if (mdev == NULL)
+        return -ENODEV;
+    mutex_lock(&ext.lock);
+    if (ext.dmabuf[slot] == NULL) {
+        // The GPU does not use the CPU caches. Clean them so that no dirty line stays.
+        pdos_dma_sync_phys(phys, bytes);
+        struct pd_msm_bo *bo = pd_msm_bo_wrap(&mdev->drm, phys, bytes);
+        if (IS_ERR(bo)) {
+            mutex_unlock(&ext.lock);
+            return PTR_ERR(bo);
+        }
+        db = drm_gem_prime_export(&bo->base, O_RDWR);
+        if (IS_ERR(db)) {
+            drm_gem_object_put(&bo->base);
+            mutex_unlock(&ext.lock);
+            return PTR_ERR(db);
+        }
+        ext.bo[slot] = bo;
+        ext.dmabuf[slot] = db;
+    }
+    db = ext.dmabuf[slot];
+    get_dma_buf(db);
+    mutex_unlock(&ext.lock);
+    ret = dma_buf_fd(db, O_CLOEXEC);
+    if (ret < 0) {
+        dma_buf_put(db);
+        return ret;
+    }
+    *fd = ret;
+    return 0;
+}
+
+int
+pd_msm_scanout_wait(unsigned slot)
+{
+    struct pd_msm_dev *mdev = smp_load_acquire(&ext.mdev);
+    u32 fence = 0;
+
+    if (slot > 1 || mdev == NULL)
+        return 0;
+    mutex_lock(&ext.lock);
+    if (ext.bo[slot] != NULL) {
+        mutex_lock(&mdev->gpu.lock);
+        fence = ext.bo[slot]->last_fence;
+        mutex_unlock(&mdev->gpu.lock);
+    }
+    mutex_unlock(&ext.lock);
+    return fence ? pd_msm_gpu_wait(mdev, fence, 1000000000ll) : 0;
+}
+
 void
 pd_msm_display_put(struct pd_msm_bo *owner)
 {
@@ -332,7 +401,9 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
 {
     uint64_t phys;
     uint32_t width, height, pitch, depth;
-    
+
+    mutex_init(&ext.lock);
+    smp_store_release(&ext.mdev, mdev);
     if (pdos_bootarg_int("pdmsmfb", 0) == 0)
         return;
     if (pd_msm_bootfb(&phys, &width, &height, &pitch, &depth) != 0) {
@@ -371,7 +442,8 @@ pd_msm_fb_register(struct pd_msm_dev *mdev)
 
 void pd_msm_fb_shutdown(void)
 {
-    if (pd_drm_fb) {
+    // the x1e display can own pd_drm_fb, then sfb was never set up
+    if (pd_drm_fb == &pd_msm_fb_ops) {
         mutex_lock(&sfb.lock);
         sfb.shutting_down = true;
         mutex_unlock(&sfb.lock);

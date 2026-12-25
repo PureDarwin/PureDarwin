@@ -888,7 +888,10 @@ PDDRMPresenter::flip(OSObject *target, void *reference, IOExternalMethodArgument
 
 	if (pd_drm_console_back)
 		return kIOReturnNotReady;
+	// -EAGAIN: the display cannot show a frame now (the panel is off). The client tries again later
 	int error = pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns);
+	if (error == -EAGAIN)
+		return kIOReturnNotReady;
 	if (error != 0) {
 		static uint64_t sRefused;
 
