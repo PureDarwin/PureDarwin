@@ -42,7 +42,7 @@ let
   # winpthreads supplies mingw's pthread.h/sched.h. nixpkgs' aarch64 build fails
   # because windres gets no include path from the wrapper, so its version.rc
   # cannot find <winver.h>. A third upstream bug in this cross set.
-  pthreads = crossPkgs.windows.mingw_w64_pthreads.overrideAttrs (old: {
+  pthreads = crossPkgs.windows.pthreads.overrideAttrs (old: {
     RCFLAGS = "-I${crossPkgs.windows.mingw_w64_headers}/include";
   });
   arm64ecCc = pkgs.runCommand "arm64ec-w64-mingw32-toolchain" { } ''
