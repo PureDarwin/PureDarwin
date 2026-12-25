@@ -46,6 +46,8 @@ struct pd_msm_iommu {
 	void			*(*attach)(struct device *dev);
 	// pt NULL is the kernel's table, otherwise one from pt_new
 	int			(*map)(void *priv, void *pt, u64 iova, u64 phys, size_t size);
+	// the kernel's table, read-only to the gpu and executable. NULL where the iommu has no such page
+	int			(*map_ro)(void *priv, u64 iova, u64 phys, size_t size);
 	void			(*unmap)(void *priv, void *pt, u64 iova, size_t size);
 	// a table per file, NULL where the iommu has one shared table:
 	// pt_ttbr is what the cp switches TTBR0 to, pt NULL the empty table
@@ -169,6 +171,9 @@ void pd_msm_dma_free(void *cpu, void *alloc, size_t size);
 // pd_msm_bo.c
 // a kernel bo is one contiguous piece with a cpu view, a user one any pieces and none
 #define PD_MSM_BO_KERNEL	0x80000000u
+// a kernel bo the gpu only reads (the a7xx sqe and ring): pd_msm_bo_iova maps it with map_ro.
+// MSM_BO_FLAGS does not hold this bit, so userspace cannot ask for it
+#define PD_MSM_BO_GPU_RO	0x40000000u
 struct pd_msm_bo *pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags);
 struct pd_msm_bo *pd_msm_bo_wrap(struct drm_device *drm, u64 phys, size_t size);
 int pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo);

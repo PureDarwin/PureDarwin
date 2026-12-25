@@ -7,6 +7,7 @@
 u64 pd_msm_dma_max = ~0ull;
 long fake_bos;          // pd_msm_bo_new objects alive
 u64 fake_iova_next = 0x100000000ull;
+int fake_iova_error;    // what pd_msm_bo_iova returns, 0 for success
 
 void *
 pd_msm_dma_alloc(size_t size, u64 *phys, void **alloc)
@@ -32,6 +33,7 @@ pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags)
     bo->cpu = pd_msm_dma_alloc(size, &bo->chunks[0].phys, &bo->chunks[0].alloc);
     bo->chunks[0].size = size;
     bo->nchunks = 1;
+    bo->flags = flags & ~PD_MSM_BO_KERNEL;
     INIT_LIST_HEAD(&bo->vmas);
     bo->base.size = size;
     bo->base.refcount = 1;
@@ -43,6 +45,8 @@ pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags)
 int
 pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo)
 {
+    if (fake_iova_error != 0)
+        return (fake_iova_error);
     if (bo->iova == 0) {
         bo->iova = fake_iova_next;
         fake_iova_next += bo->base.size;

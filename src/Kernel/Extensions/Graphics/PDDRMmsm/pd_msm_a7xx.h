@@ -46,6 +46,12 @@ struct a7xx_state {
     bool                    gx_granted;     // the gpu oob was granted on this power-up
     bool                    tried;          // start runs once per boot
     int                     start_error;
+    // the cp (spec 7.8): the sqe copy, and the rptr shadow with the me_init area at +0x1000
+    struct pd_msm_bo        *sqe;
+    struct pd_msm_bo        *shadow;
+    u64                     zap_phys;       // the zap-shader memory-region (gpu-microcode@8d9fe000)
+    u32                     zap_size;
+    bool                    zap_done;       // the first start only (spec 8.2)
 };
 
 static inline u32
