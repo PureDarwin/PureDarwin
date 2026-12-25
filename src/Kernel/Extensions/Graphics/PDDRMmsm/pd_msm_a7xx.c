@@ -1,4 +1,4 @@
-// the a7xx generation (adreno x1-85 on x1e80100): gmu boot, gx power, cp start and zap. no submits yet
+// the a7xx generation (adreno x1-85 on x1e80100): gmu boot, gx power, cp start, zap, submits, fences
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause OR MIT
 
 #include <linux/kernel.h>
@@ -7,6 +7,7 @@
 #include <linux/err.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/interrupt.h>
 
 #include "pd_fbsd_os.h"
 
@@ -20,18 +21,45 @@
 #define RING_BYTES      (32 * 1024)     // spec 7.2
 #define RING_DWORDS     (RING_BYTES / 4)
 #define RB_CNTL_32K     0x0000020c
-#define MEMPTRS_BV_RPTR 0x8             // spec 7.8
+// the memptrs words of spec 7.8
+#define MEMPTRS_FENCE   0x4
+#define MEMPTRS_BV_RPTR 0x8
+#define MEMPTRS_BV_FENCE 0xc
+#define MEMPTRS_TTBR    0x810
 #define SHADOW_BYTES    0x3000          // the rptr shadow at +0, the me_init area at +0x1000
 #define ME_INIT_AREA    0x1000
 #define CP_IDLE_US      1000000
 #define FENCE_US        2000            // up to 220 us while gx powers up (spec 5.9)
 
 // adreno_pm4.xml
+#define CP_WAIT_TIMESTAMP               0x14
 #define CP_THREAD_CONTROL               0x17
+#define CP_RESET_CONTEXT_STATE          0x1f
+#define CP_WAIT_REG_MEM                 0x3c
+#define CP_MEM_WRITE                    0x3d
+#define CP_INDIRECT_BUFFER              0x3f
+#define CP_EVENT_WRITE7                 0x46
 #define CP_ME_INIT                      0x48
+#define CP_SMMU_TABLE_UPDATE            0x53
+#define CP_SET_MARKER                   0x65
 #define CP_SET_SECURE_MODE              0x66
+#define THREAD_BR                       1
+#define THREAD_BV                       2
+#define THREAD_BOTH                     3
 #define THREAD_CONCURRENT_BIN_DISABLE   (1u << 27)
+#define THREAD_SYNC                     (1u << 31)
+#define EV_CCU_INVALIDATE_DEPTH         0x18
+#define EV_CCU_INVALIDATE_COLOR         0x19
+#define EV_LRZ_CACHE_FLUSH              0x26
+#define EV_CACHE_CLEAN                  0x31
+#define EV_WRITE_ENABLED                (1u << 27)
+#define EV_IRQ                          (1u << 31)
 #define CX_BUSY_GPU                     (1u << 23)      // GPUBUSYIGNAHB
+#define INT0_CACHE_FLUSH_TS             (1u << 20)      // spec 7.7
+
+// spec 7.8's submit words without the page table switch, and the switch block
+#define SUBMIT_DWORDS                   37
+#define SWITCH_DWORDS                   39
 
 static void
 a7xx_release(struct pd_msm_dev *mdev)
@@ -62,6 +90,8 @@ a7xx_init(struct pd_msm_dev *mdev)
     if (st == NULL)
         return (-ENOMEM);
     mdev->gpu.gen = st;
+    mutex_init(&st->oob_lock);
+    mutex_init(&st->ahb_fence_lock);
     if ((error = a7xx_gmu_find(mdev, st)) != 0) {
         a7xx_release(mdev);
         return (error);
@@ -166,21 +196,26 @@ ring_emit(struct pd_msm_gpu *g, u32 w)
     g->wptr = (g->wptr + 1) % RING_DWORDS;
 }
 
-// spec 5.9: write again while bits 1:0 of the fence status are not 0
+// spec 5.9: write again while bits 1:0 of the fence status are not 0. the status register is
+// global, so the submit and the interrupt take ahb_fence_lock around each write and its status read
 static int
 gx_write_fenced(struct pd_msm_dev *mdev, u32 word, u32 v)
 {
     struct a7xx_state *st = mdev->gpu.gen;
     u32 fs;
 
+    mutex_lock(&st->ahb_fence_lock);
     for (u32 t = 0;; t += 10) {
         gpu_write(mdev, word, v);
-        if (((fs = gmu_read(st, A7XX_GMU_AHB_FENCE_STATUS)) & 3) == 0)
+        if (((fs = gmu_read(st, A7XX_GMU_AHB_FENCE_STATUS)) & 3) == 0) {
+            mutex_unlock(&st->ahb_fence_lock);
             return (0);
+        }
         if (t >= FENCE_US)
             break;
         udelay(10);
     }
+    mutex_unlock(&st->ahb_fence_lock);
     printf("pd msm: a7xx: gpu word 0x%05x = 0x%08x: ahb fence status 0x%08x\n", word, v, fs);
     return (-ETIMEDOUT);
 }
@@ -410,11 +445,14 @@ a7xx_hw_init(struct pd_msm_dev *mdev)
     if ((error = a7xx_sip_c1b()) != 0)
         return (error);
 
-    // the ring, its read pointer and the bv read pointer start at 0 (spec 7.8)
+    // the ring, its read pointer and the bv read pointer start at 0 (spec 7.8). the fences hold
+    // the last seqno, so completed() is right before the first submit
     for (int i = 0; i < RING_DWORDS; i++)
         bo_words(g->ring)[i] = 0;
     bo_words(st->shadow)[0] = 0;
     bo_words(g->memptrs)[MEMPTRS_BV_RPTR / 4] = 0;
+    bo_words(g->memptrs)[MEMPTRS_FENCE / 4] = g->seqno;
+    bo_words(g->memptrs)[MEMPTRS_BV_FENCE / 4] = g->seqno;
     g->wptr = 0;
     wmb();
     gpu_write64(mdev, A7XX_CP_SQE_INSTR_BASE, st->sqe->iova);
@@ -706,8 +744,331 @@ firmware_get(struct pd_msm_dev *mdev, const char *name, const struct firmware **
     return (error);
 }
 
-// the first open: firmware from /Library/Firmware, then power, gmu boot, hfi, gx up, the cp and
-// the zap. every path powers off again and fails the open, so mesa stays on llvmpipe
+
+static u32
+pkt4(u32 reg, u32 count)
+{
+    return (0x40000000 | count | odd_parity(count) << 7 | (reg & 0x3ffff) << 8 |
+        odd_parity(reg) << 27);
+}
+
+static void
+ring_emit64(struct pd_msm_gpu *g, u64 v)
+{
+    ring_emit(g, (u32)v);
+    ring_emit(g, (u32)(v >> 32));
+}
+
+static void
+ring_thread(struct pd_msm_gpu *g, u32 v)
+{
+    ring_emit(g, pkt7(CP_THREAD_CONTROL, 1));
+    ring_emit(g, v);
+}
+
+static void
+ring_event(struct pd_msm_gpu *g, u32 ev)
+{
+    ring_emit(g, pkt7(CP_EVENT_WRITE7, 1));
+    ring_emit(g, ev);
+}
+
+// one dword stays free, so a full ring is not read as an empty one
+static u32
+ring_space(struct pd_msm_dev *mdev)
+{
+    return ((ring_rptr(mdev->gpu.gen) + RING_DWORDS - mdev->gpu.wptr - 1) % RING_DWORDS);
+}
+
+// spec 7.8: the 39 words a submit from a new context has after its first CP_THREAD_CONTROL. wait
+// for the last submit, TTBR0 to vm's table (pd_msm_vm_empty: the empty one), the copy of it in
+// the memptrs, then a cache clean
+static void
+switch_vm(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, u32 seqno)
+{
+    struct pd_msm_gpu *g = &mdev->gpu;
+    void *pt = vm == &pd_msm_vm_empty ? NULL : vm->pt;
+    u64 ttbr = g->iommu->pt_ttbr(g->iommu_priv, pt);
+
+    ring_emit(g, pkt7(CP_WAIT_TIMESTAMP, 4));
+    ring_emit(g, 0);
+    ring_emit64(g, g->memptrs->iova + MEMPTRS_FENCE);
+    ring_emit(g, seqno - 1);
+    ring_thread(g, THREAD_SYNC | THREAD_BOTH);
+    ring_emit(g, pkt7(CP_RESET_CONTEXT_STATE, 1));
+    ring_emit(g, 0x0000000f);
+    ring_thread(g, THREAD_SYNC | THREAD_BOTH);
+    ring_event(g, EV_LRZ_CACHE_FLUSH);
+    ring_thread(g, THREAD_SYNC | THREAD_BR);
+    ring_emit(g, pkt4(A7XX_RBBM_PERFCTR_SRAM_INIT_CMD, 1));
+    ring_emit(g, 1);
+    ring_emit(g, pkt7(CP_SMMU_TABLE_UPDATE, 4));
+    ring_emit(g, (u32)ttbr);
+    ring_emit(g, (u32)(ttbr >> 32) & 0xffff);   // ASID 0 in bits 31:16
+    ring_emit(g, 0);                            // CONTEXTIDR
+    ring_emit(g, 0);                            // CONTEXTBANK
+    ring_emit(g, pkt7(CP_MEM_WRITE, 5));
+    ring_emit64(g, g->memptrs->iova + MEMPTRS_TTBR);
+    ring_emit64(g, ttbr);
+    ring_emit(g, pt != NULL ? vm->id : 0);
+    ring_thread(g, THREAD_SYNC | THREAD_BR);
+    ring_event(g, EV_CACHE_CLEAN);
+    // until RBBM_PERFCTR_SRAM_INIT_STATUS reads 1
+    ring_emit(g, pkt7(CP_WAIT_REG_MEM, 6));
+    ring_emit(g, 3);
+    ring_emit64(g, A7XX_RBBM_PERFCTR_SRAM_INIT_STATUS);
+    ring_emit(g, 1);
+    ring_emit(g, 1);
+    ring_emit(g, 0);
+    g->last_vm = pt != NULL ? vm : NULL;
+}
+
+// gpu.lock held. spec 7.8's one-ring submit without the counter samples. vm NULL is the kernel's
+// space (the TTBR1 half), so no switch
+static int
+a7xx_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
+    const u32 *ib_dwords, int nib, u32 seqno)
+{
+    struct pd_msm_gpu *g = &mdev->gpu;
+    u64 fence = g->memptrs->iova + MEMPTRS_FENCE, bv = g->memptrs->iova + MEMPTRS_BV_FENCE;
+    struct pd_msm_vm *want = vm == &pd_msm_vm_empty ? NULL : vm;
+    bool sw = vm != NULL && want != g->last_vm && g->iommu->pt_ttbr != NULL;
+    u32 n = SUBMIT_DWORDS + nib * 4 + (sw ? SWITCH_DWORDS : 0), start = g->wptr;
+    struct pd_msm_vm *last = g->last_vm;
+    int error;
+
+    if (n >= RING_DWORDS)
+        return (-E2BIG);
+    if (ring_space(mdev) < n)
+        return (-EAGAIN);
+    ring_thread(g, THREAD_SYNC | THREAD_BR);
+    if (sw)
+        switch_vm(mdev, vm, seqno);
+    ring_thread(g, THREAD_BOTH);
+    ring_emit(g, pkt7(CP_SET_MARKER, 1));
+    ring_emit(g, 0x101);
+    for (int i = 0; i < nib; i++) {
+        ring_emit(g, pkt7(CP_INDIRECT_BUFFER, 3));
+        ring_emit64(g, ib_iova[i]);
+        ring_emit(g, ib_dwords[i]);
+    }
+    ring_emit(g, pkt4(A7XX_CP_SCRATCH_2, 1));
+    ring_emit(g, seqno);
+    ring_thread(g, THREAD_BR);
+    ring_event(g, EV_CCU_INVALIDATE_DEPTH);
+    ring_event(g, EV_CCU_INVALIDATE_COLOR);
+    // bv writes its fence, br waits for it, then writes the ring's fence with the interrupt
+    ring_thread(g, THREAD_BV);
+    ring_emit(g, pkt7(CP_EVENT_WRITE7, 4));
+    ring_emit(g, EV_WRITE_ENABLED | EV_CACHE_CLEAN);
+    ring_emit64(g, bv);
+    ring_emit(g, seqno);
+    ring_thread(g, THREAD_BR);
+    ring_emit(g, pkt7(CP_WAIT_TIMESTAMP, 4));
+    ring_emit(g, 0);
+    ring_emit64(g, bv);
+    ring_emit(g, seqno);
+    ring_emit(g, pkt7(CP_EVENT_WRITE7, 4));
+    ring_emit(g, EV_IRQ | EV_WRITE_ENABLED | EV_CACHE_CLEAN);
+    ring_emit64(g, fence);
+    ring_emit(g, seqno);
+    ring_thread(g, THREAD_BOTH);
+    ring_emit(g, pkt7(CP_SET_MARKER, 1));
+    ring_emit(g, 0x100);
+    // the fence did not take the write pointer, so the cp does not have these words or the switch
+    if ((error = ring_kick(mdev)) != 0) {
+        g->wptr = start;
+        g->last_vm = last;
+    }
+    return (error);
+}
+
+static u32
+a7xx_completed(struct pd_msm_dev *mdev)
+{
+    u32 v;
+
+    if (mdev->gpu.memptrs == NULL)
+        return (0);
+    v = bo_words(mdev->gpu.memptrs)[MEMPTRS_FENCE / 4];
+    rmb();
+    return (v);
+}
+
+// spec 7.7 and 7.8: the keepalive holds gx on while the status is read and cleared
+static u32
+int0_take(struct pd_msm_dev *mdev)
+{
+    struct a7xx_state *st = mdev->gpu.gen;
+    u32 s;
+
+    gmu_write(st, A7XX_GMU_GMU_PWR_COL_KEEPALIVE, 1);
+    (void)gmu_read(st, A7XX_GMU_AO_AHB_FENCE_CTRL);
+    s = gpu_read(mdev, A7XX_RBBM_INT_0_STATUS);
+    if (s != 0)
+        (void)gx_write_fenced(mdev, A7XX_RBBM_INT_CLEAR_CMD, s);
+    gmu_write(st, A7XX_GMU_GMU_PWR_COL_KEEPALIVE, 0);
+    return (s);
+}
+
+static void
+int0_log(u32 s)
+{
+    static int logged;
+
+    if ((s & ~INT0_CACHE_FLUSH_TS) != 0 && logged < 8) {
+        logged++;
+        printf("pd msm: a7xx: interrupt status 0x%08x\n", s);
+    }
+}
+
+// the polled wait's ack: the same steps as the interrupt
+static void
+a7xx_fence_ack(struct pd_msm_dev *mdev)
+{
+    int0_log(int0_take(mdev));
+}
+
+static irqreturn_t
+a7xx_irq(int irq, void *arg)
+{
+    struct pd_msm_dev *mdev = arg;
+    struct pd_msm_gpu *g = &mdev->gpu;
+    u32 s = int0_take(mdev);
+    int state;
+
+    if (s == 0)
+        return (IRQ_NONE);
+    int0_log(s);
+    if ((s & INT0_CACHE_FLUSH_TS) != 0) {
+        state = pdos_wait_lock();
+        pdos_wakeup(&g->fence_event, 1);
+        pdos_wait_unlock(state);
+        pd_msm_fence_retire(mdev);
+    }
+    return (IRQ_HANDLED);
+}
+
+// spec 10.1's registers. gx can be collapsed, so the oob holds it on for the gx reads
+static void
+a7xx_dump(struct pd_msm_dev *mdev)
+{
+    struct pd_msm_gpu *g = &mdev->gpu;
+    struct a7xx_state *st = g->gen;
+    bool held, gx;
+
+    mutex_lock(&st->oob_lock);
+    held = st->oob_held;
+    gx = held || a7xx_gmu_oob_set(mdev, A7XX_OOB_GPU) == 0;
+    printf("pd msm: a7xx: dump: fence %u of %u, gx status 0x%08x, cx busy 0x%08x, fence status "
+        "0x%08x\n", a7xx_completed(mdev), g->seqno, gmu_read(st, A7XX_GMU_SPTPRAC_PWR_CLK_STATUS),
+        gmu_read(st, A7XX_GPU_GMU_AO_GPU_CX_BUSY_STATUS), gmu_read(st, A7XX_GMU_AHB_FENCE_STATUS));
+    if (gx) {
+        printf("pd msm: a7xx: dump: rb rptr %u wptr %u, ib1 0x%08x%08x rem %u, ib2 0x%08x%08x "
+            "rem %u\n", gpu_read(mdev, A7XX_CP_RB_RPTR), gpu_read(mdev, A7XX_CP_RB_WPTR),
+            gpu_read(mdev, A7XX_CP_IB1_BASE + 1), gpu_read(mdev, A7XX_CP_IB1_BASE),
+            gpu_read(mdev, A7XX_CP_IB1_REM_SIZE), gpu_read(mdev, A7XX_CP_IB2_BASE + 1),
+            gpu_read(mdev, A7XX_CP_IB2_BASE), gpu_read(mdev, A7XX_CP_IB2_REM_SIZE));
+        cp_dump(mdev, "dump");
+        if (!held)
+            a7xx_gmu_oob_clear(mdev, A7XX_OOB_GPU);
+    } else {
+        // the request timed out: release it, and ack a grant that came late (spec 5.5)
+        a7xx_gmu_oob_cancel(mdev, A7XX_OOB_GPU);
+        if (g->iommu->dump_fault != NULL)
+            g->iommu->dump_fault(g->iommu_priv);
+    }
+    mutex_unlock(&st->oob_lock);
+}
+
+// ib is a kernel bo's cpu view: Device memory, one aligned word at a time
+static u32
+a7xx_selftest_ib(u32 *ib, u64 dst, u32 value)
+{
+    volatile u32 *w = ib;
+
+    w[0] = pkt7(CP_MEM_WRITE, 3);
+    w[1] = (u32)dst;
+    w[2] = (u32)(dst >> 32);
+    w[3] = value;
+    return (4);
+}
+
+static u32
+a7xx_fill_ib(u32 *ib, u64 dst, u32 value, u32 count)
+{
+    volatile u32 *w = ib;
+
+    w[0] = pkt7(CP_MEM_WRITE, 2 + count);
+    w[1] = (u32)dst;
+    w[2] = (u32)(dst >> 32);
+    for (u32 i = 0; i < count; i++)
+        w[3 + i] = value;
+    return (3 + count);
+}
+
+// spec 7.7: SPI 300 is the gpu node's first interrupt. the oob is held, and the 7.6 list has
+// set RBBM_INT_0_MASK
+static int
+irq_start(struct pd_msm_dev *mdev)
+{
+    struct a7xx_state *st = mdev->gpu.gen;
+    int irq, error;
+
+    gpu_write(mdev, A7XX_RBBM_INT_CLEAR_CMD, gpu_read(mdev, A7XX_RBBM_INT_0_STATUS));
+    if (st->irq_on)
+        return (0);
+    if ((irq = platform_get_irq(mdev->pdev, 0)) < 0) {
+        printf("pd msm: a7xx: no gpu interrupt: %d\n", irq);
+        return (irq);
+    }
+    if ((error = request_irq(irq, a7xx_irq, 0, "pd-msm", mdev)) != 0) {
+        printf("pd msm: a7xx: gpu interrupt %d: %d\n", irq, error);
+        return (error);
+    }
+    st->irq = irq;
+    st->irq_on = true;
+    return (0);
+}
+
+// shutdown, with submits refused: the interrupt masked and its line freed under the oob. the gpu
+// stays on, as on the a6xx. if the line cannot be freed, the oob stays held for its handler
+static int
+a7xx_irq_stop(struct pd_msm_dev *mdev)
+{
+    struct a7xx_state *st = mdev->gpu.gen;
+    int error = 0;
+
+    if (st == NULL)
+        return (0);
+    mutex_lock(&st->oob_lock);
+    if (!st->irq_on && !st->oob_held)
+        goto out;
+    if (!st->oob_held) {
+        if ((error = a7xx_gmu_oob_set(mdev, A7XX_OOB_GPU)) != 0) {
+            a7xx_gmu_oob_cancel(mdev, A7XX_OOB_GPU);
+            goto out;
+        }
+        st->oob_held = true;
+    }
+    if (st->irq_on) {
+        gpu_write(mdev, A7XX_RBBM_INT_0_MASK, 0);
+        (void)gpu_read(mdev, A7XX_RBBM_INT_0_MASK);
+        if ((error = pd_platform_free_irq_checked(st->irq, mdev)) != 0)
+            goto out;
+        st->irq_on = false;
+        gpu_write(mdev, A7XX_RBBM_INT_CLEAR_CMD, gpu_read(mdev, A7XX_RBBM_INT_0_STATUS));
+    }
+    a7xx_gmu_oob_clear(mdev, A7XX_OOB_GPU);
+    st->oob_held = false;
+out:
+    mutex_unlock(&st->oob_lock);
+    return (error);
+}
+
+// the first open: firmware from /Library/Firmware, then power, gmu boot, hfi, gx up, the cp, the
+// zap and the interrupt. the gpu then stays on with the oob released (spec 5.5, 5.9). a failed
+// start, pdmsmstage 1 and 2 power off again and fail the open, so mesa stays on llvmpipe
 static int
 a7xx_start(struct pd_msm_dev *mdev)
 {
@@ -753,17 +1114,22 @@ a7xx_start(struct pd_msm_dev *mdev)
     }
     if ((error = a7xx_secure_exit(mdev)) != 0)
         goto out;
-    if (pd_msm_stage() == 2)
+    if (pd_msm_stage() == 2) {
         printf("pd msm: a7xx: stage 2 reached, stopping (pdmsmstage): rptr %u wptr %u\n",
             ring_rptr(st), g->wptr);
-    else
-        printf("pd msm: a7xx: cp started, rptr %u wptr %u, no submits yet\n", ring_rptr(st),
-            g->wptr);
-    error = -ENODEV;
+        error = -ENODEV;
+        goto out;
+    }
+    if ((error = irq_start(mdev)) != 0)
+        goto out;
+    g->irq_fences = true;
+    printf("pd msm: a7xx: gpu running, rptr %u wptr %u, fence %u, interrupt %d\n", ring_rptr(st),
+        g->wptr, a7xx_completed(mdev), st->irq);
 out:
     if (oob)
         a7xx_gmu_oob_clear(mdev, A7XX_OOB_GPU);
-    a7xx_gmu_stop(mdev);
+    if (error != 0)
+        a7xx_gmu_stop(mdev);
     if (gmu != NULL)
         release_firmware(gmu);
     if (sqe != NULL)
@@ -774,22 +1140,14 @@ out:
     return (error);
 }
 
-static int
-a7xx_submit(struct pd_msm_dev *mdev, struct pd_msm_vm *vm, const u64 *ib_iova,
-    const u32 *ib_dwords, int nib, u32 seqno)
-{
-    return (-ENODEV);
-}
-
-static u32
-a7xx_completed(struct pd_msm_dev *mdev)
-{
-    return (0);
-}
-
 const struct pd_msm_gpu_funcs pd_msm_a7xx_funcs = {
     .init = a7xx_init,
     .start = a7xx_start,
     .submit = a7xx_submit,
     .completed = a7xx_completed,
+    .fence_ack = a7xx_fence_ack,
+    .dump = a7xx_dump,
+    .selftest_ib = a7xx_selftest_ib,
+    .fill_ib = a7xx_fill_ib,
+    .irq_stop = a7xx_irq_stop,
 };

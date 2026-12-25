@@ -86,7 +86,7 @@ struct pd_msm_gpu_funcs {
 				    const u32 *ib_dwords, int nib, u32 seqno);
 	// the last seqno the gpu finished
 	u32			(*completed)(struct pd_msm_dev *mdev);
-	// after a wait: clears what the fence raised, interrupts are not wired yet
+	// after a polled wait (irq_fences false): clears what the fence raised
 	void			(*fence_ack)(struct pd_msm_dev *mdev);
 	void			(*dump)(struct pd_msm_dev *mdev);
     // the self-test's ib: a marker write of value to dst, returns its length in dwords
@@ -124,7 +124,7 @@ struct pd_msm_gpu {
 	const struct pd_msm_iommu   *iommu;
 	void			            *iommu_priv;
 	struct pd_msm_bo	        *ring;
-	struct pd_msm_bo	        *memptrs;	// fence word at offset 0
+	struct pd_msm_bo	        *memptrs;	// the fence word: offset 0 on a3xx and a6xx, 0x4 on a7xx
 	u32			                wptr;		// in dwords
 	u32			                seqno;		// last one handed out
 	struct mutex		        lock;		// ring, seqno and the gpu va allocator
