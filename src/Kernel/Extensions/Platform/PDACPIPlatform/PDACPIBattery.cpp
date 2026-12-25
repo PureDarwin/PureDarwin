@@ -330,6 +330,9 @@ static uacpi_status notified(uacpi_handle, uacpi_namespace_node *, uacpi_u64 val
         OSCompareAndSwap(0, 1, &sInfoChanged);
     if (value == 0x80 || value == 0x81) {
         sFastLeft = kFastPolls;
+        // the firmware can notify while the handlers go in, the first read is still to come then
+        if (sPollCall == NULL)
+            return UACPI_STATUS_OK;
         thread_call_cancel(sPollCall);
         thread_call_enter(sPollCall);
     }
