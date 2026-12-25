@@ -585,6 +585,17 @@ a7xx_gmu_oob_clear(struct pd_msm_dev *mdev, int which)
         gmu_write(st, A7XX_GMU_HOST2GMU_INTR_SET, OOB_GPU_RELEASE);
 }
 
+void
+a7xx_gmu_oob_cancel(struct pd_msm_dev *mdev, int which)
+{
+    struct a7xx_state *st = mdev->gpu.gen;
+
+    if (which != A7XX_OOB_GPU)
+        return;
+    gmu_write(st, A7XX_GMU_HOST2GMU_INTR_SET, OOB_GPU_RELEASE);
+    gmu_write(st, A7XX_GMU_GMU2HOST_INTR_CLR, OOB_GPU_GRANTED);
+}
+
 // spec 5.8 step 2 and 4.6 step 8
 static void
 gbif_halt(struct pd_msm_dev *mdev)

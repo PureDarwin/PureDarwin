@@ -70,6 +70,8 @@
 #define A7XX_RBBM_CLOCK_MODE_BV_GPC             0x00288
 #define A7XX_RBBM_PERFCTR_CNTL                  0x00500
 #define A7XX_RBBM_PERFCTR_GPU_BUSY_MASKED       0x0050b
+#define A7XX_RBBM_PERFCTR_SRAM_INIT_CMD         0x0050e
+#define A7XX_RBBM_PERFCTR_SRAM_INIT_STATUS      0x0050f
 #define A7XX_RBBM_ISDB_CNT                      0x00533
 #define A7XX_RBBM_NC_MODE_CNTL                  0x00534
 #define A7XX_CP_RB_BASE                         0x00800     // 64-bit
@@ -85,7 +87,12 @@
 #define A7XX_CP_APRIV_CNTL                      0x00844
 #define A7XX_CP_PROTECT_CNTL                    0x0084f
 #define A7XX_CP_PROTECT                         0x00850     // 32 words, more at 0x870 (spec 7.6)
+#define A7XX_CP_SCRATCH_2                       0x00885     // CP_SCRATCH[2]
 #define A7XX_CP_PERFCTR_CP_SEL                  0x008d0
+#define A7XX_CP_IB1_BASE                        0x00928     // 64-bit
+#define A7XX_CP_IB1_REM_SIZE                    0x0092a
+#define A7XX_CP_IB2_BASE                        0x0092b     // 64-bit
+#define A7XX_CP_IB2_REM_SIZE                    0x0092d
 #define A7XX_CP_AHB_CNTL                        0x0098d
 #define A7XX_CP_APERTURE_CNTL_HOST              0x00a00
 #define A7XX_CP_BV_RB_RPTR_ADDR                 0x00a98     // 64-bit
