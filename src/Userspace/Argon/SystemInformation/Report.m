@@ -167,7 +167,8 @@ static NSArray *eachService(const char *cls, NSDictionary *(^describe)(io_servic
 }
 
 // the driver attached under a device, a child in the service plane. The firmware framebuffer stays attached
-// after a gpu driver takes the device over, so it only answers when nothing else is there
+// after a gpu driver takes the device over, so it only answers when nothing else is there. A drm
+// gpu's IOAccelerator is not its driver
 static NSString *driverFor(io_registry_entry_t entry)
 {
     io_iterator_t iter = IO_OBJECT_NULL;
@@ -181,7 +182,7 @@ static NSString *driverFor(io_registry_entry_t entry)
 
         if ([cls isEqualToString:@"IOGOPFramebuffer"])
             firmware = cls;
-        else
+        else if (!IOObjectConformsTo(child, "IOAccelerator"))
             driver = cls;
         IOObjectRelease(child);
     }
@@ -297,9 +298,44 @@ static NSArray *overview(void)
     return @[ group(nil, rows) ];
 }
 
+// the drm gpus, from the IOAccelerator each drm driver publishes
+static NSArray *acceleratorGraphics(void)
+{
+    return eachService("IOAccelerator", ^NSDictionary *(io_service_t a) {
+        NSString *driver = stringProperty(a, "drm-driver");
+        NSString *model = stringProperty(a, "model");
+        NSString *vendor = stringProperty(a, "vendor-name");
+        NSString *node = stringProperty(a, "drm-render-node");
+        NSString *name = [model length] > 0 ? model : vendor;
+        io_registry_entry_t parent = IO_OBJECT_NULL;
+        BOOL onPCI = NO;
+
+        if (driver == nil)
+            return nil;
+        if ([name length] == 0)
+            name = NSLocalizedString(@"Display controller", @"");
+        if (IORegistryEntryGetParentEntry(a, kIOServicePlane, &parent) == KERN_SUCCESS) {
+            onPCI = IOObjectConformsTo(parent, "IOPCIDevice");
+            IOObjectRelease(parent);
+        }
+        NSMutableArray *rows = [NSMutableArray arrayWithArray:@[
+            @[ NSLocalizedString(@"Chipset Model", @""), name ],
+            @[ NSLocalizedString(@"Type", @""), @"GPU" ],
+            @[ NSLocalizedString(@"Bus", @""), onPCI ? @"PCI" : NSLocalizedString(@"Built-In", @"") ],
+        ]];
+        if ([vendor length] > 0)
+            [rows addObject:@[ NSLocalizedString(@"Vendor", @""), vendor ]];
+        [rows addObject:@[ NSLocalizedString(@"Driver", @""), driver ]];
+        if ([node length] > 0)
+            [rows addObject:@[ NSLocalizedString(@"Render Node", @""), node ]];
+        return group(name, rows);
+    });
+}
+
+// the pci display controllers, else the drm gpus
 static NSArray *graphics(void)
 {
-    return eachService("IOPCIDevice", ^NSDictionary *(io_service_t d) {
+    NSArray *pciGraphics = eachService("IOPCIDevice", ^NSDictionary *(io_service_t d) {
         uint32_t cls = wordProperty(d, "class-code");
         NSString *model = stringProperty(d, "model");
 
@@ -315,6 +351,8 @@ static NSArray *graphics(void)
             @[ NSLocalizedString(@"Driver", @""), driverFor(d) ],
         ]);
     });
+
+    return [pciGraphics count] > 0 ? pciGraphics : acceleratorGraphics();
 }
 
 static NSArray *memoryInfo(void)
