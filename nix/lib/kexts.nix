@@ -138,6 +138,7 @@ in
   { name = "PDFBSDrun.kext"; dir = "PDFBSDrun"; headers = [ "IO80211Family" "IOPCIFamily" "IOUSBFamily" ]; extra = fbsdkpi;
     arches = x86; kc = [ ]; }
   { name = "PDQwx.kext"; dir = "PDQwx"; headers = [ "IO80211Family" "IOPCIFamily" ]; arches = x86arm; kc = x86; }
+  { name = "PDBroadcomFullMAC.kext"; dir = "PDBroadcomFullMAC"; headers = [ "IO80211Family" "IOPCIFamily" ]; arches = x86; kc = x86; }
   { name = "PDUSBNCM.kext"; dir = "PDUSBNCM"; headers = [ "IONetworkingFamily" "IOUSBFamily" ]; arches = x86arm; kc = x86; }
   # in no boot KC: the desktop images' aux KC carries it, loaded when the adapter is plugged in
   { name = "PDMS9133.kext"; dir = "PDMS9133"; headers = [ "IOGraphicsFamily" "IOHIDFamily" "IOUSBFamily" ]; arches = x86arm; }

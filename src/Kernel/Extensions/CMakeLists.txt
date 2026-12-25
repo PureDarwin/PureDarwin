@@ -133,6 +133,9 @@ elseif(PUREDARWIN_ARM64)
 endif()
 add_subdirectory(Wireless/IO80211Family)
 add_subdirectory(Wireless/PDQwx)
+if(PUREDARWIN_ARCH STREQUAL "x86_64")
+    add_subdirectory(Wireless/PDBroadcomFullMAC)
+endif()
 add_subdirectory(Audio/IOAudioFamily)
 add_subdirectory(Audio/RavynHDAudio)
 add_subdirectory(Audio/PDUSBAudio)
@@ -239,7 +242,7 @@ if(PUREDARWIN_ARCH STREQUAL "x86_64")
     add_dependencies(kexts
         AppleAPIC AppleI386GenericPlatform AppleI386PCI AppleIntelPIIXATA
         ApplePS2Controller IOACPIFamily IOATAFamily IOATABlockStorage.kext
-        PDACPIPlatform PDHyperV.kext
+        PDACPIPlatform PDHyperV.kext PDBroadcomFullMAC.kext
     )
 endif()
 

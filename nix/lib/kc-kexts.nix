@@ -70,6 +70,7 @@
     # links against IO80211Family, so it must come after it
     "PDFBSDrtw89.kext"
     "PDQwx.kext"
+    "PDBroadcomFullMAC.kext"
     "PDUSBNCM.kext"
     "PDUSBBluetooth.kext"
     "PDControlVault.kext"

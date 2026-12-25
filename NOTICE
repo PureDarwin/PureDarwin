@@ -126,10 +126,11 @@ removed.
   OpenBSD developers): the 802.11 stack in IO80211Family, and the wireless and
   Ethernet drivers the PureDarwin ports started from, rtwn (PDFBSDrtwn), run
   (PDFBSDrun), iwn (PDFBSDiwn), qwx (PDQwx) and rge (PDFBSDrge). Several of
-  them came to PureDarwin through FreeBSD's versions. ISC, with BSD-2-Clause in
-  the FreeBSD parts and BSD-3-Clause-Clear in qwx's Qualcomm files. Apple's
-  libc and the BSD layer of XNU also carry OpenBSD code under the notices in
-  those files.
+  them came to PureDarwin through FreeBSD's versions. PDBroadcomFullMAC was
+  written after bwfm (Broadcom Corporation, Patrick Wildt) and keeps its
+  notice. ISC, with BSD-2-Clause in the FreeBSD parts and BSD-3-Clause-Clear
+  in qwx's Qualcomm files. Apple's libc and the BSD layer of XNU also carry
+  OpenBSD code under the notices in those files.
 - Haiku: the FreeBSD network compatibility code and headers used by fbsdkpi.
   MIT.
 - ravynOS (Zoe Knox and contributors): the copies of the Cocotron frameworks

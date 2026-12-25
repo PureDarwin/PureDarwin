@@ -48,6 +48,7 @@
   PDArmPCI = "Platform";
   PDArmPlatformExpert = "Platform";
   PDAuxHello = "Core";
+  PDBroadcomFullMAC = "Wireless";
   PDControlVault = "Input";
   PDDesignWareI2C = "Bus";
   PDDiskImages2 = "Filesystems";
