@@ -10,6 +10,7 @@
 #include "pd_drm_fb.h"
 #include "pd_fbsd_os.h"
 #include "pd_fbsd_xnu.h"
+#include "pd_msm_display.h"
 
 extern "C" int pd_msm_bootfb(uint64_t *, uint32_t *, uint32_t *, uint32_t *, uint32_t *);
 extern "C" void pdos_dma_sync_phys(uint64_t, size_t);
@@ -32,6 +33,8 @@ static constexpr uint32_t kFrame = 0x390ac;
 // bit added, verified on the inherited split (x1e80100-yoga-display.md).
 static constexpr uint32_t kSplitFlush = 0x200c3;
 static constexpr size_t kPage = 4096;
+// The GPU driver maps its buffers into user space in whole 16 KB pages.
+static constexpr size_t kGPUPage = 16384;
 // Stream configuration, timing and transport registers written between
 // link training and the video request in the captured DPMS wake.
 static constexpr unsigned kStreamRegisters[] = {
@@ -41,6 +44,7 @@ static constexpr size_t kLinkWindowSize = 0x50;
 
 struct ScanoutLayout {
     size_t bufferBytes;
+    size_t allocBytes;
     size_t tableBytes;
     uint32_t iova[2];
 };
@@ -210,6 +214,7 @@ scanoutLayout(const pd_drm_fb_info &info, ScanoutLayout &layout)
         return false;
 
     layout.bufferBytes = (size_t(info.pitch) * info.height + kPage - 1) & ~(kPage - 1);
+    layout.allocBytes = (layout.bufferBytes + kGPUPage - 1) & ~(kGPUPage - 1);
     const uint64_t consoleEnd = info.phys + layout.bufferBytes;
     if (consoleEnd > limit)
         return false;
@@ -319,7 +324,7 @@ inheritedBank(const volatile uint32_t *smmu)
     return true;
 }
 
-// Independent of the GPU, since the CPU is the producer for both buffers.
+// Independent of the GPU. The CPU writes both buffers, or the GPU after an export.
 static struct {
     IOLock *lock;
     IOService *service;
@@ -359,6 +364,7 @@ static struct {
     uint32_t edidLength;
     void *pixels[2];
     uint64_t physical[2];
+    bool exported[2];
     uint64_t *tables;
     uint64_t tablePA;
     uint64_t flips;
@@ -439,6 +445,9 @@ nativeFlip(int display, int index, uint64_t *sequence, uint64_t *ns)
 {
     if (display != 0 || index < 0 || index >= 2)
         return -EINVAL;
+    const int rendered = pd_msm_scanout_wait(index);
+    if (rendered)
+        return rendered;
     IOLockLock(native.lock);
     if (native.panelOff) {
         IOLockUnlock(native.lock);
@@ -450,7 +459,9 @@ nativeFlip(int display, int index, uint64_t *sequence, uint64_t *ns)
         IOLockUnlock(native.lock);
         return -EIO;
     }
-    pdos_dma_sync_phys(native.physical[index], native.layout.bufferBytes);
+    // All writers use write-combined mappings. Thus the clean at export is sufficient.
+    if (!native.exported[index])
+        pdos_dma_sync_phys(native.physical[index], native.layout.bufferBytes);
     const bool committed = commitScanout(native.dpu, native.layout.iova[index]);
     const uint32_t fault = native.smmu[(0x84000 + 0x58) / 4] & 0xc00001fe;
     if (committed && !fault) {
@@ -1575,6 +1586,23 @@ nativeSetPower(int display, int enabled)
     return result;
 }
 
+// The GPU renders into the flip pair through its own SMMU. Both buffers are
+// contiguous and below the 36-bit limit of the GPU.
+static int
+nativeExport(int display, int index, int *fd)
+{
+    if (display != 0 || index < 0 || index >= 2)
+        return -EINVAL;
+    const int result = pd_msm_scanout_export(index, native.physical[index],
+        native.layout.allocBytes, fd);
+    if (!result) {
+        IOLockLock(native.lock);
+        native.exported[index] = true;
+        IOLockUnlock(native.lock);
+    }
+    return result;
+}
+
 static pd_drm_fb_ops nativeOps = {
     .setup = [](pd_drm_fb_info *info) { return nativeOnScreen(0, info); },
     .display_count = [] { return 1; },
@@ -1590,6 +1618,7 @@ static pd_drm_fb_ops nativeOps = {
         return 0;
     },
     .flip = nativeFlip,
+    .export_fd = nativeExport,
     .restore_console = nativeRestore,
     .connector = nativeConnector,
     .edid = [](int display, void *data, uint32_t size) {
@@ -1649,7 +1678,7 @@ publishNative(IOService *service, IOService *provider, volatile uint32_t *dpu, p
         native.tables = static_cast<uint64_t *>(pdos_malloc_contig(native.layout.tableBytes, kPage,
             (1ULL << 36) - 1, &native.tablePA));
         for (unsigned i = 0; i < 2; ++i)
-            native.pixels[i] = pdos_malloc_contig(native.layout.bufferBytes, kPage,
+            native.pixels[i] = pdos_malloc_contig(native.layout.allocBytes, kGPUPage,
                 (1ULL << 36) - 1, &native.physical[i]);
         if (native.lock && native.tables && native.pixels[0] && native.pixels[1]) {
             bzero(native.tables, native.layout.tableBytes);
@@ -1689,7 +1718,7 @@ publishNative(IOService *service, IOService *provider, volatile uint32_t *dpu, p
     }
     for (void *pixels : native.pixels) {
         if (pixels)
-            pdos_free_contig(pixels, native.layout.bufferBytes);
+            pdos_free_contig(pixels, native.layout.allocBytes);
     }
     if (native.tables)
         pdos_free_contig(native.tables, native.layout.tableBytes);
