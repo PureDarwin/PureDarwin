@@ -193,12 +193,21 @@ struct gl_target {
 	GLuint texture, fbo;
 };
 
+// a slot lives as long as its buffer: the buffer's destructor frees the slot, and the next upload
+// deletes the texture of a free slot
 struct gl_upload {
+	struct wld_destructor destructor;
 	struct wld_buffer *buffer;
 	GLuint texture;
-	uint32_t width, height;
-	uint64_t used;
 	bool valid;
+	// the pixels of buffer that changed after the last upload, initialized while buffer is set
+	pixman_region32_t changed;
+};
+
+struct gl_mask {
+	GLuint texture;
+	unsigned generation;
+	uint64_t used;
 };
 
 struct gl_renderer {
@@ -208,8 +217,8 @@ struct gl_renderer {
 	EGLContext context;
 	GLuint program, vao, vbo, upload;
 	GLuint active_upload;
-	struct gl_upload uploads[12];
-	uint64_t upload_serial;
+	struct gl_upload **uploads;
+	unsigned upload_count;
 	GLuint present_texture, present_fbo;
 	uint32_t present_width, present_height;
 	// reads back go through their own copy, so a second display never touches what the first scans out
@@ -221,9 +230,10 @@ struct gl_renderer {
 	size_t pack_size;
 	GLint use_texture, opaque, color;
 	GLint u_masked, u_mask_rect, u_target_height;
-	// the a8 mask in texture unit 1 while masked draws run, and which mask generation it holds
-	GLuint mask_texture;
-	unsigned mask_generation;
+	// the a8 masks by generation, one in texture unit 1 while masked draws run. One texture per
+	// generation, so a mask is not written again while earlier draws of the frame still read it
+	struct gl_mask masks[16];
+	uint64_t mask_serial;
 	bool mask_active;
 	// blur: a gaussian program and two half-size ping-pong textures
 	GLuint blur_program, blur_tex[2], blur_fbo[2];
@@ -630,22 +640,25 @@ static void draw(struct gl_renderer *r, int x, int y, int width, int height,
 	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-// uploads only the boxes about to be drawn (buffer coordinates, NULL for all of it): anything
-// drawn from a client buffer is damage, so what the texture holds outside them is never shown
-static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const pixman_box32_t *boxes, int count);
+// each slot keeps a copy of one buffer. The first draw uploads all of the buffer, after that only the
+// pixels that wld_damage_buffer reported. A draw from an unchanged buffer does not upload.
+// boxes gets the number of boxes uploaded, -1 for all of the buffer
+static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, int *boxes);
 
-// ARGON_GFX_TRACE: each upload's size and time
-static bool upload(struct gl_renderer *r, struct wld_buffer *src, const pixman_box32_t *boxes, int count)
+// ARGON_GFX_TRACE: each upload's size, box count (-1 for all of the buffer) and time
+static bool upload(struct gl_renderer *r, struct wld_buffer *src)
 {
 	struct timespec t0,t1;
+	int boxes=0;
 	bool ok;
 
-	if(!gl_trace()) return upload_buffer(r,src,boxes,count);
+	if(!gl_trace()) return upload_buffer(r,src,&boxes);
 	clock_gettime(CLOCK_MONOTONIC,&t0);
-	ok=upload_buffer(r,src,boxes,count);
+	ok=upload_buffer(r,src,&boxes);
 	clock_gettime(CLOCK_MONOTONIC,&t1);
-	fprintf(stderr,"ARGON-GL upload %ux%u boxes %d, %ld us\n",src?src->width:0,src?src->height:0,boxes?count:-1,
-	        (long)((t1.tv_sec-t0.tv_sec)*1000000+(t1.tv_nsec-t0.tv_nsec)/1000));
+	if(boxes)
+		fprintf(stderr,"ARGON-GL upload %ux%u boxes %d, %ld us\n",src?src->width:0,src?src->height:0,boxes,
+		        (long)((t1.tv_sec-t0.tv_sec)*1000000+(t1.tv_nsec-t0.tv_nsec)/1000));
 	return ok;
 }
 
@@ -686,33 +699,51 @@ static void dmabuf_destroy(struct buffer *buffer)
 
 static const struct wld_buffer_impl gl_dmabuf_impl={ .map=dmabuf_map, .unmap=dmabuf_unmap, .destroy=dmabuf_destroy };
 
-static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const pixman_box32_t *boxes, int count)
+static void upload_slot_destroy(struct wld_destructor *destructor)
+{
+	struct gl_upload *slot=CONTAINER_OF(destructor,struct gl_upload,destructor);
+	slot->buffer=NULL;
+	pixman_region32_fini(&slot->changed);
+}
+
+// a free slot, or a new one when all are in use
+static struct gl_upload *upload_slot(struct gl_renderer *r)
+{
+	for (unsigned i=0; i<r->upload_count; i++)
+		if (!r->uploads[i]->buffer) return r->uploads[i];
+	struct gl_upload **uploads=realloc(r->uploads,(r->upload_count+1)*sizeof(*uploads));
+	if (!uploads) return NULL;
+	r->uploads=uploads;
+	struct gl_upload *slot=calloc(1,sizeof(*slot));
+	if (!slot) return NULL;
+	slot->destructor.destroy=upload_slot_destroy;
+	r->uploads[r->upload_count++]=slot;
+	return slot;
+}
+
+static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, int *boxes)
 {
 	if (src && src->impl==&gl_dmabuf_impl) {
 		r->active_upload=((struct gl_dmabuf *)src)->texture;
 		return true;
 	}
 	if (!src || !src->width || !src->height || src->width > UINT32_MAX/4 ||
-	    src->pitch < src->width*4 ||
-	    !wld_map(src)) return false;
-	struct gl_upload *slot = NULL;
-	for (unsigned i=0; i<ARRAY_LENGTH(r->uploads); i++) {
-		if (r->uploads[i].buffer == src) {
-			slot=&r->uploads[i]; break;
+	    src->pitch < src->width*4) return false;
+	struct gl_upload *slot=NULL;
+	for (unsigned i=0; i<r->upload_count; i++) {
+		struct gl_upload *s=r->uploads[i];
+		if (s->buffer == src) slot=s;
+		else if (!s->buffer && s->texture) {
+			glDeleteTextures(1,&s->texture);
+			s->texture=0;
 		}
-		if (!r->uploads[i].buffer && !slot) slot=&r->uploads[i];
 	}
 	if (!slot) {
-		slot=&r->uploads[0];
-		for (unsigned i=1; i<ARRAY_LENGTH(r->uploads); i++)
-			if (r->uploads[i].used < slot->used) slot=&r->uploads[i];
-	}
-	if (slot->buffer != src || slot->width != src->width || slot->height != src->height) {
-		if (slot->texture) glDeleteTextures(1,&slot->texture);
-		if (slot->buffer) wld_buffer_unreference(slot->buffer);
+		if (!(slot=upload_slot(r))) return false;
 		slot->buffer=src;
 		slot->valid=false;
-		wld_buffer_reference(src);
+		pixman_region32_init(&slot->changed);
+		wld_buffer_add_destructor(src,&slot->destructor);
 		glGenTextures(1,&slot->texture);
 		glBindTexture(GL_TEXTURE_2D,slot->texture);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -721,25 +752,36 @@ static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const p
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
 		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,src->width,src->height,
 		             0,GL_BGRA,GL_UNSIGNED_BYTE,NULL);
-		slot->width=src->width; slot->height=src->height;
-	} else glBindTexture(GL_TEXTURE_2D,slot->texture);
-	slot->used=++r->upload_serial;
+	}
 	r->active_upload=slot->texture;
+	if (slot->valid && !pixman_region32_not_empty(&slot->changed)) return true;
+	if (!wld_map(src)) return false;
+	glBindTexture(GL_TEXTURE_2D,slot->texture);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, src->pitch / 4);
-	if (!slot->valid || !boxes) {
+	if (!slot->valid) {
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, src->width, src->height,
 		                GL_BGRA, GL_UNSIGNED_BYTE, src->map);
 		slot->valid=true;
+		*boxes=-1;
 	} else {
+		int count;
+		const pixman_box32_t *b=pixman_region32_rectangles(&slot->changed,&count);
+		// many small boxes cost more as separate uploads than their extents as one
+		if (count > 16) {
+			b=pixman_region32_extents(&slot->changed);
+			count=1;
+		}
 		for (int i=0; i<count; i++) {
-			int x1=boxes[i].x1<0?0:boxes[i].x1, y1=boxes[i].y1<0?0:boxes[i].y1;
-			int x2=boxes[i].x2>(int)src->width?(int)src->width:boxes[i].x2;
-			int y2=boxes[i].y2>(int)src->height?(int)src->height:boxes[i].y2;
+			int x1=b[i].x1<0?0:b[i].x1, y1=b[i].y1<0?0:b[i].y1;
+			int x2=b[i].x2>(int)src->width?(int)src->width:b[i].x2;
+			int y2=b[i].y2>(int)src->height?(int)src->height:b[i].y2;
 			if (x2<=x1 || y2<=y1) continue;
 			glTexSubImage2D(GL_TEXTURE_2D, 0, x1, y1, x2-x1, y2-y1, GL_BGRA, GL_UNSIGNED_BYTE,
 			                (const uint8_t *)src->map + (size_t)y1*src->pitch + (size_t)x1*4);
+			++*boxes;
 		}
 	}
+	pixman_region32_clear(&slot->changed);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 	wld_unmap(src);
 	GLenum err=glGetError();
@@ -749,6 +791,18 @@ static bool upload_buffer(struct gl_renderer *r, struct wld_buffer *src, const p
 		return false;
 	}
 	return true;
+}
+
+static void damage_buffer(struct wld_renderer *base, struct buffer *buffer, pixman_region32_t *region)
+{
+	struct gl_renderer *r=gl_renderer(base);
+	for (unsigned i=0; i<r->upload_count; i++) {
+		struct gl_upload *slot=r->uploads[i];
+		if (slot->buffer != &buffer->base) continue;
+		if (region) pixman_region32_union(&slot->changed,&slot->changed,region);
+		else slot->valid=false;
+		return;
+	}
 }
 
 static void copy_box(struct gl_renderer *r, struct wld_buffer *src,
@@ -851,7 +905,7 @@ static void copy_rectangle(struct wld_renderer *base,struct buffer *buffer,
 {
 	struct gl_renderer *r=gl_renderer(base);
 	pixman_box32_t box={sx,sy,sx+(int32_t)w,sy+(int32_t)h};
-	if (!r->target || !upload(r,&buffer->base,&box,1)) return;
+	if (!r->target || !w || !h || !upload(r,&buffer->base)) return;
 	copy_box(r,&buffer->base,dx-sx,dy-sy,box,false);
 }
 
@@ -861,7 +915,7 @@ static void copy_region(struct wld_renderer *base,struct buffer *buffer,
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if (!r->target || !upload(r,&buffer->base,boxes,count)) return;
+	if (!r->target || !count || !upload(r,&buffer->base)) return;
 	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],false);
 }
 
@@ -871,7 +925,7 @@ static void blend_region(struct wld_renderer *base,struct buffer *buffer,
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if (!r->target || !upload(r,&buffer->base,boxes,count)) return;
+	if (!r->target || !count || !upload(r,&buffer->base)) return;
 	for(int i=0;i<count;i++) copy_box(r,&buffer->base,dx,dy,boxes[i],true);
 }
 
@@ -1022,7 +1076,7 @@ static bool draw_scaled(struct wld_renderer *base, struct buffer *src, float sca
 			composite = true;
 		}
 	if (!texture) {
-		if (!upload(r, &src->base, NULL, 0))
+		if (!upload(r, &src->base))
 			return false;
 		texture = r->active_upload;
 	}
@@ -1097,23 +1151,27 @@ static void draw_text(struct wld_renderer *base,struct font *font,uint32_t color
 	if(extents) extents->advance=advance;
 }
 
-// the mask into texture unit 1, uploaded again only when its pixels changed
+// the mask into texture unit 1. A generation not in the cache goes into the least recently used texture
 static bool bind_mask(struct gl_renderer *r, pixman_image_t *mask, unsigned generation, int32_t x, int32_t y)
 {
 	int w=pixman_image_get_width(mask), h=pixman_image_get_height(mask);
-	if(!r->mask_texture) {
-		glGenTextures(1,&r->mask_texture);
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D,r->mask_texture);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-	} else {
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D,r->mask_texture);
+	struct gl_mask *m=NULL, *oldest=&r->masks[0];
+	for(unsigned i=0;i<ARRAY_LENGTH(r->masks);i++) {
+		if(r->masks[i].texture && r->masks[i].generation==generation) { m=&r->masks[i]; break; }
+		if(r->masks[i].used<oldest->used) oldest=&r->masks[i];
 	}
-	if(r->mask_generation!=generation) {
+	glActiveTexture(GL_TEXTURE1);
+	if(m) glBindTexture(GL_TEXTURE_2D,m->texture);
+	else {
+		m=oldest;
+		if(!m->texture) {
+			glGenTextures(1,&m->texture);
+			glBindTexture(GL_TEXTURE_2D,m->texture);
+			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+		} else glBindTexture(GL_TEXTURE_2D,m->texture);
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,pixman_image_get_stride(mask));
 		// gl 2.1 has no red-only textures, luminance samples as (l,l,l,1) so the shader's .r still reads it
 		if(glsl_120)
@@ -1121,8 +1179,9 @@ static bool bind_mask(struct gl_renderer *r, pixman_image_t *mask, unsigned gene
 		else
 			glTexImage2D(GL_TEXTURE_2D,0,GL_R8,w,h,0,GL_RED,GL_UNSIGNED_BYTE,pixman_image_get_data(mask));
 		glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
-		r->mask_generation=generation;
+		m->generation=generation;
 	}
+	m->used=++r->mask_serial;
 	glActiveTexture(GL_TEXTURE0);
 	glUseProgram(r->program);
 	glUniform4f(r->u_mask_rect,(float)x,(float)y,(float)w,(float)h);
@@ -1138,7 +1197,7 @@ static void blend_region_mask(struct wld_renderer *base, struct buffer *buffer, 
 	struct gl_renderer *r=gl_renderer(base);
 	int count;
 	pixman_box32_t *boxes=pixman_region32_rectangles(region,&count);
-	if(!r->target || !upload(r,&buffer->base,boxes,count) || !bind_mask(r,mask,generation,mask_x,mask_y)) {
+	if(!r->target || !count || !upload(r,&buffer->base) || !bind_mask(r,mask,generation,mask_x,mask_y)) {
 		r->mask_active=false;
 		return;
 	}
@@ -1182,11 +1241,10 @@ static void destroy(struct wld_renderer *base)
 			wld_buffer_unreference(t->buffer);
 		}
 		glDeleteTextures(1,&r->upload);
-		if(r->mask_texture) glDeleteTextures(1,&r->mask_texture);
-		for (unsigned i=0;i<ARRAY_LENGTH(r->uploads);i++) {
-			if(r->uploads[i].texture) glDeleteTextures(1,&r->uploads[i].texture);
-			if(r->uploads[i].buffer) wld_buffer_unreference(r->uploads[i].buffer);
-		}
+		for (unsigned i=0;i<ARRAY_LENGTH(r->masks);i++)
+			if(r->masks[i].texture) glDeleteTextures(1,&r->masks[i].texture);
+		for (unsigned i=0;i<r->upload_count;i++)
+			if(r->uploads[i]->texture) glDeleteTextures(1,&r->uploads[i]->texture);
 		if(r->present_fbo) glDeleteFramebuffers(1,&r->present_fbo);
 		if(r->present_texture) glDeleteTextures(1,&r->present_texture);
 		if(r->readback_fbo) glDeleteFramebuffers(1,&r->readback_fbo);
@@ -1202,6 +1260,16 @@ static void destroy(struct wld_renderer *base)
 		glDeleteVertexArrays(1,&r->vao); glDeleteProgram(r->program);
 		eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
 	}
+	// the buffers can outlive the renderer, so their destructor lists must not point to the slots
+	for (unsigned i=0;i<r->upload_count;i++) {
+		struct gl_upload *slot=r->uploads[i];
+		if(slot->buffer) {
+			wld_buffer_remove_destructor(slot->buffer,&slot->destructor);
+			pixman_region32_fini(&slot->changed);
+		}
+		free(slot);
+	}
+	free(r->uploads);
 	if(r->context!=EGL_NO_CONTEXT) eglDestroyContext(r->display,r->context);
 	if(r->surface!=EGL_NO_SURFACE) eglDestroySurface(r->display,r->surface);
 	if(r->display!=EGL_NO_DISPLAY) eglTerminate(r->display);
@@ -1216,6 +1284,7 @@ static const struct wld_renderer_impl gl_impl={
 	.draw_line=wld_draw_line, .draw_text=draw_text,
 	.flush=flush, .destroy=destroy,
 	.blend_region_mask=blend_region_mask, .fill_region_mask=fill_region_mask,
+	.damage_buffer=damage_buffer,
 };
 
 EXPORT struct wld_renderer *wld_gl_create_renderer(void)
@@ -1335,7 +1404,7 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 				fprintf(stderr,"neuwld: blit to %s failed, gl 0x%x\n",into?"scanout":"present copy",blit_err);
 				r->failed=true;
 			}
-			if(cursor && upload(r,cursor,NULL,0)) {
+			if(cursor && upload(r,cursor)) {
 				struct wld_buffer dummy={.width=buffer->width,.height=buffer->height};
 				struct gl_target overlay={.buffer=&dummy,.fbo=dst};
 				struct gl_target *saved=r->target;
