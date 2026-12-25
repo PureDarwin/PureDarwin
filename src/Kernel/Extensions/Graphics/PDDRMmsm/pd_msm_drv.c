@@ -18,6 +18,7 @@
 #include <drm/drm_vma_manager.h>
 #include <drm/msm_drm.h>
 
+#include "pd_dri_cdev.h"
 #include "pd_fbsd_os.h"
 #include "pd_msm.h"
 
@@ -25,7 +26,7 @@
 // (observations/msm-uapi-params.txt). adding one is an entry here and a compatible below
 static const struct pd_msm_info a306_info = {
 	.name = "adreno 306",
-	.model = "Qualcomm Adreno 306",
+	.model = "Adreno 306",
 	.gpu_id = 307,
 	.chip_id = 0x03000600ull,
 	.gmem_size = 0x20000,
@@ -41,7 +42,7 @@ static const struct pd_msm_info a306_info = {
 // the a690 on sc8280xp (thinkpad x13s). observed no gpu id, mesa matches the chip id instead
 static const struct pd_msm_info a690_info = {
     .name = "adreno 690",
-    .model = "Qualcomm Adreno 690",
+    .model = "Adreno 690",
     .gpu_id = 0,
     .chip_id = 0xffff06090000ull,
     .gmem_size = 0x400000,
@@ -66,7 +67,7 @@ static const struct pd_msm_info a690_info = {
 // the adreno x1-85 on x1e80100 (yoga slim 7x), the values linux reports [x1e80100-a7xx spec 9]
 static const struct pd_msm_info x1e80100_info = {
     .name = "adreno x1-85",
-    .model = "Qualcomm Adreno X1-85",
+    .model = "Adreno X1-85",
     .gpu_id = 0,
     .chip_id = 0x0000000743050c01ull,
     .gmem_size = 0x300000,
@@ -632,7 +633,7 @@ pd_msm_probe(struct platform_device *pdev)
 	mdev->pdev = pdev;
 	mdev->info = of_device_get_match_data(&pdev->dev);
 	if (mdev->info != NULL && mdev->info->model != NULL)
-	    (void)pdos_nub_set_string(pdev->pd_nub, "model", mdev->info->model);
+		pd_dri_set_gpu_model(pdev->pd_nub, mdev->info->model);
 	if (mdev->info == NULL)
 		return (-ENODEV);
     if (mdev->info->dma_max != 0)
