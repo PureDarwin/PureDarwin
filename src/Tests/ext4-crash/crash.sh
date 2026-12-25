@@ -1,8 +1,10 @@
 #!/bin/sh
 # crash.sh E4H WORK MKFS-OPTS WRITERS OPS POINTS TRIALS SEED [WDELAY_US FDELAY_US] - record one load, then check crash images
-# E4H_LOAD=reuse deletes durable files while new ones take their blocks, links replaces links all the time. E4H_FULL=PCT
-# fills the disk first, E4H_SIZE is its size and E4H_FAILCOMMIT=N makes the Nth commit block fail. The loads split and
-# churn (kpi.c) check themselves, for e4h run
+# E4H_LOAD=reuse deletes durable files while new ones take their blocks, links replaces links all the time, stale is
+# the model load on a disk full of old data, which no file may show. E4H_FULL=PCT
+# fills the disk first, E4H_SIZE is its size and E4H_FAILCOMMIT=N makes the Nth commit block fail, more such errors are in
+# host.c. With one of them the crash points lie around and after it. The loads split and churn (kpi.c) check
+# themselves, for e4h run
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

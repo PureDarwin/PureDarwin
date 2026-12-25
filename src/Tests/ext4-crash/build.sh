@@ -35,7 +35,8 @@ kcc() {
 	    $E4H_CFLAGS $san -fblocks -fno-builtin -fno-stack-protector -fno-omit-frame-pointer -g -O1 -w -I"$src" -I"$here" "$@"
 }
 objs=
-for f in ext4_subr ext4_jbd ext4_csum ext4_vnops ext4_vfsops ext4_xattr; do
+for f in ext4_subr ext4_jbd ext4_csum ext4_data ext4_vnops ext4_vfsops ext4_xattr; do
+	[ -e "$src/$f.c" ] || continue
 	kcc -c "$src/$f.c" -o "$out/$f.o"; objs="$objs $out/$f.o"
 done
 for f in kpi loads; do

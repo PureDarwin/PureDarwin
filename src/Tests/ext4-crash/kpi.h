@@ -16,6 +16,10 @@ int  x_writeall(vnode_t vp, off_t off, const void *data, int len);
 int  x_append(vnode_t vp, const void *data, int len);
 int  x_read(vnode_t vp, off_t off, void *data, int len, int *got);
 int  x_fsync(vnode_t vp);
+int  x_sync(void);
+int  kpi_stopped(void);           // the file system takes no more writes
+void x_push(vnode_t vp);
+int  x_mstore(vnode_t vp, off_t off, const void *data, int len);
 int  x_remove(vnode_t dvp, const char *name);
 int  x_removevp(vnode_t dvp, vnode_t vp, const char *name);
 int  x_rmdir(vnode_t dvp, const char *name);
@@ -39,7 +43,7 @@ int  x_readdir(vnode_t dvp, off_t *off, char *buf, int cap, int *got, int *eof);
 int  x_type(vnode_t vp);
 void fill(char *buf, int len, unsigned seed);
 void ru_check(int e, const char *what);
-extern int nops_per_writer, kpi_seed;
+extern int nops_per_writer, kpi_seed, kpi_full_pct, kpi_load;
 void model_writer(void *w);       // loads.c
 void race_writer(void *w);
 void names_writer(void *w);

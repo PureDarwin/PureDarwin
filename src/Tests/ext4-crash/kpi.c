@@ -107,6 +107,7 @@ struct vnode {
 	off_t size;
 	dev_t rdev;
 	struct vnode *next;
+	struct page *pages;
 };
 struct mount {
 	void *priv;
@@ -152,13 +153,22 @@ int vnode_isdir(vnode_t v) { return v->type == VDIR; }
 int vnode_isreg(vnode_t v) { return v->type == VREG; }
 int vnode_islnk(vnode_t v) { return v->type == VLNK; }
 int vnode_isinuse(vnode_t v, int c) { return v->use > c; }
-int vnode_isrecycled(vnode_t v) { return v->recycled || v->dead; }
+int vnode_isrecycled(vnode_t v) { return v->recycled || v->dead || v->dying; }
 int vnode_recycle(vnode_t v) { v->recycled = 1; return 0; }
 int vnode_removefsref(vnode_t v) { (void)v; return 0; }
 void vnode_settag(vnode_t v, int t) { (void)v; (void)t; }
 dev_t vnode_specrdev(vnode_t v) { return v->rdev; }
 void cache_purge(vnode_t v) { (void)v; }
-int vflush(struct mount *mp, struct vnode *skip, int flags) { (void)mp; (void)skip; (void)flags; return 0; }
+static void reclaim(vnode_t v);
+// files only, the loads keep directories referenced
+int vflush(struct mount *mp, struct vnode *skip, int flags)
+{
+	struct vnode *v;
+	(void)skip; (void)flags;
+	for (v = allvn; v; v = v->next)
+		if (v->mp == mp && v->type == VREG && !v->dead) reclaim(v);
+	return 0;
+}
 int vnode_iterate(mount_t mp, int flags, int (*cb)(struct vnode *, void *), void *arg)
 {
 	struct vnode *v;
@@ -190,7 +200,7 @@ errno_t VNOP_IOCTL(vnode_t vp, u_long cmd, caddr_t data, int fflag, vfs_context_
 {
 	(void)vp; (void)fflag; (void)ctx;
 	switch (cmd) {
-	case DKIOCSYNCHRONIZECACHE: host_dev_flush(); return 0;
+	case DKIOCSYNCHRONIZECACHE: return host_dev_flush() ? EIO : 0;
 	case DKIOCGETBLOCKSIZE: *(uint32_t *)data = DEVBS; return 0;
 	case DKIOCGETBLOCKCOUNT: *(uint64_t *)data = host_dev_size() / DEVBS; return 0;
 	case DKIOCISWRITABLE: *(uint32_t *)data = 1; return 0;
@@ -259,8 +269,10 @@ static void bc_rel(struct buf *b)
 }
 buf_t buf_getblk(vnode_t vp, daddr64_t blkno, int size, int slpflag, int slptimeo, int op)
 {
-	(void)vp; (void)slpflag; (void)slptimeo; (void)op;
-	return bc_get(blkno, size);
+	(void)vp; (void)slpflag; (void)slptimeo;
+	struct buf *b = bc_get(blkno, size);
+	if ((op & BLK_ONLYVALID) && !b->valid) { bc_rel(b); return NULL; }
+	return b;
 }
 errno_t buf_meta_bread(vnode_t vp, daddr64_t blkno, int size, kauth_cred_t cred, buf_t *bpp)
 {
@@ -339,10 +351,12 @@ errno_t VNOP_STRATEGY(struct buf *b)
 	if (!b->iobuf)
 		host_die("strategy on a cached buf");
 	// E4H_FAILCOMMIT: that commit block never makes it to the disk and the write reports it
-	if (kpi_fail_commit && !(b->flags & B_READ) && b->count >= 12 &&
+	if (host_armed && kpi_fail_commit && !(b->flags & B_READ) && b->count >= 12 &&
 	    ((uint32_t *)b->data)[0] == OSSwapHostToBigInt32(0xc03b3998u) && ((uint32_t *)b->data)[1] == OSSwapHostToBigInt32(2) &&
 	    __atomic_sub_fetch(&kpi_fail_commit, 1, __ATOMIC_SEQ_CST) == 0) {
 		b->error = EIO;
+		host_marker("F", NULL, 0);
+		host_faulted = 1;
 		b->fsp = host_io(0, (unsigned long long)b->blkno * DEVBS, host_malloc(b->count, 0), b->count, 1);
 		return 0;
 	}
@@ -350,7 +364,10 @@ errno_t VNOP_STRATEGY(struct buf *b)
 	b->fsp = host_io((b->flags & B_READ) ? 0 : 1, (unsigned long long)b->blkno * DEVBS, b->data, b->count, 0);
 	return 0;
 }
-errno_t buf_strategy(vnode_t devvp, void *ap) { (void)devvp; (void)ap; host_die("buf_strategy"); return EIO; }
+// page_io asks the file system's strategy whether the write may go, and does it itself
+errno_t buf_strategy(vnode_t devvp, void *ap) { (void)devvp; (void)ap; return 0; }
+void buf_seterror(buf_t b, errno_t e) { b->error = e; }
+void buf_biodone(buf_t b) { b->done = 1; }
 
 /* ---- uio ---- */
 struct uio { char *base; off_t off; user_ssize_t resid; int rw; };
@@ -362,6 +379,7 @@ void uio_setresid(uio_t u, user_ssize_t r) { u->resid = r; }
 int kpi_mapped;
 int uio_isuserspace(uio_t u) { (void)u; return kpi_mapped; }
 uio_t uio_create(int n, off_t off, int seg, int rw) { (void)n; (void)seg; struct uio *u = host_malloc(sizeof(*u), 1); u->off = off; u->rw = rw; return u; }
+int uio_iovcnt(uio_t u) { (void)u; return 1; }
 int uio_addiov(uio_t u, user_addr_t b, user_size_t n) { u->base = (char *)b; u->resid = (user_ssize_t)n; return 0; }
 void uio_free(uio_t u) { host_free(u); }
 int uiomove(const char *cp, int n, struct uio *u)
@@ -374,13 +392,17 @@ int uiomove(const char *cp, int n, struct uio *u)
 	return 0;
 }
 
-/* ---- UBC and cluster I/O: write-through, so no resident pages ---- */
-off_t ubc_getsize(vnode_t v) { return v->size; }
-int ubc_setsize(vnode_t v, off_t s) { if (s < v->size) not_locked("ubc_setsize drops pages under em_fs_lock"); v->size = s; return 1; }
-int ubc_pages_resident(vnode_t v) { (void)v; return 0; }
-errno_t ubc_msync(vnode_t v, off_t a, off_t b, off_t *r, int f) { not_locked("ubc_msync under em_fs_lock"); (void)v; (void)a; (void)b; (void)r; (void)f; return 0; }
-kern_return_t ubc_upl_commit_range(upl_t u, upl_offset_t o, upl_size_t s, int f) { (void)u; (void)o; (void)s; (void)f; return 0; }
-
+/*
+ * ---- UBC and cluster I/O ----
+ * Pages stay dirty until a random moment: some go out with the write, some from another thread while
+ * the writer goes on, the rest when a sync, a truncation or a reclaim pushes them through VNOP_PAGEOUT.
+ * A page is busy while it is filled or written, and the completion callback runs before it is free again,
+ * as in xnu. E4H_THROUGH writes every page at once.
+ */
+struct page { off_t off; int busy, dirty, valid; struct page *next; char data[4096];  unsigned failed; };
+static void *pgm;                       // guards every page list and the flags of the pages
+int kpi_through;
+unsigned long long kpi_data_bytes;
 
 static int blockmap(vnode_t vp, off_t off, size_t sz, daddr64_t *bpn, size_t *run, int flags)
 {
@@ -389,6 +411,7 @@ static int blockmap(vnode_t vp, off_t off, size_t sz, daddr64_t *bpn, size_t *ru
 	return find_op(vp, &vnop_blockmap_desc)(&a);
 }
 // one page at a time, in as many pieces as its blocks need
+static int (*find_op(vnode_t vp, struct vnodeop_desc *d))(void *);
 static int page_io(vnode_t vp, off_t bstart, char *blk, int write, off_t eof)
 {
 	uint32_t o = 0;
@@ -400,61 +423,264 @@ static int page_io(vnode_t vp, off_t bstart, char *blk, int write, off_t eof)
 		if (run == 0) host_die("blockmap run of 0");
 		if (run > 4096 - o) run = 4096 - o;
 		if (bpn == -1 && write) host_die("write blockmap gave a hole");
+		// a write waits in the disk's queue while the file system goes on, also with a commit
+		if (write && !kpi_through && host_rand() % 4 == 0) host_usleep(host_rand() % 12000);
+		if (write) {
+			struct buf b = { .vp = vp };
+			struct vnop_strategy_args a = { .a_desc = &vnop_strategy_desc, .a_bp = &b };
+			(void)find_op(vp, &vnop_strategy_desc)(&a);
+			if (b.error) return b.error;
+		}
 		if (bpn == -1) memset(blk + o, 0, run);
 		else if (host_io_wait(host_io(write, (unsigned long long)bpn * DEVBS, blk + o, (unsigned)run, 1))) return EIO;
 		o += (uint32_t)run;
 	}
 	return 0;
 }
+static struct page *pg_find(vnode_t v, off_t off)
+{
+	struct page *p;
+	for (p = v->pages; p && p->off != off; p = p->next) ;
+	return p;
+}
+// the page at off, busy for the caller
+static struct page *pg_get(vnode_t v, off_t off)
+{
+	struct page *p;
+	host_mtx_lock(pgm);
+	while ((p = pg_find(v, off)) != NULL && p->busy) host_cv_wait_on(pgm, v);
+	if (!p) { p = host_malloc(sizeof(*p), 1); p->off = off; p->next = v->pages; v->pages = p; }
+	p->busy = 1;
+	host_mtx_unlock(pgm);
+	return p;
+}
+// pgm held
+static void pg_drop(vnode_t v, struct page *p)
+{
+	struct page **q;
+	for (q = &v->pages; *q != p; q = &(*q)->next) ;
+	*q = p->next;
+	host_free(p);
+}
+// clean pages often go at once, so reads see the disk
+static void pg_put(vnode_t v, struct page *p)
+{
+	host_mtx_lock(pgm);
+	p->busy = 0;
+	if (!p->valid || (!p->dirty && host_rand() % 4)) pg_drop(v, p);
+	host_cv_wakeup(pgm, v, 0);
+	host_mtx_unlock(pgm);
+}
+static int pg_fill(vnode_t v, struct page *p, off_t eof)
+{
+	int e = 0;
+	if (p->valid) return 0;
+	memset(p->data, 0, 4096);
+	if (p->off < eof) {
+		e = page_io(v, p->off, p->data, 0, p->off + 4096);
+		if (p->off + 4096 > eof) memset(p->data + (eof - p->off), 0, (size_t)(p->off + 4096 - eof));
+	}
+	p->valid = e == 0;
+	return e;
+}
+typedef int (*clio_t)(buf_t, void *);
+static int data_failed;
+// a busy page to the disk, a failed one stays dirty
+static int pg_write(vnode_t v, struct page *p, off_t eof, clio_t cb, void *arg)
+{
+	int e;
+	p->dirty = 0;
+	if (p->off >= eof) return 0;
+	e = page_io(v, p->off, p->data, 1, eof);
+	if (e) { p->dirty = 1; __atomic_add_fetch(&data_failed, 1, __ATOMIC_SEQ_CST); }
+	if (e == 0 && cb) {
+		struct buf b = { .vp = v, .lblkno = p->off / 4096, .count = (uint32_t)(eof - p->off < 4096 ? (eof - p->off + 511) & ~511 : 4096) };
+		__atomic_add_fetch(&kpi_data_bytes, b.count, __ATOMIC_RELAXED);
+		if (host_rand() % 8 == 0) host_usleep(host_rand() % 2000);
+		e = cb(&b, arg);
+	}
+	return e;
+}
+int32_t buf_flags(buf_t b) { return b->flags; }
+daddr64_t buf_lblkno(buf_t b) { return b->lblkno; }
+uint32_t buf_count(buf_t b) { return b->count; }
+struct pgio { vnode_t v; struct page *p; off_t eof; clio_t cb; void *arg; struct pgio *next; };
+static struct pgio *pgq;
+static int pgthreads;
+static void pg_async(void *a)
+{
+	(void)a;
+	for (;;) {
+		struct pgio *io;
+		host_mtx_lock(pgm);
+		while ((io = pgq) == NULL) host_cv_wait_on(pgm, &pgq);
+		pgq = io->next;
+		host_mtx_unlock(pgm);
+		if (host_rand() % 4 == 0) host_usleep(host_rand() % 20000);
+		(void)pg_write(io->v, io->p, io->eof, io->cb, io->arg);
+		pg_put(io->v, io->p);
+		host_free(io);
+		__atomic_sub_fetch(&nasync, 1, __ATOMIC_SEQ_CST);
+	}
+}
+static int pg_pageout(vnode_t v, struct page *p, int flags)
+{
+	struct vnop_pageout_args a = { .a_desc = &vnop_pageout_desc, .a_vp = v, .a_pl = (upl_t)p, .a_pl_offset = 0,
+	    .a_f_offset = p->off, .a_size = 4096, .a_flags = flags };
+	return find_op(v, &vnop_pageout_desc)(&a);
+}
+off_t ubc_getsize(vnode_t v) { return v->size; }
+int ubc_pages_resident(vnode_t v) { return v->pages != NULL; }
+// push, wait for and drop the pages of [a, b), each once
+errno_t ubc_msync(vnode_t v, off_t a, off_t b, off_t *r, int f)
+{
+	static unsigned rounds;
+	unsigned round = __atomic_add_fetch(&rounds, 1, __ATOMIC_RELAXED);
+	int err = 0, e;
+	(void)r;
+	not_locked("ubc_msync under em_fs_lock");
+	for (;;) {
+		struct page *p;
+		int again = 0;
+		host_mtx_lock(pgm);
+		for (p = v->pages; p; p = p->next) {
+			if (p->off + 4096 <= a || p->off >= b) continue;
+			if (p->busy) { again |= f & (UBC_SYNC | UBC_INVALIDATE); continue; }
+			if (p->dirty && p->failed != round && (f & (UBC_PUSHDIRTY | UBC_PUSHALL))) break;
+			if (p->failed == round && !(f & UBC_INVALIDATE)) continue;
+			if (f & UBC_INVALIDATE) break;
+		}
+		if (!p) {
+			if (again) host_cv_wait_on(pgm, v);
+			host_mtx_unlock(pgm);
+			if (again) continue;
+			return err;
+		}
+		if (!p->dirty || p->failed == round || !(f & (UBC_PUSHDIRTY | UBC_PUSHALL))) { pg_drop(v, p); host_mtx_unlock(pgm); continue; }
+		p->busy = 1;
+		host_mtx_unlock(pgm);
+		// now and then it is the memory cleaner that takes the page
+		e = pg_pageout(v, p, host_rand() % 16 ? UPL_MSYNC : 0);
+		if (e) { err = e; p->failed = round; }
+		pg_put(v, p);
+	}
+}
+int ubc_setsize(vnode_t v, off_t s)
+{
+	off_t old = v->size;
+	struct page *p;
+	if (s < old) not_locked("ubc_setsize drops pages under em_fs_lock");
+	v->size = s;
+	if (s >= old) return 1;
+	host_mtx_lock(pgm);
+again:
+	for (p = v->pages; p; p = p->next) {
+		if (p->off + 4096 <= s) continue;
+		if (p->busy) { host_cv_wait_on(pgm, v); goto again; }
+		if (p->off < s) { memset(p->data + (s - p->off), 0, (size_t)(p->off + 4096 - s)); continue; }
+		pg_drop(v, p);
+		goto again;
+	}
+	host_mtx_unlock(pgm);
+	return 1;
+}
+kern_return_t ubc_upl_commit_range(upl_t u, upl_offset_t o, upl_size_t s, int f) { (void)o; (void)s; (void)f; ((struct page *)u)->dirty = 0; return 0; }
+
+kern_return_t ubc_upl_abort_range(upl_t u, upl_offset_t o, upl_size_t s, int f)
+{
+	struct page *p = (struct page *)u;
+	(void)o; (void)s;
+	if (f & UPL_ABORT_DUMP_PAGES) p->dirty = p->valid = 0;
+	return 0;
+}
+
 // E4H_FAULT=N: every Nth write finds an invalid user page after its first page
 int kpi_fault;
 static int nfault;
-int cluster_write(vnode_t vp, struct uio *u, off_t oldEOF, off_t newEOF, off_t headOff, off_t tailOff, int flags)
+#define PG_DIRTY_MAX 64
+int cluster_write_ext(vnode_t vp, struct uio *u, off_t oldEOF, off_t newEOF, off_t headOff, off_t tailOff, int flags, clio_t cb, void *arg)
 {
-	char blk[4096];
-	(void)headOff; (void)tailOff; (void)flags;
+	(void)headOff; (void)tailOff;
 	not_locked("cluster_write under em_fs_lock");
-	int faulty = kpi_fault && __atomic_add_fetch(&nfault, 1, __ATOMIC_RELAXED) % kpi_fault == 0, page = 0;
-	// IO_HEADZEROFILL: what lies between the old end and the write reads as zeros
+	int faulty = kpi_fault && __atomic_add_fetch(&nfault, 1, __ATOMIC_RELAXED) % kpi_fault == 0, page = 0, ndirty = 0, e = 0;
+	struct page *p;
 	while (u->resid > 0) {
 		off_t bstart = u->off & ~(off_t)4095;
 		uint32_t boff = (uint32_t)(u->off - bstart), n = 4096 - boff;
-		int e;
+		unsigned how = kpi_through || (flags & IO_SYNC) ? 0 : host_rand() % 6;
 		if (faulty && page++) return EFAULT;
 		if ((user_ssize_t)n > u->resid) n = (uint32_t)u->resid;
-		if (bstart >= oldEOF) memset(blk, 0, 4096);
-		else {
-			e = page_io(vp, bstart, blk, 0, bstart + 4096);
-			if (e) return e;
-			if (bstart + 4096 > oldEOF) memset(blk + (oldEOF - bstart), 0, (size_t)(bstart + 4096 - oldEOF));
-		}
-		memcpy(blk + boff, u->base, n);
-		e = page_io(vp, bstart, blk, 1, newEOF);   // UBC absorbs the delay
-		if (e) return e;
+		p = pg_get(vp, bstart);
+		if (n < 4096 && (e = pg_fill(vp, p, oldEOF)) != 0) { pg_put(vp, p); return e; }
+		memcpy(p->data + boff, u->base, n);
+		p->valid = p->dirty = 1;
 		u->base += n; u->off += n; u->resid -= n;
+		if (how == 1) {
+			struct pgio *io = host_malloc(sizeof(*io), 0);
+			*io = (struct pgio){ vp, p, newEOF, cb, arg, NULL };
+			__atomic_add_fetch(&nasync, 1, __ATOMIC_SEQ_CST);
+			host_mtx_lock(pgm);
+			io->next = pgq; pgq = io;       // the last one goes first
+			for (; pgthreads < 4; pgthreads++) (void)host_thread(pg_async, NULL);
+			host_cv_wakeup(pgm, &pgq, 0);
+			host_mtx_unlock(pgm);
+			continue;
+		}
+		if (how == 0) e = pg_write(vp, p, newEOF, cb, arg);
+		pg_put(vp, p);
+		if (e) return e;
 	}
-	return 0;
+	host_mtx_lock(pgm);
+	for (p = vp->pages; p; p = p->next) ndirty += p->dirty;
+	host_mtx_unlock(pgm);
+	return ndirty > PG_DIRTY_MAX ? ubc_msync(vp, 0, vp->size, NULL, UBC_PUSHDIRTY) : 0;
 }
-int cluster_read(vnode_t vp, struct uio *u, off_t filesize, int flags)
+int cluster_read_ext(vnode_t vp, struct uio *u, off_t filesize, int flags, clio_t cb, void *arg)
 {
-	char blk[4096];
-	(void)flags;
+	(void)flags; (void)cb; (void)arg;
 	not_locked("cluster_read under em_fs_lock");
 	while (u->resid > 0 && u->off < filesize) {
 		off_t bstart = u->off & ~(off_t)4095;
 		uint32_t boff = (uint32_t)(u->off - bstart), n = 4096 - boff;
-		int e;
+		struct page *p = pg_get(vp, bstart);
+		int e = pg_fill(vp, p, filesize);
+		if (e) { pg_put(vp, p); return e; }
 		if ((user_ssize_t)n > u->resid) n = (uint32_t)u->resid;
 		if ((off_t)n > filesize - u->off) n = (uint32_t)(filesize - u->off);
-		e = page_io(vp, bstart, blk, 0, bstart + 4096);
-		if (e) return e;
-		memcpy(u->base, blk + boff, n);
+		memcpy(u->base, p->data + boff, n);
+		pg_put(vp, p);
 		u->base += n; u->off += n; u->resid -= n;
 	}
 	return 0;
 }
+// the dirty pages alone, as a cleaner thread does
+void x_push(vnode_t vp) { (void)ubc_msync(vp, 0, vp->size, NULL, UBC_PUSHDIRTY | UBC_SYNC); }
+// a store through a mapping: the file system hears of it when the page goes out
+int x_mstore(vnode_t vp, off_t off, const void *data, int len)
+{
+	while (len > 0) {
+		off_t bstart = off & ~(off_t)4095;
+		int boff = (int)(off - bstart), n = 4096 - boff < len ? 4096 - boff : len, e;
+		struct page *p = pg_get(vp, bstart);
+		e = pg_fill(vp, p, vp->size);
+		if (e == 0) { memcpy(p->data + boff, data, (size_t)n); p->dirty = 1; }
+		pg_put(vp, p);
+		if (e) return e;
+		off += n; data = (const char *)data + n; len -= n;
+	}
+	return 0;
+}
 int cluster_pagein(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl) { (void)v; (void)u; (void)o; (void)f; (void)s; (void)fs; (void)fl; host_die("pagein"); return EIO; }
-int cluster_pageout(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl) { (void)v; (void)u; (void)o; (void)f; (void)s; (void)fs; (void)fl; host_die("pageout"); return EIO; }
+int cluster_pageout_ext(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl, clio_t cb, void *arg)
+{
+	(void)o; (void)s; (void)fl;
+	not_locked("cluster_pageout under em_fs_lock");
+	return f >= fs ? EINVAL : pg_write(v, (struct page *)u, fs, cb, arg);
+}
+
+int cluster_write(vnode_t vp, struct uio *u, off_t o, off_t n, off_t h, off_t t, int fl) { return cluster_write_ext(vp, u, o, n, h, t, fl, NULL, NULL); }
+int cluster_read(vnode_t vp, struct uio *u, off_t s, int fl) { return cluster_read_ext(vp, u, s, fl, NULL, NULL); }
+int cluster_pageout(vnode_t v, upl_t u, upl_offset_t o, off_t f, int s, off_t fs, int fl) { return cluster_pageout_ext(v, u, o, f, s, fs, fl, NULL, NULL); }
 
 /* ---- op descriptors and the default ops the tables name ---- */
 #define D(n) struct vnodeop_desc vnop_##n##_desc = { .vdesc_name = #n };
@@ -488,7 +714,24 @@ static int (*find_op(vnode_t vp, struct vnodeop_desc *d))(void *)
 struct mount themount;
 vnode_t rootvp;
 
-int kpi_reclaim_pct;
+int kpi_reclaim_pct = 10;
+// as vclean: push the pages, then the file system lets go of the inode
+static void reclaim(vnode_t v)
+{
+	struct vnop_reclaim_args r = { .a_desc = &vnop_reclaim_desc, .a_vp = v };
+	v->dying = 1;
+	if (v->type == VREG) {
+		(void)x_fsync(v);
+		(void)ubc_msync(v, 0, v->size, NULL, UBC_PUSHALL | UBC_INVALIDATE | UBC_SYNC);
+		// a read that raced with a truncation leaves pages past the end, they go with the vnode
+		(void)ubc_msync(v, 0, (off_t)1 << 62, NULL, UBC_INVALIDATE);
+	}
+	(void)find_op(v, &vnop_reclaim_desc)(&r);
+	host_mtx_lock(vnlock);
+	v->dying = 0; v->dead = 1; v->vid = 0;
+	host_cv_wakeup(vnlock, v, 0);
+	host_mtx_unlock(vnlock);
+}
 // vnode_put: inactive and reclaim run with the last iocount still held, a lookup meanwhile waits for the reclaim
 void vrele(vnode_t v)
 {
@@ -500,13 +743,10 @@ void vrele(vnode_t v)
 		host_mtx_lock(vnlock);
 		if (v->refs == 1 && !v->use && !v->isroot &&
 		    (v->recycled || (kpi_reclaim_pct && (int)(host_rand() % 100) < kpi_reclaim_pct))) {
-			struct vnop_reclaim_args r = { .a_desc = &vnop_reclaim_desc, .a_vp = v };
 			v->dying = 1;
 			host_mtx_unlock(vnlock);
-			(void)find_op(v, &vnop_reclaim_desc)(&r);
+			reclaim(v);
 			host_mtx_lock(vnlock);
-			v->dying = 0; v->dead = 1; v->vid = 0;
-			host_cv_wakeup(vnlock, v, 0);
 		}
 	}
 	v->refs--;
@@ -571,6 +811,21 @@ int x_write(vnode_t vp, off_t off, const void *data, int len)
 	struct vnop_write_args a = { .a_desc = &vnop_write_desc, .a_vp = vp, .a_uio = &u, .a_ioflag = 0 };
 	set_mapped(vp);
 	return find_op(vp, &vnop_write_desc)(&a);
+}
+// every file's data and the metadata
+int kpi_stopped(void)
+{
+#ifdef EXT4_ERROR_FS
+	return ext4_aborted((struct ext4mount *)vfs_fsprivate(&themount));
+#else
+	return 0;
+#endif
+}
+// sync has no way to tell of an error, here it counts
+int x_sync(void)
+{
+	int was = data_failed, e = ext4_vfsops.vfs_sync(&themount, MNT_WAIT, NULL);
+	return e ? e : kpi_stopped() || data_failed != was ? EIO : 0;
 }
 int x_fsync(vnode_t vp)
 {
@@ -803,7 +1058,7 @@ static void writer(void *arg)
 		snprintf(name, sizeof(name), "s%d", i);
 		if (x_create(w->dir, name, 0, &vp) == 0) {
 			fill(buf, len, (unsigned)(w->id * 100000 + i));
-			if (x_write(vp, 0, buf, len)) host_die("write");
+			ru_check(x_write(vp, 0, buf, len), "write");
 			vrele(vp);
 		}
 		if (i % 7 == 3 && i > 20) {          // sqlite-ish journal churn: remove and rename
@@ -826,8 +1081,8 @@ static void writer(void *arg)
 			if (x_create(w->dir, name, 0, &vp) == 0) {
 				len = 500 + (int)(host_rand() % 7000);
 				fill(buf, len, (unsigned)(w->id * 7777 + dur * 13 + 1));
-				if (x_write(vp, 0, buf, len)) host_die("write D");
-				if (x_fsync(vp)) host_die("fsync");
+				ru_check(x_write(vp, 0, buf, len), "write D");
+				ru_check(x_fsync(vp), "fsync");
 				snprintf(mk, sizeof(mk), "/w%d/%s", w->id, name);
 				host_marker(mk, buf, (unsigned)len);
 				vrele(vp);
@@ -841,11 +1096,43 @@ static void writer(void *arg)
  * and nothing syncs in between. Markers: "/path" is durable with this content, "-/path" its removal
  * starts, "~/path" its replacement by a file of another size starts. */
 static int nospc_seen;
+static void refused(int e, const char *what)
+{
+	if (e != EROFS && e != EIO) { kprintf("%s: %d after the journal stopped\n", what, e); host_die("a write was taken"); }
+}
+// this thread met the injected error. If the file system stopped it takes no change now, but can still be read
+static void after_error(void)
+{
+	char buf[70000];
+	vnode_t dir, vp, nvp;
+	int got = 0;
+
+	if (kpi_stopped() && !host_gone) {
+		if (x_lookup(rootvp, "probe", &dir) || x_lookup(dir, "p", &vp)) host_die("no lookup after the journal stopped");
+		if (x_read(vp, 0, buf, 64, &got)) host_die("no read after the journal stopped");
+		refused(x_create(dir, "late", 0, &nvp), "create");
+		refused(x_create(dir, "late", 1, &nvp), "mkdir");
+		refused(x_symlink(dir, "late", "x"), "symlink");
+		refused(x_link(vp, dir, "late"), "link");
+		refused(x_rename(dir, "p", "q"), "rename");
+		refused(x_remove(dir, "p"), "remove");
+		refused(x_rmdir(rootvp, "probe"), "rmdir");
+		refused(x_write(vp, 0, buf, 60000), "write");
+		refused(x_append(vp, buf, 10), "append");
+		refused(x_setsize(vp, 0), "truncate");
+		refused(x_setsize(vp, 100000), "extend");
+		refused(x_setxattr(vp, "a", buf, 10), "setxattr");
+		refused(x_fsync(vp), "fsync");
+		vrele(vp); vrele(dir);
+	}
+	host_thread_exit();
+}
 #define RU_FILES 10
 #define RU_MAX   (96 * 1024)
 void ru_check(int e, const char *what)
 {
 	if (e == ENOSPC) { __atomic_add_fetch(&nospc_seen, 1, __ATOMIC_RELAXED); return; }
+	if (e && host_faulted) after_error();
 	if (e) { kprintf("reuse: %s failed %d\n", what, e); host_die(what); }
 }
 void ru_marker(const char *how, int id, const char *name, const void *data, int len)
@@ -910,7 +1197,7 @@ static void reuse_writer(void *arg)
 		snprintf(name, sizeof(name), "l%d", r);
 		memset(buf, 'l', 200); buf[200] = 0;
 		ru_check(x_symlink(w->dir, name, buf), "symlink");
-		(void)x_fsync(w->dir);
+		ru_check(x_sync(), "sync");
 		for (i = 0; i < RU_FILES + 4; i++) {
 			if (!have[i]) continue;
 			if (i < RU_FILES) snprintf(path, sizeof(path), "k%d_%d", r, i);
@@ -1039,7 +1326,7 @@ static void churn_load(vnode_t dir, int rounds)
 		if (!ru_file(dir, name, buf, fsz, 1, 0)) host_die("churn setup");
 	}
 	if (x_create(dir, "fill", 0, &vp)) host_die("churn fill");
-	while (ext4_free_blocks_count(emp) > 24) {
+	while (ext4_free_blocks_count(emp) > 24 + 64) {             // data leaves 64 blocks to the metadata
 		if (x_writeall(vp, off, buf, 4096)) break;
 		off += 4096;
 	}
@@ -1072,7 +1359,7 @@ static void links_writer(void *arg)
 		ru_check(x_symlink(w->dir, "new", target), "symlink");
 		ru_check(x_rename(w->dir, "new", "cur"), "rename link");
 		if (r == 0) {
-			(void)x_fsync(w->dir);
+			ru_check(x_fsync(w->dir), "fsync");
 			ru_marker("@", w->id, "cur", NULL, 0);
 		}
 		snprintf(name, sizeof(name), "s%d", r);
@@ -1117,6 +1404,25 @@ static void ru_ballast(vnode_t dir, int pct)
 	host_free(buf);
 }
 
+// every free block holds bytes of files that are gone, and none of them may show up in a new one
+static void old_data(vnode_t dir)
+{
+	struct ext4mount *emp = vfs_fsprivate(&themount);
+	char *buf = host_malloc(1 << 20, 0), name[16];
+	int i, n;
+	vnode_t vp;
+	memset(buf, 'O', 1 << 20);
+	for (n = 0; ext4_free_blocks_count(emp) > 700; n++) {
+		snprintf(name, sizeof(name), "old%d", n);
+		if (x_create(dir, name, 0, &vp)) host_die("old data");
+		ru_check(x_writeall(vp, 0, buf, 1 << 20), "old data");
+		vrele(vp);
+	}
+	(void)x_sync();
+	for (i = 0; i < n; i++) { snprintf(name, sizeof(name), "old%d", i); ru_check(x_remove(dir, name), "old data goes"); }
+	(void)x_sync();
+	host_free(buf);
+}
 // the "other process": times lookup+getattr and a tiny write on a separate directory
 static void prober(void *arg)
 {
@@ -1153,6 +1459,7 @@ static int do_mount(void)
 	int e;
 	vnlock = host_mtx_new(0);
 	bmtx = host_mtx_new(0);
+	pgm = host_mtx_new(0);
 	themount.flags = 0;
 	e = ext4_vfsops.vfs_mount(&themount, &devvnode, 0, NULL);
 	if (e) return e;
@@ -1191,6 +1498,9 @@ int kpi_run(int mode, int writers, int ops)
 	vrele(vp);
 	if (kpi_full_pct)
 		ru_ballast(pdir, kpi_full_pct);
+	if (kpi_load == 10)
+		old_data(pdir);
+	host_arm();
 	if (kpi_load == 2)
 		split_load(w[0].dir, ops);
 	else if (kpi_load == 3)
@@ -1202,7 +1512,7 @@ int kpi_run(int mode, int writers, int ops)
 	else {
 		void *wt[24], *pt, *st;
 		for (i = 0; i < nwriters; i++)
-			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : kpi_load == 4 ? links_writer : kpi_load == 5 ? model_writer : kpi_load == 6 ? race_writer : kpi_load == 8 ? names_writer : writer, &w[i]);
+			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : kpi_load == 4 ? links_writer : kpi_load == 5 || kpi_load == 10 ? model_writer : kpi_load == 6 ? race_writer : kpi_load == 8 ? names_writer : writer, &w[i]);
 		pt = host_thread(prober, pdir);
 		st = host_thread(syncer, NULL);
 		for (i = 0; i < nwriters; i++)
@@ -1217,12 +1527,13 @@ int kpi_run(int mode, int writers, int ops)
 	{
 		struct ext4mount *emp = vfs_fsprivate(&themount);
 		host_stat("COMMITS", emp->em_stats.jnl_commits);
+		host_stat("DATA bytes", kpi_data_bytes);
 	}
 	while (__atomic_load_n(&nasync, __ATOMIC_SEQ_CST))
 		host_usleep(1000);
 	host_marker("#end-of-load", "", 0);
 	for (i = 0; mode == 2 && kpi_load >= 5 && i < nwriters; i++)
-		if (kpi_load == 5 || i == 0) vrele(w[i].dir);
+		if (kpi_load == 5 || kpi_load == 10 || i == 0) vrele(w[i].dir);
 	if (mode == 2)                            // clean unmount at the end
 		return ext4_vfsops.vfs_unmount(&themount, 0, NULL);
 	return 0;

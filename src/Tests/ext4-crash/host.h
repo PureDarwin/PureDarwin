@@ -28,10 +28,12 @@ void  host_thread_exit(void);
 /* device */
 int   host_dev_read(unsigned long long off, void *buf, unsigned len);
 int   host_dev_write(unsigned long long off, const void *buf, unsigned len);
-void  host_dev_flush(void);
+int   host_dev_flush(void);
 void *host_io(int kind, unsigned long long off, void *buf, unsigned len, int fast);
 int   host_io_wait(void *r);       /* nonzero: past the end of the device */
 unsigned long long host_dev_size(void);
+void  host_arm(void);              /* E4H_FAULT_*: start counting */
+extern int host_armed, host_faulted, host_gone; /* that I/O error has been, the device went away with it */
 void  host_marker(const char *name, const void *data, unsigned len);
 void  host_stat(const char *name, unsigned long long v);
 void  host_lat(int op, unsigned long long us);

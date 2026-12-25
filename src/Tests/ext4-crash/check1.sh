@@ -5,6 +5,8 @@
 e4h=$1 log=$2 b=$3
 res=ok why=
 cp --sparse=always "$b.img" "$b.k.img"
+# E4H_MOUNTERR="E4H_FAILWRITE=3": first a mount that meets that I/O error, the next one has to put it right
+[ -z "$E4H_MOUNTERR" ] || env E4H_EARLY=1 $E4H_MOUNTERR "$e4h" replay "$b.k.img" > "$b.k0.log" 2>&1
 if ! "$e4h" replay "$b.k.img" > "$b.k.log" 2>&1; then res=FAIL why="$why kext-replay"; fi
 if ! e2fsck -fn "$b.k.img" > "$b.k.fsck" 2>&1; then res=FAIL why="$why fsck-after-kext-replay"; fi
 # replay only: e2fsck -fy -E journal_only would go on to repair, hiding what the replay left

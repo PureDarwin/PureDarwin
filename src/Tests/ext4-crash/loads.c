@@ -5,6 +5,7 @@
  * model: each writer changes its own small tree with every kind of vnop and logs, before each one, what
  * the names it touches will be. After a crash the tree must be the one after some operation since the
  * last sync, and what has not changed since that sync must be there to the byte.
+ * stale: the same on a disk whose free blocks hold bytes of deleted files.
  * race: many threads on the same few names, e2fsck judges the result.
  * below: directories moved below themselves, alone and by two renames at once (E4H_LOAD=below).
  */
@@ -178,7 +179,7 @@ static void giveup(struct model *m, int d, int n)
 			drop(o);
 		}
 	}
-	ru_check(x_fsync(m->dir[0]), "giveup sync");
+	ru_check(x_sync(), "giveup sync");
 	say(m, d, n, NULL, 0);
 	synced(m);
 }
@@ -189,6 +190,7 @@ static vnode_t look(struct model *m, int d, int n)
 	int e;
 	snprintf(name, sizeof(name), "n%d", n);
 	e = x_lookup(m->dir[d], name, &vp);
+	if (host_gone) ru_check(e, "lookup");
 	if (e) { kprintf("model: lookup %d/%s error %d\n", d, name, e); host_die("a name of the model is gone"); }
 	return vp;
 }
@@ -205,7 +207,8 @@ void model_writer(void *arg)
 
 	m->w = w; m->r.s = (unsigned)(kpi_seed * 7919 + w->id * 104729 + 1);
 	m->dir[0] = w->dir;
-	if (x_create(w->dir, "A", 1, &m->dir[1]) || x_create(w->dir, "B", 1, &m->dir[2])) host_die("model dirs");
+	ru_check(x_create(w->dir, "A", 1, &m->dir[1]), "model dirs");
+	ru_check(x_create(w->dir, "B", 1, &m->dir[2]), "model dirs");
 	ru_check(x_fsync(w->dir), "first sync");
 	synced(m);
 	for (step = 0; step < nops_per_writer; step++) {
@@ -268,10 +271,24 @@ void model_writer(void *arg)
 			if (off + len > MAXF) len = MAXF - off;
 			if (len <= 0) continue;
 			vp = look(m, d, n);
+			if (kpi_load == 10 && op % 4 == 1) {   // data goes out, is cut off, and new blocks take its place in the file
+				off = 0; len = 40000;
+				for (i = 0; i < len; i++) buf[i] = o->data[i] = pat((unsigned)o->uid, (unsigned)i, (gen + 1) % 3);
+				if (o->size < len) o->size = len;
+				say_obj(m, o);
+				e = x_writeall(vp, 0, buf, len);
+				x_push(vp);
+				if (!e) { memset(o->data, 0, (size_t)o->size); o->size = 0; say_obj(m, o); e = x_setsize(vp, 0); }
+				if (e) { vrele(vp); if (full(e)) giveup(m, d, n); else ru_check(e, "model cut"); continue; }
+			}
 			for (i = 0; i < len; i++) buf[i] = o->data[off + i] = pat((unsigned)o->uid, (unsigned)(off + i), gen);
 			if (off + len > o->size) o->size = off + len;
 			say_obj(m, o);
-			e = off + len == o->size && op < 8 ? x_append(vp, buf, len) : x_writeall(vp, off, buf, len);
+			uint64_t was; uint32_t nl; unsigned uid;
+			(void)x_stat(vp, &was, &nl, &uid);
+			// a full disk loses what a mapping wrote into a hole, so not there
+			if ((uint64_t)(off + len) <= was && !kpi_full_pct && rnd(&m->r) % 3 == 0) e = x_mstore(vp, off, buf, len);
+			else e = off + len == o->size && op < 8 ? x_append(vp, buf, len) : x_writeall(vp, off, buf, len);
 			if (!e && op % 5 == 0) { x_open(vp); x_close(vp); }
 			vrele(vp);
 			if (full(e)) { giveup(m, d, n); continue; }
@@ -352,12 +369,13 @@ void model_writer(void *arg)
 			vnode_t s = ISFILE(o) ? look(m, d, n) : m->dir[0];
 			ru_check(x_fsync(s), "model fsync");
 			if (s != m->dir[0]) vrele(s);
+			ru_check(x_sync(), "model sync");
 			synced(m);
 		}
 		if (rnd(&m->r) % 64 == 0) host_usleep(rnd(&m->r) % 20000);
 	}
 	// what is there now must be the model
-	{
+	if (!host_faulted || (kpi_stopped() && !host_gone)) {
 		int d, n;
 		for (d = 0; d < 3; d++) for (n = 0; n < NNAME; n++) {
 			char name[16];
@@ -368,13 +386,14 @@ void model_writer(void *arg)
 			memset(&want, 0, sizeof(want));
 			if (o) { want.type = o->type; want.uid = o->uid; want.nlink = o->nlink; want.size = o->type == T_DIR ? 0 : o->size;
 				want.hash = o->type == T_DIR ? 0 : fnv(5, o->data, o->size); want.xhash = xhash_of(o->xlen, o->xseed); }
-			if (!same(&v, &want, 0)) bad("live w%d/%d/%s: type %d/%d uid %d/%d nlink %d/%d size %d/%d hash %x/%x x %x/%x", w->id, d, name,
+			if (!same(&v, &want, host_faulted)) bad("live w%d/%d/%s: type %d/%d uid %d/%d nlink %d/%d size %d/%d hash %x/%x x %x/%x", w->id, d, name,
 			    v.type, want.type, v.uid, want.uid, v.nlink, want.nlink, v.size, want.size, v.hash, want.hash, v.xhash, want.xhash);
 		}
 	}
 	for (k = 0; k < 4; k++) if (held[k]) { x_close(held[k]->held); vrele(held[k]->held); }
 	vrele(m->dir[1]); vrele(m->dir[2]);
-	if (nbad) host_die("the live tree is not the model");
+	// a device that goes away during this can not give back what no cache holds
+	if (nbad && !host_gone) host_die("the live tree is not the model");
 	host_free(buf);
 }
 

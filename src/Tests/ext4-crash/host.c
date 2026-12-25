@@ -94,7 +94,7 @@ void host_rw_wr(void *l) { pthread_rwlock_wrlock(l); }
 void host_rw_unlock(void *l) { pthread_rwlock_unlock(l); }
 struct thr { void (*fn)(void *); void *arg; pthread_t t; };
 static void *thr_main(void *a) { struct thr *t = a; t->fn(t->arg); return NULL; }
-void *host_thread(void (*fn)(void *), void *arg) { struct thr *t = malloc(sizeof(*t)); t->fn = fn; t->arg = arg; pthread_create(&t->t, NULL, thr_main, t); return t; }
+void *host_thread(void (*fn)(void *), void *arg) { struct thr *t = malloc(sizeof(*t)); t->fn = fn; t->arg = arg; if (pthread_create(&t->t, NULL, thr_main, t)) host_die("no thread"); return t; }
 void host_thread_exit(void) { pthread_exit(NULL); }
 void host_join(void *p) { struct thr *t = p; pthread_join(t->t, NULL); free(t); }
 static unsigned rseed = 1;
@@ -110,6 +110,35 @@ static pthread_mutex_t qm = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t qc = PTHREAD_COND_INITIALIZER, qdone = PTHREAD_COND_INITIALIZER;
 static int worker_up;
 
+/* One I/O error, or none after it works: E4H_FAILWRITE=N the Nth metadata write, E4H_FAILDATA=N the Nth write of file
+ * data, E4H_FAILFLUSH=N the Nth flush, E4H_GONE=N everything from the Nth of any of these on. With E4H_LANDS a failed
+ * write is on the disk all the same. Counted from when the load starts, for e4h replay with E4H_EARLY at once */
+int host_armed, host_faulted, host_gone;
+static int left[4];
+void host_arm(void)
+{
+	const char *n[4] = { "E4H_FAILDATA", "E4H_FAILWRITE", "E4H_FAILFLUSH", "E4H_GONE" };
+	int i;
+	for (i = 0; i < 4; i++) left[i] = getenv(n[i]) ? atoi(getenv(n[i])) : 0;
+	host_armed = 1;
+}
+// devmtx held: 1 if this request fails
+static int fault(const struct req *r)
+{
+	int what = r->kind == 2 ? 2 : r->kind == 1 ? !r->fast : -1;
+	if (host_gone) return 1;
+	if (!host_armed || what < 0) return 0;
+	if (left[3] > 0 && --left[3] == 0) host_gone = 1;
+	else if (left[what] <= 0 || --left[what] != 0) return 0;
+	if (r->kind == 1 && getenv("E4H_LANDS") && r->off <= devsize && r->len <= devsize - r->off) {
+		memcpy(dev + r->off, r->buf, r->len);
+		ev_add(EV_W, r->off, r->buf, r->len, NULL);
+	}
+	ev_add(EV_M, 0, NULL, 0, "F");
+	host_faulted = 1;
+	return 1;
+}
+
 static void *dev_worker(void *a)
 {
 	(void)a;
@@ -120,7 +149,9 @@ static void *dev_worker(void *a)
 		r = qhead; qhead = r->next; if (!qhead) qtail = NULL;
 		pthread_mutex_unlock(&qm);
 		pthread_mutex_lock(&devmtx);
-		if (r->kind == 0) {
+		if (fault(r)) {
+			r->err = 1;
+		} else if (r->kind == 0) {
 			if (r->off > devsize || r->len > devsize - r->off) r->err = 1;
 			else memcpy(r->buf, dev + r->off, r->len);
 		} else if (r->kind == 1) {
@@ -151,7 +182,8 @@ void *host_io(int kind, unsigned long long off, void *buf, unsigned len, int fas
 	if (fast) {                    // page-cache I/O: no queueing, no delay
 		if (off > devsize || len > devsize - off) { r->err = r->done = 1; return r; }
 		pthread_mutex_lock(&devmtx);
-		if (kind == 0) memcpy(buf, dev + off, len);
+		if (fault(r)) r->err = 1;
+		else if (kind == 0) memcpy(buf, dev + off, len);
 		else { memcpy(dev + off, buf, len); ev_add(EV_W, off, buf, len, NULL); }
 		pthread_mutex_unlock(&devmtx);
 		r->done = 1;
@@ -179,7 +211,7 @@ int host_io_wait(void *p)
 unsigned long long host_dev_size(void) { return devsize; }
 int host_dev_read(unsigned long long off, void *buf, unsigned len) { return host_io_wait(host_io(0, off, buf, len, 0)); }
 int host_dev_write(unsigned long long off, const void *buf, unsigned len) { return host_io_wait(host_io(1, off, (void *)buf, len, 0)); }
-void host_dev_flush(void) { host_io_wait(host_io(2, 0, NULL, 0, 0)); }
+int host_dev_flush(void) { return host_io_wait(host_io(2, 0, NULL, 0, 0)); }
 void host_marker(const char *name, const void *data, unsigned len)
 {
 	pthread_mutex_lock(&devmtx);
@@ -258,10 +290,11 @@ static int cmd_run(int argc, char **argv)
 	fdelay = argc > 7 ? (unsigned)atoi(argv[7]) : 0;
 	host_load(img);
 	kpi_trace_holds = getenv("E4H_TRACE") != NULL;
+	{ extern int kpi_through; kpi_through = getenv("E4H_THROUGH") != NULL; }
 	{ extern int kpi_fastzero; kpi_fastzero = getenv("E4H_FASTZERO") != NULL; }
 	// E4H_LOAD=reuse deletes durable files while new ones are written, E4H_FULL=PCT fills the disk first
 	{ extern int kpi_load, kpi_full_pct; extern const char *kpi_names; const char *l = getenv("E4H_LOAD"), *u = getenv("E4H_FULL");
-	  kpi_load = l == NULL ? 0 : !strcmp(l, "reuse") ? 1 : !strcmp(l, "split") ? 2 : !strcmp(l, "churn") ? 3 : !strcmp(l, "links") ? 4 : !strcmp(l, "model") ? 5 : !strcmp(l, "race") ? 6 : !strcmp(l, "append") ? 7 : !strcmp(l, "names") ? 8 : !strcmp(l, "below") ? 9 : 0; if (getenv("E4H_NAMES")) kpi_names = getenv("E4H_NAMES"); kpi_full_pct = u ? atoi(u) : 0; }
+	  kpi_load = l == NULL ? 0 : !strcmp(l, "reuse") ? 1 : !strcmp(l, "split") ? 2 : !strcmp(l, "churn") ? 3 : !strcmp(l, "links") ? 4 : !strcmp(l, "model") ? 5 : !strcmp(l, "race") ? 6 : !strcmp(l, "append") ? 7 : !strcmp(l, "names") ? 8 : !strcmp(l, "below") ? 9 : !strcmp(l, "stale") ? 10 : 0; if (getenv("E4H_NAMES")) kpi_names = getenv("E4H_NAMES"); kpi_full_pct = u ? atoi(u) : 0; }
 	{ extern int kpi_fail_commit; const char *n = getenv("E4H_FAILCOMMIT"); kpi_fail_commit = n ? atoi(n) : 0; }
 	{ extern int kpi_seed; const char *n = getenv("E4H_SEED"); if (n) kpi_seed = atoi(n); }
 	recording = getenv("E4H_NORECORD") == NULL;
@@ -364,7 +397,7 @@ static int cmd_crash(int argc, char **argv)
 	dur = malloc(devsize); memcpy(dur, dev, devsize);
 	trial = malloc(devsize);
 	vol = malloc(nev * sizeof(*vol));
-	points = malloc((nev + 1) * sizeof(*points));
+	points = malloc((nev + 70) * sizeof(*points));
 	// every flush boundary (just before and after it) plus evenly spread points
 	for (i = 0; i < nev; i++)
 		if (evs[i].kind == EV_F) { if (i) points[npts++] = i - 1; points[npts++] = i; }
@@ -373,7 +406,14 @@ static int cmd_crash(int argc, char **argv)
 		for (j = 0; j < (size_t)npoints; j++) points[m++] = points[j * npts / (size_t)npoints];
 		npts = m;
 	}
-	for (i = 0; i < 64 && nev; i++) points[npts++] = (size_t)host_rand() % nev;
+	for (i = 0; i < nev && !(evs[i].kind == EV_M && !strcmp(evs[i].name, "F")); i++) ;
+	if (i < nev) {                                         // an I/O error: what counts is around and after it
+		size_t j, from = i > 60 ? i - 60 : 0;
+		npts = 0;
+		points[npts++] = i; points[npts++] = nev - 1;
+		for (j = 0; j < 4; j++) points[npts++] = from + (size_t)host_rand() % (nev - from);
+	} else
+		for (i = 0; i < 64 && nev; i++) points[npts++] = (size_t)host_rand() % nev;
 	qsort(points, npts, sizeof(*points), cmpu);
 	mkdir(out, 0755);
 	// expected contents of every durable file, once
@@ -446,6 +486,7 @@ static int cmd_replay(int argc, char **argv)
 	(void)argc;
 	host_quiet = getenv("E4H_VERBOSE") == NULL;
 	host_load(argv[2]);
+	if (getenv("E4H_EARLY")) host_arm();
 	e = kpi_run(1, 0, 0);
 	save(argv[2], dev);
 	return e ? 1 : 0;
