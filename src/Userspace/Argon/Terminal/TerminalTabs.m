@@ -140,8 +140,13 @@ static NSFont *tabFont(void)
         [_owner terminalTabsDidClose:self];
         return;
     }
+
     // the tab to the left takes over, as in the demo
-    _current = i > 0 ? i - 1 : 0;
+    if (i < _current)
+        _current--;
+    else if (i == _current)
+        _current = i > 0 ? i - 1 : 0;
+
     [self selectTab:_current];
 }
 
