@@ -20,14 +20,6 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [ glslang ];
 
-  # venus offers every host device: take the one PDVKTRI_DEVICE names (default 0, the first), so the same binary
-  # compares the host gpu with the host's llvmpipe
-  postPatch = ''
-    substituteInPlace pdvktri.c --replace-fail \
-      'CK(vkEnumeratePhysicalDevices(inst, &n, &pd));' \
-      '{ VkPhysicalDevice all[16]; uint32_t c = 16; const char *e = getenv("PDVKTRI_DEVICE"); uint32_t i = e ? (uint32_t)atoi(e) : 0; VkResult r_ = vkEnumeratePhysicalDevices(inst, &c, all); if (r_ < 0 || i >= c) { printf("pdvktri: no device %u of %u\nFAIL\n", i, c); return 1; } pd = all[i]; n = c; }'
-  '';
-
   buildPhase = ''
     runHook preBuild
     SDK="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
