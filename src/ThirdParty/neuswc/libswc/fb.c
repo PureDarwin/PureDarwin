@@ -1015,11 +1015,11 @@ gpu_retry_flip(void *data)
 // the back buffer is busy until the last flip is on screen, and it keeps what it is owed, so a
 // present with no new damage a moment later is enough
 static void
-gpu_retry_flip_later(void)
+gpu_retry_flip_later(int ms)
 {
 	if (!gpu.flip_retry)
 		gpu.flip_retry = wl_event_loop_add_timer(swc.event_loop, gpu_retry_flip, NULL);
-	if (!gpu.flip_retry || wl_event_source_timer_update(gpu.flip_retry, 2) < 0)
+	if (!gpu.flip_retry || wl_event_source_timer_update(gpu.flip_retry, ms) < 0)
 		compositor_damage_all();
 }
 
@@ -1055,7 +1055,7 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 		pixman_region32_fini(&both);
 		if (acquired == 0) {
 			gpu.flip_busy_streak = 0;
-			gpu_retry_flip_later();
+			gpu_retry_flip_later(2);
 			return true;
 		}
 		return false;
@@ -1071,12 +1071,18 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 		gpu.flip_renderer_failed = true;
 		return false;
 	}
-	bool flipped = framebuffer_flip(back);
-	if (!flipped) {
+	int flipped = framebuffer_flip(back);
+	if (flipped == 0) {
+		// the display cannot show it now (the panel is off): the buffer keeps its damage, the frame comes again
+		framebuffer_cancel_back(back);
+		gpu_retry_flip_later(100);
+		return true;
+	}
+	if (flipped < 0) {
 		framebuffer_cancel_back(back);
 		// Transient busy flips keep the existing pair and retry next frame rather than re-importing buffers.
 		if (framebuffer_flip_busy() && ++gpu.flip_busy_streak <= 30) {
-			gpu_retry_flip_later();
+			gpu_retry_flip_later(2);
 			return true;
 		}
 		fprintf(stderr, "neuswc: the presenter refused a flip to buffer %d\n", back);
