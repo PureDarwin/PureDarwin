@@ -931,10 +931,10 @@ let
           "RavynAHCIPort" "PDSun50iSD" "PDGadgetFamily" "PDUSBNCM" "hfs" "HFSEncodings"
         ];
       };
-      # The X1E80100 display presenter scans out CPU-rendered buffers.
+      # The X1E80100 display presenter scans out the composite that the GPU renders.
       yogaNeuswcEnv = pkgs.runCommand "puredarwin-yoga-neuswc-env" { } ''
         mkdir -p $out/etc
-        printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=cpu"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
+        printf '%s\n' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
       '';
       imageArm64YogaDesktopBuild = let rootUUID = "3f6b2d1a-8c4e-4b7f-9a2d-5e1c7b8f0a64"; in pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64Sc8280xp;
