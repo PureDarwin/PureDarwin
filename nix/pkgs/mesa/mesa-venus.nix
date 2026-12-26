@@ -108,6 +108,69 @@ stdenv.mkDerivation {
     s = s.replace('SOCK_STREAM | SOCK_CLOEXEC', 'SOCK_STREAM')
     open(p, 'w').write(s)
 
+    # Darwin's SYS_gettid reads overridden credentials. Use the full Mach
+    # thread ID for WSI queue ownership and the ring watchdog.
+    from pathlib import Path
+
+    vn = Path('src/virtio/vulkan')
+    replacements = {
+        'vn_common.h': [
+            ('#include <sys/syscall.h>', '#if DETECT_OS_APPLE\n#include <pthread.h>\n#endif\n#include <sys/syscall.h>'),
+            ('atomic_int tid;', '_Atomic uint64_t tid;'),
+            ('static inline pid_t\nvn_gettid(void)', 'static inline uint64_t\nvn_gettid(void)'),
+            ('   return GetCurrentThreadId();', """   return GetCurrentThreadId();
+    #elif DETECT_OS_APPLE
+       uint64_t tid;
+       pthread_threadid_np(NULL, &tid);
+       return tid;"""),
+        ],
+        'vn_common.c': [('pid_t tid = vn_gettid();', 'uint64_t tid = vn_gettid();')],
+        'vn_queue.h': [
+            ('pid_t tid;', '_Atomic uint64_t tid;'),
+            ('bool initialized;', 'atomic_bool initialized;'),
+            ('bool pending;', 'atomic_bool pending;'),
+        ],
+        'vn_device.c': [
+            ('   vn_cached_storage_init(&queue->storage, &dev->base.vk.alloc);', """   atomic_init(&queue->async_present.tid, 0);
+       atomic_init(&queue->async_present.initialized, false);
+       atomic_init(&queue->async_present.pending, false);
+       vn_cached_storage_init(&queue->storage, &dev->base.vk.alloc);"""),
+        ],
+        'vn_wsi.c': [
+            # Inspect the request only from the worker. Other callers must
+            # take the queue mutex even while the worker is presenting.
+            ('queue->async_present.tid != vn_gettid())',
+             'queue->async_present.tid != vn_gettid() ||\n       !queue->async_present.info)'),
+            ('const pid_t tid = vn_gettid();', 'const uint64_t tid = vn_gettid();'),
+            ('dev->queues[i].async_present.tid == tid) {',
+             'dev->queues[i].async_present.tid == tid &&\n          dev->queues[i].async_present.info) {'),
+            ('   queue->async_present.initialized = true;\n', ""),
+            # The caller owns thread creation and publishes initialized only
+            # after it can join the worker, even if cloning the request fails.
+            ("""                        queue) != thrd_success)
+             return VK_ERROR_OUT_OF_HOST_MEMORY;""", """                        queue) != thrd_success) {
+             cnd_destroy(&queue->async_present.cond);
+             mtx_destroy(&queue->async_present.mutex);
+             simple_mtx_destroy(&queue->async_present.queue_mutex);
+             return VK_ERROR_OUT_OF_HOST_MEMORY;
+          }
+          queue->async_present.initialized = true;"""),
+            ("""      queue->async_present.pending = true;
+          cnd_signal(&queue->async_present.cond);""", """      if (queue->async_present.info) {
+             queue->async_present.pending = true;
+             cnd_signal(&queue->async_present.cond);
+          } else {
+             result = VK_ERROR_OUT_OF_HOST_MEMORY;
+          }"""),
+        ],
+    }
+    for name, changes in replacements.items():
+        p = vn / name
+        s = p.read_text()
+        for old, new in changes:
+            assert s.count(old) == 1, (name, old)
+            s = s.replace(old, new)
+        p.write_text(s)
     PY
 
     # Software WSI on vtest uses a CPU-visible Vulkan staging buffer. On the
