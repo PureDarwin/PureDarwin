@@ -52,7 +52,23 @@ void pdnv_gpu_bh(void *gpu);
 int pdnv_gpu_start(void *gpu);
 void *pdnv_gpu_record(void *nv);            // nv_state_t *: an os_state for the control device
 void *pdnv_gpu_state(void *gpu);            // its nv_state_t
+void pdnv_gpu_set_dma_os_device(void *nv, void *os_device);
 void pdnv_work_init(void);
+
+// LinuxKPI memory backend registered by PDDRMnvidia (aux KC).
+struct pdnv_dmabuf_ops {
+	int (*import_fd)(void *os_device, int fd, int readonly, uint64_t *size_out, void **sgt_out, void **handle_out);
+	int (*import_buf)(void *os_device, void *dmabuf, int readonly, uint64_t *size_out, void **sgt_out, void **handle_out);
+	void (*release_buf)(void *handle);
+	int (*fill_pages)(void *sgt, uint64_t *pte_array, uint64_t page_count, int *has_pages);
+	int (*import_sgt)(void *os_device, void *sgt, void *gem);
+	void (*release_sgt)(void *sgt, void *gem);
+	void *(*export_pages)(void *source, unsigned int count,
+	    void (*read_page)(void *, unsigned int, uint64_t *, void **));
+	void (*get_exported_pages)(void *handle, unsigned int count, void **pages);
+	void (*release_exported_pages)(void *handle);
+};
+void pdnv_register_dmabuf_ops(const struct pdnv_dmabuf_ops *ops);
 
 // system memory allocations, for the user mappings pdnv_dev.c makes
 void pdnv_alloc_retain(void *at);

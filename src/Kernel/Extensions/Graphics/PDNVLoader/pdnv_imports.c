@@ -38,13 +38,13 @@ static const struct {
 	{ "os_max_page_size", sizeof(sMaxPageSize), &sMaxPageSize },
 	{ "os_page_mask", sizeof(sPageMask), &sPageMask },
 	{ "os_page_shift", 1, &sPageShift },
-	// no confidential computing, dma-buf export or IMEX channels here
+	// no confidential computing or IMEX channels here; dma-buf import goes through fbsdkpi ops
 	{ "os_cc_enabled", 1, &sFalse },
 	{ "os_cc_sev_snp_enabled", 1, &sFalse },
 	{ "os_cc_sme_enabled", 1, &sFalse },
 	{ "os_cc_snp_vtom_enabled", 1, &sFalse },
 	{ "os_cc_tdx_enabled", 1, &sFalse },
-	{ "os_dma_buf_enabled", 1, &sFalse },
+	{ "os_dma_buf_enabled", 1, &sTrue },
 	{ "os_imex_channel_is_supported", 1, &sFalse },
 };
 

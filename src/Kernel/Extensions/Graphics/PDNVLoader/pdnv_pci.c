@@ -132,8 +132,14 @@ os_unmap_kernel_space(void *addr, NvU64 size)
 }
 
 // the per-device state behind nv->os_state, what nv_linux_state_t is to the Linux layer
+struct nv_dma_device {
+	struct pdnv_gpu *gpu;
+	void *os_device;            // Linux struct device * set by PDDRMnvidia via pdnv_gpu_set_os_device
+};
+
 struct pdnv_gpu {
 	nv_state_t *nv;
+	struct nv_dma_device dma_dev;
 	uint64_t dma_mask;
 	nvidia_stack_t *isr_sp;     // the top half runs in the interrupt filter, the bottom half on a work loop
 	nvidia_stack_t *bh_sp;
@@ -183,6 +189,15 @@ pdnv_gpu_state(void *g)
 	return ((struct pdnv_gpu *)g)->nv;
 }
 
+void
+pdnv_gpu_set_dma_os_device(void *state, void *os_device)
+{
+	nv_state_t *nv = state;
+
+	if (nv != NULL && nv->os_state != NULL)
+		((struct pdnv_gpu *)nv->os_state)->dma_dev.os_device = os_device;
+}
+
 // the probe, as nv_pci_probe runs it: describe the device, then let the resource manager judge it
 
 void *
@@ -203,8 +218,11 @@ pdnv_gpu_probe(const struct pdnv_pci_dev *info)
 		goto fail;
 	os_mem_set(nv, 0, sizeof(*nv));
 	gpu->nv = nv;
+	gpu->dma_dev.gpu = gpu;
 	gpu->safe_to_mmap = NV_TRUE;
 	gpu->dma_mask = 0xffffffffull;  // 32-bit until the resource manager says otherwise, as on Linux
+	nv->dma_dev = &gpu->dma_dev;
+	nv->niso_dma_dev = &gpu->dma_dev;
 
 	for (int i = 0; i < info->nbars && i < NV_GPU_NUM_BARS; i++) {
 		nv->bars[i].offset = info->bars[i].offset;
@@ -354,6 +372,9 @@ struct pdnv_alloc {
 	volatile SInt32 refs;       // the resource manager's, and one per user mapping
 	void *user_pages;           // a process's pinned pages this was made over (nv_register_user_pages), else NULL
 	void *import_priv;
+	struct sg_table *sgt;       // opaque scatter-gather handle from dma-buf import (nv_register_sgt), else NULL
+	void *exported_pages;       // LinuxKPI page records borrowed by NvKMS GEM objects
+	NvBool dma_only;
 	NvU32 cache;
 	NvU32 page_count;
 	NvU32 nchunks;
@@ -361,7 +382,25 @@ struct pdnv_alloc {
 	struct pdnv_chunk c[];
 };
 
-void pdnv_alloc_release(void *a);
+static const struct pdnv_dmabuf_ops *sDmabufOps;
+static IOLock *sPageExportLock;
+
+static struct pdnv_alloc *
+alloc_record(NvU32 page_count, NvU32 cache_type, NvU32 nchunks, NvU64 chunk_size)
+{
+	struct pdnv_alloc *at;
+	size_t size = sizeof(*at) + (size_t)nchunks * sizeof(at->c[0]);
+
+	if (os_alloc_mem((void **)&at, size) != NV_OK)
+		return NULL;
+	os_mem_set(at, 0, size);
+	at->refs = 1;
+	at->cache = cache_type;
+	at->page_count = page_count;
+	at->nchunks = nchunks;
+	at->chunk_size = chunk_size;
+	return at;
+}
 
 static int
 cache_of(NvU32 cache_type)
@@ -373,6 +412,8 @@ cache_of(NvU32 cache_type)
 static void
 free_alloc(struct pdnv_alloc *at)
 {
+	if (at->exported_pages != NULL)
+		sDmabufOps->release_exported_pages(at->exported_pages);
 	for (NvU32 i = 0; i < at->nchunks; i++)
 		if (at->c[i].handle != NULL)
 			pdnv_dma_free(at->c[i].handle);
@@ -386,22 +427,18 @@ nv_alloc_pages(nv_state_t *nv, NvU32 page_count, NvU64 page_size, NvBool contigu
 	NvU64 mask = nv != NULL ? ((struct pdnv_gpu *)nv->os_state)->dma_mask : ~0ull;
 	NvU64 total = (NvU64)page_count * PDNV_PAGE;
 	NvU64 chunk = contiguous ? total : (page_size > PDNV_PAGE ? page_size : PDNV_PAGE);
-	NvU32 n = (NvU32)((total + chunk - 1) / chunk);
 	struct pdnv_alloc *at;
+	NvU32 n;
 
 	(void)zeroed;   // always zeroed
 	(void)unencrypted;
 	(void)node_id;
 	if (page_count == 0)
 		return NV_ERR_INVALID_ARGUMENT;
-	if (os_alloc_mem((void **)&at, sizeof(*at) + n * sizeof(at->c[0])) != NV_OK)
+	n = (NvU32)(1 + (total - 1) / chunk);
+	at = alloc_record(page_count, cache_type, n, chunk);
+	if (at == NULL)
 		return NV_ERR_NO_MEMORY;
-	os_mem_set(at, 0, sizeof(*at) + n * sizeof(at->c[0]));
-	at->refs = 1;
-	at->cache = cache_type;
-	at->page_count = page_count;
-	at->nchunks = n;
-	at->chunk_size = chunk;
 
 	for (NvU32 i = 0; i < n; i++) {
 		at->c[i].handle = pdnv_dma_alloc(chunk, cache_of(cache_type), mask, &at->c[i].pa, &at->c[i].va);
@@ -468,6 +505,81 @@ NvU32
 pdnv_alloc_cache(void *a)
 {
 	return ((struct pdnv_alloc *)a)->cache;
+}
+
+static void
+read_alloc_page(void *a, unsigned int i, uint64_t *phys, void **kva)
+{
+	struct pdnv_alloc *at = a;
+	NvU64 offset = (NvU64)i * PDNV_PAGE;
+	struct pdnv_chunk *chunk = &at->c[offset / at->chunk_size];
+
+	*phys = pdnv_alloc_page_pa(at, i);
+	*kva = chunk->va == NULL ? NULL : (char *)chunk->va + offset % at->chunk_size;
+}
+
+NV_STATUS NV_API_CALL
+nv_get_num_phys_pages(void *priv_data, NvU32 *page_count)
+{
+	if (priv_data == NULL || page_count == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+	*page_count = (NvU32)pdnv_alloc_pages(priv_data);
+	return NV_OK;
+}
+
+NV_STATUS NV_API_CALL
+nv_get_phys_pages(void *priv_data, void *pages, NvU32 *page_count)
+{
+	struct pdnv_alloc *at = priv_data;
+	NvU32 count;
+	void *exported_pages;
+
+	if (at == NULL || pages == NULL || page_count == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+	count = NV_MIN(*page_count, at->page_count);
+	if (count == 0) {
+		*page_count = 0;
+		return NV_OK;
+	}
+	if (at->dma_only || sDmabufOps == NULL || sPageExportLock == NULL)
+		return NV_ERR_NOT_SUPPORTED;
+
+	// NvKMS frees its pointer array separately and keeps the RM allocation for the GEM's lifetime.
+	IOLockLock(sPageExportLock);
+	if (at->exported_pages == NULL)
+		at->exported_pages = sDmabufOps->export_pages(at, at->page_count, read_alloc_page);
+	exported_pages = at->exported_pages;
+	IOLockUnlock(sPageExportLock);
+	if (exported_pages == NULL)
+		return NV_ERR_NO_MEMORY;
+	sDmabufOps->get_exported_pages(exported_pages, count, pages);
+	*page_count = count;
+	return NV_OK;
+}
+
+NV_STATUS NV_API_CALL
+nv_register_phys_pages(nv_state_t *nv, NvU64 *phys_addr, NvU64 page_count, NvU32 cache_type, void **priv_data)
+{
+	struct pdnv_alloc *at;
+
+	(void)nv;
+	if (phys_addr == NULL || priv_data == NULL || page_count == 0 || page_count > UINT32_MAX)
+		return NV_ERR_INVALID_ARGUMENT;
+	at = alloc_record((NvU32)page_count, cache_type, (NvU32)page_count, PDNV_PAGE);
+	if (at == NULL)
+		return NV_ERR_NO_MEMORY;
+	for (NvU32 i = 0; i < at->page_count; i++)
+		at->c[i].pa = phys_addr[i];
+	*priv_data = at;
+	return NV_OK;
+}
+
+void NV_API_CALL
+nv_unregister_phys_pages(nv_state_t *nv, void *priv_data)
+{
+	(void)nv;
+	if (priv_data != NULL)
+		pdnv_alloc_release(priv_data);
 }
 
 // what a user mapping of system memory is told: the physical address, as on Linux
@@ -565,7 +677,7 @@ nv_alloc_kernel_mapping(nv_state_t *nv, void *pAllocPrivate, NvU64 pageIndex, Nv
 	*pPrivate = NULL;
 	if (size == 0 || last >= at->nchunks)
 		return NULL;
-	if (first == last)
+	if (first == last && at->c[first].va != NULL)
 		return (char *)at->c[first].va + off % at->chunk_size;
 	pa = IOMalloc(n * sizeof(*pa));
 	if (pa == NULL)
@@ -773,6 +885,7 @@ pdnv_work_init(void)
 		return;
 	sWorkLock = IOLockAlloc();
 	sMmapLock = IOLockAlloc();
+	sPageExportLock = IOLockAlloc();
 	if (kernel_thread_start(work_thread, NULL, &t) == KERN_SUCCESS)
 		thread_deallocate(t);
 }
@@ -915,7 +1028,7 @@ os_lock_user_pages(void *address, NvU64 page_count, void **page_array, NvU32 fla
 	int write = (flags & 1) != 0;     // NV_LOCK_USER_PAGES_FLAGS_WRITE, bit 0
 	void *h;
 
-	if (page_count == 0 || page_array == NULL)
+	if (page_count == 0 || page_count > UINT32_MAX || page_array == NULL)
 		return NV_ERR_INVALID_ARGUMENT;
 	h = pdnv_user_pin((uint64_t)(uintptr_t)address, page_count, write);
 	if (h == NULL)
@@ -948,26 +1061,29 @@ NV_STATUS NV_API_CALL
 nv_register_user_pages(nv_state_t *nv, NvU64 page_count, NvU64 *phys_addr, void *import_priv, void **priv_data,
     NvBool unencrypted)
 {
-	void *pinned = *priv_data;
 	struct pdnv_alloc *at;
+	void *pinned;
 
 	(void)nv;
 	(void)unencrypted;
-	if (pinned == NULL || page_count == 0 || page_count > 0xffffffffull)
+	if (phys_addr == NULL || priv_data == NULL || *priv_data == NULL ||
+	    page_count == 0 || page_count > UINT32_MAX)
 		return NV_ERR_INVALID_ARGUMENT;
-	if (os_alloc_mem((void **)&at, sizeof(*at) + page_count * sizeof(at->c[0])) != NV_OK)
+	pinned = *priv_data;
+	at = alloc_record((NvU32)page_count, NV_MEMORY_UNCACHED, (NvU32)page_count, PDNV_PAGE);
+	if (at == NULL)
 		return NV_ERR_NO_MEMORY;
-	os_mem_set(at, 0, sizeof(*at) + page_count * sizeof(at->c[0]));
-	at->refs = 1;
-	// as nv.c: anonymous memory, not contiguous, its pages the process's
-	at->cache = NV_MEMORY_UNCACHED;
-	at->page_count = (NvU32)page_count;
-	at->nchunks = (NvU32)page_count;
-	at->chunk_size = PDNV_PAGE;
 	at->user_pages = pinned;
 	at->import_priv = import_priv;
-	for (NvU64 i = 0; i < page_count; i++)
-		at->c[i].pa = phys_addr[i] = pdnv_user_page_pa(pinned, i);
+	for (NvU32 i = 0; i < at->page_count; i++) {
+		NvU64 pa = pdnv_user_page_pa(pinned, i);
+
+		if (pa == 0 || (pa & (PDNV_PAGE - 1)) != 0) {
+			free_alloc(at);
+			return NV_ERR_INVALID_ADDRESS;
+		}
+		at->c[i].pa = phys_addr[i] = pa;
+	}
 	*priv_data = at;
 	return NV_OK;
 }
@@ -983,5 +1099,151 @@ nv_unregister_user_pages(nv_state_t *nv, NvU64 page_count, void **import_priv, v
 	if (import_priv != NULL)
 		*import_priv = at->import_priv;
 	*priv_data = at->user_pages;
+	pdnv_alloc_release(at);
+}
+
+void
+pdnv_register_dmabuf_ops(const struct pdnv_dmabuf_ops *ops)
+{
+	sDmabufOps = ops;
+}
+
+static NV_STATUS
+dmabuf_err_to_nv(int err)
+{
+	switch (err) {
+	case 0:
+		return NV_OK;
+	case -12:   // ENOMEM
+		return NV_ERR_NO_MEMORY;
+	case -95:   // EOPNOTSUPP
+	case -524:  // ENOTSUPP
+		return NV_ERR_NOT_SUPPORTED;
+	case -9:    // EBADF
+	case -22:   // EINVAL
+		return NV_ERR_INVALID_ARGUMENT;
+	default:
+		return NV_ERR_OPERATING_SYSTEM;
+	}
+}
+
+NV_STATUS NV_API_CALL
+nv_dma_import_from_fd(nv_dma_device_t *dma_dev, NvS32 fd, NvBool bReadOnly,
+    NvU32 *size, struct sg_table **sgt, nv_dma_buf_t **import_priv)
+{
+	uint64_t bytes = 0;
+	void *out_sgt = NULL, *handle = NULL;
+	int err;
+
+	if (sDmabufOps == NULL || sDmabufOps->import_fd == NULL)
+		return NV_ERR_NOT_SUPPORTED;
+	if (dma_dev == NULL || dma_dev->os_device == NULL || fd < 0 ||
+	    size == NULL || sgt == NULL || import_priv == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+
+	err = sDmabufOps->import_fd(dma_dev->os_device, fd, bReadOnly ? 1 : 0, &bytes, &out_sgt, &handle);
+	if (err != 0)
+		return dmabuf_err_to_nv(err);
+	if (bytes == 0 || bytes > 0xffffffffull) {
+		if (sDmabufOps->release_buf != NULL)
+			sDmabufOps->release_buf(handle);
+		return NV_ERR_INVALID_ARGUMENT;
+	}
+	*size = (NvU32)bytes;
+	*sgt = (struct sg_table *)out_sgt;
+	*import_priv = (nv_dma_buf_t *)handle;
+	return NV_OK;
+}
+
+NV_STATUS NV_API_CALL
+nv_dma_import_dma_buf(nv_dma_device_t *dma_dev, struct dma_buf *dma_buf, NvBool bReadOnly,
+    NvU32 *size, struct sg_table **sgt, nv_dma_buf_t **import_priv)
+{
+	uint64_t bytes = 0;
+	void *out_sgt = NULL, *handle = NULL;
+	int err;
+
+	if (sDmabufOps == NULL || sDmabufOps->import_buf == NULL)
+		return NV_ERR_NOT_SUPPORTED;
+	if (dma_dev == NULL || dma_dev->os_device == NULL || dma_buf == NULL ||
+	    size == NULL || sgt == NULL || import_priv == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+
+	err = sDmabufOps->import_buf(dma_dev->os_device, dma_buf, bReadOnly ? 1 : 0, &bytes, &out_sgt, &handle);
+	if (err != 0)
+		return dmabuf_err_to_nv(err);
+	if (bytes == 0 || bytes > 0xffffffffull) {
+		if (sDmabufOps->release_buf != NULL)
+			sDmabufOps->release_buf(handle);
+		return NV_ERR_INVALID_ARGUMENT;
+	}
+	*size = (NvU32)bytes;
+	*sgt = (struct sg_table *)out_sgt;
+	*import_priv = (nv_dma_buf_t *)handle;
+	return NV_OK;
+}
+
+void NV_API_CALL
+nv_dma_release_dma_buf(nv_dma_buf_t *dma_buf)
+{
+	if (dma_buf != NULL && sDmabufOps != NULL && sDmabufOps->release_buf != NULL)
+		sDmabufOps->release_buf(dma_buf);
+}
+
+NV_STATUS NV_API_CALL
+nv_dma_import_sgt(nv_dma_device_t *dma_dev, struct sg_table *sgt, struct drm_gem_object *gem)
+{
+	if (sDmabufOps == NULL || sDmabufOps->import_sgt == NULL)
+		return NV_ERR_NOT_SUPPORTED;
+	if (dma_dev == NULL || dma_dev->os_device == NULL || sgt == NULL || gem == NULL)
+		return NV_ERR_INVALID_ARGUMENT;
+	return dmabuf_err_to_nv(sDmabufOps->import_sgt(dma_dev->os_device, sgt, gem));
+}
+
+void NV_API_CALL
+nv_dma_release_sgt(struct sg_table *sgt, struct drm_gem_object *gem)
+{
+	if (sgt != NULL && gem != NULL && sDmabufOps != NULL && sDmabufOps->release_sgt != NULL)
+		sDmabufOps->release_sgt(sgt, gem);
+}
+
+NV_STATUS NV_API_CALL
+nv_register_sgt(nv_state_t *nv, NvU64 *pte_array, NvU64 page_count, NvU32 cache_type,
+    void **priv_data, struct sg_table *sgt, void *import_priv, NvBool is_peer_mmio)
+{
+	struct pdnv_alloc *at;
+	int err, has_pages;
+
+	if (sDmabufOps == NULL || sDmabufOps->fill_pages == NULL)
+		return NV_ERR_NOT_SUPPORTED;
+	if (pte_array == NULL || priv_data == NULL || sgt == NULL ||
+	    page_count == 0 || page_count > UINT32_MAX)
+		return NV_ERR_INVALID_ARGUMENT;
+
+	err = sDmabufOps->fill_pages(sgt, pte_array, page_count, &has_pages);
+	if (err != 0)
+		return dmabuf_err_to_nv(err);
+	NV_STATUS status = nv_register_phys_pages(nv, pte_array, page_count, cache_type, (void **)&at);
+	if (status != NV_OK)
+		return status;
+	at->import_priv = import_priv;
+	at->sgt = sgt;
+	at->dma_only = !has_pages || is_peer_mmio;
+	*priv_data = at;
+	return NV_OK;
+}
+
+void NV_API_CALL
+nv_unregister_sgt(nv_state_t *nv, struct sg_table **sgt, void **import_priv, void *priv_data)
+{
+	struct pdnv_alloc *at = priv_data;
+
+	(void)nv;
+	if (at == NULL)
+		return;
+	if (sgt != NULL)
+		*sgt = at->sgt;
+	if (import_priv != NULL)
+		*import_priv = at->import_priv;
 	pdnv_alloc_release(at);
 }
