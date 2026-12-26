@@ -31,7 +31,8 @@
   X(vkResetFences) X(vkCreateCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer)  \
   X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkResetCommandBuffer) X(vkCmdPipelineBarrier) X(vkCmdCopyBufferToImage)       \
   X(vkCmdClearColorImage) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkAllocateMemory)  \
-  X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) X(vkDeviceWaitIdle) X(vkCreateSemaphore)
+  X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) X(vkUnmapMemory) X(vkDeviceWaitIdle) X(vkCreateSemaphore) \
+  X(vkDestroySemaphore) X(vkDestroyFence) X(vkDestroyCommandPool)
 
 #define DECL(f) static PFN_##f f;
 VK_FUNCS(DECL)
@@ -64,7 +65,8 @@ struct pdmtl_window {
   VkImage images[MAX_IMAGES];
   VkImageView views[MAX_IMAGES];
   uint32_t nimages, w, h;
-  int stale;
+  int stale, swapchain_failed;
+  uint64_t swapchain_retry_us;
   VkFence fence;
   // a slot per swapchain image, so two frames can be in flight: the app acquires the next image while the
   // device thread still draws and presents the last one. Each has its own pool, its command buffers are
@@ -123,6 +125,7 @@ static void on_resize(GLFWwindow *g, int w, int h) {
   struct pdmtl_window *win = glfwGetWindowUserPointer(g);
 
   win->stale = 1;
+  win->swapchain_failed = 0;
   push(win, (struct pdmtl_event){ .type = PDMTL_EV_RESIZE, .w = w, .h = h });
 }
 
@@ -138,7 +141,7 @@ static uint32_t mem_type(struct pdmtl_window *w, uint32_t bits, VkMemoryProperty
     if ((bits & 1u << i) && (mp.memoryTypes[i].propertyFlags & want) == want)
       return i;
   }
-  return 0;
+  return UINT32_MAX;
 }
 
 static void barrier(VkCommandBuffer cb, VkImage im, VkImageLayout from, VkImageLayout to) {
@@ -187,23 +190,6 @@ static void submit(struct pdmtl_window *w, struct slot *s) {
   submit_signal(w, s, 0);
 }
 
-static void destroy_swapchain(struct pdmtl_window *w) {
-  if (!w->swap)
-    return;
-  vkDeviceWaitIdle(w->dev);
-  for (uint32_t i = 0; i < w->nimages; i++) {
-    if (w->slots[i].d.texture.off)
-      pd_vk_external_attachment(w->slots[i].d.texture.off, 0, 0);
-    vkDestroyImageView(w->dev, w->views[i], 0);
-  }
-  vkDestroySwapchainKHR(w->dev, w->swap, 0);
-  if (w->staging) {
-    vkDestroyBuffer(w->dev, w->staging, 0);
-    vkFreeMemory(w->dev, w->staging_mem, 0);
-  }
-  w->swap = 0, w->staging = 0, w->nimages = 0;
-}
-
 // a swapchain the window has replaced: its destruction can wait on the window system's present events for as long as
 // they do not come (an X server that stopped sending them after a resize), so a thread of its own waits, not the
 // caller that wants the new one. The new swapchain was made with this one as its oldSwapchain, which is what lets
@@ -248,14 +234,26 @@ static VkSwapchainKHR release_swapchain(struct pdmtl_window *w) {
   for (uint32_t i = 0; i < w->nimages; i++) {
     if (w->slots[i].d.texture.off)
       pd_vk_external_attachment(w->slots[i].d.texture.off, 0, 0);
-    vkDestroyImageView(w->dev, w->views[i], 0);
+    w->slots[i].d.texture.off = 0;
+    if (w->views[i])
+      vkDestroyImageView(w->dev, w->views[i], 0);
+    w->views[i] = 0;
   }
   if (w->staging) {
+    if (w->staging_map)
+      vkUnmapMemory(w->dev, w->staging_mem);
     vkDestroyBuffer(w->dev, w->staging, 0);
-    vkFreeMemory(w->dev, w->staging_mem, 0);
+    if (w->staging_mem)
+      vkFreeMemory(w->dev, w->staging_mem, 0);
   }
-  w->swap = 0, w->staging = 0, w->nimages = 0;
+  w->swap = 0, w->staging = 0, w->staging_mem = 0, w->staging_map = NULL, w->nimages = 0;
   return old;
+}
+
+static void destroy_swapchain(struct pdmtl_window *w) {
+  VkSwapchainKHR swapchain = release_swapchain(w);
+  if (swapchain)
+    vkDestroySwapchainKHR(w->dev, swapchain, NULL);
 }
 
 static int make_swapchain(struct pdmtl_window *w) {
@@ -268,7 +266,7 @@ static int make_swapchain(struct pdmtl_window *w) {
   uint32_t nf = 64, nm = 16, i;
   int fw, fh;
 
-  VkSwapchainKHR old;
+  VkSwapchainKHR old, swap;
 
   if (w->swap && w->drain)
     w->drain(w->drain_ctx);
@@ -284,8 +282,18 @@ static int make_swapchain(struct pdmtl_window *w) {
     retire_swapchain(w->dev, old);
     return -1;
   }
-  vkGetPhysicalDeviceSurfaceCapabilitiesKHR(w->phys, w->surface, &caps);
-  vkGetPhysicalDeviceSurfaceFormatsKHR(w->phys, w->surface, &nf, fmts);
+  r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(w->phys, w->surface, &caps);
+  if (r != VK_SUCCESS) {
+    fprintf(stderr, "pdmtl: cannot get surface capabilities (VkResult %d)\n", (int)r);
+    retire_swapchain(w->dev, old);
+    return -1;
+  }
+  r = vkGetPhysicalDeviceSurfaceFormatsKHR(w->phys, w->surface, &nf, fmts);
+  if (r != VK_SUCCESS && r != VK_INCOMPLETE) {
+    fprintf(stderr, "pdmtl: cannot get surface formats (VkResult %d)\n", (int)r);
+    retire_swapchain(w->dev, old);
+    return -1;
+  }
   // Presents are paced here (pace_present), not by FIFO: a FIFO swapchain waits for the compositor's frame callbacks, which a
   // window that is not shown (the splash window of a Java application, shown and then hidden) never sends, and what renders into
   // it stalls for good. PDMTL_PRESENT_MODE=fifo asks for the swapchain's own vsync again
@@ -306,6 +314,7 @@ static int make_swapchain(struct pdmtl_window *w) {
   }
   if (i == nf) {
     fprintf(stderr, "pdmtl: the surface has no B8G8R8A8_UNORM format\n");
+    retire_swapchain(w->dev, old);
     return -1;
   }
 
@@ -322,21 +331,35 @@ static int make_swapchain(struct pdmtl_window *w) {
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, ci.preTransform = caps.currentTransform;
   ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, ci.presentMode = present, ci.clipped = 1;
   ci.oldSwapchain = old;
-  r = vkCreateSwapchainKHR(w->dev, &ci, 0, &w->swap);
+  r = vkCreateSwapchainKHR(w->dev, &ci, 0, &swap);
   retire_swapchain(w->dev, old);
   if (r != VK_SUCCESS) {
     fprintf(stderr, "pdmtl: no swapchain at %ux%u, vkCreateSwapchainKHR %d\n", w->w, w->h, (int)r);
     return -1;
   }
+  w->swap = swap;
   w->nimages = MAX_IMAGES;
-  vkGetSwapchainImagesKHR(w->dev, w->swap, &w->nimages, w->images);
+  r = vkGetSwapchainImagesKHR(w->dev, w->swap, &w->nimages, w->images);
+  if (r != VK_SUCCESS) {
+    fprintf(stderr, "pdmtl: cannot get swapchain images (VkResult %d)\n", (int)r);
+    w->nimages = 0;
+    destroy_swapchain(w);
+    return -1;
+  }
   for (i = 0; i < w->nimages; i++) {
     VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
 
     vi.image = w->images[i], vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = vkfmt;
     vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, vi.subresourceRange.levelCount = 1;
     vi.subresourceRange.layerCount = 1;
-    vkCreateImageView(w->dev, &vi, 0, &w->views[i]);
+    VkImageView view;
+    r = vkCreateImageView(w->dev, &vi, NULL, &view);
+    if (r != VK_SUCCESS) {
+      fprintf(stderr, "pdmtl: cannot create swapchain image view (VkResult %d)\n", (int)r);
+      destroy_swapchain(w);
+      return -1;
+    }
+    w->views[i] = view;
   }
 
   // Keep one allocation for the swapchain's CPU fallback images. The previous
@@ -388,14 +411,24 @@ static int make_swapchain(struct pdmtl_window *w) {
     VkMemoryRequirements rq;
 
     bi.size = (VkDeviceSize)w->w * w->h * 4, bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    vkCreateBuffer(w->dev, &bi, 0, &w->staging);
-    vkGetBufferMemoryRequirements(w->dev, w->staging, &rq);
-    ai.allocationSize = rq.size;
-    ai.memoryTypeIndex =
+    r = vkCreateBuffer(w->dev, &bi, 0, &w->staging);
+    if (r == VK_SUCCESS) {
+      vkGetBufferMemoryRequirements(w->dev, w->staging, &rq);
+      ai.allocationSize = rq.size;
+      ai.memoryTypeIndex =
         mem_type(w, rq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    vkAllocateMemory(w->dev, &ai, 0, &w->staging_mem);
-    vkBindBufferMemory(w->dev, w->staging, w->staging_mem, 0);
-    vkMapMemory(w->dev, w->staging_mem, 0, VK_WHOLE_SIZE, 0, &w->staging_map);
+      r = ai.memoryTypeIndex == UINT32_MAX ? VK_ERROR_FEATURE_NOT_PRESENT
+                                         : vkAllocateMemory(w->dev, &ai, 0, &w->staging_mem);
+    }
+    if (r == VK_SUCCESS)
+      r = vkBindBufferMemory(w->dev, w->staging, w->staging_mem, 0);
+    if (r == VK_SUCCESS)
+      r = vkMapMemory(w->dev, w->staging_mem, 0, VK_WHOLE_SIZE, 0, &w->staging_map);
+    if (r != VK_SUCCESS) {
+      fprintf(stderr, "pdmtl: no staging buffer at %ux%u (VkResult %d)\n", w->w, w->h, (int)r);
+      destroy_swapchain(w);
+      return -1;
+    }
   }
   w->stale = 0;
   return 0;
@@ -517,7 +550,11 @@ struct pdmtl_window *pdmtl_window_create(int width, int height, const char *titl
   if (glfwCreateWindowSurface(h.instance, w->glfw, 0, &w->surface) != VK_SUCCESS)
     return 0;
   w->own_surface = 1; w->own_glfw = 1;
-  return attach(w) ? 0 : w;
+  if (attach(w)) {
+    pdmtl_window_destroy(w);
+    return NULL;
+  }
+  return w;
 }
 
 // the windows made on a surface the caller owns, so the caller can say whether the surface is shown
@@ -527,9 +564,11 @@ static pthread_mutex_t surface_windows_lock = PTHREAD_MUTEX_INITIALIZER;
 struct pdmtl_window *pdmtl_surface_attach(uint64_t surface, int width, int height) {
   struct pdmtl_window *w = calloc(1, sizeof(*w));
 
+  if (!w)
+    return NULL;
   w->surface = (VkSurfaceKHR)surface, w->req_w = width, w->req_h = height;
   if (attach(w)) {
-    free(w);
+    pdmtl_window_destroy(w);
     return 0;
   }
   pthread_mutex_lock(&surface_windows_lock);
@@ -580,23 +619,29 @@ static int attach(struct pdmtl_window *w) {
     VkFenceCreateInfo fi = { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
 
     pci.queueFamilyIndex = w->qfam, pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    vkCreateFence(w->dev, &fi, 0, &w->fence);
+    if (vkCreateFence(w->dev, &fi, 0, &w->fence) != VK_SUCCESS)
+      return -1;
     for (unsigned i = 0; i < MAX_IMAGES; i++) {
       struct slot *s = &w->slots[i];
 
-      vkCreateCommandPool(w->dev, &pci, 0, &s->pool);
+      if (vkCreateCommandPool(w->dev, &pci, 0, &s->pool) != VK_SUCCESS)
+        return -1;
       ai.commandPool = s->pool, ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ai.commandBufferCount = 1;
-      vkAllocateCommandBuffers(w->dev, &ai, &s->cb);
-      vkCreateFence(w->dev, &fi, 0, &s->fence);
+      if (vkAllocateCommandBuffers(w->dev, &ai, &s->cb) != VK_SUCCESS ||
+          vkCreateFence(w->dev, &fi, 0, &s->fence) != VK_SUCCESS)
+        return -1;
     }
     {
       VkSemaphoreCreateInfo sci = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
       for (unsigned i = 0; i < MAX_IMAGES; i++) {
-        vkCreateSemaphore(w->dev, &sci, 0, &w->rendered[i]);
+        if (vkCreateSemaphore(w->dev, &sci, 0, &w->rendered[i]) != VK_SUCCESS)
+          return -1;
       }
     }
   }
-  return make_swapchain(w);
+  // Caller-owned surfaces create their first swapchain on demand, so a failed
+  // allocation can retry on the same window.
+  return w->glfw ? make_swapchain(w) : 0;
 }
 
 int pdmtl_window_zero_copy(const struct pdmtl_window *w) {
@@ -607,6 +652,13 @@ void pdmtl_window_set_srgb(struct pdmtl_window *w, int srgb) {
   if (!!srgb == w->srgb)
     return;
   w->srgb = !!srgb, w->stale = 1;
+  w->swapchain_failed = 0;
+}
+
+static uint64_t monotonic_us(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
 struct pdmtl_drawable *pdmtl_next_drawable(struct pdmtl_window *w) {
@@ -641,11 +693,16 @@ struct pdmtl_drawable *pdmtl_next_drawable(struct pdmtl_window *w) {
     if (w->glfw && glfwWindowShouldClose(w->glfw))
       return 0;
     if (w->stale || !w->swap) {
+      if (w->swapchain_failed &&
+          (w->glfw || monotonic_us() < w->swapchain_retry_us))
+        return NULL;
       if (make_swapchain(w)) {
-        if (w->glfw)
-          glfwWaitEvents();
-        continue;
+        w->swapchain_failed = 1;
+        if (!w->glfw)
+          w->swapchain_retry_us = monotonic_us() + 500000;
+        return NULL;
       }
+      w->swapchain_failed = 0;
     }
     uint32_t index;
     struct slot *s;
@@ -743,17 +800,11 @@ void pdmtl_clear(struct pdmtl_drawable *d, float r, float g, float b, float a) {
   }
 }
 
-static uint64_t present_clock_us(void) {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-
 // a window that is shown gets a present every 60th of a second at most, as vsync would give: the frame's remaining time is slept.
 // PDMTL_PACE=0 turns it off, for measuring
 static void pace_present(struct pdmtl_window *w) {
   static int off = -1;
-  uint64_t now = present_clock_us(), next;
+  uint64_t now = monotonic_us(), next;
 
   if (off < 0)
     off = getenv("PDMTL_PACE") && !strcmp(getenv("PDMTL_PACE"), "0");
@@ -802,22 +853,22 @@ int pdmtl_present(struct pdmtl_drawable *d) {
       static unsigned trace_frames;
       static uint64_t trace_acquire, trace_read, trace_commit;
       const char *trace=getenv("INDIUM_PD_TRACE_PRESENT");
-      uint64_t t0=trace?present_clock_us():0;
+      uint64_t t0=trace?monotonic_us():0;
       int pitch=0;
       void *pixels=w->frame_acquire(w->frame_context,d->texture.w,d->texture.h,&pitch);
-      uint64_t t1=trace?present_clock_us():0;
+      uint64_t t1=trace?monotonic_us():0;
       if (pixels && pitch >= (uint64_t)d->texture.w*4) {
         int direct=pd_gl_present_copy(d->texture.off,pixels,pitch);
-        uint64_t t2=trace?present_clock_us():0;
+        uint64_t t2=trace?monotonic_us():0;
         if (direct==0) {
           int rc=w->frame_commit(w->frame_context,pixels,d->texture.w,d->texture.h);
-          uint64_t t3=trace?present_clock_us():0;
+          uint64_t t3=trace?monotonic_us():0;
           if (rc) w->frame_cancel(w->frame_context,pixels);
           if (trace) {
             trace_acquire+=t1-t0; trace_read+=t2-t1; trace_commit+=t3-t2;
             if (++trace_frames==30) {
               static uint64_t trace_last;
-              uint64_t now=present_clock_us();
+              uint64_t now=monotonic_us();
               fprintf(stderr,"pdmtl: direct present avg acquire %.2f ms, readback %.2f ms, commit %.2f ms, %.1f fps\n",
                       trace_acquire/30000.0,trace_read/30000.0,trace_commit/30000.0,
                       trace_last ? 30e6/(now-trace_last) : 0.0);
@@ -916,7 +967,19 @@ void pdmtl_window_destroy(struct pdmtl_window *w) {
       break;
     }
   pthread_mutex_unlock(&surface_windows_lock);
-  if (!w->gl) destroy_swapchain(w);
+  if (!w->gl && w->dev) {
+    destroy_swapchain(w);
+    for (unsigned i = 0; i < MAX_IMAGES; i++) {
+      if (w->rendered[i])
+        vkDestroySemaphore(w->dev, w->rendered[i], NULL);
+      if (w->slots[i].fence)
+        vkDestroyFence(w->dev, w->slots[i].fence, NULL);
+      if (w->slots[i].pool)
+        vkDestroyCommandPool(w->dev, w->slots[i].pool, NULL);
+    }
+    if (w->fence)
+      vkDestroyFence(w->dev, w->fence, NULL);
+  }
   // the images' block, for the window that replaces this one (a resize makes a new window on the same surface)
   pdmtl_release(w->swapchain_storage, w->swapchain_capacity);
   if (w->surface && w->own_surface)

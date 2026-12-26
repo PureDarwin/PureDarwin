@@ -216,6 +216,7 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   GLFWwindow *_window;
   VkSurfaceKHR _surface;
   std::shared_ptr<IndiumKit::Layer> _kit;
+  bool _kitFailed;
   id<MTLDevice> _device;
   MTLPixelFormat _pixelFormat;
   CGSize _size;
@@ -272,7 +273,8 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   _layer = layer, _pixelFormat = MTLPixelFormatBGRA8Unorm;
   _window = (GLFWwindow *)window;
   Indium::ensureStarted();
-  if (!glBackend() && glfwCreateWindowSurface(Indium::globalInstance, _window, NULL, &_surface) != VK_SUCCESS) {
+  if (!glBackend() && (!Indium::globalInstance ||
+      glfwCreateWindowSurface(Indium::globalInstance, _window, NULL, &_surface) != VK_SUCCESS)) {
     fprintf(stderr, "CAMetalLayer: no Vulkan surface for the window (did Metal load with surface extensions?)\n");
     [self release];
     return nil;
@@ -387,6 +389,8 @@ static void cancelAppKitFrame(void *context,void *pixels) {
 // a new device or size is a new swapchain, a new format only changes the views onto it
 - (void)configureDevice:(id)device pixelFormat:(NSUInteger)format size:(CGSize)size {
   BOOL rebuild = device != _device || size.width != _size.width || size.height != _size.height;
+  if (rebuild || format != (NSUInteger)_pixelFormat)
+    _kitFailed = false;
   // on an X display a new size is a new child window with a swapchain of its own: waiting for the old swapchain to
   // finish with its window can take as long as the X server's present events take, which after a resize can be forever
   BOOL sizeOnly = rebuild && _x11Child && _kit && device == _device;
@@ -407,7 +411,7 @@ static void cancelAppKitFrame(void *context,void *pixels) {
   if (sizeOnly) {
     if (size.width > 0 && size.height > 0 && [self _remakeX11ChildAtSize:size] && trace)
       fprintf(stderr, "CAMetalLayer backend %p: child 0x%lx at %gx%g\n", (void *)self, _x11Child, size.width, size.height);
-  } else if (rebuild || !_kit) {
+  } else if (rebuild || (!_kit && !_kitFailed)) {
     _kit.reset();
     if (trace)
       fprintf(stderr, "CAMetalLayer backend %p: the old swapchain is gone\n", (void *)self);
@@ -422,6 +426,7 @@ static void cancelAppKitFrame(void *context,void *pixels) {
     } else if (_device && _surface) {
       _kit = IndiumKit::Layer::make(_surface, ((MTLDeviceInternal *)_device).device, (size_t)_size.width,
                                     (size_t)_size.height);
+      _kitFailed = !_kit;
       if (trace)
         fprintf(stderr, "CAMetalLayer backend %p: new swapchain %p at %gx%g\n", (void *)self, (void *)_kit.get(), _size.width, _size.height);
     }
@@ -448,7 +453,7 @@ static void cancelAppKitFrame(void *context,void *pixels) {
 
   if (setVisible && _surface != VK_NULL_HANDLE)
     setVisible((uint64_t)_surface, [self _windowIsShown]);
-  if (!_kit && _device)
+  if (!_kit && !_kitFailed && _device)
     [self configureDevice:_device pixelFormat:_pixelFormat size:_size];
   if (!_kit || !(d = _kit->nextDrawable())) {
     static int logged;
