@@ -11,9 +11,12 @@
 #include <sys/ioctl.h>
 #include <sys/kauth.h>
 #include <sys/proc_internal.h>
+#include <sys/stat.h>
 #include <sys/uio_internal.h>
+#include <sys/unistd.h>
 #include <sys/vnode.h>
 #include <libkern/section_keywords.h>
+#include <vm/vm_kern.h>
 #include <sys/select.h>
 #include <sys/event_private.h>
 #include <kern/locks.h>
@@ -396,5 +399,42 @@ pd_lfile_lseek(proc_t p, int fd, off_t offset, int whence, off_t *retval)
 	if (ret < 0)
 		return (int)-ret;
 	*retval = ret;
+	return 0;
+}
+
+int
+pd_lfile_stat(void *obj, void *ub, int isstat64)
+{
+	off_t size = 0;
+
+	if (obj == NULL)
+		return EBADF;
+	if (pd_lfile_ops != NULL && pd_lfile_ops->seek != NULL) {
+		long long ret = pd_lfile_ops->seek(obj, 0, SEEK_END);
+
+		if (ret > 0)
+			size = (off_t)ret;
+	}
+	if (isstat64 != 0) {
+		struct stat64 *sb64 = (struct stat64 *)ub;
+
+		bzero(sb64, sizeof(*sb64));
+		sb64->st_mode = S_IFREG | 0600;
+		sb64->st_nlink = 1;
+		sb64->st_ino = (ino64_t)VM_KERNEL_ADDRHASH(obj);
+		sb64->st_size = size;
+		sb64->st_blksize = PAGE_SIZE;
+		sb64->st_blocks = (size + 511) >> 9;
+	} else {
+		struct stat *sb = (struct stat *)ub;
+
+		bzero(sb, sizeof(*sb));
+		sb->st_mode = S_IFREG | 0600;
+		sb->st_nlink = 1;
+		sb->st_ino = (ino_t)VM_KERNEL_ADDRHASH(obj);
+		sb->st_size = size;
+		sb->st_blksize = PAGE_SIZE;
+		sb->st_blocks = (size + 511) >> 9;
+	}
 	return 0;
 }

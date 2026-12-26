@@ -5749,6 +5749,12 @@ fstat(proc_t p, int fd, user_addr_t ub, user_addr_t xsecurity,
 		error = kqueue_stat((void *)data, sbptr, isstat64, p);
 		break;
 
+	case DTYPE_PDLFILE: {
+		extern int pd_lfile_stat(void *obj, void *ub, int isstat64);
+		error = pd_lfile_stat((void *)data, sbptr, isstat64);
+		break;
+	}
+
 	default:
 		error = EBADF;
 		goto out;
