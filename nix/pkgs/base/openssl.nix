@@ -16,12 +16,26 @@ let
   # OpenSSL picks its ABI from its own Configure target name rather than from
   # the triple, so it has to be selected alongside targetTriple or the build
   # emits objects for the wrong architecture.
+  isRiscv64 = lib.hasPrefix "riscv64" targetTriple;
+  # OpenSSL has no darwin riscv64 target, this one is darwin64-arm64 without -arch
+  riscv64Conf = builtins.toFile "darwin64-riscv64.conf" ''
+    my %targets = (
+      "darwin64-riscv64" => {
+        inherit_from => [ "darwin-common" ],
+        CFLAGS => add("-Wall"),
+        lib_cppflags => add("-DL_ENDIAN"),
+        bn_ops => "SIXTY_FOUR_BIT_LONG",
+        perlasm_scheme => "macosx",
+      },
+    );
+  '';
   opensslTarget =
     if lib.hasPrefix "arm64" targetTriple then "darwin64-arm64-cc"
+    else if isRiscv64 then "--config=${riscv64Conf} darwin64-riscv64"
     else "darwin64-x86_64-cc";
   # x86_64 keeps its perlasm so AES-NI, PCLMUL, SHA-NI and AVX2 paths are used
   # at run time via OPENSSL_ia32cap; arm64 is not yet tested with asm.
-  asmFlag = lib.optionalString (lib.hasPrefix "arm64" targetTriple) "no-asm";
+  asmFlag = lib.optionalString (lib.hasPrefix "arm64" targetTriple || isRiscv64) "no-asm";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-openssl${lib.optionalString withThreads "-threads"}";
