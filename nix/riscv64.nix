@@ -25,6 +25,9 @@
 , libiconvBuild
 , ncursesBuild
 , zshBuild
+, mkSystemConfigurationBuild
+, securitySource
+, symptomReporterBuild
   # the riscv64 linux-Image loader, only in the local xnu-loader checkout for now
 , xnuLoaderRiscv64 ? null
 }:
@@ -203,6 +206,54 @@ let
     withX11 = false;
   };
 
+  # configd and its IPConfiguration plugin name en0 and run dhcp on it, the arm64 configd set
+  libzDylibRiscv64Build = mkRiscv64Build ./pkgs/base/libz-dylib.nix { inherit (pkgs) zlib; };
+  opensslThreadsRiscv64Build = mkRiscv64Build ./pkgs/base/openssl.nix {
+    inherit (pkgs) openssl perl;
+    withThreads = true;
+  };
+  sqliteRiscv64Build = mkRiscv64Build ./pkgs/x11/xorg-cross-lib.nix {
+    pname = "puredarwin-sqlite";
+    inherit (pkgs.sqlite) version;
+    # nixpkgs' sqlite src is a .zip the default unpacker cannot read
+    src = pkgs.runCommand "sqlite-src-${pkgs.sqlite.version}" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+      unzip -q ${pkgs.sqlite.src}
+      mkdir -p $out
+      cp -R sqlite-src-*/. $out/
+      chmod -R u+w $out
+    '';
+    configureFlags = [ "--disable-readline" "--disable-editline" ];
+  };
+  securityRiscv64Build = mkRiscv64Build ./pkgs/apple/security.nix {
+    pname = "puredarwin-security-riscv64";
+    puredarwinArch = "riscv64";
+    inherit mkPureDarwinBuild riscv64CrossToolchain;
+    corefoundation = coreFoundationRiscv64Build;
+    libobjc = libobjcRiscv64Build;
+    foundation = foundationRiscv64Build;
+    sqlite = sqliteRiscv64Build;
+    src = securitySource;
+    openssl = opensslThreadsRiscv64Build;
+    libz = libzDylibRiscv64Build;
+    perl = pkgs.perl;
+  };
+  symptomReporterRiscv64Build = symptomReporterBuild.override {
+    puredarwinArch = "riscv64";
+    inherit riscv64CrossToolchain;
+    prebuiltLibSystem = libSystemRiscv64Build;
+  };
+  systemConfigurationRiscv64Build = (mkSystemConfigurationBuild {
+    corefoundation = coreFoundationRiscv64Build;
+    libobjc = libobjcRiscv64Build;
+    security = securityRiscv64Build;
+    iokit = iokitRiscv64Build;
+    symptomReporter = symptomReporterRiscv64Build;
+    libSystem = libSystemRiscv64Build;
+  }).override {
+    puredarwinArch = "riscv64";
+    inherit riscv64CrossToolchain;
+  };
+
   # same composition order as splitBaseSystemArm64VirtMinimal
   splitBaseSystemRiscv64VirtMinimal = pkgs.runCommand "puredarwin-basesystem-riscv64-virt-minimal-0.1" { } ''
     mkdir -p "$out"
@@ -211,7 +262,8 @@ let
     # launchd links CoreFoundation and IOKit, which pull in the rest of the runtime
     for p in ${icuCoreRiscv64Build} ${libcxxabiDylibRiscv64Build} ${libcxxDylibRiscv64Build} \
       ${libobjcRiscv64Build} ${coreFoundationRiscv64Build} ${foundationRiscv64Build} \
-      ${iokitRiscv64Build} ${launchdRiscv64Build} ${launchctlRiscv64Build}; do
+      ${iokitRiscv64Build} ${launchdRiscv64Build} ${launchctlRiscv64Build} \
+      ${securityRiscv64Build} ${symptomReporterRiscv64Build} ${systemConfigurationRiscv64Build}; do
       cp -a "$p"/. "$out/"
       chmod -R u+w "$out"
     done
@@ -339,6 +391,12 @@ in
     zshRiscv64Build
     toyboxRiscv64Build
     fastfetchRiscv64Build
+    libzDylibRiscv64Build
+    opensslThreadsRiscv64Build
+    sqliteRiscv64Build
+    securityRiscv64Build
+    symptomReporterRiscv64Build
+    systemConfigurationRiscv64Build
     splitBaseSystemRiscv64VirtMinimal
     imageRiscv64VirtMinimalBuild
     initrdRiscv64VirtBuild
