@@ -33,6 +33,7 @@ extern "C" {
 	X(os_pci_write_byte) X(os_pci_write_word) X(os_pci_write_dword) X(os_pci_remove_supported) X(os_pci_remove) \
 	X(os_map_kernel_space) X(os_unmap_kernel_space) X(nv_requires_dma_remap) X(nv_set_dma_address_size) \
 	X(nv_alloc_pages) X(nv_free_pages) X(nv_alloc_kernel_mapping) X(nv_free_kernel_mapping) X(nv_get_kern_phys_address) \
+	X(nv_get_num_phys_pages) X(nv_get_phys_pages) X(nv_register_phys_pages) X(nv_unregister_phys_pages) \
 	X(nv_get_dev_minor) X(nv_get_disp_smmu_stream_ids) X(nv_get_screen_info) X(nv_set_primary_vga_status) X(os_disable_console_access) \
 	X(os_enable_console_access) X(nv_acpi_methods_init) X(nv_acpi_methods_uninit) X(nv_acpi_dsm_method) X(nv_audio_dynamic_power) \
 	X(nv_acpi_dod_method) X(nv_acpi_mux_method) X(nv_get_device_memory_config) X(os_pat_supported) \
@@ -44,7 +45,10 @@ extern "C" {
 	X(os_is_efi_enabled) X(os_is_init_ns) X(os_is_grid_supported) X(os_get_grid_csp_support) \
 	X(os_is_vgx_hyper) X(os_is_nvswitch_present) X(os_device_vm_present) X(os_get_is_openrm) \
 	X(os_get_max_user_va) X(os_get_acpi_rsdp_from_uefi) X(os_flush_cpu_write_combine_buffer) \
-	X(os_registry_init)
+	X(os_registry_init) \
+	X(nv_register_sgt) X(nv_unregister_sgt) \
+	X(nv_dma_import_sgt) X(nv_dma_release_sgt) \
+	X(nv_dma_import_dma_buf) X(nv_dma_import_from_fd) X(nv_dma_release_dma_buf)
 
 // the resource manager's own functions the port calls back, filled from the linked object's exports
 struct pdnv_rm_calls {

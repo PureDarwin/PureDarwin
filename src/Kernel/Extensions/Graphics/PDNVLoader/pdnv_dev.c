@@ -877,8 +877,10 @@ pdnv_gpu_pci_device(uint32_t i)
 void
 pdnv_gpu_set_os_device(uint32_t i, void *os_device)
 {
-	if (i < sNumGPUs)
+	if (i < sNumGPUs) {
 		sOSDevice[i] = os_device;
+		pdnv_gpu_set_dma_os_device(sGPUs[i], os_device);
+	}
 }
 
 // as nvidia_modeset_enumerate_gpus: no NUMA to set up, the IOPCIDevice as the OS device
