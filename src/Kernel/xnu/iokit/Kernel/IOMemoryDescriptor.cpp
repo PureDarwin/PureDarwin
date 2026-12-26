@@ -4250,13 +4250,13 @@ IOMemoryDescriptor::getPageCounts( IOByteCount * residentPageCount,
 }
 
 
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 extern "C" void dcache_incoherent_io_flush64(addr64_t pa, unsigned int count, unsigned int remaining, unsigned int *res);
 extern "C" void dcache_incoherent_io_store64(addr64_t pa, unsigned int count, unsigned int remaining, unsigned int *res);
-#else /* defined(__arm64__) */
+#else /* defined(__arm64__) || defined(__riscv) */
 extern "C" void dcache_incoherent_io_flush64(addr64_t pa, unsigned int count);
 extern "C" void dcache_incoherent_io_store64(addr64_t pa, unsigned int count);
-#endif /* defined(__arm64__) */
+#endif /* defined(__arm64__) || defined(__riscv) */
 
 static void
 SetEncryptOp(addr64_t pa, unsigned int count)
@@ -4289,7 +4289,7 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 	IOByteCount remaining;
 	unsigned int res;
 	void (*func)(addr64_t pa, unsigned int count) = NULL;
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 	void (*func_ext)(addr64_t pa, unsigned int count, unsigned int remaining, unsigned int *result) = NULL;
 #endif
 
@@ -4300,7 +4300,7 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 
 	switch (options) {
 	case kIOMemoryIncoherentIOFlush:
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 		func_ext = &dcache_incoherent_io_flush64;
 #if __ARM_COHERENT_IO__
 		func_ext(0, 0, 0, &res);
@@ -4308,12 +4308,12 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 #else /* __ARM_COHERENT_IO__ */
 		break;
 #endif /* __ARM_COHERENT_IO__ */
-#else /* defined(__arm64__) */
+#else /* defined(__arm64__) || defined(__riscv) */
 		func = &dcache_incoherent_io_flush64;
 		break;
-#endif /* defined(__arm64__) */
+#endif /* defined(__arm64__) || defined(__riscv) */
 	case kIOMemoryIncoherentIOStore:
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 		func_ext = &dcache_incoherent_io_store64;
 #if __ARM_COHERENT_IO__
 		func_ext(0, 0, 0, &res);
@@ -4321,10 +4321,10 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 #else /* __ARM_COHERENT_IO__ */
 		break;
 #endif /* __ARM_COHERENT_IO__ */
-#else /* defined(__arm64__) */
+#else /* defined(__arm64__) || defined(__riscv) */
 		func = &dcache_incoherent_io_store64;
 		break;
-#endif /* defined(__arm64__) */
+#endif /* defined(__arm64__) || defined(__riscv) */
 
 	case kIOMemorySetEncrypted:
 		func = &SetEncryptOp;
@@ -4334,15 +4334,15 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 		break;
 	}
 
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 	if ((func == NULL) && (func_ext == NULL)) {
 		return kIOReturnUnsupported;
 	}
-#else /* defined(__arm64__) */
+#else /* defined(__arm64__) || defined(__riscv) */
 	if (!func) {
 		return kIOReturnUnsupported;
 	}
-#endif /* defined(__arm64__) */
+#endif /* defined(__arm64__) || defined(__riscv) */
 
 	if (kIOMemoryThreadSafe & _flags) {
 		LOCK;
@@ -4371,7 +4371,7 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 			remaining = UINT_MAX;
 		}
 
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__riscv)
 		if (func) {
 			(*func)(dstAddr64, (unsigned int) dstLen);
 		}
@@ -4382,9 +4382,9 @@ IOMemoryDescriptor::performOperation( IOOptionBits options,
 				break;
 			}
 		}
-#else /* defined(__arm64__) */
+#else /* defined(__arm64__) || defined(__riscv) */
 		(*func)(dstAddr64, (unsigned int) dstLen);
-#endif /* defined(__arm64__) */
+#endif /* defined(__arm64__) || defined(__riscv) */
 
 		offset    += dstLen;
 		remaining -= dstLen;
