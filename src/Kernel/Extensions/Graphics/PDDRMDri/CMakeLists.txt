@@ -5,7 +5,8 @@ add_kext_bundle(PDDRMDri.kext INFO_PLIST Info.plist KERNEL_PRIVATE
 set_property(TARGET PDDRMDri.kext PROPERTY OUTPUT_NAME PDDRMDri)
 
 target_sources(PDDRMDri.kext PRIVATE PDDRMDri.cpp)
-target_include_directories(PDDRMDri.kext PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../fbsdkpi")
+target_include_directories(PDDRMDri.kext PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../fbsdkpi"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../IOGraphicsFamily")
 target_link_libraries(PDDRMDri.kext PRIVATE xnu_kernel_private_headers)
 
 install(TARGETS PDDRMDri.kext DESTINATION System/Library/Extensions COMPONENT BaseSystem)

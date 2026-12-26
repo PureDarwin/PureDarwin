@@ -368,6 +368,8 @@ of_iomap(struct device_node *np, int index)
 int
 of_property_match_string(struct device_node *np, const char *prop, const char *s)
 {
+    if (strcmp(prop, "firmware-name") == 0)
+        return (np->firmware_name != NULL && strcmp(np->firmware_name, s) == 0 ? 0 : -ENOENT);
     for (int i = 0; i < np->nclocks; i++)
         if (strcmp(np->clock_names[i], s) == 0)
             return (i);
@@ -389,17 +391,39 @@ of_clk_get(struct device_node *np, int index)
 int
 clk_prepare_enable(struct clk *c)
 {
+    int error;
+
     if (c->fail != 0)
         return (c->fail);
+    if (c->hw_on != NULL && (error = c->hw_on(c->hw)) != 0)
+        return (error);
     c->enables++;
     return (0);
+}
+
+void
+clk_disable_unprepare(struct clk *c)
+{
+    if (c->hw_off != NULL)
+        c->hw_off(c->hw);
+    c->enables--;
+}
+
+// the clocks belong to their fake node
+void
+clk_put(struct clk *c)
+{
 }
 
 int
 clk_set_rate(struct clk *c, unsigned long rate)
 {
+    int error;
+
     if (c->fail != 0)
         return (c->fail);
+    if (c->hw_rate != NULL && (error = c->hw_rate(c->hw, rate)) != 0)
+        return (error);
     c->rate = rate;
     return (0);
 }

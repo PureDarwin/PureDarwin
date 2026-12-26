@@ -55,6 +55,16 @@ int pd_dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *na
 int pd_dri_make_platform_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	const struct pd_dri_platform *plat);
 
+// the gpu behind a render minor, published as an IOAccelerator under its nub
+struct pd_dri_gpu {
+	void *nub;		// the IOService the drm driver attached to
+	const char *driver;	// the drm driver's name, for example msm
+};
+
+int pd_dri_publish_gpu(const struct pd_dri_ops *ops, int drm_minor, const struct pd_dri_gpu *gpu);
+// the gpu's marketing name, for example Adreno X1-85. a driver can set it before or after the publish
+void pd_dri_set_gpu_model(void *nub, const char *model);
+
 #ifdef __cplusplus
 }
 #endif

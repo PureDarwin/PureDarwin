@@ -248,7 +248,47 @@ static uint32_t dataWord(CFTypeRef data)
     return v;
 }
 
-// the first PCI display controller, by its model string or else its vendor
+static NSString *stringOf(CFTypeRef v)
+{
+    if (v != NULL && CFGetTypeID(v) == CFStringGetTypeID())
+        return [[(NSString *)v copy] autorelease];
+    return nil;
+}
+
+// the first drm gpu's IOAccelerator, by its model or else its vendor-name
+static NSString *acceleratorName(void)
+{
+    io_iterator_t iter = IO_OBJECT_NULL;
+    io_service_t accel;
+    NSString *result = nil;
+
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, IOServiceMatching("IOAccelerator"), &iter) != KERN_SUCCESS)
+        return nil;
+    while (result == nil && (accel = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        CFTypeRef model = IORegistryEntryCreateCFProperty(accel, CFSTR("model"), kCFAllocatorDefault, 0);
+        CFTypeRef vendor = IORegistryEntryCreateCFProperty(accel, CFSTR("vendor-name"), kCFAllocatorDefault, 0);
+        CFTypeRef driver = IORegistryEntryCreateCFProperty(accel, CFSTR("drm-driver"), kCFAllocatorDefault, 0);
+
+        if (stringOf(driver) != nil) {
+            result = stringOf(model);
+            if ([result length] == 0)
+                result = stringOf(vendor);
+            if ([result length] == 0)
+                result = nil;
+        }
+        if (driver != NULL)
+            CFRelease(driver);
+        if (model != NULL)
+            CFRelease(model);
+        if (vendor != NULL)
+            CFRelease(vendor);
+        IOObjectRelease(accel);
+    }
+    IOObjectRelease(iter);
+    return result;
+}
+
+// the first PCI display controller, by its model string or else its vendor, else the first drm gpu
 static NSString *graphics(void)
 {
     io_iterator_t iter = IO_OBJECT_NULL;
@@ -289,6 +329,8 @@ static NSString *graphics(void)
         IOObjectRelease(dev);
     }
     IOObjectRelease(iter);
+    if (result == nil)
+        result = acceleratorName();
     return result != nil ? result : NSLocalizedString(@"Unknown", @"");
 }
 

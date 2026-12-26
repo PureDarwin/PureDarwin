@@ -851,7 +851,11 @@ PDDRMPresenter::flip(OSObject *target, void *reference, IOExternalMethodArgument
 
 	if (pd_drm_console_back)
 		return kIOReturnNotReady;
-	if (pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns) != 0)
+	// -EAGAIN: the display cannot show a frame now (the panel is off). The client tries again later
+	int error = pd_drm_fb->flip(display, (int)args->scalarInput[0], &sequence, &ns);
+	if (error == -EAGAIN)
+		return kIOReturnNotReady;
+	if (error != 0)
 		return kIOReturnError;
 	// a panic draws into the buffer this flip put on screen
 	((PDDRMPresenter *)target)->fFramebuffer->panicConsoleShow((int)args->scalarInput[0]);

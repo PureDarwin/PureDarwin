@@ -260,6 +260,28 @@ TEST(file_tables_are_separate_and_free_whole)
     CHECK_EQ(fake_live.dma, base);
 }
 
+// the kernel half's read-only pages: AP 0b11, no XN or PXN, the other bits as DESC_PAGE (x1e80100
+// spec 7.1 attrs 0xec0). the default map stays read-write
+TEST(map_ro_writes_read_only_descriptors)
+{
+    rig(2, 8, 4);
+    struct smmu500 *s = smmu_attach(&R.dev);
+    u64 k = 1ull << 48, phys = 0x812340000ull;
+
+    CHECK_EQ(pd_msm_iommu_smmu500.map_ro(s, k, phys, 2 * PG), 0);
+    CHECK_EQ(walk(s, 0, k), phys | 0xec3);
+    CHECK_EQ(walk(s, 0, k + PG), (phys + PG) | 0xec3);
+    CHECK_EQ(walk(s, 0, k) & (3ull << 53), 0);
+    CHECK_EQ(DESC_PAGE_RO, DESC_PAGE | (2ull << 6));
+    CHECK_EQ(smmu_map(s, NULL, k + 2 * PG, phys, PG), 0);
+    CHECK_EQ(walk(s, 0, k + 2 * PG), phys | 0xe43);
+    // the kernel half only
+    CHECK_EQ(pd_msm_iommu_smmu500.map_ro(s, 0x100000000ull, phys, PG), -EINVAL);
+    CHECK_EQ(pd_msm_iommu_smmu500.map_ro(s, k, phys + 0x800, PG), -EINVAL);
+    smmu_unmap(s, NULL, k, 2 * PG);
+    CHECK_EQ(walk(s, 0, k), 0);
+}
+
 TEST_MAIN("smmu500",
     T(bank0_has_kernel_half_and_empty_ttbr0),
     T(kernel_half_and_file_half),
@@ -269,6 +291,7 @@ TEST_MAIN("smmu500",
     T(no_gpu_stream_fails_clean),
     T(too_few_smrs_or_banks_fail_clean),
     T(map_writes_page_descriptors),
+    T(map_ro_writes_read_only_descriptors),
     T(map_rejects_bad_ranges),
     T(churn_does_not_exhaust_tables),
     T(partial_unmap_keeps_table),

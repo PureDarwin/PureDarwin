@@ -226,14 +226,22 @@ pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo)
 	if (bo->iova == 0) {
 		u64 end = mdev->info->kva_start != 0 ? mdev->info->kva_end : mdev->info->va_end;
 
+		bool ro = (bo->flags & PD_MSM_BO_GPU_RO) != 0;
+
 		if (gpu->va_next + size > end || gpu->va_next + size < gpu->va_next) {
 			error = -ENOSPC;
+		} else if (ro && gpu->iommu->map_ro == NULL) {
+			error = -EOPNOTSUPP;
 		} else {
 			u64 off = 0;
 
 			for (u32 i = 0; i < bo->nchunks && error == 0; i++) {
-				error = pd_msm_iommu_map(mdev, NULL, gpu->va_next + off, bo->chunks[i].phys,
-				    bo->chunks[i].size);
+				if (ro)
+					error = gpu->iommu->map_ro(gpu->iommu_priv, gpu->va_next + off,
+					    bo->chunks[i].phys, bo->chunks[i].size);
+				else
+					error = pd_msm_iommu_map(mdev, NULL, gpu->va_next + off,
+					    bo->chunks[i].phys, bo->chunks[i].size);
 				off += bo->chunks[i].size;
 			}
 			if (error != 0)

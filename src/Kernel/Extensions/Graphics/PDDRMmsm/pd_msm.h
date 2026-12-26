@@ -46,6 +46,8 @@ struct pd_msm_iommu {
 	void			*(*attach)(struct device *dev);
 	// pt NULL is the kernel's table, otherwise one from pt_new
 	int			(*map)(void *priv, void *pt, u64 iova, u64 phys, size_t size);
+	// the kernel's table, read-only to the gpu and executable. NULL where the iommu has no such page
+	int			(*map_ro)(void *priv, u64 iova, u64 phys, size_t size);
 	void			(*unmap)(void *priv, void *pt, u64 iova, size_t size);
 	// a table per file, NULL where the iommu has one shared table:
 	// pt_ttbr is what the cp switches TTBR0 to, pt NULL the empty table
@@ -84,7 +86,7 @@ struct pd_msm_gpu_funcs {
 				    const u32 *ib_dwords, int nib, u32 seqno);
 	// the last seqno the gpu finished
 	u32			(*completed)(struct pd_msm_dev *mdev);
-	// after a wait: clears what the fence raised, interrupts are not wired yet
+	// after a polled wait (irq_fences false): clears what the fence raised
 	void			(*fence_ack)(struct pd_msm_dev *mdev);
 	void			(*dump)(struct pd_msm_dev *mdev);
     // the self-test's ib: a marker write of value to dst, returns its length in dwords
@@ -97,7 +99,7 @@ struct pd_msm_gpu_funcs {
 // one chip, from the compatible's match data: what userspace is told and how it is driven
 struct pd_msm_info {
 	const char		*name;
-	const char      *model;
+	const char      *model;		// the marketing name, for example Adreno X1-85
 	u32			gpu_id;
 	u64			chip_id;
 	u32			gmem_size;
@@ -122,7 +124,7 @@ struct pd_msm_gpu {
 	const struct pd_msm_iommu   *iommu;
 	void			            *iommu_priv;
 	struct pd_msm_bo	        *ring;
-	struct pd_msm_bo	        *memptrs;	// fence word at offset 0
+	struct pd_msm_bo	        *memptrs;	// the fence word: offset 0 on a3xx and a6xx, 0x4 on a7xx
 	u32			                wptr;		// in dwords
 	u32			                seqno;		// last one handed out
 	struct mutex		        lock;		// ring, seqno and the gpu va allocator
@@ -169,6 +171,9 @@ void pd_msm_dma_free(void *cpu, void *alloc, size_t size);
 // pd_msm_bo.c
 // a kernel bo is one contiguous piece with a cpu view, a user one any pieces and none
 #define PD_MSM_BO_KERNEL	0x80000000u
+// a kernel bo the gpu only reads (the a7xx sqe and ring): pd_msm_bo_iova maps it with map_ro.
+// MSM_BO_FLAGS does not hold this bit, so userspace cannot ask for it
+#define PD_MSM_BO_GPU_RO	0x40000000u
 struct pd_msm_bo *pd_msm_bo_new(struct drm_device *drm, size_t size, u32 flags);
 struct pd_msm_bo *pd_msm_bo_wrap(struct drm_device *drm, u64 phys, size_t size);
 int pd_msm_bo_iova(struct pd_msm_dev *mdev, struct pd_msm_bo *bo);
@@ -234,6 +239,7 @@ void pd_msm_sync_release(struct pd_msm_submit_sync *s);
 // the generations
 extern const struct pd_msm_gpu_funcs pd_msm_a3xx_funcs;
 extern const struct pd_msm_gpu_funcs pd_msm_a6xx_funcs;
+extern const struct pd_msm_gpu_funcs pd_msm_a7xx_funcs;
 
 // the iommus: pd_msm_smmu.c drives msm8916's qcom msm-iommu-v1
 extern const struct pd_msm_iommu pd_msm_iommu_v1;
@@ -247,6 +253,10 @@ void pd_msm_gcc8916_register(void);
 // pd_msm_gpucc8280.c: sc8280xp's gcc gpu clocks, gpucc and the cx gdsc
 void pd_msm_gpucc8280_register(void);
 void __iomem *pd_msm_gpucc8280_window(int which);
+// pd_msm_gpucc_x1e.c: x1e80100's gcc gpu clocks, gpucc and the cx gdsc
+void pd_msm_gpucc_x1e_register(void);
+void __iomem *pd_msm_gpucc_x1e_window(int which);
+void pd_msm_gpucc_x1e_gmu_vote(bool on);
 
 // pd_msm_gpu.c: flight staging from the pdmsmstage boot-arg, 0 runs everything
 int pd_msm_stage(void);

@@ -148,6 +148,15 @@ wld_copy_region(struct wld_renderer *renderer,
 
 EXPORT
 void
+wld_damage_buffer(struct wld_renderer *renderer, struct wld_buffer *buffer,
+                  pixman_region32_t *region)
+{
+	if (renderer && buffer && renderer->impl->damage_buffer)
+		renderer->impl->damage_buffer(renderer, (struct buffer *)buffer, region);
+}
+
+EXPORT
+void
 wld_blend_region(struct wld_renderer *renderer, struct wld_buffer *buffer,
                  int32_t dst_x, int32_t dst_y, pixman_region32_t *region)
 {

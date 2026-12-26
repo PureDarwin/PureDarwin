@@ -105,6 +105,21 @@ wld_buffer_add_destructor(struct wld_buffer *base, struct wld_destructor *destru
 
 EXPORT
 void
+wld_buffer_remove_destructor(struct wld_buffer *base, struct wld_destructor *destructor)
+{
+	struct buffer *buffer = (void *)base;
+	struct wld_destructor **link;
+
+	for (link = &buffer->destructors; *link; link = &(*link)->next) {
+		if (*link == destructor) {
+			*link = destructor->next;
+			return;
+		}
+	}
+}
+
+EXPORT
+void
 wld_buffer_reference(struct wld_buffer *base)
 {
 	struct buffer *buffer = (void *)base;

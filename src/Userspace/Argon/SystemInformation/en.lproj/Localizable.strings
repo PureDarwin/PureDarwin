@@ -146,6 +146,12 @@
 "Bus" = "Bus";
 
 /* No comment provided by engineer. */
+"Built-In" = "Built-In";
+
+/* No comment provided by engineer. */
+"Render Node" = "Render Node";
+
+/* No comment provided by engineer. */
 "Vendor" = "Vendor";
 
 /* No comment provided by engineer. */

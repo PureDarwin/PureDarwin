@@ -3,3 +3,4 @@ test_a6xx
 test_display
 test_syncobj
 test_pgtable
+test_a7xx

@@ -929,12 +929,14 @@ let
           "AppleUSBEHCI" "AppleUSBOHCI" "PDFBSDem" "IOGOPFramebuffer"
           # room for the wi-fi kexts: this board has no sata, allwinner sd or usb gadget port, and no hfs disk
           "RavynAHCIPort" "PDSun50iSD" "PDGadgetFamily" "PDUSBNCM" "hfs" "HFSEncodings"
+          # and no serial console for serial hid input
+          "PDSerialHID"
         ];
       };
-      # The X1E80100 display presenter scans out CPU-rendered buffers.
+      # The X1E80100 display presenter scans out the composite that the GPU renders.
       yogaNeuswcEnv = pkgs.runCommand "puredarwin-yoga-neuswc-env" { } ''
         mkdir -p $out/etc
-        printf '%s\n' 'NEUSWC_ENV="ARGON_GFX=cpu"' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
+        printf '%s\n' 'NEUSWC_LOG=/var/log/neuswc.log' > $out/etc/neuswc.env
       '';
       imageArm64YogaDesktopBuild = let rootUUID = "3f6b2d1a-8c4e-4b7f-9a2d-5e1c7b8f0a64"; in pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64Sc8280xp;
@@ -944,7 +946,8 @@ let
           ++ argonDesktopSc8280xpArm64Packages
           # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
           ++ lib.optional (a690GlArm64Bundle != null) a690GlArm64Bundle
-          ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild ];
+          ++ lib.optional (a690VkArm64Bundle != null) a690VkArm64Bundle
+          ++ [ yogaNeuswcEnv adspFirmwareBuild qwzFirmwareBuild x1eGpuFirmwareBuild ];
         kc = yogaKc;
         xnuLoader = yogaLoader;
         apfsprogs = pkgs.apfsprogs;
@@ -1272,7 +1275,7 @@ let
         boardDtb = x13sDtb;
         # csr-active-config=0x20 (xnu-loader's lp-sip0) opens dtrace up to fbt/sdt, dtrace_kernel_symbol_mode=1
         # has the kernel give fbt its own symbols
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsm=1 pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 boot-uuid=${lib.toUpper rootUUID} qwxvariant=LE_X13S pdmsmfb=1 csr-active-config=0x20 dtrace_kernel_symbol_mode=1";
       };
       imageArm64Bcm2837Build = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;
@@ -1677,6 +1680,21 @@ let
         fw=$out/Library/Firmware/qcom
         mkdir -p $fw/sc8280xp/LENOVO/21BX
         for f in a660_sqe.fw a660_gmu.bin sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn sc8280xp/LENOVO/21BX/qcvss8280.mbn; do
+          src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
+          if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
+          elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
+          else cp -L "$src" $fw/$f
+          fi
+        done
+        for l in LICENSE.qcom NOTICE.qcom; do
+          cp ${pkgs.linux-firmware.src}/LICENSES/$l $fw/ 2>/dev/null || cp ${pkgs.linux-firmware.src}/$l $fw/
+        done
+      '';
+      # adreno x1-85 of the yoga slim 7x: gen70500 sqe and gmu images and lenovo's zap shader, under LICENSE.qcom
+      x1eGpuFirmwareBuild = pkgs.runCommand "puredarwin-x1e-gpu-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" ]) ''
+        fw=$out/Library/Firmware/qcom
+        mkdir -p $fw/x1e80100/LENOVO/83ED
+        for f in gen70500_sqe.fw gen70500_gmu.bin x1e80100/LENOVO/83ED/qcdxkmsuc8380.mbn; do
           src=${pkgs.linux-firmware}/lib/firmware/qcom/$f
           if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o $fw/$f
           elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > $fw/$f
@@ -2856,7 +2874,7 @@ EOF
         kc = yogaKc;
         espMB = 384;
         rootMB = 512;
-        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsm=1 pdmsmfb=1 gopconsole=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=0 hid-legacy-shim=1 msgbuf=1048576 pdmsmfb=1 gopconsole=1 rd=md0 vm_compression_limit=65536 use_contiguous_hint=0";
         imageFileName = "puredarwin-arm64-yoga-slim7x.img";
       };
       image-arm64-yoga-slim7x-desktop = imageArm64YogaDesktopBuild;

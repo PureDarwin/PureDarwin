@@ -57,6 +57,10 @@
 // attribute index 0 (mair0 byte 0, 0x44, normal non-cacheable) is bits 4:2 = 0, and XN is
 // left clear: spec 5.2b's gmu mappings are executable
 #define DESC_PAGE        (DESC_VALID | DESC_AP_RW | DESC_SH_OUTER | DESC_AF | DESC_NG)
+// AP 0b11: read-only. a page that EL0 can write is never executable at a privileged level, so
+// the a7xx cp fetches its sqe from this kind (x1e80100 spec 7.1, attrs 0xec0)
+#define DESC_AP_RO       (3ull << 6)
+#define DESC_PAGE_RO     (DESC_VALID | DESC_AP_RO | DESC_SH_OUTER | DESC_AF | DESC_NG)
 #define DESC_PAGE_PRIV   (DESC_VALID | DESC_SH_OUTER | DESC_AF | DESC_NG)
 
 #define CB_TLBIASID       0x610
@@ -239,13 +243,12 @@ range_ok(u64 iova, size_t size, bool kernel_half)
     return (size != 0 && iova + size > iova && iova >= lo && iova + size <= hi);
 }
 
-// called with s->lock held (smmu_map, pd_msm_smmu500_gmu_map). 4 KB leaves: the kernel's
-// pages are 16 KB, the smmu's granule is not. root is the table to fill, bank the one to flush
+// called with s->lock held (smmu_map, smmu_map_ro, pd_msm_smmu500_gmu_map). 4 KB leaves: the
+// kernel's pages are 16 KB, the smmu's granule is not. root is the table to fill, bank the one to
+// flush, attr the leaf bits
 static int
-table_map(struct smmu500 *s, struct pt *root, int bank, u64 iova, u64 phys, size_t size)
+table_map(struct smmu500 *s, struct pt *root, int bank, u64 iova, u64 phys, size_t size, u64 attr)
 {
-    u64 attr = bank == 1 ? DESC_PAGE_PRIV : DESC_PAGE;
-
     if (((iova | phys | size) & 0xfff) != 0)
         return (-EINVAL);
     for (size_t off = 0; off < size; off += 0x1000) {
@@ -511,7 +514,21 @@ smmu_map(void *priv, void *pt, u64 iova, u64 phys, size_t size)
     if (!range_ok(iova, size, pt == NULL))
         return (-EINVAL);
     mutex_lock(&s->lock);
-    error = table_map(s, pt != NULL ? pt : s->root[0], 0, iova, phys, size);
+    error = table_map(s, pt != NULL ? pt : s->root[0], 0, iova, phys, size, DESC_PAGE);
+    mutex_unlock(&s->lock);
+    return (error);
+}
+
+static int
+smmu_map_ro(void *priv, u64 iova, u64 phys, size_t size)
+{
+    struct smmu500 *s = priv;
+    int error;
+
+    if (!range_ok(iova, size, true))
+        return (-EINVAL);
+    mutex_lock(&s->lock);
+    error = table_map(s, s->root[0], 0, iova, phys, size, DESC_PAGE_RO);
     mutex_unlock(&s->lock);
     return (error);
 }
@@ -563,7 +580,8 @@ int pd_msm_smmu500_gmu_map(void *priv, u32 gmu_va, u64 phys, size_t size)
     int error;
 
     mutex_lock(&s->lock);
-    error = range_ok(gmu_va, size, false) ? table_map(s, s->root[1], 1, gmu_va, phys, size) : -EINVAL;
+    error = range_ok(gmu_va, size, false) ? table_map(s, s->root[1], 1, gmu_va, phys, size,
+        DESC_PAGE_PRIV) : -EINVAL;
     mutex_unlock(&s->lock);
     return (error);
 }
@@ -589,6 +607,7 @@ const struct pd_msm_iommu pd_msm_iommu_smmu500 = {
     .compatible = "qcom,adreno-smmu",
     .attach = smmu_attach,
     .map = smmu_map,
+    .map_ro = smmu_map_ro,
     .unmap = smmu_unmap,
     .pt_new = smmu_pt_new,
     .pt_free = smmu_pt_free,
