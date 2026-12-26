@@ -357,6 +357,10 @@ struct ext4mount {
 	struct ext4_range *em_data_spare;
 	uint32_t         em_data_nspare;
 	uint64_t         em_data_first_us;
+	// files whose size on the disk is behind, the longest waiting first, and the thread that pushes them
+	TAILQ_HEAD(, ext4node) em_grown_nodes;
+	int              em_push_thread, em_push_exit;
+	void            *em_push_lock;  // IOLock, one push of them all at a time
 	int              em_unwritten;  // new file blocks are mapped as unwritten extents
 	int              em_converting; // under em_fs_lock: may use the last free blocks
 };
@@ -367,7 +371,13 @@ struct ext4node {
 	vnode_t           e_vp;
 	ino_t             e_ino;
 	struct ext4_inode e_raw;        /* cached on-disk inode */
+	// the size of the file. The one in e_raw is behind while new data is not on the disk yet, see ext4_data.c
 	uint64_t          e_size;
+	uint64_t          e_pushed;     // all data below this is on the disk, under em_data_lock
+	uint32_t          e_cuts;       // counts truncations, under em_data_lock
+	int               e_grown;      // on em_grown_nodes, since e_grown_us
+	uint64_t          e_grown_us;
+	TAILQ_ENTRY(ext4node) e_grown_link;
 	// end of a write that is still extending the file, so pageout may already write up to it
 	uint64_t          e_new_size;
 	uint64_t          e_last_pblk;  // last block allocated to this file, the goal for the next
@@ -575,6 +585,23 @@ void ext4_data_commit_soon(struct ext4mount *emp);
 int  ext4_data_pending(struct ext4node *ep, uint32_t lblk, uint32_t *run);
 void ext4_data_forget(struct ext4node *ep, uint64_t keep);
 void ext4_data_reclaim(struct ext4node *ep);
+void ext4_data_grown(struct ext4node *ep);
+void ext4_data_cut(struct ext4node *ep, uint64_t size);
+int  ext4_data_push(vnode_t vp);
+void ext4_data_push_grown(struct ext4mount *emp, uint64_t age_us);
+void ext4_data_start(struct ext4mount *emp);
+void ext4_data_stop(struct ext4mount *emp);
+static inline uint64_t
+ext4_raw_size(const struct ext4_inode *raw)
+{
+	return le32(raw->i_size_lo) | ((uint64_t)le32(raw->i_size_high) << 32);
+}
+static inline void
+ext4_set_raw_size(struct ext4_inode *raw, uint64_t size)
+{
+	raw->i_size_lo = le32((uint32_t)size);
+	raw->i_size_high = le32((uint32_t)(size >> 32));
+}
 
 /* ext4_vnops.c */
 extern int (**ext4_vnodeop_p)(void *);

@@ -294,6 +294,7 @@ ext4_mount(struct mount *mp, vnode_t devvp, __unused user_addr_t data,
 	strlcpy(sfs->f_fstypename, "ext4", sizeof(sfs->f_fstypename));
 
 	ext4_jnl_start(emp);
+	ext4_data_start(emp);
 	E4LOG("mount ok, dev 0x%x", emp->em_dev);
 	return 0;
 
@@ -330,6 +331,8 @@ ext4_unmount(struct mount *mp, int mntflags, vfs_context_t ctx)
 	error = vflush(mp, NULLVP, flags);
 	if (error)
 		return error;
+	if (emp)
+		ext4_data_stop(emp);
 
 	/* Metadata/data writes go through buf_bwrite() synchronously, but
 	 * that only guarantees the block reaches the device's own write-back
@@ -460,7 +463,7 @@ ext4_sync_callback(vnode_t vp, void *arg)
 	if (!vnode_isreg(vp) || !ubc_pages_resident(vp))
 		return VNODE_RETURNED;
 	if (sa->waitfor == MNT_WAIT) {
-		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+		(void)ext4_data_push(vp);
 		return VNODE_RETURNED;
 	}
 	ext4_sync_finish(sa->vp[i]);
@@ -484,6 +487,8 @@ ext4_sync(struct mount *mp, int waitfor, vfs_context_t ctx)
 	for (i = 0; i < E4_SYNC_FILES; i++)
 		ext4_sync_finish(sa.vp[i]);
 	if (emp) {
+		// new data has to be there before the commit can take it in, also for a sync that waits for nothing else
+		ext4_data_push_grown(emp, 0);
 		/* periodic syncer: flush the batched journal txn too */
 		(void)ext4_jnl_commit(emp);
 	}

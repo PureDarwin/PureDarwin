@@ -1503,17 +1503,14 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		}
 		if (grew) {
 			grew_size = true;
-			// i_size covers the new blocks in the same txn that maps them, else a commit between
-			// here and the size update below leaves blocks past EOF; they read as zeroes until written
-			uint64_t rs = le32(ep->e_raw.i_size_lo) | ((uint64_t)le32(ep->e_raw.i_size_high) << 32);
+			// unwritten blocks may lie past the end. Others need i_size to cover them in the same txn
+			// that maps them, else a commit before the size update below leaves blocks past EOF
 			uint64_t ne = (uint64_t)(lblk + done) * bs;
 
 			if (ne > end)
 				ne = end;
-			if (ne > rs) {
-				ep->e_raw.i_size_lo = le32((uint32_t)ne);
-				ep->e_raw.i_size_high = le32((uint32_t)(ne >> 32));
-			}
+			if (!emp->em_unwritten && ne > ext4_raw_size(&ep->e_raw))
+				ext4_set_raw_size(&ep->e_raw, ne);
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 		}
 		if (ext4_fs_unlock_retry(emp, error, &tries)) {
@@ -1588,8 +1585,8 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 					terr = ext4_inode_truncate_extents(emp, ep->e_ino, &ep->e_raw,
 					    (orig_size + bs - 1) / bs);
 				if (terr == 0 && !ep->e_freed) {
-					ep->e_raw.i_size_lo = le32((uint32_t)orig_size);
-					ep->e_raw.i_size_high = le32((uint32_t)(orig_size >> 32));
+					if (ext4_raw_size(&ep->e_raw) > orig_size)
+						ext4_set_raw_size(&ep->e_raw, orig_size);
 					terr = ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 				}
 			} while (ext4_fs_unlock_retry(emp, terr, &tries));
@@ -1610,8 +1607,11 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 		microtime(&tv);
 		ext4_fs_lock(emp);
 		if (!ep->e_freed) {
-			ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
-			ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
+			// the size on the disk waits for the data
+			if (!emp->em_unwritten)
+				ext4_set_raw_size(&ep->e_raw, ep->e_size);
+			else if (ep->e_size > ext4_raw_size(&ep->e_raw))
+				ext4_data_grown(ep);
 			ep->e_raw.i_ctime = le32((uint32_t)tv.tv_sec);
 			ep->e_raw.i_mtime = le32((uint32_t)tv.tv_sec);
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
@@ -1620,11 +1620,10 @@ ext4_vnop_write_impl(struct vnop_write_args *ap)
 	}
 out:
 	// a failed write takes back the size the allocation steps gave i_size
-	if (grew_size && (le32(ep->e_raw.i_size_lo) | ((uint64_t)le32(ep->e_raw.i_size_high) << 32)) > ep->e_size) {
+	if (grew_size && ext4_raw_size(&ep->e_raw) > ep->e_size) {
 		ext4_fs_lock(emp);
 		if (!ep->e_freed) {
-			ep->e_raw.i_size_lo = le32((uint32_t)ep->e_size);
-			ep->e_raw.i_size_high = le32((uint32_t)(ep->e_size >> 32));
+			ext4_set_raw_size(&ep->e_raw, ep->e_size);
 			(void)ext4_write_inode(emp, ep->e_ino, &ep->e_raw);
 		}
 		ext4_fs_unlock(emp);
@@ -1667,7 +1666,7 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 {
 	struct ext4mount *emp = ep->e_mount;
 	uint32_t bs = emp->em_blocksize;
-	uint64_t old_size = ep->e_size;
+	uint64_t old_size = ep->e_size, raw_size = ext4_raw_size(&ep->e_raw);
 	uint64_t old_blocks = (ep->e_size + bs - 1) / bs;
 	uint64_t new_blocks = (new_size + bs - 1) / bs;
 	uint64_t i;
@@ -1706,8 +1705,11 @@ ext4_resize_file(struct ext4node *ep, uint64_t new_size)
 		}
 	}
 	ep->e_size = new_size;
-	ep->e_raw.i_size_lo = le32((uint32_t)new_size);
-	ep->e_raw.i_size_high = le32((uint32_t)(new_size >> 32));
+	if (new_size < old_size)
+		ext4_data_cut(ep, new_size);
+	// a size that still waits for data goes on waiting
+	if (raw_size >= old_size || raw_size > new_size)
+		ext4_set_raw_size(&ep->e_raw, new_size);
 	/* Truncating to the length the file already has changes no data, so it
 	 * is a metadata-only event. */
 	if (new_size != old_size)
@@ -2738,17 +2740,8 @@ ext4_vnop_open(__unused struct vnop_open_args *ap)
 	return 0;
 }
 
-// the dirty pages of a file to the disk, and whether they got there. ubc_msync calls an empty range an error
-static int
-ext4_push_pages(vnode_t vp)
-{
-	off_t size = ubc_getsize(vp);
-
-	return size > 0 && ubc_pages_resident(vp) ? ubc_msync(vp, 0, size, NULL, UBC_PUSHDIRTY | UBC_SYNC) : 0;
-}
-
-// a file rewritten after truncation goes to disk at close: the journal has its new size within
-// a second but the data waits for the periodic sync, and a crash between leaves zeroes
+// a file rewritten after truncation goes to disk at close: the journal has the cut within a second
+// but the data waits some more, and a crash between leaves an empty file
 static int
 ext4_vnop_close(struct vnop_close_args *ap)
 {
@@ -2759,7 +2752,7 @@ ext4_vnop_close(struct vnop_close_args *ap)
 	if (ep == NULL || !ep->e_replaced || !(ap->a_fflag & FWRITE) || !vnode_isreg(vp))
 		return 0;
 	ep->e_replaced = 0;
-	error = ext4_push_pages(vp);
+	error = ext4_data_push(vp);
 	// the cut is on the disk without this data, so don't wait for the next commit's turn
 	if (ep->e_unwritten && ep->e_replaced_tid != ext4_jnl_open_tid(ep->e_mount))
 		ext4_data_commit_soon(ep->e_mount);
@@ -2803,7 +2796,7 @@ ext4_vnop_fsync(struct vnop_fsync_args *ap)
 	if (ep == NULL || ep->e_freed)
 		return 0;
 	if (vnode_isreg(vp))
-		derror = ext4_push_pages(vp);
+		derror = ext4_data_push(vp);
 	if (vnode_isrecycled(vp))
 		return derror;
 	error = ext4_jnl_commit(ep->e_mount);
@@ -2835,7 +2828,7 @@ ext4_vnop_ioctl(struct vnop_ioctl_args *ap)
 	case F_FULLFSYNC:
 	case F_BARRIERFSYNC:
 		if (vnode_isreg(vp))
-			derror = ext4_push_pages(vp);
+			derror = ext4_data_push(vp);
 		error = ext4_jnl_commit(emp);
 		/*
 		 * What separates this from plain fsync: the caller is asking for
@@ -3136,7 +3129,7 @@ ext4_rename_common(struct vnop_rename_args *ap, int excl)
 
 	// the file that replaces another goes to disk first, so a crash leaves the old or the new data
 	if (ap->a_tvp != NULL && vnode_isreg(ap->a_fvp))
-		error = ext4_push_pages(ap->a_fvp);
+		error = ext4_data_push(ap->a_fvp);
 	if (error)
 		return error;
 	do {
