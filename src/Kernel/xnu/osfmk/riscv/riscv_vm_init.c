@@ -207,7 +207,8 @@ riscv_vm_map_physmap(pmap_paddr_t pa_start, pmap_paddr_t pa_end, pt_entry_t bits
 	pmap_paddr_t pa = pa_start;
 	while (pa < pa_end) {
 		vm_offset_t va = (vm_offset_t)(pa - gDramBase + PHYSMAP_BASE);
-		if ((pa & (RISCV_TT_L2_SIZE - 1)) == 0 && pa + RISCV_TT_L2_SIZE <= pa_end) {
+		// a megapage needs the va aligned too, which a dram base off a 2MB boundary breaks
+		if (((pa | va) & (RISCV_TT_L2_SIZE - 1)) == 0 && pa + RISCV_TT_L2_SIZE <= pa_end) {
 			tt_entry_t *l1p = &cpu_tte[RISCV_TT_L1_INDEX(va)];
 			if (!pte_is_valid(*l1p)) {
 				vm_offset_t table = riscv_vm_alloc_ptpage();
