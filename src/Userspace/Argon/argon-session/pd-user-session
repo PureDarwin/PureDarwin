@@ -4,6 +4,10 @@
 
 # its own process group, so Log Out ends everything started from here
 
+# loginwindow gives this session a fresh environment. Apply the image's client
+# graphics settings in the logged-in user's GUI domain.
+[ -r /etc/argon-client.env ] && . /etc/argon-client.env
+
 # a desktop service that crashes or is killed comes back, as launchd's KeepAlive brings back macOS's Dock.
 # One that exits with status 0 has quit on purpose and stays gone. A crash right after a start waits longer
 # each time, up to a minute, so a service that cannot start does not spin. Log Out ends these loops with the rest

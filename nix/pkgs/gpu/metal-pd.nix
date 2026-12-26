@@ -159,6 +159,11 @@ stdenv.mkDerivation {
     export AIRJITD_CACHE=''${AIRJITD_CACHE:-/var/tmp/metal-pd-cache}
     mkdir -p "$AIRJITD_CACHE"
     icd=/usr/share/vulkan/icd.d
+    case $(uname -m) in
+      arm64|aarch64) lvp=lvp_icd.arm64.json ;;
+      *) lvp=lvp_icd.x86_64.json ;;
+    esac
+    sw=
     # the driver files that exist, in order of preference: the host's GPU drivers first under pdlinux, venus first in a VM
     pick() {
       out=
@@ -167,20 +172,23 @@ stdenv.mkDerivation {
       done
       echo "$out"
     }
-    hw=$(pick radeon_icd.x86_64.json intel_icd.x86_64.json intel_hasvk_icd.x86_64.json nouveau_icd.x86_64.json)
-    venus=$(pick virtio_icd.x86_64.json)
-    lvp=$(pick lvp_icd.x86_64.json)
-    sw=
-    if [ -z "$VK_DRIVER_FILES" ]; then
-      if uname -v 2>/dev/null | grep -q pdlinux; then
-        drivers="$hw:$lvp"
-      else
-        drivers="$venus:$hw:$lvp"
-        [ -n "$venus" ] && sw=1
-      fi
-      drivers=$(echo "$drivers" | sed 's/::*/:/g; s/^://; s/:$//')
-      [ -n "$drivers" ] && export VK_DRIVER_FILES=$drivers
-    fi
+    # The executor can select the Venus ICD from VN_DEBUG when the session has not named it yet.
+    case ",$(printf '%s' "''${VN_DEBUG-}" | tr '[:space:]' ',')," in
+      *,vtest,*) ;;
+      *)
+        if [ -z "''${VK_DRIVER_FILES+x}''${VK_ICD_FILENAMES+x}''${VK_ADD_DRIVER_FILES+x}''${AIRJITD_VK_ICD+x}" ]; then
+          hw=$(pick radeon_icd.x86_64.json intel_icd.x86_64.json intel_hasvk_icd.x86_64.json nouveau_icd.x86_64.json)
+          venus=$(pick virtio_icd.x86_64.json)
+          if uname -v 2>/dev/null | grep -q pdlinux; then
+            drivers="$hw:$(pick "$lvp")"
+          else
+            drivers="$venus:$hw:$(pick "$lvp")"
+            [ -n "$venus" ] && sw=1
+          fi
+          drivers=$(echo "$drivers" | sed 's/::*/:/g; s/^://; s/:$//')
+          [ -n "$drivers" ] && export VK_DRIVER_FILES=$drivers
+        fi ;;
+    esac
     lib=$S/demo.metallib
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -189,7 +197,7 @@ stdenv.mkDerivation {
         --copy) export PDMTL_PRESENT=copy ;;
         --sw) sw=1 ;;
         --mailbox) export PDMTL_PRESENT_MODE=mailbox ;;
-        --lavapipe) export AIRJITD_BACKEND=vk VK_DRIVER_FILES=$lvp ;;
+        --lavapipe) export AIRJITD_BACKEND=vk VK_DRIVER_FILES="$icd/$lvp" ;;
         *) break ;;
       esac
       shift
