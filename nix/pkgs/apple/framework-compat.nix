@@ -18,6 +18,8 @@
   # src/Libraries/FrameworkCompat, the few functions stock apps bind from these paths and PD's libraries lack
 , compatSrc
 , targetTriple ? "x86_64-apple-darwin20.4"
+  # CoreFoundation and Foundation alone and without the Swift half, for a system with no desktop and no Swift runtime
+, textSystem ? false
 }:
 
 # the framework paths Xcode-built apps link against, over PD's own libraries: CoreFoundation.framework/Versions/A re-exports libFoundation and libCoreFoundation (Foundation first, so its strong ___CFConstantStringClassReference wins over CF's weak placeholder),
@@ -49,10 +51,11 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib \
       -dynamiclib -install_name /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation \
       -compatibility_version 300 -current_version 5026.5.4 \
-      -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib \
-      -Wl,-reexport_library,${swiftFoundationOverlay}/usr/lib/swift/libswiftFoundation.dylib \
-      -Wl,-dylib_file,/usr/lib/swift/libFoundationEssentials.dylib:${swiftFoundation}/usr/lib/swift/libFoundationEssentials.dylib \
+      -Wl,-reexport_library,${foundation}/usr/lib/libFoundation.dylib ${lib.optionalString (!textSystem) ''
+        -Wl,-reexport_library,${swiftFoundationOverlay}/usr/lib/swift/libswiftFoundation.dylib \
+        -Wl,-dylib_file,/usr/lib/swift/libFoundationEssentials.dylib:${swiftFoundation}/usr/lib/swift/libFoundationEssentials.dylib ''}\
       empty.o -lSystem -o Foundation
+  '' + lib.optionalString (!textSystem) ''
     $CC -fuse-ld=${nativeLd}/bin/ld -nostdlib -isysroot $SDK -mmacosx-version-min=26.5 \
       -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
       -Wl,-platform_version,macos,26.5,26.5 -L${libSystem}/usr/lib \
@@ -77,6 +80,7 @@ stdenv.mkDerivation {
       -Wl,-reexport_library,${coregraphics}/usr/lib/libCoreGraphicsObjC.dylib \
       -Wl,-reexport_library,${swiftFrameworks}/usr/lib/swift/libswiftCoreGraphics.dylib \
       empty.o -lSystem -o CoreGraphics
+  '' + ''
     runHook postBuild
   '';
 
@@ -85,9 +89,11 @@ stdenv.mkDerivation {
     F=$out/System/Library/Frameworks
     install -Dm755 CoreFoundation $F/CoreFoundation.framework/Versions/A/CoreFoundation
     install -Dm755 Foundation $F/Foundation.framework/Versions/C/Foundation
+  '' + lib.optionalString (!textSystem) ''
     install -Dm755 AppKit $F/AppKit.framework/Versions/C/AppKit
     install -Dm755 CoreData $F/CoreData.framework/Versions/A/CoreData
     install -Dm755 CoreGraphics $F/CoreGraphics.framework/Versions/A/CoreGraphics
+  '' + ''
     runHook postInstall
   '';
 

@@ -1775,7 +1775,55 @@ let
       );
       # csr-active-config and the kernel's own fbt symbols, as the full images have, so dtrace sees every provider
       minimalBootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 pdnouveau=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1";
+      # the stripped base with the same commands and daemons as the desktop image, without what only a desktop session,
+      # WSL or driver work uses
+      baseSystemMinimal = pkgs.runCommand "puredarwin-basesystem-minimal-0.1" { meta.license = baseSystemLicences; } ''
+        mkdir -p $out
+        cp -a ${splitBaseSystemStripped}/. $out/
+        chmod -R u+w $out
+        cp -a ${pd.userlandNox}/. $out/
+        chmod -R u+w $out
+        rm $out/usr/libexec/{gui-session,wslinit} $out/bin/{mousemon,cpuctl,startx} $out/usr/sbin/drmprobe
+      '';
+      minimalPackages = [
+        # wireless firmware, a machine without a cable has to get online to fetch anything else
+        rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild
+        # the frameworks the daemons load, and the ones command line programs link
+        pd.corefoundation pd.icu pd.libcxxabiDylib pd.libcxxDylib pd.libobjc pd.foundation
+        (pd."framework-compat".override { textSystem = true; })
+        pd.iokit pd.coreservices pd.security pd.symptomReporter pd.systemConfiguration pd.diskArbitration
+        pd.libiconv pd.libzDylib pd.libutilDylib pd.localeData pd.tzdata
+        pd.crashreporterd
+        # the accounts: who the console logs in, and the passwords ssh, sudo and passwd check
+        pd.libpdaccounts pd.accountTools
+        # the shell and its tools
+        pd.zsh pd.toybox pd.nano pd.less pd.top pd.ioreg pd.pmset pd.plutil pd.defaults pd.plisttools pd.dtrace
+        # network and administration, image.nix writes sudoers and sets sudo's setuid bit
+        pd.openssh pd.curl pd.sudo
+        # disks
+        pd.e2fsprogs
+      ];
+      # the smallest system people install: a text console, networking, ssh, sudo, disk tools, Nix and pd-update
       imageMinimalBuild = pkgs.callPackage ../image.nix {
+        systemNix = imageExtraPackageSet.nix;
+        updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
+        baseSystem = baseSystemMinimal;
+        extraPackages = minimalPackages;
+        developerFiles = false;
+        kc = kcBuild;
+        xnuLoader = xnuLoaderDefault;
+        apfsprogs = pkgs.apfsprogs;
+        # BIOS through the MBR stages, 64-bit and 32-bit UEFI from the ESP, as image does
+        inherit legacyBoot;
+        extraLoaders = [ { loader = xnuLoaderIa32; efiBinary = "BOOTIA32.EFI"; } ];
+        imageFileName = "puredarwin-minimal.img";
+        espMB = 60;
+        rootMB = 320;
+        bootArgs = "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=1";
+      };
+      # the text system for driver work: a verbose boot, the Swift, audio and Linux program support and the test
+      # programs. The test images below are built on it
+      imageDriverTestBuild = pkgs.callPackage ../image.nix {
         systemNix = imageExtraPackageSet.nix;
         updateTools = [ pd.pdbless pd.pdUpdateHelper pd.msdosCmds ];
         baseSystem = splitBaseSystemMinimal;
@@ -1786,13 +1834,13 @@ let
         # BIOS through the MBR stages, 64-bit and 32-bit UEFI from the ESP, as image does
         inherit legacyBoot;
         extraLoaders = [ { loader = xnuLoaderIa32; efiBinary = "BOOTIA32.EFI"; } ];
-        imageFileName = "puredarwin-minimal.img";
+        imageFileName = "puredarwin-driver-test.img";
         espMB = 60;
         rootMB = 320;
         bootArgs = minimalBootArgs;
       };
-      # image-minimal with CoreGraphics and what it loads, for the CoreGraphics test run at boot
-      imageCgTestBuild = imageMinimalBuild.override {
+      # image-driver-test with CoreGraphics and what it loads, for the CoreGraphics test run at boot
+      imageCgTestBuild = imageDriverTestBuild.override {
         extraPackages = lib.unique (strippedExtraPackages ++ [
           pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib pd.onyx2d pd.pdsurface
           pd.coregraphics pd."cg-ff-tests"
@@ -1800,14 +1848,14 @@ let
         imageFileName = "puredarwin-cg-test.img";
         rootMB = 512;
       };
-      # image-minimal with the installer's disk tools and ssh, for testing them against a second disk
-      imageToolsTestBuild = imageMinimalBuild.override {
+      # image-driver-test with the installer's disk tools and ssh, for testing them against a second disk
+      imageToolsTestBuild = imageDriverTestBuild.override {
         extraPackages = strippedExtraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.openssh ];
         imageFileName = "puredarwin-tools-test.img";
         rootMB = 512;
       };
       # image-tools-test with the media, audio and app frameworks and what they load, for the framework tests
-      imageFrameworksTestBuild = imageMinimalBuild.override {
+      imageFrameworksTestBuild = imageDriverTestBuild.override {
         extraPackages = lib.unique (strippedExtraPackages ++ [
           pd.openssh pd.freetype2 pd.fontconfig pd.libpng pd.libjpeg pd.zlib pd.onyx2d pd.pdsurface
           pd.coregraphics pd.coretext pd.quartzcore pd.corevideo pd.applicationservices pd.openglFrameworkNox
@@ -1817,20 +1865,20 @@ let
         imageFileName = "puredarwin-frameworks-test.img";
         rootMB = 2048;
       };
-      # image-minimal with the example out-of-tree kext linked into an auxiliary KC
-      imageAuxTestBuild = imageMinimalBuild.override {
+      # image-driver-test with the example out-of-tree kext linked into an auxiliary KC
+      imageAuxTestBuild = imageDriverTestBuild.override {
         kc = kcBuild.override { auxKexts = [ "PDAuxHello.kext" ]; };
         auxLoad = [ "org.puredarwin.example.AuxHello" ];
         imageFileName = "puredarwin-aux-test.img";
       };
-      # image-minimal with pd-rebuild-kc, whose build checks that the tool makes the image's own kernel
-      imageRebuildKcTestBuild = imageMinimalBuild.override (old: {
+      # image-driver-test with pd-rebuild-kc, whose build checks that the tool makes the image's own kernel
+      imageRebuildKcTestBuild = imageDriverTestBuild.override (old: {
         extraPackages = old.extraPackages ++ [ kcToolsGuestBuild ];
         imageFileName = "puredarwin-rebuild-kc-test.img";
       });
-      # image-minimal under another name, kept for the pd-update tests that build it. Every image with a Nix has the
+      # image-driver-test under another name, kept for the pd-update tests that build it. Every image with a Nix has the
       # system tree in /nix/store now
-      imageStoreMinimalBuild = imageMinimalBuild.override {
+      imageStoreMinimalBuild = imageDriverTestBuild.override {
         imageFileName = "puredarwin-store-minimal.img";
       };
       # BIOS boot through GRUB and xnu-loader's Multiboot2 ELF. UEFI still works
@@ -1931,14 +1979,10 @@ let
       installMediaMarker = pkgs.runCommand "puredarwin-install-media-marker" { } "mkdir -p $out; echo 1 > $out/.pd-install-media";
       # the text install drive: image-minimal with the disk and network tools and a root shell that says how to install
       imageInstallerCliBuild = imageMinimalBuild.override {
-        extraPackages = strippedExtraPackages ++ [ pd.e2fsprogs pd.msdosCmds pd.pdbless pd.curl pd.nano updateCommandFiles
+        extraPackages = minimalPackages ++ [ updateCommandFiles
           installerCommands installMediaMarker pd.pdupgrade
-          (pkgs.runCommand "puredarwin-installer-cli-files" { passthru.licenceComponents = [ pd.openssh ]; } ''
-            install -Dm444 ${./image/installer-howto.txt} $out/usr/share/pdinstall/howto
-            # the ssh client alone, a drive whose root has no password runs no server
-            mkdir -p $out/bin
-            cp ${pd.openssh}/bin/{ssh,scp} $out/bin/
-          '')
+          # its ssh server lets nobody in, no account has a password until one is set
+          (pkgs.runCommand "puredarwin-installer-cli-files" { } "install -Dm444 ${./image/installer-howto.txt} $out/usr/share/pdinstall/howto")
         ];
         imageFileName = "puredarwin-installer-cli.img";
         rootMB = 320;
@@ -2225,7 +2269,7 @@ let
 
       mkUefiRunner = args: mkRunner ({
         # the first one found wins: the full desktop image, then the minimal and wayland ones from their nix build
-        imageNames = [ "puredarwin.img" "puredarwin-minimal.img" "puredarwin-wayland.img" "puredarwin-wayland-minimal.img"
+        imageNames = [ "puredarwin.img" "puredarwin-minimal.img" "puredarwin-driver-test.img" "puredarwin-wayland.img" "puredarwin-wayland-minimal.img"
           "puredarwin-wayland-dev.img" ];
         imageHint = ".#image";
         diskStyle = "switch";
@@ -2569,7 +2613,7 @@ EOF
         text = ''
           set -euo pipefail
 
-          image="''${PUREDARWIN_IMAGE:-${imageMinimalBuild}/puredarwin-minimal.img}"
+          image="''${PUREDARWIN_IMAGE:-${imageDriverTestBuild}/puredarwin-driver-test.img}"
           image_readonly_opt=""
           if [ ! -w "$image" ]; then
             image_readonly_opt=",snapshot=on"
@@ -2961,6 +3005,7 @@ EOF
       sway-nox = pd.swayNox;
       gtk3-nox = pd.gtk3Nox;
       image-minimal = imageMinimalBuild;
+      image-driver-test = imageDriverTestBuild;
       e2fsprogs = pd.e2fsprogs;
       image-tools-test = imageToolsTestBuild;
       image-frameworks-test = imageFrameworksTestBuild;

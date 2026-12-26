@@ -2,15 +2,15 @@
 { stdenv, lib, darwinCrossToolchain, nativeLd, appleSdk, libSystem
 , corefoundation, foundation, libobjc, appkit, onyx2d, coretext, quartzcore
 , coregraphics, applicationservices, coreservices, windowserver, openglFramework, mesa
-, iokit, systemConfiguration, python3
+, iokit, systemConfiguration, accountTools, python3
 
 , src ? ../../../src/Userspace/Argon/loginwindow
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , fingerprint ? ../../../src/Userspace/Daemons/fingerprintd
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
-# the login screen, which also asks fingerprintd for a fingerprint, dsuser that keeps local accounts in dslocal,
-# dscl and dseditgroup over the same records, and pdaccountsd that changes them for people
+# the login screen, which also asks fingerprintd for a fingerprint, the administrator password dialog and the
+# account tools
 stdenv.mkDerivation {
   pname = "puredarwin-loginwindow";
   version = "0.1";
@@ -45,11 +45,7 @@ stdenv.mkDerivation {
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c main.m -o objs/main.o
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c LoginStyle.m -o objs/LoginStyle.o
     $cc $common -Wall $incs -c pdaccounts.c -o objs/pdaccounts.o
-    $cc $common -Wall $incs -c dsuser.c -o objs/dsuser.o
-    $cc $common -Wall $incs -c dscl.c -o objs/dscl.o
-    $cc $common -Wall $incs -c dseditgroup.c -o objs/dseditgroup.o
     $cc $common -Wall $incs -c pdaccounts_client.c -o objs/pdaccounts_client.o
-    $cc $common -Wall $incs -c pdaccountsd.c -o objs/pdaccountsd.o
     $cc $common -Wall $incs -c pdauthd.c -o objs/pdauthd.o
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c SecurityAgent.m -o objs/SecurityAgent.o
     $cc $common -Wall $incs -c ${fingerprint}/fp_client.c -o objs/fp_client.o
@@ -57,10 +53,6 @@ stdenv.mkDerivation {
     $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -framework IOKit -framework SystemConfiguration -lCoreFoundation -lobjc -lSystem -o loginwindow
-    $cc $link objs/dsuser.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o dsuser
-    $cc $link objs/dscl.o objs/pdaccounts.o -lCoreFoundation -lobjc -lSystem -o dscl
-    $cc $link objs/dseditgroup.o objs/pdaccounts.o -lCoreFoundation -lobjc -lSystem -o dseditgroup
-    $cc $link objs/pdaccountsd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdaccountsd
     $cc $link objs/pdauthd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
     $cc $link objs/SecurityAgent.o objs/LoginStyle.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o SecurityAgent
@@ -73,12 +65,8 @@ stdenv.mkDerivation {
     app="$out/System/Library/CoreServices/loginwindow.app/Contents"
     install -Dm755 loginwindow "$app/MacOS/loginwindow"
     install -Dm644 Info.plist "$app/Info.plist"
-    install -Dm755 dsuser "$out/usr/sbin/dsuser"
-    # package scripts make their service users and groups with these, by these paths
-    install -Dm755 dscl "$out/usr/bin/dscl"
-    install -Dm755 dseditgroup "$out/usr/sbin/dseditgroup"
-    install -Dm755 pdaccountsd "$out/usr/libexec/pdaccountsd"
-    install -Dm644 org.puredarwin.pdaccountsd.plist "$out/System/Library/LaunchDaemons/org.puredarwin.pdaccountsd.plist"
+    cp -r ${accountTools}/. "$out/"
+    chmod -R u+w "$out"
     # pdauthd keeps administrator grants, SecurityAgent is the password dialog the Security framework runs
     install -Dm755 pdauthd "$out/usr/libexec/pdauthd"
     install -Dm644 org.puredarwin.pdauthd.plist "$out/System/Library/LaunchDaemons/org.puredarwin.pdauthd.plist"
@@ -91,7 +79,7 @@ stdenv.mkDerivation {
   '';
 
   meta = with lib; {
-    description = "PureDarwin loginwindow and dsuser: the login screen and local accounts in dslocal";
+    description = "PureDarwin loginwindow: the login screen and the administrator password dialog, with the account tools";
     license = with licenses; [ mpl20 bsd2 ];
     platforms = platforms.unix;
   };

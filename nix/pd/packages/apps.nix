@@ -67,6 +67,16 @@
     src = ../../../src/Userspace/Argon/loginwindow;
     appleSdk = pkgs.appleSdk;
   };
+  accountTools = callPackage ../../pkgs/apps/account-tools.nix {
+    src = lib.fileset.toSource {
+      root = ../../../src/Userspace/Argon/loginwindow;
+      fileset = lib.fileset.unions (map (f: ../../../src/Userspace/Argon/loginwindow + "/${f}") [
+        "pdaccounts.c" "pdaccounts.h" "pdaccounts_client.c" "pdaccounts_client.h" "dsuser.c" "dscl.c" "dseditgroup.c"
+        "pdaccountsd.c" "org.puredarwin.pdaccountsd.plist"
+      ]);
+    };
+    appleSdk = pkgs.appleSdk;
+  };
   loginwindow = callPackage ../../pkgs/apps/loginwindow.nix {
     src = ../../../src/Userspace/Argon/loginwindow;
     appleSdk = pkgs.appleSdk;

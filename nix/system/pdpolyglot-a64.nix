@@ -21,7 +21,7 @@ in
 {
   pdpolyglotA64Packages = {
     pdpolyglot-a64 = pdpolyglotA64;
-    image-minimal-pdpolyglot-a64 = linuxPackages.image-minimal.override (old: {
+    image-minimal-pdpolyglot-a64 = linuxPackages.image-driver-test.override (old: {
       extraPackages = old.extraPackages ++ [ pdpolyglotA64 ];
       imageFileName = "puredarwin-minimal-pdpolyglot-a64.img";
       rootMB = 640;

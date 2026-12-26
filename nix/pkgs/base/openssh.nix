@@ -64,7 +64,8 @@ int	setresuid(uid_t, uid_t, uid_t);
     # unresolved, so without this every 64-bit call asm-renames to $UNIX2003.
     export CFLAGS="-isysroot $DARWIN_SDK_ROOT -U_FORTIFY_SOURCE -DXNU_PLATFORM_MacOSX -D_DARWIN_C_SOURCE -Wno-nullability-completeness"
     export LDFLAGS="-isysroot $DARWIN_SDK_ROOT -fuse-ld=${nativeLd}/bin/ld -nostdlib -Wl,-Z -L${libSystem}/usr/lib -L${openssl}/lib -L${zlib}/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -lSystem"
-    export LIBS="-Wl,-force_load,${openssl}/lib/libcrypto.a -Wl,-force_load,${zlib}/lib/libz.a -lSystem"
+    # every program gets all of libcrypto, so its names win over libSystem's, and the linker drops what it does not use
+    export LIBS="-Wl,-dead_strip -Wl,-x -Wl,-force_load,${openssl}/lib/libcrypto.a -Wl,-force_load,${zlib}/lib/libz.a -lSystem"
 
     export ac_cv_func_bcopy=yes
     export ac_cv_func_bzero=yes

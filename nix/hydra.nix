@@ -29,7 +29,7 @@ let
   systems = {
     desktop = { image = out.packages.image-wayland; arch = "x86_64"; title = "The Argon desktop with its apps and the browser"; };
     nvidia = { image = out.packages.image-nvidia; arch = "x86_64"; title = "The desktop with NVIDIA's driver"; };
-    minimal = { image = out.packages.image-minimal; arch = "x86_64"; title = "A text console and the core system"; };
+    minimal = { image = out.packages.image-minimal; arch = "x86_64"; title = "A text console with networking, ssh, sudo and nix"; };
   };
   # all release images' GPL and LGPL sources as the one puredarwin-<version>-sources.tar.zst
   sourcesTarball = rel.mkSourcesTarball (map (r: out.packages.${r.image}) (builtins.attrValues releases));

@@ -81,6 +81,8 @@
 , closureInfo
 , runCommand
 , callPackage
+# headers, static libraries and the rest only a compiler in the guest reads
+, developerFiles ? true
 # a dyld shared cache over the staged system libraries, built on the build host by pd-cache-builder
 , sharedCache ? false
 , pdCacheBuilder ? null
@@ -189,6 +191,8 @@ let
       . ${./nix/image/links.sh}
       . ${./nix/image/clt.sh}
       . ${./nix/image/perms.sh}
+    '' + lib.optionalString (!developerFiles) ''
+      . ${./nix/image/runtime-only.sh}
     '' + lib.optionalString nixStore ''
       # launchctl runs it before the system daemons load, it switches to the generation the loader booted
       install -m 555 ${./nix/image/rc.server} "$staging/etc/rc.server"
