@@ -2037,7 +2037,7 @@ let
         { name
         , imageNames            # candidates looked for in $PWD and result/
         , imageHint             # the flake target named in the "no image" error
-        , firmware ? pkgs.OVMF.fd   # null: must be supplied via the environment
+        , firmware ? x86Pkgs.OVMF.fd   # null: must be supplied via the environment
         , machine
         , cpuVar ? "PUREDARWIN_VM_CPU"
         , cpuDefault
@@ -2096,6 +2096,13 @@ let
           text = ''
             set -euo pipefail
 
+            ${lib.optionalString (lib.hasInfix "accel=kvm" machine) ''
+            if [ "$(uname -m)" != x86_64 ]; then
+              echo "${name}: KVM runs x86 systems only on an x86 machine. Here, .#vm emulates one, which is slow," >&2
+              echo "  and .#arm64-virt runs the arm64 image" >&2
+              exit 1
+            fi
+            ''}
             state_dir="''${PUREDARWIN_VM_STATE_DIR:-$PWD/.${name}}"
             image="''${PUREDARWIN_IMAGE:-}"
             ${if firmware == null then ''
@@ -2250,7 +2257,7 @@ let
         name = "puredarwin-app-compat";
         runtimeInputs = compatTools;
         text = ''
-          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          export OVMF_FD=${x86Pkgs.OVMF.fd}/FV
           exec python3 ${../tools/compat}/compat.py --image ${imageWaylandBuild} --systree ${imageWaylandBuild.systemTree} "$@"
         '';
       };
@@ -2261,7 +2268,7 @@ let
         name = "appsweep";
         runtimeInputs = with pkgs; [ (python3.withPackages (p: [ p.pillow ])) qemu_kvm mtools coreutils gnutar ];
         text = ''
-          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          export OVMF_FD=${x86Pkgs.OVMF.fd}/FV
           export APPSWEEP_FONT=${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf
           export PD_COMPAT_DIR=${../tools/compat}
           exec python3 ${../tools/appsweep}/appsweep.py "$@"
@@ -2278,7 +2285,7 @@ let
           db=''${1:?usage: compat-ci DB OUT [compat.py args]}
           out=''${2:?usage: compat-ci DB OUT [compat.py args]}
           shift 2
-          export OVMF_FD=${pkgs.OVMF.fd}/FV
+          export OVMF_FD=${x86Pkgs.OVMF.fd}/FV
           mkdir -p "$db"
           extra=()
           if [ -n "''${PDLINUX:-}" ]; then
@@ -2620,13 +2627,13 @@ EOF
           state_dir="''${PUREDARWIN_VM_STATE_DIR:-$PWD/.${name}}"
           mkdir -p "$state_dir"
           if [ ! -e "$state_dir/OVMF_VARS.fd" ]; then
-            cp ${pkgs.OVMF.fd}/FV/OVMF_VARS.fd "$state_dir/OVMF_VARS.fd"
+            cp ${x86Pkgs.OVMF.fd}/FV/OVMF_VARS.fd "$state_dir/OVMF_VARS.fd"
             chmod u+w "$state_dir/OVMF_VARS.fd"
           fi
           # a 2 GB 64-bit BAR window by default, PUREDARWIN_VM_MMIO64_MB=33554432 puts the BARs above 16 TiB
           firmware_args=(
             -fw_cfg "name=opt/ovmf/X-PciMmio64Mb,string=''${PUREDARWIN_VM_MMIO64_MB:-2048}"
-            -drive "if=pflash,format=raw,readonly=on,file=${pkgs.OVMF.fd}/FV/OVMF_CODE.fd"
+            -drive "if=pflash,format=raw,readonly=on,file=${x86Pkgs.OVMF.fd}/FV/OVMF_CODE.fd"
             -drive "if=pflash,format=raw,file=$state_dir/OVMF_VARS.fd"
           )
           ''}
