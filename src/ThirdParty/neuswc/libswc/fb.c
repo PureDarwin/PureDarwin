@@ -440,8 +440,8 @@ gpu_renderer(void)
 		}
 		// the frame is copied into the display's framebuffer, the minimal render-elsewhere model
 		gpu.direct_tried = true;
-	gpu.flip_renderer_failed = false;
-	gpu.flip_busy_streak = 0;
+		gpu.flip_renderer_failed = false;
+		gpu.flip_busy_streak = 0;
 		fprintf(stderr, "neuswc: compositing with GL on %s, read back into the framebuffer\n",
 		        wld_gl_renderer_name(renderer));
 		return renderer;
@@ -455,8 +455,8 @@ gpu_renderer(void)
 		fprintf(stderr, "neuswc: no GPU driver (no /dev/dri, no GPU scanout), compositing on the CPU\n");
 		return NULL;
 	}
-	// nvidia 580 has no mesa gl driver, try direct pdnvgl first then zink over venus-vtest
-	if (access("/dev/nvidiactl", F_OK) == 0) {
+	// The control node can exist even when RM did not attach to any GPU.
+	if (access("/dev/nvidiactl", F_OK) == 0 && access("/dev/nvidia0", F_OK) == 0) {
 		if (access("/var/run/pdnvgl.sock", F_OK) == 0 ||
 		    access("/System/Library/LaunchDaemons/org.puredarwin.pdnvgl.plist", F_OK) == 0) {
 			fprintf(stderr, "neuswc: NVIDIA 580 detected, starting direct GL via pdnvgl\n");

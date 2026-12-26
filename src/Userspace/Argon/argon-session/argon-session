@@ -83,6 +83,9 @@ while [ -x /usr/bin/Xwayland ] && [ -z "$DISPLAY" ] && [ "$attempt" -lt 10 ]; do
     done
 done
 
+# Apply the image's client graphics settings in this GUI domain once Wayland is ready.
+[ -r /etc/argon-client.env ] && . /etc/argon-client.env
+
 # the install drive and ISO carry this file. Nobody has an account there yet and writing disks takes root, so they
 # open the installer in this root session without a login. Only root can make a file in /, and pdinstall leaves it off
 # the system it installs, which asks for its accounts as always

@@ -441,6 +441,62 @@ open(p, "w").write(s.replace("#elif defined(_WIN32)", darwin, 1))
                      '#if defined(HAVE_LIBDRM) && (DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE)'
     substituteInPlace src/gallium/drivers/zink/zink_resource.c \
       --replace-fail '#if !defined(__APPLE__)' '#if !defined(__APPLE__) || defined(HAVE_LIBDRM)'
+    # A vtest Vulkan device has no DRM render node. Use fd-less Zink for Wayland
+    # clients and honor explicit Zink requests on the surfaceless platform (CGL).
+    substituteInPlace src/egl/drivers/dri2/egl_dri2.h \
+      --replace-fail 'dri2_detect_swrast_kopper(_EGLDisplay *disp);' \
+                     'dri2_detect_swrast_kopper(_EGLDisplay *disp);
+    bool dri2_zink_uses_vtest(_EGLDisplay *disp);'
+    substituteInPlace src/egl/drivers/dri2/egl_dri2.c \
+      --replace-fail 'void
+    dri2_detect_swrast_kopper(_EGLDisplay *disp)' 'bool
+    dri2_zink_uses_vtest(_EGLDisplay *disp)
+    {
+       static const struct debug_control vn_options[] = {
+          { "vtest", 1 },
+          { NULL, 0 },
+       };
+       const char *driver = debug_get_option("GALLIUM_DRIVER", NULL);
+       const char *override = debug_get_option("MESA_LOADER_DRIVER_OVERRIDE", NULL);
+
+       if (disp->Options.ForceSoftware || _eglHasAttrib(disp, EGL_DEVICE_EXT))
+          return false;
+       if (override || driver) {
+          if (strcmp(override ? override : driver, "zink") != 0)
+             return false;
+       } else if (disp->Platform != _EGL_PLATFORM_WAYLAND) {
+          return false;
+       }
+
+       return parse_debug_string(debug_get_option("VN_DEBUG", NULL), vn_options) & 1;
+    }
+
+    void
+    dri2_detect_swrast_kopper(_EGLDisplay *disp)'
+    substituteInPlace src/egl/drivers/dri2/platform_surfaceless.c \
+      --replace-fail '   driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                                disp->Options.Zink);' \
+                     '   if (dri2_zink_uses_vtest(disp)) {
+          disp->Options.Zink = EGL_TRUE;
+          driver_loaded = surfaceless_probe_device_sw(disp);
+       } else {
+          driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                                   disp->Options.Zink);
+       }'
+    substituteInPlace src/egl/drivers/dri2/platform_wayland.c \
+      --replace-fail '   if (!dri2_setup_device(disp, disp->Options.ForceSoftware)) {' \
+                     '   if (!dri2_setup_device(disp, disp->Options.ForceSoftware ||
+                                             dri2_zink_uses_vtest(disp))) {' \
+      --replace-fail 'dri2_initialize_wayland(_EGLDisplay *disp)
+    {
+       if (disp->Options.ForceSoftware)' 'dri2_initialize_wayland(_EGLDisplay *disp)
+    {
+       if (dri2_zink_uses_vtest(disp)) {
+          disp->Options.Zink = EGL_TRUE;
+          return dri2_initialize_wayland_swrast(disp);
+       }
+       if (disp->Options.ForceSoftware)'
+
     # with no DRM device zink takes the first device the loader lists and drops it when that is a CPU one,
     # so a lavapipe listed before venus would turn zink off. take the first non-CPU device instead
     substituteInPlace src/gallium/drivers/zink/zink_screen.c \

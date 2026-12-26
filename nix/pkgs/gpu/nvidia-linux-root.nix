@@ -48,9 +48,19 @@ let
   libraryPath = lib.concatMapStringsSep ":" (name: "${linuxLib}/${name}") (lib.attrNames libraries);
   linuxEnv = "LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:${nv}:${libraryPath}";
   vkenv = "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json ${linuxEnv}";
+  waitForGpu = ''
+    while [ ! -c /dev/nvidiactl ] || [ ! -c /dev/nvidia0 ]; do
+      sleep 1
+    done
+  '';
   wrap = name: env: prog: ''
     cat > $out/usr/local/bin/${name} <<EOF
     #!/bin/sh
+    ${lib.optionalString (name == "pdnvgl" || name == "pdnvdec") ''
+    if [ "\$1" = --daemon ]; then
+      ${waitForGpu}
+    fi
+    ''}
     ${env} exec /usr/bin/elftrans ${prog} "\$@"
     EOF
     chmod 755 $out/usr/local/bin/${name}
@@ -100,15 +110,45 @@ runCommand "puredarwin-nvidia-linux-root" {
   # The first client opens Vulkan. Wait for PDNVLoader before publishing the socket.
   cat > $out/usr/local/bin/virgl_test_server <<EOF
   #!/bin/sh
-  while [ ! -c /dev/nvidiactl ] || [ ! -c /dev/nvidia0 ]; do
-      sleep 1
-  done
+  ${waitForGpu}
   umask 111
   # NVIDIA's Linux ICD can advertise dma-buf export even though PDNVLoader does
   # not provide its export ioctl. vtest can map a shared file imported by Vulkan.
   ${vkenv} VKR_DEBUG=shm exec /usr/bin/elftrans ${linuxBin}/virgl_test_server "\$@"
   EOF
   chmod 755 $out/usr/local/bin/virgl_test_server
+
+  mkdir -p $out/etc
+  cat > $out/etc/argon-client.env <<'EOF'
+  # Sourced after neuswc starts, then again in the logged-in user's session.
+  venus_icd=/usr/share/vulkan/icd.d/virtio_icd.x86_64.json
+  venus_gpu_ready() {
+      [ -c /dev/nvidiactl ] && [ -c /dev/nvidia0 ]
+  }
+  if [ -r "$venus_icd" ] && venus_gpu_ready; then
+      # On a GPU claimed by PDNVLoader, allow vtest time to publish its socket.
+      venus_attempt=0
+      while [ -n "''${compositor:-}" ] && kill -0 "$compositor" 2>/dev/null &&
+            [ "$venus_attempt" -lt 20 ] && [ ! -S /tmp/.virgl_test ]; do
+          venus_attempt=$((venus_attempt + 1))
+          sleep 1
+      done
+      if venus_gpu_ready && [ -S /tmp/.virgl_test ]; then
+          export VN_DEBUG=vtest VK_DRIVER_FILES="$venus_icd"
+          # vtest presents through shared memory on Wayland.
+          export MESA_VK_WSI_DEBUG="''${MESA_VK_WSI_DEBUG:-sw}"
+          export PD_CGL_RENDERER="''${PD_CGL_RENDERER:-zink}"
+          if [ -n "''${LAUNCHD_SOCKET:-}" ] && [ -x /bin/launchctl ]; then
+              /bin/launchctl setenv VN_DEBUG "$VN_DEBUG"
+              /bin/launchctl setenv VK_DRIVER_FILES "$VK_DRIVER_FILES"
+              /bin/launchctl setenv MESA_VK_WSI_DEBUG "$MESA_VK_WSI_DEBUG"
+              /bin/launchctl setenv PD_CGL_RENDERER "$PD_CGL_RENDERER"
+          fi
+      fi
+  fi
+  unset venus_icd venus_attempt
+  unset -f venus_gpu_ready
+  EOF
 
   # launchd starts the vtest server at boot and restarts it if it dies, so the desktop finds Venus without a
   # manual start

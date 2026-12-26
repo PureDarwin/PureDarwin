@@ -783,6 +783,38 @@ static int find_driver_manifest(char *path, size_t size, const char *name) {
   }
   return 0;
 }
+
+static int has_option(const char *options, const char *option, const char *separators) {
+  size_t length = strlen(option);
+
+  while (options && *options) {
+    options += strspn(options, separators);
+    size_t n = strcspn(options, separators);
+    if (n == length && strncmp(options, option, n) == 0)
+      return 1;
+    options += n;
+  }
+  return 0;
+}
+
+static int has_venus_manifest(const char *drivers) {
+  while (drivers && *drivers) {
+    size_t n = strcspn(drivers, ":");
+    const char *name = drivers;
+
+    for (size_t i = 0; i < n; i++)
+      if (drivers[i] == '/')
+        name = drivers + i + 1;
+    if ((size_t)(drivers + n - name) >= 16 &&
+        strncmp(name, "virtio_icd.", 11) == 0 &&
+        strncmp(drivers + n - 5, ".json", 5) == 0)
+      return 1;
+    drivers += n;
+    if (*drivers == ':')
+      drivers++;
+  }
+  return 0;
+}
 #endif
 
 // When the process names no Vulkan drivers, prefer host DRM drivers in compatibility environments.
@@ -797,6 +829,7 @@ static void choose_drivers(void) {
     { "freedreno_icd.arm64.json", 0 },
   };
   static const char software[] = "lvp_icd.arm64.json";
+  static const char virtio[] = "virtio_icd.arm64.json";
 #else
   static const struct { const char *name; unsigned vendor; } hardware[] = {
     { "radeon_icd.x86_64.json", 0x1002 },
@@ -805,15 +838,27 @@ static void choose_drivers(void) {
     { "nouveau_icd.x86_64.json", 0x10de },
   };
   static const char software[] = "lvp_icd.x86_64.json";
+  static const char virtio[] = "virtio_icd.x86_64.json";
 #endif
   char list[1024] = "", path[256], version[256] = "", devs[1024] = "";
   size_t len = sizeof(version), n = 0;
   int dri_major = 0, venus = 0, have_devs = 0;
   size_t dri_len = sizeof(dri_major);
   int host_drm;
+  const char *drivers = getenv("VK_DRIVER_FILES");
+  if (!drivers)
+    drivers = getenv("VK_ICD_FILENAMES");
+  const char *extra = getenv("VK_ADD_DRIVER_FILES");
+  const int vtest = has_option(getenv("VN_DEBUG"), "vtest", ", ");
 
-  if (getenv("VK_DRIVER_FILES") || getenv("VK_ICD_FILENAMES") || getenv("VK_ADD_DRIVER_FILES") || getenv("AIRJITD_VK_ICD"))
+  if (vtest || has_venus_manifest(drivers) || (!drivers && has_venus_manifest(extra)))
+    setenv("MESA_VK_WSI_DEBUG", "sw", 0);
+  if (drivers || extra || getenv("AIRJITD_VK_ICD"))
     return;
+  if (vtest && find_driver_manifest(path, sizeof path, virtio)) {
+    setenv("VK_DRIVER_FILES", path, 0);
+    return;
+  }
   host_drm = (sysctlbyname("kern.pd_dri.major", &dri_major, &dri_len, 0, 0) == 0 && dri_major > 0) ||
              (sysctlbyname("kern.version", version, &len, 0, 0) == 0 && strstr(version, "pdlinux") != 0);
 #define ADD(name) do { \
@@ -832,9 +877,9 @@ static void choose_drivers(void) {
     }
   }
   if (!host_drm) {
-    venus = find_driver_manifest(path, sizeof path, "virtio_icd.x86_64.json");
+    venus = find_driver_manifest(path, sizeof path, virtio);
     if (venus)
-      ADD("virtio_icd.x86_64.json");
+      ADD(virtio);
   }
   for (unsigned i = 0; i < sizeof hardware / sizeof hardware[0]; i++) {
     if (have_devs && hardware[i].vendor) {
@@ -858,10 +903,10 @@ static void choose_drivers(void) {
   ADD(software);
 #undef ADD
   if (n)
-    setenv("VK_DRIVER_FILES", list, 1);
+    setenv("VK_DRIVER_FILES", list, 0);
   // venus has no DRI3 or dma-buf: its frames go through the window system's software path
-  if (venus && !getenv("MESA_VK_WSI_DEBUG"))
-    setenv("MESA_VK_WSI_DEBUG", "sw", 1);
+  if (venus)
+    setenv("MESA_VK_WSI_DEBUG", "sw", 0);
 #endif
 }
 
