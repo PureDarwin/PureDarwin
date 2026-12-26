@@ -1,4 +1,4 @@
-# nvidia-linux-root-closure.nix - every package whose store paths nvidia-linux-root copies into the image
+# nvidia-linux-root-closure.nix - every package in the NVIDIA Linux runtime's store closure
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 #
 # Taken from the built root's closure (nix path-info -r, 2026-12-05), so each becomes a licence component and
