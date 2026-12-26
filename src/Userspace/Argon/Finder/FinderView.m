@@ -30,7 +30,7 @@
 #define ROW_H 22
 #define LINE_SCROLL 24
 // the sidebar starts below the traffic lights, which sit over it
-#define SIDE_TOP 40
+#define SIDE_TOP 56
 // section headers and row icons start under the close button, AppKit puts it 20 in on a 52 high band
 #define SIDE_INSET 20
 
