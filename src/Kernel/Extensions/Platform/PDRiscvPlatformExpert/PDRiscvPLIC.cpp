@@ -9,6 +9,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
+#include <libkern/OSAtomic.h>
 #include <libkern/c++/OSData.h>
 #include <riscv/machine_routines.h>
 
@@ -414,6 +415,8 @@ PDRiscvPLIC::handleInterrupt(void * /*refCon*/, IOService * /*nub*/, int source)
 			IOInterruptVector *vector = &vectors[id];
 
 			vector->interruptActive = 1;
+			// pairs with the barrier in disableInterrupt, so one hart sees the other's store
+			OSMemoryBarrier();
 			if (!vector->interruptDisabledSoft && vector->interruptRegistered) {
 				vector->handler(vector->target, vector->refCon,
 				    vector->nub, vector->source);
