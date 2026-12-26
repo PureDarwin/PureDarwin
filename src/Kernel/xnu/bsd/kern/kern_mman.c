@@ -614,6 +614,22 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 		return EPERM;
 	}
 
+	if (flags & MAP_FIXED) {
+		/*
+		 * mmap(MAP_FIXED) will replace any existing mappings in the
+		 * specified range, if the new mapping is successful.
+		 * If we just deallocate the specified address range here,
+		 * another thread might jump in and allocate memory in that
+		 * range before we get a chance to establish the new mapping,
+		 * and we won't have a chance to restore the old mappings.
+		 * So we use VM_FLAGS_OVERWRITE to let Mach VM know that it
+		 * has to deallocate the existing mappings and establish the
+		 * new ones atomically.
+		 */
+		vmk_flags.vmf_fixed = true;
+		vmk_flags.vmf_overwrite = true;
+	}
+
 	if (flags & MAP_ANON) {
 		maxprot = VM_PROT_ALL;
 #if CONFIG_MACF
@@ -651,8 +667,8 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 			 * the full set of VM flags are passed, which is
 			 * problematic for FIXED/ANYWHERE.
 			 *
-			 * The block handling MAP_FIXED below will do the same
-			 * thing again which is fine because it's idempotent.
+			 * Preserve the placement flags set above when replacing
+			 * the VM flags for the anonymous mapping.
 			 */
 			if (flags & MAP_FIXED) {
 				vm_flags |= VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE;
@@ -880,22 +896,6 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 		}
 		error = 0;
 		goto bad;
-	}
-
-	if (flags & MAP_FIXED) {
-		/*
-		 * mmap(MAP_FIXED) will replace any existing mappings in the
-		 * specified range, if the new mapping is successful.
-		 * If we just deallocate the specified address range here,
-		 * another thread might jump in and allocate memory in that
-		 * range before we get a chance to establish the new mapping,
-		 * and we won't have a chance to restore the old mappings.
-		 * So we use VM_FLAGS_OVERWRITE to let Mach VM know that it
-		 * has to deallocate the existing mappings and establish the
-		 * new ones atomically.
-		 */
-		vmk_flags.vmf_fixed = true;
-		vmk_flags.vmf_overwrite = true;
 	}
 
 	if (flags & MAP_NOCACHE) {
