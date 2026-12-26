@@ -197,8 +197,7 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
   siglongjmp(g->jmp, 1);
 }
 
-// blocks handed back (a window's swapchain images, which go with every resize): the arena below the heap is a bump
-// allocator, and without these a window resized a few times used up its 64 MB
+// Reuse the blocks returned by retired swapchains when windows resize.
 #define RELEASED_MAX 32
 static struct {
   uint32_t off;
@@ -211,13 +210,20 @@ uint32_t pdmtl_try_alloc(size_t len) {
   size_t off = (arena_top + 255) & ~(size_t)255;
   unsigned best = nreleased;
 
-  // the smallest released block that holds len, whole
+  // Use the smallest released block that holds len.
   for (unsigned i = 0; i < nreleased; i++)
     if (released[i].len >= len && (best == nreleased || released[i].len < released[best].len))
       best = i;
   if (best < nreleased) {
     off = released[best].off;
-    released[best] = released[--nreleased];
+    size_t block_end = off + released[best].len;
+    size_t remainder = (off + len + 255) & ~(size_t)255;
+    if (remainder < block_end) {
+      released[best].off = (uint32_t)remainder;
+      released[best].len = block_end - remainder;
+    } else {
+      released[best] = released[--nreleased];
+    }
   } else if (arena && off <= arena_size && len <= arena_size - off && off <= UINT32_MAX)
     arena_top = off + len;
   else
@@ -230,7 +236,22 @@ void pdmtl_release(uint32_t off, size_t len) {
   if (!off || !len)
     return;
   pthread_mutex_lock(&arena_lock);
-  if (nreleased < RELEASED_MAX) {
+  for (unsigned i = 0; i < nreleased;) {
+    if ((size_t)off + len == released[i].off) {
+      len += released[i].len;
+    } else if ((size_t)released[i].off + released[i].len == off) {
+      off = released[i].off;
+      len += released[i].len;
+    } else {
+      i++;
+      continue;
+    }
+    released[i] = released[--nreleased];
+    i = 0;
+  }
+  if ((size_t)off + len == arena_top) {
+    arena_top = off;
+  } else if (nreleased < RELEASED_MAX) {
     released[nreleased].off = off, released[nreleased].len = len;
     nreleased++;
   } else {
