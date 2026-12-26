@@ -90,6 +90,7 @@ let
     inherit icuCoreBuild libcxxabiDylibBuild libcxxDylibBuild libobjcBuild;
     inherit nativeLd foundationSource coreFoundationBuild iokitCFStaticBuild iokitBuild;
     inherit launchdBuild launchctlBuild userlandBuild libiconvBuild ncursesBuild zshBuild;
+    inherit (s) mkSystemConfigurationBuild securitySource symptomReporterBuild;
     xnuLoaderRiscv64 = xnu-loader.packages.${system}.kernel-riscv64 or null;
     kcTools = kc-tools.packages.${system}.default;
   };
