@@ -255,9 +255,64 @@ trim_region(pixman_region32_t *region, struct wld_buffer *buffer)
 }
 
 static void
+surface_sync_buffer_dirty(struct surface *surface, struct wld_buffer *buffer,
+                          bool attached_new, pixman_region32_t *damage)
+{
+	bool has_damage = pixman_region32_not_empty(damage);
+
+	if (!buffer) {
+		return;
+	}
+
+	if (has_damage) {
+		surface->commit_seq++;
+		size_t slot = surface->commit_seq % SURFACE_DAMAGE_HIST;
+		surface->dirty_hist[slot].seq = surface->commit_seq;
+		surface->dirty_hist[slot].full = false;
+		pixman_region32_copy(&surface->dirty_hist[slot].region, damage);
+	}
+
+	if (buffer->surface_id != surface->id) {
+		buffer->surface_id = surface->id;
+		buffer->surface_seq = surface->commit_seq;
+		if (has_damage || attached_new) {
+			wld_buffer_mark_dirty(buffer, NULL);
+		}
+		return;
+	}
+
+	if (!has_damage && !attached_new) {
+		return;
+	}
+
+	uint64_t prev_seq = buffer->surface_seq;
+	if (prev_seq + SURFACE_DAMAGE_HIST < surface->commit_seq) {
+		wld_buffer_mark_dirty(buffer, NULL);
+	} else {
+		for (uint64_t seq = prev_seq + 1; seq <= surface->commit_seq; seq++) {
+			size_t slot = seq % SURFACE_DAMAGE_HIST;
+			if (surface->dirty_hist[slot].seq != seq ||
+			    surface->dirty_hist[slot].full) {
+				wld_buffer_mark_dirty(buffer, NULL);
+				break;
+			}
+			wld_buffer_mark_dirty(buffer, &surface->dirty_hist[slot].region);
+		}
+	}
+	buffer->surface_seq = surface->commit_seq;
+}
+
+static void
 surface_apply_pending(struct surface *surface, bool flush_children)
 {
 	struct wld_buffer *buffer;
+	struct wld_buffer *prev_buffer = surface->state.buffer;
+	pixman_region32_t commit_damage;
+
+	pixman_region32_init(&commit_damage);
+	if (surface->pending.commit & SURFACE_COMMIT_DAMAGE) {
+		pixman_region32_copy(&commit_damage, &surface->pending.state.damage);
+	}
 
 	/* Attach */
 	if (surface->pending.commit & SURFACE_COMMIT_ATTACH) {
@@ -307,6 +362,10 @@ surface_apply_pending(struct surface *surface, bool flush_children)
 
 	trim_region(&surface->state.damage, buffer);
 	trim_region(&surface->state.opaque, buffer);
+	trim_region(&commit_damage, buffer);
+	surface_sync_buffer_dirty(surface, buffer, buffer != prev_buffer,
+	                          &commit_damage);
+	pixman_region32_fini(&commit_damage);
 
 	if (surface->view) {
 		if (surface->pending.commit & SURFACE_COMMIT_ATTACH) {
@@ -407,6 +466,9 @@ surface_destroy(struct wl_resource *resource)
 		wl_buffer_send_release(surface->state.buffer_resource);
 	state_finalize(&surface->state);
 	state_finalize(&surface->pending.state);
+	for (size_t i = 0; i < SURFACE_DAMAGE_HIST; i++) {
+		pixman_region32_fini(&surface->dirty_hist[i].region);
+	}
 
 	if (surface->view) {
 		wl_list_remove(&surface->view_handler.link);
@@ -461,6 +523,15 @@ surface_new(struct wl_client *client, uint32_t version, uint32_t id)
 
 	state_initialize(&surface->state);
 	state_initialize(&surface->pending.state);
+
+	static uint64_t next_surface_id = 0;
+	surface->id = ++next_surface_id;
+	surface->commit_seq = 0;
+	for (size_t i = 0; i < SURFACE_DAMAGE_HIST; i++) {
+		surface->dirty_hist[i].seq = 0;
+		surface->dirty_hist[i].full = false;
+		pixman_region32_init(&surface->dirty_hist[i].region);
+	}
 
 	return surface;
 

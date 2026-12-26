@@ -40,6 +40,29 @@ buffer_initialize(struct buffer *buffer,
 	buffer->exporters = NULL;
 	buffer->destructors = NULL;
 	pixman_region32_init_rect(&buffer->base.damage, 0, 0, width, height);
+	buffer->base.dirty_seq = 1;
+	buffer->base.dirty_full = true;
+	pixman_region32_init(&buffer->base.dirty_region);
+	buffer->base.surface_id = 0;
+	buffer->base.surface_seq = 0;
+}
+
+EXPORT
+void
+wld_buffer_mark_dirty(struct wld_buffer *base, const pixman_region32_t *damage)
+{
+	if (!base)
+		return;
+	if (!damage) {
+		base->dirty_full = true;
+		pixman_region32_clear(&base->dirty_region);
+	} else if (!base->dirty_full) {
+		pixman_region32_union(&base->dirty_region, &base->dirty_region,
+		                      (pixman_region32_t *)damage);
+		pixman_region32_intersect_rect(&base->dirty_region, &base->dirty_region,
+		                               0, 0, base->width, base->height);
+	}
+	++base->dirty_seq;
 }
 
 EXPORT
@@ -123,6 +146,7 @@ wld_buffer_unreference(struct wld_buffer *base)
 		return;
 
 	pixman_region32_fini(&buffer->base.damage);
+	pixman_region32_fini(&buffer->base.dirty_region);
 
 	for (destructor = buffer->destructors; destructor; destructor = next) {
 		next = destructor->next;

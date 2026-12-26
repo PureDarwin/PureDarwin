@@ -170,6 +170,11 @@ struct wld_buffer {
 	enum wld_format format;
 	pixman_region32_t damage;
 	void *map;
+	uint64_t dirty_seq;
+	bool dirty_full;
+	pixman_region32_t dirty_region;
+	uint64_t surface_id;
+	uint64_t surface_seq;
 };
 
 bool wld_map(struct wld_buffer *buffer);
@@ -183,6 +188,9 @@ void wld_buffer_add_exporter(struct wld_buffer *buffer,
 
 void wld_buffer_add_destructor(struct wld_buffer *buffer,
                                struct wld_destructor *destructor);
+
+void wld_buffer_mark_dirty(struct wld_buffer *buffer,
+                           const pixman_region32_t *damage);
 
 /**
  * Increase the reference count of a buffer.

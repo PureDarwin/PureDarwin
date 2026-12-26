@@ -858,7 +858,7 @@ PDDRMPresenter::flip(OSObject *target, void *reference, IOExternalMethodArgument
 		if (++sRefused <= 5 || sRefused % 1000 == 0)
 			IOLog("PDDRMFramebuffer: flip to buffer %llu refused with %d, number %llu\n",
 				args->scalarInput[0], error, sRefused);
-		return kIOReturnError;
+		return error == -EBUSY ? kIOReturnBusy : kIOReturnError;
 	}
 	// a panic draws into the buffer this flip put on screen
 	((PDDRMPresenter *)target)->fFramebuffer->panicConsoleShow((int)args->scalarInput[0]);
@@ -956,7 +956,7 @@ PDDRMPresenter::cursorImage(OSObject *target, void *reference, IOExternalMethodA
 IOReturn
 PDDRMPresenter::cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args)
 {
-	if (pd_drm_fb->cursor_move == NULL)
+	if (pd_drm_fb->cursor_move == NULL || pd_drm_console_back)
 		return kIOReturnUnsupported;
 	int64_t x = (int64_t)args->scalarInput[0], y = (int64_t)args->scalarInput[1];
 	if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX)

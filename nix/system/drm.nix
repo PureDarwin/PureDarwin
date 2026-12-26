@@ -137,6 +137,7 @@ let
   };
   # nvidia-drm from NVIDIA's 580 package over PDNVLoader's modeset core, for the cards the blob drives
   drmNvidiaBuild = mkDrmKext [ "PDDRMnvidia" ] {
+    src = drmKextSourceWith [ "PDDRMnvidia" ] [ "PDNVLoader" ];
     pname = "puredarwin-drm-nvidia";
     buildTargets = [ "PDDRMnvidia.kext" ];
     enableUserspace = false;

@@ -20,7 +20,7 @@
 #define NVGL_SHM_SIZE (64u * 1024u * 1024u)
 #define NVGL_UPLOAD_BASE (32u * 1024u * 1024u)
 #define NVGL_MAX_TARGETS 4
-#define NVGL_MAX_UPLOADS 16
+#define NVGL_MAX_UPLOADS 64
 
 struct nvgl_target {
 	struct wld_buffer *buffer;
@@ -32,7 +32,9 @@ struct nvgl_upload {
 	struct wld_buffer *buffer;
 	uint32_t tex_id;
 	uint32_t width, height;
+	uint64_t dirty_seq;
 	uint64_t used;
+	bool valid;
 };
 
 struct nvgl_renderer {
@@ -156,13 +158,16 @@ static size_t shm_alloc(struct nvgl_renderer *r, size_t bytes)
 static uint32_t upload_buffer(struct nvgl_renderer *r, struct wld_buffer *src,
                               const pixman_box32_t *boxes, int count)
 {
-	if (!src || !wld_map(src)) return 0;
-	struct nvgl_upload *slot = NULL;
+	if (!src) return 0;
+	(void)boxes; (void)count;
+	struct nvgl_upload *slot = NULL, *free_slot = NULL, *lru_slot = &r->uploads[0];
 	for (int i = 0; i < NVGL_MAX_UPLOADS; i++) {
 		if (r->uploads[i].buffer == src) { slot = &r->uploads[i]; break; }
-		if (!slot || r->uploads[i].used < slot->used) slot = &r->uploads[i];
+		if (!r->uploads[i].buffer && !free_slot) free_slot = &r->uploads[i];
+		if (r->uploads[i].used < lru_slot->used) lru_slot = &r->uploads[i];
 	}
-	bool full = (slot->buffer != src || slot->width != src->width || slot->height != src->height);
+	if (!slot)
+		slot = free_slot ? free_slot : lru_slot;
 	if (slot->buffer != src) {
 		if (slot->buffer) {
 			struct pdnvgl_cmd_destroy_tex *d = cmd_alloc(r, PDNVGL_CMD_DESTROY_TEX, sizeof(*d));
@@ -172,12 +177,20 @@ static uint32_t upload_buffer(struct nvgl_renderer *r, struct wld_buffer *src,
 		wld_buffer_reference(src);
 		slot->buffer = src;
 		slot->tex_id = ++r->next_tex_id;
+		slot->width = 0;
+		slot->height = 0;
+		slot->dirty_seq = 0;
+		slot->valid = false;
 	}
 	slot->used = ++r->upload_serial;
-	slot->width = src->width;
-	slot->height = src->height;
 
-	if (full || !boxes || count <= 0) {
+	bool alloc = (!slot->valid || slot->width != src->width || slot->height != src->height);
+	if (!alloc && slot->dirty_seq == src->dirty_seq)
+		return slot->tex_id;
+
+	if (!wld_map(src)) return 0;
+
+	if (alloc || src->dirty_full) {
 		size_t pitch = (size_t)src->width * 4;
 		size_t sz = pitch * src->height;
 		size_t off = shm_alloc(r, sz);
@@ -190,14 +203,25 @@ static uint32_t upload_buffer(struct nvgl_renderer *r, struct wld_buffer *src,
 			u->width = src->width; u->height = src->height;
 			u->pitch = (uint32_t)pitch; u->shm_offset = (uint32_t)off;
 			u->x = 0; u->y = 0; u->w = (int32_t)src->width; u->h = (int32_t)src->height;
-			u->full_alloc = 1;
+			u->full_alloc = alloc ? 1 : 0;
 		}
-	} else {
-		for (int i = 0; i < count; i++) {
-			int x1 = boxes[i].x1 < 0 ? 0 : boxes[i].x1;
-			int y1 = boxes[i].y1 < 0 ? 0 : boxes[i].y1;
-			int x2 = boxes[i].x2 > (int)src->width ? (int)src->width : boxes[i].x2;
-			int y2 = boxes[i].y2 > (int)src->height ? (int)src->height : boxes[i].y2;
+		slot->width = src->width;
+		slot->height = src->height;
+		slot->valid = true;
+	} else if (pixman_region32_not_empty(&src->dirty_region)) {
+		int dcount = 0;
+		pixman_box32_t *dboxes = pixman_region32_rectangles(&src->dirty_region, &dcount);
+		pixman_box32_t fallback;
+		if (dcount > 64) {
+			fallback = *pixman_region32_extents(&src->dirty_region);
+			dboxes = &fallback;
+			dcount = 1;
+		}
+		for (int i = 0; i < dcount; i++) {
+			int x1 = dboxes[i].x1 < 0 ? 0 : dboxes[i].x1;
+			int y1 = dboxes[i].y1 < 0 ? 0 : dboxes[i].y1;
+			int x2 = dboxes[i].x2 > (int)src->width ? (int)src->width : dboxes[i].x2;
+			int y2 = dboxes[i].y2 > (int)src->height ? (int)src->height : dboxes[i].y2;
 			if (x2 <= x1 || y2 <= y1) continue;
 			size_t row = (size_t)(x2 - x1) * 4;
 			size_t sz = row * (size_t)(y2 - y1);
@@ -216,6 +240,9 @@ static uint32_t upload_buffer(struct nvgl_renderer *r, struct wld_buffer *src,
 			}
 		}
 	}
+	src->dirty_full = false;
+	pixman_region32_clear(&src->dirty_region);
+	slot->dirty_seq = src->dirty_seq;
 	wld_unmap(src);
 	return slot->tex_id;
 }
