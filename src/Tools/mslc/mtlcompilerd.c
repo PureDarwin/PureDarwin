@@ -3,6 +3,7 @@
 // process asks, this daemon does the exec). It keeps the metallibs it builds and the logs of sources that failed, one
 // directory per mslc build, so a source is compiled once per compiler whatever the outcome
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
 #include <mach/mach.h>
@@ -41,6 +42,8 @@ static int slurp(const char *path, uint8_t **data, size_t *length) {
     int fd = open(path, O_RDONLY);
     size_t done = 0;
 
+    *data = NULL;
+    *length = 0;
     if (fd < 0)
         return -1;
     if (fstat(fd, &st) || st.st_size <= 0 || !(*data = malloc((size_t)st.st_size))) {
@@ -49,16 +52,19 @@ static int slurp(const char *path, uint8_t **data, size_t *length) {
     }
     while (done < (size_t)st.st_size) {
         ssize_t n = read(fd, *data + done, (size_t)st.st_size - done);
+        if (n < 0 && errno == EINTR)
+            continue;
         if (n <= 0)
             break;
         done += (size_t)n;
     }
     close(fd);
-    *length = done;
     if (done != (size_t)st.st_size) {
         free(*data);
+        *data = NULL;
         return -1;
     }
+    *length = done;
     return 0;
 }
 
@@ -108,8 +114,12 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
     free(all);
 
     snprintf(path, sizeof(path), "%s/%s.metallib", cache, key);
-    if (slurp(path, out, out_length) == 0)
-        return KERN_SUCCESS;
+    if (slurp(path, out, out_length) == 0) {
+        if (mtlcompilerd_valid_library(*out, *out_length))
+            return KERN_SUCCESS;
+        free(*out);
+        unlink(path);
+    }
     // this mslc failed on it before: the same messages, no new compile
     snprintf(failed, sizeof(failed), "%s/%s.failed", cache, key);
     if (slurp(failed, out, out_length) == 0)
@@ -137,15 +147,24 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
     posix_spawn_file_actions_destroy(&fa);
     *out = NULL;
     if (rc == 0) {
-        while (waitpid(pid, &status, 0) < 0)
-            ;
-        if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && slurp(lib, out, out_length) == 0) {
-            char part[560];
+        pid_t waited;
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            if (slurp(lib, out, out_length) == 0 &&
+                mtlcompilerd_valid_library(*out, *out_length)) {
+                char part[560];
 
-            snprintf(part, sizeof(part), "%s.%d", path, (int)getpid());
-            ok = 1;
-            if (spit(part, *out, *out_length) == 0 && rename(part, path) != 0)
-                unlink(part);
+                snprintf(part, sizeof(part), "%s.%d", path, (int)getpid());
+                ok = 1;
+                if (spit(part, *out, *out_length) != 0 || rename(part, path) != 0)
+                    unlink(part);
+            } else {
+                free(*out);
+                *out = (uint8_t *)strdup("mtlcompilerd: mslc wrote an incomplete or invalid metallib");
+                *out_length = *out ? strlen((char *)*out) : 0;
+            }
         } else if (slurp(errs, out, out_length) != 0) {
             char text[64];
 
@@ -180,26 +199,26 @@ static kern_return_t compile(const uint8_t *source, size_t source_length, const 
 
 static void reply(const mach_msg_header_t *req, kern_return_t result, uint8_t *data, size_t length) {
     struct mtlcompilerd_reply rep;
-    vm_address_t copy = 0;
 
     memset(&rep, 0, sizeof(rep));
     rep.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
-    rep.head.msgh_size = sizeof(rep) - sizeof(rep.trailer);
+    rep.head.msgh_size = offsetof(struct mtlcompilerd_reply, trailer);
     rep.head.msgh_remote_port = req->msgh_remote_port;
     rep.head.msgh_id = MTLCOMPILERD_COMPILE + 100;
     rep.body.msgh_descriptor_count = 1;
     rep.data.type = MACH_MSG_OOL_DESCRIPTOR;
-    rep.data.copy = MACH_MSG_VIRTUAL_COPY;
-    rep.result = result;
-    if (length && vm_allocate(mach_task_self(), &copy, length, VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
-        memcpy((void *)copy, data, length);
-        rep.data.address = (void *)copy;
-        rep.data.size = (mach_msg_size_t)length;
-        rep.data.deallocate = TRUE;
+    rep.data.copy = MACH_MSG_PHYSICAL_COPY;
+    if (length > UINT32_MAX || (result == KERN_SUCCESS && (!data || !length))) {
+        result = KERN_RESOURCE_SHORTAGE;
+        data = NULL;
+        length = 0;
     }
-    if (mach_msg(&rep.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rep.head.msgh_size, 0, MACH_PORT_NULL, 5000,
-                 MACH_PORT_NULL) != MACH_MSG_SUCCESS && copy)
-        vm_deallocate(mach_task_self(), copy, length);
+    rep.result = result;
+    rep.data.address = data;
+    rep.data.size = (mach_msg_size_t)length;
+    // The kernel copies the bytes during send. The caller still owns the file buffer.
+    (void)mach_msg(&rep.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, rep.head.msgh_size, 0, MACH_PORT_NULL,
+                   5000, MACH_PORT_NULL);
 }
 
 static void handle(struct mtlcompilerd_request *req) {
@@ -208,17 +227,17 @@ static void handle(struct mtlcompilerd_request *req) {
     const uint8_t *payload = req->payload.address;
     kern_return_t kr;
 
-    if (!(req->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count != 1 || !payload ||
+    if (req->head.msgh_size != offsetof(struct mtlcompilerd_request, trailer) ||
+        !(req->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count != 1 ||
+        req->payload.type != MACH_MSG_OOL_DESCRIPTOR || !payload ||
         (uint64_t)req->source_length + req->macros_length != req->payload.size || req->payload.size > MAX_PAYLOAD) {
-        reply(&req->head, KERN_INVALID_ARGUMENT, NULL, 0);
-        goto done;
+        mach_msg_destroy(&req->head);
+        return;
     }
     kr = compile(payload, req->source_length, payload + req->source_length, req->macros_length, &out, &out_length);
     reply(&req->head, kr, out, out_length);
     free(out);
-done:
-    if (payload)
-        vm_deallocate(mach_task_self(), (vm_address_t)payload, req->payload.size);
+    vm_deallocate(mach_task_self(), (vm_address_t)payload, req->payload.size);
 }
 
 int main(void) {

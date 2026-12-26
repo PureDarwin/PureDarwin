@@ -72,6 +72,7 @@ let
   };
 
   postUnpack = ''
+    cp ${../../../src/Tools/mslc/mtlcompilerd.h} "$sourceRoot/objc/shim/mtlcompilerd.h"
     cp -r ${darlingMetal} $sourceRoot/darling-metal
     chmod -R u+w $sourceRoot/darling-metal
     (cd $sourceRoot/darling-metal && patch -p1 < ${./darling-metal-pd.patch}) && (cd $sourceRoot/darling-metal && patch -p1 < ${./darling-metal-function-name.patch})
