@@ -7,6 +7,7 @@
  * last sync, and what has not changed since that sync must be there to the byte.
  * stale: the same on a disk whose free blocks hold bytes of deleted files.
  * race: many threads on the same few names, e2fsck judges the result.
+ * fresh: new and growing files that nobody syncs. After a crash each holds the start of its data, no zeroes.
  * below: directories moved below themselves, alone and by two renames at once (E4H_LOAD=below).
  */
 #include "ext4.h"
@@ -460,6 +461,95 @@ int model_verify(int writers)
 		}
 		for (d = 2; d >= 0; d--) vrele(dirs[d]);
 	}
+	return nbad ? 90 : 0;
+}
+
+/* ---- fresh: files without a sync, a crash may only shorten them ---- */
+#define FRESH_MAX 1500
+void fresh_writer(void *arg)
+{
+	struct wargs *w = arg;
+	struct rng r = { (unsigned)(kpi_seed * 6007 + w->id * 7907 + 1) };
+	unsigned char *b = host_malloc(MAXF, 1);
+	int *size = host_malloc(FRESH_MAX * sizeof(*size), 1);
+	int i, k, n, off;
+
+	if (nops_per_writer > FRESH_MAX) host_die("fresh: too many files");
+	host_marker("SZ", "", 0);
+	for (i = 0; i < nops_per_writer; i++) {
+		// a new file in pieces, then a few bytes more for an old one, as a log gets them
+		for (k = 0; k < 2; k++) {
+			int f = k == 0 ? i : (int)(rnd(&r) % (unsigned)(i + 1)), end;
+			unsigned uid = (unsigned)(w->id * 2000 + f + 1);
+			char name[16];
+			vnode_t vp;
+
+			snprintf(name, sizeof(name), "f%d", f);
+			end = size[f] + (k == 0 ? 1 + (int)(rnd(&r) % (i % 10 == 0 ? 300000 : 30000)) : 1 + (int)(rnd(&r) % 300));
+			if (end > MAXF) continue;
+			ru_check(k == 0 ? x_create_id(w->dir, name, 0, uid, &vp) : x_lookup(w->dir, name, &vp), "fresh open");
+			for (off = size[f]; off < end; off += n) {
+				n = 1 + (int)(rnd(&r) % 20000);
+				if (n > end - off) n = end - off;
+				for (int j = 0; j < n; j++) b[j] = pat(uid, (unsigned)(off + j), 0);
+				ru_check(x_append(vp, b, n), "fresh write");
+			}
+			size[f] = end;
+			if (rnd(&r) % 40 == 0) ru_check(x_fsync(vp), "fresh fsync");
+			// cut a file with new data in it, the rest is data still
+			if (rnd(&r) % 30 == 0) {
+				struct { int w, f, at; } cut = { w->id, f, size[f] = (int)(rnd(&r) % (unsigned)end) };
+
+				host_marker("SC", &cut, sizeof(cut));
+				ru_check(x_setsize(vp, (uint64_t)size[f]), "fresh cut");
+			}
+			vrele(vp);
+		}
+		host_usleep(rnd(&r) % 20000);
+	}
+	host_free(b); host_free(size);
+}
+// a cut zeroes the rest of its last block at once, the shorter size comes with the commit. What is appended
+// to the file in between can be on the disk already
+static int fresh_was_cut(int w, int f, int at)
+{
+	const char *name;
+	const void *data;
+	unsigned len;
+	int i;
+
+	for (i = 0; host_history(i, &name, &data, &len); i++) {
+		const int *c = data;
+		if (!strcmp(name, "SC") && c[0] == w && c[1] == f && c[2] <= at && c[2] / 4096 == at / 4096) return 1;
+	}
+	return 0;
+}
+int fresh_verify(int writers)
+{
+	unsigned char *b = host_malloc(MAXF, 1);
+	int w, f, i, got;
+
+	for (w = 0; w < writers; w++) {
+		char name[16];
+		vnode_t dir, vp;
+
+		snprintf(name, sizeof(name), "w%d", w);
+		if (x_lookup(rootvp, name, &dir)) continue;
+		for (f = 0; f < FRESH_MAX; f++) {
+			snprintf(name, sizeof(name), "f%d", f);
+			if (x_lookup(dir, name, &vp)) continue;
+			ru_check(x_read(vp, 0, b, MAXF, &got), "fresh read");
+			for (i = 0; i < got; i++) {
+				if (b[i] == pat((unsigned)(w * 2000 + f + 1), (unsigned)i, 0)) continue;
+				if (b[i] || !fresh_was_cut(w, f, i)) break;
+				while (i + 1 < got && (i + 1) % 4096 && b[i + 1] == 0) i++;
+			}
+			if (i < got) bad("w%d/%s: byte %d of %d is %s", w, name, i, got, b[i] ? "not its own" : "zero");
+			vrele(vp);
+		}
+		vrele(dir);
+	}
+	host_free(b);
 	return nbad ? 90 : 0;
 }
 

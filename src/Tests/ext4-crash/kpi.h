@@ -46,6 +46,8 @@ void ru_check(int e, const char *what);
 extern int nops_per_writer, kpi_seed, kpi_full_pct, kpi_load;
 void model_writer(void *w);       // loads.c
 void race_writer(void *w);
+void fresh_writer(void *w);
+int  fresh_verify(int writers);
 void names_writer(void *w);
 void names_result(vnode_t dir);
 extern const char *kpi_names;

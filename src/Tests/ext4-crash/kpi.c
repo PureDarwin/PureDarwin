@@ -175,7 +175,7 @@ int vnode_iterate(mount_t mp, int flags, int (*cb)(struct vnode *, void *), void
 	(void)flags;
 	host_mtx_lock(vnlock); v = allvn; host_mtx_unlock(vnlock);
 	for (; v; v = v->next)
-		if (v->mp == mp && !v->recycled && vnode_getwithvid(v, v->vid) == 0 && cb(v, arg) == VNODE_RETURNED)
+		if (v->mp == mp && !v->recycled && !v->dead && vnode_getwithvid(v, v->vid) == 0 && cb(v, arg) == VNODE_RETURNED)
 			(void)vnode_put(v);
 	return 0;
 }
@@ -733,6 +733,8 @@ static void reclaim(vnode_t v)
 {
 	struct vnop_reclaim_args r = { .a_desc = &vnop_reclaim_desc, .a_vp = v };
 	v->dying = 1;
+	// now and then a sync meets a vnode that is half gone
+	if (host_rand() % 4 == 0) host_usleep(host_rand() % 8000);
 	if (v->type == VREG) {
 		(void)x_fsync(v);
 		(void)ubc_msync(v, 0, v->size, NULL, UBC_PUSHALL | UBC_INVALIDATE | UBC_SYNC);
@@ -1490,7 +1492,12 @@ int kpi_run(int mode, int writers, int ops)
 	e = do_mount();
 	if (e) { kprintf("mount failed %d\n", e); return e; }
 	if (mode == 4) {                          // model_verify, then a clean unmount
-		i = model_verify(writers);
+		const char *first = "";
+		const void *data;
+		unsigned len;
+
+		(void)host_history(0, &first, &data, &len);
+		i = strcmp(first, "SZ") ? model_verify(writers) : fresh_verify(writers);
 		while (__atomic_load_n(&nasync, __ATOMIC_SEQ_CST))
 			host_usleep(1000);
 		e = ext4_vfsops.vfs_unmount(&themount, 0, NULL);
@@ -1525,7 +1532,7 @@ int kpi_run(int mode, int writers, int ops)
 	else {
 		void *wt[24], *pt, *st;
 		for (i = 0; i < nwriters; i++)
-			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : kpi_load == 4 ? links_writer : kpi_load == 5 || kpi_load == 10 ? model_writer : kpi_load == 6 ? race_writer : kpi_load == 8 ? names_writer : writer, &w[i]);
+			wt[i] = host_thread(kpi_load == 1 ? reuse_writer : kpi_load == 4 ? links_writer : kpi_load == 5 || kpi_load == 10 ? model_writer : kpi_load == 6 ? race_writer : kpi_load == 8 ? names_writer : kpi_load == 11 ? fresh_writer : writer, &w[i]);
 		pt = host_thread(prober, pdir);
 		st = host_thread(syncer, NULL);
 		for (i = 0; i < nwriters; i++)
