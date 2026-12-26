@@ -27,3 +27,7 @@ target_link_options(netsetup PRIVATE
 add_dependencies(netsetup libSystem_B_stub dyld)
 
 install(TARGETS netsetup DESTINATION bin COMPONENT BaseSystem)
+
+# naming interfaces goes through the IORegistry: IOKit and CoreFoundation of the SDK
+target_link_options(netsetup PRIVATE -F${PUREDARWIN_MACOSX_SDK}/System/Library/Frameworks
+    -Wl,-framework,IOKit -Wl,-framework,CoreFoundation)
