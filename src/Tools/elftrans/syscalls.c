@@ -528,34 +528,51 @@ linux_recvmsg(int fd, LinuxMsgHdr *guest, int linux_flags)
 
 // a device number as Linux code reads it. /dev/nvidiactl and /dev/nvidiaN are PDNVLoader's clone nodes:
 // the clone slot goes and their major is NVIDIA's 195, as NVIDIA's libraries check. /dev/nvidia-uvm and
-// -tools are PDNVUVM's clone nodes: the slot goes, the major stays the one /proc/devices lists
+// -tools are PDNVUVM's clone nodes: the slot goes, the major stays the one /proc/devices lists. /dev/dri/*
+// are PDDRMDri's clone nodes: the clone slot goes and the major is Linux's DRM major 226.
 static void
-linux_devnum(dev_t d, uint32_t *major_out, uint32_t *minor_out)
+linux_devnum(dev_t d, int is_rdev, uint32_t *major_out, uint32_t *minor_out)
 {
-    static int nvidia_major = -2, uvm_major = -2;
+    static int nvidia_major = -2, uvm_major = -2, dri_major = -2;
     uint32_t ma = (uint32_t)major(d), mi = (uint32_t)minor(d);
 
+    // A filesystem's st_dev is independent of the character-device ABI.
+    if (!is_rdev) {
+        *major_out = ma;
+        *minor_out = mi;
+        return;
+    }
     if (nvidia_major == -2) {
         struct stat st;
 
         nvidia_major = !stat("/dev/nvidiactl", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
         uvm_major = !stat("/dev/nvidia-uvm", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
+        dri_major = !stat("/dev/dri/card0", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
+        if (dri_major < 0)
+            dri_major = !stat("/dev/dri/renderD128", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
+    } else if (dri_major < 0) {
+        struct stat st;
+
+        if ((!stat("/dev/dri/card0", &st) || !stat("/dev/dri/renderD128", &st)) && S_ISCHR(st.st_mode))
+            dri_major = (int)major(st.st_rdev);
     }
     if (nvidia_major >= 0 && ma == (uint32_t)nvidia_major)
         ma = 195, mi &= 0xff;
     else if (uvm_major >= 0 && ma == (uint32_t)uvm_major)
         mi &= 0xff;
+    else if (dri_major >= 0 && ma == (uint32_t)dri_major)
+        ma = 226, mi &= 0xff;
     *major_out = ma;
     *minor_out = mi;
 }
 
 // glibc's makedev: minor's low byte, the major's 12 bits, the rest of the minor, the rest of the major
 static uint64_t
-linux_dev(dev_t d)
+linux_dev(dev_t d, int is_rdev)
 {
     uint32_t ma, mi;
 
-    linux_devnum(d, &ma, &mi);
+    linux_devnum(d, is_rdev, &ma, &mi);
     return (uint64_t)(mi & 0xff) | ((uint64_t)(ma & 0xfff) << 8) | ((uint64_t)(mi & ~0xffu) << 12) |
         ((uint64_t)(ma & ~0xfffu) << 32);
 }
@@ -564,13 +581,13 @@ static void
 copy_stat(LinuxStat *out, const struct stat *in)
 {
     memset(out, 0, sizeof(*out));
-    out->dev = linux_dev(in->st_dev);
+    out->dev = linux_dev(in->st_dev, 0);
     out->ino = in->st_ino;
     out->nlink = in->st_nlink;
     out->mode = in->st_mode;
     out->uid = in->st_uid;
     out->gid = in->st_gid;
-    out->rdev = S_ISCHR(in->st_mode) || S_ISBLK(in->st_mode) ? linux_dev(in->st_rdev) : 0;
+    out->rdev = S_ISCHR(in->st_mode) || S_ISBLK(in->st_mode) ? linux_dev(in->st_rdev, 1) : 0;
     out->size = in->st_size;
     out->blksize = in->st_blksize;
     out->blocks = in->st_blocks;
@@ -3396,8 +3413,8 @@ sys_statx(GuestRegs *r)
     out->ctime = (LinuxStatxTime){ st.st_ctimespec.tv_sec, (uint32_t)st.st_ctimespec.tv_nsec, 0 };
     out->mtime = (LinuxStatxTime){ st.st_mtimespec.tv_sec, (uint32_t)st.st_mtimespec.tv_nsec, 0 };
     if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode))
-        linux_devnum(st.st_rdev, &out->rdev_major, &out->rdev_minor);
-    linux_devnum(st.st_dev, &out->dev_major, &out->dev_minor);
+        linux_devnum(st.st_rdev, 1, &out->rdev_major, &out->rdev_minor);
+    linux_devnum(st.st_dev, 0, &out->dev_major, &out->dev_minor);
     return 0;
 }
 
@@ -3538,17 +3555,20 @@ sys_setsockopt(GuestRegs *r)
 }
 
 // /dev/nvidia* from PDNVLoader: the driver takes the Linux ioctls of NVIDIA's user libraries as they are.
-// 2 for /dev/nvidia-uvm and -uvm-tools from PDNVUVM, 1 for the rest
+// 2 for /dev/nvidia-uvm and -uvm-tools from PDNVUVM, 3 for /dev/dri/* from PDDRMDri, 1 for the rest
 static int
 nvidia_device(int fd)
 {
     char path[PATH_MAX];
     struct stat st;
 
-    if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || fcntl(fd, F_GETPATH, path) == -1 ||
-        strncmp(path, "/dev/nvidia", 11))
+    if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || fcntl(fd, F_GETPATH, path) == -1)
         return 0;
-    return !strncmp(path, "/dev/nvidia-uvm", 15) ? 2 : 1;
+    if (!strncmp(path, "/dev/dri/", 9))
+        return 3;
+    if (!strncmp(path, "/dev/nvidia", 11))
+        return !strncmp(path, "/dev/nvidia-uvm", 15) ? 2 : 1;
+    return 0;
 }
 
 // nvidia-uvm's ioctl numbers carry no size or direction, so each goes to PDNVUVM wrapped: its Linux number
@@ -3570,6 +3590,23 @@ nvidia_ioctl(int fd, unsigned long request, void *argument)
 
     if (dir == 1 || dir == 2)
         request = (request & ~(3UL << 30)) | ((dir ^ 3UL) << 30);
+    return ioctl(fd, request, argument) ? -linux_error(errno) : 0;
+}
+
+// DRM (/dev/dri/*) and dma-buf (DTYPE_PDLFILE) ioctls go to drm-kmod / pd_dma_buf.c, which use BSD
+// <sys/ioccom.h> direction bits: swap _IOW/_IOR and set IOC_VOID (bit 29) for Linux _IO (dir == 0, size == 0)
+static long
+drm_ioctl_fwd(int fd, unsigned long request, void *argument)
+{
+    unsigned long dir = (request >> 30) & 3;
+    unsigned long size = (request >> 16) & 0x3fff;
+
+    if (size > 0x1fff)
+        return -25;
+    if (dir == 1 || dir == 2)
+        request = (request & ~(3UL << 30)) | ((dir ^ 3UL) << 30);
+    else if (dir == 0 && size == 0)
+        request |= 0x20000000UL;
     return ioctl(fd, request, argument) ? -linux_error(errno) : 0;
 }
 
@@ -3595,12 +3632,22 @@ sys_ioctl(GuestRegs *r)
     }
     case 0x5450: case 0x5451:
         return fcntl(fd, F_SETFD, request == 0x5451 ? FD_CLOEXEC : 0) ? -linux_error(errno) : 0;
-    default:
-        switch (nvidia_device(fd)) {
+    default: {
+        int kind = nvidia_device(fd);
+        switch (kind) {
         case 2: return uvm_ioctl(fd, request, argument);
         case 1: return nvidia_ioctl(fd, request, argument);
-        default: return -25;
+        case 3:
+            if (((request >> 8) & 0xff) == 'd')
+                return drm_ioctl_fwd(fd, request, argument);
+            return -25;
+        default:
+            // dma-buf fds are DTYPE_PDLFILE (not a /dev char node); forward DMA_BUF_IOCTL_* (type 'b')
+            if (((request >> 8) & 0xff) == 'b')
+                return drm_ioctl_fwd(fd, request, argument);
+            return -25;
         }
+    }
     }
 }
 
