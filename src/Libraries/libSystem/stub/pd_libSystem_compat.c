@@ -1152,6 +1152,7 @@ dlopen_preflight(const char *path)
     return fn(path, __builtin_return_address(0));
 }
 
+#if !PD_LIBMACHO_SWAP
 /*
  * swap_fat_header/swap_fat_arch/swap_fat_arch_64 (libmacho): fat headers are
  * stored big-endian; these unconditionally byte-swap every field (the real
@@ -1201,6 +1202,7 @@ swap_fat_arch_64(struct __pd_fat_arch_64 *a, uint32_t n, int target_byte_order)
         a[i].reserved = __builtin_bswap32(a[i].reserved);
     }
 }
+#endif
 
 /*
  * strxfrm: the FreeBSD source needs the __collate_* locale machinery, which

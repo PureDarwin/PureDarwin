@@ -137,6 +137,7 @@ int pd_stat_ino32(const char *path, struct stat_ino32 *out)
 }
 #endif
 
+#if !PD_LIBMACHO_SWAP
 // Mach-O header structures between byte orders, every field is swapped whatever order is named
 static void swap32s(uint32_t *p, size_t n)
 {
@@ -199,6 +200,7 @@ void swap_dylib_command(struct dylib_command *dl, int order)
 {
 	swap32s((uint32_t *)dl, sizeof(*dl) / 4);
 }
+#endif
 
 // feature flags: no domain has any turned on, so every caller takes its default path
 bool _os_feature_enabled_impl(const char *domain, const char *feature)
