@@ -15,12 +15,20 @@
 , fexSrc
 , pkgsMusl
 , binutils
+, pkgsGnu64
 }:
 
 let
   targetInfo = import ../../lib/target-info.nix targetTriple;
   el = ../../../src/Tools/elftrans;
   pdpolyglotSrc = ../../../src/Userspace/Compat/pdpolyglot;
+  # the test programs are x86_64 ones on an arm64 machine too, glibc there because its cross compiler is in the cache
+  gnu64 = pkgsGnu64.stdenv.cc;
+  x86 = stdenv.buildPlatform.isx86_64;
+  guestAs = if x86 then "as" else "${gnu64.bintools.bintools_bin}/bin/${gnu64.targetPrefix}as";
+  guestLd = if x86 then "ld" else "${gnu64.bintools.bintools_bin}/bin/${gnu64.targetPrefix}ld";
+  guestCc = if x86 then "${pkgsMusl.stdenv.cc}/bin/cc -O1 -static-pie"
+    else "${gnu64}/bin/${gnu64.targetPrefix}cc -D_GNU_SOURCE -O1 -static-pie -L${pkgsGnu64.glibc.static}/lib";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-elftrans-x86";
@@ -112,10 +120,10 @@ EOF
 
     # Unmodified x86_64 Linux test programs (no elfaot needed under FEXCore!)
     mkdir -p tests-x86
-    as ${el}/hello-linux.S -o tests-x86/hello-linux.o
-    ld -pie --no-dynamic-linker -e _start -o tests-x86/hello-linux tests-x86/hello-linux.o
+    ${guestAs} ${el}/hello-linux.S -o tests-x86/hello-linux.o
+    ${guestLd} -pie --no-dynamic-linker -e _start -o tests-x86/hello-linux tests-x86/hello-linux.o
     for t in musl-threads signals abort syscalls process proc net; do
-      ${pkgsMusl.stdenv.cc}/bin/cc -O1 -static-pie ${el}/hello-$t.c -o tests-x86/hello-$t
+      ${guestCc} ${el}/hello-$t.c -o tests-x86/hello-$t
     done
     runHook postBuild
   '';

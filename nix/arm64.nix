@@ -322,6 +322,7 @@ let
     fexSrc = fexWow64Build.src;
     pkgsMusl = pkgs.pkgsMusl;
     binutils = pkgs.binutils;
+    pkgsGnu64 = pkgs.pkgsCross.gnu64;
   };
 
   pdpolyglotArm64Build = mkArm64Build ./pkgs/apps/pdpolyglot.nix {

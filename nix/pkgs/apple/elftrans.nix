@@ -19,9 +19,11 @@ let
   cc = "${darwinCrossToolchain}/bin/${targetTriple}-clang";
   migArch = if isArm64 then "arm64" else "x86_64";
   arm64Gnu = pkgsCross.aarch64-multiplatform;
-  guestMuslCc = if isArm64 then "${arm64Gnu.stdenv.cc}/bin/aarch64-unknown-linux-gnu-cc" else "${pkgsMusl.stdenv.cc}/bin/cc";
-  guestAs = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/aarch64-unknown-linux-gnu-as" else "as";
-  guestLd = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/aarch64-unknown-linux-gnu-ld" else "ld";
+  # empty on an arm64 machine, where this is the native compiler
+  prefix = arm64Gnu.stdenv.cc.targetPrefix;
+  guestMuslCc = if isArm64 then "${arm64Gnu.stdenv.cc}/bin/${prefix}cc" else "${pkgsMusl.stdenv.cc}/bin/cc";
+  guestAs = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}as" else "as";
+  guestLd = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}ld" else "ld";
 in
 stdenv.mkDerivation {
   pname = "puredarwin-elftrans";
