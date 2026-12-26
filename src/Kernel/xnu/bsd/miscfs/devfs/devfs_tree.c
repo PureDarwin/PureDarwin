@@ -1343,7 +1343,7 @@ retry:
 		if (dnp->dn_clone == NULL) {
 			dnp->dn_vn = vn_p;
 		}
-	} else if (n_minor != DEVFS_CLONE_ALLOC) {
+	} else if (dnp->dn_clone != NULL && (vtype == VBLK || vtype == VCHR)) {
 		/*
 		 * If we failed the create, we need to release the cloned minor
 		 * back to the free list.  In general, this is only useful if
@@ -1353,7 +1353,7 @@ retry:
 		 * assumed that any state to be released will be released when
 		 * the vnode is dropped, instead.
 		 */
-		(void)(*dnp->dn_clone)(dnp->dn_typeinfo.dev, DEVFS_CLONE_FREE);
+		(void)(*dnp->dn_clone)(vfsp.vnfs_rdev, DEVFS_CLONE_FREE);
 	}
 
 	dnp->dn_lflags &= ~DN_CREATE;
