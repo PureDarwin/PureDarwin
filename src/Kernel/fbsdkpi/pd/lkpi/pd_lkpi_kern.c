@@ -17,7 +17,9 @@
 
 typedef int32_t pd_thread_id;
 void **pd_thread_fbsd_slot(const char **name, pd_thread_id *id);
+extern void *(*pd_thread_fbsd_alloc)(const char *name, pd_thread_id id);
 extern void (*pd_thread_fbsd_release)(void *fbsd_thread);
+extern pd_thread_id (*pd_thread_fbsd_tid)(const void *fbsd_thread);
 
 char osrelease[] = "26.5";
 cap_rights_t cap_no_rights;
@@ -32,6 +34,19 @@ linux_alloc_current_noop(struct thread *td, int flags)
 int (*lkpi_alloc_current)(struct thread *, int) = linux_alloc_current_noop;
 void linux_free_current_pd(struct thread *td);
 
+static void *
+pd_lkpi_thread_alloc(const char *name, pd_thread_id id)
+{
+	struct thread *td = pdos_malloc(sizeof(*td), 1, 0);
+	if (td == NULL)
+		pdos_panic("fbsdkpi: out of memory for struct thread");
+
+	td->td_tid = id;
+	strlcpy(td->td_name, (name != NULL && name[0] != '\0') ? name : "xnu",
+	    sizeof(td->td_name));
+	return td;
+}
+
 static void
 pd_lkpi_thread_release(void *fbsd_thread)
 {
@@ -42,6 +57,33 @@ pd_lkpi_thread_release(void *fbsd_thread)
 		linux_free_current_pd(td);
 	pdos_free(td);
 }
+
+static pd_thread_id
+pd_lkpi_thread_tid(const void *fbsd_thread)
+{
+	const struct thread *td = fbsd_thread;
+	return td->td_tid;
+}
+
+static void
+pd_lkpi_threads_init(void *arg)
+{
+	(void)arg;
+	pd_thread_fbsd_alloc = pd_lkpi_thread_alloc;
+	pd_thread_fbsd_release = pd_lkpi_thread_release;
+	pd_thread_fbsd_tid = pd_lkpi_thread_tid;
+}
+
+static void
+pd_lkpi_threads_uninit(void *arg)
+{
+	(void)arg;
+	pd_thread_fbsd_alloc = NULL;
+	pd_thread_fbsd_tid = NULL;
+}
+
+SYSINIT(pd_lkpi_threads, SI_SUB_KMEM, SI_ORDER_FIRST, pd_lkpi_threads_init, NULL);
+SYSUNINIT(pd_lkpi_threads, SI_SUB_KMEM, SI_ORDER_FIRST, pd_lkpi_threads_uninit, NULL);
 
 struct thread *
 pd_curthread(void)
@@ -55,13 +97,9 @@ pd_curthread(void)
 		return *slot;
 
 	// first use on this thread, interrupt filters cannot get here
-	struct thread *td = pdos_malloc(sizeof(*td), 1, 0);
-	if (td == NULL)
-		pdos_panic("fbsdkpi: out of memory for struct thread");
-
-	td->td_tid = id;
-	strlcpy(td->td_name, name[0] != '\0' ? name : "xnu", sizeof(td->td_name));
-	pd_thread_fbsd_release = pd_lkpi_thread_release;
+	if (pd_thread_fbsd_alloc == NULL)
+		pd_lkpi_threads_init(NULL);
+	struct thread *td = pd_lkpi_thread_alloc(name, id);
 	*slot = td;
 	return td;
 }

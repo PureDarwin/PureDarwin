@@ -39,3 +39,9 @@ TAILQ_HEAD(pglist, vm_page);
 vm_page_t PHYS_TO_VM_PAGE(vm_paddr_t pa);
 void pmap_zero_page(vm_page_t m);
 void pmap_page_set_memattr(vm_page_t m, vm_memattr_t ma);
+
+// The caller owns the backing pages and keeps them pinned for the lifetime of the run and its mappings.
+void *pd_lkpi_import_pages(void *source, unsigned int count,
+    void (*read_page)(void *, unsigned int, uint64_t *, void **));
+void pd_lkpi_get_imported_pages(void *handle, unsigned int count, void **pages);
+void pd_lkpi_free_imported_pages(void *handle);
