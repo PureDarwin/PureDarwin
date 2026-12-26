@@ -11,6 +11,11 @@ extern "C" {
 }
 
 
+extern "C" {
+void *pd_thread_fbsd_for_id(thread_id id);
+thread_id pd_thread_id_for_fbsd(const void *fbsd_thread);
+}
+
 int
 kthread_add(void (*func)(void *), void *arg, void* p,
 	struct thread **newtdp, int flags, int pages, const char *fmt, ...)
@@ -26,8 +31,9 @@ kthread_add(void (*func)(void *), void *arg, void* p,
 	if (id < 0)
 		return id;
 	if (newtdp != NULL) {
-		intptr_t thread = id;
-		*newtdp = (struct thread*)thread;
+		*newtdp = (struct thread *)pd_thread_fbsd_for_id(id);
+		if (*newtdp == NULL)
+			return B_NO_MEMORY;
 	}
 	return 0;
 }
@@ -36,16 +42,18 @@ kthread_add(void (*func)(void *), void *arg, void* p,
 void
 sched_prio(struct thread* td, u_char prio)
 {
-	uintptr_t tdi = (uintptr_t)td;
-	set_thread_priority((thread_id)tdi, prio);
+	thread_id id = pd_thread_id_for_fbsd(td);
+	if (id > 0)
+		set_thread_priority(id, prio);
 }
 
 
 void
 sched_add(struct thread* td, int /* flags */)
 {
-	uintptr_t tdi = (uintptr_t)td;
-	resume_thread((thread_id)tdi);
+	thread_id id = pd_thread_id_for_fbsd(td);
+	if (id > 0)
+		resume_thread(id);
 }
 
 

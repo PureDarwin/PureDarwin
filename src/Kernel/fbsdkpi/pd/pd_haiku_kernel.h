@@ -15,6 +15,10 @@ static inline void pd_cpu_pause(void) { SPINLOCK_PAUSE(); }
 
 void thread_exit_with(status_t result) __attribute__((noreturn));
 
+// FreeBSD/LinuxKPI struct thread binding for spawned kthreads
+void *pd_thread_fbsd_for_id(thread_id id);
+thread_id pd_thread_id_for_fbsd(const void *fbsd_thread);
+
 // the pci bus manager over registered iokit devices
 pci_module_info *pd_pci_module(void);
 // registers an IOPCIDevice and fills a haiku pci_info for it
