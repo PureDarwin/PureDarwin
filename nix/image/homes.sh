@@ -24,9 +24,11 @@ fi
 if [ -n "$PD_USER_NAME" ]; then
   # the first home starts from root's shell files, PD has no User Template
   home="$staging/Users/$PD_USER_NAME"
+  mkdir -p "$home/.cache/fontconfig"
   cp $staging/var/root/.profile $staging/var/root/.zprofile $staging/var/root/.zshrc "$home/"
   [ ! -d "$staging/var/root/.config" ] || cp -a "$staging/var/root/.config" "$home/"
   chmod 755 "$home"
+  chmod 700 "$home/.cache" "$home/.cache/fontconfig"
 fi
 if [ -n "$PD_AUTO_LOGIN" ]; then
   mkdir -p $staging/Library/Preferences

@@ -8,7 +8,10 @@
 set_ownership() {
   local staging="$1"
   if [ -n "$PD_USER_NAME" ]; then
-    chown -R "$PD_USER_UID:20" "$staging/Users/$PD_USER_NAME"
+    local user_home="$staging/Users/$PD_USER_NAME"
+    chown -hR "$PD_USER_UID:20" "$user_home"
+    chmod -R u+rwX "$user_home"
+    chmod 700 "$user_home/.cache" "$user_home/.cache/fontconfig"
   fi
   if [ -d "$staging/Applications" ]; then chgrp 80 "$staging/Applications"; chmod 755 "$staging/Applications"; fi
   # the setuid programs in PD_SETUID, real files in either layout (a store root has root-owned copies)
