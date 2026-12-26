@@ -711,8 +711,8 @@ pmap_walk_pa(pmap_t pmap, vm_map_address_t va)
 pmap_paddr_t
 kvtophys(vm_offset_t va)
 {
-	if (va >= PHYSMAP_BASE && va < PHYSMAP_BASE + (gDramSize ? gDramSize : PHYSMAP_MAX_SIZE)) {
-		return (va - PHYSMAP_BASE) + gDramBase;
+	if (va >= PHYSMAP_BASE && va < PHYSMAP_BASE + (gDramBase - PHYSMAP_PA_BASE) + (gDramSize ? gDramSize : PHYSMAP_MAX_SIZE)) {
+		return (va - PHYSMAP_BASE) + PHYSMAP_PA_BASE;
 	}
 	if (!physmap_ready()) {
 		// until riscv_vm_init switches tables the loader's linear window is what's live
@@ -735,7 +735,7 @@ vm_map_address_t
 phystokv(pmap_paddr_t pa)
 {
 	if (gDramSize != 0 && pa >= gDramBase && pa < gDramBase + gDramSize && physmap_ready()) {
-		return (vm_map_address_t)(pa - gDramBase + PHYSMAP_BASE);
+		return (vm_map_address_t)(pa - PHYSMAP_PA_BASE + PHYSMAP_BASE);
 	}
 	// before the aperture exists the loader's window covers the kernel's own memory
 	return (vm_map_address_t)(pa - gPhysBase + gVirtBase);

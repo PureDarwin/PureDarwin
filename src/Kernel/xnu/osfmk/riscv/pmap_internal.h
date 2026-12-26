@@ -11,6 +11,8 @@
 // everything sits above VM_MIN_KERNEL_AND_KEXT_ADDRESS so vm_page and zone packing can reach it
 #define PHYSMAP_BASE            0xffffffe000000000ULL   /* all of dram, linear */
 #define PHYSMAP_MAX_SIZE        (32ULL << 30)
+// the physmap starts at dram rounded down to 2MB, so pa and va share their megapage alignment
+#define PHYSMAP_PA_BASE         (gDramBase & ~(RISCV_TT_L2_SIZE - 1))
 #define KERNEL_DYN_BASE         0xffffffe800000000ULL   /* kernel_map */
 #define KERNEL_DYN_END          0xffffffff00000000ULL
 #define KERNEL_WINDOW_BASE      0xffffffff80000000ULL   /* the kernel collection, top 2GB */

@@ -206,8 +206,7 @@ riscv_vm_map_physmap(pmap_paddr_t pa_start, pmap_paddr_t pa_end, pt_entry_t bits
 {
 	pmap_paddr_t pa = pa_start;
 	while (pa < pa_end) {
-		vm_offset_t va = (vm_offset_t)(pa - gDramBase + PHYSMAP_BASE);
-		// a megapage needs the va aligned too, which a dram base off a 2MB boundary breaks
+		vm_offset_t va = (vm_offset_t)(pa - PHYSMAP_PA_BASE + PHYSMAP_BASE);
 		if (((pa | va) & (RISCV_TT_L2_SIZE - 1)) == 0 && pa + RISCV_TT_L2_SIZE <= pa_end) {
 			tt_entry_t *l1p = &cpu_tte[RISCV_TT_L1_INDEX(va)];
 			if (!pte_is_valid(*l1p)) {
@@ -415,7 +414,7 @@ vm_offset_t
 ml_static_vtop(vm_offset_t va)
 {
 	if (va >= PHYSMAP_BASE && va < physmap_end) {
-		return va - PHYSMAP_BASE + gDramBase;
+		return va - PHYSMAP_BASE + PHYSMAP_PA_BASE;
 	}
 	if (__improbable((va < gVirtBase) || ((va - gVirtBase) >= gPhysSize))) {
 		panic("%s: illegal VA: %p; virt base 0x%llx, size 0x%llx", __func__,
@@ -486,7 +485,7 @@ riscv_vm_init(uint64_t memory_size, boot_args *args)
 
 	// dram linear from physBase, firmware below it may be pmp protected and stays unmapped
 	physmap_base = PHYSMAP_BASE;
-	physmap_end = physmap_max = PHYSMAP_BASE + round_page(gDramSize);
+	physmap_end = physmap_max = PHYSMAP_BASE + (gDramBase - PHYSMAP_PA_BASE) + round_page(gDramSize);
 	riscv_vm_map_physmap(trunc_page(gPhysBase), gDramBase + round_page(gDramSize),
 	    riscv_vm_prot_bits(VM_PROT_READ | VM_PROT_WRITE));
 	static_memory_end = physmap_end;
@@ -520,7 +519,7 @@ riscv_vm_init(uint64_t memory_size, boot_args *args)
 
 	// secondary harts come up through start_cpu straight onto these tables
 	riscv_kernel_satp = SATP_MAKE(0, cpu_ttep);
-	riscv_physmap_offset = PHYSMAP_BASE - gDramBase;
+	riscv_physmap_offset = PHYSMAP_BASE - PHYSMAP_PA_BASE;
 
 	vm_kernelcache_base = segLOWEST;
 	vm_kernelcache_top = end_kern;
