@@ -49,6 +49,22 @@
 			<key>IOProviderClass</key>
 			<string>IOPlatformExpertDevice</string>
 		</dict>
+		<key>PureDarwin RISC-V Lilith Semiconductor platform</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.puredarwin.kext.PDRiscvPlatformExpert</string>
+			<key>IOClass</key>
+			<string>PDRiscvPlatformExpert</string>
+			<key>IONameMatch</key>
+			<array>
+				<string>lilith,estuary-v1</string>
+				<string>lilith,delta-v1</string>
+			</array>
+			<key>IOProbeScore</key>
+			<string>10000</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformExpertDevice</string>
+		</dict>
 	</dict>
 	<key>OSBundleLibraries</key>
 	<dict>
