@@ -6,6 +6,8 @@
  * DHCP lease and configures lo0 itself. This stays as a hand-run tool for
  * static addressing and for bringing a link up when DHCP is not an option.
  */
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -104,10 +106,45 @@ get_flags(int sock, const char *ifname, short *flags)
     return 0;
 }
 
+// the network stack keeps a new interface unnamed until user space asks, which configd does where it runs
+static void
+name_interfaces(void)
+{
+    io_service_t stack = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IONetworkStack"));
+    if (stack == IO_OBJECT_NULL) {
+        pd_log("no IONetworkStack to name interfaces");
+        return;
+    }
+
+    io_connect_t connect;
+    kern_return_t kr = IOServiceOpen(stack, mach_task_self(), 0, &connect);
+    IOObjectRelease(stack);
+    if (kr != KERN_SUCCESS) {
+        pd_log("IONetworkStack open failed: 0x%x", kr);
+        return;
+    }
+
+    // 2 is kIONetworkStackRegisterInterfaceAll, every waiting interface gets the lowest free unit
+    int command = 2;
+    CFNumberRef num = CFNumberCreate(NULL, kCFNumberIntType, &command);
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(NULL, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(dict, CFSTR("IONetworkStackUserCommand"), num);
+    kr = IOConnectSetCFProperties(connect, dict);
+    CFRelease(dict);
+    CFRelease(num);
+    IOServiceClose(connect);
+    if (kr != KERN_SUCCESS)
+        pd_log("naming interfaces failed: 0x%x", kr);
+}
+
 static int
 wait_for_interface(int sock, const char *ifname, int wait_seconds)
 {
     short flags;
+
+    if (get_flags(sock, ifname, &flags) < 0)
+        name_interfaces();
 
     for (int i = 0; i <= wait_seconds; i++) {
         if (get_flags(sock, ifname, &flags) == 0) {
