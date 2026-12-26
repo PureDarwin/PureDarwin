@@ -73,7 +73,7 @@ rec {
     image-virtio-drm = imageVirtioDrmBuild;
     # the same plus the Onyx2D GLES test programs (o2test, calayer-golden) under /usr/local/libexec/o2tests, for benchmarks in a VM
     image-virtio-drm-o2tests = imageVirtioDrmBuild.override (old: { extraPackages = old.extraPackages ++ [ pd.x86_64.o2gles-tests ]; });
-    # the same with NVIDIA's 580 driver for Maxwell to Volta
+    # NVIDIA 580 defaults to Maxwell through Volta. pdnv_gsp=1 also permits Turing through Ada.
     image-nvidia = imageNvidiaBuild;
   }
     // lib.filterAttrs (_: lib.isDerivation) nixPortPackages

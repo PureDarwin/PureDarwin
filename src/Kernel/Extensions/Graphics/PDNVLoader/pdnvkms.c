@@ -244,6 +244,52 @@ queue_work(void (*fn)(void *), void *arg)
 	return 0;
 }
 
+#define PDNVKMS_DEFERRED_CAP 256
+static struct {
+	void (*fn)(void *);
+	void *arg;
+} sDeferred[PDNVKMS_DEFERRED_CAP];
+static unsigned int sDeferredHead, sDeferredTail;
+static IOSimpleLock *sDeferredLock;
+static thread_call_t sDeferredCall;
+
+static void
+deferred_flush(thread_call_param_t p0, thread_call_param_t p1)
+{
+	(void)p0;
+	(void)p1;
+	for (;;) {
+		void (*fn)(void *) = NULL;
+		void *arg = NULL;
+		IOInterruptState st = IOSimpleLockLockDisableInterrupt(sDeferredLock);
+
+		if (sDeferredHead != sDeferredTail) {
+			fn = sDeferred[sDeferredHead].fn;
+			arg = sDeferred[sDeferredHead].arg;
+			sDeferredHead = (sDeferredHead + 1) % PDNVKMS_DEFERRED_CAP;
+		}
+		IOSimpleLockUnlockEnableInterrupt(sDeferredLock, st);
+		if (fn == NULL)
+			break;
+		queue_work(fn, arg);
+	}
+}
+
+static void
+deferred_queue(void (*fn)(void *), void *arg)
+{
+	IOInterruptState st = IOSimpleLockLockDisableInterrupt(sDeferredLock);
+	unsigned int next = (sDeferredTail + 1) % PDNVKMS_DEFERRED_CAP;
+
+	if (next != sDeferredHead) {
+		sDeferred[sDeferredTail].fn = fn;
+		sDeferred[sDeferredTail].arg = arg;
+		sDeferredTail = next;
+	}
+	IOSimpleLockUnlockEnableInterrupt(sDeferredLock, st);
+	thread_call_enter(sDeferredCall);
+}
+
 // the RM, through the bridge nv-modeset-interface.c gives on Linux
 
 typedef void (*rm_op_fn)(void *sp, void *ops);
@@ -346,7 +392,21 @@ struct nvkms_timer_t {
 	nvkms_timer_proc_t *proc;
 	void *dataPtr;
 	NvU32 dataU32;
+	NvU64 delay_usec;
 };
+
+#define PDNVKMS_REFTIMER_CAP 256
+static struct nvkms_timer_t sRefTimers[PDNVKMS_REFTIMER_CAP];
+static uint8_t sRefTimerUsed[PDNVKMS_REFTIMER_CAP];
+
+static void timer_start(struct nvkms_timer_t *timer, NvU64 usec);
+
+static void
+timer_start_deferred(void *arg)
+{
+	struct nvkms_timer_t *timer = arg;
+	timer_start(timer, timer->delay_usec);
+}
 
 static void
 timer_work(void *arg)
@@ -371,8 +431,15 @@ timer_work(void *arg)
 		timer->proc(dataPtr, timer->dataU32);
 		timer->complete = NV_TRUE;
 	}
-	if (timer->isRefPtr || timer->cancel)
-		IOFree(timer, sizeof(*timer));
+	if (timer->isRefPtr || timer->cancel) {
+		if (timer >= &sRefTimers[0] && timer < &sRefTimers[PDNVKMS_REFTIMER_CAP]) {
+			IOInterruptState st = IOSimpleLockLockDisableInterrupt(sDeferredLock);
+			sRefTimerUsed[timer - &sRefTimers[0]] = 0;
+			IOSimpleLockUnlockEnableInterrupt(sDeferredLock, st);
+		} else {
+			IOFree(timer, sizeof(*timer));
+		}
+	}
 	IOLockUnlock(sLock);
 }
 
@@ -389,7 +456,7 @@ timer_start(struct nvkms_timer_t *timer, NvU64 usec)
 	uint64_t deadline;
 
 	if (usec == 0) {
-		queue_work(timer_work, timer);
+		deferred_queue(timer_work, timer);
 		return;
 	}
 	timer->call = thread_call_allocate(timer_fire, timer);
@@ -415,16 +482,30 @@ nvkms_alloc_timer(nvkms_timer_proc_t *proc, void *dataPtr, NvU32 dataU32, NvU64 
 NvBool
 nvkms_alloc_timer_with_ref_ptr(nvkms_timer_proc_t *proc, struct nvkms_ref_ptr *ref_ptr, NvU32 dataU32, NvU64 usec)
 {
-	struct nvkms_timer_t *timer = IOMallocZero(sizeof(*timer));
+	struct nvkms_timer_t *timer = NULL;
+	IOInterruptState st = IOSimpleLockLockDisableInterrupt(sDeferredLock);
 
+	for (int i = 0; i < PDNVKMS_REFTIMER_CAP; i++) {
+		if (!sRefTimerUsed[i]) {
+			sRefTimerUsed[i] = 1;
+			timer = &sRefTimers[i];
+			break;
+		}
+	}
+	IOSimpleLockUnlockEnableInterrupt(sDeferredLock, st);
 	if (timer == NULL)
 		return NV_FALSE;
+	__builtin_memset(timer, 0, sizeof(*timer));
 	nvkms_inc_ref(ref_ptr);
 	timer->isRefPtr = NV_TRUE;
 	timer->proc = proc;
 	timer->dataPtr = ref_ptr;
 	timer->dataU32 = dataU32;
-	timer_start(timer, usec);
+	timer->delay_usec = usec;
+	if (usec == 0)
+		deferred_queue(timer_work, timer);
+	else
+		deferred_queue(timer_start_deferred, timer);
 	return NV_TRUE;
 }
 
@@ -702,6 +783,8 @@ pdnvkms_init(void)
 		return -1;
 	sLock = IOLockAlloc();
 	sWorkLock = IOLockAlloc();
+	sDeferredLock = IOSimpleLockAlloc();
+	sDeferredCall = thread_call_allocate(deferred_flush, NULL);
 	if (kernel_thread_start(work_thread, NULL, &t) != KERN_SUCCESS)
 		return -1;
 	thread_deallocate(t);
