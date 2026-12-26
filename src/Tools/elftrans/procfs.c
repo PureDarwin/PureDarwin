@@ -553,6 +553,8 @@ gen_devices(Buf *b)
         put(b, "%3d nvidia-caps\n", (int)major(st.st_rdev));
     if (!stat("/dev/nvidia-uvm", &st) && S_ISCHR(st.st_mode))
         put(b, "%3d nvidia-uvm\n", (int)major(st.st_rdev));
+    if (!stat("/dev/dri/card0", &st) || !stat("/dev/dri/renderD128", &st))
+        put(b, "226 drm\n");
     put(b, "\nBlock devices:\n  8 sd\n");
 }
 
@@ -676,6 +678,13 @@ static const Node nodes[] = {
     { "sys/devices/system/cpu/online", F_FILE, gen_cpulist, NULL },
     { "sys/devices/system/cpu/possible", F_FILE, gen_cpulist, NULL },
     { "sys/devices/system/cpu/present", F_FILE, gen_cpulist, NULL },
+    { "sys/class", F_DIR, NULL, NULL },
+    { "sys/class/drm", F_DIR, NULL, NULL },
+    { "sys/dev", F_DIR, NULL, NULL },
+    { "sys/dev/char", F_DIR, NULL, NULL },
+    { "sys/bus", F_DIR, NULL, NULL },
+    { "sys/bus/pci", F_DIR, NULL, NULL },
+    { "sys/bus/pci/devices", F_DIR, NULL, NULL },
     { "sys/kernel", F_DIR, NULL, NULL },
     { "sys/kernel/mm", F_DIR, NULL, NULL },
     { "sys/kernel/mm/transparent_hugepage", F_DIR, NULL, NULL },
@@ -897,13 +906,398 @@ dir_of(const char *const *names, unsigned n)
     return fd < 0 ? -linux_error(errno) : fd;
 }
 
+typedef struct {
+    int minor;
+    char name[32];
+    char slot[32];
+    uint16_t vendor, device, subvendor, subdevice;
+    uint8_t rev;
+} DriNode;
+
+typedef struct {
+    char slot[32];
+    uint16_t vendor, device, subvendor, subdevice;
+    uint8_t rev;
+} DriPci;
+
+typedef struct {
+    DriNode nodes[16];
+    int nnodes;
+    DriPci pcis[8];
+    int npcis;
+} DriSysfs;
+
+static void
+dri_load(DriSysfs *ds)
+{
+    char text[4096];
+    size_t len = sizeof(text) - 1;
+
+    memset(ds, 0, sizeof(*ds));
+    if (sysctlbyname("kern.pd_dri.devices", text, &len, NULL, 0) != 0 || len == 0)
+        return;
+    text[len] = 0;
+    for (char *p = text; p && *p; ) {
+        char *nl = strchr(p, '\n');
+        if (nl)
+            *nl++ = 0;
+        int minor = -1;
+        char slot[32] = { 0 };
+        unsigned int ven = 0, dev = 0, subven = 0, subdev = 0, rev = 0;
+        if (sscanf(p, "%d pci:%31s 0x%x 0x%x 0x%x 0x%x 0x%x",
+                   &minor, slot, &ven, &dev, &subven, &subdev, &rev) == 7 &&
+            minor >= 0 && minor < 256 && ds->nnodes < 16) {
+            DriNode *dn = &ds->nodes[ds->nnodes++];
+            dn->minor = minor;
+            if (minor >= 128)
+                snprintf(dn->name, sizeof(dn->name), "renderD%d", minor);
+            else
+                snprintf(dn->name, sizeof(dn->name), "card%d", minor);
+            snprintf(dn->slot, sizeof(dn->slot), "%s", slot);
+            dn->vendor = (uint16_t)ven;
+            dn->device = (uint16_t)dev;
+            dn->subvendor = (uint16_t)subven;
+            dn->subdevice = (uint16_t)subdev;
+            dn->rev = (uint8_t)rev;
+
+            int seen = 0;
+            for (int i = 0; i < ds->npcis; i++)
+                if (!strcmp(ds->pcis[i].slot, slot)) { seen = 1; break; }
+            if (!seen && ds->npcis < 8) {
+                DriPci *dp = &ds->pcis[ds->npcis++];
+                snprintf(dp->slot, sizeof(dp->slot), "%s", slot);
+                dp->vendor = (uint16_t)ven;
+                dp->device = (uint16_t)dev;
+                dp->subvendor = (uint16_t)subven;
+                dp->subdevice = (uint16_t)subdev;
+                dp->rev = (uint8_t)rev;
+            }
+        }
+        p = nl;
+    }
+}
+
+static const DriNode *
+dri_find_node_name(const DriSysfs *ds, const char *name, size_t len)
+{
+    for (int i = 0; i < ds->nnodes; i++)
+        if (strlen(ds->nodes[i].name) == len && !strncmp(ds->nodes[i].name, name, len))
+            return &ds->nodes[i];
+    return NULL;
+}
+
+static const DriNode *
+dri_find_char_dev(const DriSysfs *ds, const char *name, size_t len)
+{
+    for (int i = 0; i < ds->nnodes; i++) {
+        char buf[32];
+        int n = snprintf(buf, sizeof(buf), "226:%d", ds->nodes[i].minor);
+        if ((size_t)n == len && !strncmp(buf, name, len))
+            return &ds->nodes[i];
+    }
+    return NULL;
+}
+
+static const DriPci *
+dri_find_pci(const DriSysfs *ds, const char *slot, size_t len)
+{
+    for (int i = 0; i < ds->npcis; i++)
+        if (strlen(ds->pcis[i].slot) == len && !strncmp(ds->pcis[i].slot, slot, len))
+            return &ds->pcis[i];
+    return NULL;
+}
+
+// Resolve dynamic /sys/class/drm, /sys/dev/char/226:*, and /sys/bus/pci/devices/* paths.
+// Returns 1 if matched, 0 otherwise. For F_DIR, fills dir_names/dir_store/ndir (when non-NULL);
+// for F_LINK, fills link_out; for F_FILE, fills file_buf (when non-NULL).
+static int
+dri_sysfs_lookup(const char *key, Kind *kind_out, char *link_out, size_t link_cap,
+    const char **dir_names, char dir_store[][32], int *ndir, Buf *file_buf)
+{
+    DriSysfs ds;
+    char norm[PATH_MAX];
+    const char *k = key;
+
+    if (strncmp(k, "sys/class/drm", 13) && strncmp(k, "sys/dev/char", 12) &&
+        strncmp(k, "sys/bus/pci", 11))
+        return 0;
+
+    dri_load(&ds);
+
+    // Rewrite sys/class/drm/<node>/device[/rest] and sys/dev/char/226:<minor>/device[/rest]
+    // to sys/bus/pci/devices/<slot>[/rest] when followed past "device/".
+    if (!strncmp(k, "sys/class/drm/", 14)) {
+        const char *seg = k + 14;
+        const char *sl = strchr(seg, '/');
+        const DriNode *dn = sl ? dri_find_node_name(&ds, seg, (size_t)(sl - seg)) : NULL;
+        if (dn && !strncmp(sl, "/device/", 8)) {
+            snprintf(norm, sizeof(norm), "sys/bus/pci/devices/%s/%s", dn->slot, sl + 8);
+            k = norm;
+        }
+    } else if (!strncmp(k, "sys/dev/char/", 13)) {
+        const char *seg = k + 13;
+        const char *sl = strchr(seg, '/');
+        const DriNode *dn = sl ? dri_find_char_dev(&ds, seg, (size_t)(sl - seg)) : NULL;
+        if (dn && !strncmp(sl, "/device/", 8)) {
+            snprintf(norm, sizeof(norm), "sys/bus/pci/devices/%s/%s", dn->slot, sl + 8);
+            k = norm;
+        }
+    }
+
+    if (!strcmp(k, "sys/class/drm")) {
+        *kind_out = F_DIR;
+        if (ndir && dir_store) {
+            for (int i = 0; i < ds.nnodes && *ndir < 256; i++) {
+                snprintf(dir_store[*ndir], 32, "%s", ds.nodes[i].name);
+                dir_names[*ndir] = dir_store[*ndir];
+                (*ndir)++;
+            }
+        }
+        return 1;
+    }
+    if (!strncmp(k, "sys/class/drm/", 14)) {
+        const char *seg = k + 14;
+        const char *sl = strchr(seg, '/');
+        size_t nlen = sl ? (size_t)(sl - seg) : strlen(seg);
+        const DriNode *dn = dri_find_node_name(&ds, seg, nlen);
+        if (!dn)
+            return 0;
+        if (!sl) {
+            *kind_out = F_DIR;
+            if (ndir) {
+                dir_names[(*ndir)++] = "dev";
+                dir_names[(*ndir)++] = "device";
+                dir_names[(*ndir)++] = "subsystem";
+            }
+            return 1;
+        }
+        if (!strcmp(sl, "/dev")) {
+            *kind_out = F_FILE;
+            if (file_buf)
+                put(file_buf, "226:%d\n", dn->minor);
+            return 1;
+        }
+        if (!strcmp(sl, "/device")) {
+            *kind_out = F_LINK;
+            if (link_out)
+                snprintf(link_out, link_cap, "/sys/bus/pci/devices/%s", dn->slot);
+            return 1;
+        }
+        if (!strcmp(sl, "/subsystem")) {
+            *kind_out = F_LINK;
+            if (link_out)
+                snprintf(link_out, link_cap, "/sys/class/drm");
+            return 1;
+        }
+        return 0;
+    }
+
+    if (!strcmp(k, "sys/dev/char")) {
+        *kind_out = F_DIR;
+        if (ndir && dir_store) {
+            for (int i = 0; i < ds.nnodes && *ndir < 256; i++) {
+                snprintf(dir_store[*ndir], 32, "226:%d", ds.nodes[i].minor);
+                dir_names[*ndir] = dir_store[*ndir];
+                (*ndir)++;
+            }
+        }
+        return 1;
+    }
+    if (!strncmp(k, "sys/dev/char/", 13)) {
+        const char *seg = k + 13;
+        const char *sl = strchr(seg, '/');
+        size_t nlen = sl ? (size_t)(sl - seg) : strlen(seg);
+        const DriNode *dn = dri_find_char_dev(&ds, seg, nlen);
+        if (!dn)
+            return 0;
+        if (!sl) {
+            *kind_out = F_DIR;
+            if (ndir) {
+                dir_names[(*ndir)++] = "device";
+                dir_names[(*ndir)++] = "subsystem";
+            }
+            return 1;
+        }
+        if (!strcmp(sl, "/device")) {
+            *kind_out = F_LINK;
+            if (link_out)
+                snprintf(link_out, link_cap, "/sys/bus/pci/devices/%s", dn->slot);
+            return 1;
+        }
+        if (!strcmp(sl, "/subsystem")) {
+            *kind_out = F_LINK;
+            if (link_out)
+                snprintf(link_out, link_cap, "/sys/class/drm");
+            return 1;
+        }
+        return 0;
+    }
+
+    if (!strcmp(k, "sys/bus/pci/devices")) {
+        *kind_out = F_DIR;
+        if (ndir && dir_store) {
+            for (int i = 0; i < ds.npcis && *ndir < 256; i++) {
+                snprintf(dir_store[*ndir], 32, "%s", ds.pcis[i].slot);
+                dir_names[*ndir] = dir_store[*ndir];
+                (*ndir)++;
+            }
+        }
+        return 1;
+    }
+    if (!strncmp(k, "sys/bus/pci/devices/", 20)) {
+        const char *seg = k + 20;
+        const char *sl = strchr(seg, '/');
+        size_t nlen = sl ? (size_t)(sl - seg) : strlen(seg);
+        const DriPci *dp = dri_find_pci(&ds, seg, nlen);
+        if (!dp)
+            return 0;
+        if (!sl) {
+            *kind_out = F_DIR;
+            if (ndir) {
+                dir_names[(*ndir)++] = "vendor";
+                dir_names[(*ndir)++] = "device";
+                dir_names[(*ndir)++] = "subsystem_vendor";
+                dir_names[(*ndir)++] = "subsystem_device";
+                dir_names[(*ndir)++] = "revision";
+                dir_names[(*ndir)++] = "config";
+                dir_names[(*ndir)++] = "uevent";
+                dir_names[(*ndir)++] = "subsystem";
+                dir_names[(*ndir)++] = "drm";
+            }
+            return 1;
+        }
+        if (!strcmp(sl, "/subsystem")) {
+            *kind_out = F_LINK;
+            if (link_out)
+                snprintf(link_out, link_cap, "/sys/bus/pci");
+            return 1;
+        }
+        if (!strcmp(sl, "/vendor")) {
+            *kind_out = F_FILE;
+            if (file_buf) put(file_buf, "0x%04x\n", dp->vendor);
+            return 1;
+        }
+        if (!strcmp(sl, "/device")) {
+            *kind_out = F_FILE;
+            if (file_buf) put(file_buf, "0x%04x\n", dp->device);
+            return 1;
+        }
+        if (!strcmp(sl, "/subsystem_vendor")) {
+            *kind_out = F_FILE;
+            if (file_buf) put(file_buf, "0x%04x\n", dp->subvendor);
+            return 1;
+        }
+        if (!strcmp(sl, "/subsystem_device")) {
+            *kind_out = F_FILE;
+            if (file_buf) put(file_buf, "0x%04x\n", dp->subdevice);
+            return 1;
+        }
+        if (!strcmp(sl, "/revision")) {
+            *kind_out = F_FILE;
+            if (file_buf) put(file_buf, "0x%02x\n", dp->rev);
+            return 1;
+        }
+        if (!strcmp(sl, "/uevent")) {
+            *kind_out = F_FILE;
+            if (file_buf) {
+                if (dp->vendor == 0x10de) {
+                    struct stat ctl, gpu;
+                    int proprietary = !stat("/dev/nvidiactl", &ctl) && S_ISCHR(ctl.st_mode) &&
+                                      !stat("/dev/nvidia0", &gpu) && S_ISCHR(gpu.st_mode);
+
+                    put(file_buf, "DRIVER=%s\n", proprietary ? "nvidia" : "nouveau");
+                }
+                put(file_buf, "PCI_CLASS=30000\nPCI_ID=%04X:%04X\nPCI_SUBSYS_ID=%04X:%04X\nPCI_SLOT_NAME=%s\n",
+                    dp->vendor, dp->device, dp->subvendor, dp->subdevice, dp->slot);
+            }
+            return 1;
+        }
+        if (!strcmp(sl, "/config")) {
+            *kind_out = F_FILE;
+            if (file_buf) {
+                uint8_t cfg[64];
+                memset(cfg, 0, sizeof(cfg));
+                cfg[0] = (uint8_t)(dp->vendor & 0xff);
+                cfg[1] = (uint8_t)(dp->vendor >> 8);
+                cfg[2] = (uint8_t)(dp->device & 0xff);
+                cfg[3] = (uint8_t)(dp->device >> 8);
+                cfg[8] = dp->rev;
+                cfg[11] = 0x03; // Display controller (VGA compatible)
+                cfg[0x2c] = (uint8_t)(dp->subvendor & 0xff);
+                cfg[0x2d] = (uint8_t)(dp->subvendor >> 8);
+                cfg[0x2e] = (uint8_t)(dp->subdevice & 0xff);
+                cfg[0x2f] = (uint8_t)(dp->subdevice >> 8);
+                file_buf->p = malloc(sizeof(cfg));
+                if (!file_buf->p)
+                    _exit(126);
+                memcpy(file_buf->p, cfg, sizeof(cfg));
+                file_buf->n = file_buf->cap = sizeof(cfg);
+            }
+            return 1;
+        }
+        if (!strcmp(sl, "/drm")) {
+            *kind_out = F_DIR;
+            if (ndir && dir_store) {
+                for (int i = 0; i < ds.nnodes && *ndir < 256; i++) {
+                    if (!strcmp(ds.nodes[i].slot, dp->slot)) {
+                        snprintf(dir_store[*ndir], 32, "%s", ds.nodes[i].name);
+                        dir_names[*ndir] = dir_store[*ndir];
+                        (*ndir)++;
+                    }
+                }
+            }
+            return 1;
+        }
+        if (!strncmp(sl, "/drm/", 5)) {
+            const char *sub = sl + 5;
+            const char *sub_sl = strchr(sub, '/');
+            size_t sub_len = sub_sl ? (size_t)(sub_sl - sub) : strlen(sub);
+            const DriNode *dn = dri_find_node_name(&ds, sub, sub_len);
+            if (!dn || strcmp(dn->slot, dp->slot))
+                return 0;
+            if (!sub_sl) {
+                *kind_out = F_DIR;
+                if (ndir) {
+                    dir_names[(*ndir)++] = "dev";
+                    dir_names[(*ndir)++] = "device";
+                    dir_names[(*ndir)++] = "subsystem";
+                }
+                return 1;
+            }
+            if (!strcmp(sub_sl, "/dev")) {
+                *kind_out = F_FILE;
+                if (file_buf) put(file_buf, "226:%d\n", dn->minor);
+                return 1;
+            }
+            if (!strcmp(sub_sl, "/device")) {
+                *kind_out = F_LINK;
+                if (link_out) snprintf(link_out, link_cap, "/sys/bus/pci/devices/%s", dp->slot);
+                return 1;
+            }
+            if (!strcmp(sub_sl, "/subsystem")) {
+                *kind_out = F_LINK;
+                if (link_out) snprintf(link_out, link_cap, "/sys/class/drm");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int
 open_dir(const char *key)
 {
     const char *names[256];
     char store[256][16];
-    unsigned n = 0;
+    char dstore[256][32];
+    int n = 0;
     size_t klen = strlen(key);
+    Kind dkind;
+
+    if (dri_sysfs_lookup(key, &dkind, NULL, 0, names, dstore, &n, NULL) && dkind == F_DIR)
+        return dir_of(names, (unsigned)n);
+    n = 0;
 
     if (!strcmp(key, "self/fd") || !strcmp(key, "self/fdinfo")) {
         int *fds, count = fds_list(&fds), rc;
@@ -1116,6 +1510,36 @@ procfs_open(const char *path, int linux_flags, long *result)
         return 1;
     }
     if (!(node = find(key))) {
+        Kind dkind;
+        Buf b = { 0 };
+        char target[PATH_MAX];
+
+        if (dri_sysfs_lookup(key, &dkind, target, sizeof(target), NULL, NULL, NULL, &b)) {
+            if ((linux_flags & 3) != 0) {
+                free(b.p);
+                *result = -13;
+                return 1;
+            }
+            if (dkind == F_LINK) {
+                char k2[PATH_MAX];
+                int fd2;
+                if (key_of(target, k2, sizeof(k2), &fd2)) {
+                    if (dri_sysfs_lookup(k2, &dkind, NULL, 0, NULL, NULL, NULL, NULL) && dkind == F_DIR) {
+                        *result = open_dir(k2);
+                        return 1;
+                    }
+                }
+                *result = -2;
+                return 1;
+            }
+            if (dkind == F_DIR) {
+                *result = open_dir(key);
+                return 1;
+            }
+            *result = file_of(b.p ? b.p : "", b.n);
+            free(b.p);
+            return 1;
+        }
         // per-CPU directories under /sys/devices/system/cpu exist, everything else does not
         *result = -2;
         return 1;
@@ -1213,6 +1637,19 @@ procfs_readlink(const char *path, char *buf, size_t size, long *result)
     if (!key_of(path, key, sizeof(key), &fdnum))
         return 0;
     if (fdnum < 0 && (!(node = find(key)) || node->kind != F_LINK)) {
+        Kind dkind;
+        if (!node && dri_sysfs_lookup(key, &dkind, target, sizeof(target), NULL, NULL, NULL, NULL)) {
+            if (dkind != F_LINK) {
+                *result = -22;
+                return 1;
+            }
+            size_t n = strlen(target);
+            if (n > size)
+                n = size;
+            memcpy(buf, target, n);
+            *result = (long)n;
+            return 1;
+        }
         *result = node ? -22 : -2;
         return 1;
     }
@@ -1249,12 +1686,15 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
     node = fdnum >= 0 ? NULL : find(key);
     if (fdnum < 0 && !node) {
         char *end;
+        Kind dkind;
         // /sys/devices/system/cpu/cpuN
         if (!strncmp(key, "sys/devices/system/cpu/cpu", 26) && strtol(key + 26, &end, 10) < ncpu() && !*end &&
             end != key + 26) {
             kind = F_DIR;
         } else if (fdinfo_of(key) >= 0) {
             kind = F_FILE;
+        } else if (dri_sysfs_lookup(key, &dkind, target, sizeof(target), NULL, NULL, NULL, NULL)) {
+            kind = dkind;
         } else {
             *result = -2;
             return 1;
@@ -1270,11 +1710,20 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
         return 1;
     }
     if (kind == F_LINK && follow) {
-        long rc = link_target(key, fdnum, target, sizeof(target));
+        long rc = 0;
+        if (!node && fdnum < 0)
+            dri_sysfs_lookup(key, &kind, target, sizeof(target), NULL, NULL, NULL, NULL);
+        else
+            rc = link_target(key, fdnum, target, sizeof(target));
 
         if (!rc && !strcmp(key, "proc/self"))
             kind = F_DIR;
-        else if (rc || stat(target, st)) {
+        else if (!rc && (!strncmp(target, "/sys/", 5) || !strncmp(target, "/proc/", 6))) {
+            if (procfs_stat(target, 0, st, result))
+                return 1;
+            *result = -2;
+            return 1;
+        } else if (rc || stat(target, st)) {
             *result = rc ? rc : -linux_error(errno);
             return 1;
         } else {
