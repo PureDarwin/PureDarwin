@@ -2098,8 +2098,8 @@ let
 
             ${lib.optionalString (lib.hasInfix "accel=kvm" machine) ''
             if [ "$(uname -m)" != x86_64 ]; then
-              echo "${name}: KVM runs x86 systems only on an x86 machine. Here, .#vm emulates one, which is slow," >&2
-              echo "  and .#arm64-virt runs the arm64 image" >&2
+              echo "${name}: KVM runs x86 systems only on an x86 machine. .#kvm runs the arm64 image on arm64," >&2
+              echo "  .#vm emulates an x86 machine, which is slow" >&2
               exit 1
             fi
             ''}
@@ -2734,8 +2734,9 @@ EOF
             "$@"
         '';
       };
-      runArm64Virt = pkgs.writeShellApplication {
-        name = "puredarwin-arm64-virt";
+      # machine and cpu: QEMU's words for them
+      mkArm64VirtRunner = { name, machine, cpu }: pkgs.writeShellApplication {
+        inherit name;
         runtimeInputs = [ pkgs.qemu ];
         text = ''
           set -euo pipefail
@@ -2779,7 +2780,7 @@ EOF
             elif [ -e "$PWD/result/puredarwin-arm64-virt.img" ]; then
               image="$PWD/result/puredarwin-arm64-virt.img"
             else
-              echo "puredarwin-arm64-virt: no image found, run nix build .#image-arm64-virt" >&2
+              echo "${name}: no image found, run nix build .#image-arm64-virt" >&2
               exit 1
             fi
           fi
@@ -2799,9 +2800,9 @@ EOF
           fi
 
           exec qemu-system-aarch64 \
-            -machine virt,gic-version=3 \
+            -machine ${machine} \
             -boot order=c,strict=on \
-            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-neoverse-n2}" \
+            -cpu "''${PUREDARWIN_ARM64_VM_CPU:-${cpu}}" \
             -smp "''${PUREDARWIN_VM_SMP:-4}" \
             -m "''${PUREDARWIN_VM_MEMORY:-4096}" \
             -drive if=pflash,format=raw,unit=0,readonly=on,file="$aavmf_code" \
@@ -2822,6 +2823,9 @@ EOF
             "$@"
         '';
       };
+      runArm64Virt = mkArm64VirtRunner { name = "puredarwin-arm64-virt"; machine = "virt,gic-version=3"; cpu = "neoverse-n2"; };
+      # on an arm64 machine, with the interrupt controller it has
+      runArm64Kvm = mkArm64VirtRunner { name = "puredarwin-arm64-kvm"; machine = "virt,gic-version=host,accel=kvm"; cpu = "host"; };
     in {
       darwin-cross-toolchain = darwinCrossToolchain;
       native-ld = nativeLd;
@@ -3002,6 +3006,7 @@ EOF
       wsl = mkWslBundle "puredarwin-wsl" wslBootArgs;
       wsl-debug = mkWslBundle "puredarwin-wsl-debug" wslDebugBootArgs;
       arm64-virt-runner = runArm64Virt;
+      arm64-kvm-runner = runArm64Kvm;
       # image-arm64-virt-full on virtio-gpu: nix run .#pd.arm64-virt-full.runners... (PUREDARWIN_VM_VENUS=1 for venus)
       arm64-virt-full-runner = pkgs.writeShellApplication {
         name = "puredarwin-arm64-virt-full";
@@ -3081,7 +3086,10 @@ EOF
       };
       kvm = {
         type = "app";
-        program = "${runKvm}/bin/puredarwin-kvm";
+        # the arm64 image on an arm64 machine
+        program = if pkgs.stdenv.hostPlatform.isAarch64
+          then "${linuxPackages.arm64-kvm-runner}/bin/puredarwin-arm64-kvm"
+          else "${runKvm}/bin/puredarwin-kvm";
       };
       kvm-legacy = {
         type = "app";
