@@ -39,7 +39,11 @@ target_sources(libSystem_B_stub PRIVATE
     # NXGetArchInfo* - also libmacho, and also part of libSystem on Darwin.
     ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/arch.c
     # mach-o/utils.h (macOS 13) arch-name helpers, over that same table.
-    ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/utils.c)
+    ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/utils.c
+    # swap.c gives the swap_* functions that libSystem.exports names.
+    ${CMAKE_SOURCE_DIR}/tools/cctools/libmacho/swap.c)
+# The PD copies of these helpers are not built when swap.c is in the link.
+target_compile_definitions(libSystem_B_stub PRIVATE PD_LIBMACHO_SWAP=1)
 
 target_link_options(libSystem_B_stub PRIVATE
     -compatibility_version 1.0.0

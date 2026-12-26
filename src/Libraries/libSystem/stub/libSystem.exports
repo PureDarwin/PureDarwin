@@ -1728,6 +1728,7 @@ _utime
 _mach_error
 _mach_error_string
 _host_info
+_host_request_notification
 _proc_kmsgbuf
 _strvis
 _strvisx
