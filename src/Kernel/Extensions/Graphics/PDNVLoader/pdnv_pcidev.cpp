@@ -289,21 +289,22 @@ bootConsoleOnGPU(IOPlatformExpert *platform, const struct pdnv_pci_dev &info, PE
 	return false;
 }
 
-// Maxwell, Pascal and Volta only: 580 has no Kepler, and Turing on runs GSP firmware, nouveau's.
-// pdnv=0 leaves every card to nouveau
+// Maxwell through Volta by default. Allow Turing through Ada for explicit GSP testing.
 IOService *
 PDNVGPU::probe(IOService *provider, SInt32 *score)
 {
 	IOPCIDevice *dev = OSDynamicCast(IOPCIDevice, provider);
 	uint32_t arch;
-	int on = 1;
+	int on = 1, nouveau = 0, gsp = 0;
 
 	PE_parse_boot_argn("pdnv", &on, sizeof(on));
-	if (dev == NULL || on == 0)
+	PE_parse_boot_argn("pdnouveau", &nouveau, sizeof(nouveau));
+	if (dev == NULL || on == 0 || nouveau >= 2)
 		return NULL;
+	PE_parse_boot_argn("pdnv_gsp", &gsp, sizeof(gsp));
 	arch = gpu_arch(dev);
-	if (arch < 0x110 || arch > 0x140) {
-		IOLog("PDNVGPU: %02x:%02x.%x architecture 0x%x is not one 580 drives without GSP, leaving it\n",
+	if (arch < 0x110 || arch > (gsp == 1 ? 0x190 : 0x140)) {
+		IOLog("PDNVGPU: %02x:%02x.%x leaving architecture 0x%x to another driver\n",
 		    dev->getBusNumber(), dev->getDeviceNumber(), dev->getFunctionNumber(), arch);
 		return NULL;
 	}
