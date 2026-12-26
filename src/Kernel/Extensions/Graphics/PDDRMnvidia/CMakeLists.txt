@@ -60,7 +60,7 @@ list(APPEND nv "${CMAKE_CURRENT_SOURCE_DIR}/pd_nv_kthread_q.c"
 _fbsdkpi_objects(PDDRMnvidia_nvidia SOURCES ${nv}
     INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}" "${nvdrm}/nvidia-drm" "${nvdrm}/common/inc" ${lkpiinc} ${coreinc}
         "${PD_DRM_DIR}/include"
-    DEFINITIONS FBSD_DRIVER=1 _XOPEN_SOURCE ${drmdefs} PD_DRM_FB_DRIVER_BUFFERS NV_BSD NVCPU_X86_64 NV_KERNEL_INTERFACE_LAYER
+    DEFINITIONS FBSD_DRIVER=1 _XOPEN_SOURCE ${drmdefs} PD_DRM_FB_DRIVER_BUFFERS PD_DRM_FB_CUSTOM_COMMIT PD_DRM_FB_CURSOR NV_BSD NVCPU_X86_64 NV_KERNEL_INTERFACE_LAYER
         NV_VERSION_STRING=\"580.196.07\"
         KBUILD_MODNAME=\"nvidia_drm\" LINUXKPI_PARAM_PREFIX=nvidia_drm_
     OPTIONS ${names} ${lkpiopt} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/pd_nvdrm_pre.h"

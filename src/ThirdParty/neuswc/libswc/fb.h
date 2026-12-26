@@ -61,6 +61,9 @@ bool framebuffer_present(struct swc_fb *fb);
 const char *framebuffer_name(void);
 // the display's wl_output subpixel order, 0 (unknown) unless its driver says
 int framebuffer_subpixel(void);
+#ifdef ENABLE_DARWIN_FB
+bool framebuffer_uses_virtio_gpu(void);
+#endif
 // direct scanout of a GPU resource, only where the framebuffer driver offers it
 bool framebuffer_gpu_scanout_available(void);
 bool framebuffer_gpu_pci_id(char *out, size_t size);
@@ -72,6 +75,7 @@ int framebuffer_back_index(void);
 #ifdef __PUREDARWIN__
 int framebuffer_acquire_back(int index);
 void framebuffer_cancel_back(int index);
+bool framebuffer_flip_busy(void);
 #endif
 bool framebuffer_flip(int index);
 bool framebuffer_reattach(struct swc_fb *fb);

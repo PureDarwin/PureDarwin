@@ -363,6 +363,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 #endif
 
 #if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
+	bool hw_cursor_was_active = fb_hardware_cursor_active();
 	if (buffer)
 		(void)fb_set_hardware_cursor(pointer->cursor.buffer,
 		                            pointer->cursor.hotspot.x,
@@ -393,7 +394,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 	}
 #else
 	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
-	if (!fb_hardware_cursor_active())
+	if (!hw_cursor_was_active || !fb_hardware_cursor_active())
 	#endif
 	compositor_damage_all();
 #endif

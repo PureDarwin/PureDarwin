@@ -90,6 +90,7 @@ static struct {
 	bool previous_buffer_valid[2];
 	bool fileport_presenter;
 	bool clean_cpu_scanout;
+	bool flip_busy;
 	int front;
 } darwin_fb;
 
@@ -1203,21 +1204,28 @@ framebuffer_subpixel(void)
 	return subpixel;
 }
 
-// whether this framebuffer is a virtio-gpu with a 3D client, whose resources it can scan out
 bool
-framebuffer_gpu_scanout_available(void)
+framebuffer_uses_virtio_gpu(void)
 {
 	io_name_t name = "";
 
+	return darwin_fb.service != IO_OBJECT_NULL &&
+	       IOObjectGetClass(darwin_fb.service, name) == KERN_SUCCESS &&
+	       !strcmp(name, "IOVirtIOGPU");
+}
+
+// whether this framebuffer can scan out resources from its GPU
+bool
+framebuffer_gpu_scanout_available(void)
+{
 	if (gpu_scanout.opened)
 		return gpu_scanout.available;
 	gpu_scanout.opened = true;
 	if (darwin_fb.service == IO_OBJECT_NULL)
 		return false;
-	IOObjectGetClass(darwin_fb.service, name);
 	// a presenter's flip pair is scanned out by the GPU that renders into it, virtio-gpu scans out
 	// GL resources through its 3D client even with a presenter open
-	if (strcmp(name, "IOVirtIOGPU") != 0) {
+	if (!framebuffer_uses_virtio_gpu()) {
 		gpu_scanout.available = darwin_fb.presenter != 0;
 		return gpu_scanout.available;
 	}
@@ -1358,6 +1366,12 @@ framebuffer_cancel_back(int index)
 	(void)IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterCancel, &in, 1, NULL, NULL);
 }
 
+bool
+framebuffer_flip_busy(void)
+{
+	return darwin_fb.flip_busy;
+}
+
 // puts a buffer the GPU finished on screen at the next vblank
 bool
 framebuffer_flip(int index)
@@ -1365,8 +1379,13 @@ framebuffer_flip(int index)
 	uint64_t in = (uint64_t)index, out[2];
 	uint32_t count = 2;
 
-	if (!darwin_fb.presenter ||
-	    IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterFlip, &in, 1, out, &count) != KERN_SUCCESS)
+	if (!darwin_fb.presenter) {
+		darwin_fb.flip_busy = false;
+		return false;
+	}
+	kern_return_t kr = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterFlip, &in, 1, out, &count);
+	darwin_fb.flip_busy = (kr == kIOReturnBusy);
+	if (kr != KERN_SUCCESS)
 		return false;
 	darwin_fb.front = index;
 	// the CPU path's copies of the buffers no longer match them

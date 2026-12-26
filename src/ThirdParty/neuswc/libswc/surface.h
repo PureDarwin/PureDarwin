@@ -27,7 +27,11 @@
 #include "view.h"
 
 #include <pixman.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <wayland-server.h>
+
+#define SURFACE_DAMAGE_HIST 16
 
 struct subsurface;
 
@@ -89,6 +93,14 @@ struct surface {
 	int32_t window_x, window_y;
 	int32_t window_width, window_height;
 	bool window_geometry_applied;
+
+	uint64_t id;
+	uint64_t commit_seq;
+	struct {
+		uint64_t seq;
+		bool full;
+		pixman_region32_t region;
+	} dirty_hist[SURFACE_DAMAGE_HIST];
 };
 
 struct surface *

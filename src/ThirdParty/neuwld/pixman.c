@@ -265,6 +265,18 @@ renderer_set_target(struct wld_renderer *base, struct buffer *buffer)
 	return true;
 }
 
+static void
+mark_target_dirty_rect(struct wld_renderer *base, int32_t x, int32_t y,
+                       uint32_t width, uint32_t height)
+{
+	if (!base->target)
+		return;
+	pixman_region32_t r;
+	pixman_region32_init_rect(&r, x, y, width, height);
+	wld_buffer_mark_dirty(base->target, &r);
+	pixman_region32_fini(&r);
+}
+
 void
 renderer_fill_rectangle(struct wld_renderer *base, uint32_t color,
                         int32_t x, int32_t y,
@@ -276,6 +288,7 @@ renderer_fill_rectangle(struct wld_renderer *base, uint32_t color,
 
 	pixman_image_fill_boxes(PIXMAN_OP_SRC, renderer->target,
 	                        &pixman_color, 1, &box);
+	mark_target_dirty_rect(base, x, y, width, height);
 }
 
 void
@@ -290,6 +303,8 @@ renderer_fill_region(struct wld_renderer *base, uint32_t color,
 	boxes = pixman_region32_rectangles(region, &num_boxes);
 	pixman_image_fill_boxes(PIXMAN_OP_SRC, renderer->target,
 	                        &pixman_color, num_boxes, boxes);
+	if (base->target)
+		wld_buffer_mark_dirty(base->target, region);
 }
 
 void
@@ -307,6 +322,7 @@ renderer_copy_rectangle(struct wld_renderer *base, struct buffer *buffer,
 	pixman_image_composite32(PIXMAN_OP_SRC, src, NULL, dst,
 	                         src_x, src_y, 0, 0, dst_x, dst_y, width, height);
 	pixman_image_unref(src);
+	mark_target_dirty_rect(base, dst_x, dst_y, width, height);
 }
 
 void
@@ -334,6 +350,8 @@ renderer_copy_region(struct wld_renderer *base, struct buffer *buffer,
 	                         region->extents.y2 - region->extents.y1);
 	pixman_image_unref(src);
 	pixman_image_set_clip_region32(dst, NULL);
+	if (base->target)
+		wld_buffer_mark_dirty(base->target, &clip);
 
 	pixman_region32_fini(&clip);
 }
@@ -466,6 +484,8 @@ renderer_draw_text(struct wld_renderer *base,
 	pixman_composite_glyphs_no_mask(PIXMAN_OP_OVER, solid, renderer->target,
 	                                0, 0, x, y, renderer->glyph_cache,
 	                                index, glyphs);
+	if (base->target)
+		wld_buffer_mark_dirty(base->target, NULL);
 
 	free(glyphs);
 	pixman_image_unref(solid);

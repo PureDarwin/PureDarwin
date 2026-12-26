@@ -72,14 +72,14 @@ static uint8_t fb_cursor_image[64 * 64 * 4];
 static uint32_t fb_cursor_width, fb_cursor_height;
 static uint32_t fb_cursor_hotspot_x, fb_cursor_hotspot_y;
 
-bool
-fb_hardware_cursor_active(void)
+static bool
+virtio_cursor_active(void)
 {
 	return fb_cursor_connection && fb_cursor_image_active;
 }
 
-bool
-fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
+static bool
+virtio_set_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
                        int32_t hotspot_y)
 {
 	struct wld_buffer *cursor;
@@ -150,8 +150,8 @@ failure:
 	return false;
 }
 
-void
-fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
+static void
+virtio_move_cursor(int32_t x, int32_t y, int32_t hotspot_x,
                         int32_t hotspot_y)
 {
 	int64_t px, py;
@@ -188,27 +188,36 @@ failure:
 	fb_cursor_has_image = false;
 	fb_cursor_width = fb_cursor_height = 0;
 }
-#elif defined(ENABLE_DARWIN_FB)
+#endif
+
+#ifdef ENABLE_DARWIN_FB
 // the presenter's hardware cursor (PDDRMFramebuffer): the kernel clips it to the first display and
 // moves it at the next vblank, so a pointer move repaints nothing
 #define FB_CURSOR_MAX 64
-static bool fb_cursor_failed, fb_cursor_has_image;
+static bool presenter_cursor_active;
 static uint32_t fb_cursor_pixels[FB_CURSOR_MAX * FB_CURSOR_MAX];
 
 static void
 fb_cursor_give_up(void)
 {
-	fprintf(stderr, "neuswc: presenter hardware cursor unavailable; using software cursor\n");
-	if (fb_cursor_has_image)
+	static bool reported;
+	if (!reported) {
+		fprintf(stderr, "neuswc: presenter hardware cursor unavailable; using software cursor\n");
+		reported = true;
+	}
+	if (presenter_cursor_active)
 		(void)framebuffer_cursor_image(NULL, 0, 0);
-	fb_cursor_failed = true;
-	fb_cursor_has_image = false;
+	presenter_cursor_active = false;
 }
 
 bool
 fb_hardware_cursor_active(void)
 {
-	return !fb_cursor_failed && fb_cursor_has_image;
+#ifdef PD_VIRTIO_CURSOR
+	if (fb_cursor_connection)
+		return virtio_cursor_active();
+#endif
+	return presenter_cursor_active;
 }
 
 bool
@@ -217,35 +226,38 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 {
 	(void)hotspot_x;
 	(void)hotspot_y;
-	if (fb_cursor_failed)
-		return false;
+#ifdef PD_VIRTIO_CURSOR
+	if (fb_cursor_connection)
+		return virtio_set_cursor(buffer, hotspot_x, hotspot_y);
+#endif
 	// the presenter shows it on the first display only, the others draw it themselves
 	if (framebuffer_extra_count() > 0) {
-		fb_cursor_give_up();
+		if (presenter_cursor_active)
+			fb_cursor_give_up();
 		return false;
 	}
 	if (!buffer || fb_cursor_hidden) {
-		if (fb_cursor_has_image && !framebuffer_cursor_image(NULL, 0, 0)) {
+		if (presenter_cursor_active && !framebuffer_cursor_image(NULL, 0, 0)) {
 			fb_cursor_give_up();
 			return false;
 		}
-		fb_cursor_has_image = false;
+		presenter_cursor_active = false;
 		return true;
 	}
 	// too large for the presenter: this image is drawn in software, a later one may fit
 	if (fb_cursor_relative || buffer->width == 0 || buffer->height == 0 || buffer->width > FB_CURSOR_MAX ||
 	    buffer->height > FB_CURSOR_MAX || buffer->pitch < buffer->width * 4 ||
 	    !wld_map(buffer)) {
-		if (fb_cursor_has_image)
+		if (presenter_cursor_active)
 			(void)framebuffer_cursor_image(NULL, 0, 0);
-		fb_cursor_has_image = false;
+		presenter_cursor_active = false;
 		return false;
 	}
 	if (!buffer->map) {
 		wld_unmap(buffer);
-		if (fb_cursor_has_image)
+		if (presenter_cursor_active)
 			(void)framebuffer_cursor_image(NULL, 0, 0);
-		fb_cursor_has_image = false;
+		presenter_cursor_active = false;
 		return false;
 	}
 	for (uint32_t y = 0; y < buffer->height; y++)
@@ -257,7 +269,7 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		fb_cursor_give_up();
 		return false;
 	}
-	fb_cursor_has_image = true;
+	presenter_cursor_active = true;
 	return true;
 }
 
@@ -267,7 +279,13 @@ fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
 {
 	(void)hotspot_x;
 	(void)hotspot_y;
-	if (fb_hardware_cursor_active() && !framebuffer_cursor_move(x, y))
+#ifdef PD_VIRTIO_CURSOR
+	if (fb_cursor_connection) {
+		virtio_move_cursor(x, y, hotspot_x, hotspot_y);
+		return;
+	}
+#endif
+	if (presenter_cursor_active && !framebuffer_cursor_move(x, y))
 		fb_cursor_give_up();
 }
 #endif
@@ -317,6 +335,8 @@ static struct {
 	bool separate, vtest;
 	// rendering straight into the display's flip pair, and what each buffer still lacks
 	bool flip;
+	bool flip_renderer_failed;
+	unsigned flip_busy_streak;
 	pixman_region32_t pending[2];
 	struct wl_event_source *flip_retry;
 } gpu;
@@ -399,6 +419,8 @@ gpu_venus_vtest_renderer(void)
 		return NULL;
 	}
 	gpu.direct_tried = true;
+	gpu.flip_renderer_failed = false;
+	gpu.flip_busy_streak = 0;
 	gpu.vtest = true;
 	fprintf(stderr, "neuswc: compositing with GL on %s (venus-vtest), read back into the framebuffer\n", name);
 	return renderer;
@@ -418,6 +440,8 @@ gpu_renderer(void)
 		}
 		// the frame is copied into the display's framebuffer, the minimal render-elsewhere model
 		gpu.direct_tried = true;
+	gpu.flip_renderer_failed = false;
+	gpu.flip_busy_streak = 0;
 		fprintf(stderr, "neuswc: compositing with GL on %s, read back into the framebuffer\n",
 		        wld_gl_renderer_name(renderer));
 		return renderer;
@@ -542,7 +566,8 @@ fb_initialize(void)
 		return false;
 	}
 #ifdef PD_VIRTIO_CURSOR
-	fb_cursor_connection = pd_virgl_open_cursor();
+	if (framebuffer_uses_virtio_gpu())
+		fb_cursor_connection = pd_virgl_open_cursor();
 	if (fb_cursor_connection)
 		fprintf(stderr, "neuswc: VirtIOGPU hardware cursor available\n");
 #endif
@@ -568,7 +593,7 @@ fb_initialize(void)
 			gpu.active = true;
 			// a GPU client's buffers then go to the screen with no copy through memory
 			// linux-dmabuf imported by this renderer (checked in a PD VM on virgl: AppKit windows reach the compositor without a read back), ARGON_DMABUF=0 turns it off
-			const char *node = wld_gl_renderer_render_node(swc_fb.backend.renderer);
+			const char *node = gpu.vtest ? NULL : wld_gl_renderer_render_node(swc_fb.backend.renderer);
 
 			gpu_publish_render_node(node);
 			if (!gpu.vtest && (!getenv("ARGON_DMABUF") || strcmp(getenv("ARGON_DMABUF"), "0") != 0))
@@ -604,6 +629,12 @@ error0:
 void
 fb_finalize(void)
 {
+#ifdef ENABLE_DARWIN_FB
+	if (presenter_cursor_active) {
+		(void)framebuffer_cursor_image(NULL, 0, 0);
+		presenter_cursor_active = false;
+	}
+#endif
 #ifdef PD_VIRTIO_CURSOR
 	if (fb_cursor_connection) {
 		(void)pd_virgl_set_cursor(fb_cursor_connection, NULL, 0, 0, 0, 0);
@@ -898,7 +929,7 @@ gpu_read_back_only(void)
 	}
 	// with several GPUs the flip pair is shared only when GL runs on the GPU that owns it: importing
 	// another GPU's pinned scanout buffer is what amdgpu turned down with EBUSY
-	gl_node = swc_fb.backend.renderer ? wld_gl_renderer_render_node(swc_fb.backend.renderer) : NULL;
+	gl_node = (!gpu.vtest && swc_fb.backend.renderer) ? wld_gl_renderer_render_node(swc_fb.backend.renderer) : NULL;
 	only = !(gl_node && framebuffer_gpu_pci_id(display_gpu, sizeof(display_gpu)) &&
 	         wld_gl_pci_render_node(display_gpu, display_node, sizeof(display_node)) &&
 	         !strcmp(gl_node, display_node));
@@ -920,6 +951,9 @@ gpu_try_flip_pair(void)
 	int fds[2], count;
 	uint32_t width, height, pitch;
 
+	gpu.direct_tried = true;
+	gpu.flip_renderer_failed = false;
+	gpu.flip_busy_streak = 0;
 	count = framebuffer_scanout_dmabufs(fds, &width, &height, &pitch);
 	if (count != 2) {
 		fprintf(stderr, "neuswc: the framebuffer did not export its flip pair\n");
@@ -934,6 +968,8 @@ gpu_try_flip_pair(void)
 		return;
 	}
 	gpu.direct_tried = true;
+	gpu.flip_renderer_failed = false;
+	gpu.flip_busy_streak = 0;
 	// neither buffer has been drawn yet
 	pixman_region32_init_rect(&gpu.pending[0], 0, 0, swc_fb.width, swc_fb.height);
 	pixman_region32_init_rect(&gpu.pending[1], 0, 0, swc_fb.width, swc_fb.height);
@@ -1018,11 +1054,13 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 	if (acquired <= 0) {
 		pixman_region32_fini(&both);
 		if (acquired == 0) {
+			gpu.flip_busy_streak = 0;
 			gpu_retry_flip_later();
 			return true;
 		}
 		return false;
 	}
+	gpu.flip_renderer_failed = false;
 	result = wld_gl_present_scanout(swc_fb.backend.renderer, buffer, cursor, cursor_x, cursor_y,
 	                                all ? NULL : &both, back);
 	const pixman_box32_t *e = pixman_region32_extents(&both);
@@ -1030,14 +1068,23 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 	pixman_region32_fini(&both);
 	if (result == WLD_GL_PRESENT_FAILED) {
 		framebuffer_cancel_back(back);
+		gpu.flip_renderer_failed = true;
 		return false;
 	}
-	if (!framebuffer_flip(back)) {
+	bool flipped = framebuffer_flip(back);
+	if (!flipped) {
 		framebuffer_cancel_back(back);
+		// Transient busy flips keep the existing pair and retry next frame rather than re-importing buffers.
+		if (framebuffer_flip_busy() && ++gpu.flip_busy_streak <= 30) {
+			gpu_retry_flip_later();
+			return true;
+		}
 		fprintf(stderr, "neuswc: the presenter refused a flip to buffer %d\n", back);
 		return false;
 	}
+	gpu.flip_busy_streak = 0;
 	pixman_region32_clear(&gpu.pending[back]);
+
 	fb_stats_add(pixels, start);
 	return true;
 }
@@ -1073,10 +1120,10 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 		fb_damage.cursor_w = cursor->width, fb_damage.cursor_h = cursor->height;
 	}
 
-	// ARGON_GFX_TRACE: each GL present's damage and outcome
+	// ARGON_GFX_TRACE / ARGON_GL_TRACE: each GL present's damage and outcome
 	static int trace = -1;
 	if (trace < 0)
-		trace = getenv("ARGON_GFX_TRACE") != NULL;
+		trace = getenv("ARGON_GFX_TRACE") != NULL || getenv("ARGON_GL_TRACE") != NULL;
 	if (trace) {
 		const pixman_box32_t *e = pixman_region32_extents(&damage);
 		fprintf(stderr, "ARGON-GL present %ux%u damage %d,%d-%d,%d%s\n", buffer->width, buffer->height,
@@ -1088,7 +1135,7 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 	if (gpu.flip) {
 		bool ok = gpu_present_flip(buffer, cursor, cursor_x, cursor_y, &damage, whole, start);
 		// a refused flip usually means the display was relit, the new pair gets the whole frame
-		if (!ok && gpu_reattach_flip_pair())
+		if (!ok && !gpu.flip_renderer_failed && gpu_reattach_flip_pair())
 			ok = gpu_present_flip(buffer, cursor, cursor_x, cursor_y, &damage, true, start);
 		pixman_region32_fini(&damage);
 		if (!ok)
@@ -1117,6 +1164,8 @@ gpu_present(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t cursor
 		uint32_t resource = gpu_read_back_only() ? 0 : wld_gl_scanout_resource(swc_fb.backend.renderer);
 
 		gpu.direct_tried = true;
+	gpu.flip_renderer_failed = false;
+	gpu.flip_busy_streak = 0;
 		gpu.direct = resource && framebuffer_set_scanout_resource(resource, buffer->width, buffer->height);
 		fprintf(stderr, "neuswc: %s\n", gpu.direct ? "scanning out the GL composite directly"
 		                                          : "no direct scanout, reading the damage back");

@@ -9,6 +9,7 @@
 #include <linux/file.h>
 #include <linux/dma-buf.h>
 #include <linux/completion.h>
+#include <linux/ktime.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
@@ -40,6 +41,7 @@
 // modes added with add_mode per display, and EDID overrides at once
 #define PD_FB_MAX_CUSTOM	8
 #define PD_FB_MAX_OVERRIDES	8
+#define PD_FB_CURSOR_SIZE	64
 
 struct pd_drm_fb_ops *pd_drm_fb;
 
@@ -67,6 +69,10 @@ struct pd_fb_display {
 	int front;
 	// the last nonblocking flip, until its vblank took it the other buffer is still on screen
 	struct drm_crtc_commit *pending;
+#ifdef PD_DRM_FB_CURSOR
+	struct drm_client_buffer *cursor;
+	s32 cursor_x, cursor_y;
+#endif
 	// the connector's modes, entry 0 is the one in use
 	struct drm_display_mode *modes[PD_FB_MAX_MODES];
 	int nmodes;
@@ -216,9 +222,11 @@ pd_fb_wait_flip(struct pd_fb_display *d)
 
 	if (commit == NULL)
 		return 0;
-	// 100 ms is several frames at any refresh rate, longer means the crtc stopped
-	if (wait_for_completion_timeout(&commit->flip_done, msecs_to_jiffies(100)) == 0)
+	// 100 ms is several frames at any refresh rate, longer means the CRTC stopped.
+	if (wait_for_completion_timeout(&commit->flip_done, msecs_to_jiffies(100)) == 0) {
+		drm_dbg_kms(pdfb.dev, "pdfb: timed out waiting for flip\n");
 		ret = -EBUSY;
+	}
 	d->pending = NULL;
 	drm_crtc_commit_put(commit);
 	return ret;
@@ -473,6 +481,146 @@ pd_fb_set_scanout(struct pd_fb_display *d, struct drm_client_buffer *buf)
 		d->sets[i]->fb = buf != NULL ? buf->fb : NULL;
 }
 
+#ifdef PD_DRM_FB_CURSOR
+void pd_drm_fb_flush_cursor(void);
+
+// Only touch the cursor plane. In nvidia-drm this programs NVKMS without
+// scheduling a primary plane flip or asking for a vblank event.
+static int
+pd_fb_commit_cursor(struct pd_fb_display *d, struct drm_framebuffer *fb, s32 x, s32 y)
+{
+	struct drm_modeset_acquire_ctx ctx;
+	struct drm_atomic_state *state;
+	int ret;
+
+	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
+	state = drm_atomic_state_alloc(pdfb.dev);
+	if (state == NULL) {
+		ret = -ENOMEM;
+		goto unlock;
+	}
+	state->acquire_ctx = &ctx;
+	state->allow_modeset = false;
+	for (int i = 0; i < d->nsets; i++) {
+		struct drm_crtc *crtc = d->sets[i]->crtc;
+		struct drm_plane *plane = crtc->cursor;
+		struct drm_plane_state *ps;
+
+		if (plane == NULL || (fb != NULL &&
+		    !drm_plane_has_format(plane, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR))) {
+			ret = -EOPNOTSUPP;
+			goto put;
+		}
+		ps = drm_atomic_get_plane_state(state, plane);
+		if (IS_ERR(ps)) {
+			ret = PTR_ERR(ps);
+			goto put;
+		}
+		ret = drm_atomic_set_crtc_for_plane(ps, fb != NULL ? crtc : NULL);
+		if (ret != 0)
+			goto put;
+		drm_atomic_set_fb_for_plane(ps, fb);
+		if (fb != NULL) {
+			ps->crtc_x = x;
+			ps->crtc_y = y;
+			ps->crtc_w = fb->width;
+			ps->crtc_h = fb->height;
+			ps->src_x = 0;
+			ps->src_y = 0;
+			ps->src_w = fb->width << 16;
+			ps->src_h = fb->height << 16;
+		}
+	}
+	ret = drm_atomic_commit(state);
+put:
+	drm_atomic_state_put(state);
+unlock:
+	DRM_MODESET_LOCK_ALL_END(pdfb.dev, ctx, ret);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_cursor_image(int display, const u32 *pixels, u32 width, u32 height)
+{
+	struct drm_client_buffer *next = NULL;
+	struct pd_fb_display *d;
+	struct iosys_map map;
+	int ret = -ENODEV;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d == NULL || !d->lit || d->nsets == 0)
+		goto out;
+	if (pixels == NULL && d->cursor == NULL) {
+		ret = 0;
+		goto out;
+	}
+	if (pixels != NULL) {
+		u32 pitch;
+
+		ret = -EOPNOTSUPP;
+		if (pd_drm_tunable_long("pdfb.cursor", 1) == 0 ||
+		    pdfb.dev->mode_config.cursor_width < PD_FB_CURSOR_SIZE ||
+		    pdfb.dev->mode_config.cursor_height < PD_FB_CURSOR_SIZE ||
+		    width == 0 || height == 0 || width > PD_FB_CURSOR_SIZE || height > PD_FB_CURSOR_SIZE)
+			goto out;
+		// NVKMS wants a square cursor surface. Pad the image with transparent pixels
+		// and replace the old surface only once the new one has been committed.
+		next = drm_client_framebuffer_create(pdfb.client, PD_FB_CURSOR_SIZE,
+		    PD_FB_CURSOR_SIZE, DRM_FORMAT_ARGB8888);
+		if (IS_ERR(next)) {
+			ret = PTR_ERR(next);
+			next = NULL;
+			goto out;
+		}
+		ret = drm_client_buffer_vmap(next, &map);
+		if (ret != 0)
+			goto out;
+		pitch = next->fb->pitches[0];
+		iosys_map_memset(&map, 0, 0, (size_t)pitch * PD_FB_CURSOR_SIZE);
+		for (u32 row = 0; row < height; row++)
+			iosys_map_memcpy_to(&map, (size_t)row * pitch,
+			    pixels + row * width, width * sizeof(*pixels));
+		pd_drm_fb_flush_cursor();
+		drm_client_buffer_vunmap(next);
+	}
+	ret = pd_fb_commit_cursor(d, next != NULL ? next->fb : NULL, d->cursor_x, d->cursor_y);
+	if (ret == 0) {
+		drm_client_framebuffer_delete(d->cursor);
+		d->cursor = next;
+		next = NULL;
+	}
+out:
+	drm_client_framebuffer_delete(next);
+	if (ret != 0 && pixels != NULL)
+		drm_dbg_kms(pdfb.dev, "pdfb: cursor image rejected for display %d (%d)\n", display, ret);
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_cursor_move(int display, s32 x, s32 y)
+{
+	struct pd_fb_display *d;
+	int ret = -ENODEV;
+
+	// NVKMS represents cursor positions with signed 16-bit coordinates.
+	if (x < -32768 || x > 32767 || y < -32768 || y > 32767)
+		return -EINVAL;
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d != NULL && d->lit && d->nsets != 0 && d->cursor != NULL) {
+		ret = pd_fb_commit_cursor(d, d->cursor->fb, x, y);
+		if (ret == 0) {
+			d->cursor_x = x;
+			d->cursor_y = y;
+		}
+	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+#endif
+
 // a fresh pinned buffer for every lit display whose size changed, then one commit for all of them,
 // the old buffers go once the new ones are on screen
 static int
@@ -542,6 +690,10 @@ pd_fb_light(void)
 
 		if (!d->lit) {
 			// a display that went dark keeps its index, its buffers go
+#ifdef PD_DRM_FB_CURSOR
+			drm_client_framebuffer_delete(d->cursor);
+			d->cursor = NULL;
+#endif
 			if (d->buf != NULL) {
 				pd_fb_drop_back(d);
 				stale[i] = d->buf;
@@ -566,6 +718,11 @@ pd_fb_light(void)
 		d->info.height = minh;
 		d->info.pitch = d->buf->fb->pitches[0];
 		d->info.refresh = drm_mode_vrefresh(d->sets[0]->mode);
+#ifdef PD_DRM_FB_CURSOR
+		// drm_client_modeset_commit disables non-primary planes during a modeset.
+		if (d->cursor != NULL)
+			(void)pd_fb_commit_cursor(d, d->cursor->fb, d->cursor_x, d->cursor_y);
+#endif
 		if (minw != maxw || minh != maxh)
 			drm_info(pdfb.dev, "pdfb: display %d mirrors unequal crtcs, buffer %ux%u, drawing in %ux%u\n",
 			    i, maxw, maxh, minw, minh);
@@ -1095,6 +1252,10 @@ pd_amdgpu_fb_release(void)
 	for (int i = 0; i < pdfb.ndisplays; i++) {
 		struct pd_fb_display *d = &pdfb.displays[i];
 
+#ifdef PD_DRM_FB_CURSOR
+		drm_client_framebuffer_delete(d->cursor);
+		d->cursor = NULL;
+#endif
 		pd_fb_drop_back(d);
 		if (d->buf != NULL) {
 			pd_fb_free_buffer(d->buf);
@@ -1136,38 +1297,60 @@ pd_amdgpu_fb_buffer(int display, int index, uint64_t *phys)
 	return ret;
 }
 
-// scans out buffer index on the display's crtcs from the next vblank on. Atomic drivers commit
-// without blocking: the call returns at once with the last vblank's count and time, and the buffer
-// that was on screen stays there until that flip is done (wait_flip). Boot-arg pdfb_nonblock=0
-// blocks until the flip as before. Legacy drivers block
+#ifdef PD_DRM_FB_CUSTOM_COMMIT
+static void
+pd_fb_release_crtc_commit(struct completion *completion)
+{
+	struct drm_crtc_commit *commit = container_of(completion,
+	    struct drm_crtc_commit, flip_done);
+
+	drm_crtc_commit_put(commit);
+}
+
+static struct drm_pending_vblank_event *
+pd_fb_alloc_flip_event(struct drm_crtc *crtc, struct drm_crtc_commit **out_commit)
+{
+	struct drm_crtc_commit *commit;
+	struct drm_pending_vblank_event *event;
+
+	commit = kzalloc(sizeof(*commit), GFP_KERNEL);
+	event = kzalloc(sizeof(*event), GFP_KERNEL);
+	if (commit == NULL || event == NULL) {
+		kfree(event);
+		kfree(commit);
+		return NULL;
+	}
+	init_completion(&commit->flip_done);
+	init_completion(&commit->hw_done);
+	init_completion(&commit->cleanup_done);
+	INIT_LIST_HEAD(&commit->commit_entry);
+	kref_init(&commit->ref);
+	commit->crtc = crtc;
+	event->event.base.type = DRM_EVENT_FLIP_COMPLETE;
+	event->event.base.length = sizeof(event->event.vbl);
+	event->base.completion = &commit->flip_done;
+	event->base.completion_release = pd_fb_release_crtc_commit;
+	drm_crtc_commit_get(commit);
+	*out_commit = commit;
+	return event;
+}
+#endif
+
 static int
-pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseconds)
+pd_fb_commit_flip(struct pd_fb_display *d, struct drm_crtc *crtc, struct drm_framebuffer *fb,
+    bool nonblock, struct drm_crtc_commit **out_commit)
 {
 	struct drm_modeset_acquire_ctx ctx;
 	struct drm_atomic_state *state;
 	struct drm_plane_state *plane_state;
 	struct drm_crtc_state *crtc_state;
 	struct drm_crtc_commit *commit = NULL;
-	struct drm_framebuffer *fb;
-	struct pd_fb_display *d;
-	struct drm_crtc *crtc;
-	bool nonblock;
-	ktime_t when;
+#ifdef PD_DRM_FB_CUSTOM_COMMIT
+	struct drm_pending_vblank_event *event = NULL;
+#endif
 	int ret;
 
-	mutex_lock(&pdfb.lock);
-	d = pd_fb_display(display);
-	fb = d == NULL ? NULL : index == 0 ? (d->buf != NULL ? d->buf->fb : NULL) :
-	    (d->back != NULL ? d->back->fb : NULL);
-	if (d == NULL || !d->lit || d->nsets == 0 || fb == NULL) {
-		mutex_unlock(&pdfb.lock);
-		return -EINVAL;
-	}
-	crtc = d->sets[0]->crtc;
-	nonblock = drm_drv_uses_atomic_modeset(pdfb.dev) && pd_drm_tunable_long("pdfb.nonblock", 1) != 0;
-	// one flip in flight per display, the helpers refuse a second nonblocking one with EBUSY
-	(void)pd_fb_wait_flip(d);
-
+	*out_commit = NULL;
 	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
 	if (!drm_drv_uses_atomic_modeset(pdfb.dev)) {
 		// legacy display (nv04) has no atomic state, set_config swaps the base address only
@@ -1203,12 +1386,40 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
 		goto put;
 	}
 	if (nonblock) {
+#ifdef PD_DRM_FB_CUSTOM_COMMIT
+		// drivers without drm_atomic_helper_setup_commit() (nvidia-drm) leave crtc_state->commit NULL;
+		// attach a pending vblank event tied to our commit->flip_done completion so wait_flip paces flips
+		if (crtc_state->active) {
+			event = pd_fb_alloc_flip_event(crtc, &commit);
+			if (event == NULL) {
+				ret = -ENOMEM;
+				goto put;
+			}
+			crtc_state->event = event;
+		}
+		ret = drm_atomic_nonblocking_commit(state);
+		if (ret != 0) {
+			if (event != NULL) {
+				if (crtc_state->event == event) {
+					crtc_state->event = NULL;
+					kfree(event);
+					drm_crtc_commit_put(commit);
+				}
+				event = NULL;
+			}
+			if (commit != NULL) {
+				drm_crtc_commit_put(commit);
+				commit = NULL;
+			}
+		}
+#else
 		ret = drm_atomic_nonblocking_commit(state);
 		if (ret == 0) {
 			crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 			if (crtc_state != NULL && crtc_state->commit != NULL)
 				commit = drm_crtc_commit_get(crtc_state->commit);
 		}
+#endif
 	} else {
 		// a blocking commit returns after flip_done, at the vblank that took it
 		ret = drm_atomic_commit(state);
@@ -1218,12 +1429,59 @@ put:
 unlock:
 	DRM_MODESET_LOCK_ALL_END(pdfb.dev, ctx, ret);
 
+	if (ret == 0)
+		*out_commit = commit;
+	else if (commit != NULL)
+		drm_crtc_commit_put(commit);
+	return ret;
+}
+
+// scans out buffer index on the display's crtcs from the next vblank on. Atomic drivers commit
+// without blocking: the call returns at once with the last vblank's count and time, and the buffer
+// that was on screen stays there until that flip is done (wait_flip). Boot-arg pdfb_nonblock=0
+// blocks until the flip as before. Legacy drivers block
+static int
+pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseconds)
+{
+	struct drm_crtc_commit *commit = NULL;
+	struct drm_framebuffer *fb;
+	struct pd_fb_display *d;
+	struct drm_crtc *crtc;
+	bool nonblock;
+	ktime_t when;
+	int ret;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	fb = d == NULL ? NULL : index == 0 ? (d->buf != NULL ? d->buf->fb : NULL) :
+	    (d->back != NULL ? d->back->fb : NULL);
+	if (d == NULL || !d->lit || d->nsets == 0 || fb == NULL) {
+		mutex_unlock(&pdfb.lock);
+		return -EINVAL;
+	}
+	crtc = d->sets[0]->crtc;
+	nonblock = drm_drv_uses_atomic_modeset(pdfb.dev) && pd_drm_tunable_long("pdfb.nonblock", 1) != 0;
+	// one flip in flight per display, the helpers refuse a second nonblocking one with EBUSY
+	(void)pd_fb_wait_flip(d);
+
+	ret = pd_fb_commit_flip(d, crtc, fb, nonblock, &commit);
+#ifdef PD_DRM_FB_CUSTOM_COMMIT
+	// Another CRTC or a timed-out wait can leave a flip in flight. Retry once synchronously.
+	if (nonblock && ret == -EBUSY)
+		ret = pd_fb_commit_flip(d, crtc, fb, false, &commit);
+#endif
+
 	if (ret == 0) {
 		d->front = index;
 		d->pending = commit;
 		if (!drm_drv_uses_atomic_modeset(pdfb.dev))
 			drm_crtc_wait_one_vblank(crtc);
-		*sequence = drm_crtc_vblank_count_and_time(crtc, &when);
+		if (drm_dev_has_vblank(pdfb.dev)) {
+			*sequence = drm_crtc_vblank_count_and_time(crtc, &when);
+		} else {
+			*sequence = 0;
+			when = ktime_get();
+		}
 		*nanoseconds = ktime_to_ns(when);
 	} else if (commit != NULL) {
 		drm_crtc_commit_put(commit);
@@ -1320,6 +1578,10 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.add_mode = pd_amdgpu_fb_add_mode,
 	.edid = pd_amdgpu_fb_edid,
 	.set_edid = pd_amdgpu_fb_set_edid,
+#ifdef PD_DRM_FB_CURSOR
+	.cursor_image = pd_amdgpu_fb_cursor_image,
+	.cursor_move = pd_amdgpu_fb_cursor_move,
+#endif
 };
 
 // called from amdgpu_pci_probe once the drm device is registered
