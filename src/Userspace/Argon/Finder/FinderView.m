@@ -653,14 +653,11 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
 @implementation FinderView
 
-// every selection or folder change redraws, which is also when the File menu's state changes.
-// PD's menu bar only takes enabled states at publish time, so revalidate and publish again
-- (void)setNeedsDisplay:(BOOL)flag
+- (void)scheduleMenuUpdate
 {
     static BOOL pending;
 
-    [super setNeedsDisplay:flag];
-    if (!flag || pending)
+    if (pending)
         return;
     pending = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -676,6 +673,15 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         published = [state retain];
         [NSApp requestMenuUpdateForWindow:nil];
     });
+}
+
+// every selection or folder change redraws, which is also when the File menu's state changes.
+// PD's menu bar only takes enabled states at publish time, so revalidate and publish again
+- (void)setNeedsDisplay:(BOOL)flag
+{
+    [super setNeedsDisplay:flag];
+    if (flag)
+        [self scheduleMenuUpdate];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame path:(NSString *)path delegate:(id<FinderViewDelegate>)delegate
@@ -2539,6 +2545,7 @@ static id dockPref(CFStringRef key)
     NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
     NSInteger i = [self itemAtPoint:p];
     NSUInteger mods = [event modifierFlags];
+    NSIndexSet *was = [[_selection copy] autorelease];
 
     _mayDrag = NO;
     _banding = NO;
@@ -2555,7 +2562,12 @@ static id dockPref(CFStringRef key)
         if (i >= 0)
             [_selection addIndex:i];
     }
-    [self setNeedsDisplay:YES];
+    for (NSUInteger k = 0; k < [_entries count]; k++) {
+        if ([was containsIndex:k] != [_selection containsIndex:k])
+            [self setNeedsDisplayInRect:NSInsetRect([self itemRect:k], -4, -4)];
+    }
+    if (![was isEqualToIndexSet:_selection])
+        [self scheduleMenuUpdate];
     if (i >= 0 && [event clickCount] == 2) {
         [self openSelection:nil];
     } else if (i >= 0 && [_selection containsIndex:i]) {
