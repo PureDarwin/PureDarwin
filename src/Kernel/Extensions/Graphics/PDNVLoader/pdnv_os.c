@@ -4,6 +4,7 @@
 #include <IOKit/IOLocks.h>
 #include <kern/clock.h>
 #include <kern/locks.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
@@ -299,11 +300,11 @@ os_release_spinlock(void *lock, NvU64 old)
 	ml_set_interrupts_enabled(enabled);
 }
 
-// sleeping is allowed outside interrupt context with interrupts on
+// Sleeping requires a preemptible thread context.
 NvBool NV_API_CALL
 os_semaphore_may_sleep(void)
 {
-	return !ml_at_interrupt_context() && ml_get_interrupts_enabled();
+	return !ml_at_interrupt_context() && preemption_enabled();
 }
 
 NvBool NV_API_CALL
@@ -352,10 +353,10 @@ os_release_mutex(void *mutex)
 	IOLockUnlock((IOLock *)mutex);
 }
 
-// counting semaphores: a count under a lock, sleepers woken one at a time
+// RM can signal a semaphore while holding a spin lock, including from interrupt context.
 
 typedef struct {
-	IOLock *lock;
+	IOSimpleLock *lock;
 	NvU32 count;
 } pdnv_sema_t;
 
@@ -367,7 +368,7 @@ os_alloc_semaphore(NvU32 initial)
 	if (os_alloc_mem((void **)&s, sizeof(*s)) != NV_OK)
 		return NULL;
 
-	s->lock = IOLockAlloc();
+	s->lock = IOSimpleLockAlloc();
 	if (s->lock == NULL) {
 		os_free_mem(s);
 		return NULL;
@@ -381,7 +382,7 @@ os_free_semaphore(void *sema)
 {
 	pdnv_sema_t *s = sema;
 
-	IOLockFree(s->lock);
+	IOSimpleLockFree(s->lock);
 	os_free_mem(s);
 }
 
@@ -389,15 +390,24 @@ NV_STATUS NV_API_CALL
 os_acquire_semaphore(void *sema)
 {
 	pdnv_sema_t *s = sema;
+	IOInterruptState state;
 
 	if (!os_semaphore_may_sleep())
 		return NV_ERR_INVALID_REQUEST;
 
-	IOLockLock(s->lock);
-	while (s->count == 0)
-		IOLockSleep(s->lock, &s->count, THREAD_UNINT);
+	state = IOSimpleLockLockDisableInterrupt(s->lock);
+	while (s->count == 0) {
+		// Register the wait under the count lock so a concurrent release cannot be lost.
+		wait_result_t wait = assert_wait((event_t)&s->count, THREAD_UNINT);
+
+		IOSimpleLockUnlockEnableInterrupt(s->lock, state);
+		if (wait != THREAD_WAITING)
+			return NV_ERR_INVALID_REQUEST;
+		thread_block(THREAD_CONTINUE_NULL);
+		state = IOSimpleLockLockDisableInterrupt(s->lock);
+	}
 	s->count--;
-	IOLockUnlock(s->lock);
+	IOSimpleLockUnlockEnableInterrupt(s->lock, state);
 	return NV_OK;
 }
 
@@ -406,13 +416,13 @@ os_cond_acquire_semaphore(void *sema)
 {
 	pdnv_sema_t *s = sema;
 	NV_STATUS status = NV_ERR_TIMEOUT_RETRY;
+	IOInterruptState state = IOSimpleLockLockDisableInterrupt(s->lock);
 
-	IOLockLock(s->lock);
 	if (s->count > 0) {
 		s->count--;
 		status = NV_OK;
 	}
-	IOLockUnlock(s->lock);
+	IOSimpleLockUnlockEnableInterrupt(s->lock, state);
 	return status;
 }
 
@@ -420,11 +430,11 @@ NV_STATUS NV_API_CALL
 os_release_semaphore(void *sema)
 {
 	pdnv_sema_t *s = sema;
+	IOInterruptState state = IOSimpleLockLockDisableInterrupt(s->lock);
 
-	IOLockLock(s->lock);
 	s->count++;
-	IOLockWakeup(s->lock, &s->count, true);
-	IOLockUnlock(s->lock);
+	thread_wakeup_one((event_t)&s->count);
+	IOSimpleLockUnlockEnableInterrupt(s->lock, state);
 	return NV_OK;
 }
 
