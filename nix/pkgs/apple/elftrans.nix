@@ -26,7 +26,9 @@ let
   guestAs = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}as" else "as";
   # 32-bit x86 programs, for the x86_64 kernel alone
   compat32 = lib.optionalString (!isArm64) "compat32 compat32_calls";
-  musl32 = pkgsi686Linux.musl;
+  # their test programs need a 32-bit x86 compiler, which only an x86 build machine has
+  tests32 = !isArm64 && stdenv.buildPlatform.isx86;
+  musl32Cc = "REALGCC=${pkgsi686Linux.stdenv.cc}/bin/cc ${pkgsi686Linux.musl.dev}/bin/musl-gcc -msse2 -O1 -static -fno-pie -no-pie";
   guestLd = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}ld" else "ld";
 in
 stdenv.mkDerivation {
@@ -107,19 +109,21 @@ stdenv.mkDerivation {
       elfaot $t-static hello-$t
     done
 
+    ${lib.optionalString tests32 ''
     # the same tests as 32-bit programs, which run as they are
     as --32 ${../../../src/Tools/elftrans/hello-32.S} -o hello-32.o
     ld -m elf_i386 -static -nostdlib -e _start -o hello-32 hello-32.o
     mkdir -p tests-32
     for t in musl-threads signals abort syscalls process proc net; do
-      REALGCC=${pkgsi686Linux.stdenv.cc}/bin/cc ${musl32.dev}/bin/musl-gcc -msse2 -O1 -static -fno-pie -no-pie \
+      ${musl32Cc} \
         ${../../../src/Tools/elftrans}/hello-$t.c -o tests-32/hello-$t
     done
-    REALGCC=${pkgsi686Linux.stdenv.cc}/bin/cc ${musl32.dev}/bin/musl-gcc -msse2 -O1 -static -fno-pie -no-pie \
+    ${musl32Cc} \
       ${../../../src/Tools/elftrans}/hello-abi32.c -o tests-32/hello-abi32
     # with no arguments left it tests itself, with names it runs the first: 32 and 64-bit programs start each other
     ${guestMuslCc} -O1 -static -fno-pie -no-pie ${../../../src/Tools/elftrans}/hello-abi32.c -o abi-static
     elfaot abi-static tests-32/hello-abi64
+    ''}
 
     as ${../../../src/Tools/elftrans/hello-jit.S} -o hello-jit.o
     ld -static -nostdlib -e _start -o jit-static hello-jit.o
@@ -173,8 +177,10 @@ stdenv.mkDerivation {
     install -Dm755 hello-dynamic $out/usr/share/elftrans/hello-dynamic
     install -Dm755 libtiny.so $out/usr/share/elftrans/libtiny.so
     install -Dm755 libtiny-ro.so $out/usr/share/elftrans/libtiny-ro.so
+    ${lib.optionalString tests32 ''
     install -Dm755 hello-32 $out/usr/share/elftrans/32/hello-32
     install -Dm755 -t $out/usr/share/elftrans/32 tests-32/*
+    ''}
     ''}
     runHook postInstall
   '';
