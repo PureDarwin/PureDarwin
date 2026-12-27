@@ -79,6 +79,10 @@ rm -f "$new/etc/resolv.conf"
 cp /etc/resolv.conf "$new/etc/resolv.conf" || die "no /etc/resolv.conf here"
 mkdir -p "$new/var/cache/elftrans"
 chmod 1777 "$new/var/cache/elftrans"
+# systemd would make this one at the first boot, D-Bus doesn't start without it
+rm -f "$new/etc/machine-id"
+od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >"$new/etc/machine-id" && echo >>"$new/etc/machine-id"
+chmod 444 "$new/etc/machine-id"
 # apt downloads as a user of its own, which can't be told from this system's users
 [ ! -d "$new/etc/apt/apt.conf.d" ] || echo 'APT::Sandbox::User "root";' >"$new/etc/apt/apt.conf.d/90elftrans"
 # dpkg waits for the disk after every file otherwise. A system that a power cut damages is made again
