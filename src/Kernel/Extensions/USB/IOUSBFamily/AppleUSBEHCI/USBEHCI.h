@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 #ifndef _IOKIT_USBEHCI_H
 #define _IOKIT_USBEHCI_H
 

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBMassStorageDisk: IOBlockStorageDevice nub for USB Mass Storage
  * (bulk-only transport / SCSI) devices.

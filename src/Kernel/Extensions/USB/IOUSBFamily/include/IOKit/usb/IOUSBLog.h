@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBLog.h - PureDarwin reconstruction (real Apple header was 0 bytes).
  * USBLog/USBError/USBTrace* are used pervasively throughout the surviving

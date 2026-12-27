@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBController.cpp - PureDarwin reconstruction (see IOUSBController.h).
  * Thin synchronous dispatch onto the UIM* virtuals a concrete controller

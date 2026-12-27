@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBBOTTransport: how IOUSBMassStorageDisk issues a bulk-only transport
  * command without knowing which controller stack carries it.

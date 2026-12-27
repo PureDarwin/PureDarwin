@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * AppleUSBOHCI - a real (if minimal) OHCI host controller driver for the
  * reconstructed PureDarwin IOUSBFamily.

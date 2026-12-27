@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBDevice.cpp - PureDarwin reconstruction (Apple's original was 0
  * bytes in every open-source drop found; only IOUSBDevice.h survived).

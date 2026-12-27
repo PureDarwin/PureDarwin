@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 #ifndef _USB_DMA_ALIAS_H
 #define _USB_DMA_ALIAS_H
 

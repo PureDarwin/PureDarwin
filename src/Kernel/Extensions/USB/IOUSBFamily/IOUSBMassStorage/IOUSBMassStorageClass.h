@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 /*
  * IOUSBMassStorageClass: drives a bulk-only transport mass storage interface
  * over IOUSBPipe, and publishes an IOUSBMassStorageDisk for it.
