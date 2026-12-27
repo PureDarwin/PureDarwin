@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSMapTable.h>
 #import <AppKit/NSRaise.h>
 
 #import <Onyx2D/O2Font.h>
@@ -107,79 +108,38 @@ const CGFloat *NSFontIdentityMatrix = identityMatrix;
 
 static NSNibFontNameTranslator* _nibFontTranslator = nil;
 
-static unsigned _fontCacheCapacity=0;
-static unsigned _fontCacheSize=0;
-static NSFont **_fontCache=NULL;
+static NSMapTable *_fontCache = nil;
+static NSLock *_cacheLock = nil;
 
-static NSLock *_cacheLock=nil;
-
-+(void)initialize {
-   if(self==[NSFont class]){
-    _fontCacheCapacity=4;
-    _fontCacheSize=0;
-    _fontCache=NSZoneMalloc([self zone],sizeof(NSFont *)*_fontCacheCapacity);
-           _nibFontTranslator = [[NSNibFontNameTranslator alloc] init];
-       _cacheLock = [[NSLock alloc] init];
-   }
++ (void)initialize
+{
+    if (self == [NSFont class]) {
+        _fontCache = [[NSMapTable strongToWeakObjectsMapTable] retain];
+        _nibFontTranslator = [[NSNibFontNameTranslator alloc] init];
+        _cacheLock = [[NSLock alloc] init];
+    }
 }
 
-+(unsigned long)_cacheIndexOfFontWithName:(NSString *)name size:(CGFloat)size {
-   unsigned long i;
++ (NSFont *)cachedFontWithName:(NSString *)name size:(CGFloat)size
+{
+    NSArray *key = @[name, @(size)];
 
-   for(i=0;i<_fontCacheSize;i++){
-    NSFont *check=_fontCache[i];
-
-    if(check!=nil && [[check fontName] isEqualToString:name] && [check pointSize]==size)
-     return i;
-   }
-
-   return NSNotFound;
-}
-
-+(NSFont *)cachedFontWithName:(NSString *)name size:(CGFloat)size {
-
-    NSFont *font = nil;
     [_cacheLock lock];
-    unsigned long i=[self _cacheIndexOfFontWithName:name size:size];
-
-    font = (i==NSNotFound)?(NSFont *)nil:_fontCache[i];
+    NSFont *font = [_fontCache objectForKey:key];
     [_cacheLock unlock];
     return font;
 }
 
-+(void)addFontToCache:(NSFont *)font {
-
-        if (font == nil) {
-                return;
-        }
-   unsigned long i;
++ (void)addFontToCache:(NSFont *)font
+{
+    NSArray *key = @[[font fontName], @([font pointSize])];
 
     [_cacheLock lock];
-   for(i=0;i<_fontCacheSize;i++){
-    if(_fontCache[i]==nil){
-     _fontCache[i]=font;
-        [_cacheLock unlock];
-     return;
+    if ([_fontCache objectForKey:key] == nil) {
+        // PureDarwin's NSMapTable drops expired entries when counted.
+        (void)[_fontCache count];
+        [_fontCache setObject:font forKey:key];
     }
-   }
-
-   if(_fontCacheSize>=_fontCacheCapacity){
-    _fontCacheCapacity*=2;
-    _fontCache=NSZoneRealloc([self zone],_fontCache,sizeof(NSFont *)*_fontCacheCapacity);
-   }
-   _fontCache[_fontCacheSize++]=font;
-    [_cacheLock unlock];
-}
-
-// by identity: another font of the same name and size, or one that failed to load, must keep its slot
-+(void)removeFontFromCache:(NSFont *)font {
-   unsigned long i;
-
-    [_cacheLock lock];
-   for(i=0;i<_fontCacheSize;i++){
-    if(_fontCache[i]==font)
-     _fontCache[i]=nil;
-   }
     [_cacheLock unlock];
 }
 
@@ -457,8 +417,6 @@ static NSLock *_cacheLock=nil;
 }
 
 -(void)dealloc {
-   [[self class] removeFontFromCache:self];
-
    [_name release];
    CGFontRelease(_cgFont);
    [_ctFont release];
