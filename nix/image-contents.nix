@@ -1403,6 +1403,8 @@ let
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
+        # room for a Linux system with Steam beside the desktop, and still an image for a 16 GB stick
+        rootMB = 14000;
         imageFileName = "puredarwin-wayland.img";
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 gen9_debug=1 ahci_debug=1 csr-active-config=0x23 dtrace_kernel_symbol_mode=1 pdnouveau=2";
       };

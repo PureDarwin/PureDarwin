@@ -377,12 +377,13 @@ let
     # with X11 programs, as image-wayland has them
     extraPackages = map (p: if p == pd.x86_64.neuswc then pd.x86_64.neuswcXwayland else p)
         (builtins.filter (p: p != gpuAuxFiles) old.extraPackages)
-      ++ (with pd.x86_64; [ xwayland libxcvt libxshmfence ])
+      ++ (with pd.x86_64; [ xwayland libxcvt libxshmfence xkbcomp ])
       ++ [ nvidiaAuxFiles elftransBuild nvidia580 nvidiaLinuxRoot pdnvprobeBuild ]
       # pd-selftest and the Python it runs on, which the wayland-minimal base leaves out
       ++ [ pd.x86_64.python pd.x86_64."pd-selftest" ];
     imageFileName = "puredarwin-nvidia.img";
-    rootMB = old.rootMB + 800;
+    # as image-wayland has it, for a Linux system with Steam
+    rootMB = 14000;
     bootArgs = "-v debug=0x210 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress csr-active-config=0x23 dtrace_kernel_symbol_mode=1 fbsdkpi_debug=1";
   });
   pdgltriBuild = pd.x86_64.pdgltri;
