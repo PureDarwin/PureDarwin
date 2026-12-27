@@ -2966,6 +2966,66 @@ vc_panic_takeover(void)
 	(void)switch_to_video_console();
 }
 
+static void
+vc_panic_putc(char c)
+{
+	// gc_putchar moves down for a newline and keeps the column
+	if (c == '\n') {
+		vc_panic_putc('\r');
+	}
+	gc_hide_cursor(gc_x, gc_y);
+	gc_putchar(c);
+	gc_show_cursor(gc_x, gc_y);
+}
+
+#define VC_PANIC_LOG_LINES	10
+#define VC_PANIC_HINT_ROWS	4	// the hint, the blank lines around it and the cursor's row
+
+// the end of the kernel log, which often names what led to the panic. It takes the rows the backtrace left free, one
+// per line. The log's lock may be held by whoever panicked, so this reads without it and trusts no index
+static void
+vc_panic_log_tail(void)
+{
+	static const char title[] = "\nLast kernel messages:\n";
+	const struct msgbuf *mb = msgbufp;
+	long size = mb->msg_size, end = mb->msg_bufx, start, pos;
+	uint32_t used = gc_y + 2 + VC_PANIC_HINT_ROWS, want, lines = 0, column = 0;
+
+	if (mb->msg_bufc == NULL || size <= 0 || end < 0 || end >= size || used >= vinfo.v_rows) {
+		return;
+	}
+	want = MIN(vinfo.v_rows - used, VC_PANIC_LOG_LINES);
+
+	// back over whole lines, a zero is the part of the buffer nothing was written to yet
+	for (start = 1; start < size; start++) {
+		char c = mb->msg_bufc[(end - start + size) % size];
+
+		if (c == '\0' || (c == '\n' && start > 1 && ++lines == want)) {
+			break;
+		}
+	}
+	if (start <= 2) {
+		return;
+	}
+	for (const char *c = title; *c != '\0'; c++) {
+		vc_panic_putc(*c);
+	}
+	for (pos = start - 1; pos > 0; pos--) {
+		char c = mb->msg_bufc[(end - pos + size) % size];
+
+		if (c == '\n') {
+			vc_panic_putc(c);
+			column = 0;
+		} else if (c >= ' ' && c < 0x7f && column + 1 < vinfo.v_columns) {
+			vc_panic_putc(c);
+			column++;
+		}
+	}
+	if (column != 0) {
+		vc_panic_putc('\n');
+	}
+}
+
 // called by the panic report once the backtrace is out, the rest stays off the screen
 void
 vc_panic_screen_trim(void)
@@ -2977,10 +3037,9 @@ vc_panic_screen_trim(void)
 		return;
 	}
 	if (gc_initialized && gc_enabled) {
+		vc_panic_log_tail();
 		for (const char *c = hint; *c != '\0'; c++) {
-			gc_hide_cursor(gc_x, gc_y);
-			gc_putchar(*c);
-			gc_show_cursor(gc_x, gc_y);
+			vc_panic_putc(*c);
 		}
 	}
 	gc_panic_muted = TRUE;
