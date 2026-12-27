@@ -748,8 +748,8 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 		}
 	}
 
-	if (info_p->cpuid_ven == CPUID_VEN_AMD &&
-	    info_p->cpuid_family >= 0x0f && info_p->cpuid_family <= 0x16) {
+	// kvm gives an intel cpu model the amd vendor of its host, that is family 6 here and has no smt to report either
+	if (info_p->cpuid_ven == CPUID_VEN_AMD && info_p->cpuid_family <= 0x16) {
 		// amd before zen has no smt, so 0x80000008's count is cores. bulldozer-era modules are two real integer cores sharing an fpu, with no smt: 0x80000008's
 		// count is cores, and leaf 1's htt count would otherwise read as threads on one core
 		cpuid_fn(0x80000008, reg);
