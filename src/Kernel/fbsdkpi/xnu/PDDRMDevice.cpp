@@ -142,12 +142,15 @@ PDFBSD_CLASS::probe(IOService *provider, SInt32 *score)
 			pci->setProperty("PDDRMStatus", "probe declined by the boot-arg " PDDRM_GATE_BOOTARG);
 		return NULL;
 	}
-#ifdef PDDRM_NV_GSP_FIRST_ID
-	// Turing and later start through the GSP firmware, which panicked on an RTX 4000, so they need =2
-	if (on < 2 && pci != NULL && pci->configRead16(kIOPCIConfigDeviceID) >= PDDRM_NV_GSP_FIRST_ID) {
-		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": not attaching to %04x, it needs GSP firmware, boot with %s=2 to try it\n",
+#ifdef PDDRM_NV_TURING_FIRST_ID
+	// Turing and later need =2, an RTX 4000 panicked. The GTX 16 cards are Turing too (TU117 0x1f80 to
+	// 0x1fff, TU116 0x2180 to 0x21ff) but start without it, a 1660 Super runs the desktop
+	uint16_t nvid = pci != NULL ? pci->configRead16(kIOPCIConfigDeviceID) : 0;
+	bool gtx16 = (nvid & 0xff80) == 0x1f80 || (nvid & 0xff80) == 0x2180;
+	if (on < 2 && nvid >= PDDRM_NV_TURING_FIRST_ID && !gtx16) {
+		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": not attaching to %04x, untested on RTX cards, boot with %s=2 to try it\n",
 			pci->configRead16(kIOPCIConfigDeviceID), PDDRM_GATE_BOOTARG);
-		pci->setProperty("PDDRMStatus", "probe declined: a GSP card needs the boot-arg " PDDRM_GATE_BOOTARG "=2");
+		pci->setProperty("PDDRMStatus", "probe declined: an RTX card needs the boot-arg " PDDRM_GATE_BOOTARG "=2");
 		return NULL;
 	}
 #endif

@@ -362,8 +362,10 @@ gop_drm_driver(IOPCIDevice *pci)
         PE_parse_boot_argn("pdnouveau", &on, sizeof(on));
         if (!on)
             return NULL;
-        // PDDRMnouveau leaves Turing and later alone unless pdnouveau=2
-        if (on < 2 && pci->configRead16(kIOPCIConfigDeviceID) >= 0x1e00)
+        // PDDRMnouveau leaves Turing and later alone unless pdnouveau=2, except the GTX 16 cards
+        uint16_t id = pci->configRead16(kIOPCIConfigDeviceID);
+        bool gtx16 = (id & 0xff80) == 0x1f80 || (id & 0xff80) == 0x2180;
+        if (on < 2 && id >= 0x1e00 && !gtx16)
             return NULL;
         boot0 = nvidia_boot0(pci);
         if (!nouveau_supports(boot0, &chipset)) {
