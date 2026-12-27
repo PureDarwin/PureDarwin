@@ -101,6 +101,9 @@ struct xwl_window {
 	uint32_t size_flags, gravity;
 	uint32_t min_width, min_height, max_width, max_height, inc_width, inc_height, base_width, base_height;
 	pid_t pid;
+	// the screens as this client sees them after it changed their mode, only the X server's picture is scaled
+	struct swc_rectangle emulated[4];
+	unsigned emulated_count;
 };
 
 // a surface that got its serial before the X side told which window has it
@@ -500,12 +503,41 @@ xwm_stacking_changed(void)
 
 /* window_impl */
 
+// a full screen window is as big as its client thinks the screen is, the X server scales it up to the real one
+static void
+emulated_size(struct xwl_window *window, uint32_t *width, uint32_t *height)
+{
+	struct screen *screen;
+
+	wl_list_for_each(screen, &swc.screens, link) {
+		const struct swc_rectangle *geometry = &screen->base.geometry;
+
+		if (geometry->width != *width || geometry->height != *height)
+			continue;
+		for (unsigned i = 0; i < window->emulated_count; i++) {
+			const struct swc_rectangle *rect = &window->emulated[i];
+
+			if (rect->x == geometry->x && rect->y == geometry->y && rect->width && rect->height) {
+				*width = rect->width;
+				*height = rect->height;
+				// it only does that in the screen's corner, and the size may stay, so there is nothing to wait for
+				window->window.move.pending = false;
+				view_move(&window->window.view->base, geometry->x, geometry->y);
+				window->x = geometry->x;
+				window->y = geometry->y;
+				return;
+			}
+		}
+	}
+}
+
 static void
 configure(struct window *base, uint32_t width, uint32_t height)
 {
 	struct xwl_window *window = wl_container_of(base, window, window);
 
 	base->configure.acknowledged = true;
+	emulated_size(window, &width, &height);
 	move_resize(window, window->x, window->y, MAX(width, 1), MAX(height, 1));
 }
 
@@ -672,6 +704,19 @@ set_fullscreen(struct xwl_window *window, bool on)
 			target = screen;
 	}
 	swc_window_set_fullscreen(&window->window.base, &target->base);
+}
+
+// the client changed the mode of its screen
+static void
+fit_screen(struct xwl_window *window)
+{
+	const struct swc_rectangle *geometry = &window->window.view->base.geometry;
+	struct screen *screen;
+
+	wl_list_for_each(screen, &swc.screens, link) {
+		if (rectangle_contains_point(&screen->base.geometry, geometry->x, geometry->y))
+			configure(&window->window, screen->base.geometry.width, screen->base.geometry.height);
+	}
 }
 
 // a window that starts maximized or full screen gets there once it has a size to go back to
@@ -1239,6 +1284,12 @@ handle_property(struct xwl_window *window, void *data, uintptr_t atom)
 			window->window.pid = window->pid;
 	} else if (atom == ATOM(_NET_WM_ICON)) {
 		read_icon(window, v, count);
+	} else if (atom == ATOM(_XWAYLAND_RANDR_EMU_MONITOR_RECTS)) {
+		window->emulated_count = MIN(count / 4, ARRAY_LENGTH(window->emulated));
+		for (unsigned i = 0; i < window->emulated_count; i++, v += 4)
+			window->emulated[i] = (struct swc_rectangle){(int32_t)v[0], (int32_t)v[1], v[2], v[3]};
+		if (window->managed && window->window.mode == WINDOW_MODE_FULLSCREEN)
+			fit_screen(window);
 	}
 
 	if (window->managed) {
@@ -1274,7 +1325,7 @@ is_watched(xcb_atom_t atom)
 	return atom == XCB_ATOM_WM_NAME || atom == XCB_ATOM_WM_CLASS || atom == XCB_ATOM_WM_NORMAL_HINTS ||
 	       atom == XCB_ATOM_WM_HINTS || atom == XCB_ATOM_WM_TRANSIENT_FOR || atom == ATOM(_NET_WM_NAME) ||
 	       atom == ATOM(WM_PROTOCOLS) || atom == ATOM(_MOTIF_WM_HINTS) || atom == ATOM(_NET_WM_WINDOW_TYPE) ||
-	       atom == ATOM(_NET_WM_PID) || atom == ATOM(_NET_WM_ICON);
+	       atom == ATOM(_NET_WM_PID) || atom == ATOM(_NET_WM_ICON) || atom == ATOM(_XWAYLAND_RANDR_EMU_MONITOR_RECTS);
 }
 
 static void
@@ -1284,6 +1335,7 @@ fetch_all(struct xwl_window *window)
 	const xcb_atom_t atoms[] = {
 	    ATOM(_NET_WM_WINDOW_TYPE), ATOM(_MOTIF_WM_HINTS), XCB_ATOM_WM_CLASS, XCB_ATOM_WM_NAME, ATOM(_NET_WM_NAME),
 	    XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_TRANSIENT_FOR, ATOM(WM_PROTOCOLS),
+	    ATOM(_XWAYLAND_RANDR_EMU_MONITOR_RECTS),
 	    ATOM(_NET_WM_STATE), ATOM(_NET_WM_PID),
 	};
 

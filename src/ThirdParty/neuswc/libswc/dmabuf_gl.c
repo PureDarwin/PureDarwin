@@ -25,8 +25,12 @@
 #include "internal.h"
 #include "util.h"
 #include "wayland_buffer.h"
+#include "xserver.h"
 
 #include "linux-dmabuf-unstable-v1-server-protocol.h"
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -212,6 +216,48 @@ static const struct zwp_linux_dmabuf_feedback_v1_interface feedback_impl = {
 	.destroy = feedback_destroy,
 };
 
+#ifdef __APPLE__
+// a Linux program under elftrans has an 8 byte dev_t, takes drm as major 226 and gives up on any other size
+static bool
+is_linux_client(struct wl_client *client)
+{
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	const char *name;
+	pid_t pid;
+
+	wl_client_get_credentials(client, &pid, NULL, NULL);
+#ifdef ENABLE_XWAYLAND
+	// the X server got a socket made here, whose other end counts as ours
+	if (client == swc_xserver.client)
+		pid = swc_xserver.pid;
+#endif
+	if (proc_pidpath(pid, path, sizeof(path)) <= 0)
+		return false;
+	name = strrchr(path, '/');
+	return name && strcmp(name + 1, "elftrans") == 0;
+}
+#endif
+
+static void
+add_device(struct wl_client *client, struct wl_array *array)
+{
+	const void *device = &feedback.device;
+	size_t size = sizeof(feedback.device);
+	void *data;
+
+#ifdef __APPLE__
+	uint64_t linux_device = 226 << 8 | (minor(feedback.device) & 0xff);
+
+	if (is_linux_client(client)) {
+		device = &linux_device;
+		size = sizeof(linux_device);
+	}
+#endif
+	data = wl_array_add(array, size);
+	if (data)
+		memcpy(data, device, size);
+}
+
 static void
 send_feedback(struct wl_client *client, struct wl_resource *resource, uint32_t id)
 {
@@ -225,8 +271,7 @@ send_feedback(struct wl_client *client, struct wl_resource *resource, uint32_t i
 	wl_resource_set_implementation(fb, &feedback_impl, NULL, NULL);
 	wl_array_init(&device);
 	wl_array_init(&indices);
-	if (wl_array_add(&device, sizeof(dev_t)))
-		memcpy(device.data, &feedback.device, sizeof(dev_t));
+	add_device(client, &device);
 	for (uint16_t i = 0; i < TABLE_ENTRIES; i++) {
 		uint16_t *index = wl_array_add(&indices, sizeof(*index));
 

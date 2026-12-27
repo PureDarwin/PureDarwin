@@ -25,9 +25,11 @@
 #define SWC_XSERVER_H
 
 #include <stdbool.h>
+#include <sys/types.h>
 
 struct swc_xserver {
 	struct wl_client *client;
+	pid_t pid;
 };
 
 extern struct swc_xserver swc_xserver;

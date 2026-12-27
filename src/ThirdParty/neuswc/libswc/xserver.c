@@ -603,6 +603,7 @@ start_server(void)
 	close(wm[1]);
 	close(ready[1]);
 	xserver.pid = pid;
+	swc_xserver.pid = pid;
 	xserver.ready = false;
 	xserver.ready_fd = ready[0];
 	xserver.wm_fd = wm[0];

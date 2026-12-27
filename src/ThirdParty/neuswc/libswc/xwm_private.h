@@ -27,6 +27,7 @@
 	X(INCR)                                                                                                            \
 	X(DELETE)                                                                                                          \
 	X(_PD_SELECTION)                                                                                                   \
+	X(_XWAYLAND_RANDR_EMU_MONITOR_RECTS)                                                                               \
 	X(_NET_SUPPORTED)                                                                                                  \
 	X(_NET_SUPPORTING_WM_CHECK)                                                                                        \
 	X(_NET_ACTIVE_WINDOW)                                                                                              \
