@@ -398,13 +398,13 @@ vm_flags_clear(struct vm_area_struct *vma, unsigned long flags)
 	vma->vm_flags &= ~flags;
 }
 
+/* PD: vmalloc memory has no vm_page until it is asked for, the plain lookup found none */
+struct page *pd_lkpi_vmalloc_to_page(const void *addr);
+
 static inline struct page *
 vmalloc_to_page(const void *addr)
 {
-	vm_paddr_t paddr;
-
-	paddr = pmap_kextract((vm_offset_t)addr);
-	return (PHYS_TO_VM_PAGE(paddr));
+	return (pd_lkpi_vmalloc_to_page(addr));
 }
 
 static inline int

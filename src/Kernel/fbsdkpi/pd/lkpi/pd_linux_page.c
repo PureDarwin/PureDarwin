@@ -235,6 +235,8 @@ linux_free_kmem(vm_offset_t addr, unsigned int order)
 struct pd_vmalloc_block {
 	struct pd_vmalloc_block *next;
 	uintptr_t start, end;
+	// vmalloc_to_page made page records for it, vfree drops those too
+	bool paged;
 };
 static struct pd_vmalloc_block *pd_vmalloc_blocks;
 static struct mtx pd_vmalloc_lock;
@@ -251,6 +253,7 @@ pd_lkpi_vmalloc(size_t size, gfp_t flags)
 	b = malloc(sizeof(*b), M_KMALLOC, M_WAITOK);
 	b->start = (uintptr_t)p;
 	b->end = (uintptr_t)p + size;
+	b->paged = false;
 	mtx_lock(&pd_vmalloc_lock);
 	b->next = pd_vmalloc_blocks;
 	pd_vmalloc_blocks = b;
@@ -272,6 +275,47 @@ is_vmalloc_addr(const void *addr)
 	return found;
 }
 
+struct page *
+pd_lkpi_vmalloc_to_page(const void *addr)
+{
+	uintptr_t a = (uintptr_t)addr;
+	struct pd_vmalloc_block *b;
+
+	mtx_lock(&pd_vmalloc_lock);
+	for (b = pd_vmalloc_blocks; b != NULL; b = b->next) {
+		if (a >= b->start && a < b->end) {
+			b->paged = true;
+			break;
+		}
+	}
+	mtx_unlock(&pd_vmalloc_lock);
+	return b != NULL ? pd_lkpi_virt_to_page(addr) : NULL;
+}
+
+// the memory goes back to the heap, a record left behind would answer for whoever gets the page next
+static void
+pd_vmalloc_drop_pages(uintptr_t start, uintptr_t end)
+{
+	uintptr_t va;
+
+	for (va = start & ~(uintptr_t)PD_PAGE_OFFSET; va < end; va += PAGE_SIZE) {
+		vm_paddr_t pa = pdos_vtophys((void *)va);
+		struct pd_page_run *run = NULL;
+		vm_page_t m;
+
+		mtx_lock(&pd_page_lock);
+		m = pd_page_find(pa);
+		if (m != NULL && m->pd_kva == (void *)va)
+			run = m->pd_run;
+		if (run != NULL && run->owned)
+			run = NULL;
+		if (run != NULL)
+			pd_page_run_unhash(run);
+		mtx_unlock(&pd_page_lock);
+		free(run, M_DEVBUF);
+	}
+}
+
 void
 pd_lkpi_vfree(const void *addr)
 {
@@ -288,6 +332,8 @@ pd_lkpi_vfree(const void *addr)
 		}
 	}
 	mtx_unlock(&pd_vmalloc_lock);
+	if (b != NULL && b->paged)
+		pd_vmalloc_drop_pages(b->start, b->end);
 	free(b, M_KMALLOC);
 	free(__DECONST(void *, addr), M_KMALLOC);
 }
