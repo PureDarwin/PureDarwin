@@ -109,6 +109,8 @@ struct pd_drm_fb_ops {
 	int (*set_power)(int display, int enabled);
 	// optional, whether the display is lit. A mode change or a new monitor lights one that was off
 	int (*get_power)(int display);
+	// optional, checks whether the last flip completed without waiting for vblank
+	int (*try_wait_flip)(int display);
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

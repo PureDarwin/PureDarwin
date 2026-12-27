@@ -1,12 +1,40 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-2-Clause
 // dma-buf, written from the contract drm_prime.c and amdgpu_dma_buf.c use
 // buffers go to userspace as file descriptors, one linux file per exported buffer
+
+// The sync-file ioctls are adapted from drivers/dma-buf/dma-buf.c in FreeBSD drm-kmod.
+/*-
+ * Copyright (c) 2016 Matt Macy (mmacy@nextbsd.org)
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice unmodified, this list of conditions, and the following
+ *    disclaimer.
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
 
 // file.h renames struct file, so it comes before the dma-buf header uses it
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/ioctl.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-fence-unwrap.h>
 #include <linux/dma-resv.h>
 #include <linux/err.h>
 #include <linux/kernel.h>
@@ -14,6 +42,9 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
+#include <linux/sync_file.h>
+#include <linux/uaccess.h>
+#include <uapi/linux/dma-buf.h>
 
 // a dma_buf and, when the exporter brings none, its reservation object
 struct pd_dma_buf {
@@ -94,11 +125,93 @@ pd_dma_buf_file_release(struct inode *inode, struct linux_file *filp)
 	return 0;
 }
 
-// DMA_BUF_IOCTL_SYNC brackets cpu access, a no-op for coherent buffers
+static int
+pd_dma_buf_export_sync_file(struct dma_buf *db, void __user *arg)
+{
+	struct dma_buf_export_sync_file data;
+	struct dma_fence *fence;
+	struct sync_file *sync;
+	int fd, ret;
+
+	if (copy_from_user(&data, arg, sizeof(data)) != 0)
+		return -EFAULT;
+	if (data.flags == 0 || (data.flags & ~DMA_BUF_SYNC_RW) != 0)
+		return -EINVAL;
+	ret = dma_resv_get_singleton(db->resv, dma_resv_usage_rw(data.flags & DMA_BUF_SYNC_WRITE), &fence);
+	if (ret != 0)
+		return ret;
+	if (fence == NULL)
+		fence = dma_fence_get_stub();
+	sync = sync_file_create(fence);
+	dma_fence_put(fence);
+	if (sync == NULL)
+		return -ENOMEM;
+	fd = get_unused_fd_flags(O_CLOEXEC);
+	if (fd < 0) {
+		fput(sync->file);
+		return fd;
+	}
+	data.fd = fd;
+	if (copy_to_user(arg, &data, sizeof(data)) != 0) {
+		put_unused_fd(fd);
+		fput(sync->file);
+		return -EFAULT;
+	}
+	fd_install(fd, sync->file);
+	return 0;
+}
+
+static int
+pd_dma_buf_import_sync_file(struct dma_buf *db, void __user *arg)
+{
+	struct dma_buf_import_sync_file data;
+	struct dma_fence_unwrap iter;
+	struct dma_fence *fence, *entry;
+	enum dma_resv_usage usage;
+	unsigned int count = 0;
+	int ret;
+
+	if (copy_from_user(&data, arg, sizeof(data)) != 0)
+		return -EFAULT;
+	if (data.flags == 0 || (data.flags & ~DMA_BUF_SYNC_RW) != 0)
+		return -EINVAL;
+	fence = sync_file_get_fence(data.fd);
+	if (fence == NULL)
+		return -EINVAL;
+	usage = data.flags & DMA_BUF_SYNC_WRITE ? DMA_RESV_USAGE_WRITE : DMA_RESV_USAGE_READ;
+	dma_fence_unwrap_for_each(entry, &iter, fence)
+		count++;
+	if (count == 0) {
+		dma_fence_put(fence);
+		return 0;
+	}
+	ret = dma_resv_lock(db->resv, NULL);
+	if (ret == 0) {
+		ret = dma_resv_reserve_fences(db->resv, count);
+		if (ret == 0) {
+			dma_fence_unwrap_for_each(entry, &iter, fence)
+				dma_resv_add_fence(db->resv, entry, usage);
+		}
+		dma_resv_unlock(db->resv);
+	}
+	dma_fence_put(fence);
+	return ret;
+}
+
 static long
 pd_dma_buf_file_ioctl(struct linux_file *filp, unsigned int cmd, unsigned long arg)
 {
-	return cmd == _IOW('b', 0, uint64_t) ? 0 : -ENOTTY;
+	switch (cmd) {
+	case DMA_BUF_IOCTL_SYNC:
+		// CPU mappings of these buffers are coherent.
+		return 0;
+	case DMA_BUF_IOCTL_EXPORT_SYNC_FILE:
+		return pd_dma_buf_export_sync_file(filp->private_data, (void __user *)arg);
+	case DMA_BUF_IOCTL_IMPORT_SYNC_FILE:
+		return pd_dma_buf_import_sync_file(filp->private_data, (void __user *)arg);
+	default:
+		return -ENOTTY;
+	}
 }
 
 // libdrm sizes an imported buffer with lseek(SEEK_END)

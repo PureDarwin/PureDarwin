@@ -330,6 +330,9 @@ enum wld_gl_present_result {
 enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *renderer, struct wld_buffer *buffer,
                                                  struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                  const pixman_region32_t *damage, uint32_t *pixels, size_t pitch);
+bool wld_gl_readback(struct wld_renderer *renderer, struct wld_buffer *buffer, uint32_t *pixels, size_t pitch);
+// the explicit, single-plane modifiers the renderer samples, or -1 for the legacy list
+int wld_gl_query_dmabuf_modifiers(struct wld_renderer *renderer, uint32_t format, int max, uint64_t *modifiers);
 uint32_t wld_gl_scanout_resource(struct wld_renderer *renderer);
 // the most displays that get their own imported flip pair
 #define WLD_GL_MAX_OUTPUTS 8

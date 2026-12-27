@@ -105,6 +105,7 @@ enum {
 	// PDDRMFramebuffer's hardware cursor: an image (width, height, pixels) and a position
 	kPresenterCursorImage = 6,
 	kPresenterCursorMove = 7,
+	kPresenterTryAcquire = 8,
 };
 
 static void close_presenter(void);
@@ -203,7 +204,7 @@ present_flipped(struct swc_fb *fb)
 		if (fb->damage_y2 > darwin_fb.pending_y2[i]) darwin_fb.pending_y2[i] = fb->damage_y2;
 	}
 	// a flip can return before its vblank, the back buffer may be on screen until then
-	if (framebuffer_acquire_back(back) == 0)
+	if (framebuffer_acquire_back(back, true) == 0)
 		return true;
 	if (darwin_fb.previous_buffer_valid[back] && damaged) {
 		first_row = darwin_fb.pending_y1[back];
@@ -1343,16 +1344,22 @@ framebuffer_back_index(void)
 }
 
 int
-framebuffer_acquire_back(int index)
+framebuffer_acquire_back(int index, bool wait)
 {
 	if (!darwin_fb.presenter)
 		return 1;
 	uint64_t in = (uint64_t)index;
-	kern_return_t result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterAcquire, &in, 1, NULL, NULL);
+	kern_return_t result = kIOReturnUnsupported;
+	if (!wait)
+		result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterTryAcquire, &in, 1, NULL, NULL);
+	if (wait || result == kIOReturnUnsupported || result == kIOReturnBadArgument)
+		result = IOConnectCallScalarMethod(darwin_fb.presenter, kPresenterAcquire, &in, 1, NULL, NULL);
 	if (result == KERN_SUCCESS)
 		return 1;
 	if (result == kIOReturnBusy)
 		return 0;
+	if (result == kIOReturnIOError)
+		return -1;
 	// a presenter whose flips block (virtio-gpu, older kernels) has no Acquire, its back buffer is free
 	return darwin_fb.fileport_presenter ? -1 : 1;
 }

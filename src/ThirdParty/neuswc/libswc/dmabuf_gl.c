@@ -45,6 +45,14 @@
 #define MOD_LINEAR 0ull
 #define MOD_INVALID 0x00ffffffffffffffull
 
+static const uint32_t formats[] = { FORMAT_XRGB8888, FORMAT_ARGB8888 };
+#define MAX_MODIFIERS 32
+static struct {
+	uint32_t format, pad;
+	uint64_t modifier;
+} format_table[ARRAY_LENGTH(formats) * MAX_MODIFIERS];
+static uint16_t format_count;
+
 /* linux-dmabuf for a compositor that draws with GL: a client's buffer is imported as a texture of the compositor's own
  * context and drawn from in place, so a GPU client reaches the screen with no copy through memory */
 
@@ -82,14 +90,17 @@ add(struct wl_client *client, struct wl_resource *resource, int32_t fd, uint32_t
 	struct params *params = wl_resource_get_user_data(resource);
 
 	if (params->created) {
+		close(fd);
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "buffer already created");
 		return;
 	}
 	if (i > 3) {
+		close(fd);
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_IDX, "plane index too large");
 		return;
 	}
 	if (i != 0 || params->have_plane) {
+		close(fd);
 		wl_resource_post_error(resource, i ? ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE : ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_PLANE_SET,
 		                       "only one plane is taken");
 		return;
@@ -109,9 +120,8 @@ create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id
 	struct wld_buffer *buffer;
 	struct wl_resource *buffer_resource;
 
-	if (1)
-		dmabuf_trace("neuswc: dma-buf create %dx%d format %x plane %d fd %d stride %u modifier %llx renderer %p\n", width, height, format,
-		        params->have_plane, params->fd, params->stride, (unsigned long long)params->modifier, (void *)renderer);
+	dmabuf_trace("neuswc: dma-buf create %dx%d format %x plane %d fd %d stride %u modifier %llx renderer %p\n", width, height, format,
+	             params->have_plane, params->fd, params->stride, (unsigned long long)params->modifier, (void *)renderer);
 	if (params->created) {
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "buffer already created");
 		return;
@@ -129,21 +139,29 @@ create_immed(struct wl_client *client, struct wl_resource *resource, uint32_t id
 		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS, "bad size");
 		return;
 	}
+	if (params->stride < (uint64_t)width * 4 || params->stride > INT32_MAX || params->offset > INT32_MAX) {
+		wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "invalid plane layout");
+		return;
+	}
 	buffer = renderer ? wld_gl_import_dmabuf(renderer, params->fd, width, height, format, params->stride, params->offset,
 	                                         params->modifier)
 	                  : NULL;
 	close(params->fd);
 	params->fd = -1;
-	if (!buffer)
-		zwp_linux_buffer_params_v1_send_failed(resource);
+	if (!buffer) {
+		if (id != 0)
+			wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "dma-buf import failed");
+		else
+			zwp_linux_buffer_params_v1_send_failed(resource);
+		return;
+	}
 	buffer_resource = wayland_buffer_create_resource(client, 1, id, buffer);
 	if (!buffer_resource) {
-		if (buffer)
-			wld_buffer_unreference(buffer);
+		wld_buffer_unreference(buffer);
 		wl_resource_post_no_memory(resource);
 		return;
 	}
-	if (id == 0 && buffer)
+	if (id == 0)
 		zwp_linux_buffer_params_v1_send_created(resource, buffer_resource);
 }
 
@@ -194,11 +212,6 @@ create_params(struct wl_client *client, struct wl_resource *resource, uint32_t i
 /* version 4: the formats go out as a table in a file and the feedback names the compositor's render node (main_device), which
  * is how a client picks the GPU to draw on (Mesa's Wayland EGL and Vulkan WSI read it). A buffer from another GPU, imported
  * and drawn from here, made an RX 7800 XT reject the compositor's submissions (amdgpu EBUSY), so the device has to match */
-static const uint32_t formats[] = { FORMAT_XRGB8888, FORMAT_ARGB8888 };
-// the layout the client's driver picked, and linear which any driver can sample
-static const uint64_t modifiers[] = { MOD_INVALID, MOD_LINEAR };
-#define TABLE_ENTRIES (ARRAY_LENGTH(formats) * ARRAY_LENGTH(modifiers))
-
 static struct {
 	int fd;
 	uint32_t size;
@@ -272,7 +285,7 @@ send_feedback(struct wl_client *client, struct wl_resource *resource, uint32_t i
 	wl_array_init(&device);
 	wl_array_init(&indices);
 	add_device(client, &device);
-	for (uint16_t i = 0; i < TABLE_ENTRIES; i++) {
+	for (uint16_t i = 0; i < format_count; i++) {
 		uint16_t *index = wl_array_add(&indices, sizeof(*index));
 
 		if (index)
@@ -314,31 +327,24 @@ static const struct zwp_linux_dmabuf_v1_interface dmabuf_impl = {
 static bool
 make_format_table(void)
 {
-	struct { uint32_t format, pad; uint64_t modifier; } table[TABLE_ENTRIES];
 	const char *dir = getenv("XDG_RUNTIME_DIR");
 	char path[256];
-	size_t n = 0;
+	size_t size = format_count * sizeof(format_table[0]);
 	int fd;
 
 	if (feedback.fd >= 0)
 		return true;
-	for (size_t i = 0; i < ARRAY_LENGTH(formats); ++i)
-		for (size_t m = 0; m < ARRAY_LENGTH(modifiers); ++m) {
-			table[n].format = formats[i];
-			table[n].pad = 0;
-			table[n++].modifier = modifiers[m];
-		}
 	snprintf(path, sizeof(path), "%s/neuswc-dmabuf-XXXXXX", dir && *dir ? dir : "/tmp");
 	fd = mkstemp(path);
 	if (fd < 0)
 		return false;
 	unlink(path);
-	if (write(fd, table, sizeof(table)) != (ssize_t)sizeof(table)) {
+	if (write(fd, format_table, size) != (ssize_t)size) {
 		close(fd);
 		return false;
 	}
 	feedback.fd = fd;
-	feedback.size = sizeof(table);
+	feedback.size = size;
 	return true;
 }
 
@@ -347,8 +353,7 @@ bind_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
 	struct wl_resource *resource = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, version, id);
 
-	if (1)
-		dmabuf_trace("neuswc: a client binds linux-dmabuf version %u\n", version);
+	dmabuf_trace("neuswc: a client binds linux-dmabuf version %u\n", version);
 	if (!resource) {
 		wl_client_post_no_memory(client);
 		return;
@@ -357,12 +362,12 @@ bind_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 	// from version 4 the formats come only from the feedback's table
 	if (version >= 4)
 		return;
-	for (size_t i = 0; i < ARRAY_LENGTH(formats); ++i) {
-		if (version >= 3) {
-			for (size_t m = 0; m < ARRAY_LENGTH(modifiers); ++m)
-				zwp_linux_dmabuf_v1_send_modifier(resource, formats[i], modifiers[m] >> 32, modifiers[m] & 0xffffffff);
-		} else
-			zwp_linux_dmabuf_v1_send_format(resource, formats[i]);
+	for (uint16_t i = 0; i < format_count; ++i) {
+		uint64_t modifier = format_table[i].modifier;
+		if (version >= 3)
+			zwp_linux_dmabuf_v1_send_modifier(resource, format_table[i].format, modifier >> 32, modifier & 0xffffffff);
+		else if (modifier == MOD_INVALID)
+			zwp_linux_dmabuf_v1_send_format(resource, format_table[i].format);
 	}
 }
 
@@ -373,6 +378,23 @@ swc_dmabuf_create_gl(struct wl_display *display, struct wld_renderer *gl_rendere
 	uint32_t version = 3;
 
 	renderer = gl_renderer;
+	format_count = 0;
+	for (size_t i = 0; i < ARRAY_LENGTH(formats); i++) {
+		uint64_t modifiers[MAX_MODIFIERS];
+		int count = wld_gl_query_dmabuf_modifiers(renderer, formats[i], MAX_MODIFIERS, modifiers);
+		if (count < 0) {
+			modifiers[0] = MOD_INVALID;
+			modifiers[1] = MOD_LINEAR;
+			count = 2;
+		} else if (count == 0) {
+			modifiers[0] = MOD_LINEAR;
+			count = 1;
+		}
+		for (int m = 0; m < count; m++) {
+			format_table[format_count].format = formats[i];
+			format_table[format_count++].modifier = modifiers[m];
+		}
+	}
 	// version 4 only with a render node to name, a client then knows which GPU its buffers must come from. ARGON_DMABUF_V3=1 stays on 3
 	if (render_node && !getenv("ARGON_DMABUF_V3") && stat(render_node, &st) == 0 && S_ISCHR(st.st_mode) && make_format_table()) {
 		feedback.device = st.st_rdev;
