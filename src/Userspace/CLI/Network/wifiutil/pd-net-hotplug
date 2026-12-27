@@ -25,8 +25,18 @@ for i in $(/sbin/ifconfig -l); do
 	fi
 	/sbin/ifconfig "$i" | grep -q "status: active" || continue
 	[ -n "$(/usr/sbin/ipconfig getifaddr "$i")" ] && continue
+	# configd asks for a lease itself on an interface it knows. A second service beside that one takes the
+	# IPv4 name servers away from it, so it gets three passes, and an interface it doesn't know gets one
+	wait=1
+	grep -q "<string>$i</string>" /Library/Preferences/SystemConfiguration/preferences.plist 2>/dev/null && wait=3
 	# once per link: a lease still being negotiated is not restarted
-	[ -e "$D/$i" ] && continue
-	: > "$D/$i"
+	n=$(cat "$D/$i" 2>/dev/null)
+	[ "$n" = done ] && continue
+	n=$((${n:-0} + 1))
+	if [ "$n" -le "$wait" ]; then
+		echo "$n" > "$D/$i"
+		continue
+	fi
+	echo done > "$D/$i"
 	/usr/sbin/ipconfig set "$i" DHCP
 done
