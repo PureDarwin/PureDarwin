@@ -1,0 +1,115 @@
+#!/bin/sh
+# elftrans-bootstrap: a folder with a Linux system in it, for elftrans-shell
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+usage() {
+	cat <<'U'
+usage: elftrans-bootstrap [-r folder] [-g] [distribution [release]]
+
+Downloads a small Linux system and gets it ready for elftrans-shell.
+The default is debian trixie, in /var/linux/debian.
+
+  -r folder   put it in this folder instead
+  -g          also install the graphics drivers (debian and ubuntu)
+U
+	exit "${1:-2}"
+}
+die() { echo "elftrans-bootstrap: $*" >&2; exit 1; }
+
+root= graphics=
+while getopts r:gh o; do
+	case $o in
+	r) root=$OPTARG ;;
+	g) graphics=1 ;;
+	h) usage 0 ;;
+	*) usage ;;
+	esac
+done
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+shift $((OPTIND - 1))
+[ $# -le 2 ] || usage
+
+distro=${1:-debian}
+case $distro in
+debian) release=trixie ;;
+ubuntu) release=noble ;;
+archlinux) release=current ;;
+*) release= ;;
+esac
+release=${2:-$release}
+[ -n "$release" ] || die "which release of $distro?"
+case $distro/$release in *[!A-Za-z0-9./_-]* | *..*) die "bad name: $distro $release" ;; esac
+[ -z "$graphics" ] || case $distro in debian | ubuntu) ;; *) die "-g only knows debian and ubuntu" ;; esac
+case $(uname -m) in
+x86_64) arch=amd64 ;;
+arm64) arch=arm64 ;;
+*) die "no Linux programs run on $(uname -m)" ;;
+esac
+
+default=
+[ -n "$root" ] || { root=/var/linux/$distro; default=1; }
+case $root in /*) ;; *) root=$PWD/$root ;; esac
+[ ! -e "$root" ] || die "$root is already there"
+new=$root.new
+[ ! -e "$new" ] || die "$new is left from an attempt that was cut off, remove it first"
+
+# the clock is wrong for a moment after some starts, and then no certificate is valid
+site=https://images.linuxcontainers.org/images/$distro/$release/$arch/default
+list=$(curl -fsSL --retry 2 "$site/") || die "can't read $site (is the network up, and the date right? it is $(date))"
+build=$(printf '%s\n' "$list" | grep -oE '[0-9]{8}_[0-9]{2}(%3A|:)[0-9]{2}' | sort -u | tail -n 1)
+[ -n "$build" ] || die "nothing to download at $site"
+
+mkdir -p "$new" || exit 1
+trap 'rm -rf "$new" "$new.tar.xz"' EXIT
+trap 'exit 1' INT TERM HUP
+echo "Downloading $distro $release"
+curl -fL --progress-bar -o "$new.tar.xz" "$site/$build/rootfs.tar.xz" || die "the download failed"
+want=$(curl -fsSL "$site/$build/SHA256SUMS" | awk '$2 == "rootfs.tar.xz" || $2 == "*rootfs.tar.xz" {print $1}')
+have=$(shasum -a 256 "$new.tar.xz" | awk '{print $1}')
+[ -n "$want" ] && [ "$want" = "$have" ] || die "the download is damaged, its checksum is wrong"
+
+echo "Unpacking"
+# elftrans shows this system's /dev, the attributes are for a systemd that never runs. The small images have a tar that
+# leaves attributes out anyway and doesn't know the switches
+plain=
+! tar --version 2>&1 | grep -q bsdtar || plain="--no-xattrs --no-acls"
+LC_ALL=en_US.UTF-8 tar -xpf "$new.tar.xz" -C "$new" $plain --exclude './dev/*' || die "unpacking failed"
+
+# the links lead into systemd's folders
+rm -f "$new/etc/resolv.conf"
+cp /etc/resolv.conf "$new/etc/resolv.conf" || die "no /etc/resolv.conf here"
+mkdir -p "$new/var/cache/elftrans"
+chmod 1777 "$new/var/cache/elftrans"
+# apt downloads as a user of its own, which can't be told from this system's users
+[ ! -d "$new/etc/apt/apt.conf.d" ] || echo 'APT::Sandbox::User "root";' >"$new/etc/apt/apt.conf.d/90elftrans"
+# dpkg waits for the disk after every file otherwise. A system that a power cut damages is made again
+[ ! -d "$new/etc/dpkg/dpkg.cfg.d" ] || echo force-unsafe-io >"$new/etc/dpkg/dpkg.cfg.d/90elftrans"
+
+# the same name and number as here, so files belong to the right user on both sides
+user=${SUDO_USER:-}
+if [ -n "$user" ] && [ "$user" != root ]; then
+	uid=$(id -u "$user") gid=$(id -g "$user")
+	shell=/bin/bash
+	[ -e "$new/usr/bin/bash" ] || [ -e "$new/bin/bash" ] || shell=/bin/sh
+	grep -q "^[^:]*:[^:]*:$gid:" "$new/etc/group" || echo "$user:x:$gid:" >>"$new/etc/group"
+	grep -v -e "^$user:" -e "^[^:]*:[^:]*:$uid:" "$new/etc/passwd" >"$new/etc/passwd.new"
+	echo "$user:x:$uid:$gid::/home/$user:$shell" >>"$new/etc/passwd.new"
+	cat "$new/etc/passwd.new" >"$new/etc/passwd"
+	rm -f "$new/etc/passwd.new"
+	mkdir -p "$new/home/$user"
+	[ ! -d "$new/etc/skel" ] || cp -R "$new/etc/skel/." "$new/home/$user/"
+	chown -R "$uid:$gid" "$new/home/$user"
+fi
+
+mv "$new" "$root" || exit 1
+rm -f "$new.tar.xz"
+trap - EXIT INT TERM HUP
+[ -z "$default" ] || [ -e /var/linux/default ] || ln -s "$distro" /var/linux/default
+
+shell="elftrans-shell"
+[ -n "$default" ] && [ "$(readlink /var/linux/default)" = "$distro" ] || shell="elftrans-shell -r $root"
+if [ -n "$graphics" ]; then
+	echo "Installing the graphics drivers"
+	elftrans-shell -r "$root" -s sh -c 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libegl1 libgl1' ||
+		die "the system is ready, but the graphics drivers did not install"
+fi
+echo "Ready. $shell opens a shell in it, $shell -s one as root."

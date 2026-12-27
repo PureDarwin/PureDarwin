@@ -1,0 +1,44 @@
+#!/bin/sh
+# elftrans-shell: a shell, or one command, in the Linux system elftrans-bootstrap made
+# Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+usage() {
+	cat <<'U'
+usage: elftrans-shell [-r folder] [-s] [command [argument ...]]
+
+  -r folder   the Linux system's folder, /var/linux/default otherwise
+  -s          as root, for installing software
+U
+	exit "${1:-2}"
+}
+root=${ELFTRANS_ROOT:-/var/linux/default} super=
+while getopts r:sh o; do
+	case $o in
+	r) root=$OPTARG ;;
+	s) super=1 ;;
+	h) usage 0 ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+root=$(cd "$root" 2>/dev/null && pwd -P) || {
+	echo "elftrans-shell: no Linux system here yet, elftrans-bootstrap makes one" >&2
+	exit 1
+}
+uid=$(id -u)
+[ -z "$super" ] || [ "$uid" = 0 ] || exec sudo "$0" -r "$root" -s "$@"
+
+if [ "$uid" = 0 ]; then
+	USER=root HOME=/root
+else
+	USER=$(id -un) HOME=/home/$(id -un)
+fi
+shell=/bin/bash
+[ -e "$root/usr/bin/bash" ] || [ -e "$root/bin/bash" ] || shell=/bin/sh
+[ $# -gt 0 ] || set -- "$shell" -l
+
+# nothing of this system's own settings, they name programs and folders Linux doesn't have
+exec env -i USER="$USER" LOGNAME="$USER" HOME="$HOME" SHELL="$shell" TERM="${TERM:-dumb}" LANG=C.UTF-8 \
+	PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
+	${DISPLAY:+DISPLAY="$DISPLAY"} ${COLORTERM:+COLORTERM="$COLORTERM"} \
+	XDG_RUNTIME_DIR="/var/run/user/$uid" ELFTRANS_CACHE_DIR="$root/var/cache/elftrans" \
+	/usr/bin/elftrans --root "$root" /bin/sh -c 'cd 2>/dev/null; exec "$@"' sh "$@"

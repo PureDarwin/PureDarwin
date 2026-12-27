@@ -156,6 +156,7 @@ stdenv.mkDerivation {
     runHook preInstall
     install -Dm755 elftrans $out/usr/bin/elftrans
     install -Dm755 ${elfaotDarwin}/usr/bin/elfaot $out/usr/bin/elfaot
+    install -Dm755 -t $out/usr/bin ${../../../src/Tools/elftrans}/elftrans-{bootstrap,shell}
     install -Dm755 hello-linux $out/usr/share/elftrans/hello-linux
     install -Dm755 hello-jit $out/usr/share/elftrans/hello-jit
     install -Dm755 hello-musl-threads $out/usr/share/elftrans/hello-musl-threads
