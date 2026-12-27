@@ -622,6 +622,7 @@ EOF
   loginwindowMsmArm64Build = mkArm64Build ./pkgs/apps/loginwindow.nix ({
     iokit = iokitArm64Build;
     systemConfiguration = systemConfigurationArm64Build;
+    accountTools = pdArm64.accountTools;
     python3 = pkgs.python3;
     src = ../src/Userspace/Argon/loginwindow;
   } // argonAppDeps);
