@@ -34,8 +34,10 @@ sys_set_ids(GuestRegs *r)
 
     if (nr == NR_setfsuid || nr == NR_setfsgid) {
         // these return the id in force and never an error, and files follow the effective id here
-        return group ? getegid() : geteuid();
+        return group ? ns_gid(getegid()) : ns_uid(geteuid());
     }
+    if (!ns_host_id(group, &a) || !ns_host_id(group, &b) || !ns_host_id(group, &c))
+        return -22;
     if (nr == NR_setuid || nr == NR_setgid) {
         rc = group ? setgid(a) : setuid(a);
     } else {
@@ -58,6 +60,8 @@ sys_setgroups(GuestRegs *r)
 {
     int count = (int)SYS_ARG0(r);
 
+    if (ns_groups_denied())
+        return -1;
     if (count < 0 || count > NGROUPS_MAX)
         return -22;
     return setgroups(count, (const gid_t *)(uintptr_t)SYS_ARG1(r)) ? -linux_error(errno) : 0;
@@ -206,6 +210,10 @@ sys_capability(GuestRegs *r)
     uint32_t all[2] = { geteuid() ? 0 : 0xffffffffu, geteuid() ? 0 : 0x1ffu };
     int words;
 
+    // in a user namespace the process has its own set, which it can make smaller
+    if (ns_user())
+        memcpy(all, ns_caps(), sizeof(all));
+
     if (!header)
         return -14;
     words = header->version == 0x19980330 ? 1 : 2;
@@ -223,8 +231,16 @@ sys_capability(GuestRegs *r)
     }
     if (!data)
         return -14;
-    if (header->pid && header->pid != getpid() && !signals_has_thread(header->pid))
+    if (header->pid && ns_host_pid(header->pid) != getpid() && !signals_has_thread(header->pid))
         return -1;
+    if (ns_user()) {
+        for (int i = 0; i < words; i++)
+            if ((data[i].permitted & ~all[i]) || (data[i].effective & ~data[i].permitted))
+                return -1;
+        for (int i = 0; i < words; i++)
+            ns_caps()[i] = data[i].effective;
+        return 0;
+    }
     for (int i = 0; i < words; i++)
         if (data[i].effective != all[i] || data[i].permitted != all[i] || data[i].inheritable)
             return -1;

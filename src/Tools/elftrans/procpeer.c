@@ -26,7 +26,7 @@
 
 #include "elftrans.h"
 
-enum { PEER_OPEN = 1, PEER_STAT, PEER_READLINK, PEER_READ, PEER_WRITE };
+enum { PEER_OPEN = 1, PEER_STAT, PEER_READLINK, PEER_READ, PEER_WRITE, PEER_MAP, PEER_SIGNAL };
 
 typedef struct {
     uint32_t op, flags;
@@ -62,10 +62,17 @@ peer_dir_setup(void)
     if (dir)
         snprintf(peer_dir, sizeof(peer_dir), "%s", dir);
     else
-        snprintf(peer_dir, sizeof(peer_dir), "%s/elftrans-peer-%u", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp",
+        snprintf(peer_dir, sizeof(peer_dir), "%s/elftrans-peer-%u", elftrans_tmp(),
             (unsigned)getuid());
     mkdir(peer_dir, 0700);
     return 0;
+}
+
+const char *
+procpeer_dir(void)
+{
+    peer_dir_setup();
+    return peer_dir;
 }
 
 static int
@@ -139,7 +146,7 @@ serve(int conn)
         reply.result = result;
         send_reply(conn, &reply, result >= 0 ? (int)result : -1, NULL);
         if (result >= 0)
-            close((int)result);
+            procfs_close((int)result), close((int)result);
         return;
     }
     case PEER_STAT: {
@@ -159,6 +166,17 @@ serve(int conn)
         send_reply(conn, &reply, -1, path);
         return;
     }
+    case PEER_MAP:
+        reply.result = ns_map_write((int)q.flags, q.path);
+        send_reply(conn, &reply, -1, NULL);
+        return;
+    // addr is the thread and size who sent it, of the same user as the socket
+    case PEER_SIGNAL:
+        reply.result = signals_post_peer((int)q.addr, (int)q.flags, (int)q.size, (unsigned)getuid());
+        send_reply(conn, &reply, -1, NULL);
+        if (!reply.result && q.flags)
+            signals_nudge_peer((int)q.addr, (int)q.flags);
+        return;
     case PEER_READ: {
         if (q.size > PEER_CHUNK)
             q.size = PEER_CHUNK;
@@ -271,6 +289,7 @@ procpeer_route(const char *path, pid_t *pid, char *self_path, size_t size)
     if (strncmp(path, "/proc/", 6) || path[6] < '1' || path[6] > '9')
         return 0;
     long n = strtol(path + 6, &end, 10);
+    n = ns_host_pid((int)n);
     if ((*end && *end != '/') || n <= 0 || n == getpid())
         return 0;
     *pid = (pid_t)n;
@@ -312,9 +331,13 @@ peer_connect(pid_t pid)
         return -1;
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     peer_socket_path(pid, &sa);
-    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa))) {
-        close(fd);
-        return -1;
+    // a child that was just made listens in a moment, its parent may look at it right away
+    for (int tries = 0; connect(fd, (struct sockaddr *)&sa, sizeof(sa)); tries++) {
+        if (tries == 100 || !elftrans_guest_child(pid) || kill(pid, 0)) {
+            close(fd);
+            return -1;
+        }
+        usleep(2000);
     }
     return fd;
 }
@@ -339,6 +362,9 @@ peer_call(pid_t pid, const PeerRequest *q, const void *data_in, void *data_out, 
     // no elftrans process answers for that pid: as if it did not exist
     if (conn < 0)
         return -3;
+    // a stopped process takes the signal when it goes on, its sender doesn't wait for that
+    if (q->op == PEER_SIGNAL)
+        setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){ 1, 0 }, sizeof(struct timeval));
     if (full_write(conn, q, sizeof(*q)) || (q->op == PEER_WRITE && full_write(conn, data_in, q->size)) ||
         recvmsg(conn, &msg, MSG_WAITALL) != (ssize_t)sizeof(reply)) {
         close(conn);
@@ -410,6 +436,26 @@ procpeer_readlink(pid_t pid, const char *self_path, char *buf, size_t size)
         memcpy(buf, target, (size_t)result);
     }
     return result;
+}
+
+// a user namespace's map written from outside, by the parent of the process in it
+long
+procpeer_map(pid_t pid, int kind, const char *text)
+{
+    PeerRequest q = { .op = PEER_MAP, .flags = (uint32_t)kind };
+
+    if (strlcpy(q.path, text, sizeof(q.path)) >= sizeof(q.path))
+        return -22;
+    return peer_call(pid, &q, NULL, NULL, 0, NULL, NULL);
+}
+
+// a signal for one thread of another process
+long
+procpeer_signal(pid_t pid, int tid, int sig)
+{
+    PeerRequest q = { .op = PEER_SIGNAL, .flags = (uint32_t)sig, .addr = (uint64_t)tid, .size = (uint64_t)getpid() };
+
+    return peer_call(pid, &q, NULL, NULL, 0, NULL, NULL);
 }
 
 // bytes from or to another process's memory, in chunks: the count done, else a negative Linux errno

@@ -55,6 +55,9 @@ int main(void) {
         "epoll_wait wakes for an eventfd written from another thread");
   pthread_join(t, 0);
   check(read(efd, &value, 8) == 8 && value == 1 && epoll_wait(ep, got, 4, 0) == 0, "eventfd read resets it");
+  value = 1;
+  check(send(efd, &value, 8, 0) < 0 && errno == ENOTSOCK && recv(efd, &value, 8, 0) < 0 && errno == ENOTSOCK,
+        "an eventfd is no socket");
 
   tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
   {

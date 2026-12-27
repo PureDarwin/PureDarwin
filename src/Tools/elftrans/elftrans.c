@@ -157,6 +157,78 @@ in_guest_space(uintptr_t lo, uintptr_t hi)
     return lo >= GUEST_LO && hi <= GUEST_HI && lo < hi;
 #endif
 }
+
+#if !defined(__aarch64__) && !defined(ELFTRANS_HOST_MACOS)
+static pthread_mutex_t low_space_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// known by its tag, so there is no list of it to keep
+int
+low_space_keep(uintptr_t lo, uintptr_t hi)
+{
+    return mmap((void *)lo, hi - lo, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE,
+        VM_MAKE_TAG(LOW_SPACE_TAG), 0) == MAP_FAILED ? -1 : 0;
+}
+
+// 1 when all of [lo, hi) was free and is the caller's now, to map over or to give back with low_space_keep
+int
+low_space_take(uintptr_t lo, uintptr_t hi)
+{
+    int taken = 0;
+
+    if (!in_guest_space(lo, hi))
+        return 0;
+    pthread_mutex_lock(&low_space_lock);
+    for (mach_vm_address_t at = lo; at < hi;) {
+        mach_vm_address_t start = at;
+        mach_vm_size_t size = 0;
+        natural_t depth = 0;
+        vm_region_submap_short_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
+
+        if (mach_vm_region_recurse(mach_task_self(), &start, &size, &depth, (vm_region_recurse_info_t)&info, &count) !=
+                KERN_SUCCESS || start > at || info.user_tag != LOW_SPACE_TAG)
+            goto done;
+        at = start + size;
+    }
+    taken = mmap((void *)lo, hi - lo, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) != MAP_FAILED;
+done:
+    pthread_mutex_unlock(&low_space_lock);
+    return taken;
+}
+#else
+int
+low_space_keep(uintptr_t lo, uintptr_t hi)
+{
+    (void)lo, (void)hi;
+    return 0;
+}
+
+int
+low_space_take(uintptr_t lo, uintptr_t hi)
+{
+    (void)lo, (void)hi;
+    return 0;
+}
+#endif
+
+// munmap, but what is in the low space goes back to it
+int
+low_space_unmap(uintptr_t lo, size_t size)
+{
+#if !defined(__aarch64__) && !defined(ELFTRANS_HOST_MACOS)
+    uintptr_t hi = lo + round_up(size), from = lo > GUEST_LO ? lo : GUEST_LO, to = hi < GUEST_HI ? hi : GUEST_HI;
+
+    if (!(lo & (PAGE - 1)) && from < to) {
+        if (lo < from && munmap((void *)lo, from - lo))
+            return -1;
+        if (low_space_keep(from, to))
+            return -1;
+        return to < hi ? munmap((void *)to, hi - to) : 0;
+    }
+#endif
+    return munmap((void *)lo, size);
+}
+
 static uintptr_t syscall_sites[ELFAOT_MAX_SYSCALLS];
 static size_t syscall_count;
 typedef struct {
@@ -1018,7 +1090,7 @@ main(int argc, char **argv)
     const char *library_path = NULL;
 
     // an exec from a guest: --exec (no library argument), its argv[0], mask and ignored signals
-    const char *argv0 = NULL, *epolls = NULL;
+    const char *argv0 = NULL, *epolls = NULL, *spaces = NULL, *root = NULL;
     uint64_t inherit_mask = 0, inherit_ignored = 0;
     int from_exec = 0;
 
@@ -1046,15 +1118,37 @@ main(int argc, char **argv)
             inherit_ignored = strtoull(argv[2], NULL, 16);
         else if (!strcmp(argv[1], "--epoll"))
             epolls = argv[2];
+        else if (!strcmp(argv[1], "--ns"))
+            spaces = argv[2];
+        else if (!strcmp(argv[1], "--root"))
+            root = argv[2];
         else
             break;
         argv += 2, argc -= 2;
     }
     if (argc < 2) {
-        fprintf(stderr, "usage: elftrans linux-elf [library] [args...]\n");
+        fprintf(stderr, "usage: elftrans [--root linux-folder] linux-elf [library] [args...]\n");
         return 2;
     }
+    if (spaces && ns_exec_restore(spaces)) {
+        fprintf(stderr, "elftrans: %s: its namespaces could not be set up\n", argv[1]);
+        return 1;
+    }
     // ELFTRANS_TRACE=1 traces the first 2048 syscalls, a larger number that many
+    static char program[PATH_MAX];
+    if (root) {
+        if (ns_use_root(root)) {
+            fprintf(stderr, "elftrans: %s: no folder to use as the root\n", root);
+            return 1;
+        }
+        if (ns_root_program(argv[1], program)) {
+            fprintf(stderr, "elftrans: %s: not in %s\n", argv[1], root);
+            return 127;
+        }
+        if (!argv0)
+            argv0 = argv[1];
+        argv[1] = program;
+    }
     if (getenv("ELFTRANS_TRACE")) elftrans_set_trace(atoi(getenv("ELFTRANS_TRACE")) > 1 ? (unsigned)atoi(getenv("ELFTRANS_TRACE")) : 2048);
 
 #ifdef __aarch64__
@@ -1075,7 +1169,39 @@ main(int argc, char **argv)
         }
     }
 #endif
+#ifdef ELFTRANS_COMPAT32
+    if (compat32_is(argv[1])) {
+        const char *name = argv0 ? argv0 : ns_exe() ? ns_exe() : argv[1];
+        const uint32_t ids[4] = { ns_uid(getuid()), ns_uid(geteuid()), ns_gid(getgid()), ns_gid(getegid()) };
+
+        elftrans_guest32 = 1;
+        if (publish_sites(0, 0, syscall_sites, 0) || elftrans_install()) {
+            perror("elftrans");
+            return 1;
+        }
+        if (from_exec)
+            signals_inherit(inherit_mask, inherit_ignored);
+        if (epolls)
+            events_exec_restore(epolls);
+        if (!realpath(argv[1], guest_exe))
+            snprintf(guest_exe, PATH_MAX, "%s", argv[1]);
+        const char *file = argv[1];
+        argv[1] = (char *)name;
+        guest_argv = (const char *const *)(argv + 1), guest_argc = argc - 1;
+        compat32_run(file, ns_exe() ? ns_exe() : file, argc - 1, argv + 1, environ, ids);
+        return 1;
+    }
+#endif
+#if !defined(__aarch64__) && !defined(ELFTRANS_HOST_MACOS)
+    if (low_space_keep(GUEST_LO, GUEST_HI)) {
+        perror("elftrans");
+        return 1;
+    }
+#endif
     int has_interpreter = elf_interpreter(argv[1], interpreter, sizeof(interpreter));
+    char found[PATH_MAX];
+    if (has_interpreter > 0 && ns_path(AT_FDCWD, interpreter, 0, found) > 0)
+        strcpy(interpreter, found);
     if (has_interpreter < 0 || prepare_aot(argv[1], main_aot, sizeof(main_aot)) ||
         load_path(main_aot, &main_obj, 1)) {
         fprintf(stderr, "elftrans: %s: not a Linux ELF program elftrans can load\n", argv[1]);
@@ -1122,13 +1248,13 @@ main(int argc, char **argv)
     // the Linux process stack: argc, argv, envp, then the auxiliary vector, AT_RANDOM's bytes above it all
     uintptr_t *random = (uintptr_t *)((uintptr_t)stack + STACK_SIZE) - 2;
     arc4random_buf(random, 16);
-    size_t words = 1 + 1 + guest_count + 1 + env_count + 1 + 2 * 16;
+    size_t words = 1 + 1 + guest_count + 1 + env_count + 1 + 2 * 20;
     uintptr_t *sp = (uintptr_t *)((uintptr_t)(random - words) & ~(uintptr_t)15), *w = sp;
     *w++ = 1 + guest_count;
     guest_argv = (const char *const *)w, guest_argc = (int)(1 + guest_count);
     if (!realpath(argv[1], guest_exe))
         snprintf(guest_exe, PATH_MAX, "%s", argv[1]);
-    *w++ = (uintptr_t)(argv0 ? argv0 : argv[1]);
+    *w++ = (uintptr_t)(argv0 ? argv0 : ns_exe() ? ns_exe() : argv[1]);
     for (size_t i = 0; i < guest_count; ++i)
         *w++ = (uintptr_t)argv[guest_first + i];
     *w++ = 0;
@@ -1136,11 +1262,18 @@ main(int argc, char **argv)
     for (size_t i = 0; i < env_count; ++i)
         *w++ = (uintptr_t)environ[i] + (strncmp(environ[i], GUEST_DYLD, sizeof(GUEST_DYLD) - 1) ? 0 : sizeof(GUEST_DYLD) - 6);
     *w++ = 0;
+#ifdef ELFTRANS_GUEST_ARM64
+    static const char platform[] = "aarch64";
+#else
+    static const char platform[] = "x86_64";
+#endif
     const uintptr_t aux[][2] = {
         { 3, main_obj.image_phdr }, { 4, sizeof(ProgHeader) }, { 5, main_obj.phnum }, { 6, PAGE },
         { 7, main_obj.has_interp ? library.bias : 0 }, { 8, 0 }, { 9, main_obj.entry },
-        { 11, getuid() }, { 12, geteuid() }, { 13, getgid() }, { 14, getegid() }, { 23, 0 },
-        { 25, (uintptr_t)random }, { 31, (uintptr_t)argv[1] }, { 0, 0 },
+        { 11, ns_uid(getuid()) }, { 12, ns_uid(geteuid()) }, { 13, ns_gid(getgid()) }, { 14, ns_gid(getegid()) }, { 15, (uintptr_t)platform },
+        { 23, 0 },
+        { 25, (uintptr_t)random }, { 31, (uintptr_t)(ns_exe() ? ns_exe() : argv[1]) },
+        { 33, vdso_make() }, { 0, 0 },
     };
     for (size_t i = 0; i < sizeof(aux) / sizeof(aux[0]); ++i)
         *w++ = aux[i][0], *w++ = aux[i][1];

@@ -111,6 +111,26 @@ net_to_native(const void *guest, uint32_t length, struct sockaddr_storage *nativ
             *native_length = un->sun_len;
             return 0;
         }
+        if (path && ns_active()) {
+            char name[128], host[PATH_MAX];
+
+            if (path >= sizeof(name))
+                return ENAMETOOLONG;
+            memcpy(name, in + 2, path);
+            name[path] = 0;
+            long found = ns_path(AT_FDCWD, name, 0, host);
+            if (found < 0)
+                return found == -13 ? EACCES : found == -20 ? ENOTDIR : ENOENT;
+            if (found) {
+                if ((path = strlen(host)) > sizeof(un->sun_path))
+                    return ENAMETOOLONG;
+                un->sun_family = AF_UNIX;
+                memcpy(un->sun_path, host, path);
+                un->sun_len = (uint8_t)(offsetof(struct sockaddr_un, sun_path) + path);
+                *native_length = un->sun_len;
+                return 0;
+            }
+        }
         if (path > sizeof(un->sun_path))
             return ENAMETOOLONG;
         un->sun_family = AF_UNIX;
@@ -171,7 +191,13 @@ net_to_linux(const struct sockaddr *native, socklen_t native_length, void *guest
             memcpy(out + 3, name, abstract);
             full = (uint32_t)(3 + abstract);
         } else {
-            memcpy(out + 2, un->sun_path, path);
+            char shown[PATH_MAX];
+
+            memcpy(shown, un->sun_path, path);
+            shown[path] = 0;
+            ns_guest_name(shown, sizeof(shown));
+            path = strlen(shown) < sizeof(out) - 3 ? strlen(shown) : sizeof(out) - 3;
+            memcpy(out + 2, shown, path);
             // a named socket's length counts its terminating NUL, an unnamed one is just the family
             full = (uint32_t)(2 + (path ? path + 1 : 0));
         }
@@ -885,6 +911,7 @@ net_peer_credentials(int fd, int32_t *out)
     if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cred, &size) ||
         getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pid_size))
         return -linux_error(errno);
-    out[0] = pid, out[1] = (int32_t)cred.cr_uid, out[2] = cred.cr_ngroups ? (int32_t)cred.cr_groups[0] : 0;
+    out[0] = ns_pid(pid), out[1] = (int32_t)ns_uid(cred.cr_uid);
+    out[2] = cred.cr_ngroups ? (int32_t)ns_gid(cred.cr_groups[0]) : 0;
     return 0;
 }

@@ -11,6 +11,7 @@
 , elfaot
 , elfaotDarwin
 , pkgsMusl
+, pkgsi686Linux
 , pkgsCross
 }:
 
@@ -23,6 +24,9 @@ let
   prefix = arm64Gnu.stdenv.cc.targetPrefix;
   guestMuslCc = if isArm64 then "${arm64Gnu.stdenv.cc}/bin/${prefix}cc" else "${pkgsMusl.stdenv.cc}/bin/cc";
   guestAs = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}as" else "as";
+  # 32-bit x86 programs, for the x86_64 kernel alone
+  compat32 = lib.optionalString (!isArm64) "compat32 compat32_calls";
+  musl32 = pkgsi686Linux.musl;
   guestLd = if isArm64 then "${arm64Gnu.stdenv.cc.bintools.bintools_bin}/bin/${prefix}ld" else "ld";
 in
 stdenv.mkDerivation {
@@ -42,7 +46,7 @@ stdenv.mkDerivation {
       -I$DARWIN_SDK_ROOT/usr/include -user /dev/null -server mig/mach_excServer.c -sheader mig/mach_exc_server.h \
       -header mig/mach_exc.h "$DARWIN_SDK_ROOT/usr/include/mach/mach_exc.defs"
 
-    for f in elftrans syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink; do
+    for f in elftrans syscalls signals procfs procpeer events net futex fds tty process inotify sysv procnet netlink ns vdso follow ${compat32}; do
       ${cc} -isysroot "$DARWIN_SDK_ROOT" -mmacosx-version-min=26.5 \
         -I${libSystem}/usr/include -I${../../../src/Tools/elftrans} -Imig \
         -O2 -Wall -Wextra \
@@ -58,7 +62,7 @@ stdenv.mkDerivation {
       -L${libSystem}/usr/lib \
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-pagezero_size,0x10000 -Wl,-image_base,0x100000000 \
-      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o mach_excServer.o -lSystem
+      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o ns.o vdso.o follow.o mach_excServer.o -lSystem
 
     ${guestAs} ${../../../src/Tools/elftrans/hello-linux-arm64.S} -o hello-linux.o
     ${guestLd} -pie --no-dynamic-linker -nostdlib -e _start -o hello-static hello-linux.o
@@ -72,7 +76,7 @@ stdenv.mkDerivation {
     ${guestMuslCc} -D_GNU_SOURCE -O1 -static-pie -L${arm64Gnu.glibc.static}/lib \
       ${../../../src/Tools/elftrans}/hello-musl-threads.c -o musl-threads-static
     elfaot musl-threads-static hello-musl-threads
-    for t in signals abort syscalls process proc net; do
+    for t in signals abort syscalls process proc net vdso; do
       ${guestMuslCc} -D_GNU_SOURCE -O1 -static-pie -L${arm64Gnu.glibc.static}/lib \
         ${../../../src/Tools/elftrans}/hello-$t.c -o $t-static
       elfaot $t-static hello-$t
@@ -86,7 +90,7 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5 \
       -Wl,-pagezero_size,0x1000 \
       -Wl,-image_base,0x100000000000 -Wl,-no_pie -Wl,-segaddr,__GUEST,0x10000 \
-      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o mach_excServer.o -lSystem
+      -o elftrans elftrans.o syscalls.o signals.o procfs.o procpeer.o events.o net.o futex.o fds.o tty.o process.o inotify.o sysv.o procnet.o netlink.o ns.o vdso.o follow.o compat32.o compat32_calls.o mach_excServer.o -lSystem
 
     as ${../../../src/Tools/elftrans/hello-linux.S} -o hello-linux.o
     ld -static -nostdlib -e _start -o hello-static hello-linux.o
@@ -97,11 +101,25 @@ stdenv.mkDerivation {
     ${guestMuslCc} -O1 -static -fno-pie -no-pie \
       ${../../../src/Tools/elftrans}/hello-musl-threads.c -o musl-threads-static
     elfaot musl-threads-static hello-musl-threads
-    for t in signals abort syscalls process proc net; do
+    for t in signals abort syscalls process proc net vdso; do
       ${guestMuslCc} -O1 -static -fno-pie -no-pie \
         ${../../../src/Tools/elftrans}/hello-$t.c -o $t-static
       elfaot $t-static hello-$t
     done
+
+    # the same tests as 32-bit programs, which run as they are
+    as --32 ${../../../src/Tools/elftrans/hello-32.S} -o hello-32.o
+    ld -m elf_i386 -static -nostdlib -e _start -o hello-32 hello-32.o
+    mkdir -p tests-32
+    for t in musl-threads signals abort syscalls process proc net; do
+      REALGCC=${pkgsi686Linux.stdenv.cc}/bin/cc ${musl32.dev}/bin/musl-gcc -msse2 -O1 -static -fno-pie -no-pie \
+        ${../../../src/Tools/elftrans}/hello-$t.c -o tests-32/hello-$t
+    done
+    REALGCC=${pkgsi686Linux.stdenv.cc}/bin/cc ${musl32.dev}/bin/musl-gcc -msse2 -O1 -static -fno-pie -no-pie \
+      ${../../../src/Tools/elftrans}/hello-abi32.c -o tests-32/hello-abi32
+    # with no arguments left it tests itself, with names it runs the first: 32 and 64-bit programs start each other
+    ${guestMuslCc} -O1 -static -fno-pie -no-pie ${../../../src/Tools/elftrans}/hello-abi32.c -o abi-static
+    elfaot abi-static tests-32/hello-abi64
 
     as ${../../../src/Tools/elftrans/hello-jit.S} -o hello-jit.o
     ld -static -nostdlib -e _start -o jit-static hello-jit.o
@@ -147,12 +165,15 @@ stdenv.mkDerivation {
     install -Dm755 hello-process $out/usr/share/elftrans/hello-process
     install -Dm755 hello-proc $out/usr/share/elftrans/hello-proc
     install -Dm755 hello-net $out/usr/share/elftrans/hello-net
+    install -Dm755 hello-vdso $out/usr/share/elftrans/hello-vdso
     ${lib.optionalString (!isArm64) ''
     install -Dm755 hello-absolute $out/usr/share/elftrans/hello-absolute
     install -Dm755 hello-data-pointer $out/usr/share/elftrans/hello-data-pointer
     install -Dm755 hello-dynamic $out/usr/share/elftrans/hello-dynamic
     install -Dm755 libtiny.so $out/usr/share/elftrans/libtiny.so
     install -Dm755 libtiny-ro.so $out/usr/share/elftrans/libtiny-ro.so
+    install -Dm755 hello-32 $out/usr/share/elftrans/32/hello-32
+    install -Dm755 -t $out/usr/share/elftrans/32 tests-32/*
     ''}
     runHook postInstall
   '';

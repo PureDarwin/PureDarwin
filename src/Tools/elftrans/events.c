@@ -237,6 +237,16 @@ events_netlink(int flags, int protocol)
     return fd;
 }
 
+// eventfd, timerfd and the others are sockets here and none on Linux, where a program may try send() to see
+// what it has
+int
+events_not_socket(int fd)
+{
+    Special *s = special(fd, SPECIAL_NONE);
+
+    return s && s->kind != SPECIAL_NETLINK;
+}
+
 // the netlink socket fd is, or NULL
 void *
 events_netlink_of(int fd)

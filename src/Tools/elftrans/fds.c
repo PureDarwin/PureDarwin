@@ -431,8 +431,15 @@ sys_sync_part(GuestRegs *r)
 
     if (fcntl(fd, F_GETFD) < 0)
         return -9;
+    unsigned flags = (unsigned)SYS_ARG3(r);
+
     if ((long)SYS_NR(r) == NR_syncfs)
         sync();
+    else if (flags & ~7U)
+        return -22;
+    // without a wait it only starts the writing, which happens soon anyway. dpkg asks for every file
+    else if (!(flags & 5))
+        return 0;
     else if (fsync(fd))
         return -linux_error(errno);
     return 0;
@@ -460,7 +467,7 @@ static const char *
 memfd_dir(void)
 {
     static char dir[PATH_MAX];
-    const char *tmp = getenv("TMPDIR");
+    const char *tmp = elftrans_tmp();
     struct stat st;
 
     if (!dir[0]) {

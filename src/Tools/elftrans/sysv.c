@@ -577,7 +577,11 @@ segment_detach(uintptr_t address)
     pthread_mutex_unlock(&lock);
     if (!a)
         return -22;
-    munmap((void *)address, a->size);
+    // a 32-bit guest's addresses stay reserved, nothing of the host's may land there
+    if (elftrans_guest32)
+        mmap((void *)address, a->size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+    else
+        munmap((void *)address, a->size);
     segment_leave(a);
     free(a);
     return 0;

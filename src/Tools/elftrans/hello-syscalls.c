@@ -59,6 +59,10 @@ main(void)
     if (write(fds[1], "abc", 3) != 3 || ioctl(fds[0], FIONREAD, &pending) || pending != 3) return 17;
     if (isatty(fds[0])) return 18;
 
+    // open ignores the flags it does not know, as Proton opens a directory with a file's mode for them
+    if ((fd = open("/tmp", 0644)) < 0) return 19;
+    close(fd);
+
     puts("syscalls on XNU");
     return 0;
 }

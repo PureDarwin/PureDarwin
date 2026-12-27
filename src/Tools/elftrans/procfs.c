@@ -352,6 +352,22 @@ gen_maps_uncached(Buf *b)
             depth++;
             continue;
         }
+        if (info.user_tag == LOW_SPACE_TAG && addr < GUEST_HI) {
+            addr += size;
+            continue;
+        }
+#ifdef ELFTRANS_COMPAT32
+        // a 32-bit guest has the low 4 GB, and of them what it mapped
+        if (elftrans_guest32) {
+            if (addr >= GUEST_HI)
+                break;
+            mach_vm_address_t end = addr + size;
+            if (!compat32_region(&addr, &size)) {
+                addr = end;
+                continue;
+            }
+        }
+#endif
         // the mapped file, through proc_pidinfo: libSystem has no proc_regionfilename export
         struct proc_regionwithpathinfo rp;
 
@@ -372,6 +388,7 @@ gen_maps_uncached(Buf *b)
             const char *guest = elftrans_shm_guest_name(rp.prp_vip.vip_path, shm_name, sizeof(shm_name));
             snprintf(path, sizeof(path), "%s", guest ? guest : elftrans_source_of(rp.prp_vip.vip_path));
             offset = rp.prp_prinfo.pri_offset + (addr - rp.prp_prinfo.pri_address);
+            ns_guest_name(path, sizeof(path));
             region_name_add(addr, addr + size, info.object_id, offset, path);
         }
         put(b, "%08llx-%08llx %c%c%c%c %08llx 00:00 0", (unsigned long long)addr, (unsigned long long)(addr + size),
@@ -418,10 +435,10 @@ gen_status(Buf *b)
 
     rss(&virt, &res);
     snprintf(name, sizeof(name), "%s", comm());
-    put(b, "Name:\t%s\nUmask:\t0022\nState:\tR (running)\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\n", name, getpid(),
-        getpid(), getppid());
-    put(b, "TracerPid:\t0\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t256\n", getuid(), geteuid(),
-        geteuid(), geteuid(), getgid(), getegid(), getegid(), getegid());
+    put(b, "Name:\t%s\nUmask:\t0022\nState:\tR (running)\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\n", name, ns_pid(getpid()),
+        ns_pid(getpid()), ns_parent_pid());
+    put(b, "TracerPid:\t0\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nFDSize:\t256\n", ns_uid(getuid()), ns_uid(geteuid()),
+        ns_uid(geteuid()), ns_uid(geteuid()), ns_gid(getgid()), ns_gid(getegid()), ns_gid(getegid()), ns_gid(getegid()));
     put(b, "VmPeak:\t%llu kB\nVmSize:\t%llu kB\nVmHWM:\t%llu kB\nVmRSS:\t%llu kB\nThreads:\t%d\n",
         (unsigned long long)(virt / 1024), (unsigned long long)(virt / 1024), (unsigned long long)(res / 1024),
         (unsigned long long)(res / 1024), threads());
@@ -445,8 +462,8 @@ gen_pidstat(Buf *b)
     rss(&virt, &res);
     ticks_u = ru.ru_utime.tv_sec * 100 + ru.ru_utime.tv_usec / 10000;
     ticks_s = ru.ru_stime.tv_sec * 100 + ru.ru_stime.tv_usec / 10000;
-    put(b, "%d (%.15s) R %d %d %d 0 -1 4194304 %ld 0 %ld 0 %ld %ld 0 0 20 0 %d 0 %ld %llu %llu", getpid(), comm(),
-        getppid(), getpgrp(), getsid(0), ru.ru_minflt, ru.ru_majflt, ticks_u, ticks_s, threads(),
+    put(b, "%d (%.15s) R %d %d %d 0 -1 4194304 %ld 0 %ld 0 %ld %ld 0 0 20 0 %d 0 %ld %llu %llu", ns_pid(getpid()), comm(),
+        ns_parent_pid(), ns_pid(getpgrp()), ns_pid(getsid(0)), ru.ru_minflt, ru.ru_majflt, ticks_u, ticks_s, threads(),
         (long)((uptime() - 0) * 100), (unsigned long long)virt, (unsigned long long)(res / (uint64_t)getpagesize()));
     put(b, " 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
 }
@@ -512,8 +529,33 @@ list_mounts(Buf *b, int numbered)
         put(b, "proc /proc proc rw 0 0\nsysfs /sys sysfs ro 0 0\n");
 }
 
-static void gen_mounts(Buf *b) { list_mounts(b, 0); }
-static void gen_mountinfo(Buf *b) { list_mounts(b, 1); }
+static void
+gen_mount_list(Buf *b, int numbered)
+{
+    char *own = ns_active() ? ns_mounts(numbered) : NULL;
+
+    if (own)
+        put(b, "%s", own);
+    else
+        list_mounts(b, numbered);
+    free(own);
+}
+
+static void gen_mounts(Buf *b) { gen_mount_list(b, 0); }
+static void gen_mountinfo(Buf *b) { gen_mount_list(b, 1); }
+
+static void
+gen_ids(Buf *b, int kind)
+{
+    char text[1024];
+
+    ns_map_text(kind, text, sizeof(text));
+    put(b, "%s", text);
+}
+
+static void gen_uid_map(Buf *b) { gen_ids(b, 0); }
+static void gen_gid_map(Buf *b) { gen_ids(b, 1); }
+static void gen_setgroups(Buf *b) { gen_ids(b, 2); }
 
 static void
 gen_cpulist(Buf *b)
@@ -539,7 +581,7 @@ static void gen_uptime(Buf *b) { double u = uptime(); put(b, "%.2f %.2f\n", u, u
 static void gen_loadavg(Buf *b) { double l[3] = { 0 }; getloadavg(l, 3); put(b, "%.2f %.2f %.2f 1/%d %d\n", l[0], l[1], l[2], threads(), getpid()); }
 static void gen_comm(Buf *b) { put(b, "%.15s\n", comm()); }
 static void gen_pid_max(Buf *b) { put(b, "%d\n", 99999); }
-static void gen_hostname(Buf *b) { char h[256]; if (gethostname(h, sizeof(h))) strcpy(h, "localhost"); put(b, "%s\n", h); }
+static void gen_hostname(Buf *b) { char h[256]; if (ns_hostname(h, sizeof(h))) strcpy(h, "localhost"); put(b, "%s\n", h); }
 
 // the majors NVIDIA's libraries look up: nvidia-caps is the major of PDNVLoader's capability nodes and
 // nvidia-uvm PDNVUVM's, each there only when its nodes are
@@ -602,6 +644,17 @@ static const Node nodes[] = {
     { "self/comm", F_FILE, gen_comm, NULL },
     { "self/mounts", F_FILE, gen_mounts, NULL },
     { "self/mountinfo", F_FILE, gen_mountinfo, NULL },
+    { "self/uid_map", F_FILE, gen_uid_map, NULL },
+    { "self/gid_map", F_FILE, gen_gid_map, NULL },
+    { "self/setgroups", F_FILE, gen_setgroups, NULL },
+    { "self/ns", F_DIR, NULL, NULL },
+    { "self/ns/cgroup", F_LINK, NULL, NULL },
+    { "self/ns/ipc", F_LINK, NULL, NULL },
+    { "self/ns/mnt", F_LINK, NULL, NULL },
+    // no "net": there are none to make, and Chromium's sandbox asks for one when it is listed
+    { "self/ns/pid", F_LINK, NULL, NULL },
+    { "self/ns/user", F_LINK, NULL, NULL },
+    { "self/ns/uts", F_LINK, NULL, NULL },
     { "self/oom_score_adj", F_FILE, NULL, "0\n" },
     { "self/cgroup", F_FILE, NULL, "0::/\n" },
     { "self/limits", F_FILE, NULL, "Limit                     Soft Limit           Hard Limit           Units\n" },
@@ -614,6 +667,10 @@ static const Node nodes[] = {
     { "proc/filesystems", F_FILE, NULL, "\text4\n\tapfs\n\thfs\nnodev\tproc\nnodev\tsysfs\nnodev\ttmpfs\n" },
     { "proc/version", F_FILE, NULL, "Linux version 6.6.0-puredarwin (elftrans) #1 SMP PureDarwin elftrans\n" },
     { "proc/sys", F_DIR, NULL, NULL },
+    // empty, a container covers them
+    { "proc/bus", F_DIR, NULL, NULL },
+    { "proc/irq", F_DIR, NULL, NULL },
+    { "proc/sysrq-trigger", F_FILE, NULL, "" },
     { "proc/sys/kernel", F_DIR, NULL, NULL },
     { "proc/sys/kernel/ostype", F_FILE, NULL, "Linux\n" },
     { "proc/sys/kernel/osrelease", F_FILE, NULL, "6.6.0-puredarwin\n" },
@@ -711,7 +768,7 @@ key_of(const char *path, char *key, size_t size, int *fdnum)
         return 0;
     if (!strncmp(path, "/proc", 5) && path[5] && path[5] != '/')
         return 0;
-    snprintf(pid, sizeof(pid), "/proc/%d", getpid());
+    snprintf(pid, sizeof(pid), "/proc/%d", ns_pid(getpid()));
     plen = strlen(pid);
     rest = NULL;
     if (!strncmp(path, "/proc/self", 10) && (!path[10] || path[10] == '/'))
@@ -737,7 +794,7 @@ key_of(const char *path, char *key, size_t size, int *fdnum)
         char *end;
 
         int tids[1024], n = signals_tids(tids, 1024), alive = 0;
-        long tid = strtol(key + 10, &end, 10);
+        long tid = ns_host_pid((int)strtol(key + 10, &end, 10));
         for (int i = 0; i < n; i++)
             alive |= tids[i] == tid;
         // a thread that ended is no longer there, which is how a sandbox makes sure it did
@@ -816,7 +873,7 @@ static int
 file_of(const char *text, size_t n)
 {
     char path[PATH_MAX];
-    const char *tmp = getenv("TMPDIR");
+    const char *tmp = elftrans_tmp();
     int fd;
 
     snprintf(path, sizeof(path), "%s/elftrans-proc-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -881,7 +938,7 @@ static int
 dir_of(const char *const *names, unsigned n)
 {
     char path[PATH_MAX], entry[PATH_MAX];
-    const char *tmp = getenv("TMPDIR");
+    const char *tmp = elftrans_tmp();
     int fd;
 
     snprintf(path, sizeof(path), "%s/elftrans-dir-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -977,6 +1034,20 @@ dri_load(DriSysfs *ds)
     }
 }
 
+// what is in a node's own directory and the same under both names, sl is "/dev" or "/uevent"
+static int
+dri_node_file(const DriNode *dn, const char *sl, Kind *kind_out, Buf *file_buf)
+{
+    if (strcmp(sl, "/dev") && strcmp(sl, "/uevent"))
+        return 0;
+    *kind_out = F_FILE;
+    if (file_buf && !strcmp(sl, "/dev"))
+        put(file_buf, "226:%d\n", dn->minor);
+    else if (file_buf)
+        put(file_buf, "MAJOR=226\nMINOR=%d\nDEVNAME=dri/%s\nDEVTYPE=drm_minor\n", dn->minor, dn->name);
+    return 1;
+}
+
 static const DriNode *
 dri_find_node_name(const DriSysfs *ds, const char *name, size_t len)
 {
@@ -1066,17 +1137,14 @@ dri_sysfs_lookup(const char *key, Kind *kind_out, char *link_out, size_t link_ca
             *kind_out = F_DIR;
             if (ndir) {
                 dir_names[(*ndir)++] = "dev";
+                dir_names[(*ndir)++] = "uevent";
                 dir_names[(*ndir)++] = "device";
                 dir_names[(*ndir)++] = "subsystem";
             }
             return 1;
         }
-        if (!strcmp(sl, "/dev")) {
-            *kind_out = F_FILE;
-            if (file_buf)
-                put(file_buf, "226:%d\n", dn->minor);
+        if (dri_node_file(dn, sl, kind_out, file_buf))
             return 1;
-        }
         if (!strcmp(sl, "/device")) {
             *kind_out = F_LINK;
             if (link_out)
@@ -1113,11 +1181,15 @@ dri_sysfs_lookup(const char *key, Kind *kind_out, char *link_out, size_t link_ca
         if (!sl) {
             *kind_out = F_DIR;
             if (ndir) {
+                dir_names[(*ndir)++] = "dev";
+                dir_names[(*ndir)++] = "uevent";
                 dir_names[(*ndir)++] = "device";
                 dir_names[(*ndir)++] = "subsystem";
             }
             return 1;
         }
+        if (dri_node_file(dn, sl, kind_out, file_buf))
+            return 1;
         if (!strcmp(sl, "/device")) {
             *kind_out = F_LINK;
             if (link_out)
@@ -1259,16 +1331,14 @@ dri_sysfs_lookup(const char *key, Kind *kind_out, char *link_out, size_t link_ca
                 *kind_out = F_DIR;
                 if (ndir) {
                     dir_names[(*ndir)++] = "dev";
+                    dir_names[(*ndir)++] = "uevent";
                     dir_names[(*ndir)++] = "device";
                     dir_names[(*ndir)++] = "subsystem";
                 }
                 return 1;
             }
-            if (!strcmp(sub_sl, "/dev")) {
-                *kind_out = F_FILE;
-                if (file_buf) put(file_buf, "226:%d\n", dn->minor);
+            if (dri_node_file(dn, sub_sl, kind_out, file_buf))
                 return 1;
-            }
             if (!strcmp(sub_sl, "/device")) {
                 *kind_out = F_LINK;
                 if (link_out) snprintf(link_out, link_cap, "/sys/bus/pci/devices/%s", dp->slot);
@@ -1327,7 +1397,7 @@ open_dir(const char *key)
         int tids[256];
         int k = signals_tids(tids, 256);
         for (int i = 0; i < k; i++) {
-            snprintf(store[i], sizeof(store[i]), "%d", tids[i]);
+            snprintf(store[i], sizeof(store[i]), "%d", ns_pid(tids[i]));
             names[n++] = store[i];
         }
         return dir_of(names, n);
@@ -1338,7 +1408,7 @@ open_dir(const char *key)
         int k = procpeer_pids(pids, 200);
 
         for (int i = 0; i < k && n < 256; i++) {
-            snprintf(store[i], sizeof(store[i]), "%d", (int)pids[i]);
+            snprintf(store[i], sizeof(store[i]), "%d", ns_pid(pids[i]));
             names[n++] = store[i];
         }
     }
@@ -1364,17 +1434,27 @@ procfs_at(int fd, const char *path, char *out)
     const char *full = path;
     char self[32];
 
-    // what is below /proc/self/root and /proc/self/cwd is no part of /proc
+    // the namespace's lookup has dealt with those
+    if (ns_active() && path && *path == '/')
+        return path;
+    // what is below /proc/self/root, /proc/self/cwd and a directory in /proc/self/fd is no part of /proc
     if (path && !strncmp(path, "/proc/", 6)) {
         const char *rest = path + 6;
         size_t n;
 
-        snprintf(self, sizeof(self), "%d", (int)getpid());
+        snprintf(self, sizeof(self), "%d", ns_pid(getpid()));
         n = !strncmp(rest, "self/", 5) ? 4 : strncmp(rest, self, strlen(self)) || rest[strlen(self)] != '/' ? 0 : strlen(self);
         if (n && !strncmp(rest + n, "/root/", 6))
             return snprintf(out, PATH_MAX, "/%s", rest + n + 6) < PATH_MAX ? out : path;
         if (n && !strncmp(rest + n, "/cwd/", 5))
             return snprintf(out, PATH_MAX, "./%s", rest + n + 5) < PATH_MAX ? out : path;
+        if (n && !strncmp(rest + n, "/fd/", 4) && rest[n + 4] >= '0' && rest[n + 4] <= '9') {
+            char *end;
+            long number = strtol(rest + n + 4, &end, 10);
+
+            if (*end == '/' && number <= INT_MAX && ns_below_fd((int)number, end, out))
+                return out;
+        }
     }
 
     if (fd < 0 || fd >= DIR_KEYS || !dir_keys[fd] || !path || !*path || *path == '/')
@@ -1392,6 +1472,21 @@ procfs_at(int fd, const char *path, char *out)
     }
     pthread_mutex_unlock(&dir_lock);
     return full;
+}
+
+// the /proc or /sys name of an open directory, 0 for a descriptor of anything else
+int
+procfs_dir_name(int fd, char *out)
+{
+    int found = 0;
+
+    if (fd < 0 || fd >= DIR_KEYS || !dir_keys[fd])
+        return 0;
+    pthread_mutex_lock(&dir_lock);
+    if (dir_keys[fd])
+        strlcpy(out, dir_keys[fd], PATH_MAX), found = 1;
+    pthread_mutex_unlock(&dir_lock);
+    return found;
 }
 
 void
@@ -1446,7 +1541,12 @@ procfs_open(const char *path, int linux_flags, long *result)
     // another process's: it answers for itself
     if (procpeer_route(path, &peer, peer_path, sizeof(peer_path))) {
         struct stat st;
+        int map = ns_map_kind(peer_path + 6);
 
+        if (map >= 0 && (linux_flags & 3)) {
+            *result = ns_map_open(map, peer, linux_flags);
+            return 1;
+        }
         *result = procpeer_open(peer, peer_path, linux_flags);
         // names relative to it go to that process as well
         if (*result >= 0 && *result < DIR_KEYS && !fstat((int)*result, &st) && S_ISDIR(st.st_mode)) {
@@ -1468,8 +1568,16 @@ procfs_open(const char *path, int linux_flags, long *result)
         // reopening one of its own fds: what it refers to, from the start
         char real[PATH_MAX];
 
-        if (fcntl(fdnum, F_GETPATH, real) < 0) {
-            *result = -2;
+        if (ns_fd_path(fdnum, real) < 0) {
+            struct stat held;
+            int fd = -1, mode = fcntl(fdnum, F_GETFL);
+
+            // a pipe has no path here, the same end of it again is what Linux opens
+            errno = ENOENT;
+            if (mode >= 0 && !fstat(fdnum, &held) && S_ISFIFO(held.st_mode) && ((mode & O_ACCMODE) == O_RDWR ||
+                    (mode & O_ACCMODE) == ((linux_flags & 3) == 1 ? O_WRONLY : O_RDONLY)))
+                fd = fcntl(fdnum, linux_flags & 0x80000 ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+            *result = fd < 0 ? -linux_error(errno) : fd;
         } else {
             struct stat now, held;
             int fd, mode = fcntl(fdnum, F_GETFL) & O_ACCMODE;
@@ -1480,12 +1588,15 @@ procfs_open(const char *path, int linux_flags, long *result)
                 fd = open(memfd, wanted | O_SHLOCK | (linux_flags & 0x80000 ? O_CLOEXEC : 0) |
                     (linux_flags & 0x200 ? O_TRUNC : 0) | (linux_flags & 0x400 ? O_APPEND : 0));
             // a file whose name is gone or now another's: the same open file again, there is no second open of it on
-            // Darwin. Offset and access mode are the first descriptor's, more than that one may do is refused
+            // Darwin. The offset is shared and the access mode the first descriptor's, more than that one may do is refused
             } else if (stat(real, &now) ? 1 :
                 !fstat(fdnum, &held) && (now.st_ino != held.st_ino || now.st_dev != held.st_dev)) {
                 fd = -1, errno = EACCES;
                 if (mode == O_RDWR || mode == wanted)
                     fd = fcntl(fdnum, linux_flags & 0x80000 ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+                // an open starts at the beginning: Steam passes a game its environment in a deleted file it just wrote
+                if (fd >= 0 && !fstat(fd, &held) && S_ISREG(held.st_mode))
+                    lseek(fd, 0, SEEK_SET);
             } else {
                 fd = open(real, wanted | (linux_flags & 0x80000 ? O_CLOEXEC : 0) |
                     (linux_flags & 0x800 ? O_NONBLOCK : 0) | (linux_flags & 0x200 ? O_TRUNC : 0) |
@@ -1551,7 +1662,17 @@ procfs_open(const char *path, int linux_flags, long *result)
             *result = fd < 0 ? -linux_error(errno) : fd;
             return 1;
         }
-        *result = -13;
+        if (ns_map_kind(key) >= 0)
+            *result = ns_map_open(ns_map_kind(key), 0, linux_flags);
+        else
+            *result = -13;
+        return 1;
+    }
+    if (!strncmp(key, "self/ns/", 8)) {
+        char text[64];
+
+        ns_link(key + 8, text, sizeof(text));
+        *result = file_of(text, strlen(text));
         return 1;
     }
     if (!strcmp(key, "self/root") || !strcmp(key, "self/cwd")) {
@@ -1594,11 +1715,13 @@ link_target(const char *key, int fdnum, char *out, size_t size)
     if (fdnum >= 0) {
         struct stat st;
 
-        if (fcntl(fdnum, F_GETPATH, out) >= 0) {
+        if (ns_fd_path(fdnum, out) >= 0) {
             char path[PATH_MAX], *name;
 
             if (memfd_path(fdnum, out, path, sizeof(path)) && (name = strchr(strrchr(path, '/'), ':')))
                 snprintf(out, size, "/memfd%s (deleted)", name);
+            else
+                ns_fd_name(fdnum, out, size);
             tty_guest_path(out, size);
             return 0;
         }
@@ -1610,13 +1733,22 @@ link_target(const char *key, int fdnum, char *out, size_t size)
         return 0;
     }
     if (!strcmp(key, "self/exe"))
-        return snprintf(out, size, "%s", guest_exe) < (int)size ? 0 : -36;
+        return snprintf(out, size, "%s", ns_exe() ? ns_exe() : guest_exe) < (int)size ? 0 : -36;
     if (!strcmp(key, "self/root"))
         return snprintf(out, size, "/") < (int)size ? 0 : -36;
+    if (!strncmp(key, "self/ns/", 8))
+        return ns_link(key + 8, out, size) ? 0 : -2;
+    if (!strcmp(key, "self/cwd") && ns_active()) {
+        long length = ns_getcwd(out, size);
+        return length < 0 ? (int)length : 0;
+    }
     if (!strcmp(key, "self/cwd"))
         return getcwd(out, size) ? 0 : -linux_error(errno);
     if (!strcmp(key, "proc/self") || !strcmp(key, "proc/thread-self"))
-        return snprintf(out, size, "%d", getpid()) < (int)size ? 0 : -36;
+        return snprintf(out, size, "%d", ns_pid(getpid())) < (int)size ? 0 : -36;
+    const Node *node = find(key);
+    if (node && node->kind == F_LINK && node->text)
+        return snprintf(out, size, "%s", node->text) < (int)size ? 0 : -36;
     return -22;
 }
 
@@ -1718,12 +1850,14 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
 
         if (!rc && !strcmp(key, "proc/self"))
             kind = F_DIR;
+        else if (!rc && !strncmp(key, "self/ns/", 8))
+            kind = F_FILE;
         else if (!rc && (!strncmp(target, "/sys/", 5) || !strncmp(target, "/proc/", 6))) {
             if (procfs_stat(target, 0, st, result))
                 return 1;
             *result = -2;
             return 1;
-        } else if (rc || stat(target, st)) {
+        } else if (rc || stat(!strcmp(key, "self/exe") ? guest_exe : target, st)) {
             *result = rc ? rc : -linux_error(errno);
             return 1;
         } else {
@@ -1742,6 +1876,8 @@ procfs_stat(const char *path, int follow, struct stat *st, long *result)
     st->st_uid = geteuid(), st->st_gid = getegid();
     st->st_blksize = 1024;
     st->st_ino = 0x10000 + (ino_t)(node ? node - nodes : 0);
+    if (!strncmp(key, "self/ns/", 8))
+        st->st_ino = ns_link(key + 8, NULL, 0);
     clock_gettime(CLOCK_REALTIME, &st->st_mtimespec);
     st->st_atimespec = st->st_ctimespec = st->st_mtimespec;
     *result = 0;

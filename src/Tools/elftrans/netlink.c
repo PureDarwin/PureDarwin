@@ -426,6 +426,8 @@ answer(Out *o, const NlHeader *head, const uint8_t *body, const uint8_t *end)
             each_route(o, family, NULL);
         else
             each_interface(o, head->type == GETADDR, family, 0, NULL);
+        // the end comes in a packet of its own, a reader that has found its route skips the rest of this one
+        out_flush(o);
         out_begin(o, NLMSG_DONE, &zero, sizeof(zero));
         out_end(o);
         o->flags = 0;

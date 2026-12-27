@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include "elftrans.h"
 #include "linux_nr.h"
+#include "compat32.h"
 
 #define NSIG_LINUX 65
 #define SA_LINUX_ONSTACK 0x08000000UL
@@ -173,8 +174,9 @@ static const int native_of[32] = {
 };
 static int linux_of[32];
 
-// a signal for another guest thread with no Darwin counterpart rides on SIGEMT, which Linux has no number for
-#define CARRIER SIGEMT
+// a signal for another guest thread rides on SIGINFO, which Linux has no number for. Darwin hands out the lowest number
+// first, and this one has to come after a fault of the thread's own, or the thread is somewhere else when that is looked at
+#define CARRIER SIGINFO
 
 static sigset_t
 native_mask(uint64_t mask)
@@ -185,6 +187,11 @@ native_mask(uint64_t mask)
     for (int sig = 1; sig < 32; ++sig)
         if (native_of[sig] && sig != 5 && (mask & BIT(sig)))
             sigaddset(&set, native_of[sig]);
+#ifndef __aarch64__
+    // a fault whose signal is blocked would come again and again with no handler ever run (fault_unrefused). The system
+    // calls of a 32-bit guest are SIGILL, and its segment loads SIGSEGV
+    sigdelset(&set, SIGILL), sigdelset(&set, SIGSEGV), sigdelset(&set, SIGBUS), sigdelset(&set, SIGFPE);
+#endif
     return set;
 }
 
@@ -198,6 +205,14 @@ set_mask(uint64_t mask)
     sigset_t set = native_mask(guest_mask);
     pthread_sigmask(SIG_SETMASK, &set, NULL);
 }
+
+#ifdef ELFTRANS_COMPAT32
+void
+signals_set_mask(uint64_t mask)
+{
+    set_mask(mask);
+}
+#endif
 
 uint64_t
 signals_mask(void)
@@ -316,7 +331,7 @@ signals_raise(int sig)
 
     if (!self)
         return;
-    info.signo = sig, info.kill.pid = getpid(), info.kill.uid = getuid();
+    info.signo = sig, info.kill.pid = ns_pid(getpid()), info.kill.uid = getuid();
     post(self, sig, &info);
 }
 
@@ -338,6 +353,33 @@ signals_post_thread(int tid, int sig, int code, const void *details, size_t size
     info.signo = sig, info.code = code;
     memcpy(info.raw, details, size < sizeof(info.raw) ? size : sizeof(info.raw));
     post_to(tid, sig, &info);
+}
+
+// a signal another process has for one thread of this one, 0 only asks for the thread
+long
+signals_post_peer(int tid, int sig, int pid, unsigned uid)
+{
+    LinuxSiginfo info = {0};
+
+    if (sig < 0 || sig >= NSIG_LINUX)
+        return -22;
+    info.signo = sig, info.code = -6, info.kill.pid = ns_pid(pid), info.kill.uid = uid;
+    return post_to(tid, sig, &info);
+}
+
+// a thread on its way into a system call that waits misses the first nudge, it gets more until it took the signal
+void
+signals_nudge_peer(int tid, int sig)
+{
+    for (int tries = 0, left = 1; left && tries < 20; tries++) {
+        usleep(500);
+        pthread_mutex_lock(&threads_lock);
+        GuestThread *t = thread_of(tid);
+        left = t && (atomic_load(&t->pending) & ~atomic_load(&t->mask) & BIT(sig));
+        if (left)
+            nudge(t, sig);
+        pthread_mutex_unlock(&threads_lock);
+    }
 }
 
 // where a signal that is no fault came from: kill, sigqueue and the like have numbers of their own on Darwin, a
@@ -562,7 +604,7 @@ signals_sigsys(uint64_t call_addr, int nr)
 #ifdef ELFTRANS_GUEST_ARM64
     memcpy(&info.raw[12], &(uint32_t){0xc00000b7U}, 4);
 #else
-    memcpy(&info.raw[12], &(uint32_t){0xc000003eU}, 4);
+    memcpy(&info.raw[12], &(uint32_t){elftrans_guest32 ? 0x40000003U : 0xc000003eU}, 4);
 #endif
     signals_force(31, &info);
 }
@@ -604,9 +646,91 @@ on_altstack(uintptr_t sp)
     return self->altstack.sp && sp > self->altstack.sp && sp - self->altstack.sp <= self->altstack.size;
 }
 
+#ifndef ELFTRANS_GUEST_ARM64
+// the vector, error code and address of the last fault, for the frame
+static __thread uint64_t last_fault[3];
+
+static const uint64_t *
+fault_of(int sig, const LinuxSiginfo *info)
+{
+    static const uint64_t none[3];
+
+    return (sig == 4 || sig == 7 || sig == 8 || sig == 11 || sig == 5) && info->code > 0 ? last_fault : none;
+}
+#endif
+
+#ifdef ELFTRANS_COMPAT32
+static void
+build_frame32(GuestRegs *r, int sig, const LinuxSigaction *action, const LinuxSiginfo *info)
+{
+    int on = on_altstack(r->rsp);
+    LinuxStack32 stack = { (uint32_t)self->altstack.sp, on ? SS_LINUX_ONSTACK : self->altstack.sp ? 0 : SS_LINUX_DISABLE,
+        (uint32_t)self->altstack.size };
+    uintptr_t at = (action->flags & SA_LINUX_ONSTACK) && self->altstack.sp && !on ?
+        self->altstack.sp + self->altstack.size : r->rsp;
+    uint64_t before = wait_mask_set ? wait_saved_mask : guest_mask, mask = guest_mask | action->mask;
+
+    wait_mask_set = 0;
+    if (!(action->flags & SA_LINUX_NODEFER))
+        mask |= BIT(sig);
+    compat32_build_frame(r, sig, action, info, before, &stack, at, fault_of(sig, info));
+    set_mask(mask);
+}
+#endif
+
+#ifndef __aarch64__
+// a fault the guest blocks or ignores ends it: the instruction would only fault again
+static void
+fault_unrefused(int sig)
+{
+    pthread_mutex_lock(&action_lock);
+    if ((guest_mask & BIT(sig)) || actions[sig].handler == 1)
+        actions[sig].handler = 0;
+    pthread_mutex_unlock(&action_lock);
+    guest_mask &= ~BIT(sig);
+    atomic_store(&self->mask, guest_mask);
+}
+
+// Darwin numbers the reasons for SIGFPE in another order, and has none for a general protection fault: SI_KERNEL then
+static int
+linux_fault_code(int native, uint64_t vector, int code)
+{
+    static const uint8_t fpe[9] = { 7, 3, 4, 5, 6, 7, 8, 1, 2 };
+
+    if (native == SIGFPE)
+        return !vector ? 1 : code >= 0 && code < 9 ? fpe[code] : 7;
+    if (native == SIGILL)
+        return 2;
+    return (native == SIGSEGV || native == SIGBUS) && vector != 14 ? 0x80 : code;
+}
+
+// one of these that was sent, not a fault: no thread has it blocked in Darwin's eyes, so it may come to one whose guest
+// does. It waits for the process then, and a thread that takes it is woken. In a signal handler, so no lock is waited for
+static void
+fault_signal_sent(int sig, const LinuxSiginfo *info)
+{
+    shared_info[sig] = *info;
+    atomic_fetch_or(&shared_pending, BIT(sig));
+    if (pthread_mutex_trylock(&threads_lock))
+        return;
+    for (unsigned i = 0; i < sizeof(threads) / sizeof(threads[0]); ++i)
+        if (threads[i] && threads[i]->thread && !(atomic_load(&threads[i]->mask) & BIT(sig))) {
+            nudge(threads[i], sig);
+            break;
+        }
+    pthread_mutex_unlock(&threads_lock);
+}
+#endif
+
 static void
 build_frame(GuestRegs *r, int sig, const LinuxSigaction *action, const LinuxSiginfo *info)
 {
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        build_frame32(r, sig, action, info);
+        return;
+    }
+#endif
 #ifdef ELFTRANS_GUEST_ARM64
     uintptr_t sp = r->sp;
     int altstack = 0;
@@ -669,9 +793,15 @@ build_frame(GuestRegs *r, int sig, const LinuxSigaction *action, const LinuxSigi
     // after a wait under a mask of its own, the handler's return brings back the mask from before the wait
     uint64_t before = wait_mask_set ? wait_saved_mask : guest_mask;
     wait_mask_set = 0;
-    m->cs = 0x33, m->ss = 0x2b, m->fpstate = fp, m->oldmask = before;
-    if (sig == 11 || sig == 7)
-        m->cr2 = info->addr;
+    // the selectors a program reads from the registers here, not Linux's 0x33 and 0x2b: Proton's Wine takes a frame
+    // that differs from them for one of 32-bit code
+#ifdef __x86_64__
+    __asm__("movw %%cs, %0; movw %%ss, %1" : "=m"(m->cs), "=m"(m->ss));
+#else
+    m->cs = 0x33, m->ss = 0x2b;
+#endif
+    m->fpstate = fp, m->oldmask = before;
+    m->trapno = fault_of(sig, info)[0], m->err = fault_of(sig, info)[1], m->cr2 = fault_of(sig, info)[2];
     f->uc.sigmask = before;
     f->info = *info;
 
@@ -992,7 +1122,7 @@ host_signal(int native, siginfo_t *si, void *context)
         if (fault) {
             info.addr = (uintptr_t)si->si_addr;
         } else {
-            info.kill.pid = si->si_pid, info.kill.uid = si->si_uid;
+            info.kill.pid = ns_pid(si->si_pid), info.kill.uid = si->si_uid;
             // a child's exit code or signal follows its uid
             if (sig == 17) {
                 int32_t status = si->si_code == CLD_EXITED ? si->si_status : signals_linux_number(si->si_status);
@@ -1051,12 +1181,17 @@ crash_dump(int code, void *address, const x86_thread_state64_t *s)
             write(2, line, (size_t)n);
         }
     }
-    const uint64_t *sp = (const uint64_t *)(uintptr_t)s->__rsp;
     for (int i = 0; i < (getenv("ELFTRANS_CRASHDUMP_WORDS") ? atoi(getenv("ELFTRANS_CRASHDUMP_WORDS")) : 32); i++) {
-        crash_name(sp[i], name, sizeof(name));
+        uint64_t word;
+        mach_vm_size_t got;
+
+        // the stack may end before the words do, and a fault here would wait for the thread it is on
+        if (mach_vm_read_overwrite(mach_task_self(), s->__rsp + (uint64_t)i * 8, 8, (uintptr_t)&word, &got))
+            break;
+        crash_name(word, name, sizeof(name));
         if (!name[0])
             continue;
-        n = snprintf(line, sizeof(line), "elftrans:   [rsp+%#x] %016llx%s\n", i * 8, (unsigned long long)sp[i], name);
+        n = snprintf(line, sizeof(line), "elftrans:   [rsp+%#x] %016llx%s\n", i * 8, (unsigned long long)word, name);
         write(2, line, (size_t)n);
     }
 }
@@ -1074,7 +1209,26 @@ host_signal(int native, siginfo_t *si, void *context)
     uintptr_t rip = (uintptr_t)s->__rip;
     int host = !self || guest_in_host || (rip >= host_text_lo && rip < host_text_hi);
 
-    if (host && (native == SIGSEGV || native == SIGBUS)) {
+    // these are never blocked here, so one that was sent may come at any time. Darwin gives it the details of a fault,
+    // but the thread was not in the kernel for one of the processor's 32 exceptions
+    int sent = fault && uc->uc_mcontext->__es.__trapno >= 32;
+    if (sent)
+        fault = 0, si->si_code = SI_USER, si->si_pid = 0, si->si_uid = 0;
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        if (fault && !host && compat32_trap(native, context))
+            return;
+    }
+#endif
+    if (fault && !host) {
+        last_fault[0] = uc->uc_mcontext->__es.__trapno, last_fault[1] = uc->uc_mcontext->__es.__err;
+        last_fault[2] = uc->uc_mcontext->__es.__faultvaddr;
+        // Linux calls a page in the kernel's half protected, whether there is one or not
+        if (last_fault[0] == 14 && last_fault[2] >> 47)
+            last_fault[1] |= 1;
+    }
+
+    if (host && fault && (native == SIGSEGV || native == SIGBUS)) {
         uintptr_t to = rip, sp = (uintptr_t)s->__rsp;
         if (elftrans_fault(&to, &sp)) {
             s->__rip = to, s->__rsp = sp;
@@ -1101,21 +1255,33 @@ host_signal(int native, siginfo_t *si, void *context)
         LinuxSiginfo info = {0};
         info.signo = sig, info.code = fault ? si->si_code : signals_linux_code(si->si_code);
         if (fault) {
-            info.addr = (uintptr_t)si->si_addr;
+            info.code = linux_fault_code(native, last_fault[0], si->si_code);
+            info.addr = info.code == 0x80 ? 0 : (uintptr_t)si->si_addr;
         } else {
-            info.kill.pid = si->si_pid, info.kill.uid = si->si_uid;
+            info.kill.pid = ns_pid(si->si_pid), info.kill.uid = si->si_uid;
             // a child's exit code or signal follows its uid
             if (sig == 17) {
                 int32_t status = si->si_code == CLD_EXITED ? si->si_status : signals_linux_number(si->si_status);
                 memcpy(&info.raw[8], &status, sizeof(status));
             }
         }
-        post(self, sig, &info);
+        if (sent && (guest_mask & BIT(sig)))
+            fault_signal_sent(sig, &info);
+        else
+            post(self, sig, &info);
     }
     if (host) {
         wake();
         return;
     }
+    if (fault && sig)
+        fault_unrefused(sig);
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        compat32_divert(context, FRAME_SIGNAL);
+        return;
+    }
+#endif
 
     GuestRegs g;
     g.rax = s->__rax, g.rbx = s->__rbx, g.rcx = s->__rcx, g.rdx = s->__rdx;
@@ -1361,7 +1527,7 @@ send_to_thread(int tid, int sig)
     LinuxSiginfo info = {0};
 
     if (tid <= 0 || sig < 0 || sig >= NSIG_LINUX) return -22;
-    info.signo = sig, info.code = -6, info.kill.pid = getpid(), info.kill.uid = getuid();
+    info.signo = sig, info.code = -6, info.kill.pid = ns_pid(getpid()), info.kill.uid = getuid();
     return post_to(tid, sig, &info);
 }
 
@@ -1374,13 +1540,19 @@ sys_tkill(GuestRegs *r)
 long
 sys_tgkill(GuestRegs *r)
 {
-    // another process's main thread stands for the process, its other threads have no name here
-    if ((int)SYS_ARG0(r) != getpid()) {
-        int sig = (int)SYS_ARG2(r);
-        if ((int)SYS_ARG0(r) <= 0 || (int)SYS_ARG1(r) <= 0) return -22;
-        if ((int)SYS_ARG0(r) != (int)SYS_ARG1(r)) return -3;
-        if (sig < 0 || sig >= 32 || (sig && !native_of[sig])) return -22;
-        return kill((int)SYS_ARG0(r), sig ? native_of[sig] : 0) ? -linux_error(errno) : 0;
+    // another process gives it to its thread itself, Darwin would take any of them. SIGKILL, SIGCONT and SIGSTOP are for
+    // all of it, and so is what comes for the main thread of a process that doesn't answer
+    int pid = (int)SYS_ARG0(r), tid = (int)SYS_ARG1(r), sig = (int)SYS_ARG2(r);
+    if (pid != getpid()) {
+        int whole = sig == 9 || sig == 18 || sig == 19;
+
+        if (pid <= 0 || tid <= 0 || sig < 0 || sig >= NSIG_LINUX) return -22;
+        if (tid != pid || !whole) {
+            long result = procpeer_signal(pid, tid, whole ? 0 : sig);
+            if (result ? tid != pid : !whole) return result ? -3 : 0;
+        }
+        if (sig >= 32 || (sig && !native_of[sig])) return -22;
+        return kill(pid, sig ? native_of[sig] : 0) ? -linux_error(errno) : 0;
     }
     return send_to_thread((int)SYS_ARG1(r), (int)SYS_ARG2(r));
 }
@@ -1393,8 +1565,13 @@ sys_kill(GuestRegs *r)
     if (sig < 0 || sig >= NSIG_LINUX) return -22;
     // this process: a Darwin signal for the ones with a counterpart, the guest's own threads for the others
     if (pid == getpid() && sig) {
-        int32_t from[2] = { getpid(), (int32_t)getuid() };
-        if (sig < 32 && native_of[sig])
+        int32_t from[2] = { ns_pid(getpid()), (int32_t)getuid() };
+        int direct = 0;
+#ifndef __aarch64__
+        // Darwin would leave out who sent these (host_signal)
+        direct = sig == 4 || sig == 7 || sig == 8 || sig == 11;
+#endif
+        if (sig < 32 && native_of[sig] && !direct)
             return kill(pid, native_of[sig]) ? -linux_error(errno) : 0;
         return signals_post_process(sig, 0, from, sizeof(from));
     }

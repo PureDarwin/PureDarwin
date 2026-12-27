@@ -43,6 +43,7 @@
 #include "elfaot_format.h"
 #include "elftrans.h"
 #include "linux_nr.h"
+#include "compat32.h"
 
 // PDNVUVM's wrapper for nvidia-uvm's ioctls, as src/Kernel/Extensions/Graphics/PDNVUVM/pd_uvm_ioctl.h defines it: the two
 // must stay the same
@@ -99,6 +100,8 @@ typedef struct {
     int tid;
     int *child_tid;
     int *clear_tid;
+    // a 32-bit thread's segments
+    void *segments;
 } GuestClone;
 
 uint64_t xsave_size = 512;
@@ -143,8 +146,10 @@ static long
 linux_prlimit64(int pid, int resource, const LinuxRlimit *requested,
     LinuxRlimit *previous)
 {
-    // RSS, LOCKS, SIGPENDING, MSGQUEUE, NICE, RTPRIO and RTTIME, kept for the program that set them, nothing enforces them
+    // DATA, RSS, LOCKS, SIGPENDING, MSGQUEUE, NICE, RTPRIO and RTTIME, kept for the program that set them, nothing
+    // enforces them. Darwin takes no data limit in the gigabytes, which is what a browser's sandbox sets
     static LinuxRlimit kept[] = {
+        [2] = { UINT64_MAX, UINT64_MAX }, [9] = { UINT64_MAX, UINT64_MAX },
         [5] = { UINT64_MAX, UINT64_MAX }, [10] = { UINT64_MAX, UINT64_MAX }, [11] = { 65536, 65536 },
         [12] = { 819200, 819200 }, [13] = { 0, 0 }, [14] = { 0, 0 }, [15] = { UINT64_MAX, UINT64_MAX },
     };
@@ -158,14 +163,20 @@ linux_prlimit64(int pid, int resource, const LinuxRlimit *requested,
     }
     int native;
     switch (resource) {
-    case 5: case 10: case 11: case 12: case 13: case 14: case 15:
+    case 9:
+        // the address space is counted with elftrans's own, always more than a 32-bit guest may ask for
+        if (!elftrans_guest32) {
+            native = RLIMIT_AS;
+            break;
+        }
+        // fall through
+    case 2: case 5: case 10: case 11: case 12: case 13: case 14: case 15:
         if (requested && geteuid() && wanted.maximum > kept[resource].maximum) return -1;
         if (previous) *previous = kept[resource];
         if (requested) kept[resource] = wanted;
         return 0;
     case 0: native = RLIMIT_CPU; break;
     case 1: native = RLIMIT_FSIZE; break;
-    case 2: native = RLIMIT_DATA; break;
     case 3: native = RLIMIT_STACK; break;
     case 4: native = RLIMIT_CORE; break;
     case 6: native = RLIMIT_NPROC; break;
@@ -173,7 +184,6 @@ linux_prlimit64(int pid, int resource, const LinuxRlimit *requested,
         if (previous) fds_limit(previous);
         return requested ? fds_set_limit(&wanted) : 0;
     case 8: native = RLIMIT_MEMLOCK; break;
-    case 9: native = RLIMIT_AS; break;
     default: return -22;
     }
     struct rlimit current;
@@ -212,7 +222,8 @@ open_flags(unsigned long linux_flags)
     linux_flags &= ~(0x200000UL | 0x40000UL | 0x4000UL);
     if (path_only)
         linux_flags &= ~(3UL | 0x40 | 0x80 | 0x200 | 0x400);
-    if (linux_flags & ~0xb8fc3UL) return -1;
+    // O_TMPFILE is not made here. Any other flag that is not known is ignored, only openat2 refuses those
+    if (linux_flags & 0x400000) return -1;
     switch (linux_flags & 3) {
     case 0: flags = O_RDONLY; break;
     case 1: flags = O_WRONLY; break;
@@ -225,6 +236,7 @@ open_flags(unsigned long linux_flags)
     if (linux_flags & 0x200) flags |= O_TRUNC;
     if (linux_flags & 0x400) flags |= O_APPEND;
     if (linux_flags & 0x800) flags |= O_NONBLOCK;
+    if (linux_flags & 0x1000) flags |= linux_flags & 0x100000 ? O_SYNC : O_DSYNC;
     if (linux_flags & 0x10000) flags |= O_DIRECTORY;
     if (linux_flags & 0x20000) flags |= path_only ? O_SYMLINK : O_NOFOLLOW;
     if (linux_flags & 0x80000) flags |= O_CLOEXEC;
@@ -307,7 +319,11 @@ linux_status_flags(int native)
 static int
 stat_descriptor(int fd, struct stat *st)
 {
-    int rc = fstat(fd, st);
+    int rc;
+
+    if (ns_fd_stat(fd, st, &rc))
+        return rc;
+    rc = fstat(fd, st);
 
     if (!rc && S_ISSOCK(st->st_mode)) st->st_ino = procnet_inode(fd);
     return rc;
@@ -349,7 +365,7 @@ linux_fcntl(int fd, int command, long argument)
     int result = fcntl(fd, native_command, argument);
     if (result < 0) return -linux_error(errno);
     if ((command == 0 || command == 1030) && result >= 0)
-        events_dup(fd, result), procfs_dup(fd, result), net_pass_credentials(result, net_passes_credentials(fd));
+        events_dup(fd, result), procfs_dup(fd, result), ns_dup_fd(fd, result), net_pass_credentials(result, net_passes_credentials(fd));
     if (command == 3) result = linux_status_flags(result);
     return result;
 }
@@ -406,7 +422,7 @@ linux_sendmsg(int fd, const LinuxMsgHdr *guest, int linux_flags)
             int32_t cred[3];
             if (source.length != sizeof(source) + sizeof(cred)) return -22;
             memcpy(cred, input + offset + sizeof(source), sizeof(cred));
-            if (geteuid() && (cred[0] != getpid() || ((uid_t)cred[1] != getuid() && (uid_t)cred[1] != geteuid()) ||
+            if (geteuid() && (cred[0] != ns_pid(getpid()) || ((uid_t)cred[1] != getuid() && (uid_t)cred[1] != geteuid()) ||
                 ((gid_t)cred[2] != getgid() && (gid_t)cred[2] != getegid()))) return -1;
             offset += (source.length + 7) & ~(size_t)7;
             continue;
@@ -526,6 +542,22 @@ linux_recvmsg(int fd, LinuxMsgHdr *guest, int linux_flags)
     return received;
 }
 
+// PureDarwin's major for /dev/dri, -1 without a drm kext
+static int
+dri_major(void)
+{
+    static int major_number = -1;
+
+    // asked again until it is there, the kext may attach after a daemon started
+    if (major_number < 0) {
+        int value;
+        size_t size = sizeof(value);
+
+        major_number = sysctlbyname("kern.pd_dri.major", &value, &size, NULL, 0) ? -1 : value;
+    }
+    return major_number;
+}
+
 // a device number as Linux code reads it. /dev/nvidiactl and /dev/nvidiaN are PDNVLoader's clone nodes:
 // the clone slot goes and their major is NVIDIA's 195, as NVIDIA's libraries check. /dev/nvidia-uvm and
 // -tools are PDNVUVM's clone nodes: the slot goes, the major stays the one /proc/devices lists. /dev/dri/*
@@ -533,7 +565,7 @@ linux_recvmsg(int fd, LinuxMsgHdr *guest, int linux_flags)
 static void
 linux_devnum(dev_t d, int is_rdev, uint32_t *major_out, uint32_t *minor_out)
 {
-    static int nvidia_major = -2, uvm_major = -2, dri_major = -2;
+    static int nvidia_major = -2, uvm_major = -2;
     uint32_t ma = (uint32_t)major(d), mi = (uint32_t)minor(d);
 
     // A filesystem's st_dev is independent of the character-device ABI.
@@ -547,20 +579,12 @@ linux_devnum(dev_t d, int is_rdev, uint32_t *major_out, uint32_t *minor_out)
 
         nvidia_major = !stat("/dev/nvidiactl", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
         uvm_major = !stat("/dev/nvidia-uvm", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
-        dri_major = !stat("/dev/dri/card0", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
-        if (dri_major < 0)
-            dri_major = !stat("/dev/dri/renderD128", &st) && S_ISCHR(st.st_mode) ? (int)major(st.st_rdev) : -1;
-    } else if (dri_major < 0) {
-        struct stat st;
-
-        if ((!stat("/dev/dri/card0", &st) || !stat("/dev/dri/renderD128", &st)) && S_ISCHR(st.st_mode))
-            dri_major = (int)major(st.st_rdev);
     }
     if (nvidia_major >= 0 && ma == (uint32_t)nvidia_major)
         ma = 195, mi &= 0xff;
     else if (uvm_major >= 0 && ma == (uint32_t)uvm_major)
         mi &= 0xff;
-    else if (dri_major >= 0 && ma == (uint32_t)dri_major)
+    else if (dri_major() >= 0 && ma == (uint32_t)dri_major())
         ma = 226, mi &= 0xff;
     *major_out = ma;
     *minor_out = mi;
@@ -585,8 +609,8 @@ copy_stat(LinuxStat *out, const struct stat *in)
     out->ino = in->st_ino;
     out->nlink = in->st_nlink;
     out->mode = in->st_mode;
-    out->uid = in->st_uid;
-    out->gid = in->st_gid;
+    out->uid = ns_uid(in->st_uid);
+    out->gid = ns_gid(in->st_gid);
     out->rdev = S_ISCHR(in->st_mode) || S_ISBLK(in->st_mode) ? linux_dev(in->st_rdev, 1) : 0;
     out->size = in->st_size;
     out->blksize = in->st_blksize;
@@ -673,6 +697,24 @@ release_robust_node(uintptr_t node, long offset, int tid)
 static void
 release_robust_list(void)
 {
+#ifdef ELFTRANS_COMPAT32
+    // next, offset and pending in 4 bytes each
+    if (elftrans_guest32 && compat32_robust_head) {
+        const uint32_t *list = (const uint32_t *)(uintptr_t)compat32_robust_head;
+        uint32_t at = list[0] & ~1U, pending = list[2] & ~1U;
+        long offset = (int32_t)list[1];
+
+        for (unsigned i = 0; at && at != compat32_robust_head && i < 2048; ++i) {
+            uint32_t next = *(const uint32_t *)(uintptr_t)at & ~1U;
+
+            if (at != pending)
+                release_robust_node(at, offset, ns_pid(guest_tid));
+            at = next;
+        }
+        release_robust_node(pending, offset, ns_pid(guest_tid));
+        return;
+    }
+#endif
     LinuxRobustHead *head = guest_robust_head;
     if (!head) return;
     uintptr_t current = head->list.next & ~(uintptr_t)1;
@@ -680,11 +722,11 @@ release_robust_list(void)
     for (unsigned i = 0; current && current != end && i < 2048; ++i) {
         uintptr_t next = ((LinuxRobustNode *)current)->next & ~(uintptr_t)1;
         if (current != (head->pending & ~(uintptr_t)1))
-            release_robust_node(current, head->futex_offset, guest_tid);
+            release_robust_node(current, head->futex_offset, ns_pid(guest_tid));
         current = next;
     }
     release_robust_node(head->pending & ~(uintptr_t)1,
-        head->futex_offset, guest_tid);
+        head->futex_offset, ns_pid(guest_tid));
 }
 
 static __thread GsBlock *gs_block;
@@ -923,7 +965,12 @@ run_guest_clone(void *argument)
     guest_robust_head = NULL;
     if (clone.child_tid) *clone.child_tid = clone.tid;
     // GS base carries over to the new thread on x86-64, on AArch64 gs_block->guest IS the thread's TLS
-    if (signal_stack() || set_fs_base(clone.tls)) _exit(126);
+    if (signal_stack()) _exit(126);
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32 ? compat32_thread_start(clone.segments) : set_fs_base(clone.tls)) _exit(126);
+#else
+    if (set_fs_base(clone.tls)) _exit(126);
+#endif
 #ifndef ELFTRANS_GUEST_ARM64
     gs_block->guest = clone.gs;
 #endif
@@ -952,7 +999,7 @@ linux_clone(const GuestRegs *parent, const CloneRequest *want)
     uintptr_t stack = want->stack, tls = flags & 0x80000 ? want->tls : guest_fs_base;
     int *parent_tid = want->parent_tid, *child_tid = want->child_tid;
 
-    if ((flags & ~0x17d0f00ULL) || (flags & 0x10f00) != 0x10f00 || !stack || !tls)
+    if ((flags & ~0x17d0f00ULL) || (flags & 0x10f00) != 0x10f00 || !stack || (!tls && !elftrans_guest32))
         return -22;
     GuestClone *clone = malloc(sizeof(*clone));
     if (!clone) return -12;
@@ -960,7 +1007,20 @@ linux_clone(const GuestRegs *parent, const CloneRequest *want)
     SYS_RET(&clone->regs) = 0;
     GUEST_SP(&clone->regs) = stack;
 #ifndef ELFTRANS_GUEST_ARM64
-    clone->regs.rcx = parent->rip, clone->regs.r11 = parent->rflags;
+    if (!elftrans_guest32)
+        clone->regs.rcx = parent->rip, clone->regs.r11 = parent->rflags;
+#endif
+    clone->segments = NULL;
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        long error;
+
+        clone->segments = compat32_tls_clone(&clone->regs, flags & 0x80000 ? (const LinuxUserDesc *)tls : NULL, &error);
+        if (error) {
+            free(clone);
+            return error;
+        }
+    }
 #endif
     clone->tls = tls, clone->gs = gs_block ? gs_block->guest : 0;
     clone->signal_mask = signals_mask();
@@ -968,6 +1028,9 @@ linux_clone(const GuestRegs *parent, const CloneRequest *want)
     clone->child_tid = flags & 0x1000000 ? child_tid : NULL;
     clone->clear_tid = flags & 0x200000 ? child_tid : NULL;
     if (!(clone->signals = signals_thread_new(clone->tid, clone->signal_mask))) {
+#ifdef ELFTRANS_COMPAT32
+        compat32_tls_free(clone->segments);
+#endif
         free(clone);
         return -12;
     }
@@ -979,6 +1042,9 @@ linux_clone(const GuestRegs *parent, const CloneRequest *want)
     if (error) {
         signals_thread_forget(signals);
         free(signals);
+#ifdef ELFTRANS_COMPAT32
+        compat32_tls_free(clone->segments);
+#endif
         free(clone);
         return -linux_error(error);
     }
@@ -1008,7 +1074,8 @@ static long
 sys_write(GuestRegs *r)
 {
     long result = -38;
-    if (events_write((int)SYS_ARG0(r), (const void *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r), &result))
+    if (events_write((int)SYS_ARG0(r), (const void *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r), &result) ||
+        ns_write((int)SYS_ARG0(r), (const void *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r), &result))
         return result;
     if (net_is_seqpacket((int)SYS_ARG0(r))) {
         struct iovec v = { (void *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r) };
@@ -1065,28 +1132,28 @@ static long
 sys_getuid(GuestRegs *r)
 {
     (void)r;
-    return getuid();
+    return ns_uid(getuid());
 }
 
 static long
 sys_getgid(GuestRegs *r)
 {
     (void)r;
-    return getgid();
+    return ns_gid(getgid());
 }
 
 static long
 sys_geteuid(GuestRegs *r)
 {
     (void)r;
-    return geteuid();
+    return ns_uid(geteuid());
 }
 
 static long
 sys_getegid(GuestRegs *r)
 {
     (void)r;
-    return getegid();
+    return ns_gid(getegid());
 }
 
 static long
@@ -1100,6 +1167,14 @@ sys_readlink(GuestRegs *r)
     char *buf = (char *)(uintptr_t)(at ? SYS_ARG2(r) : SYS_ARG1(r));
     size_t size = (size_t)(at ? SYS_ARG3(r) : SYS_ARG2(r));
 
+    // no name: the link that an O_PATH descriptor has open
+    char own[PATH_MAX];
+    if (at && path && !*path) {
+        if (!ns_below_fd(dirfd, "", own))
+            return -9;
+        ssize_t length = readlink(own, buf, size);
+        return length >= 0 ? length : errno == EINVAL ? -2 : -linux_error(errno);
+    }
     if (procfs_readlink(path, buf, size, &result))
         return result;
     ssize_t n = readlinkat(dirfd, path, buf, size);
@@ -1158,8 +1233,11 @@ sys_fsync(GuestRegs *r)
 static long
 sys_fchown(GuestRegs *r)
 {
-    return fchown((int)SYS_ARG0(r), (uid_t)SYS_ARG1(r),
-        (gid_t)SYS_ARG2(r)) ? -linux_error(errno) : 0;
+    uid_t uid = (uid_t)SYS_ARG1(r);
+    gid_t gid = (gid_t)SYS_ARG2(r);
+
+    if (!ns_host_id(0, &uid) || !ns_host_id(1, &gid)) return -22;
+    return fchown((int)SYS_ARG0(r), uid, gid) ? -linux_error(errno) : 0;
 }
 
 // chown and lchown take the path first, fchownat a directory and the path, AT_SYMLINK_NOFOLLOW 0x100
@@ -1168,10 +1246,14 @@ sys_chown(GuestRegs *r)
 {
     long nr = (long)SYS_NR(r);
 
-    if (nr == NR_chown) return chown((const char *)(uintptr_t)SYS_ARG0(r), (uid_t)SYS_ARG1(r), (gid_t)SYS_ARG2(r)) ? -linux_error(errno) : 0;
-    if (nr == NR_lchown) return lchown((const char *)(uintptr_t)SYS_ARG0(r), (uid_t)SYS_ARG1(r), (gid_t)SYS_ARG2(r)) ? -linux_error(errno) : 0;
+    uid_t uid = (uid_t)(nr == NR_fchownat ? SYS_ARG2(r) : SYS_ARG1(r));
+    gid_t gid = (gid_t)(nr == NR_fchownat ? SYS_ARG3(r) : SYS_ARG2(r));
+
+    if (!ns_host_id(0, &uid) || !ns_host_id(1, &gid)) return -22;
+    if (nr == NR_chown) return chown((const char *)(uintptr_t)SYS_ARG0(r), uid, gid) ? -linux_error(errno) : 0;
+    if (nr == NR_lchown) return lchown((const char *)(uintptr_t)SYS_ARG0(r), uid, gid) ? -linux_error(errno) : 0;
     int dirfd = (int)SYS_ARG0(r) == -100 ? AT_FDCWD : (int)SYS_ARG0(r);
-    return fchownat(dirfd, (const char *)(uintptr_t)SYS_ARG1(r), (uid_t)SYS_ARG2(r), (gid_t)SYS_ARG3(r),
+    return fchownat(dirfd, (const char *)(uintptr_t)SYS_ARG1(r), uid, gid,
         (SYS_ARG4(r) & 0x100) ? AT_SYMLINK_NOFOLLOW : 0) ? -linux_error(errno) : 0;
 }
 
@@ -1333,12 +1415,13 @@ sys_xattr(GuestRegs *r)
     case 1:
         result = kind == 2 ? fgetxattr(fd, name, (void *)(uintptr_t)SYS_ARG2(r), (size_t)SYS_ARG3(r), 0, options) :
             getxattr(path, name, (void *)(uintptr_t)SYS_ARG2(r), (size_t)SYS_ARG3(r), 0, options);
-        return result < 0 ? -linux_error(errno) : result;
+        // EPERM here says a device can't have any
+        return result < 0 && errno == EPERM ? -61 : result < 0 ? -linux_error(errno) : result;
     case 2:
         // the list's buffer and size are the second and third arguments
         result = kind == 2 ? flistxattr(fd, (char *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r), options) :
             listxattr(path, (char *)(uintptr_t)SYS_ARG1(r), (size_t)SYS_ARG2(r), options);
-        return result < 0 ? -linux_error(errno) : result;
+        return result < 0 && errno == EPERM ? 0 : result < 0 ? -linux_error(errno) : result;
     default:
         result = kind == 2 ? fremovexattr(fd, name, options) : removexattr(path, name, options);
         return result < 0 ? -linux_error(errno) : 0;
@@ -1440,11 +1523,14 @@ sys_open(GuestRegs *r)
         const char *path = (const char *)(uintptr_t)(nr == NR_open ?
             SYS_ARG0(r) : SYS_ARG1(r));
         if (dirfd == -100) dirfd = AT_FDCWD;
-        if (procfs_open(path, (int)linux_flags, &result))
+        if (procfs_open(path, (int)linux_flags, &result)) {
+            if (result >= 0) ns_opened((int)result, path);
             return result;
-        int fd = openat(dirfd, path, flags,
+        }
+        int fd = ns_open_named(path, (int)linux_flags);
+        if (fd < 0) fd = openat(dirfd, path, flags,
             (mode_t)(nr == NR_open ? SYS_ARG2(r) : SYS_ARG3(r)));
-        if (fd >= 0) tty_opened(fd, path, (flags & O_NOCTTY) != 0);
+        if (fd >= 0) tty_opened(fd, path, (flags & O_NOCTTY) != 0), ns_opened(fd, path);
         result = fd < 0 ? -linux_error(errno) : fd;
     } else {
         result = -22;
@@ -1640,6 +1726,10 @@ sys_openat2(GuestRegs *r)
     // only from what is cached: may always say to try again without it
     if (how.resolve & RESOLVE_CACHE)
         return -11;
+    char host[PATH_MAX];
+    long found = ns_openat2(dirfd, path, how.flags, how.resolve, host);
+    if (found)
+        return found < 0 ? found : open_in(r, AT_FDCWD, host, how.flags, how.mode);
     if (!how.resolve)
         return open_in(r, dirfd, path, how.flags, how.mode);
     if (!strncmp(path, "/proc", 5) && (!path[5] || path[5] == '/')) {
@@ -1669,6 +1759,7 @@ elftrans_forget_fd(int fd)
     }
     events_close(fd);
     procfs_close(fd);
+    ns_forget_fd(fd);
     net_forget(fd);
 }
 
@@ -1710,6 +1801,7 @@ sys_dup(GuestRegs *r)
         fcntl(fd, F_SETFD, FD_CLOEXEC);
     events_dup(oldfd, fd);
     procfs_dup(oldfd, fd);
+    ns_dup_fd(oldfd, fd);
     net_pass_credentials(fd, net_passes_credentials(oldfd));
     return fd;
 }
@@ -1842,8 +1934,9 @@ static int vfork_gate = -1;
 static long
 linux_fork(GuestRegs *r, const CloneRequest *want)
 {
-    // the exit signal, then CLONE_VM, PIDFD, VFORK, PARENT_SETTID, CHILD_CLEARTID, CHILD_SETTID and CLEAR_SIGHAND
-    const uint64_t allowed = 0xffUL | 0x100 | 0x1000 | 0x4000 | 0x100000 | 0x200000 | 0x1000000 | 0x100000000;
+    // the exit signal, then CLONE_VM, FS, PIDFD, VFORK, SETTLS, PARENT_SETTID, CHILD_CLEARTID, CHILD_SETTID and
+    // CLEAR_SIGHAND
+    const uint64_t allowed = 0xffUL | 0x100 | 0x200 | 0x80000 | 0x1000 | 0x4000 | 0x100000 | 0x200000 | 0x1000000 | 0x100000000 | 0x7e020000;
     uint64_t flags = want->flags;
     int *child_tid = want->child_tid, gate[2] = { -1, -1 };
     SharedStack shared = {0};
@@ -1851,6 +1944,15 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
 
     if ((flags & ~allowed) || ((flags & 0xff) && (flags & 0xff) != 17) || ((flags & 0x100) && !(flags & 0x4000)))
         return -22;
+    // its directories are the parent's too, which has to be waiting to take them over
+    if ((flags & 0x200) && (!(flags & 0x4000) || (flags & 0x20000)))
+        return -22;
+    long refused = ns_check(flags);
+    if (refused)
+        return refused;
+    void *directories = flags & 0x200 ? ns_share_fs() : NULL;
+    if ((flags & 0x200) && !directories)
+        return -12;
     pthread_mutex_lock(&sites_lock);
     // made and closed again under the lock, the child of another thread's fork would hold it open too
     if (flags & 0x4000) {
@@ -1858,6 +1960,8 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
             int error = errno;
 
             pthread_mutex_unlock(&sites_lock);
+            if (directories)
+                ns_take_fs(directories);
             return -linux_error(error);
         }
         for (int i = 0; i < 2; i++) {
@@ -1870,12 +1974,21 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
     // the child returns to the guest over the saved registers and its calls overwrite them
     char saved[shared.saved + 1];
     memcpy(saved, (const void *)shared.low, shared.saved);
+    ns_fork_prepare();
     procfs_fork_prepare();
     elftrans_convert_fork_prepare();
     events_fork_prepare();
     futex_fork_prepare();
     signals_fork_prepare();
+#ifdef ELFTRANS_COMPAT32
+    compat32_fork_prepare();
+#endif
     pid = fork();
+#ifdef ELFTRANS_COMPAT32
+    int fork_error = errno;
+    compat32_fork_done(!pid);
+    errno = fork_error;
+#endif
     if (pid) {
         int error = errno;
 
@@ -1884,13 +1997,17 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
         events_fork_parent();
         elftrans_convert_fork_done(0);
         procfs_fork_done(0);
+        ns_fork_done();
         stack_unshare(&shared);
         close(gate[1]);
         pthread_mutex_unlock(&sites_lock);
         if (pid < 0) {
             close(gate[0]);
+            if (directories)
+                ns_take_fs(directories);
             return -linux_error(error);
         }
+        ns_forked(flags, pid);
         if ((flags & 0x100000) && want->parent_tid)
             *want->parent_tid = pid;
         if ((flags & 0x1000) && want->pidfd) {
@@ -1908,6 +2025,8 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
             close(gate[0]);
             memcpy((void *)shared.low, saved, shared.saved);
         }
+        if (directories)
+            ns_take_fs(directories);
         return pid;
     }
     // the child: the only thread, its waiters and the syscall server stayed with the parent
@@ -1917,6 +2036,11 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
         signals_clear_handlers();
     elftrans_convert_fork_done(1);
     procfs_fork_done(1);
+    ns_fork_done();
+    // the namespaces it asked for are the child's
+    ns_enter(flags);
+    ns_forked(flags, 0);
+    ns_shared_fs(directories);
     stack_unshare(&shared);
     // the child of a vfork's child does not hold up the first parent
     close(vfork_gate);
@@ -1933,12 +2057,21 @@ linux_fork(GuestRegs *r, const CloneRequest *want)
     guest_robust_head = NULL;
     guest_clear_tid = (flags & 0x200000) ? child_tid : NULL;
     if ((flags & 0x1000000) && child_tid)
-        *child_tid = guest_tid;
+        *child_tid = ns_pid(guest_tid);
 #ifdef ELFTRANS_FEX
-    if (set_fs_base(guest_fs_base))
+    if (set_fs_base(flags & 0x80000 ? want->tls : guest_fs_base))
         _exit(126);
 #else
-    if (syscall_port_start() || signal_stack() || set_fs_base(guest_fs_base))
+    if (syscall_port_start() || signal_stack())
+        _exit(126);
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        compat32_robust_head = 0;
+        if ((flags & 0x80000) && compat32_set_thread_area((LinuxUserDesc *)want->tls))
+            _exit(126);
+    } else
+#endif
+    if (set_fs_base(flags & 0x80000 ? want->tls : guest_fs_base))
         _exit(126);
 #endif
     if (want->stack)
@@ -1992,12 +2125,12 @@ sys_clone(GuestRegs *r)
 }
 
 static long
-sys_clone3(GuestRegs *r)
+clone3_request(GuestRegs *r, const void *guest, size_t size)
 {
     struct {
         uint64_t flags, pidfd, child_tid, parent_tid, exit_signal, stack, stack_size, tls, set_tid, set_tid_size, cgroup;
     } args;
-    long error = guest_struct(&args, sizeof(args), 64, (const void *)(uintptr_t)SYS_ARG0(r), (size_t)SYS_ARG1(r));
+    long error = guest_struct(&args, sizeof(args), 64, guest, size);
 
     if (error)
         return error;
@@ -2013,6 +2146,12 @@ sys_clone3(GuestRegs *r)
     CloneRequest want = { args.flags | args.exit_signal, args.stack + args.stack_size, args.tls,
         (int *)(uintptr_t)args.parent_tid, (int *)(uintptr_t)args.child_tid, (int *)(uintptr_t)args.pidfd };
     return clone_request(r, &want);
+}
+
+static long
+sys_clone3(GuestRegs *r)
+{
+    return clone3_request(r, (const void *)(uintptr_t)SYS_ARG0(r), (size_t)SYS_ARG1(r));
 }
 
 static long
@@ -2166,7 +2305,7 @@ linux_execve(int dirfd, const char *path, char *const *argv, char *const *envp)
 // argument) and the interpreter runs through elftrans with the script's path after it. 1 when the file is
 // such a script and *result is the exec's outcome, 0 when it is anything else
 static int
-linux_execve_script(const char *path, const char *head, size_t len, char *const *argv, char *const *envp,
+linux_execve_script(const char *path, const char *name, const char *head, size_t len, char *const *argv, char *const *envp,
     int depth, long *result)
 {
     char line[257], *interp, *arg = NULL, *end, magic[4];
@@ -2199,7 +2338,8 @@ linux_execve_script(const char *path, const char *head, size_t len, char *const 
         *result = -13;
         return 1;
     }
-    if ((fd = open(interp, O_RDONLY | O_CLOEXEC)) < 0)
+    char host[PATH_MAX];
+    if ((fd = open(ns_path(AT_FDCWD, interp, 0, host) > 0 ? host : interp, O_RDONLY | O_CLOEXEC)) < 0)
         return 0;
     elf = read(fd, magic, 4) == 4 && !memcmp(magic, "\177ELF", 4);
     close(fd);
@@ -2221,7 +2361,7 @@ linux_execve_script(const char *path, const char *head, size_t len, char *const 
     args[n++] = interp;
     if (arg)
         args[n++] = arg;
-    args[n++] = (char *)path;
+    args[n++] = (char *)name;
     for (int i = 1; i < argc; i++)
         args[n++] = argv[i];
     args[n] = NULL;
@@ -2242,6 +2382,17 @@ linux_execve_depth(int dirfd, const char *path, char *const *argv, char *const *
 
     if (!path)
         return -14;
+    // in a mount namespace path becomes the host's, and name is what the program is told
+    char host[PATH_MAX], called[PATH_MAX];
+    const char *name = path;
+    long found = ns_path(dirfd, path, 0, host);
+    if (found < 0)
+        return found;
+    if (found) {
+        if (path[0] != '/' && dirfd != AT_FDCWD)
+            ns_name_at(dirfd, path, called, sizeof(called)), name = called;
+        path = host;
+    }
     if (path[0] != '/' && dirfd != AT_FDCWD) {
         char dir[PATH_MAX];
 
@@ -2256,7 +2407,17 @@ linux_execve_depth(int dirfd, const char *path, char *const *argv, char *const *
         if (target < 0)
             return target;
         link[target] = 0;
-        path = link;
+        name = strcpy(called, link);
+        // the link says what the guest calls it
+        if (ns_active() && (ns_fd_link(path, host) || !strcmp(link, ns_exe() ? ns_exe() : ""))) {
+            if (!ns_fd_link(path, host))
+                strcpy(host, guest_exe);
+            path = host;
+        } else {
+            path = link;
+        }
+    } else if (!found) {
+        name = path;
     }
     struct stat st;
     if (stat(path, &st))
@@ -2268,25 +2429,27 @@ linux_execve_depth(int dirfd, const char *path, char *const *argv, char *const *
     got = read(fd, magic, sizeof(magic));
     elf = got >= 4 && !memcmp(magic, "\177ELF", 4);
     close(fd);
-    if (!elf && got > 0 && linux_execve_script(path, magic, (size_t)got, argv, envp, depth, &script_result))
+    if (!elf && got > 0 && linux_execve_script(path, name, magic, (size_t)got, argv, envp, depth, &script_result))
         return script_result;
     while (argv && argv[argc])
         argc++;
 
-    char **args = NULL, *epolls = NULL;
+    char **args = NULL, *epolls = NULL, *spaces = NULL;
     if (elf) {
         char mask[24], ignored[24];
 
-        if (!(args = calloc((size_t)argc + 12, sizeof(*args))))
+        if (!(args = calloc((size_t)argc + 14, sizeof(*args))))
             return -12;
         snprintf(mask, sizeof(mask), "%llx", (unsigned long long)signals_mask());
         snprintf(ignored, sizeof(ignored), "%llx", (unsigned long long)signals_ignored());
         int n = 0;
         args[n++] = elftrans_self, args[n++] = "--exec";
-        args[n++] = "--argv0", args[n++] = argc ? argv[0] : (char *)path;
+        args[n++] = "--argv0", args[n++] = argc ? argv[0] : (char *)name;
         args[n++] = "--sigmask", args[n++] = strdup(mask), args[n++] = "--sigign", args[n++] = strdup(ignored);
         if ((epolls = events_exec_state()))
             args[n++] = "--epoll", args[n++] = epolls;
+        if ((spaces = ns_exec_state(name)))
+            args[n++] = "--ns", args[n++] = spaces;
         args[n++] = (char *)path;
         for (int i = 1; i < argc; i++)
             args[n++] = argv[i];
@@ -2327,11 +2490,13 @@ linux_execve_depth(int dirfd, const char *path, char *const *argv, char *const *
     fds_exec(1);
     sysv_exec(1);
     procfs_cleanup(0);
+    ns_exec(elf);
     execve(elf ? elftrans_self : path, elf ? args : argv, env);
     if (env != (char **)envp)
         free(env);
 
     int error = errno;
+    ns_exec(0);
     sysv_exec(0);
     fds_exec(0);
 #ifndef ELFTRANS_FEX
@@ -2345,6 +2510,7 @@ linux_execve_depth(int dirfd, const char *path, char *const *argv, char *const *
 #endif
     set_fs_base(fs);
     free(epolls);
+    free(spaces);
     free(args);
     return -linux_error(error);
 }
@@ -2367,6 +2533,7 @@ sys_execve(GuestRegs *r)
             return -2;
         if (fcntl((int)SYS_ARG0(r), F_GETPATH, file) < 0)
             return -linux_error(errno);
+        ns_guest_name(file, sizeof(file));
         return linux_execve(AT_FDCWD, file, (char *const *)(uintptr_t)SYS_ARG2(r),
             (char *const *)(uintptr_t)SYS_ARG3(r));
     }
@@ -2381,7 +2548,7 @@ sys_futex(GuestRegs *r)
     return linux_futex((int *)(uintptr_t)SYS_ARG0(r),
         (int)SYS_ARG1(r), (int)SYS_ARG2(r),
         (const struct timespec *)(uintptr_t)SYS_ARG3(r),
-        (uint32_t)SYS_ARG5(r), (int *)(uintptr_t)SYS_ARG4(r), guest_tid);
+        (uint32_t)SYS_ARG5(r), (int *)(uintptr_t)SYS_ARG4(r), ns_pid(guest_tid));
 }
 
 
@@ -2844,7 +3011,11 @@ sys_getrusage(GuestRegs *r)
 static long
 sys_getgroups(GuestRegs *r)
 {
-    int count = getgroups((int)SYS_ARG0(r), (gid_t *)(uintptr_t)SYS_ARG1(r));
+    gid_t *list = (gid_t *)(uintptr_t)SYS_ARG1(r);
+    int count = getgroups((int)SYS_ARG0(r), list);
+
+    for (int i = 0; ns_user() && SYS_ARG0(r) && i < count; i++)
+        list[i] = ns_gid(list[i]);
 
     return count < 0 ? -linux_error(errno) : count;
 }
@@ -2963,6 +3134,25 @@ sys_process_group(GuestRegs *r)
     return result < 0 ? -linux_error(errno) : result;
 }
 
+// PureDarwin's kernel puts a device's pages, those of a graphics card, anywhere even with MAP_FIXED. They are moved then
+void *
+elftrans_mmap(void *at, size_t length, int prot, int flags, int fd, off_t offset)
+{
+    void *mapped = mmap(at, length, prot, flags, fd, offset);
+    mach_vm_address_t to = (uintptr_t)at;
+    vm_prot_t current, maximum;
+
+    if (mapped == MAP_FAILED || mapped == at || !(flags & MAP_FIXED))
+        return mapped;
+    kern_return_t kr = mach_vm_remap(mach_task_self(), &to, round_up(length), 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+        mach_task_self(), (uintptr_t)mapped, FALSE, &current, &maximum, VM_INHERIT_SHARE);
+    munmap(mapped, length);
+    if (kr == KERN_SUCCESS)
+        return at;
+    errno = ENOMEM;
+    return MAP_FAILED;
+}
+
 static long
 sys_mmap(GuestRegs *r)
 {
@@ -2993,16 +3183,18 @@ sys_mmap(GuestRegs *r)
             return -22;
 #ifdef ELFTRANS_HOST_MACOS
         // the Mach-O reservation is the guest's to place things in
-        int reserved = in_macho_space(want, want + size);
+        int reserved = in_macho_space(want, want + size), low = 0;
 #else
-        int reserved = 0;
+        int reserved = 0, low = low_space_take(want, want + size);
 #endif
-        if (!reserved && mach_vm_allocate(mach_task_self(), &want, size, VM_FLAGS_FIXED) != KERN_SUCCESS)
+        if (!reserved && !low && mach_vm_allocate(mach_task_self(), &want, size, VM_FLAGS_FIXED) != KERN_SUCCESS)
             return -17;
         linux_flags = (linux_flags & ~0x100000UL) | 0x10;
         SYS_ARG3(r) = linux_flags;
         long mapped = sys_mmap(r);
-        if (mapped < 0 && mapped > -4096 && !reserved)
+        if (mapped < 0 && mapped > -4096 && low)
+            low_space_keep(want, want + size);
+        else if (mapped < 0 && mapped > -4096 && !reserved)
             mach_vm_deallocate(mach_task_self(), want, size);
         return mapped;
     }
@@ -3016,12 +3208,13 @@ sys_mmap(GuestRegs *r)
         for (mach_vm_address_t at = 0x10000000; at + length <= 0x80000000; at += 0x1000000) {
             mach_vm_address_t want = at;
 
-            if (mach_vm_allocate(mach_task_self(), &want, length, VM_FLAGS_FIXED) != KERN_SUCCESS)
+            if (!low_space_take(want, want + length) &&
+                mach_vm_allocate(mach_task_self(), &want, length, VM_FLAGS_FIXED) != KERN_SUCCESS)
                 continue;
             if (mprotect((void *)(uintptr_t)want, length, (int)SYS_ARG2(r))) {
                 long error = -linux_error(errno);
 
-                mach_vm_deallocate(mach_task_self(), want, length);
+                low_space_unmap(want, length);
                 return error;
             }
             return (long)want;
@@ -3047,7 +3240,7 @@ sys_mmap(GuestRegs *r)
         // code mapped from a file comes from its converted copy, at the same offsets, and its sites are
         // registered, with no copy the EXC_SYSCALL fallback serves its syscalls
         int fd = (int)SYS_ARG4(r), converted = -1;
-        if (!(flags & MAP_ANON) && (SYS_ARG2(r) & PROT_EXEC) && (converted = aot_open(fd)) >= 0)
+        if (!(flags & MAP_ANON) && (SYS_ARG2(r) & PROT_EXEC) && !elftrans_guest32 && (converted = aot_open(fd)) >= 0)
             fd = converted;
         void *hint = (void *)(uintptr_t)SYS_ARG0(r);
 #ifdef ELFTRANS_HOST_MACOS
@@ -3056,8 +3249,19 @@ sys_mmap(GuestRegs *r)
         if (!hint && !(flags & MAP_FIXED) && !(linux_flags & 0x20000) && (size_t)SYS_ARG1(r) > 1024 * 1024)
             hint = (void *)MACHO_HI;
 #endif
-        void *mapped = mmap(hint, (size_t)SYS_ARG1(r), (int)SYS_ARG2(r), flags, fd, (off_t)SYS_ARG5(r));
+        // a wish for a free place in the low 4 GB is met, as on Linux
+        uintptr_t low = (uintptr_t)hint & ~(uintptr_t)(PAGE - 1), low_end = low + round_up((size_t)SYS_ARG1(r));
+        int taken = !(flags & MAP_FIXED) && low_space_take(low, low_end);
+        if (taken)
+            hint = (void *)low, flags |= MAP_FIXED;
+        if (flags & MAP_FIXED)
+            follow_unmapped((uintptr_t)hint, (size_t)SYS_ARG1(r));
+        void *mapped = elftrans_mmap(hint, (size_t)SYS_ARG1(r), (int)SYS_ARG2(r), flags, fd, (off_t)SYS_ARG5(r));
         result = mapped == MAP_FAILED ? -linux_error(errno) : (long)(uintptr_t)mapped;
+        if (mapped == MAP_FAILED && taken)
+            low_space_keep(low, low_end);
+        if (mapped != MAP_FAILED && converted < 0 && !(flags & (MAP_ANON | MAP_SHARED)))
+            follow_mapped((uintptr_t)mapped, (size_t)SYS_ARG1(r), (int)SYS_ARG2(r), fd, (off_t)SYS_ARG5(r));
         if (mapped != MAP_FAILED && converted >= 0)
             register_mapped_aot(converted, (off_t)SYS_ARG5(r), (uintptr_t)mapped, (size_t)SYS_ARG1(r));
 #ifdef ELFTRANS_MACHO
@@ -3085,8 +3289,12 @@ sys_mmap(GuestRegs *r)
 static long
 sys_mprotect(GuestRegs *r)
 {
-    if (mprotect((void *)(uintptr_t)SYS_ARG0(r), (size_t)SYS_ARG1(r), (int)SYS_ARG2(r)))
-        return -linux_error(errno);
+    pthread_mutex_lock(&sites_lock);
+    int failed = follow_protect((uintptr_t)SYS_ARG0(r), (size_t)SYS_ARG1(r), (int)SYS_ARG2(r)) ? ENOMEM :
+        mprotect((void *)(uintptr_t)SYS_ARG0(r), (size_t)SYS_ARG1(r), (int)SYS_ARG2(r)) ? errno : 0;
+    pthread_mutex_unlock(&sites_lock);
+    if (failed)
+        return -linux_error(failed);
 #ifdef ELFTRANS_MACHO
     // code made executable that starts with a Mach-O header, as a loader that copies an image in leaves it
     if (SYS_ARG2(r) & PROT_EXEC) {
@@ -3106,11 +3314,13 @@ sys_munmap(GuestRegs *r)
     uintptr_t unmap_lo = (uintptr_t)SYS_ARG0(r);
     size_t unmap_size = (size_t)SYS_ARG1(r);
     if (unmap_size && unmap_lo <= UINTPTR_MAX - unmap_size &&
-        !publish_sites(unmap_lo, unmap_lo + unmap_size, NULL, 0))
-        result = munmap((void *)unmap_lo, unmap_size) ?
+        !publish_sites(unmap_lo, unmap_lo + unmap_size, NULL, 0)) {
+        follow_unmapped(unmap_lo, unmap_size);
+        result = low_space_unmap(unmap_lo, unmap_size) ?
             -linux_error(errno) : 0;
-    else
+    } else {
         result = -22;
+    }
     pthread_mutex_unlock(&sites_lock);
     return result;
 }
@@ -3130,12 +3340,15 @@ sys_mremap(GuestRegs *r)
         old > UINTPTR_MAX - old_size || old > UINTPTR_MAX - new_size)
         return -22;
     pthread_mutex_lock(&sites_lock);
+    // an ordinary private mapping from here on
+    follow_protect(old, old_size, PROT_READ | PROT_WRITE);
+    follow_unmapped(old, old_size);
     if (new_size <= old_size) {
         result = (long)old;
         if (new_size < old_size) {
             if (publish_sites(old + new_size, old + old_size, NULL, 0))
                 result = -22;
-            else if (munmap((void *)(old + new_size), old_size - new_size))
+            else if (low_space_unmap(old + new_size, old_size - new_size))
                 result = -linux_error(errno);
         }
         goto done;
@@ -3156,7 +3369,8 @@ sys_mremap(GuestRegs *r)
         mach_port_deallocate(mach_task_self(), object);
 
     mach_vm_address_t tail = old + old_size;
-    if (mach_vm_allocate(mach_task_self(), &tail, new_size - old_size, VM_FLAGS_FIXED) == KERN_SUCCESS) {
+    if (low_space_take(tail, old + new_size) ||
+        mach_vm_allocate(mach_task_self(), &tail, new_size - old_size, VM_FLAGS_FIXED) == KERN_SUCCESS) {
         mprotect((void *)(uintptr_t)tail, new_size - old_size, prot);
         result = (long)old;
         goto done;
@@ -3172,7 +3386,7 @@ sys_mremap(GuestRegs *r)
     }
     memcpy(moved, (void *)old, old_size);
     mprotect(moved, new_size, prot);
-    if (publish_sites(old, old + old_size, NULL, 0) || munmap((void *)old, old_size)) {
+    if (publish_sites(old, old + old_size, NULL, 0) || low_space_unmap(old, old_size)) {
         munmap(moved, new_size);
         result = -22;
         goto done;
@@ -3244,6 +3458,9 @@ sys_exit(GuestRegs *r)
         }
         if (signals_thread_exit()) {
             signal_stack_end();
+#ifdef ELFTRANS_COMPAT32
+            compat32_thread_end();
+#endif
             pthread_exit(NULL);
         }
     }
@@ -3366,6 +3583,7 @@ sys_getcwd(GuestRegs *r)
 {
     char *buffer = (char *)(uintptr_t)SYS_ARG0(r);
 
+    if (ns_active()) return ns_getcwd(buffer, (size_t)SYS_ARG1(r));
     if (!getcwd(buffer, (size_t)SYS_ARG1(r))) return -linux_error(errno);
     return (long)strlen(buffer) + 1;
 }
@@ -3413,7 +3631,7 @@ sys_statx(GuestRegs *r)
     memset(out, 0, sizeof(*out));
     out->mask = 0x7ff | 0x800;
     out->blksize = (uint32_t)st.st_blksize, out->nlink = st.st_nlink;
-    out->uid = st.st_uid, out->gid = st.st_gid, out->mode = st.st_mode;
+    out->uid = ns_uid(st.st_uid), out->gid = ns_gid(st.st_gid), out->mode = st.st_mode;
     out->ino = st.st_ino, out->size = (uint64_t)st.st_size, out->blocks = (uint64_t)st.st_blocks;
     out->atime = (LinuxStatxTime){ st.st_atimespec.tv_sec, (uint32_t)st.st_atimespec.tv_nsec, 0 };
     out->btime = (LinuxStatxTime){ st.st_birthtimespec.tv_sec, (uint32_t)st.st_birthtimespec.tv_nsec, 0 };
@@ -3466,6 +3684,15 @@ sys_prctl(GuestRegs *r)
         return pthread_getname_np(pthread_self(), (char *)(uintptr_t)SYS_ARG1(r), 16) ? -22 : 0;
     case 1: case 4: case 36: case 38:
         return 0;
+    // PR_GET_CHILD_SUBREAPER: none, orphans go to launchd
+    case 37:
+        *(int *)(uintptr_t)SYS_ARG1(r) = 0;
+        return 0;
+    // PR_CAPBSET_READ and PR_CAPBSET_DROP: the 41 capabilities, a bounding set that bounds nothing here
+    case 23:
+        return SYS_ARG1(r) <= 40 ? 1 : -22;
+    case 24:
+        return SYS_ARG1(r) > 40 ? -22 : ns_user() || !geteuid() ? 0 : -1;
     case 3:
         return 1;
     case 59:
@@ -3562,7 +3789,7 @@ sys_setsockopt(GuestRegs *r)
 }
 
 // /dev/nvidia* from PDNVLoader: the driver takes the Linux ioctls of NVIDIA's user libraries as they are.
-// 2 for /dev/nvidia-uvm and -uvm-tools from PDNVUVM, 3 for /dev/dri/* from PDDRMDri, 1 for the rest
+// 2 for /dev/nvidia-uvm and -uvm-tools from PDNVUVM, 1 for the rest
 static int
 nvidia_device(int fd)
 {
@@ -3571,8 +3798,6 @@ nvidia_device(int fd)
 
     if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || fcntl(fd, F_GETPATH, path) == -1)
         return 0;
-    if (!strncmp(path, "/dev/dri/", 9))
-        return 3;
     if (!strncmp(path, "/dev/nvidia", 11))
         return !strncmp(path, "/dev/nvidia-uvm", 15) ? 2 : 1;
     return 0;
@@ -3600,21 +3825,38 @@ nvidia_ioctl(int fd, unsigned long request, void *argument)
     return ioctl(fd, request, argument) ? -linux_error(errno) : 0;
 }
 
-// DRM (/dev/dri/*) and dma-buf (DTYPE_PDLFILE) ioctls go to drm-kmod / pd_dma_buf.c, which use BSD
-// <sys/ioccom.h> direction bits: swap _IOW/_IOR and set IOC_VOID (bit 29) for Linux _IO (dir == 0, size == 0)
-static long
-drm_ioctl_fwd(int fd, unsigned long request, void *argument)
+static int
+drm_device(int fd)
 {
-    unsigned long dir = (request >> 30) & 3;
-    unsigned long size = (request >> 16) & 0x3fff;
+    struct stat st;
 
-    if (size > 0x1fff)
+    return dri_major() >= 0 && !fstat(fd, &st) && S_ISCHR(st.st_mode) && (int)major(st.st_rdev) == dri_major();
+}
+
+// drm's and dma-buf's structs are the same on both sides, the request differs in the direction bits as NVIDIA's do,
+// and one without an argument has a bit of its own on BSD
+static long
+drm_ioctl(int fd, unsigned long request, void *argument)
+{
+    enum { PRIME_HANDLE_TO_FD = 0x2d, LINUX_CLOEXEC = 0x80000 };
+    unsigned long dir = (request >> 30) & 3;
+
+    // BSD has a bit less for the size
+    if (((request >> 16) & 0x3fff) > IOCPARM_MASK)
         return -25;
-    if (dir == 1 || dir == 2)
-        request = (request & ~(3UL << 30)) | ((dir ^ 3UL) << 30);
-    else if (dir == 0 && size == 0)
-        request |= 0x20000000UL;
-    return ioctl(fd, request, argument) ? -linux_error(errno) : 0;
+    if (!dir)
+        return ioctl(fd, request | IOC_VOID, argument) ? -linux_error(errno) : 0;
+    if ((request & 0xffff) == ('d' << 8 | PRIME_HANDLE_TO_FD)) {
+        // its flags are open's: handle, flags, fd
+        uint32_t *prime = argument, copy[3] = { prime[0], prime[1], prime[2] };
+
+        if (copy[1] & LINUX_CLOEXEC)
+            copy[1] = (copy[1] & ~(uint32_t)LINUX_CLOEXEC) | O_CLOEXEC;
+        long result = nvidia_ioctl(fd, request, copy);
+        prime[2] = copy[2];
+        return result;
+    }
+    return nvidia_ioctl(fd, request, argument);
 }
 
 // the terminal and descriptor ioctls programs use to probe a fd, ENOTTY for the rest as Linux answers
@@ -3644,15 +3886,12 @@ sys_ioctl(GuestRegs *r)
         switch (kind) {
         case 2: return uvm_ioctl(fd, request, argument);
         case 1: return nvidia_ioctl(fd, request, argument);
-        case 3:
-            if (((request >> 8) & 0xff) == 'd')
-                return drm_ioctl_fwd(fd, request, argument);
-            return -25;
-        default:
-            // dma-buf fds are DTYPE_PDLFILE (not a /dev char node); forward DMA_BUF_IOCTL_* (type 'b')
-            if (((request >> 8) & 0xff) == 'b')
-                return drm_ioctl_fwd(fd, request, argument);
-            return -25;
+        default: {
+            // a dma-buf has no node in /dev, its ioctls are known by their type
+            unsigned type = (request >> 8) & 0xff;
+
+            return (type == 'd' && drm_device(fd)) || type == 'b' ? drm_ioctl(fd, request, argument) : -25;
+        }
         }
     }
     }
@@ -3672,7 +3911,7 @@ sys_uname(GuestRegs *r)
 
     memset(u, 0, 6 * 65);
     strcpy(u[0], "Linux");
-    if (gethostname(u[1], 65)) strcpy(u[1], "localhost");
+    if (ns_hostname(u[1], 65)) strcpy(u[1], "localhost");
     strcpy(u[2], "6.6.0-puredarwin");
     strcpy(u[3], "#1 SMP PureDarwin elftrans");
 #ifdef ELFTRANS_GUEST_ARM64
@@ -3692,9 +3931,9 @@ sys_getresid(GuestRegs *r)
     uint32_t *saved = (uint32_t *)(uintptr_t)SYS_ARG2(r);
 
     if ((long)SYS_NR(r) == NR_getresuid)
-        *real = getuid(), *effective = *saved = geteuid();
+        *real = ns_uid(getuid()), *effective = *saved = ns_uid(geteuid());
     else
-        *real = getgid(), *effective = *saved = getegid();
+        *real = ns_gid(getgid()), *effective = *saved = ns_gid(getegid());
     return 0;
 }
 
@@ -3702,7 +3941,7 @@ static long
 sys_getppid(GuestRegs *r)
 {
     (void)r;
-    return getppid();
+    return ns_parent_pid();
 }
 
 static long
@@ -3716,8 +3955,14 @@ sys_chdir(GuestRegs *r)
 {
     long nr = (long)SYS_NR(r);
 
-    if (nr == NR_chdir) return chdir((const char *)(uintptr_t)SYS_ARG0(r)) ? -linux_error(errno) : 0;
-    return fchdir((int)SYS_ARG0(r)) ? -linux_error(errno) : 0;
+    if (ns_active()) {
+        if (nr == NR_chdir && !SYS_ARG0(r)) return -14;
+        return ns_chdir((int)SYS_ARG0(r), nr == NR_chdir ? (const char *)(uintptr_t)SYS_ARG0(r) : NULL);
+    }
+    if (nr == NR_chdir ? chdir((const char *)(uintptr_t)SYS_ARG0(r)) : fchdir((int)SYS_ARG0(r)))
+        return -linux_error(errno);
+    ns_fs_changed();
+    return 0;
 }
 
 static long
@@ -3889,6 +4134,14 @@ static long (*const syscalls[NSYSCALLS])(GuestRegs *) = {
     [NR_setfsuid] = sys_set_ids,
     [NR_setfsgid] = sys_set_ids,
     [NR_setgroups] = sys_setgroups,
+    [NR_unshare] = sys_unshare,
+    [NR_setns] = sys_setns,
+    [NR_mount] = sys_mount,
+    [NR_umount2] = sys_umount2,
+    [NR_pivot_root] = sys_pivot_root,
+    [NR_chroot] = sys_chroot,
+    [NR_sethostname] = sys_sethostname,
+    [NR_setdomainname] = sys_sethostname,
     [NR_getpriority] = sys_priority,
     [NR_setpriority] = sys_priority,
     [NR_sched_setparam] = sys_sched,
@@ -4114,6 +4367,19 @@ static long (*const syscalls[NSYSCALLS])(GuestRegs *) = {
 #endif
 };
 
+// the calls that take a socket first
+static int
+socket_call(long nr)
+{
+    switch (nr) {
+    case NR_connect: case NR_accept: case NR_accept4: case NR_bind: case NR_listen: case NR_shutdown:
+    case NR_sendto: case NR_recvfrom: case NR_sendmsg: case NR_recvmsg: case NR_sendmmsg: case NR_recvmmsg:
+    case NR_getsockname: case NR_getpeername: case NR_setsockopt: case NR_getsockopt:
+        return 1;
+    }
+    return 0;
+}
+
 // /dev/shm, which a Darwin host does not have: guest paths under it are files in ELFTRANS_SHM_DIR, else
 // $TMPDIR/elftrans-shm-<uid>. The directory is resolved once, as the kernel names mapped files by real path
 static char shm_dir[PATH_MAX];
@@ -4128,11 +4394,19 @@ shm_setup(void)
     if (dir)
         snprintf(wanted, sizeof(wanted), "%s", dir);
     else
-        snprintf(wanted, sizeof(wanted), "%s/elftrans-shm-%u", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp",
+        snprintf(wanted, sizeof(wanted), "%s/elftrans-shm-%u", elftrans_tmp(),
             (unsigned)getuid());
     mkdir(wanted, 0700);
     if (!realpath(wanted, shm_dir))
         shm_dir[0] = 0;
+}
+
+// NULL when there is none
+const char *
+elftrans_shm_dir(void)
+{
+    pthread_once(&shm_once, shm_setup);
+    return shm_dir[0] ? shm_dir : NULL;
 }
 
 // the guest's name for a host file in the shm directory, NULL for any other
@@ -4194,12 +4468,19 @@ path_args(long nr)
     }
 }
 
-static void
+static long
 shm_rewrite(GuestRegs *r, long nr, char (*buffers)[PATH_MAX])
 {
     unsigned char which = path_args(nr);
     uint64_t *slots[4] = { &SYS_ARG0(r), &SYS_ARG1(r), &SYS_ARG2(r), &SYS_ARG3(r) };
 
+    if (ns_active()) {
+        long error = ns_rewrite(r, nr, which, buffers);
+
+        // what is left is a name below one of elftrans's own directories
+        if (error || nr == NR_openat2)
+            return error;
+    }
     for (int i = 0, used = 0; i < 4 && which; i++) {
         if (!(which & (1 << i)) || used == 2)
             continue;
@@ -4211,6 +4492,7 @@ shm_rewrite(GuestRegs *r, long nr, char (*buffers)[PATH_MAX])
         if (host != guest)
             *slots[i] = (uintptr_t)host, used++;
     }
+    return 0;
 }
 
 // Syscall User Dispatch, per thread as on Linux: with the selector at BLOCK, a syscall from outside the allowed
@@ -4282,23 +4564,135 @@ elftrans_fault(uintptr_t *pc, uintptr_t *sp)
     return 1;
 }
 
+static long
+make_syscall(long nr, GuestRegs *r, char (*paths)[PATH_MAX])
+{
+    // a path under /dev/shm is the shm directory's
+    long result = paths ? shm_rewrite(r, nr, paths) : 0;
+    if (!result) {
+        uint64_t pids[3];
+
+        if (!(result = ns_pids_in(nr, r, pids)))
+            result = socket_call(nr) && events_not_socket((int)SYS_ARG0(r)) ? -88 : syscalls[nr](r);
+        if (result != SYSCALL_RESTORED)
+            result = ns_pids_out(nr, r, pids, result);
+    }
+    return result;
+}
+
 static __attribute__((noinline)) long
 run_syscall(long nr, GuestRegs *r, char (*paths)[PATH_MAX])
 {
     if (_setjmp(fault_point))
         return -14;
     fault_armed = 1;
-    // a path under /dev/shm is the shm directory's
-    if (paths)
-        shm_rewrite(r, nr, paths);
-    long result = syscalls[nr](r);
+    long result = make_syscall(nr, r, paths);
+    fault_armed = 0;
+    return result;
+}
+
+#ifdef ELFTRANS_COMPAT32
+static __thread uintptr_t guest32_sp;
+
+long
+compat32_call(long nr, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
+{
+    GuestRegs q = { .rax = (uint64_t)nr, .rdi = a, .rsi = b, .rdx = c, .r10 = d, .r8 = e, .r9 = f, .rsp = guest32_sp };
+    char paths[2][PATH_MAX];
+
+    paths[0][0] = 0;
+    return nr >= 0 && nr < NSYSCALLS && syscalls[nr] ? make_syscall(nr, &q, path_args(nr) ? paths : NULL) : -38;
+}
+
+// the calls that work on the guest's own registers, the rest is translated
+static long
+make_syscall32(GuestRegs *r)
+{
+    CloneRequest want = {0};
+
+    switch ((int32_t)r->rax) {
+    case 1: case 252:
+        return compat32_call((int32_t)r->rax == 1 ? NR_exit : NR_exit_group, r->rbx, 0, 0, 0, 0, 0);
+    case 2:
+        want.flags = 17;
+        return linux_fork(r, &want);
+    case 190:
+        want.flags = 0x4100 | 17;
+        return linux_fork(r, &want);
+    case 120:
+        // flags, stack, parent's tid, thread pointer, child's tid
+        want.flags = (uint32_t)r->rbx, want.stack = (uint32_t)r->rcx, want.tls = (uint32_t)r->rsi;
+        want.parent_tid = want.pidfd = (int *)(uintptr_t)(uint32_t)r->rdx;
+        want.child_tid = (int *)(uintptr_t)(uint32_t)r->rdi;
+        return (want.flags & 0x1000) && (want.flags & 0x100000) ? -22 : clone_request(r, &want);
+    case 435:
+        return clone3_request(r, (const void *)(uintptr_t)(uint32_t)r->rbx, (uint32_t)r->rcx);
+    case 119: case 173:
+        return compat32_sigreturn(r, (int32_t)r->rax == 173);
+    default:
+        return compat32_syscall(r);
+    }
+}
+
+static __attribute__((noinline)) long
+run_syscall32(GuestRegs *r)
+{
+    if (_setjmp(fault_point))
+        return -14;
+    fault_armed = 1;
+    long result = make_syscall32(r);
     fault_armed = 0;
     return result;
 }
 
 static void
+dispatch32(GuestRegs *r)
+{
+    long nr = (int32_t)r->rax, result;
+    // brk, mmap, munmap, ipc, mprotect, mremap, mmap2, madvise, shmat and shmdt
+    int vm_op = nr == 45 || nr == 90 || nr == 91 || nr == 117 || nr == 125 || nr == 163 || nr == 192 || nr == 219 ||
+        nr == 397 || nr == 398;
+
+    guest32_sp = r->rsp;
+    if (sud_blocks(r))
+        return;
+    if (vm_op)
+        atomic_fetch_add(&elftrans_maps_generation, 1);
+    result = signals_pending() ? LINUX_ERESTARTNOINTR : run_syscall32(r);
+    while (result == -4 && !signals_pending())
+        result = run_syscall32(r);
+    if (result == -4)
+        result = compat32_no_restart(nr) ? LINUX_ERESTARTNOHAND : LINUX_ERESTARTSYS;
+    if (vm_op) {
+        procfs_forget_regions(0, UINT64_MAX);
+        atomic_fetch_add(&elftrans_maps_generation, 1);
+    }
+    if (__sync_fetch_and_add(&traced_syscalls, 1) < trace_limit) {
+        char line[160];
+        int n = snprintf(line, sizeof(line), "elftrans: [%d.%d] i386 syscall %ld (%#x, %#x, %#x, %#x, %#x, %#x) -> %ld\n",
+            (int)getpid(), guest_tid, nr, (uint32_t)r->rbx, (uint32_t)r->rcx, (uint32_t)r->rdx, (uint32_t)r->rsi,
+            (uint32_t)r->rdi, (uint32_t)r->rbp, result);
+
+        if (n > 0 && n < (int)sizeof(line)) write(2, line, (size_t)n);
+    }
+    if (result != SYSCALL_RESTORED)
+        r->rax = (uint64_t)result;
+}
+#endif
+
+static void
 dispatch(GuestRegs *r)
 {
+#ifdef ELFTRANS_COMPAT32
+    if (elftrans_guest32) {
+        if (r->kind == FRAME_SYSCALL)
+            dispatch32(r);
+        signals_deliver(r);
+        r->gs = gs_block;
+        guest_in_host = 0;
+        return;
+    }
+#endif
     if (r->kind == FRAME_SYSCALL) {
         long nr = (long)SYS_NR(r);
         if (sud_blocks(r)) {
@@ -4309,6 +4703,7 @@ dispatch(GuestRegs *r)
         }
         // the paths a call is given instead of its own, the guest's registers keep its own pointers
         char shm_paths[2][PATH_MAX];
+        shm_paths[0][0] = 0;
         uint64_t saved[4] = { SYS_ARG0(r), SYS_ARG1(r), SYS_ARG2(r), SYS_ARG3(r) };
         int rewritten = path_args(nr) != 0;
         uint64_t saved_a0 = SYS_ARG0(r), saved_a1 = SYS_ARG1(r);
@@ -4350,7 +4745,8 @@ dispatch(GuestRegs *r)
                 nr == NR_ioctl ?
                 snprintf(line, sizeof(line), "elftrans: syscall %ld (fd %d, 0x%lx) -> %ld\n", nr, (int)SYS_ARG0(r),
                     (unsigned long)SYS_ARG1(r), result) :
-                path ? snprintf(line, sizeof(line), "elftrans: syscall %ld (%.256s) -> %ld\n", nr, path, result) :
+                path ? snprintf(line, sizeof(line), "elftrans: syscall %ld (%.160s%s%.160s) -> %ld\n", nr, path,
+                    rewritten && shm_paths[0][0] ? " is " : "", rewritten ? shm_paths[0] : "", result) :
                 snprintf(line, sizeof(line), "elftrans: syscall %ld -> %ld\n", nr, result);
             // ELFTRANS_TRACE_PID=1 tells the processes and threads of a traced tree apart
             if (size > 0 && size < (int)sizeof(line)) {
@@ -4660,6 +5056,8 @@ __asm__(
     "    movq 0(%rax), %rdi\n"
     "    movl $0x3000003, %eax\n"
     "    syscall\n"
+    ".globl _elftrans_entry_saved\n"
+    "_elftrans_entry_saved:\n"
     "5:  movq 144(%rbx), %rdi\n"
     "    movl $-1, %eax\n"
     "    movl $-1, %edx\n"
@@ -4682,6 +5080,10 @@ __asm__(
     "    jmp _elftrans_restore\n"
     ".globl _elftrans_restore\n"
     "_elftrans_restore:\n"
+#ifdef ELFTRANS_COMPAT32
+    "    cmpb $0, _elftrans_guest32(%rip)\n"
+    "    jne _elftrans_restore32\n"
+#endif
     // the guest's GS base, when it set one
     "    movq 168(%rdi), %rax\n"
     "    testq %rax, %rax\n"
@@ -4807,8 +5209,9 @@ catch_mach_exception_raise_state(mach_port_t port, exception_type_t exception, c
 
     (void)port, (void)code, (void)code_count;
     if (exception == EXC_BAD_ACCESS && *flavor == x86_THREAD_STATE64 && old_count >= x86_THREAD_STATE64_COUNT) {
-        // ELFTRANS_CRASHDUMP: the faulting thread's state, then the kernel's own delivery goes on
-        crash_dump(EXC_BAD_ACCESS, code_count > 1 ? (void *)(uintptr_t)code[1] : NULL,
+        // ELFTRANS_CRASHDUMP: the faulting thread's state, then the kernel's own delivery goes on. A 32-bit guest's
+        // segment loads fault and are seen to, the signal handler reports what is left
+        if (!elftrans_guest32) crash_dump(EXC_BAD_ACCESS, code_count > 1 ? (void *)(uintptr_t)code[1] : NULL,
             (const x86_thread_state64_t *)old_state);
         return KERN_FAILURE;
     }
@@ -4891,22 +5294,17 @@ syscall_server(void *unused)
     return NULL;
 }
 
-// the path a traced file syscall names: open, stat, lstat, access, readlink take it first, the *at calls second
+// the first path that a traced syscall names
 #endif
+
+static unsigned char path_args(long nr);
 
 static const char *
 trace_path(long nr, const GuestRegs *r)
 {
-    switch (nr) {
-#ifndef ELFTRANS_GUEST_ARM64
-    case NR_open: case NR_stat: case NR_lstat: case NR_access: case NR_readlink:
-        return (const char *)(uintptr_t)SYS_ARG0(r);
-#endif
-    case NR_openat: case NR_mknodat: case NR_newfstatat: case NR_readlinkat: case NR_faccessat:
-        return (const char *)(uintptr_t)SYS_ARG1(r);
-    default:
-        return NULL;
-    }
+    unsigned char which = path_args(nr);
+
+    return (const char *)(uintptr_t)(which & 1 ? SYS_ARG0(r) : which & 2 ? SYS_ARG1(r) : which & 4 ? SYS_ARG2(r) : 0);
 }
 
 void
