@@ -60,8 +60,14 @@ stdenv.mkDerivation {
   version = xwayland.version;
   src = xwayland.src;
 
-  # a game that warps the pointer back every frame keeps it, also at a low frame rate
-  patches = [ ./xwayland-keep-warped-pointer.patch ];
+  patches = [
+    # a game that warps the pointer back every frame keeps it, also at a low frame rate
+    ./xwayland-keep-warped-pointer.patch
+    # GLX with no GL in the server, OpenGL programs draw in their own process
+    ./xwayland-software-glx.patch
+    # MIT-SHM for Linux programs, whose segments are elftrans's
+    ./xwayland-elftrans-shm.patch
+  ];
 
   nativeBuildInputs = [ meson ninja pkg-config python3 waylandScanner ];
   buildInputs = deps;
@@ -149,10 +155,19 @@ EOF
     mkdir -p dri-pkgconfig/lib/pkgconfig
     cat > dri-pkgconfig/lib/pkgconfig/dri.pc <<EOF
 prefix=${mesaGlHeaders}
+dridriverdir=/usr/lib/dri
 includedir=''${prefix}/include
 Name: dri
 Description: Direct Rendering Infrastructure headers
 Version: 1.0.0
+Cflags: -I''${includedir}
+EOF
+    cat > dri-pkgconfig/lib/pkgconfig/gl.pc <<EOF
+prefix=${mesa}/usr
+includedir=''${prefix}/include
+Name: gl
+Description: OpenGL headers
+Version: 1.2
 Cflags: -I''${includedir}
 EOF
     export PKG_CONFIG_PATH="$PWD/dri-pkgconfig/lib/pkgconfig:${lib.makeSearchPath "lib/pkgconfig" (deps ++ [ waylandScanner ])}:${lib.makeSearchPath "share/pkgconfig" (deps ++ [ waylandScanner ])}"
@@ -174,7 +189,7 @@ EOF
       -Dxcsecurity=true \
       -Dlibunwind=false \
       -Dglamor=false \
-      -Dglx=false \
+      -Dglx=true \
       -Ddri3=false \
       -Ddrm=false \
       -Dxdmcp=false \

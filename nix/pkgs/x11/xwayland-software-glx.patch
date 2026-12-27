@@ -1,0 +1,335 @@
+diff --git a/glx/glxext.c b/glx/glxext.c
+index c3f67a5..e602c49 100644
+--- a/glx/glxext.c
++++ b/glx/glxext.c
+@@ -271,7 +271,9 @@ glxClientCallback(CallbackListPtr *list, void *closure, void *data)
+ 
+ /************************************************************************/
+ 
+-static __GLXprovider *__glXProviderStack = &__glXDRISWRastProvider;
++extern __GLXprovider __glXSoftwareProvider;
++
++static __GLXprovider *__glXProviderStack = &__glXSoftwareProvider;
+ 
+ void
+ GlxPushProvider(__GLXprovider * provider)
+diff --git a/glx/glxnogl.c b/glx/glxnogl.c
+new file mode 100644
+index 0000000..4542b31
+--- /dev/null
++++ b/glx/glxnogl.c
+@@ -0,0 +1,116 @@
++/*
++ * Copyright (c) 2026 The PureDarwin Project
++ * SPDX-License-Identifier: MIT
++ *
++ * The GL calls of the dispatch tables for indirect rendering. The software provider makes no context a client could
++ * use them in, so they are here for the linker, instead of a whole OpenGL library in every X server.
++ */
++#ifdef HAVE_DIX_CONFIG_H
++#include <dix-config.h>
++#endif
++
++#define NONE(name) void name(void); void name(void) {}
++
++NONE(glAccum) NONE(glActiveTextureARB) NONE(glAlphaFunc)
++NONE(glAreTexturesResident) NONE(glBegin) NONE(glBindTexture)
++NONE(glBitmap) NONE(glBlendColor) NONE(glBlendEquation)
++NONE(glBlendFunc) NONE(glCallList) NONE(glCallLists)
++NONE(glClear) NONE(glClearAccum) NONE(glClearColor)
++NONE(glClearDepth) NONE(glClearIndex) NONE(glClearStencil)
++NONE(glClipPlane) NONE(glColor3bv) NONE(glColor3dv)
++NONE(glColor3fv) NONE(glColor3iv) NONE(glColor3sv)
++NONE(glColor3ubv) NONE(glColor3uiv) NONE(glColor3usv)
++NONE(glColor4bv) NONE(glColor4dv) NONE(glColor4fv)
++NONE(glColor4iv) NONE(glColor4sv) NONE(glColor4ubv)
++NONE(glColor4uiv) NONE(glColor4usv) NONE(glColorMask)
++NONE(glColorMaterial) NONE(glColorPointer) NONE(glColorSubTable)
++NONE(glColorTable) NONE(glColorTableParameterfv) NONE(glColorTableParameteriv)
++NONE(glConvolutionFilter1D) NONE(glConvolutionFilter2D) NONE(glConvolutionParameterf)
++NONE(glConvolutionParameterfv) NONE(glConvolutionParameteri) NONE(glConvolutionParameteriv)
++NONE(glCopyColorSubTable) NONE(glCopyColorTable) NONE(glCopyConvolutionFilter1D)
++NONE(glCopyConvolutionFilter2D) NONE(glCopyPixels) NONE(glCopyTexImage1D)
++NONE(glCopyTexImage2D) NONE(glCopyTexSubImage1D) NONE(glCopyTexSubImage2D)
++NONE(glCopyTexSubImage3D) NONE(glCullFace) NONE(glDeleteLists)
++NONE(glDeleteTextures) NONE(glDepthFunc) NONE(glDepthMask)
++NONE(glDepthRange) NONE(glDisable) NONE(glDisableClientState)
++NONE(glDrawArrays) NONE(glDrawBuffer) NONE(glDrawPixels)
++NONE(glEdgeFlagPointer) NONE(glEdgeFlagv) NONE(glEnable)
++NONE(glEnableClientState) NONE(glEnd) NONE(glEndList)
++NONE(glEvalCoord1dv) NONE(glEvalCoord1fv) NONE(glEvalCoord2dv)
++NONE(glEvalCoord2fv) NONE(glEvalMesh1) NONE(glEvalMesh2)
++NONE(glEvalPoint1) NONE(glEvalPoint2) NONE(glFeedbackBuffer)
++NONE(glFinish) NONE(glFlush) NONE(glFogf)
++NONE(glFogfv) NONE(glFogi) NONE(glFogiv)
++NONE(glFrontFace) NONE(glFrustum) NONE(glGenLists)
++NONE(glGenTextures) NONE(glGetBooleanv) NONE(glGetClipPlane)
++NONE(glGetColorTable) NONE(glGetColorTableParameterfv) NONE(glGetColorTableParameteriv)
++NONE(glGetConvolutionFilter) NONE(glGetConvolutionParameterfv) NONE(glGetConvolutionParameteriv)
++NONE(glGetDoublev) NONE(glGetError) NONE(glGetFloatv)
++NONE(glGetHistogram) NONE(glGetHistogramParameterfv) NONE(glGetHistogramParameteriv)
++NONE(glGetIntegerv) NONE(glGetLightfv) NONE(glGetLightiv)
++NONE(glGetMapdv) NONE(glGetMapfv) NONE(glGetMapiv)
++NONE(glGetMaterialfv) NONE(glGetMaterialiv) NONE(glGetMinmax)
++NONE(glGetMinmaxParameterfv) NONE(glGetMinmaxParameteriv) NONE(glGetPixelMapfv)
++NONE(glGetPixelMapuiv) NONE(glGetPixelMapusv) NONE(glGetPolygonStipple)
++NONE(glGetSeparableFilter) NONE(glGetString) NONE(glGetTexEnvfv)
++NONE(glGetTexEnviv) NONE(glGetTexGendv) NONE(glGetTexGenfv)
++NONE(glGetTexGeniv) NONE(glGetTexImage) NONE(glGetTexLevelParameterfv)
++NONE(glGetTexLevelParameteriv) NONE(glGetTexParameterfv) NONE(glGetTexParameteriv)
++NONE(glHint) NONE(glHistogram) NONE(glIndexdv)
++NONE(glIndexfv) NONE(glIndexiv) NONE(glIndexMask)
++NONE(glIndexPointer) NONE(glIndexsv) NONE(glIndexubv)
++NONE(glInitNames) NONE(glIsEnabled) NONE(glIsList)
++NONE(glIsTexture) NONE(glLightf) NONE(glLightfv)
++NONE(glLighti) NONE(glLightiv) NONE(glLightModelf)
++NONE(glLightModelfv) NONE(glLightModeli) NONE(glLightModeliv)
++NONE(glLineStipple) NONE(glLineWidth) NONE(glListBase)
++NONE(glLoadIdentity) NONE(glLoadMatrixd) NONE(glLoadMatrixf)
++NONE(glLoadName) NONE(glLogicOp) NONE(glMap1d)
++NONE(glMap1f) NONE(glMap2d) NONE(glMap2f)
++NONE(glMapGrid1d) NONE(glMapGrid1f) NONE(glMapGrid2d)
++NONE(glMapGrid2f) NONE(glMaterialf) NONE(glMaterialfv)
++NONE(glMateriali) NONE(glMaterialiv) NONE(glMatrixMode)
++NONE(glMinmax) NONE(glMultiTexCoord1dvARB) NONE(glMultiTexCoord1fvARB)
++NONE(glMultiTexCoord1ivARB) NONE(glMultiTexCoord1svARB) NONE(glMultiTexCoord2dvARB)
++NONE(glMultiTexCoord2fvARB) NONE(glMultiTexCoord2ivARB) NONE(glMultiTexCoord2svARB)
++NONE(glMultiTexCoord3dvARB) NONE(glMultiTexCoord3fvARB) NONE(glMultiTexCoord3ivARB)
++NONE(glMultiTexCoord3svARB) NONE(glMultiTexCoord4dvARB) NONE(glMultiTexCoord4fvARB)
++NONE(glMultiTexCoord4ivARB) NONE(glMultiTexCoord4svARB) NONE(glMultMatrixd)
++NONE(glMultMatrixf) NONE(glNewList) NONE(glNormal3bv)
++NONE(glNormal3dv) NONE(glNormal3fv) NONE(glNormal3iv)
++NONE(glNormal3sv) NONE(glNormalPointer) NONE(glOrtho)
++NONE(glPassThrough) NONE(glPixelMapfv) NONE(glPixelMapuiv)
++NONE(glPixelMapusv) NONE(glPixelStoref) NONE(glPixelStorei)
++NONE(glPixelTransferf) NONE(glPixelTransferi) NONE(glPixelZoom)
++NONE(glPointSize) NONE(glPolygonMode) NONE(glPolygonOffset)
++NONE(glPolygonStipple) NONE(glPopAttrib) NONE(glPopMatrix)
++NONE(glPopName) NONE(glPrioritizeTextures) NONE(glPushAttrib)
++NONE(glPushMatrix) NONE(glPushName) NONE(glRasterPos2dv)
++NONE(glRasterPos2fv) NONE(glRasterPos2iv) NONE(glRasterPos2sv)
++NONE(glRasterPos3dv) NONE(glRasterPos3fv) NONE(glRasterPos3iv)
++NONE(glRasterPos3sv) NONE(glRasterPos4dv) NONE(glRasterPos4fv)
++NONE(glRasterPos4iv) NONE(glRasterPos4sv) NONE(glReadBuffer)
++NONE(glReadPixels) NONE(glRectdv) NONE(glRectfv)
++NONE(glRectiv) NONE(glRectsv) NONE(glRenderMode)
++NONE(glResetHistogram) NONE(glResetMinmax) NONE(glRotated)
++NONE(glRotatef) NONE(glScaled) NONE(glScalef)
++NONE(glScissor) NONE(glSelectBuffer) NONE(glSeparableFilter2D)
++NONE(glShadeModel) NONE(glStencilFunc) NONE(glStencilMask)
++NONE(glStencilOp) NONE(glTexCoord1dv) NONE(glTexCoord1fv)
++NONE(glTexCoord1iv) NONE(glTexCoord1sv) NONE(glTexCoord2dv)
++NONE(glTexCoord2fv) NONE(glTexCoord2iv) NONE(glTexCoord2sv)
++NONE(glTexCoord3dv) NONE(glTexCoord3fv) NONE(glTexCoord3iv)
++NONE(glTexCoord3sv) NONE(glTexCoord4dv) NONE(glTexCoord4fv)
++NONE(glTexCoord4iv) NONE(glTexCoord4sv) NONE(glTexCoordPointer)
++NONE(glTexEnvf) NONE(glTexEnvfv) NONE(glTexEnvi)
++NONE(glTexEnviv) NONE(glTexGend) NONE(glTexGendv)
++NONE(glTexGenf) NONE(glTexGenfv) NONE(glTexGeni)
++NONE(glTexGeniv) NONE(glTexImage1D) NONE(glTexImage2D)
++NONE(glTexImage3D) NONE(glTexParameterf) NONE(glTexParameterfv)
++NONE(glTexParameteri) NONE(glTexParameteriv) NONE(glTexSubImage1D)
++NONE(glTexSubImage2D) NONE(glTexSubImage3D) NONE(glTranslated)
++NONE(glTranslatef) NONE(glVertex2dv) NONE(glVertex2fv)
++NONE(glVertex2iv) NONE(glVertex2sv) NONE(glVertex3dv)
++NONE(glVertex3fv) NONE(glVertex3iv) NONE(glVertex3sv)
++NONE(glVertex4dv) NONE(glVertex4fv) NONE(glVertex4iv)
++NONE(glVertex4sv) NONE(glVertexPointer) NONE(glViewport)
+diff --git a/glx/glxsoftware.c b/glx/glxsoftware.c
+new file mode 100644
+index 0000000..74fe167
+--- /dev/null
++++ b/glx/glxsoftware.c
+@@ -0,0 +1,178 @@
++/*
++ * Copyright (c) 2026 The PureDarwin Project
++ * SPDX-License-Identifier: MIT
++ *
++ * GLX for a server that draws nothing with GL itself: it lists the configs Mesa's drivers can have, and direct
++ * contexts do the rest in the client. glxdriswrast.c would ask a driver module for the list, which this system's Mesa
++ * doesn't ship.
++ */
++#ifdef HAVE_DIX_CONFIG_H
++#include <dix-config.h>
++#endif
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "glxserver.h"
++#include "glxutil.h"
++#include "opaque.h"
++
++/* not from <GL/glx.h>, which brings in client headers */
++#define GLX_RGBA_BIT            0x00000001
++#define GLX_WINDOW_BIT          0x00000001
++#define GLX_PIXMAP_BIT          0x00000002
++#define GLX_PBUFFER_BIT         0x00000004
++#define GLX_NONE                0x8000
++#define GLX_TRUE_COLOR          0x8002
++#define GLX_DIRECT_COLOR        0x8003
++#define GLX_DONT_CARE           0xFFFFFFFF
++#define GLX_SWAP_UNDEFINED_OML  0x8063
++
++static void
++soft_screen_destroy(__GLXscreen *screen)
++{
++    __glXScreenDestroy(screen);
++    free(screen);
++}
++
++static void
++soft_drawable_destroy(__GLXdrawable *drawable)
++{
++    free(drawable);
++}
++
++static GLboolean
++soft_drawable_swap(ClientPtr client, __GLXdrawable *drawable)
++{
++    return GL_FALSE;
++}
++
++static void
++soft_drawable_copy(__GLXdrawable *drawable, int x, int y, int w, int h)
++{
++}
++
++static void
++soft_drawable_wait(__GLXdrawable *drawable)
++{
++}
++
++static __GLXdrawable *
++soft_create_drawable(ClientPtr client, __GLXscreen *screen, DrawablePtr draw,
++                     XID drawid, int type, XID glxdrawid, __GLXconfig *config)
++{
++    __GLXdrawable *drawable = calloc(1, sizeof(*drawable));
++
++    if (!drawable)
++        return NULL;
++    if (!__glXDrawableInit(drawable, screen, draw, type, glxdrawid, config)) {
++        free(drawable);
++        return NULL;
++    }
++    drawable->destroy = soft_drawable_destroy;
++    drawable->swapBuffers = soft_drawable_swap;
++    drawable->copySubBuffer = soft_drawable_copy;
++    drawable->waitX = soft_drawable_wait;
++    drawable->waitGL = soft_drawable_wait;
++    return drawable;
++}
++
++static Bool
++has_depth(ScreenPtr screen, int depth)
++{
++    for (int i = 0; i < screen->numDepths; i++)
++        if (screen->allowedDepths[i].depth == depth)
++            return TRUE;
++    return FALSE;
++}
++
++/* a client drops the configs its own driver doesn't have */
++static __GLXconfig *
++soft_configs(ScreenPtr screen)
++{
++    static const struct { int depth, stencil; } planes[] = {
++        { 24, 8 }, { 24, 0 }, { 0, 0 }, { 16, 0 }, { 32, 0 }, { 32, 8 },
++    };
++    static const int samples[] = { 0, 4, 8 };
++    __GLXconfig *first = NULL, **next = &first;
++
++    /* the plain visuals, direct color ones, and those kept for the 32 bit visual with an alpha channel */
++    for (int kind = 0; kind < 3; kind++)
++    for (size_t s = 0; s < sizeof(samples) / sizeof(samples[0]); s++)
++    for (int alpha = 1; alpha >= 0; alpha--)
++    for (int twofold = 1; twofold >= 0; twofold--)
++    for (size_t p = 0; p < sizeof(planes) / sizeof(planes[0]); p++)
++    for (int srgb = 0; srgb < 2; srgb++) {
++        __GLXconfig *c;
++
++        if (!has_depth(screen, alpha ? 32 : 24) || (kind == 2 && (!alpha || samples[s])))
++            continue;
++        if (!(c = calloc(1, sizeof(*c))))
++            return first;
++        c->doubleBufferMode = twofold;
++        c->redBits = c->greenBits = c->blueBits = 8;
++        c->alphaBits = alpha ? 8 : 0;
++        c->rgbBits = alpha ? 32 : 24;
++        c->redMask = 0x00ff0000;
++        c->greenMask = 0x0000ff00;
++        c->blueMask = 0x000000ff;
++        c->alphaMask = alpha ? 0xff000000 : 0;
++        c->depthBits = planes[p].depth;
++        c->stencilBits = planes[p].stencil;
++        c->sampleBuffers = samples[s] != 0;
++        c->samples = samples[s];
++        c->sRGBCapable = srgb;
++        c->visualType = kind == 1 ? GLX_DIRECT_COLOR : GLX_TRUE_COLOR;
++        c->visualRating = GLX_NONE;
++        c->transparentPixel = GLX_NONE;
++        c->renderType = GLX_RGBA_BIT;
++        c->drawableType = GLX_WINDOW_BIT | GLX_PIXMAP_BIT | GLX_PBUFFER_BIT;
++        c->bindToTextureRgb = c->bindToTextureRgba = GL_TRUE;
++        c->bindToTextureTargets = GLX_DONT_CARE;
++        c->swapMethod = GLX_SWAP_UNDEFINED_OML;
++        c->duplicatedForComp = kind == 2;
++        *next = c;
++        next = &c->next;
++    }
++    return first;
++}
++
++static glx_func_ptr
++no_function(const char *name)
++{
++    return NULL;
++}
++
++static __GLXscreen *
++soft_probe(ScreenPtr pScreen)
++{
++    static const char *const extensions[] = {
++        "GLX_ARB_context_flush_control", "GLX_ARB_create_context",
++        "GLX_ARB_create_context_no_error", "GLX_ARB_create_context_profile",
++        "GLX_ARB_create_context_robustness",
++        "GLX_EXT_create_context_es2_profile",
++        "GLX_EXT_create_context_es_profile", "GLX_EXT_framebuffer_sRGB",
++        "GLX_EXT_no_config_context", "GLX_EXT_texture_from_pixmap",
++        "GLX_MESA_copy_sub_buffer",
++    };
++    __GLXscreen *screen;
++
++    /* the server would have to draw for these */
++    if (enableIndirectGLX || !(screen = calloc(1, sizeof(*screen))))
++        return NULL;
++    screen->destroy = soft_screen_destroy;
++    screen->createDrawable = soft_create_drawable;
++    __glXInitExtensionEnableBits(screen->glx_enable_bits);
++    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); i++)
++        __glXEnableExtension(screen->glx_enable_bits, extensions[i]);
++    if (!(screen->fbconfigs = soft_configs(pScreen))) {
++        free(screen);
++        return NULL;
++    }
++    screen->glvnd = strdup("mesa");
++    __glXScreenInit(screen, pScreen);
++    __glXsetGetProcAddress(no_function);
++    return screen;
++}
++
++__GLXprovider __glXSoftwareProvider = { soft_probe, "software", NULL };
+diff --git a/glx/meson.build b/glx/meson.build
+index f71bc0d..38d282f 100644
+--- a/glx/meson.build
++++ b/glx/meson.build
+@@ -13,7 +13,8 @@ srcs_glx = [
+     'glxcmds.c',
+     'glxcmdsswap.c',
+     'glxext.c',
+-    'glxdriswrast.c',
++    'glxsoftware.c',
++    'glxnogl.c',
+     'glxdricommon.c',
+     'glxscreens.c',
+     'render2.c',

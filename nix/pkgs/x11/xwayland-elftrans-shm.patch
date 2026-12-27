@@ -1,0 +1,220 @@
+diff --git a/Xext/shm.c b/Xext/shm.c
+index 1eed91b..fd286f8 100644
+--- a/Xext/shm.c
++++ b/Xext/shm.c
+@@ -35,6 +35,9 @@ in this Software without prior written authorization from The Open Group.
+ #include <sys/types.h>
+ #include <sys/ipc.h>
+ #include <sys/shm.h>
++#ifdef __APPLE__
++#include <sys/file.h>
++#endif
+ #ifdef HAVE_MEMFD_CREATE
+ #include <sys/mman.h>
+ #endif
+@@ -368,6 +371,141 @@ shm_access(ClientPtr client, SHMPERM_TYPE * perm, int readonly)
+     return (SHMPERM_MODE(perm) & mask) == mask ? 0 : -1;
+ }
+ 
++#ifdef SHM_FD_PASSING
++static void ShmBusfaultNotify(void *context);
++#endif
++
++#ifdef __APPLE__
++/*
++ * A segment of a Linux program under elftrans is a file of elftrans's own (src/Tools/elftrans/sysv.c): a head of
++ * GUEST_HEAD bytes, then the memory. Whoever has it attached holds a shared flock on it, and the last one of a removed
++ * segment deletes the file.
++ */
++#define GUEST_HEAD 16384
++
++typedef struct {
++    char magic[8];
++    int32_t key, cpid, lpid;
++    uint32_t cuid, cgid, removed;
++    uint64_t size;
++} GuestHead;
++
++static Bool
++guest_head(int fd, GuestHead *head, struct stat *st)
++{
++    return fstat(fd, st) == 0 && S_ISREG(st->st_mode) &&
++        pread(fd, head, sizeof(*head), 0) == sizeof(*head) &&
++        memcmp(head->magic, "PDSHM002", 8) == 0 && head->size &&
++        st->st_size > GUEST_HEAD && head->size <= (uint64_t) st->st_size - GUEST_HEAD;
++}
++
++/* the folder elftrans picks for this user: everybody's, or the user's own where someone else made that name */
++static Bool
++guest_path(ClientPtr client, int shmid, char *path, size_t size)
++{
++    LocalClientCredRec *lcc;
++    struct stat st;
++    Bool known;
++    uid_t uid;
++
++    if (shmid <= 0 || GetLocalClientCreds(client, &lcc) == -1)
++        return FALSE;
++    known = lcc->fieldsSet & LCC_UID_SET;
++    uid = lcc->euid;
++    FreeLocalClientCreds(lcc);
++    if (!known)
++        return FALSE;
++    if (lstat("/tmp/elftrans-sysv", &st) == 0 && S_ISDIR(st.st_mode) &&
++        (st.st_uid == uid || (st.st_uid == 0 && (st.st_mode & 01777) == 01777))) {
++        snprintf(path, size, "/tmp/elftrans-sysv/shm%d", shmid);
++        return TRUE;
++    }
++    snprintf(path, size, "/tmp/elftrans-sysv-%u", (unsigned) uid);
++    if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid != uid || (st.st_mode & 077))
++        return FALSE;
++    snprintf(path, size, "/tmp/elftrans-sysv-%u/shm%d", (unsigned) uid, shmid);
++    return TRUE;
++}
++
++static void
++guest_detach(ShmDescPtr shmdesc)
++{
++    GuestHead head;
++    struct stat st;
++    int fd;
++
++    if (!shmdesc->guest_path)
++        return;
++    close(shmdesc->guest_fd);
++    /* the lock goes with the open file, so one opened anew tells whether anybody is left */
++    fd = open(shmdesc->guest_path, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    if (fd >= 0) {
++        if (guest_head(fd, &head, &st) && head.removed && flock(fd, LOCK_EX | LOCK_NB) == 0)
++            unlink(shmdesc->guest_path);
++        close(fd);
++    }
++    free(shmdesc->guest_path);
++}
++
++static int
++guest_attach(ClientPtr client, XID shmseg, int shmid, Bool readonly)
++{
++    ShmDescPtr shmdesc = NULL;
++    struct ipc_perm perm = { 0 };
++    char path[64];
++    GuestHead head;
++    struct stat st;
++    void *addr;
++    int fd;
++
++    if (!guest_path(client, shmid, path, sizeof(path)))
++        return BadAccess;
++    fd = open(path, (readonly ? O_RDONLY : O_RDWR) | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    if (fd < 0)
++        return BadAccess;
++    if (!guest_head(fd, &head, &st))
++        goto refused;
++    /* opened with the server's rights, the client's count */
++    perm.uid = st.st_uid;
++    perm.gid = st.st_gid;
++    perm.cuid = head.cuid;
++    perm.cgid = head.cgid;
++    perm.mode = st.st_mode & 0777;
++    if (shm_access(client, &perm, readonly) == -1 || flock(fd, LOCK_SH | LOCK_NB))
++        goto refused;
++    addr = mmap(NULL, head.size, readonly ? PROT_READ : PROT_READ | PROT_WRITE, MAP_SHARED, fd, GUEST_HEAD);
++    if (addr == MAP_FAILED)
++        goto refused;
++    if (!(shmdesc = calloc(1, sizeof(*shmdesc))) || !(shmdesc->guest_path = strdup(path)))
++        goto failed;
++    /* like one of a descriptor from here on, the client can cut the file short in the same way */
++    shmdesc->is_fd = TRUE;
++    shmdesc->guest_fd = fd;
++    shmdesc->addr = addr;
++    shmdesc->refcnt = 1;
++    shmdesc->writable = !readonly;
++    shmdesc->size = head.size;
++    shmdesc->resource = shmseg;
++    shmdesc->busfault = busfault_register_mmap(shmdesc->addr, shmdesc->size, ShmBusfaultNotify, shmdesc);
++    if (!shmdesc->busfault)
++        goto failed;
++    shmdesc->next = Shmsegs;
++    Shmsegs = shmdesc;
++    return AddResource(shmseg, ShmSegType, (void *) shmdesc) ? Success : BadAlloc;
++
++ failed:
++    if (shmdesc)
++        free(shmdesc->guest_path);
++    free(shmdesc);
++    munmap(addr, head.size);
++    close(fd);
++    return BadAlloc;
++ refused:
++    close(fd);
++    return BadAccess;
++}
++#endif
++
+ static int
+ ProcShmAttach(ClientPtr client)
+ {
+@@ -392,7 +530,7 @@ ProcShmAttach(ClientPtr client)
+         shmdesc->refcnt++;
+     }
+     else {
+-        shmdesc = malloc(sizeof(ShmDescRec));
++        shmdesc = calloc(1, sizeof(ShmDescRec));
+         if (!shmdesc)
+             return BadAlloc;
+ #ifdef SHM_FD_PASSING
+@@ -402,7 +540,11 @@ ProcShmAttach(ClientPtr client)
+                               stuff->readOnly ? SHM_RDONLY : 0);
+         if ((shmdesc->addr == ((char *) -1)) || SHMSTAT(stuff->shmid, &buf)) {
+             free(shmdesc);
++#ifdef __APPLE__
++            return guest_attach(client, stuff->shmseg, stuff->shmid, stuff->readOnly);
++#else
+             return BadAccess;
++#endif
+         }
+ 
+         /* The attach was performed with root privs. We must
+@@ -441,6 +583,9 @@ ShmDetachSegment(void *value, /* must conform to DeleteType */
+         if (shmdesc->busfault)
+             busfault_unregister(shmdesc->busfault);
+         munmap(shmdesc->addr, shmdesc->size);
++#ifdef __APPLE__
++        guest_detach(shmdesc);
++#endif
+     } else
+ #endif
+         shmdt(shmdesc->addr);
+@@ -1166,7 +1311,7 @@ ProcShmAttachFd(ClientPtr client)
+         return BadMatch;
+     }
+ 
+-    shmdesc = malloc(sizeof(ShmDescRec));
++    shmdesc = calloc(1, sizeof(ShmDescRec));
+     if (!shmdesc) {
+         close(fd);
+         return BadAlloc;
+@@ -1283,7 +1428,7 @@ ProcShmCreateSegment(ClientPtr client)
+         close(fd);
+         return BadAlloc;
+     }
+-    shmdesc = malloc(sizeof(ShmDescRec));
++    shmdesc = calloc(1, sizeof(ShmDescRec));
+     if (!shmdesc) {
+         close(fd);
+         return BadAlloc;
+diff --git a/Xext/shmint.h b/Xext/shmint.h
+index 9dadea7..b53d7dd 100644
+--- a/Xext/shmint.h
++++ b/Xext/shmint.h
+@@ -71,6 +71,10 @@ typedef struct _ShmDesc {
+     Bool is_fd;
+     struct busfault *busfault;
+     XID resource;
++#ifdef __APPLE__
++    char *guest_path;           /* the file of an elftrans segment */
++    int guest_fd;
++#endif
+ #endif
+ } ShmDescRec, *ShmDescPtr;
+ 
