@@ -8,13 +8,16 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
 #include <stdarg.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 
 // EGL and GL load on first use: libgallium is large, and a CPU-composited session must not wait for it at launch
 #define GL_FUNCS(X) \
@@ -244,10 +247,12 @@ struct gl_renderer {
 	struct gl_scanout {
 		EGLImageKHR image[2];
 		GLuint rb[2], fbo[2];
+		int fd[2];
 		int count;
 		uint32_t width, height;
 	} scanout[WLD_GL_MAX_OUTPUTS];
 	bool failed;
+	bool nvk;
 	unsigned presents, fail_after;
 	// a robust context reports a GPU reset instead of Mesa aborting the compositor, reset_after simulates one
 	GLenum (*reset_status)(void);
@@ -1235,7 +1240,9 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 		destroy(&r->base);
 		return NULL;
 	}
-	fprintf(stderr,"neuwld: gpu %s on %s, GL_RENDERER %s\n",gpu&&*gpu?gpu:"auto",r->device,(const char *)glGetString(GL_RENDERER));
+	const char *name=(const char *)glGetString(GL_RENDERER);
+	r->nvk=name && strstr(name,"(MESA_NVK)");
+	fprintf(stderr,"neuwld: gpu %s on %s, GL_RENDERER %s\n",gpu&&*gpu?gpu:"auto",r->device,name);
 	const char *fail_after=getenv("ARGON_GFX_FAIL_AFTER");
 	r->fail_after=fail_after?(unsigned)atoi(fail_after):0;
 	const char *reset_after=getenv("ARGON_GFX_RESET_AFTER");
@@ -1248,13 +1255,33 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	return &r->base;
 }
 
+// Let KMS wait on the write fence through the scanout BO's reservation object.
+static bool fence_scanout(struct gl_renderer *r, int fd)
+{
+	struct { uint32_t flags; int32_t fd; } fence={.flags=2}; // DMA_BUF_SYNC_WRITE
+	PFNEGLCREATESYNCKHRPROC create=(PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+	PFNEGLDESTROYSYNCKHRPROC destroy=(PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+	PFNEGLDUPNATIVEFENCEFDANDROIDPROC dup_fence=
+		(PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
+	if (!create || !destroy || !dup_fence) return false;
+	EGLSyncKHR sync=create(r->display,EGL_SYNC_NATIVE_FENCE_ANDROID,NULL);
+	if (sync==EGL_NO_SYNC_KHR) return false;
+	glFlush();
+	fence.fd=dup_fence(r->display,sync);
+	destroy(r->display,sync);
+	if (fence.fd<0) return false;
+	bool ok=ioctl(fd,_IOW('b',3,typeof(fence)),&fence)==0; // DMA_BUF_IOCTL_IMPORT_SYNC_FILE
+	close(fence.fd);
+	return ok;
+}
+
 // composite one screen and its cursor into the scanout copy, inside damage only (NULL for all)
 // with pixels the damaged rows are read back too, for a framebuffer the GPU can not scan out
 static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, struct wld_buffer *buffer,
                                                      struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                      const pixman_region32_t *damage,
                                                      uint32_t *pixels, size_t pitch, bool top_down,
-                                                     GLuint into)
+                                                     GLuint into, int scanout_fd)
 {
 	struct gl_renderer *r=gl_renderer(base);
 	if(!buffer || r->failed || !make_current(r)) {
@@ -1349,7 +1376,7 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 					     0,0,1,1,r->active_upload,0xffffffffu,false,true);
 				r->target=saved;
 			}
-			if(gl_trace()) { glFinish(); clock_gettime(CLOCK_MONOTONIC,&ts1); }
+			if(gl_trace()) clock_gettime(CLOCK_MONOTONIC,&ts1);
 			if(gl_trace()>1) fprintf(stderr,"ARGON-GL blitted, cursor done, reading %d\n",pixels!=NULL);
 			if(pixels) {
 				glBindFramebuffer(GL_READ_FRAMEBUFFER,*copy_fbo);
@@ -1398,10 +1425,11 @@ static enum wld_gl_present_result present_to_scanout(struct wld_renderer *base, 
 			} else if(into) {
 				struct timespec t0,t1;
 				if(gl_trace()) clock_gettime(CLOCK_MONOTONIC,&t0);
-				glFinish();
+				bool fenced=scanout_fd>=0 && fence_scanout(r,scanout_fd);
+				if(!fenced) glFinish();
 				if(gl_trace()) {
 					clock_gettime(CLOCK_MONOTONIC,&t1);
-					fprintf(stderr,"ARGON-GL scanout finish %ld us\n",
+					fprintf(stderr,"ARGON-GL scanout %s %ld us\n",fenced?"fence":"finish",
 					        (long)((t1.tv_sec-t0.tv_sec)*1000000+(t1.tv_nsec-t0.tv_nsec)/1000));
 				}
 			} else glFlush();
@@ -1437,7 +1465,31 @@ EXPORT enum wld_gl_present_result wld_gl_present_damage(struct wld_renderer *bas
                                                        uint32_t *pixels, size_t pitch)
 {
 	if (wld_nvgl_is(base)) return wld_nvgl_present_damage(base, buffer, cursor, cursor_x, cursor_y, damage, pixels, pitch);
-	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,pixels,pitch,true,0);
+	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,pixels,pitch,true,0,-1);
+}
+
+EXPORT bool wld_gl_readback(struct wld_renderer *base, struct wld_buffer *buffer, uint32_t *pixels, size_t pitch)
+{
+	if (base->impl!=&gl_impl && !wld_nvgl_is(base)) return false;
+	return wld_gl_present_damage(base,buffer,NULL,0,0,NULL,pixels,pitch)==WLD_GL_PRESENT_READ_BACK;
+}
+
+EXPORT int wld_gl_query_dmabuf_modifiers(struct wld_renderer *base, uint32_t format, int max, uint64_t *modifiers)
+{
+	if (base->impl!=&gl_impl || !gl_renderer(base)->nvk) return -1;
+	struct gl_renderer *r=gl_renderer(base);
+	PFNEGLQUERYDMABUFMODIFIERSEXTPROC query=
+		(PFNEGLQUERYDMABUFMODIFIERSEXTPROC)eglGetProcAddress("eglQueryDmaBufModifiersEXT");
+	EGLuint64KHR mods[32];
+	EGLBoolean external[32];
+	EGLint count=0;
+	int n=0;
+	if (max>(int)ARRAY_LENGTH(mods)) max=ARRAY_LENGTH(mods);
+	if (max<=0 || !query || !query(r->display,(EGLint)format,max,mods,external,&count)) return 0;
+	// NVK reports one plane for these RGB formats. The compositor uses GL_TEXTURE_2D.
+	for (int i=0;i<count && i<max;i++)
+		if (!external[i] && mods[i]!=0x00ffffffffffffffull) modifiers[n++]=mods[i];
+	return n;
 }
 
 static void drop_output(struct gl_renderer *r, int output)
@@ -1446,6 +1498,7 @@ static void drop_output(struct gl_renderer *r, int output)
 	struct gl_scanout *o=&r->scanout[output];
 
 	for(int i=0;i<o->count;i++) {
+		if(o->fd[i]>=0) close(o->fd[i]);
 		if(o->fbo[i]) glDeleteFramebuffers(1,&o->fbo[i]);
 		if(o->rb[i]) glDeleteRenderbuffers(1,&o->rb[i]);
 		if(o->image[i]!=EGL_NO_IMAGE_KHR && destroy_image) destroy_image(r->display,o->image[i]);
@@ -1487,6 +1540,7 @@ EXPORT bool wld_gl_set_output_dmabufs(struct wld_renderer *base, int output, con
 			EGL_DMA_BUF_PLANE0_PITCH_EXT,(EGLint)pitch,
 			EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,0, EGL_NONE };
 		o->count=i+1;
+		o->fd[i]=r->nvk ? fcntl(fds[i],F_DUPFD_CLOEXEC,0) : -1;
 		o->image[i]=create_image(r->display,EGL_NO_CONTEXT,EGL_LINUX_DMA_BUF_EXT,NULL,attr);
 		if(o->image[i]==EGL_NO_IMAGE_KHR) {
 			// without a modifier the driver takes the buffer's own layout, linear here
@@ -1533,6 +1587,8 @@ EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd
 	struct gl_dmabuf *d;
 	// the driver takes the layout it made the buffer with when the modifier is not named
 	const bool named=modifier!=0x00ffffffffffffffull;
+	// Zink on NVK resolves an implicit modifier to LINEAR, even for a tiled BO.
+	if (r->nvk && !named) return NULL;
 	const EGLint attr[]={ EGL_WIDTH,(EGLint)width, EGL_HEIGHT,(EGLint)height,
 		EGL_LINUX_DRM_FOURCC_EXT,(EGLint)format,
 		EGL_DMA_BUF_PLANE0_FD_EXT,fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT,(EGLint)offset,
@@ -1592,7 +1648,7 @@ EXPORT struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *base, int fd
 	return &d->base.base;
 }
 
-// composites into scanout buffer index, finished on the GPU when this returns so it can be flipped
+// composite into a scanout buffer, with its GPU write fence ready for KMS on return
 EXPORT enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *base, int output, struct wld_buffer *buffer,
                                                         struct wld_buffer *cursor, int32_t cursor_x, int32_t cursor_y,
                                                         const pixman_region32_t *damage, int index)
@@ -1606,7 +1662,7 @@ EXPORT enum wld_gl_present_result wld_gl_present_output(struct wld_renderer *bas
 		fprintf(stderr,"neuwld: no scanout target %d of output %d for %ux%u\n",index,output,buffer->width,buffer->height);
 		return WLD_GL_PRESENT_FAILED;
 	}
-	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,o->fbo[index]);
+	return present_to_scanout(base,buffer,cursor,cursor_x,cursor_y,damage,NULL,0,true,o->fbo[index],o->fd[index]);
 }
 
 EXPORT enum wld_gl_present_result wld_gl_present_scanout(struct wld_renderer *base, struct wld_buffer *buffer,

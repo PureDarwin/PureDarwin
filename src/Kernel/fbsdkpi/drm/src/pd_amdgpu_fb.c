@@ -11,6 +11,7 @@
 #include <linux/file.h>
 #include <linux/dma-buf.h>
 #include <linux/completion.h>
+#include <linux/jiffies.h>
 #include <linux/ktime.h>
 
 #include <drm/drm_atomic.h>
@@ -45,6 +46,7 @@
 #define PD_FB_MAX_CUSTOM	8
 #define PD_FB_MAX_OVERRIDES	8
 #define PD_FB_CURSOR_SIZE	64
+#define PD_FB_FLIP_TIMEOUT_MS	100
 
 struct pd_drm_fb_ops *pd_drm_fb;
 
@@ -74,6 +76,7 @@ struct pd_fb_display {
 	int front;
 	// the last nonblocking flip, until its vblank took it the other buffer is still on screen
 	struct drm_crtc_commit *pending;
+	unsigned long flip_deadline;
 #ifdef PD_DRM_FB_CURSOR
 	struct drm_client_buffer *cursor;
 	s32 cursor_x, cursor_y;
@@ -231,7 +234,7 @@ pd_fb_wait_flip(struct pd_fb_display *d)
 	if (commit == NULL)
 		return 0;
 	// 100 ms is several frames at any refresh rate, longer means the CRTC stopped.
-	if (wait_for_completion_timeout(&commit->flip_done, msecs_to_jiffies(100)) == 0) {
+	if (wait_for_completion_timeout(&commit->flip_done, msecs_to_jiffies(PD_FB_FLIP_TIMEOUT_MS)) == 0) {
 		drm_dbg_kms(pdfb.dev, "pdfb: timed out waiting for flip\n");
 		ret = -EBUSY;
 	}
@@ -1529,6 +1532,8 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
 	if (ret == 0) {
 		d->front = index;
 		d->pending = commit;
+		if (commit != NULL)
+			d->flip_deadline = jiffies + msecs_to_jiffies(PD_FB_FLIP_TIMEOUT_MS);
 		if (!drm_drv_uses_atomic_modeset(pdfb.dev))
 			drm_crtc_wait_one_vblank(crtc);
 		if (drm_dev_has_vblank(pdfb.dev)) {
@@ -1556,6 +1561,27 @@ pd_amdgpu_fb_wait_flip(int display)
 	d = pd_fb_display(display);
 	if (d != NULL)
 		ret = pd_fb_wait_flip(d);
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_try_wait_flip(int display)
+{
+	struct pd_fb_display *d;
+	int ret = -EINVAL;
+
+	if (!mutex_trylock(&pdfb.lock))
+		return -EBUSY;
+	d = pd_fb_display(display);
+	if (d != NULL) {
+		if (d->pending != NULL && !completion_done(&d->pending->flip_done)) {
+			// Keep the pending reference while its buffer may still be scanned out.
+			ret = time_after_eq(jiffies, d->flip_deadline) ? -ETIMEDOUT : -EBUSY;
+		} else {
+			ret = pd_fb_wait_flip(d);
+		}
+	}
 	mutex_unlock(&pdfb.lock);
 	return ret;
 }
@@ -1805,6 +1831,7 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.flip = pd_amdgpu_fb_flip,
 	.export_fd = pd_amdgpu_fb_export_fd,
 	.wait_flip = pd_amdgpu_fb_wait_flip,
+	.try_wait_flip = pd_amdgpu_fb_try_wait_flip,
 	.add_mode = pd_amdgpu_fb_add_mode,
 	.edid = pd_amdgpu_fb_edid,
 	.set_edid = pd_amdgpu_fb_set_edid,

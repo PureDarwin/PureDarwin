@@ -779,6 +779,7 @@ enum {
 	kPDDRMPresenterCursorImage = 6,	// in: width, height, struct: ARGB8888 premultiplied pixels,
 					// pitch width * 4; a zero size removes the cursor
 	kPDDRMPresenterCursorMove = 7,	// in: x, y of the image's top left, signed
+	kPDDRMPresenterTryAcquire = 8,	// in: buffer, checks whether the previous flip completed
 	kPDDRMPresenterMethodCount
 };
 
@@ -796,6 +797,7 @@ class PDDRMPresenter : public IOUserClient
 	static IOReturn exportBuffer(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn unsupported(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn acquire(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn tryAcquire(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn cancel(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn cursorImage(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn cursorMove(OSObject *target, void *reference, IOExternalMethodArguments *args);
@@ -945,6 +947,17 @@ PDDRMPresenter::acquire(OSObject *target, void *reference, IOExternalMethodArgum
 }
 
 IOReturn
+PDDRMPresenter::tryAcquire(OSObject *target, void *reference, IOExternalMethodArguments *args)
+{
+	if (args->scalarInput[0] > 1)
+		return kIOReturnBadArgument;
+	if (pd_drm_fb->try_wait_flip == NULL)
+		return kIOReturnUnsupported;
+	int ret = pd_drm_fb->try_wait_flip(((PDDRMPresenter *)target)->fFramebuffer->display());
+	return ret == 0 ? kIOReturnSuccess : ret == -EBUSY ? kIOReturnBusy : kIOReturnIOError;
+}
+
+IOReturn
 PDDRMPresenter::cancel(OSObject *target, void *reference, IOExternalMethodArguments *args)
 {
 	return args->scalarInput[0] > 1 ? kIOReturnBadArgument : kIOReturnSuccess;
@@ -1016,6 +1029,7 @@ PDDRMPresenter::externalMethod(uint32_t selector, IOExternalMethodArguments *arg
 		{ &PDDRMPresenter::cancel, 1, 0, 0, 0 },
 		{ &PDDRMPresenter::cursorImage, 2, kIOUCVariableStructureSize, 0, 0 },
 		{ &PDDRMPresenter::cursorMove, 2, 0, 0, 0 },
+		{ &PDDRMPresenter::tryAcquire, 1, 0, 0, 0 },
 	};
 
 	if (selector >= kPDDRMPresenterMethodCount || pd_drm_fb == NULL)

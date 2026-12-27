@@ -122,6 +122,9 @@ removed.
   and CoreData, which came into this tree through ravynOS. MIT.
 - FreeBSD: the LinuxKPI layer and other kernel code used by fbsdkpi, and libnv
   under src/Libraries/XPC. BSD-2-Clause and BSD-3-Clause.
+- FreeBSD drm-kmod: the dma-buf sync-file ioctls in
+  src/Kernel/fbsdkpi/drm/src/pd_dma_buf.c, Copyright (c) 2016 Matt Macy
+  (mmacy@nextbsd.org). BSD-2-Clause. See LICENSES/BSD-2-Clause-Matt-Macy.txt.
 - OpenBSD (Damien Bergamini, Stefan Sperling, Kevin Lo, Reyk Floeter and the
   OpenBSD developers): the 802.11 stack in IO80211Family, and the wireless and
   Ethernet drivers the PureDarwin ports started from, rtwn (PDFBSDrtwn), run

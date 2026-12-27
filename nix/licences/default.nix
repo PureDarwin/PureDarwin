@@ -144,6 +144,7 @@ in
     inherit version;
     apsl = ../../APPLE_LICENSE.txt;
     pdLicence = ../../PUREDARWIN_LICENSE.txt;
+    drmDmaBufLicence = ../../LICENSES/BSD-2-Clause-Matt-Macy.txt;
   } ''
     python3 ${./licences.py} tree "$jsonPath" "$out/usr/share/licenses"
   '';

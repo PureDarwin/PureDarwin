@@ -337,6 +337,7 @@ static struct {
 	bool flip;
 	bool flip_renderer_failed;
 	unsigned flip_busy_streak;
+	uint64_t flip_acquire_deadline;
 	pixman_region32_t pending[2];
 	struct wl_event_source *flip_retry;
 } gpu;
@@ -954,6 +955,7 @@ gpu_try_flip_pair(void)
 	gpu.direct_tried = true;
 	gpu.flip_renderer_failed = false;
 	gpu.flip_busy_streak = 0;
+	gpu.flip_acquire_deadline = 0;
 	count = framebuffer_scanout_dmabufs(fds, &width, &height, &pitch);
 	if (count != 2) {
 		fprintf(stderr, "neuswc: the framebuffer did not export its flip pair\n");
@@ -1050,16 +1052,23 @@ gpu_present_flip(struct wld_buffer *buffer, struct wld_buffer *cursor, int32_t c
 		fb_stats_add(0, start);
 		return true;
 	}
-	int acquired = framebuffer_acquire_back(back);
+	int acquired = framebuffer_acquire_back(back, false);
 	if (acquired <= 0) {
 		pixman_region32_fini(&both);
 		if (acquired == 0) {
+			// Bound retries even when TryAcquire cannot take the presenter's lock.
+			if (gpu.flip_acquire_deadline == 0)
+				gpu.flip_acquire_deadline = (uint64_t)start->tv_sec * 1000000000ull +
+				                            start->tv_nsec + 100000000ull;
+			if (clock_gettime_nsec_np(CLOCK_MONOTONIC) >= gpu.flip_acquire_deadline)
+				return false;
 			gpu.flip_busy_streak = 0;
 			gpu_retry_flip_later();
 			return true;
 		}
 		return false;
 	}
+	gpu.flip_acquire_deadline = 0;
 	gpu.flip_renderer_failed = false;
 	result = wld_gl_present_scanout(swc_fb.backend.renderer, buffer, cursor, cursor_x, cursor_y,
 	                                all ? NULL : &both, back);

@@ -175,6 +175,7 @@ def tree(components_json, out):
     os.makedirs(pd, exist_ok=True)
     shutil.copy(os.environ["apsl"], os.path.join(pd, "APSL-2.0.txt"))
     shutil.copy(os.environ["pdLicence"], os.path.join(pd, "PUREDARWIN_LICENSE.txt"))
+    shutil.copy(os.environ["drmDmaBufLicence"], os.path.join(pd, "BSD-2-Clause-Matt-Macy.txt"))
     used.update(["APSL-2.0", "MPL-2.0", "BSD-2-Clause"])
 
     common = os.path.join(out, "common")
@@ -196,6 +197,9 @@ def tree(components_json, out):
             "under MPL-2.0 OR BSD-2-Clause), and historical PureDarwin code keeps its original licences.\n"
             "The table below lists the licences found in each component's headers. The texts are in\n"
             "PureDarwin/ and common/.\n\n"
+            "The fbsdkpi dma-buf sync-file ioctls include code from FreeBSD drm-kmod,\n"
+            "Copyright (c) 2016 Matt Macy (mmacy@nextbsd.org), under BSD-2-Clause.\n"
+            "See PureDarwin/BSD-2-Clause-Matt-Macy.txt.\n\n"
             "The system also carries the components below, each under its own licence. Every component has a\n"
             "directory of the same name here with its PACKAGE description (version, licence, where the source\n"
             "comes from) and the licence files its source ships. The full texts of the licences named here\n"

@@ -363,6 +363,32 @@ stdenv.mkDerivation rec {
                      '(minor(display->main_device) & 0xff) == (wsi_wl->wsi->drm_info.renderMinor & 0xff)' \
       --replace-fail 'minor(display->main_device) == wsi_wl->wsi->drm_info.primaryMinor' \
                      '(minor(display->main_device) & 0xff) == (wsi_wl->wsi->drm_info.primaryMinor & 0xff)'
+    # A fallback to LINEAR is valid when allocating storage. An imported dma-buf
+    # already has a layout, including its stride, and must keep the explicit modifier.
+    substituteInPlace src/gallium/drivers/zink/zink_resource.c \
+      --replace-fail '   if (!success)
+          return roc_fail_and_free_object;
+
+       if (ici.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT && srgb &&' \
+                     '   if (!success || (winsys_modifier &&
+                        (ici.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT ||
+                         mod != alloc_info->whandle->modifier)))
+          return roc_fail_and_free_object;
+
+       if (ici.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT && srgb &&'
+    # NIL computes the pitch of block-linear images. A foreign pitch that NIL
+    # cannot represent must fail the import instead of tripping its assertion.
+    substituteInPlace src/nouveau/vulkan/nvk_image.c \
+      --replace-fail '.explicit_row_stride_B = explicit_row_stride_B[plane],' \
+                     '.explicit_row_stride_B = image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR ? explicit_row_stride_B[plane] : 0,' \
+      --replace-fail '   const enum pipe_format plane0_format = image->planes[0].nil.format.p_format;' \
+                     '   for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+          if (explicit_row_stride_B[plane] &&
+              explicit_row_stride_B[plane] != image->planes[plane].nil.levels[0].row_stride_B)
+             return vk_error(dev, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+       }
+
+       const enum pipe_format plane0_format = image->planes[0].nil.format.p_format;'
     # KHR_display needs atomic KMS. Nouveau defaults to legacy KMS, where the missing CRTC_ID
     # connector property made display enumeration return VK_ERROR_OUT_OF_HOST_MEMORY.
     substituteInPlace src/nouveau/vulkan/nvkmd/nouveau/nvkmd_nouveau_pdev.c \

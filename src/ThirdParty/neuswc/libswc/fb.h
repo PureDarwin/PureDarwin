@@ -73,7 +73,7 @@ bool framebuffer_present_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t h
 int framebuffer_scanout_dmabufs(int *fds, uint32_t *width, uint32_t *height, uint32_t *pitch);
 int framebuffer_back_index(void);
 #ifdef __PUREDARWIN__
-int framebuffer_acquire_back(int index);
+int framebuffer_acquire_back(int index, bool wait);
 void framebuffer_cancel_back(int index);
 bool framebuffer_flip_busy(void);
 #endif

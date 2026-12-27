@@ -2584,6 +2584,18 @@ compositor_render_to_shm(struct screen *screen)
 		return NULL;
 	}
 
+#ifndef ENABLE_DRM
+	// The completed GL composite includes dma-bufs that Pixman cannot map.
+	struct target *target = target_get(screen);
+	if (target && target->current_buffer && target->current_surface == target->surface &&
+	    target->current_buffer->width == width && target->current_buffer->height == height && wld_map(buffer)) {
+		bool copied = wld_gl_readback(swc.backend->renderer, target->current_buffer, buffer->map, buffer->pitch);
+		wld_unmap(buffer);
+		if (copied)
+			return buffer;
+	}
+#endif
+
 	caps = wld_capabilities(swc.shm->renderer, buffer);
 	if (!(caps & WLD_CAPABILITY_WRITE) ||
 	    !wld_set_target_buffer(swc.shm->renderer, buffer)) {
