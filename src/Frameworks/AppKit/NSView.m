@@ -1872,7 +1872,7 @@ static void clearRectsBeingRedrawn(NSView *self);
 }
 
 // NSOpenGLContext.m
-extern BOOL _NSOpenGLFrameCoversLayer(CALayer *layer);
+extern __attribute__((visibility("hidden"))) BOOL _NSOpenGLFrameCoversLayer(CALayer *layer);
 
 // only the layer tree changed, so recomposite it with what the views drew. What is behind comes first, a layer can be
 // clear where it was not before, also one that says it is opaque (Qt's are)

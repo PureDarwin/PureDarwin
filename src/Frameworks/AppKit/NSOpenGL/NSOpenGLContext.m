@@ -350,7 +350,7 @@ static void _setLayerContents(NSView *view,CALayer *layer,CFTypeRef contents) {
 }
 
 // whether nothing behind the layer shows through: a presented frame is stored without alpha and fills its layer
-BOOL _NSOpenGLFrameCoversLayer(CALayer *layer) {
+__attribute__((visibility("hidden"))) BOOL _NSOpenGLFrameCoversLayer(CALayer *layer) {
    int                fd,stride,offset;
    unsigned           fourcc;
    unsigned long long modifier;

@@ -542,7 +542,7 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
 
 // shift turns the period and comma keys into another symbol, which one depends on the layout, while an equivalent
 // with shift names the plain key
-BOOL PDShiftedKeyIs(NSEvent *event,NSString *key) {
+__attribute__((visibility("hidden"))) BOOL PDShiftedKeyIs(NSEvent *event,NSString *key) {
     if(!([event modifierFlags]&NSShiftKeyMask))
         return NO;
     return ([event keyCode]==0x2f && [key isEqualToString:@"."]) || ([event keyCode]==0x2b && [key isEqualToString:@","]);

@@ -239,7 +239,7 @@ static char hasDestructiveActionKey;
    [[self window] flushWindow];
 }
 
-extern BOOL PDShiftedKeyIs(NSEvent *event,NSString *key);
+extern __attribute__((visibility("hidden"))) BOOL PDShiftedKeyIs(NSEvent *event,NSString *key);
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
    NSString *characters=[event charactersIgnoringModifiers];
