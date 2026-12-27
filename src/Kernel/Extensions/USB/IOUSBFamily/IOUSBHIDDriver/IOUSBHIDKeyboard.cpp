@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 #include "IOUSBHIDKeyboard.h"
 #include "PDHIDEventQueue.h"
 

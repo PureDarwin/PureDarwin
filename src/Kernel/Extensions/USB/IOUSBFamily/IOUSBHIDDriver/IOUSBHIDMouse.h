@@ -1,3 +1,4 @@
+// Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: APSL-2.0
 #ifndef _PD_IOUSB_HID_MOUSE_H
 #define _PD_IOUSB_HID_MOUSE_H
 
