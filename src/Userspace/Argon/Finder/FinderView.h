@@ -16,6 +16,9 @@
 - (void)finderView:(FinderView *)view openFolder:(NSString *)path;
 @end
 
+// the View menu's choice to list names that start with a dot
+BOOL FinderShowsHidden(void);
+
 @interface FinderView : NSView {
     NSString *_path;
     NSArray *_entries;

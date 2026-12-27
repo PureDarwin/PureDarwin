@@ -111,6 +111,7 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     addDisabled(view, NSLocalizedString(@"as List", @""), @"2", 0);
     [view addItem:[NSMenuItem separatorItem]];
     addItem(view, NSLocalizedString(@"Hide Sidebar", @""), @selector(toggleSidebar:), @"s", cmd | NSControlKeyMask);
+    [addItem(view, NSLocalizedString(@"Show Hidden Files", @""), @selector(toggleHiddenFiles:), @".", shift) setTarget:self];
 
     NSMenu *go = addMenu(mainMenu, NSLocalizedString(@"Go", @""));
     addItem(go, NSLocalizedString(@"Back", @""), @selector(goBack:), @"[", 0);
@@ -366,6 +367,8 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
 {
     if ([item action] == @selector(emptyTrash:))
         return [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:FinderTrashPath() error:NULL] count] > 0;
+    if ([item action] == @selector(toggleHiddenFiles:))
+        [item setTitle:FinderShowsHidden() ? NSLocalizedString(@"Hide Hidden Files", @"") : NSLocalizedString(@"Show Hidden Files", @"")];
     return YES;
 }
 
@@ -381,6 +384,12 @@ static void addDisabled(NSMenu *menu, NSString *title, NSString *key, NSUInteger
     [self openWindowAtPath:path];
     if ([select isKindOfClass:[NSString class]])
         [(FinderView *)[[_windows lastObject] contentView] reloadSelecting:@[ select ]];
+}
+
+- (IBAction)toggleHiddenFiles:(id)sender
+{
+    FinderSetPref(@"ShowHiddenFiles", [NSNumber numberWithBool:!FinderShowsHidden()]);
+    [self reloadRequested:nil];
 }
 
 - (void)reloadRequested:(NSNotification *)note

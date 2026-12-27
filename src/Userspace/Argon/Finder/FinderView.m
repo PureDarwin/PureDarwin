@@ -800,6 +800,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray *names = [[fm contentsOfDirectoryAtPath:path error:error] sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
     NSMutableArray *entries = [NSMutableArray array];
+    BOOL hidden = FinderShowsHidden();
 
     if (names == nil)
         return nil;
@@ -809,7 +810,7 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
         BOOL dir = NO;
         struct stat st;
 
-        if ([n hasPrefix:@"."])
+        if (!hidden && [n hasPrefix:@"."])
             continue;
         e = [[[FinderEntry alloc] init] autorelease];
         e->name = [n retain];
@@ -1563,7 +1564,8 @@ static void drawAliasBadge(NSRect icon, BOOL flipped)
 
     if ([name length] == 0 || [name isEqualToString:[path lastPathComponent]])
         return;
-    if ([name rangeOfString:@"/"].location != NSNotFound || [name hasPrefix:@"."]) {
+    if ([name rangeOfString:@"/"].location != NSNotFound || [name isEqualToString:@"."] || [name isEqualToString:@".."] ||
+        ([name hasPrefix:@"."] && !FinderShowsHidden())) {
         NSAlert *bad = [[[NSAlert alloc] init] autorelease];
 
         [bad setMessageText:[NSString stringWithFormat:NSLocalizedString(@"The name “%@” can’t be used.", @""), name]];
@@ -2130,6 +2132,11 @@ static BOOL finderBool(NSString *key, BOOL fallback)
     id v = FinderPref(key);
 
     return [v respondsToSelector:@selector(boolValue)] ? [v boolValue] : fallback;
+}
+
+BOOL FinderShowsHidden(void)
+{
+    return finderBool(@"ShowHiddenFiles", NO);
 }
 
 // the Finder setting that decides whether a disk shows on the desktop

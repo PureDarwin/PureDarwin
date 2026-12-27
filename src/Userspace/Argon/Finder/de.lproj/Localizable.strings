@@ -178,3 +178,9 @@
 "Removable media" = "Wechselmedien";
 "Connected servers" = "Verbundene Server";
 "Change Wallpaper..." = "Hintergrundbild wechseln...";
+
+/* No comment provided by engineer. */
+"Show Hidden Files" = "Versteckte Dateien einblenden";
+
+/* No comment provided by engineer. */
+"Hide Hidden Files" = "Versteckte Dateien ausblenden";
