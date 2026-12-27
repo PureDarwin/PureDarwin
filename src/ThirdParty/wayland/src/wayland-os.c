@@ -133,9 +133,12 @@ wl_os_socket_peercred(int sockfd, uid_t *uid, gid_t *gid, pid_t *pid)
 int
 wl_os_socket_peercred(int sockfd, uid_t *uid, gid_t *gid, pid_t *pid)
 {
+	socklen_t len = sizeof(*pid);
+
 	if (getpeereid(sockfd, uid, gid) < 0)
 		return -1;
-	*pid = 0;
+	if (getsockopt(sockfd, SOL_LOCAL, LOCAL_PEERPID, pid, &len) < 0)
+		*pid = 0;
 	return 0;
 }
 #else
