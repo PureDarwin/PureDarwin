@@ -3137,6 +3137,14 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 		new_vinfo.v_baseaddr |= (VM_MIN_KERNEL_ADDRESS & ~LOW_4GB_MASK);
 #endif
 
+		// PD: another cpu may be drawing text into the old mapping, which goes away below. Drawing holds this lock
+		spl_t vc_spl = splhigh();
+		boolean_t vc_locked = gc_initialized;
+
+		if (vc_locked) {
+			VCPUTC_LOCK_LOCK();
+		}
+
 		/* Update the vinfo structure atomically with respect to the vc_progress task if running */
 		if (vc_progress) {
 			simple_lock(&vc_progress_lock, LCK_GRP_NULL);
@@ -3145,6 +3153,10 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
 		} else {
 			vinfo = new_vinfo;
 		}
+		if (vc_locked) {
+			VCPUTC_LOCK_UNLOCK();
+		}
+		splx(vc_spl);
 
 		// If we changed the virtual address, remove the old mapping
 		if (newVideoVirt != 0) {
