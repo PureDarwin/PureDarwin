@@ -540,6 +540,14 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
     return mask;
 }
 
+// shift turns the period and comma keys into another symbol, which one depends on the layout, while an equivalent
+// with shift names the plain key
+BOOL PDShiftedKeyIs(NSEvent *event,NSString *key) {
+    if(!([event modifierFlags]&NSShiftKeyMask))
+        return NO;
+    return ([event keyCode]==0x2f && [key isEqualToString:@"."]) || ([event keyCode]==0x2b && [key isEqualToString:@","]);
+}
+
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
     NSInteger       i,count=[_itemArray count];
     NSString *characters=PDNormalizedKey([event charactersIgnoringModifiers]);
@@ -563,7 +571,7 @@ static NSUInteger PDItemModifiers(NSMenuItem *item) {
            !isalnum([key characterAtIndex:0]) && !(wanted&NSShiftKeyMask))
             held&=~NSShiftKeyMask;
         if([key length]!=0 && held==wanted &&
-           [PDNormalizedKey(key) isEqualToString:characters]){
+           ([PDNormalizedKey(key) isEqualToString:characters] || ((wanted&NSShiftKeyMask) && PDShiftedKeyIs(event,key)))){
             /* This *must* accurately reflect menu validation when ignoring or processing
                 key equivalents. Relying on update to keep isEnabled in the proper state is
                 unfortunately too tenuous.
