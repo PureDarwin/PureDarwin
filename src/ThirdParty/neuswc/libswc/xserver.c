@@ -33,6 +33,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
@@ -53,6 +54,12 @@ uint32_t notify_register_file_descriptor(const char *name, int *notify_fd, int f
 #define SOCKET_DIR "/tmp/.X11-unix"
 #define SOCKET_FMT SOCKET_DIR "/X%d"
 #define XWAYLAND_PATH "/usr/bin/Xwayland"
+#ifdef __APPLE__
+// A stopgap: our X server draws without the graphics card and has no DRI3, so where there is a card, the one of the
+// Linux system elftrans-bootstrap made is used, once it is installed. It goes when ours can do the same
+#define LINUX_SYSTEM "/var/linux/default"
+#define ELFTRANS_PATH "/usr/bin/elftrans"
+#endif
 // loginwindow posts this after it lends the display to someone else
 #define SESSION_NOTIFICATION "org.puredarwin.session.display"
 // seconds without an X client before the server exits
@@ -78,6 +85,8 @@ static struct {
 	uid_t uid, socket_uid;
 	unsigned failures;
 	bool ready, xwm_initialized;
+	// the running one is the Linux system's, and that one did not start in this session
+	bool linux_server, linux_failed;
 } xserver = {.abstract_fd = -1, .unix_fd = -1, .ready_fd = -1, .wm_fd = -1};
 
 struct swc_xserver swc_xserver;
@@ -347,9 +356,32 @@ look_up(uid_t uid, struct identity *who)
 	return true;
 }
 
-static void
-run_server(const int fds[CHILD_END], const struct identity *who)
+// the Linux system to run the X server of, NULL for our own
+static const char *
+linux_system(void)
 {
+#ifdef __APPLE__
+	static char root[PATH_MAX];
+	char path[PATH_MAX + 32];
+	struct stat st;
+
+	if (!swc_xserver.gpu || xserver.linux_failed || access(ELFTRANS_PATH, X_OK) != 0 || !realpath(LINUX_SYSTEM, root))
+		return NULL;
+	snprintf(path, sizeof(path), "%s/usr/bin/Xwayland", root);
+	// only one root installed
+	if (stat(root, &st) != 0 || st.st_uid != 0 || (st.st_mode & 022) || stat(path, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    st.st_uid != 0 || (st.st_mode & 022) || !(st.st_mode & 0111))
+		return NULL;
+	return root;
+#else
+	return NULL;
+#endif
+}
+
+static void
+run_server(const int fds[CHILD_END], const struct identity *who, const char *linux_root)
+{
+	char cache[PATH_MAX + 64], *path = XWAYLAND_PATH;
 	char *argv[24], *envp[8], home[1100], wayland[32], wm[8], ready[8], listen_fd[8], abstract[8];
 	int moved[CHILD_END], argc = 0, envc = 0, limit = getdtablesize();
 	sigset_t none;
@@ -384,13 +416,25 @@ run_server(const int fds[CHILD_END], const struct identity *who)
 	envp[envc++] = wayland;
 	envp[envc++] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin";
 	envp[envc++] = "LANG=en_US.UTF-8";
+#ifdef __APPLE__
+	if (linux_root) {
+		snprintf(cache, sizeof(cache), "ELFTRANS_CACHE_DIR=%s/var/cache/elftrans", linux_root);
+		envp[envc++] = cache;
+		path = ELFTRANS_PATH;
+		argv[argc++] = "elftrans";
+		argv[argc++] = "--root";
+		argv[argc++] = (char *)linux_root;
+		argv[argc++] = XWAYLAND_PATH;
+	}
+#endif
 	envp[envc] = NULL;
 
 	snprintf(wm, sizeof(wm), "%d", CHILD_WM);
 	snprintf(ready, sizeof(ready), "%d", CHILD_READY);
 	snprintf(listen_fd, sizeof(listen_fd), "%d", CHILD_LISTEN);
 	snprintf(abstract, sizeof(abstract), "%d", CHILD_LISTEN_ABSTRACT);
-	argv[argc++] = "Xwayland";
+	if (!linux_root)
+		argv[argc++] = "Xwayland";
 	argv[argc++] = xserver.display_name;
 	argv[argc++] = "-rootless";
 	argv[argc++] = "-terminate";
@@ -408,7 +452,7 @@ run_server(const int fds[CHILD_END], const struct identity *who)
 	argv[argc++] = "-wm";
 	argv[argc++] = wm;
 	argv[argc] = NULL;
-	execve(XWAYLAND_PATH, argv, envp);
+	execve(path, argv, envp);
 	_exit(127);
 }
 
@@ -466,6 +510,13 @@ server_ended(void)
 	}
 	xserver.dead_pid = pid;
 	wl_event_source_timer_update(xserver.reap_timer, 20);
+
+	if (!started && xserver.linux_server) {
+		ERROR("The Linux system's Xwayland did not start, using our own\n");
+		xserver.linux_failed = true;
+		arm();
+		return;
+	}
 
 	// a server that cannot even start is tried less and less often
 	xserver.failures = started ? 0 : xserver.failures + 1;
@@ -560,6 +611,7 @@ start_server(void)
 {
 	int wl[2], wm[2], ready[2], fds[CHILD_END], size = 1 << 20;
 	struct identity who;
+	const char *linux_root;
 	pid_t pid;
 
 	if (!look_up(session_uid(), &who))
@@ -591,9 +643,11 @@ start_server(void)
 	                                                  handle_ready, NULL)))
 		goto error3;
 
+	linux_root = linux_system();
+	xserver.linux_server = linux_root != NULL;
 	pid = fork();
 	if (pid == 0)
-		run_server(fds, &who);
+		run_server(fds, &who, linux_root);
 	if (pid < 0) {
 		ERROR("fork() failed when trying to start X server: %s\n", strerror(errno));
 		goto error4;
@@ -698,8 +752,10 @@ handle_session(int fd, uint32_t mask, void *data)
 		return 0;
 	if (xserver.pid > 0 && session_uid() != xserver.uid)
 		stop_server();
-	if (session_uid() != xserver.socket_uid)
+	if (session_uid() != xserver.socket_uid) {
+		xserver.linux_failed = false;
 		renew_socket();
+	}
 	return 0;
 }
 

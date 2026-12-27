@@ -30,6 +30,8 @@
 struct swc_xserver {
 	struct wl_client *client;
 	pid_t pid;
+	// programs can hand it buffers from the graphics card
+	bool gpu;
 };
 
 extern struct swc_xserver swc_xserver;

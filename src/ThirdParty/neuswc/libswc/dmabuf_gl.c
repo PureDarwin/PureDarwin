@@ -381,5 +381,8 @@ swc_dmabuf_create_gl(struct wl_display *display, struct wld_renderer *gl_rendere
 	}
 	fprintf(stderr, "neuswc: linux-dmabuf version %u%s%s\n", version, version >= 4 ? ", main device " : "",
 	        version >= 4 ? render_node : "");
+#ifdef ENABLE_XWAYLAND
+	swc_xserver.gpu = version >= 4;
+#endif
 	return wl_global_create(display, &zwp_linux_dmabuf_v1_interface, version, NULL, &bind_dmabuf);
 }
