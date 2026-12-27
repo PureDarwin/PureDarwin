@@ -2369,6 +2369,10 @@ linux_dma_unmap_sg_attrs(struct device *dev, struct scatterlist *sgl,
 {
 	struct linux_dma_priv *priv;
 
+	/* PD: linux walks the list, so unmapping one that was never filled does nothing */
+	if (sgl == NULL)
+		return;
+
 	priv = dev->dma_priv;
 
 	DMA_PRIV_LOCK(priv);
