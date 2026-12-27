@@ -167,7 +167,7 @@ stdenv.mkDerivation {
       done
       echo "$out"
     }
-    hw=$(pick radeon_icd.x86_64.json intel_icd.x86_64.json nouveau_icd.x86_64.json)
+    hw=$(pick radeon_icd.x86_64.json intel_icd.x86_64.json intel_hasvk_icd.x86_64.json nouveau_icd.x86_64.json)
     venus=$(pick virtio_icd.x86_64.json)
     lvp=$(pick lvp_icd.x86_64.json)
     sw=

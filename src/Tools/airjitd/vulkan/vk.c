@@ -801,6 +801,7 @@ static void choose_drivers(void) {
   static const struct { const char *name; unsigned vendor; } hardware[] = {
     { "radeon_icd.x86_64.json", 0x1002 },
     { "intel_icd.x86_64.json", 0x8086 },
+    { "intel_hasvk_icd.x86_64.json", 0x8086 },
     { "nouveau_icd.x86_64.json", 0x10de },
   };
   static const char software[] = "lvp_icd.x86_64.json";

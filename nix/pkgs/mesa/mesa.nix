@@ -55,6 +55,14 @@
 , withPanfrostDrm ? false
 # gallium nouveau on the nouveau kernel driver through /dev/dri, next to the amdgpu and intel drivers
 , withNouveauDrm ? false
+# NVK next to the other vulkan drivers, after Tristan Ross's arm64 build of it. Its shader compiler is Rust,
+# which needs these four
+, withNvk ? false
+, rustDarwin ? null
+, rust-bindgen ? null
+, rust-cbindgen ? null
+# clang's builtin headers for the unwrapped bindgen, matching its libclang
+, clangResourceDir ? null
 # virgl next to the drm drivers
 , withVirgl ? false
 # virgl through the upstream drm winsys on the virtio_gpu drm node (PDDRMvirtio), as Linux does,
@@ -77,6 +85,27 @@ let
   # /dev/dri drivers: Darwin is a drm system, libdrm comes from PD's /dev/dri build
   drm = withAmdgpuDrm || withMsmDrm || withNouveauDrm || withAsahiDrm || withPanfrostDrm;
   virgl = withVirgl || !drm;
+
+  rustTarget = if targetInfo.mesonCpuFamily == "aarch64" then "aarch64-apple-darwin" else "x86_64-apple-darwin";
+  # rustc links through the cross clang, which needs the same flags as the C link
+  rustLinkArgs = lib.concatMapStringsSep ", " (arg: "'-C', 'link-arg=${arg}'") [
+    "-isysroot" "$DARWIN_SDK_ROOT" "-mmacosx-version-min=26.5" "-fuse-ld=${nativeLd}/bin/ld" "-nostdlib"
+    "-L${libSystem}/usr/lib" "-Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib"
+    "-Wl,-platform_version,macos,26.5,26.5" "-Wl,-fixup_chains" "-lSystem"
+  ];
+  # the crates mesa's subprojects name, for --wrap-mode=nodownload
+  nvkCrates = map ({ name, version, sha256 }: fetchurl {
+    url = "https://crates.io/api/v1/crates/${name}/${version}/download";
+    name = "${name}-${version}.tar.gz";
+    inherit sha256;
+  }) [
+    { name = "paste"; version = "1.0.14"; sha256 = "de3145af08024dea9fa9914f381a17b8fc6034dfb00f3a84013f7ff43f29ed4c"; }
+    { name = "proc-macro2"; version = "1.0.86"; sha256 = "5e719e8df665df0d1c8fbfd238015744736151d4445ec0836b8e628aae103b77"; }
+    { name = "quote"; version = "1.0.35"; sha256 = "291ec9ab5efd934aaf503a6466c5d5251535d108ee747472c3977cc5acc868ef"; }
+    { name = "rustc-hash"; version = "2.1.1"; sha256 = "357703d41365b4b27c590e3ed91eabb1b663f07c4c084095e60cbed4362dff0d"; }
+    { name = "syn"; version = "2.0.87"; sha256 = "25aa4ce346d03a6dcd68dd8b4010bcb74e54e62c90c573f394c46eae99aba32d"; }
+    { name = "unicode-ident"; version = "1.0.12"; sha256 = "3354b9ac3fae1ff6755cb6db53683adb661634f67557942dea4facebec0fee4b"; }
+  ];
 
   depIncludes = lib.optionals withAmdgpuDrm [
     "-I${libelf}/usr/include"
@@ -113,7 +142,7 @@ let
     + lib.optionalString withAmdgpuDrm ":${libelf}/usr/lib/pkgconfig";
 in
 stdenv.mkDerivation rec {
-  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString withAsahiDrm "-asahi"}${lib.optionalString withPanfrostDrm "-panfrost"}${lib.optionalString (withVirgl && drm) "-virgl"}";
+  pname = "puredarwin-mesa${lib.optionalString (!withX11) "-nox"}${lib.optionalString withAmdgpuDrm "-amdgpu"}${lib.optionalString withIntelDrm "-intel"}${lib.optionalString withNouveauDrm "-nouveau"}${lib.optionalString withNvk "-nvk"}${lib.optionalString withMsmDrm "-msm"}${lib.optionalString withAsahiDrm "-asahi"}${lib.optionalString withPanfrostDrm "-panfrost"}${lib.optionalString (withVirgl && drm) "-virgl"}";
   version = "26.1.6";
 
   # archive.mesa3d.org and the rest of freedesktop have been unreachable, so
@@ -129,7 +158,8 @@ stdenv.mkDerivation rec {
   };
 
   nativeBuildInputs = [ meson ninja pkg-config pythonEnv bison flex glslang spirv-tools waylandScanner ]
-    ++ lib.optional (withIntelDrm || withAsahiDrm || withPanfrostDrm) mesaClcTools;
+    ++ lib.optional (withIntelDrm || withAsahiDrm || withPanfrostDrm || withNvk) mesaClcTools
+    ++ lib.optionals withNvk [ rustDarwin rust-bindgen rust-cbindgen ];
   buildInputs = [ zlib expat ];
 
   postPatch = ''
@@ -146,6 +176,10 @@ stdenv.mkDerivation rec {
     substituteInPlace src/freedreno/vulkan/tu_image.cc \
       --replace-fail '#if DETECT_OS_LINUX || DETECT_OS_BSD' '#if DETECT_OS_LINUX || DETECT_OS_BSD || DETECT_OS_APPLE'
     ''}
+  '' + lib.optionalString withNouveauDrm ''
+    # turing and newer stay on the nouveau GL driver, NOUVEAU_USE_ZINK=1 takes zink on NVK instead
+    substituteInPlace src/loader/loader.c \
+      --replace-fail 'r.value >= 0x160)' 'r.value >= 0x1a0)'
   '' + lib.optionalString withAsahiDrm ''
     # As with RADV, Honeykrisp dispatch tables use optional weak entrypoints.
     substituteInPlace src/asahi/vulkan/meson.build \
@@ -311,6 +345,18 @@ stdenv.mkDerivation rec {
     substituteInPlace src/amd/vulkan/meson.build \
       --replace-fail "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args," \
                      "ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, vulkan_icd_link_args, '-Wl,-undefined,dynamic_lookup',"
+    '' + lib.optionalString withNvk ''
+    substituteInPlace src/nouveau/vulkan/meson.build \
+      --replace-fail 'link_args: [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections],' \
+                     "link_args: [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, '-Wl,-undefined,dynamic_lookup'],"
+    # major and minor come with sys/types.h
+    substituteInPlace src/nouveau/vulkan/nvk_physical_device.c \
+      --replace-fail '#include <sys/sysmacros.h>' '#include <sys/types.h>'
+    substituteInPlace src/nouveau/vulkan/nvk_instance.c \
+      --replace-fail 'if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)' \
+                     'if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))'
+    mkdir -p subprojects/packagecache
+    ${lib.concatMapStrings (crate: "cp ${crate} subprojects/packagecache/${crate.name}\n    ") nvkCrates}
     '' + lib.optionalString withIntelDrm ''
     # Implement util/futex on Darwin using XNU __ulock_wait / __ulock_wake for ANV
     substituteInPlace src/util/futex.h \
@@ -365,6 +411,13 @@ open(p, "w").write(s.replace("#elif defined(_WIN32)", darwin, 1))
     substituteInPlace meson.build \
       --replace-fail "elif with_intel_vk or with_intel_hasvk" \
                      "elif (with_intel_vk or with_intel_hasvk) and host_machine.system() != 'darwin'"
+    # the same two changes for hasvk, the driver for haswell and broadwell
+    substituteInPlace src/intel/vulkan_hasvk/anv_device.c \
+      --replace-fail "if (build_id_len < BUILD_ID_EXPECTED_HASH_LENGTH)" \
+                     "if (build_id_len < (DETECT_OS_APPLE ? 16 : BUILD_ID_EXPECTED_HASH_LENGTH))"
+    substituteInPlace src/intel/vulkan_hasvk/meson.build \
+      --replace-fail "link_args : [vulkan_icd_link_args, ld_args_build_id," \
+                     "link_args : [vulkan_icd_link_args, '-Wl,-undefined,dynamic_lookup', ld_args_build_id,"
     substituteInPlace src/intel/vulkan/meson.build \
       --replace-fail "link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections]," \
                      "link_args : [vulkan_icd_link_args, ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, '-Wl,-undefined,dynamic_lookup'],"
@@ -572,6 +625,27 @@ EOF
     export DARWIN_SDK_ROOT="${appleSdk}/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     export PKG_CONFIG_PATH="${lib.getDev zlib}/lib/pkgconfig:${lib.getDev expat}/lib/pkgconfig:${xPkgConfigPath}${lib.optionalString (libva != null) ":${libva}/usr/lib/pkgconfig"}"
     export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH"
+  '' + lib.optionalString withNvk ''
+    # rustc rejects a repeated -l that has link modifiers, and meson repeats static deps like zlib
+    cat > rustc-darwin <<'EOF'
+    #!${stdenv.shell}
+    seen=" "
+    args=()
+    for arg in "$@"; do
+      case "$arg" in
+        -l*)
+          case "$seen" in *" $arg "*) continue ;; esac
+          seen="$seen$arg "
+          ;;
+      esac
+      args+=("$arg")
+    done
+    exec ${rustDarwin}/bin/rustc "''${args[@]}"
+    EOF
+    chmod +x rustc-darwin
+    # meson gives bindgen only the defines. bindgen is unwrapped, so it sees no build machine headers
+    export BINDGEN_EXTRA_CLANG_ARGS="--target=${rustTarget} -mmacosx-version-min=26.5 -isysroot $DARWIN_SDK_ROOT -resource-dir=${clangResourceDir} -I${libSystem}/usr/include ${lib.concatStringsSep " " depIncludes}"
+  '' + ''
     # meson asks for wayland-scanner as a native dependency, so it resolves
     # through the build machine's pkg-config rather than the cross one above.
     export PKG_CONFIG_PATH_FOR_BUILD="${waylandScanner}/lib/pkgconfig"
@@ -587,7 +661,7 @@ ar = '${darwinCrossToolchain}/bin/${targetTriple}-ar'
 strip = '${darwinCrossToolchain}/bin/${targetTriple}-strip'
 pkg-config = '${pkg-config}/bin/pkg-config'
 install_name_tool = '${darwinCrossToolchain}/bin/${targetTriple}-install_name_tool'
-llvm-config = '${llvm}/usr/bin/llvm-config'
+llvm-config = '${llvm}/usr/bin/llvm-config'${lib.optionalString withNvk "\nrust = ['$PWD/rustc-darwin', '--target', '${rustTarget}', ${rustLinkArgs}]"}
 
 [built-in options]
 c_args = [${lib.optionalString withAsahiDrm "'-I$PWD/compat', '-include', '$PWD/compat/asahi-darwin.h', "}'-isysroot', '$DARWIN_SDK_ROOT', '-mmacosx-version-min=26.5', '-Qunused-arguments', '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-fno-stack-protector', '-I${libSystem}/usr/include', ${lib.concatMapStringsSep ", " (s: "'${s}'") depIncludes}]
@@ -622,10 +696,11 @@ EOF
       --buildtype=release \
       -Ddefault_library=shared \
       -Dgallium-drivers=${if withAsahiDrm then "llvmpipe,softpipe,asahi,zink" else if withPanfrostDrm then "llvmpipe,softpipe,panfrost" else if withMsmDrm then "llvmpipe,softpipe,freedreno" else if withNouveauDrm && !withAmdgpuDrm then "llvmpipe,softpipe,nouveau" else if withAmdgpuDrm then "llvmpipe,softpipe,radeonsi,r600,zink${lib.optionalString withIntelDrm ",crocus,iris"}${lib.optionalString withNouveauDrm ",nouveau"}${lib.optionalString withVirgl ",virgl"}" else "llvmpipe,softpipe,virgl,zink"} \
-      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd${lib.optionalString withIntelDrm ",intel"}" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
+      -Dvulkan-drivers=${if withAmdgpuDrm then "swrast,amd${lib.optionalString withIntelDrm ",intel,intel_hasvk"}${lib.optionalString withNvk ",nouveau"}" else if withAsahiDrm then "swrast,asahi" else if withMsmDrm then "swrast,freedreno" else "swrast"} \
       ${lib.optionalString withMsmDrm "-Dfreedreno-kmds=msm"} \
       ${lib.optionalString withAmdgpuDrm "-Damd-use-llvm=false"} \
-      ${lib.optionalString (withIntelDrm || withAsahiDrm || withPanfrostDrm) "-Dmesa-clc=system"} \
+      ${lib.optionalString (withIntelDrm || withAsahiDrm || withPanfrostDrm || withNvk) "-Dmesa-clc=system"} \
+      ${lib.optionalString withNvk "--wrap-mode=nodownload"} \
       ${lib.optionalString (withAsahiDrm || withPanfrostDrm) "-Dprecomp-compiler=system --wrap-mode=nodownload"} \
       -Dplatforms=${if withX11 then "x11,wayland" else "wayland"} \
       -Dopengl=true \

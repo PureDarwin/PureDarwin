@@ -173,6 +173,11 @@
   mesaGpu = self.mesaAmdgpu.override {
               withIntelDrm = true;
               withNouveauDrm = true;
+              withNvk = true;
+              rustDarwin = self.ladybird-rust;
+              rust-bindgen = pkgs.rust-bindgen-unwrapped;
+              inherit (pkgs) rust-cbindgen;
+              clangResourceDir = "${pkgs.clang}/resource-root";
               withVirgl = true;
               virglDrm = true;
               mesaClcTools = pkgs.mesa.cross_tools;
