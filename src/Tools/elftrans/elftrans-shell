@@ -32,13 +32,35 @@ if [ "$uid" = 0 ]; then
 else
 	USER=$(id -un) HOME=/home/$(id -un)
 fi
+# where elftrans puts the runtime folder. systemd makes this one at a login, and containers look for the way there
+run=$root/run/user/$uid
+[ -d "$run" ] || $([ "$uid" = 0 ] || echo sudo -n) sh -c 'mkdir -p "$1" && chown "$2" "$1" && chmod 700 "$1"' \
+	sh "$run" "$uid" 2>/dev/null
 shell=/bin/bash
 [ -e "$root/usr/bin/bash" ] || [ -e "$root/bin/bash" ] || shell=/bin/sh
 [ $# -gt 0 ] || set -- "$shell" -l
+
+# one session bus for the whole login, at the place systemd would have it. Only for programs with a desktop to talk to
+start='
+cd 2>/dev/null
+bus=$XDG_RUNTIME_DIR/bus pid=
+if [ -n "$DISPLAY" ] && [ "$USER" != root ] && [ -x /usr/bin/dbus-daemon ]; then
+	{ read -r pid <"$bus.pid"; } 2>/dev/null
+	if [ ! -S "$bus" ] || ! kill -0 "${pid:-none}" 2>/dev/null; then
+		(
+			setsid dbus-daemon --session --address="unix:path=$bus" --nofork --nopidfile >/dev/null 2>&1 </dev/null &
+			echo $! >"$bus.pid"
+		)
+		i=0
+		while [ ! -S "$bus" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+	fi
+	[ ! -S "$bus" ] || export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+fi
+exec "$@"'
 
 # nothing of this system's own settings, they name programs and folders Linux doesn't have
 exec env -i USER="$USER" LOGNAME="$USER" HOME="$HOME" SHELL="$shell" TERM="${TERM:-dumb}" LANG=C.UTF-8 \
 	PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
 	${DISPLAY:+DISPLAY="$DISPLAY"} ${COLORTERM:+COLORTERM="$COLORTERM"} \
 	XDG_RUNTIME_DIR="/var/run/user/$uid" ELFTRANS_CACHE_DIR="$root/var/cache/elftrans" \
-	/usr/bin/elftrans --root "$root" /bin/sh -c 'cd 2>/dev/null; exec "$@"' sh "$@"
+	/usr/bin/elftrans --root "$root" /bin/sh -c "$start" sh "$@"

@@ -113,7 +113,17 @@ shell="elftrans-shell"
 [ -n "$default" ] && [ "$(readlink /var/linux/default)" = "$distro" ] || shell="elftrans-shell -r $root"
 if [ -n "$graphics" ]; then
 	echo "Installing the graphics drivers"
-	elftrans-shell -r "$root" -s sh -c 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libegl1 libgl1' ||
+	# for 32-bit programs too, which Steam is. dbus-x11 starts the session bus a program asks for, xwayland is what
+	# the window server uses while our own has no DRI3
+	elftrans-shell -r "$root" -s sh -c '
+		export DEBIAN_FRONTEND=noninteractive
+		both="mesa-vulkan-drivers libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libegl1 libgl1"
+		all="$both dbus-x11 xwayland"
+		if [ "$(dpkg --print-architecture)" = amd64 ]; then
+			dpkg --add-architecture i386
+			for p in $both; do all="$all $p:i386"; done
+		fi
+		apt-get update && apt-get install -y --no-install-recommends $all && apt-get clean' ||
 		die "the system is ready, but the graphics drivers did not install"
 fi
 echo "Ready. $shell opens a shell in it, $shell -s one as root."
