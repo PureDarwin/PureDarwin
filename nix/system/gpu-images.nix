@@ -374,7 +374,10 @@ let
   '';
   imageNvidiaBuild = imageGpuBuild.override (old: {
     kc = kcNvidiaBuild;
-    extraPackages = builtins.filter (p: p != gpuAuxFiles) old.extraPackages
+    # with X11 programs, as image-wayland has them
+    extraPackages = map (p: if p == pd.x86_64.neuswc then pd.x86_64.neuswcXwayland else p)
+        (builtins.filter (p: p != gpuAuxFiles) old.extraPackages)
+      ++ (with pd.x86_64; [ xwayland libxcvt libxshmfence ])
       ++ [ nvidiaAuxFiles elftransBuild nvidia580 nvidiaLinuxRoot pdnvprobeBuild ]
       # pd-selftest and the Python it runs on, which the wayland-minimal base leaves out
       ++ [ pd.x86_64.python pd.x86_64."pd-selftest" ];
