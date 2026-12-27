@@ -147,7 +147,7 @@ diff --git a/drivers/gpu/drm/nouveau/nouveau_sched.c b/drivers/gpu/drm/nouveau/n
 index 4412f27..097c4e5 100644
 --- a/drivers/gpu/drm/nouveau/nouveau_sched.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_sched.c
-@@ -408,8 +408,12 @@ nouveau_sched_init(struct nouveau_sched *sched, struct nouveau_drm *drm,
+@@ -408,8 +408,14 @@ nouveau_sched_init(struct nouveau_sched *sched, struct nouveau_drm *drm,
  	int ret;
  
  	if (!wq) {
@@ -155,7 +155,9 @@ index 4412f27..097c4e5 100644
  		wq = alloc_workqueue("nouveau_sched_wq_%d", 0, WQ_MAX_ACTIVE,
  				     current->pid);
 +#else
-+		wq = alloc_workqueue("nouveau_sched_wq", 0, WQ_MAX_ACTIVE);
++		// one of these per open of the device, and each is real threads here. run_job and
++		// free_job have to run side by side, so two
++		wq = alloc_workqueue("nouveau_sched_wq", 0, 2);
 +#endif
  		if (!wq)
  			return -ENOMEM;

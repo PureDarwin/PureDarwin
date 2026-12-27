@@ -115,7 +115,8 @@ static inline bool tegra_dev_iommu_get_stream_id(struct device *dev, u32 *sid) {
 #define MODULE_DEVICE_TABLE(_bus, _table)
 #endif
 
-#define WQ_MAX_ACTIVE	512
+// linuxkpi starts this many threads per queue where linux only caps a shared pool, 0 is one per cpu
+#define WQ_MAX_ACTIVE	0
 #define unrcu_pointer(p)	(p)
 
 static inline int pm_runtime_get(struct device *dev) { return 1; }
