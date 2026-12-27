@@ -1388,8 +1388,15 @@ sys_pipe(GuestRegs *r)
 static long
 sys_gettimeofday(GuestRegs *r)
 {
-    return gettimeofday((struct timeval *)(uintptr_t)SYS_ARG0(r), NULL) ?
-        -linux_error(errno) : 0;
+    // Linux's microseconds are 8 bytes, Darwin's are 4 and leave the rest of the program's struct as it was
+    int64_t *out = (int64_t *)(uintptr_t)SYS_ARG0(r);
+    int32_t *zone = (int32_t *)(uintptr_t)SYS_ARG1(r);
+    struct timeval now;
+
+    if (gettimeofday(&now, NULL)) return -linux_error(errno);
+    if (out) out[0] = now.tv_sec, out[1] = now.tv_usec;
+    if (zone) zone[0] = zone[1] = 0;
+    return 0;
 }
 
 
