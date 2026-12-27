@@ -16,6 +16,7 @@ private:
     UInt8                 _packetByte;     /* bytes of _packet filled so far */
     UInt8                 _packetLength;   /* 3, or 4 once the wheel is on */
     UInt8                 _lastButtons;
+    bool                  _badPacketLogged;
 
     bool  sendCommand(UInt8 command);
     bool  setSampleRate(UInt8 rate);
