@@ -991,7 +991,8 @@ gc_reset_tabs(void)
 		return;
 	}
 
-	for (i = 0; i < vinfo.v_columns; i++) {
+	// PD: the table keeps its old size when the screen grows, until gc_enable allocates a new one
+	for (i = 0; i < gc_buffer_columns; i++) {
 		gc_buffer_tab_stops[i] = ((i % 8) == 0);
 	}
 }
@@ -999,7 +1000,7 @@ gc_reset_tabs(void)
 static void
 gc_set_tab_stop(unsigned int column, boolean_t enabled)
 {
-	if (gc_buffer_tab_stops && (column < vinfo.v_columns)) {
+	if (gc_buffer_tab_stops && (column < gc_buffer_columns)) {
 		gc_buffer_tab_stops[column] = enabled;
 	}
 }
@@ -1007,14 +1008,13 @@ gc_set_tab_stop(unsigned int column, boolean_t enabled)
 static boolean_t
 gc_is_tab_stop(unsigned int column)
 {
-	if (gc_buffer_tab_stops == NULL) {
-		return (column % 8) == 0;
-	}
-	if (column < vinfo.v_columns) {
-		return gc_buffer_tab_stops[column];
-	} else {
+	if (column >= vinfo.v_columns) {
 		return FALSE;
 	}
+	if (gc_buffer_tab_stops == NULL || column >= gc_buffer_columns) {
+		return (column % 8) == 0;
+	}
+	return gc_buffer_tab_stops[column];
 }
 
 static void
