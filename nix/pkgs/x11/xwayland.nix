@@ -60,6 +60,9 @@ stdenv.mkDerivation {
   version = xwayland.version;
   src = xwayland.src;
 
+  # a game that warps the pointer back every frame keeps it, also at a low frame rate
+  patches = [ ./xwayland-keep-warped-pointer.patch ];
+
   nativeBuildInputs = [ meson ninja pkg-config python3 waylandScanner ];
   buildInputs = deps;
 

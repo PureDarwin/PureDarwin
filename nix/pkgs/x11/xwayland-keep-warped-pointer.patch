@@ -1,0 +1,116 @@
+--- a/hw/xwayland/xwayland-cursor.c
++++ b/hw/xwayland/xwayland-cursor.c
+@@ -92,6 +92,8 @@
+     xorg_list_for_each_entry(xwl_seat, &xwl_screen->seat_list, link) {
+         if (cursor == xwl_seat->x_cursor)
+             xwl_seat->x_cursor = NULL;
++        if (cursor == xwl_seat->pending_x_cursor)
++            xwl_seat->pending_x_cursor = NULL;
+     }
+ 
+     return TRUE;
+@@ -296,6 +298,10 @@
+ static void
+ xwl_seat_update_cursor_visibility(struct xwl_seat *xwl_seat)
+ {
++    /* Leave it pending, the next motion or warp settles it */
++    if (xwl_seat->pending_x_cursor && xwl_seat_holds_warped_pointer(xwl_seat))
++        return;
++
+     xwl_seat->x_cursor = xwl_seat->pending_x_cursor;
+     xwl_seat_cursor_visibility_changed(xwl_seat);
+     xwl_seat_update_all_cursors(xwl_seat);
+@@ -375,6 +381,14 @@
+     if (xwl_seat == NULL)
+         return;
+ 
++    if (xwl_seat->pending_x_cursor && xwl_seat_keeps_warping(xwl_seat)) {
++        /* This may be the way back into the window, whose own cursor is only
++         * set after the move
++         */
++        xwl_set_cursor_delayed(xwl_seat, xwl_seat->pending_x_cursor);
++        return;
++    }
++
+     xwl_set_cursor_free_timer(xwl_seat);
+ 
+     if (xwl_seat->pending_x_cursor)
+--- a/hw/xwayland/xwayland-input.c
++++ b/hw/xwayland/xwayland-input.c
+@@ -3361,9 +3361,45 @@
+                                          xwl_window,
+                                          sprite,
+                                          x, y);
++    warp_emulator->last_warp = GetTimeInMillis();
+     xwl_pointer_warp_emulator_set_fake_pos(warp_emulator, x, y);
+ }
+ 
++/* A client that keeps warping the pointer back wants to hold it. At a low frame
++ * rate a quick move passes the edge of the window between two warps, that alone
++ * must not end the lock or show the cursor of what is next to the window.
++ */
++#define POINTER_WARP_HOLD_MS 500
++
++Bool
++xwl_seat_keeps_warping(struct xwl_seat *xwl_seat)
++{
++    struct xwl_pointer_warp_emulator *warp_emulator =
++        xwl_seat->pointer_warp_emulator;
++
++    return warp_emulator && warp_emulator->locked_pointer &&
++           GetTimeInMillis() - warp_emulator->last_warp < POINTER_WARP_HOLD_MS;
++}
++
++/* The pointer is past the edge of the window, but will be warped back */
++Bool
++xwl_seat_holds_warped_pointer(struct xwl_seat *xwl_seat)
++{
++    WindowPtr window;
++    int x, y;
++
++    if (!xwl_seat_keeps_warping(xwl_seat))
++        return FALSE;
++
++    window = xwl_seat->pointer_warp_emulator->locked_window->toplevel;
++    miPointerGetPosition(xwl_seat->pointer, &x, &y);
++
++    return x < window->drawable.x ||
++           y < window->drawable.y ||
++           x >= (window->drawable.x + window->drawable.width) ||
++           y >= (window->drawable.y + window->drawable.height);
++}
++
+ static void
+ xwl_pointer_warp_emulator_handle_motion(struct xwl_pointer_warp_emulator *warp_emulator,
+                                         double dx,
+@@ -3386,6 +3422,9 @@
+     window = xwl_seat->focus_window->toplevel;
+     miPointerGetPosition(xwl_seat->pointer, &x, &y);
+ 
++    if (xwl_seat_holds_warped_pointer(xwl_seat))
++        return;
++
+     if (xwl_pointer_warp_emulator_is_locked(warp_emulator) &&
+         xwl_seat->cursor_confinement_window != warp_emulator->locked_window &&
+         (x < window->drawable.x ||
+--- a/hw/xwayland/xwayland-input.h
++++ b/hw/xwayland/xwayland-input.h
+@@ -44,6 +44,7 @@
+     struct xwl_seat *xwl_seat;
+     struct xwl_window *locked_window;
+     struct zwp_locked_pointer_v1 *locked_pointer;
++    CARD32 last_warp;
+ };
+ 
+ struct xwl_cursor {
+@@ -197,6 +198,10 @@
+ 
+ void xwl_seat_clear_touch(struct xwl_seat *xwl_seat, struct xwl_window *xwl_window);
+ 
++Bool xwl_seat_keeps_warping(struct xwl_seat *xwl_seat);
++
++Bool xwl_seat_holds_warped_pointer(struct xwl_seat *xwl_seat);
++
+ void xwl_seat_emulate_pointer_warp(struct xwl_seat *xwl_seat,
+                                    struct xwl_window *xwl_window,
+                                    SpritePtr sprite,
