@@ -52,6 +52,9 @@ let
       /src/Frameworks/CoreAudio/CoreAudio.exports
       /src/Frameworks/AudioToolbox/AudioToolbox.exports
       /src/Libraries/libDER/include
+      /src/Kernel/Extensions/Filesystems/hfs/core/hfs_format.h
+      /src/Kernel/Extensions/Filesystems/hfs/core/hfs_mount.h
+      /src/Kernel/Extensions/Filesystems/hfs/core/hfs_unistr.h
       /src/Kernel/Extensions/Storage/IOStorageFamily/include/IOKit/storage
       /src/Kernel/Extensions/Storage/IOCDStorageFamily/include/IOKit/storage
       /src/Kernel/Extensions/Storage/IODVDStorageFamily/include/IOKit/storage
@@ -61,6 +64,8 @@ let
       /src/Kernel/Extensions/Graphics/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h
       /src/Libraries/IOKit/iokituser/include/IOKit
       /src/Libraries/XPC/libinfo/aliasdb.h
+      /src/Libraries/XPC/libinfo/membership.subproj/membership.h
+      /src/Libraries/XPC/libinfo/membership.subproj/ntsid.h
       /src/Libraries/XPC/libinfo/printerdb.h
       /src/Libraries/XPC/libxpc/include
       /src/Libraries/XPC/notify/notify_keys.h
@@ -91,6 +96,8 @@ let
       /src/Libraries/libdarwin/pd-compat-include/mach-o/getsect.h
       /src/Libraries/libdarwin/pd-compat-include/mach-o/ldsyms.h
       /src/Libraries/libresolv
+      /src/Libraries/libunwind/include
+      /src/Libraries/mDNSResponder/mDNSShared/dns_sd.h
       /src/Libraries/objc4/runtime
       /src/Libraries/syslog/libsystem_asl.tproj/include
       /tools/cctools/include/mach-o
@@ -254,6 +261,17 @@ let
     # Reconstructed; see the headers for where the layouts came from.
     [ "${root}/src/Libraries/XPC/libinfo/aliasdb.h" "usr/include/aliasdb.h" ]
     [ "${root}/src/Libraries/XPC/libinfo/printerdb.h" "usr/include/printerdb.h" ]
+    # libSystem exports what these declare, membership.h includes <ntsid.h>
+    [ "${root}/src/Libraries/XPC/libinfo/membership.subproj/membership.h" "usr/include/membership.h" ]
+    [ "${root}/src/Libraries/XPC/libinfo/membership.subproj/ntsid.h" "usr/include/ntsid.h" ]
+    [ "${root}/src/Libraries/mDNSResponder/mDNSShared/dns_sd.h" "usr/include/dns_sd.h" ]
+    [ "${root}/src/Libraries/libunwind/include/libunwind.h" "usr/include/libunwind.h" ]
+    [ "${root}/src/Libraries/libunwind/include/__libunwind_config.h" "usr/include/__libunwind_config.h" ]
+    [ "${root}/src/Libraries/libunwind/include/mach-o/compact_unwind_encoding.h" "usr/include/mach-o/compact_unwind_encoding.h" ]
+    # the on-disk format, for tools that read a volume themselves
+    [ "${root}/src/Kernel/Extensions/Filesystems/hfs/core/hfs_format.h" "usr/include/hfs/hfs_format.h" ]
+    [ "${root}/src/Kernel/Extensions/Filesystems/hfs/core/hfs_mount.h" "usr/include/hfs/hfs_mount.h" ]
+    [ "${root}/src/Kernel/Extensions/Filesystems/hfs/core/hfs_unistr.h" "usr/include/hfs/hfs_unistr.h" ]
     # libdispatch's userspace BlocksRuntime, not xnu's libkern copy.
     [ "${root}/src/Libraries/libSystem/libdispatch/src/BlocksRuntime/Block.h" "usr/include/Block.h" ]
     [ "${root}/src/Libraries/libSystem/libdispatch/src/BlocksRuntime/Block_private.h" "usr/include/Block_private.h" ]
