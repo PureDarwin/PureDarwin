@@ -5,6 +5,7 @@
 
 #import <AppKit/AppKit.h>
 #import "LoginStyle.h"
+#import "BrightnessKeeper.h"
 #include "pdaccounts.h"
 #include "fp_client.h"
 #include <SystemConfiguration/SCDynamicStoreSetSpecificPrivate.h>
@@ -1469,6 +1470,7 @@ static void tellKernelWhoIsHere(NSString *account, uid_t uid)
     tellKernelWhoIsHere(nil, 0);
     [self watchUsers];
     [self watchPowerRequests];
+    keepBrightness();
     _fpCancel[0] = _fpCancel[1] = -1;
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];
     [self endLeftoverSession];

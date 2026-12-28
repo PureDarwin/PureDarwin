@@ -6,6 +6,7 @@
 
 , src ? ../../../src/Userspace/Argon/loginwindow
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
+, panelSrc ? ../../../src/Userspace/CLI/System/brightness
 , fingerprint ? ../../../src/Userspace/Daemons/fingerprintd
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
@@ -42,6 +43,12 @@ stdenv.mkDerivation {
       -Wl,-platform_version,macos,26.5,26.5"
 
     mkdir -p objs
+    # the built-in screen's level, as the brightness command has it
+    cp ${panelSrc}/pdpanel.c ${panelSrc}/pdpanel.h .
+    $cc $common -Wall -Wno-deprecated-declarations $incs -c pdpanel.c -o objs/pdpanel.o
+    for f in BrightnessKeeper; do
+      $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c $f.m -o objs/$f.o
+    done
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c main.m -o objs/main.o
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c LoginStyle.m -o objs/LoginStyle.o
     $cc $common -Wall $incs -c pdaccounts.c -o objs/pdaccounts.o
@@ -50,7 +57,7 @@ stdenv.mkDerivation {
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c SecurityAgent.m -o objs/SecurityAgent.o
     $cc $common -Wall $incs -c ${fingerprint}/fp_client.c -o objs/fp_client.o
 
-    $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o \
+    $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o objs/BrightnessKeeper.o objs/pdpanel.o \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -framework IOKit -framework SystemConfiguration -lCoreFoundation -lobjc -lSystem -o loginwindow
     $cc $link objs/pdauthd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
