@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // the physical pages behind a gem mmap offset for /dev/dri, mapped once at mmap time
 // vram in the cpu visible window (BAR 0), gtt as its ttm pages
+#include <linux/dma-resv.h>
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -100,6 +101,9 @@ pd_amdgpu_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pro
 		amdgpu_bo_unreserve(abo);
 		goto out;
 	}
+	// new vram is cleared and moved buffers are copied by the gpu, what the cpu wrote before that is done would be
+	// lost. linux waits in its fault handler, here the pages are handed out once
+	dma_resv_wait_timeout(abo->tbo.base.resv, DMA_RESV_USAGE_KERNEL, false, MAX_SCHEDULE_TIMEOUT);
 
 	if (abo->tbo.resource->mem_type == TTM_PL_VRAM) {
 		struct amdgpu_res_cursor cursor;
