@@ -9,6 +9,7 @@ use warnings;
 use File::Find;
 use File::Temp qw(tempfile);
 use File::Basename qw(dirname);
+use Digest::SHA qw(sha1 sha256);
 
 my $root = shift @ARGV or die "usage: strip-store-paths.pl <root>\n";
 
@@ -40,6 +41,50 @@ sub replace_file {
     rename($tmp, $path) or die "$path: $!\n";
 }
 
+# the page hashes of an ad hoc signature, made anew after a change to the pages. The kernel kills a program that
+# asks for valid pages, Chrome does, when one of its libraries has a page that no longer matches
+sub rehash_slice {
+    my ($data, $base) = @_;
+    my $magic = unpack('V', substr($$data, $base, 4));
+    my $pos = $base + ($magic == 0xfeedfacf ? 32 : $magic == 0xfeedface ? 28 : return);
+    my $count = unpack('V', substr($$data, $base + 16, 4));
+    for (1 .. $count) {
+        my ($cmd, $cmdsize, $sigoff) = unpack('V3', substr($$data, $pos, 12));
+        $pos += $cmdsize;
+        next unless $cmd == 0x1d;    # LC_CODE_SIGNATURE
+        my $sig = $base + $sigoff;
+        my ($super, undef, $blobs) = unpack('N3', substr($$data, $sig, 12));
+        return unless $super == 0xfade0cc0;
+        for my $i (0 .. $blobs - 1) {
+            my $cd = $sig + unpack('N', substr($$data, $sig + 16 + 8 * $i, 4));
+            next unless unpack('N', substr($$data, $cd, 4)) == 0xfade0c02;    # a code directory
+            my ($hashes, $slots, $limit) = (unpack('N9', substr($$data, $cd, 36)))[4, 7, 8];
+            my ($size, $type, undef, $shift) = unpack('C4', substr($$data, $cd + 36, 4));
+            my $digest = $type == 1 ? \&sha1 : $type == 2 || $type == 3 ? \&sha256 : die "hash type $type\n";
+            my $page = 1 << $shift;
+            for my $slot (0 .. $slots - 1) {
+                my $start = $slot * $page;
+                my $length = $limit - $start < $page ? $limit - $start : $page;
+                my $hash = $digest->(substr($$data, $base + $start, $length));
+                substr($$data, $cd + $hashes + $slot * $size, $size) = substr($hash, 0, $size);
+            }
+        }
+        return;
+    }
+}
+
+sub rehash {
+    my ($data) = @_;
+    return if length($$data) < 32;
+    my ($magic, $count) = unpack('N2', substr($$data, 0, 8));
+    # a java class shares the universal magic, its version is far above any number of slices
+    if ($magic == 0xcafebabe && $count <= 8) {
+        rehash_slice($data, unpack('N', substr($$data, 16 + 20 * $_, 4))) for 0 .. $count - 1;
+    } else {
+        rehash_slice($data, 0);
+    }
+}
+
 # header scripts carry build-host shebangs from patchShebangs, which would pull linux bash into /nix/store
 for my $path (files_under("$root/usr/include")) {
     my $data = slurp($path);
@@ -62,5 +107,7 @@ for my $path (@files) {
     for my $hash (@hashes) {
         $changed += $data =~ s/\Q$hash\E/$blank/g if index($data, $hash) >= 0;
     }
-    replace_file($path, $data) if $changed;
+    next unless $changed;
+    rehash(\$data);
+    replace_file($path, $data);
 }
