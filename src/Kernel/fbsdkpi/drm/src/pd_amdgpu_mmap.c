@@ -17,6 +17,9 @@
 
 #include "../../pd_dri_cdev.h"
 
+// gmc_v12_0.c sets it when the cpu does not reach the whole vram of an rdna 4 card, PDDRMDevice reads it
+bool pd_amdgpu_small_bar;
+
 void pd_drm_mmap_add(const char *name, int (*fn)(struct linux_file *filp, off_t offset,
     size_t size, int prot, uint64_t *pages, unsigned int *wimg, void (**release)(void *),
     void **release_arg));

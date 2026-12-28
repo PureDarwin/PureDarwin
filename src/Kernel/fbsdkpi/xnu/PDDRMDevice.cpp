@@ -69,9 +69,14 @@ OSDefineMetaClassAndStructors(PDFBSD_CLASS, IOService);
 // an unclean stop leaves the PSP ring behind and the next create fails, so destroy rings
 // through MP0 C2PMSG_64 first. False when the PSP does not answer, then the gpu is left alone.
 #ifdef PDDRM_AMD_PSP
+// set by gmc_v12_0.c when the firmware left an rdna 4 card with a pci bar smaller than its vram
+extern "C" bool pd_amdgpu_small_bar;
+
 static bool
 pd_amd_psp_ready(IOPCIDevice *pci)
 {
+	// the driver itself polls MP0 C2PMSG_33 at 0x16061 on every gpu before it has read the ip discovery table
+	// (mmMP0_SMN_C2PMSG_33 in amdgpu_discovery.c), and that message is 0x61 into MP0 up to PSP 14
 	const IOByteCount mp0 = 0x16000 * 4;
 	const IOByteCount msg64 = mp0 + 0x80 * 4, msg81 = mp0 + 0x91 * 4;
 	IOMemoryMap *map = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5,
@@ -298,7 +303,13 @@ PDFBSD_CLASS::attachLinux(void)
 		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": the linux driver did not attach\n");
 		const char *last = pd_driver_last_error();
 		bool bios = strnstr(last, "bios", 224) != NULL || strnstr(last, "BIOS", 224) != NULL;
-		pd_drm_note_status(fPCI, bios ? "VBIOS read failed" : "probe failed");
+		const char *why = bios ? "VBIOS read failed" : "probe failed";
+#ifdef PDDRM_AMD_PSP
+		if (pd_amdgpu_small_bar)
+			why = "probe failed, turn on Above 4G Decoding and Resizable BAR in the firmware setup";
+#endif
+		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": %s\n", why);
+		pd_drm_note_status(fPCI, why);
 		fPCI->close(this);
 		return false;
 	}

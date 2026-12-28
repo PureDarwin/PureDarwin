@@ -104,6 +104,7 @@ let
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-pd.patch}
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-i915-pd.patch}
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-radeon-pd.patch}
+    patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-rdna4-pd.patch}
     cp ${amdDcn401Registers}/dcn_4_1_0_sh_mask.h drivers/gpu/drm/amd/include/asic_reg/dcn/
     r=drivers/gpu/drm/radeon
     rm -f $r/radeon_freebsd.c $r/radeon_trace_freebsd.h $r/*_reg_safe.h

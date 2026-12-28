@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // IP blocks amdgpu's tables name that are left out (vkms, RDNA4 VCN 5 and JPEG 5 with a GPL header)
-// each declines in early_init, so a GPU that needs one fails to initialise cleanly
+// each declines in early_init, so a GPU that needs one fails to initialise cleanly. The discovery code counts
+// VCN 5 and JPEG 5 as harvested (drm-kmod-rdna4-pd.patch), so the cards with them start without video
 #include "amdgpu.h"
 #include "amdgpu_vkms.h"
 #include "vcn_v5_0_0.h"

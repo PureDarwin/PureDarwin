@@ -1,0 +1,43 @@
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
+@@ -1488,6 +1488,18 @@
+ 
+ 	amdgpu_discovery_harvest_config_quirk(adev);
+ 
++#ifdef __PUREDARWIN__
++	// pd builds no vcn 5 and jpeg 5, so every instance counts as harvested and the driver runs without them
++	if (IP_VERSION_MAJ(amdgpu_ip_version(adev, UVD_HWIP, 0)) == 5) {
++		adev->vcn.harvest_config = (1U << adev->vcn.num_vcn_inst) - 1;
++		adev->vcn.inst_mask = 0;
++		adev->jpeg.harvest_config = adev->vcn.harvest_config;
++		adev->jpeg.inst_mask = 0;
++		vcn_harvest_count = adev->vcn.num_vcn_inst;
++		dev_info(adev->dev, "video decoding and encoding are not built for this gpu\n");
++	}
++#endif
++
+ 	if (vcn_harvest_count == adev->vcn.num_vcn_inst) {
+ 		adev->harvest_ip_mask |= AMD_HARVEST_IP_VCN_MASK;
+ 		adev->harvest_ip_mask |= AMD_HARVEST_IP_JPEG_MASK;
+diff --git a/drivers/gpu/drm/amd/amdgpu/gmc_v12_0.c b/drivers/gpu/drm/amd/amdgpu/gmc_v12_0.c
+--- a/drivers/gpu/drm/amd/amdgpu/gmc_v12_0.c
++++ b/drivers/gpu/drm/amd/amdgpu/gmc_v12_0.c
+@@ -693,6 +693,17 @@
+ #endif
+ 	/* In case the PCI BAR is larger than the actual amount of vram */
+ 	adev->gmc.visible_vram_size = adev->gmc.aper_size;
++#ifdef __PUREDARWIN__
++	// rdna 4 cards have failed to start this way on other systems, the iokit side repeats it when the attach fails
++	if (adev->gmc.aper_size < adev->gmc.real_vram_size) {
++		extern bool pd_amdgpu_small_bar;
++
++		pd_amdgpu_small_bar = true;
++		dev_warn(adev->dev, "only %llu MB of the %llu MB vram are reachable, turn on Above 4G Decoding and "
++			 "Resizable BAR in the firmware setup\n",
++			 (unsigned long long)adev->gmc.aper_size >> 20, (unsigned long long)adev->gmc.real_vram_size >> 20);
++	}
++#endif
+ 	if (adev->gmc.visible_vram_size > adev->gmc.real_vram_size)
+ 		adev->gmc.visible_vram_size = adev->gmc.real_vram_size;
+ 
