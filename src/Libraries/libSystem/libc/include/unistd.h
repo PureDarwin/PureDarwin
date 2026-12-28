@@ -821,6 +821,11 @@ __BEGIN_DECLS
 void	 _Exit(int) __dead2;
 int	 accessx_np(const struct accessx_descriptor *_LIBC_SIZE(__sz), size_t __sz, int *, uid_t);
 int	 acct(const char *);
+// exported by libSystem as on FreeBSD, macOS has none of the four
+int	 getresuid(uid_t *, uid_t *, uid_t *);
+int	 getresgid(gid_t *, gid_t *, gid_t *);
+int	 setresuid(uid_t, uid_t, uid_t);
+int	 setresgid(gid_t, gid_t, gid_t);
 int	 add_profil(char *_LIBC_COUNT(__bufsiz), size_t __bufsiz, unsigned long, unsigned int) __WATCHOS_PROHIBITED __TVOS_PROHIBITED;
 void	 endusershell(void);
 int	 execvP(const char * __file, const char * __searchpath, char *_LIBC_CSTR const *_LIBC_NULL_TERMINATED __argv)  __WATCHOS_PROHIBITED __TVOS_PROHIBITED;
