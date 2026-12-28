@@ -233,6 +233,9 @@ static const errno_desc_t _posix_errors[] = {
 #if defined(EQFULL)
 	errno_init(EQFULL, EX_CANTCREAT, "Interface output queue is full"),
 #endif
+#if defined(ENOTCAPABLE)
+	errno_init(ENOTCAPABLE, EX_NOPERM, "Capabilities insufficient"),
+#endif
 	errno_init(__EBOGUS, EX_UNAVAILABLE, "[invalid]"),
 };
 

@@ -186,6 +186,7 @@ const char *const sys_errlist[] = {
 	"Previous owner died",			/* 105 - EOWNERDEAD */
 
 	"Interface output queue is full",	/* 106 - EQFULL */
+	"Capabilities insufficient",		/* 107 - ENOTCAPABLE */
 };
 
 const int sys_nerr = sizeof(sys_errlist) / sizeof(sys_errlist[0]);

@@ -321,3 +321,6 @@
 
 /* errno error 106 */
 "Interface output queue is full" = "Interface output queue is full";
+
+/* errno error 107 */
+"Capabilities insufficient" = "Capabilities insufficient";
