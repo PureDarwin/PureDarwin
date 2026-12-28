@@ -82,6 +82,11 @@ private:
     uint32_t     fPitch;
     uint32_t     fResourceId;
     uint32_t     fScanoutResourceId;
+    uint32_t     fTestLevel;
+    volatile bool fTestPanelOff;
+    static IOReturn testPanelGet(void *context, uint32_t *level, uint32_t *minimum, uint32_t *maximum);
+    static IOReturn testPanelSet(void *context, uint32_t level);
+    static IOReturn testPanelPower(void *context, bool on);
     uint32_t     fScanoutWidth, fScanoutHeight; // geometry SET_SCANOUT was last given
     bool         fNativePresent;
     bool         fPresentPending;

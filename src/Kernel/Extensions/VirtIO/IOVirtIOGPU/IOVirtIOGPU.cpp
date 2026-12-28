@@ -15,6 +15,7 @@
 #include "IOVirtIOGPUPresenter.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/graphics/PDDisplayModes.h>
+#include <IOKit/graphics/PDDisplayPanel.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <kern/thread_call.h>
@@ -759,6 +760,10 @@ IOVirtIOGPU::allocBacking(size_t bytes)
 bool
 IOVirtIOGPU::gpuSetScanout(uint32_t scanoutId, uint32_t resourceId, uint32_t width, uint32_t height)
 {
+    // the test panel is off, it shows the newest resource when it comes back
+    if (fTestPanelOff && scanoutId == 0 && resourceId != 0)
+        return true;
+
     VGpuSetScanout req; bzero(&req, sizeof(req));
     req.hdr.type = VIRTIO_GPU_CMD_SET_SCANOUT;
     req.r.width = width;
@@ -2418,7 +2423,53 @@ IOVirtIOGPU::start(IOService *provider)
     PDDisplayModesPublish(this);
     registerService();
     updateDisplays();
+
+    // boot-arg pdtestpanel=1 makes the first display a built-in panel, to test brightness and screen off in a vm.
+    // off is real, the level is only a number
+    int testPanel = 0;
+    if (PE_parse_boot_argn("pdtestpanel", &testPanel, sizeof(testPanel)) && testPanel != 0) {
+        static const PDDisplayPanelOps ops = { testPanelGet, testPanelSet, testPanelPower };
+        fTestLevel = 200;
+        setProperty("PDDisplayInternal", true);
+        PDDisplayPanel *panel = PDDisplayPanel::publish(this, &ops, this, "test", kPDDisplayPanelPriorityDriver);
+        OSSafeReleaseNULL(panel);
+    }
     return true;
+}
+
+IOReturn
+IOVirtIOGPU::testPanelGet(void *context, uint32_t *level, uint32_t *minimum, uint32_t *maximum)
+{
+    *level = ((IOVirtIOGPU *)context)->fTestLevel;
+    *minimum = 12;
+    *maximum = 255;
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::testPanelSet(void *context, uint32_t level)
+{
+    ((IOVirtIOGPU *)context)->fTestLevel = level;
+    IOLog("IOVirtIOGPU: test panel level %u\n", level);
+    return kIOReturnSuccess;
+}
+
+IOReturn
+IOVirtIOGPU::testPanelPower(void *context, bool on)
+{
+    IOVirtIOGPU *self = (IOVirtIOGPU *)context;
+
+    if (!on) {
+        if (!self->gpuSetScanout(0, 0, 0, 0))
+            return kIOReturnIOError;
+        self->fTestPanelOff = true;
+        return kIOReturnSuccess;
+    }
+    self->fTestPanelOff = false;
+    if (!self->gpuSetScanout(0, self->fScanoutResourceId, self->fScanoutWidth, self->fScanoutHeight))
+        return kIOReturnIOError;
+    self->gpuResourceFlush(self->fScanoutResourceId, 0, 0, self->fScanoutWidth, self->fScanoutHeight);
+    return kIOReturnSuccess;
 }
 
 // whether scanout 0 has a display, the same properties PDDRMFramebuffer sets, so neuswc can pick
