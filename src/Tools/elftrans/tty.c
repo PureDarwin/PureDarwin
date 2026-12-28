@@ -86,13 +86,40 @@ speed_code(speed_t speed)
     return BOTHER;
 }
 
+// Darwin's master has no size and no settings until its terminal was opened once, Linux's has them from the start.
+// That terminal, opened, or -1 with errno as it was
+static int
+open_terminal(int master)
+{
+    char name[128];
+    int slave = -1, error = errno;
+
+    if (error == ENOTTY && !ioctl(master, TIOCPTYGNAME, name) && !ioctl(master, TIOCPTYGRANT) &&
+        !ioctl(master, TIOCPTYUNLK))
+        slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    errno = error;
+    return slave;
+}
+
+static int
+read_termios(int fd, struct termios *t)
+{
+    int rc = tcgetattr(fd, t), slave;
+
+    if (rc && (slave = open_terminal(fd)) >= 0) {
+        rc = tcgetattr(slave, t);
+        close(slave);
+    }
+    return rc;
+}
+
 static long
 get_termios(int fd, void *out, int two)
 {
     LinuxTermios l = {0};
     struct termios t;
 
-    if (tcgetattr(fd, &t))
+    if (read_termios(fd, &t))
         return errno == ENODEV || errno == EOPNOTSUPP ? -25 : -linux_error(errno);
     l.iflag = to_linux(iflags, COUNT(iflags), t.c_iflag);
     l.oflag = to_linux(oflags, COUNT(oflags), t.c_oflag);
@@ -118,7 +145,7 @@ set_termios(int fd, const void *in, int two, int when)
     speed_t speed;
 
     memcpy(&l, in, two ? sizeof(l) : TERMIOS_SIZE);
-    if (tcgetattr(fd, &t))
+    if (read_termios(fd, &t))
         return errno == ENODEV || errno == EOPNOTSUPP ? -25 : -linux_error(errno);
     t.c_iflag = to_native(iflags, COUNT(iflags), l.iflag, t.c_iflag);
     t.c_oflag = to_native(oflags, COUNT(oflags), l.oflag, t.c_oflag);
@@ -223,12 +250,9 @@ tty_ioctl(int fd, unsigned long request, void *argument, long *result)
     case 0x5411: rc = ioctl(fd, TIOCOUTQ, argument); break;
     case 0x5413: case 0x5414: {
         unsigned long native = request == 0x5413 ? TIOCGWINSZ : TIOCSWINSZ;
-        char name[128];
         int slave;
         rc = ioctl(fd, native, argument);
-        // Darwin's master has no size until its terminal was opened once, Linux's has one from the start
-        if (rc && errno == ENOTTY && !ioctl(fd, TIOCPTYGNAME, name) && !ioctl(fd, TIOCPTYGRANT) &&
-            !ioctl(fd, TIOCPTYUNLK) && (slave = open(name, O_RDWR | O_NOCTTY)) >= 0) {
+        if (rc && (slave = open_terminal(fd)) >= 0) {
             rc = ioctl(slave, native, argument);
             close(slave);
         } else if (rc) {
