@@ -220,9 +220,20 @@ void ApplePS2Keyboard::decodeScancode(UInt8 data)
         if (code == kSC_ShiftLeft || code == kSC_ShiftRight) {
             return;
         }
+        // the ChromeOS top row, the only PS/2 codes for brightness that are shared by more than one maker
+        if (code == 0x14 || code == 0x15) {
+            PDHIDBrightnessKey(code == 0x15, goingDown);
+            return;
+        }
         usage = PS2ExtendedToUSBMap[code];
+        if (usage == NOUSAGE && goingDown && PDHIDKeyLog()) {
+            IOLog("ApplePS2Keyboard: unknown key e0 %02x\n", code);
+        }
     } else {
         usage = PS2ToUSBMap[code];
+        if (usage == NOUSAGE && goingDown && PDHIDKeyLog()) {
+            IOLog("ApplePS2Keyboard: unknown key %02x\n", code);
+        }
     }
 
     if (usage == NOUSAGE) {
