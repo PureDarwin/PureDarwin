@@ -1,5 +1,5 @@
 # nouveau sources from linux 6.14 drivers/gpu/drm/nouveau/Kbuild for x86 with acpi, without svm,
-# debugfs, leds, backlight and the tegra platform driver
+# debugfs, leds and the tegra platform driver. backlight is for x86 laptops, see PDDRMnouveau
 set(PD_DRM_NOUVEAU_SOURCES
     nvif/object.c
     nvif/client.c
@@ -724,6 +724,8 @@ set(PD_DRM_NOUVEAU_SOURCES
 if(PUREDARWIN_ARM64)
     list(APPEND PD_DRM_NOUVEAU_SOURCES nouveau_platform.c)
     list(REMOVE_ITEM PD_DRM_NOUVEAU_SOURCES nouveau_acpi.c)
+else()
+    list(APPEND PD_DRM_NOUVEAU_SOURCES nouveau_backlight.c)
 endif()
 
 set(PD_DRM_NOUVEAU_PD_SOURCES pd_nouveau_glue.c pd_nouveau_mmap.c pd_nouveau_pstate.c

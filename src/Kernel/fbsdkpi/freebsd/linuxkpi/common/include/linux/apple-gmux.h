@@ -9,4 +9,10 @@ apple_gmux_detect(void *a, void *b)
 	return false;
 }
 
+static inline bool
+apple_gmux_present(void)
+{
+	return false;
+}
+
 #endif

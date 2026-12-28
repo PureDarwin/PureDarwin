@@ -297,3 +297,24 @@ diff --git a/drivers/gpu/drm/nouveau/nvkm/falcon/gm200.c b/drivers/gpu/drm/nouve
  	if (FLCN_ERRON(falcon, ret || mbox0 != mbox0_ok, "mbox %08x %08x", mbox0, mbox1))
  		ret = ret ?: -EIO;
  
+diff --git a/drivers/gpu/drm/nouveau/nouveau_backlight.c b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+--- a/drivers/gpu/drm/nouveau/nouveau_backlight.c
++++ b/drivers/gpu/drm/nouveau/nouveau_backlight.c
+@@ -116,7 +116,7 @@
+ static int
+ nv50_edp_get_brightness(struct backlight_device *bd)
+ {
+-	struct drm_connector *connector = dev_get_drvdata(bd->dev.parent);
++	struct drm_connector *connector = dev_get_drvdata(bd->dev);
+ 	struct drm_device *dev = connector->dev;
+ 	struct drm_crtc *crtc;
+ 	struct drm_modeset_acquire_ctx ctx;
+@@ -157,7 +157,7 @@
+ static int
+ nv50_edp_set_brightness(struct backlight_device *bd)
+ {
+-	struct drm_connector *connector = dev_get_drvdata(bd->dev.parent);
++	struct drm_connector *connector = dev_get_drvdata(bd->dev);
+ 	struct nouveau_connector *nv_connector = nouveau_connector(connector);
+ 	struct drm_device *dev = connector->dev;
+ 	struct drm_crtc *crtc;
