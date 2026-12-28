@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // the physical pages behind a nouveau gem mmap offset for /dev/dri, vram through BAR 1, gart as ttm pages
 
+#include <linux/dma-resv.h>
 #include <linux/fs.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
@@ -94,6 +95,8 @@ pd_nouveau_mmap_pages(struct linux_file *filp, off_t offset, size_t size, int pr
 	ret = ttm_bo_reserve(&nvbo->bo, false, false, NULL);
 	if (ret != 0)
 		goto unpin;
+	// a copy the gpu still does into this memory would undo what the cpu writes, linux waits in its fault handler
+	dma_resv_wait_timeout(nvbo->bo.base.resv, DMA_RESV_USAGE_KERNEL, false, MAX_SCHEDULE_TIMEOUT);
 	res = nvbo->bo.resource;
 	if (res->mem_type == TTM_PL_VRAM) {
 		// pinned contiguous, ttm's io reservation puts it in BAR 1
