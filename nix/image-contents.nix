@@ -811,7 +811,9 @@ let
         # and the qualcomm pin and i2c drivers
         omitKexts = [ "PDPowerVR" "PDSun60iDisplay" "PDTegraDisplay" "IOVirtIOGPU" "PDFBSDem"
           # the tegra sd and usb drivers too, the kext window ends where the kernel starts
-          "PDQcomTLMM" "PDQcomGeniI2C" "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" ];
+          "PDQcomTLMM" "PDQcomGeniI2C" "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB"
+          # the h616 and h618 have no pcie, so no sata or nvme disks either
+          "PDEcamPCI" "RavynAHCIPort" "IONVMEFamily" ];
       };
       # the sun50i collection plus the drm layer and the adreno driver, for the msm8916 stick
       kcArm64Msm8916Build = boardKc "sun50i" kernelArm64Sun50iBuild {
