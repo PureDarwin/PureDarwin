@@ -1828,6 +1828,16 @@ void IOHIDEventService::dispatchKeyboardEvent(
     
     if (usagePage == kHIDPage_KeyboardOrKeypad && usage <= 0xE7)
         PDHIDPushKeyboardEvent((UInt8)usage, value != 0);
+    else if ((usagePage == kHIDPage_Consumer && usage == kHIDUsage_Csmr_DisplayBrightnessIncrement) ||
+             (usagePage == kHIDPage_AppleVendorTopCase && usage == kHIDUsage_AV_TopCase_BrightnessUp) ||
+             (usagePage == kHIDPage_AppleVendorKeyboard && usage == kHIDUsage_AppleVendorKeyboard_Brightness_Up))
+        PDHIDBrightnessKey(true, value != 0);
+    else if ((usagePage == kHIDPage_Consumer && usage == kHIDUsage_Csmr_DisplayBrightnessDecrement) ||
+             (usagePage == kHIDPage_AppleVendorTopCase && usage == kHIDUsage_AV_TopCase_BrightnessDown) ||
+             (usagePage == kHIDPage_AppleVendorKeyboard && usage == kHIDUsage_AppleVendorKeyboard_Brightness_Down))
+        PDHIDBrightnessKey(false, value != 0);
+    else if (value != 0 && PDHIDKeyLog())
+        IOLog("PDHID: key on page 0x%x, usage 0x%x\n", (unsigned)usagePage, (unsigned)usage);
 
     event = IOHIDEvent::keyboardEvent(timeStamp, usagePage, usage, (value != 0), options);
     if ( event ) {

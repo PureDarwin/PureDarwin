@@ -9,6 +9,7 @@
 #include <libkern/OSAtomic.h>
 #include <IOKit/IOService.h>
 #include <kern/thread_call.h>
+#include <pexpert/pexpert.h>
 #include <miscfs/devfs/devfs.h>
 #include <sys/conf.h>
 #include <sys/errno.h>
@@ -286,9 +287,12 @@ pd_hid_nodes_work(thread_call_param_t, thread_call_param_t)
     IOLockUnlock(gNodeLock);
 }
 
+static void pd_hid_watch_panel(void);
+
 static void
 pd_hid_node_use(unsigned node, bool use)
 {
+    pd_hid_watch_panel();
     IOLockLock(gNodeLock);
     if (use)
         gNodes[node].users++;
@@ -542,6 +546,68 @@ PDHIDKeyboardLEDState(void)
     return gLockLEDs;
 }
 
+// the built-in panel's nub (PDDisplayPanel). A dark screen comes back with any key or movement, and the panel's
+// driver takes the brightness keys. It stays for good once it is there
+static IOService *volatile gPanel;
+static const OSSymbol *gPanelActivity, *gPanelKey;
+
+static bool
+pd_hid_panel_found(void *, void *, IOService *service, IONotifier *)
+{
+    if (gPanel == NULL) {
+        service->retain();
+        OSSynchronizeIO();
+        gPanel = service;
+    }
+    return true;
+}
+
+static void
+pd_hid_watch_panel(void)
+{
+    static UInt32 once;
+    OSDictionary *match;
+
+    if (!OSCompareAndSwap(0, 1, &once)) return;
+    gPanelActivity = OSSymbol::withCStringNoCopy("PDPanelActivity");
+    gPanelKey = OSSymbol::withCStringNoCopy("PDPanelBrightnessKey");
+    match = IOService::serviceMatching("PDDisplayPanel");
+    if (match == NULL) return;
+    (void)IOService::addMatchingNotification(gIOFirstPublishNotification, match, pd_hid_panel_found, NULL);
+    match->release();
+}
+
+static void
+pd_hid_activity(void)
+{
+    IOService *panel = gPanel;
+
+    if (panel != NULL) panel->callPlatformFunction(gPanelActivity, false, NULL, NULL, NULL, NULL);
+}
+
+void
+PDHIDBrightnessKey(bool up, bool down)
+{
+    IOService *panel = gPanel;
+
+    if (PDHIDKeyLog()) IOLog("PDHID: brightness %s %s\n", up ? "up" : "down", down ? "pressed" : "released");
+    if (panel == NULL) return;
+    panel->callPlatformFunction(gPanelKey, false, (void *)(uintptr_t)up, (void *)(uintptr_t)down, NULL, NULL);
+}
+
+bool
+PDHIDKeyLog(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        int value = 0;
+        PE_parse_boot_argn("pdkeylog", &value, sizeof(value));
+        on = value != 0;
+    }
+    return on != 0;
+}
+
 void
 PDHIDPushKeyboardEvent(UInt8 usage, bool down)
 {
@@ -553,6 +619,7 @@ PDHIDPushKeyboardEvent(UInt8 usage, bool down)
     event.usage = usage;
     event.down = down ? 1 : 0;
     event.reserved[0] = event.reserved[1] = 0;
+    pd_hid_activity();
 
     IOLockLock(gKbdLock);
     slot = gKbdWriteIndex % (UInt32)(sizeof(gKbdEvents) / sizeof(gKbdEvents[0]));
@@ -572,6 +639,7 @@ pd_hid_mouse_enqueue(PDHIDMouseEvent &event)
 {
     UInt32 slot;
 
+    pd_hid_activity();
     IOLockLock(gMouseLock);
     event.sequence = ++gMouseSequence;
     slot = gMouseWriteIndex % (UInt32)(sizeof(gMouseEvents) / sizeof(gMouseEvents[0]));

@@ -50,6 +50,12 @@ bool PDHIDKeyboardIsGrabbed(void);
 
 void PDHIDPushMouseEvent(UInt8 mouseIndex, UInt8 buttons, SInt8 dx, SInt8 dy, SInt8 wheel);
 
+// a brightness key of any keyboard, whatever it calls it. Goes to the panel's driver, not into the queue
+void PDHIDBrightnessKey(bool up, bool down);
+
+// boot-arg pdkeylog=1: keys nothing here knows are logged, to find out what a laptop's keyboard sends
+bool PDHIDKeyLog(void);
+
 // for tablets and other absolute pointers, x and y run 0 to 0xffff across the screen
 void PDHIDPushAbsoluteMouseEvent(UInt8 mouseIndex, UInt8 buttons, UInt16 x, UInt16 y, SInt8 wheel);
 
