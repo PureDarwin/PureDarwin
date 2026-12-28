@@ -102,11 +102,13 @@ struct pd_drm_fb_ops {
 	// optional, replaces the EDID of the display's connector with data from the next probe on, a
 	// zero size goes back to the monitor's own, then probes again as for a connector change
 	int (*set_edid)(int display, const void *data, uint32_t size);
-	// optional AUX panel brightness in panel-native units
-	int (*get_brightness)(int display, uint32_t *level, uint32_t *maximum);
+	// optional panel brightness in panel-native units, minimum is the lowest level that can still be seen
+	int (*get_brightness)(int display, uint32_t *level, uint32_t *minimum, uint32_t *maximum);
 	int (*set_brightness)(int display, uint32_t level);
 	// optional, 0 turns the panel off and 1 turns it on again with the last scanout
 	int (*set_power)(int display, int enabled);
+	// optional, whether the display is lit. A mode change or a new monitor lights one that was off
+	int (*get_power)(int display);
 };
 extern struct pd_drm_fb_ops *pd_drm_fb;
 

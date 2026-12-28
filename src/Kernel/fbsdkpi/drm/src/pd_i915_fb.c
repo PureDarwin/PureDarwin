@@ -17,12 +17,14 @@
 #include "gem/i915_gem_domain.h"
 #include "gem/i915_gem_object.h"
 #include "gt/intel_gt.h"
+#include "display/intel_display_types.h"
 
 struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
     u32 width, u32 height, u64 *phys);
 void pd_drm_fb_free_pinned(struct drm_client_buffer *buf);
 void pd_amdgpu_fb_register(struct drm_device *dev);
 void pd_i915_fb_register(struct drm_device *dev);
+u32 pd_i915_backlight_floor(struct drm_connector *connector, u32 safe);
 
 // a pinned buffer and the ggtt vma holding it in place
 #define PD_I915_FB_MAX	4
@@ -106,6 +108,13 @@ pd_drm_fb_free_pinned(struct drm_client_buffer *buf)
 		pd_i915_pins[slot].vma = NULL;
 	}
 	drm_client_framebuffer_delete(buf);
+}
+
+// level 0 turns some panels off, and 1 is the lowest the panel's vbt allows unless it allows no light at all
+u32
+pd_i915_backlight_floor(struct drm_connector *connector, u32 safe)
+{
+	return to_intel_connector(connector)->panel.backlight.min > 0 ? 1 : safe;
 }
 
 // called once i915 has registered its drm device

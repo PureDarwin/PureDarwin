@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // the display client behind PDDRMFramebuffer, XRGB8888 buffers pinned in visible vram
 // every connected display is lit with its own buffer and mode, and follows connector changes
+#include <linux/backlight.h>
+#include <linux/delay.h>
 #include <linux/iosys-map.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -25,6 +27,7 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_print.h>
 #include <drm/drm_prime.h>
+#include <drm/drm_probe_helper.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_edid.h>
 
@@ -59,6 +62,8 @@ struct pd_fb_display {
 	// the connector it follows, so a monitor keeps its index across probes, 0 for a free slot
 	int connector_id;
 	bool lit;
+	// lit, but its panel was turned off with set_power
+	bool off;
 	struct drm_mode_set *sets[PD_FB_MAX_SETS];
 	int nsets;
 	struct drm_client_buffer *buf;
@@ -98,6 +103,9 @@ static struct {
 } pdfb;
 
 long pd_drm_tunable_long(const char *path, long def);
+#ifdef I915
+u32 pd_i915_backlight_floor(struct drm_connector *connector, u32 safe);
+#endif
 
 // EDIDs that replace a connector's own after each probe, set through set_edid
 static struct {
@@ -712,6 +720,8 @@ pd_fb_light(void)
 			// a relight puts buffer 0 back on screen
 			d->front = 0;
 		}
+		// the commit above turned every lit display on
+		d->off = false;
 		pd_fb_bounds(d, &maxw, &maxh, &minw, &minh);
 		// the console and the compositor draw in the area every crtc of the display shows
 		d->info.width = minw;
@@ -924,6 +934,35 @@ pd_fb_any_lit(void)
 	return false;
 }
 
+// a panel is off by request and no other connector gained or lost a monitor
+static bool
+pd_fb_only_panels_off(void)
+{
+	struct drm_connector_list_iter iter;
+	struct drm_connector *connector;
+	bool off = false, same = true;
+
+	for (int i = 0; i < pdfb.ndisplays; i++)
+		off = off || (pdfb.displays[i].lit && pdfb.displays[i].off);
+	if (!off)
+		return false;
+	drm_connector_list_iter_begin(pdfb.dev, &iter);
+	drm_for_each_connector_iter(connector, &iter) {
+		bool lit = false;
+
+		if (pd_fb_internal_type(connector->connector_type))
+			continue;
+		for (int i = 0; i < pdfb.ndisplays; i++) {
+			if (pdfb.displays[i].lit && pdfb.displays[i].connector_id == connector->base.id)
+				lit = true;
+		}
+		if ((drm_helper_probe_detect(connector, NULL, false) == connector_status_connected) != lit)
+			same = false;
+	}
+	drm_connector_list_iter_end(&iter);
+	return same;
+}
+
 static int
 pd_fb_hotplug(struct drm_client_dev *client)
 {
@@ -932,6 +971,12 @@ pd_fb_hotplug(struct drm_client_dev *client)
 	mutex_lock(&pdfb.lock);
 	if (!pd_fb_any_lit() || pdfb.registering) {
 		mutex_unlock(&pdfb.lock);
+		return 0;
+	}
+	// a panel that is off can drop its hotplug line, lighting it for that would turn it on again
+	if (pd_fb_only_panels_off()) {
+		mutex_unlock(&pdfb.lock);
+		drm_info(pdfb.dev, "pdfb: connector change without a new monitor, the panel stays off\n");
 		return 0;
 	}
 	// the probe rebuilds the modesets, the old buffers stay until the new commit
@@ -1459,6 +1504,16 @@ pd_amdgpu_fb_flip(int display, int index, uint64_t *sequence, uint64_t *nanoseco
 		mutex_unlock(&pdfb.lock);
 		return -EINVAL;
 	}
+	// nothing to scan out while the panel is off, set_power shows this buffer when it comes back
+	if (d->off) {
+		d->front = index;
+		mutex_unlock(&pdfb.lock);
+		*sequence = 0;
+		*nanoseconds = ktime_to_ns(ktime_get());
+		// about the pace of a display, for a compositor that draws as fast as it is allowed to
+		msleep(16);
+		return 0;
+	}
 	crtc = d->sets[0]->crtc;
 	nonblock = drm_drv_uses_atomic_modeset(pdfb.dev) && pd_drm_tunable_long("pdfb.nonblock", 1) != 0;
 	// one flip in flight per display, the helpers refuse a second nonblocking one with EBUSY
@@ -1562,6 +1617,181 @@ pd_amdgpu_fb_connector(int display, struct pd_drm_fb_connector *out)
 	return ret;
 }
 
+// the backlight device the driver registered for the display's connector, on the connector or on the gpu itself
+static struct backlight_device *
+pd_fb_backlight(struct pd_fb_display *d)
+{
+	struct drm_connector *connector;
+
+	if (d == NULL || !d->lit || d->nsets == 0 || d->sets[0]->num_connectors == 0)
+		return NULL;
+	connector = d->sets[0]->connectors[0];
+	if (!pd_fb_internal_type(connector->connector_type))
+		return NULL;
+	if (connector->kdev != NULL && connector->kdev->bd != NULL)
+		return connector->kdev->bd;
+	return pdfb.dev->dev->bd;
+}
+
+// the lowest level that can still be seen. Where the driver's level 0 is the panel's own minimum that is 0, elsewhere
+// 0 switches the light off and a twentieth is what firmware commonly allows
+static u32
+pd_fb_backlight_floor(struct pd_fb_display *d, struct backlight_device *bd)
+{
+	u32 safe = DIV_ROUND_UP(bd->props.max_brightness, 20);
+
+#if defined(I915)
+	return pd_i915_backlight_floor(d->sets[0]->connectors[0], safe);
+#elif !defined(PD_DRM_FB_DRIVER_BUFFERS) && defined(CONFIG_DRM_AMD_DC)
+	struct amdgpu_device *adev = drm_to_adev(pdfb.dev);
+	struct amdgpu_dm_backlight_caps *caps = &adev->dm.backlight_caps[0];
+
+	if (amdgpu_device_has_dc_support(adev) &&
+	    (caps->aux_support ? caps->aux_min_input_signal : caps->min_input_signal) > 0)
+		return 0;
+#endif
+	return safe;
+}
+
+static int
+pd_amdgpu_fb_get_brightness(int display, u32 *level, u32 *minimum, u32 *maximum)
+{
+	struct backlight_device *bd;
+	struct pd_fb_display *d;
+	int ret = -EOPNOTSUPP;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	bd = pd_fb_backlight(d);
+	if (bd != NULL && bd->props.max_brightness > 0) {
+		*level = bd->props.brightness;
+		*minimum = pd_fb_backlight_floor(d, bd);
+		*maximum = bd->props.max_brightness;
+		ret = 0;
+	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_set_brightness(int display, u32 level)
+{
+	struct backlight_device *bd;
+	int ret = -EOPNOTSUPP;
+
+	mutex_lock(&pdfb.lock);
+	bd = pd_fb_backlight(pd_fb_display(display));
+	if (bd != NULL)
+		ret = level > (u32)bd->props.max_brightness ? -EINVAL :
+		    backlight_device_set_brightness(bd, level);
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+// one commit for all crtcs of the display, on comes back with the buffer the compositor flipped to last
+static int
+pd_fb_commit_power(struct pd_fb_display *d, bool on)
+{
+	struct drm_framebuffer *fb = d->front != 0 && d->back != NULL ? d->back->fb : d->buf->fb;
+	int dpms = on ? DRM_MODE_DPMS_ON : DRM_MODE_DPMS_OFF;
+	struct drm_modeset_acquire_ctx ctx;
+	struct drm_atomic_state *state;
+	int ret;
+
+	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
+	if (!drm_drv_uses_atomic_modeset(pdfb.dev)) {
+		for (int i = 0; i < d->nsets; i++) {
+			struct drm_mode_set set = *d->sets[i];
+
+			for (unsigned int j = 0; j < set.num_connectors; j++) {
+				struct drm_connector *connector = set.connectors[j];
+
+				connector->funcs->dpms(connector, dpms);
+				drm_object_property_set_value(&connector->base,
+				    pdfb.dev->mode_config.dpms_property, dpms);
+			}
+			set.fb = fb;
+			if (on && ret == 0)
+				ret = drm_mode_set_config_internal(&set);
+		}
+		goto unlock;
+	}
+	state = drm_atomic_state_alloc(pdfb.dev);
+	if (state == NULL) {
+		ret = -ENOMEM;
+		goto unlock;
+	}
+	state->acquire_ctx = &ctx;
+	for (int i = 0; i < d->nsets; i++) {
+		struct drm_crtc *crtc = d->sets[i]->crtc;
+		struct drm_plane_state *plane_state;
+		struct drm_crtc_state *crtc_state;
+
+		crtc_state = drm_atomic_get_crtc_state(state, crtc);
+		if (IS_ERR(crtc_state)) {
+			ret = PTR_ERR(crtc_state);
+			goto put;
+		}
+		ret = drm_atomic_add_affected_connectors(state, crtc);
+		if (ret != 0)
+			goto put;
+		crtc_state->active = on;
+		plane_state = drm_atomic_get_plane_state(state, crtc->primary);
+		if (IS_ERR(plane_state)) {
+			ret = PTR_ERR(plane_state);
+			goto put;
+		}
+		drm_atomic_set_fb_for_plane(plane_state, fb);
+	}
+	ret = drm_atomic_commit(state);
+	if (ret == 0) {
+		for (int i = 0; i < d->nsets; i++) {
+			for (unsigned int j = 0; j < d->sets[i]->num_connectors; j++)
+				d->sets[i]->connectors[j]->dpms = dpms;
+		}
+	}
+put:
+	drm_atomic_state_put(state);
+unlock:
+	DRM_MODESET_LOCK_ALL_END(pdfb.dev, ctx, ret);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_set_power(int display, int enabled)
+{
+	struct pd_fb_display *d;
+	int ret = -ENODEV;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	if (d != NULL && d->lit && d->nsets != 0 && d->buf != NULL) {
+		ret = 0;
+		if (d->off == (enabled != 0)) {
+			(void)pd_fb_wait_flip(d);
+			ret = pd_fb_commit_power(d, enabled != 0);
+			if (ret == 0)
+				d->off = enabled == 0;
+			drm_info(pdfb.dev, "pdfb: display %d %s (%d)\n", display, enabled ? "on" : "off", ret);
+		}
+	}
+	mutex_unlock(&pdfb.lock);
+	return ret;
+}
+
+static int
+pd_amdgpu_fb_get_power(int display)
+{
+	struct pd_fb_display *d;
+	int on;
+
+	mutex_lock(&pdfb.lock);
+	d = pd_fb_display(display);
+	on = d != NULL && d->lit && !d->off;
+	mutex_unlock(&pdfb.lock);
+	return on;
+}
+
 static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.connector = pd_amdgpu_fb_connector,
 	.setup = pd_amdgpu_fb_setup,
@@ -1578,6 +1808,10 @@ static struct pd_drm_fb_ops pd_amdgpu_fb_ops = {
 	.add_mode = pd_amdgpu_fb_add_mode,
 	.edid = pd_amdgpu_fb_edid,
 	.set_edid = pd_amdgpu_fb_set_edid,
+	.get_brightness = pd_amdgpu_fb_get_brightness,
+	.set_brightness = pd_amdgpu_fb_set_brightness,
+	.set_power = pd_amdgpu_fb_set_power,
+	.get_power = pd_amdgpu_fb_get_power,
 #ifdef PD_DRM_FB_CURSOR
 	.cursor_image = pd_amdgpu_fb_cursor_image,
 	.cursor_move = pd_amdgpu_fb_cursor_move,

@@ -997,7 +997,7 @@ readBrightness(DisplayAux &aux, uint32_t &level)
 }
 
 static int
-nativeGetBrightness(int display, uint32_t *level, uint32_t *maximum)
+nativeGetBrightness(int display, uint32_t *level, uint32_t *minimum, uint32_t *maximum)
 {
     if (display != 0 || !native.brightnessMax)
         return -ENOTSUP;
@@ -1006,6 +1006,8 @@ nativeGetBrightness(int display, uint32_t *level, uint32_t *maximum)
         static_cast<volatile uint32_t *>(native.aux));
     const bool read = readBrightness(aux, *level);
     *maximum = native.brightnessMax;
+    // the panel is dark near 0
+    *minimum = (native.brightnessMax + 19) / 20;
     IOLockUnlock(native.lock);
     return read ? 0 : -EIO;
 }

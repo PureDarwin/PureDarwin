@@ -6,6 +6,7 @@
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/graphics/IOFramebuffer.h>
+#include <IOKit/graphics/PDDisplayPanel.h>
 #include <kern/thread_call.h>
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
@@ -57,7 +58,14 @@ class PDDRMFramebuffer : public IOFramebuffer
 	void spawnDisplays();
 	void restoreConsole();
 	void panicConsoleForget();
-	void publishBrightness();
+	void publishPanel();
+	void panelRelit();
+	static IOReturn panelGetLevel(void *context, uint32_t *level, uint32_t *minimum, uint32_t *maximum);
+	static IOReturn panelSetLevel(void *context, uint32_t level);
+	static IOReturn panelSetPower(void *context, bool on);
+
+	PDDisplayPanel *fPanel;
+	PDDisplayPanelOps fPanelOps;
 
 public:
 	// points the panic console at the buffer on screen, index is the flip buffer or -1 for
@@ -70,7 +78,6 @@ public:
 	IOReturn userSetMode(IODisplayModeID displayMode);
 	IOReturn userAddMode(const struct pd_drm_fb_mode *timing, IODisplayModeID *displayMode);
 	IOReturn userSetEDID(const void *data, uint32_t size);
-	IOReturn userSetBrightness(uint64_t level);
 	IOReturn userSetPower(uint64_t enabled);
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
@@ -161,8 +168,8 @@ PDDRMFramebuffer::start(IOService *provider)
 		setProperty("PDDisplayInternal", connector.internal != 0);
 	}
 	publishModes();
-	publishBrightness();
 	registerService();
+	publishPanel();
 	if (fDisplay == 0) {
 		if (pd_panic_lock == NULL)
 			pd_panic_lock = IOLockAlloc();
@@ -269,6 +276,8 @@ PDDRMFramebuffer::displayChanged(void *context)
 	self->fMode = 1;
 	self->panicConsoleShow(-1);
 	self->publishModes();
+	self->panelRelit();
+	self->publishPanel();
 	if (self->fConnectProc != NULL)
 		self->fConnectProc(self->fConnectTarget, self->fConnectRef);
 	// a monitor that was plugged in gets its framebuffer
@@ -369,6 +378,9 @@ PDDRMFramebuffer::restoreConsole()
 		return;
 	pd_drm_console_back = true;
 	vc_panic_console_set(0, 0, 0, 0, 0);
+	// the shutdown messages need a lit screen
+	if (pd_drm_fb->set_power != NULL && pd_drm_fb->get_power != NULL && !pd_drm_fb->get_power(fDisplay))
+		(void)pd_drm_fb->set_power(fDisplay, 1);
 	if (pd_drm_fb->cursor_image)
 		(void)pd_drm_fb->cursor_image(fDisplay, NULL, 0, 0);
 	if (pd_drm_fb->restore_console)
@@ -476,6 +488,7 @@ PDDRMFramebuffer::setDisplayMode(IODisplayModeID displayMode, IOIndex depth)
 	IOLog("PDDRMFramebuffer: mode %d is %ux%u@%u at phys 0x%llx\n", (int)displayMode,
 		fInfo.width, fInfo.height, fInfo.refresh, fInfo.phys);
 	publishModes();
+	panelRelit();
 	return kIOReturnSuccess;
 }
 
@@ -490,33 +503,49 @@ pd_dict_set_number(OSDictionary *dict, const char *key, uint64_t value)
 	}
 }
 
-void
-PDDRMFramebuffer::publishBrightness()
+IOReturn
+PDDRMFramebuffer::panelGetLevel(void *context, uint32_t *level, uint32_t *minimum, uint32_t *maximum)
 {
-	uint32_t value, maximum;
-	if (!pd_drm_fb->get_brightness ||
-	    pd_drm_fb->get_brightness(fDisplay, &value, &maximum) != 0)
-		return;
-	OSDictionary *brightness = OSDictionary::withCapacity(2);
-	if (brightness != NULL) {
-		pd_dict_set_number(brightness, "Value", value);
-		pd_dict_set_number(brightness, "Maximum", maximum);
-		setProperty("PDDisplayBrightness", brightness);
-		brightness->release();
-	}
+	return pd_drm_fb->get_brightness(((PDDRMFramebuffer *)context)->fDisplay, level, minimum, maximum) == 0 ?
+		kIOReturnSuccess : kIOReturnError;
 }
 
 IOReturn
-PDDRMFramebuffer::userSetBrightness(uint64_t level)
+PDDRMFramebuffer::panelSetLevel(void *context, uint32_t level)
 {
-	if (!pd_drm_fb->set_brightness)
-		return kIOReturnUnsupported;
-	if (level > UINT32_MAX)
-		return kIOReturnBadArgument;
-	if (pd_drm_fb->set_brightness(fDisplay, static_cast<uint32_t>(level)) != 0)
-		return kIOReturnError;
-	publishBrightness();
-	return kIOReturnSuccess;
+	return pd_drm_fb->set_brightness(((PDDRMFramebuffer *)context)->fDisplay, level) == 0 ?
+		kIOReturnSuccess : kIOReturnError;
+}
+
+IOReturn
+PDDRMFramebuffer::panelSetPower(void *context, bool on)
+{
+	int error = pd_drm_fb->set_power(((PDDRMFramebuffer *)context)->fDisplay, on);
+
+	return error == 0 ? kIOReturnSuccess : error == -ENOTSUP ? kIOReturnUnsupported : kIOReturnIOError;
+}
+
+// the nub the brightness command, the desktop and the keys use, for a built-in screen
+void
+PDDRMFramebuffer::publishPanel()
+{
+	struct pd_drm_fb_connector connector;
+
+	if (fPanel != NULL || pd_drm_fb->connector == NULL || pd_drm_fb->connector(fDisplay, &connector) != 0 ||
+	    !connector.internal)
+		return;
+	fPanelOps.getLevel = pd_drm_fb->get_brightness != NULL ? panelGetLevel : NULL;
+	fPanelOps.setLevel = pd_drm_fb->set_brightness != NULL ? panelSetLevel : NULL;
+	fPanelOps.setPower = pd_drm_fb->set_power != NULL ? panelSetPower : NULL;
+	fPanel = PDDisplayPanel::publish(this, &fPanelOps, this, "driver", kPDDisplayPanelPriorityDriver);
+}
+
+// a mode change or a new monitor lights a panel that was off
+void
+PDDRMFramebuffer::panelRelit()
+{
+	if (fPanel != NULL && pd_drm_fb->get_power != NULL)
+		fPanel->powerChanged(pd_drm_fb->get_power(fDisplay) != 0);
 }
 
 IOReturn
@@ -526,6 +555,14 @@ PDDRMFramebuffer::userSetPower(uint64_t enabled)
 		return kIOReturnUnsupported;
 	if (enabled > 2)
 		return kIOReturnBadArgument;
+	if (fPanel != NULL) {
+		IOReturn ret = fPanel->setPower(enabled == 1);
+		if (enabled == 2 && ret == kIOReturnSuccess) {
+			IOSleep(2000);
+			ret = fPanel->setPower(true);
+		}
+		return ret;
+	}
 	int result = pd_drm_fb->set_power(fDisplay, enabled == 1);
 	if (enabled == 2 && result == 0) {
 		IOSleep(2000);
@@ -996,7 +1033,7 @@ enum {
 	kPDDRMModeSet = 0,		// in: mode ID
 	kPDDRMModeAdd = 1,		// struct in: pd_drm_fb_mode, out: the new mode's ID
 	kPDDRMModeSetEDID = 2,		// struct in: the EDID, empty for the monitor's own
-	kPDDRMModeSetBrightness = 3,	// in: panel-native brightness level
+	kPDDRMModeUnused = 3,		// was the brightness, now PDDisplayPanel's
 	kPDDRMModeSetPower = 4,		// in: 0 off, 1 on, 2 timed off and wake
 	kPDDRMModeMethodCount
 };
@@ -1011,7 +1048,6 @@ class PDDRMModeClient : public IOUserClient
 	static IOReturn setMode(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn addMode(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn setEDID(OSObject *target, void *reference, IOExternalMethodArguments *args);
-	static IOReturn setBrightness(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn setPower(OSObject *target, void *reference, IOExternalMethodArguments *args);
 
 public:
@@ -1069,12 +1105,6 @@ PDDRMModeClient::setEDID(OSObject *target, void *reference, IOExternalMethodArgu
 }
 
 IOReturn
-PDDRMModeClient::setBrightness(OSObject *target, void *reference, IOExternalMethodArguments *args)
-{
-	return ((PDDRMModeClient *)target)->fFramebuffer->userSetBrightness(args->scalarInput[0]);
-}
-
-IOReturn
 PDDRMModeClient::setPower(OSObject *target, void *reference, IOExternalMethodArguments *args)
 {
 	return ((PDDRMModeClient *)target)->fFramebuffer->userSetPower(args->scalarInput[0]);
@@ -1088,13 +1118,13 @@ PDDRMModeClient::externalMethod(uint32_t selector, IOExternalMethodArguments *ar
 		{ &PDDRMModeClient::setMode, 1, 0, 0, 0 },
 		{ &PDDRMModeClient::addMode, 0, sizeof(struct pd_drm_fb_mode), 1, 0 },
 		{ &PDDRMModeClient::setEDID, 0, kIOUCVariableStructureSize, 0, 0 },
-		{ &PDDRMModeClient::setBrightness, 1, 0, 0, 0 },
+		{ NULL, 0, 0, 0, 0 },
 		{ &PDDRMModeClient::setPower, 1, 0, 0, 0 },
 	};
 
-	if (selector >= kPDDRMModeMethodCount || pd_drm_fb == NULL)
+	if (selector >= kPDDRMModeMethodCount || selector == kPDDRMModeUnused || pd_drm_fb == NULL)
 		return kIOReturnBadArgument;
-	if (selector != kPDDRMModeSet && selector != kPDDRMModeSetBrightness && !fAdmin)
+	if (selector != kPDDRMModeSet && !fAdmin)
 		return kIOReturnNotPrivileged;
 	return IOUserClient::externalMethod(selector, args,
 		(IOExternalMethodDispatch *)&methods[selector], this, reference);

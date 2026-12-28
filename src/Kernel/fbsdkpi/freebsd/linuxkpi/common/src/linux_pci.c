@@ -2635,6 +2635,11 @@ linux_backlight_device_register(const char *name, struct device *dev,
     void *data, const struct backlight_ops *ops, struct backlight_properties *props)
 {
 
+#ifdef PD_LINUXKPI
+	/* A connector without its sysfs device yet. */
+	if (dev == NULL)
+		return (ERR_PTR(-ENODEV));
+#endif
 	dev->bd = malloc(sizeof(*dev->bd), M_DEVBUF, M_WAITOK | M_ZERO);
 	dev->bd->ops = ops;
 	dev->bd->props.type = props->type;
@@ -2655,6 +2660,11 @@ linux_backlight_device_unregister(struct backlight_device *bd)
 {
 
 	backlight_destroy(bd->dev->backlight_dev);
+#ifdef PD_LINUXKPI
+	/* The display client looks here for it. */
+	if (bd->dev->bd == bd)
+		bd->dev->bd = NULL;
+#endif
 	free(bd->name, M_DEVBUF);
 	free(bd, M_DEVBUF);
 }
