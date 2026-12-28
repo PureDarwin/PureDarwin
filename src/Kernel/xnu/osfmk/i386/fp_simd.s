@@ -67,6 +67,13 @@ Entry(avx512_zero)
 	kmovw %eax, %k1
 	ret
 
+/* zmm1, zmm17 and k1 from the 64 bytes at rdi, for the save area check in fpu.c */
+Entry(avx512_load_pattern)
+	vmovdqu64 (%rdi), %zmm1
+	vmovdqu64 (%rdi), %zmm17
+	kmovw (%rdi), %k1
+	ret
+
 Entry(xmmzeroall)
 	PX %xmm0
 	PX %xmm1

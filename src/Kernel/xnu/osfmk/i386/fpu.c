@@ -92,6 +92,7 @@ extern void             fp_save(
 extern void             fp_load(
 	thread_t        thr_act);
 
+extern void             avx512_load_pattern(const void *pattern);
 static void configure_mxcsr_capability_mask(x86_ext_thread_state_t *fps);
 static xstate_t thread_xstate(thread_t);
 
@@ -156,7 +157,27 @@ SECURITY_READ_ONLY_LATE(zone_t) ifps_zone[] = {
 	[AVX512] = NULL
 };
 
+/*
+ * struct x86_avx512_thread_state is Intel's layout. Processors without MPX
+ * components, such as AMD's, have the AVX512 ones right after the high YMMs.
+ */
+struct x86_avx512_nompx_thread_state {
+	struct x86_fx_thread_state      fp;
+	struct xsave_header             _xh;                    /* Offset 512, xsave header */
+	reg128_t                        x_YMM_Hi128[16];        /* Offset 576, high YMMs */
+	uint64_t                        x_Opmask[8];            /* Offset 832, K0-K7 */
+	reg256_t                        x_ZMM_Hi256[16];        /* Offset 896, ZMM0..15[511:256] */
+	reg512_t                        x_Hi16_ZMM[16];         /* Offset 1408, ZMM16..31[511:0] */
+	                                                        /* Offset 2432, end */
+}__attribute__ ((packed));
+
+/* Static areas are x86_ext_thread_state_t, big enough for either */
+_Static_assert(sizeof(struct x86_avx512_nompx_thread_state) == 2432 &&
+    sizeof(struct x86_avx512_nompx_thread_state) <= sizeof(x86_ext_thread_state_t),
+    "AVX512 save area without MPX");
+
 #define AVX512_OFFSET   offsetof(struct x86_avx512_thread_state, x_Opmask)
+#define AVX512_NOMPX_OFFSET offsetof(struct x86_avx512_nompx_thread_state, x_Opmask)
 
 SECURITY_READ_ONLY_LATE(uint32_t) fp_avx512_offset = AVX512_OFFSET;
 
@@ -172,6 +193,8 @@ fp_state_size(xstate_t state)
 		switch (fp_avx512_offset) {
 		case AVX512_OFFSET:
 			return sizeof(struct x86_avx512_thread_state);
+		case AVX512_NOMPX_OFFSET:
+			return sizeof(struct x86_avx512_nompx_thread_state);
 		default:
 			panic("avx512 offset %d", fp_avx512_offset);
 		}
@@ -196,6 +219,14 @@ fp_avx512_get(struct x86_avx512_thread_state *iavx)
 			       .x_ZMM_Hi256 = iavx->x_ZMM_Hi256,
 			       .x_Hi16_ZMM = iavx->x_Hi16_ZMM,
 		};
+	case AVX512_NOMPX_OFFSET: {
+		struct x86_avx512_nompx_thread_state *nompx = (void *) iavx;
+		return (struct fp_avx512) {
+			       .x_Opmask = nompx->x_Opmask,
+			       .x_ZMM_Hi256 = nompx->x_ZMM_Hi256,
+			       .x_Hi16_ZMM = nompx->x_Hi16_ZMM,
+		};
+	}
 	default:
 		panic("bad offset");
 	}
@@ -233,7 +264,7 @@ static const char *const xstate_name[] = {
  * a promoted xstate.
  *
  * Two savearea zones are used: the default pool of AVX-sized (832 byte) areas
- * and a second pool of larger AVX512-sized (2688 byte) areas.
+ * and a second pool of larger AVX512-sized (2688 byte, or 2432 without MPX) areas.
  *
  * Note the initial state value is an AVX512 object but that the AVX initial
  * value is a subset of it.
@@ -451,6 +482,123 @@ configure_mxcsr_capability_mask(x86_ext_thread_state_t *fps)
 int fpsimd_fault_popc = 1;
 #endif
 
+/* The size CPUID gives for the features XCR0 has on now */
+static uint32_t
+fp_xsave_enabled_size(void)
+{
+	uint32_t reg[4] = { [eax] = 0xd };
+
+	cpuid(reg);
+	return reg[ebx];
+}
+
+/*
+ * Pick the AVX512 save area layout CPUID describes. FALSE if it is none that
+ * fp_avx512_get() knows. Boot CPU only.
+ */
+static boolean_t
+fp_avx512_layout_select(void)
+{
+	const cpuid_xsave_leaf_t *leaf = cpuid_info()->cpuid_xsave_leaf;
+	const char *base = (const char *)&initial_fp_state;
+	const uint32_t offset = leaf[5].extended_state[ebx];
+
+	if (offset != AVX512_OFFSET && offset != AVX512_NOMPX_OFFSET) {
+		return FALSE;
+	}
+	fp_avx512_offset = offset;
+
+	const struct fp_avx512 p = fp_avx512_get(&initial_fp_state.avx512);
+	const struct {
+		uint32_t        index, offset, size;
+	} want[] = {
+		{ 2, offsetof(struct x86_avx_thread_state, x_YMM_Hi128), 16 * sizeof(reg128_t) },
+		{ 5, offset, 8 * sizeof(uint64_t) },
+		{ 6, (uint32_t)((const char *)p.x_ZMM_Hi256 - base), 16 * sizeof(reg256_t) },
+		{ 7, (uint32_t)((const char *)p.x_Hi16_ZMM - base), 16 * sizeof(reg512_t) },
+	};
+	for (unsigned i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+		const uint32_t *reg = leaf[want[i].index].extended_state;
+
+		if (reg[eax] != want[i].size || reg[ebx] != want[i].offset || (reg[ecx] & 1)) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+/*
+ * Hypervisors run XSAVE on the processor itself. One that describes another
+ * processor's layout is found only by looking where the registers land. Boot CPU only,
+ * with AVX512 on in XCR0.
+ */
+static boolean_t
+fp_avx512_layout_verify(void)
+{
+	x86_ext_thread_state_t *fps = &initial_fp_state;
+	const struct fp_avx512 p = fp_avx512_get(&fps->avx512);
+	uint8_t pattern[sizeof(reg512_t)];
+	uint16_t mask;
+	boolean_t ok;
+
+	if (fp_xsave_enabled_size() != fp_state_size(AVX512)) {
+		return FALSE;
+	}
+	for (unsigned i = 0; i < sizeof(pattern); i++) {
+		pattern[i] = (uint8_t)(0xa1 + i);
+	}
+	__nochk_bcopy(pattern, &mask, sizeof(mask));
+
+	bzero(fps, sizeof(*fps));
+	avx512_load_pattern(pattern);
+	xsave64(&fps->fx, AVX512_XMASK);
+	avx512_zero();
+
+	ok = memcmp((const char *)fps->fx.fx_XMM_reg + 16, &pattern[0], 16) == 0 &&
+	    memcmp(&fps->avx.x_YMM_Hi128[1], &pattern[16], 16) == 0 &&
+	    memcmp(&p.x_ZMM_Hi256[1], &pattern[32], 32) == 0 &&
+	    memcmp(&p.x_Hi16_ZMM[1], &pattern[0], 64) == 0 &&
+	    p.x_Opmask[1] == mask;
+	bzero(fps, sizeof(*fps));
+	return ok;
+}
+
+/*
+ * Decide once, on the boot CPU, whether threads may use AVX512.
+ */
+static boolean_t
+fp_avx512_usable(void)
+{
+	const uint32_t need = AVX512_XMASK;
+	const uint32_t *leaf0 = cpuid_info()->cpuid_xsave_leaf[0].extended_state;
+	boolean_t enabled = TRUE;
+
+	if (!(cpuid_leaf7_features() & CPUID_LEAF7_FEATURE_AVX512F)) {
+		return FALSE;
+	}
+	PE_parse_boot_argn("avx512", &enabled, sizeof(enabled));
+
+	if (enabled && (cpuid_features() & CPUID_FEATURE_XSAVE) && (leaf0[eax] & need) == need) {
+		const uint32_t offset = cpuid_info()->cpuid_xsave_leaf[5].extended_state[ebx];
+
+		enabled = fp_avx512_layout_select();
+		if (!enabled) {
+			printf("AVX512 off: unknown save area layout, opmask at %u\n", offset);
+		} else if (cpuid_info()->cpuid_ven != CPUID_VEN_INTEL || cpuid_vmm_present()) {
+			set_cr4(get_cr4() | CR4_OSXSAVE);
+			xsetbv(0, AVX512_XMASK);
+			enabled = fp_avx512_layout_verify();
+			xsetbv(0, AVX_XMASK);
+			if (!enabled) {
+				printf("AVX512 off: XSAVE does not store what CPUID says, opmask at %u\n", offset);
+			}
+		}
+	}
+	kprintf("AVX512 supported %s\n",
+	    enabled ? "and enabled" : "but disabled");
+	return enabled;
+}
+
 /*
  * Look for FPU and initialize it.
  * Called on each CPU.
@@ -488,18 +636,12 @@ init_fpu(void)
 
 	fpu_capability = fpu_default = FP;
 
-	static boolean_t is_avx512_enabled = TRUE;
-	if (cpu_number() == boot_cpu_id) {
-		/* AMD and virtual CPUs do not provide a sufficiently reliable
-		 * AVX-512 contract for the kernel XSAVE layout. */
-		if (cpuid_info()->cpuid_ven == CPUID_VEN_AMD || cpuid_vmm_present()) {
-			is_avx512_enabled = FALSE;
-		}
-		if (cpuid_leaf7_features() & CPUID_LEAF7_FEATURE_AVX512F) {
-			PE_parse_boot_argn("avx512", &is_avx512_enabled, sizeof(boolean_t));
-			kprintf("AVX512 supported %s\n",
-			    is_avx512_enabled ? "and enabled" : "but disabled");
-		}
+	static boolean_t is_avx512_enabled = FALSE;
+	static boolean_t is_avx512_decided = FALSE;
+	/* Runs again after sleep, when the layout is read-only */
+	if (cpu_number() == boot_cpu_id && !is_avx512_decided) {
+		is_avx512_enabled = fp_avx512_usable();
+		is_avx512_decided = TRUE;
 	}
 
 	/* Configure the XSAVE context mechanism if the processor supports
@@ -520,7 +662,10 @@ init_fpu(void)
 				cpuid_set_info();
 			}
 			/* Verify that now selected state can be accommodated */
-			assert(xs0p->extended_state[ebx] == fp_state_size(AVX512));
+			if (fp_xsave_enabled_size() != fp_state_size(AVX512)) {
+				panic("avx512 save area of cpu %d is %u bytes, not %u", cpu_number(),
+				    fp_xsave_enabled_size(), fp_state_size(AVX512));
+			}
 			/*
 			 * AVX set until AVX512 is used.
 			 * See comment above about on-demand AVX512 support.
