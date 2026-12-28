@@ -105,6 +105,28 @@ static struct {
 	int ndisplays;
 } pdfb;
 
+#if defined(PD_DRM_FB_CURSOR) && defined(CONFIG_DRM_NOUVEAU)
+// Cursor motion reads the display routing under this lock, independently of scanout waits.
+// Writers hold pdfb.lock first.
+static DEFINE_MUTEX(pd_fb_cursor_mutex);
+#endif
+
+static void
+pd_fb_lock_cursor(void)
+{
+#if defined(PD_DRM_FB_CURSOR) && defined(CONFIG_DRM_NOUVEAU)
+	mutex_lock(&pd_fb_cursor_mutex);
+#endif
+}
+
+static void
+pd_fb_unlock_cursor(void)
+{
+#if defined(PD_DRM_FB_CURSOR) && defined(CONFIG_DRM_NOUVEAU)
+	mutex_unlock(&pd_fb_cursor_mutex);
+#endif
+}
+
 long pd_drm_tunable_long(const char *path, long def);
 #ifdef I915
 u32 pd_i915_backlight_floor(struct drm_connector *connector, u32 safe);
@@ -494,9 +516,11 @@ pd_fb_set_scanout(struct pd_fb_display *d, struct drm_client_buffer *buf)
 
 #ifdef PD_DRM_FB_CURSOR
 void pd_drm_fb_flush_cursor(void);
+#ifdef CONFIG_DRM_NOUVEAU
+int pd_drm_fb_move_cursor(struct drm_plane *plane, s32 x, s32 y);
+#endif
 
-// Only touch the cursor plane. In nvidia-drm this programs NVKMS without
-// scheduling a primary plane flip or asking for a vblank event.
+// Only touch the cursor plane, without scheduling a primary plane flip.
 static int
 pd_fb_commit_cursor(struct pd_fb_display *d, struct drm_framebuffer *fb, s32 x, s32 y)
 {
@@ -512,6 +536,10 @@ pd_fb_commit_cursor(struct pd_fb_display *d, struct drm_framebuffer *fb, s32 x, 
 	}
 	state->acquire_ctx = &ctx;
 	state->allow_modeset = false;
+#ifdef CONFIG_DRM_NOUVEAU
+	// Match DRM's legacy cursor ioctl when changing the cursor image.
+	state->legacy_cursor_update = true;
+#endif
 	for (int i = 0; i < d->nsets; i++) {
 		struct drm_crtc *crtc = d->sets[i]->crtc;
 		struct drm_plane *plane = crtc->cursor;
@@ -575,8 +603,8 @@ pd_amdgpu_fb_cursor_image(int display, const u32 *pixels, u32 width, u32 height)
 		    pdfb.dev->mode_config.cursor_height < PD_FB_CURSOR_SIZE ||
 		    width == 0 || height == 0 || width > PD_FB_CURSOR_SIZE || height > PD_FB_CURSOR_SIZE)
 			goto out;
-		// NVKMS wants a square cursor surface. Pad the image with transparent pixels
-		// and replace the old surface only once the new one has been committed.
+		// The cursor plane wants a square surface. A 64px row also matches
+		// Nouveau's 256-byte dumb-buffer alignment.
 		next = drm_client_framebuffer_create(pdfb.client, PD_FB_CURSOR_SIZE,
 		    PD_FB_CURSOR_SIZE, DRM_FORMAT_ARGB8888);
 		if (IS_ERR(next)) {
@@ -595,12 +623,14 @@ pd_amdgpu_fb_cursor_image(int display, const u32 *pixels, u32 width, u32 height)
 		pd_drm_fb_flush_cursor();
 		drm_client_buffer_vunmap(next);
 	}
+	pd_fb_lock_cursor();
 	ret = pd_fb_commit_cursor(d, next != NULL ? next->fb : NULL, d->cursor_x, d->cursor_y);
 	if (ret == 0) {
 		drm_client_framebuffer_delete(d->cursor);
 		d->cursor = next;
 		next = NULL;
 	}
+	pd_fb_unlock_cursor();
 out:
 	drm_client_framebuffer_delete(next);
 	if (ret != 0 && pixels != NULL)
@@ -615,19 +645,35 @@ pd_amdgpu_fb_cursor_move(int display, s32 x, s32 y)
 	struct pd_fb_display *d;
 	int ret = -ENODEV;
 
-	// NVKMS represents cursor positions with signed 16-bit coordinates.
+	// The cursor channel takes signed 16-bit coordinates.
 	if (x < -32768 || x > 32767 || y < -32768 || y > 32767)
 		return -EINVAL;
+#ifdef CONFIG_DRM_NOUVEAU
+	pd_fb_lock_cursor();
+#else
 	mutex_lock(&pdfb.lock);
+#endif
 	d = pd_fb_display(display);
 	if (d != NULL && d->lit && d->nsets != 0 && d->cursor != NULL) {
-		ret = pd_fb_commit_cursor(d, d->cursor->fb, x, y);
+		ret = 0;
+		if (!d->off && (d->cursor_x != x || d->cursor_y != y)) {
+#ifdef CONFIG_DRM_NOUVEAU
+			for (int i = 0; i < d->nsets && ret == 0; i++)
+				ret = pd_drm_fb_move_cursor(d->sets[i]->crtc->cursor, x, y);
+#else
+			ret = pd_fb_commit_cursor(d, d->cursor->fb, x, y);
+#endif
+		}
 		if (ret == 0) {
 			d->cursor_x = x;
 			d->cursor_y = y;
 		}
 	}
+#ifdef CONFIG_DRM_NOUVEAU
+	pd_fb_unlock_cursor();
+#else
 	mutex_unlock(&pdfb.lock);
+#endif
 	return ret;
 }
 #endif
@@ -894,6 +940,7 @@ pd_fb_probe_and_light(bool strict)
 			drm_mode_destroy(pdfb.dev, lowered[i]);
 		return -ENODEV;
 	}
+	pd_fb_lock_cursor();
 	pd_fb_assign_displays();
 	ret = pd_fb_light();
 	// a link that cannot carry the faster mode (bandwidth, a cable) gets the preferred one back
@@ -908,6 +955,7 @@ pd_fb_probe_and_light(bool strict)
 		nraised = 0;
 		ret = pd_fb_light();
 	}
+	pd_fb_unlock_cursor();
 	for (int i = 0; i < nraised; i++)
 		drm_mode_destroy(pdfb.dev, lowered[i]);
 	if (ret == 0) {
@@ -1278,7 +1326,9 @@ pd_amdgpu_fb_set_mode(int display, int index, struct pd_drm_fb_info *info)
 		d->sets[i]->mode = drm_mode_duplicate(pdfb.dev, d->modes[index]);
 	}
 	mutex_unlock(&pdfb.client->modeset_mutex);
+	pd_fb_lock_cursor();
 	ret = pd_fb_light();
+	pd_fb_unlock_cursor();
 	if (ret == 0)
 		*info = d->info;
 	mutex_unlock(&pdfb.lock);
@@ -1291,6 +1341,7 @@ pd_amdgpu_fb_release(void)
 	struct drm_mode_set *modeset;
 
 	mutex_lock(&pdfb.lock);
+	pd_fb_lock_cursor();
 	if (pd_fb_any_lit()) {
 		// dark first, so nothing scans out of the buffers being freed
 		drm_client_modeset_dpms(pdfb.client, DRM_MODE_DPMS_OFF);
@@ -1312,6 +1363,7 @@ pd_amdgpu_fb_release(void)
 		}
 		pd_fb_forget_modes(d);
 	}
+	pd_fb_unlock_cursor();
 	mutex_unlock(&pdfb.lock);
 }
 
@@ -1396,11 +1448,52 @@ pd_fb_commit_flip(struct pd_fb_display *d, struct drm_crtc *crtc, struct drm_fra
 #ifdef PD_DRM_FB_CUSTOM_COMMIT
 	struct drm_pending_vblank_event *event = NULL;
 #endif
+	bool atomic = drm_drv_uses_atomic_modeset(pdfb.dev);
+	bool lock_all = true;
 	int ret;
 
 	*out_commit = NULL;
-	DRM_MODESET_LOCK_ALL_BEGIN(pdfb.dev, ctx, 0, ret);
-	if (!drm_drv_uses_atomic_modeset(pdfb.dev)) {
+#if defined(PD_DRM_FB_CURSOR) && defined(CONFIG_DRM_NOUVEAU)
+	// Let the atomic state acquire the affected planes, leaving the cursor plane
+	// available for immediate moves while the primary commit waits for vblank.
+	lock_all = !atomic;
+#endif
+	/*
+	 * The lock and backoff sequence below is adapted from DRM_MODESET_LOCK_ALL_BEGIN/END
+	 * in Linux include/drm/drm_modeset_lock.h.
+	 * https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/include/drm/drm_modeset_lock.h?h=v6.14
+	 *
+	 * Copyright (C) 2014 Red Hat
+	 * Author: Rob Clark <robdclark@gmail.com>
+	 *
+	 * Permission is hereby granted, free of charge, to any person obtaining a
+	 * copy of this software and associated documentation files (the "Software"),
+	 * to deal in the Software without restriction, including without limitation
+	 * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+	 * and/or sell copies of the Software, and to permit persons to whom the
+	 * Software is furnished to do so, subject to the following conditions:
+	 *
+	 * The above copyright notice and this permission notice shall be included in
+	 * all copies or substantial portions of the Software.
+	 *
+	 * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+	 * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+	 * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+	 * THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY CLAIM, DAMAGES OR
+	 * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+	 * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+	 * OTHER DEALINGS IN THE SOFTWARE.
+	 */
+	if (!atomic)
+		mutex_lock(&pdfb.dev->mode_config.mutex);
+	drm_modeset_acquire_init(&ctx, 0);
+retry:
+	if (lock_all) {
+		ret = drm_modeset_lock_all_ctx(pdfb.dev, &ctx);
+		if (ret)
+			goto unlock;
+	}
+	if (!atomic) {
 		// legacy display (nv04) has no atomic state, set_config swaps the base address only
 		for (int i = 0; i < d->nsets; i++) {
 			struct drm_mode_set set = *d->sets[i];
@@ -1475,7 +1568,15 @@ pd_fb_commit_flip(struct pd_fb_display *d, struct drm_crtc *crtc, struct drm_fra
 put:
 	drm_atomic_state_put(state);
 unlock:
-	DRM_MODESET_LOCK_ALL_END(pdfb.dev, ctx, ret);
+	if (ret == -EDEADLK) {
+		ret = drm_modeset_backoff(&ctx);
+		if (ret == 0)
+			goto retry;
+	}
+	drm_modeset_drop_locks(&ctx);
+	drm_modeset_acquire_fini(&ctx);
+	if (!atomic)
+		mutex_unlock(&pdfb.dev->mode_config.mutex);
 
 	if (ret == 0)
 		*out_commit = commit;
@@ -1795,9 +1896,16 @@ pd_amdgpu_fb_set_power(int display, int enabled)
 		ret = 0;
 		if (d->off == (enabled != 0)) {
 			(void)pd_fb_wait_flip(d);
+			pd_fb_lock_cursor();
 			ret = pd_fb_commit_power(d, enabled != 0);
-			if (ret == 0)
+			if (ret == 0) {
 				d->off = enabled == 0;
+#ifdef PD_DRM_FB_CURSOR
+				if (enabled && d->cursor != NULL)
+					(void)pd_fb_commit_cursor(d, d->cursor->fb, d->cursor_x, d->cursor_y);
+#endif
+			}
+			pd_fb_unlock_cursor();
 			drm_info(pdfb.dev, "pdfb: display %d %s (%d)\n", display, enabled ? "on" : "off", ret);
 		}
 	}
