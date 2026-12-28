@@ -21,6 +21,7 @@
 #include <CoreGraphics/CGDirectDisplay_puredarwin.h>
 #include <IOKit/IOKitLib.h>
 #include "pdsys.h"
+#include "pdpanel.h"
 
 // sizes from the demo's settings window
 #define TB_H 38
@@ -369,6 +370,7 @@ static NSArray *paneInfo(NSString *pane)
                                                  name:PDWiFiChangedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(soundChanged:)
                                                  name:PDSoundChangedNotification object:nil];
+    pdpanel_watch(panelChanged, self);
     return self;
 }
 
@@ -500,6 +502,15 @@ static NSRect wifiSpinRect;
 {
     if ([_pane isEqualToString:@"sound"])
         [self display];
+}
+
+// the brightness keys and the menu bar's slider
+static void panelChanged(void *view)
+{
+    SettingsView *v = view;
+
+    if ([v->_pane isEqualToString:@"displays"])
+        [v setNeedsDisplay:YES];
 }
 
 - (void)windowMoved:(NSNotification *)note
@@ -663,6 +674,19 @@ static NSRect wifiSpinRect;
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 8, NSMidY(r) - 7.5, 16, 16)] fill];
         [[NSColor whiteColor] setFill];
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 7.5, NSMidY(r) - 8, 15, 15)] fill];
+        if (contrastNow()) {
+            NSBezierPath *line = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(track, -1, -1) xRadius:3 yRadius:3];
+            NSBezierPath *knob = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(kx - 7.5, NSMidY(r) - 8, 15, 15)];
+
+            // the knob covers the line, its own edge is the strongest
+            [rgb(0x1b, 0x1b, 0x1b) setStroke];
+            [line stroke];
+            [[NSColor whiteColor] setFill];
+            [knob fill];
+            [fixed(0, 0, 0) setStroke];
+            [knob setLineWidth:2];
+            [knob stroke];
+        }
         [self hit:NSMakeRect(NSMinX(track) - 8, NSMinY(r), NSWidth(track) + 16, NSHeight(r)) block:^(NSPoint p, BOOL dragging) {
             change(MIN(MAX((p.x - NSMinX(track)) / NSWidth(track), 0), 1), dragging);
         }];
@@ -1871,7 +1895,6 @@ static id heap(id block)
 // the display mode file displaymode keeps, and its mode client on a DRM framebuffer
 #define PDDisplayModePrefs "/Library/Preferences/org.puredarwin.displaymode.plist"
 #define PDDisplayModeClient 0x7064646dU // 'pddm'
-#define PDDisplaySetBrightness 3
 
 static uint32_t numberIn(NSDictionary *d, NSString *key)
 {
@@ -2048,26 +2071,23 @@ static NSString *displayIdentity(io_service_t fb)
     return [self sendDrmSelector:0 value:modeID];
 }
 
-- (NSDictionary *)drmBrightnessRow
+// the built-in screen, nil on a machine without one that can be dimmed. 0 is its lowest visible level
+- (NSDictionary *)brightnessRow
 {
-    io_service_t fb = IOServiceGetMatchingService(kIOMasterPortDefault, IORegistryEntryIDMatching(_drmEntry));
-    if (fb == IO_OBJECT_NULL)
+    struct pdpanel panel;
+    BOOL there = pdpanel_open(&panel) == 0 && panel.level_service != IO_OBJECT_NULL;
+    int percent = panel.percent;
+
+    pdpanel_close(&panel);
+    if (!there)
         return nil;
-    CFTypeRef property = IORegistryEntryCreateCFProperty(fb, CFSTR("PDDisplayBrightness"), NULL, 0);
-    IOObjectRelease(fb);
-    if (property == NULL)
-        return nil;
-    NSDictionary *brightness = CFGetTypeID(property) == CFDictionaryGetTypeID() ? (NSDictionary *)property : nil;
-    uint32_t value = numberIn(brightness, @"Value"), maximum = numberIn(brightness, @"Maximum");
-    CFRelease(property);
-    if (maximum == 0 || value > maximum)
-        return nil;
-    return [self sliderRow:NSLocalizedString(@"Brightness", @"") value:(CGFloat)value / maximum change:^(CGFloat fraction, BOOL dragging) {
-        if (!dragging) {
-            BOOL changed = [self sendDrmSelector:PDDisplaySetBrightness value:MAX(1, llround(fraction * maximum))];
-            [self setMessage:changed ? nil : NSLocalizedString(@"The display did not accept that brightness.", @"")];
-            [self setNeedsDisplay:YES];
-        }
+    return [self sliderRow:NSLocalizedString(@"Brightness", @"") value:percent / 100.0 change:^(CGFloat fraction, BOOL dragging) {
+        struct pdpanel p;
+        BOOL changed = pdpanel_open(&p) == 0 && pdpanel_set_percent(&p, (int)lround(fraction * 100)) == KERN_SUCCESS;
+
+        pdpanel_close(&p);
+        [self setMessage:changed ? nil : NSLocalizedString(@"The display did not accept that brightness.", @"")];
+        [self setNeedsDisplay:YES];
     }];
 }
 
@@ -2227,7 +2247,7 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
     if (current == nil)
         current = [_drmModes firstObject];
     uint32_t cw = numberIn(current, @"Width"), ch = numberIn(current, @"Height"), cmhz = numberIn(current, @"RefreshMilliHz");
-    NSDictionary *brightnessRow = [self drmBrightnessRow];
+    NSDictionary *brightnessRow = [self brightnessRow];
     if (_drmFixed) {
         NSString *resolution = [NSString stringWithFormat:NSLocalizedString(@"%1$.0f × %2$.0f", @""), (double)cw, (double)ch];
         y = [self card:@[
@@ -2387,6 +2407,8 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
             [self valueRow:NSLocalizedString(@"Display", @"") value:_displayIdentity ?: PDGraphics()],
             [self valueRow:NSLocalizedString(@"Resolution", @"") value:[NSString stringWithFormat:NSLocalizedString(@"%zu × %zu", @""), currentW, currentH]],
         ] at:y];
+        if ([self brightnessRow] != nil)
+            y = [self card:@[ [self brightnessRow] ] at:y];
         return [self drawFontSmoothingAt:y];
     }
     // five sizes from Larger Text to More Space, each a little desktop drawn at that mode's scale
@@ -2468,6 +2490,9 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
         [self popupRow:NSLocalizedString(@"Refresh rate", @"") items:rateNames selected:rateIndex pick:^(NSUInteger i) {
             apply(find(NSMakeSize(currentW, currentH), [rates[i] doubleValue]));
         }], nil];
+    NSDictionary *brightnessRow = [self brightnessRow];
+    if (brightnessRow != nil)
+        [rows addObject:brightnessRow];
     if (_keepMode != nil)
         [rows addObject:[self keepModeRow]];
     y = [self card:rows at:y];

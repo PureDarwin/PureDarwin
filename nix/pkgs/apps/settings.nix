@@ -8,6 +8,7 @@
 , src ? ../../../src/Userspace/Argon/Settings
 , wifiSrc ? ../../../src/Userspace/CLI/Network/wifiutil
 , wifiHeaders ? ../../../src/Kernel/Extensions/Wireless/IO80211Family
+, panelSrc ? ../../../src/Userspace/CLI/System/brightness
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
@@ -34,9 +35,11 @@ stdenv.mkDerivation {
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
     source ${../../lib/pcc.sh}
+    # the built-in screen's level, as the brightness command has it
+    cp ${panelSrc}/pdpanel.c ${panelSrc}/pdpanel.h .
     # the Users & Groups pane asks pdaccountsd, as passwd and dsuser do
     cp ${accountsSrc}/pdaccounts_client.c ${accountsSrc}/pdaccounts_client.h .
-    for f in main.m SettingsView.m SettingsData.m AccountSheet.m SoundPane.m pdwifi.c PDWiFiUI.m pdaccounts_client.c pdsys.c amdgpu_ids.c; do
+    for f in main.m SettingsView.m SettingsData.m AccountSheet.m SoundPane.m pdwifi.c PDWiFiUI.m pdaccounts_client.c pdpanel.c pdsys.c amdgpu_ids.c; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. -I${wifiHeaders} -I${cryptoHeaders} \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \
