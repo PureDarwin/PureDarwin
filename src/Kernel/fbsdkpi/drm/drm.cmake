@@ -39,7 +39,7 @@ set(PD_DRM_PD_SOURCES pd_dma_buf.c pd_dma_fence_unwrap.c pd_sync_file.c
     pd_drm_shmem.c pd_drm_printf.c pd_i2c_bit.c
     pd_drm_testclient.c pd_lfile_lkpi.c)
 set(PD_DRM_AMDGPU_PD_SOURCES pd_amdgpu_absent.c pd_amdgpu_absent_blocks.c
-    pd_amdgpu_fb.c pd_amdgpu_mmap.c)
+    pd_amdgpu_fb.c pd_amdgpu_hangdump.c pd_amdgpu_mmap.c)
 
 # DRM_AMDGPU_CIK puts gcn2 (kaveri, kabini, mullins, bonaire, hawaii) in amdgpu's device table
 set(PD_DRM_KCONFIG APERTURE_HELPERS ARCH_HAVE_NMI_SAFE_CMPXCHG

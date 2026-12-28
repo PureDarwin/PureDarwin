@@ -1,3 +1,15 @@
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_dev_coredump.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_dev_coredump.c
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_dev_coredump.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_dev_coredump.c
+@@ -31,5 +31,8 @@
+ void amdgpu_coredump(struct amdgpu_device *adev, bool skip_vram_check,
+ 		     bool vram_lost, struct amdgpu_job *job)
+ {
++	extern void pd_amdgpu_hangdump(struct amdgpu_device *adev, struct amdgpu_job *job);
++
++	pd_amdgpu_hangdump(adev, job);
+ }
+ #else
 diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
 index 7ee9026107..34426d7de5 100644
 --- a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
