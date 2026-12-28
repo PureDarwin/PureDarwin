@@ -116,6 +116,9 @@ static void forgetImportedTextures(const unsigned *names,int count);
 
    if(_gles==NULL || !CAGLESBegin(_gles) || !CAGLESTargetExport(_gles,&buf,bufferID))
     return NO;
+   // The window server frame API imports with a zero plane offset.
+   if(buf.offset!=0)
+    return NO;
    *fd=buf.fd;
    *stride=buf.stride;
    *fourcc=buf.fourcc;

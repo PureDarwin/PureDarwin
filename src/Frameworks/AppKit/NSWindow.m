@@ -2714,7 +2714,8 @@ static int windowServerDMABufIdle(int windowID,unsigned long long bufferID){
             [self _fillFlushDamage:&flush];
             // a window drawn on the GPU is shown from its GPU buffer, nothing is read back
             attempted=O2WindowContextPrepareDMABuf((O2ContextRef)_context,&buffer,&bufferID);
-            BOOL zeroCopy=attempted && _windowServerPresentDMABuf(_number,buffer.fd,(int)_frame.size.width,(int)_frame.size.height,buffer.stride,
+            // The window server imports this path with a zero plane offset.
+            BOOL zeroCopy=attempted && buffer.offset==0 && _windowServerPresentDMABuf(_number,buffer.fd,(int)_frame.size.width,(int)_frame.size.height,buffer.stride,
                   buffer.fourcc,buffer.modifier,bufferID,flush.damageX,flush.damageY,flush.damageW,flush.damageH);
 
             // a window that cannot go to the compositor from the GPU, where reading back is slow, is drawn by the CPU from now on

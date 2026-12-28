@@ -348,5 +348,8 @@ const char *wld_gl_renderer_render_node(struct wld_renderer *renderer);
 // a client's dma-buf (a DRM fourcc, one plane) as a buffer the renderer draws from without a copy, NULL when it cannot be imported
 struct wld_buffer *wld_gl_import_dmabuf(struct wld_renderer *renderer, int fd, uint32_t width, uint32_t height, uint32_t format,
                                         uint32_t pitch, uint32_t offset, uint64_t modifier);
+// True if GL reads are complete or covered by a caller-owned fence fd. Pass NULL to wait synchronously.
+// On success, an output fd of -1 means the buffer can be released immediately.
+bool wld_gl_buffer_release_fence(struct wld_renderer *renderer, struct wld_buffer *buffer, int *fence_fd);
 
 #endif

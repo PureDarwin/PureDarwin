@@ -316,9 +316,11 @@ surface_apply_pending(struct surface *surface, bool flush_children)
 
 	/* Attach */
 	if (surface->pending.commit & SURFACE_COMMIT_ATTACH) {
-		if (surface->state.buffer &&
-		    surface->state.buffer != surface->pending.state.buffer) {
-			wl_buffer_send_release(surface->state.buffer_resource);
+		if (surface->state.buffer_resource != surface->pending.state.buffer_resource) {
+			if (surface->state.buffer)
+				wayland_buffer_detach(surface->state.buffer_resource);
+			if (surface->pending.state.buffer)
+				wayland_buffer_attach(surface->pending.state.buffer_resource);
 		}
 
 		state_set_buffer(&surface->state,
@@ -461,9 +463,8 @@ surface_destroy(struct wl_resource *resource)
 {
 	struct surface *surface = wl_resource_get_user_data(resource);
 
-	// a client such as Xwayland keeps a buffer, and its descriptor here, until it hears of the release
 	if (surface->state.buffer)
-		wl_buffer_send_release(surface->state.buffer_resource);
+		wayland_buffer_detach(surface->state.buffer_resource);
 	state_finalize(&surface->state);
 	state_finalize(&surface->pending.state);
 	for (size_t i = 0; i < SURFACE_DAMAGE_HIST; i++) {
