@@ -873,8 +873,10 @@ int
 net_option_ignored(int level, int option)
 {
     return (level == 1 && (option == 12 || option == 25 || option == 47)) ||
-           (level == 0 && (option == 10 || option == 11)) || (level == 6 && (option == 9 || option == 12 ||
-                                                                             option == 18 || option == 23));
+           (level == 0 && (option == 10 || option == 11)) ||
+           // glibc's resolver leaves a name server out when it can't have its errors reported
+           (level == 41 && (option == 23 || option == 25)) ||
+           (level == 6 && (option == 9 || option == 12 || option == 18 || option == 23));
 }
 
 // SO_PASSCRED per descriptor number: Darwin's sockets have no such flag
