@@ -758,6 +758,21 @@ bad:
 }
 
 /*
+ * A thread that first used AVX512 in the handler has a frame without that state.
+ * Reading the larger one would take what lies above it on the stack for registers.
+ */
+static size_t
+sigreturn_mcontext_size(const xstate_info_t *states, xstate_t xs, uint64_t frame_size)
+{
+	/* uc_mcsize is the 64-bit size in 32-bit frames too, see sendsig */
+	if ((xs & ~STATE64_FULL) == AVX512 &&
+	    frame_size == thread_state64[AVX | (xs & STATE64_FULL)].mcontext_size) {
+		return states[AVX | (xs & STATE64_FULL)].mcontext_size;
+	}
+	return states[xs].mcontext_size;
+}
+
+/*
  * System call to cleanup state after a signal
  * has been taken.  Reset signal mask and
  * stack state from context left by sendsig (above).
@@ -848,7 +863,8 @@ sigreturn(struct proc *p, struct sigreturn_args *uap, __unused int *retval)
 			fs = (void *)&mctxp->mctx_avx64.fs;
 		}
 
-		if ((error = copyin(uctx64.uc_mcontext64, (void *)mctxp, thread_state64[sig_xstate].mcontext_size))) {
+		if ((error = copyin(uctx64.uc_mcontext64, (void *)mctxp,
+		    sigreturn_mcontext_size(thread_state64, sig_xstate, uctx64.uc_mcsize)))) {
 			return error;
 		}
 
@@ -875,7 +891,8 @@ sigreturn(struct proc *p, struct sigreturn_args *uap, __unused int *retval)
 			return error;
 		}
 
-		if ((error = copyin(CAST_USER_ADDR_T(uctx32.uc_mcontext), (void *)mctxp, thread_state32[sig_xstate].mcontext_size))) {
+		if ((error = copyin(CAST_USER_ADDR_T(uctx32.uc_mcontext), (void *)mctxp,
+		    sigreturn_mcontext_size(thread_state32, sig_xstate, uctx32.uc_mcsize)))) {
 			return error;
 		}
 
