@@ -502,6 +502,8 @@ set_source_files_properties(
 
 set_source_files_properties(libm/pd_libm_sincos_stret.c PROPERTIES
     COMPILE_OPTIONS "-fno-builtin-sincos;-fno-builtin-sincosf")
+set_source_files_properties(libm/pd_libm_exp10.c PROPERTIES
+    COMPILE_OPTIONS "-fno-builtin-pow")
 
 get_target_property(_libc_copts libc_static COMPILE_OPTIONS)
 list(REMOVE_ITEM _libc_copts -nostdinc)
