@@ -6,6 +6,7 @@
 , src ? ../../../src/Userspace/Argon/MenuBar
 , wifiSrc ? ../../../src/Userspace/CLI/Network/wifiutil
 , wifiHeaders ? ../../../src/Kernel/Extensions/Wireless/IO80211Family
+, panelSrc ? ../../../src/Userspace/CLI/System/brightness
 , cryptoHeaders ? ../../../src/Libraries/CommonCrypto/include
 , targetTriple ? "x86_64-apple-darwin20.4" }:
 
@@ -28,8 +29,10 @@ stdenv.mkDerivation {
     cp ${../../../src/Frameworks/AppKit/PDMenuServer.h} PDMenuServer.h
     # the Wi-Fi backend and screens the menu bar, Settings and the installer share
     cp ${wifiSrc}/pdwifi.c ${wifiSrc}/pdwifi.h ${wifiSrc}/PDWiFiUI.m ${wifiSrc}/PDWiFiUI.h .
+    # the built-in screen's level, as the brightness command has it
+    cp ${panelSrc}/pdpanel.c ${panelSrc}/pdpanel.h .
     source ${../../lib/pcc.sh}
-    for f in main.m MenuBarView.m StickyKeys.m AboutPanel.m WiFiMenu.m SoundMenu.m BatteryMenu.m CalendarMenu.m pdwifi.c PDWiFiUI.m; do
+    for f in main.m MenuBarView.m StickyKeys.m AboutPanel.m WiFiMenu.m SoundMenu.m BatteryMenu.m BrightnessMenu.m CalendarMenu.m pdpanel.c pdwifi.c PDWiFiUI.m; do
       pcc $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations \
         -I. -I${wifiHeaders} -I${cryptoHeaders} \
         -I${libSystem}/usr/include -I${libobjc}/usr/include -I${corefoundation}/include \

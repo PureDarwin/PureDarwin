@@ -10,6 +10,7 @@
 #import "WiFiMenu.h"
 #import "SoundMenu.h"
 #import "BatteryMenu.h"
+#import "BrightnessMenu.h"
 #import "CalendarMenu.h"
 #import "PDWiFiUI.h"
 #import "AboutPanel.h"
@@ -481,6 +482,8 @@ static NSImage *loadImage(NSString *name)
     [SoundMenu shared];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:BatteryChangedNotification object:nil];
     [BatteryMenu shared];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(wifiChanged:) name:BrightnessChangedNotification object:nil];
+    [BrightnessMenu shared];
     return self;
 }
 
@@ -507,16 +510,41 @@ static NSImage *loadImage(NSString *name)
     return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - [_status count] * (IconSize + 2 * ItemPad) - [self batteryWidth];
 }
 
+// the sun's slot left of the speaker, nothing without a built-in screen to dim
+- (CGFloat)brightnessWidth
+{
+    return [[BrightnessMenu shared] present] ? IconSize + 2 * ItemPad : 0;
+}
+
+- (CGFloat)brightnessX
+{
+    return [self volumeX] - [self brightnessWidth];
+}
+
+- (void)toggleBrightness
+{
+    NSPoint screen = [[self window] convertBaseToScreen:[self convertPoint:NSMakePoint([self brightnessX], 0) toView:nil]];
+
+    [[BrightnessMenu shared] toggleAtX:screen.x];
+    [self setNeedsDisplay:YES];
+}
+
+// with the keyboard the sun comes after the last menu title
+- (NSInteger)brightnessIndex
+{
+    return [[BrightnessMenu shared] present] ? (NSInteger)[_titleRects count] : NoMenu;
+}
+
 // the left edge of the wi-fi glyph's slot, the first status item left of the image ones
 - (CGFloat)wifiX
 {
-    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad) - [self batteryWidth];
+    return NSWidth([self bounds]) - ItemPad - [self widthOfText:[self clockText] bold:NO] - ([_status count] + 1) * (IconSize + 2 * ItemPad) - [self batteryWidth] - [self brightnessWidth];
 }
 
 // the left edge of the system's own items, the apps' status items go left of it
 - (CGFloat)systemItemsX
 {
-    return [PDWiFi shared].hardware ? [self wifiX] : [self volumeX];
+    return [PDWiFi shared].hardware ? [self wifiX] : [self brightnessX];
 }
 
 // the clock's slot, a click there opens the calendar
@@ -794,6 +822,12 @@ static NSSize statusImageSize(NSDictionary *item)
                 [self drawHighlight:NSMakeRect(x, 0, [self batteryWidth], MenuBarHeight)];
             [[BatteryMenu shared] drawInRect:NSMakeRect(x + ItemPad, 0, [self batteryWidth] - 2 * ItemPad, MenuBarHeight) ink:ink() font:[self fontBold:NO]];
         }
+    }
+    if ([[BrightnessMenu shared] present]) {
+        x -= [self brightnessWidth];
+        if ([[BrightnessMenu shared] isOpen] || _open == [self brightnessIndex])
+            [self drawHighlight:NSMakeRect(x, 0, [self brightnessWidth], MenuBarHeight)];
+        BrightnessDrawSun(NSMakeRect(x + ItemPad, (MenuBarHeight - IconSize) / 2, IconSize, IconSize), 1, ink());
     }
     // the signal of the joined network, faint with the radio off, nothing without the hardware
     PDWiFi *wifi = [PDWiFi shared];
@@ -1297,6 +1331,13 @@ static void askLoginWindow(const char *name)
         [[SoundMenu shared] close];
     if (!onWifi && [[WiFiMenu shared] isOpen])
         [[WiFiMenu shared] close];
+    BOOL onSun = [[BrightnessMenu shared] present] && p.x >= [self brightnessX] && p.x < [self volumeX];
+    if (!onSun)
+        [[BrightnessMenu shared] close];
+    if (onSun) {
+        [self toggleBrightness];
+        return;
+    }
     BOOL onClock = NSPointInRect(p, [self clockRect]);
     if (!onClock && [[CalendarMenu shared] isOpen])
         [[CalendarMenu shared] close];
@@ -1364,6 +1405,7 @@ static void askLoginWindow(const char *name)
 {
     NSMenu *menu;
     CGFloat left;
+    BOOL toSun = NO;
 
     while (open != NoMenu && (menu = [self menuAtIndex:open left:&left]) != nil) {
         NSMutableArray *indexes = [NSMutableArray array];
@@ -1379,15 +1421,20 @@ static void askLoginWindow(const char *name)
             open = [self titleAfter:open step:[NSMenu _pdTrackingExitStep]];
         else
             open = exit >= 0 ? [[indexes objectAtIndex:exit] integerValue] : NoMenu;
+        if ((toSun = open != NoMenu && open == [self brightnessIndex]))
+            open = NoMenu;
     }
     _open = NoMenu;
     [self setNeedsDisplay:YES];
+    // the arrow keys went from a menu to the sun
+    if (toSun)
+        [self performSelector:@selector(toggleBrightness) withObject:nil afterDelay:0.15];
 }
 
 // the beak comes after the last title
 - (NSInteger)titleAfter:(NSInteger)i step:(NSInteger)step
 {
-    NSInteger count = [_titleRects count] + 1;
+    NSInteger count = [_titleRects count] + 1 + ([[BrightnessMenu shared] present] ? 1 : 0);
 
     return (i - BeakIndex + step + count) % count + BeakIndex;
 }
@@ -1433,6 +1480,11 @@ static void askLoginWindow(const char *name)
     case '\r':
     case 3:
     case ' ':
+        if (_open == [self brightnessIndex]) {
+            [self endKeys];
+            [self performSelector:@selector(toggleBrightness) withObject:nil afterDelay:0.15];
+            break;
+        }
         [self openMenus:_open];
         [self endKeys];
         break;
