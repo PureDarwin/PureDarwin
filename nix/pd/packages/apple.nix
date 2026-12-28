@@ -131,6 +131,9 @@
   appinstall-test = callPackage ../../pkgs/apple/appinstall-test.nix {
     src = ../../../src/Tests/appinstall;
   };
+  avx512-test = callPackage ../../pkgs/apple/avx512-test.nix {
+    src = ../../../src/Tests/avx512;
+  };
   textwrap-test = callPackage ../../pkgs/apple/textwrap-test.nix {
     src = ../../../src/Tests/textwrap;
   };
