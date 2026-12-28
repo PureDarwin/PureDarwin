@@ -205,3 +205,16 @@ _kMDQueryDidUpdateNotification
 _kMDQueryUpdateAddedItems
 _kMDQueryUpdateChangedItems
 _kMDQueryUpdateRemovedItems
+_LSCopyAllHandlersForURLScheme
+_LSCopyAllRoleHandlersForContentType
+_LSCopyDefaultRoleHandlerForContentType
+__LSCopyLaunchItems
+__LSGiveItems
+__LSItemIsPrivate
+__LSItemsPipeVariable
+__LSListenForItems
+__LSOpenItemsPipe
+_kMDItemTextContent
+_kUTTypeMPEG4
+_kUTTypeMPEG4Audio
+_kUTTypeVolume
