@@ -27,6 +27,7 @@
 	X(eglCreatePbufferSurface) \
 	X(eglDestroyContext) \
 	X(eglDestroySurface) \
+	X(eglGetCurrentContext) \
 	X(eglGetError) \
 	X(eglGetPlatformDisplay) \
 	X(eglGetProcAddress) \
@@ -124,6 +125,7 @@ static bool load_gl(void)
 #define eglCreatePbufferSurface p_eglCreatePbufferSurface
 #define eglDestroyContext p_eglDestroyContext
 #define eglDestroySurface p_eglDestroySurface
+#define eglGetCurrentContext p_eglGetCurrentContext
 #define eglGetError p_eglGetError
 #define eglGetPlatformDisplay p_eglGetPlatformDisplay
 #define eglGetProcAddress p_eglGetProcAddress
@@ -1324,20 +1326,51 @@ EXPORT struct wld_renderer *wld_gl_create_renderer_on(const char *gpu)
 	return &r->base;
 }
 
-// Let KMS wait on the write fence through the scanout BO's reservation object.
-static bool fence_scanout(struct gl_renderer *r, int fd)
+static int native_fence_fd(struct gl_renderer *r)
 {
-	struct { uint32_t flags; int32_t fd; } fence={.flags=2}; // DMA_BUF_SYNC_WRITE
 	PFNEGLCREATESYNCKHRPROC create=(PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
 	PFNEGLDESTROYSYNCKHRPROC destroy=(PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
 	PFNEGLDUPNATIVEFENCEFDANDROIDPROC dup_fence=
 		(PFNEGLDUPNATIVEFENCEFDANDROIDPROC)eglGetProcAddress("eglDupNativeFenceFDANDROID");
-	if (!create || !destroy || !dup_fence) return false;
+	if (!create || !destroy || !dup_fence) return -1;
 	EGLSyncKHR sync=create(r->display,EGL_SYNC_NATIVE_FENCE_ANDROID,NULL);
-	if (sync==EGL_NO_SYNC_KHR) return false;
+	if (sync==EGL_NO_SYNC_KHR) return -1;
 	glFlush();
-	fence.fd=dup_fence(r->display,sync);
+	int fd=dup_fence(r->display,sync);
 	destroy(r->display,sync);
+	return fd;
+}
+
+EXPORT bool wld_gl_buffer_release_fence(struct wld_renderer *base, struct wld_buffer *buffer, int *fence_fd)
+{
+	if (fence_fd)
+		*fence_fd=-1;
+	if (!base || base->impl!=&gl_impl || buffer->impl!=&gl_dmabuf_impl)
+		return true;
+	struct gl_renderer *r=gl_renderer(base);
+	struct gl_dmabuf *d=(struct gl_dmabuf *)buffer;
+	if (d->renderer!=r)
+		return true;
+
+	bool current=make_current(r);
+	// A failed bind preserves the old context. If needed, try binding without the pbuffer.
+	if (!current && eglGetCurrentContext()!=r->context &&
+	    !eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,r->context)) {
+		fprintf(stderr,"neuwld: cannot bind the GL context to finish dma-buf reads (EGL error 0x%x)\n",eglGetError());
+		return false;
+	}
+	if (current && fence_fd)
+		*fence_fd=native_fence_fd(r);
+	if (!fence_fd || *fence_fd<0)
+		glFinish();
+	eglMakeCurrent(r->display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+	return true;
+}
+
+// Let KMS wait on the write fence through the scanout BO's reservation object.
+static bool fence_scanout(struct gl_renderer *r, int fd)
+{
+	struct { uint32_t flags; int32_t fd; } fence={.flags=2,.fd=native_fence_fd(r)}; // DMA_BUF_SYNC_WRITE
 	if (fence.fd<0) return false;
 	bool ok=ioctl(fd,_IOW('b',3,typeof(fence)),&fence)==0; // DMA_BUF_IOCTL_IMPORT_SYNC_FILE
 	close(fence.fd);

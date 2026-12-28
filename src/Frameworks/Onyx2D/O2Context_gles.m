@@ -2428,7 +2428,7 @@ static void freeBoxes(long (**boxes)[4])
      gl->DeleteFramebuffers(1,&_spare[target].framebuffer);
      gl->DeleteTextures(1,&_spare[target].texture);
      _spare[target].texture=_spare[target].framebuffer=0;
-     return YES;
+     return NO;
     }
    }
    // the new buffer starts as the picture just presented
@@ -2453,15 +2453,16 @@ static void freeBoxes(long (**boxes)[4])
    return YES;
 }
 
-// the exported texture is read back into the surface and dropped with its spares, a new mirror that was never exported takes its place
--(void)dmaBufferRefused {
+// read back the exported texture before replacing it with a private mirror
+-(void)replaceExportedMirrorAfterRefusal:(BOOL)refused {
    O2_GL_OP;
    dropIfStale(self);
    const struct O2GLESFunctions *gl;
 
    if(_device==NULL || _cpuOnly || _dmabuf.fd<0)
     return;
-   _dmabufRefusals++;
+   if(refused)
+    _dmabufRefusals++;
    if(!O2GLESDeviceMakeCurrent(_device)){
     contextLost(self);
     return;
@@ -2496,7 +2497,7 @@ static void freeBoxes(long (**boxes)[4])
    createMirror(self);
    if(_device==NULL)
     _cpuOnly=YES;
-   if(getenv("PD_O2_TRACE")!=NULL)
+   if(refused && getenv("PD_O2_TRACE")!=NULL)
     fprintf(stderr,"Onyx2D: the window server turned down a dma-buf (%d), the window texture was replaced%s\n",_dmabufRefusals,_dmabufRefusals>=2?", no more exports":"");
 }
 
@@ -2573,6 +2574,8 @@ void O2WindowContextDMABufPresented(O2ContextRef context, int windowID, int (*id
         }
         usleep(1000);
     }
+    // The exported texture still belongs to the compositor.
+    [(O2Context_gles *)context replaceExportedMirrorAfterRefusal:NO];
 }
 
 int O2ContextDrawGLESTexture(O2ContextRef context, unsigned texture, int width, int height, O2Rect rect)
@@ -2598,7 +2601,7 @@ void O2WindowContextDMABufRefused(O2ContextRef context)
 {
     O2_GL_OP;
     if ([(id)context isKindOfClass:[O2Context_gles class]])
-        [(O2Context_gles *)context dmaBufferRefused];
+        [(O2Context_gles *)context replaceExportedMirrorAfterRefusal:YES];
 }
 
 int O2WindowContextReadbackIsSlow(O2ContextRef context)

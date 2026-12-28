@@ -4186,7 +4186,8 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
         static int count;
 
         if (++count == 1 || count % 100 == 0)
-            fprintf(stderr, "WindowServer: wayland dma-buf presents: %d, buffer %llu, %dx%d stride %d fourcc %.4s\n", count, (unsigned long long)bufferID, width, height, stride, (char *)&fourcc);
+            fprintf(stderr, "WindowServer: wayland dma-buf presents: %d, window %d buffer %llu, %dx%d stride %d fourcc %.4s modifier %llx\n",
+                    count, window->windowID, (unsigned long long)bufferID, width, height, stride, (char *)&fourcc, (unsigned long long)modifier);
     }
     __atomic_store_n(&window->dma[slot].busy, 1, __ATOMIC_RELEASE);
     windowAttachBuffer(window, window->dma[slot].buffer);
@@ -4206,8 +4207,7 @@ static int wsPresentDMABufOn(struct wsWindow *window, int fd, int width, int hei
     return 1;
 }
 
-// the window's GPU buffer as a wl_buffer of the compositor, made once and then attached for each frame: the pixels never pass through this
-// process. The compositor may read it while the next frame is drawn, a frame can tear
+// the window's GPU buffer is imported once and reused after release. The pixels never pass through this process.
 int _windowServerPresentDMABuf(int windowID, int fd, int width, int height, int stride, uint32_t fourcc, uint64_t modifier, uint64_t bufferID,
                                int dx, int dy, int dw, int dh) {
     struct wsWindow *window;
