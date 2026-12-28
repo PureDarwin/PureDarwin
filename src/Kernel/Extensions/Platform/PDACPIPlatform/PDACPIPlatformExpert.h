@@ -49,6 +49,9 @@ class PDACPIPowerButton : public IOService {
 bool PDACPIGlueInit(void);
 void PDACPIGlueFree(void);
 
+// a user client of the expert that reads the raw tables, for root only
+#define kPDACPITablesClientType 0x61637074 // 'acpt'
+
 class PDACPIPlatformExpert : public IOACPIPlatformExpert {
 	OSDeclareDefaultStructors(PDACPIPlatformExpert)
 
@@ -113,6 +116,8 @@ public:
 	virtual void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
 	virtual void registerNVRAMController(IONVRAMController *nvram) APPLE_KEXT_OVERRIDE;
 	virtual void free(void) APPLE_KEXT_OVERRIDE;
+	virtual IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type,
+	                               OSDictionary *properties, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
 
 	// uacpi's sci, attached to a nub once the ioapic controller exists
 	static void attachSCI(UInt32 irq, void *handler, void *ref);

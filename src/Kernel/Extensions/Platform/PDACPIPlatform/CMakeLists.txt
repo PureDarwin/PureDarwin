@@ -14,6 +14,7 @@ target_sources(PDACPIPlatform PRIVATE
     PDACPISPI.cpp
     PDACPIEC.cpp
     PDACPIBattery.cpp
+    PDACPITables.cpp
     AppleI386CPU.cpp
     ${PDACPI_UACPI_SOURCES}
 )
