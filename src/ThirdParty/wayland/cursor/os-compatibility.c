@@ -156,10 +156,9 @@ os_create_anonymous_file(off_t size)
 #endif
 	{
 		path = getenv("XDG_RUNTIME_DIR");
-		if (!path || path[0] != '/') {
-			errno = ENOENT;
-			return -1;
-		}
+		/* The system's dialogs run without it, and a theme that does not load leaves no pointer at all. */
+		if (!path || path[0] != '/')
+			path = "/tmp";
 
 		name_size = strlen(path) + sizeof(template);
 		name = malloc(name_size);
