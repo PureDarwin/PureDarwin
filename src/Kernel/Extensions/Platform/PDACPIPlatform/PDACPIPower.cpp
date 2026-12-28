@@ -37,6 +37,7 @@ void pd_acpi_ec_init(void);
 void pd_acpi_ec_start(void);
 void pd_acpi_kernel_init(void);
 void pd_acpi_battery_start(IOService *provider);
+void pd_acpi_gpio_start(IOService *expert);
 void pd_acpi_video_start(IOService *expert);
 
 // a power button press, delivered to whoever watches this service
@@ -124,6 +125,13 @@ void PDACPIPlatformExpert::detachSCI(void)
 // the root domain hears about it as on apple hardware, the shutdown policy lives in userspace
 static void pd_power_button(thread_call_param_t, thread_call_param_t)
 {
+    // a machine may report one press as a fixed event and through a pin
+    static uint64_t last;
+    uint64_t now = mach_absolute_time(), ns;
+    absolutetime_to_nanoseconds(now - last, &ns);
+    if (last != 0 && ns < 500 * 1000 * 1000ull)
+        return;
+    last = now;
     kprintf("PDACPIPlatform: power button\n");
     if (IOPMrootDomain *root = IOService::getPMRootDomain())
         root->receivePowerNotification(kIOPMPowerButton);
@@ -195,6 +203,7 @@ static void pd_acpi_init(thread_call_param_t, thread_call_param_t)
     pd_acpi_ec_start();
     pd_acpi_battery_start(sExpert);
     pd_acpi_video_start(sExpert);
+    pd_acpi_gpio_start(sExpert);
 
     sNamespaceReady = true;
     kprintf("PDACPIPlatform: acpi namespace up\n");
