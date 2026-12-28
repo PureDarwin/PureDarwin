@@ -44,6 +44,7 @@ set(PD80211_C_SOURCES
 target_sources(IO80211Family.kext PRIVATE ${PD80211_C_SOURCES}
     IO80211Controller.cpp
     IO80211Interface.cpp
+    compat/pd80211_pci.cpp
 )
 
 # the openbsd sources see the compat header in place of their kernel headers
@@ -58,7 +59,7 @@ target_include_directories(IO80211Family.kext PRIVATE
 target_compile_definitions(IO80211Family.kext PRIVATE __PRIVATE_SPI__)
 set_property(TARGET IO80211Family.kext PROPERTY CXX_STANDARD 14)
 add_dependencies(IO80211Family.kext IONetworkingFamily.kext)
-target_link_libraries(IO80211Family.kext PRIVATE xnu_kernel_private_headers)
+target_link_libraries(IO80211Family.kext PRIVATE xnu_kernel_private_headers IOPCIFamilyHeaders)
 target_compile_options(IO80211Family.kext PRIVATE
     -Wno-sign-conversion -Wno-implicit-int-conversion -Wno-shorten-64-to-32)
 install(TARGETS IO80211Family.kext DESTINATION System/Library/Extensions COMPONENT BaseSystem)
