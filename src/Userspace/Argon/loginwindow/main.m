@@ -8,6 +8,7 @@
 #include "pdaccounts.h"
 #include "fp_client.h"
 #include <SystemConfiguration/SCDynamicStoreSetSpecificPrivate.h>
+#include <IOKit/IOKitLib.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -900,6 +901,26 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     return left;
 }
 
+// the kernel's list of who is logged in at the screen, IOKit drivers let that person use the screen's own controls.
+// The keys are xnu's kIOConsoleSession names, no account means the login screen is up
+static void tellKernelWhoIsHere(NSString *account, uid_t uid)
+{
+    NSArray *users = account == nil ? @[] : @[@{
+        @"kCGSSessionUserNameKey": account,
+        @"kCGSSessionUserIDKey": @(uid),
+        @"kCGSSessionOnConsoleKey": @YES,
+        @"kCGSessionLoginDoneKey": @YES,
+    }];
+    io_service_t resources = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOResources"));
+
+    if (resources == IO_OBJECT_NULL)
+        return;
+    kern_return_t kr = IORegistryEntrySetCFProperty(resources, CFSTR("IOConsoleUsers"), (CFTypeRef)users);
+    if (kr != KERN_SUCCESS)
+        fprintf(stderr, "loginwindow: the kernel did not take the console user (0x%x)\n", kr);
+    IOObjectRelease(resources);
+}
+
 @implementation LoginController
 
 - (NSString *)socketPath
@@ -1043,6 +1064,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
 - (void)showLogin
 {
     SCDynamicStoreSetConsoleUser(NULL, NULL, 0, 0);
+    tellKernelWhoIsHere(nil, 0);
     [self lendDisplayTo:0 gid:0];
     typeAsUsual();
     [_view reset];
@@ -1129,6 +1151,7 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     }
     // the console user is who diskarbitrationd mounts new media for
     SCDynamicStoreSetConsoleUser(NULL, user, p->uid, p->gid);
+    tellKernelWhoIsHere(p->account, p->uid);
     _watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
     dispatch_source_set_event_handler(_watch, ^{ [self sessionEnded]; });
     dispatch_resume(_watch);
@@ -1442,6 +1465,8 @@ static int signalSession(uid_t uid, pid_t sid, const char *mark, int sig)
     [self rebuildBackdrops];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(screensChanged:)
                                                  name:NSApplicationDidChangeScreenParametersNotification object:nil];
+    // after a crash the kernel still has the person of the last session
+    tellKernelWhoIsHere(nil, 0);
     [self watchUsers];
     [self watchPowerRequests];
     _fpCancel[0] = _fpCancel[1] = -1;
