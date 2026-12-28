@@ -195,6 +195,7 @@ failure:
 #define FB_CURSOR_MAX 64
 static bool presenter_cursor_active;
 static uint32_t fb_cursor_pixels[FB_CURSOR_MAX * FB_CURSOR_MAX];
+static uint32_t presenter_cursor_width, presenter_cursor_height;
 
 static void
 fb_cursor_give_up(void)
@@ -259,16 +260,27 @@ fb_set_hardware_cursor(struct wld_buffer *buffer, int32_t hotspot_x,
 		presenter_cursor_active = false;
 		return false;
 	}
-	for (uint32_t y = 0; y < buffer->height; y++)
-		memcpy(fb_cursor_pixels + (size_t)y * buffer->width,
-		       (uint8_t *)buffer->map + (size_t)y * buffer->pitch,
-		       (size_t)buffer->width * 4);
+	bool same = presenter_cursor_active && presenter_cursor_width == buffer->width &&
+	            presenter_cursor_height == buffer->height;
+	size_t row_size = (size_t)buffer->width * 4;
+	for (uint32_t y = 0; y < buffer->height; y++) {
+		uint32_t *dst = fb_cursor_pixels + (size_t)y * buffer->width;
+		const uint8_t *src = (const uint8_t *)buffer->map + (size_t)y * buffer->pitch;
+		if (same && memcmp(dst, src, row_size) == 0)
+			continue;
+		same = false;
+		memcpy(dst, src, row_size);
+	}
 	wld_unmap(buffer);
+	if (same)
+		return true;
 	if (!framebuffer_cursor_image(fb_cursor_pixels, buffer->width, buffer->height)) {
 		fb_cursor_give_up();
 		return false;
 	}
 	presenter_cursor_active = true;
+	presenter_cursor_width = buffer->width;
+	presenter_cursor_height = buffer->height;
 	return true;
 }
 
