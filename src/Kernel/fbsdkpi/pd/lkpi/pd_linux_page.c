@@ -38,7 +38,8 @@ static struct pd_vmap *pd_vmaps;
 
 static void pd_page_flush(struct page *page);
 
-static struct vm_page *pd_page_hash[PD_PAGE_HASH];
+// allocated at start, 512 KB of zeroes in every kext with its own linuxkpi overran the small boards' kext window
+static struct vm_page **pd_page_hash;
 static struct mtx pd_page_lock;
 
 static inline unsigned
@@ -587,6 +588,9 @@ linuxkpi__page_frag_cache_drain(struct page *page, size_t count __unused)
 static void
 lkpi_page_init(void *arg)
 {
+	pd_page_hash = malloc(PD_PAGE_HASH * sizeof(*pd_page_hash), M_DEVBUF, M_WAITOK | M_ZERO);
+	if (pd_page_hash == NULL)
+		panic("no memory for the linuxkpi page table");
 	mtx_init(&pd_page_lock, "lkpi pages", NULL, MTX_DEF);
 	mtx_init(&pd_vmalloc_lock, "pd vmalloc", NULL, MTX_DEF);
 }

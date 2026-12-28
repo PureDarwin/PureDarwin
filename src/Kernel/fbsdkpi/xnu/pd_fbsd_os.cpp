@@ -44,11 +44,16 @@ static lck_grp_t *sGroup;
 static lck_spin_t *sWaitLock;
 static lck_mtx_t *sListLock;
 
+struct pd_mapping;
+#define PD_MAPPING_HASH_BITS	14
+static pd_mapping **sMappings;
+
 void
 pdos_xnu_init(void)
 {
 	if (sGroup != NULL)
 		return;
+	sMappings = (pd_mapping **)IOMallocZero(sizeof(*sMappings) << PD_MAPPING_HASH_BITS);
 	sGroup = lck_grp_alloc_init("fbsdkpi", LCK_GRP_ATTR_NULL);
 	sWaitLock = lck_spin_alloc_init(sGroup, LCK_ATTR_NULL);
 	sListLock = lck_mtx_alloc_init(sGroup, LCK_ATTR_NULL);
@@ -202,9 +207,6 @@ struct pd_mapping {
 	IOMemoryDescriptor			*desc;
 	IOMemoryMap					*map;
 };
-
-#define PD_MAPPING_HASH_BITS	14
-static pd_mapping *sMappings[1 << PD_MAPPING_HASH_BITS];
 
 // every address here is page aligned, so the low bits say nothing
 static inline pd_mapping **
