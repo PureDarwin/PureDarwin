@@ -11,7 +11,7 @@ extern "C" void pd_serial_line_register(void (*handler)(void *ctx, const char *l
 OSDefineMetaClassAndStructors(PDSerialHID, IOHIDDevice);
 
 // report 1 is a boot keyboard (modifiers, reserved, six keys), report 2 a boot mouse with three
-// buttons and relative X/Y, since the /dev/usb_hid_mouse queue only carries motion
+// buttons and relative X/Y, since the /dev/usb_hid_mouse queue only carries motion, report 3 one media key
 static const uint8_t kPDSerialHIDDescriptor[] = {
 	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01,
 	0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
@@ -23,6 +23,9 @@ static const uint8_t kPDSerialHIDDescriptor[] = {
 	0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
 	0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
 	0xc0, 0xc0,
+	0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x03,
+	0x15, 0x00, 0x26, 0xff, 0x03, 0x19, 0x00, 0x2a, 0xff, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
+	0xc0,
 };
 
 bool
@@ -74,7 +77,7 @@ pushRelative(long dx, long dy, unsigned buttons)
 	} while (dx != 0 || dy != 0);
 }
 
-// "m X Y BUTTONS", "r DX DY BUTTONS" or "k MODS K1 K2 K3 K4 K5 K6", numbers in decimal
+// "m X Y BUTTONS", "r DX DY BUTTONS", "k MODS K1 K2 K3 K4 K5 K6" or "c USAGE", numbers in decimal, c 0 lets the media key go
 void
 PDSerialHID::lineHandler(void *ctx, const char *line)
 {
@@ -98,7 +101,7 @@ PDSerialHID::lineHandler(void *ctx, const char *line)
 		if (n >= 2) pushRelative(r[0], r[1], (unsigned)r[2]);
 		return;
 	}
-	if (line[0] != 'm' && line[0] != 'k') return;
+	if (line[0] != 'm' && line[0] != 'k' && line[0] != 'c') return;
 	while (n < 8) {
 		while (*p == ' ') p++;
 		if (*p == 0) break;
@@ -113,6 +116,10 @@ PDSerialHID::lineHandler(void *ctx, const char *line)
 		self->sendReport(r, sizeof(r));
 	} else if (line[0] == 'k') {
 		uint8_t r[9] = { 1, (uint8_t)v[0], 0, (uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3], (uint8_t)v[4], (uint8_t)v[5], (uint8_t)v[6] };
+
+		self->sendReport(r, sizeof(r));
+	} else if (line[0] == 'c' && n >= 1) {
+		uint8_t r[3] = { 3, (uint8_t)v[0], (uint8_t)(v[0] >> 8) };
 
 		self->sendReport(r, sizeof(r));
 	}
