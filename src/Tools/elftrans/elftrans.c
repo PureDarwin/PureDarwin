@@ -1162,7 +1162,30 @@ main(int argc, char **argv)
                 peh.ident[4] == 2 && peh.ident[5] == 1 && peh.machine == 62) {
                 const char *x86_rt = getenv("ELFTRANS_X86_RUNTIME");
                 if (!x86_rt || !x86_rt[0]) x86_rt = "/usr/libexec/elftrans/x86_64";
-                execv(x86_rt, argv);
+                // the root and what an exec handed over go along, the translator can't look them up again from here
+                char **args = calloc((size_t)argc + 14, sizeof(*args)), mask[24], ignored[24], *state;
+                int n = 0;
+
+                if (!args)
+                    return 1;
+                args[n++] = (char *)x86_rt;
+                if (from_exec) {
+                    snprintf(mask, sizeof(mask), "%llx", (unsigned long long)inherit_mask);
+                    snprintf(ignored, sizeof(ignored), "%llx", (unsigned long long)inherit_ignored);
+                    args[n++] = "--exec";
+                    args[n++] = "--sigmask", args[n++] = mask, args[n++] = "--sigign", args[n++] = ignored;
+                }
+                if (argv0)
+                    args[n++] = "--argv0", args[n++] = (char *)argv0;
+                if (epolls)
+                    args[n++] = "--epoll", args[n++] = (char *)epolls;
+                if ((state = ns_exec_state(ns_exe() ? ns_exe() : argv[1])))
+                    args[n++] = "--ns", args[n++] = state;
+                for (int i = 1; i < argc; i++)
+                    args[n++] = argv[i];
+                fds_exec(1);
+                ns_exec(1);
+                execv(x86_rt, args);
                 fprintf(stderr, "elftrans: %s: x86-64 ELF requires %s (%s)\n", argv[1], x86_rt, strerror(errno));
                 return 1;
             }

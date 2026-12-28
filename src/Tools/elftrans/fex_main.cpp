@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -471,13 +470,9 @@ int main(int argc, char** argv) {
   const char* verbose = getenv("ELFTRANS_FEX_VERBOSE");
   Verbose = verbose && *verbose && *verbose != '0';
 
-  struct rlimit files {};
-  if (!getrlimit(RLIMIT_NOFILE, &files) && files.rlim_cur < 1024 && files.rlim_max >= 1024) {
-    files.rlim_cur = 1024;
-    setrlimit(RLIMIT_NOFILE, &files);
-  }
+  fds_start();
 
-  const char* argv0 = nullptr;
+  const char *argv0 = nullptr, *epolls = nullptr, *spaces = nullptr, *root = nullptr;
   uint64_t inherit_mask = 0, inherit_ignored = 0;
   int from_exec = 0;
   while (argc > 2 && !strncmp(argv[1], "--", 2)) {
@@ -486,12 +481,32 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[1], "--argv0")) argv0 = argv[2];
     else if (!strcmp(argv[1], "--sigmask")) inherit_mask = strtoull(argv[2], nullptr, 16);
     else if (!strcmp(argv[1], "--sigign")) inherit_ignored = strtoull(argv[2], nullptr, 16);
+    else if (!strcmp(argv[1], "--epoll")) epolls = argv[2];
+    else if (!strcmp(argv[1], "--ns")) spaces = argv[2];
+    else if (!strcmp(argv[1], "--root")) root = argv[2];
     else break;
     argv += 2; argc -= 2;
   }
   if (argc < 2) {
-    fprintf(stderr, "usage: elftrans-x86 linux-x86_64-elf [args...]\n");
+    fprintf(stderr, "usage: elftrans-x86 [--root linux-folder] linux-x86_64-elf [args...]\n");
     return 2;
+  }
+  if (spaces && ns_exec_restore(spaces)) {
+    fprintf(stderr, "elftrans-x86: %s: its namespaces could not be set up\n", argv[1]);
+    return 1;
+  }
+  static char program[PATH_MAX];
+  if (root) {
+    if (ns_use_root(root)) {
+      fprintf(stderr, "elftrans-x86: %s: no folder to use as the root\n", root);
+      return 1;
+    }
+    if (ns_root_program(argv[1], program)) {
+      fprintf(stderr, "elftrans-x86: %s: not in %s\n", argv[1], root);
+      return 127;
+    }
+    if (!argv0) argv0 = argv[1];
+    argv[1] = program;
   }
   if (getenv("ELFTRANS_TRACE")) {
     int n = atoi(getenv("ELFTRANS_TRACE"));
@@ -501,6 +516,8 @@ int main(int argc, char** argv) {
   char interp[PATH_MAX] = {};
   LoadedObject main_obj {}, interp_obj {};
   int has_interp = ReadInterp(argv[1], interp, sizeof(interp));
+  char found[PATH_MAX];
+  if (has_interp > 0 && ns_path(AT_FDCWD, interp, 0, found) > 0) strcpy(interp, found);
   if (has_interp < 0 || MapElf(argv[1], &main_obj)) {
     fprintf(stderr, "elftrans-x86: %s: not a Linux x86-64 ELF\n", argv[1]);
     return 1;
@@ -516,6 +533,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (from_exec) signals_inherit(inherit_mask, inherit_ignored);
+  if (epolls) events_exec_restore(epolls);
 
   constexpr size_t STACK_SIZE = 8UL * 1024 * 1024;
   void* stack = mmap(nullptr, STACK_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -535,7 +553,7 @@ int main(int argc, char** argv) {
   guest_argv = reinterpret_cast<const char* const*>(w);
   guest_argc = static_cast<int>(1 + guest_count);
   if (!realpath(argv[1], guest_exe)) snprintf(guest_exe, PATH_MAX, "%s", argv[1]);
-  *w++ = reinterpret_cast<uintptr_t>(argv0 ? argv0 : argv[1]);
+  *w++ = reinterpret_cast<uintptr_t>(argv0 ? argv0 : ns_exe() ? ns_exe() : argv[1]);
   for (size_t i = 0; i < guest_count; ++i) *w++ = reinterpret_cast<uintptr_t>(argv[2 + i]);
   *w++ = 0;
   for (size_t i = 0; i < env_count; ++i) {
@@ -546,8 +564,8 @@ int main(int argc, char** argv) {
   const uintptr_t aux[][2] = {
     {3, main_obj.image_phdr}, {4, sizeof(ProgHeader)}, {5, main_obj.phnum}, {6, elftrans_page},
     {7, has_interp > 0 ? interp_obj.bias : 0}, {8, 0}, {9, main_obj.entry},
-    {11, getuid()}, {12, geteuid()}, {13, getgid()}, {14, getegid()}, {23, 0},
-    {25, reinterpret_cast<uintptr_t>(rnd)}, {31, reinterpret_cast<uintptr_t>(argv[1])}, {0, 0},
+    {11, ns_uid(getuid())}, {12, ns_uid(geteuid())}, {13, ns_gid(getgid())}, {14, ns_gid(getegid())}, {23, 0},
+    {25, reinterpret_cast<uintptr_t>(rnd)}, {31, reinterpret_cast<uintptr_t>(ns_exe() ? ns_exe() : argv[1])}, {0, 0},
   };
   for (const auto& a : aux) { *w++ = a[0]; *w++ = a[1]; }
 
