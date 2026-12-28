@@ -1,6 +1,9 @@
 {
   inputs = {
+    # one nixpkgs per kind of build host, so each can move by itself. 26.05 is the last with x86_64-darwin
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
+    nixpkgs-darwin-x86.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
     iig-tools.url = "github:PureDarwin/iig-tools";
     kc-tools.url = "github:PureDarwin/kc-tools/xnu-12377";
     # kc-tools and xnu-loader pin the same nixpkgs revision, sharing the node evaluates it once
@@ -17,20 +20,25 @@
     pd-sb-key = { url = "path:./nix/secureboot/no-key"; flake = false; };
   };
 
-  outputs = { self, nixpkgs, iig-tools, kc-tools, xnu-loader, corecrypto-src, pd-sb-key }:
+  outputs = { self, nixpkgs, nixpkgs-darwin, nixpkgs-darwin-x86, iig-tools, kc-tools, xnu-loader, corecrypto-src, pd-sb-key }:
     let
       lib = nixpkgs.lib;
-      systems = [ "x86_64-linux" "x86_64-darwin" "aarch64-linux" "aarch64-darwin" ];
-      forAllSystems = lib.genAttrs systems;
+      nixpkgsFor = {
+        x86_64-linux = nixpkgs;
+        aarch64-linux = nixpkgs;
+        aarch64-darwin = nixpkgs-darwin;
+        x86_64-darwin = nixpkgs-darwin-x86;
+      };
       # what every system shares: the source filters, the source trees and the kext source slices (nix/system/shared.nix)
       shared = import ./nix/system/shared.nix { inherit lib corecrypto-src; };
       # one system's outputs (nix/system/default.nix)
-      mkSystem = import ./nix/system {
-        inherit lib nixpkgs self iig-tools kc-tools xnu-loader corecrypto-src pd-sb-key shared;
-      };
+      mkSystem = system: hostNixpkgs: import ./nix/system {
+        nixpkgs = hostNixpkgs;
+        inherit lib self iig-tools kc-tools xnu-loader corecrypto-src pd-sb-key shared;
+      } system;
       # one mkSystem per system, shared by every output below, each output calling mkSystem again evaluated the
       # whole system once more
-      perSystem = forAllSystems mkSystem;
+      perSystem = lib.mapAttrs mkSystem nixpkgsFor;
     in {
       packages = builtins.mapAttrs (_: s: s.packages) perSystem;
       legacyPackages = builtins.mapAttrs (_: s: s.legacyPackages) perSystem;
