@@ -111,6 +111,10 @@
     src = ../../../src/Userspace/CLI/System/brightness;
     appleSdk = pkgs.appleSdk;
   };
+  acpitables = callPackage ../../pkgs/apps/acpitables.nix {
+    src = ../../../src/Userspace/CLI/System/acpitables;
+    appleSdk = pkgs.appleSdk;
+  };
   pdres = callPackage ../../pkgs/apps/pdres.nix {
     src = ../../../src/Userspace/CLI/System/pdres;
     appleSdk = pkgs.appleSdk;
