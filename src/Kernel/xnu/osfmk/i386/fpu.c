@@ -1866,6 +1866,10 @@ fpUDflt(user_addr_t rip)
 	return 0;
 }
 
+/*
+ * TRUE: the save area holds the current thread's state, not the registers.
+ * FALSE: the thread starts over with the initial state, from memory like any other.
+ */
 void
 fp_setvalid(boolean_t value)
 {
@@ -1873,13 +1877,19 @@ fp_setvalid(boolean_t value)
 	struct x86_fx_thread_state *ifps = thr_act->machine.ifps;
 
 	if (ifps) {
-		ifps->fp_valid = value;
-
-		if (value == TRUE) {
-			boolean_t istate = ml_set_interrupts_enabled(FALSE);
-			clear_fpu();
-			ml_set_interrupts_enabled(istate);
+		boolean_t istate = ml_set_interrupts_enabled(FALSE);
+		if (value == FALSE) {
+			__nochk_bcopy((char *)&initial_fp_state, (char *)ifps,
+			    fp_state_size(thread_xstate(thr_act)));
+			if (thread_is_64bit_addr(thr_act)) {
+				ifps->fp_save_layout = fpu_YMM_capable ? XSAVE64 : FXSAVE64;
+			} else {
+				ifps->fp_save_layout = fpu_YMM_capable ? XSAVE32 : FXSAVE32;
+			}
 		}
+		ifps->fp_valid = TRUE;
+		clear_fpu();
+		ml_set_interrupts_enabled(istate);
 	}
 }
 
