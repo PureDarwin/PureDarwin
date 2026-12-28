@@ -88,6 +88,8 @@ let
     cp -r ${../../src/Kernel/fbsdkpi/drm/nouveau}/. drivers/gpu/drm/nouveau/
     chmod -R u+w drivers/gpu/drm/nouveau
   '';
+  # the display register fields of rdna 4, made from AMD's MIT register database
+  amdDcn401Registers = pkgs.callPackage ../pkgs/gpu/amd-dcn401-registers.nix { drmKmod = drmKmodSrc.src; };
   # one tree for every drm driver and the shared linuxkpi: the drm core is the same in all of them, the
   # per-driver patches only touch their own driver
   drmKmodAllSrc = pkgs.runCommand "puredarwin-drm-kmod-all-src" {
@@ -102,6 +104,7 @@ let
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-pd.patch}
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-i915-pd.patch}
     patch -p1 < ${../../src/Kernel/fbsdkpi/drm/drm-kmod-radeon-pd.patch}
+    cp ${amdDcn401Registers}/dcn_4_1_0_sh_mask.h drivers/gpu/drm/amd/include/asic_reg/dcn/
     r=drivers/gpu/drm/radeon
     rm -f $r/radeon_freebsd.c $r/radeon_trace_freebsd.h $r/*_reg_safe.h
     cc -o mkregtable $r/mkregtable.c
@@ -318,7 +321,7 @@ let
     enableIOGraphicsFamily = true;
   };
 in
-{ inherit drmAmdgpuBuild drmI915Build drmKmodAllSrc drmKmodI915Src drmKmodNouveauSrc drmKmodRadeonSrc drmKmodSrc
+{ inherit amdDcn401Registers drmAmdgpuBuild drmI915Build drmKmodAllSrc drmKmodI915Src drmKmodNouveauSrc drmKmodRadeonSrc drmKmodSrc
     drmMsmArm64Build drmNouveauArm64Build drmNouveauBuild drmNvidiaBuild drmPanfrostArm64Build drmRadeonBuild
     drmVirtioBuild dtbSc8280xpX13s dtbTegra210P2371_2180 iographicsBuild linux614Src linux73Src linuxFirmwareLicence
     mkDrmKext nouveauFirmware nouveauFirmwareGm20b nvUvmBuild tegra210XusbFirmware; }

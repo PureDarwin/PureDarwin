@@ -3,11 +3,11 @@
 # One part of a system's scope (default.nix): s is the whole scope, this file names what it reads from it
 s:
 let
-  inherit (s) darwinCrossToolchain drmAmdgpuBuild drmI915Build drmNouveauBuild drmNvidiaBuild drmRadeonBuild
-    drmVirtioBuild elftransBuild iig kc-tools kernelBuild kernelSource kextsBuild lib libdrmAmdgpuBuild
-    libdrmVirtgpuBuild libelfBuild libvaBuild linuxFirmwareLicence linuxPackages mesaGpuBuild mesaVenusDrmBuild
-    mesaVenusWaylandBuild nativeLd nativeMigcom nativeUnifdef nouveauFirmware nvUvmBuild pd pd-sb-key pkgs system
-    userlandBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild xnu-loader;
+  inherit (s) amdDcn401Registers darwinCrossToolchain drmAmdgpuBuild drmI915Build drmNouveauBuild drmNvidiaBuild
+    drmRadeonBuild drmVirtioBuild elftransBuild iig kc-tools kernelBuild kernelSource kextsBuild lib
+    libdrmAmdgpuBuild libdrmVirtgpuBuild libelfBuild libvaBuild linuxFirmwareLicence linuxPackages mesaGpuBuild
+    mesaVenusDrmBuild mesaVenusWaylandBuild nativeLd nativeMigcom nativeUnifdef nouveauFirmware nvUvmBuild pd
+    pd-sb-key pkgs system userlandBuild vulkanLoaderNoxBuild vulkanToolsNoxBuild xnu-loader;
   devShell = pkgs.mkShell ({
     packages = [
       iig
@@ -246,7 +246,10 @@ let
   gpuDefaultPackages = [ gpuAuxFiles (mkAmdgpuFirmware [ "granite-ridge" "mendocino" "navi10" "navi12" "navi14" "navi21" "navi22" "navi23" "navi24" "navi31" "navi32" "navi33" "raven" "renoir" "rembrandt" "phoenix" "strix-point" "kaveri" "kabini" "mullins" "polaris10" "polaris11" "polaris12" "vegam" ]) i915Firmware iwlwifiFirmwareBuild
     # the gsp firmware nouveau loads for turing, ampere and ada cards
     nouveauFirmware ];
-  gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" { meta.license = with lib.licenses; [ bsd3 mpl20 bsd2 mit ]; } ''
+  gpuAuxFiles = pkgs.runCommand "puredarwin-gpu-aux" {
+    meta.license = with lib.licenses; [ bsd3 mpl20 bsd2 mit ];
+    passthru.licenceComponents = [ amdDcn401Registers ];
+  } ''
     mkdir -p $out/Library/KernelCollections
     cp ${kcGpuBuild}/aux.kc $out/Library/KernelCollections/AuxiliaryKernelExtensions.kc
   '';

@@ -153,6 +153,9 @@ removed.
   fetched by the Nix build, BSD-3-Clause, its LICENSE installed with them.
 - Wayland, wayland-protocols, wlroots, sway, neuswc and neuwld under
   src/ThirdParty: their own licences, as stated in each project.
+- umr (Advanced Micro Devices, Inc.): its register database, fetched by the Nix
+  build at a pinned commit. The display register header for RDNA 4 graphics
+  cards is made from it (nix/pkgs/gpu/amd-dcn401-registers.nix). MIT.
 - Mesa, drm-kmod and NVIDIA's driver package are fetched by the Nix build and
   are not stored in this tree. NVIDIA's closed resource manager is loaded
   unmodified by PDNVLoader and is never redistributed in modified form.
