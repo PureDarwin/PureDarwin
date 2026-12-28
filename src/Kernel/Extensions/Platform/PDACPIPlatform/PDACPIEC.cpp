@@ -22,6 +22,7 @@ extern "C" {
 }
 
 extern "C" void kprintf(const char *fmt, ...);
+bool pd_acpi_key_log(void);
 
 // status register
 enum {
@@ -132,7 +133,9 @@ static void ec_query(thread_call_param_t, thread_call_param_t)
 
         char method[5] = { '_', 'Q', "0123456789ABCDEF"[q >> 4], "0123456789ABCDEF"[q & 0xf], 0 };
         uacpi_status st = uacpi_eval(sEcNode, method, UACPI_NULL, UACPI_NULL);
-        if (st != UACPI_STATUS_OK && st != UACPI_STATUS_NOT_FOUND)
+        if (pd_acpi_key_log())
+            kprintf("PDACPIPlatform: EC query %s: %s\n", method, uacpi_status_to_string(st));
+        else if (st != UACPI_STATUS_OK && st != UACPI_STATUS_NOT_FOUND)
             kprintf("PDACPIPlatform: EC %s failed: %s\n", method, uacpi_status_to_string(st));
     }
     uacpi_finish_handling_gpe(UACPI_NULL, sGpe);
