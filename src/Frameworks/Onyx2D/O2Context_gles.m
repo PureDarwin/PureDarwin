@@ -1082,6 +1082,10 @@ typedef struct {
     // multisampling on a CPU renderer or through virgl costs more than the scratch path, unless asked for
     if(!forced && (strstr(renderer,"llvmpipe")!=NULL || strstr(renderer,"virgl")!=NULL || strstr(renderer,"softpipe")!=NULL || strstr(renderer,"swrast")!=NULL))
      off=1;
+    // On Ada, Zink over NVK can drop coverage in the multisampled stencil path.
+    // Use the CPU rasterized coverage that gpuDrawPath composites into the same GPU backing store.
+    if(!forced && strstr(renderer,"(NVK AD")!=NULL)
+     off=1;
    }
    if(exactBlend<0)
     exactBlend=getenv("PD_O2_EXACT")!=NULL;
