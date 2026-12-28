@@ -233,18 +233,29 @@ static void prepareLayerTree(CALayer *layer) {
    [subs release];
 }
 
+-(BOOL)deletePendingGLESTextures {
+   NSUInteger count=[_deleteTextureIds count],i=0;
+   if(count==0)
+    return YES;
+   unsigned names[count];
+
+   for(NSNumber *number in _deleteTextureIds)
+    names[i++]=[number unsignedIntValue];
+   if(![_renderer deleteGLESTextures:names count:(int)count])
+    return NO;
+   [_deleteTextureIds removeAllObjects];
+   return YES;
+}
+
 -(void)renderLayer:(CALayer *)layer {
    @autoreleasepool {
    prepareLayerTree(layer);
    if(_usesES){
-    NSUInteger count=[_deleteTextureIds count],i=0;
-    unsigned names[count+1];
-
-    for(NSNumber *number in _deleteTextureIds)
-     names[i++]=[number unsignedIntValue];
-    [_renderer deleteGLESTextures:names count:(int)count];
-    [_deleteTextureIds removeAllObjects];
+    BOOL deleted=[self deletePendingGLESTextures];
     [_renderer render];
+    // Rendering may have created a replacement for a busy target.
+    if(!deleted)
+     [self deletePendingGLESTextures];
     return;
    }
    // an app that made its own context current once draws into it after this

@@ -26,8 +26,8 @@
 - (unsigned)GLESTexture;
 
 // the frame as RGBA, bottom row first, width*height*4 bytes
-// frees textures of the ES device the layers no longer use
-- (void)deleteGLESTextures:(const unsigned *)names count:(int)count;
+// frees textures of the ES device the layers no longer use, returning NO if the target is unavailable
+- (BOOL)deleteGLESTextures:(const unsigned *)names count:(int)count;
 
 // rows run top down in the texture and the read, a window's order, instead of GL's
 - (void)setGLESFlipped:(BOOL)flipped;

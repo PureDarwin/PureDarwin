@@ -92,16 +92,19 @@ static void forgetImportedTextures(const unsigned *names,int count);
    return _gles!=NULL ? CAGLESTargetTexture(_gles) : 0;
 }
 
--(void)deleteGLESTextures:(const unsigned *)names count:(int)count {
+-(BOOL)deleteGLESTextures:(const unsigned *)names count:(int)count {
    CAGLES_KEEP_CALLER;
 
-   if(_gles==NULL || count<=0 || !CAGLESBegin(_gles))
-    return;
+   if(count<=0)
+    return count==0;
+   if(_gles==NULL || !CAGLESBegin(_gles))
+    return NO;
    forgetImportedTextures(names,count);
    CAGLCurrent=CAGLESOps();
    glDeleteTextures(count,names);
    CAGLESEnd();
    CAGLCurrent=&CAGLDesktopOps;
+   return YES;
 }
 
 -(void)setGLESFlipped:(BOOL)flipped {
@@ -138,7 +141,7 @@ static void forgetImportedTextures(const unsigned *names,int count);
      CAGLESTarget *spare=CAGLESTargetCreate((int)_glesSize.width,(int)_glesSize.height);
 
      if(spare==NULL)
-      return;
+      continue;
      CAGLESTargetSetFlipped(spare,_glesFlipped);
      _glesSpare[i]=spare;
     }
@@ -151,6 +154,9 @@ static void forgetImportedTextures(const unsigned *names,int count);
      return;
     }
    }
+   // The compositor still owns the picture just presented. Render the next frame into a fresh target.
+   CAGLESTargetDestroy(_gles);
+   _gles=NULL;
 }
 
 -(BOOL)readPixelsRGBA:(void *)buffer {
@@ -1329,9 +1335,15 @@ static void assignTextureIds(CALayer *layer){
 }
 
 -(void)render {
-   if(_gles!=NULL){
+   if(_glesSize.width>0){
     CAGLES_KEEP_CALLER;
 
+    if(_gles==NULL){
+     _gles=CAGLESTargetCreate((int)_glesSize.width,(int)_glesSize.height);
+     if(_gles==NULL)
+      return;
+     CAGLESTargetSetFlipped(_gles,_glesFlipped);
+    }
     if(!CAGLESBegin(_gles))
      return;
     CAGLCurrent=CAGLESOps();
