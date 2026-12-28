@@ -343,7 +343,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 	struct screen *screen;
 #endif
 
-	if (surface && !pixman_region32_not_empty(&surface->state.damage)) {
+	if (surface && buffer == view->buffer && !pixman_region32_not_empty(&surface->state.damage)) {
 		return 0;
 	}
 
@@ -399,7 +399,7 @@ attach(struct view *view, struct wld_buffer *buffer)
 	#if defined(PD_VIRTIO_CURSOR) || defined(ENABLE_DARWIN_FB)
 	if (!hw_cursor_was_active || !fb_hardware_cursor_active())
 	#endif
-	compositor_damage_all();
+	compositor_schedule_present();
 #endif
 
 	return 0;
@@ -908,27 +908,27 @@ set_cursor(struct wl_client *client, struct wl_resource *resource,
 		return;
 	}
 
-	if (pointer->cursor.surface) {
-		surface_set_view(pointer->cursor.surface, NULL);
-		wl_list_remove(&pointer->cursor.destroy_listener.link);
-	}
-
 	surface =
 	    surface_resource ? wl_resource_get_user_data(surface_resource) : NULL;
+	bool changed = surface != pointer->cursor.surface;
+	if (changed)
+		drop_client_cursor_surface(pointer);
 	pointer->cursor.surface = surface;
 	pointer->cursor.image_hotspot.x = hotspot_x;
 	pointer->cursor.image_hotspot.y = hotspot_y;
 	place_hotspot(pointer);
 
 	if (surface) {
-		surface_set_view(surface, &pointer->cursor.view);
-		wl_resource_add_destroy_listener(surface->resource,
-		                                 &pointer->cursor.destroy_listener);
+		if (changed) {
+			surface_set_view(surface, &pointer->cursor.view);
+			wl_resource_add_destroy_listener(surface->resource,
+			                                 &pointer->cursor.destroy_listener);
+		}
 		update_cursor(pointer);
 		// the image can come before its hot spot, a card that has both still holds the old one
-		if (pointer->cursor.hotspot.x != old_x || pointer->cursor.hotspot.y != old_y)
+		if (!changed && (pointer->cursor.hotspot.x != old_x || pointer->cursor.hotspot.y != old_y))
 			pointer_refresh_cursor(pointer);
-	} else {
+	} else if (pointer->cursor.view.buffer) {
 		view_attach(&pointer->cursor.view, NULL);
 	}
 }

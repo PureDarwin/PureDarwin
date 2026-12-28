@@ -81,9 +81,13 @@ if(PUREDARWIN_ARM64)
     list(APPEND nvobjs PDDRMnouveau_bsd PDDRMnouveau_tegra)
 endif()
 
+if(shared)
+    set(nvcursor PD_DRM_FB_CURSOR)
+endif()
+
 _fbsdkpi_objects(PDDRMnouveau_nouveau SOURCES ${nv}
     INCLUDES ${lkpiinc} ${coreinc} ${nvinc}
-    DEFINITIONS FBSD_DRIVER=1 _XOPEN_SOURCE ${drmdefs} CONFIG_DRM_NOUVEAU PD_DRM_FB_DRIVER_BUFFERS ${nvplat}
+    DEFINITIONS FBSD_DRIVER=1 _XOPEN_SOURCE ${drmdefs} CONFIG_DRM_NOUVEAU PD_DRM_FB_DRIVER_BUFFERS ${nvplat} ${nvcursor}
         CONFIG_NOUVEAU_I2C_INTERNAL CONFIG_NOUVEAU_I2C_INTERNAL_DEFAULT
         KBUILD_MODNAME=\"nouveau\" LINUXKPI_PARAM_PREFIX=nouveau_
     OPTIONS ${names} ${lkpiopt} "SHELL:-include ${PD_DRM_DIR}/include/pd_nouveau_pre.h"

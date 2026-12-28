@@ -4,6 +4,7 @@
 #include <linux/err.h>
 #include <linux/iosys-map.h>
 #include <linux/slab.h>
+#include <asm/barrier.h>
 
 #include <drm/drm_client.h>
 #include <drm/drm_fourcc.h>
@@ -14,6 +15,14 @@
 #include "nouveau_drv.h"
 #include "nouveau_bo.h"
 #include "nouveau_gem.h"
+
+#ifdef PD_DRM_FB_CURSOR
+#include <drm/drm_atomic.h>
+#include <drm/drm_drv.h>
+#include "dispnv50/wndw.h"
+
+int pd_drm_fb_move_cursor(struct drm_plane *plane, s32 x, s32 y);
+#endif
 
 struct drm_client_buffer *pd_drm_fb_alloc_pinned(struct drm_client_dev *client,
     u32 width, u32 height, u64 *phys);
@@ -72,6 +81,62 @@ pd_drm_fb_free_pinned(struct drm_client_buffer *buf)
 	nouveau_bo_unpin(nouveau_gem_object(buf->gem));
 	drm_client_framebuffer_delete(buf);
 }
+
+#ifdef PD_DRM_FB_CURSOR
+void
+pd_drm_fb_flush_cursor(void)
+{
+	// Complete the writes through the write-combined BAR1 mapping before arming the plane.
+	wmb();
+}
+
+int
+pd_drm_fb_move_cursor(struct drm_plane *plane, s32 x, s32 y)
+{
+	struct nv50_wndw_atom point = { .point = { .x = x, .y = y } };
+	u32 interlock[NV50_DISP_INTERLOCK__SIZE] = { 0 };
+	struct nv50_wndw *wndw;
+	struct drm_plane_state *state;
+	int idx, ret;
+
+	if (plane == NULL || plane->funcs != &nv50_wndw)
+		return -EOPNOTSUPP;
+	wndw = nv50_wndw(plane);
+	if (wndw->immd == NULL)
+		return -EOPNOTSUPP;
+	if (!drm_dev_enter(plane->dev, &idx))
+		return -ENODEV;
+
+	ret = drm_modeset_lock(&plane->mutex, NULL);
+	if (ret)
+		goto exit;
+	state = plane->state;
+	if (state->fb == NULL || state->crtc == NULL) {
+		ret = -ENODEV;
+		goto unlock;
+	}
+	// An atomic update of this plane can still be programming the same channel.
+	if (state->commit != NULL && !wait_for_completion_timeout(&state->commit->hw_done,
+	    msecs_to_jiffies(100))) {
+		ret = -ETIMEDOUT;
+		goto unlock;
+	}
+	ret = wndw->immd->point(wndw, &point);
+	if (ret == 0)
+		ret = wndw->immd->update(wndw, interlock);
+	if (ret == 0) {
+		// Keep the next atomic cursor update in sync with the immediate channel.
+		state->crtc_x = x;
+		state->crtc_y = y;
+		nv50_wndw_atom(state)->point = point.point;
+	}
+unlock:
+	drm_modeset_unlock(&plane->mutex);
+exit:
+	drm_dev_exit(idx);
+	return ret;
+}
+#endif
 
 // called once nouveau has registered its drm device, a gpu without heads gets no client
 void

@@ -191,8 +191,7 @@ failure:
 #endif
 
 #ifdef ENABLE_DARWIN_FB
-// the presenter's hardware cursor (PDDRMFramebuffer): the kernel clips it to the first display and
-// moves it at the next vblank, so a pointer move repaints nothing
+// the presenter's hardware cursor (PDDRMFramebuffer) moves without repainting a frame
 #define FB_CURSOR_MAX 64
 static bool presenter_cursor_active;
 static uint32_t fb_cursor_pixels[FB_CURSOR_MAX * FB_CURSOR_MAX];
@@ -285,8 +284,10 @@ fb_move_hardware_cursor(int32_t x, int32_t y, int32_t hotspot_x,
 		return;
 	}
 #endif
-	if (presenter_cursor_active && !framebuffer_cursor_move(x, y))
+	if (presenter_cursor_active && !framebuffer_cursor_move(x, y)) {
 		fb_cursor_give_up();
+		compositor_schedule_present();
+	}
 }
 #endif
 
