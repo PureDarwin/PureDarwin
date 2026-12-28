@@ -1777,6 +1777,7 @@ static struct {
     struct wl_cursor_theme *theme;
     struct wl_surface *surface;
     struct wl_buffer *buffer;
+    struct wl_buffer *surfaceBuffer;
     int hotX, hotY;
     int hidden;
     uint32_t enterSerial;
@@ -1827,9 +1828,12 @@ static void cursorApplyLocked(void) {
     }
     if (cursor.surface == NULL)
         cursor.surface = wl_compositor_create_surface(ws.compositor);
-    wl_surface_attach(cursor.surface, cursor.buffer, 0, 0);
-    wl_surface_damage(cursor.surface, 0, 0, INT32_MAX, INT32_MAX);
-    wl_surface_commit(cursor.surface);
+    if (cursor.surfaceBuffer != cursor.buffer) {
+        wl_surface_attach(cursor.surface, cursor.buffer, 0, 0);
+        wl_surface_damage(cursor.surface, 0, 0, INT32_MAX, INT32_MAX);
+        wl_surface_commit(cursor.surface);
+        cursor.surfaceBuffer = cursor.buffer;
+    }
     wl_pointer_set_cursor(ws.pointer, cursor.enterSerial, cursor.surface, cursor.hotX, cursor.hotY);
 }
 
@@ -1897,6 +1901,8 @@ void _windowServerSetCursorImage(const void *argb, int width, int height, int ho
     if (cursor.imageBuffer != NULL) {
         if (cursor.buffer == cursor.imageBuffer)
             cursor.buffer = NULL;
+        if (cursor.surfaceBuffer == cursor.imageBuffer)
+            cursor.surfaceBuffer = NULL;
         wl_buffer_destroy(cursor.imageBuffer);
         munmap(cursor.imagePixels, cursor.imageSize);
         cursor.imageBuffer = NULL;
