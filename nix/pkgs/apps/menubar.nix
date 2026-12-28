@@ -60,8 +60,10 @@ stdenv.mkDerivation {
       ${librsvg}/bin/rsvg-convert -w 16 -h 16 Resources/$name.svg -o png/$name.png
       ${librsvg}/bin/rsvg-convert -w 32 -h 32 Resources/$name.svg -o png/$name@2x.png
     done
-    # the About window's logo
+    # the About window's logo, white for the dark appearance
     ${librsvg}/bin/rsvg-convert -w 192 -h 192 --keep-aspect-ratio Resources/logo.svg -o png/logo-large.png
+    sed 's/#1B1B1B/#FFFFFF/g' Resources/logo.svg \
+      | ${librsvg}/bin/rsvg-convert -w 192 -h 192 --keep-aspect-ratio -o png/logo-large-white.png
     ${librsvg}/bin/rsvg-convert -w 44 -h 44 Resources/search.svg -o png/search-large.png
     runHook postBuild
   '';
