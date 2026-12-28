@@ -48,6 +48,15 @@
 			<key>IOProviderClass</key>
 			<string>IODisplayConnect</string>
 		</dict>
+		<key>PDDisplayPanelACPI</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.apple.iokit.IOGraphicsFamily</string>
+			<key>IOClass</key>
+			<string>PDDisplayPanelACPI</string>
+			<key>IOProviderClass</key>
+			<string>PDACPIBacklight</string>
+		</dict>
 		<key>IODisplayWrangler</key>
 		<dict>
 			<key>CFBundleIdentifier</key>

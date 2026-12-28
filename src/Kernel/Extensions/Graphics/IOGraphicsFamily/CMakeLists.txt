@@ -13,7 +13,8 @@ target_sources(IOGraphicsFamily.kext PRIVATE
     IOGraphicsDevice.cpp
     IOKit/graphics/tl/osmemory.cpp
     IODisplayWranglerUserClients.cpp
-    IOI2CInterface.cpp)
+    IOI2CInterface.cpp
+    PDDisplayPanel.cpp)
 
 target_include_directories(IOGraphicsFamily.kext PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
