@@ -30,6 +30,11 @@ void pd_amdgpu_hangdump(struct amdgpu_device *adev, struct amdgpu_job *job);
 // gfx_v10_0_read_wave_data's order
 enum { W_TYPE, W_STATUS, W_PC_LO, W_PC_HI, W_EXEC_LO, W_EXEC_HI, W_HW_ID1, W_HW_ID2, W_INST, W_GPR, W_LDS, W_TRAPSTS,
 	W_IB_STS, W_IB_STS2, W_IB_DBG1, W_M0, W_MODE, W_COUNT };
+// gfx11 has the same without the instruction, gfx12 also splits TRAPSTS up and adds more at the end
+enum { W11_GPR = W_HW_ID2 + 1, W11_LDS, W11_TRAPSTS, W11_IB_STS, W11_IB_STS2, W11_IB_DBG1, W11_M0, W11_MODE, W11_COUNT };
+enum { W12_GPR = W_HW_ID2 + 1, W12_LDS, W12_IB_STS, W12_IB_STS2, W12_IB_DBG1, W12_M0, W12_MODE, W12_STATE_PRIV,
+	W12_EXCP_PRIV, W12_EXCP_USER, W12_TRAP_CTRL, W12_ACTIVE, W12_VALID_IDLE, W12_DVGPR_LO, W12_DVGPR_HI, W12_SCHED_MODE,
+	W12_COUNT };
 #define W_STATUS_VALID	(1u << 16)
 
 static atomic_t pd_hang_printed;
@@ -140,9 +145,32 @@ pd_hang_vm(struct amdgpu_device *adev, u32 pasid, struct amdgpu_bo **root)
 	return vm;
 }
 
+// a wave's registers, the first ones are the same on every generation. False when there is no wave
+static bool
+pd_hang_wave_line(int gfx, const u32 *w, int fields, char *line, size_t size)
+{
+	static const struct { u32 type; int count; } layouts[] = { { 2, W_COUNT }, { 3, W11_COUNT }, { 4, W12_COUNT } };
+
+	if (fields != layouts[gfx - 10].count || w[W_TYPE] != layouts[gfx - 10].type || !(w[W_STATUS] & W_STATUS_VALID))
+		return false;
+	if (gfx == 10)
+		snprintf(line, size, "inst %08x exec %08x%08x status %08x trapsts %08x ib_sts %08x %08x hw_id %08x %08x m0 %08x "
+		    "mode %08x", w[W_INST], w[W_EXEC_HI], w[W_EXEC_LO], w[W_STATUS], w[W_TRAPSTS], w[W_IB_STS], w[W_IB_STS2],
+		    w[W_HW_ID1], w[W_HW_ID2], w[W_M0], w[W_MODE]);
+	else if (gfx == 11)
+		snprintf(line, size, "exec %08x%08x status %08x trapsts %08x ib_sts %08x %08x hw_id %08x %08x m0 %08x mode %08x",
+		    w[W_EXEC_HI], w[W_EXEC_LO], w[W_STATUS], w[W11_TRAPSTS], w[W11_IB_STS], w[W11_IB_STS2], w[W_HW_ID1],
+		    w[W_HW_ID2], w[W11_M0], w[W11_MODE]);
+	else
+		snprintf(line, size, "exec %08x%08x status %08x state %08x excp %08x %08x ib_sts %08x %08x hw_id %08x %08x "
+		    "m0 %08x mode %08x", w[W_EXEC_HI], w[W_EXEC_LO], w[W_STATUS], w[W12_STATE_PRIV], w[W12_EXCP_PRIV],
+		    w[W12_EXCP_USER], w[W12_IB_STS], w[W12_IB_STS2], w[W_HW_ID1], w[W_HW_ID2], w[W12_M0], w[W12_MODE]);
+	return true;
+}
+
 // every wave on the gpu, and the different places they are at
 static int
-pd_hang_waves(struct amdgpu_device *adev, u64 *pcs)
+pd_hang_waves(struct amdgpu_device *adev, int gfx, u64 *pcs)
 {
 	unsigned int found = 0;
 	int n = 0;
@@ -150,8 +178,9 @@ pd_hang_waves(struct amdgpu_device *adev, u64 *pcs)
 	for (u32 se = 0; se < adev->gfx.config.max_shader_engines; se++)
 	for (u32 sa = 0; sa < adev->gfx.config.max_sh_per_se; sa++)
 	for (u32 simd = 0; simd < adev->gfx.config.max_cu_per_sh * 2; simd++)
-	for (u32 wave = 0; wave < 20; wave++) {
+	for (u32 wave = 0; wave < (gfx == 10 ? 20 : 16); wave++) {
 		u32 w[32] = { 0 };
+		char line[256];
 		int fields = 0, i;
 		u64 pc;
 
@@ -161,14 +190,12 @@ pd_hang_waves(struct amdgpu_device *adev, u64 *pcs)
 		adev->gfx.funcs->read_wave_data(adev, 0, 0, wave, w, &fields);
 		amdgpu_gfx_select_se_sh(adev, 0xffffffff, 0xffffffff, 0xffffffff, 0);
 		mutex_unlock(&adev->grbm_idx_mutex);
-		if (fields != W_COUNT || w[W_TYPE] != 2 || !(w[W_STATUS] & W_STATUS_VALID))
+		if (!pd_hang_wave_line(gfx, w, fields, line, sizeof(line)))
 			continue;
 		pc = (u64)w[W_PC_HI] << 32 | w[W_PC_LO];
 		if (found++ < PD_HANG_WAVES)
-			printf("amdgpu hang: wave se%u sa%u simd%u.%u pc 0x%llx inst %08x exec %08x%08x status %08x "
-			    "trapsts %08x ib_sts %08x %08x hw_id %08x %08x m0 %08x mode %08x\n", se, sa, simd, wave,
-			    (unsigned long long)pc, w[W_INST], w[W_EXEC_HI], w[W_EXEC_LO], w[W_STATUS], w[W_TRAPSTS],
-			    w[W_IB_STS], w[W_IB_STS2], w[W_HW_ID1], w[W_HW_ID2], w[W_M0], w[W_MODE]);
+			printf("amdgpu hang: wave se%u sa%u simd%u.%u pc 0x%llx %s\n", se, sa, simd, wave,
+			    (unsigned long long)pc, line);
 		for (i = 0; i < n && pcs[i] != pc; i++)
 			;
 		if (i == n && n < PD_HANG_PCS)
@@ -187,7 +214,7 @@ pd_amdgpu_hangdump(struct amdgpu_device *adev, struct amdgpu_job *job)
 	struct amdgpu_vm *vm;
 	u32 ib[2][4] = { { 0 } };
 	u64 pcs[PD_HANG_PCS];
-	int n;
+	int gfx, n;
 
 	if (job == NULL || atomic_inc_return(&pd_hang_printed) > pd_drm_tunable_long("pdamdgpu_hangdump", 2))
 		return;
@@ -198,8 +225,9 @@ pd_amdgpu_hangdump(struct amdgpu_device *adev, struct amdgpu_job *job)
 	    job->num_ibs > 0 ? (unsigned long long)job->ibs[0].gpu_addr : 0, job->num_ibs > 0 ? job->ibs[0].length_dw : 0);
 	if (ti != NULL)
 		amdgpu_vm_put_task_info(ti);
-	// the wave and command registers read here are gfx10's
-	if (IP_VERSION_MAJ(amdgpu_ip_version(adev, GC_HWIP, 0)) != 10)
+	// the wave registers read here are those of gfx10 to gfx12
+	gfx = IP_VERSION_MAJ(amdgpu_ip_version(adev, GC_HWIP, 0));
+	if (gfx < 10 || gfx > 12)
 		return;
 
 	for (int i = 0; i < adev->num_ip_blocks; i++) {
@@ -216,11 +244,12 @@ pd_amdgpu_hangdump(struct amdgpu_device *adev, struct amdgpu_job *job)
 	}
 
 	amdgpu_gfx_off_ctrl(adev, false);
+	// gc 11 and 12 have these at gc 10's offsets, but gc 11's header names no CP_IB1_OFFSET
 	ib[0][0] = RREG32_SOC15(GC, 0, mmCP_IB1_BASE_LO), ib[0][1] = RREG32_SOC15(GC, 0, mmCP_IB1_BASE_HI);
-	ib[0][2] = RREG32_SOC15(GC, 0, mmCP_IB1_OFFSET), ib[0][3] = RREG32_SOC15(GC, 0, mmCP_IB1_BUFSZ);
+	ib[0][2] = gfx == 11 ? 0 : RREG32_SOC15(GC, 0, mmCP_IB1_OFFSET), ib[0][3] = RREG32_SOC15(GC, 0, mmCP_IB1_BUFSZ);
 	ib[1][0] = RREG32_SOC15(GC, 0, mmCP_IB2_BASE_LO), ib[1][1] = RREG32_SOC15(GC, 0, mmCP_IB2_BASE_HI);
 	ib[1][2] = RREG32_SOC15(GC, 0, mmCP_IB2_OFFSET), ib[1][3] = RREG32_SOC15(GC, 0, mmCP_IB2_BUFSZ);
-	n = pd_hang_waves(adev, pcs);
+	n = pd_hang_waves(adev, gfx, pcs);
 	amdgpu_gfx_off_ctrl(adev, true);
 
 	vm = pd_hang_vm(adev, job->pasid, &root);
