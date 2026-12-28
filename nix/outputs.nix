@@ -29,7 +29,8 @@ let
   isToolchain = n: builtins.elem n [ "clang" "clang-arm64" "llvm" "llvm-arm64" "llvm-cross" "llvm-riscv-macho" "native-ld"
     "darwin-cross-toolchain" "darwin-toolchain" "arm64-cross-toolchain" "riscv64-cross-toolchain" "dsymutil" "xxd" "pd-cache-builder"
     "xxd-arm64" "migcomDarwin" "migcomDarwin-arm64" "swift-toolchain" "apple-sdk" "apple-sdk-xcode" "mesa-pvr-native-tools"
-    "kc-tools-guest" "debugserver" "mingw-aarch64-cc" "mingw-aarch64-crt" "mingw-arm64ec-cc" "xnu-loader-ia32" ]
+    "kc-tools-guest" "debugserver" "mingw-aarch64-cc" "mingw-aarch64-crt" "mingw-arm64ec-cc" "xnu-loader-ia32"
+    "stdenv-kit" "stdenv-bootstrap-tools" "stdenv-sdk" ]
     || has "compiler-rt" n;
   isRunner = n: ends "-runner" n;
   isOtherTarget = n: lib.any (s: ends s n || lib.hasInfix s n) [ "-armv6" "-riscv64" "-arm32-" "-wasm" ] || has "riscv64-macho" n;

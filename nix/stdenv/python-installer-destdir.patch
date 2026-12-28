@@ -1,0 +1,14 @@
+--- a/src/installer/destinations.py
++++ b/src/installer/destinations.py
+@@ -136,8 +136,9 @@
+     """Silently overwrite existing files."""
+ 
+     def _path_with_destdir(self, scheme: Scheme, path: str) -> Path:
+-        target_dir = Path(self.scheme_dict[scheme]).resolve()
+-        file = (target_dir / path).resolve()
++        # not resolve(), a symlink of the build machine means nothing below destdir
++        target_dir = Path(os.path.abspath(self.scheme_dict[scheme]))
++        file = Path(os.path.abspath(target_dir / path))
+ 
+         if not file.is_relative_to(target_dir):
+             raise ValueError(

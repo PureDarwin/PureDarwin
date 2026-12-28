@@ -2,14 +2,19 @@
 # outputs.nix - what one system gives the flake: packages, legacyPackages, tests, apps and dev shells
 s:
 let
-  inherit (s) appleSdk appleSdkXcode arm64 arm64Packages cgScreenDemoBuild commonPackages devShell drmAmdgpuBuild
+  inherit (s) appleSdk appleSdkXcode arm64 arm64Packages cgScreenDemoBuild commonPackages darwinCrossToolchain devShell drmAmdgpuBuild
     drmI915Build drmKmodI915Src drmKmodNouveauSrc drmKmodRadeonSrc drmKmodSrc drmMsmArm64Build drmNouveauArm64Build
     drmNouveauBuild drmNvidiaBuild drmPanfrostArm64Build drmRadeonBuild drmVirtioBuild dtbSc8280xpX13s
     dtbTegra210P2371_2180 i915Firmware imageExtraPackagesArm64Configd imageGpuBuild imageNvidiaBuild
     imageVirtioDrmBuild isDarwin kcGpuBuild kcNvidiaBuild kextBuilds lib libdrmAmdgpuBuild libelfBuild linuxApps
     linuxPackages mesaAmdgpuBuild mesaGpuBuild mesaVenusDrmBuild mkAmdgpuFirmware mkSecureBootImage
-    mkSecureBootImageUnsigned nixPortPackages nouveauFirmware nouveauFirmwareGm20b nvUvmBuild nvidia580 pd
-    pdnvprobeBuild pdnvvkBuild pdpolyglotA64Packages pdresBuild pkgs probePackages radeonFirmware system testImageNames xnu-loader;
+    mkSecureBootImageUnsigned nativeLd nixPortPackages nouveauFirmware nouveauFirmwareGm20b nvUvmBuild nvidia580 pd
+    pdnvprobeBuild pdnvvkBuild pdpolyglotA64Packages pdresBuild pkgs probePackages radeonFirmware self system testImageNames xnu-loader;
+  nativeStdenv = pkgs.callPackage ../stdenv {
+    inherit appleSdkXcode darwinCrossToolchain nativeLd;
+    nixpkgs = self.inputs.nixpkgs-darwin-x86;
+    localSystem = system;
+  };
 in
 rec {
   # everything the flake builds, sorted into the outputs by nix/outputs.nix
@@ -77,6 +82,12 @@ rec {
     image-nvidia = imageNvidiaBuild;
   }
     // lib.filterAttrs (_: lib.isDerivation) nixPortPackages
+    # nixpkgs' darwin stdenv for PureDarwin itself (nix/stdenv), from the last nixpkgs with x86_64-darwin
+    // lib.optionalAttrs (system == "x86_64-linux") {
+      stdenv-kit = nativeStdenv.kit;
+      stdenv-bootstrap-tools = nativeStdenv.tools;
+      stdenv-sdk = nativeStdenv.sdkSrc;
+    }
     # the frameworks built for the browser with emscripten (see nix/wasm.nix)
     // import ../wasm.nix { inherit pkgs lib; };
   # every package by target and scope name: nix build .#pd.x86_64.zsh, .#pd.arm64.zsh
