@@ -308,3 +308,12 @@ pd_drm_dev_node(const char *minor_fmt, int index, struct drm_device *dev)
 	}
 	return pd_dri_make_node(&pd_dri_ops, index, name, pci);
 }
+
+// called for each drm minor when its device is released, also after a failed probe
+void pd_drm_dev_node_free(int index);
+
+void
+pd_drm_dev_node_free(int index)
+{
+	pd_dri_remove_node(&pd_dri_ops, index);
+}

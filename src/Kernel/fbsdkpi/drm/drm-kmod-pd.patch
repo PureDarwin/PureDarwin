@@ -318,3 +318,19 @@ diff --git a/drivers/gpu/drm/drm_syncobj.c b/drivers/gpu/drm/drm_syncobj.c
  
  	if (!ktime_after(abs_timeout, now))
  		return 0;
+diff --git a/drivers/gpu/drm/drm_os_freebsd.c b/drivers/gpu/drm/drm_os_freebsd.c
+--- a/drivers/gpu/drm/drm_os_freebsd.c
++++ b/drivers/gpu/drm/drm_os_freebsd.c
+@@ -181,6 +181,12 @@ drm_dev_alias_free(struct drm_minor *minor)
+ 
+ 	if (minor == NULL)
+ 		return;
++#ifdef __PUREDARWIN__
++	{
++		extern void pd_drm_dev_node_free(int index);
++		pd_drm_dev_node_free(minor->index);
++	}
++#endif
+ 	alias = minor->bsd_alias;
+ 	if (alias == NULL)
+ 		return;

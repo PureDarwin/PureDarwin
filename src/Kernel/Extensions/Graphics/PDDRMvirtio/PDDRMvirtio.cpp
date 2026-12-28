@@ -10,6 +10,7 @@
 
 #include "pd_fbsd_os.h"
 #include "pd_fbsd_attach.h"
+#include "pd_dri_cdev.h"
 #include "pd_fbsd_driver.h"
 #include "pd_fbsd_xnu.h"
 #include "pd_vgpu_bridge.h"
@@ -46,6 +47,7 @@ PDFBSD_CLASS::start(IOService *provider)
 	pd_fbsd_driver_leave();
 	if (fDevice == NULL) {
 		IOLog("PDDRMvirtio: no drm device on the virtio gpu\n");
+		pd_dri_remove_pci_nodes(pci->getBusNumber(), pci->getDeviceNumber(), pci->getFunctionNumber());
 		sGPU = NULL;
 		gpu->release();
 		return false;

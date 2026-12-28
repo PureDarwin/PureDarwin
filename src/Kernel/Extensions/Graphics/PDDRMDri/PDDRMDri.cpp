@@ -36,7 +36,10 @@ static int sMajor = -1;
 static void *sSlots[PD_DRI_SLOTS];
 static bool sSlotUsed[PD_DRI_SLOTS];
 static lck_grp_t *sLockGroup;
+// sLock is taken inside devfs's own lock by dri_clone, so nothing may call devfs with it held. sNodeLock covers the
+// names, handles and pci devices of the nodes, and is taken before both
 static lck_mtx_t *sLock;
+static lck_mtx_t *sNodeLock;
 static const struct pd_dri_ops *sProviders[PD_DRI_PROVIDERS];
 // sys/conf.h keeps these to the kernel itself
 #ifndef CDEVSW_SELECT_KQUEUE
@@ -51,10 +54,13 @@ static struct {
 	int minor;
 } sOwner[256];
 
+// the kext behind each open, kept apart from sOwner, whose entry can go and be given to another card
+static const struct pd_dri_ops *sSlotOps[PD_DRI_SLOTS];
+
 static const struct pd_dri_ops *
-owner_ops(dev_t dev)
+slot_ops(dev_t dev)
 {
-	return sOwner[PD_DRI_DRM_MINOR(dev)].ops;
+	return sSlotOps[PD_DRI_SLOT(dev)];
 }
 
 static void *
@@ -96,14 +102,23 @@ static int
 dri_open(dev_t dev, int flags, int devtype, proc_t p)
 {
 	void *cookie = NULL;
+	const struct pd_dri_ops *ops;
 	int slot = PD_DRI_SLOT(dev);
-	int error;
+	int error, drm_minor;
 
-	if (slot <= 0 || slot >= PD_DRI_SLOTS || owner_ops(dev) == NULL)
+	if (slot <= 0 || slot >= PD_DRI_SLOTS)
 		return ENXIO;
-	error = owner_ops(dev)->open(sOwner[PD_DRI_DRM_MINOR(dev)].minor, flags, &cookie);
+	lck_mtx_lock(sLock);
+	ops = sOwner[PD_DRI_DRM_MINOR(dev)].ops;
+	drm_minor = sOwner[PD_DRI_DRM_MINOR(dev)].minor;
+	lck_mtx_unlock(sLock);
+	if (ops == NULL)
+		return ENXIO;
+	// drm looks the minor up itself, a card that goes away here gives ENODEV
+	error = ops->open(drm_minor, flags, &cookie);
 	if (error != 0)
 		return error;
+	sSlotOps[slot] = ops;
 	sSlots[slot] = cookie;
 	return 0;
 }
@@ -114,7 +129,7 @@ dri_close(dev_t dev, int flags, int devtype, proc_t p)
 	void *cookie = slot_cookie(dev);
 
 	if (cookie != NULL) {
-		owner_ops(dev)->close(cookie);
+		slot_ops(dev)->close(cookie);
 		sSlots[PD_DRI_SLOT(dev)] = NULL;
 		selthreadclear(&sSel[PD_DRI_SLOT(dev)]);
 	}
@@ -133,7 +148,7 @@ dri_read(dev_t dev, struct uio *uio, int ioflag)
 	while (uio_resid(uio) > 0) {
 		size_t want = uio_resid(uio) < (user_ssize_t)sizeof(buffer) ?
 			(size_t)uio_resid(uio) : sizeof(buffer);
-		ssize_t got = owner_ops(dev)->read(cookie, buffer, want, (ioflag & IO_NDELAY) != 0);
+		ssize_t got = slot_ops(dev)->read(cookie, buffer, want, (ioflag & IO_NDELAY) != 0);
 		if (got < 0)
 			return (int)-got;
 		if (got == 0)
@@ -152,7 +167,7 @@ dri_ioctl(dev_t dev, u_long cmd, caddr_t data, int fflag, proc_t p)
 
 	if (cookie == NULL)
 		return ENXIO;
-	return owner_ops(dev)->ioctl(cookie, (unsigned int)cmd, data, IOCPARM_LEN(cmd));
+	return slot_ops(dev)->ioctl(cookie, (unsigned int)cmd, data, IOCPARM_LEN(cmd));
 }
 
 static int
@@ -164,7 +179,7 @@ dri_select(dev_t dev, int which, void *wql, proc_t p)
 		return 0;
 	// recorded first, so an event between the check and the sleep still wakes it
 	selrecord(p, &sSel[PD_DRI_SLOT(dev)], wql);
-	return owner_ops(dev)->poll(cookie, which, (void *)(uintptr_t)PD_DRI_SLOT(dev));
+	return slot_ops(dev)->poll(cookie, which, (void *)(uintptr_t)PD_DRI_SLOT(dev));
 }
 
 extern "C" void
@@ -184,7 +199,7 @@ dri_mmap_pages(dev_t dev, off_t offset, vm_size_t size, int prot, uint64_t *page
 
 	if (cookie == NULL)
 		return ENXIO;
-	return owner_ops(dev)->mmap_pages(cookie, offset, size, prot, pages, wimg, release, release_arg);
+	return slot_ops(dev)->mmap_pages(cookie, offset, size, prot, pages, wimg, release, release_arg);
 }
 
 static struct cdevsw sDriCdevsw = {
@@ -212,6 +227,7 @@ pd_dri_register(const struct pd_dri_ops *ops)
 	if (sMajor < 0) {
 		sLockGroup = lck_grp_alloc_init("pd dri", LCK_GRP_ATTR_NULL);
 		sLock = lck_mtx_alloc_init(sLockGroup, LCK_ATTR_NULL);
+		sNodeLock = lck_mtx_alloc_init(sLockGroup, LCK_ATTR_NULL);
 		sMajor = cdevsw_add(-1, &sDriCdevsw);
 		if (sMajor < 0)
 			return ENXIO;
@@ -260,6 +276,7 @@ dri_sysctl_devices(__unused struct sysctl_oid *oidp, __unused void *arg1,
 
 	if (text == NULL)
 		return ENOMEM;
+	lck_mtx_lock(sNodeLock);
 	for (int i = 0; i < 256; i++) {
 		if (!sInfo[i].used)
 			continue;
@@ -272,6 +289,7 @@ dri_sysctl_devices(__unused struct sysctl_oid *oidp, __unused void *arg1,
 			    i, sInfo[i].busid, sInfo[i].vendor, sInfo[i].device, sInfo[i].subvendor,
 			    sInfo[i].subdevice, sInfo[i].revision);
 	}
+	lck_mtx_unlock(sNodeLock);
 	error = SYSCTL_OUT(req, text, len + 1);
 	IOFree(text, 256 * 64);
 	return error;
@@ -283,17 +301,17 @@ SYSCTL_INT(_kern_pd_dri, OID_AUTO, major, CTLFLAG_RD | CTLFLAG_LOCKED, &sMajor, 
 SYSCTL_PROC(_kern_pd_dri, OID_AUTO, devices, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, dri_sysctl_devices, "A", "drm minors and their pci devices");
 
-static bool sSysctls;
+static volatile UInt32 sSysctls;
 
 static void
 dri_register_sysctls(void)
 {
-	if (sSysctls)
+	// two cards may be here at once
+	if (!OSCompareAndSwap(0, 1, &sSysctls))
 		return;
 	sysctl_register_oid(&sysctl__kern_pd_dri);
 	sysctl_register_oid(&sysctl__kern_pd_dri_major);
 	sysctl_register_oid(&sysctl__kern_pd_dri_devices);
-	sSysctls = true;
 }
 
 // a node per drm minor: the kext's card0 or renderD128 gets the system-wide
@@ -315,8 +333,9 @@ pd_dri_make_platform_node(const struct pd_dri_ops *ops, int drm_minor, const cha
 	return dri_make_node(ops, drm_minor, name, NULL, plat);
 }
 
-// node names not yet in devfs, by system-wide minor
+// node names not yet in devfs, and the devfs handles of those that are, by system-wide minor
 static char sNode[256][32];
+static void *sHandle[256];
 
 extern "C" int devfs_is_ready(void);
 static int dri_publish(int global);
@@ -326,16 +345,22 @@ static int
 dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	const struct pd_dri_pci *pci, const struct pd_dri_platform *plat)
 {
-	int k = provider_index(ops), global;
+	int k = provider_index(ops), global, error = 0;
 	char node[32];
 
 	if (sMajor < 0 || k < 0 || drm_minor < 0 || drm_minor >= 256)
 		return ENXIO;
 	global = drm_minor + k;
-	if (global >= 256 || sOwner[global].ops != NULL)
+	if (global >= 256)
 		return EEXIST;
+	lck_mtx_lock(sLock);
+	if (sOwner[global].ops != NULL) {
+		lck_mtx_unlock(sLock);
+		return EEXIST;
+	}
 	sOwner[global].ops = ops;
 	sOwner[global].minor = drm_minor;
+	lck_mtx_unlock(sLock);
 	if (drm_minor >= 128)
 		snprintf(node, sizeof(node), "renderD%d", global);
 	else if (drm_minor < 64)
@@ -343,6 +368,9 @@ dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	else
 		strlcpy(node, name, sizeof(node));
 
+	if (pci != NULL || plat != NULL)
+		dri_register_sysctls();
+	lck_mtx_lock(sNodeLock);
 	if (pci != NULL) {
 		struct pd_dri_info *info = &sInfo[global];
 
@@ -354,7 +382,6 @@ dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 		info->subdevice = pci->subdevice;
 		info->revision = pci->revision;
 		info->used = true;
-		dri_register_sysctls();
 		IOLog("pd_dri: minor %d is %s, %04x:%04x\n", global, info->busid, info->vendor,
 		    info->device);
 	}
@@ -365,23 +392,85 @@ dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 		strlcpy(info->compatible, plat->compatible[0] ? plat->compatible : "-",
 		    sizeof(info->compatible));
 		info->used = true;
-		dri_register_sysctls();
 		IOLog("pd_dri: minor %d is %s (%s)\n", global, info->busid, info->compatible);
 	}
 	strlcpy(sNode[global], node, sizeof(sNode[global]));
 	// a drm kext that attaches before devfs is up gets its node once devfs is
-	if (!devfs_is_ready()) {
+	if (!devfs_is_ready())
 		dri_schedule_publish();
-		return 0;
-	}
-	return dri_publish(global);
+	else
+		error = dri_publish(global);
+	lck_mtx_unlock(sNodeLock);
+	return error;
 }
 
+// a card that is gone, or never came up, takes its node along. drm frees the minor number after this returns, so no
+// other card can have it yet, and the last close of an open node may be what calls here
+extern "C" void
+pd_dri_remove_node(const struct pd_dri_ops *ops, int drm_minor)
+{
+	int k = provider_index(ops), global = drm_minor + k;
+	void *handle;
+	bool mine;
+
+	if (sMajor < 0 || k < 0 || drm_minor < 0 || global >= 256)
+		return;
+	lck_mtx_lock(sLock);
+	mine = sOwner[global].ops == ops && sOwner[global].minor == drm_minor;
+	lck_mtx_unlock(sLock);
+	if (!mine)
+		return;
+	lck_mtx_lock(sNodeLock);
+	handle = sHandle[global];
+	sHandle[global] = NULL;
+	sNode[global][0] = 0;
+	bzero(&sInfo[global], sizeof(sInfo[global]));
+	lck_mtx_unlock(sNodeLock);
+	// without the lock, devfs tells the node's watchers
+	if (handle != NULL)
+		devfs_remove(handle);
+	lck_mtx_lock(sLock);
+	sOwner[global].ops = NULL;
+	lck_mtx_unlock(sLock);
+	IOLog("pd_dri: minor %d is gone\n", global);
+}
+
+// the nodes of a pci device whose driver failed to start. linuxkpi keeps such a drm device, and its minor numbers, for
+// good, so nothing else takes the nodes away
+extern "C" void
+pd_dri_remove_pci_nodes(unsigned int bus, unsigned int dev, unsigned int func)
+{
+	char busid[sizeof(sInfo[0].busid)];
+
+	if (sMajor < 0)
+		return;
+	snprintf(busid, sizeof(busid), "pci:0000:%02x:%02x.%u", bus, dev, func);
+	for (int i = 0; i < 256; i++) {
+		const struct pd_dri_ops *ops;
+		int drm_minor;
+		bool match;
+
+		lck_mtx_lock(sNodeLock);
+		match = sInfo[i].used && strcmp(sInfo[i].busid, busid) == 0;
+		lck_mtx_unlock(sNodeLock);
+		if (!match)
+			continue;
+		lck_mtx_lock(sLock);
+		ops = sOwner[i].ops;
+		drm_minor = sOwner[i].minor;
+		lck_mtx_unlock(sLock);
+		if (ops != NULL)
+			pd_dri_remove_node(ops, drm_minor);
+	}
+}
+
+// with sNodeLock held
 static int
 dri_publish(int global)
 {
-	if (devfs_make_node_clone(makedev(sMajor, global & 0xff), DEVFS_CHAR, 0, 0, 0666,
-	    dri_clone, "dri/%s", sNode[global]) == NULL)
+	sHandle[global] = devfs_make_node_clone(makedev(sMajor, global & 0xff), DEVFS_CHAR, 0, 0, 0666,
+	    dri_clone, "dri/%s", sNode[global]);
+	if (sHandle[global] == NULL)
 		return ENOMEM;
 	IOLog("pd_dri: /dev/dri/%s\n", sNode[global]);
 	sNode[global][0] = 0;
@@ -395,9 +484,11 @@ dri_publish_pending(thread_call_param_t, thread_call_param_t)
 		dri_schedule_publish();
 		return;
 	}
+	lck_mtx_lock(sNodeLock);
 	for (int i = 0; i < 256; i++)
 		if (sNode[i][0] != 0)
 			dri_publish(i);
+	lck_mtx_unlock(sNodeLock);
 }
 
 static void

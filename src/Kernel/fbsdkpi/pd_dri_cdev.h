@@ -49,11 +49,13 @@ struct pd_dri_platform {
 int pd_dri_register(const struct pd_dri_ops *ops);
 // wakes select and kqueue waiters on the open a poll's waker names
 void pd_dri_wakeup(void *waker);
-// both live in PDDRMDri.kext, shared by every drm kext
+// these live in PDDRMDri.kext, shared by every drm kext
 int pd_dri_make_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	const struct pd_dri_pci *pci);
 int pd_dri_make_platform_node(const struct pd_dri_ops *ops, int drm_minor, const char *name,
 	const struct pd_dri_platform *plat);
+void pd_dri_remove_node(const struct pd_dri_ops *ops, int drm_minor);
+void pd_dri_remove_pci_nodes(unsigned int bus, unsigned int dev, unsigned int func);
 
 #ifdef __cplusplus
 }

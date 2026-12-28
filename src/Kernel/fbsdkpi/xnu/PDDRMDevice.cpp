@@ -15,6 +15,7 @@
 #include "pd_fbsd_driver.h"
 #include "pd_fbsd_xnu.h"
 #include "pd_drm_fb.h"
+#include "../pd_dri_cdev.h"
 
 extern "C" const char *pd_driver_last_error(void);
 
@@ -310,6 +311,8 @@ PDFBSD_CLASS::attachLinux(void)
 #endif
 		PDDRM_LOG(PDDRM_STR(PDFBSD_CLASS) ": %s\n", why);
 		pd_drm_note_status(fPCI, why);
+		// a program would take the dead card for a working one
+		pd_dri_remove_pci_nodes(fPCI->getBusNumber(), fPCI->getDeviceNumber(), fPCI->getFunctionNumber());
 		fPCI->close(this);
 		return false;
 	}
