@@ -845,6 +845,21 @@ int PDSetRenderChoiceAsAdmin(NSString *value)
     return pdsys_set([PDArgonConf fileSystemRepresentation], "GPU", [value UTF8String]);
 }
 
+// pdpowerd.c describes the file
+#define POWER_PREFS @"/Library/Preferences/org.puredarwin.power.plist"
+
+NSString *PDPowerButton(void)
+{
+    id value = [NSDictionary dictionaryWithContentsOfFile:POWER_PREFS][@"PowerButton"];
+
+    return [value isEqual:@"shutdown"] || [value isEqual:@"nothing"] ? value : @"ask";
+}
+
+int PDSetPowerButton(NSString *value)
+{
+    return pdsys_set([POWER_PREFS fileSystemRepresentation], "PowerButton", [value UTF8String]);
+}
+
 double PDPointerSpeed(void)
 {
     double value = 1.0;

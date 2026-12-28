@@ -13,5 +13,7 @@
 #define PDAUTH_AGENT_USER "_securityagent"
 #define PDAUTH_AGENT_UID 92
 #define PDAUTH_AGENT_GID 92
+// 1 when that uid belongs to that account and to nobody else
+int pdauth_agent_account_ok(void);
 
 #endif

@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #import "LoginStyle.h"
 #import "BrightnessKeeper.h"
+#import "PowerAsk.h"
 #include "pdaccounts.h"
 #include "fp_client.h"
 #include <SystemConfiguration/SCDynamicStoreSetSpecificPrivate.h>
@@ -42,10 +43,6 @@
 // the running session: who, its setsid and its mark
 #define SESSION_FILE "/var/run/org.puredarwin.loginwindow.session"
 #define SESSION_KEY "PD_LOGIN_SESSION="
-// the menu bar's Restart and Shut Down: posted with the session key's number as state, so only the
-// person at the console, whose processes carry the key, can ask
-#define POWER_RESTART_NOTIFY "org.puredarwin.loginwindow.restart"
-#define POWER_SHUTDOWN_NOTIFY "org.puredarwin.loginwindow.shutdown"
 uint32_t notify_register_dispatch(const char *name, int *out_token, dispatch_queue_t queue, void (^handler)(int token));
 uint32_t notify_register_check(const char *name, int *out_token);
 uint32_t notify_get_state(int token, uint64_t *state64);
@@ -822,6 +819,7 @@ typedef enum { HitNone, HitSubmit, HitSleep, HitRestart, HitShutDown, HitPrev, H
     // what every process of the session carries in its environment
     char _mark[64];
     dispatch_source_t _ending;
+    PowerAsk *_powerAsk;
 }
 @end
 
@@ -1384,18 +1382,49 @@ static void tellKernelWhoIsHere(NSString *account, uid_t uid)
     [_view setNeedsDisplay:YES];
 }
 
-// Restart or Shut Down from the session: its apps are asked to quit as on Log Out, then the machine goes down
-- (void)powerRequest:(int)token flag:(const char *)flag
+// PowerAsk's owner: how the question looks and where it is shown
+- (uid_t)sessionPerson
 {
-    uint64_t state = 0;
-    unsigned long long key;
-    char *end;
+    return _session != 0 ? _sessionUid : 0;
+}
 
-    if (_session == 0 || _ending != NULL || notify_get_state(token, &state) != 0)
+- (Person *)personOnScreen
+{
+    for (Person *p in _view->_people) {
+        if (_session != 0 && p->uid == _sessionUid)
+            return p;
+    }
+    return [_view person];
+}
+
+- (BOOL)darkLook
+{
+    return personPref([self personOnScreen], @".GlobalPreferences", @"AppleInterfaceStyle") != nil;
+}
+
+- (int)accentNumber
+{
+    id v = personPref([self personOnScreen], @".GlobalPreferences", @"AppleAccentColor");
+
+    return [v respondsToSelector:@selector(intValue)] ? [v intValue] : 4;
+}
+
+// its apps are asked to quit as on Log Out, then the machine goes down. pdpowerd waits for it when a press of the
+// power button began this, and does it alone if it takes too long
+- (void)goDown:(BOOL)restart
+{
+    const char *flag = restart ? "-r" : "-h";
+
+    if (_session == 0 && _ending == NULL) {
+        sync();
+        [self power:flag];
         return;
-    key = strtoull(_mark + strlen(SESSION_KEY), &end, 16);
-    if (state == 0 || state != (uint64_t)key)
+    }
+    // somebody is logging out just now
+    if (_ending != NULL) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [self goDown:restart]; });
         return;
+    }
     if (_watch != NULL) {
         dispatch_source_cancel(_watch);
         dispatch_release(_watch);
@@ -1408,18 +1437,6 @@ static void tellKernelWhoIsHere(NSString *account, uid_t uid)
         sync();
         [self power:flag];
     }];
-}
-
-- (void)watchPowerRequests
-{
-    int token;
-
-    notify_register_dispatch(POWER_RESTART_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
-        [self powerRequest:t flag:"-r"];
-    });
-    notify_register_dispatch(POWER_SHUTDOWN_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) {
-        [self powerRequest:t flag:"-h"];
-    });
 }
 
 // every add, delete and rewrite renames a plist into the users folder, which writes the folder
@@ -1469,7 +1486,7 @@ static void tellKernelWhoIsHere(NSString *account, uid_t uid)
     // after a crash the kernel still has the person of the last session
     tellKernelWhoIsHere(nil, 0);
     [self watchUsers];
-    [self watchPowerRequests];
+    _powerAsk = [[PowerAsk alloc] initWithOwner:(id<PowerAskOwner>)self];
     keepBrightness();
     _fpCancel[0] = _fpCancel[1] = -1;
     [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(fingerprintTick:) userInfo:nil repeats:YES];

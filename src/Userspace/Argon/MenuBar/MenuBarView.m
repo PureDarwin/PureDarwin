@@ -18,23 +18,20 @@
 #import <AppKit/NSInterfaceTheme.h>
 #include <math.h>
 #include <pwd.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
-// libSystem exports notify(3), the sdk ships no header
-#define NOTIFY_STATUS_OK 0
-uint32_t notify_post(const char *name);
-uint32_t notify_register_check(const char *name, int *out_token);
-uint32_t notify_set_state(int token, uint64_t state64);
-uint32_t notify_cancel(int token);
 
-// the key loginwindow gave this session, 0 outside one, a root desktop say
-static uint64_t powerKey(void)
+// loginwindow answers there while a session it started runs, a root desktop has none
+#define POWER_MENU_SOCKET "/var/run/org.puredarwin.loginwindow.menu"
+
+static BOOL canGoDown(void)
 {
-    const char *mark = getenv("PD_LOGIN_SESSION");
-
-    return mark != NULL && strlen(mark) == 16 ? strtoull(mark, NULL, 16) : 0;
+    return getenv("PD_LOGIN_SESSION") != NULL && access(POWER_MENU_SOCKET, W_OK) == 0;
 }
 
 @interface NSMenu (PDCancelTracking)
@@ -1169,14 +1166,14 @@ static NSSize statusImageSize(NSDictionary *item)
     item = [menu addItemWithTitle:@"Terminal" action:@selector(openTerminal:) keyEquivalent:@""];
     [item setTarget:self];
     [menu addItem:[NSMenuItem separatorItem]];
-    // no sleep state yet, Restart and Shut Down go through loginwindow, which needs the session's key
+    // no sleep state yet, Restart and Shut Down go through loginwindow, which asks first
     [[menu addItemWithTitle:NSLocalizedString(@"Sleep", @"") action:NULL keyEquivalent:@""] setEnabled:NO];
     item = [menu addItemWithTitle:NSLocalizedString(@"Restart\u2026", @"") action:@selector(restart:) keyEquivalent:@""];
     [item setTarget:self];
-    [item setEnabled:powerKey() != 0];
+    [item setEnabled:canGoDown()];
     item = [menu addItemWithTitle:NSLocalizedString(@"Shut Down\u2026", @"") action:@selector(shutDown:) keyEquivalent:@""];
     [item setTarget:self];
-    [item setEnabled:powerKey() != 0];
+    [item setEnabled:canGoDown()];
 
     // a session loginwindow started belongs to a person, the root desktop has nobody to log out
     if (getuid() != 0) {
@@ -1192,25 +1189,31 @@ static NSSize statusImageSize(NSDictionary *item)
     return menu;
 }
 
-static void askLoginWindow(const char *name)
+// loginwindow asks first. It knows this program by the kernel's word, no other one can ask in its place
+static void askLoginWindow(const char *what)
 {
-    int token;
+    struct sockaddr_un sun = { .sun_family = AF_UNIX };
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0), one = 1;
 
-    if (notify_register_check(name, &token) != NOTIFY_STATUS_OK)
+    if (fd < 0)
         return;
-    notify_set_state(token, powerKey());
-    notify_post(name);
-    notify_cancel(token);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    strlcpy(sun.sun_path, POWER_MENU_SOCKET, sizeof(sun.sun_path));
+    if (connect(fd, (struct sockaddr *)&sun, sizeof(sun)) == 0)
+        (void)!write(fd, what, strlen(what));
+    // loginwindow looks at who holds this end, so it stays open for that long
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ close(fd); });
 }
 
 - (void)restart:(id)sender
 {
-    askLoginWindow("org.puredarwin.loginwindow.restart");
+    askLoginWindow("restart\n");
 }
 
 - (void)shutDown:(id)sender
 {
-    askLoginWindow("org.puredarwin.loginwindow.shutdown");
+    askLoginWindow("shutdown\n");
 }
 
 // the session is one process group, so ending the group ends every app in it and loginwindow comes back

@@ -46,7 +46,7 @@ stdenv.mkDerivation {
     # the built-in screen's level, as the brightness command has it
     cp ${panelSrc}/pdpanel.c ${panelSrc}/pdpanel.h .
     $cc $common -Wall -Wno-deprecated-declarations $incs -c pdpanel.c -o objs/pdpanel.o
-    for f in BrightnessKeeper; do
+    for f in PowerAsk BrightnessKeeper PowerDialog; do
       $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c $f.m -o objs/$f.o
     done
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c main.m -o objs/main.o
@@ -54,15 +54,18 @@ stdenv.mkDerivation {
     $cc $common -Wall $incs -c pdaccounts.c -o objs/pdaccounts.o
     $cc $common -Wall $incs -c pdaccounts_client.c -o objs/pdaccounts_client.o
     $cc $common -Wall $incs -c pdauthd.c -o objs/pdauthd.o
+    $cc $common -Wall $incs -c pdauth_account.c -o objs/pdauth_account.o
     $cc $common -x objective-c -fno-objc-arc -fblocks -Wall -Wno-deprecated-declarations $incs -c SecurityAgent.m -o objs/SecurityAgent.o
     $cc $common -Wall $incs -c ${fingerprint}/fp_client.c -o objs/fp_client.o
 
-    $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o objs/BrightnessKeeper.o objs/pdpanel.o \
+    $cc $link objs/main.o objs/LoginStyle.o objs/pdaccounts.o objs/pdaccounts_client.o objs/fp_client.o objs/PowerAsk.o objs/BrightnessKeeper.o objs/pdpanel.o objs/pdauth_account.o \
       -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -framework IOKit -framework SystemConfiguration -lCoreFoundation -lobjc -lSystem -o loginwindow
-    $cc $link objs/pdauthd.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
+    $cc $link objs/pdauthd.o objs/pdauth_account.o objs/pdaccounts.o objs/pdaccounts_client.o -lCoreFoundation -lobjc -lSystem -o pdauthd
     $cc $link objs/SecurityAgent.o objs/LoginStyle.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
       -lFoundation -lCoreFoundation -lobjc -lSystem -o SecurityAgent
+    $cc $link objs/PowerDialog.o objs/LoginStyle.o -lAppKit -lQuartzCore -lCoreText -lCoreGraphics -lOnyx2D -lWindowServer \
+      -lFoundation -lCoreFoundation -lobjc -lSystem -o PowerDialog
     python3 make-pictures.py pictures
     runHook postBuild
   '';
@@ -79,6 +82,9 @@ stdenv.mkDerivation {
     install -Dm644 org.puredarwin.pdauthd.plist "$out/System/Library/LaunchDaemons/org.puredarwin.pdauthd.plist"
     install -Dm755 SecurityAgent "$out/System/Library/CoreServices/SecurityAgent.app/Contents/MacOS/SecurityAgent"
     install -Dm644 SecurityAgent-Info.plist "$out/System/Library/CoreServices/SecurityAgent.app/Contents/Info.plist"
+    # the question before the machine goes down, which loginwindow runs
+    install -Dm755 PowerDialog "$out/System/Library/CoreServices/PowerDialog.app/Contents/MacOS/PowerDialog"
+    install -Dm644 PowerDialog-Info.plist "$out/System/Library/CoreServices/PowerDialog.app/Contents/Info.plist"
     for f in pictures/*.png; do
       install -Dm644 "$f" "$out/Library/User Pictures/PureDarwin/$(basename "$f")"
     done

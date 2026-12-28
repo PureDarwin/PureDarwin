@@ -372,6 +372,19 @@ PDDisplayPanel::callPlatformFunction(const OSSymbol *name, bool wait, void *para
 		activity();
 		return kIOReturnSuccess;
 	}
+	// the power button on a dark screen turns it on, and is spent if that worked
+	if (name->isEqualTo("PDPanelWake")) {
+		bool woke = false;
+
+		for (int i = 0; i < kMaxPanels; i++) {
+			PDDisplayPanel *p = sPanels[i];
+
+			if (p != NULL && !p->fOn && p->setPower(true) == kIOReturnSuccess)
+				woke = true;
+		}
+		*(bool *)param1 = woke;
+		return kIOReturnSuccess;
+	}
 	if (name->isEqualTo("PDPanelBrightnessKey")) {
 		brightnessKey(param1 != NULL, (int)(uintptr_t)param2);
 		return kIOReturnSuccess;

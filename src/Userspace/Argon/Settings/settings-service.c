@@ -104,6 +104,14 @@ tz_ok(const char *v)
 	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+// what pdpowerd does at a press of the power button
+static int
+power_ok(const char *v)
+{
+	return strcmp(v, "ask") == 0 || strcmp(v, "shutdown") == 0 || strcmp(v, "nothing") == 0;
+}
+
+static int save_power(const char *key, const char *value);
 static int save_display_mode(const char *key, const char *value);
 static int save_timezone(const char *key, const char *value);
 
@@ -117,6 +125,7 @@ static const struct pref {
 	{ "/Library/Preferences/org.puredarwin.argon.conf", "GPU", "auto", gpu_ok, NULL },
 	{ "/Library/Preferences/org.puredarwin.argon.conf", "POINTER_SPEED", "1", speed_ok, NULL },
 	{ "/Library/Preferences/org.puredarwin.displaymode.plist", NULL, "", display_mode_ok, save_display_mode },
+	{ "/Library/Preferences/org.puredarwin.power.plist", "PowerButton", "", power_ok, save_power },
 	{ "/etc/localtime", "TZ", "", tz_ok, save_timezone },
 };
 
@@ -130,12 +139,11 @@ find_pref(const char *file, const char *key)
 	return NULL;
 }
 
-// the display mode plist belongs to displaymode, which writes it, run with fixed arguments and no environment
+// a tool that writes a plist, run with fixed arguments and no environment
 static int
-save_display_mode(const char *key, const char *value)
+run_tool(char *const argv[])
 {
-	char *argv[] = { "/usr/sbin/displaymode", "save", (char *)key, (char *)value, NULL };
-	char *envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", NULL };
+	char *envp[] = { "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=/var/root", NULL };
 	pid_t pid;
 	int status;
 
@@ -145,6 +153,20 @@ save_display_mode(const char *key, const char *value)
 		if (errno != EINTR)
 			return errno;
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : EIO;
+}
+
+// the display mode plist belongs to displaymode, which writes it
+static int
+save_display_mode(const char *key, const char *value)
+{
+	return run_tool((char *[]){ "/usr/sbin/displaymode", "save", (char *)key, (char *)value, NULL });
+}
+
+static int
+save_power(const char *key, const char *value)
+{
+	return run_tool((char *[]){ "/usr/bin/defaults", "write", "/Library/Preferences/org.puredarwin.power", (char *)key,
+	    "-string", (char *)value, NULL });
 }
 
 // atomically repoint /etc/localtime at /var/db/timezone/zoneinfo/<value>

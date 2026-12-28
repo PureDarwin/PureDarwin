@@ -874,3 +874,9 @@
 "Sticky keys" = "Einfingerbedienung";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab wechselt zwischen Bedienelementen, Control-F2 führt zur Menüleiste und Control-F3 zum Dock";
 "Time to hold a key" = "Haltezeit einer Taste";
+"When the power button is pressed" = "Beim Dr\U00FCcken der Ein-/Aus-Taste";
+"Ask" = "Fragen";
+"Shut down" = "Ausschalten";
+"Do nothing" = "Nichts tun";
+"Some laptops only react when the power button is held for about a second and let go." = "Manche Laptops reagieren nur, wenn die Ein-/Aus-Taste etwa eine Sekunde gehalten und dann losgelassen wird.";
+"Holding it for several seconds cuts the power." = "Wird sie mehrere Sekunden gehalten, geht der Strom aus.";

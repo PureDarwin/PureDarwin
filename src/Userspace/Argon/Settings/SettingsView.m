@@ -2718,15 +2718,48 @@ static NSDictionary *compositorMode(CGDisplayModeRef m)
     return [self card:inRows at:y];
 }
 
+// what a press of the power button does, for the whole machine and so an administrator's to change
+- (NSDictionary *)powerButtonRow
+{
+    NSArray *values = @[ @"ask", @"shutdown", @"nothing" ];
+    NSArray *names = @[ NSLocalizedString(@"Ask", @""), NSLocalizedString(@"Shut down", @""), NSLocalizedString(@"Do nothing", @"") ];
+    NSUInteger selected = [values indexOfObject:PDPowerButton()];
+
+    return [self popupRow:NSLocalizedString(@"When the power button is pressed", @"") items:names selected:selected pick:^(NSUInteger i) {
+        if (i == selected)
+            return;
+        NSString *value = values[i];
+
+        [self setMessage:NSLocalizedString(@"Waiting for an administrator's password...", @"")];
+        [self setNeedsDisplay:YES];
+        [self retain];
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            int e = PDSetPowerButton(value);
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setMessage:e == 0 ? nil : [self renderSaveMessage:e]];
+                [self setNeedsDisplay:YES];
+                [self release];
+            });
+        });
+    }];
+}
+
 - (CGFloat)drawPowerAt:(CGFloat)y
 {
     NSDictionary *b = PDBattery();
 
-    return [self card:@[
+    y = [self card:@[
         [self valueRow:NSLocalizedString(@"Battery", @"") value:b != nil ? [NSString stringWithFormat:@"%@%%%@", b[@"percent"], [b[@"charging"] boolValue] ? NSLocalizedString(@", charging", @"") : @""]
                                               : NSLocalizedString(@"None, on AC power", @"")],
         [self valueRow:NSLocalizedString(@"Sleep after", @"") value:NSLocalizedString(@"Never", @"")],
+        [self powerButtonRow],
     ] at:y];
+    if (_message != nil)
+        y = [self lead:_message at:y];
+    // a line each, lead: does not wrap
+    y = [self lead:NSLocalizedString(@"Some laptops only react when the power button is held for about a second and let go.", @"") at:y] - 10;
+    return [self lead:NSLocalizedString(@"Holding it for several seconds cuts the power.", @"") at:y];
 }
 
 - (CGFloat)drawInputAt:(CGFloat)y

@@ -133,6 +133,18 @@ static void pd_power_button(thread_call_param_t, thread_call_param_t)
         return;
     last = now;
     kprintf("PDACPIPlatform: power button\n");
+    // on a dark screen the first press only turns it on
+    if (OSDictionary *match = IOService::serviceMatching("PDDisplayPanel")) {
+        IOService *panel = IOService::copyMatchingService(match);
+        bool woke = false;
+        match->release();
+        if (panel != NULL) {
+            panel->callPlatformFunction("PDPanelWake", true, &woke, NULL, NULL, NULL);
+            panel->release();
+        }
+        if (woke)
+            return;
+    }
     if (IOPMrootDomain *root = IOService::getPMRootDomain())
         root->receivePowerNotification(kIOPMPowerButton);
     if (sPowerButton)

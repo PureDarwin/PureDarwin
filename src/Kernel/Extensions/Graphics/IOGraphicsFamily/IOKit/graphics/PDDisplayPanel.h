@@ -52,6 +52,7 @@ public:
 	void free() override;
 	IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties,
 		IOUserClient **handler) override;
+	// "PDPanelWake" turns dark panels on and says in the bool at param1 whether one was,
 	// "PDPanelActivity" for any key or pointer event, "PDPanelBrightnessKey" with param1 1 for up and 0 for down,
 	// and param2 1 for pressed, 0 for released, 2 for a press that has no release
 	IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *param1, void *param2, void *param3,

@@ -874,3 +874,9 @@
 "Sticky keys" = "Sticky keys";
 "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock" = "Tab moves between controls, Control-F2 goes to the menu bar and Control-F3 to the Dock";
 "Time to hold a key" = "Time to hold a key";
+"When the power button is pressed" = "When the power button is pressed";
+"Ask" = "Ask";
+"Shut down" = "Shut down";
+"Do nothing" = "Do nothing";
+"Some laptops only react when the power button is held for about a second and let go." = "Some laptops only react when the power button is held for about a second and let go.";
+"Holding it for several seconds cuts the power." = "Holding it for several seconds cuts the power.";

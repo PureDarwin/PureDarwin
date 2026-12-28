@@ -69,6 +69,9 @@ NSArray *PDAudioDevices(void);
 NSArray *PDInputDevices(void);
 // nil when there is no battery
 NSDictionary *PDBattery(void);
+// ask, shutdown or nothing. Setting it asks for an administrator's password, 0 or an errno (pdsys.h)
+NSString *PDPowerButton(void);
+int PDSetPowerButton(NSString *value);
 NSDictionary *PDAccount(void);
 
 // the compositor's render device choices, @[ value, name ] with "auto" first, and the one in use
