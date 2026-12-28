@@ -62,6 +62,7 @@ struct bus_dmamap {
 	// one mapping per loaded segment while an iommu is in use
 	void**		pd_cookies;
 	int			pd_ncookies;
+	int			pd_maxcookies;
 
 	enum {
 		BUFFER_NONE = 0,
@@ -210,6 +211,7 @@ bus_dmamap_create(bus_dma_tag_t dmat, int flags, bus_dmamap_t* mapp)
 			*mapp = NULL;
 			return ENOMEM;
 		}
+		(*mapp)->pd_maxcookies = dmat->maxsegments;
 	}
 
 	atomic_add(&dmat->map_count, 1);
@@ -494,7 +496,8 @@ bus_dma_id_mapped(bus_dma_tag_t dmat, vm_paddr_t buf, bus_size_t buflen)
 }
 
 
-// one physically contiguous range, mapped or bounced by the seam as needed
+// one physically contiguous range, mapped or bounced by the seam as needed. A scatterlist loads all its
+// entries into one map, so what the map holds already stays until the unload
 extern "C" int
 _bus_dmamap_load_phys(bus_dma_tag_t dmat, bus_dmamap_t map, vm_paddr_t buf,
 	bus_size_t buflen, int flags, bus_dma_segment_t* segs, int* segp)
@@ -502,7 +505,23 @@ _bus_dmamap_load_phys(bus_dma_tag_t dmat, bus_dmamap_t map, vm_paddr_t buf,
 	if (dmat->pd_device == NULL || map->pd_cookies == NULL)
 		return EINVAL;
 
-	_pd_unmap_segments(map);
+	segs[0].ds_addr = buf;
+	segs[0].ds_len = buflen;
+	*segp = 0;
+	if (bus_dma_id_mapped(dmat, buf, buflen))
+		return 0;
+
+	if (map->pd_ncookies == map->pd_maxcookies) {
+		int count = map->pd_maxcookies * 2;
+		void** cookies = (void**)calloc(count, sizeof(void*));
+		if (cookies == NULL)
+			return ENOMEM;
+		memcpy(cookies, map->pd_cookies, map->pd_ncookies * sizeof(void*));
+		free(map->pd_cookies);
+		map->pd_cookies = cookies;
+		map->pd_maxcookies = count;
+	}
+
 	uint64_t busaddr;
 	void* cookie = pdos_dma_map_phys(dmat->pd_device, buf, buflen,
 		_pd_address_bits(dmat), &busaddr);
@@ -511,8 +530,6 @@ _bus_dmamap_load_phys(bus_dma_tag_t dmat, bus_dmamap_t map, vm_paddr_t buf,
 
 	map->pd_cookies[map->pd_ncookies++] = cookie;
 	segs[0].ds_addr = busaddr;
-	segs[0].ds_len = buflen;
-	*segp = 0;
 	return 0;
 }
 
@@ -646,7 +663,9 @@ bus_dmamap_sync(bus_dma_tag_t dmat, bus_dmamap_t map, bus_dmasync_op_t op)
 	switch (map->buffer_type) {
 		case bus_dmamap::BUFFER_NONE:
 		case bus_dmamap::BUFFER_PROHIBITED:
-			// Nothing to do.
+			// linuxkpi loads physical ranges, which the seam may have bounced or mapped
+			if (map->pd_ncookies > 0)
+				bus_dmamap_sync_etc(dmat, map, 0, 0, op);
 			return;
 
 		case bus_dmamap::BUFFER_TYPE_SIMPLE:
