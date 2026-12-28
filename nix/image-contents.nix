@@ -469,6 +469,7 @@ let
     pdres = pd.pdres;
     # displaymode: modes with refresh rates, a saved mode per display, CVT modes, EDID overrides
     displaymode = pd.displaymode;
+    brightness = pd.brightness;
     system-fonts = pd.systemFonts;
     shared-mime-info = pd."shared-mime-info";
     icucore = pd.icu;
@@ -1375,7 +1376,7 @@ let
           # openal after the app frameworks, whose OpenAL has no device and no source calls
           pd.quartzcore pd.corevideo pd.applicationservices pd.windowserver pd.appkit pd.coredata pd.cocoa pd.appFrameworks pd.openal pd.carbon pd.mpsNox
           pd.openglFrameworkNox mesaDefaultBuild pd.libdrmAmdgpu pd.libva pd.libelf pd.gluNox llvmCrossBuild pd.llvmDrivers pd.pdVirglShim
-          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild pd.displaymode
+          pd.terminal pd.menubar pd.pddecor pd.loginwindow pd.libpdaccounts pd.fingerprintd pd.dock pd.finder pd."system-information" pd.calculator pd.settings pd."argon-session" psOnlyBuild diagToolsBuild pd.displaymode pd.brightness
           # the built-in utilities: text editor, activity, logs, image viewer, screenshot and disks
         ] ++ utilityAppBuilds ++ [
           # Inter and the other system faces the window chrome and menu bar are drawn in

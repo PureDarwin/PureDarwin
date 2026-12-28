@@ -107,6 +107,10 @@
     src = ../../../src/Userspace/CLI/System/displaymode;
     appleSdk = pkgs.appleSdk;
   };
+  brightness = callPackage ../../pkgs/apps/brightness.nix {
+    src = ../../../src/Userspace/CLI/System/brightness;
+    appleSdk = pkgs.appleSdk;
+  };
   pdres = callPackage ../../pkgs/apps/pdres.nix {
     src = ../../../src/Userspace/CLI/System/pdres;
     appleSdk = pkgs.appleSdk;
