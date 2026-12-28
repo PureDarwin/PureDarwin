@@ -1935,7 +1935,7 @@ let
         ln -s zsh $out/bin/sh
       '';
       # the Wayland counterpart of a minimal X11 session: neuswc with pdwm, and the
-      # AppKit Terminal started by org.puredarwin.argon.
+      # desktop started by org.puredarwin.argon.
       # pdkext alone from the userland, it loads the aux KC at boot for PDFBSDix and the drm kexts
       pdkextFiles = pkgs.runCommand "puredarwin-pdkext" { meta.license = [ lib.licenses.mpl20 lib.licenses.bsd2 ]; } ''
         mkdir -p $out/usr/sbin $out/System/Library/LaunchDaemons

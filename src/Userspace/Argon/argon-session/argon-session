@@ -1,6 +1,6 @@
 #!/bin/sh
 # argon-session [CLIENT ARGS...]: Argon, PureDarwin's desktop. neuswc with pdwm, the Dock, the menu bar
-# and one client, the Wayland counterpart of startx with xterm. CLIENT defaults to Terminal.app.
+# and one client when it is given, the Wayland counterpart of startx.
 #
 # Copyright (c) 2026 The PureDarwin Project
 # SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
@@ -139,11 +139,9 @@ finder=$!
 if [ -n "$installer" ]; then
     # Terminal is in the Dock
     set -- "$installer"
-elif [ $# -eq 0 ]; then
-    set -- /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
 fi
 # the first app is only the opening window, quitting it must leave the desktop running
-"$@" &
+[ $# -eq 0 ] || "$@" &
 
 wait $compositor
 kill $menubar $dock $pddecor $finder 2>/dev/null

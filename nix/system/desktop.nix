@@ -233,7 +233,7 @@ let
   installerBuild = pd.x86_64.installer;
   # the login screen and dsuser, local accounts kept in dslocal
   loginwindowBuild = pd.x86_64.loginwindow;
-  # Argon, the desktop session: neuswc, the Dock, the menu bar and Terminal from launchd
+  # Argon, the desktop session: neuswc, the Dock and the menu bar from launchd
   waylandSessionBuild = pd.x86_64.argon-session;
   systemFontsBuild = pd.x86_64.systemFonts;
   sharedMimeInfoBuild = pd.x86_64.shared-mime-info;
