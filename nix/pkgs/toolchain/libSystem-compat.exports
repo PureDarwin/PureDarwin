@@ -13,4 +13,23 @@ _pthread_rwlock_wrlock$UNIX2003
 _pthread_sigmask$UNIX2003
 _sighold
 _sigset
-dyld_stub_binder
+# public calls the built libraries export and the lists above leave out
+_digittoint
+_dispatch_assert_queue
+_dispatch_assert_queue_not
+_dispatch_queue_create_with_target
+_fsgetpath
+_getattrlistbulk
+_guarded_open_np
+_kevent_id
+_kevent_qos
+_openbyid_np
+_os_unfair_lock_assert_not_owner
+_posix_spawnattr_get_qos_clamp_np
+_posix_spawnattr_set_qos_clamp_np
+_pthread_attr_get_qos_class_np
+_pthread_qos_max_parallelism
+_pthread_time_constraint_max_parallelism
+_vm_kernel_page_shift
+_vm_page_mask
+_vm_page_shift

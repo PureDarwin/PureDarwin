@@ -282,6 +282,7 @@ let
     # plain names (cdefs.h renames them), so the extra entries are inert there.
     "${root}/src/Libraries/libSystem/libsystem_kernel/Platforms/MacOSX/arm64/syscall.map"
     "${./libSystem-compat.exports}"
+    "${./libdyld.exports}"
   ];
   installSource = source: ''
     mkdir -p "$sdk/${source.target}"
@@ -456,6 +457,16 @@ stdenvNoCC.mkDerivation {
       done
       printf ' ]\n'
     }
+    # the real libSystem.B.dylib reexports libdyld by its path, a link against the dylib looks it up in the SDK
+    mkdir -p "$sdk/usr/lib/system"
+    {
+      printf '%s\n' '--- !tapi-tbd' 'tbd-version: 4' 'targets: [ x86_64-macos, arm64-macos ]' \
+        "install-name: '/usr/lib/system/libdyld.dylib'" \
+        'current-version: 1292.100.5' 'compatibility-version: 1' \
+        'exports:' '  - targets: [ x86_64-macos, arm64-macos ]'
+      emit_symbols ${./libdyld.exports}
+      printf '%s\n' '...'
+    } > "$sdk/usr/lib/system/libdyld.tbd"
     _cxxexp=${./libcxx-exports}
     _alltargets='[ x86_64-macos, arm64-macos, riscv64-macos ]'
     emit_libcxxabi_doc() {
