@@ -2940,6 +2940,7 @@ _fstatat
 _getfsstat
 _getmntinfo
 _getmntinfo_r_np
+_getvfsbyname
 _fts_open
 _fts_open_b
 _fts_read

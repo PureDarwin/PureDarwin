@@ -170,6 +170,7 @@ target_sources(libc_static PRIVATE
     stdlib/FreeBSD/reallocf.c    # _reallocf (ld64 self-host)
     util/mkpath_np.c             # mkpath_np, mkpathat_np
     gen/FreeBSD/getmntinfo.c     # real getmntinfo over getfsstat (df)
+    gen/getvfsbyname.c           # _getvfsbyname (lsvfs)
     gen/strtofflags.c            # _strtofflags/_fflagstostr (Claude Code)
     stdio/FreeBSD/tmpfile.c      # _tmpfile (i3/pango)
     stdio/FreeBSD/open_memstream.c # _open_memstream (zsh)
