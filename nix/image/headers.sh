@@ -20,6 +20,10 @@ if [ -d "$staging/pd-guest-headers" ]; then
   # libsystem_kernel's own (vm_page_size.h, mach_init.h), over the raw xnu ones
   cp -RL "$sdkInclude/usr/include/mach/." "$staging/usr/include/mach/"
   chmod -R u+w "$staging/usr/include/mach"
+  # our own clang predefines the platform cdefs.h looks for. With any other compiler the 64-bit calls got
+  # $UNIX2003 names, which libSystem does not have. The SDK's copy starts with the same line
+  chmod u+w "$staging/usr/include/sys" "$staging/usr/include/sys/cdefs.h"
+  sed -i '1i #define __DARWIN_ONLY_UNIX_CONFORMANCE 1' "$staging/usr/include/sys/cdefs.h"
   # the rest of what the SDK has that frameworks compile against, so a guest clang needs no sysroot
   for h in libproc.h ptrcheck.h; do
     cp -L "$sdkInclude/usr/include/$h" "$staging/usr/include/"
