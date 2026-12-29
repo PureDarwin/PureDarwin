@@ -21,51 +21,6 @@ int	qwx_core_fetch_board_data_api_n(struct qwx_softc *, const u_char **, size_t 
 int	qwx_loadfirmware(struct qwx_softc *, int, const char *, u_char **, size_t *);
 void	qwx_free_firmware(struct qwx_softc *);
 
-// the attach hook qwx defers to after the root mount, one per device
-struct pd_qwx_hook {
-	struct device	*dev;
-	void		(*fn)(struct device *);
-};
-static struct pd_qwx_hook pd_qwx_hooks[4];
-
-void
-pd_qwx_mountroot(struct device *dev, void (*fn)(struct device *))
-{
-	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
-		if (pd_qwx_hooks[i].dev == NULL || pd_qwx_hooks[i].dev == dev) {
-			pd_qwx_hooks[i].dev = dev;
-			pd_qwx_hooks[i].fn = fn;
-			return;
-		}
-	}
-	printf("%s: no room for the attach hook\n", dev->dv_xname);
-}
-
-int
-pd_qwx_hook_set(struct device *dev)
-{
-	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
-		if (pd_qwx_hooks[i].dev == dev)
-			return 1;
-	}
-	return 0;
-}
-
-void
-(*pd_qwx_take_hook(struct device *dev))(struct device *)
-{
-	for (int i = 0; i < (int)nitems(pd_qwx_hooks); i++) {
-		if (pd_qwx_hooks[i].dev == dev) {
-			void (*fn)(struct device *) = pd_qwx_hooks[i].fn;
-
-			pd_qwx_hooks[i].dev = NULL;
-			pd_qwx_hooks[i].fn = NULL;
-			return fn;
-		}
-	}
-	return NULL;
-}
-
 struct device *
 pd_qwx_alloc(const char *name)
 {
@@ -101,14 +56,14 @@ pd_qwx_attach(struct device *dev, struct pci_attach_args *pa)
 	pd80211_unlock();
 
 	// qwx_pci_attach registers its hook only once everything is set up
-	return pd_qwx_hook_set(dev) ? 0 : ENXIO;
+	return pd80211_hook_set(dev) ? 0 : ENXIO;
 }
 
 // the firmware half, run once the root file system is there
 int
 pd_qwx_attach_hook(struct device *dev)
 {
-	void (*fn)(struct device *) = pd_qwx_take_hook(dev);
+	void (*fn)(struct device *) = pd80211_take_hook(dev);
 	struct qwx_softc *sc = (struct qwx_softc *)dev;
 
 	if (fn == NULL)
@@ -138,44 +93,6 @@ struct ieee80211com *
 pd_qwx_ic(struct device *dev)
 {
 	return &((struct qwx_softc *)dev)->sc_ic;
-}
-
-int
-if_setlladdr(struct ifnet *ifp, const uint8_t *lladdr)
-{
-	memcpy(((struct arpcom *)ifp)->ac_enaddr, lladdr, ETHER_ADDR_LEN);
-	return 0;
-}
-
-// a chain becomes one cluster, the caller's pointer follows the new mbuf
-int
-pd_qwx_m_defrag(struct mbuf **mp, int how)
-{
-	struct mbuf *m = *mp, *n;
-	int len = M_PKTLEN(m);
-
-	if (M_NEXT(m) == NULL)
-		return 0;
-	if (len > MAXMCLBYTES)
-		return ENOBUFS;
-	n = m_gethdr(how, MT_DATA);
-	if (n == NULL)
-		return ENOBUFS;
-	if (len > MHLEN && m_clget(n, how, len) == NULL) {
-		m_freem(n);
-		return ENOBUFS;
-	}
-	if (m_dup_pkthdr(n, m, how) != 0) {
-		m_freem(n);
-		return ENOBUFS;
-	}
-	m_copydata(m, 0, len, mtod(n, caddr_t));
-	M_SETLEN(n, len);
-	M_SETPKTLEN(n, len);
-	m_setcookie(n, m_cookie(m));
-	m_freem(m);
-	*mp = n;
-	return 0;
 }
 
 // counts the board entries of a board-2 file and copies out the first name

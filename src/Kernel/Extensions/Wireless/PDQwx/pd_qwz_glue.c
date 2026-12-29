@@ -47,13 +47,13 @@ pd_qwz_attach(struct device *dev, struct pci_attach_args *pa)
 	qwz_pci_ca.ca_attach(NULL, dev, pa);
 	pd80211_unlock();
 	// qwz_pci_attach registers its hook only once everything is set up
-	return pd_qwx_hook_set(dev) ? 0 : ENXIO;
+	return pd80211_hook_set(dev) ? 0 : ENXIO;
 }
 
 static int
 pd_qwz_attach_hook(struct device *dev)
 {
-	void (*fn)(struct device *) = pd_qwx_take_hook(dev);
+	void (*fn)(struct device *) = pd80211_take_hook(dev);
 
 	if (fn == NULL)
 		return ENXIO;
