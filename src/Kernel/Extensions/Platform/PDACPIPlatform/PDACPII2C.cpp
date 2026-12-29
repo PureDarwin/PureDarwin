@@ -36,6 +36,11 @@ struct pd_i2c_conn {
     uacpi_u16 addr;
     uacpi_u32 speed;
     char controller[128];
+    bool has_ext_irq;
+    bool has_gpio_irq;
+    uacpi_u16 gpio_pin;
+    uacpi_u32 gpio_flags;
+    char gpio_controller[128];
 };
 
 struct pd_i2c_regs {
@@ -47,16 +52,64 @@ static uacpi_iteration_decision pd_i2c_conn_res(void *user, uacpi_resource *res)
 {
     pd_i2c_conn *c = (pd_i2c_conn *)user;
 
-    if (res->type != UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION || c->found)
-        return UACPI_ITERATION_DECISION_CONTINUE;
-    const uacpi_resource_i2c_connection *i2c = &res->i2c_connection;
-    if (i2c->addressing_mode != UACPI_I2C_7BIT || i2c->common.source.string == UACPI_NULL)
-        return UACPI_ITERATION_DECISION_CONTINUE;
-    c->found = true;
-    c->addr = i2c->slave_address;
-    c->speed = i2c->connection_speed;
-    strlcpy(c->controller, i2c->common.source.string, sizeof(c->controller));
-    return UACPI_ITERATION_DECISION_BREAK;
+    if (res->type == UACPI_RESOURCE_TYPE_SERIAL_I2C_CONNECTION && !c->found) {
+        const uacpi_resource_i2c_connection *i2c = &res->i2c_connection;
+        if (i2c->addressing_mode == UACPI_I2C_7BIT && i2c->common.source.string != UACPI_NULL) {
+            c->found = true;
+            c->addr = i2c->slave_address;
+            c->speed = i2c->connection_speed;
+            strlcpy(c->controller, i2c->common.source.string, sizeof(c->controller));
+        }
+    } else if (res->type == UACPI_RESOURCE_TYPE_GPIO_CONNECTION && !c->has_gpio_irq) {
+        const uacpi_resource_gpio_connection *g = &res->gpio_connection;
+        if (g->type == UACPI_GPIO_CONNECTION_INTERRUPT && g->pin_table_length > 0 &&
+            g->source.string != UACPI_NULL) {
+            uacpi_u32 flags = 0;
+            if (g->intr.triggering == UACPI_TRIGGERING_LEVEL)
+                flags |= kPDGpioIrqLevel;
+            if (g->intr.polarity == UACPI_POLARITY_ACTIVE_LOW)
+                flags |= kPDGpioIrqActiveLow;
+            else if (g->intr.polarity == UACPI_POLARITY_ACTIVE_BOTH)
+                flags |= kPDGpioIrqActiveBoth;
+            if (g->pull_configuration == UACPI_PIN_CONFIG_PULL_UP)
+                flags |= kPDGpioIrqPullUp;
+            else if (g->pull_configuration == UACPI_PIN_CONFIG_PULL_DOWN)
+                flags |= kPDGpioIrqPullDown;
+            else if (g->pull_configuration == UACPI_PIN_CONFIG_NO_PULL)
+                flags |= kPDGpioIrqPullNone;
+            flags |= ((uacpi_u32)g->debounce_timeout << kPDGpioIrqDebounceShift);
+            c->has_gpio_irq = true;
+            c->gpio_pin = g->pin_table[0];
+            c->gpio_flags = flags;
+            strlcpy(c->gpio_controller, g->source.string, sizeof(c->gpio_controller));
+        }
+    } else if ((res->type == UACPI_RESOURCE_TYPE_EXTENDED_IRQ && res->extended_irq.num_irqs > 0) ||
+               (res->type == UACPI_RESOURCE_TYPE_IRQ && res->irq.num_irqs > 0)) {
+        c->has_ext_irq = true;
+    }
+    return UACPI_ITERATION_DECISION_CONTINUE;
+}
+
+static bool pd_is_amd_gpio_controller(const char *path)
+{
+    uacpi_namespace_node *node = UACPI_NULL;
+    uacpi_id_string *hid = UACPI_NULL;
+    uacpi_u32 sta = 0xF;
+    bool match = false;
+
+    if (!pd_acpi_gpio_enabled())
+        return false;
+    if (uacpi_namespace_node_find(UACPI_NULL, path, &node) != UACPI_STATUS_OK || node == UACPI_NULL)
+        return false;
+    if (uacpi_eval_sta(node, &sta) == UACPI_STATUS_OK && !(sta & 1))
+        return false;
+    if (uacpi_eval_hid(node, &hid) == UACPI_STATUS_OK && hid != UACPI_NULL) {
+        match = strcmp(hid->value, "AMDI0030") == 0 ||
+                strcmp(hid->value, "AMDI0031") == 0 ||
+                strcmp(hid->value, "AMD0030") == 0;
+        uacpi_free_id_string(hid);
+    }
+    return match;
 }
 
 static uacpi_iteration_decision pd_i2c_mmio_res(void *user, uacpi_resource *res)
@@ -218,9 +271,31 @@ static uacpi_iteration_decision pd_found_i2c_hid(void *, uacpi_namespace_node *n
             pd_set_u32(child, "hid-descr-addr", descr);
             pd_set_u32(child, "clock-frequency", conn.speed);
             child->setProperty("acpi-path", path);
+            bool attached_irq = false;
+            if (!conn.has_ext_irq && conn.has_gpio_irq && pd_is_amd_gpio_controller(conn.gpio_controller)) {
+                UInt32 spec[2] = { conn.gpio_pin, conn.gpio_flags };
+                const OSSymbol *ctrlName = OSSymbol::withCString("PDACPIGPIO");
+                OSData *specData = OSData::withBytes(spec, sizeof(spec));
+                OSArray *ctrls = ctrlName ? OSArray::withObjects((const OSObject **)&ctrlName, 1) : NULL;
+                OSArray *specs = specData ? OSArray::withObjects((const OSObject **)&specData, 1) : NULL;
+                if (ctrls && specs) {
+                    child->setProperty(gIOInterruptControllersKey, ctrls);
+                    child->setProperty(gIOInterruptSpecifiersKey, specs);
+                    attached_irq = true;
+                }
+                OSSafeReleaseNULL(specs);
+                OSSafeReleaseNULL(ctrls);
+                OSSafeReleaseNULL(specData);
+                OSSafeReleaseNULL(ctrlName);
+            }
             child->attachToParent(bus, gIODTPlane);
-            kprintf("PDACPIPlatform: %s HID over I2C at 0x%02x on %s, descriptor at 0x%llx, %u Hz\n",
-                    path, conn.addr, conn.controller, descr, conn.speed);
+            if (attached_irq) {
+                kprintf("PDACPIPlatform: %s HID over I2C at 0x%02x on %s, descriptor at 0x%llx, %u Hz, gpio pin %u\n",
+                        path, conn.addr, conn.controller, descr, conn.speed, conn.gpio_pin);
+            } else {
+                kprintf("PDACPIPlatform: %s HID over I2C at 0x%02x on %s, descriptor at 0x%llx, %u Hz\n",
+                        path, conn.addr, conn.controller, descr, conn.speed);
+            }
         }
         OSSafeReleaseNULL(child);
     }
