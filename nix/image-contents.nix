@@ -1427,7 +1427,7 @@ let
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet
           ++ map (p: if p == pd.neuswc then pd.neuswcXwayland else p) waylandDesktopPackages
           ++ gpuDefaultPackages ++ [ pdkextFiles pd.ladybird-app pd.sdl2 pd.ffmpeg ]
-          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild ]);
+          ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild brcmFirmwareBuild ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;
         apfsprogs = pkgs.apfsprogs;
@@ -1680,6 +1680,19 @@ let
         cp ${pkgs.linux-firmware.src}/LICENSES/LICENSE.QualcommAtheros_ath10k $fw/ 2>/dev/null || \
           cp ${pkgs.linux-firmware.src}/LICENSE.QualcommAtheros_ath10k $fw/
       '';
+      # BCM43602 firmware for PDBwfm from linux-firmware. The board's nvram, brcmfmac43602-pcie.txt
+      # beside it, is not in linux-firmware
+      brcmFirmwareBuild = pkgs.runCommand "puredarwin-brcm-firmware" (linuxFirmwareLicence [ "LICENCE.broadcom_bcm43xx" ]) ''
+        fw=$out/Library/Firmware/brcm
+        mkdir -p $fw
+        src=${pkgs.linux-firmware}/lib/firmware/brcm/brcmfmac43602-pcie.bin
+        dst=$fw/brcmfmac43602-pcie.bin
+        if [ -e "$src.zst" ]; then ${pkgs.zstd}/bin/zstd -dqf "$src.zst" -o "$dst"
+        elif [ -e "$src.xz" ]; then ${pkgs.xz}/bin/xz -dc "$src.xz" > "$dst"
+        else cp -L "$src" "$dst"
+        fi
+        cp ${pkgs.linux-firmware.src}/LICENSES/LICENCE.broadcom_bcm43xx $fw/
+      '';
       # WCN7850 firmware for PDQwx from linux-firmware, under the names qwz(4) asks for
       qwzFirmwareBuild = pkgs.runCommand "puredarwin-qwz-firmware" (linuxFirmwareLicence [ "LICENSE.qcom" "NOTICE.qcom" "ath12k/WCN7850/hw2.0/Notice.txt" ]) ''
         fw=$out/Library/Firmware/qwz
@@ -1757,6 +1770,7 @@ let
           iwnFirmwareBuild
           runFirmwareBuild
           qwxFirmwareBuild
+          brcmFirmwareBuild
           adrenoFirmwareBuild
           pd.localeData
           pd.corefoundation
@@ -1832,7 +1846,7 @@ let
       '';
       minimalPackages = [
         # wireless firmware, a machine without a cable has to get online to fetch anything else
-        rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild
+        rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild brcmFirmwareBuild
         # the frameworks the daemons load, and the ones command line programs link
         pd.corefoundation pd.icu pd.libcxxabiDylib pd.libcxxDylib pd.libobjc pd.foundation
         (pd."framework-compat".override { textSystem = true; })
