@@ -207,6 +207,7 @@ extern struct taskq *const systqmp;
 // one worker runs every queue's tasks
 #define taskq_create(n, t, ipl, f)	((struct taskq *)systq)
 #define taskq_destroy(tq)	((void)0)
+void	taskq_barrier(struct taskq *);
 void	task_set(struct task *, void (*)(void *), void *);
 int	task_add(struct taskq *, struct task *);
 int	task_del(struct taskq *, struct task *);
@@ -415,6 +416,9 @@ struct ether_header {
 	uint8_t		ether_shost[ETHER_ADDR_LEN];
 	uint16_t	ether_type;
 } __packed;
+struct ether_addr {
+	uint8_t		ether_addr_octet[ETHER_ADDR_LEN];
+} __packed;
 
 extern const uint8_t etherbroadcastaddr[ETHER_ADDR_LEN];
 extern const uint8_t etheranyaddr[ETHER_ADDR_LEN];
@@ -465,6 +469,26 @@ void	ifq_purge(struct ifqueue *);
 #define ifq_empty(q)		ml_empty(&(q)->ifq_list)
 #define ifq_len(q)		ml_len(&(q)->ifq_list)
 #define ifq_set_maxlen(q, n)	((q)->ifq_maxlen = (n))
+
+void	ifq_restart(struct ifqueue *);
+
+struct ifiqueue {
+	struct ifnet		*ifiq_if;
+};
+int	ifiq_input(struct ifiqueue *, struct mbuf_list *);
+
+// how many receive buffers a ring may hold: from lwm it grows towards hwm while the ring runs low
+struct if_rxring {
+	int		rxr_adjusted;
+	u_int		rxr_alive;
+	u_int		rxr_cwm;
+	u_int		rxr_lwm;
+	u_int		rxr_hwm;
+};
+void	if_rxr_init(struct if_rxring *, u_int, u_int);
+u_int	if_rxr_get(struct if_rxring *, u_int);
+void	if_rxr_livelocked(struct if_rxring *);
+#define if_rxr_put(rxr, n)	((rxr)->rxr_alive -= (n))
 
 #define IFNAMSIZ_COMPAT	16
 #ifndef IFNAMSIZ
@@ -518,6 +542,7 @@ struct ifnet {
 	uint64_t	if_ibytes, if_obytes, if_imcasts, if_omcasts;
 	void		*if_bpf;
 	struct ifqueue	if_snd;
+	struct ifiqueue	if_rcv;
 	struct sockaddr_dl_compat *if_sadl;
 	struct sockaddr_dl_compat if_sadl_store;
 	void		(*if_start)(struct ifnet *);
@@ -534,7 +559,23 @@ struct ifnet {
 struct arpcom {
 	struct ifnet	ac_if;
 	uint8_t		ac_enaddr[ETHER_ADDR_LEN];
+	int		ac_multicnt;
+	int		ac_multirangecnt;
 };
+
+// the controller hands down no multicast list. ether_ifattach claims a range, for which
+// openbsd's drivers take every multicast frame
+struct ether_multi {
+	uint8_t		enm_addrlo[ETHER_ADDR_LEN];
+	uint8_t		enm_addrhi[ETHER_ADDR_LEN];
+};
+struct ether_multistep {
+	int		dummy;
+};
+#define ETHER_FIRST_MULTI(step, ac, enm)	((void)(step), (enm) = NULL)
+#define ETHER_NEXT_MULTI(step, enm)	((enm) = NULL)
+#define ether_addmulti(ifr, ac)	((void)(ifr), 0)
+#define ether_delmulti(ifr, ac)	((void)(ifr), 0)
 
 void	if_attach(struct ifnet *);
 void	if_detach(struct ifnet *);

@@ -104,7 +104,8 @@ void pd80211_pci_detach(struct pd80211_pci *t)
 		    t->inUse / 1024, t->peak / 1024);
 	OSSafeReleaseNULL(t->allocSym);
 	OSSafeReleaseNULL(t->freeSym);
-	OSSafeReleaseNULL(t->bar);
+	for (int i = 0; i < PD80211_PCI_MAX_BARS; i++)
+		OSSafeReleaseNULL(t->bars[i]);
 	OSSafeReleaseNULL(t->loop);
 	t->pci->close(t->owner);
 }
@@ -195,13 +196,14 @@ int pci_mapreg_map(struct pci_attach_args *pa, int reg, pcireg_t type, int flags
     bus_size_t *sizep, bus_size_t maxsize)
 {
 	IOPCIDevice *pci = pa->pa_tag->pci;
+	IOMemoryMap **bar = &pa->pa_tag->bars[(reg - PCI_MAPREG_START) / 4];
 	IOMemoryMap *map;
 
 	map = pci->mapDeviceMemoryWithRegister((UInt8)reg, kIOMapInhibitCache);
 	if (map == NULL)
 		return ENOMEM;
-	OSSafeReleaseNULL(pa->pa_tag->bar);
-	pa->pa_tag->bar = map;
+	OSSafeReleaseNULL(*bar);
+	*bar = map;
 	pci->setMemoryEnable(true);
 	if (tagp != NULL)
 		*tagp = 0;
@@ -579,6 +581,12 @@ int bus_dmamap_load_mbuf(bus_dma_tag_t t, bus_dmamap_t map, struct mbuf *m, int 
 
 	if (mbuf_next(mb) != NULL)
 		return EFBIG;
+	// openbsd loads an empty mbuf as no segment, a descriptor of 0 bytes does not exist
+	if (mbuf_len(mb) == 0) {
+		map->dm_nsegs = 0;
+		map->dm_mapsize = 0;
+		return 0;
+	}
 	md = IOMemoryDescriptor::withAddressRange((mach_vm_address_t)mbuf_data(mb), mbuf_len(mb),
 	    kIODirectionInOut, kernel_task);
 	if (md == NULL)
