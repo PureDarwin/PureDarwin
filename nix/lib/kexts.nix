@@ -58,6 +58,7 @@ in
   { name = "PDI2CFamily.kext"; dir = "PDI2CFamily"; headerTargets = true; arches = x86arm; kc = x86; }
   { name = "PDDesignWareI2C.kext"; dir = "PDDesignWareI2C"; headers = [ "PDI2CFamily" ]; arches = x86; kc = x86; }
   { name = "PDI2CHID.kext"; dir = "PDI2CHID"; headers = [ "PDI2CFamily" "IOHIDFamily" ]; arches = x86arm; kc = x86; }
+  { name = "PDPrecisionTouchpad.kext"; dir = "PDPrecisionTouchpad"; headers = [ "IOHIDFamily" ]; arches = x86arm; kc = x86; }
   { name = "PDSPIFamily.kext"; dir = "PDSPIFamily"; headerTargets = true; arches = x86; kc = x86; }
   { name = "PDIntelLPSSSPI.kext"; dir = "PDIntelLPSSSPI"; headers = [ "IOPCIFamily" "PDSPIFamily" ]; arches = x86; kc = x86; }
   { name = "PDAppleSPITopcase.kext"; dir = "PDAppleSPITopcase"; headers = [ "PDSPIFamily" "IOHIDFamily" ]; arches = x86; kc = x86; }

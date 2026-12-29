@@ -94,6 +94,7 @@
   PDNVLoader = "Graphics";
   PDNVUVM = "Graphics";
   PDPowerVR = "Graphics";
+  PDPrecisionTouchpad = "Input";
   PDQcomBattMgr = "Platform/Qualcomm";
   PDQcomGeniI2C = "Bus";
   PDQcomGlink = "Platform/Qualcomm";
