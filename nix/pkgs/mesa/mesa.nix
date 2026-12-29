@@ -179,7 +179,7 @@ stdenv.mkDerivation rec {
   '' + lib.optionalString withNouveauDrm ''
     # turing and newer stay on the nouveau GL driver, NOUVEAU_USE_ZINK=1 takes zink on NVK instead
     substituteInPlace src/loader/loader.c \
-      --replace-fail 'r.value >= 0x160)' 'r.value >= 0x1a0)'
+      --replace-fail 'r.value >= 0x160)' 'r.value >= ${if withNvk then "0x190" else "0x1a0"})'
   '' + lib.optionalString withAsahiDrm ''
     # As with RADV, Honeykrisp dispatch tables use optional weak entrypoints.
     substituteInPlace src/asahi/vulkan/meson.build \
