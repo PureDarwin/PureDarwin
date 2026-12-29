@@ -34,6 +34,7 @@
     "PDI2CFamily.kext"
     "PDDesignWareI2C.kext"
     "PDI2CHID.kext"
+    "PDPrecisionTouchpad.kext"
     "PDSPIFamily.kext"
     "PDIntelLPSSSPI.kext"
     "PDAppleSPITopcase.kext"
