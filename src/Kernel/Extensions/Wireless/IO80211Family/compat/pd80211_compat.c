@@ -385,6 +385,51 @@ task_del(struct taskq *tq, struct task *t)
 	return was != 0;
 }
 
+// the attach hook a driver defers to after the root mount, one per device
+struct pd80211_mounthook {
+	struct device	*dev;
+	void		(*fn)(struct device *);
+};
+static struct pd80211_mounthook pd_mounthooks[4];
+
+void
+pd80211_mountroot(struct device *dev, void (*fn)(struct device *))
+{
+	for (int i = 0; i < (int)nitems(pd_mounthooks); i++) {
+		if (pd_mounthooks[i].dev == NULL || pd_mounthooks[i].dev == dev) {
+			pd_mounthooks[i].dev = dev;
+			pd_mounthooks[i].fn = fn;
+			return;
+		}
+	}
+	printf("%s: no room for the attach hook\n", dev->dv_xname);
+}
+
+int
+pd80211_hook_set(struct device *dev)
+{
+	for (int i = 0; i < (int)nitems(pd_mounthooks); i++) {
+		if (pd_mounthooks[i].dev == dev)
+			return 1;
+	}
+	return 0;
+}
+
+void
+(*pd80211_take_hook(struct device *dev))(struct device *)
+{
+	for (int i = 0; i < (int)nitems(pd_mounthooks); i++) {
+		if (pd_mounthooks[i].dev == dev) {
+			void (*fn)(struct device *) = pd_mounthooks[i].fn;
+
+			pd_mounthooks[i].dev = NULL;
+			pd_mounthooks[i].fn = NULL;
+			return fn;
+		}
+	}
+	return NULL;
+}
+
 // sleeping drops the lock the way tsleep drops the kernel lock
 
 int
@@ -660,6 +705,37 @@ m_align(struct mbuf *m, int len)
 	mbuf_setdata(m, start + ((space - (size_t)len) & ~(sizeof(long) - 1)), 0);
 }
 
+// a chain becomes one cluster, the caller's pointer follows the new mbuf
+int
+pd80211_m_defrag(struct mbuf **mp, int how)
+{
+	struct mbuf *m = *mp, *n;
+	int len = M_PKTLEN(m);
+
+	if (M_NEXT(m) == NULL)
+		return 0;
+	if (len > MAXMCLBYTES)
+		return ENOBUFS;
+	n = m_gethdr(how, MT_DATA);
+	if (n == NULL)
+		return ENOBUFS;
+	if (len > MHLEN && m_clget(n, how, len) == NULL) {
+		m_freem(n);
+		return ENOBUFS;
+	}
+	if (m_dup_pkthdr(n, m, how) != 0) {
+		m_freem(n);
+		return ENOBUFS;
+	}
+	m_copydata(m, 0, len, mtod(n, caddr_t));
+	M_SETLEN(n, len);
+	M_SETPKTLEN(n, len);
+	m_setcookie(n, m_cookie(m));
+	m_freem(m);
+	*mp = n;
+	return 0;
+}
+
 void *
 m_cookie(struct mbuf *m)
 {
@@ -842,6 +918,13 @@ void
 ether_ifdetach(struct ifnet *ifp)
 {
 	ifq_purge(&ifp->if_snd);
+}
+
+int
+if_setlladdr(struct ifnet *ifp, const uint8_t *lladdr)
+{
+	memcpy(((struct arpcom *)ifp)->ac_enaddr, lladdr, ETHER_ADDR_LEN);
+	return 0;
 }
 
 void

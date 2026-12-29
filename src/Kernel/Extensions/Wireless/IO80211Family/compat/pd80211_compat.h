@@ -87,6 +87,11 @@ typedef uint64_t	uint64_t_compat;
 #define htobe32(x)	OSSwapHostToBigInt32(x)
 #define htobe64(x)	OSSwapHostToBigInt64(x)
 #endif
+#ifndef le16toh
+#define le16toh(x)	OSSwapLittleToHostInt16(x)
+#define le32toh(x)	OSSwapLittleToHostInt32(x)
+#define le64toh(x)	OSSwapLittleToHostInt64(x)
+#endif
 #define betoh16(x)	OSSwapBigToHostInt16(x)
 #define betoh32(x)	OSSwapBigToHostInt32(x)
 #define betoh64(x)	OSSwapBigToHostInt64(x)
@@ -199,11 +204,43 @@ struct taskq;
 extern struct taskq *const systq;
 extern struct taskq *const systqmp;
 #define net_tq(i)	systq
+// one worker runs every queue's tasks
+#define taskq_create(n, t, ipl, f)	((struct taskq *)systq)
+#define taskq_destroy(tq)	((void)0)
 void	task_set(struct task *, void (*)(void *), void *);
 int	task_add(struct taskq *, struct task *);
 int	task_del(struct taskq *, struct task *);
 #define task_pending(t)	((t)->t_flags & TASK_ONQUEUE)
 #define TASK_INITIALIZER(f, a)	{ { NULL, NULL }, (f), (a), 0 }
+
+// autoconf
+
+struct device {
+	char		dv_xname[16];
+};
+struct cfattach {
+	size_t		ca_devsize;
+	int		(*ca_match)(struct device *, void *, void *);
+	void		(*ca_attach)(struct device *, struct device *, void *);
+	int		(*ca_detach)(struct device *, int);
+	int		(*ca_activate)(struct device *, int);
+};
+struct cfdriver {
+	void		**cd_devs;
+	const char	*cd_name;
+	int		cd_class;
+};
+#define DV_IFNET	1
+#define DVACT_QUIESCE	2
+#define DVACT_SUSPEND	3
+#define DVACT_RESUME	4
+#define DVACT_WAKEUP	5
+#define DVACT_POWERDOWN	6
+// the kext takes the hook and runs it itself once the root file system is mounted
+void	pd80211_mountroot(struct device *, void (*)(struct device *));
+void	(*pd80211_take_hook(struct device *))(struct device *);
+int	pd80211_hook_set(struct device *);
+#define config_mountroot(dev, fn)	pd80211_mountroot((dev), (fn))
 
 // sleeping on a channel, used by usb sync helpers
 int	tsleep_nsec(const volatile void *, int, const char *, uint64_t);
@@ -306,6 +343,9 @@ int	m_trailingspace(struct mbuf *);
 int	m_leadingspace(struct mbuf *);
 void	m_align(struct mbuf *, int);
 struct mbuf	*m_makespace(struct mbuf *, int, int, int *);
+// unlike openbsd's, a chain comes back as another mbuf, which m then points to
+int	pd80211_m_defrag(struct mbuf **, int);
+#define m_defrag(m, how)	pd80211_m_defrag(&(m), (how))
 #define M_TRAILINGSPACE(m)	m_trailingspace(m)
 #define M_LEADINGSPACE(m)	m_leadingspace(m)
 #define M_ALIGN(m, l)		m_align((m), (l))
@@ -506,6 +546,8 @@ void	if_link_state_change(struct ifnet *);
 void	if_addgroup(struct ifnet *, const char *);
 void	ether_ifattach(struct ifnet *);
 void	ether_ifdetach(struct ifnet *);
+#define if_setlladdr	pd80211_if_setlladdr
+int	if_setlladdr(struct ifnet *, const uint8_t *);
 #define if_counters_alloc(ifp)	((void)0)
 #define if_attach_queues(ifp, n)	((void)0)
 #define if_ih_insert(ifp, f, c)	((void)0)
