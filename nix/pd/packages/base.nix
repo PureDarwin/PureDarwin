@@ -451,6 +451,15 @@
     bc = pkgs.gavin-bc;
     appleSdk = pkgs.appleSdk;
   };
+  mandoc = callPackage ../../pkgs/base/mandoc.nix {
+    mandoc = pkgs.mandoc;
+    appleSdk = pkgs.appleSdk;
+  };
+  tcpdump = callPackage ../../pkgs/base/tcpdump.nix {
+    tcpdump = pkgs.tcpdump;
+    libpcap = self.libpcap;
+    appleSdk = pkgs.appleSdk;
+  };
   unzip = callPackage ../../pkgs/base/unzip.nix {
     unzip = pkgs.unzip;
     appleSdk = pkgs.appleSdk;

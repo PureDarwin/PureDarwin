@@ -394,6 +394,8 @@ let
     unzip = pd.unzip;
     zip = pd.zip;
     bc = pd.bc;
+    mandoc = pd.mandoc;
+    tcpdump = pd.tcpdump;
     # hdiutil, installer, pkgutil, open and the apps behind disk images, packages and archives
     appinstall = pd.appinstall;
     bzip2 = pd.bzip2;
@@ -970,6 +972,7 @@ let
       builderPackageSet = {
         inherit (imageExtraPackageSet)
           nix llvm bash zsh toybox file openssl curl wget libcurl-dylib libz-dylib openssh git xz unzip zip bc bzip2 bsdtar
+          mandoc tcpdump
           gnumake bmake ninja cmake clang meson pkgconf gnum4 autoconf automake bison flex
           python perl migcomDarwin dsymutil libcxx-dylib libcxxabi-dylib libiconv nano xxd kc-tools-guest
           corefoundation systemConfiguration icucore libobjc;
