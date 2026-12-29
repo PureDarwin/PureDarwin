@@ -385,6 +385,28 @@ task_del(struct taskq *tq, struct task *t)
 	return was != 0;
 }
 
+static void
+taskq_barrier_task(void *arg)
+{
+	*(int *)arg = 1;
+	wakeup(arg);
+}
+
+// a task can sleep in tsleep_nsec, which lets pd80211_lock go, so holding that lock does not keep it from running
+void
+taskq_barrier(struct taskq *tq)
+{
+	struct task t;
+	int done = 0;
+
+	task_set(&t, taskq_barrier_task, &done);
+	pd80211_lock();
+	task_add(tq, &t);
+	while (!done)
+		tsleep_nsec(&done, 0, "tqbar", INFSLP);
+	pd80211_unlock();
+}
+
 // the attach hook a driver defers to after the root mount, one per device
 struct pd80211_mounthook {
 	struct device	*dev;
@@ -576,7 +598,10 @@ m_clget(struct mbuf *m, int how, u_int len)
 	mbuf_t mm = m;
 
 	if (m == NULL) {
-		if (mbuf_allocpacket(how, len, NULL, &mm) != 0)
+		// a limit of one keeps xnu from spreading a short packet over two plain mbufs
+		unsigned int chunks = 1;
+
+		if (mbuf_allocpacket(how, len ? len : 1, &chunks, &mm) != 0)
 			return NULL;
 		return mm;
 	}
@@ -876,6 +901,57 @@ ifq_purge(struct ifqueue *q)
 	ml_purge(&q->ifq_list);
 }
 
+void
+ifq_restart(struct ifqueue *q)
+{
+	ifq_clr_oactive(q);
+	if_start(q->ifq_if);
+}
+
+// the stack never pushes back, so there is no livelock to report
+int
+ifiq_input(struct ifiqueue *q, struct mbuf_list *ml)
+{
+	if_input(q->ifiq_if, ml);
+	return 0;
+}
+
+void
+if_rxr_init(struct if_rxring *rxr, u_int lwm, u_int hwm)
+{
+	bzero(rxr, sizeof(*rxr));
+	rxr->rxr_adjusted = ticks;
+	rxr->rxr_cwm = rxr->rxr_lwm = lwm;
+	rxr->rxr_hwm = hwm;
+}
+
+u_int
+if_rxr_get(struct if_rxring *rxr, u_int max)
+{
+	u_int n;
+
+	if (ticks - rxr->rxr_adjusted >= 1 && rxr->rxr_alive < rxr->rxr_lwm) {
+		if (rxr->rxr_cwm < rxr->rxr_hwm)
+			rxr->rxr_cwm++;
+		rxr->rxr_adjusted = ticks;
+	}
+	if (rxr->rxr_alive >= rxr->rxr_cwm)
+		return 0;
+	n = min(rxr->rxr_cwm - rxr->rxr_alive, max);
+	rxr->rxr_alive += n;
+	return n;
+}
+
+void
+if_rxr_livelocked(struct if_rxring *rxr)
+{
+	if (ticks - rxr->rxr_adjusted < 1)
+		return;
+	if (rxr->rxr_cwm > rxr->rxr_lwm)
+		rxr->rxr_cwm--;
+	rxr->rxr_adjusted = ticks;
+}
+
 // interfaces
 
 // OpenBSD's if_slowtimo: counts if_timer down once a second and calls if_watchdog at zero.
@@ -894,6 +970,7 @@ void
 if_attach(struct ifnet *ifp)
 {
 	ifp->if_snd.ifq_if = ifp;
+	ifp->if_rcv.ifiq_if = ifp;
 	if (ifp->if_snd.ifq_maxlen == 0)
 		ifp->if_snd.ifq_maxlen = IFQ_MAXLEN;
 	timeout_set(&ifp->if_slowtimo, if_slowtimo, ifp);
@@ -912,6 +989,7 @@ ether_ifattach(struct ifnet *ifp)
 	if (ifp->if_mtu == 0)
 		ifp->if_mtu = ETHERMTU;
 	ifp->if_hdrlen = ETHER_HDR_LEN;
+	ac->ac_multirangecnt = 1;
 }
 
 void

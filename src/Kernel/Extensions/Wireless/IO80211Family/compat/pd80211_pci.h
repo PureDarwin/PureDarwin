@@ -50,6 +50,20 @@ typedef uintptr_t	bus_space_handle_t;
 typedef uint64_t	bus_size_t;
 typedef uint64_t	bus_addr_t;
 
+static inline uint8_t
+bus_space_read_1(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o)
+{
+	(void)t;
+	return *(volatile uint8_t *)(h + o);
+}
+
+static inline uint16_t
+bus_space_read_2(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o)
+{
+	(void)t;
+	return OSSwapLittleToHostInt16(*(volatile uint16_t *)(h + o));
+}
+
 static inline uint32_t
 bus_space_read_4(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o)
 {
@@ -58,11 +72,51 @@ bus_space_read_4(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o)
 }
 
 static inline void
+bus_space_write_1(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, uint8_t v)
+{
+	(void)t;
+	*(volatile uint8_t *)(h + o) = v;
+}
+
+static inline void
+bus_space_write_2(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, uint16_t v)
+{
+	(void)t;
+	*(volatile uint16_t *)(h + o) = OSSwapHostToLittleInt16(v);
+}
+
+static inline void
 bus_space_write_4(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, uint32_t v)
 {
 	(void)t;
 	*(volatile uint32_t *)(h + o) = OSSwapHostToLittleInt32(v);
 }
+
+static inline void
+bus_space_read_region_1(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, uint8_t *p, bus_size_t n)
+{
+	while (n-- > 0)
+		*p++ = bus_space_read_1(t, h, o++);
+}
+
+static inline void
+bus_space_write_region_1(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, const uint8_t *p, bus_size_t n)
+{
+	while (n-- > 0)
+		bus_space_write_1(t, h, o++, *p++);
+}
+
+static inline int
+bus_space_subregion(bus_space_tag_t t, bus_space_handle_t h, bus_size_t o, bus_size_t n, bus_space_handle_t *hp)
+{
+	(void)t;
+	(void)n;
+	*hp = h + o;
+	return 0;
+}
+
+// the bars stay mapped until pd80211_pci_detach
+#define bus_space_unmap(t, h, n)	((void)0)
 
 #define BUS_SPACE_BARRIER_READ	1
 #define BUS_SPACE_BARRIER_WRITE	2
@@ -195,6 +249,7 @@ class IOWorkLoop;
 class OSSymbol;
 
 #define PD80211_PCI_MAX_INTRS	4
+#define PD80211_PCI_MAX_BARS	6
 
 struct pd80211_pci_intr {
 	IOInterruptEventSource *source;
@@ -207,7 +262,7 @@ struct pd80211_pci {
 	IOService	*owner;
 	IOPCIDevice	*pci;
 	IOWorkLoop	*loop;
-	IOMemoryMap	*bar;
+	IOMemoryMap	*bars[PD80211_PCI_MAX_BARS];
 	struct pd80211_pci_intr intrs[PD80211_PCI_MAX_INTRS];
 	// msis the work loop has taken
 	uint32_t	intrCount;
