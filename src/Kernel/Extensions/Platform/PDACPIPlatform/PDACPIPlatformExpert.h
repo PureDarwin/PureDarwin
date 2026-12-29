@@ -49,6 +49,20 @@ class PDACPIPowerButton : public IOService {
 bool PDACPIGlueInit(void);
 void PDACPIGlueFree(void);
 
+// flags packed into word 1 of PDACPIGPIO's 8-byte IOInterruptSpecifiers entry
+enum {
+	kPDGpioIrqLevel         = 1u << 0,
+	kPDGpioIrqActiveLow     = 1u << 1,
+	kPDGpioIrqActiveBoth    = 1u << 2,
+	kPDGpioIrqPullMask      = 3u << 4,
+	kPDGpioIrqPullUp        = 1u << 4,
+	kPDGpioIrqPullDown      = 2u << 4,
+	kPDGpioIrqPullNone      = 3u << 4,
+	kPDGpioIrqDebounceShift = 16,
+};
+
+bool pd_acpi_gpio_enabled(void);
+
 // a user client of the expert that reads the raw tables, for root only
 #define kPDACPITablesClientType 0x61637074 // 'acpt'
 

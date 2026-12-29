@@ -242,15 +242,26 @@ PDI2CHIDDevice::readInput(bool polled)
     return true;
 }
 
+// turn the interrupt off if the line stays asserted without delivering any report
+static const UInt32 kMaxEmptyInterrupts = 64;
+
 void
 PDI2CHIDDevice::interruptAction(OSObject *owner, IOInterruptEventSource *sender, int count)
 {
     PDI2CHIDDevice *self = (PDI2CHIDDevice *)owner;
 
-    (void)sender;
     (void)count;
     // a level interrupt stays asserted while reports are pending
+    int got = 0;
     for (int i = 0; i < DRAIN_MAX && self->readInput(false); i++) {
+        got++;
+    }
+    if (got > 0) {
+        self->fEmptyInterrupts = 0;
+    } else if (++self->fEmptyInterrupts >= kMaxEmptyInterrupts) {
+        sender->disable();
+        IOLog("PDI2CHID: 0x%02x interrupt fired %u times without a report, turned off\n",
+              self->fBus->address(), self->fEmptyInterrupts);
     }
 }
 
