@@ -154,6 +154,8 @@ endif()
 target_compile_options(openlibm_static PRIVATE
     -isysroot ${PUREDARWIN_MACOSX_SDK}
     -include ${CMAKE_CURRENT_SOURCE_DIR}/src/cdefs-compat.h
+    # log(0) is -two54/zero and exp(1000) huge*huge. clang works both out by itself and raises no exception then
+    -ffp-exception-behavior=strict
     -Wno-implicit-function-declaration)
 target_compile_definitions(openlibm_static PRIVATE
     __PUREDARWIN__=1
