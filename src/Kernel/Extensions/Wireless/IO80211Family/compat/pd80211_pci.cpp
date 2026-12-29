@@ -475,8 +475,10 @@ void bus_dmamap_unload(bus_dma_tag_t t, bus_dmamap_t map)
 		cmd->clearMemoryDescriptor(true);
 		cmd->release();
 	}
-	if (md != NULL)
+	if (md != NULL) {
+		md->complete();
 		md->release();
+	}
 	if (map->_dm_bounce != NULL) {
 		// most of qwx's rx paths unload and read the mbuf without a POSTREAD
 		if (map->_dm_flags & DMA_COPYBACK) {
@@ -515,13 +517,17 @@ static int loadDescriptor(bus_dmamap_t map, IOMemoryDescriptor *md, bus_size_t l
 
 	cmd = IODMACommand::withSpecification(kIODMACommandOutputHost64, DMA_BITS, 0,
 	    IODMACommand::kMapped, 0, 1);
-	if (cmd == NULL) {
+	// IODMACommand panics on a descriptor that is not wired
+	if (cmd == NULL || md->prepare() != kIOReturnSuccess) {
+		OSSafeReleaseNULL(cmd);
 		md->release();
 		return ENOMEM;
 	}
 	if (cmd->setMemoryDescriptor(md, true) != kIOReturnSuccess ||
 	    cmd->genIOVMSegments(&offset, segs, &nsegs) != kIOReturnSuccess) {
+		cmd->clearMemoryDescriptor(true);
 		cmd->release();
+		md->complete();
 		md->release();
 		return ENOMEM;
 	}
@@ -529,6 +535,7 @@ static int loadDescriptor(bus_dmamap_t map, IOMemoryDescriptor *md, bus_size_t l
 	if (offset < len) {
 		cmd->clearMemoryDescriptor(true);
 		cmd->release();
+		md->complete();
 		md->release();
 		return EFBIG;
 	}
