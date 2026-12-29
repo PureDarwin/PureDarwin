@@ -2124,6 +2124,14 @@ static char titlebarBandKey;
    return result;
 }
 
+-(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask {
+   return [[self class] frameRectForContentRect:contentRect styleMask:styleMask];
+}
+
+-(NSRect)contentRectForFrameRect:(NSRect)frameRect styleMask:(NSWindowStyleMask)styleMask {
+   return [[self class] contentRectForFrameRect:frameRect styleMask:styleMask];
+}
+
 // as documented this is about the top edge and the height only
 -(NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen {
    NSRect visible=[screen visibleFrame];
