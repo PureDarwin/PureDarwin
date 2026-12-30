@@ -67,7 +67,9 @@ OSDefineMetaClassAndStructors(RavynXHCIPort, IOService);
 #define kAssignedAddrKey "assigned-addresses"
 #define kBulkAborted 0xff   // bulk td cc for a transfer cut short by abort
 #define kIsochMissedService 23 // the frame's service interval passed before the td ran
-#define kRingTRBs   256   // TRBs per ring segment, last one reserved for LINK
+#define kRingTRBs        256 // TRBs per ring segment, last one reserved for LINK
+#define kEventRingTRBs  1024 // keep event ring deep enough for high-rate isoch bursts
+#define kIsocRingTRBs   1024 // TRBs per isoch ring (~128 ms even at 8000 uframes/s)
 // a missed interrupt then costs a few ms
 #define kEventWaitBackstopMs 2
 
@@ -1147,14 +1149,16 @@ bool RavynXHCIPort::setupDCBAA()
 
 bool RavynXHCIPort::allocRing(IOBufferMemoryDescriptor **outMem, volatile XHCITRB **outVirt, UInt32 trbCount)
 {
-    UInt64 mask = fDMAMask;
+    // Align each power-of-two segment to its size so it cannot cross a 64 KiB boundary.
+    const UInt64 bytes = (UInt64)trbCount * sizeof(XHCITRB);
+    if (!bytes || bytes > 65536 || (bytes & (bytes - 1))) return false;
+    const UInt64 mask = fDMAMask & ~(bytes - 1);
     IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut,
-        trbCount * sizeof(XHCITRB), mask);
+        kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, bytes, mask);
     if (!mem) return false;
     volatile XHCITRB *virt = (volatile XHCITRB *)mem->getBytesNoCopy();
-    bzero((void *)virt, trbCount * sizeof(XHCITRB));
-    dmaFlush(virt, trbCount * sizeof(XHCITRB));
+    bzero((void *)virt, bytes);
+    dmaFlush(virt, bytes);
     *outMem = mem;
     *outVirt = virt;
     return true;
@@ -1184,7 +1188,7 @@ bool RavynXHCIPort::setupCommandRing()
 
 bool RavynXHCIPort::setupEventRing()
 {
-    if (!allocRing(&fEventRingMem, &fEventRing, kRingTRBs)) return false;
+    if (!allocRing(&fEventRingMem, &fEventRing, kEventRingTRBs)) return false;
     XHCI_DMA_LOG("eventRing", fEventRingMem);
     fEventRingDequeue = 0;
     fEventRingCycle = 1;
@@ -1198,7 +1202,7 @@ bool RavynXHCIPort::setupEventRing()
     UInt64 ringBase = fEventRingMem->getPhysicalAddress();
     erst[0] = (UInt32)(ringBase & 0xFFFFFFFFU);
     erst[1] = (UInt32)(ringBase >> 32);
-    erst[2] = kRingTRBs;
+    erst[2] = kEventRingTRBs;
     erst[3] = 0;
     dmaFlush(erst, 16);
 
@@ -1206,7 +1210,7 @@ bool RavynXHCIPort::setupEventRing()
     rtWrite64(XHCI_RT_IR0 + XHCI_IR_ERDP, ringBase);
     rtWrite64(XHCI_RT_IR0 + XHCI_IR_ERSTBA, fERSTMem->getPhysicalAddress());
     XHCI_Log("ERST entry base=%016llx size=%u ERSTBA=%016llx ERDP=%016llx",
-            (unsigned long long)ringBase, kRingTRBs,
+            (unsigned long long)ringBase, kEventRingTRBs,
             (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERSTBA),
             (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERDP));
 
@@ -1347,7 +1351,7 @@ void RavynXHCIPort::serviceEventRing(bool fromInterrupt)
         }
 
         fEventRingDequeue++;
-        if (fEventRingDequeue == kRingTRBs) { fEventRingDequeue = 0; fEventRingCycle ^= 1; }
+        if (fEventRingDequeue == kEventRingTRBs) { fEventRingDequeue = 0; fEventRingCycle ^= 1; }
         // write ERDP.EHB as 1 to acknowledge, real hardware posts no new events until it's cleared
         UInt64 newErdp = fEventRingMem->getPhysicalAddress() + fEventRingDequeue * sizeof(XHCITRB);
         rtWrite64(XHCI_RT_IR0 + XHCI_IR_ERDP, (newErdp & ~0xFULL) | XHCI_ERDP_EHB);
@@ -1925,6 +1929,8 @@ void RavynXHCIPort::freeSlotResources(UInt32 slotId)
         IOLockLock(fEventLock);
         BulkEndpoint *be = fBulk[slotId][dci];
         if (be) {
+            if (be->isoch && be->valid)
+                OSDecrementAtomic(&fIsochOpen);
             be->valid = false;
             for (UInt32 i = 0; i < be->count; i++) {
                 if (be->isoch) {
@@ -1949,6 +1955,8 @@ void RavynXHCIPort::freeSlotResources(UInt32 slotId)
     SlotResources &sr = fSlots[slotId];
     if (sr.deviceCtxMem) { sr.deviceCtxMem->release(); sr.deviceCtxMem = NULL; }
     if (sr.inputCtxMem)  { sr.inputCtxMem->release();  sr.inputCtxMem = NULL; }
+    OSSafeReleaseNULL(sr.ep0PendingMem);
+    sr.ep0NeedsRecovery = false;
     if (sr.ep0RingMem)  { sr.ep0RingMem->release();  sr.ep0RingMem = NULL; sr.ep0Ring = NULL; }
     if (sr.bulkInRingMem) {
         sr.bulkInRingMem->release();
@@ -2066,26 +2074,7 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     if (done) *done = 0;
     if (!slotId || slotId >= 64 || (len && !buf)) return false;
     SlotResources &sr = fSlots[slotId];
-    if (!sr.ep0RingMem) return false;
-
-    IOLockLock(fEventLock);
-    fXferDone[slotId][1].pending = false;
-    fXferDone[slotId][1].cc = 0;
-    fXferDone[slotId][1].param = 0;
-    fXferDone[slotId][1].status = 0;
-    fXferDone[slotId][1].control = 0;
-    fXferDone[slotId][1].shortResidual = 0;
-    fXferDone[slotId][1].shortTRB = 0;
-    IOLockUnlock(fEventLock);
-
-    // setup stage: the 8-byte setup packet goes directly in TRB.param (IDT)
-    UInt64 ep0Base = sr.ep0RingMem->getPhysicalAddress();
-    UInt64 setupTRBPhys = ep0Base + (UInt64)sr.ep0Enqueue * sizeof(XHCITRB);
-    UInt64 setupParam;
-    bcopy(&setup, &setupParam, sizeof(setupParam));
-    UInt32 trt = (len == 0) ? TRB_SETUP_TRT_NO_DATA : (in ? TRB_SETUP_TRT_IN_DATA : TRB_SETUP_TRT_OUT_DATA);
-    pushTRB(sr.ep0Ring, sr.ep0Enqueue, sr.ep0Cycle, kRingTRBs,
-           setupParam, 8, TRB_SET_TYPE(TRB_TYPE_SETUP_STAGE) | TRB_IDT | (trt << TRB_SETUP_TRT_SHIFT));
+    if (!sr.ep0RingMem || (sr.ep0NeedsRecovery && !recoverEP0(slotId))) return false;
 
     IOBufferMemoryDescriptor *xferMem = NULL;
     UInt64 dataTRBPhys = 0;
@@ -2097,7 +2086,18 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
         if (!in) bcopy(buf, xferMem->getBytesNoCopy(), len);
         else bzero(xferMem->getBytesNoCopy(), len);
         dmaFlush(xferMem->getBytesNoCopy(), len);
+    }
 
+    UInt32 start = sr.ep0Enqueue;
+    // setup stage: the 8-byte setup packet goes directly in TRB.param (IDT)
+    UInt64 ep0Base = sr.ep0RingMem->getPhysicalAddress();
+    UInt64 setupParam;
+    bcopy(&setup, &setupParam, sizeof(setupParam));
+    UInt32 trt = (len == 0) ? TRB_SETUP_TRT_NO_DATA : (in ? TRB_SETUP_TRT_IN_DATA : TRB_SETUP_TRT_OUT_DATA);
+    pushTRB(sr.ep0Ring, sr.ep0Enqueue, sr.ep0Cycle, kRingTRBs,
+           setupParam, 8, TRB_SET_TYPE(TRB_TYPE_SETUP_STAGE) | TRB_IDT | (trt << TRB_SETUP_TRT_SHIFT));
+
+    if (xferMem) {
         dataTRBPhys = ep0Base + (UInt64)sr.ep0Enqueue * sizeof(XHCITRB);
         pushTRB(sr.ep0Ring, sr.ep0Enqueue, sr.ep0Cycle, kRingTRBs,
                xferMem->getPhysicalAddress(), len,
@@ -2110,6 +2110,15 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     pushTRB(sr.ep0Ring, sr.ep0Enqueue, sr.ep0Cycle, kRingTRBs,
            0, 0, TRB_SET_TYPE(TRB_TYPE_STATUS_STAGE) | statusDir | TRB_IOC);
 
+    // Ignore late events from an earlier request, including one interrupted by Stop Endpoint.
+    IOLockLock(fEventLock);
+    XferCompletion &x = fXferDone[slotId][1];
+    bzero(&x, sizeof(x));
+    x.matchActive = true;
+    x.matchRingBase = ep0Base;
+    x.matchStart = start;
+    x.matchCount = (sr.ep0Enqueue + kRingTRBs - start) % kRingTRBs;
+    IOLockUnlock(fEventLock);
     ringDoorbell(slotId, XHCI_DB_TARGET_CONTROL_EP0);
 
     UInt8 cc = 0;
@@ -2119,40 +2128,27 @@ bool RavynXHCIPort::controlTransfer(UInt32 slotId, const USBSetupPacket &setup,
     // and start no other control request until status completes
     if (ok && cc == TRB_CC_SHORT_PACKET && eventTRB == dataTRBPhys)
         ok = waitTransferEvent(slotId, 1, &cc, 1000, NULL, &eventTRB);
-    IOLockLock(fEventLock);
-    UInt32 residual = fXferDone[slotId][1].shortTRB == dataTRBPhys && dataTRBPhys
-        ? fXferDone[slotId][1].shortResidual : 0;
-    IOLockUnlock(fEventLock);
-    UInt32 actual = pdUSBTransferredLength(len, residual);
-    if (xferMem) dmaFlush(xferMem->getBytesNoCopy(), len);
-    if (ok && (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PACKET) && in && xferMem)
-        bcopy(xferMem->getBytesNoCopy(), buf, actual);
-    if (xferMem) xferMem->release();
-
-    if (ok && cc == TRB_CC_STALL) {
-        // a stalled control request halts ep0 in the xhc until it is reset
-        UInt8 cc1 = 0, cc2 = 0;
-
-        resetHaltedRing(slotId, 1, sr.ep0RingMem->getPhysicalAddress() + (UInt64)sr.ep0Enqueue * sizeof(XHCITRB),
-                        sr.ep0Cycle, &cc1, &cc2);
-        XHCI_Log("slot %u ep0 stalled request %u, ring reset cc=%u/%u", slotId, setup.bRequest, cc1, cc2);
+    if (!ok || eventTRB != statusTRBPhys || cc != TRB_CC_SUCCESS) {
+        // A timeout gives no ownership guarantee. Keep even a failed recovery's DMA
+        // buffer with the slot until the ring can be advanced or the slot is disabled.
+        sr.ep0PendingMem = xferMem;
+        sr.ep0NeedsRecovery = true;
+        bool recovered = recoverEP0(slotId);
+        XHCI_Log("control failed slot=%u req=%u type=%02x value=%04x index=%04x cc=%u timeout=%d recovered=%d",
+                 slotId, setup.bRequest, setup.bmRequestType, setup.wValue, setup.wIndex, cc, !ok, recovered);
         return false;
     }
-    if (!ok || (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET)) {
-        XferCompletion done = fXferDone[slotId][1];
-        XHCI_Log("control transfer failed slot=%u req=%u type=%02x value=%04x index=%04x "
-                "len=%u in=%d cc=%u ok=%d ep0Enq=%u cycle=%u "
-                "ev[param=%016llx status=%08x control=%08x] "
-                "trb[setup=%016llx data=%016llx status=%016llx] ERDP=%016llx USBSTS=%08x ep0state=%u",
-                slotId, setup.bRequest, setup.bmRequestType, setup.wValue,
-                setup.wIndex, len, in, cc, ok, sr.ep0Enqueue, sr.ep0Cycle,
-                (unsigned long long)done.param, done.status, done.control,
-                (unsigned long long)setupTRBPhys,
-                (unsigned long long)dataTRBPhys,
-                (unsigned long long)statusTRBPhys,
-                (unsigned long long)rtRead64(XHCI_RT_IR0 + XHCI_IR_ERDP), opRead32(XHCI_USBSTS),
-                (unsigned)(deviceEp(sr.deviceCtxMem->getBytesNoCopy(), 1)->dword0 & 0x7));
-        return false;
+
+    IOLockLock(fEventLock);
+    UInt32 residual = dataTRBPhys && x.shortTRB == dataTRBPhys ? x.shortResidual : 0;
+    IOLockUnlock(fEventLock);
+    UInt32 actual = pdUSBTransferredLength(len, residual);
+    if (xferMem) {
+        if (in && residual <= len) {
+            dmaFlush(xferMem->getBytesNoCopy(), len);
+            bcopy(xferMem->getBytesNoCopy(), buf, actual);
+        }
+        xferMem->release();
     }
     if (residual > len) return false;
     if (done) *done = actual;
@@ -2394,13 +2390,26 @@ bool RavynXHCIPort::bulkTransferSegs(UInt32 slotId, UInt8 epNum, bool in, const 
     return true;
 }
 
-void RavynXHCIPort::resetHaltedRing(UInt32 slotId, UInt32 dci, UInt64 deq, UInt8 cycle, UInt8 *cc1, UInt8 *cc2)
+bool RavynXHCIPort::recoverEP0(UInt32 slotId)
 {
-    UInt32 slotOut = 0;
-
-    doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci), cc1, &slotOut, 500);
-    doCommand(deq | cycle, 0, TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQUEUE) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
-              cc2, &slotOut, 500);
+    SlotResources &sr = fSlots[slotId];
+    UInt64 deq = sr.ep0RingMem->getPhysicalAddress() + (UInt64)sr.ep0Enqueue * sizeof(XHCITRB);
+    dmaFlushContexts();
+    UInt32 state = deviceEp(sr.deviceCtxMem->getBytesNoCopy(), 1)->dword0 & 7;
+    if (state == 2 || state == 4) { // halted or error
+        UInt8 cc = 0;
+        UInt32 ep = TRB_SET_SLOT(slotId) | TRB_SET_EP(1);
+        if (!doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_EP) | ep, &cc, NULL, 500) || cc != TRB_CC_SUCCESS)
+            return false;
+        if (!doCommand(deq | sr.ep0Cycle, 0, TRB_SET_TYPE(TRB_TYPE_SET_TR_DEQUEUE) | ep, &cc, NULL, 500) ||
+            cc != TRB_CC_SUCCESS)
+            return false;
+    } else if (!stopRing(slotId, 1, deq, sr.ep0Cycle)) {
+        return false;
+    }
+    OSSafeReleaseNULL(sr.ep0PendingMem);
+    sr.ep0NeedsRecovery = false;
+    return true;
 }
 
 // take a running endpoint's TDs back: stop it, then move its dequeue pointer past them
@@ -3341,6 +3350,13 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     bool resetOk = doCommand(0, 0, TRB_SET_TYPE(TRB_TYPE_RESET_DEVICE) | TRB_SET_SLOT(slotId), &cc, &slotOut, 1000) &&
                    cc == TRB_CC_SUCCESS;
 
+    if (!resetOk) {
+        XHCI_Log("usbdisk%u port reset: reset device failed cc=%u", mscIndex, cc);
+        return false;
+    }
+    OSSafeReleaseNULL(sr.ep0PendingMem);
+    sr.ep0NeedsRecovery = false;
+
     // a fresh ep0 ring, Address Device takes its dequeue pointer from the input context
     bzero((void *)sr.ep0Ring, kRingTRBs * sizeof(XHCITRB));
     sr.ep0Enqueue = 0;
@@ -3349,8 +3365,8 @@ bool RavynXHCIPort::botPortReset(UInt32 mscIndex)
     sr.ep0Ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
     dmaFlush(sr.ep0Ring, kRingTRBs * sizeof(XHCITRB));
 
-    if (!resetOk || !sendAddressDeviceCommand(slotId, port, 0, speed, maxPkt0, false, 0, 0)) {
-        XHCI_Log("usbdisk%u port reset: reset device %d cc=%u, address failed", mscIndex, resetOk, cc);
+    if (!sendAddressDeviceCommand(slotId, port, 0, speed, maxPkt0, false, 0, 0)) {
+        XHCI_Log("usbdisk%u port reset: address failed", mscIndex);
         return false;
     }
     IOSleep(2);
@@ -3415,6 +3431,7 @@ bool RavynXHCIPort::openTransferEndpoint(UInt32 slotId, UInt8 epNum, bool in, UI
     be->dci = dci;
     be->interrupt = interrupt;
     be->maxPkt = packet;
+    be->ringTRBs = kRingTRBs;
     be->cycle = 1;
     be->ring[kRingTRBs - 1].param = be->ringMem->getPhysicalAddress();
     be->ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
@@ -3541,6 +3558,12 @@ IOReturn RavynXHCIPort::submitBulk(UInt32 slotId, UInt8 epNum, bool in, IOMemory
     return kIOReturnSuccess;
 }
 
+// IOUSBIsocFrame stores only the low 16 bits of an IOReturn.
+static UInt16 isochFrameStatus(IOReturn status)
+{
+    return (UInt16)status;
+}
+
 // called from serviceEventRing with fEventLock held
 bool RavynXHCIPort::recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt32 status)
 {
@@ -3554,14 +3577,24 @@ bool RavynXHCIPort::recordBulkEvent(UInt32 slot, UInt32 dci, UInt64 param, UInt3
                 if (td.trbPhys[f] != param) continue;
                 UInt32 cc = TRB_CC(status), residual = status & 0xffffff;
                 UInt16 req = td.frames[f].frReqCount;
+                bool okCC = (cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PACKET);
 
-                td.frames[f].frActCount = residual > req ? 0 : (UInt16)(req - residual);
+                td.frames[f].frActCount = (!okCC || residual > req) ? 0 : (UInt16)(req - residual);
                 // short and missed-service frames still count, the stream goes on
-                td.frames[f].frStatus = cc == TRB_CC_SUCCESS || cc == TRB_CC_SHORT_PACKET ? kIOReturnSuccess :
-                                        cc == kIsochMissedService ? kIOReturnUnderrun : kIOReturnIOError;
+                td.frames[f].frStatus = isochFrameStatus(okCC ? kIOReturnSuccess :
+                    cc == kIsochMissedService ? kIOReturnUnderrun : kIOReturnIOError);
                 td.trbPhys[f] = 0;
-                if (++td.framesDone == td.numFrames)
+                if (f + 1 == td.numFrames) {
+                    // Only the last frame has IOC. Earlier frames without events completed in full.
+                    for (UInt32 j = 0; j < f; j++) {
+                        if (td.trbPhys[j] != 0) {
+                            td.frames[j].frActCount = td.frames[j].frReqCount;
+                            td.frames[j].frStatus = kIOReturnSuccess;
+                            td.trbPhys[j] = 0;
+                        }
+                    }
                     td.done = true;
+                }
                 return true;
             }
         }
@@ -3869,21 +3902,60 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
         mult = 0;
     }
 
-    // a new alternate setting reopens the pipe, the old ring and its transfers go first
+    // Keep the old ring attached until the controller has dropped its context.
     IOLockLock(fEventLock);
     BulkEndpoint *old = fBulk[slotId][dci];
+    if (old && (!old->isoch || !old->valid || old->closing)) {
+        IOLockUnlock(fEventLock);
+        return false;
+    }
     if (old)
         old->closing = true;
     IOLockUnlock(fEventLock);
     if (old) {
         if (abortBulk(slotId, epNum, in, false) == kIOReturnNotResponding) {
-            // the controller still runs the old ring: it stays, and so does the old setting
             IOLockLock(fEventLock);
             old->closing = false;
             IOLockUnlock(fEventLock);
             return false;
         }
         deliverBulkCompletions();
+    }
+    dmaFlushContexts();
+    void *dc = sr.deviceCtxMem->getBytesNoCopy();
+    if ((deviceEp(dc, dci)->dword0 & 7) != 0) {
+        // closing an alternate interface drops the isoch endpoint in the xhc to release bandwidth
+        void *ic = sr.inputCtxMem->getBytesNoCopy();
+        bzero(ic, inputCtxBytes());
+        inputCtl(ic)->dropFlags = (1U << dci);
+        inputCtl(ic)->addFlags = (1U << 0);
+        *inputSlot(ic) = *deviceSlot(dc);
+        UInt32 entries = 1;
+        for (UInt32 e = 31; e >= 2; e--) {
+            if (e != dci && (deviceEp(dc, e)->dword0 & 0x7) != 0) {
+                entries = e;
+                break;
+            }
+        }
+        inputSlot(ic)->dword0 = (inputSlot(ic)->dword0 & ~(0x1fU << SLOT_CTX_ENTRIES_SHIFT)) |
+                               (entries << SLOT_CTX_ENTRIES_SHIFT);
+        UInt8 cc = 0;
+        UInt32 slotOut = 0;
+        bool ok = doCommand(sr.inputCtxMem->getPhysicalAddress(), 0,
+            TRB_SET_TYPE(TRB_TYPE_CONFIGURE_EP) | TRB_SET_SLOT(slotId), &cc, &slotOut, 1000);
+        if (!ok || cc != TRB_CC_SUCCESS) {
+            XHCI_Log("isoch: drop slot=%u ep=%u in=%d failed cc=%u", slotId, epNum, in, cc);
+            if (old) {
+                // Allow a later close or reopen to retry the drop, but no new I/O.
+                IOLockLock(fEventLock);
+                old->broken = true;
+                old->closing = false;
+                IOLockUnlock(fEventLock);
+            }
+            return false;
+        }
+    }
+    if (old) {
         IOLockLock(fEventLock);
         fBulk[slotId][dci] = NULL;
         waitEndpointIdle(old);
@@ -3897,7 +3969,7 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     if (!be) return false;
     bzero(be, sizeof(*be));
     be->itd = IONew(IsocTD, kIsocMaxTDs);
-    if (!be->itd || !allocRing(&be->ringMem, &be->ring, kRingTRBs)) {
+    if (!be->itd || !allocRing(&be->ringMem, &be->ring, kIsocRingTRBs)) {
         if (be->itd) IODelete(be->itd, IsocTD, kIsocMaxTDs);
         IODelete(be, BulkEndpoint, 1);
         return false;
@@ -3909,10 +3981,11 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     be->dci = dci;
     be->maxPkt = size;
     be->maxBurst = burst;
+    be->ringTRBs = kIsocRingTRBs;
     be->cycle = 1;
-    be->ring[kRingTRBs - 1].param = be->ringMem->getPhysicalAddress();
-    be->ring[kRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
-    dmaFlush(&be->ring[kRingTRBs - 1], sizeof(XHCITRB));
+    be->ring[kIsocRingTRBs - 1].param = be->ringMem->getPhysicalAddress();
+    be->ring[kIsocRingTRBs - 1].control = TRB_SET_TYPE(TRB_TYPE_LINK) | TRB_TC | TRB_CYCLE;
+    dmaFlush(&be->ring[kIsocRingTRBs - 1], sizeof(XHCITRB));
 
     UInt32 interval = bInterval ? bInterval - 1 : 0;
     if (usbSpeed == kUSBDeviceSpeedFull || usbSpeed == kUSBDeviceSpeedLow)
@@ -3925,7 +3998,7 @@ bool RavynXHCIPort::openIsochEndpoint(UInt32 slotId, UInt8 epNum, bool in, UInt1
     void *ic = sr.inputCtxMem->getBytesNoCopy();
     bzero(ic, inputCtxBytes());
     inputCtl(ic)->addFlags = (1U << 0) | (1U << dci);
-    *inputSlot(ic) = *deviceSlot(sr.deviceCtxMem->getBytesNoCopy());
+    *inputSlot(ic) = *deviceSlot(dc);
     UInt32 entries = (inputSlot(ic)->dword0 >> SLOT_CTX_ENTRIES_SHIFT) & 0x1f;
     if (dci > entries) entries = dci;
     inputSlot(ic)->dword0 = (inputSlot(ic)->dword0 & ~(0x1fU << SLOT_CTX_ENTRIES_SHIFT)) |
@@ -3990,12 +4063,12 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
 
     IOLockLock(fEventLock);
     BulkEndpoint *be = fBulk[slotId][dci];
-    // the ring holds kRingTRBs - 1 TRBs, keep the in-flight frames below that
+    // the ring holds ringTRBs - 1 TRBs, keep the in-flight frames below that
     UInt32 queued = 0;
     for (UInt32 i = 0; be && i < be->count; i++)
         queued += be->itd[(be->head + i) % kIsocMaxTDs].numFrames;
     if (!be || !be->valid || be->closing || be->broken || !be->isoch || be->count == kIsocMaxTDs ||
-        queued + numFrames >= kRingTRBs - 1) {
+        queued + numFrames >= be->ringTRBs - 1) {
         IOLockUnlock(fEventLock);
         bounce->release();
         return !be || !be->valid ? kIOReturnNotOpen : be->broken ? kIOReturnNotResponding : kIOReturnNoResources;
@@ -4007,22 +4080,23 @@ IOReturn RavynXHCIPort::submitIsoch(UInt32 slotId, UInt8 epNum, bool in, IOMemor
     td.bounce = bounce;
     td.frames = frames;
     td.numFrames = numFrames;
-    td.framesDone = 0;
     td.len = len;
     td.done = td.aborted = false;
     UInt64 phys = bounce->getPhysicalAddress();
     for (UInt32 f = 0; f < numFrames; f++) {
         UInt32 n = frames[f].frReqCount;
+        bool last = (f + 1 == numFrames);
         frames[f].frActCount = 0;
-        frames[f].frStatus = kIOReturnNotReady;
+        frames[f].frStatus = isochFrameStatus(kIOReturnNotReady);
         td.trbPhys[f] = be->ringMem->getPhysicalAddress() + (UInt64)be->enqueue * sizeof(XHCITRB);
         // the TD's packets in bursts (xhci 1.2 4.11.2.3): burst count less one, and the last burst's packets less one
         UInt32 packets = be->maxPkt ? (n + be->maxPkt - 1) / be->maxPkt : 1, per = be->maxBurst + 1u;
         if (!packets)
             packets = 1;
         UInt32 tbc = (packets + per - 1) / per - 1, tlbpc = packets % per ? packets % per - 1 : per - 1;
-        pushTRB(be->ring, be->enqueue, be->cycle, kRingTRBs, phys, n,
-                TRB_SET_TYPE(TRB_TYPE_ISOCH) | TRB_IOC | TRB_SIA | (in ? TRB_ISP : 0) | ((tbc & 3) << 7) | ((tlbpc & 15) << 16));
+        pushTRB(be->ring, be->enqueue, be->cycle, be->ringTRBs, phys, n,
+                TRB_SET_TYPE(TRB_TYPE_ISOCH) | (last ? TRB_IOC : 0) | TRB_SIA | (in ? TRB_ISP : 0) |
+                ((tbc & 3) << 7) | ((tlbpc & 15) << 16));
         phys += n;
     }
     be->count++;
@@ -4052,13 +4126,14 @@ void RavynXHCIPort::deliverIsochCompletions(UInt32 slot, UInt32 dci)
         UInt32 moved = 0, offset = 0;
         IOReturn ret = td.aborted ? kIOReturnAborted : kIOReturnSuccess;
         for (UInt32 f = 0; f < td.numFrames; f++) {
-            if (td.aborted && td.frames[f].frStatus == kIOReturnNotReady)
-                td.frames[f].frStatus = kIOReturnAborted;
+            if (td.aborted && td.frames[f].frStatus == isochFrameStatus(kIOReturnNotReady))
+                td.frames[f].frStatus = isochFrameStatus(kIOReturnAborted);
             if (in && td.frames[f].frActCount) {
                 dmaFlush((UInt8 *)td.bounce->getBytesNoCopy() + offset, td.frames[f].frActCount);
                 td.client->writeBytes(offset, (UInt8 *)td.bounce->getBytesNoCopy() + offset, td.frames[f].frActCount);
             }
-            if (!td.aborted && td.frames[f].frStatus != kIOReturnSuccess && td.frames[f].frStatus != kIOReturnUnderrun)
+            if (!td.aborted && td.frames[f].frStatus != kIOReturnSuccess &&
+                td.frames[f].frStatus != isochFrameStatus(kIOReturnUnderrun))
                 ret = kIOReturnIOError;
             moved += td.frames[f].frActCount;
             offset += td.frames[f].frReqCount;
