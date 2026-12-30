@@ -48,8 +48,8 @@ struct wsEventQueue {
     unsigned char refused[256 + 3];
 };
 
-static inline int wsEventIsMotion(int code) {
-    return code == WS_MOUSE_MOVED || code == WS_LEFT_MOUSE_DRAGGED || code == WS_RIGHT_MOUSE_DRAGGED ||
+static inline int wsEventJoins(int code) {
+    return code == WS_SCROLL_WHEEL || code == WS_MOUSE_MOVED || code == WS_LEFT_MOUSE_DRAGGED || code == WS_RIGHT_MOUSE_DRAGGED ||
            code == WS_OTHER_MOUSE_DRAGGED || code == WS_EVENT_DRAG_MOTION;
 }
 
@@ -86,8 +86,9 @@ static inline void wsEventQueuePush(struct wsEventQueue *queue, const struct mac
     unsigned limit = WS_QUEUE_LIMIT;
     int down, slot = wsEventPressSlot(event, &down);
 
-    // motion joins motion still waiting right before it, never across another event
-    if (queue->count > 0 && wsEventIsMotion(event->code)) {
+    // motion and scrolling join their own kind still waiting right before them, never across another event.
+    // A touchpad scrolls in more steps than a window can draw
+    if (queue->count > 0 && wsEventJoins(event->code)) {
         struct mach_event *last = &queue->events[(queue->head + queue->count - 1) % queue->capacity];
 
         if (last->code == event->code && last->windowID == event->windowID && last->mods == event->mods) {

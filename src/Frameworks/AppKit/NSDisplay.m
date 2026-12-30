@@ -375,11 +375,12 @@ static NSUInteger lastModifierFlags;
 }
 
 // merges with motion still waiting at the end of the queue: every event is followed by a display, so a view slower
-// than the pointer's reports kept following a drag long after the button was up
+// than the pointer's reports kept following a drag long after the button was up, and scrolling after the fingers stopped
 -(void)_postMouseMotion:(NSEvent *)event {
    NSEventType type=[event type];
 
-   if(type==NSMouseMoved || type==NSLeftMouseDragged || type==NSRightMouseDragged || type==NSOtherMouseDragged){
+   if(type==NSMouseMoved || type==NSLeftMouseDragged || type==NSRightMouseDragged || type==NSOtherMouseDragged ||
+      type==NSScrollWheel){
     pthread_mutex_lock(&_eventQueueLock);
 
     NSEvent *last=[_eventQueue lastObject];

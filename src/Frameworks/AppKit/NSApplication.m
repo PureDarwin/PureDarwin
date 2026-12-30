@@ -570,7 +570,7 @@ static NSTimeInterval buttonTime(const struct mach_event *event) {
                                                   clickCount:0
                                                       deltaX:me.dx
                                                       deltaY:me.dy];
-                                    [_display postEvent:e atStart:NO];
+                                    [_display _postMouseMotion:e];
                                     break;
                                 }
                                 default:
