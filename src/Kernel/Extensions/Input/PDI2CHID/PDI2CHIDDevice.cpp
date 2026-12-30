@@ -166,15 +166,26 @@ PDI2CHIDDevice::start(IOService *provider)
     }
     OSSafeReleaseNULL(fInterrupt);
 
+    if (!startPolling()) {
+        return false;
+    }
+    IOLog("PDI2CHID: Interrupt setup failed. Fallback to polling every %u ms\n", POLL_INTERVAL_MS);
+    return true;
+}
+
+bool
+PDI2CHIDDevice::startPolling(void)
+{
+    IOWorkLoop *wl = getWorkLoop();
+
     // Fallback to polling only works if the device answers an idle read with a zero-length
     // report, which the spec does not promise (observed x13s elan devices do)
     fTimer = IOTimerEventSource::timerEventSource(this, &PDI2CHIDDevice::timerAction);
-    if (fTimer == NULL || wl->addEventSource(fTimer) != kIOReturnSuccess) {
+    if (fTimer == NULL || wl == NULL || wl->addEventSource(fTimer) != kIOReturnSuccess) {
         OSSafeReleaseNULL(fTimer);
         return false;
     }
     fTimer->setTimeoutMS(POLL_INTERVAL_MS);
-    IOLog("PDI2CHID: Interrupt setup failed. Fallback to polling every %u ms\n", POLL_INTERVAL_MS);
     return true;
 }
 
@@ -242,7 +253,7 @@ PDI2CHIDDevice::readInput(bool polled)
     return true;
 }
 
-// turn the interrupt off if the line stays asserted without delivering any report
+// poll instead if the line stays asserted without delivering any report
 static const UInt32 kMaxEmptyInterrupts = 64;
 
 void
@@ -260,8 +271,9 @@ PDI2CHIDDevice::interruptAction(OSObject *owner, IOInterruptEventSource *sender,
         self->fEmptyInterrupts = 0;
     } else if (++self->fEmptyInterrupts >= kMaxEmptyInterrupts) {
         sender->disable();
-        IOLog("PDI2CHID: 0x%02x interrupt fired %u times without a report, turned off\n",
-              self->fBus->address(), self->fEmptyInterrupts);
+        IOLog("PDI2CHID: 0x%02x interrupt fired %u times without a report, polling %s\n",
+              self->fBus->address(), self->fEmptyInterrupts,
+              self->startPolling() ? "instead" : "failed too");
     }
 }
 
