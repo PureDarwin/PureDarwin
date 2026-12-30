@@ -85,10 +85,12 @@ private:
     IOLock        * fQueueLock;
     Request       * fQueueHead;
     Request       * fQueueTail;
+    UInt32          fReadsAhead;    // reads that passed a waiting write, in a row
     bool            fStopping;
     bool            fThreadRunning;
     static void     ioThread(void *arg, wait_result_t wr);
     void            ioLoop();
+    Request       * takeRequest();
     void            runRequest(Request *r);
     void            stopQueue();
 

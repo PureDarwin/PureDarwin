@@ -36,6 +36,8 @@
 OSDefineMetaClassAndStructors(RavynXHCIMassStorageDisk, IOBlockStorageDevice);
 
 #define kMaxTransferBytes     (512U * 1024U)
+// after this many reads the oldest write gets its turn
+#define kMaxReadsAhead        8
 
 // SCSI opcodes we need
 #define SCSI_TEST_UNIT_READY  0x00
@@ -108,6 +110,7 @@ RavynXHCIMassStorageDisk::start(IOService *provider)
     if (!fQueueLock) fQueueLock = IOLockAlloc();
     if (!fQueueLock) return false;
     fQueueHead = fQueueTail = NULL;
+    fReadsAhead = 0;
     fStopping = false;
     thread_t t;
     fThreadRunning = true;
@@ -158,6 +161,37 @@ RavynXHCIMassStorageDisk::ioThread(void *arg, wait_result_t wr)
     thread_terminate(current_thread());
 }
 
+// the next request, called with the queue locked and not empty. A stick takes about 10 ms for a small write and one
+// command at a time, so in plain order a program waited seconds for each page it read behind a flood of writes.
+// The first read goes ahead of the writes before it, unless it reads what one of them is about to write
+RavynXHCIMassStorageDisk::Request *
+RavynXHCIMassStorageDisk::takeRequest()
+{
+    Request *prev = NULL, *r = fQueueHead;
+
+    if (fReadsAhead < kMaxReadsAhead) {
+        while (r && (r->buffer->getDirection() & kIODirectionOut)) {
+            prev = r;
+            r = r->next;
+        }
+        for (Request *w = fQueueHead; r && w != r; w = w->next) {
+            if (r->block < w->block + w->nblks && w->block < r->block + r->nblks)
+                r = NULL;
+        }
+    }
+    if (!r || r == fQueueHead) {
+        r = fQueueHead;
+        prev = NULL;
+        fReadsAhead = 0;
+    } else {
+        fReadsAhead++;
+    }
+    if (prev) prev->next = r->next;
+    else fQueueHead = r->next;
+    if (fQueueTail == r) fQueueTail = prev;
+    return r;
+}
+
 void
 RavynXHCIMassStorageDisk::ioLoop()
 {
@@ -169,8 +203,7 @@ RavynXHCIMassStorageDisk::ioLoop()
             IOLockSleep(fQueueLock, &fQueueHead, THREAD_UNINT);
             continue;
         }
-        fQueueHead = r->next;
-        if (!fQueueHead) fQueueTail = NULL;
+        r = takeRequest();
         bool stopping = fStopping;
         IOLockUnlock(fQueueLock);
         if (stopping) IOStorage::complete(&r->completion, kIOReturnNoDevice, 0);
