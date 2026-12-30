@@ -148,9 +148,18 @@ static const struct { NSString *label; KeyKind kind; int span; } keys[] = {
 
     if (!isfinite(value))
         return NSLocalizedString(@"Error", @"");
-    text = [NSString stringWithFormat:@"%.*g", MAX_DIGITS, value];
-    if ([text length] > MAX_DIGITS)
-        text = [NSString stringWithFormat:@"%.3e", value];
+    if (value == 0.0)
+        return @"0";
+    NSUInteger max = MAX_DIGITS + (value < 0 ? 1 : 0);
+    int precision = MAX_DIGITS;
+
+    text = [NSString stringWithFormat:@"%.*g", precision, value];
+    while ([text rangeOfString:@"e"].location == NSNotFound && [text length] > max)
+        text = [NSString stringWithFormat:@"%.*g", --precision, value];
+    if (precision < MAX_DIGITS && [text rangeOfString:@"e"].location != NSNotFound)
+        return [NSString stringWithFormat:@"%.0f", value];
+    if ([text length] > max)
+        return [NSString stringWithFormat:@"%.3e", value];
     return text;
 }
 
