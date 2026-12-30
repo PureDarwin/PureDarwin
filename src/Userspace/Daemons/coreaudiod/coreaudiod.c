@@ -14,6 +14,7 @@
 #include <mach/mach_vm.h>
 #include <mach/memory_object_types.h>
 #include <mach/semaphore.h>
+#include <mach/thread_policy.h>
 #include <poll.h>
 #include <pthread.h>
 #include <fcntl.h>
@@ -476,6 +477,18 @@ static void deviceNames(struct engine *e)
     strlcpy(e->info.manufacturer, maker, sizeof(e->info.manufacturer));
 }
 
+static uint32_t outputLead(const struct engine *e)
+{
+    uint64_t lead = (uint64_t)e->sampleOffset + 3 * PERIOD_FRAMES;
+    uint32_t half = e->bufferFrames / 2;
+    // Priming skips one period, then writes a full period into the ring.
+    uint32_t limit = e->bufferFrames > 2 * PERIOD_FRAMES ? e->bufferFrames - 2 * PERIOD_FRAMES : 0;
+
+    if (half > (uint64_t)e->sampleOffset + PERIOD_FRAMES && lead > half)
+        lead = half;
+    return lead > limit ? limit : (uint32_t)lead;
+}
+
 static bool openEngine(struct engine *e)
 {
     CFDictionaryRef rate;
@@ -533,7 +546,7 @@ static bool openEngine(struct engine *e)
         e->info.inputChannels = e->channels;
     else
         e->info.outputChannels = e->channels;
-    e->info.latencyFrames = e->sampleOffset + 2 * PERIOD_FRAMES;
+    e->info.latencyFrames = e->input ? e->sampleOffset + 2 * PERIOD_FRAMES : outputLead(e);
     e->info.volume = 0.75f;
     if (!e->input)
         findControls(e);
@@ -793,12 +806,33 @@ static void *ioThread(void *arg)
 
     if (e->pipe)
         return pipeThread(e);
+    if (!e->hostOutput) {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        uint64_t periodNs = (uint64_t)PERIOD_FRAMES * 1000000000ULL / (e->rate ? e->rate : 48000);
+        uint64_t consNs = 3000000ULL;
+        uint64_t compNs = 1500000ULL;
+        if (consNs > periodNs) {
+            consNs = periodNs * 3 / 4;
+            compNs = consNs / 2;
+        }
+        thread_time_constraint_policy_data_t rt = {
+            .period = (uint32_t)(periodNs * tb.denom / tb.numer),
+            .computation = (uint32_t)(compNs * tb.denom / tb.numer),
+            .constraint = (uint32_t)(consNs * tb.denom / tb.numer),
+            .preemptible = TRUE,
+        };
+        thread_t thread = mach_thread_self();
+        kern_return_t rkr = thread_policy_set(thread, THREAD_TIME_CONSTRAINT_POLICY,
+                                              (thread_policy_t)&rt, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+        mach_port_deallocate(mach_task_self(), thread);
+        if (rkr != KERN_SUCCESS)
+            fprintf(stderr, "coreaudiod: realtime policy for %s failed: 0x%x\n", e->info.name, rkr);
+    }
     uint64_t next = 0;
     bool primed = false;
-    // three periods of slack past the family's offset: a late wakeup, or the jump in the head estimate when a
-    // wrap stamp lands (the head is extrapolated at the nominal rate between wraps), would otherwise make a
-    // period late, and a skipped period plays as a gap of silence
-    uint32_t lead = e->sampleOffset + 3 * PERIOD_FRAMES;
+    // Allow up to three periods of slack past the family's offset for scheduler jitter.
+    uint32_t lead = outputLead(e);
     uint64_t interval;
 
     if (e->hiResInterval)
