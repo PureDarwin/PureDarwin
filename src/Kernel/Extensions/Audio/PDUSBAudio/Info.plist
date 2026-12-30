@@ -51,5 +51,7 @@
         <key>com.apple.kpi.mach</key>
         <string>10.0.0d1</string>
     </dict>
+    <key>OSBundleRequired</key>
+    <string>Local-Root</string>
 </dict>
 </plist>

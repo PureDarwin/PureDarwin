@@ -3,6 +3,7 @@
 
 #include "PDUSBAudioEngine.h"
 
+#include <IOKit/IOCommandGate.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/audio/IOAudioDefines.h>
@@ -15,31 +16,50 @@ OSDefineMetaClassAndStructors(PDUSBAudioEngine, IOAudioEngine);
 
 #define kLog(fmt, ...) IOLog("PDUSBAudioEngine: " fmt "\n", ##__VA_ARGS__)
 
-bool PDUSBAudioEngine::initWithFormat(const PDUSBAudioFormat &format, IOUSBPipe *pipe, IOUSBPipe *feedback, bool highSpeed,
-                                      bool input)
+enum {
+    kGateStart = 1,
+    kGateStop,
+    kGateIdleOn,
+    kGateIdleOff,
+    kGateShutdown,
+};
+
+bool PDUSBAudioEngine::initWithFormat(const PDUSBAudioFormat &format, bool highSpeed,
+                                      UInt32 streamIndex, const char *description)
 {
-    if (!super::init(NULL) || !pipe)
+    if (!super::init(NULL))
         return false;
     fFormat = format;
-    fInput = input;
-    fPipe = pipe;
-    fPipe->retain();
-    fFeedbackPipe = input ? NULL : feedback;
-    if (fFeedbackPipe)
-        fFeedbackPipe->retain();
+    fInput = format.input;
+    fHighSpeed = highSpeed;
+    fStreamIndex = streamIndex;
+    strlcpy(fDescription, description && description[0] ? description : (fInput ? "USB Audio Input" : "USB Audio"),
+            sizeof(fDescription));
+    fPipe = fFeedbackPipe = NULL;
     fStream = NULL;
     fRingMem = NULL;
     fRing = NULL;
+    fAudioWorkLoop = NULL;
+    fAudioGate = NULL;
     fDone = NULL;
     fBytesPerFrame = format.channels * format.subframeBytes;
     // a high-speed bInterval of n is a packet every 2^(n-1) microframes, full speed sends one a frame
     UInt32 shift = format.interval ? format.interval - 1 : 0;
-    fPacketsPerSecond = highSpeed ? 8000 >> (shift > 3 ? 3 : shift) : 1000;
+    fPacketsPerSecond = highSpeed ? (8000 >> (shift > 7 ? 7 : shift)) : 1000;
+    if (!fPacketsPerSecond)
+        fPacketsPerSecond = 1;
+    // target 4 ms per transfer (32 ms queued across 8 transfers) within a 32 KB bounce limit
+    UInt32 desired = fPacketsPerSecond >= 8000 ? 32 :
+                     fPacketsPerSecond >= 4000 ? 16 :
+                     fPacketsPerSecond >= 2000 ? 8 : 4;
+    while (desired > 1 && desired * fFormat.maxPacket > 32768)
+        desired >>= 1;
+    fPacketsPerTransfer = desired;
     fSamplesPerPacket = (UInt32)(((UInt64)format.rate << 16) / fPacketsPerSecond);
     fFraction = 0;
     fHead = 0;
     fInFlight = 0;
-    fRunning = fGone = false;
+    fRunning = fIdleStream = fGone = false;
     fLoggedErrors = 0;
     fLastService = 0;
     fMaxGapUs = 0;
@@ -56,10 +76,15 @@ bool PDUSBAudioEngine::initHardware(IOService *provider)
 
     if (!super::initHardware(provider))
         return false;
-    setDescription(fInput ? "USB Audio Input" : "USB Audio");
+    setDescription(fDescription);
 
+    fAudioWorkLoop = IOWorkLoop::workLoop();
+    fAudioGate = IOCommandGate::commandGate(this);
     fDone = IOInterruptEventSource::interruptEventSource(this, &PDUSBAudioEngine::completionsReady);
-    if (!fDone || getWorkLoop()->addEventSource(fDone) != kIOReturnSuccess)
+    if (!fAudioWorkLoop || !fAudioGate || !fDone)
+        return false;
+    if (fAudioWorkLoop->addEventSource(fAudioGate) != kIOReturnSuccess ||
+        fAudioWorkLoop->addEventSource(fDone) != kIOReturnSuccess)
         return false;
 
     fRingMem = IOBufferMemoryDescriptor::withCapacity(kRingFrames * fBytesPerFrame, kIODirectionInOut);
@@ -69,14 +94,14 @@ bool PDUSBAudioEngine::initHardware(IOService *provider)
     bzero(fRing, kRingFrames * fBytesPerFrame);
 
     for (int i = 0; i < kTransfers; i++) {
-        fTransfers[i].engine = this;
-        fTransfers[i].buffer = IOBufferMemoryDescriptor::withCapacity(fFormat.maxPacket * kPacketsPerTransfer, kIODirectionInOut);
+        fTransfers[i].buffer = IOBufferMemoryDescriptor::withCapacity(fFormat.maxPacket * fPacketsPerTransfer, kIODirectionInOut);
         if (!fTransfers[i].buffer)
             return false;
     }
-    if (fFeedbackPipe) {
-        fFeedback.engine = this;
+    if (!fInput && fFormat.syncType == 1 && fFormat.feedbackEndpoint) {
         fFeedback.buffer = IOBufferMemoryDescriptor::withCapacity(4, kIODirectionIn);
+        if (!fFeedback.buffer)
+            return false;
     }
 
     fStream = new IOAudioStream;
@@ -88,7 +113,7 @@ bool PDUSBAudioEngine::initHardware(IOService *provider)
     format.fNumericRepresentation = kIOAudioStreamNumericRepresentationSignedInt;
     format.fBitDepth = fFormat.bits;
     format.fBitWidth = fFormat.subframeBytes * 8;
-    format.fAlignment = kIOAudioStreamAlignmentLowByte;
+    format.fAlignment = (fFormat.bits < fFormat.subframeBytes * 8) ? kIOAudioStreamAlignmentHighByte : kIOAudioStreamAlignmentLowByte;
     format.fByteOrder = kIOAudioStreamByteOrderLittleEndian;
     format.fIsMixable = true;
     rate.whole = fFormat.rate;
@@ -100,24 +125,24 @@ bool PDUSBAudioEngine::initHardware(IOService *provider)
         return false;
     setSampleRate(&rate);
     setNumSampleFramesPerBuffer(kRingFrames);
+    useHiResSampleInterval();
+    numErasesPerBuffer = 32;
 
-    // output runs a queue of transfers ahead of what plays, input lands a transfer behind what was sung,
+    // output runs a queue of transfers ahead of what plays, input lands a transfer behind what was captured,
     // clients stay a transfer beyond either
-    UInt32 perPacket = fFormat.rate / fPacketsPerSecond + 1;
-    UInt32 queued = kTransfers * kPacketsPerTransfer * perPacket;
+    UInt32 oneTransfer = (UInt32)(((UInt64)fPacketsPerTransfer * fFormat.rate + fPacketsPerSecond - 1) / fPacketsPerSecond);
+    UInt32 queued = (UInt32)(((UInt64)kTransfers * fPacketsPerTransfer * fFormat.rate + fPacketsPerSecond - 1) / fPacketsPerSecond);
     if (fInput) {
-        setInputSampleLatency(kPacketsPerTransfer * perPacket);
-        setSampleOffset(2 * kPacketsPerTransfer * perPacket);
+        setInputSampleLatency(oneTransfer);
+        setSampleOffset(2 * oneTransfer);
     } else {
         setOutputSampleLatency(queued);
-        setSampleOffset(queued + kPacketsPerTransfer * perPacket);
+        setSampleOffset(queued + oneTransfer);
     }
 
     PDUSBAudio *device = OSDynamicCast(PDUSBAudio, provider);
     if (device && !fInput)
-        device->addControls(this);
-    kLog("%s %u Hz, %u ch, %u-bit, %u packets a second, %u transfers of %u packets queued", fInput ? "input" : "output",
-         fFormat.rate, fFormat.channels, fFormat.bits, fPacketsPerSecond, kTransfers, kPacketsPerTransfer);
+        device->addControls(this, fStreamIndex);
     return true;
 }
 
@@ -144,20 +169,9 @@ void PDUSBAudioEngine::fillTransfer(Transfer *t)
     UInt8 *out = (UInt8 *)t->buffer->getBytesNoCopy();
     UInt32 total = 0;
 
-    for (int k = 0; k < kPacketsPerTransfer; k++) {
-        t->frames[k].frActCount = 0;
-        t->frames[k].frStatus = 0;
+    for (UInt32 k = 0; k < fPacketsPerTransfer; k++) {
         if (fInput) {
             t->frames[k].frReqCount = fFormat.maxPacket;
-            continue;
-        }
-        // between runs the stream carries silence at the nominal rate and the head stays put
-        if (!fRunning) {
-            UInt32 samples = (fFormat.rate / fPacketsPerSecond) * fBytesPerFrame <= fFormat.maxPacket ?
-                             fFormat.rate / fPacketsPerSecond : fFormat.maxPacket / fBytesPerFrame;
-            bzero(out + total, samples * fBytesPerFrame);
-            t->frames[k].frReqCount = samples * fBytesPerFrame;
-            total += samples * fBytesPerFrame;
             continue;
         }
         UInt32 acc = fFraction + fSamplesPerPacket;
@@ -166,7 +180,10 @@ void PDUSBAudioEngine::fillTransfer(Transfer *t)
         fFraction = acc & 0xffff;
         if (samples * fBytesPerFrame > fFormat.maxPacket)
             samples = fFormat.maxPacket / fBytesPerFrame;
-        for (UInt32 done = 0; done < samples;) {
+        // Idle packets follow the same fractional rate without advancing the sample ring.
+        if (!fRunning)
+            bzero(out + total, samples * fBytesPerFrame);
+        for (UInt32 done = 0; fRunning && done < samples;) {
             UInt32 run = kRingFrames - fHead;
             if (run > samples - done)
                 run = samples - done;
@@ -177,14 +194,6 @@ void PDUSBAudioEngine::fillTransfer(Transfer *t)
         t->frames[k].frReqCount = samples * fBytesPerFrame;
         total += samples * fBytesPerFrame;
     }
-    if (fRunning && !fInput) {
-        bool sound = false;
-        for (UInt32 b = 0; b < total && !sound; b++)
-            sound = out[b] != 0;
-        fRefills++;
-        if (sound)
-            fSoundTransfers++;
-    }
 }
 
 // input: what each packet brought, appended to the ring at the head
@@ -193,33 +202,8 @@ void PDUSBAudioEngine::drainTransfer(Transfer *t)
     const UInt8 *in = (const UInt8 *)t->buffer->getBytesNoCopy();
     UInt32 offset = 0;
 
-    for (int k = 0; k < kPacketsPerTransfer; k++) {
+    for (UInt32 k = 0; k < fPacketsPerTransfer; k++) {
         UInt32 got = t->frames[k].frStatus == kIOReturnSuccess ? t->frames[k].frActCount / fBytesPerFrame : 0;
-        UInt32 act = t->frames[k].frActCount;
-
-        fPackets++;
-        if (!act)
-            fEmptyPackets++;
-        else if (act < t->frames[k].frReqCount)
-            fShortPackets++;
-        if (act < fMinActual)
-            fMinActual = act;
-        if (act > fMaxActual)
-            fMaxActual = act;
-        for (UInt32 b = 0; fBytesPerFrame && b + 1 < got * fBytesPerFrame; b += fFormat.subframeBytes) {
-            SInt32 v = (SInt16)(in[offset + b + fFormat.subframeBytes - 2] | (in[offset + b + fFormat.subframeBytes - 1] << 8));
-            UInt32 mag = v < 0 ? -v : v;
-            if (mag > fPeakSample)
-                fPeakSample = mag;
-        }
-        // the first packet with data, byte for byte, to check format and offset
-        if (act >= 8 && !fDumped) {
-            const UInt8 *q = in + offset;
-            fDumped = true;
-            kLog("first input packet: %u of %u bytes, status 0x%x: %02x %02x %02x %02x %02x %02x %02x %02x", act,
-                 t->frames[k].frReqCount, t->frames[k].frStatus, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
-        }
-
         for (UInt32 done = 0; done < got;) {
             UInt32 run = kRingFrames - fHead;
             if (run > got - done)
@@ -232,7 +216,7 @@ void PDUSBAudioEngine::drainTransfer(Transfer *t)
     }
 }
 
-void PDUSBAudioEngine::submit(Transfer *t)
+IOReturn PDUSBAudioEngine::submit(Transfer *t)
 {
     IOUSBIsocCompletion c;
     IOReturn r;
@@ -245,9 +229,9 @@ void PDUSBAudioEngine::submit(Transfer *t)
     OSIncrementAtomic(&fInFlight);
     retain();
     if (fInput)
-        r = fPipe->Read(t->buffer, 0, kPacketsPerTransfer, t->frames, &c);
+        r = fPipe->Read(t->buffer, 0, fPacketsPerTransfer, t->frames, &c);
     else
-        r = fPipe->Write(t->buffer, 0, kPacketsPerTransfer, t->frames, &c);
+        r = fPipe->Write(t->buffer, 0, fPacketsPerTransfer, t->frames, &c);
     if (r != kIOReturnSuccess) {
         t->busy = false;
         OSDecrementAtomic(&fInFlight);
@@ -255,6 +239,7 @@ void PDUSBAudioEngine::submit(Transfer *t)
             kLog("isochronous %s failed: 0x%x", fInput ? "read" : "write", r);
         release();
     }
+    return r;
 }
 
 // the controller's thread: hand the transfer back and let the workloop do the rest
@@ -279,21 +264,22 @@ void PDUSBAudioEngine::completionsReady(OSObject *owner, IOInterruptEventSource 
     PDUSBAudioEngine *self = OSDynamicCast(PDUSBAudioEngine, owner);
     UInt64 now = mach_absolute_time(), ns;
 
-    if (!self)
+    if (!self || self->fGone || (!self->fRunning && !self->fIdleStream))
         return;
+    UInt64 transferNs = (UInt64)self->fPacketsPerTransfer * 1000000000ULL / self->fPacketsPerSecond;
+    UInt64 halfQueueNs = ((UInt64)kTransfers * transferNs) / 2;
     if (self->fRunning && self->fLastService) {
         absolutetime_to_nanoseconds(now - self->fLastService, &ns);
         if (ns / 1000 > self->fMaxGapUs)
             self->fMaxGapUs = (UInt32)(ns / 1000);
-        // a transfer lasts kPacketsPerTransfer ms, a service later than two of them is counted
-        if (ns > 2 * kPacketsPerTransfer * 1000000ULL)
+        if (ns > 2 * transferNs)
             self->fLateServices++;
-        self->fServices++;
     }
     self->fLastService = now;
     if (self->fRunning && self->fInFlight < self->fMinQueued)
         self->fMinQueued = self->fInFlight;
 
+    bool wasEmpty = self->fRunning && self->fInFlight == 0;
     for (int i = 0; i < kTransfers; i++) {
         Transfer *t = &self->fTransfers[i];
 
@@ -302,25 +288,27 @@ void PDUSBAudioEngine::completionsReady(OSObject *owner, IOInterruptEventSource 
         t->done = false;
         if (t->status != kIOReturnSuccess && t->status != kIOReturnAborted && self->fLoggedErrors++ < 8)
             kLog("transfer finished with 0x%x", t->status);
-        // the head moves at the time this transfer came back, however late the workloop got to it
-        self->fClock = t->doneTime;
-        // a transfer can come back while this loop runs, after now was read
+        // after an underrun or deep stall, realign timestamps with the new refill burst rather than an old completion
         UInt64 at = mach_absolute_time();
         absolutetime_to_nanoseconds(at > t->doneTime ? at - t->doneTime : 0, &ns);
         if (self->fRunning && ns / 1000 > self->fMaxLatencyUs)
             self->fMaxLatencyUs = (UInt32)(ns / 1000);
+        self->fClock = (wasEmpty || ns > halfQueueNs) ? at : t->doneTime;
         if (self->fInput && t->status != kIOReturnAborted)
             self->drainTransfer(t);
-        if ((self->fRunning || self->fStreaming) && !self->fGone) {
-            self->fillTransfer(t);
-            self->submit(t);
-        }
+        self->fillTransfer(t);
+        self->submit(t);
+    }
+    if (wasEmpty && self->fRunning && !self->fGone) {
+        AbsoluteTime stamp = mach_absolute_time(), past;
+        nanoseconds_to_absolutetime((UInt64)self->fHead * 1000000000ULL / self->fFormat.rate, &past);
+        stamp -= past;
+        self->takeTimeStamp(false, &stamp);
     }
     if (self->fFeedback.done && !self->fFeedback.busy) {
         self->fFeedback.done = false;
         self->handleFeedback();
-        if (self->fRunning && !self->fGone)
-            self->submitFeedback();
+        self->submitFeedback();
     }
 }
 
@@ -334,7 +322,7 @@ void PDUSBAudioEngine::submitFeedback()
     c.target = this;
     c.action = &PDUSBAudioEngine::transferDone;
     c.parameter = &fFeedback;
-    fFeedback.frames[0].frReqCount = fPacketsPerSecond == 1000 ? 3 : 4;
+    fFeedback.frames[0].frReqCount = fHighSpeed ? 4 : 3;
     fFeedback.frames[0].frActCount = 0;
     fFeedback.frames[0].frStatus = 0;
     fFeedback.done = false;
@@ -355,12 +343,18 @@ void PDUSBAudioEngine::handleFeedback()
 
     if (fFeedback.status != kIOReturnSuccess || n < 3)
         return;
-    value = n >= 4 && fPacketsPerSecond != 1000 ? (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24))
-                                                : ((b[0] | (b[1] << 8) | (b[2] << 16)) << 2);
+    // high-speed feedback is 16.16 samples per microframe (4 bytes); full-speed is 10.14 per frame (3 bytes)
+    value = (fHighSpeed && n >= 4)
+        ? ((UInt32)b[0] | ((UInt32)b[1] << 8) | ((UInt32)b[2] << 16) | ((UInt32)b[3] << 24))
+        : (((UInt32)b[0] | ((UInt32)b[1] << 8) | ((UInt32)b[2] << 16)) << 2);
     UInt32 nominal = (UInt32)(((UInt64)fFormat.rate << 16) / fPacketsPerSecond);
-    // a value far from the nominal rate is a misread
-    if (value > nominal - nominal / 16 && value < nominal + nominal / 16)
-        fSamplesPerPacket = value;
+    UInt32 scaled = (fHighSpeed && fPacketsPerSecond < 8000)
+        ? (UInt32)(((UInt64)value * 8000) / fPacketsPerSecond)
+        : value;
+    // prefer microframe-scaled value when data bInterval > 1 at high speed, or direct value if already per-packet
+    UInt32 candidate = (scaled > nominal - nominal / 16 && scaled < nominal + nominal / 16) ? scaled : value;
+    if (candidate > nominal - nominal / 16 && candidate < nominal + nominal / 16)
+        fSamplesPerPacket = candidate;
 }
 
 void PDUSBAudioEngine::publishStats()
@@ -370,115 +364,123 @@ void PDUSBAudioEngine::publishStats()
     setProperty("PDUSBAudioQueuedTransfers", (UInt32)kTransfers, 32);
     setProperty("PDUSBAudioLateServices", fLateServices, 32);
     setProperty("PDUSBAudioMaxLatencyUs", fMaxLatencyUs, 32);
-    kLog("%s: %u of %u refills carried sound, the head at %u", fInput ? "input" : "output", fSoundTransfers, fRefills, fHead);
-    if (fInput)
-        kLog("input: %u packets, %u empty, %u short, %u to %u bytes, peak sample %u of 32767", fPackets, fEmptyPackets,
-             fShortPackets, fMinActual == 0xffffffff ? 0 : fMinActual, fMaxActual, fPeakSample);
-    kLog("%s: %u services, the longest %u us apart, %u more than %u ms apart, completions waited at most %u us, "
-         "%d of %d transfers still queued at worst", fInput ? "input" : "output", fServices, fMaxGapUs, fLateServices,
-         2 * kPacketsPerTransfer, fMaxLatencyUs, fMinQueued, kTransfers);
 }
 
-void PDUSBAudioEngine::startStreaming()
+// The private gate serializes property changes with starts, stops and refills.
+// USB completions return ownership in transferDone without taking this gate.
+IOReturn PDUSBAudioEngine::gateAction(OSObject *owner, void *arg0, void *arg1, void *arg2, void *arg3)
 {
-    if (fInput || fGone || fStreaming)
-        return;
-    fStreaming = true;
-    for (int i = 0; i < kTransfers; i++) {
-        fillTransfer(&fTransfers[i]);
-        submit(&fTransfers[i]);
+    PDUSBAudioEngine *self = OSDynamicCast(PDUSBAudioEngine, owner);
+    if (!self || self->fGone)
+        return kIOReturnNoDevice;
+    switch ((uintptr_t)arg0) {
+        case kGateStart:
+            return self->updateStream(true, self->fIdleStream);
+        case kGateStop:
+            return self->updateStream(false, self->fIdleStream);
+        case kGateIdleOn:
+        case kGateIdleOff: {
+            if (self->fInput)
+                return kIOReturnUnsupported;
+            IOReturn r = self->updateStream(self->fRunning, (uintptr_t)arg0 == kGateIdleOn);
+            self->setProperty("PDUSBAudioIdleStream", self->fIdleStream);
+            return r;
+        }
+        case kGateShutdown:
+            self->fGone = true;
+            return self->updateStream(false, false);
+        default:
+            return kIOReturnBadArgument;
     }
-    submitFeedback();
+}
+
+IOReturn PDUSBAudioEngine::updateStream(bool running, bool idle)
+{
+    bool active = fRunning || fIdleStream;
+    if (fRunning && !running)
+        publishStats();
+    if (!running && !idle) {
+        fRunning = fIdleStream = false;
+        return closeStream();
+    }
+    if (!active) {
+        // A previous stop may have timed out. Do not reuse any of its transfers.
+        if (fPipe && closeStream() != kIOReturnSuccess)
+            return kIOReturnBusy;
+        PDUSBAudio *device = OSDynamicCast(PDUSBAudio, getProvider());
+        if (!device)
+            return kIOReturnNoDevice;
+        if (fInput)
+            device->openOtherUnits();
+        IOReturn r = device->selectStream(fStreamIndex, true, &fPipe, &fFeedbackPipe);
+        if (r != kIOReturnSuccess)
+            return r;
+        fPipe->retain();
+        if (fFeedbackPipe)
+            fFeedbackPipe->retain();
+        fFraction = 0;
+        fSamplesPerPacket = (UInt32)(((UInt64)fFormat.rate << 16) / fPacketsPerSecond);
+    }
+    bool starting = running && !fRunning;
+    fRunning = running;
+    fIdleStream = idle;
+    if (starting) {
+        bzero(fRing, kRingFrames * fBytesPerFrame);
+        fHead = 0;
+        fMaxGapUs = fLateServices = fMaxLatencyUs = 0;
+        fMinQueued = kTransfers;
+        fLastService = 0;
+        fClock = mach_absolute_time();
+    }
+    // A live stream switches between sound and silence on the next refill.
+    if (!active) {
+        for (int i = 0; i < kTransfers; i++)
+            fillTransfer(&fTransfers[i]);
+    }
+    if (starting) {
+        AbsoluteTime now = fClock, past;
+        nanoseconds_to_absolutetime((UInt64)fHead * 1000000000ULL / fFormat.rate, &past);
+        now -= past;
+        takeTimeStamp(false, &now);
+    }
+    if (!active) {
+        for (int i = 0; i < kTransfers; i++) {
+            IOReturn r = submit(&fTransfers[i]);
+            if (r != kIOReturnSuccess) {
+                fRunning = fIdleStream = false;
+                closeStream();
+                return r;
+            }
+        }
+        submitFeedback();
+    }
+    return kIOReturnSuccess;
 }
 
 IOReturn PDUSBAudioEngine::setProperties(OSObject *properties)
 {
     OSDictionary *d = OSDynamicCast(OSDictionary, properties);
     OSBoolean *idle = d ? OSDynamicCast(OSBoolean, d->getObject("PDUSBAudioIdleStream")) : NULL;
-
     if (!idle)
         return super::setProperties(properties);
-    if (idle->isTrue() && !fRunning)
-        startStreaming();
-    else if (!idle->isTrue())
-        fStreaming = false;
-    setProperty("PDUSBAudioIdleStream", idle->isTrue());
-    kLog("idle stream %s", idle->isTrue() ? "on" : "off");
-    return kIOReturnSuccess;
+    if (!fAudioGate)
+        return kIOReturnNoDevice;
+    return fAudioGate->runAction(&PDUSBAudioEngine::gateAction,
+                                 (void *)(uintptr_t)(idle->isTrue() ? kGateIdleOn : kGateIdleOff));
 }
 
 IOReturn PDUSBAudioEngine::performAudioEngineStart()
 {
-    if (fGone)
+    if (!fAudioGate)
         return kIOReturnNoDevice;
-    // a run starts from silence, what the last one left in the ring is not played again
-    bzero(fRing, kRingFrames * fBytesPerFrame);
-    fMaxGapUs = 0;
-    fMinQueued = kTransfers;
-    fLateServices = fServices = 0;
-    fMaxLatencyUs = 0;
-    fLastService = 0;
-    fSoundTransfers = fRefills = 0;
-    fPackets = fEmptyPackets = fShortPackets = fMaxActual = fPeakSample = 0;
-    fMinActual = 0xffffffff;
-    fDumped = false;
-    kLog("%s start, %s, %d transfers with the controller", fInput ? "input" : "output",
-         fStreaming && fInFlight > 0 ? "on the running stream" : "from idle", (int)fInFlight);
-    // on a running stream the queued transfers still hold silence, the ring's frames go into the next refills
-    if (fStreaming && fInFlight > 0) {
-        fHead = 0;
-        fFraction = 0;
-        fClock = mach_absolute_time();
-        AbsoluteTime now = fClock;
-        takeTimeStamp(false, &now);
-        fRunning = true;
+    return fAudioGate->runAction(&PDUSBAudioEngine::gateAction, (void *)(uintptr_t)kGateStart);
+}
+
+IOReturn PDUSBAudioEngine::performAudioEngineStop()
+{
+    if (!fAudioGate || fGone)
         return kIOReturnSuccess;
-    }
-    // a stop that timed out leaves transfers with the controller, they come back before a new run
-    if (!waitIdle(200))
-        return kIOReturnBusy;
-    PDUSBAudio *device = OSDynamicCast(PDUSBAudio, getProvider());
-    if (fInput && device)
-        device->openOtherUnits();
-    // the alternate and the rate are set again for every run, the pipe the selection opens replaces the old one
-    if (device && !fStreaming) {
-        IOUSBPipe *pipe = NULL, *feedback = NULL;
-        IOReturn r = device->selectStream(fInput, true, &pipe, &feedback);
-        if (r != kIOReturnSuccess || !pipe)
-            return r != kIOReturnSuccess ? r : kIOReturnNoDevice;
-        pipe->retain();
-        fPipe->release();
-        fPipe = pipe;
-        if (fFeedbackPipe) {
-            fFeedbackPipe->release();
-            fFeedbackPipe = NULL;
-        }
-        if (feedback) {
-            feedback->retain();
-            fFeedbackPipe = feedback;
-        }
-    }
-    fHead = 0;
-    fFraction = 0;
-    fSamplesPerPacket = (UInt32)(((UInt64)fFormat.rate << 16) / fPacketsPerSecond);
-    fMaxGapUs = 0;
-    fMinQueued = kTransfers;
-    fLateServices = fServices = 0;
-    fMaxLatencyUs = 0;
-    fLastService = 0;
-    fRunning = true;
-    fClock = mach_absolute_time();
-    for (int i = 0; i < kTransfers; i++)
-        fillTransfer(&fTransfers[i]);
-    // the first output transfers took their frames at once, so the start is dated that many frames back
-    AbsoluteTime now = fClock, past;
-    nanoseconds_to_absolutetime((UInt64)fHead * 1000000000ULL / fFormat.rate, &past);
-    now -= past;
-    takeTimeStamp(false, &now);
-    for (int i = 0; i < kTransfers; i++)
-        submit(&fTransfers[i]);
-    submitFeedback();
-    return kIOReturnSuccess;
+    return fAudioGate->runAction(&PDUSBAudioEngine::gateAction, (void *)(uintptr_t)kGateStop);
 }
 
 // true once the controller has handed back every transfer
@@ -492,46 +494,34 @@ bool PDUSBAudioEngine::waitIdle(UInt32 ms)
     return fInFlight <= 0;
 }
 
-// queued output plays out, a few milliseconds, then anything left is aborted
-IOReturn PDUSBAudioEngine::performAudioEngineStop()
+IOReturn PDUSBAudioEngine::closeStream()
 {
-    fRunning = false;
-    if (fStreaming) {
-        publishStats();
+    if (!fPipe)
         return kIOReturnSuccess;
+    if (fGone || !waitIdle(100)) {
+        for (int tries = 0; tries < (fGone ? 10 : 1) && fInFlight > 0; tries++) {
+            fPipe->Abort();
+            if (fFeedbackPipe)
+                fFeedbackPipe->Abort();
+            waitIdle(fGone ? 100 : 500);
+        }
+        if (fInFlight > 0) {
+            kLog("abort timed out (%d pending)", (int)fInFlight);
+            return kIOReturnTimeout;
+        }
     }
-    if (!waitIdle(100)) {
-        fPipe->Abort();
-        if (fFeedbackPipe)
-            fFeedbackPipe->Abort();
-        if (!waitIdle(500))
-            kLog("%d transfers still with the controller after an abort", (int)fInFlight);
-    }
-    // the stream goes back to alt 0 between runs, and only once the controller has every transfer back
+    OSSafeReleaseNULL(fPipe);
+    OSSafeReleaseNULL(fFeedbackPipe);
     PDUSBAudio *device = OSDynamicCast(PDUSBAudio, getProvider());
-    if (device && !fGone && fInFlight <= 0)
-        device->selectStream(fInput, false, NULL, NULL);
-    publishStats();
+    if (device && !fGone)
+        return device->selectStream(fStreamIndex, false, NULL, NULL);
     return kIOReturnSuccess;
 }
 
 void PDUSBAudioEngine::shutDown()
 {
-    if (fGone)
-        return;
-    fGone = true;
-    fRunning = false;
-    fStreaming = false;
-    // an abort completes every queued transfer, retried while the controller still holds some
-    for (int tries = 0; tries < 10 && fInFlight > 0; tries++) {
-        if (fPipe)
-            fPipe->Abort();
-        if (fFeedbackPipe)
-            fFeedbackPipe->Abort();
-        waitIdle(100);
-    }
-    if (fInFlight > 0)
-        kLog("%d transfers still with the controller at shutdown", (int)fInFlight);
+    if (fAudioGate && !fGone)
+        fAudioGate->runAction(&PDUSBAudioEngine::gateAction, (void *)(uintptr_t)kGateShutdown);
 }
 
 void PDUSBAudioEngine::stop(IOService *provider)
@@ -565,11 +555,21 @@ IOReturn PDUSBAudioEngine::clipOutputSamples(const void *mixBuf, void *sampleBuf
             SInt16 v = (SInt16)(s * 32767.0f);
             out[0] = (UInt8)v;
             out[1] = (UInt8)(v >> 8);
-        } else {
+        } else if (width == 3) {
             SInt32 v = (SInt32)(s * 8388607.0f);
             out[0] = (UInt8)v;
             out[1] = (UInt8)(v >> 8);
             out[2] = (UInt8)(v >> 16);
+        } else if (width == 4) {
+            double scaled = (double)s * 2147483647.0;
+            SInt32 v = scaled >= 2147483647.0 ? 0x7fffffff : (scaled <= -2147483648.0 ? (SInt32)0x80000000 : (SInt32)scaled);
+            // UAC Type I packs <32-bit samples MSB-aligned inside a 4-byte subslot
+            if (streamFormat->fBitDepth < 32)
+                v &= (SInt32)(~0U << (32 - streamFormat->fBitDepth));
+            out[0] = (UInt8)v;
+            out[1] = (UInt8)(v >> 8);
+            out[2] = (UInt8)(v >> 16);
+            out[3] = (UInt8)(v >> 24);
         }
         out += width;
     }
@@ -587,10 +587,15 @@ IOReturn PDUSBAudioEngine::convertInputSamples(const void *sampleBuf, void *dest
     float *out = (float *)destBuf;
 
     for (UInt32 i = 0; i < n; i++, in += width) {
-        if (width == 2)
-            out[i] = (SInt16)(in[0] | (in[1] << 8)) / 32768.0f;
-        else
-            out[i] = (SInt32)((in[0] << 8) | (in[1] << 16) | (in[2] << 24)) / 2147483648.0f;
+        if (width == 2) {
+            out[i] = (SInt16)((UInt16)in[0] | ((UInt16)in[1] << 8)) / 32768.0f;
+        } else if (width == 3) {
+            UInt32 raw = ((UInt32)in[0] << 8) | ((UInt32)in[1] << 16) | ((UInt32)in[2] << 24);
+            out[i] = (SInt32)raw / 2147483648.0f;
+        } else if (width == 4) {
+            UInt32 raw = (UInt32)in[0] | ((UInt32)in[1] << 8) | ((UInt32)in[2] << 16) | ((UInt32)in[3] << 24);
+            out[i] = (SInt32)raw / 2147483648.0f;
+        }
     }
     return kIOReturnSuccess;
 }
@@ -605,11 +610,23 @@ bool PDUSBAudioEngine::driverDesiresHiResSampleIntervals(void)
 // every transfer holds a reference, so nothing here is still with the controller
 void PDUSBAudioEngine::free()
 {
+    if (fAudioWorkLoop) {
+        if (fDone)
+            fAudioWorkLoop->removeEventSource(fDone);
+        if (fAudioGate)
+            fAudioWorkLoop->removeEventSource(fAudioGate);
+    }
     if (fDone) {
-        if (getWorkLoop())
-            getWorkLoop()->removeEventSource(fDone);
         fDone->release();
         fDone = NULL;
+    }
+    if (fAudioGate) {
+        fAudioGate->release();
+        fAudioGate = NULL;
+    }
+    if (fAudioWorkLoop) {
+        fAudioWorkLoop->release();
+        fAudioWorkLoop = NULL;
     }
     for (int i = 0; i < kTransfers; i++) {
         if (fTransfers[i].buffer)
