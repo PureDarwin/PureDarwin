@@ -206,18 +206,29 @@ IOReturn IOUSBInterface::CreatePipes(void)
 
 void IOUSBInterface::ClosePipes(void)
 {
+    ClosePipesGated(true);
+}
+
+IOReturn IOUSBInterface::ClosePipesGated(bool close)
+{
+    IOReturn result = kIOReturnSuccess;
     for (int i = 0; i < kUSBMaxPipes; i++) {
         if (_pipeList[i]) {
-            _pipeList[i]->Abort();
+            if (close) {
+                _pipeList[i]->Abort();
+                IOReturn ret = _pipeList[i]->ClosePipe();
+                if (ret != kIOReturnSuccess)
+                    result = ret;
+            }
             _pipeList[i]->release();
             _pipeList[i] = NULL;
         }
     }
+    return result;
 }
 
 IOReturn IOUSBInterface::ResetPipes(void) { return kIOReturnSuccess; }
 IOReturn IOUSBInterface::AbortPipesGated(void) { return kIOReturnSuccess; }
-IOReturn IOUSBInterface::ClosePipesGated(bool close) { ClosePipes(); return kIOReturnSuccess; }
 IOReturn IOUSBInterface::ReopenPipesGated() { return CreatePipes(); }
 void IOUSBInterface::RememberStreamsGated(void) { }
 IOReturn IOUSBInterface::RecreateStreamsGated(void) { return kIOReturnSuccess; }
@@ -307,7 +318,8 @@ IOReturn IOUSBInterface::SetAlternateInterface(IOService *forClient, UInt16 alte
     IOReturn ret = _device->DeviceRequest(&r);
     if (ret != kIOReturnSuccess) return ret;
 
-    ClosePipes();
+    // SET_INTERFACE already changed the device even if dropping an old endpoint fails.
+    ret = ClosePipesGated(true);
     _interfaceDesc = alt;
     _bAlternateSetting = alt->bAlternateSetting;
     _bNumEndpoints = alt->bNumEndpoints;
@@ -316,7 +328,7 @@ IOReturn IOUSBInterface::SetAlternateInterface(IOService *forClient, UInt16 alte
     _bInterfaceProtocol = alt->bInterfaceProtocol;
     _iInterface = alt->iInterface;
     SetProperties();
-    return CreatePipes();
+    return ret == kIOReturnSuccess ? CreatePipes() : ret;
 }
 
 const IOUSBInterfaceDescriptor *IOUSBInterface::FindNextAltInterface(const IOUSBInterfaceDescriptor *current,

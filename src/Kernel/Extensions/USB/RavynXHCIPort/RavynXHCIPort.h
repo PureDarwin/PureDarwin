@@ -111,14 +111,14 @@ private:
         UInt8                      cc;
         UInt32                     residual;
     };
-    // an isochronous transfer: one isoch TD per frame, done once every frame has reported
+    // an isochronous transfer: one isoch TD per frame, IOC on the final frame
     enum { kIsocMaxTDs = 32, kIsocMaxFrames = 64 };
     struct IsocTD {
         IOUSBCompletion            completion;
         IOMemoryDescriptor       * client;
         IOBufferMemoryDescriptor * bounce;
         IOUSBIsocFrame           * frames;
-        UInt32                     numFrames, framesDone, len;
+        UInt32                     numFrames, len;
         UInt64                     trbPhys[kIsocMaxFrames];
         bool                       done, aborted;
     };
@@ -130,6 +130,7 @@ private:
         UInt8                      maxBurst;
         IOBufferMemoryDescriptor * ringMem;
         volatile XHCITRB          * ring;
+        UInt32                     ringTRBs;
         UInt32                     enqueue;
         UInt8                      cycle;
         UInt32                     head, count;
@@ -259,6 +260,8 @@ private:
         IOBufferMemoryDescriptor * deviceCtxMem;
         IOBufferMemoryDescriptor * inputCtxMem;
         IOBufferMemoryDescriptor * ep0RingMem;
+        IOBufferMemoryDescriptor * ep0PendingMem;
+        bool                       ep0NeedsRecovery;
         volatile XHCITRB          * ep0Ring;
         UInt32                      ep0Enqueue;
         UInt8                       ep0Cycle;
@@ -417,7 +420,7 @@ private:
                                 UInt8 outEp, UInt16 outMaxPkt, UInt8 inBurst = 0, UInt8 outBurst = 0);
     // after a stall: reset the endpoint, move its dequeue past the halted td, clear the device halt
     void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
-    void resetHaltedRing(UInt32 slotId, UInt32 dci, UInt64 deq, UInt8 cycle, UInt8 *cc1, UInt8 *cc2);
+    bool recoverEP0(UInt32 slotId);
     bool stopRing(UInt32 slotId, UInt32 dci, UInt64 deq, UInt8 cycle);
     // on success *outActual is the byte count moved, on failure *outCC is the completion code (0 = timeout)
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
