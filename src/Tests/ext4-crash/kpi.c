@@ -175,8 +175,8 @@ int vnode_iterate(mount_t mp, int flags, int (*cb)(struct vnode *, void *), void
 	(void)flags;
 	host_mtx_lock(vnlock); v = allvn; host_mtx_unlock(vnlock);
 	for (; v; v = v->next)
-		if (v->mp == mp && !v->recycled && !v->dead)
-			(void)cb(v, arg);
+		if (v->mp == mp && !v->recycled && vnode_getwithvid(v, v->vid) == 0 && cb(v, arg) == VNODE_RETURNED)
+			(void)vnode_put(v);
 	return 0;
 }
 void *vfs_fsprivate(mount_t mp) { return mp->priv; }
@@ -530,6 +530,19 @@ static int pg_pageout(vnode_t v, struct page *p, int flags)
 	return find_op(v, &vnop_pageout_desc)(&a);
 }
 off_t ubc_getsize(vnode_t v) { return v->size; }
+int vnode_waitforwrites(vnode_t v, int target, int flag, int timeout, const char *msg)
+{
+	struct page *p;
+	(void)target; (void)flag; (void)timeout; (void)msg;
+	not_locked("vnode_waitforwrites under em_fs_lock");
+	host_mtx_lock(pgm);
+	do {
+		for (p = v->pages; p && !p->busy; p = p->next) ;
+		if (p) host_cv_wait_on(pgm, v);
+	} while (p);
+	host_mtx_unlock(pgm);
+	return 0;
+}
 int ubc_pages_resident(vnode_t v) { return v->pages != NULL; }
 // push, wait for and drop the pages of [a, b), each once
 errno_t ubc_msync(vnode_t v, off_t a, off_t b, off_t *r, int f)

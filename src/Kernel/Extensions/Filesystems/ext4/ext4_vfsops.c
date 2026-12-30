@@ -428,25 +428,61 @@ ext4_vfs_getattr(struct mount *mp, struct vfs_attr *fsap,
 	return 0;
 }
 
+/*
+ * How many files a sync writes back side by side. All of them at once can be thousands of writes, which a slow
+ * disk takes minutes for. A journal commit or fsync waits behind them, and reads get no buffer: file data
+ * shares one pool of them (alloc_io_buf).
+ */
+#define E4_SYNC_FILES 32
+
+struct ext4_sync_args {
+	int      waitfor;
+	uint32_t next;
+	vnode_t  vp[E4_SYNC_FILES];   // the files pushed last, held until their writes are done
+};
+
+static void
+ext4_sync_finish(vnode_t vp)
+{
+	if (vp == NULLVP)
+		return;
+	(void)vnode_waitforwrites(vp, 0, 0, 0, "ext4_sync");
+	(void)vnode_put(vp);
+}
+
 // write back the dirty cached pages of one file
 static int
 ext4_sync_callback(vnode_t vp, void *arg)
 {
-	if (vnode_isreg(vp) && ubc_pages_resident(vp))
-		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL,
-		    UBC_PUSHDIRTY | (*(int *)arg == MNT_WAIT ? UBC_SYNC : 0));
-	return VNODE_RETURNED;
+	struct ext4_sync_args *sa = (struct ext4_sync_args *)arg;
+	uint32_t i = sa->next;
+
+	if (!vnode_isreg(vp) || !ubc_pages_resident(vp))
+		return VNODE_RETURNED;
+	if (sa->waitfor == MNT_WAIT) {
+		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+		return VNODE_RETURNED;
+	}
+	ext4_sync_finish(sa->vp[i]);
+	(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY);
+	sa->vp[i] = vp;
+	sa->next = (i + 1) % E4_SYNC_FILES;
+	return VNODE_CLAIMED;
 }
 
 static int
 ext4_sync(struct mount *mp, int waitfor, vfs_context_t ctx)
 {
 	struct ext4mount *emp = VFSTOEXT4(mp);
+	struct ext4_sync_args sa = { .waitfor = waitfor };
+	uint32_t i;
 
 	if (emp && ext4_aborted(emp))
 		return 0;
 	// file data first, so the journal commit below covers the metadata it caused
-	(void)vnode_iterate(mp, 0, ext4_sync_callback, &waitfor);
+	(void)vnode_iterate(mp, 0, ext4_sync_callback, &sa);
+	for (i = 0; i < E4_SYNC_FILES; i++)
+		ext4_sync_finish(sa.vp[i]);
 	if (emp) {
 		/* periodic syncer: flush the batched journal txn too */
 		(void)ext4_jnl_commit(emp);
