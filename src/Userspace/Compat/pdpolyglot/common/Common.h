@@ -34,7 +34,7 @@ const char* MapGuestPath(const char* path, char* buf, size_t bufSize);
 
 // Whether ForwardBSD rewrites path arguments into the guest root. A frontend that knows the
 // caller clears it for calls outside the guest dyld, so programs see the host's real files
-extern bool RewriteGuestPaths;
+extern thread_local bool RewriteGuestPaths;
 
 uint64_t SysctlU64(const char* name, uint64_t fallback);
 
@@ -79,6 +79,11 @@ struct CallResult {
 CallResult ForwardBSD(uint32_t number, uint64_t* args);
 // Mach trap number (positive) with up to 8 arguments
 uint64_t ForwardMach(uint32_t number, uint64_t* args);
+
+// The calls the kernel restarts after a SA_RESTART handler instead of failing with
+// EINTR: those that sleep in the kernel on I/O or a lock. sigsuspend, nanosleep,
+// select and poll always fail with EINTR.
+bool Restartable(uint32_t number);
 
 // The host kernel itself, no policy
 CallResult HostBSD(uint32_t number, const uint64_t* args);

@@ -11,12 +11,15 @@
 // The frontends move registers, this file decides what the guest sees.
 
 #include "Common.h"
+#include "Threads.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
+#include <unistd.h>
 
 namespace pdpolyglot {
 namespace {
@@ -28,6 +31,7 @@ enum : uint32_t {
   SYS_open_ = 5,
   SYS_access_ = 33,
   SYS_sigaction_ = 46,
+  SYS_sigaltstack_ = 53,
   SYS_readlink_ = 58,
   SYS_vfork_ = 66,
   SYS_mprotect_ = 74,
@@ -35,7 +39,15 @@ enum : uint32_t {
   SYS_stat_ = 188,
   SYS_lstat_ = 190,
   SYS_pathconf_ = 191,
+  SYS_sigprocmask_ = 48,
+  SYS_gettimeofday_ = 116,
+  SYS_sigsuspend_ = 111,
+  SYS___pthread_sigmask_ = 329,
+  SYS_sigsuspend_nocancel_ = 410,
   SYS_mmap_ = 197,
+  SYS_kevent64_ = 369,
+  SYS_kevent_qos_ = 374,
+  SYS_kevent_id_ = 375,
   SYS_sysctl_ = 202,
   SYS_getattrlist_ = 220,
   SYS_getxattr_ = 234,
@@ -46,7 +58,11 @@ enum : uint32_t {
   SYS_stat64_extended_ = 341,
   SYS_lstat64_extended_ = 342,
   SYS_statfs64_ = 345,
+  SYS_bsdthread_create_ = 360,
+  SYS_bsdthread_terminate_ = 361,
   SYS_bsdthread_register_ = 366,
+  SYS_workq_open_ = 367,
+  SYS_workq_kernreturn_ = 368,
   SYS_open_nocancel_ = 398,
   SYS_openat_ = 463,
   SYS_openat_nocancel_ = 464,
@@ -58,6 +74,10 @@ enum : uint32_t {
 
 // Mach trap numbers, osfmk/kern/syscall_sw.c
 constexpr uint32_t MACH_mach_timebase_info = 89;
+constexpr uint32_t MACH_mach_wait_until = 90;
+constexpr uint32_t MACH_mk_timer_arm = 93;
+constexpr uint32_t MACH_mk_timer_cancel = 94;
+constexpr uint32_t MACH_mk_timer_arm_leeway = 95;
 
 // Index of the path argument of the BSD calls that take one, -1 otherwise
 int PathArgument(uint32_t number) {
@@ -133,13 +153,100 @@ CallResult Err(int e) {
 
 } // namespace
 
-bool RewriteGuestPaths = true;
+thread_local bool RewriteGuestPaths = true;
+
+bool Restartable(uint32_t number) {
+  switch (number) {
+  case 3:   // read
+  case 4:   // write
+  case 5:   // open
+  case 7:   // wait4
+  case 27:  // recvmsg
+  case 28:  // sendmsg
+  case 29:  // recvfrom
+  case 30:  // accept
+  case 54:  // ioctl
+  case 92:  // fcntl
+  case 120: // readv
+  case 121: // writev
+  case 131: // flock
+  case 133: // sendto
+  case 153: // pread
+  case 154: // pwrite
+  case 396: // read_nocancel
+  case 397: // write_nocancel
+  case 398: // open_nocancel
+  case 400: // wait4_nocancel
+  case 401: // recvmsg_nocancel
+  case 402: // sendmsg_nocancel
+  case 403: // recvfrom_nocancel
+  case 404: // accept_nocancel
+  case 406: // fcntl_nocancel
+  case 411: // readv_nocancel
+  case 412: // writev_nocancel
+  case 413: // sendto_nocancel
+  case 414: // pread_nocancel
+  case 415: // pwrite_nocancel
+  case 463: // openat
+  case 464: // openat_nocancel
+    return true;
+  default: return false;
+  }
+}
 
 CallResult ForwardBSD(uint32_t number, uint64_t* args) {
   char pathBuf[1024];
   int pathArg = PathArgument(number);
   if (pathArg >= 0 && RewriteGuestPaths) {
     args[pathArg] = reinterpret_cast<uint64_t>(MapGuestPath(reinterpret_cast<const char*>(args[pathArg]), pathBuf, sizeof(pathBuf)));
+  }
+
+  // A frontend with a GuestCpu runs guest threads and delivers signals, see Threads.h
+  if (Cpu()) {
+    switch (number) {
+    case SYS_sigaction_: return GuestSigaction(args);
+    case SYS_sigaltstack_: return GuestSigaltstack(args);
+    case SYS_sigprocmask_:
+    case SYS___pthread_sigmask_: return GuestSigprocmask(number, args);
+    case SYS_sigsuspend_:
+    case SYS_sigsuspend_nocancel_:
+      // the mask goes by value, the host keeps taking its faults while it waits
+      args[0] = HostSignalMask((uint32_t)args[0]);
+      break;
+    case SYS_bsdthread_register_: return BsdthreadRegister(args);
+    case SYS_bsdthread_create_: return BsdthreadCreate(args);
+    case SYS_bsdthread_terminate_: return BsdthreadTerminate(args);
+    case SYS_workq_open_: return WorkqOpen(args);
+    case SYS_workq_kernreturn_: return WorkqKernreturn(args);
+    case SYS_kevent64_:
+    case SYS_kevent_qos_:
+    case SYS_kevent_id_:
+      // timers in mach units, which differ between guest and host
+      args[1] = GuestKeventChanges(number, args[1], args[2]);
+      break;
+    case SYS_gettimeofday_: {
+      // mach_get_times asks for mach_absolute_time too, which comes back in host units
+      CallResult r = HostBSD(number, args);
+      if (!r.Error && args[2]) {
+        auto* mach = reinterpret_cast<uint64_t*>(args[2]);
+        *mach = HostDeadlineToGuest(*mach);
+      }
+      return r;
+    }
+    case SYS_fork_:
+    case SYS_vfork_: {
+      // libc's fork, so that locks of the runtime another thread holds are free in the child
+      const pid_t pid = fork();
+      CallResult r = pid < 0 ? Err(errno) : pid == 0 ? Ok((uint64_t)getppid(), 1) : Ok((uint64_t)pid);
+      if (pid == 0) {
+        // the child: only this thread came along
+        ThreadsAfterForkChild();
+        SignalsAfterForkChild();
+      }
+      return r;
+    }
+    default: break;
+    }
   }
 
   switch (number) {
@@ -216,6 +323,19 @@ CallResult ForwardBSD(uint32_t number, uint64_t* args) {
   if (r.Error && Verbose) {
     Log("bsd %u -> errno %llu", number, (unsigned long long)r.Value0);
   }
+  if (Verbose && (number == SYS_kevent64_ || number == SYS_kevent_qos_ || number == SYS_kevent_id_)) {
+    // kevent64, kevent_qos, kevent_id: how dispatch talks to the kernel's event queues
+    Log("kevent call %u fd/id 0x%llx nchanges %llu nevents %llu flags 0x%llx -> %s %llu", number, (unsigned long long)args[0],
+        (unsigned long long)args[2], (unsigned long long)args[4], (unsigned long long)args[number == SYS_kevent64_ ? 5 : 7],
+        r.Error ? "errno" : "result", (unsigned long long)r.Value0);
+  }
+  if (Verbose && number == SYS_mmap_ && !r.Error && (int)args[4] >= 0 && (args[2] & PROT_EXEC)) {
+    // where guest code lands, to put a faulting rip into a library
+    char path[1024] = "?";
+    fcntl((int)args[4], F_GETPATH, path);
+    Log("mmap %s offset 0x%llx at 0x%llx size 0x%llx", path, (unsigned long long)args[5], (unsigned long long)r.Value0,
+        (unsigned long long)args[1]);
+  }
   return r;
 }
 
@@ -228,6 +348,27 @@ uint64_t ForwardMach(uint32_t number, uint64_t* args) {
     info[0] = 1;
     info[1] = 1;
     return 0;
+  }
+  if (Cpu()) {
+    // deadlines in guest nanoseconds become host mach time, see Time.cpp
+    switch (number) {
+    case MACH_mach_wait_until: args[0] = GuestDeadlineToHost(args[0]); break;
+    case MACH_mk_timer_arm: args[1] = GuestDeadlineToHost(args[1]); break;
+    case MACH_mk_timer_arm_leeway:
+      // mk_timer_arm_leeway(name, flags, expire_time, leeway)
+      args[2] = GuestDeadlineToHost(args[2]);
+      args[3] = GuestIntervalToHost(args[3]);
+      break;
+    case MACH_mk_timer_cancel: {
+      uint64_t r = HostMach(number, args);
+      if (r == KERN_SUCCESS && args[1]) {
+        auto* when = reinterpret_cast<uint64_t*>(args[1]);
+        *when = HostDeadlineToGuest(*when);
+      }
+      return r;
+    }
+    default: break;
+    }
   }
   return HostMach(number, args);
 }
