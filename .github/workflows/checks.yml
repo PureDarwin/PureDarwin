@@ -54,9 +54,9 @@ jobs:
               fi
             fi
             case "$subject" in *";"*) problems="$problems, semicolon in the subject" ;; esac
-            # "Area: what changed" is the usual form, not a rule: a warning only
-            echo "$subject" | grep -Eq '^[A-Za-z0-9_./+ -]+(, [A-Za-z0-9_./+ -]+)*: .+' \
-              || echo "::warning::$short \"$subject\" is not in the usual \"Area: what changed\" form"
+            # git revert writes its own subject
+            echo "$subject" | grep -Eq '^([A-Za-z0-9_./+ -]+(, [A-Za-z0-9_./+ -]+)*: .+|Revert ".+)' \
+              || problems="$problems, not in the \"Area: what changed\" form"
             [ ${#subject} -gt 100 ] && problems="$problems, subject longer than 100 characters"
             git log -1 --format=%B "$c" | grep -qi '^co-authored-by:' && problems="$problems, Co-Authored-By trailer"
             if [ -n "$problems" ]; then
