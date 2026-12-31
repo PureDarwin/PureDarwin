@@ -18,8 +18,6 @@
 , arm64LibSystem
   # arm64 libraries and frameworks outside libSystem, their dylibs and frameworks join the root
 , arm64Libraries ? [ ]
-  # the stub of Mesa's libGL and libGLU, with it the root gets stand-ins that AppKit can link
-, arm64GLStubs ? null
   # an image takes it without the programs in usr/libexec/pdpolyglot/tests
 , installTests ? true
   # arm64 app bundles to try, copied to usr/libexec/pdpolyglot/tests/Applications
@@ -90,13 +88,6 @@ stdenv.mkDerivation {
       foundation foundation-arm64 ${arm64TestLibraries.objc} ${arm64TestLibraries.corefoundation} ${arm64TestLibraries.foundation} $A64CC $A64LD
       foundation foundation-x86_64 ${x86TestLibraries.objc} ${x86TestLibraries.corefoundation} ${x86TestLibraries.foundation} $X86CC $X86LD
     ''}
-    ${lib.optionalString (arm64GLStubs != null) ''
-      for l in libGL libGLU; do
-        sh guest/gl-stand-in.sh ${arm64GLStubs}/usr/lib/$l.1.tbd > $l.s
-        $A64CC -c -o $l.o $l.s
-        $A64CC -dynamiclib -install_name /usr/lib/$l.1.dylib -o $l.1.dylib $l.o $A64LD
-      done
-    ''}
     runHook postBuild
   '';
 
@@ -112,30 +103,38 @@ stdenv.mkDerivation {
     # some libraries name each other by /lib
     ln -s usr/lib $root/lib
     # libSystem's other names, the image makes the same links
-    for l in c dbm dl info m poll proc pthread; do
+    for l in System bsm bsm.0 c dbm dl info m poll proc pthread resolv resolv.9; do
       ln -s libSystem.B.dylib $root/usr/lib/lib$l.dylib
     done
     # dylibs and frameworks only: no headers, archives or stubs in the guest root
     ${lib.concatMapStringsSep "\n" (p: ''
       if [ -d ${p}/usr/lib ] || [ -d ${p}/lib ]; then
-        # links within the folder stay links, one that leads out of it is copied
+        # links within the folder stay links, one that leads out of it is copied. A library with one of
+        # libSystem's other names replaces the link, cp alone would write through it into libSystem
         for f in ${p}/lib/* ${p}/usr/lib/*; do
           case $(readlink "$f") in
-            */*) if [ -f "$f" ]; then cp -f "$f" $root/usr/lib/; fi ;;
+            */*) if [ -f "$f" ]; then cp -f --remove-destination "$f" $root/usr/lib/; fi ;;
             ?*) cp -Pf "$f" $root/usr/lib/ ;;
-            *) case $f in *.dylib) cp -f "$f" $root/usr/lib/ ;; esac ;;
+            *) case $f in *.dylib) cp -f --remove-destination "$f" $root/usr/lib/ ;; esac ;;
           esac
         done
       fi
-      if [ -d ${p}/System/Library/Frameworks ]; then
-        mkdir -p $root/System/Library/Frameworks
-        cp -a ${p}/System/Library/Frameworks/. $root/System/Library/Frameworks/
-      fi
+      for d in System/Library/Frameworks System/Library/PrivateFrameworks usr/lib/swift; do
+        if [ -d ${p}/$d ]; then
+          mkdir -p $root/$d
+          cp -a --remove-destination ${p}/$d/. $root/$d/
+        fi
+      done
       # store copies are read-only, the next library merges into the same dirs
       chmod -R u+w $root
     '') arm64Libraries}
-    ${lib.optionalString (arm64GLStubs != null) "install -m 755 libGL.1.dylib libGLU.1.dylib $root/usr/lib/"}
-    find $root \( -name Headers -o -name PrivateHeaders -o -name Modules \) -prune -exec rm -rf {} +
+    cmp ${arm64LibSystem}/usr/lib/libSystem.B.dylib $root/usr/lib/libSystem.B.dylib
+    # where Apple has them, programs name Foundation and AppKit by version C
+    for f in Foundation AppKit; do
+      v=$root/System/Library/Frameworks/$f.framework/Versions
+      if [ -d $v/A ] && [ ! -e $v/C ]; then ln -s A $v/C; fi
+    done
+    find $root \( -name Headers -o -name PrivateHeaders -o -name Modules -o -name '*.swiftmodule' \) -prune -exec rm -rf {} +
     find $root \( -name '*.a' -o -name '*.tbd' -o -name '*.h' \) -delete
 
     # everything a library in the root loads has to be in the root too
@@ -143,7 +142,7 @@ stdenv.mkDerivation {
     find $root -type f -perm -u+r | while read -r f; do
       case $(od -An -tx4 -N4 "$f" | tr -d ' ') in feedfacf) ;; *) continue ;; esac
       $otool -L "$f" | sed -n -e 's|^[[:space:]]*@rpath/|/usr/lib/|' -e 's/^[[:space:]]*\(\/[^ ]*\) (.*/\1/p' | while read -r l; do
-        [ -e "$root$l" ] || echo "''${f#$root} loads $l"
+        [ -e "$root$l" ] || [ -e "$root/usr/lib/swift/''${l##*/}" ] || echo "''${f#$root} loads $l"
       done
     done | sort -u > missing
     [ ! -s missing ] || { echo "not in the arm64 root:"; cat missing; exit 1; }
