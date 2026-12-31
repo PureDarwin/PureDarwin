@@ -49,6 +49,7 @@ let
     "PDQcomTLMM"
     "PDQcomGeniI2C"
     "PDI2CHID"
+    "PDPrecisionTouchpad"
     "AppleUSBEHCI"
     "AppleUSBOHCI"
     "PDTegraXUSB"

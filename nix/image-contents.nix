@@ -839,7 +839,7 @@ let
         # the kext window ends where the kernel starts: other boards' drivers, pci storage, the usb host,
         # virtio and the filesystems the stick never mounts make room
         omitKexts = [ "PDTegraSDMMC" "PDTegraUSB" "PDPowerVR" "PDSun60iDisplay" "PDSun50iSD" "PDTegraXUSB"
-          "PDTegraDisplay" "PDQcomGeniI2C" "PDI2CHID" "PDEcamPCI" "RavynAHCIPort" "IONVMEFamily"
+          "PDTegraDisplay" "PDQcomGeniI2C" "PDI2CHID" "PDPrecisionTouchpad" "PDEcamPCI" "RavynAHCIPort" "IONVMEFamily"
           "AppleUSBEHCI" "AppleUSBOHCI" "RavynXHCIPort" "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
           "IOGOPFramebuffer" "PDFBSDem" "PDKeyStore" "apfs" "ApfsFileSystemDriver" "hfs" "HFSEncodings" ];
       };
@@ -854,7 +854,7 @@ let
           "hfs" "HFSEncodings" "apfs" "ApfsFileSystemDriver" "msdosfs" "IONVMEFamily" "RavynAHCIPort"
           "PDPowerVR" "PDSun60iDisplay" "PDSun50iSD"
           "IOVirtIOFamily" "IOVirtIOGPU" "IOVirtIOBlock" "IOVirtIONet"
-          "PDQcomTLMM" "PDQcomGeniI2C" "PDI2CHID" "AppleUSBOHCI"
+          "PDQcomTLMM" "PDQcomGeniI2C" "PDI2CHID" "PDPrecisionTouchpad" "AppleUSBOHCI"
           # the usb host stays: PDTegraXUSB hands the xusb xhci to RavynXHCIPort for hid input
           "AppleUSBEHCI" "PDDiskImages2" "IOGOPFramebuffer" "PDEcamPCI" "PDI2CFamily"
           # the e1000 nic and FileVault have nothing on this board

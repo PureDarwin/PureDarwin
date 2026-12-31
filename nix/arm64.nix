@@ -2283,7 +2283,7 @@ EOF
       "PDFBSDem.kext" "PDFBSDigc.kext" "PDFBSDrge.kext" "PDFBSDre.kext" "PDFBSDawg.kext"
       "IO80211Family.kext" "PDQwx.kext"
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
-      "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
+      "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext" "PDPrecisionTouchpad.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext" "PDQcomIris.kext"
       "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext" "PDQcomQRTR.kext" "PDQcomBattMgr.kext" "PDQcomSCMI.kext" "PDQcomTsens.kext" "PDQcomSPMI.kext" "PDQcomUCSI.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
@@ -2297,7 +2297,7 @@ EOF
     installKextNames = [
       "PDStubAppleMobileFileIntegrity.kext" "PDStubAppleImage4.kext" "PDStubImage4.kext" "PDStubAppleFirmwareUpdateKext.kext" "PDStubAppleS5L8960XWatchDogTimer.kext"
       "PDTegraSDMMC.kext" "PDSun50iSD.kext"
-      "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext"
+      "PDI2CFamily.kext" "PDQcomTLMM.kext" "PDQcomGeniI2C.kext" "PDGadgetFamily.kext" "PDQcomUSB.kext" "PDTegraUSB.kext" "PDI2CHID.kext" "PDPrecisionTouchpad.kext"
       "PDQcomSDHCI.kext" "PDUZ801LED.kext" "PDAdreno.kext" "PDQcomWCNSS.kext" "PDFBSDwcn36xx.kext" "PDQcomIris.kext"
       "PDQcomSCM.kext" "PDQcomSMEM.kext" "PDQcomPAS.kext" "PDQcomGlink.kext" "PDQcomQRTR.kext" "PDQcomBattMgr.kext" "PDQcomSCMI.kext" "PDQcomTsens.kext" "PDQcomSPMI.kext" "PDQcomUCSI.kext"
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
