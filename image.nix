@@ -89,6 +89,8 @@
 , nix
 # runs the account and store-path steps, Perl is part of Darwin too so they could run in PD itself
 , perl
+# the build host's makewhatis, it indexes the image's man pages into mandoc.db
+, mandoc
 , bootArgs ? "debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 -noprogress gen9_debug=1 serial_video_mirror=1 vgpu_debug=1 pdnouveau=1"
 }:
 
@@ -174,6 +176,7 @@ let
     PD_ROOT_FS_TYPE = rootFsType;
     PD_TEST_AUDIO_FILE = if testAudioFile != null then "${testAudioFile}" else "";
     PD_NIX_STORE = flag nixStore;
+    PD_MAKEWHATIS = "${mandoc}/bin/makewhatis";
     installPhase = ''
       runHook preInstall
       staging="$out"
@@ -198,6 +201,7 @@ let
       install -m 555 ${./nix/image/rc.server} "$staging/etc/rc.server"
       ${perl}/bin/perl ${./nix/image/strip-store-paths.pl} "$staging"
     '' + ''
+      . ${./nix/image/whatis.sh}
       runHook postInstall
     '';
   } // userEnv // releaseEnv // lib.optionalAttrs (defaultUser != null && (defaultUser.password or null) != null) {
