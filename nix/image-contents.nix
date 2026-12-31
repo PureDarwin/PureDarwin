@@ -23,6 +23,7 @@
 , imageExtraPackagesArm64Configd
 , sudoArm64Build ? null
 , elftransArm64Build ? null
+, pdpolyglotA64Build ? null
 , elftransX86Arm64Build ? null
 , iographicsBuild
 , llvmCrossBuild
@@ -1428,6 +1429,8 @@ let
         extraPackages = lib.unique (lib.attrValues waylandOnlyExtraPackageSet
           ++ map (p: if p == pd.neuswc then pd.neuswcXwayland else p) waylandDesktopPackages
           ++ gpuDefaultPackages ++ [ pdkextFiles pd.ladybird-app pd.sdl2 pd.ffmpeg ]
+          # arm64 programs run translated
+          ++ lib.optional (pdpolyglotA64Build != null) pdpolyglotA64Build
           ++ [ rtw89FirmwareBuild rtw88FirmwareBuild rtwnFirmwareBuild iwnFirmwareBuild runFirmwareBuild qwxFirmwareBuild brcmFirmwareBuild ]);
         kc = kcGpuBuild;
         xnuLoader = xnuLoaderDefault;

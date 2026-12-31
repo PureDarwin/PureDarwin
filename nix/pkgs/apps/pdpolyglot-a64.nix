@@ -20,6 +20,8 @@
 , arm64Libraries ? [ ]
   # the stub of Mesa's libGL and libGLU, with it the root gets stand-ins that AppKit can link
 , arm64GLStubs ? null
+  # an image takes it without the programs in usr/libexec/pdpolyglot/tests
+, installTests ? true
   # arm64 app bundles to try, copied to usr/libexec/pdpolyglot/tests/Applications
 , arm64TestApps ? [ ]
   # what the Foundation test builds against, { objc, corefoundation, foundation } for each side
@@ -166,6 +168,7 @@ stdenv.mkDerivation {
     ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/x86_64/") x86TestPrograms}
     ${lib.concatMapStringsSep "\n" (p: "mkdir -p $dir/tests/Applications; cp -r ${p}/Applications/. $dir/tests/Applications/") arm64TestApps}
     chmod -R u+w $out
+    ${lib.optionalString (!installTests) "rm -r $dir/tests"}
     runHook postInstall
   '';
 
