@@ -389,6 +389,9 @@
   pmset = callPackage ../../pkgs/base/pmset.nix {
     appleSdk = pkgs.appleSdk;
   };
+  nproc = callPackage ../../pkgs/base/nproc.nix {
+    appleSdk = pkgs.appleSdk;
+  };
   plutil = callPackage ../../pkgs/base/plutil.nix {
     appleSdk = pkgs.appleSdk;
   };

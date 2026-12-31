@@ -448,6 +448,7 @@ let
     migcomDarwin = migcomDarwinBuild;
     ioreg = pd.ioreg;
     pmset = pd.pmset;
+    nproc = pd.nproc;
     top = pd.top;
     # plutil and defaults, PureDarwin's own on CoreFoundation
     plutil = pd.plutil;
@@ -1820,6 +1821,7 @@ let
           pd.diskArbitration
           pd.ioreg
           pd.pmset
+          pd.nproc
           # top with the libutil.dylib its humanize_number comes from
           pd.top
           pd.libutilDylib
@@ -1856,7 +1858,7 @@ let
         # the accounts: who the console logs in, and the passwords ssh, sudo and passwd check
         pd.libpdaccounts pd.accountTools
         # the shell and its tools
-        pd.zsh pd.toybox pd.nano pd.less pd.top pd.ioreg pd.pmset pd.plutil pd.defaults pd.plisttools pd.dtrace
+        pd.zsh pd.toybox pd.nano pd.less pd.top pd.ioreg pd.pmset pd.nproc pd.plutil pd.defaults pd.plisttools pd.dtrace
         # network and administration, image.nix writes sudoers and sets sudo's setuid bit
         pd.openssh pd.curl pd.sudo
         # disks
