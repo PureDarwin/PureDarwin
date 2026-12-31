@@ -90,10 +90,10 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
     #   scalbnl,
     #   *roundl,
     #   floorl         - openlibm builds these from its ld80/ tree, which is
-    #                    80-bit x87 long double; on arm64 long double is double
+    #                    80-bit x87 long double, on arm64 pd_long_double.c has them
     #   fe*except      - openlibm's fenv is the x86 SSE/x87 implementation
     list(FILTER _libsystem_export_lines EXCLUDE REGEX
-        "^_(i386_set_ldt|i386_get_ldt|nexttoward|nexttowardf|scalbnl|roundl|lroundl|llroundl|floorl|getfsstat|stat64|lstat64|fstat64|fstatat64|fstatfs64|getfsstat64)$")
+        "^_(i386_set_ldt|i386_get_ldt|nexttoward|nexttowardf|getfsstat|stat64|lstat64|fstat64|fstatat64|fstatfs64|getfsstat64)$")
     # pd_arm64.c maps frexpl onto frexp and has fesetround and fegetexceptflag
     if(NOT PUREDARWIN_ARM64)
         list(FILTER _libsystem_export_lines EXCLUDE REGEX "^_(frexpl|fesetround|fegetexceptflag)$")
@@ -104,11 +104,14 @@ if(PUREDARWIN_ARM64 OR PUREDARWIN_ARM32 OR PUREDARWIN_RISCV64)
         list(FILTER _libsystem_export_lines EXCLUDE REGEX
             "^_(getcontext|setcontext|makecontext|swapcontext)$")
     endif()
-    # The rest of openlibm's long double surface (math.h and complex.h *l)
-    list(FILTER _libsystem_export_lines EXCLUDE REGEX
-        "^_(acoshl|acosl|asinhl|asinl|atan2l|atanhl|atanl|cbrtl|ceill|copysignl|coshl|cosl|erfcl|erfl|exp2l|expl|expm1l|fabsl|fmal|fmaxl|fminl|fmodl|hypotl|ilogbl|lgammal|lgammal_r|llrintl|log10l|log1pl|log2l|logbl|logl|lrintl|modfl|nearbyintl|nextafterl|nexttowardl|powl|remainderl|remquol|rintl|scalblnl|sinhl|sinl|sqrtl|tanhl|tanl|tgammal|truncl)$")
-    list(FILTER _libsystem_export_lines EXCLUDE REGEX
-        "^_(cabsl|cacoshl|cacosl|cargl|casinhl|casinl|catanhl|catanl|ccoshl|ccosl|cexpl|cimagl|clogl|conjl|cpowl|cprojl|creall|csinhl|csinl|csqrtl|ctanhl|ctanl)$")
+    # The rest of openlibm's long double surface (math.h and complex.h *l), arm64 has it from pd_long_double.c
+    if(NOT PUREDARWIN_ARM64)
+        list(FILTER _libsystem_export_lines EXCLUDE REGEX "^_(scalbnl|roundl|lroundl|llroundl|floorl)$")
+        list(FILTER _libsystem_export_lines EXCLUDE REGEX
+            "^_(acoshl|acosl|asinhl|asinl|atan2l|atanhl|atanl|cbrtl|ceill|copysignl|coshl|cosl|erfcl|erfl|exp2l|expl|expm1l|fabsl|fmal|fmaxl|fminl|fmodl|hypotl|ilogbl|lgammal|lgammal_r|llrintl|log10l|log1pl|log2l|logbl|logl|lrintl|modfl|nearbyintl|nextafterl|nexttowardl|powl|remainderl|remquol|rintl|scalblnl|sinhl|sinl|sqrtl|tanhl|tanl|tgammal|truncl)$")
+        list(FILTER _libsystem_export_lines EXCLUDE REGEX
+            "^_(cabsl|cacoshl|cacosl|cargl|casinhl|casinl|catanhl|catanl|ccoshl|ccosl|cexpl|cimagl|clogl|conjl|cpowl|cprojl|creall|csinhl|csinl|csqrtl|ctanhl|ctanl)$")
+    endif()
     # ARM64 supplies the exception flag operations in openlibm's pd_arm64.c.
     if(PUREDARWIN_ARM32)
         list(FILTER _libsystem_export_lines EXCLUDE REGEX

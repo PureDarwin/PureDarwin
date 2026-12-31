@@ -8,6 +8,7 @@ add_darwin_static_library(openlibm_static)
 
 target_sources(openlibm_static PRIVATE
     $<$<BOOL:${PUREDARWIN_ARM64}>:src/pd_arm64.c>
+    $<$<BOOL:${PUREDARWIN_ARM64}>:src/pd_long_double.c>
     # long double is double on riscv64 too, the fenv is the fcsr one
     $<$<BOOL:${PUREDARWIN_RISCV64}>:src/pd_riscv64.c>
     $<$<BOOL:${PUREDARWIN_RISCV64}>:riscv64/fenv.c>
