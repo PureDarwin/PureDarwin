@@ -285,6 +285,7 @@
   };
   activity = self.utilityApp { appName = "Activity"; appDir = "Activity"; installDir = "Applications/Utilities"; iconSvg = "activity.svg"; description = "PureDarwin Activity: processes, cores and memory"; };
   disks = self.utilityApp { appName = "Disks"; appDir = "Disks"; installDir = "Applications/Utilities"; iconSvg = "disks.svg"; description = "PureDarwin Disks: drives, partitions and volumes"; };
+  fonts = self.utilityApp { appName = "Fonts"; appDir = "Fonts"; installDir = "Applications/Utilities"; iconSvg = "fonts.svg"; description = "PureDarwin Fonts"; };
   iconThemes = pkgs.runCommand "puredarwin-icon-themes" { meta.license = lib.flatten [ pkgs.hicolor-icon-theme.meta.license pkgs.adwaita-icon-theme.meta.license ]; } ''
                 mkdir -p "$out/share/icons"
                 cp -a ${pkgs.hicolor-icon-theme}/share/icons/hicolor "$out/share/icons/"

@@ -45,6 +45,7 @@ Finder/Resources/terminal.svg                scalable/org.gnome.Terminal.svg  (c
 Finder/Resources/user-desktop.svg            places/256/user-desktop.svg  (changed)
 Finder/Resources/user-home.svg               places/256/user-home.svg  (changed)
 Finder/Resources/volume.svg                  scalable/org.gnome.DiskUtility.svg
+Fonts/Resources/fonts.svg                    scalable/org.gnome.font-viewer.svg
 ImageViewer/Resources/imageviewer.svg        scalable/org.gnome.eog.svg
 Installer/Resources/installer.svg            scalable/software-properties.svg  (changed)
 Logs/Resources/folder.svg                    places/256/folder.svg

@@ -237,9 +237,11 @@ void PDDrawGlyph(NSString *name, NSRect r, NSColor *color)
         [p lineToPoint:P(11.5, 7.5)];
         [p moveToPoint:P(3, 13.5)];
         [p lineToPoint:P(13, 13.5)];
-    } else if ([name isEqualToString:@"plus"]) {
-        [p moveToPoint:P(8, 3)];
-        [p lineToPoint:P(8, 13)];
+    } else if ([name isEqualToString:@"plus"] || [name isEqualToString:@"minus"]) {
+        if ([name isEqualToString:@"plus"]) {
+            [p moveToPoint:P(8, 3)];
+            [p lineToPoint:P(8, 13)];
+        }
         [p moveToPoint:P(3, 8)];
         [p lineToPoint:P(13, 8)];
     } else if ([name isEqualToString:@"screen"]) {
