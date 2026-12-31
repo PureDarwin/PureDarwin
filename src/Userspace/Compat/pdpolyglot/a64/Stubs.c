@@ -1,12 +1,13 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // What the a64x core and its x86-64 JIT link against from the parts of a64x PDPolyglot
-// leaves out: one guest CPU, so no cross-CPU requests, and guest addresses are host
-// addresses, so the JIT gets no base or limit.
+// leaves out: guest threads share memory and the code cache, so no cross-CPU requests, and
+// guest addresses are host addresses, so the JIT gets no base or limit.
 
 #include "a64.h"
 
 struct cpu* cpus[MAXCPU];
-int ncpus = 1, smp_on = 0;
+// atomics and barriers are real ones: guest threads run on host threads
+int ncpus = 1, smp_on = 1;
 
 u8* user_gbase;
 u64 user_gsize;

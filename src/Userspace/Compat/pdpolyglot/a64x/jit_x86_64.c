@@ -1,7 +1,22 @@
-/* Copyright (c) 2026 Jonathan McAvin, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause */
-// a64x - A64 to x86-64 block translator, user mode. Anything without a translation
-// runs through interp_one(), so the interpreter defines the semantics.
-// A64X_NOJIT and A64X_JITCHECK (compare every block with the interpreter) bisect bugs.
+/* Copyright (c) 2026 Jonathan McAvin (Vali), SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause */
+// a64x - A64 to x86-64 block translator, user mode.
+//
+// struct cpu is addressed from rbp (cpu + BIAS, so SP_EL0 and x0-x29 take a disp8).
+// Inside a block, guest registers live in host registers once used (rbx, rsi, rdi,
+// r8-r11) and go back to struct cpu at exits, calls and cold paths. Guest memory is
+// host memory at a fixed offset in r15, checked against a limit when the harness has
+// one (user.c), unchecked when guest addresses are host addresses (PDPolyglot). Stores
+// look at a page map in r14 first: pages with translated code, and the page below
+// each, send the store to the interpreter, so a write to code ends the block and the
+// dispatcher flushes. Scalar FP and the common AdvSIMD moves run on SSE, with NaN
+// results redone by the interpreter. Anything without a translation runs through
+// interp_one(), so the interpreter defines semantics.
+// System mode keeps the interpreter: it needs the softmmu TLB this backend leaves out.
+//
+// Switches, for bisecting: A64X_NOJIT (in user.c), A64X_JITCHECK (run every block on
+// the interpreter too and compare), A64X_JITFUZZ=n[:seed], A64X_JITSTATS, A64X_JITDUMP=file,
+// A64X_NOCHAIN, A64X_NOSUPER, A64X_NOFUSE, A64X_NORA, A64X_NOFP, A64X_NOFMA,
+// A64X_NOLZCNT, A64X_MAXINSN=n, A64X_CODEKB=n.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +24,8 @@
 #include <sys/mman.h>
 #include <signal.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <sched.h>
 #include <sys/wait.h>
 #include "a64.h"
 
@@ -138,6 +155,9 @@ _Static_assert(offsetof(struct cpu, x) + 29 * 8 - BIAS < 128, "BIAS");
 #define VOFF(r) ((int)offsetof(struct cpu, v) + 16 * (r))
 #define EXADDR ((int)offsetof(struct cpu, excl_addr))
 #define EXVALID ((int)offsetof(struct cpu, excl_valid))
+#define EXVAL ((int)offsetof(struct cpu, excl_val))
+#define JCXOFF ((int)offsetof(struct cpu, jcx))
+#define SVCOFF ((int)offsetof(struct cpu, svc_exit))
 
 static struct op C(int off) { return M(RBP, off - BIAS); }
 static struct op gslot(int g) { return C(g == 31 ? SPOFF : XOFF(g)); }
@@ -370,6 +390,7 @@ static void exit_direct(u64 target)
 {
 	if (!chain_on) { store_pc(target); exit_plain(); return; }
 	ra_flush();
+	while (((uintptr_t)E + 1) & 3) b1(0x90);	// patched while other threads run it: one aligned write
 	b1(0xe9); b4(0);
 	if (target <= 0xffffffffull) { b1(0xb8); b4(target); b1(0xe8); b4((u32)(exit_stub32 - (E + 4))); }
 	else { b1(0x48); b1(0xb8); b8(target); b1(0xe8); b4((u32)(exit_stub64 - (E + 4))); }
@@ -377,7 +398,7 @@ static void exit_direct(u64 target)
 
 // indirect exit: target in rax, already in c->pc. Probe the jump cache.
 #define JC_N 8192
-static struct { u64 va; u8 *body; } jcache[JC_N] __attribute__((aligned(64)));
+struct jcent { u64 va; u8 *body; };	// each CPU has its own, so an entry is never half written
 static void exit_indirect(void)
 {
 	ra_flush();
@@ -444,8 +465,29 @@ static void pure_call(void *fn, int rn, int sf)
 
 // ---------- memory ----------
 
-// host address of the guest address in rax
-static struct op gmem(int d) { return mem_base ? MX(R15, RAX, 1, d) : M(RAX, d); }
+// Every host instruction that touches guest memory, in code order: when it faults, this
+// says which guest instruction that is and which guest registers only live in the host's
+struct access { u32 at; u8 dirty; s8 g[7]; u64 pc; };
+static struct access *accs;
+static u32 naccs, maxaccs;
+static void note_access(void)
+{
+	if (!accs) return;
+	if (naccs >= maxaccs) { jit_fail = 1; return; }
+	struct access *a = &accs[naccs];
+	a->at = (u32)(E - code_buf);
+	a->pc = cur_pc;
+	a->dirty = 0;
+	for (int i = 0; i < NPOOL; i++) {
+		int g = ra.h2g[pool[i]];
+		a->g[i] = g;
+		if (g >= 0 && (ra.dirty >> g & 1)) a->dirty |= 1 << i;
+	}
+	naccs++;
+}
+
+// host address of the guest address in rax, the instruction that uses it comes next
+static struct op gmem(int d) { note_access(); return mem_base ? MX(R15, RAX, 1, d) : M(RAX, d); }
 
 // the access [rax, rax + total) must be inside the harness's window
 static void chk_bounds(struct cold *k, int total)
@@ -528,21 +570,28 @@ static int t_ldst_excl(u32 insn)
 	struct cold *k = cold_new(K_INTERP);
 	gld(RAX, rn, 1, 1);
 	chk_bounds(k, n);
-	if (o2) {	// LDAR, STLR: one host core, and x86 keeps them ordered
+	if (o2) {	// LDAR, STLR: x86 loads are ordered, xchg keeps a later LDAR behind the store
 		if (l) { load_h(RDX, n, 0, 0, 0); gst(RDX, rt, 0); }
-		else { chk_store(k); gld(RDX, rt, 0, 1); store_h(RDX, n, 0); }
+		else {
+			chk_store(k);
+			gld(RDX, rt, 0, 1);
+			struct op m = gmem(0);
+			enc(n == 8 ? W : n == 2 ? P66 : n == 1 ? BYTE : 0, n == 1 ? 0x86 : 0x87, RDX, m);
+		}
 		cold_back(k);
 		return 1;
 	}
 	if (l) {	// LDXR: arm the monitor at this address
 		load_h(RDX, n, 0, 0, 0);
+		st(W, C(EXVAL), RDX);
 		gst(RDX, rt, 0);
 		st(W, C(EXADDR), RAX);
 		sti32(C(EXVALID), 1);
 		cold_back(k);
 		return 1;
 	}
-	// STXR: stores and reports 0 only while the monitor holds this address
+	// STXR: stores and reports 0 while the monitor holds this address and the memory
+	// still has what LDXR read
 	chk_store(k);
 	ra_pre(rt);
 	alu_mi(0, A_CMP, C(EXVALID), 0);
@@ -550,10 +599,15 @@ static int t_ldst_excl(u32 insn)
 	alu_rm(W, A_CMP, RAX, C(EXADDR));
 	u8 *f2 = jcc(CC_NE);
 	gld(RDX, rt, 0, 1);
-	store_h(RDX, n, 0);
+	mov_rr(W, RCX, RAX);
+	ld(W, RAX, C(EXVAL));
+	note_access();
+	b1(0xf0);
+	enc(n == 8 ? W : n == 2 ? P66 : n == 1 ? BYTE : 0, n == 1 ? 0x0fb0 : 0x0fb1, RDX, mem_base ? MX(R15, RCX, 1, 0) : M(RCX, 0));
 	movi(RDX, 0);
+	u8 *f3 = jcc(CC_NE);
 	u8 *d = jmp();
-	patch(f1, E); patch(f2, E);
+	patch(f1, E); patch(f2, E); patch(f3, E);
 	movi(RDX, 1);
 	patch(d, E);
 	gst(RDX, rs, 0);
@@ -1069,7 +1123,13 @@ static int t_system(u32 insn)
 	int rt = BITS(insn, 4, 0);
 	if ((insn & 0xfffff01f) == 0xd503201f) return 1;	// hints, PAC and BTI hints: no-ops here
 	if ((insn & 0xfffff0ff) == 0xd503305f) { sti32(C(EXVALID), 0); return 1; }	// CLREX
-	if ((insn & 0xfffff01f) == 0xd503301f) return 1;	// DSB, DMB, ISB, SB: one core, x86 order
+	if ((insn & 0xfffff01f) == 0xd503301f) {	// DSB, DMB, ISB, SB: x86 only lets loads pass older stores
+		int op2 = BITS(insn, 7, 5);
+		if ((op2 == 4 || op2 == 5) && BITS(insn, 9, 8) == 3) {	// the full ones: lock or dword [rsp], 0
+			b1(0xf0); b1(0x83); b1(0x0c); b1(0x24); b1(0);
+		}
+		return 1;
+	}
 	u32 r = insn & 0xffdfffe0;
 	int off = -1, rd = BIT(insn, 21);
 	if (r == 0xd51bd040) off = offsetof(struct cpu, tpidr0);
@@ -1401,7 +1461,8 @@ static int t_simd(u32 insn)
 
 // ---------- block translation ----------
 
-static u64 nblocks, nflushes, n_dispatch, nchecked, nskipped;
+static u64 nblocks, n_dispatch, nchecked, nskipped;
+static volatile u64 nflushes;	// also the generation of the code cache
 static int blk_nocheck, blk_svc;
 
 static void cold_emit(void)
@@ -1435,6 +1496,8 @@ static u8 *translate(struct cpu *c, u64 va, int *ninsn)
 	nicfix = 0;
 	hf = hf_next = HF_NONE;
 	blk_nocheck = blk_svc = 0;
+	cur_pc = va;
+	u32 accs0 = naccs;
 	u8 *start = E;
 	struct cold *bud = cold_new(K_BUDGET);
 	bud->pc = va;
@@ -1471,7 +1534,16 @@ static u8 *translate(struct cpu *c, u64 va, int *ninsn)
 			side_ok = n < max_insns && ((pc + 4) & 0xfff) && !superblock_off;
 			int k = t_branch(insn);
 			if (k < 0) {	// SVC, BRK, pointer-auth branches, ERET: interpreter, then the dispatcher
-				if ((insn & 0xffe0001f) == 0xd4000001) blk_svc = 1;
+				if ((insn & 0xffe0001f) == 0xd4000001) {
+					// the call runs outside of the block: it may sleep, and never return
+					blk_svc = 1;
+					ra_flush();
+					store_pc(cur_pc);
+					sti32(C(SVCOFF), BITS(insn, 20, 5) + 1);
+					exit_epi();
+					ended = 1;
+					break;
+				}
 				emit_interp(cur_pc, insn);
 				exit_plain();
 				ended = 1;
@@ -1507,7 +1579,7 @@ static u8 *translate(struct cpu *c, u64 va, int *ninsn)
 	cold_emit();
 	memcpy(icimm, &n, 4);
 	for (int i = 0; i < nicfix; i++) { u32 k = n - icfix[i].n; memcpy(icfix[i].imm, &k, 4); }
-	if (jit_fail) return NULL;
+	if (jit_fail) { naccs = accs0; return NULL; }
 	code_ptr = E;
 	*ninsn = n;
 	return start;
@@ -1577,17 +1649,110 @@ static void mark_code(struct cpu *c, u64 va)
 	}
 }
 
+// ---------- threads ----------
+
+// Translating, chaining and flushing happen under one lock. Translated code runs without
+// it, so before a flush reuses the code, every other CPU has to be out of it: their
+// budgets are taken away, which ends the current block chain, and new entries wait.
+static pthread_mutex_t jit_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct cpu *jit_cpus;
+static volatile int jit_stop;
+
+static void lock_jit(struct cpu *c) { pthread_mutex_lock(&jit_mutex); c->jit_locked = 1; }
+static void unlock_jit(struct cpu *c) { c->jit_locked = 0; pthread_mutex_unlock(&jit_mutex); }
+
+static void stop_others(struct cpu *c)
+{
+	__atomic_store_n(&jit_stop, 1, __ATOMIC_SEQ_CST);
+	for (struct cpu *o = jit_cpus; o; o = o->jnext) {
+		if (o == c) continue;
+		for (int i = 0; __atomic_load_n(&o->in_code, __ATOMIC_SEQ_CST); i++) {
+			// again each time: a dec in the block can overwrite it
+			__atomic_store_n(&o->jit_budget, 0, __ATOMIC_SEQ_CST);
+			if (i > 100) sched_yield();
+		}
+	}
+}
+
 static void jit_flush(struct cpu *c)
 {
+	stop_others(c);
 	memset(htab, 0, (hmask + 1) * sizeof *htab);
 	hcount = 0;
-	for (int i = 0; i < JC_N; i++) jcache[i].va = 1;	// never a valid pc
 	memset(cpages, 0, (cpmask + 1) * sizeof *cpages);
 	cpcount = 0;
 	memset(smap, 0, smap_mask ? smap_mask + 1 : smap_pages);
 	if (c->codemap) memset(c->codemap, 0, c->codemap_mask ? c->codemap_mask + 1 : c->codemap_pages);
 	code_ptr = code_base;
-	nflushes++;
+	naccs = 0;
+	__atomic_store_n(&nflushes, nflushes + 1, __ATOMIC_SEQ_CST);
+	__atomic_store_n(&jit_stop, 0, __ATOMIC_SEQ_CST);
+}
+
+// back in the dispatcher by a longjmp out of a helper or a fault
+void jit_unlock_cpu(struct cpu *c)
+{
+	__atomic_store_n(&c->in_code, 0, __ATOMIC_SEQ_CST);
+	c->svc_exit = 0;
+	if (c->jit_locked) { wlog.on = 0; unlock_jit(c); }
+}
+
+static void jc_clear(struct cpu *c)
+{
+	struct jcent *jc = c->jcx;
+	for (int i = 0; i < JC_N; i++) jc[i].va = 1;	// never a valid pc
+	c->jit_gen = nflushes;
+}
+
+void jit_add_cpu(struct cpu *c)
+{
+	if (posix_memalign(&c->jcx, 64, JC_N * sizeof(struct jcent))) return;
+	lock_jit(c);
+	jc_clear(c);
+	c->jnext = jit_cpus;
+	jit_cpus = c;
+	c->jit = 1;
+	unlock_jit(c);
+}
+
+void jit_remove_cpu(struct cpu *c)
+{
+	if (!c->jcx) return;
+	lock_jit(c);
+	for (struct cpu **p = &jit_cpus; *p; p = &(*p)->jnext)
+		if (*p == c) { *p = c->jnext; break; }
+	unlock_jit(c);
+	free(c->jcx);
+	c->jcx = NULL;
+	c->jit = 0;
+}
+
+void jit_fork_lock(struct cpu *c) { lock_jit(c); }
+void jit_fork_unlock(struct cpu *c, int child)
+{
+	if (child) { jit_cpus = c; c->jnext = NULL; }	// the other threads stayed behind
+	unlock_jit(c);
+}
+
+int jit_in_code(u64 pc) { return code_buf && pc >= (u64)(uintptr_t)code_buf && pc < (u64)(uintptr_t)code_end; }
+u64 jit_leave_pc(void) { return (u64)(uintptr_t)epi_stub; }
+
+int jit_fault_state(struct cpu *c, u64 pc, const u64 *regs)
+{
+	u32 at = (u32)(pc - (u64)(uintptr_t)code_buf), lo = 0, n = __atomic_load_n(&naccs, __ATOMIC_ACQUIRE), hi = n;
+	while (lo < hi) {
+		u32 mid = lo + (hi - lo) / 2;
+		if (accs[mid].at < at) lo = mid + 1; else hi = mid;
+	}
+	const struct access *a = &accs[lo];
+	if (lo >= n || a->at != at) return 0;
+	for (int i = 0; i < NPOOL; i++) {
+		if (!(a->dirty >> i & 1)) continue;
+		int g = a->g[i];
+		if (g == 31) c->sp[0] = regs[pool[i]]; else c->x[g] = regs[pool[i]];
+	}
+	c->pc = a->pc;
+	return 1;
 }
 
 // a store noted a code page: flush when any noted page really holds translations
@@ -1614,7 +1779,7 @@ static void gen_stubs(void)
 	lea(W, RBP, M(RDI, BIAS));
 	movi(R15, mem_base);
 	movi(R14, (u64)(uintptr_t)smap);
-	movi(R13, (u64)(uintptr_t)jcache);
+	ld(W, R13, C(JCXOFF));
 	movi(R12, (u64)(uintptr_t)nzcv_tab);
 	enc(0, 0xff, 4, R(RSI));		// jmp rsi
 	epi_stub = E;
@@ -1838,7 +2003,11 @@ void jit_init(struct cpu *c)
 	mem_limit = user_gsize;
 	if (getenv("A64X_CODEKB")) code_size = (size_t)atoi(getenv("A64X_CODEKB")) << 10;
 	code_buf = mmap(NULL, code_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (code_buf == MAP_FAILED) { perror("a64x: jit mmap"); return; }
+	if (code_buf == MAP_FAILED) { code_buf = NULL; perror("a64x: jit mmap"); return; }
+	// one for each 8 bytes of code is more than there can be, only what is used takes memory
+	maxaccs = code_size / 8;
+	accs = mmap(NULL, maxaccs * sizeof *accs, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (accs == MAP_FAILED) { accs = NULL; perror("a64x: jit mmap"); return; }
 	code_end = code_buf + code_size;
 	if (mem_limit) { smap_pages = mem_limit >> 12; smap_mask = 0; }
 	else { smap_mask = (1u << 22) - 1; smap_pages = smap_mask + 1; }
@@ -1849,7 +2018,6 @@ void jit_init(struct cpu *c)
 	cpages = calloc(cpmask + 1, sizeof *cpages);
 	flags_init();
 	cond_init();
-	for (int i = 0; i < JC_N; i++) jcache[i].va = 1;
 	unsigned a, b, cx, d;
 	has_lzcnt = __get_cpuid(0x80000001, &a, &b, &cx, &d) && (cx & (1u << 5)) && !getenv("A64X_NOLZCNT");
 	// FMA3, and the OS saving AVX state, for the fused multiply-adds
@@ -1869,57 +2037,101 @@ void jit_init(struct cpu *c)
 	if (getenv("A64X_JITDUMP")) dump_f = fopen(getenv("A64X_JITDUMP"), "wb");
 	if (jit_stats || jit_check) { signal(SIGTERM, stats_sigterm); stats_cpu = c; atexit(stats_exit); }
 	gen_stubs();
-	c->jit = 1;
+	jit_add_cpu(c);
+}
+
+// the block at va, translated if need be. Under the lock, NULL never comes back
+static u8 *find_block(struct cpu *c, u64 va)
+{
+	struct jblock *b = hfind(va);
+	if (b->body) return b->body;
+	int n = 0;
+	// marked before the code is read, so a store by another thread meanwhile is noticed
+	mark_code(c, va);
+	u8 *fn = translate(c, va, &n);
+	if (!fn) {
+		jit_flush(c);
+		mark_code(c, va);
+		fn = translate(c, va, &n);
+		if (!fn) { fprintf(stderr, "a64x: jit translate failed at %llx\n", (unsigned long long)va); exit(1); }
+		b = hfind(va);
+	}
+	if (dump_f) { fprintf(dump_f, "B %llx %d %u\n", (unsigned long long)va, n, (unsigned)(code_ptr - fn)); fwrite(fn, 1, code_ptr - fn, dump_f); fputc('\n', dump_f); }
+	b->va = va; b->body = fn;
+	nblocks++;
+	jit_blocks_total++;
+	if (++hcount * 2 > hmask) hgrow();
+	return fn;
+}
+
+// the system call a block ended at, outside of the code cache
+static void run_svc(struct cpu *c)
+{
+	u32 imm = c->svc_exit - 1;
+	c->svc_exit = 0;
+	c->cur_insn = 0xd4000001 | imm << 5;
+	c->pc += 4;
+	c->m->svc(c, imm);
 }
 
 void jit_loop(struct cpu *c, u64 end)
 {
-	static u8 *prev_slot;
-	static u64 prev_target, prev_gen;
+	u8 *prev_slot = NULL;
+	u64 prev_target = 0, prev_gen = 0;
 	if (getenv("A64X_JITFUZZ")) jit_fuzz(c, getenv("A64X_JITFUZZ"));
 	while (c->icount < end && !c->halted) {
-		if (c->jit_dirty) { handle_dirty(c); prev_slot = NULL; }
+		if (c->events && c->m->event) { c->events = 0; c->m->event(c); prev_slot = NULL; }
+		if (c->jit_dirty) { lock_jit(c); handle_dirty(c); unlock_jit(c); prev_slot = NULL; }
 		u64 va = c->pc;
-		if ((va & 3) || (mem_limit && va >= mem_limit - 4)) { c->jit = 0; cpu_run(c, end - c->icount); return; }
-		int n = 0;
+		if (mem_limit && ((va & 3) || va >= mem_limit - 4)) { c->jit = 0; cpu_run(c, end - c->icount); return; }
+		if (va & 3) raise_exc(c, 0x22, 0, va, 1);
 		if (jit_check) {	// a fresh translation every time, checked against the interpreter
+			int n = 0;
+			(void)*(volatile u32 *)(uintptr_t)(mem_base + va);
+			lock_jit(c);
 			code_ptr = code_base;
+			naccs = 0;
+			mark_code(c, va);
 			u8 *fn = translate(c, va, &n);
 			if (!fn) { fprintf(stderr, "a64x: jit translate failed at %llx\n", (unsigned long long)va); exit(1); }
-			mark_code(c, va);
 			check_block(c, fn, n, va);
+			unlock_jit(c);
+			if (c->svc_exit) run_svc(c);
 			continue;
 		}
-		struct jblock *b = hfind(va);
-		if (!b->body) {
-			u8 *fn = translate(c, va, &n);
-			if (!fn) {
-				jit_flush(c);
-				prev_slot = NULL;
-				fn = translate(c, va, &n);
-				if (!fn) { fprintf(stderr, "a64x: jit translate failed at %llx\n", (unsigned long long)va); exit(1); }
-				b = hfind(va);
-			}
-			mark_code(c, va);
-			if (dump_f) { fprintf(dump_f, "B %llx %d %u\n", (unsigned long long)va, n, (unsigned)(code_ptr - fn)); fwrite(fn, 1, code_ptr - fn, dump_f); fputc('\n', dump_f); }
-			b->va = va; b->body = fn;
-			nblocks++;
-			jit_blocks_total++;
-			if (++hcount * 2 > hmask) { hgrow(); b = hfind(va); }
-		}
-		jcache[(va >> 2) & (JC_N - 1)].va = va;
-		jcache[(va >> 2) & (JC_N - 1)].body = b->body;
-		if (prev_slot && prev_target == va && prev_gen == nflushes) {
-			s32 rel = (s32)(b->body - (prev_slot + 4));
-			memcpy(prev_slot, &rel, 4);
+		if (c->jit_gen != nflushes) { jc_clear(c); prev_slot = NULL; }
+		struct jcent *jc = (struct jcent *)c->jcx + ((va >> 2) & (JC_N - 1));
+		u8 *body = jc->va == va ? jc->body : NULL;
+		if (!body || prev_slot) {
+			// an unmapped pc faults here, before the lock. A block stays inside of its page
+			if (!body) (void)*(volatile u32 *)(uintptr_t)(mem_base + va);
+			lock_jit(c);
+			body = find_block(c, va);
+			if (c->jit_gen != nflushes) { jc_clear(c); prev_slot = NULL; }
+			jc->va = va;
+			jc->body = body;
+			if (prev_slot && prev_target == va && prev_gen == nflushes)
+				__atomic_store_n((s32 *)(void *)prev_slot, (s32)(body - (prev_slot + 4)), __ATOMIC_RELEASE);
+			unlock_jit(c);
 		}
 		c->jit_budget = 4096;
 		c->jit_last_exit = 0;
-		((enterfn)enter_stub)(c, b->body);
-		n_dispatch++;
+		__atomic_store_n(&c->in_code, 1, __ATOMIC_SEQ_CST);
+		if (__atomic_load_n(&jit_stop, __ATOMIC_SEQ_CST) || c->jit_gen != __atomic_load_n(&nflushes, __ATOMIC_SEQ_CST)) {
+			// a flush came in between: wait for it, the block is gone
+			__atomic_store_n(&c->in_code, 0, __ATOMIC_SEQ_CST);
+			lock_jit(c);
+			unlock_jit(c);
+			prev_slot = NULL;
+			continue;
+		}
+		((enterfn)enter_stub)(c, body);
+		__atomic_store_n(&c->in_code, 0, __ATOMIC_RELEASE);
+		if (jit_stats) n_dispatch++;
+		if (c->svc_exit) { prev_slot = NULL; run_svc(c); continue; }
 		prev_slot = c->jit_last_exit ? code_buf + c->jit_last_exit : NULL;
 		prev_target = c->pc;
-		prev_gen = nflushes;
+		prev_gen = c->jit_gen;
 	}
 }
 

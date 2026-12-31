@@ -181,6 +181,7 @@ static int mmu_walk(struct cpu *c, u64 va, struct walk *w)
 static void mem_fault(struct cpu *c, u64 va, int acc, int dfsc)
 {
 	if (c->user) {
+		if (c->m->fault) c->m->fault(c, acc == ACC_X ? 0x20 : 0x24, dfsc | (acc == ACC_W ? 1 << 6 : 0), va);
 		fprintf(stderr, "a64x: user fault va=%llx acc=%d pc=%llx\n",
 		    (unsigned long long)va, acc, (unsigned long long)c->pc);
 		exit(139);
@@ -390,13 +391,28 @@ static u8 *atomic_ptr(struct cpu *c, u64 va, int n)
 	return e->host + (va & 0xfff);
 }
 
-static volatile int wide_lock;	/* 128-bit pair atomics: no host instruction */
+static volatile int wide_lock;	/* 128-bit pair atomics on hosts without an instruction for them */
+
+/* 128-bit compare-and-swap, old gets the value seen. Other threads use plain accesses to the
+ * halves too, so a lock of our own would not do where the host has the instruction */
+#if defined(__x86_64__)
+#define HAVE_HCAS16 1
+static int hcas16(u8 *p, u64 old[2], u64 lo, u64 hi)
+{
+	u8 ok;
+	__asm__ volatile("lock cmpxchg16b %1\n\tsete %0"
+	    : "=q"(ok), "+m"(*(volatile struct { u64 d[2]; } *)p), "+a"(old[0]), "+d"(old[1])
+	    : "b"(lo), "c"(hi) : "cc", "memory");
+	return ok;
+}
+#endif
 
 /* ---------- exceptions ---------- */
 
 void raise_exc(struct cpu *c, u32 ec, u32 iss, u64 far, int to_far)
 {
 	if (c->user) {
+		if (c->m->fault) c->m->fault(c, ec, iss, to_far ? far : c->pc);
 		fprintf(stderr, "a64x: user exception ec=%x iss=%x pc=%llx insn=%08x\n",
 		    ec, iss, (unsigned long long)c->pc, c->cur_insn);
 		exit(132);
@@ -412,13 +428,13 @@ void raise_exc(struct cpu *c, u32 ec, u32 iss, u64 far, int to_far)
 	if (!(c->sctlr & (1u << 23))) c->pan = 1;
 	c->pc = c->vbar + off;
 	c->excl_valid = 0;
-	longjmp(c->jb, 1);
+	_longjmp(c->jb, 1);
 }
 
 void undef(struct cpu *c)
 {
 	static int warned;
-	if (warned++ < 20)
+	if (!(c->user && c->m->fault) && warned++ < 20)
 		fprintf(stderr, "a64x: undefined insn %08x at %llx el%d\n",
 		    c->cur_insn, (unsigned long long)c->pc, c->el);
 	raise_exc(c, 0, 0, 0, 0);
@@ -807,6 +823,10 @@ static void sys_insn(struct cpu *c, u32 insn)
 		if (smp_on && crm == 3) smp_post(c, RQ_TLBI, (crm << 8) | op2, X(c, rt), 1);
 		return;
 	}
+	if (crn == 7 && crm == 5 && op1 == 3 && op2 == 1 && c->user) {	/* IC IVAU: new code, even if its writes went unseen */
+		if (c->codemap) jit_note_write(c, X(c, rt) & ~63ull, 64);
+		return;
+	}
 	if (crn == 7 && crm == 5 && op2 == 0) {	/* IC IALLU / IVAU */
 		c->fetch_tag = ~0ull;
 		return;
@@ -857,7 +877,10 @@ static void exec_ldst(struct cpu *c, u32 insn)
 		(void)o0;
 		if (o2 && !o1) {	/* LDAR/STLR, LDLAR/STLLR */
 			if (l) SX(c, rt, mem_rd(c, addr, n, ACC_R, 0));
-			else mem_wr(c, addr, n, X(c, rt), 0);
+			else {
+				mem_wr(c, addr, n, X(c, rt), 0);
+				if (smp_on) __sync_synchronize();	/* a later LDAR may not pass it */
+			}
 			return;
 		}
 		if (o2 && o1) {		/* CAS */
@@ -914,6 +937,15 @@ static void exec_ldst(struct cpu *c, u32 insn)
 				SX(c, rs + 1, v >> 32);
 				return;
 			}
+#ifdef HAVE_HCAS16
+			if (sz == 8 && (p = atomic_ptr(c, addr, 16))) {
+				u64 v[2] = { X(c, rs), X(c, rs + 1) };
+				hcas16(p, v, X(c, rt), X(c, rt + 1));
+				SX(c, rs, v[0]);
+				SX(c, rs + 1, v[1]);
+				return;
+			}
+#endif
 			if (smp_on) spin_lock(&wide_lock);
 			u64 o1 = mem_rd(c, addr, sz, ACC_R, 0), o2 = mem_rd(c, addr + sz, sz, ACC_R, 0);
 			if (o1 == (X(c, rs) & m) && o2 == (X(c, rs + 1) & m)) {
@@ -941,6 +973,11 @@ static void exec_ldst(struct cpu *c, u32 insn)
 					if (p) {
 						u64 v = (c->excl_val & m) | (c->excl_val2 << 32);
 						SX(c, rs, !hcas(p, 8, &v, (X(c, rt) & m) | (X(c, rt2) << 32)));
+#ifdef HAVE_HCAS16
+					} else if (sz == 8 && (p = atomic_ptr(c, addr, 16))) {
+						u64 v[2] = { c->excl_val, c->excl_val2 };
+						SX(c, rs, !hcas16(p, v, X(c, rt), X(c, rt2)));
+#endif
 					} else if (smp_on) {
 						spin_lock(&wide_lock);
 						int ok = mem_rd(c, addr, sz, ACC_R, 0) == c->excl_val &&
@@ -1451,6 +1488,7 @@ static int exec_branch(struct cpu *c, u32 insn)
 			}
 			if (crn == 3) {	/* barriers */
 				if (op2 == 2) c->excl_valid = 0;
+				else if (smp_on) __sync_synchronize();
 				return 0;
 			}
 			if (crn == 4) {	/* MSR imm */
@@ -1560,7 +1598,8 @@ static void step(struct cpu *c)
 void cpu_run(struct cpu *c, u64 steps)
 {
 	u64 end = c->icount + steps;
-	setjmp(c->jb);
+	_setjmp(c->jb);		/* not setjmp: that brings back an old signal mask on Darwin */
+	if (c->jit) jit_unlock_cpu(c);
 	/* exceptions longjmp here with pc pointing at the vector */
 	c->fetch_tag = ~0ull;
 	if (c->jit) {
@@ -1571,6 +1610,7 @@ void cpu_run(struct cpu *c, u64 steps)
 		if (c->rq_posted != c->rq_done) smp_service(c);
 		if (!c->user && (c->daif & 0xc0) != 0xc0)
 			cpu_check_irq(c);
+		if (c->events && c->m->event) { c->events = 0; c->m->event(c); }
 		for (int i = 0; i < 256; i++) {
 			c->icount++;
 			step(c);

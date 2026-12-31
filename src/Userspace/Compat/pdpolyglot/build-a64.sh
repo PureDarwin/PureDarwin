@@ -15,6 +15,8 @@ $CC $PD_CFLAGS -O2 -I"$here/a64x" -c "$here/a64/Stubs.c" -o "$objdir/Stubs.o"
 for f in "$here"/common/*.cpp; do
   $CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -I"$here/common" -c "$f" -o "$objdir/common-$(basename "$f" .cpp).o"
 done
-$CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -I"$here/common" -I"$here/a64x" -c "$here/a64/Main.cpp" -o "$objdir/Main.o"
+for f in "$here"/a64/*.cpp; do
+  $CXX $PD_CXXFLAGS -std=c++20 -O2 -fno-exceptions -I"$here/common" -I"$here/a64x" -c "$f" -o "$objdir/a64-$(basename "$f" .cpp).o"
+done
 $CXX $PD_LDFLAGS -o "$out" "$objdir"/*.o
 rm -rf "$objdir"

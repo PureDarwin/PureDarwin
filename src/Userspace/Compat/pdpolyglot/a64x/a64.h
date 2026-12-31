@@ -56,6 +56,10 @@ struct machine {
 	void (*wfi)(struct cpu *);
 	u64 (*counter)(struct cpu *);
 	int (*sysreg)(struct cpu *, u32 key, int write, u64 *v);	/* 1 if handled */
+	/* user mode, both optional: a guest fault or exception (does not return), and
+	 * work noted in c->events, called between instructions */
+	void (*fault)(struct cpu *, u32 ec, u32 iss, u64 far);
+	void (*event)(struct cpu *);
 };
 
 struct cpu {
@@ -139,6 +143,15 @@ struct cpu {
 	volatile int dirty_lock;
 	int ndirty;			/* > DIRTY_MAX: overflowed, flush everything */
 	u64 dirty_pg[DIRTY_MAX];
+
+	/* user mode threads, one struct cpu each on one shared code cache (jit_x86_64.c) */
+	volatile int events;		/* set by a signal handler: call m->event soon */
+	volatile int in_code;		/* running translated code: the cache must stay */
+	int jit_locked;			/* holds the translator's lock */
+	u64 jit_gen;			/* cache generation the jump cache belongs to */
+	void *jcx;			/* its jump cache */
+	u32 svc_exit;			/* the block ended at SVC: its immediate + 1 */
+	struct cpu *jnext;
 };
 
 #define MAXCPU 4
@@ -183,6 +196,18 @@ int jit_available(void);
 void jit_init(struct cpu *c);
 void jit_loop(struct cpu *c, u64 end);
 void jit_note_write(struct cpu *c, u64 pa, u64 len);
+/* threads: another CPU on the cache jit_init made, and one that goes away */
+void jit_add_cpu(struct cpu *c);
+void jit_remove_cpu(struct cpu *c);
+void jit_unlock_cpu(struct cpu *c);
+/* around fork: no thread is in the translator while the memory is copied */
+void jit_fork_lock(struct cpu *c);
+void jit_fork_unlock(struct cpu *c, int child);
+/* host faults: 1 in translated code. jit_fault_state brings struct cpu up to date from
+ * the host registers (in encoding order), jit_leave_pc is where the block can be left */
+int jit_in_code(u64 host_pc);
+int jit_fault_state(struct cpu *c, u64 host_pc, const u64 *host_regs);
+u64 jit_leave_pc(void);
 extern u64 jit_blocks_total, jit_inval_total;
 int decode_bitmasks(int n, int imms, int immr, int sf, u64 *wmask, u64 *tmask, int logical);
 int simd_ldst(struct cpu *c, u32 insn);
