@@ -18,6 +18,10 @@
 , arm64LibSystem
   # arm64 libraries and frameworks outside libSystem, their dylibs and frameworks join the root
 , arm64Libraries ? [ ]
+  # the stub of Mesa's libGL and libGLU, with it the root gets stand-ins that AppKit can link
+, arm64GLStubs ? null
+  # arm64 app bundles to try, copied to usr/libexec/pdpolyglot/tests/Applications
+, arm64TestApps ? [ ]
   # what the Foundation test builds against, { objc, corefoundation, foundation } for each side
 , arm64TestLibraries ? null
 , x86TestLibraries ? null
@@ -84,6 +88,13 @@ stdenv.mkDerivation {
       foundation foundation-arm64 ${arm64TestLibraries.objc} ${arm64TestLibraries.corefoundation} ${arm64TestLibraries.foundation} $A64CC $A64LD
       foundation foundation-x86_64 ${x86TestLibraries.objc} ${x86TestLibraries.corefoundation} ${x86TestLibraries.foundation} $X86CC $X86LD
     ''}
+    ${lib.optionalString (arm64GLStubs != null) ''
+      for l in libGL libGLU; do
+        sh guest/gl-stand-in.sh ${arm64GLStubs}/usr/lib/$l.1.tbd > $l.s
+        $A64CC -c -o $l.o $l.s
+        $A64CC -dynamiclib -install_name /usr/lib/$l.1.dylib -o $l.1.dylib $l.o $A64LD
+      done
+    ''}
     runHook postBuild
   '';
 
@@ -96,10 +107,23 @@ stdenv.mkDerivation {
 
     cp ${arm64LibSystem}/usr/lib/dyld ${arm64LibSystem}/usr/lib/libSystem.B.dylib $root/usr/lib/
     cp ${arm64LibSystem}/usr/lib/system/*.dylib $root/usr/lib/system/
+    # some libraries name each other by /lib
+    ln -s usr/lib $root/lib
+    # libSystem's other names, the image makes the same links
+    for l in c dbm dl info m poll proc pthread; do
+      ln -s libSystem.B.dylib $root/usr/lib/lib$l.dylib
+    done
     # dylibs and frameworks only: no headers, archives or stubs in the guest root
     ${lib.concatMapStringsSep "\n" (p: ''
-      if [ -d ${p}/usr/lib ]; then
-        find ${p}/usr/lib -maxdepth 1 \( -name '*.dylib' -o -type l \) -exec cp -P {} $root/usr/lib/ \;
+      if [ -d ${p}/usr/lib ] || [ -d ${p}/lib ]; then
+        # links within the folder stay links, one that leads out of it is copied
+        for f in ${p}/lib/* ${p}/usr/lib/*; do
+          case $(readlink "$f") in
+            */*) if [ -f "$f" ]; then cp -f "$f" $root/usr/lib/; fi ;;
+            ?*) cp -Pf "$f" $root/usr/lib/ ;;
+            *) case $f in *.dylib) cp -f "$f" $root/usr/lib/ ;; esac ;;
+          esac
+        done
       fi
       if [ -d ${p}/System/Library/Frameworks ]; then
         mkdir -p $root/System/Library/Frameworks
@@ -108,8 +132,19 @@ stdenv.mkDerivation {
       # store copies are read-only, the next library merges into the same dirs
       chmod -R u+w $root
     '') arm64Libraries}
+    ${lib.optionalString (arm64GLStubs != null) "install -m 755 libGL.1.dylib libGLU.1.dylib $root/usr/lib/"}
     find $root \( -name Headers -o -name PrivateHeaders -o -name Modules \) -prune -exec rm -rf {} +
     find $root \( -name '*.a' -o -name '*.tbd' -o -name '*.h' \) -delete
+
+    # everything a library in the root loads has to be in the root too
+    otool=$(ls ${arm64CrossToolchain}/bin/*otool | head -1)
+    find $root -type f -perm -u+r | while read -r f; do
+      case $(od -An -tx4 -N4 "$f" | tr -d ' ') in feedfacf) ;; *) continue ;; esac
+      $otool -L "$f" | sed -n -e 's|^[[:space:]]*@rpath/|/usr/lib/|' -e 's/^[[:space:]]*\(\/[^ ]*\) (.*/\1/p' | while read -r l; do
+        [ -e "$root$l" ] || echo "''${f#$root} loads $l"
+      done
+    done | sort -u > missing
+    [ ! -s missing ] || { echo "not in the arm64 root:"; cat missing; exit 1; }
 
     install -m 755 hello-arm64 translated-arm64 $dir/tests/arm64/
     install -m 755 sw_vers-arm64 $dir/tests/arm64/sw_vers
@@ -129,6 +164,7 @@ stdenv.mkDerivation {
     ''}
     ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/arm64/") arm64TestPrograms}
     ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/x86_64/") x86TestPrograms}
+    ${lib.concatMapStringsSep "\n" (p: "mkdir -p $dir/tests/Applications; cp -r ${p}/Applications/. $dir/tests/Applications/") arm64TestApps}
     chmod -R u+w $out
     runHook postInstall
   '';
