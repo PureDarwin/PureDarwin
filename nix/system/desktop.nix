@@ -222,7 +222,8 @@ let
   imageViewerBuild = utilityApp { appName = "Image Viewer"; appDir = "ImageViewer"; iconSvg = "imageviewer.svg"; description = "PureDarwin Image Viewer: pictures and their folder"; };
   screenshotBuild = pd.x86_64.screenshot;
   disksBuild = pd.x86_64.disks;
-  utilityAppBuilds = [ textEditorBuild activityBuild logsBuild imageViewerBuild screenshotBuild disksBuild ];
+  fontsBuild = pd.x86_64.fonts;
+  utilityAppBuilds = [ textEditorBuild activityBuild logsBuild imageViewerBuild screenshotBuild disksBuild fontsBuild];
   # PureDarwin's own system settings
   settingsBuild = pd.x86_64.settings;
   # the hardware report behind About PureDarwin's More Info

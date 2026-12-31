@@ -23,7 +23,7 @@ NSImage *PDResourceImage(NSString *name);
 void PDFillRounded(NSRect r, CGFloat radius, NSColor *color);
 
 // the named glyphs the toolbars draw: back, forward, stop, info, pause, play, clear, zoomin,
-// zoomout, fit, rotl, rotr, search, check, partition, erase, eject, mount, plus
+// zoomout, fit, rotl, rotr, search, check, partition, erase, eject, mount, plus, minus
 void PDDrawGlyph(NSString *name, NSRect r, NSColor *color);
 
 void PDDrawToolbar(NSView *view, NSRect bar);
