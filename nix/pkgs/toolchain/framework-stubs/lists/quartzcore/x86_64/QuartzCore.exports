@@ -161,6 +161,7 @@ _OBJC_IVAR_$_CALayerContext._layer
 _OBJC_IVAR_$_CALayerContext._pixelFormat
 _OBJC_IVAR_$_CALayerContext._renderScheduled
 _OBJC_IVAR_$_CALayerContext._renderer
+_OBJC_IVAR_$_CALayerContext._software
 _OBJC_IVAR_$_CALayerContext._timer
 _OBJC_IVAR_$_CALayerContext._usesES
 _OBJC_IVAR_$_CAMediaTimingFunction._c1x

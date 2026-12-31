@@ -252,7 +252,13 @@ static void
 pd_cgl_open_display(void)
 {
 #ifdef PD_CGL_USE_EGL
-	int zink = pd_cgl_pick_renderer();
+	int zink;
+
+	// no libEGL, or one without the calls below: contexts are refused
+	pthread_once(&pd_egl_once, pd_egl_open);
+	if (pd_eglGetPlatformDisplay == NULL || pd_eglGetDisplay == NULL || pd_eglInitialize == NULL)
+		return;
+	zink = pd_cgl_pick_renderer();
 
 	/* Surfaceless first: it is the only platform that is guaranteed to exist
 	 * with no display server running at all. eglGetDisplay is the fallback for

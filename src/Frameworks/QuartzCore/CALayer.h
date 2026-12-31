@@ -122,6 +122,8 @@ CA_EXPORT CALayerCornerCurve const kCACornerCurveContinuous;
 @property CGRect bounds;
 @property CGRect frame;
 @property unsigned int autoresizingMask;
+// draws the layer and its sublayers with the CPU, in the layer's own coordinates
+- (void)renderInContext:(CGContextRef)context;
 - (void)resizeSublayersWithOldSize:(CGSize)size;
 - (void)resizeWithOldSuperlayerSize:(CGSize)size;
 @property float opacity;

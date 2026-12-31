@@ -112,8 +112,13 @@ BOOL CALayerTreeHasNewSurface(CALayer *layer) __attribute__((visibility("hidden"
       
    CGLChoosePixelFormat(attributes,&_pixelFormat,&numberOfVirtualScreens);
 
-   if((error=CGLCreateContext(_pixelFormat,NULL,&_glContext))!=kCGLNoError)
-    NSLog(@"CGLCreateContext failed with %d in %s %d",error,__FILE__,__LINE__);
+   if((error=CGLCreateContext(_pixelFormat,NULL,&_glContext))!=kCGLNoError){
+    static dispatch_once_t once;
+
+    dispatch_once(&once,^{ NSLog(@"no OpenGL (%d), layers are drawn by the CPU",error); });
+    _glContext=NULL;
+    _software=YES;
+   }
 
    _frame=rect;
    
@@ -122,12 +127,13 @@ BOOL CALayerTreeHasNewSurface(CALayer *layer) __attribute__((visibility("hidden"
    
    GLint backingOrigin[2]={rect.origin.x,rect.origin.y};
    GLint backingSize[2]={width,height};
-
-   CGLSetParameter(_glContext,kCGLCPSurfaceBackingOrigin,backingOrigin);
-   CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,backingSize);
-   
    GLint opacity=0;
-   CGLSetParameter(_glContext,kCGLCPSurfaceOpacity,&opacity);
+
+   if(!_software){
+    CGLSetParameter(_glContext,kCGLCPSurfaceBackingOrigin,backingOrigin);
+    CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,backingSize);
+    CGLSetParameter(_glContext,kCGLCPSurfaceOpacity,&opacity);
+   }
 
    _renderer=[[CARenderer rendererWithCGLContext:_glContext options:nil] retain];
    [_renderer setBounds:CGRectMake(0,0,rect.size.width,rect.size.height)];
@@ -173,6 +179,10 @@ BOOL CALayerTreeHasNewSurface(CALayer *layer) __attribute__((visibility("hidden"
       _renderer=renderer;
      }
     }
+    return;
+   }
+   if(_software){
+    [_renderer setBounds:CGRectMake(0,0,rect.size.width,rect.size.height)];
     return;
    }
    
@@ -258,6 +268,9 @@ static void prepareLayerTree(CALayer *layer) {
      [self deletePendingGLESTextures];
     return;
    }
+   // -createImage draws them
+   if(_software)
+    return;
    // an app that made its own context current once draws into it after this
    CGLContextObj previous=CGLGetCurrentContext();
 
@@ -382,6 +395,19 @@ static void releasePixels(void *info,const void *data,size_t size){
 
    if(width==0 || height==0)
     return NULL;
+   if(_software){
+    CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap=CGBitmapContextCreate(NULL,width,height,8,row,rgb,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
+    CGImageRef drawn=NULL;
+
+    CGColorSpaceRelease(rgb);
+    if(bitmap!=NULL){
+     [_renderer renderSoftwareInContext:bitmap];
+     drawn=CGBitmapContextCreateImage(bitmap);
+     CGContextRelease(bitmap);
+    }
+    return drawn;
+   }
    pixels=malloc(row*height);
    flipped=malloc(row*height);
    if(pixels==NULL || flipped==NULL){

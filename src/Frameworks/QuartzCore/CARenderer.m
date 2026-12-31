@@ -1384,4 +1384,278 @@ static void assignTextureIds(CALayer *layer){
 -(void)endFrame {
 }
 
+// the layer tree drawn by the CPU, with the same rules as _renderLayer above
+struct softwarePass {
+   CGContextRef context;
+   CFTimeInterval time;
+   int flips;
+   // GL draws a layer's bounds from 0, -renderInContext: draws in the layer's own coordinates
+   BOOL boundsOrigin;
+   CGFloat rootHeight;
+   CALayer *root;
+};
+
+static CGPathRef copyRoundedPath(CGRect r,CGFloat radius,CACornerMask corners) {
+   CGMutablePathRef path=CGPathCreateMutable();
+   CGFloat x0=CGRectGetMinX(r),y0=CGRectGetMinY(r),x1=CGRectGetMaxX(r),y1=CGRectGetMaxY(r);
+
+   radius=MAX(0,MIN(radius,MIN(r.size.width,r.size.height)/2));
+   if(radius<=0 || corners==0){
+    CGPathAddRect(path,NULL,r);
+    return path;
+   }
+   CGFloat a=corners&kCALayerMinXMinYCorner ? radius : 0,b=corners&kCALayerMaxXMinYCorner ? radius : 0;
+   CGFloat c=corners&kCALayerMaxXMaxYCorner ? radius : 0,d=corners&kCALayerMinXMaxYCorner ? radius : 0;
+   const CGFloat k=1-0.5522847498;
+
+   CGPathMoveToPoint(path,NULL,x0+a,y0);
+   CGPathAddLineToPoint(path,NULL,x1-b,y0);
+   if(b>0)
+    CGPathAddCurveToPoint(path,NULL,x1-b*k,y0,x1,y0+b*k,x1,y0+b);
+   CGPathAddLineToPoint(path,NULL,x1,y1-c);
+   if(c>0)
+    CGPathAddCurveToPoint(path,NULL,x1,y1-c*k,x1-c*k,y1,x1-c,y1);
+   CGPathAddLineToPoint(path,NULL,x0+d,y1);
+   if(d>0)
+    CGPathAddCurveToPoint(path,NULL,x0+d*k,y1,x0,y1-d*k,x0,y1-d);
+   CGPathAddLineToPoint(path,NULL,x0,y0+a);
+   if(a>0)
+    CGPathAddCurveToPoint(path,NULL,x0,y0+a*k,x0+a*k,y0,x0+a,y0);
+   CGPathCloseSubpath(path);
+   return path;
+}
+
+static BOOL setSoftwareFill(CGContextRef context,CGColorRef color,float opacity) {
+   const CGFloat *c;
+   size_t count;
+
+   if(color==NULL || (c=CGColorGetComponents(color))==NULL || (count=CGColorGetNumberOfComponents(color))<2 || c[count-1]*opacity<=0)
+    return NO;
+   CGContextSetRGBFillColor(context,c[0],count>=4 ? c[1] : c[0],count>=4 ? c[2] : c[0],c[count-1]*opacity);
+   return YES;
+}
+
+static void fillPath(CGContextRef context,CGPathRef path) {
+   CGContextBeginPath(context);
+   CGContextAddPath(context,path);
+   CGContextFillPath(context);
+}
+
+static void clipToPath(CGContextRef context,CGPathRef path) {
+   CGContextBeginPath(context);
+   CGContextAddPath(context,path);
+   CGContextClip(context);
+}
+
+static void freeSurfaceCopy(void *info,const void *data,size_t size) {
+   free((void *)data);
+}
+
+// a 32 bit BGRA surface as an image, other formats are left out
+static CGImageRef copySurfaceImage(CFTypeRef surface) {
+   size_t width=surfaceAPI.width(surface),height=surfaceAPI.height(surface),row=surfaceAPI.rowBytes(surface);
+   CGImageRef image=NULL;
+   uint8_t *copy;
+
+   if(surfaceAPI.pixelFormat(surface)!='BGRA' || width==0 || height==0 || row<width*4 || (copy=malloc(width*4*height))==NULL)
+    return NULL;
+   // 1 is kIOSurfaceLockReadOnly
+   surfaceAPI.lock(surface,1,NULL);
+   const uint8_t *base=surfaceAPI.base(surface);
+   if(base!=NULL)
+    for(size_t y=0;y<height;y++)
+     memcpy(copy+y*width*4,base+y*row,width*4);
+   surfaceAPI.unlock(surface,1,NULL);
+   if(base==NULL){
+    free(copy);
+    return NULL;
+   }
+   CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,copy,width*4*height,freeSurfaceCopy);
+   CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+
+   image=CGImageCreate(width,height,8,32,width*4,space,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little,provider,NULL,YES,kCGRenderingIntentDefault);
+   CGColorSpaceRelease(space);
+   CGDataProviderRelease(provider);
+   return image;
+}
+
+static void drawSoftwareContents(struct softwarePass *pass,CALayer *layer,CGRect rect,float opacity) {
+   id contents=layer.contents;
+   BOOL surface=contentsIsSurface(contents);
+   CGImageRef image=NULL;
+
+   if(surface){
+    waitForSurfaceWrites((CFTypeRef)contents);
+    image=copySurfaceImage((CFTypeRef)contents);
+   }
+   else if([contents isKindOfClass:[O2Image class]])
+    image=CGImageRetain((CGImageRef)contents);
+   if(image==NULL)
+    return;
+
+   CGRect part=layer.contentsRect;
+   if(!CGRectEqualToRect(part,CGRectMake(0,0,1,1))){
+    CGFloat w=CGImageGetWidth(image),h=CGImageGetHeight(image);
+    CGImageRef cut=CGImageCreateWithImageInRect(image,CGRectMake(part.origin.x*w,part.origin.y*h,part.size.width*w,part.size.height*h));
+
+    CGImageRelease(image);
+    if((image=cut)==NULL)
+     return;
+   }
+   CGContextSaveGState(pass->context);
+   CGContextSetAlpha(pass->context,opacity);
+   if([layer.magnificationFilter isEqualToString:kCAFilterNearest])
+    CGContextSetInterpolationQuality(pass->context,kCGInterpolationNone);
+   // contents stay upright inside a flipped superlayer
+   if(pass->flips&1){
+    CGContextTranslateCTM(pass->context,0,CGRectGetMinY(rect)+CGRectGetMaxY(rect));
+    CGContextScaleCTM(pass->context,1,-1);
+   }
+   CGContextDrawImage(pass->context,rect,image);
+   CGContextRestoreGState(pass->context);
+   CGImageRelease(image);
+}
+
+static void drawSoftwareShadow(CGContextRef context,CALayer *layer,CGRect rect,CGFloat radius,CACornerMask corners,float opacity) {
+   CGRect shape=rect;
+   CGFloat blur=MAX(0,layer.shadowRadius);
+   int steps=blur>0 ? MIN(8,(int)ceil(blur/2)+1) : 1;
+
+   if(layer.shadowPath!=NULL){
+    shape=CGPathGetBoundingBox(layer.shadowPath);
+    radius=0;
+   }
+   if(!setSoftwareFill(context,layer.shadowColor,layer.shadowOpacity*opacity/steps))
+    return;
+   shape=CGRectOffset(shape,layer.shadowOffset.width,layer.shadowOffset.height);
+   for(int i=0;i<steps;i++){
+    CGFloat grow=steps>1 ? blur*(1-(CGFloat)i/(steps-1))-blur/2 : 0;
+    CGPathRef path=copyRoundedPath(CGRectInset(shape,-grow,-grow),MAX(0,radius+grow),corners);
+
+    fillPath(context,path);
+    CGPathRelease(path);
+   }
+}
+
+static void clipToMask(CGContextRef context,CALayer *mask) {
+   CGPoint anchor=mask.anchorPoint,position=mask.position;
+   CGRect bounds=mask.bounds;
+   CGFloat x=position.x-bounds.size.width*anchor.x,y=position.y-bounds.size.height*anchor.y;
+
+   if([mask isKindOfClass:[CAShapeLayer class]] && [(CAShapeLayer *)mask path]!=NULL){
+    CGAffineTransform move=CGAffineTransformMakeTranslation(x-bounds.origin.x,y-bounds.origin.y);
+    CGMutablePathRef path=CGPathCreateMutable();
+
+    CGPathAddPath(path,&move,[(CAShapeLayer *)mask path]);
+    clipToPath(context,path);
+    CGPathRelease(path);
+    return;
+   }
+   CGPathRef path=copyRoundedPath(CGRectMake(x,y,bounds.size.width,bounds.size.height),mask.cornerRadius,mask.maskedCorners);
+
+   clipToPath(context,path);
+   CGPathRelease(path);
+}
+
+static CGAffineTransform flatTransform(CATransform3D t) {
+   return CGAffineTransformMake(t.m11,t.m12,t.m21,t.m22,t.m41,t.m42);
+}
+
+// placed is NO for the layer -renderInContext: was sent to, its position and transform don't count there
+static void drawSoftwareLayer(struct softwarePass *pass,CALayer *layer,float opacity,BOOL placed) {
+   CGContextRef context=pass->context;
+
+   if(layer.isHidden)
+    return;
+   CGPoint anchor=interpolatePointInLayerKey(layer,@"anchorPoint",pass->time);
+   CGPoint position=interpolatePointInLayerKey(layer,@"position",pass->time);
+   CGRect bounds=interpolateRectInLayerKey(layer,@"bounds",pass->time);
+   CGFloat width=bounds.size.width,height=bounds.size.height;
+   CGFloat radius=MIN(layer.cornerRadius,MIN(width,height)/2);
+   CACornerMask corners=layer.maskedCorners;
+   CGRect rect=CGRectMake(0,0,width,height);
+
+   opacity*=interpolateFloatInLayerKey(layer,@"opacity",pass->time);
+   if(opacity<=0)
+    return;
+   CGContextSaveGState(context);
+   if(placed){
+    CGContextTranslateCTM(context,position.x,position.y);
+    if(!CATransform3DIsIdentity(layer.transform))
+     CGContextConcatCTM(context,flatTransform(layer.transform));
+    CGContextTranslateCTM(context,-width*anchor.x,-height*anchor.y);
+   }
+   else
+    CGContextTranslateCTM(context,bounds.origin.x,bounds.origin.y);
+
+   CGPathRef shape=copyRoundedPath(rect,radius,corners);
+
+   if(layer.shadowOpacity>0 && (layer.backgroundColor!=NULL || layer.contents!=nil || layer.shadowPath!=NULL))
+    drawSoftwareShadow(context,layer,rect,radius,corners,opacity);
+   if(layer.mask!=nil && !layer.mask.isHidden)
+    clipToMask(context,layer.mask);
+   if(setSoftwareFill(context,layer.backgroundColor,opacity))
+    fillPath(context,shape);
+
+   CGContextSaveGState(context);
+   if(layer.masksToBounds && width>0 && height>0)
+    clipToPath(context,shape);
+   if(layer.contents!=nil && width>0 && height>0)
+    drawSoftwareContents(pass,layer,rect,opacity);
+   if(!CATransform3DIsIdentity(layer.sublayerTransform)){
+    CGContextTranslateCTM(context,width*anchor.x,height*anchor.y);
+    CGContextConcatCTM(context,flatTransform(layer.sublayerTransform));
+    CGContextTranslateCTM(context,-width*anchor.x,-height*anchor.y);
+   }
+   if(layer.isGeometryFlipped){
+    pass->flips++;
+    CGContextTranslateCTM(context,0,layer==pass->root && height<=0 ? pass->rootHeight : height);
+    CGContextScaleCTM(context,1,-1);
+   }
+   if(pass->boundsOrigin)
+    CGContextTranslateCTM(context,-bounds.origin.x,-bounds.origin.y);
+   // GL's depth test puts a higher zPosition in front, siblings at the same one keep their order
+   NSArray *children=[layer.sublayers sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(id a,id b){
+    CGFloat za=[(CALayer *)a zPosition],zb=[(CALayer *)b zPosition];
+
+    return za<zb ? NSOrderedAscending : za>zb ? NSOrderedDescending : NSOrderedSame;
+   }];
+   for(CALayer *child in children)
+    drawSoftwareLayer(pass,child,opacity,YES);
+   if(layer.isGeometryFlipped)
+    pass->flips--;
+   CGContextRestoreGState(context);
+
+   CGFloat border=MIN(layer.borderWidth,MIN(width,height)/2);
+   if(border>0 && setSoftwareFill(context,layer.borderColor,opacity)){
+    CGPathRef inner=copyRoundedPath(CGRectInset(rect,border,border),MAX(0,radius-border),corners);
+
+    CGContextBeginPath(context);
+    CGContextAddPath(context,shape);
+    CGContextAddPath(context,inner);
+    CGContextEOFillPath(context);
+    CGPathRelease(inner);
+   }
+   CGPathRelease(shape);
+   CGContextRestoreGState(context);
+}
+
+-(void)renderSoftwareInContext:(CGContextRef)context {
+   struct softwarePass pass={context,CACurrentMediaTime(),0,NO,_bounds.size.height,_rootLayer};
+
+   if(_rootLayer!=nil)
+    drawSoftwareLayer(&pass,_rootLayer,1,YES);
+}
+
+@end
+
+@implementation CALayer(CARenderInContext)
+
+-(void)renderInContext:(CGContextRef)context {
+   struct softwarePass pass={context,CACurrentMediaTime(),0,YES,[self bounds].size.height,self};
+
+   if(context!=NULL)
+    drawSoftwareLayer(&pass,self,1,NO);
+}
+
 @end

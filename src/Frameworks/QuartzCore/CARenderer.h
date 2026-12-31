@@ -47,4 +47,7 @@
 
 - (void)endFrame;
 
+// the layer tree drawn by the CPU, for a renderer made without a GL context
+- (void)renderSoftwareInContext:(CGContextRef)context;
+
 @end

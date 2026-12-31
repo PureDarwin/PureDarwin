@@ -18,6 +18,8 @@
     id _delegate;
     BOOL _renderScheduled;
     BOOL _usesES;
+    // no OpenGL here, the CPU draws the layers
+    BOOL _software;
 }
 
 - initWithFrame:(CGRect)rect;
