@@ -17,6 +17,15 @@
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *token);
 
+static BOOL tracing(void) {
+    static int state;
+
+    if (state == 0) {
+        state = getenv("PD_POOL_TRACE") != NULL ? 1 : -1;
+    }
+    return state > 0;
+}
+
 @implementation NSAutoreleasePool
 
 #if ARGON_LIBOBJC2
@@ -34,7 +43,7 @@ extern void objc_autoreleasePoolPop(void *token);
         return nil;
     }
     _token = objc_autoreleasePoolPush();
-    if (getenv("PD_POOL_TRACE") != NULL) {
+    if (tracing()) {
         fprintf(stderr, "pool: PUSH %p (pool %p thread %p)\n", _token,
                 (void *)self, (void *)pthread_self());
         fflush(stderr);
@@ -52,7 +61,7 @@ extern void objc_autoreleasePoolPop(void *token);
 
 - (void)dealloc {
     if (_token != NULL) {
-        if (getenv("PD_POOL_TRACE") != NULL) {
+        if (tracing()) {
             fprintf(stderr, "pool: POP  %p (pool %p thread %p)\n", _token,
                     (void *)self, (void *)pthread_self());
             fflush(stderr);

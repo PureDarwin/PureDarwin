@@ -220,6 +220,22 @@ void SideTable::unlockTwo<DontHaveOld, DoHaveNew>
     lock2->unlock();
 }
 
+// PureDarwin: the pool trace switch, read once: every autorelease and release of a pool asks
+static int8_t pdPoolTraceState;
+
+static __attribute__((noinline, cold)) bool pdPoolTraceRead()
+{
+    bool on = getenv("PD_POOL_TRACE") != NULL;
+    __atomic_store_n(&pdPoolTraceState, on ? 1 : -1, __ATOMIC_RELAXED);
+    return on;
+}
+
+static inline bool pdPoolTrace()
+{
+    int8_t state = __atomic_load_n(&pdPoolTraceState, __ATOMIC_RELAXED);
+    return fastpath(state < 0) ? false : state > 0 ? true : pdPoolTraceRead();
+}
+
 static objc::ExplicitInit<StripedMap<SideTable>> SideTablesMap;
 
 static StripedMap<SideTable>& SideTables() {
@@ -942,7 +958,7 @@ private:
                 /* PureDarwin: pool-drain trace. Prints each object about to be
                  * released so an over-release shows which one faulted; the last
                  * line before the crash names the culprit. */
-                bool pdTrace = (getenv("PD_POOL_TRACE") != NULL);
+                bool pdTrace = pdPoolTrace();
 
                 if (pdTrace) {
                     /* Pointer first, without touching the object: if the entry
@@ -1088,7 +1104,7 @@ private:
 
     static inline id *autoreleaseFast(id obj)
     {
-        if (obj != POOL_BOUNDARY && getenv("PD_POOL_TRACE") != NULL) {
+        if (slowpath(pdPoolTrace()) && obj != POOL_BOUNDARY) {
             Class cls = object_getClass(obj);
             fprintf(stderr, "pool: ADD %p %s\n", (void *)obj,
                     cls ? class_getName(cls) : "?");
