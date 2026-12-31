@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # PDPolyglot for arm64 Darwin programs on x86_64 PureDarwin, translated by the a64x core.
-# The kernel hands an arm64 Mach-O to /usr/libexec/pdpolyglot/runtime when booted
-# with pdpolyglot=1, the runtime maps it with the arm64 dyld and libSystem kept
+# The kernel hands an arm64 Mach-O to /usr/libexec/pdpolyglot/runtime, pdpolyglot=0
+# turns that off. The runtime maps it with the arm64 dyld and libSystem kept
 # under /usr/libexec/pdpolyglot/arm64 and runs them in a64x.
 { stdenv
 , lib
@@ -64,6 +64,16 @@ stdenv.mkDerivation {
       $X86CC -fblocks -o $t-x86_64 tests/$t.c $X86LD
     done
     $X86CC -fno-builtin -o sw_vers-x86_64 $swVersSrc $X86LD
+    # universal files, the arm64e half only stands there: a plain one with the other subtype in its header
+    $X86CC -o slice-x86_64 tests/slice.c $X86LD
+    $A64CC -o slice-arm64 tests/slice.c $A64LD
+    $A64CC -DSLICE='"arm64e"' -o slice-arm64e tests/slice.c $A64LD
+    printf '\002' | dd of=slice-arm64e bs=1 seek=8 conv=notrunc 2> /dev/null
+    lipo=$(ls ${darwinCrossToolchain}/bin/*lipo | head -1)
+    $lipo -create slice-x86_64 slice-arm64 -output universal-x86_64-first
+    $lipo -create slice-arm64 slice-x86_64 -output universal-arm64-first
+    $lipo -create slice-arm64 -output universal-arm64-only
+    $lipo -create slice-arm64e slice-arm64 -output universal-arm64e-first
     ${lib.optionalString (arm64TestLibraries != null && x86TestLibraries != null) ''
       foundation() {
         prog=$1 objc=$2 cf=$3 foundation=$4
@@ -108,7 +118,11 @@ stdenv.mkDerivation {
       install -m 755 $t-arm64 $dir/tests/arm64/$t
       install -m 755 $t-x86_64 $dir/tests/x86_64/$t
     done
-    install -m 755 tests/compare.sh $dir/tests/
+    install -m 755 tests/compare.sh tests/universal.sh $dir/tests/
+    mkdir $dir/tests/universal
+    for t in x86_64-first arm64-first arm64-only arm64e-first; do
+      install -m 755 universal-$t $dir/tests/universal/$t
+    done
     ${lib.optionalString (arm64TestLibraries != null && x86TestLibraries != null) ''
       install -m 755 foundation-arm64 $dir/tests/arm64/foundation
       install -m 755 foundation-x86_64 $dir/tests/x86_64/foundation

@@ -84,7 +84,7 @@ uint64_t SysctlU64(const char* name, uint64_t fallback) {
 
 namespace {
 
-// Finds the guest image in a thin or fat file. Returns its file offset and size.
+// Finds the guest image in a thin or fat file, the plain subtype before arm64e. Returns its file offset and size.
 bool FindGuestSlice(int fd, off_t& off, off_t& size) {
   struct stat st;
   if (fstat(fd, &st) != 0) {
@@ -104,25 +104,35 @@ bool FindGuestSlice(int fd, off_t& off, off_t& size) {
     pread(fd, &fh, sizeof(fh), 0);
     uint32_t n = OSSwapBigToHostInt32(fh.nfat_arch);
     bool is64 = magic == FAT_CIGAM_64;
+    bool found = false;
     for (uint32_t i = 0; i < n && i < 32; i++) {
       if (is64) {
         fat_arch_64 fa;
         pread(fd, &fa, sizeof(fa), sizeof(fh) + i * sizeof(fa));
-        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == Guest->CpuType) {
+        bool plain = (OSSwapBigToHostInt32(fa.cpusubtype) & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == Guest->CpuType && (plain || !found)) {
           off = OSSwapBigToHostInt64(fa.offset);
           size = OSSwapBigToHostInt64(fa.size);
-          return true;
+          found = true;
+          if (plain) {
+            break;
+          }
         }
       } else {
         fat_arch fa;
         pread(fd, &fa, sizeof(fa), sizeof(fh) + i * sizeof(fa));
-        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == Guest->CpuType) {
+        bool plain = (OSSwapBigToHostInt32(fa.cpusubtype) & ~CPU_SUBTYPE_MASK) != CPU_SUBTYPE_ARM64E;
+        if ((cpu_type_t)OSSwapBigToHostInt32(fa.cputype) == Guest->CpuType && (plain || !found)) {
           off = OSSwapBigToHostInt32(fa.offset);
           size = OSSwapBigToHostInt32(fa.size);
-          return true;
+          found = true;
+          if (plain) {
+            break;
+          }
         }
       }
     }
+    return found;
   }
   return false;
 }
