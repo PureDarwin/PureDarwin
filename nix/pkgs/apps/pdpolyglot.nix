@@ -23,9 +23,19 @@
 , x86Libraries ? [ ]
   # x86_64 programs to try the translator with, copied to usr/libexec/pdpolyglot/tests
 , x86TestPrograms ? [ ]
-  # x86_64 toolchain, when given the tests/translated probe is built with it
+  # x86_64 toolchain, when given the test programs in tests/ are built with it, x86_64 in
+  # tests/ and arm64 in tests/arm64 to compare with
 , x86Toolchain ? null
 , nativeLdForX86 ? nativeLd
+  # x86_64 frameworks for the guest root: their System/Library/Frameworks and usr/lib dylibs
+, x86Frameworks ? [ ]
+  # Foundation, CoreFoundation and libobjc of each architecture, for the Foundation test tool
+, x86Foundation ? null
+, x86CoreFoundation ? null
+, x86Objc ? null
+, arm64Foundation ? null
+, arm64CoreFoundation ? null
+, arm64Objc ? null
 }:
 
 let
@@ -109,12 +119,47 @@ EOF
     ${lib.concatMapStringsSep "\n" (p: ''
       cp -P ${p}/usr/lib/*.dylib $dir/x86_64/usr/lib/
     '') x86Libraries}
+    ${lib.concatMapStringsSep "\n" (p: ''
+      if [ -d ${p}/System/Library/Frameworks ]; then
+        mkdir -p $dir/x86_64/System/Library/Frameworks
+        cp -a --no-preserve=mode ${p}/System/Library/Frameworks/. $dir/x86_64/System/Library/Frameworks/
+      fi
+      if [ -d ${p}/usr/lib ]; then
+        cp -P ${p}/usr/lib/*.dylib $dir/x86_64/usr/lib/
+      fi
+    '') x86Frameworks}
+    # libSystem answers for these names, as it does on a native system
+    for name in libm.dylib libpthread.dylib libc.dylib libdl.dylib; do
+      [ -e $dir/x86_64/usr/lib/$name ] || ln -s libSystem.B.dylib $dir/x86_64/usr/lib/$name
+    done
     ${lib.optionalString (x86Toolchain != null) ''
-      mkdir -p $dir/tests
-      ${x86Toolchain}/bin/x86_64-apple-darwin20.4-clang -isysroot $DARWIN_SDK_ROOT -I${x86LibSystem}/usr/include \
-        -fuse-ld=${nativeLdForX86}/bin/ld -nostdlib -L${x86LibSystem}/usr/lib \
-        -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${x86LibSystem}/usr/lib/system/libdyld.dylib \
-        -Wl,-platform_version,macos,26.5,26.5 -lSystem -O2 -o $dir/tests/translated $pdpolyglotSrc/tests/translated.c
+      mkdir -p $dir/tests/arm64
+      x86cc() {
+        ${x86Toolchain}/bin/x86_64-apple-darwin20.4-clang -isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -I${x86LibSystem}/usr/include \
+          -fuse-ld=${nativeLdForX86}/bin/ld -nostdlib -L${x86LibSystem}/usr/lib \
+          -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${x86LibSystem}/usr/lib/system/libdyld.dylib \
+          -Wl,-platform_version,macos,26.5,26.5 -O2 -fblocks "$@" -lSystem
+      }
+      armcc() {
+        $CC -isysroot $DARWIN_SDK_ROOT -mmacosx-version-min=26.5 -I${libSystem}/usr/include \
+          -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
+          -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
+          -Wl,-platform_version,macos,26.5,26.5 -O2 -fblocks "$@" -lSystem
+      }
+      for t in translated threads dispatch signals; do
+        x86cc -o $dir/tests/$t $pdpolyglotSrc/tests/$t.c
+        armcc -o $dir/tests/arm64/$t $pdpolyglotSrc/tests/$t.c
+      done
+      ${lib.optionalString (x86Foundation != null) ''
+        x86cc -w -x objective-c -fno-objc-arc -I${x86Objc}/usr/include -I${x86CoreFoundation}/include -I${x86Foundation}/usr/include \
+          -L${x86Objc}/usr/lib -L${x86CoreFoundation}/usr/lib -L${x86Foundation}/usr/lib \
+          -o $dir/tests/foundation $pdpolyglotSrc/tests/foundation.m -lFoundation -lCoreFoundation -lobjc
+      ''}
+      ${lib.optionalString (arm64Foundation != null) ''
+        armcc -w -x objective-c -fno-objc-arc -I${arm64Objc}/usr/include -I${arm64CoreFoundation}/include -I${arm64Foundation}/usr/include \
+          -L${arm64Objc}/usr/lib -L${arm64CoreFoundation}/usr/lib -L${arm64Foundation}/usr/lib \
+          -o $dir/tests/arm64/foundation $pdpolyglotSrc/tests/foundation.m -lFoundation -lCoreFoundation -lobjc
+      ''}
     ''}
     ${lib.concatMapStringsSep "\n" (p: ''
       mkdir -p $dir/tests

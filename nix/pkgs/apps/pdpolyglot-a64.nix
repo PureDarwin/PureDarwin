@@ -1,5 +1,5 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-# PDPolyglot for arm64 Darwin programs on x86_64 PureDarwin, interpreted by the a64x core.
+# PDPolyglot for arm64 Darwin programs on x86_64 PureDarwin, translated by the a64x core.
 # The kernel hands an arm64 Mach-O to /usr/libexec/pdpolyglot/runtime when booted
 # with pdpolyglot=1, the runtime maps it with the arm64 dyld and libSystem kept
 # under /usr/libexec/pdpolyglot/arm64 and runs them in a64x.
@@ -18,6 +18,9 @@
 , arm64LibSystem
   # arm64 libraries and frameworks outside libSystem, their dylibs and frameworks join the root
 , arm64Libraries ? [ ]
+  # what the Foundation test builds against, { objc, corefoundation, foundation } for each side
+, arm64TestLibraries ? null
+, x86TestLibraries ? null
   # arm64 programs to try the translator with, copied to usr/libexec/pdpolyglot/tests/arm64
 , arm64TestPrograms ? [ ]
   # the same programs built for x86_64, to compare against, copied to usr/libexec/pdpolyglot/tests/x86_64
@@ -53,10 +56,24 @@ stdenv.mkDerivation {
     $A64CC -o hello-arm64 tests/hello.c $A64LD
     $A64CC -o translated-arm64 tests/translated.c $A64LD
     $A64CC -fno-builtin -o sw_vers-arm64 $swVersSrc $A64LD
-    ${darwinCrossToolchain}/bin/${targetTriple}-clang -isysroot $DARWIN_SDK_ROOT -I${libSystem}/usr/include -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2 -fno-builtin \
-      -o sw_vers-x86_64 $swVersSrc -fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib \
-      -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld \
-      -Wl,-platform_version,macos,26.5,26.5 -lSystem
+    X86CC="$CC -isysroot $DARWIN_SDK_ROOT -I${libSystem}/usr/include -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2"
+    X86LD="-fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -lSystem"
+    # the same source for both, their output must match
+    for t in threads dispatch signals crash; do
+      $A64CC -fblocks -o $t-arm64 tests/$t.c $A64LD
+      $X86CC -fblocks -o $t-x86_64 tests/$t.c $X86LD
+    done
+    $X86CC -fno-builtin -o sw_vers-x86_64 $swVersSrc $X86LD
+    ${lib.optionalString (arm64TestLibraries != null && x86TestLibraries != null) ''
+      foundation() {
+        prog=$1 objc=$2 cf=$3 foundation=$4
+        shift 4
+        "$@" -w -x objective-c -fblocks -fno-objc-arc -I$objc/usr/include -I$cf/include -I$foundation/usr/include \
+          -L$objc/usr/lib -L$cf/usr/lib -L$foundation/usr/lib -o $prog tests/foundation.m -lFoundation -lCoreFoundation -lobjc
+      }
+      foundation foundation-arm64 ${arm64TestLibraries.objc} ${arm64TestLibraries.corefoundation} ${arm64TestLibraries.foundation} $A64CC $A64LD
+      foundation foundation-x86_64 ${x86TestLibraries.objc} ${x86TestLibraries.corefoundation} ${x86TestLibraries.foundation} $X86CC $X86LD
+    ''}
     runHook postBuild
   '';
 
@@ -87,6 +104,15 @@ stdenv.mkDerivation {
     install -m 755 hello-arm64 translated-arm64 $dir/tests/arm64/
     install -m 755 sw_vers-arm64 $dir/tests/arm64/sw_vers
     install -m 755 sw_vers-x86_64 $dir/tests/x86_64/sw_vers
+    for t in threads dispatch signals crash; do
+      install -m 755 $t-arm64 $dir/tests/arm64/$t
+      install -m 755 $t-x86_64 $dir/tests/x86_64/$t
+    done
+    install -m 755 tests/compare.sh $dir/tests/
+    ${lib.optionalString (arm64TestLibraries != null && x86TestLibraries != null) ''
+      install -m 755 foundation-arm64 $dir/tests/arm64/foundation
+      install -m 755 foundation-x86_64 $dir/tests/x86_64/foundation
+    ''}
     ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/arm64/") arm64TestPrograms}
     ${lib.concatMapStringsSep "\n" (p: "cp ${p} $dir/tests/x86_64/") x86TestPrograms}
     chmod -R u+w $out
@@ -97,7 +123,7 @@ stdenv.mkDerivation {
   dontStrip = true;
 
   meta = with lib; {
-    description = "arm64 Darwin binaries on x86_64 PureDarwin through the a64x interpreter";
+    description = "arm64 Darwin binaries on x86_64 PureDarwin through a64x";
     platforms = platforms.unix;
   };
 }

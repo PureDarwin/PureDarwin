@@ -97,6 +97,7 @@ let
   # Image contents (see nix/image-contents.nix).
   imageContents = import ../image-contents.nix {
     pd = pd.x86_64;
+    pdArm64 = arm64.pdArm64;
     inherit
       kcGpuBuild gpuDefaultPackages;
     tegra210Dtb = dtbTegra210P2371_2180;

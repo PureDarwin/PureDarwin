@@ -109,6 +109,8 @@
 , xxdBuild
 , asmjitTestArm64Build
 , pdpolyglotArm64Build ? null
+# the arm64 PureDarwin package set, for native builds to compare translated ones with
+, pdArm64 ? null
 , zshArm64Build
 , pdadbdArm64Build ? null
 # the drm drivers (amdgpu, i915) in the aux KC by default with their firmware, the GOP
@@ -1110,7 +1112,19 @@ let
       # the minimal image with PDPolyglot, booted with pdpolyglot=1 so x86_64 programs run translated
       imageArm64VirtPdpolyglotBuild = imageArm64VirtMinimalBuild.override {
         extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build
-          (pdpolyglotArm64Build.override { x86TestPrograms = [ "${pd.toybox}/bin/toybox" ]; x86Toolchain = darwinCrossToolchain; }) ];
+          (pdpolyglotArm64Build.override {
+            x86TestPrograms = [ "${pd.toybox}/bin/toybox" "${pd.plutil}/usr/bin/plutil" "${pd.xz}/bin/xz" ];
+            x86Toolchain = darwinCrossToolchain;
+            x86Frameworks = [ pd.foundation pd.corefoundation pd.icu ];
+            x86Foundation = pd.foundation;
+            x86CoreFoundation = pd.corefoundation;
+            x86Objc = pd.libobjc;
+            arm64Foundation = pdArm64.foundation;
+            arm64CoreFoundation = pdArm64.corefoundation;
+            arm64Objc = pdArm64.libobjc;
+          })
+          # the same tools built for arm64, to compare with
+          pdArm64.foundation pdArm64.corefoundation pdArm64.icu pdArm64.plutil pdArm64.xz ];
         imageFileName = "puredarwin-arm64-virt-pdpolyglot.img";
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1 pdpolyglot=1";
       };
