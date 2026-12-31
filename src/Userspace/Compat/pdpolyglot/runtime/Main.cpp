@@ -85,52 +85,6 @@ FEXCore::HostFeatures FetchHostFeatures() {
   return F;
 }
 
-FEXCore::Core::InternalThreadState* MainThread;
-
-// Verbose runs report where the runtime itself faulted, relative to its load address
-void FaultReporter(int sig, siginfo_t* info, void* ctx) {
-  auto* uc = static_cast<ucontext_t*>(ctx);
-  uint64_t pc = uc->uc_mcontext->__ss.__pc;
-  uint64_t lr = uc->uc_mcontext->__ss.__lr;
-  uint64_t base = reinterpret_cast<uint64_t>(&FaultReporter);
-  char buf[256];
-  int n = snprintf(buf, sizeof(buf), "pdpolyglot: signal %d at pc 0x%llx (FaultReporter%+lld) lr 0x%llx (FaultReporter%+lld) addr 0x%llx\n", sig,
-                   (unsigned long long)pc, (unsigned long long)(pc - base), (unsigned long long)lr, (unsigned long long)(lr - base),
-                   (unsigned long long)info->si_addr);
-  write(2, buf, n);
-  for (int r = 0; r < 29; r += 4) {
-    n = snprintf(buf, sizeof(buf), "pdpolyglot:  x%d 0x%llx x%d 0x%llx x%d 0x%llx x%d 0x%llx\n", r, (unsigned long long)uc->uc_mcontext->__ss.__x[r],
-                 r + 1, (unsigned long long)(r + 1 < 29 ? uc->uc_mcontext->__ss.__x[r + 1] : 0), r + 2,
-                 (unsigned long long)(r + 2 < 29 ? uc->uc_mcontext->__ss.__x[r + 2] : 0), r + 3,
-                 (unsigned long long)(r + 3 < 29 ? uc->uc_mcontext->__ss.__x[r + 3] : 0));
-    write(2, buf, n);
-  }
-  {
-    auto* code = reinterpret_cast<const uint32_t*>(pc);
-    n = snprintf(buf, sizeof(buf), "pdpolyglot:  code %08x %08x %08x %08x [%08x] %08x %08x\n", code[-4], code[-3], code[-2], code[-1], code[0],
-                 code[1], code[2]);
-    write(2, buf, n);
-  }
-  if (MainThread) {
-    auto& S = MainThread->CurrentFrame->State;
-    n = snprintf(buf, sizeof(buf), "pdpolyglot: guest rip 0x%llx rax 0x%llx rdi 0x%llx rsi 0x%llx rsp 0x%llx gs 0x%llx\n", (unsigned long long)S.rip,
-                 (unsigned long long)S.gregs[0], (unsigned long long)S.gregs[7], (unsigned long long)S.gregs[6], (unsigned long long)S.gregs[4],
-                 (unsigned long long)S.gs_cached);
-    write(2, buf, n);
-  }
-  _exit(128 + sig);
-}
-
-void InstallFaultReporter() {
-  struct sigaction sa {};
-  sa.sa_sigaction = FaultReporter;
-  sa.sa_flags = SA_SIGINFO;
-  sigaction(SIGSEGV, &sa, nullptr);
-  sigaction(SIGBUS, &sa, nullptr);
-  sigaction(SIGILL, &sa, nullptr);
-  sigaction(SIGTRAP, &sa, nullptr);
-}
-
 void MsgHandler(LogMan::DebugLevels Level, const char* Message) {
   if (Level > LogMan::INFO && !Verbose) {
     return;
@@ -220,9 +174,6 @@ int main(int argc, char** argv, char** envp, char** apple) {
   Guest = &X86Guest;
   const char* verbose = getenv("PDPOLYGLOT_VERBOSE");
   Verbose = verbose && *verbose && *verbose != '0';
-  if (Verbose) {
-    InstallFaultReporter();
-  }
 
   if (argc < 2) {
     fprintf(stderr, "usage: %s <x86_64 program> [args...]\n", argv[0]);
@@ -244,13 +195,12 @@ int main(int argc, char** argv, char** envp, char** apple) {
   FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
   FEXCore::Config::Set(FEXCore::Config::CONFIG_INTERPRETER_INSTALLED, "0");
   FEXCore::Config::Set(FEXCore::Config::CONFIG_APP_FILENAME, program);
-  // x86 memory ordering costs barriers or LRCPC loads that fault when unaligned, and FEXCore
-  // rewrites those from its fault handler, which phase 1 does not have yet. Guests run on
-  // one thread so far, where ordering is moot: TSO emulation stays off unless PDPOLYGLOT_TSO=1
+  // x86 memory ordering, which threaded guests rely on: ordered loads and stores, with
+  // unaligned ones rewritten from the SIGBUS handler. PDPOLYGLOT_TSO=0 turns it off.
   {
     const char* tso = getenv("PDPOLYGLOT_TSO");
-    const bool on = tso && *tso == '1';
-    FEXCore::Config::Set(FEXCore::Config::CONFIG_TSOENABLED, on ? "1" : "0");
+    const bool off = tso && *tso == '0';
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_TSOENABLED, off ? "0" : "1");
   }
   // rdtsc reads the raw counter, which the x86_64 commpage describes
   FEXCore::Config::Set(FEXCore::Config::CONFIG_SMALLTSCSCALE, "0");
@@ -281,13 +231,22 @@ int main(int argc, char** argv, char** envp, char** apple) {
     args.emplace_back(argv[i]);
   }
   std::vector<std::string> appleArgs = GuestAppleStrings(program, apple);
-  uint64_t sp = BuildStack(AllocateStack(), mainImage.Header, args, envp, appleArgs);
+  // libpthread learns the main thread's stack from the kernel, so describe the guest's:
+  // its top and size, then the allocation
+  GuestStack stack = AllocateStack();
+  {
+    char value[128];
+    snprintf(value, sizeof(value), "main_stack=0x%llx,0x%llx,0x%llx,0x%llx", (unsigned long long)(stack.Lo + stack.Size),
+             (unsigned long long)stack.Size, (unsigned long long)stack.Lo, (unsigned long long)stack.Size);
+    appleArgs.emplace_back(value);
+  }
+  uint64_t sp = BuildStack(stack, mainImage.Header, args, envp, appleArgs);
 
   Log("starting FEXCore");
   auto HostFeatures = FetchHostFeatures();
-  auto Context = FEXCore::Context::Context::CreateNewContext(HostFeatures);
-  CTX = Context.get();
-  DelegatorStub Delegator;
+  // Both outlive main: other guest threads keep running when the main thread exits
+  CTX = FEXCore::Context::Context::CreateNewContext(HostFeatures).release();
+  static DelegatorStub Delegator;
   auto* Syscalls = CreateSyscallHandler();
   CTX->SetSignalDelegator(&Delegator);
   CTX->SetSyscallHandler(Syscalls);
@@ -295,44 +254,16 @@ int main(int argc, char** argv, char** envp, char** apple) {
     Die("FEXCore failed to initialise");
   }
 
-  auto* Thread = CTX->CreateThread(dyld.Entry, sp);
-  MainThread = Thread;
-
-  // FEXCore's call-return prediction stack, with a guard page on each side. Phase 1 has
-  // no fault handler to rewind it on imbalance, so it starts a quarter of the way up.
-  {
-    constexpr size_t Size = FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE;
-    constexpr size_t Guard = FEXCore::Utils::FEX_PAGE_SIZE;
-    void* alloc = mmap(nullptr, Size + 2 * Guard, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (alloc == MAP_FAILED) {
-      Die("cannot allocate the call-return stack");
-    }
-    auto base = reinterpret_cast<uint8_t*>(alloc) + Guard;
-    mprotect(base, Size, PROT_READ | PROT_WRITE);
-    Thread->CallRetStackBase = base;
-    Thread->CurrentFrame->State.callret_sp = reinterpret_cast<uint64_t>(base) + Size / 4;
-  }
-
-  // FEXCore decodes through the code segment descriptor: a flat 64-bit user CS
-  // at the x86_64 kernel's selector, 0x2b (GDT index 5, RPL 3)
-  {
-    auto* GDT = new FEXCore::Core::CPUState::gdt_segment[32]();
-    auto& CS = GDT[5];
-    FEXCore::Core::CPUState::SetGDTBase(&CS, 0);
-    FEXCore::Core::CPUState::SetGDTLimit(&CS, 0xF'FFFFU);
-    CS.L = 1;
-    CS.D = 0;
-    CS.P = 1;
-    CS.S = 1;
-    CS.DPL = 3;
-    auto& State = Thread->CurrentFrame->State;
-    State.segment_arrays[FEXCore::Core::CPUState::SEGMENT_ARRAY_INDEX_GDT] = GDT;
-    State.segment_arrays[FEXCore::Core::CPUState::SEGMENT_ARRAY_INDEX_LDT] = GDT;
-    State.cs_idx = (5 << 3) | 3;
-    State.cs_cached = 0;
-  }
+  InitFexCpu(&Delegator);
+  InitThreads();
+  InitSignals();
+  GuestThread* mainThread = AdoptCurrentThread();
+  GuestThreadStart start {};
+  start.Pc = dyld.Entry;
+  start.Sp = sp;
   Log("starting dyld at 0x%llx, rsp 0x%llx", (unsigned long long)dyld.Entry, (unsigned long long)sp);
-  CTX->ExecuteThread(Thread);
-  // The guest leaves through exit(); getting here means the core stopped on its own
-  Die("guest stopped at rip 0x%llx", (unsigned long long)Thread->CurrentFrame->State.rip);
+  Cpu()->Run(mainThread, start);
+  // The main thread called pthread_exit: the process lives on while other threads run
+  Log("main thread exited");
+  pthread_exit(nullptr);
 }
