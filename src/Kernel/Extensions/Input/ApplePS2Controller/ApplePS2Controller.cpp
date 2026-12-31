@@ -903,6 +903,7 @@ UInt8 ApplePS2Controller::readDataPort(PS2DeviceType deviceType)
   UInt8  readByte;
   UInt8  status = 0;
   UInt32 timeoutCounter = 10000;    // (timeoutCounter * kDataDelay = 70 ms)
+  int    otherBytes = 0;
 
   while (1)
   {
@@ -976,6 +977,10 @@ UInt8 ApplePS2Controller::readDataPort(PS2DeviceType deviceType)
 
     dispatchDriverInterrupt((deviceType==kDT_Keyboard)?kDT_Mouse:kDT_Keyboard,
                             readByte);
+
+    // a port with no real 8042 behind it can offer the other device's data forever
+    if (++otherBytes >= kInterruptDrainLimit)
+      timeoutCounter = 0;
   } // while (forever)
 }
 
@@ -1021,6 +1026,7 @@ UInt8 ApplePS2Controller::readDataPort(PS2DeviceType deviceType,
   bool   requestedStream;
   UInt8  status = 0;
   UInt32 timeoutCounter = 10000;    // (timeoutCounter * kDataDelay = 70 ms)
+  int    otherBytes = 0;
 
   while (1)
   {
@@ -1149,6 +1155,10 @@ skipForwardToY:
 
       dispatchDriverInterrupt((deviceType==kDT_Keyboard)?kDT_Mouse:kDT_Keyboard,
                               readByte);
+
+      // a port with no real 8042 behind it can offer the other device's data forever
+      if (++otherBytes >= kInterruptDrainLimit)
+        timeoutCounter = 0;
     }
   } // while (forever)
 }
