@@ -63,7 +63,7 @@ stdenv.mkDerivation {
     X86CC="$CC -isysroot $DARWIN_SDK_ROOT -I${libSystem}/usr/include -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2"
     X86LD="-fuse-ld=${nativeLd}/bin/ld -nostdlib -L${libSystem}/usr/lib -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib -Wl,-dylinker_install_name,/usr/lib/dyld -Wl,-platform_version,macos,26.5,26.5 -lSystem"
     # the same source for both, their output must match
-    for t in threads dispatch signals crash; do
+    for t in threads dispatch idle signals crash; do
       $A64CC -fblocks -o $t-arm64 tests/$t.c $A64LD
       $X86CC -fblocks -o $t-x86_64 tests/$t.c $X86LD
     done
@@ -150,7 +150,7 @@ stdenv.mkDerivation {
     install -m 755 hello-arm64 translated-arm64 $dir/tests/arm64/
     install -m 755 sw_vers-arm64 $dir/tests/arm64/sw_vers
     install -m 755 sw_vers-x86_64 $dir/tests/x86_64/sw_vers
-    for t in threads dispatch signals crash; do
+    for t in threads dispatch idle signals crash; do
       install -m 755 $t-arm64 $dir/tests/arm64/$t
       install -m 755 $t-x86_64 $dir/tests/x86_64/$t
     done

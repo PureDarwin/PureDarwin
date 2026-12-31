@@ -62,6 +62,8 @@ constexpr uint32_t WQOPS_QUEUE_NEWSPISUPP = 0x010;
 constexpr uint32_t WQOPS_THREAD_KEVENT_RETURN = 0x040;
 constexpr uint32_t WQOPS_THREAD_WORKLOOP_RETURN = 0x100;
 constexpr uint32_t WQOPS_SETUP_DISPATCH = 0x400;
+// the event count that tells start_wqthread to exit the thread
+constexpr int WORKQ_EXIT_THREAD_NKEVENT = -1;
 constexpr uint32_t WQ_FLAG_THREAD_PRIO_SCHED = 0x00008000;
 constexpr uint32_t WQ_FLAG_THREAD_PRIO_QOS = 0x00004000;
 constexpr uint32_t WQ_FLAG_THREAD_PRIO_MASK = 0x00000fff;
@@ -130,9 +132,21 @@ void FreeThread(GuestThread* t) {
   delete t;
 }
 
-// A host thread that ends while it still owns a guest thread: workqueue threads the host retires
+void RunWorkqueue(uint32_t flags, uint64_t keventList, int keventCount);
+pthread_priority_t HostThreadPriority();
+uint32_t PriorityFlags(pthread_priority_t pp);
+
+// A host thread that ends while it still owns a guest thread: workqueue threads the host retires.
+// The guest's libpthread has the thread on its list, so the guest exits it first, the way the kernel has
+// an idle workqueue thread do it
 void ThreadKeyDestructor(void* p) {
-  FreeThread(static_cast<GuestThread*>(p));
+  auto* t = static_cast<GuestThread*>(p);
+  if (t->Workqueue && t->WorkqueueStarted) {
+    pthread_setspecific(ThreadKey, t);
+    RunWorkqueue(PriorityFlags(HostThreadPriority()), 0, WORKQ_EXIT_THREAD_NKEVENT);
+    pthread_setspecific(ThreadKey, nullptr);
+  }
+  FreeThread(t);
 }
 
 uint64_t PageRound(uint64_t v) {
@@ -258,6 +272,9 @@ void RunWorkqueue(uint32_t flags, uint64_t keventList, int keventCount) {
     t->WqAlloc = reinterpret_cast<uint64_t>(r);
     t->WqAllocSize = size;
     t->WqSelf = t->WqAlloc + guard + WqStackSize;
+  }
+  if (t->Port == MACH_PORT_NULL) {
+    t->Port = mach_thread_self();
   }
   if (t->WorkqueueStarted) {
     flags |= WQ_FLAG_THREAD_REUSE;
@@ -525,7 +542,11 @@ CallResult BsdthreadCreate(uint64_t* args) {
 CallResult BsdthreadTerminate(uint64_t* args) {
   // bsdthread_terminate(stackaddr, freesize, kthport, joinsem)
   GuestThread* t = CurrentThread();
-  if (args[0] && args[1]) {
+  if (t && t->WqAlloc) {
+    // the runtime's own allocation, given back once and whole
+    munmap(reinterpret_cast<void*>(t->WqAlloc), t->WqAllocSize);
+    t->WqAlloc = 0;
+  } else if (args[0] && args[1]) {
     if (t == MainThread) {
       // the main thread's stack holds argv and the environment other threads still read
       madvise(reinterpret_cast<void*>(args[0]), args[1], MADV_FREE_REUSABLE);
@@ -546,6 +567,7 @@ CallResult BsdthreadTerminate(uint64_t* args) {
   if (t->Workqueue) {
     // the guest let go of this workqueue thread, the next callback sets it up afresh
     t->WorkqueueStarted = false;
+    t->Port = MACH_PORT_NULL;
   }
   TheCpu->Leave(t);
 }

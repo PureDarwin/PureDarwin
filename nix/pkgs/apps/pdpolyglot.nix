@@ -146,7 +146,7 @@ EOF
           -Wl,-dylib_file,/usr/lib/system/libdyld.dylib:${libSystem}/usr/lib/system/libdyld.dylib \
           -Wl,-platform_version,macos,26.5,26.5 -O2 -fblocks "$@" -lSystem
       }
-      for t in translated threads dispatch signals; do
+      for t in translated threads dispatch idle signals; do
         x86cc -o $dir/tests/$t $pdpolyglotSrc/tests/$t.c
         armcc -o $dir/tests/arm64/$t $pdpolyglotSrc/tests/$t.c
       done
