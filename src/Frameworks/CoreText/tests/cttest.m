@@ -45,6 +45,23 @@ static void dumpLine(const char *label, CTLineRef line) {
     }
 }
 
+// is any face of this file still offered
+static bool offersFile(NSString *path) {
+    CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes(NULL);
+    CFArrayRef all = CTFontDescriptorCreateMatchingFontDescriptors(query, NULL);
+    bool found = false;
+
+    for (CFIndex i = 0; all && i < CFArrayGetCount(all) && !found; i++) {
+        NSURL *url = (NSURL *)CTFontDescriptorCopyAttribute(CFArrayGetValueAtIndex(all, i), kCTFontURLAttribute);
+
+        found = [[url path] isEqualToString:path];
+        [url release];
+    }
+    if (all) CFRelease(all);
+    CFRelease(query);
+    return found;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         // CTTEST_FONTS registers a directory of fonts first, to compare with the same faces elsewhere
@@ -65,6 +82,18 @@ int main(int argc, char **argv) {
         CHECK(families && CFArrayGetCount(families) > 0, "font families: %ld", families ? (long)CFArrayGetCount(families) : 0L);
         for (CFIndex i = 0; families && i < CFArrayGetCount(families) && i < 12; i++)
             printf("     %s\n", [(NSString *)CFArrayGetValueAtIndex(families, i) UTF8String]);
+
+        // a font from a folder that fontconfig also scans by itself went away from only one of its two lists
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Fonts"];
+
+        for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:NULL]) {
+            NSString *path = [dir stringByAppendingPathComponent:n];
+            CFURLRef url = (CFURLRef)[NSURL fileURLWithPath:path];
+
+            if (!offersFile(path)) continue;
+            CHECK(CTFontManagerUnregisterFontsForURL(url, kCTFontManagerScopeProcess, NULL) && !offersFile(path), "unregister %s", [n UTF8String]);
+            CHECK(CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, NULL) && offersFile(path), "register %s again", [n UTF8String]);
+        }
 
         const char *fontName = getenv("CTTEST_FONT");
         CTFontRef font = CTFontCreateWithName(fontName ? (CFStringRef)[NSString stringWithUTF8String:fontName] : CFSTR("Helvetica"), 24, NULL);

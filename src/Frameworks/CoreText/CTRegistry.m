@@ -604,34 +604,30 @@ static bool CTRegistryAddFileUnlocked(const char *path) {
 }
 
 static bool CTRegistryRemoveFileUnlocked(const char *path) {
-    // fontconfig can't drop one application font, so rebuild the set without it
-    FcFontSet *app = FcConfigGetFonts(config(), FcSetApplication);
+    // a font folder can be in fontconfig's own configuration and among the application fonts, so both sets go
+    // through. fontconfig can't drop one font, but the sets are plain arrays of patterns the caller may change
+    const FcSetName names[] = { FcSetSystem, FcSetApplication };
     bool found = false;
-    FcStrSet *keep = FcStrSetCreate();
 
-    if (app != NULL) {
-        for (int i = 0; i < app->nfont; i++) {
+    for (int s = 0; s < 2; s++) {
+        FcFontSet *set = FcConfigGetFonts(config(), names[s]);
+        int kept = 0;
+
+        for (int i = 0; set != NULL && i < set->nfont; i++) {
             FcChar8 *file = NULL;
 
-            if (FcPatternGetString(app->fonts[i], FC_FILE, 0, &file) != FcResultMatch)
-                continue;
-            if (strcmp((const char *)file, path) == 0)
+            if (FcPatternGetString(set->fonts[i], FC_FILE, 0, &file) == FcResultMatch && strcmp((const char *)file, path) == 0) {
+                FcPatternDestroy(set->fonts[i]);
                 found = true;
-            else
-                FcStrSetAdd(keep, file);
+            } else {
+                set->fonts[kept++] = set->fonts[i];
+            }
         }
+        if (set != NULL)
+            set->nfont = kept;
     }
-    if (found) {
-        FcStrList *list = FcStrListCreate(keep);
-        FcChar8 *file;
-
-        FcConfigAppFontClear(config());
-        while ((file = FcStrListNext(list)) != NULL)
-            addAppFont(config(), (const char *)file);
-        FcStrListDone(list);
+    if (found)
         CTRegistryInvalidateUnlocked();
-    }
-    FcStrSetDestroy(keep);
     return found;
 }
 
