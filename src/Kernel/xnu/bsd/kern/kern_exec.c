@@ -738,7 +738,7 @@ exec_shell_imgact(struct image_params *imgp)
 
 #if defined(__arm64__) || defined(__x86_64__)
 /*
- * PureDarwin PDPolyglot: with the pdpolyglot=1 boot-arg, a Mach-O for the other
+ * PureDarwin PDPolyglot: unless the boot-arg pdpolyglot=0 turns it off, a Mach-O for the other
  * architecture (x86_64 on arm64 kernels, arm64 on x86_64 kernels) that no host
  * slice can stand in for is run by the translator, the way a "#!" script is run
  * by its interpreter: argv becomes [runtime, path, argv[1..]].
@@ -753,13 +753,47 @@ exec_shell_imgact(struct image_params *imgp)
 static int pdpolyglot_enabled = -1;
 
 static bool
-pdpolyglot_redirect(struct image_params *imgp)
+pdpolyglot_on(void)
 {
 	if (pdpolyglot_enabled < 0) {
-		int arg = 0;
-		pdpolyglot_enabled = (PE_parse_boot_argn("pdpolyglot", &arg, sizeof(arg)) && arg != 0) ? 1 : 0;
+		int arg = 1;
+		pdpolyglot_enabled = (PE_parse_boot_argn("pdpolyglot", &arg, sizeof(arg)) && arg == 0) ? 0 : 1;
 	}
-	if (!pdpolyglot_enabled ||
+	return pdpolyglot_enabled != 0;
+}
+
+/* a fat file without a slice for this machine: the translated architecture's, plain arm64 before arm64e */
+static bool
+pdpolyglot_fat_arch(struct fat_header *header, struct fat_arch *out)
+{
+	struct fat_arch *arch = (struct fat_arch *)(header + 1);
+	size_t count = OSSwapBigToHostInt32(header->nfat_arch);
+	bool found = false;
+
+	if (!pdpolyglot_on() || count > (PAGE_SIZE - sizeof(*header)) / sizeof(*arch)) {
+		return false;
+	}
+	for (size_t i = 0; i < count; i++) {
+		cpu_subtype_t subtype = OSSwapBigToHostInt32(arch[i].cpusubtype);
+
+		if (OSSwapBigToHostInt32(arch[i].cputype) != PDPOLYGLOT_GUEST_CPUTYPE ||
+		    (found && (subtype & ~CPU_SUBTYPE_MASK) != 0)) {
+			continue;
+		}
+		out->cputype = PDPOLYGLOT_GUEST_CPUTYPE;
+		out->cpusubtype = subtype;
+		out->offset = OSSwapBigToHostInt32(arch[i].offset);
+		out->size = OSSwapBigToHostInt32(arch[i].size);
+		out->align = OSSwapBigToHostInt32(arch[i].align);
+		found = true;
+	}
+	return found;
+}
+
+static bool
+pdpolyglot_redirect(struct image_params *imgp)
+{
+	if (!pdpolyglot_on() ||
 	    imgp->ip_origcputype != PDPOLYGLOT_GUEST_CPUTYPE ||
 	    (imgp->ip_flags & IMGPF_INTERPRET) != 0) {
 		return false;
@@ -881,6 +915,12 @@ regular_grading:
 	    imgp,
 	    &fat_arch,
 	    (p->p_flag & P_AFFINITY) != 0);
+#if defined(__arm64__) || defined(__x86_64__)
+	/* only when no native slice is there, a universal file never runs translated */
+	if (lret == LOAD_BADARCH && pdpolyglot_fat_arch(fat_header, &fat_arch)) {
+		lret = LOAD_SUCCESS;
+	}
+#endif /* __arm64__ || __x86_64__ */
 	if (lret != LOAD_SUCCESS) {
 		error = load_return_to_errno(lret);
 		goto bad;
@@ -3052,6 +3092,10 @@ again:
 	if (error) {
 		if (error == ERESTART) {
 			error = EINTR;
+		}
+		/* no translator installed: the file has the wrong architecture, it is not missing */
+		if (error == ENOENT && (imgp->ip_flags & IMGPF_PDPOLYGLOT)) {
+			error = EBADARCH;
 		}
 		goto bad_notrans;
 	}

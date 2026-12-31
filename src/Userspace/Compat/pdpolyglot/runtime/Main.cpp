@@ -1,6 +1,6 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
-// PDPolyglot runtime: the kernel runs this for an x86_64 Mach-O when booted with
-// pdpolyglot=1, as /usr/libexec/pdpolyglot/runtime <path> <argv[1]>...
+// PDPolyglot runtime: the kernel runs this for an x86_64 Mach-O unless booted with
+// pdpolyglot=0, as /usr/libexec/pdpolyglot/runtime <path> <argv[1]>...
 // It maps the program and the x86_64 dyld, builds the x86_64 commpage and the
 // initial stack the x86_64 kernel would have, and runs dyld's entry in FEXCore.
 

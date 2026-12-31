@@ -316,7 +316,7 @@ let
     mesa = mesaArm64Build;
     inherit (pkgs) gtk-layer-shell xorgproto;
   };
-  # x86_64 programs through FEXCore, the runtime the kernel starts under pdpolyglot=1
+  # x86_64 programs through FEXCore, the runtime the kernel starts
   # x86_64 Linux ELFs on arm64 PureDarwin through FEXCore + elftrans syscall translation
   elftransX86Arm64Build = mkArm64Build ./pkgs/apple/elftrans-x86.nix {
     fexSrc = fexWow64Build.src;

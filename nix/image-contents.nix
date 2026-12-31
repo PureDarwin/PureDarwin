@@ -1112,7 +1112,7 @@ let
         # the one that really boots from a ramdisk.
         bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1";
       };
-      # the minimal image with PDPolyglot, booted with pdpolyglot=1 so x86_64 programs run translated
+      # the minimal image with PDPolyglot, x86_64 programs run translated
       imageArm64VirtPdpolyglotBuild = imageArm64VirtMinimalBuild.override {
         extraPackages = [ zshArm64Build libiconvArm64Build toyboxArm64Build
           (pdpolyglotArm64Build.override {
@@ -1129,7 +1129,7 @@ let
           # the same tools built for arm64, to compare with
           pdArm64.foundation pdArm64.corefoundation pdArm64.icu pdArm64.plutil pdArm64.xz ];
         imageFileName = "puredarwin-arm64-virt-pdpolyglot.img";
-        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1 pdpolyglot=1";
+        bootArgs = "-v debug=0x218 -nogzalloc_mode keepsyms=1 serial=3 gopconsole=1 pdtrace=1 serial_video_mirror=1 no_interrupt_masked_debug=1";
       };
       netbootArm64VirtMinimalBuild = pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64VirtMinimal;

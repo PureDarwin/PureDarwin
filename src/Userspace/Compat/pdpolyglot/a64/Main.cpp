@@ -1,6 +1,6 @@
 // Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 // PDPolyglot runtime for arm64 programs on x86_64 PureDarwin, with the a64x CPU core.
-// The kernel runs this for an arm64 Mach-O when booted with pdpolyglot=1, as
+// The kernel runs this for an arm64 Mach-O unless booted with pdpolyglot=0, as
 // /usr/libexec/pdpolyglot/runtime <path> <argv[1]>...
 // It maps the program and the arm64 dyld, builds the arm64 commpage and the initial
 // stack the arm64 kernel would have, and runs dyld's entry, translated to x86-64 by

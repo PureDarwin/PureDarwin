@@ -1,6 +1,6 @@
 # Copyright (c) 2026 The PureDarwin Project, SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
 # pdpolyglot-a64.nix - PDPolyglot's arm64-on-x86_64 direction: the a64x runtime with its arm64 root, and
-# image-minimal-pdpolyglot-a64, the minimal x86_64 image booted with pdpolyglot=1 that carries it.
+# image-minimal-pdpolyglot-a64, the minimal x86_64 image that carries it.
 # One part of a system's scope (default.nix): s is the whole scope, this file names what it reads from it
 s:
 let
@@ -27,7 +27,6 @@ in
       extraPackages = old.extraPackages ++ [ pdpolyglotA64 ];
       imageFileName = "puredarwin-minimal-pdpolyglot-a64.img";
       rootMB = 640;
-      bootArgs = old.bootArgs + " pdpolyglot=1";
     });
   };
 }
