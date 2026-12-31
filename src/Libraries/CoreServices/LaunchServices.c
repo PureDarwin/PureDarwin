@@ -668,17 +668,19 @@ static void systemVersion(char *out, size_t len)
 }
 
 #ifdef __EMSCRIPTEN__
-static Boolean executableRunsHere(const char *path) { return true; }
+static Boolean executableRunsHere(const char *path, Boolean nativeOnly) { return true; }
 static pid_t runningInstance(const char *executable) { return 0; }
 #else
-// does the executable carry code for this machine, fat or thin
-static Boolean executableRunsHere(const char *path)
+// does the executable carry code for this machine, fat or thin. PDPolyglot, where it is installed, runs the
+// other architecture unless the app asks for native code only
+static Boolean executableRunsHere(const char *path, Boolean nativeOnly)
 {
 #if defined(__x86_64__)
-    const uint32_t want = CPU_TYPE_X86_64;
+    const uint32_t native = CPU_TYPE_X86_64, translated = CPU_TYPE_ARM64;
 #else
-    const uint32_t want = CPU_TYPE_ARM64;
+    const uint32_t native = CPU_TYPE_ARM64, translated = CPU_TYPE_X86_64;
 #endif
+    const uint32_t other = !nativeOnly && access("/usr/libexec/pdpolyglot/runtime", X_OK) == 0 ? translated : native;
     uint32_t head[2 + 20 * 5];
     int fd = open(path, O_RDONLY);
     ssize_t n = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
@@ -688,12 +690,14 @@ static Boolean executableRunsHere(const char *path)
     if (n < 8)
         return false;
     if (head[0] == MH_MAGIC_64 || head[0] == MH_MAGIC)
-        return head[1] == want;
+        return head[1] == native || head[1] == other;
     if (head[0] == OSSwapHostToBigInt32(FAT_MAGIC)) {
         uint32_t count = OSSwapBigToHostInt32(head[1]);
-        for (uint32_t i = 0; i < count && i < 20 && (ssize_t)((2 + i * 5 + 1) * 4) <= n; i++)
-            if (OSSwapBigToHostInt32(head[2 + i * 5]) == want)
+        for (uint32_t i = 0; i < count && i < 20 && (ssize_t)((2 + i * 5 + 1) * 4) <= n; i++) {
+            uint32_t type = OSSwapBigToHostInt32(head[2 + i * 5]);
+            if (type == native || type == other)
                 return true;
+        }
         return false;
     }
     // a script or anything else the kernel knows how to start
@@ -884,6 +888,8 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     char need[32] = "";
     if (minimum != NULL && CFGetTypeID(minimum) == CFStringGetTypeID())
         CFStringGetCString(minimum, need, sizeof(need), kCFStringEncodingUTF8);
+    CFTypeRef native = CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("LSRequiresNativeExecution"));
+    Boolean nativeOnly = native != NULL && CFGetTypeID(native) == CFBooleanGetTypeID() && CFBooleanGetValue(native);
     CFRelease(bundle);
     if (executableURL == NULL) {
         return kLSApplicationNotFoundErr;
@@ -905,8 +911,7 @@ static OSStatus spawnApplication(CFURLRef appURL, CFArrayRef itemURLs, LSLaunchF
     if (!ok) {
         return kLSDataErr;
     }
-    // no translation layer, so LSRequiresNativeExecution holds for every app
-    if (!executableRunsHere(executable)) {
+    if (!executableRunsHere(executable, nativeOnly)) {
         fprintf(stderr, "LaunchServices: %s has no code for this machine\n", executable);
         return kLSNoExecutableErr;
     }
