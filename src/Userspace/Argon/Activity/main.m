@@ -1029,8 +1029,14 @@ static void stackArea(CoreSample *samples, unsigned stride, unsigned core, NSRec
 {
     CGFloat max = MAX(0, [_rows count] * ROW_H - (NSHeight([self tableRect]) - HEAD_H));
 
-    _scroll = MIN(MAX(_scroll - [event deltaY] * ROW_H * 2, 0), max);
-    [self setNeedsDisplay:YES];
+    CGFloat to = MIN(MAX(_scroll - [event deltaY] * ROW_H * 2, 0), max);
+    NSRect t = [self tableRect];
+
+    if (to == _scroll)
+        return;
+    _scroll = to;
+    // only the rows move, the header, the charts and the toolbar stay
+    [self setNeedsDisplayInRect:NSMakeRect(0, NSMinY(t) + HEAD_H, NSWidth(t), NSHeight(t) - HEAD_H)];
 }
 
 - (void)quitWithSignal:(int)sig
