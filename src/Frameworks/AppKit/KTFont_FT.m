@@ -20,6 +20,8 @@
 // CoreText private, the gap a text view puts above each line
 CGFloat CTFontGetLineGapInternal(CTFontRef font);
 #include <math.h>
+#include <os/lock.h>
+#include <stdatomic.h>
 
 // the exact point size, a whole-pixel size would turn 12.5 into 12
 static void KTSetSize(FT_Face face, CGFloat size) {
@@ -197,44 +199,70 @@ static int KTKernGPOS(KTTable t, unsigned first, unsigned second) {
    return 0;
 }
 
-// each face's GPOS bytes, read once
-static KTTable KTGPOS(FT_Face face) {
+#define KT_PAIRS 4096
+
+// a face's GPOS bytes, read once, and the pairs looked up last. The search walks the coverage and class tables for
+// each pair, and a list draws the same few letters again and again
+typedef struct {
+   KTTable gpos;
+   // set bit 63, then first, second and the kerning in font units, 16 bits each
+   _Atomic uint64_t pairs[KT_PAIRS];
+} KTFaceKerning;
+
+static KTFaceKerning *KTKerningOf(FT_Face face) {
    static CFMutableDictionaryRef cache;
-   CFDataRef data;
-   KTTable t = { NULL, 0 };
+   static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+   KTFaceKerning *k;
 
+   os_unfair_lock_lock(&lock);
    if (cache == NULL)
-      cache = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
-   data = CFDictionaryGetValue(cache, face);
-   if (data == NULL) {
+      cache = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+   k = (KTFaceKerning *)CFDictionaryGetValue(cache, face);
+   if (k == NULL) {
       FT_ULong length = 0;
-      UInt8 *bytes = NULL;
 
+      k = calloc(1, sizeof(*k));
       if (FT_IS_SFNT(face) && FT_Load_Sfnt_Table(face, TTAG_GPOS, 0, NULL, &length) == 0 && length > 10) {
-         bytes = malloc(length);
-         if (FT_Load_Sfnt_Table(face, TTAG_GPOS, 0, bytes, &length) != 0)
-            length = 0;
+         UInt8 *bytes = malloc(length);
+
+         if (FT_Load_Sfnt_Table(face, TTAG_GPOS, 0, bytes, &length) == 0) {
+            k->gpos.data = bytes;
+            k->gpos.length = length;
+         } else
+            free(bytes);
       }
-      data = CFDataCreate(NULL, bytes, bytes != NULL ? (CFIndex)length : 0);
-      free(bytes);
-      CFDictionarySetValue(cache, face, data);
-      CFRelease(data);
+      CFDictionarySetValue(cache, face, k);
    }
-   t.data = CFDataGetBytePtr(data);
-   t.length = (size_t)CFDataGetLength(data);
-   return t;
+   os_unfair_lock_unlock(&lock);
+   return k;
 }
 
-// kerning in points, GPOS first and the old 'kern' table for fonts that only have that
-static CGFloat KTKern(FT_Face face, CGFloat size, CGGlyph first, CGGlyph second) {
-   KTTable gpos = KTGPOS(face);
-   int units = gpos.length > 0 ? KTKernGPOS(gpos, first, second) : 0;
+// in font units, GPOS first and the old 'kern' table for fonts that only have that
+static int KTKernUnits(FT_Face face, KTFaceKerning *k, CGGlyph first, CGGlyph second) {
+   int units = k->gpos.length > 0 ? KTKernGPOS(k->gpos, first, second) : 0;
 
    if (units == 0 && FT_HAS_KERNING(face)) {
       FT_Vector delta;
 
       if (FT_Get_Kerning(face, first, second, FT_KERNING_UNSCALED, &delta) == 0)
          units = (int)delta.x;
+   }
+   return units;
+}
+
+// kerning in points
+static CGFloat KTKern(FT_Face face, KTFaceKerning *k, CGFloat size, CGGlyph first, CGGlyph second) {
+   uint64_t key = 1ull << 47 | (uint64_t)(uint16_t)first << 16 | (uint16_t)second, seen;
+   _Atomic uint64_t *slot = &k->pairs[(first * 31u + second) % KT_PAIRS];
+   int units;
+
+   seen = atomic_load_explicit(slot, memory_order_relaxed);
+   if (seen >> 16 == key)
+      units = (int16_t)(seen & 0xffff);
+   else {
+      units = KTKernUnits(face, k, first, second);
+      if (units == (int16_t)units)
+         atomic_store_explicit(slot, key << 16 | (uint16_t)units, memory_order_relaxed);
    }
    return face->units_per_EM > 0 ? units * size / face->units_per_EM : 0;
 }
@@ -327,7 +355,7 @@ static CGFloat KTKern(FT_Face face, CGFloat size, CGGlyph first, CGGlyph second)
 
    KTSetSize(face, _size);
    if(current)
-      kern=KTKern(face, _size, previous, current);
+      kern=KTKern(face, KTKerningOf(face), _size, previous, current);
    if(kern!=0)
       *isNominalp=NO;
    return NSMakePoint(KTAdvance(face, previous)+kern, 0);

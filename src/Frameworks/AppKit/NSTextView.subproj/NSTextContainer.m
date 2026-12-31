@@ -90,7 +90,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setContainerSize:(NSSize)size {
-   if(getenv("PD_TEXTKIT_TRACE"))
+   static int trace;
+
+   if(trace==0)
+    trace=getenv("PD_TEXTKIT_TRACE")!=NULL ? 1 : -1;
+   if(trace>0)
     fprintf(stderr,"PD-TEXTKIT container %p size %gx%g tracks %d/%d\n",self,size.width,size.height,_widthTracksTextView,_heightTracksTextView);
    if(!NSEqualSizes(_size,size)){
     _size=size;
