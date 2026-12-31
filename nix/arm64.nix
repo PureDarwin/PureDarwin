@@ -2568,6 +2568,7 @@ EOF
     git = gitArm64Build;
     migcomDarwin = migcomDarwinArm64Build;
     ioreg = ioregArm64Build;
+    nproc = pdArm64.nproc;
     xkbcommon = xkbcommonArm64Build;
     fastfetch = fastfetchArm64Build;
     corefoundation = coreFoundationArm64Build;
