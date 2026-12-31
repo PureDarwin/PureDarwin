@@ -7,7 +7,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$1
 objdir=$(mktemp -d)
-for f in cpu simd fp jit_x86_64; do
+for f in cpu simd simd_more fp jit_x86_64; do
   # the core as its author builds it, warnings about its own style are not ours to fix
   $CC $PD_CFLAGS -O2 -w -I"$here/a64x" -c "$here/a64x/$f.c" -o "$objdir/a64x-$f.o"
 done

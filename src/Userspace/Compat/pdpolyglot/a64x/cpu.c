@@ -867,6 +867,11 @@ static void exec_ldst(struct cpu *c, u32 insn)
 	}
 	u32 op = BITS(insn, 29, 24);
 
+	if (op == 0x19 && !BIT(insn, 21) && !BITS(insn, 11, 10)) {	/* LDAPUR, STLUR: x86 and the interpreter keep the order */
+		if (BITS(insn, 31, 30) == 3 && BIT(insn, 23)) undef(c);
+		ldst_reg(c, insn & ~0x01000000u, XS(c, rn) + sext(BITS(insn, 20, 12), 9), rt, 0);
+		return;
+	}
 	/* load/store exclusive & ordered */
 	if (BITS(insn, 29, 24) == 0x08) {
 		int size = BITS(insn, 31, 30), l = BIT(insn, 22), o2 = BIT(insn, 23);
@@ -1235,6 +1240,20 @@ static void exec_dp_reg(struct cpu *c, u32 insn)
 
 	switch (op2) {
 	case 0: {		/* ADC/SBC */
+		if (BITS(insn, 14, 10) == 1 && BITS(insn, 31, 29) == 5 && !BIT(insn, 4)) {	/* RMIF */
+			int sh = BITS(insn, 20, 15);
+			u64 v = X(c, rn);
+			u32 f = (u32)(sh ? v >> sh | v << (64 - sh) : v) << 28, m = BITS(insn, 3, 0) << 28;
+			c->nzcv = (c->nzcv & ~m) | (f & m);
+			return;
+		}
+		if ((insn & 0xffffbc1f) == 0x3a00080d) {	/* SETF8, SETF16: C stays */
+			int top = BIT(insn, 14) ? 15 : 7;
+			u32 v = (u32)X(c, rn);
+			c->nzcv = (c->nzcv & 0x20000000) | BIT(v, top) << 31 | (u32)!(v << (31 - top)) << 30 | (BIT(v, top + 1) ^ BIT(v, top)) << 28;
+			return;
+		}
+		if (BITS(insn, 15, 10)) undef(c);
 		int sub = BIT(insn, 30), s = BIT(insn, 29);
 		u64 b = X(c, rm);
 		if (sub) b = ~b;
@@ -1493,6 +1512,14 @@ static int exec_branch(struct cpu *c, u32 insn)
 			}
 			if (crn == 4) {	/* MSR imm */
 				int crm = BITS(insn, 11, 8);
+				if (op1 == 0 && op2 < 3) {	/* CFINV, XAFLAG, AXFLAG */
+					u32 f = c->nzcv, n = f >> 31, z = BIT(f, 30), cy = BIT(f, 29), v = BIT(f, 28);
+					if (op2 == 0) c->nzcv = f ^ 0x20000000;
+					else if (op2 == 1) c->nzcv = (!cy & !z) << 31 | (z & cy) << 30 | (cy | z) << 29 | (!cy & z) << 28;
+					else c->nzcv = (z | v) << 30 | (cy & !v) << 29;
+					(void)n;
+					return 0;
+				}
 				if (op1 == 3 && op2 == 6) { c->daif |= crm << 6; return 0; }
 				if (op1 == 3 && op2 == 7) { c->daif &= ~(crm << 6); return 0; }
 				if (op1 == 0 && op2 == 5) { c->spsel = crm & 1; return 0; }

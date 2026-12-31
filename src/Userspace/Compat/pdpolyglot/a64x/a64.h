@@ -190,6 +190,7 @@ u8 *mem_host(struct cpu *c, u64 va, int acc, int unpriv);
 struct wlog { int on, n; struct { u64 va, v, old; int size; } e[16]; };	/* old: user mode only */
 extern struct wlog wlog;
 int simd_exec(struct cpu *c, u32 insn);
+int simd_more(struct cpu *c, u32 insn);	/* simd_more.c: what simd.c has not */
 void interp_one(struct cpu *c, u32 insn);
 u32 fetch_insn(struct cpu *c, u64 va);
 int jit_available(void);

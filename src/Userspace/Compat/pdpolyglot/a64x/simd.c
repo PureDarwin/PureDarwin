@@ -619,8 +619,8 @@ static int simd_three_same(struct cpu *c, u32 insn)
 		case 0x0d: o = sxv < syv ? x : y; break;	/* SMIN */
 		case 0x2c: o = x > y ? x : y; break;		/* UMAX */
 		case 0x2d: o = x < y ? x : y; break;		/* UMIN */
-		case 0x0f: o = (u64)(sxv > syv ? sxv - syv : syv - sxv); break; /* SABD */
-		case 0x2f: o = x > y ? x - y : y - x; break;	/* UABD */
+		case 0x0e: o = (u64)(sxv > syv ? sxv - syv : syv - sxv); break; /* SABD */
+		case 0x2e: o = x > y ? x - y : y - x; break;	/* UABD */
 		case 0x08: case 0x28: {	/* SSHL/USHL */
 			s8 sh = (s8)y;
 			int w = 8 << esz;
@@ -630,6 +630,7 @@ static int simd_three_same(struct cpu *c, u32 insn)
 			break;
 		}
 		case 0x01: case 0x21: {	/* SQADD/UQADD */
+			if (esz == 3) return 0;
 			if (u) { u64 s = x + y; o = s > emask(esz) || s < x ? emask(esz) : s; }
 			else {
 				s64 s = sxv + syv, mx = (s64)(emask(esz) >> 1), mn = -mx - 1;
@@ -638,6 +639,7 @@ static int simd_three_same(struct cpu *c, u32 insn)
 			break;
 		}
 		case 0x05: case 0x25: {	/* SQSUB/UQSUB */
+			if (esz == 3) return 0;
 			if (u) o = x > y ? x - y : 0;
 			else {
 				s64 s = sxv - syv, mx = (s64)(emask(esz) >> 1), mn = -mx - 1;
@@ -1162,7 +1164,7 @@ static int simd_scalar(struct cpu *c, u32 insn)
 	return 0;
 }
 
-int simd_exec(struct cpu *c, u32 insn)
+static int simd_some(struct cpu *c, u32 insn)
 {
 	/* scalar FP */
 	if ((insn & 0x5f000000) == 0x1e000000 || (insn & 0x5f000000) == 0x1f000000)
@@ -1179,6 +1181,7 @@ int simd_exec(struct cpu *c, u32 insn)
 			int rd = BITS(insn, 4, 0);
 			u64 imm = adv_simd_imm(op, cmode, imm8);
 			vreg r = c->v[rd];
+			if (BIT(insn, 11)) return 0;	/* FMOV, half */
 			int isorr = (cmode < 12 && (cmode & 1)) && (cmode < 8 || cmode < 12);
 			if (cmode == 14 || cmode == 15 || cmode >= 12 || !(cmode & 1)) isorr = 0;
 			if (cmode < 12 && (cmode & 1)) {
@@ -1240,4 +1243,9 @@ int simd_exec(struct cpu *c, u32 insn)
 	if ((insn & 0x9f200c00) == 0x0e200000)
 		return simd_three_diff(c, insn);
 	return 0;
+}
+
+int simd_exec(struct cpu *c, u32 insn)
+{
+	return simd_some(c, insn) || simd_more(c, insn);
 }

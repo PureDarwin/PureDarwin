@@ -242,8 +242,8 @@ u64 f64_bin(int op, u64 a, u64 b)
 {
 	u64 r;
 	if (op >= FOP_MAX) {
-		if (op == FOP_ABD) { r = f64_bin(FOP_SUB, a, b); return D_NAN(r) ? r : r & ~(1ull << 63); }
-		if (op == FOP_NMUL) { r = f64_bin(FOP_MUL, a, b); return D_NAN(r) ? r : r ^ 1ull << 63; }
+		if (op == FOP_ABD) { r = f64_bin(FOP_SUB, a, b); return r & ~(1ull << 63); }
+		if (op == FOP_NMUL) { r = f64_bin(FOP_MUL, a, b); return r ^ 1ull << 63; }
 		return maxmin_d(op, a, b);
 	}
 	if (nan2_d(a, b, &r)) return r;
@@ -259,8 +259,8 @@ u32 f32_bin(int op, u32 a, u32 b)
 {
 	u32 r;
 	if (op >= FOP_MAX) {
-		if (op == FOP_ABD) { r = f32_bin(FOP_SUB, a, b); return F_NAN(r) ? r : r & ~(1u << 31); }
-		if (op == FOP_NMUL) { r = f32_bin(FOP_MUL, a, b); return F_NAN(r) ? r : r ^ 1u << 31; }
+		if (op == FOP_ABD) { r = f32_bin(FOP_SUB, a, b); return r & ~(1u << 31); }
+		if (op == FOP_NMUL) { r = f32_bin(FOP_MUL, a, b); return r ^ 1u << 31; }
 		return maxmin_f(op, a, b);
 	}
 	if (nan2_f(a, b, &r)) return r;
