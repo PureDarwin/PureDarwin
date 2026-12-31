@@ -94,19 +94,34 @@ static CFURLRef itemURL(const char *arg)
     return fileURL(real, false);
 }
 
-// --args goes straight to the executable, LaunchServices passes only items
-static int spawnWithArgs(CFURLRef app, CFArrayRef items, char **extra, int nextra, int wait)
+// an app bundle among the files, open starts it instead of looking for an app that takes it
+static int isApp(CFURLRef u)
+{
+    CFStringRef ext = CFURLCopyPathExtension(u);
+    char path[PATH_MAX];
+    struct stat st;
+    int is = ext && CFStringCompare(ext, CFSTR("app"), kCFCompareCaseInsensitive) == 0 &&
+             CFURLGetFileSystemRepresentation(u, true, (UInt8 *)path, sizeof(path)) &&
+             stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+
+    if (ext)
+        CFRelease(ext);
+    return is;
+}
+
+// --args goes straight to the executable, LaunchServices passes only items. The new process or -1
+static pid_t spawnWithArgs(CFURLRef app, CFArrayRef items, char **extra, int nextra)
 {
     CFBundleRef b = CFBundleCreate(NULL, app);
     CFURLRef exe = b ? CFBundleCopyExecutableURL(b) : NULL;
     char path[PATH_MAX];
     char **argv;
-    int n = 0, status;
+    int n = 0, err;
     pid_t pid;
 
     if (exe == NULL || !CFURLGetFileSystemRepresentation(exe, true, (UInt8 *)path, sizeof(path))) {
         fprintf(stderr, "open: no executable in the app\n");
-        return 1;
+        return -1;
     }
     argv = calloc(CFArrayGetCount(items) + nextra + 2, sizeof(*argv));
     argv[n++] = path;
@@ -121,13 +136,66 @@ static int spawnWithArgs(CFURLRef app, CFArrayRef items, char **extra, int nextr
     }
     for (int i = 0; i < nextra; i++)
         argv[n++] = extra[i];
-    if (posix_spawn(&pid, path, NULL, NULL, argv, _LSSessionEnvironment()) != 0) {
-        perror("open");
-        return 1;
+    if ((err = posix_spawn(&pid, path, NULL, NULL, argv, _LSSessionEnvironment())) != 0) {
+        fprintf(stderr, "open: %s: %s\n", path, strerror(err));
+        return -1;
     }
-    if (wait)
-        waitpid(pid, &status, 0);
-    return 0;
+    return pid;
+}
+
+// -a app takes every item. Without it each app among them starts by itself and a document goes to its default app,
+// documents of the same app together
+static int openWithArgs(CFURLRef app, CFArrayRef items, char **extra, int nextra, int wait)
+{
+    CFIndex count = CFArrayGetCount(items), started = 0;
+    pid_t *pids = calloc(count + 1, sizeof(*pids));
+    CFURLRef *target = calloc(count + 1, sizeof(*target));
+    int failed = 0, status;
+
+    if (app != NULL) {
+        pids[started++] = spawnWithArgs(app, items, extra, nextra);
+    } else {
+        for (CFIndex i = 0; i < count; i++) {
+            CFURLRef u = CFArrayGetValueAtIndex(items, i);
+            char name[PATH_MAX];
+
+            target[i] = isApp(u) ? CFRetain(u) : LSCopyDefaultApplicationURLForURL(u, kLSRolesAll, NULL);
+            if (target[i] == NULL) {
+                CFStringGetCString(CFURLGetString(u), name, sizeof(name), kCFStringEncodingUTF8);
+                fprintf(stderr, "No application knows how to open %s.\n", name);
+                failed = 1;
+            }
+        }
+        for (CFIndex i = 0; i < count; i++) {
+            CFMutableArrayRef files;
+
+            if (target[i] == NULL)
+                continue;
+            files = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+            if (!isApp(CFArrayGetValueAtIndex(items, i)))
+                CFArrayAppendValue(files, CFArrayGetValueAtIndex(items, i));
+            for (CFIndex j = i + 1; j < count; j++) {
+                if (target[j] == NULL || !CFEqual(target[i], target[j]))
+                    continue;
+                if (!isApp(CFArrayGetValueAtIndex(items, j)))
+                    CFArrayAppendValue(files, CFArrayGetValueAtIndex(items, j));
+                CFRelease(target[j]);
+                target[j] = NULL;
+            }
+            pids[started++] = spawnWithArgs(target[i], files, extra, nextra);
+            CFRelease(files);
+            CFRelease(target[i]);
+        }
+    }
+    for (CFIndex i = 0; i < started; i++) {
+        if (pids[i] < 0)
+            failed = 1;
+        else if (wait)
+            waitpid(pids[i], &status, 0);
+    }
+    free(target);
+    free(pids);
+    return failed;
 }
 
 static int usage(void)
@@ -200,8 +268,8 @@ int main(int argc, char **argv)
         return usage();
     if (reveal && app == NULL)
         app = findApp("/System/Library/CoreServices/Finder.app");
-    if (app != NULL && (nextra > 0 || wait))
-        return spawnWithArgs(app, items, extra, nextra, wait);
+    if (nextra > 0 || wait)
+        return openWithArgs(app, items, extra, nextra, wait);
 
     LSLaunchURLSpec spec = { app, CFArrayGetCount(items) ? items : NULL, NULL, flags, NULL };
     OSStatus st = LSOpenFromURLSpec(&spec, NULL);
