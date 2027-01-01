@@ -74,7 +74,8 @@ posix_spawnattr_init(posix_spawnattr_t *attr)
 	_posix_spawnattr_t *psattrp = (_posix_spawnattr_t *)attr;
 	int     err = 0;
 
-	if ((*psattrp = (_posix_spawnattr_t)malloc(sizeof(struct _posix_spawnattr))) == NULL) {
+	/* zeroed, the fields without a line below (4K pages, port and file limits, crash behavior) are off as 0 */
+	if ((*psattrp = (_posix_spawnattr_t)calloc(1, sizeof(struct _posix_spawnattr))) == NULL) {
 		err = ENOMEM;
 	} else {
 		/*
