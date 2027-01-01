@@ -21,7 +21,6 @@
 , imageExtraPackagesArm64Sc8280xp ? [ ]
 , imageExtraPackagesArm64VirtFull ? [ ]
 , imageExtraPackagesArm64Configd
-, sudoArm64Build ? null
 , elftransArm64Build ? null
 , pdpolyglotA64Build ? null
 , elftransX86Arm64Build ? null
@@ -954,7 +953,6 @@ let
       imageArm64YogaDesktopBuild = let rootUUID = "3f6b2d1a-8c4e-4b7f-9a2d-5e1c7b8f0a64"; in pkgs.callPackage ../image.nix {
         baseSystem = splitBaseSystemArm64Sc8280xp;
         extraPackages = imageExtraPackagesArm64Configd
-          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
           ++ imageExtraPackagesArm64Sc8280xp
           ++ withBoardLadybirdArm64 "x1e80100" argonDesktopSc8280xpArm64Packages
           # libGL and the rest of Mesa, where llvmpipe draws while there is no GPU driver
@@ -1277,9 +1275,7 @@ let
         # the configd set, so configd runs: IONetworkStack holds a new interface unnamed
         # until configd's InterfaceNamer names it, so without it PDQwx's 802.11 interface never
         # became enN (wifiutil: no Wi-Fi hardware), and IPConfiguration is what runs dhcp
-        # sudo: the default account is an admin with no root password to su to (image.nix sudoers)
         extraPackages = imageExtraPackagesArm64Configd ++ [ qwxFirmwareBuild adrenoFirmwareBuild ]
-          ++ lib.optional (sudoArm64Build != null) sudoArm64Build
           # the generic image's tools and libraries (toolchain, networking, gtk), then the whole argon
           # desktop, msm builds where they draw; the a690 bundles below go in after both
           ++ imageExtraPackagesArm64Sc8280xp

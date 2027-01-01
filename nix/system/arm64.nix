@@ -347,7 +347,6 @@ let
     imageExtraPackagesArm64Configd
     imageExtraPackagesArm64Sc8280xp
     imageExtraPackagesArm64VirtFull
-    sudoArm64Build
     ;
   # The XFCE desktop is instantiated in this file (it needs both the
   # arm64 builds and the shared sources), so it is appended here rather
@@ -401,7 +400,7 @@ in
     pkgconfArm64Build puredarwingopArm64Build pvrVulkanArm64 pvrVulkanIpdArm64 pythonArm64Build
     quartzcoreMsmArm64Build securityArm64Build settingsMsmArm64Build splitBaseSystemArm64Sc8280xp
     splitBaseSystemArm64VirtMinimal splitBaseSystemArm64VirtMinimalRelease splitBaseSystemArm64VirtUserland
-    splitBaseSystemArm64VirtWayland sqliteArm64Build startupNotificationArm64Build sudoArm64Build
+    splitBaseSystemArm64VirtWayland sqliteArm64Build startupNotificationArm64Build
     sun50iDhcpArm64Bundle sun50iGlRootArm64Bundle swayArm64Build systemConfigurationArm64Build
     systemInformationMsmArm64Build terminalMsmArm64Build toyboxArm64Build tx1DesktopArm64Bundle tx1GlRootArm64Bundle
     userlandArm32Bcm2835Build userlandArm64Build venusVulkanIpdArm64 vmprobeArm64Build vteArm64Build

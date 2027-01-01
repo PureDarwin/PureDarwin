@@ -655,6 +655,15 @@ EOF
     # wine DiskArbitration, and framework-compat's framework shims re-export the swift overlays; the
     # security tools (security, secd, trustd) and libcompression link libz.1, which zlib's static build lacks
     coreServicesArm64Build diskArbitrationArm64Build swiftFrameworks libzDylibArm64Build
+  ] ++ appRuntimeArm64;
+  # what Mac apps and their scripts expect of the system beyond that, as the x86_64 desktop has it
+  appRuntimeArm64 = with pdArm64; [
+    # Tcl.framework, which Hex Fiend links
+    tcl
+    swiftSystem swiftui charts appintents cryptokit javascriptcore
+    libxarDylib libeditDylib libexpatDylib libffiDylib liblzmaDylib libncursesDylib libformDylib libpanelDylib
+    libpcapDylib libpcreDylib libsslDylib libxml2Dylib libxsltDylib libexsltDylib
+    plutil defaults plisttools pmset nproc
   ];
   # argon's desktop for the stick, on top of argonMsmArm64Bundle and pdroot's own Foundation. CoreAudio and
   # AudioToolbox because MenuBar links them: without them dyld refused it at every launch
@@ -2158,7 +2167,9 @@ EOF
     zshArm64Build libiconvArm64Build toyboxArm64Build asmjitTestArm64Build
   ] ++ lib.attrValues imageExtraPackageSetArm64Nox ++ argonDesktopArm64Packages
     # the utility apps the dock and Finder open, as image-wayland has them
-    ++ utilityAppArm64Builds;
+    ++ utilityAppArm64Builds
+    # open, disk images and packages, and the libraries and Swift modules that apps link
+    ++ argonDesktopRootExtrasArm64 ++ imageExtraPackagesArm64Tools;
   # the generic image's extra set for the x13s, all but sway (with wlroots) and the virtio gpu stack: virgl's
   # mesa, its gbm, demos and libdrm (the a690 bundle has msm's), pd-virgl-shim, and fastfetch's gl build
   # with sqlite as a dylib too, the set's sqlite is static and its sqlite3 tool alone
@@ -2171,12 +2182,10 @@ EOF
   ])) (lib.attrValues imageExtraPackageSetArm64Nox);
   imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.top pdArm64.libutilDylib ];
   # image-arm64-virt-full: image-arm64-virt-wayland's set (the virgl desktop, toolchain, networking, gtk) plus
-  # what the x13s image adds that is not x13s hardware: the configd set, sudo, appinstall
-  # and the root extras, and the command line tools the x86 image has. No dtrace, the virt kc has no
-  # config_dtrace; no Web, webkitgtk has no arm64 build yet
+  # what the x13s image adds that is not x13s hardware: the configd set, and the command line tools the x86
+  # image has. No dtrace, the virt kc has no config_dtrace. No Web, webkitgtk has no arm64 build yet
   imageExtraPackagesArm64VirtFull = imageExtraPackagesArm64Nox
-    ++ [ securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build sudoArm64Build ]
-    ++ imageExtraPackagesArm64Tools ++ argonDesktopRootExtrasArm64
+    ++ [ securityArm64Build symptomReporterArm64Build systemConfigurationArm64Build ]
     ++ (with pdArm64; [ less vim unzip zip bc bzip2 mandoc tcpdump ]);
   # the Argon session as image-wayland has it: neuswc with pdwm, the AppKit apps and org.puredarwin.argon
   argonDesktopArm64Packages = with pdArm64; [
@@ -2555,6 +2564,7 @@ EOF
     openssl = opensslArm64Build;
     curl = curlArm64Build;
     openssh = opensshArm64Build;
+    sudo = sudoArm64Build;
     git = gitArm64Build;
     migcomDarwin = migcomDarwinArm64Build;
     ioreg = ioregArm64Build;
@@ -2926,7 +2936,6 @@ in
     imageExtraPackagesArm64VirtFull
     imageExtraPackagesArm64Nox
     imageExtraPackagesArm64Configd
-    sudoArm64Build
     cairoArm64NoxBuild
     cairoGobjectArm64NoxBuild
     dbusArm64NoxBuild
