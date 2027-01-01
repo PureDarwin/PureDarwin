@@ -44,7 +44,10 @@ lib.makeScope pkgs.newScope (self:
         (hasLinkStub && (fnArgs f) ? libSystem && !(lib.isFunction f) && !(lib.elem (baseNameOf (toString f)) needsLibSystemBuild))
         { libSystem = self.libSystemLink; }) // args);
   in
-  shared // bridge // {
+  shared // lib.optionalAttrs (targetTriple != null && lib.hasPrefix "arm64-" targetTriple && shared ? swiftToolchain) {
+    # compiles for the oldest arm64 CPU, as the cross toolchain does
+    swiftToolchain = pkgs.callPackage ../pkgs/toolchain/swift-toolchain-baseline.nix { inherit (shared) swiftToolchain; };
+  } // bridge // {
     inherit darwinCrossToolchain nativeLd;
     # what the frameworks built with build.nix's libSystemHeadersOnly link against, the stub where there is one
     libSystemForLink = if hasLinkStub then self.libSystemLink else self.libSystem;

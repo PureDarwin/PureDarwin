@@ -168,16 +168,7 @@ let
   foundationBuild = pd.x86_64.foundation;
   swiftToolchain = pkgs.callPackage ../pkgs/toolchain/swift-toolchain.nix { };
   swiftRuntimeBuild = pd.x86_64.swiftRuntime;
-  swiftRuntimeArm64Build = swiftRuntimeBuild.override {
-    darwinCrossToolchain = arm64CrossToolchain;
-    targetTriple = "arm64-apple-darwin20.4";
-    libSystem = arm64.libSystemArm64Build;
-    libobjc = libobjcArm64Build;
-    libcxxDylib = libcxxDylibArm64Build;
-    libcxxabiDylib = libcxxabiDylibArm64Build;
-    corefoundation = coreFoundationArm64Build;
-    foundation = foundationArm64Build;
-  };
+  swiftRuntimeArm64Build = arm64.pdArm64.swiftRuntime;
   frameworkCompatArm64Build = arm64.pdArm64."framework-compat";
   protocolBufferBuild = pd.x86_64.protocolBuffer;
   wirelessDiagnosticsBuild = pd.x86_64.wirelessDiagnostics;
