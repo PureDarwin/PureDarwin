@@ -144,4 +144,7 @@ fi
 [ $# -eq 0 ] || "$@" &
 
 wait $compositor
+status=$?
 kill $menubar $dock $pddecor $finder 2>/dev/null
+# a compositor that crashed or was killed is a failure, so launchd starts the desktop again
+exit $status
