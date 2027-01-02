@@ -246,6 +246,8 @@ IOService *PDUSBAudio::probe(IOService *provider, SInt32 *score)
 
     if (!i || i->GetInterfaceClass() != kAudioClass || i->GetInterfaceSubClass() != kSubclassControl)
         return NULL;
+    kLog("probe: audio control interface %u of %04x:%04x", i->GetInterfaceNumber(),
+        i->GetDevice() ? i->GetDevice()->GetVendorID() : 0, i->GetDevice() ? i->GetDevice()->GetProductID() : 0);
     return super::probe(provider, score);
 }
 
@@ -666,6 +668,11 @@ bool PDUSBAudio::parseDescriptors()
     UInt8 controlNumber = fControl->GetInterfaceNumber();
     UInt8 curNumber = 0xff, curClass = 0, curSub = 0;
 
+    // a controller that stalled once: ask again before giving up
+    for (int i = 0; !cfg && i < 3; i++) {
+        IOSleep(200);
+        cfg = fDevice->GetFullConfigurationDescriptor(0);
+    }
     if (!cfg)
         return false;
     PDUSBParserState *parser = (PDUSBParserState *)IOMalloc(sizeof(PDUSBParserState));
@@ -1153,16 +1160,22 @@ bool PDUSBAudio::initHardware(IOService *provider)
     char name[64] = "", maker[64] = "";
     bool anyEngine = false;
 
-    if (!super::initHardware(provider))
+    if (!super::initHardware(provider)) {
+        kLog("start: the audio family refused");
         return false;
+    }
     IOUSBInterface *control = OSDynamicCast(IOUSBInterface, provider);
-    if (!control || !control->GetDevice() || !control->open(this))
+    if (!control || !control->GetDevice() || !control->open(this)) {
+        kLog("start: cannot open the control interface");
         return false;
+    }
     fControl = control;
     fDevice = control->GetDevice();
     fControl->retain();
     fDevice->retain();
     if (!parseDescriptors()) {
+        kLog("start: the descriptors were not accepted (configuration %s, UAC %x)",
+            fDevice->GetFullConfigurationDescriptor(0) ? "read" : "NOT read", fControlADC);
         closeControl();
         return false;
     }
@@ -1180,12 +1193,15 @@ bool PDUSBAudio::initHardware(IOService *provider)
     for (UInt32 s = 0; s < fStreamCount; s++) {
         PDUSBAudioStream &stream = fStreams[s];
         IOUSBInterface *iface = findInterface(stream.format.interfaceNumber);
-        if (!iface || !iface->open(this))
+        if (!iface || !iface->open(this)) {
+            kLog("start: streaming interface %u %s", stream.format.interfaceNumber, iface ? "cannot be opened" : "not found");
             continue;
+        }
         iface->retain();
         stream.iface = iface;
         stream.engine = startEngine(s);
         if (!stream.engine) {
+            kLog("start: no engine on interface %u", stream.format.interfaceNumber);
             iface->close(this);
             iface->release();
             stream.iface = NULL;
@@ -1193,6 +1209,7 @@ bool PDUSBAudio::initHardware(IOService *provider)
             anyEngine = true;
         }
     }
+    kLog("start: %u streams, engine %s", (unsigned)fStreamCount, anyEngine ? "running" : "NONE");
     if (!anyEngine) {
         closeControl();
         return false;
