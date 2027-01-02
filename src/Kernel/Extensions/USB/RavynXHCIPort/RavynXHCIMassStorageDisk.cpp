@@ -112,13 +112,23 @@ RavynXHCIMassStorageDisk::start(IOService *provider)
     fQueueHead = fQueueTail = NULL;
     fReadsAhead = 0;
     fStopping = false;
-    thread_t t;
-    fThreadRunning = true;
-    if (kernel_thread_start((thread_continue_t)&RavynXHCIMassStorageDisk::ioThread, this, &t) != KERN_SUCCESS) {
-        fThreadRunning = false;
-        return false;
+    fThreads = 0;
+    bzero(fActive, sizeof(fActive));
+    UInt32 depth = fParent ? fParent->diskDepth(fSlotId) : 1;
+    for (UInt32 i = 0; i < depth && i < 32; i++) {
+        thread_t t;
+        IOLockLock(fQueueLock);
+        fThreads++;
+        IOLockUnlock(fQueueLock);
+        if (kernel_thread_start((thread_continue_t)&RavynXHCIMassStorageDisk::ioThread, this, &t) != KERN_SUCCESS) {
+            IOLockLock(fQueueLock);
+            fThreads--;
+            IOLockUnlock(fQueueLock);
+            break;
+        }
+        thread_deallocate(t);
     }
-    thread_deallocate(t);
+    if (!fThreads) return false;
     if (!super::start(provider)) {
         stopQueue();
         return false;
@@ -134,8 +144,8 @@ RavynXHCIMassStorageDisk::stopQueue()
     IOLockLock(fQueueLock);
     fStopping = true;
     IOLockWakeup(fQueueLock, &fQueueHead, false);
-    while (fThreadRunning)
-        IOLockSleep(fQueueLock, &fThreadRunning, THREAD_UNINT);
+    while (fThreads)
+        IOLockSleep(fQueueLock, &fThreads, THREAD_UNINT);
     IOLockUnlock(fQueueLock);
 }
 
@@ -186,10 +196,30 @@ RavynXHCIMassStorageDisk::takeRequest()
     } else {
         fReadsAhead++;
     }
+    // a later read may not wait behind a running write that the head does not touch
+    if (r != fQueueHead && conflictsWithActive(r)) {
+        r = fQueueHead;
+        prev = NULL;
+    }
+    if (conflictsWithActive(r)) return NULL;
     if (prev) prev->next = r->next;
     else fQueueHead = r->next;
     if (fQueueTail == r) fQueueTail = prev;
     return r;
+}
+
+// whether r touches blocks a running request touches and one of the two writes them
+bool
+RavynXHCIMassStorageDisk::conflictsWithActive(const Request *r) const
+{
+    bool write = (r->buffer->getDirection() & kIODirectionOut) != 0;
+    for (int i = 0; i < 32; i++) {
+        const Request *a = fActive[i];
+        if (a && r->block < a->block + a->nblks && a->block < r->block + r->nblks &&
+            (write || (a->buffer->getDirection() & kIODirectionOut)))
+            return true;
+    }
+    return false;
 }
 
 void
@@ -204,15 +234,26 @@ RavynXHCIMassStorageDisk::ioLoop()
             continue;
         }
         r = takeRequest();
+        if (!r) {
+            // it has to wait for a running one to finish
+            IOLockSleep(fQueueLock, &fQueueHead, THREAD_UNINT);
+            continue;
+        }
+        int slot = 0;
+        while (slot < 31 && fActive[slot]) slot++;
+        fActive[slot] = r;
         bool stopping = fStopping;
         IOLockUnlock(fQueueLock);
         if (stopping) IOStorage::complete(&r->completion, kIOReturnNoDevice, 0);
         else runRequest(r);
-        IOFree(r, sizeof(*r));
         IOLockLock(fQueueLock);
+        fActive[slot] = NULL;
+        IOFree(r, sizeof(*r));
+        // whoever waits for these blocks can go now
+        if (fQueueHead) IOLockWakeup(fQueueLock, &fQueueHead, false);
     }
-    fThreadRunning = false;
-    IOLockWakeup(fQueueLock, &fThreadRunning, false);
+    fThreads--;
+    IOLockWakeup(fQueueLock, &fThreads, false);
     IOLockUnlock(fQueueLock);
 }
 
@@ -416,7 +457,7 @@ RavynXHCIMassStorageDisk::doAsyncReadWrite(IOMemoryDescriptor  * buffer,
     r->nblks = nblks;
     r->completion = *completion;
     IOLockLock(fQueueLock);
-    if (fStopping || !fThreadRunning) {
+    if (fStopping || !fThreads) {
         IOLockUnlock(fQueueLock);
         IOFree(r, sizeof(*r));
         IOStorage::complete(completion, kIOReturnNoDevice, 0);

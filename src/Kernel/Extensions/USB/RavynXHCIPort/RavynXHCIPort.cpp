@@ -812,6 +812,7 @@ bool RavynXHCIPort::start(IOService *provider)
     fEventWaitLock = IOLockAlloc();
     fDeliverLock = IORecursiveLockAlloc();
     fMSCLock = IOLockAlloc();
+    fUASLock = IOLockAlloc();
     fBOTCBWMem = fBOTCSWMem = fBOTDataMem = NULL;
     fBOTCommands = fBOTBytes = 0;
     {
@@ -827,7 +828,13 @@ bool RavynXHCIPort::start(IOService *provider)
         }
         fPCI->getInterruptType(irqSource, &irqType);
     }
-    fWorkLoop = (fEventWaitLock && (fPCI || fPlatformInterrupt)) ? IOWorkLoop::workLoop() : NULL;
+    // pdxhci_poll=1 also keeps a PCI controller polled, so a VM waits the way the laptop's controllers do
+    UInt32 polled = 0;
+    if (fPCI && PE_parse_boot_argn("pdxhci_poll", &polled, sizeof(polled)) && polled)
+        XHCI_Log("pdxhci_poll set, polled");
+    else
+        polled = 0;
+    fWorkLoop = (fEventWaitLock && !polled && (fPCI || fPlatformInterrupt)) ? IOWorkLoop::workLoop() : NULL;
     if (fWorkLoop) {
         fIrqSource = irqSource;
         fInterruptSource = IOInterruptEventSource::interruptEventSource(
@@ -1326,7 +1333,10 @@ void RavynXHCIPort::serviceEventRing(bool fromInterrupt)
         } else if (type == TRB_TYPE_TRANSFER_EVENT) {
             UInt32 slot = TRB_GET_SLOT(evControl);
             UInt32 dci  = (evControl >> 16) & 0x1F; // endpoint ID field
-            if (slot < 64 && dci < 32 && fBulk[slot][dci]) {
+            if (slot < 64 && fUAS[slot] && dci > 1) {
+                uasEvent(slot, dci, evParam, evStatus);
+                filed = true;
+            } else if (slot < 64 && dci < 32 && fBulk[slot][dci]) {
                 recordBulkEvent(slot, dci, evParam, evStatus);
                 filed = true;   // the bulk thread sleeps on fEventWaitChannel too
             } else if (slot < 64 && dci < 32 && !eventInTD(slot, dci, evParam)) {
@@ -1941,6 +1951,8 @@ bool RavynXHCIPort::disableSlot(UInt32 slotId)
 void RavynXHCIPort::freeSlotResources(UInt32 slotId)
 {
     if (slotId == 0 || slotId >= 64) return;
+
+    uasTeardown(slotId);
 
     // a reused slot must not inherit the old device's td filters
     IOLockLock(fEventLock);
@@ -2834,6 +2846,8 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
     UInt8 mscIface = 0;
     // any interface that is not the disk: then the device is a composite and every interface needs publishing
     bool otherIface = false;
+    // an interface with a UAS setting: a drive may offer only that
+    int uasIface = -1;
 
     UInt32 off = 0;
     bool inMSCInterface = false;
@@ -2849,6 +2863,9 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
                               ifd->bInterfaceProtocol == USB_IF_PROTOCOL_BULK_ONLY);
             if (inMSCInterface && !foundMSC) mscIface = ifd->bInterfaceNumber;
             if (inMSCInterface) foundMSC = true;
+            else if (ifd->bInterfaceClass == USB_IF_CLASS_MASS_STORAGE &&
+                     ifd->bInterfaceSubClass == USB_IF_SUBCLASS_SCSI && ifd->bInterfaceProtocol == 0x62)
+                uasIface = ifd->bInterfaceNumber;
             else if (ifd->bAlternateSetting == 0) otherIface = true;
         } else if (type == 0x30 /* superspeed endpoint companion */ && len >= 6) {
             // bMaxBurst is packets per burst minus one, at most 15 (usb 3.2 9.6.7)
@@ -2875,9 +2892,19 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
         }
         off += len;
     }
-    IOFree(cfgBuf, totalLen);
+    // a drive with no bulk-only setting can be used only with UAS (with pdxhci_uas=1)
+    UInt32 uasOn = 0;
+    PE_parse_boot_argn("pdxhci_uas", &uasOn, sizeof(uasOn));
+    bool uasOnly = !foundMSC && uasIface >= 0 && !otherIface && uasOn;
+    if (uasOnly) mscIface = (UInt8)uasIface;
 
-    if (!foundMSC || !bulkInEp || !bulkOutEp || otherIface) {
+    // the descriptors are kept until the disk's transport is chosen
+    bool uas = uasOnly || (foundMSC && bulkInEp && bulkOutEp && !otherIface), uasOk = true;
+    uint8_t *uasCfg = NULL;
+    if (uas) uasCfg = cfgBuf;
+    else IOFree(cfgBuf, totalLen);
+
+    if (!uasOnly && (!foundMSC || !bulkInEp || !bulkOutEp || otherIface)) {
         if (foundMSC && otherIface)
             XHCI_Log("slot %u: mass storage beside other interfaces; publishing generic USB device", slotId);
         else
@@ -2920,9 +2947,15 @@ bool RavynXHCIPort::enumerateSlotDevice(UInt32 slotId, UInt32 rootPort0based, UI
 
     if (!controlTransfer(slotId, setCfg, NULL, 0, false)) {
         XHCI_Log("slot %u: SET_CONFIGURATION %u failed", slotId, cfgValue);
+        if (uasCfg) IOFree(uasCfg, totalLen);
         return false;
     }
-    if (!configureBulkEndpoints(slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt, bulkInBurst, bulkOutBurst))
+    // UAS when asked for and offered, else bulk-only. Both use the same disk nub
+    if (!(uas && uasStart(slotId, mscIface, uasCfg, totalLen, speed)) &&
+        (uasOnly || !configureBulkEndpoints(slotId, bulkInEp, bulkInMaxPkt, bulkOutEp, bulkOutMaxPkt, bulkInBurst, bulkOutBurst)))
+        uasOk = false;
+    if (uasCfg) IOFree(uasCfg, totalLen);
+    if (!uasOk)
         return false;
 
     // record and publish the nub, RavynXHCIMassStorageDisk fills capacity via SCSI INQUIRY/READ CAPACITY
@@ -3014,6 +3047,11 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
                                     bool allowShort)
 {
     if (!fMSCLock) return kIOReturnNoMemory;
+    IOReturn uasResult;
+    for (int tries = 0; uasTransfer(slotId, cbwCB, cbwLen, dataLen, dataIn, buffer, bufOff, allowShort, &uasResult); tries++) {
+        if (uasResult != kIOReturnBusy || tries >= 2000) return uasResult;
+        IOSleep(tries < 10 ? 1 : 10);   // the drive's queue is full
+    }
     IOLockLock(fMSCLock);
     uint64_t start = mach_absolute_time();
     IOReturn ret = botTransferLocked(slotId, cbwCB, cbwLen, dataLen, dataIn, buffer, bufOff, allowShort);
@@ -3082,20 +3120,20 @@ void RavynXHCIPort::botBufferDone(IOBufferMemoryDescriptor **cache, IOBufferMemo
     mem->release();
 }
 
-bool RavynXHCIPort::mapClientSegs(IOMemoryDescriptor *buffer, UInt64 off, UInt32 len, bool in,
+bool RavynXHCIPort::mapClientSegs(IODMACommand *&dma, IOMemoryDescriptor *buffer, UInt64 off, UInt32 len, bool in,
                                   XferSeg *segs, UInt32 *nseg)
 {
     if (fNonCoherent || !buffer || off + len > buffer->getLength())
         return false;
-    if (!fMSCDMA) {
+    if (!dma) {
         UInt8 bits = (fDMAMask >> 32) ? 64 : 32;
-        fMSCDMA = IODMACommand::withSpecification(kIODMACommandOutputHost64, bits, 0, IODMACommand::kMapped);
-        if (!fMSCDMA) return false;
+        dma = IODMACommand::withSpecification(kIODMACommandOutputHost64, bits, 0, IODMACommand::kMapped);
+        if (!dma) return false;
     }
-    if (fMSCDMA->setMemoryDescriptor(buffer, false) != kIOReturnSuccess)
+    if (dma->setMemoryDescriptor(buffer, false) != kIOReturnSuccess)
         return false;
-    if (fMSCDMA->prepare(off, len) != kIOReturnSuccess) {
-        fMSCDMA->clearMemoryDescriptor(false);
+    if (dma->prepare(off, len) != kIOReturnSuccess) {
+        dma->clearMemoryDescriptor(false);
         return false;
     }
 
@@ -3105,7 +3143,7 @@ bool RavynXHCIPort::mapClientSegs(IOMemoryDescriptor *buffer, UInt64 off, UInt32
     while (pos < off + len) {
         IODMACommand::Segment64 seg;
         UInt32 cnt = 1;
-        if (fMSCDMA->gen64IOVMSegments(&pos, &seg, &cnt) != kIOReturnSuccess || cnt != 1 || !seg.fLength ||
+        if (dma->gen64IOVMSegments(&pos, &seg, &cnt) != kIOReturnSuccess || cnt != 1 || !seg.fLength ||
             n == kMaxTDTRBs) {
             ok = false;
             break;
@@ -3121,7 +3159,7 @@ bool RavynXHCIPort::mapClientSegs(IOMemoryDescriptor *buffer, UInt64 off, UInt32
     }
     if (ok && pdXferTRBs(segs, n) > kMaxTDTRBs) ok = false;
     if (!ok) {
-        fMSCDMA->clearMemoryDescriptor(true);
+        dma->clearMemoryDescriptor(true);
         return false;
     }
     *nseg = n;
@@ -3140,6 +3178,12 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
     MSCDevice &m = fMSC[idx];
     // a failed port reset leaves the bulk rings freed, the stick is gone until it is replugged
     if (!fSlots[slotId].bulkInRingMem || !fSlots[slotId].bulkOutRingMem) return kIOReturnNoDevice;
+
+    // SYNCHRONIZE CACHE (10) and (16). A stick without the command fails it every time, once a second with a
+    // file system that syncs: the caller gets the same answer without the traffic and the log line
+    const UInt8 op = cbwLen ? *(const UInt8 *)cbwCB : 0;
+    const bool flush = dataLen == 0 && (op == 0x35 || op == 0x91);
+    if (flush && m.flushRefused >= 3) return kIOReturnIOError;
 
     static volatile SInt32 gTag = 0;
     UInt32 tag = (UInt32)OSIncrementAtomic(&gTag) + 1;
@@ -3177,19 +3221,19 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
         RavynXferSeg *segs = segTable.v;
         UInt32 nseg = 0;
         // without the table the transfer bounces, as a short read does
-        bool direct = segs && !allowShort && mapClientSegs(buffer, bufOff, dataLen, dataIn, segs, &nseg);
+        bool direct = segs && !allowShort && mapClientSegs(fMSCDMA, buffer, bufOff, dataLen, dataIn, segs, &nseg);
         BOT_PHASE(1);
         if (direct) gBOTProf.direct++;
         if (direct) {
             bool leaked = false;
             ok = bulkTransferSegs(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, segs, nseg, NULL,
                                   dataLen, kBOTDataTimeoutMs, &moved, &cc, &leaked);
+            // the mapping is closed either way, the caller completes its buffer next and that panics on an open one
+            fMSCDMA->clearMemoryDescriptor(true);
             if (leaked) {
-                // the controller may still write it, so the pages stay held
+                // the controller may still write it, so the pages stay wired for good
                 buffer->retain();
-                fMSCDMA = NULL;
-            } else {
-                fMSCDMA->clearMemoryDescriptor(true);
+                buffer->prepare();
             }
         } else {
             xferMem = botBuffer(&fBOTDataMem, kBOTMaxTransferBytes, dataLen);
@@ -3242,12 +3286,14 @@ IOReturn RavynXHCIPort::botTransferLocked(UInt32 slotId,
             needReset = false;
             UInt32 residue = csw->dCSWDataResidue;
             if (residue <= dataLen && dataLen - residue < moved) moved = dataLen - residue;
+            if (flush) m.flushRefused = 0;
             if (moved == dataLen || allowShort) ret = kIOReturnSuccess;
             else XHCI_Log("BOT tag=%u short transfer %u of %u residue=%u", tag, moved, dataLen, residue);
         } else if (csw->bCSWStatus == 1) {
             // command failed, the device stays in step so no reset is needed
             needReset = false;
-            XHCI_Log("BOT tag=%u command failed residue=%u", tag, csw->dCSWDataResidue);
+            if (!flush) XHCI_Log("BOT tag=%u command 0x%02x failed residue=%u", tag, op, csw->dCSWDataResidue);
+            else if (++m.flushRefused == 3) XHCI_Log("%s %s refuses to flush its cache, not asked again", m.vendor, m.product);
         } else {
             XHCI_Log("BOT tag=%u phase error status=%u", tag, csw->bCSWStatus);
         }
@@ -4186,3 +4232,5 @@ void RavynXHCIPort::bulkThread(void *arg, wait_result_t)
     }
     thread_terminate(current_thread());
 }
+
+#include "RavynXHCIUAS.inl"

@@ -48,6 +48,9 @@ class IOUSBDevice;
 
 // a physically contiguous run of a transfer buffer
 struct RavynXferSeg { UInt64 addr; UInt32 len; };
+struct UASDevice;      // RavynXHCIUAS.inl
+struct UASRing;
+struct PDXferTRBSpan;
 
 class RavynXHCIPort : public IOService
 {
@@ -74,6 +77,8 @@ public:
     // one dmesg line on how bot completions arrive, by interrupt or by the polling timers
     void logBOTState(const char *why);
     void logBOTProfile();
+    // commands the drive of this slot takes at once
+    UInt32 diskDepth(UInt32 slotId);
     bool interruptFires();
     void checkInterruptDelivery();
     int  fIrqSource;
@@ -96,6 +101,7 @@ private:
         UInt16   bulkOutMaxPacket;
         UInt8    bulkInBurst;    // SuperSpeed companion bMaxBurst, 0 below SuperSpeed
         UInt8    bulkOutBurst;
+        UInt8    flushRefused;   // SYNCHRONIZE CACHE answered with a failure so many times, 3: not sent any more
     };
 
     // a bulk or interrupt endpoint with its own ring and queued async transfers
@@ -287,6 +293,20 @@ private:
     HubDevice fHubs[64];
 
     MSCDevice fMSC[16];
+    // drives switched to UAS, by slot. See RavynXHCIUAS.inl
+    UASDevice * fUAS[64];
+    IOLock    * fUASLock;
+    bool uasStart(UInt32 slotId, UInt8 iface, const uint8_t *cfg, UInt32 total, UInt32 speed);
+    bool uasTransfer(UInt32 slotId, const void *cdb, UInt8 cdbLen, UInt32 dataLen, bool dataIn,
+                     IOMemoryDescriptor *buffer, UInt64 bufOff, bool allowShort, IOReturn *result);
+    void uasEvent(UInt32 slot, UInt32 dci, UInt64 trb, UInt32 status);
+    void uasTeardown(UInt32 slotId);
+    void uasRecover(UASDevice *u);
+    void uasFree(UASDevice *u);
+    bool uasStopPipes(UASDevice *u);
+    bool uasAllocRing(UASRing *r);
+    UInt32 uasQueueTD(UASRing *r, UInt32 nseg, UInt32 len, UInt32 maxPkt, bool in,
+                      const RavynXferSeg *segs, PDXferTRBSpan *span);
     RavynXHCIMassStorageDisk * fDiskNubs[16];
     // one bulk-only command at a time, and unplug takes it to retire an fMSC entry
     IOLock                   * fMSCLock;
@@ -433,7 +453,7 @@ private:
                           IOBufferMemoryDescriptor *flushMem, UInt32 len, UInt32 timeoutMs,
                           UInt32 *outActual, UInt8 *outCC, bool *outLeaked);
     // the client's pages as runs, mapped into fMSCDMA until it is cleared. false when they do not fit a TD
-    bool mapClientSegs(IOMemoryDescriptor *buffer, UInt64 off, UInt32 len, bool in,
+    bool mapClientSegs(IODMACommand *&dma, IOMemoryDescriptor *buffer, UInt64 off, UInt32 len, bool in,
                        XferSeg *segs, UInt32 *nseg);
     // stop or reset the endpoint, move its dequeue past the abandoned td, then clear the device halt
     bool abortFailedTD(UInt32 slotId, UInt8 epNum, bool in);

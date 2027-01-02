@@ -87,7 +87,9 @@ private:
     Request       * fQueueTail;
     UInt32          fReadsAhead;    // reads that passed a waiting write, in a row
     bool            fStopping;
-    bool            fThreadRunning;
+    UInt32          fThreads;       // disk threads still running: one per command the drive takes at once
+    Request       * fActive[32];    // what each of them is doing, so overlapping requests keep their order
+    bool            conflictsWithActive(const Request *r) const;
     static void     ioThread(void *arg, wait_result_t wr);
     void            ioLoop();
     Request       * takeRequest();
