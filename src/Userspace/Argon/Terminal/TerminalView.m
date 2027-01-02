@@ -1609,6 +1609,18 @@ static VTermKey keyForFunctionKey(unichar c)
     VTermModifier mod = modifiersForEvent(event);
     unichar key = [plain length] > 0 ? [plain characterAtIndex:0] : 0;
 
+    // pc keyboards: control-shift-c and -v copy and paste, plain control-c stays the interrupt
+    if ((flags & NSControlKeyMask) && (flags & NSShiftKeyMask)) {
+        if (key == 'c' || key == 'C') {
+            [self copy:self];
+            return;
+        }
+        if (key == 'v' || key == 'V') {
+            [self paste:self];
+            return;
+        }
+    }
+
     // shift-page keys page through the scrollback and never reach the program
     if ((flags & NSShiftKeyMask) && (key == NSPageUpFunctionKey || key == NSPageDownFunctionKey)) {
         [self scrollBy:(key == NSPageUpFunctionKey ? 1 : -1) * MAX(1, _rows - 1)];
