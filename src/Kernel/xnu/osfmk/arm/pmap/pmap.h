@@ -115,7 +115,12 @@
  * 2 L1 tables (Linear KVA and V=P), plus 2*16 L2 tables map up to (16*64GB) 1TB of DRAM
  * Upper limit on how many pages can be consumed by bootstrap page tables
  */
+#if defined(__arm64__) && !__ARM_16K_PG__
+/* an L2 page maps 1 GB with 4K pages, and V=P and KVA each need one per GB: room for 62 GB */
+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 128)
+#else
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
+#endif
 #else /* defined(ARM_LARGE_MEMORY) */
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
 #endif /* defined(ARM_LARGE_MEMORY) */
