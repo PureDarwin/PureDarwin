@@ -172,6 +172,10 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
 #if XNU_PLATFORM_MacOSX && !(defined(__arm64__) && !defined(ARM_LARGE_MEMORY)) && !defined(__riscv)
 #define ZONE_MAP_MAX            (32ULL << 30)
 #define ZONE_MAP_VA_SIZE        (128ULL << 30)
+#elif defined(__arm64__) && !defined(ARM_LARGE_MEMORY) && !defined(__ARM_16K_PG__)
+// The kernel map starts after the physmap, so 30GB of DRAM leaves ~14GB for every claim together
+#define ZONE_MAP_MAX            (5ULL << 30)
+#define ZONE_MAP_VA_SIZE        (7ULL << 30)
 #else
 #define ZONE_MAP_MAX            (8ULL << 30)
 #define ZONE_MAP_VA_SIZE        (24ULL << 30)

@@ -863,6 +863,12 @@ vm_compressor_set_size(void)
 	if (compressor_pool_max_size > max_mem) {
 		compressor_pool_max_size = max_mem;
 	}
+#if defined(__arm64__) && !defined(ARM_LARGE_MEMORY) && !defined(__ARM_16K_PG__)
+	// the more DRAM the smaller the kernel map, see ZONE_MAP_VA_SIZE
+	if (compressor_pool_max_size > (4ULL << 30)) {
+		compressor_pool_max_size = 4ULL << 30;
+	}
+#endif
 
 	if (vm_compression_limit == 0) {
 		compressor_pool_size = max_mem;
