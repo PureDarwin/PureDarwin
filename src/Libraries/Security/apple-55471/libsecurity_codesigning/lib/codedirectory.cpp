@@ -168,6 +168,10 @@ void CodeDirectory::checkIntegrity() const
 //
 bool CodeDirectory::validateSlot(const void *data, size_t length, Slot slot) const
 {
+	// PureDarwin: a slot the directory does not have (a linker-signed program has no special slots) is a
+	// mismatch, not an assertion failure that ends the process
+	if (slot < -Slot(nSpecialSlots) || slot >= Slot(nCodeSlots))
+		return false;
 	secdebug("codedir", "%p validating slot %d", this, int(slot));
 	MakeHash<CodeDirectory> hasher(this);
 	Hashing::Byte digest[hasher->digestLength()];
@@ -182,6 +186,8 @@ bool CodeDirectory::validateSlot(const void *data, size_t length, Slot slot) con
 //
 bool CodeDirectory::validateSlot(FileDesc fd, size_t length, Slot slot) const
 {
+	if (slot < -Slot(nSpecialSlots) || slot >= Slot(nCodeSlots))
+		return false;
 	MakeHash<CodeDirectory> hasher(this);
 	Hashing::Byte digest[hasher->digestLength()];
 	generateHash(hasher, fd, digest, length);
