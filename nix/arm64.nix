@@ -1626,6 +1626,11 @@ EOF
     puredarwinArch = "arm64";
     inherit arm64CrossToolchain;
   };
+  # ld, ar, ranlib and the rest, the clang in the images can't link without them
+  cctoolsArm64Build = pdArm64.cctools.override {
+    puredarwinArch = "arm64";
+    inherit arm64CrossToolchain;
+  };
   # First-stage 32-bit ARM userland for the BCM2835/Pi Zero target.  It needs
   # an ARMv6 libSystem/dyld rather than the x86_64 or ARM64 runtime.
   libSystemArmv6Build = libSystemBuild.override {
@@ -2180,7 +2185,7 @@ EOF
     "puredarwin-libgbm" "puredarwin-libdrm" "puredarwin-libXxf86vm" "puredarwin-pd-virgl-shim-arm64"
     "puredarwin-fastfetch"
   ])) (lib.attrValues imageExtraPackageSetArm64Nox);
-  imageExtraPackagesArm64Tools = [ pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.top pdArm64.libutilDylib ];
+  imageExtraPackagesArm64Tools = [ cctoolsArm64Build pdArm64.libxcselect pdArm64.cltSdk pdArm64.libsqlite3Dylib pdArm64."mslc-pd" pdArm64.top pdArm64.libutilDylib ];
   # image-arm64-virt-full: image-arm64-virt-wayland's set (the virgl desktop, toolchain, networking, gtk) plus
   # what the x13s image adds that is not x13s hardware: the configd set, and the command line tools the x86
   # image has. No dtrace, the virt kc has no config_dtrace. No Web, webkitgtk has no arm64 build yet
