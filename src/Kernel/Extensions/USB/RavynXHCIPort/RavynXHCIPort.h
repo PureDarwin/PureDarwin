@@ -400,7 +400,7 @@ private:
     void logInterruptState(const char *why);
     bool eventInTD(UInt32 slot, UInt32 dci, UInt64 trb) const;
     UInt32 eventGeneration();
-    void sleepForEvent(UInt32 generation, uint64_t until);
+    void sleepForEvent(UInt32 generation, uint64_t until, uint64_t since);
 
     void interruptOccurred(IOInterruptEventSource *sender, int count);
     static void interruptOccurredStatic(OSObject *owner, IOInterruptEventSource *sender, int count);

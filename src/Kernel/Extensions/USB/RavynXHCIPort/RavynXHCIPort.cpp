@@ -1469,12 +1469,32 @@ UInt32 RavynXHCIPort::eventGeneration()
 
 // read the generation before draining the ring: if anything is filed after that, the generation
 // has moved and this returns at once, so a wakeup between the check and the sleep isn't lost
-void RavynXHCIPort::sleepForEvent(UInt32 generation, uint64_t until)
+void RavynXHCIPort::sleepForEvent(UInt32 generation, uint64_t until, uint64_t since)
 {
     uint64_t backstop;
 
     if (!fInterruptsEnabled) {
-        IOSleep(1);
+        // Nothing wakes a polled controller's waiter. Each phase of a disk command finishes in microseconds,
+        // and a 1 ms sleep for every phase made a command take over 3 ms: look again soon at first, and
+        // only for a slow transfer sleep a whole millisecond. pdxhci_fastpoll=0 gives the old wait
+        static int fast = -1;
+        if (fast < 0) {
+            UInt32 on = 1;
+            PE_parse_boot_argn("pdxhci_fastpoll", &on, sizeof(on));
+            fast = on != 0;
+        }
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time() - since, &ns);
+        if (!fast || ns >= 5 * NSEC_PER_MSEC || !fEventWaitLock)
+            IOSleep(1);
+        else if (ns < 200 * NSEC_PER_USEC)
+            IODelay(5);
+        else {
+            clock_interval_to_deadline(50, kMicrosecondScale, &backstop);
+            IOLockLock(fEventWaitLock);
+            IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, backstop, THREAD_UNINT);
+            IOLockUnlock(fEventWaitLock);
+        }
         return;
     }
     clock_interval_to_deadline(kEventWaitBackstopMs, kMillisecondScale, &backstop);
@@ -1501,6 +1521,7 @@ bool RavynXHCIPort::doCommand(UInt64 param, UInt32 status, UInt32 controlNoCycle
     bool ok = false;
     uint64_t deadline;
     clock_interval_to_deadline((UInt32)timeoutMs, kMillisecondScale, &deadline);
+    uint64_t since = mach_absolute_time();
     for (;;) {
         UInt32 generation = eventGeneration();
         serviceEventRing();
@@ -1512,7 +1533,7 @@ bool RavynXHCIPort::doCommand(UInt64 param, UInt32 status, UInt32 controlNoCycle
             break;
         }
         if (mach_absolute_time() >= deadline) break;
-        sleepForEvent(generation, deadline);
+        sleepForEvent(generation, deadline, since);
     }
     // a command that never completes holds the ring, every later one queues behind it (xhci 1.2 4.6.1.2)
     if (!ok)
@@ -1573,6 +1594,7 @@ bool RavynXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC,
     clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
     nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &reringInterval);
     rering = mach_absolute_time() + reringInterval;
+    uint64_t since = mach_absolute_time();
     for (;;) {
         UInt32 generation = eventGeneration();
         serviceEventRing();
@@ -1594,7 +1616,7 @@ bool RavynXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC,
             ringDoorbell(slotId, epDCI);
             rering = now + reringInterval;
         }
-        sleepForEvent(generation, deadline < rering ? deadline : rering);
+        sleepForEvent(generation, deadline < rering ? deadline : rering, since);
     }
 }
 
