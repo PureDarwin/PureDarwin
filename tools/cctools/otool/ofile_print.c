@@ -6504,6 +6504,12 @@ print_x86_debug_state64:
 		}
 	    }
 	}
+/* an arm64 host has read its own arm structs before the aliases above, they keep the underscores */
+#if defined(__PUREDARWIN__) && defined(__arm64__)
+#undef __exception
+#undef __lr
+#undef __pc
+#endif
 	else if(cputype == CPU_TYPE_ARM){
 	    arm_thread_state_t cpu;
 	    while(begin < end){
