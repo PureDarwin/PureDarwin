@@ -192,6 +192,7 @@ let
   });
   zlibRiscv64Build = mkRiscv64Build ./pkgs/x11/xvfb-zlib.nix { inherit (pkgs) zlib; };
   toyboxRiscv64Build = mkRiscv64Build ./pkgs/base/toybox.nix { zlib = zlibRiscv64Build; };
+  nprocRiscv64Build = mkRiscv64Build ./pkgs/base/nproc.nix { appleSdk = pkgs.appleSdk; };
   # no gl or x11 stack on riscv64 yet, the same report arm64 boards without gl get
   fastfetchRiscv64Build = mkRiscv64Build ./pkgs/apps/fastfetch.nix {
     fastfetch = pkgs.fastfetch;
@@ -285,7 +286,7 @@ let
 
   imageRiscv64VirtMinimalBuild = pkgs.callPackage ../image.nix {
     baseSystem = splitBaseSystemRiscv64VirtMinimal;
-    extraPackages = [ zshRiscv64Build libiconvRiscv64Build toyboxRiscv64Build fastfetchRiscv64Build ];
+    extraPackages = [ zshRiscv64Build libiconvRiscv64Build toyboxRiscv64Build nprocRiscv64Build fastfetchRiscv64Build ];
     kc = kcRiscv64VirtDebugBuild;
     xnuLoader = null;
     apfsprogs = pkgs.apfsprogs;
@@ -390,6 +391,7 @@ in
     ncursesRiscv64Build
     zshRiscv64Build
     toyboxRiscv64Build
+    nprocRiscv64Build
     fastfetchRiscv64Build
     libzDylibRiscv64Build
     opensslThreadsRiscv64Build
