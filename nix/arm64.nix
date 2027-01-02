@@ -2278,7 +2278,7 @@ EOF
     buildTargets = [
       "IOPCIFamily" "IOStorageFamily" "IOCDStorageFamily.kext"
       "IODVDStorageFamily.kext" "IOBDStorageFamily.kext" "IOVirtIOFamily.kext"
-      "IOVirtIONet.kext" "IONetworkingFamily.kext" "IOHIDFamily.kext"
+      "IOVirtIONet.kext" "IOVirtIOInput.kext" "IONetworkingFamily.kext" "IOHIDFamily.kext"
       "RavynAHCIPort.kext" "ext4.kext" "Ext4FileSystemDriver.kext"
       "ApfsFileSystemDriver.kext"
       "AppleFileSystemDriver.kext" "corecrypto.kext" "pthread.kext" "amfi.kext"
@@ -2317,7 +2317,7 @@ EOF
       "PDPowerVR.kext" "PDSun60iDisplay.kext" "PDTegraDisplay.kext" "PDTegraXUSB.kext" "PDUSBNCM.kext"
       "IOPCIFamily.kext" "IOStorageFamily.kext" "IOCDStorageFamily.kext"
       "IODVDStorageFamily.kext" "IOBDStorageFamily.kext" "IOVirtIOFamily.kext"
-      "IOVirtIONet.kext" "IONetworkingFamily.kext" "IOHIDFamily.kext"
+      "IOVirtIONet.kext" "IOVirtIOInput.kext" "IONetworkingFamily.kext" "IOHIDFamily.kext"
       "RavynAHCIPort.kext" "ext4.kext" "Ext4FileSystemDriver.kext"
       "ApfsFileSystemDriver.kext"
       "AppleFileSystemDriver.kext" "corecrypto.kext" "pthread.kext" "amfi.kext"
