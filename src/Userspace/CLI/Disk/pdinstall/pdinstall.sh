@@ -137,11 +137,12 @@ EOF
 
 # the disk holding the running root filesystem, e.g. disk1
 boot_disk() {
-	root=$(stat -f %d /)
+	# toybox stat: -c, and a device node's number comes as hex major and minor (bsd "stat -f" is not there)
+	root=$(stat -c %d /)
 	for n in /dev/disk*s*; do
 		[ -b "$n" ] || continue
-		dev=$(stat -f %r "$n")
-		if [ "$dev" = "$root" ]; then
+		set -- $(stat -c '%t %T' "$n")
+		if [ $(( 0x$1 * 16777216 + 0x$2 )) = "$root" ]; then
 			basename "$n" | sed 's/s[0-9]*$//'
 			return
 		fi
